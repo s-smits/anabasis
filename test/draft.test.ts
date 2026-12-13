@@ -87,7 +87,8 @@ const withTools = (tools: readonly string[]): Draft => ({
 const MEASURED: Draft = {
   ...SOUND,
   objective: OBJECTIVE,
-  evaluator: `${SOUND.evaluator}\nexport const objective = () => 1;`,
+  evaluator: `export const checks = {\n  "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6,\n};\nexport const objective = (req) => req.artifact.answer.length;\n`,
+  baseline: [2, 3, 4].map((base, task) => ({ task, answer: { answer: `000${String(base * 6)}` } })),
 };
 const PROMPTED: Parameters<typeof nextAction>[1] = {
   patience: 3,
@@ -240,11 +241,37 @@ describe("draft shape and session gate", () => {
       [{ ...MEASURED, evaluator: SOUND.evaluator }, "does not export `objective`"],
       [withTools(["../sh"]), "invalid verifier tool"],
       [{ ...MEASURED, objectiveTools: ["a/b"] }, "invalid verifier tool"],
+      [{ ...MEASURED, baseline: [] }, "baseline controls on 0 distinct examples, and at least 3 are needed"],
+      [
+        { ...MEASURED, baseline: (MEASURED.baseline ?? []).slice(0, 2) },
+        "baseline controls on 2 distinct examples, and at least 3 are needed",
+      ],
+      [
+        {
+          ...MEASURED,
+          baseline: [0, 0, 0].map((task) => ({ task, answer: { answer: "00012" } })),
+        },
+        "baseline controls on 1 distinct example, and at least 3 are needed",
+      ],
+      [
+        { ...SOUND, accept: [...SOUND.accept, { task: 0, answer: { answer: "12" } }] },
+        "example 0 has 2 accept controls, and each example takes exactly one",
+      ],
     ] as const satisfies readonly [Draft, string][]) {
       const faults = draftFaults(draft);
       expect(faults).toHaveLength(1);
       expect(faults[0]).toContain(fact);
     }
+    expect(
+      draftFaults({
+        ...MEASURED,
+        baseline: [
+          { task: 0, answer: { answer: "00012" } },
+          { task: 1, answer: { answer: "00018" } },
+          { task: 99, answer: { answer: "00024" } },
+        ],
+      }).some((fault) => fault.includes("baseline controls on 2 distinct examples")),
+    ).toBe(true);
 
     const [firstTask, ...restTasks] = SOUND.tasks;
     if (firstTask === undefined) throw new Error("missing first example task");
@@ -542,7 +569,7 @@ describe.concurrent("staging and offline reading", () => {
       })),
     };
     const keyChecked: Draft = {
-      ...MEASURED,
+      ...SOUND,
       objective: { quantity: "score", direction: "lower" },
       tasks: SOUND.tasks.map((t, i) => ({ ...t, hidden: { [`k${String(i)}`]: i + 1 } })),
       evaluator: [
@@ -654,7 +681,7 @@ describe.concurrent("staging and offline reading", () => {
 
   it("pins host and Examiner .toolchain/ engines under Rule 10, rejects hostile trees, and surfaces failure details", async () => {
     const hostEngined: Draft = {
-      ...MEASURED,
+      ...SOUND,
       checks: [{ id: "check-product", rule: "R1", assertion: "via bash wrapping python3", tools: ["bash"] }],
       objective: { quantity: "error", direction: "lower" },
       objectiveTools: ["python3"],
@@ -830,12 +857,13 @@ describe.concurrent("staging and offline reading", () => {
       objective: rubricObjective,
       tasks: SOUND.tasks.map((t, i) => ({ ...t, hidden: { expected: (i + 2) * 6 } })),
       evaluator: [
-        'export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };',
+        'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
         "export const scores = {",
-        "  accuracy: (req) => (Number(req.artifact.answer) === req.hidden.expected ? 1 : 0.5),",
+        "  accuracy: (req) => (req.artifact.answer === String(req.hidden.expected) ? 1 : 0.5),",
         '  "constant-item": () => 1,',
         "};",
       ].join("\n"),
+      baseline: [2, 3, 4].map((base, task) => ({ task, answer: { answer: `0${String(base * 6)}` } })),
     };
     expect(draftFaults(rubricDraft)).toEqual([]);
     for (const [bad, fact] of [
@@ -1360,7 +1388,8 @@ describe.concurrent("campaign draft lifecycle", () => {
             scale: "unit",
             items: [{ id: "quality", weight: 1, kind: "code" }],
           },
-          evaluator: `export const checks = { "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6) };\nexport const scores = { quality: () => 0.8 };\n`,
+          evaluator: `export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };\nexport const scores = { quality: (req) => (req.artifact.answer.startsWith("0") ? 0.5 : 0.8) };\n`,
+          baseline: [2, 3, 4].map((base, task) => ({ task, answer: { answer: `0${String(base * 6)}` } })),
         },
       ],
     ];
@@ -1776,6 +1805,75 @@ describe.concurrent("campaign draft lifecycle", () => {
         thirdSound,
         "pass 1 ex1 hole",
         1,
+      ],
+      [
+        "inconclusive-supersede",
+        (log) => {
+          seedAudit(log, 1, { reason: "pass 1 ex1 hole", value: "hole1", taskDigest: dOld1 });
+          seedAudit(log, 2, {
+            task: "ex-002",
+            probe: 2,
+            reason: "pass 2 ex2 only",
+            probeRows: [
+              {
+                ...probeRow("hole1", { id: 1, task: "ex-001", taskDigest: dRev1 }),
+                changed: { kind: "non-result", reason: "timeout" },
+              },
+              probeRow("hole2", { id: 2, task: "ex-002", taskDigest: dEx2 }),
+            ],
+          });
+        },
+        revSound,
+        "pass 1 ex1 hole",
+        1,
+      ],
+      [
+        "uncited-throw-supersede",
+        (log) => {
+          seedAudit(log, 1, { reason: "pass 1 ex1 hole", value: "hole1", taskDigest: dOld1 });
+          seedAudit(log, 2, {
+            task: "ex-002",
+            probe: 2,
+            reason: "pass 2 ex2 only",
+            probeRows: [
+              {
+                ...probeRow("hole1", { id: 1, task: "ex-001", taskDigest: dRev1 }),
+                changed: { kind: "faulty", check: "check-product", reason: "boom" },
+              },
+              probeRow("hole2", { id: 2, task: "ex-002", taskDigest: dEx2 }),
+            ],
+          });
+        },
+        revSound,
+        "pass 1 ex1 hole",
+        1,
+      ],
+      [
+        "cited-throw-supersede",
+        (log) => {
+          seedAudit(log, 1, { reason: "pass 1 ex1 hole", value: "hole1", taskDigest: dOld1 });
+          seedAudit(log, 2, {
+            findings: [
+              {
+                kind: "check-defect",
+                task: "ex-001",
+                check: "check-product",
+                probe: 1,
+                reason: "check-product throws on rev1",
+              },
+            ],
+            reason: "check-product throws on rev1",
+            probeRows: [
+              {
+                ...probeRow("hole1", { id: 1, task: "ex-001", taskDigest: dRev1 }),
+                changed: { kind: "faulty", check: "check-product", reason: "boom" },
+              },
+            ],
+          });
+        },
+        thirdSound,
+        "pass 1 ex1 hole",
+        0,
       ],
     ];
     for (const [tag, seed, candidate, expectedNeedle, wantCount] of bypassCases) {

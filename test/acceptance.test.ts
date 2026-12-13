@@ -798,6 +798,241 @@ describe("flat and binary rubric items", () => {
     const rejectedBase = await baselineRead("invalid");
     expect(rejectedBase.faults).toEqual([matching(/^Baseline control for ex-001 failed/u)]);
 
+    const multiObj = {
+      quantity: "weighted score",
+      direction: "higher" as const,
+      scale: "unit" as const,
+      items: [
+        { id: "ph", weight: 1 },
+        { id: "cost", weight: 1 },
+        { id: "stuck", weight: 1 },
+      ],
+    };
+    const multiTasks = IDS.map((id) => ({
+      taskId: `ex-00${String(id)}`,
+      family: "f",
+      publicInput: { id },
+      hidden: { k: id },
+    }));
+    const runMulti = (
+      perTask: Readonly<
+        Record<
+          string,
+          {
+            readonly spec: Readonly<Record<string, number>>;
+            readonly base: Readonly<Record<string, number>>;
+          }
+        >
+      >,
+      order: readonly number[] = [1, 2, 3],
+    ) =>
+      readChecker({
+        brief: { correctnessContract: "check-program/v1", objective: multiObj, truthChecks: [OK_CHECK] },
+        contract: {
+          answerFormat: {
+            type: "object",
+            required: ["id", "role"],
+            properties: { id: { type: "number" }, role: { type: "string" } },
+          },
+          conventions: "",
+          rules: [],
+          scope: "",
+          objective: multiObj,
+        },
+        verify: async (task, answer) => {
+          const rec = asRecord(answer);
+          if (rec?.id !== idOf(task)) return { kind: "fail", blocking: ["ok"] };
+          const row = perTask[task.taskId];
+          const scores = rec?.role === "base" ? row?.base : row?.spec;
+          if (scores === undefined) return { kind: "fail", blocking: ["ok"] };
+          const own = asRecord(task.hidden)?.k === idOf(task);
+          const ph = own ? (scores.ph ?? 0) : Math.max(0, (scores.ph ?? 0) - 0.2);
+          const cost = scores.cost ?? 0;
+          const stuck = scores.stuck ?? 0;
+          return { kind: "pass", objective: (ph + cost + stuck) / 3, scores: { ph, cost, stuck } };
+        },
+        tasks: multiTasks,
+        controls: [
+          ...order.map((id) => ({
+            taskId: `ex-00${String(id)}`,
+            answer: { id, role: "spec" },
+            refusedBy: null,
+          })),
+          ...order.map((id) => ({
+            taskId: `ex-00${String(id)}`,
+            answer: { id, role: "base" },
+            refusedBy: null,
+            baseline: true as const,
+          })),
+          { taskId: "ex-001", answer: { id: 0, role: "spec" }, refusedBy: "ok" },
+        ],
+        found: () => true,
+        width: 2,
+      });
+
+    const staggered = await runMulti({
+      "ex-001": { spec: { ph: 0.85, cost: 0.95, stuck: 0.6 }, base: { ph: 0.9, cost: 0.4, stuck: 0.6 } },
+      "ex-002": { spec: { ph: 0.92, cost: 0.8, stuck: 0.7 }, base: { ph: 0.7, cost: 0.8, stuck: 0.7 } },
+      "ex-003": { spec: { ph: 0.9, cost: 0.85, stuck: 0.8 }, base: { ph: 0.9, cost: 0.6, stuck: 0.8 } },
+    });
+    expect(staggered.faults).toEqual([]);
+    expect(kindsOf(staggered)).toEqual(["note flat stuck"]);
+    const staggeredPerm = await runMulti(
+      {
+        "ex-001": { spec: { ph: 0.85, cost: 0.95, stuck: 0.6 }, base: { ph: 0.9, cost: 0.4, stuck: 0.6 } },
+        "ex-002": { spec: { ph: 0.92, cost: 0.8, stuck: 0.7 }, base: { ph: 0.7, cost: 0.8, stuck: 0.7 } },
+        "ex-003": { spec: { ph: 0.9, cost: 0.85, stuck: 0.8 }, base: { ph: 0.9, cost: 0.6, stuck: 0.8 } },
+      },
+      [3, 1, 2],
+    );
+    expect(staggeredPerm.notes).toEqual(staggered.notes);
+
+    const tradeoffOnly = await runMulti({
+      "ex-001": { spec: { ph: 0.8, cost: 0.95, stuck: 0.9 }, base: { ph: 0.85, cost: 0.3, stuck: 0.6 } },
+      "ex-002": { spec: { ph: 0.80999, cost: 0.95, stuck: 0.9 }, base: { ph: 0.8, cost: 0.3, stuck: 0.6 } },
+      "ex-003": { spec: { ph: 0.8, cost: 0.95, stuck: 0.9 }, base: { ph: 0.82, cost: 0.3, stuck: 0.6 } },
+    });
+    expect(tradeoffOnly.faults).toEqual([]);
+    expect(kindsOf(tradeoffOnly)).toEqual(["note baseline-item ph"]);
+    expect(tradeoffOnly.notes[0]).toContain("max drop 0.00999");
+
+    const nearFlat = await runMulti({
+      "ex-001": { spec: { ph: 0.9, cost: 0.95, stuck: 0.50999 }, base: { ph: 0.5, cost: 0.3, stuck: 0.5 } },
+      "ex-002": { spec: { ph: 0.9, cost: 0.95, stuck: 0.6 }, base: { ph: 0.5, cost: 0.3, stuck: 0.6 } },
+      "ex-003": { spec: { ph: 0.9, cost: 0.95, stuck: 0.7 }, base: { ph: 0.5, cost: 0.3, stuck: 0.7 } },
+    });
+    expect(nearFlat.faults).toEqual([]);
+    expect(kindsOf(nearFlat)).toEqual(["note flat stuck"]);
+    expect(nearFlat.notes[0]).toContain("max 0.00999");
+
+    const lowerObj = { quantity: "mass in kg", direction: "lower" as const };
+    const lowerRead = (baseMass: number) =>
+      readChecker({
+        brief: { correctnessContract: "check-program/v1", objective: lowerObj, truthChecks: [OK_CHECK] },
+        contract: {
+          answerFormat: { type: "object", required: ["mass"], properties: { mass: { type: "number" } } },
+          conventions: "",
+          rules: [],
+          scope: "",
+          objective: lowerObj,
+        },
+        verify: async (task, answer) => {
+          const mass = asRecord(answer)?.mass;
+          if (!isNumber(mass) || mass <= 0 || asRecord(answer)?.task !== task.taskId) {
+            return { kind: "fail", blocking: ["ok"] };
+          }
+          return { kind: "pass", objective: mass };
+        },
+        tasks: [
+          { taskId: "ex-001", family: "f", publicInput: { id: 1 }, hidden: null },
+          { taskId: "ex-002", family: "f", publicInput: { id: 2 }, hidden: null },
+        ],
+        controls: [
+          { taskId: "ex-001", answer: { task: "ex-001", mass: 10 }, refusedBy: null },
+          { taskId: "ex-002", answer: { task: "ex-002", mass: 10 }, refusedBy: null },
+          { taskId: "ex-001", answer: { task: "ex-001", mass: baseMass }, refusedBy: null, baseline: true },
+          { taskId: "ex-001", answer: { task: "ex-001", mass: 0 }, refusedBy: "ok" },
+        ],
+        found: () => true,
+        width: 2,
+      });
+    expect((await lowerRead(10.102)).faults).toEqual([]);
+    expect((await lowerRead(10.1)).faults).toEqual([matching(/^\[baseline:ex-001\]/u)]);
+    expect((await lowerRead(9.5)).faults).toEqual([matching(/^\[baseline:ex-001\]/u)]);
+
+    const pairedFlatBinary = await readChecker({
+      brief: {
+        correctnessContract: "check-program/v1",
+        objective: {
+          quantity: "weighted score",
+          direction: "higher",
+          scale: "unit",
+          items: [
+            { id: "cliff", weight: 1 },
+            { id: "steady", weight: 1 },
+            { id: "moving", weight: 1 },
+          ],
+        },
+        truthChecks: [OK_CHECK],
+      },
+      contract: {
+        answerFormat: {
+          type: "object",
+          required: ["id", "role"],
+          properties: { id: { type: "number" }, role: { type: "string" } },
+        },
+        conventions: "",
+        rules: [],
+        scope: "",
+      },
+      verify: async (task, answer) => {
+        const rec = asRecord(answer);
+        if (rec?.id !== idOf(task)) return { kind: "fail", blocking: ["ok"] };
+        const own = asRecord(task.hidden)?.k === idOf(task);
+        const cliff = own ? 1 : 0;
+        const steady = own ? 0.85 : 0.35;
+        const moving = rec?.role === "base" ? 0.4 : 0.9;
+        return {
+          kind: "pass",
+          objective: (cliff + steady + moving) / 3,
+          scores: { cliff, steady, moving },
+        };
+      },
+      tasks: multiTasks,
+      controls: [
+        ...IDS.map((id) => ({ taskId: `ex-00${String(id)}`, answer: { id, role: "spec" }, refusedBy: null })),
+        ...IDS.map((id) => ({
+          taskId: `ex-00${String(id)}`,
+          answer: { id, role: "base" },
+          refusedBy: null,
+          baseline: true as const,
+        })),
+        { taskId: "ex-001", answer: { id: 0, role: "spec" }, refusedBy: "ok" },
+      ],
+      found: () => true,
+      width: 2,
+    });
+    expect(pairedFlatBinary.faults).toEqual([]);
+    expect(kindsOf(pairedFlatBinary)).toEqual(["note binary cliff", "note flat cliff", "note flat steady"]);
+    expect(pairedFlatBinary.notes.find((n) => n.startsWith("[flat:steady]"))).toContain("3 paired controls");
+    expect(pairedFlatBinary.notes.find((n) => n.startsWith("[flat:steady]"))).not.toContain("probes.");
+
+    const dupSpecRead = (scores: readonly [number, number]) =>
+      readChecker({
+        brief: {
+          correctnessContract: "check-program/v1",
+          objective: { quantity: "score", direction: "higher", scale: "unit" },
+          truthChecks: [OK_CHECK],
+        },
+        contract: {
+          answerFormat: {
+            type: "object",
+            required: ["id", "score"],
+            properties: { id: { type: "number" }, score: { type: "number" } },
+          },
+          conventions: "",
+          rules: [],
+          scope: "",
+        },
+        verify: async (task, answer) => {
+          const rec = asRecord(answer);
+          if (rec?.id !== idOf(task) || !isNumber(rec?.score)) return { kind: "fail", blocking: ["ok"] };
+          return { kind: "pass", objective: rec.score };
+        },
+        tasks: multiTasks.slice(0, 2).map((t) => ({ ...t, hidden: null })),
+        controls: [
+          { taskId: "ex-001", answer: { id: 1, score: scores[0] }, refusedBy: null },
+          { taskId: "ex-001", answer: { id: 1, score: scores[1] }, refusedBy: null },
+          { taskId: "ex-002", answer: { id: 2, score: 0.9 }, refusedBy: null },
+          { taskId: "ex-001", answer: { id: 1, score: 0.34 }, refusedBy: null, baseline: true },
+          { taskId: "ex-001", answer: { id: 0, score: 0 }, refusedBy: "ok" },
+        ],
+        found: () => true,
+        width: 2,
+      });
+    expect((await dupSpecRead([0.32, 0.35])).faults).toEqual((await dupSpecRead([0.35, 0.32])).faults);
+    expect((await dupSpecRead([0.35, 0.32])).faults).toEqual([matching(/^\[baseline:ex-001\]/u)]);
+
     const hiddenThrowBase = {
       brief: { correctnessContract: "check-program/v1", truthChecks: [OK_CHECK] },
       contract: {

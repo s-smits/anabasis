@@ -372,12 +372,12 @@ export function objectiveScoreDelta(
 ): number {
   if (!isNumber(one) || !isNumber(other)) return 0;
   const delta = rule.direction === "lower" ? other - one : one - other;
-  if (rule.scale === "unit") {
-    const snapped = (Math.sign(delta) * Math.round(Math.abs(delta) * 1e9)) / 1e9;
-    return snapped === 0 ? 0 : snapped;
-  }
   const larger = Math.max(Math.abs(one), Math.abs(other));
-  return larger < ZERO_FLOOR ? 0 : Math.max(-1, Math.min(1, delta / larger));
+  const raw =
+    rule.scale === "unit" ? delta : larger < ZERO_FLOOR ? 0 : Math.max(-1, Math.min(1, delta / larger));
+  const scale = rule.scale === "unit" ? 1e9 : 1e12;
+  const snapped = (Math.sign(raw) * Math.round(Math.abs(raw) * scale)) / scale;
+  return snapped === 0 ? 0 : snapped;
 }
 
 function orderFreeSum(gains: readonly number[]): number {

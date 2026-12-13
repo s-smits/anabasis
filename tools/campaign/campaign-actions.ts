@@ -11,7 +11,7 @@ import { CRASHES_IN_A_ROW, nextAction, practiceDue, supplyRun } from "#src/campa
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
-import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
+import { draftOf } from "#src/examiner/draft.ts";
 import { conversing, examine, type Examined } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
@@ -752,7 +752,8 @@ function firstFacts({ practice, wanted }: Turn["plan"], released: number): strin
 }
 
 function deliverableNotice(events: readonly LogEvent[]): string | null {
-  if (!draftExpectsDeliverables(events)) return null;
+  const draft = draftOf(events);
+  if (draft === null || !isString(draft.domain) || draft.answerFormat !== undefined) return null;
   const practiceIds = new Set(practiceRan(events).map(({ id }) => id));
   const { verdicts, withFiles } = deliverablesSummary(events, practiceIds);
   if (verdicts === 0 || withFiles > 0) return null;

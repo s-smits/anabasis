@@ -198,8 +198,7 @@ const DRAFT_COMMON = {
   accept_controls: Type.Array(Type.Object(CONTROL)),
   baseline_controls: Type.Optional(
     Type.Array(Type.Object(CONTROL), {
-      description:
-        "Valid naive/baseline answers (same task index as an example) that pass checks while scoring clearly below the specialist accept control.",
+      description: `Valid naive/baseline answers (same task index as an example; required on >= ${String(EXAMPLES)} distinct examples for code objectives) that pass checks while scoring clearly below the specialist accept control.`,
     }),
   ),
   reject_controls: Type.Array(
@@ -251,7 +250,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Validity vs. Smooth Objective
 - Comparisons score held-out tasks afresh: validity first, then objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives). Ties leave the test.
 - Keep public \`rules\` and binary \`checks\` on pass/fail structural and domain-invariant validity (put ranking, optimisation, graded accuracy, method fidelity, and diagnostics in \`objective\` / smooth \`[0, 1]\` \`code\` rubric items, never in \`rules\` or tight binary cutoffs that saturate smooth items at \`1.0\`).
-- Calibrate smooth \`code\` items so naive/default pipelines land well below ceiling while specialist methods climb cleanly; use strictly proper rules for uncertainty/intervals so wide or under-covering intervals drop sharply. Honour any operator-stated formula and penalise degenerate or hedged answers without vacuous \`1.0\` on empty hidden lists.
+- Calibrate smooth \`code\` items so naive/default pipelines land well below ceiling while specialist methods climb cleanly. For probabilistic objectives, preserve the scoring rule's incentives through normalisation and aggregation; verify that plausible miscalibration loses across independently generated samples. Honour any operator-stated formula and penalise degenerate or hedged answers without vacuous \`1.0\` on empty hidden lists.
 - Generate \`publicInput\` forward from exact \`hidden\` ground truth—never from your own sample estimate on generated data—and never solve a task with a stronger model. ${ORACLE_GROUNDING}
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
     `## Difficulty Calibration\n${REACH}`,
@@ -261,7 +260,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - Install real OSS domain engines into relocatable \`.toolchain/bin/<engine>\` (via prebuilt wheels/\`uv\`/binaries using \`$(dirname "$0")\`, never hardcoded home paths) instead of hand-rolling approximate solvers or parsers; invoke them on \`PATH\` or via \`runtime.tools.run({ toolId, args, files, stdin })\` and declare every executable in \`check.tools\` / \`objective.tools\`.
 - Keep the evaluator lean, deterministic, and well under ${String(PER_CHECK_MS / 60_000)} min. Throw on computation errors; use small float epsilon (\`1e-9\`) and verify properties rather than matching one fixed answer. Test against realistic alternative valid outputs and naive baselines in \`bash\` before calling \`draft_exam\`.`,
     `## Examples, Controls & Acceptance
-- Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check catching subtle domain flaws, and—when \`objective\` is declared—>= 1 valid \`baseline_controls\` entry passing checks while scoring below accept by \`>= ${FLOOR}\`.
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check catching subtle domain flaws, and—when a code \`objective\` is declared—valid \`baseline_controls\` on >= ${plural(EXAMPLES, "distinct example")} passing checks while scoring below accept by \`>= ${FLOOR}\`.
 - Acceptance rules verified by \`draft_exam\`: determinism and expected verdicts; check/objective/tool coverage; empty-workspace rejection; task-swap binding; hidden-value sensitivity; deliverable integrity; baseline separation and smooth rubric response. \`draft_exam\` returns actionable faults (which block freezing) and notes (forwarded to the Draft Auditor).`,
   ].join("\n\n");
 
@@ -326,13 +325,26 @@ function controlFaults(draft: Draft): string[] {
     }
     return [];
   });
+  const baselineTasks = new Set(
+    (draft.baseline ?? []).filter(({ task }) => draft.tasks[task] !== undefined).map(({ task }) => task),
+  ).size;
   return [
     ...placed,
-    ...draft.tasks.flatMap((_, index) =>
-      draft.accept.some(({ task }) => task === index)
+    ...(codeObjective(draft.objective) !== undefined && baselineTasks < EXAMPLES
+      ? [
+          `the draft declares a code objective and has baseline controls on ${plural(baselineTasks, "distinct example")}, and at least ${String(EXAMPLES)} are needed`,
+        ]
+      : []),
+    ...draft.tasks.flatMap((_, index) => {
+      const count = draft.accept.filter(({ task }) => task === index).length;
+      return count === 1
         ? []
-        : [`example ${String(index)} has no accept control`],
-    ),
+        : count === 0
+          ? [`example ${String(index)} has no accept control`]
+          : [
+              `example ${String(index)} has ${String(count)} accept controls, and each example takes exactly one`,
+            ];
+    }),
     ...draft.checks.flatMap(({ id }) =>
       draft.reject.some(({ check }) => check === id) ? [] : [`check ${id} has no reject control`],
     ),

@@ -537,6 +537,12 @@ describe("how much better one measure is than another", () => {
       expect(objectiveScoreDelta({ direction }, 0, 1e-9)).toBe(direction === "lower" ? 1 : -1);
       expect(objectiveScoreDelta({ direction }, 1e-12, 0)).toBe(direction === "higher" ? 1 : -1);
     }
+    expect(objectiveScoreDelta({ direction: "lower" }, 1.5, 1.485)).toBe(-0.01);
+    expect(objectiveScoreDelta({ direction: "lower" }, 10, 9.9)).toBe(-0.01);
+    expect(objectiveScoreDelta({ direction: "lower" }, -9.9, -10)).toBe(-0.01);
+    expect(objectiveScoreDelta({ direction: "higher" }, 1.485, 1.5)).toBe(-0.01);
+    expect(objectiveScoreDelta({ direction: "higher" }, 1.486, 1.5)).toBeGreaterThan(-0.01);
+    expect(objectiveScoreDelta({ direction: "higher", scale: "unit" }, 0.5099999997, 0.5)).toBe(0.01);
   });
 });
 

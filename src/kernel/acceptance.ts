@@ -7,7 +7,7 @@
 //   Rule 4  Task-swap binding (`probeReading` -> `[unbound:<taskId>]`)
 //   Rule 5  Hidden-value sensitivity (`probeReading` -> `[hidden]`)
 //   Rule 6  Deliverable binding & integrity (`probeReading` -> `[files]`, `deliverableControlNotes` -> `[deliverable:*]`)
-//   Rule 7  Baseline validity & rubric sensitivity (`baselineSensitivity`, `flatRubricNotes` -> `[baseline:*]`, `[flat:*]`, `[binary:*]`, `[unprobed:*]`)
+//   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[baseline-item:*]`, `[binary:*]`, `[unprobed:*]`)
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
 import { Pointer } from "typebox/value";
@@ -18,6 +18,7 @@ import { basename, extname } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { pooled } from "../meta/pool.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
+import { plural } from "../meta/text.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { deliverableAnomalies } from "./extract.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
@@ -211,66 +212,111 @@ function doNothingAnswer(
   return handler === undefined ? null : handler(held, smallest);
 }
 
-// Acceptance Rule 7: flag code rubric items that stay flat (< TIE_TOLERANCE) or collapse to 0/1 cliffs.
-function flatRubricNotes(brief: Brief, groups: readonly (readonly VerifyResult[])[]): Finding[] {
-  const valuesIn = (list: readonly VerifyResult[], id: string): number[] =>
-    list.flatMap((verdict) => {
-      const value = scoresOf(verdict)?.[id];
-      return value === undefined ? [] : [value];
-    });
-  return (codeObjective(brief.objective)?.items ?? []).flatMap(({ id }) => {
-    const spans = groups
-      .map((group) => valuesIn(group, id))
-      .filter((values) => values.length >= 2)
-      .map((values) => Math.max(...values) - Math.min(...values));
-    if (spans.length === 0) return [];
-    const seen = groups.flatMap((group) => valuesIn(group, id));
-    const span = Math.max(...spans);
-    const binaryOnly =
-      seen.length >= 4 &&
-      span >= TIE_TOLERANCE &&
-      seen.every((value) => value <= TIE_TOLERANCE || value >= 1 - TIE_TOLERANCE);
-    return [
-      ...when(span < TIE_TOLERANCE, {
-        key: `flat:${id}`,
-        text: `Code rubric item ${id} varied by < ${FLOOR} (near ${String(seen[0])}) across ${String(seen.length)} probes. Fix: ensure ${id} discriminates quality across controls and perturbations.`,
-      }),
-      ...when(binaryOnly, {
-        key: `binary:${id}`,
-        text: `Code rubric item ${id} returned only 0 or 1 across ${String(seen.length)} probes. Fix: use smooth partial credit on [0, 1] instead of a binary cliff.`,
-      }),
-    ];
-  });
+const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
+const firstVerdict = ({ verdicts: [first] }: ControlAnswerRun) => first;
+
+function itemSensitivityNotes(
+  id: string,
+  seen: readonly number[],
+  drops: readonly number[],
+  hasPairs: boolean,
+): Finding[] {
+  const observedSpan =
+    seen.length < 2 ? null : objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
+  const pairSpan = drops.length === 0 ? null : Math.max(...drops.map(Math.abs));
+  const maxDrop = drops.length === 0 ? null : Math.max(...drops);
+  const flatNote = hasPairs
+    ? pairSpan !== null && pairSpan < TIE_TOLERANCE
+      ? [
+          {
+            key: `flat:${id}`,
+            text: `Code rubric item ${id} varied by < ${FLOOR} (max ${String(pairSpan)}) across ${plural(drops.length, "paired control")}. Fix: ensure ${id} discriminates quality across controls and perturbations.`,
+          },
+        ]
+      : []
+    : observedSpan !== null && observedSpan < TIE_TOLERANCE
+      ? [
+          {
+            key: `flat:${id}`,
+            text: `Code rubric item ${id} varied by < ${FLOOR} (near ${String(Math.min(...seen))}) across ${String(seen.length)} probes. Fix: ensure ${id} discriminates quality across controls and perturbations.`,
+          },
+        ]
+      : [];
+  const binaryOnly =
+    seen.length >= 4 &&
+    observedSpan !== null &&
+    observedSpan >= TIE_TOLERANCE &&
+    seen.every((value) => value <= TIE_TOLERANCE || value >= 1 - TIE_TOLERANCE);
+  return [
+    ...flatNote,
+    ...(hasPairs &&
+    pairSpan !== null &&
+    pairSpan >= TIE_TOLERANCE &&
+    maxDrop !== null &&
+    maxDrop < TIE_TOLERANCE
+      ? [
+          {
+            key: `baseline-item:${id}`,
+            text: `Code rubric item ${id} never favoured specialist over baseline by >= ${FLOOR} across ${plural(drops.length, "paired control")} (max drop ${String(maxDrop)}). Verify whether ${id} reflects a trade-off or an inverted item.`,
+          },
+        ]
+      : []),
+    ...when(binaryOnly, {
+      key: `binary:${id}`,
+      text: `Code rubric item ${id} stayed within ${FLOOR} of 0 or 1 across ${String(seen.length)} probes. Fix: use smooth partial credit on [0, 1] instead of a binary cliff.`,
+    }),
+  ];
 }
 
 type Probed = Omit<Probe, "task" | "files"> & { readonly verdict: VerifyResult };
 type Gain = (run: ControlAnswerRun, verdict: VerifyResult) => number;
 
-// Acceptance Rule 7: each passing baseline control must score strictly below its paired specialist
-// accept control by at least TIE_TOLERANCE on the code objective.
-function baselineSensitivity(
+// Acceptance Rule 7: enforce aggregate baseline separation (allowing per-item trade-offs) and flag
+// code rubric items that stay flat, never favour specialist across paired controls, collapse to 0/1 cliffs,
+// or go unprobed.
+function rubricSensitivity(
   brief: Brief,
   accepted: readonly ControlAnswerRun[],
   baselines: readonly ControlAnswerRun[],
-): {
-  readonly faults: readonly Finding[];
-  readonly pairs: readonly { readonly specialist: ControlAnswerRun; readonly base: ControlAnswerRun }[];
-} {
-  const rule = brief.objective ?? { direction: "higher" };
-  const acceptByTask = new Map(accepted.map((run) => [run.taskId, run]));
-  const pairs = baselines.flatMap((base) => {
-    const specialist = acceptByTask.get(base.taskId);
-    return specialist === undefined ? [] : [{ specialist, base }];
-  });
-  if (codeObjective(brief.objective) === undefined) return { faults: [], pairs };
+  verdicts: readonly VerifyResult[],
+): { readonly faults: readonly Finding[]; readonly notes: readonly Finding[] } {
+  const coded = codeObjective(brief.objective);
+  if (coded === undefined) return { faults: [], notes: [] };
+  const acceptsByTask = Map.groupBy(accepted, ({ taskId }) => taskId);
+  const pairs = baselines.flatMap((base) =>
+    (acceptsByTask.get(base.taskId) ?? []).map((specialist) => ({ specialist, base })),
+  );
   const faults = pairs.flatMap(({ specialist, base }) => {
-    const [acceptObj, baseObj] = [objectiveOf(specialist.verdicts[0]), objectiveOf(base.verdicts[0])];
-    return when(objectiveScoreDelta(rule, acceptObj, baseObj) < TIE_TOLERANCE, {
+    const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
+    return when(objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE, {
       key: `baseline:${base.taskId}`,
       text: `Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: calibrate objective/scores so specialist work clearly beats baseline work.`,
     });
   });
-  return { faults, pairs };
+  const items = coded.items ?? [];
+  if (items.length === 0 || accepted.length === 0) return { faults, notes: [] };
+  if (pairs.length === 0 && !verdicts.some(({ kind }) => kind === "pass")) {
+    return {
+      faults,
+      notes: items.map(({ id }) => ({
+        key: `unprobed:${id}`,
+        text: `No perturbation probe passed validity to test whether code rubric item ${id} varies across valid answers. Supply a baseline control or probe realistic within-tolerance variations before freezing.`,
+      })),
+    };
+  }
+  const pool = [...accepted.map(firstVerdict), ...baselines.map(firstVerdict), ...verdicts];
+  const notes = items.flatMap(({ id }) => {
+    const seen = pool.flatMap((verdict) => {
+      const value = scoresOf(verdict)?.[id];
+      return value === undefined ? [] : [value];
+    });
+    const drops = pairs.flatMap(({ specialist, base }) => {
+      const [s, b] = [scoresOf(firstVerdict(specialist))?.[id], scoresOf(firstVerdict(base))?.[id]];
+      return s === undefined || b === undefined ? [] : [objectiveScoreDelta(UNIT_HIGHER, s, b)];
+    });
+    return itemSensitivityNotes(id, seen, drops, pairs.length > 0);
+  });
+  return { faults, notes };
 }
 
 function decoyFile(dir: string, name: string): AnswerFile {
@@ -421,17 +467,16 @@ async function probeReading(
   );
   const accepted = passing.get(false) ?? [];
   const baselines = passing.get(true) ?? [];
-  const ownOf = ({ verdicts: [own] }: ControlAnswerRun) => own;
   const gain = (run: ControlAnswerRun, verdict: VerifyResult) =>
     verdict.kind === "pass"
-      ? objectiveScoreDelta(rule, objectiveOf(verdict), objectiveOf(ownOf(run)))
+      ? objectiveScoreDelta(rule, objectiveOf(verdict), objectiveOf(firstVerdict(run)))
       : Number.NEGATIVE_INFINITY;
   const blind = (results: readonly Probed[]) =>
     results.length > 0 && results.every(({ run, verdict }) => Math.abs(gain(run, verdict)) < TIE_TOLERANCE);
   const { swaps, hidden, stripped, duplicates, duplicateFaults } = await runProbes(given, accepted, gain);
   const byRun = Map.groupBy(swaps, ({ run }) => run);
-  const { faults: baseFaults, pairs: baselinePairs } = baselineSensitivity(brief, accepted, baselines);
   const verdicts = [swaps, hidden, stripped].flat().map(({ verdict }) => verdict);
+  const rubric = rubricSensitivity(brief, accepted, baselines, verdicts);
   const faultyFindings = (groups: readonly (readonly [string, readonly Probed[]])[]): Finding[] =>
     groups.flatMap(([kind, group]) => {
       const seen = new Set<string>();
@@ -456,7 +501,6 @@ async function probeReading(
     ["duplicate-file", duplicates],
     ["hidden-swap", sameSchemaHidden],
   ]);
-  const probePassed = verdicts.some(({ kind }) => kind === "pass");
   const faultKeys = new Set(probeFaults.map(({ key }) => key));
   // Cross-schema hidden swaps can legitimately carry different hidden keys, so keep throws advisory.
   const hiddenFaultNotes = faultyFindings([["hidden-swap", diffSchemaHidden]]).filter(
@@ -468,7 +512,7 @@ async function probeReading(
       ...probeFaults,
       ...duplicateFaults,
       // Rule 7: baseline specialist separation.
-      ...baseFaults,
+      ...rubric.faults,
       // Rule 4: accept control passes every other example task.
       ...accepted.flatMap((run) => {
         const own = byRun.get(run) ?? [];
@@ -490,20 +534,8 @@ async function probeReading(
     ],
     notes: [
       ...hiddenFaultNotes,
-      // Rule 7: code rubric sensitivity (flat / binary / unprobed).
-      ...(probePassed
-        ? flatRubricNotes(brief, [[...accepted.map(ownOf), ...baselines.map(ownOf), ...verdicts]])
-        : baselinePairs.length > 0
-          ? flatRubricNotes(
-              brief,
-              baselinePairs.map(({ specialist, base }) => [ownOf(specialist), ownOf(base)]),
-            )
-          : accepted.length === 0
-            ? []
-            : (codeObjective(brief.objective)?.items ?? []).map(({ id }) => ({
-                key: `unprobed:${id}`,
-                text: `No perturbation probe passed validity to test whether code rubric item ${id} varies across valid answers. Supply a baseline control or probe realistic within-tolerance variations before freezing.`,
-              }))),
+      // Rule 7: code rubric sensitivity (flat / baseline-item / binary / unprobed).
+      ...rubric.notes,
       // Rule 5: hidden-swap blindness (advisory on judged exams).
       ...when(judged && hiddenBlind, {
         key: "hidden",

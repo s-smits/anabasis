@@ -116,7 +116,11 @@ const WORKSPACE_DRAFT: Draft = {
     { task: 1, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "20.0\n" }] },
     { task: 2, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "30.0\n" }] },
   ],
-  baseline: [{ task: 0, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "14.0\n" }] }],
+  baseline: [
+    { task: 0, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "14.0\n" }] },
+    { task: 1, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "24.0\n" }] },
+    { task: 2, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "34.0\n" }] },
+  ],
   reject: [
     {
       task: 0,
@@ -909,6 +913,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           hidden,
         })),
         accept_controls: WORKSPACE_DRAFT.accept.map(({ task, files }) => ({ task, files })),
+        baseline_controls: (WORKSPACE_DRAFT.baseline ?? []).map(({ task, files }) => ({ task, files })),
         reject_controls: WORKSPACE_DRAFT.reject.map(({ task, check, files }) => ({ task, check, files })),
       };
       await expect(put.execute(validArgs, DUMMY_API, BACKGROUND_CONTEXT)).rejects.toThrow(

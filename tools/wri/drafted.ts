@@ -115,7 +115,7 @@ export function draftRows(events: readonly LogEvent[]): string[] {
       ? ["standing draft: none"]
       : [
           standingRow(draft, isString(drafted) ? drafted : "?"),
-          `shape faults in the standing draft: ${draftFaults(draft).map(clip).join("; ") || "none"}`,
+          `shape faults in the standing draft (under current rules): ${draftFaults(draft).map(clip).join("; ") || "none"}`,
         ]),
     checkLine,
     `drafting calls: ${String(draftCalls.length)}, ${String(failed.length)} failed`,

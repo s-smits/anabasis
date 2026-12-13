@@ -9,6 +9,7 @@ import {
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
 import type { DraftAuditCase, DraftAuditFinding } from "#src/audit/draft-audit.ts";
+import { conclusive, throwsIn } from "#src/audit/probe.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campaign/scheduler.ts";
 import { draftOf } from "#src/examiner/draft.ts";
@@ -70,14 +71,17 @@ function supersededBy(later: ReturnType<typeof persistedDraftDefects>["prior"]) 
   const probed = new Set<string>();
   const defected = new Set<string>();
   for (const entry of later) {
-    const seen = new Set<string>();
-    for (const { task, taskDigest } of entry.probes) {
-      if (taskDigest === undefined) continue;
-      probed.add(`${task}:${taskDigest}`);
-      seen.add(task);
+    const byId = new Map(entry.probes.map((row) => [row.id, row]));
+    for (const row of entry.probes) {
+      if (row.taskDigest === undefined || !conclusive(row)) continue;
+      probed.add(`${row.task}:${row.taskDigest}`);
     }
-    for (const { task } of entry.findings) {
-      if (seen.has(task)) defected.add(task);
+    for (const finding of entry.findings) {
+      const row = byId.get(finding.probe);
+      if (row === undefined || row.task !== finding.task || row.taskDigest === undefined) continue;
+      if (conclusive(row) || (finding.kind === "check-defect" && throwsIn(row) === finding.check)) {
+        defected.add(finding.task);
+      }
     }
   }
   return (taskId: string, digest: string) => probed.has(`${taskId}:${digest}`) || defected.has(taskId);

@@ -12,7 +12,7 @@ export const EXAMPLE = {
   guide: `# Operating Guide
 
 ## Programs
-- Before submitting, run \`${CHECKER} <rota.json> <limits.json>\`: checks each person's hour limit and prints one line per person. It tests hour limits and no other rule.
+- \`${CHECKER} <rota.json> <limits.json>\` reports hours against each person's limit. It covers hours alone.
 
 ## Domain notes
 Hours count by the shift's length in the task, not by its clock times. A rota that leaves a shift unassigned is not valid.
@@ -28,7 +28,7 @@ A solver is pi's coding agent (${CODING_TOOLS.join(", ")}) behind a command wall
 
 ## Workspace layout & portability
 
-Campaign solves seed \`INSTRUCTION.md\` and task input files directly in \`./\` (matching exported workspaces). The solver writes deliverables directly in \`./\` and calls \`submit\` (which snapshots created, modified, and deleted files; legacy contracts with an \`answer_format\` also use \`answer.json\`). An optional executable \`.toolchain/hooks/before_submit\` runs automatically before \`submit\` finishes (and in exported runs) to catch formatting, lint, or invariant issues early.
+Campaign solves seed \`INSTRUCTION.md\` and task input files directly in \`./\` (matching exported workspaces). The solver writes deliverables directly in \`./\` and calls \`submit\` (which snapshots created, modified, and deleted files; legacy contracts with an \`answer_format\` also use \`answer.json\`). An optional executable \`.toolchain/hooks/before_submit\` runs in the solver's sandbox before \`submit\` finishes (30s cap, up to 2 nudges; also in exported runs): inspect workspace deliverables directly and exit non-zero with concise stdout feedback to pause submission when required outputs or invariants are missing.
 
 Exported workspaces carry none of the campaign-only paths (\`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`). Practice and comparisons refuse any program or guide naming these paths literally (even on legacy \`answer_format\` exams: pass input and output paths as CLI arguments instead of naming \`answer.json\` in tools or \`BUILT_AGENTS.md\`). Keep tools general, operating on workspace file paths, and keep the guide lean.
 

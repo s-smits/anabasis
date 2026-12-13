@@ -2411,8 +2411,8 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
-    expect(s.sent[0]).toContain("Install or write general domain tools under `harness/.toolchain/`");
-    expect(s.sent[0]).toContain("See `HARNESS.md` for layout and portability.");
+    expect(s.sent[0]).toContain("Build portable tools under `harness/.toolchain/`");
+    expect(s.sent[0]).toContain("See `HARNESS.md` for layout, portability, and optional hooks.");
   });
 });
 

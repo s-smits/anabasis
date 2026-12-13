@@ -88,6 +88,10 @@ export function emptyTotals() {
     powered: 0,
     aaSteps: 0,
     levels: new Set<number>(),
+    releaseControls: 0,
+    releasePowered: 0,
+    releaseSteps: 0,
+    releaseLevels: new Set<number>(),
     aaWon: 0,
     aaLost: 0,
     aaMoved: 0,
@@ -426,6 +430,13 @@ export function campaignLines(tree: Tree, found: Found, totals: Totals): string[
     totals.aaWon += won(aa.differences);
     totals.aaLost += lost(aa.differences);
   }
+  for (const control of tree.releaseControls?.(events) ?? []) {
+    totals.releaseControls += 1;
+    if (!control.able) continue;
+    totals.releasePowered += 1;
+    totals.releaseSteps += control.step ? 1 : 0;
+    totals.releaseLevels.add(control.level);
+  }
   const time = epochLines(
     tree,
     events,
@@ -452,7 +463,10 @@ function totalLines(tree: Tree, totals: Totals): string[] {
     `  campaigns ${String(totals.campaigns)}, with a reading ${String(totals.compared)}; promotions on record ${String(totals.recorded)}: rightful ${String(totals.rightful)}, in doubt ${String(totals.doubted)}, not promoted by this score ${String(totals.dropped)}, on readings with no frontier (before 12 October) ${String(totals.unread)}`,
     `  pairs this score promotes ${String(totals.rightful + totals.doubted + totals.added)} (added ${String(totals.added)})`,
     `  readings ${String(totals.readings)}; of the ${String(totals.weighted)} written under the weights, read otherwise than stored ${String(totals.moved)}, A/A ${String(totals.aaMoved)}; candidates read otherwise than recorded: to a step ${String(totals.toStep)}, from a step ${String(totals.fromStep)}, of which ${String(totals.byTest)} by this tree's test on the stored scores and the rest by its scores; tasks read from the stored difference for want of a pair ${String(totals.storedTasks)}`,
-    `  A/A controls ${String(totals.controls)}, powered ${String(totals.powered)}, false steps ${falseSteps(totals.aaSteps, totals.powered, [...totals.levels])}; untied won ${String(totals.aaWon)} lost ${String(totals.aaLost)}`,
+    `  A/A controls (reference-only replay) ${String(totals.controls)}, powered ${String(totals.powered)}, false steps ${falseSteps(totals.aaSteps, totals.powered, [...totals.levels])}; untied won ${String(totals.aaWon)} lost ${String(totals.aaLost)}`,
+    tree.releaseControls === undefined
+      ? "  A/A controls (release fold) unavailable on this tree"
+      : `  A/A controls (release fold) ${String(totals.releaseControls)}, powered ${String(totals.releasePowered)}, false steps ${falseSteps(totals.releaseSteps, totals.releasePowered, [...totals.releaseLevels])}`,
     `  tasks the promoting readings won: by validity ${String(validity)}, by the objective ${String(objective)}, by the bill alone ${String(bill)}`,
     `  steps followed by a reading of the same pair ${String(totals.followed)}, of which stepped again ${String(totals.cleared)} and won at least as many as lost ${String(totals.held)}`,
     `  per promotion: hours ${per(totals.hours, " h")}; dollars ${per(totals.dollars, "")}`,

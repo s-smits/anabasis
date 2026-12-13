@@ -406,8 +406,8 @@ export function promotionTriggers(log: Index): Trigger[] {
     if (report.last.reading !== "step") {
       return [];
     }
-    const unequal = report.pairs().filter((p) => differenceOf(p) !== 0);
-    if (unequal.length === 0 || unequal.some((p) => pointsOf(p).validity !== 0)) {
+    const unequal = report.pairs().filter((p) => differenceOf(p) !== 0 && pointsOf(p).validity === 0);
+    if (unequal.length === 0) {
       return [];
     }
     const own = (side: "old" | "fresh") =>
@@ -422,6 +422,9 @@ export function promotionTriggers(log: Index): Trigger[] {
       return [];
     }
     const wins = unequal.filter((p) => differenceOf(p) > 0);
+    if (wins.length === 0) {
+      return [];
+    }
     const inside = wins.filter(
       (p) => differenceOf(p) <= Math.max(ref.get(p.task) ?? -1, cand.get(p.task) ?? -1),
     );

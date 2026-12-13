@@ -59,6 +59,29 @@ const verdictText = (v: JsonValue | undefined) => {
   return verdict === null ? NOT_RECORDED : spelled(verdict);
 };
 
+function probeDelta(p: JsonObject): { readonly cleared: string[]; readonly introduced: string[] } | null {
+  const orig = asRecord(p.original);
+  const next = asRecord(p.changed);
+  const before = orig === null ? null : checkerVerdict(orig);
+  const after = next === null ? null : checkerVerdict(next);
+  if (
+    before === null ||
+    after === null ||
+    before.kind === "faulty" ||
+    after.kind === "faulty" ||
+    before.kind === "non-result" ||
+    after.kind === "non-result"
+  ) {
+    return null;
+  }
+  const origSet = new Set(before.kind === "fail" ? before.blocking : []);
+  const nextSet = new Set(after.kind === "fail" ? after.blocking : []);
+  return {
+    cleared: [...origSet].filter((c) => !nextSet.has(c)).toSorted(),
+    introduced: [...nextSet].filter((c) => !origSet.has(c)).toSorted(),
+  };
+}
+
 function askedOf(log: Index): (s: Solve) => Asked {
   const [examiner, counted] = [
     examinerSessions(log.events),
@@ -108,11 +131,11 @@ export function rejectionRows(events: readonly LogEvent[]): string[] {
     if (!Array.isArray(f.probeRows)) {
       return `${String(cited.size)}/${NOT_RECORDED}`;
     }
-    const moved = items(f.probeRows).filter((r) => {
+    const cleared = items(f.probeRows).filter((r) => {
       const p = asRecord(r);
-      return isNumber(p?.id) && cited.has(p.id) && items(p.moved).length > 0;
+      return isNumber(p?.id) && cited.has(p.id) && (probeDelta(p)?.cleared.length ?? 0) > 0;
     }).length;
-    return `${String(cited.size)}/${String(moved)}`;
+    return `${String(cited.size)}/${String(cleared)}`;
   };
   const lines = rows.map((s) => {
     const [f, scored, own, blocking] = [
@@ -145,7 +168,7 @@ export function rejectionRows(events: readonly LogEvent[]): string[] {
   const otherwise = refusals(log).filter((s) => !ending.has(s.id));
   return [
     `rejections: one row a solve whose ending is a rejection, ${String(rows.length)} of ${String(log.solves.length)} solves`,
-    "solve  task  asked  comparison  side  harness  blocking  ruling  probes cited/moved  label  stands  aside",
+    "solve  task  asked  comparison  side  harness  blocking  ruling  probes cited/cleared  label  stands  aside",
     ...lines,
     `totals: ${totals.join(", ")}; labelled ${String(rows.filter((s) => labels.has(s.id)).length)}`,
     `refused verdicts on solves that ended otherwise, no rejection: ${String(otherwise.length)}${otherwise.length === 0 ? "" : ` (${tally(countBy(otherwise, (s) => s.kind ?? s.outcome ?? "no ending"))})`}`,
@@ -170,8 +193,13 @@ function probeLines(events: readonly LogEvent[], wanted: string): string[] {
         if (p === null) {
           return [];
         }
+        const delta = probeDelta(p);
+        const dir =
+          delta === null
+            ? ""
+            : `; cleared ${delta.cleared.join(",") || "none"}; introduced ${delta.introduced.join(",") || "none"}`;
         return [
-          `  probe ${shown(p.id)}${isNumber(p.id) && cited.has(p.id) ? " (cited)" : ""}: original ${verdictText(p.original)}; changed ${verdictText(p.changed)}; moved ${strings(p.moved).join(",") || "none"}`,
+          `  probe ${shown(p.id)}${isNumber(p.id) && cited.has(p.id) ? " (cited)" : ""}: original ${verdictText(p.original)}; changed ${verdictText(p.changed)}; moved ${strings(p.moved).join(",") || "none"}${dir}`,
           ...items(p.changes).map((c) => {
             const { path, value, edit } = asRecord(c) ?? {};
             const how = asRecord(edit);

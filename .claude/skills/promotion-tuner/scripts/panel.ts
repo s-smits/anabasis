@@ -17,8 +17,9 @@ import {
 import type { JudgeWeights, ObjectiveRule, Paired, StepTest } from "#src/kernel/compare.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
+import { existsSync } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
-import { asRecord, isFunction, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asRecord, isBoolean, isFunction, isNumber, isObject, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { median } from "#src/meta/tally.ts";
@@ -37,6 +38,12 @@ interface Sides {
   readonly objective?: ObjectiveRule | undefined;
   readonly judge?: JudgeWeights | undefined;
   readonly upTo?: number | undefined;
+}
+
+interface ReleaseControl {
+  readonly able: boolean;
+  readonly step: boolean;
+  readonly level: number;
 }
 
 export interface Tree {
@@ -61,18 +68,23 @@ export interface Tree {
     method?: StepTest,
   ) => boolean;
   billedBetween: (events: readonly LogEvent[], from: number, to: number) => number;
+  releaseControls?: ((events: readonly LogEvent[]) => readonly ReleaseControl[]) | undefined;
 }
 
 export async function loadTree(path: string): Promise<Tree> {
   // SAFETY: the tree under replay is a worktree of this repository; checks below verify every export.
   const kernel = async <M>(file: string): Promise<M> =>
     (await import(join(path, "src", "kernel", file))) as M;
-  const [log, reports, compare, meter, trace] = await Promise.all([
+  const climbPath = join(path, "src", "campaign", "climb.ts");
+  const [log, reports, compare, meter, trace, climb] = await Promise.all([
     kernel<typeof import("#src/kernel/log.ts")>("log.ts"),
     kernel<typeof import("#src/kernel/reports.ts")>("reports.ts"),
     kernel<typeof import("#src/kernel/compare.ts")>("compare.ts"),
     kernel<object>("meter.ts"),
     kernel<object>("trace.ts"),
+    existsSync(climbPath)
+      ? import(climbPath).then((mod: unknown) => (isObject(mod) ? mod : null))
+      : Promise.resolve(null),
   ]);
   const billing: unknown =
     Reflect.get(meter, "billedBetween") ??
@@ -95,6 +107,7 @@ export async function loadTree(path: string): Promise<Tree> {
   if (!isFunction(legacyPairs) && !isFunction(splitMirrored)) {
     throw new Error(`${path} exports neither pairsOf nor splitMirroredAA in src/kernel/compare.ts`);
   }
+  const climbData: unknown = isObject(climb) ? Reflect.get(climb, "climbReportData") : undefined;
   const changed = gitText(path, "status", "--porcelain", "--", "src") !== "";
   return {
     path,
@@ -147,6 +160,30 @@ export async function loadTree(path: string): Promise<Tree> {
       }
     },
     billedBetween: (events, from, to) => Number(Reflect.apply(billing, undefined, [events, from, to])),
+    ...keyIfDefined(
+      "releaseControls",
+      isFunction(climbData)
+        ? (events: readonly LogEvent[]): readonly ReleaseControl[] => {
+            const out = asRecord(Reflect.apply(climbData, undefined, [events]));
+            const raw = out?.controls;
+            if (!Array.isArray(raw)) {
+              throw new TypeError(`${path} climbReportData returned no controls array`);
+            }
+            return raw.map((entry): ReleaseControl => {
+              const row = asRecord(entry);
+              if (
+                !isBoolean(row?.able) ||
+                !isBoolean(row.step) ||
+                !isNumber(row.level) ||
+                !(row.level > 0 && row.level < 1)
+              ) {
+                throw new Error(`${path} climbReportData returned a malformed A/A control`);
+              }
+              return { able: row.able, step: row.step, level: row.level };
+            });
+          }
+        : undefined,
+    ),
   };
 }
 

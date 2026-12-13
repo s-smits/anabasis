@@ -48,7 +48,7 @@ import {
 } from "../tools/wri/findings.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "../tools/wri/components.ts";
 import { continuityRows } from "../tools/wri/signals.ts";
-import { deliverableRows } from "../tools/wri/rejections.ts";
+import { deliverableRows, rejectionRows } from "../tools/wri/rejections.ts";
 import {
   derive,
   derivedLine,
@@ -85,6 +85,7 @@ import {
   equalMost,
   equalNeed,
   formatTestSummary,
+  promotionTriggers,
   shortOf,
   spareOf,
   spentTo,
@@ -2843,8 +2844,27 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       );
       writeFileSync(join(invA, "vetting.md"), "| id | verdict |\n| --- | --- |\n| vet-1 | confirmed |\n");
       writeFileSync(join(invA, "lanes", "01-report.md"), "# Lane 1\n");
+      const invC = join(wriRoot, "2026-11-03-multi");
+      mkdirSync(invC, { recursive: true });
+      writeFileSync(
+        join(invC, "investigation.json"),
+        JSON.stringify({ logs: [logPath, join(work, "other-run", "log.jsonl")] }),
+      );
+      writeFileSync(
+        join(invC, "synthesis.md"),
+        "## 1. Binding constraint\n\nMixed multi-campaign diagnosis.\n",
+      );
       const byCamp = synthesesByCampaign(wriRoot);
-      expect(byCamp.get("demo-fresh")?.constraint).toContain("Headroom dropped");
+      expect(byCamp.get("demo-fresh")?.folder).toBe("2026-11-03-multi");
+      expect(byCamp.get("demo-fresh")?.constraint).toBeNull();
+      expect(byCamp.get("other-run")?.constraint).toBeNull();
+      writeFileSync(
+        join(invC, "investigation.json"),
+        JSON.stringify({ logs: ["/runs/host-a/same-name/log.jsonl", "/runs/host-b/same-name/log.jsonl"] }),
+      );
+      expect(synthesesByCampaign(wriRoot).get("same-name")?.constraint).toBeNull();
+      rmSync(invC, { recursive: true, force: true });
+      expect(synthesesByCampaign(wriRoot).get("demo-fresh")?.constraint).toContain("Headroom dropped");
       const indexed = investigationIndex(wriRoot, { runs: [], now: Date.parse("2026-11-05T00:00:00Z") });
       expect(indexed.text).toContain("2026-11-01-alpha");
       expect(indexed.text).toContain("2026-11-02-beta");
@@ -3527,5 +3547,298 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
     expect(signLines).toContain("paired sign test");
     expect(signLines).toContain("p = 0.063");
     expect(signLines).not.toContain("Wilcoxon");
+
+    const cRej1 = conditionOf("t1", "h0");
+    const cRej2 = conditionOf("t2", "h0");
+    const rejEvents: LogEvent[] = [
+      { at, kind: CONDITION_RECORDED, data: { id: conditionId(cRej1), condition: requireJsonValue(cRej1) } },
+      { at, kind: CONDITION_RECORDED, data: { id: conditionId(cRej2), condition: requireJsonValue(cRej2) } },
+      {
+        at,
+        kind: "solve.started",
+        data: { solve: "s-intro", task: "t1", harness: "h0", condition: conditionId(cRej1) },
+      },
+      {
+        at,
+        kind: "solve.finished",
+        data: { solve: "s-intro", ending: { outcome: "fail", kind: "rejected" } },
+      },
+      {
+        at,
+        kind: "verdict",
+        data: {
+          solve: "s-intro",
+          task: "t1",
+          kind: "fail",
+          blocking: ["check-ph", "check-limits"],
+        },
+      },
+      {
+        at,
+        kind: "referee.finding",
+        data: {
+          solve: "s-intro",
+          ruling: "unclear",
+          probes: [1],
+          probeRows: [
+            {
+              id: 1,
+              original: { kind: "fail", blocking: ["check-ph", "check-limits"] },
+              changed: { kind: "fail", blocking: ["check-ph", "check-limits", "check-comp"] },
+              moved: ["check-comp"],
+            },
+          ],
+        },
+      },
+      {
+        at,
+        kind: "solve.started",
+        data: { solve: "s-clear", task: "t2", harness: "h0", condition: conditionId(cRej2) },
+      },
+      {
+        at,
+        kind: "solve.finished",
+        data: { solve: "s-clear", ending: { outcome: "fail", kind: "rejected" } },
+      },
+      {
+        at,
+        kind: "verdict",
+        data: {
+          solve: "s-clear",
+          task: "t2",
+          kind: "fail",
+          blocking: ["check-ph"],
+        },
+      },
+      {
+        at,
+        kind: "referee.finding",
+        data: {
+          solve: "s-clear",
+          ruling: "solver-fail",
+          probes: [1],
+          probeRows: [
+            {
+              id: 1,
+              original: { kind: "fail", blocking: ["check-ph"] },
+              changed: { kind: "pass" },
+              moved: ["check-ph"],
+            },
+          ],
+        },
+      },
+    ];
+    const rejText = rejectionRows(rejEvents).join("\n");
+    expect(rejText).toContain("probes cited/cleared");
+    expect(rejText).toContain("s-intro  t1  practice  -  -  h0  check-ph,check-limits  unclear  1/0");
+    expect(rejText).toContain("s-clear  t2  practice  -  -  h0  check-ph  solver-fail  1/1");
+
+    const mixedVersions = ["m0", "m1", "m2", "m3"];
+    const mixedEvents: LogEvent[] = [
+      ...mixedVersions.flatMap((version): LogEvent[] => [
+        { at, kind: "task.proposed", data: { version, family: `fm-${version}` } },
+        { at, kind: "task.gate", data: { version, outcome: "passed", gate: 1 } },
+      ]),
+      {
+        at,
+        kind: "comparison.started",
+        data: {
+          session: "g-mix",
+          old: "h-old",
+          fresh: "h-new",
+          starter: "h-old",
+          tasks: mixedVersions,
+        },
+      },
+      ...mixedVersions.flatMap((version, idx): LogEvent[] =>
+        [0, 1].flatMap((rollout): LogEvent[] => {
+          const oldId = `mo-${String(idx)}-${String(rollout)}`;
+          const newId = `mn-${String(idx)}-${String(rollout)}`;
+          const cOld = conditionOf(version, "h-old");
+          const cNew = conditionOf(version, "h-new");
+          const idOld = conditionId(cOld);
+          const idNew = conditionId(cNew);
+          const valWin = idx === 0;
+          const oldValid = !valWin;
+          const oldObj = valWin ? undefined : rollout === 0 ? 0.5 : 0.9;
+          const newObj = valWin ? 1 : 0.8;
+          return [
+            ...(rollout === 0
+              ? [
+                  { at, kind: CONDITION_RECORDED, data: { id: idOld, condition: requireJsonValue(cOld) } },
+                  { at, kind: CONDITION_RECORDED, data: { id: idNew, condition: requireJsonValue(cNew) } },
+                ]
+              : []),
+            {
+              at,
+              kind: "solve.started",
+              data: {
+                solve: oldId,
+                task: version,
+                harness: "h-old",
+                condition: idOld,
+                comparison: "g-mix",
+              },
+            },
+            {
+              at,
+              kind: "solve.finished",
+              data: {
+                solve: oldId,
+                ending: oldValid ? { outcome: "pass" } : { outcome: "fail", kind: "no-answer" },
+              },
+            },
+            {
+              at,
+              kind: "verdict",
+              data: {
+                solve: oldId,
+                task: version,
+                kind: oldValid ? "pass" : "fail",
+                ...(oldObj === undefined ? {} : { objective: oldObj }),
+              },
+            },
+            {
+              at,
+              kind: "solve.started",
+              data: {
+                solve: newId,
+                task: version,
+                harness: "h-new",
+                condition: idNew,
+                comparison: "g-mix",
+              },
+            },
+            { at, kind: "solve.finished", data: { solve: newId, ending: { outcome: "pass" } } },
+            {
+              at,
+              kind: "verdict",
+              data: {
+                solve: newId,
+                task: version,
+                kind: "pass",
+                objective: newObj,
+              },
+            },
+          ];
+        }),
+      ),
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-mix",
+          old: "h-old",
+          fresh: "h-new",
+          starter: "h-old",
+          setting: settingId(conditionOf("m0", "h-old")),
+          solves: 2,
+          versions: mixedVersions,
+          frontier: { of: mixedVersions, differences: [1000, 100, 100, 100] },
+          scored: { differences: [1000, 100, 100, 100], wins: 4, losses: 0, ties: 0, p: 0.0625 },
+          objective: { direction: "higher", scale: "unit" },
+          level: 0.1,
+          reading: "step",
+        },
+      },
+    ];
+    expect(
+      promotionTriggers(indexOf(mixedEvents))
+        .map((t) => `${t.name}: ${t.detail}`)
+        .join("\n"),
+    ).toContain("MARGINS INSIDE THE NOISE: g-mix won 3 of 3");
+
+    const lossOnlyVersions = ["v0", "v1", "v2", "v3", "v4", "v5", "o-loss"];
+    const lossOnlyEvents: LogEvent[] = [
+      ...lossOnlyVersions.flatMap((version): LogEvent[] => [
+        { at, kind: "task.proposed", data: { version, family: `fl-${version}` } },
+        { at, kind: "task.gate", data: { version, outcome: "passed", gate: 1 } },
+      ]),
+      {
+        at,
+        kind: COMPARISON_STARTED,
+        data: { session: "g-loss", old: "h-old", fresh: "h-new", starter: "h-old", tasks: lossOnlyVersions },
+      },
+      ...lossOnlyVersions.flatMap((version, idx): LogEvent[] =>
+        [0, 1].flatMap((rollout): LogEvent[] => {
+          const oldId = `lo-${String(idx)}-${String(rollout)}`;
+          const newId = `ln-${String(idx)}-${String(rollout)}`;
+          const cOld = conditionOf(version, "h-old");
+          const cNew = conditionOf(version, "h-new");
+          const idOld = conditionId(cOld);
+          const idNew = conditionId(cNew);
+          const isLoss = version === "o-loss";
+          return [
+            ...(rollout === 0
+              ? [
+                  { at, kind: CONDITION_RECORDED, data: { id: idOld, condition: requireJsonValue(cOld) } },
+                  { at, kind: CONDITION_RECORDED, data: { id: idNew, condition: requireJsonValue(cNew) } },
+                ]
+              : []),
+            {
+              at,
+              kind: "solve.started",
+              data: { solve: oldId, task: version, harness: "h-old", condition: idOld, comparison: "g-loss" },
+            },
+            {
+              at,
+              kind: "solve.finished",
+              data: {
+                solve: oldId,
+                ending: isLoss ? { outcome: "pass" } : { outcome: "fail", kind: "no-answer" },
+              },
+            },
+            {
+              at,
+              kind: "verdict",
+              data: {
+                solve: oldId,
+                task: version,
+                kind: isLoss ? "pass" : "fail",
+                ...(isLoss ? { objective: rollout === 0 ? 0.6 : 0.9 } : {}),
+              },
+            },
+            {
+              at,
+              kind: "solve.started",
+              data: { solve: newId, task: version, harness: "h-new", condition: idNew, comparison: "g-loss" },
+            },
+            { at, kind: "solve.finished", data: { solve: newId, ending: { outcome: "pass" } } },
+            {
+              at,
+              kind: "verdict",
+              data: { solve: newId, task: version, kind: "pass", objective: isLoss ? 0.65 : 1 },
+            },
+          ];
+        }),
+      ),
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session: "g-loss",
+          old: "h-old",
+          fresh: "h-new",
+          starter: "h-old",
+          setting: settingId(conditionOf("v0", "h-old")),
+          solves: 2,
+          versions: lossOnlyVersions,
+          frontier: { of: lossOnlyVersions, differences: [1000, 1000, 1000, 1000, 1000, 1000, -100] },
+          scored: {
+            differences: [1000, 1000, 1000, 1000, 1000, 1000, -100],
+            wins: 6,
+            losses: 1,
+            ties: 0,
+            p: 0.015625,
+          },
+          objective: { direction: "higher", scale: "unit" },
+          level: 0.02,
+          reading: "step",
+        },
+      },
+    ];
+    expect(
+      promotionTriggers(indexOf(lossOnlyEvents)).some(({ name }) => name === "MARGINS INSIDE THE NOISE"),
+    ).toBe(false);
   });
 });

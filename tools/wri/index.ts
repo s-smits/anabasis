@@ -6,7 +6,7 @@ import { DAY_MS } from "#src/meta/clock.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { basename, join } from "#src/meta/path.ts";
+import { basename, join, normalize } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural, textOr } from "#src/meta/text.ts";
@@ -72,11 +72,11 @@ function firstSentence(section: string): string | null {
   );
 }
 
-function campaignsOf(dir: string): string[] {
+function campaignLogsOf(dir: string): string[] {
   const json = textAt(join(dir, INVESTIGATION));
   const read = asRecord(json === null ? null : capturedJsonParse(json));
   const listed = [read?.logs, read?.peers].flatMap((e) => (Array.isArray(e) ? e : []));
-  return [...new Set([read?.log, ...listed].filter(isString).map(campaignName))];
+  return [...new Set([read?.log, ...listed].filter(isString).map(normalize))];
 }
 
 function counted(counts: Readonly<Record<string, number>> | null): string {
@@ -148,10 +148,12 @@ function entryOf(root: string, folder: string) {
       : constraint !== null && (vetting === null || vetWords.length > 0)
         ? "read whole"
         : "read in part";
+  const logs = campaignLogsOf(dir);
   return {
     folder,
     date: dateOf(folder),
-    campaigns: campaignsOf(dir),
+    campaigns: [...new Set(logs.map(campaignName))],
+    multiCampaign: logs.length > 1,
     summary,
     constraint,
     findings,
@@ -173,9 +175,10 @@ export function synthesesByCampaign(root: string): Map<string, SynthesisRef> {
     if (e.summary === null) {
       continue;
     }
+    const constraint = e.multiCampaign ? null : e.constraint;
     for (const c of e.campaigns) {
       if (!found.has(c)) {
-        found.set(c, { folder: e.folder, date: e.date, summary: e.summary, constraint: e.constraint });
+        found.set(c, { folder: e.folder, date: e.date, summary: e.summary, constraint });
       }
     }
   }

@@ -83,4 +83,34 @@ describe("the fold of one look", () => {
     );
     expect(lines.join("\n")).not.toContain("ready to pause");
   });
+
+  it("does not report a paused environment ending as resumed and formats quiet alerts from state.since", () => {
+    const before = lookedAt(row({ state: { kind: "live", kept: true } }));
+    const pausedAfterEnv = alertsOf(
+      before,
+      here(
+        row({
+          state: { kind: "stopped", pause: { at: "2026-10-15T11:55:00.000Z", why: "runs pause" } },
+          paused: true,
+          endings: ["environment"],
+          endingStands: true,
+        }),
+      ),
+    );
+    expect(pausedAfterEnv.lines.join("\n")).toContain("paused");
+    expect(pausedAfterEnv.lines.join("\n")).toContain("ended environment");
+    expect(pausedAfterEnv.lines.join("\n")).not.toContain("and went on");
+
+    const quietSince = Date.parse("2026-10-15T11:10:00.000Z");
+    const quietAlert = alertsOf(
+      before,
+      here(
+        row({
+          state: { kind: "quiet", kept: true, since: quietSince },
+          lastAt: "2026-10-15T11:59:00.000Z",
+        }),
+      ),
+    );
+    expect(quietAlert.lines.join("\n")).toContain("2026-10-15T11:10:00.000Z");
+  });
 });

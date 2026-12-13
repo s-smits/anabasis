@@ -109,6 +109,10 @@ const BARE_LIMIT =
   /\b(?:usage limit has been reached|rate[\s_-]+limit(?:ed|[\s_-]+(?:exceeded|reached|error))|too many requests)\b/iu;
 const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
 
+export function waitableProviderReason(text: string, now: Date): boolean {
+  return resetOf(text, now) !== null || (BARE_LIMIT.test(text) && !nonRetryableProvider(text));
+}
+
 function consecutiveBareWaits(log: string): number {
   let count = 0;
   for (const event of read(log).toReversed()) {
@@ -141,8 +145,19 @@ export async function waitOut(
   cause: unknown,
   wait?: (ms: number) => Promise<void>,
   now = new Date(),
-  kill?: AbortSignal,
+  scope?:
+    | AbortSignal
+    | {
+        readonly kill?: AbortSignal;
+        readonly solve?: string;
+        readonly referee?: string;
+        readonly exam?: string;
+      },
 ): Promise<boolean> {
+  const kill = scope instanceof AbortSignal ? scope : scope?.kill;
+  const solveId = scope instanceof AbortSignal ? undefined : scope?.solve;
+  const refereeId = scope instanceof AbortSignal ? undefined : scope?.referee;
+  const examId = scope instanceof AbortSignal ? undefined : scope?.exam;
   const text = errorMessage(cause);
   const reset = resetOf(text, now);
   const bare = reset === null && BARE_LIMIT.test(text) && !nonRetryableProvider(text);
@@ -161,6 +176,9 @@ export async function waitOut(
     until: until.toISOString(),
     ms,
     ...(bareMs === undefined ? {} : { estimated: true }),
+    ...keyIfDefined("solve", solveId),
+    ...keyIfDefined("referee", refereeId),
+    ...keyIfDefined("exam", examId),
   });
   await waiting(ms, kill, wait);
   return true;
@@ -168,12 +186,16 @@ export async function waitOut(
 
 export async function solve(request: SolveRequest, wait?: (ms: number) => Promise<void>): Promise<Ending> {
   for (let attempt = 1, reruns = 0; ; attempt++) {
-    const ending = await attemptSolve(request, `${request.id}-${String(attempt)}`);
+    const attemptId = `${request.id}-${String(attempt)}`;
+    const ending = await attemptSolve(request, attemptId);
     const solveSide = ending.outcome === "non-result" && !checkCouldNotRun(ending);
     if (!solveSide) return ending;
     if (
       ending.kind === "provider" &&
-      (await waitOut(request.log, ending.reason, wait, new Date(), request.kill))
+      (await waitOut(request.log, ending.reason, wait, new Date(), {
+        ...keyIfDefined("kill", request.kill),
+        solve: attemptId,
+      }))
     ) {
       if (request.kill?.aborted === true) return ending;
       continue;

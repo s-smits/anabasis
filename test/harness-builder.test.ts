@@ -35,6 +35,7 @@ import { packetOf, settleCommand } from "../tools/campaign/settle.ts";
 import { wordCommand } from "../tools/campaign/signal.ts";
 import { runAccept } from "../tools/eval/accept.ts";
 import { harnessesOf } from "../tools/runs/registry.ts";
+import { nextRun, writeReceipt } from "../tools/runs/receipt.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
 import {
   type FixtureTask,
@@ -1272,5 +1273,46 @@ describe("a comparison's packet for a person", () => {
     expect(sawLockAtDraft).toBe(true);
     expect(secondError).toMatch(/already held by another live harness-builder process/u);
     expect(of(raceName, OPENED)).toHaveLength(1);
+  });
+
+  it("refuses under campaign.lock when ANA_EXPECTED_LAUNCH sees a reached pause or newer launch", async () => {
+    const guarded = `${STEM}-expected-launch`;
+    const log = join(REPO, ".ana", "d2", guarded, LOG_FILE);
+    const flags = [...seeded(guarded, SMALL), "--moves", "1"];
+    append(log, "campaign.word", { word: "pause", after: "ablation", why: "--ablation (4 comparisons)" });
+    const beforeCount = read(log).length;
+    const prevExpected = runtimeProcess.env.ANA_EXPECTED_LAUNCH;
+    const prevAfterMove = runtimeProcess.env.ANA_AFTER_MOVE;
+    runtimeProcess.env.ANA_EXPECTED_LAUNCH = "";
+    delete runtimeProcess.env.ANA_AFTER_MOVE;
+    try {
+      const outcome = await harnessBuilder(flags, { seated: answering([], GRADED_SMALL) });
+      expect(outcome).toMatchObject({ move: "end", ending: "stop", code: "superseded" });
+      expect(read(log)).toHaveLength(beforeCount);
+
+      const newer = `${STEM}-newer-launch`;
+      const newerLog = join(REPO, ".ana", "d2", newer, LOG_FILE);
+      const newerFlags = [...seeded(newer, SMALL), "--moves", "1"];
+      writeReceipt(newerLog, nextRun(newerLog), {
+        at: "2026-12-14T00:00:00.000Z",
+        pid: runtimeProcess.pid,
+        flags: newerFlags,
+        envFile: null,
+        commit: "a".repeat(40),
+        dirty: false,
+        load: 0,
+        cores: 1,
+      });
+      const newerBefore = read(newerLog).length;
+      runtimeProcess.env.ANA_EXPECTED_LAUNCH = "2026-12-13T23:00:00.000Z";
+      const newerOutcome = await harnessBuilder(newerFlags, { seated: answering([], GRADED_SMALL) });
+      expect(newerOutcome).toMatchObject({ move: "end", ending: "stop", code: "superseded" });
+      expect(read(newerLog)).toHaveLength(newerBefore);
+    } finally {
+      if (prevExpected === undefined) delete runtimeProcess.env.ANA_EXPECTED_LAUNCH;
+      else runtimeProcess.env.ANA_EXPECTED_LAUNCH = prevExpected;
+      if (prevAfterMove === undefined) delete runtimeProcess.env.ANA_AFTER_MOVE;
+      else runtimeProcess.env.ANA_AFTER_MOVE = prevAfterMove;
+    }
   });
 });

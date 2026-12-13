@@ -1,9 +1,9 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { AGENT_ROLES } from "#src/campaign/opening.ts";
-import { pauseSince } from "#src/campaign/signal.ts";
-import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { endingOf } from "#src/kernel/reports.ts";
+import { pauseWaitMs, pendingSignals, reachedPausesSince } from "#src/campaign/signal.ts";
+import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { effectiveEndedOf } from "#src/kernel/reports.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import {
   existsSync,
@@ -27,6 +27,9 @@ import { hasText } from "#src/meta/text.ts";
 import { toolchainPathDirs } from "#src/sandbox/policy.ts";
 import { flagOf, HERE, keepers, ownArgs, processes, remember, runs, SEAT, writers } from "./registry.ts";
 import type { Run, Running } from "./registry.ts";
+import { standingWait, type Wait } from "./wait-fold.ts";
+
+export { effectiveEndedOf } from "#src/kernel/reports.ts";
 
 interface Asked {
   readonly holds: readonly string[];
@@ -263,6 +266,7 @@ interface Observation {
 export interface Life {
   readonly writing: boolean;
   readonly kept: boolean;
+  readonly afterMove?: boolean;
 }
 
 export interface Live {
@@ -272,14 +276,9 @@ export interface Live {
   readonly unwritten?: true;
 }
 
-interface Wait {
-  readonly for: string;
-  readonly until: number;
-}
-
 export type RunState =
   | { readonly kind: "live"; readonly kept: boolean }
-  | { readonly kind: "waiting"; readonly kept: boolean; readonly wait: Wait }
+  | { readonly kind: "waiting"; readonly kept: boolean; readonly wait: Wait; readonly draining?: true }
   | { readonly kind: "quiet"; readonly kept: boolean; readonly since: number }
   | { readonly kind: "kept"; readonly ending?: typeof GOES_ON }
   | { readonly kind: "ended"; readonly ending: string }
@@ -291,7 +290,6 @@ export const ANTIGRAVITY = "antigravity";
 
 const OBSERVATION = "observation.json";
 const QUIET_MS = 20 * 60_000;
-const WAIT_BOUND_MS = 60 * 60_000;
 const SEAT_OPTIONS = Object.fromEntries(
   [...AGENT_ROLES, "solver"].map((name) => [name, { type: "string" as const }]),
 );
@@ -340,18 +338,57 @@ export const stillRunning = (run: Run, running: readonly Running[]): boolean => 
   return writing || kept;
 };
 
-function waitOf({ at, kind, data }: LogEvent): Wait | null {
-  if (kind !== "campaign.waited" || !isString(data.for)) return null;
-  const until = isString(data.until)
-    ? Date.parse(data.until)
-    : Date.parse(at) + (isNumber(data.ms) ? data.ms : WAIT_BOUND_MS);
-  return { for: data.for, until };
+const DEFAULT_WALL_SECONDS = 1800;
+
+const RESUMED_PHASE_KINDS = new Set(["build.started", "exam.started", "comparison.started", "draft.started"]);
+
+export function activePauseSince(
+  events: readonly LogEvent[],
+  launched: number,
+  now: number,
+  writing = false,
+) {
+  const minutes = eventsOf(events, "campaign.setting").at(-1)?.event.data.minutes;
+  const wallSeconds = isNumber(minutes) && minutes > 0 ? minutes * 60 : DEFAULT_WALL_SECONDS;
+  const windowMs = pauseWaitMs(wallSeconds) + 60_000;
+  const hasStop = pendingSignals(events).some(({ kind }) => kind === "stop");
+  for (const found of reachedPausesSince(events, launched)) {
+    if (found.bounded) {
+      if (hasStop) continue;
+      const resumed = events.some(
+        ({ kind }, index) => index >= launched && index > found.reachedIndex && RESUMED_PHASE_KINDS.has(kind),
+      );
+      if (!resumed) return found;
+      continue;
+    }
+    if (now - found.reached < windowMs) return found;
+    if (writing) continue;
+    const expiry = found.reached + windowMs;
+    const newerWork = events
+      .slice(launched)
+      .some(
+        ({ kind, at }) =>
+          kind !== "campaign.word" &&
+          kind !== "campaign.ended" &&
+          !TRACE_KINDS.has(kind) &&
+          Date.parse(at) >= expiry,
+      );
+    if (!newerWork) return found;
+  }
+  return null;
 }
 
-export function stateOf(events: readonly LogEvent[], life: Life, now: number, launched = 0): RunState {
+export function stateOf(
+  events: readonly LogEvent[],
+  life: Life,
+  now: number,
+  launched = 0,
+  launchedAt?: number,
+): RunState {
+  const reached = activePauseSince(events, launched, now, life.writing || life.afterMove === true);
   if (!life.writing) {
-    const ending = endingOf(events);
-    const pause = ending === null ? pauseSince(events, launched) : undefined;
+    const ending = effectiveEndedOf(events)?.ending ?? null;
+    const pause = ending === null || ending === GOES_ON ? reached?.event : undefined;
     if (pause !== undefined) {
       return {
         kind: "stopped",
@@ -362,32 +399,73 @@ export function stateOf(events: readonly LogEvent[], life: Life, now: number, la
     if (life.kept && ending === null) return { kind: "kept" };
     return ending === null ? { kind: "stopped" } : { kind: "ended", ending };
   }
-  const ends = events.slice(launched).flatMap((event) => waitOf(event)?.until ?? []);
-  const at = events.findLastIndex(
-    ({ kind, data }) => !kind.endsWith(".call") && !(kind.endsWith(".turn") && data.stopReason === "error"),
-  );
-  const standing = at >= launched ? events[at] : undefined;
-  const wait = standing === undefined ? null : waitOf(standing);
-  if (wait !== null && wait.until > now) return { kind: "waiting", kept: life.kept, wait };
-  const since = Math.max(Date.parse(events.at(-1)?.at ?? ""), ...ends);
+  const launchEvents = events.slice(launched);
+  const standing = standingWait(launchEvents);
+  const wait = standing?.wait ?? null;
+  const drainingPause = reached?.bounded === true && reached.immediate !== true;
+  const waitDuringBoundedPause = drainingPause && standing !== null;
+  if ((reached === null || waitDuringBoundedPause) && wait !== null && wait.until > now) {
+    return {
+      kind: "waiting",
+      kept: life.kept,
+      wait,
+      ...(waitDuringBoundedPause ? { draining: true as const } : {}),
+    };
+  }
+  const lastActivity = launchEvents.findLast(({ kind }) => kind !== "campaign.word");
+  const activityAt =
+    lastActivity !== undefined
+      ? Date.parse(lastActivity.at)
+      : (launchedAt ?? Date.parse(launchEvents.at(-1)?.at ?? ""));
+  const waitGrace =
+    wait === null
+      ? []
+      : [
+          reached !== null && !waitDuringBoundedPause
+            ? reached.reached
+            : wait.until <= now
+              ? wait.until
+              : Number.NaN,
+        ].filter(Number.isFinite);
+  const since = Math.max(activityAt, ...waitGrace);
   return now - since > QUIET_MS
     ? { kind: "quiet", kept: life.kept, since }
     : { kind: "live", kept: life.kept };
 }
 
-export function launchedIn(run: Run, events: readonly LogEvent[]): number {
-  const kept = lastLaunch(run.path);
-  const at =
-    kept === undefined ? 0 : events.findIndex((event) => Date.parse(event.at) >= Date.parse(kept.at));
-  return at === -1 ? events.length : at;
+function readLaunchSnapshot(
+  log: string,
+  events: readonly LogEvent[],
+): { readonly index: number; readonly at: number | undefined } {
+  const kept = lastLaunch(log);
+  if (kept === undefined) return { index: 0, at: undefined };
+  const parsed = parseReceiptTimestamp(kept.at);
+  if (parsed === null) return { index: 0, at: undefined };
+  const at = events.findIndex((event) => Date.parse(event.at) >= parsed);
+  return { index: at === -1 ? events.length : at, at: parsed };
 }
+
+export const launchIndexOf = (log: string, events: readonly LogEvent[]): number =>
+  readLaunchSnapshot(log, events).index;
+
+export const launchOf = (
+  run: Run,
+  events: readonly LogEvent[],
+): { readonly index: number; readonly at: number | undefined } => readLaunchSnapshot(run.path, events);
+
+export const launchedIn = (run: Run, events: readonly LogEvent[]): number => launchOf(run, events).index;
 
 export const runState = (
   run: Run,
   events: readonly LogEvent[],
   running: readonly Running[],
   now = Date.now(),
-): RunState => stateOf(events, lifeOf(run, running), now, launchedIn(run, events));
+  afterMove = false,
+): RunState => {
+  const { index, at } = launchOf(run, events);
+  const life = lifeOf(run, running);
+  return stateOf(events, afterMove ? { ...life, afterMove: true } : life, now, index, at);
+};
 
 export async function runReason(run: Run, state: RunState): Promise<string[]> {
   if (state.kind === "waiting") {

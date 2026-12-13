@@ -23,7 +23,14 @@ import { asError, errorMessage } from "#src/meta/runtime-values.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { runAccept } from "../eval/accept.ts";
 import { runDraft } from "../eval/draft.ts";
-import { hostPython, nextRun, writeReceipt } from "../runs/receipt.ts";
+import {
+  activePauseSince,
+  hostPython,
+  lastLaunch,
+  launchIndexOf,
+  nextRun,
+  writeReceipt,
+} from "../runs/receipt.ts";
 import { standing } from "../runs/registry.ts";
 import {
   type AskedSetting,
@@ -439,6 +446,23 @@ function forkFlagsOf(
 
 const DEFAULT_SEATS: Seats = { seated: solved };
 
+function launchSupersededAction(name: string, log: string): ScheduledAction | null {
+  const expectedLaunch = runtimeProcess.env.ANA_EXPECTED_LAUNCH;
+  if (expectedLaunch === undefined) return null;
+  const currentLaunch = lastLaunch(log)?.at ?? "";
+  const currentEvents = existsSync(log) ? read(log) : [];
+  const launched = launchIndexOf(log, currentEvents);
+  if (
+    currentLaunch === expectedLaunch &&
+    activePauseSince(currentEvents, launched, Date.now(), runtimeProcess.env.ANA_AFTER_MOVE === "1") === null
+  ) {
+    return null;
+  }
+  const why = "launch superseded by newer run or active pause";
+  console.log(`${name}: ${why}; leaving stopped`);
+  return { move: "end", ending: "stop", why, code: "superseded" };
+}
+
 export async function harnessBuilder(
   args: readonly string[],
   seats: Seats = DEFAULT_SEATS,
@@ -453,6 +477,8 @@ export async function harnessBuilder(
     const preview = opened(log, { ...given, "dry-run": true }, paid);
     let pendingFork = forkFlagsOf(log, preview, given, most, seats);
     lockNow();
+    const superseded = given["dry-run"] ? null : launchSupersededAction(name, log);
+    if (superseded !== null) return superseded;
     const setting = settingOf(log, given);
     let opening = await served(opened(log, given, paid), paid, given.solver);
     const began = read(log).length;

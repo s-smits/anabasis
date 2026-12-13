@@ -152,10 +152,16 @@ export function gated(
   };
 }
 
-export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
+export async function waitCrashed(
+  log: string,
+  host: Host = HOST,
+  scope?: { readonly exam?: string },
+): Promise<void> {
   const events = read(log, CALL_KINDS);
   const { count, crash } = crashedRun(events);
-  if ((await waitOut(log, crash, host.sleep)) || crash === null || !NETWORK.test(crash)) return;
+  if ((await waitOut(log, crash, host.sleep, new Date(), scope)) || crash === null || !NETWORK.test(crash)) {
+    return;
+  }
   if (count === 0 || count >= CRASHES_IN_A_ROW) return;
   const ended = events.findLastIndex(
     ({ kind }) => kind === "exam.finished" || kind === "build.finished" || kind === "draft.finished",
@@ -165,7 +171,7 @@ export async function waitCrashed(log: string, host: Host = HOST): Promise<void>
   console.log(
     `the network failed the last session: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,
   );
-  append(log, WAITED, { for: "network", ms });
+  append(log, WAITED, { for: "network", ms, ...keyIfDefined("exam", scope?.exam) });
   await waiting(ms, undefined, host.sleep);
 }
 

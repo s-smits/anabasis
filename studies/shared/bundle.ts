@@ -2,7 +2,7 @@ import { copyHarness, writeProgramsControl } from "#src/builder/store.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { latestBuilt, promoted } from "#src/kernel/reports.ts";
+import { endingOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { existsSync, lstatSync, mkdirSync, renameSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -75,8 +75,7 @@ export async function placeHarness(dir: string, source: "base" | "starter" | Sou
   }
   const log = await logAcross(source.campaign);
   const events = read(log);
-  const last = events.at(-1);
-  const ending = last?.kind === "campaign.ended" && isString(last.data.ending) ? last.data.ending : null;
+  const ending = endingOf(events);
   if (ending === null && (target === PROMOTED || target === "latest")) {
     throw new Error(
       `${source.campaign} has not ended, so its ${target} harness may still move: name it by digest or letter`,

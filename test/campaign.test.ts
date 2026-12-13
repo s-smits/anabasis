@@ -3,7 +3,7 @@ import { append, read } from "../src/kernel/log.ts";
 import { latestBuilt, MAX_STALLED_ROUNDS, promoted } from "../src/kernel/reports.ts";
 import { sizeLines } from "../src/kernel/size.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
-import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
+import { GUIDE_FILE, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft, layOutPack } from "./helpers/fixture-pack.ts";
 import {
   cpSync,
@@ -30,6 +30,7 @@ import {
   LIMITS,
   openCampaign,
   resolveCheckpoint,
+  settingAsked,
   starter,
   treeFault,
 } from "../tools/campaign/campaign.ts";
@@ -43,8 +44,14 @@ import {
   COMPARISON_OPTIONS,
   packaged,
   refereeNamed,
+  runCheckpoint,
   SESSION_OPTIONS,
 } from "../tools/campaign/round.ts";
+import { scoredSet, SCREEN_TASKS } from "../src/campaign/round.ts";
+import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { contractHash } from "../src/kernel/contract.ts";
+import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { condition as testCondition } from "./helpers/examiner-seat.ts";
 import { sessionCommand } from "../tools/campaign/session.ts";
 
 const REPO = resolve(import.meta.dir, "..");
@@ -54,6 +61,7 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-campaign-")));
 const ARGS = { name: NAME };
 const SERVED = "claude/claude-opus-5-5";
 const FRESH = `${NAME}-fresh`;
+const STARTER_DRAW = `${NAME}-starter-draw`;
 const PROVEN = `${NAME}-proven`;
 const UNPROVEN = `${NAME}-unproven`;
 const UNRECORDED = `${NAME}-unrecorded`;
@@ -89,7 +97,7 @@ const rehearsal =
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
-  for (const name of [NAME, FRESH, PROVEN, UNPROVEN, UNRECORDED]) {
+  for (const name of [NAME, FRESH, STARTER_DRAW, PROVEN, UNPROVEN, UNRECORDED]) {
     rmSync(folderOf(name), { recursive: true, force: true });
   }
 });
@@ -593,6 +601,180 @@ describe("the judged comparison's reserve", () => {
           true,
         ]);
       }
+    }
+  });
+
+  it("preregisters 15-task poweredFloor prefix with aligned cap on wholly-fresh unjudged starter reads and keeps 20 on candidates", async () => {
+    const twenty = fixtureTasks(20).map((task, i) => ({ ...task, family: `fam-${String(i % 5)}` }));
+    layOutPack(folderOf(STARTER_DRAW), twenty, 0);
+    const campaign = await openCampaign({ name: STARTER_DRAW });
+    const baseStarter = await starter(campaign);
+    const makeHarness = async (note: string) => {
+      const dir = mkdtempSync(join(root, "harness-"));
+      cpSync(baseStarter.dir, dir, { recursive: true });
+      writeFileSync(join(dir, "agent", GUIDE_FILE), `${note}\n`);
+      const kept = await openHarness(dir);
+      cpSync(dir, join(campaign.states, kept.digest), { recursive: true });
+      return kept;
+    };
+    const h1 = await makeHarness("candidate one");
+    const h2 = await makeHarness("candidate two");
+    append(campaign.log, "campaign.opened", { patience: 2 });
+    append(campaign.log, "checker.read", {
+      contract: contractHash(campaign.contract),
+      checks: "k",
+      faults: [],
+    });
+    append(campaign.log, "contract.frozen", { contract: contractHash(campaign.contract), checks: "k" });
+    append(campaign.log, "solve.started", {
+      solve: "prior-bill",
+      task: "prior",
+      harness: baseStarter.digest,
+      condition: "c-prior",
+    });
+    append(campaign.log, "solve.finished", {
+      solve: "prior-bill",
+      ending: { outcome: "pass" },
+      billed: 1,
+    });
+    append(campaign.log, "harness.promoted", { harness: h1.digest, from: baseStarter.digest });
+    for (const task of twenty) {
+      const version = taskVersion(campaign.pack(task));
+      append(campaign.log, "task.proposed", { version, family: task.family, taskId: task.taskId });
+      append(campaign.log, "task.gate", { version, outcome: "passed", gate: 1 });
+    }
+    const expectedStarter = scoredSet(read(campaign.log), 15, contractHash(campaign.contract)).tasks;
+    expect(expectedStarter).toHaveLength(15);
+    let solveSeq = 0;
+    const sampleCond = testCondition(expectedStarter[0] ?? "", baseStarter.digest);
+    const condSetting = settingId(sampleCond);
+    const seated: NonNullable<Parameters<typeof runCheckpoint>[0]["seated"]> = () => ({
+      paid: true,
+      builder: null,
+      setting: condSetting,
+      solve: (pkg, harness, _signal, comparison) => {
+        solveSeq += 1;
+        const solve = `sv-${String(solveSeq)}`;
+        const version = taskVersion(pkg);
+        const condObj = testCondition(version, harness.digest);
+        const cond = conditionId(condObj);
+        append(campaign.log, "condition.recorded", { id: cond, condition: requireJsonValue(condObj) });
+        append(campaign.log, "solve.started", {
+          solve,
+          task: version,
+          harness: harness.digest,
+          condition: cond,
+          comparison: comparison ?? null,
+        });
+        const ending = { outcome: "pass" as const };
+        append(campaign.log, "solve.finished", { solve, ending, billed: 0.1, turns: 1 });
+        append(campaign.log, "verdict", {
+          solve,
+          task: version,
+          harness: harness.digest,
+          valid: true,
+          checker: { checks: {} },
+        });
+        return Promise.resolve({ solve, ending });
+      },
+    });
+    const setting = settingAsked({ target: "20", solves: "2" }, null);
+    const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await expect(
+        runCheckpoint({
+          campaign,
+          setting,
+          cap: { dollars: 59, reserve: 1 },
+          id: "g-short",
+          reference: h1.digest,
+          fresh: baseStarter.digest,
+          level: 0.02,
+          defects: 3,
+          reviewer: { model: SERVED, effort: "medium" },
+          seated,
+        }),
+      ).rejects.toThrow("budget cap");
+      const starterReport = await runCheckpoint({
+        campaign,
+        setting,
+        cap: { dollars: 65, reserve: 1 },
+        id: "g-starter",
+        reference: h1.digest,
+        fresh: baseStarter.digest,
+        level: 0.02,
+        defects: 3,
+        reviewer: { model: SERVED, effort: "medium" },
+        seated,
+      });
+      expect(starterReport.versions).toHaveLength(15);
+      const starterStart = read(campaign.log).find(
+        ({ kind, data }) => kind === "comparison.started" && data.session === "g-starter",
+      )?.data;
+      expect(starterStart?.tasks).toEqual(expectedStarter);
+      expect(starterStart?.screen).toBeUndefined();
+
+      const manualStarter = await runCheckpoint({
+        campaign,
+        setting,
+        cap: { dollars: 85, reserve: 1 },
+        id: "g-manual-starter",
+        reference: h1.digest,
+        fresh: baseStarter.digest,
+        level: 0.02,
+        defects: 3,
+        reviewer: { model: SERVED, effort: "medium" },
+        seated,
+      });
+      expect(manualStarter.versions).toHaveLength(20);
+      const manualStart = read(campaign.log).find(
+        ({ kind, data }) => kind === "comparison.started" && data.session === "g-manual-starter",
+      )?.data;
+      expect(manualStart?.screen).toBeUndefined();
+
+      const candReport = await runCheckpoint({
+        campaign,
+        setting,
+        cap: { dollars: 85, reserve: 1 },
+        id: "g-cand",
+        reference: h1.digest,
+        fresh: h2.digest,
+        level: 0.02,
+        defects: 3,
+        reviewer: { model: SERVED, effort: "medium" },
+        seated,
+      });
+      expect(candReport.versions).toHaveLength(20);
+      const candStart = read(campaign.log).find(
+        ({ kind, data }) => kind === "comparison.started" && data.session === "g-cand",
+      )?.data;
+      expect(candStart?.tasks).toHaveLength(20);
+      expect(candStart?.screen).toBe(SCREEN_TASKS);
+
+      append(campaign.log, "harness.promoted", { harness: h2.digest, from: h1.digest });
+      append(campaign.log, "comparison.started", {
+        session: "g-resumed-bad",
+        old: h2.digest,
+        fresh: baseStarter.digest,
+        starter: baseStarter.digest,
+        tasks: expectedStarter,
+      });
+      await expect(
+        runCheckpoint({
+          campaign,
+          setting,
+          cap: { dollars: 85, reserve: 1 },
+          id: "g-resumed-bad",
+          reference: h2.digest,
+          fresh: baseStarter.digest,
+          level: -0.01,
+          defects: 3,
+          reviewer: { model: SERVED, effort: "medium" },
+          seated,
+        }),
+      ).rejects.toThrow("level lies between 0 and 1");
+    } finally {
+      logSpy.mockRestore();
     }
   });
 });

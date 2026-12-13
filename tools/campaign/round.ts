@@ -4,6 +4,7 @@ import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
 import { predicted, type Report } from "#src/campaign/comparison.ts";
 import type { AgentConfig } from "#src/campaign/opening.ts";
+import { starterTarget } from "#src/campaign/climb.ts";
 import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
 import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
 import { type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
@@ -23,7 +24,7 @@ import {
 import { codeObjective, type Contract, contractHash, hasJudge } from "#src/kernel/contract.ts";
 import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
-import { type Cap, capHolds } from "#src/kernel/reports.ts";
+import { type Cap, capHolds, referenceOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { readBrief } from "#src/kernel/verify.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
@@ -236,18 +237,23 @@ export async function runCheckpoint(input: {
     assertKnownReviewer(judges.reviewer);
   }
   const starterKept = await starter(campaign);
-  const drawn = scoredSet(read(campaign.log, TRACE_KINDS), setting.target, contractHash(campaign.contract));
+  const trace = read(campaign.log, TRACE_KINDS);
+  const judged = hasJudge(campaign.contract.objective);
+  const isStarterRead = candidate.digest === starterKept.digest;
+  const effectiveTarget =
+    isStarterRead && old.digest === referenceOf(trace)
+      ? starterTarget(trace, input.level, setting.target, judged)
+      : setting.target;
+  const { tasks } = scoredSet(trace, effectiveTarget, contractHash(campaign.contract));
   const screen =
-    candidate.digest !== starterKept.digest && drawn.tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2
-      ? SCREEN_TASKS
-      : undefined;
+    !isStarterRead && tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2 ? SCREEN_TASKS : undefined;
   const request: CheckpointRequest = {
     log: campaign.log,
     id,
     old,
     fresh: candidate,
     starter: starterKept,
-    ...drawn,
+    tasks,
     solves: setting.solves,
     level: input.level,
     objective: objectiveNamed(campaign),
@@ -269,7 +275,7 @@ export async function runCheckpoint(input: {
   const notes = admitComparison(campaign.log, {
     id,
     wanted: {
-      target: setting.target,
+      target: effectiveTarget,
       solves: setting.solves,
       level: input.level,
       builds: false,

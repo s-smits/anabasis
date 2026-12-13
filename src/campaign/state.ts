@@ -1,13 +1,16 @@
+import { draftOf } from "../examiner/draft.ts";
+import { hasJudge } from "../kernel/contract.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { INTERRUPTED, lastReports, latestBuilt, referenceOf } from "../kernel/reports.ts";
 import { isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { type CompareRequest, refusals, supplyOf } from "./admission.ts";
+import { starterTarget } from "./climb.ts";
 
 export interface Plan {
   readonly patience: number;
   readonly unprepared: boolean;
   readonly practice: number | null;
-  readonly wanted: Pick<CompareRequest, "target" | "level" | "solves">;
+  readonly wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged">;
   readonly pastStop: string | null;
   readonly prompted: boolean;
   readonly admits: readonly string[];
@@ -106,8 +109,9 @@ export function crashedRun(events: readonly LogEvent[]) {
   };
 }
 
-export const compareRequestOf = (plan: Plan) => ({
+export const compareRequestOf = (plan: Plan, target = plan.wanted.target) => ({
   ...plan.wanted,
+  target,
   cap: plan.left,
   pastStop: plan.pastStop ?? undefined,
 });
@@ -125,11 +129,15 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     last?.fresh === starter && last.old === reference && starter !== reference ? last : undefined;
   const pair = reports.findLast(({ fresh, old }) => fresh === waiting && old === reference);
   const read = waiting === null ? starterComparison : pair;
+  const judged = plan.wanted.judged ?? hasJudge(draftOf(events)?.objective);
+  const target = starterTarget(events, plan.wanted.level, plan.wanted.target, judged);
   return {
     events,
     plan,
     supply,
-    refused: new Set<string>(refusals(supply, compareRequestOf(plan)).map(({ code }) => code)),
+    refused: new Set<string>(
+      refusals(supply, { ...compareRequestOf(plan, target), judged }).map(({ code }) => code),
+    ),
     all,
     reports,
     reference,

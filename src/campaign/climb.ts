@@ -15,6 +15,7 @@ import { OPENING, writersOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { type ComparisonReport, lastReports, pairsReported } from "../kernel/reports.ts";
 import { heldAtGate } from "../kernel/task.ts";
+import { poweredFloor } from "../kernel/size.ts";
 import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keysIf } from "../meta/optional-key.ts";
@@ -144,6 +145,16 @@ export function starterAction(last: Epoch | undefined): "check" | "revert" | nul
 
 export const needsStarterCheck = (events: readonly LogEvent[]) =>
   starterAction(epochsOf(events).at(-1)) === "check";
+
+export function starterTarget(
+  events: readonly LogEvent[],
+  level: number,
+  target: number,
+  judged: boolean,
+): number {
+  if (judged || !(level > 0 && level < 1) || !needsStarterCheck(events)) return target;
+  return Math.min(target, poweredFloor(level, target));
+}
 
 function epochsWithReports(
   events: readonly LogEvent[],

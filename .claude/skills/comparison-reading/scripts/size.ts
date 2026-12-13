@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { refusals, supplyOf } from "#src/campaign/admission.ts";
-import { tasksByEpoch } from "#src/campaign/climb.ts";
+import { starterTarget, tasksByEpoch } from "#src/campaign/climb.ts";
 import { scoredSet } from "#src/campaign/round.ts";
 import { compareRequestOf } from "#src/campaign/state.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
@@ -43,8 +43,13 @@ export function drawLines(
   values: { target?: number; level?: number } = {},
 ): string[] {
   const plan = planOn(events);
-  const target = values.target ?? plan.wanted.target;
   const level = values.level ?? plan.wanted.level;
+  const target = starterTarget(
+    events,
+    level,
+    values.target ?? plan.wanted.target,
+    plan.wanted.judged === true,
+  );
   const contract = frozenChecker(events)?.contract ?? "";
   const pool = poolOf(events);
   const { tasks } = scoredSet(events, target, contract);
@@ -62,7 +67,7 @@ export function drawLines(
     largest === undefined
       ? `${taskLabel}, none of which names a family`
       : `${taskLabel} in ${String(sizes.length)} ${sizes.length === 1 ? "family" : "families"}, the largest ${String(largest)}${unnamed === 0 ? "" : `, and ${String(unnamed)} that name none`}`;
-  const refused = refusals(supplyOf(events), { ...compareRequestOf(plan), target, level });
+  const refused = refusals(supplyOf(events), { ...compareRequestOf(plan, target), level });
   return [
     `held-out pool: ${String(pool.frontier.length)} frontier`,
     `next comparison at target ${String(target)}: ${plural(tasks.length, "frontier task")}`,

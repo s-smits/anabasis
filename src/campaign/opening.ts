@@ -1,3 +1,5 @@
+import { draftOf } from "../examiner/draft.ts";
+import { hasJudge } from "../kernel/contract.ts";
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
@@ -128,6 +130,7 @@ export function planOf(
       target: isNumber(named) ? named : (beside.target ?? SIZE.tasks),
       level: beside.level,
       solves: isNumber(recorded?.solves) ? recorded.solves : SIZE.solves,
+      ...keyIfDefined("judged", hasJudge(draftOf(events)?.objective) ? true : undefined),
     },
     left: budgetLeft(events, opening),
     prompted: opening?.prompt !== null && opening?.prompt !== undefined,

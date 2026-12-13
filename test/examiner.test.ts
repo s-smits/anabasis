@@ -1268,6 +1268,32 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[4]).toContain("The previous ask ended; any further work waits for the next ask.");
+
+    const keep = join(dirname(s.log), "examiner-home");
+    const outsideDir = join(dirname(s.log), "outside-tasks");
+    mkdirSync(keep, { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+    symlinkSync(outsideDir, join(keep, "tasks"));
+    const draftJson = JSON.stringify({ tasks: [instance(2)] });
+    const withHome = seat("write", [
+      bash(`cat <<'EOF' > tasks/pending.json\n${draftJson}\nEOF`),
+      fauxAssistantMessage([fauxToolCall(PROPOSE, { from_file: "tasks/pending.json" })], {
+        stopReason: "toolUse",
+      }),
+      finish,
+    ]);
+    const homeCompacted = withFirstTurnCompaction(withHome.request.models());
+    const homeExamined = await examine(
+      { ...withHome.request, id: "x-compact", wanted: 2, models: () => homeCompacted },
+      { ...WALL, keep },
+    );
+    expect(homeExamined.held).toHaveLength(1);
+    expect(readdirSync(outsideDir)).toEqual([]);
+    const homeTexts = withHome.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
+    expect(homeTexts[0]).toContain(cue);
+    expect(homeTexts[0]).toContain("## Frozen Contract");
+    expect(homeTexts[1]).toContain("held out.");
+    expect(readFileSync(join(keep, "opening.md"), "utf8")).toContain("## Frozen Contract");
   });
 
   it("skips trailing calls in a multi-tool turn when rest closes the conversation", async () => {

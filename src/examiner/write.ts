@@ -12,7 +12,7 @@ import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } fro
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
 import { formatFailureDetails, formatScores, objectiveOf, scoresOf } from "../kernel/verify.ts";
 import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
-import { mkdirSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
+import { lstatSync, mkdirSync, replaceFile, rmSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
@@ -475,6 +475,49 @@ function admittedDrafts(events: readonly LogEvent[]): Task[] {
   );
 }
 
+function syncExamHome(
+  home: string | undefined,
+  asked: Terms,
+  events: readonly LogEvent[],
+  state: {
+    readonly history: ReturnType<typeof taskHistory>;
+    readonly opening: string;
+    readonly hostTasks: Set<string>;
+  },
+): void {
+  if (home === undefined) return;
+  replaceFile(join(home, "metrics.json"), `${capturedJsonStringify(state.history.metrics, null, 2)}\n`);
+  replaceFile(join(home, "reviews.json"), `${capturedJsonStringify(reviewsOf(events), null, 2)}\n`);
+  replaceFile(join(home, "opening.md"), `${state.opening}\n`);
+  const tasksDir = join(home, "tasks");
+  let stat: ReturnType<typeof lstatSync> | null;
+  try {
+    stat = lstatSync(tasksDir);
+  } catch {
+    stat = null;
+  }
+  if (stat !== null && !stat.isDirectory()) rmSync(tasksDir, { force: true });
+  mkdirSync(tasksDir, { recursive: true });
+  const allTasks = new Map(
+    [...asked.tasks, ...writtenTasks(events)].map((task) => [task.taskId, task] as const),
+  );
+  const current = new Set<string>();
+  for (const { taskId, family, publicInput, hidden } of allTasks.values()) {
+    if (!isSafePathSegment(taskId)) continue;
+    const name = `${taskId}.json`;
+    current.add(name);
+    replaceFile(
+      join(tasksDir, name),
+      `${capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2)}\n`,
+    );
+  }
+  for (const name of state.hostTasks) {
+    if (!current.has(name)) rmSync(join(tasksDir, name), { force: true });
+  }
+  state.hostTasks.clear();
+  for (const name of current) state.hostTasks.add(name);
+}
+
 export function writing(
   request: Terms,
   runtime: Pick<ExaminerRuntime, "pinned"> | undefined,
@@ -482,30 +525,7 @@ export function writing(
 ) {
   const { verify } = request;
   const before = read(request.log, OPENING_KINDS);
-  const syncHome = (
-    asked: Terms,
-    events: readonly LogEvent[],
-    history: ReturnType<typeof taskHistory>,
-    opening: string,
-  ) => {
-    if (home === undefined) return;
-    replaceFile(join(home, "metrics.json"), `${capturedJsonStringify(history.metrics, null, 2)}\n`);
-    replaceFile(join(home, "reviews.json"), `${capturedJsonStringify(reviewsOf(events), null, 2)}\n`);
-    replaceFile(join(home, "opening.md"), `${opening}\n`);
-    const tasksDir = join(home, "tasks");
-    rmSync(tasksDir, { recursive: true, force: true });
-    mkdirSync(tasksDir, { recursive: true });
-    const allTasks = new Map(
-      [...asked.tasks, ...writtenTasks(events)].map((task) => [task.taskId, task] as const),
-    );
-    for (const { taskId, family, publicInput, hidden } of allTasks.values()) {
-      if (!isSafePathSegment(taskId)) continue;
-      writeFileSync(
-        join(tasksDir, `${taskId}.json`),
-        `${capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2)}\n`,
-      );
-    }
-  };
+  const hostTasks = new Set<string>();
   const openedOn = (asked: Terms, events: readonly LogEvent[], wakeAfter?: number) => {
     const known = new Set(asked.tasks.map(({ taskId }) => taskId));
     const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
@@ -514,7 +534,7 @@ export function writing(
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
     });
-    syncHome(asked, events, history, opening);
+    syncExamHome(home, asked, events, { history, opening, hostTasks });
     return { opening, wake: history.wake ?? history };
   };
   let told = openedOn(request, before).opening;

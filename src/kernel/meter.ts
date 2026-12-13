@@ -1,5 +1,12 @@
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
-import type { Api, AssistantMessage, Model, Models, Usage } from "@earendil-works/pi-ai";
+import {
+  type Api,
+  type AssistantMessage,
+  calculateCost,
+  type Model,
+  type Models,
+  type Usage,
+} from "@earendil-works/pi-ai";
 import type { UsageState } from "@earendil-works/pi-durable";
 import { HOUR_MS, MINUTE_MS } from "../meta/clock.ts";
 import { asString, isNumber, isString } from "../meta/json-shape.ts";
@@ -199,18 +206,43 @@ export function sessionLedger(backend: Ledger | null, filed: Ledger, served: Led
   return sum([...signed(served, 1), ...signed(filed, -1), ...signed(backend, 1)]);
 }
 
+const snapshotModel = (model: Model<Api>): Model<Api> => ({
+  ...model,
+  cost: {
+    ...model.cost,
+    ...(model.cost.tiers === undefined ? {} : { tiers: model.cost.tiers.map((tier) => ({ ...tier })) }),
+  },
+});
+
 export function sessionMeter(model: Model<Api>) {
   let prices = freezePrices([model]);
   const own = priceKey(model);
+  let byKey = new Map<string, Model<Api>>([[own, snapshotModel(model)]]);
   const servedKey = ({ responseModel }: Turn) => {
     const key = responseModel === undefined ? own : priceKey({ provider: model.provider, id: responseModel });
     return Object.hasOwn(prices, key) ? key : own;
   };
   const turnsOf = (turns: readonly Turn[], keyOf: (turn: Turn) => string) =>
-    ledgerOf(turns.map((turn) => [keyOf(turn), turn.usage]));
+    ledgerOf(
+      turns.map((turn) => {
+        const key = keyOf(turn);
+        const requested = priceKey({ provider: turn.provider, id: turn.model });
+        const servedModel = key !== requested ? byKey.get(key) : undefined;
+        const usage =
+          servedModel === undefined
+            ? turn.usage
+            : {
+                ...turn.usage,
+                cost: calculateCost(servedModel, { ...turn.usage, cost: { ...turn.usage.cost } }),
+              };
+        return [key, usage] as const;
+      }),
+    );
   return {
     catalogue: (models: Pick<Models, "getModels">) => {
-      prices = freezePrices([...models.getModels(model.provider).filter(priced), model]);
+      const listed = [...models.getModels(model.provider).filter(priced), model];
+      prices = freezePrices(listed);
+      byKey = new Map(listed.map((each) => [priceKey(each), snapshotModel(each)]));
     },
     turn: (turn: Turn) => billOf(prices, turnsOf([turn], servedKey)),
     rows: (ledger: Ledger) =>

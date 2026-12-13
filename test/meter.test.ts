@@ -347,6 +347,56 @@ describe("a seat's meter", () => {
       }),
     ).toEqual(nearly(0.85, 10));
   });
+
+  it("re-prices served-model drift at the served model's own tiers instead of leaking requested-model dollars", () => {
+    const requestedTiered = {
+      ...opus,
+      provider: "openai-codex",
+      id: "gpt-6.3-astra",
+      cost: {
+        input: 8,
+        output: 40,
+        cacheRead: 0.4,
+        cacheWrite: 10,
+        tiers: [{ inputTokensAbove: 272_000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }],
+      },
+    };
+    const servedTiered = {
+      ...requestedTiered,
+      id: "gpt-6.2-sol",
+      cost: {
+        input: 2,
+        output: 10,
+        cacheRead: 0.1,
+        cacheWrite: 2.5,
+        tiers: [{ inputTokensAbove: 272_000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5 }],
+      },
+    };
+    const meter = sessionMeter(requestedTiered);
+    meter.catalogue({ getModels: () => [requestedTiered, servedTiered] });
+    servedTiered.cost.input = 40;
+    const [firstTier] = servedTiered.cost.tiers;
+    if (firstTier !== undefined) firstTier.input = 40;
+    const driftedLow = {
+      provider: "openai-codex",
+      model: "gpt-6.3-astra",
+      responseModel: "gpt-6.2-sol",
+      usage: usage({ input: 100_000 }, 0.8),
+    };
+    const driftedHigh = {
+      provider: "openai-codex",
+      model: "gpt-6.3-astra",
+      responseModel: "gpt-6.2-sol",
+      usage: usage({ input: 300_000 }, 4.8),
+    };
+    expect(meter.turn(driftedLow)).toEqual(nearly(0.2, 10));
+    expect(meter.turn(driftedHigh)).toEqual(nearly(1.2, 10));
+    const backend = durableSpend({
+      models: { "openai-codex/gpt-6.3-astra": usage({ input: 200_000 }, 1.6) },
+      tools: {},
+    });
+    expect(meter.spent([driftedLow], backend).billed).toEqual(nearly(1, 10));
+  });
 });
 
 describe("what a log holds billed", () => {

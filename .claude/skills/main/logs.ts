@@ -14,6 +14,7 @@ import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { containsPath } from "#src/meta/path-containment.ts";
+import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import {
   campaignOriginKey,
   CAMPAIGNS,
@@ -88,25 +89,29 @@ function subdirsOf(home: string, canonHome: string): string[] {
     home,
     ...readdirSync(home, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
-      .map((entry) => join(home, entry.name))
+      .map((entry) => entry.name)
+      .toSorted(compareCodeUnits)
+      .map((name) => join(home, name))
       .filter((dir) => isInsideRoot(dir, canonHome)),
   ];
 }
 
 function containedCampaignsIn(dir: string, canonHome: string): (Found & { readonly seed?: boolean })[] {
   if (!existsSync(dir) || !isInsideRoot(dir, canonHome)) return [];
-  const entries = readdirSync(dir, { withFileTypes: true });
+  const entries = readdirSync(dir, { withFileTypes: true }).toSorted((a, b) =>
+    compareCodeUnits(a.name, b.name),
+  );
   const out: (Found & { readonly seed?: boolean })[] = [];
   for (const entry of entries) {
     const candDir = join(dir, entry.name);
     if (!isInsideRoot(candDir, canonHome)) continue;
     const log = join(candDir, LOG_FILE);
-    if (!existsSync(log) || !isInsideRoot(log, canonHome)) continue;
+    if (!existsSync(log) || !isInsideRoot(log, candDir)) continue;
     const seedPath = join(candDir, SEED_FILE);
     out.push({
       name: entry.name,
       path: canonicalPath(log),
-      seed: existsSync(seedPath) && isInsideRoot(seedPath, canonHome),
+      seed: existsSync(seedPath) && isInsideRoot(seedPath, candDir),
     });
   }
   return out;

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { resetOf } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
-import { affords, flying } from "../src/campaign/opening.ts";
+import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
 import { append, type LogEvent, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
 import { mkdtempSync } from "../src/meta/filesystem.ts";
@@ -44,14 +44,21 @@ function hostOf(
   return { ...host, slept: sleeps };
 }
 
-function gate(log: string, host: Host | undefined, loaded = false, concurrency = 4) {
+function gate(
+  log: string,
+  host: Host | undefined,
+  loaded = false,
+  concurrency = 4,
+  onSolve?: (count: number) => void,
+) {
   const calls: string[] = [];
   const seat: Seats = {
     builder: null,
     setting: "s",
     solve: async (task) => {
       calls.push(task.taskId);
-      return { solve: "s-1", ending: { outcome: "pass" } };
+      onSolve?.(calls.length);
+      return { solve: `s-${String(calls.length)}`, ending: { outcome: "pass" } };
     },
   };
   // SAFETY: the host reads only these solve limits; the scripted seat reads no campaign fields.
@@ -384,6 +391,23 @@ describe("shared solve reserve", () => {
       expect([affords(log, 1), affords(log, 2)]).toEqual([true, false]);
     });
     expect(affords(log, 2)).toBe(true);
+  });
+
+  it("refuses a queued solve once balance drops below reserve with zero solves in flight", async () => {
+    const log = logIn("reserve-exhausted");
+    append(log, "campaign.opened", { budget: { dollars: 2, reserve: 1 } });
+    const held = gate(
+      log,
+      hostOf(() => 0, 4),
+      true,
+      1,
+      (n) => {
+        append(log, "solve.finished", { solve: `s-${String(n)}`, billed: 1.5, ending: { outcome: "pass" } });
+      },
+    );
+    await held.solve(TASK, HARNESS, undefined);
+    await expect(held.solve(TASK, HARNESS, undefined)).rejects.toBeInstanceOf(BudgetExhausted);
+    expect(held.calls).toHaveLength(1);
   });
 });
 

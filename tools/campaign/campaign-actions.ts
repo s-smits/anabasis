@@ -14,7 +14,7 @@ import { campaignOf } from "#src/campaign/summary.ts";
 import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
 import { conversing, examine, type Examined } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
-import { contractHash } from "#src/kernel/contract.ts";
+import { publicContractHash } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { billedParts } from "#src/kernel/meter.ts";
@@ -296,7 +296,7 @@ async function releaseOnce(context: CampaignContext, cause: string, bench?: Benc
     turn.plan.practice,
     turn.plan.wanted.level,
     turn.plan.wanted.target,
-    `${contractHash(context.campaign.contract)}:practice`,
+    `${publicContractHash(context.campaign.contract)}:practice`,
   );
   if (selected === null) return false;
   if ((await prepared(context, selected.to, comparing, selected.picked)) !== 0) {
@@ -336,7 +336,7 @@ async function comparedOf(
     decided,
     working,
     reference,
-    contractHash: () => contractHash(context.campaign.contract),
+    contractHash: () => publicContractHash(context.campaign.contract),
     hasExaminer: hasExaminerSeat(context),
     examiningSession: context.examining?.session ?? null,
   });

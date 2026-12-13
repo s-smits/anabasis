@@ -21,7 +21,7 @@ import {
   testOf,
   TIE_BREAK_STEP,
 } from "#src/kernel/compare.ts";
-import { codeObjective, type Contract, contractHash, hasJudge } from "#src/kernel/contract.ts";
+import { codeObjective, type Contract, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
 import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds, referenceOf } from "#src/kernel/reports.ts";
@@ -244,7 +244,7 @@ export async function runCheckpoint(input: {
     isStarterRead && old.digest === referenceOf(trace)
       ? starterTarget(trace, input.level, setting.target, judged)
       : setting.target;
-  const { tasks } = scoredSet(trace, effectiveTarget, contractHash(campaign.contract));
+  const { tasks } = scoredSet(trace, effectiveTarget, publicContractHash(campaign.contract));
   const screen =
     !isStarterRead && tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2 ? SCREEN_TASKS : undefined;
   const request: CheckpointRequest = {

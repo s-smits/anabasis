@@ -1,7 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { bundleArm, HERE, ownPython, placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
+import {
+  answerKeysOfSource,
+  bundleArm,
+  HERE,
+  ownPython,
+  placeHarness,
+  sourceNamed,
+} from "../studies/shared/bundle.ts";
 import { foreignHead, foreignPrograms } from "../src/harness/place.ts";
 import { keyless, RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
 import { type Agent, type Claude, REFUSED, rollout } from "../studies/harness2/h2/claude.ts";
@@ -81,6 +88,30 @@ describe("an arm's harness, taken from a campaign", () => {
     const origin = await placeHarness(into, { campaign: ended.log });
     expect((await openHarness(into)).digest).toBe(ended.child);
     expect(origin).toStrictEqual({ campaign: "ended", ending: "budget", confirmed: false });
+    const legacy = await campaign("legacy-format", (log) => {
+      append(log, "exam.drafted", {
+        draft: {
+          domain: "demo",
+          scope: "demo",
+          conventions: "plain",
+          rules: [{ id: "R1", statement: "rule" }],
+          checks: [],
+          answerFormat: {
+            type: "object",
+            properties: { totalScore: { type: "number" }, cohortSummary: { type: "string" } },
+          },
+        },
+      });
+      append(log, "contract.frozen", {
+        contract: "a".repeat(64),
+        checks: "b".repeat(64),
+        tools: "c".repeat(64),
+      });
+    });
+    expect((await answerKeysOfSource({ campaign: legacy.log })).toSorted()).toEqual([
+      "cohortSummary",
+      "totalScore",
+    ]);
   });
 
   it("refuses the reference of a campaign that has not ended, and takes a harness named by digest", async () => {

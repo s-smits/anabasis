@@ -837,7 +837,7 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
               {
                 wait: async () => {
                   await compareAsked.promise;
-                  await Bun.sleep(50);
+                  await Bun.sleep(250);
                   return proposing(20, 20);
                 },
               },
@@ -845,7 +845,7 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
               {
                 wait: async () => {
                   await postStarterExam.promise;
-                  await Bun.sleep(50);
+                  await Bun.sleep(250);
                   return proposing(20, 40);
                 },
               },

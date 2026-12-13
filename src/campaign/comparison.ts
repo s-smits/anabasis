@@ -30,7 +30,15 @@ import { settingId } from "../kernel/condition.ts";
 import { failWrongPasses, familiesOf, wrongPasses } from "../kernel/history.ts";
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports, poolOf } from "../kernel/reports.ts";
-import { countedSolves, passed, ranUnder, rejected, rulingsOf, solvesIn } from "../kernel/solves.ts";
+import {
+  countedSolves,
+  passed,
+  ranUnder,
+  rejected,
+  rulingsOf,
+  solvesIn,
+  verdictsOf,
+} from "../kernel/solves.ts";
 import type { Solve } from "../kernel/solves.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
@@ -182,11 +190,72 @@ export function validTotals(histogram: readonly number[]) {
   return { none: histogram[0] ?? 0, tasks, passed: valid, total, share: total > 0 ? valid / total : null };
 }
 
+function referenceInformativeCount(
+  events: readonly LogEvent[],
+  fixed: ComparisonSpec,
+  ctx: {
+    readonly labels: Labels;
+    readonly pairs: readonly Paired[];
+    readonly pool: Pick<ReturnType<typeof poolOf>, "referenceFeasible" | "bests">;
+    readonly scorable: (task: string) => boolean;
+  },
+): number {
+  const { labels, pairs, pool, scorable } = ctx;
+  const heldSet = new Set(taskSets(events).held);
+  const live = fixed.tasks.filter((task) => scorable(task) && heldSet.has(task));
+  const ownSolves = solvesUnder(events, fixed).filter(({ under }) => under.harness === fixed.old);
+  const ownIds = new Set(ownSolves.map(({ id }) => id));
+  const ownAside = new Set(
+    rejections(events, fixed, labels).flatMap(({ solve, task, ruling }) =>
+      ruling !== SOLVER_FAIL && ownIds.has(solve) ? [task] : [],
+    ),
+  );
+  const byTask = Map.groupBy(
+    ownSolves
+      .filter((solve) => solve.finished !== null && solve.counts)
+      .toSorted((a, b) => a.started - b.started),
+    ({ under }) => under.task,
+  );
+  const verdicts = fixed.objective === undefined ? null : verdictsOf(events);
+  const pairByTask =
+    fixed.judge !== undefined && fixed.objective === undefined
+      ? new Map(pairs.map((pair) => [pair.task, pair]))
+      : null;
+  let count = 0;
+  for (const task of live) {
+    if (ownAside.has(task)) continue;
+    const list = (byTask.get(task) ?? []).slice(0, fixed.solves);
+    if (list.length < fixed.solves) continue;
+    const oldValid = list.map((solve) => passed(solve) === true);
+    const oldMeasures =
+      fixed.objective === undefined
+        ? null
+        : list.map((solve) => {
+            const checker = passed(solve) === true ? verdicts?.get(solve.id)?.checker : null;
+            return checker?.kind === "pass" ? (checker.objective ?? null) : null;
+          });
+    const existing = pairByTask?.get(task);
+    const pair: Paired = {
+      task,
+      old: oldValid,
+      fresh: existing?.fresh ?? [],
+      ...(existing?.judged === undefined ? {} : { judged: existing.judged }),
+      ...(fixed.objective === undefined || oldMeasures === null
+        ? {}
+        : { objective: { ...fixed.objective, old: oldMeasures, fresh: [] } }),
+    };
+    if (informative(pair, "old", pool.referenceFeasible, pool.bests)) count += 1;
+  }
+  return Math.min(pairs.length, count);
+}
+
 function validOf(
   pairs: readonly Paired[],
   solves: number,
-  { feasible: knownValidAnswers, bests }: Pick<ReturnType<typeof poolOf>, "feasible" | "bests">,
+  pool: Pick<ReturnType<typeof poolOf>, "referenceFeasible" | "bests">,
+  referenceInformative: number | null,
 ): Valid {
+  const { referenceFeasible, bests } = pool;
   const census = (side: "old" | "fresh") => {
     const tasks = Array.from({ length: solves + 1 }, () => 0);
     for (const pair of pairs) {
@@ -195,8 +264,15 @@ function validOf(
     }
     return tasks;
   };
-  const informativeFor = (side: "old" | "fresh") =>
-    pairs.filter((pair) => informative(pair, side, knownValidAnswers, bests)).length;
+  const informativeFor = (side: "old" | "fresh") => {
+    if (side === "old" && referenceInformative !== null) return referenceInformative;
+    const other = side === "old" ? "fresh" : "old";
+    const knownValidAnswers = new Set([
+      ...referenceFeasible,
+      ...pairs.flatMap((pair) => (pair[other].some(Boolean) ? [pair.task] : [])),
+    ]);
+    return pairs.filter((pair) => informative(pair, side, knownValidAnswers, bests)).length;
+  };
   return {
     old: census("old"),
     fresh: census("fresh"),
@@ -421,6 +497,11 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
   const stepped = tested.p <= fixed.level;
   const reading: Reading = pairs.length === 0 ? "not-scored" : stepped ? "step" : "no-step";
   const solves = pairs.length === 0 ? [] : solvesIn(events);
+  const pool = poolOf(events);
+  const referenceInformative =
+    reading === "step" || fixed.fresh === fixed.starter
+      ? null
+      : referenceInformativeCount(events, fixed, { labels, pairs, pool, scorable });
   return {
     scored: {
       ...tested,
@@ -432,7 +513,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     retained: sets.retained,
     families: sets.families,
     overlap: overlapOf(all, fixed),
-    valid: validOf(pairs, fixed.solves, poolOf(events)),
+    valid: validOf(pairs, fixed.solves, pool, referenceInformative),
     billed: { old: billedMean(pairs, "old"), fresh: billedMean(pairs, "fresh") },
     noise: mirrored,
     counted: pairs.length === first.length ? null : scored(first, fixed.test),

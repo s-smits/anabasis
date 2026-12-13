@@ -512,7 +512,7 @@ function parseSinceDate(raw: string): number | null {
 }
 
 function resolveHeadSha(repo: string, raw: string): string | null {
-  if (FULL_SHA.test(raw)) return raw;
+  if (FULL_SHA.test(raw)) return raw.toLowerCase();
   return gitMaybe(repo, "rev-parse", "--verify", `${raw}^{commit}`);
 }
 

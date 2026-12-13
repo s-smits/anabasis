@@ -642,7 +642,7 @@ interface ProofRunOpts {
   readonly fabricatedBrokenStop?: boolean;
   readonly overwrittenWithStopped?: "final" | "intermediate";
   readonly malformedDefects?: boolean;
-  readonly omittedMixedAA?: "zero" | "partial4" | "complete4";
+  readonly omittedMixedAA?: "zero" | "partial4" | "missingCandidate4" | "complete4" | "missingDecl";
   readonly settledStarter?: boolean;
   readonly emptyCheckerRows?: boolean;
   readonly checkerFaults?: boolean;
@@ -660,6 +660,8 @@ interface ProofRunOpts {
   readonly reverted?: boolean;
   readonly unadmittedCheck?: boolean;
   readonly unadmittedJudge?: boolean;
+  readonly measuredAt?: string;
+  readonly receiptAt?: string;
 }
 
 function appendDraftAndChecker(
@@ -669,6 +671,7 @@ function appendDraftAndChecker(
   revEffort: string,
 ): void {
   const validDigest = checkerDigest({ contract: "c-hash", checks: "k-hash", tools: "t-hash" });
+  const hasMixedJudge = opts.omittedMixedAA !== undefined;
   const checkerReadData = {
     contract: opts.mismatchedCheckerRead === true ? "other-c" : "c-hash",
     checks: "k-hash",
@@ -687,6 +690,12 @@ function appendDraftAndChecker(
                     ? "pack"
                     : "author",
             },
+            ...(hasMixedJudge
+              ? [
+                  { id: "objective", instrument: "author" },
+                  { id: "j1", instrument: "judge" },
+                ]
+              : []),
             ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
             ...(opts.unadmittedJudge === true
               ? [{ id: "j1", instrument: "judge" }]
@@ -695,8 +704,8 @@ function appendDraftAndChecker(
                 : []),
             ...(opts.extraCheckerRow === true ? [{ id: "c-extra", instrument: "author" }] : []),
           ],
-    admitted: ["c0"],
-    admittedJudge: [],
+    admitted: hasMixedJudge ? ["c0", "objective", "j1"] : ["c0"],
+    admittedJudge: hasMixedJudge ? ["j1"] : [],
   };
   if (opts.readBeforeDraft === true) emit("checker.read", checkerReadData);
   if (opts.missingDraft !== true) {
@@ -726,7 +735,19 @@ function appendDraftAndChecker(
                 items: [{ id: "j1", kind: "judge", weight: 1, criterion: "clear" }],
               },
             }
-          : {}),
+          : hasMixedJudge
+            ? {
+                objective: {
+                  quantity: "quality",
+                  direction: "higher",
+                  scale: "unit",
+                  items: [
+                    { id: "c-score", kind: "code", weight: 0.5 },
+                    { id: "j1", kind: "judge", weight: 0.5, criterion: "clear" },
+                  ],
+                },
+              }
+            : {}),
       },
     });
   }
@@ -739,7 +760,7 @@ function appendDraftAndChecker(
     checks: "k-hash",
     ...(opts.missingFrozenTools === true ? {} : { tools: "t-hash" }),
     ...(opts.frozenFaults === true ? { faults: 1 } : {}),
-    admitted: ["c0"],
+    admitted: hasMixedJudge ? ["c0", "objective", "j1"] : ["c0"],
   });
   if (opts.postFreezeRecheck === "same") {
     emit("checker.read", checkerReadData);
@@ -841,7 +862,16 @@ describe("dual-family release proof gate", () => {
     const lines: string[] = [];
     const recorded: LogEvent[] = [];
     const emit = (kind: EventKind, data: JsonObject) => {
-      const ev: LogEvent = { at: AT, kind, data };
+      const at =
+        opts.measuredAt !== undefined &&
+        (kind === "draft.started" ||
+          kind === "exam.started" ||
+          kind === "build.started" ||
+          kind === "comparison.started" ||
+          kind === "solve.started")
+          ? opts.measuredAt
+          : AT;
+      const ev: LogEvent = { at, kind, data };
       recorded.push(ev);
       lines.push(JSON.stringify(ev));
     };
@@ -1009,6 +1039,22 @@ describe("dual-family release proof gate", () => {
     const emitComparison = (spec: FixtureComparison & { readonly reportExtra?: JsonObject }) => {
       const { pending, report } = startComparison(spec);
       for (const ev of pending) pushEvent(ev);
+      if (opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl") {
+        const fixed = fixedIn(recorded, report.session);
+        if (fixed !== null) {
+          for (const { first, second: other } of judgingLeft(recorded, fixed, "all")) {
+            emit("referee.pair", {
+              comparison: report.session,
+              solve: first,
+              old: other,
+              judge: 0,
+              holistic: 0,
+              model,
+              effort: eff[2] ?? "medium",
+            });
+          }
+        }
+      }
       pushEvent(scoredReport(report, spec.reportExtra));
       return report;
     };
@@ -1051,7 +1097,11 @@ describe("dual-family release proof gate", () => {
         ...(p === 1 ? { lateStart: opts.lateStart, dupStart: opts.dupStart } : {}),
         reportExtra: promoReportExtraOf(opts, promoTasks),
         startExtra: {
-          ...(opts.execJudgeModel === undefined ? {} : { judge: { reviewer: opts.execJudgeModel } }),
+          ...(opts.execJudgeModel === undefined
+            ? opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl"
+              ? { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }
+              : {}
+            : { judge: { reviewer: opts.execJudgeModel } }),
           ...(opts.screenedStepOnly === true ? { screen: 6 } : {}),
           ...(opts.malformedDefects === true && p === 1 ? { defects: "no" } : {}),
         },
@@ -1080,6 +1130,10 @@ describe("dual-family release proof gate", () => {
         outcomes: Object.fromEntries(
           tasks.map((version) => [version, opts.selectionOnly === true ? "PP PP" : "PP FF"]),
         ),
+        startExtra:
+          opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl"
+            ? { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }
+            : {},
       });
       prev = next;
     }
@@ -1292,7 +1346,7 @@ describe("dual-family release proof gate", () => {
     };
     const emitMixedAaTail = () => {
       if (opts.omittedMixedAA === undefined) return;
-      const four = opts.omittedMixedAA !== "zero";
+      const four = opts.omittedMixedAA !== "zero" && opts.omittedMixedAA !== "missingDecl";
       const mTasks = Array.from({ length: four ? 8 : 6 }, (_, i) => `mix-${String(i)}`);
       emitTasks(mTasks, "x-mix");
       const { pending, report } = startComparison({
@@ -1303,15 +1357,19 @@ describe("dual-family release proof gate", () => {
         outcomes: Object.fromEntries(mTasks.map((v) => [v, four ? "PPPP PPPP" : "PP PP"])),
         startExtra: {
           objective: { direction: "higher", scale: "unit" },
-          judge: { weights: { code: 1, judge: 0, tieBreak: true }, reviewer: model },
+          ...(opts.omittedMixedAA === "missingDecl"
+            ? {}
+            : { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }),
         },
       });
       for (const ev of pending) pushEvent(ev);
       if (four) {
         const fixed = fixedIn(recorded, report.session);
         if (fixed === null) throw new Error("missing mixed comparison terms");
-        const left = judgingLeft(recorded, fixed, "mirrored");
-        expect(left).toHaveLength(16);
+        const mirroredOnly =
+          opts.omittedMixedAA === "partial4" || opts.omittedMixedAA === "missingCandidate4";
+        const left = judgingLeft(recorded, fixed, mirroredOnly ? "mirrored" : "all");
+        expect(left).toHaveLength(mirroredOnly ? 16 : 48);
         const partial = opts.omittedMixedAA === "partial4";
         const cast = partial ? left.slice(0, -1) : left;
         for (const { first, second: other } of cast) {
@@ -1325,7 +1383,7 @@ describe("dual-family release proof gate", () => {
             effort: eff[2] ?? "medium",
           });
         }
-        expect(judgingLeft(recorded, fixed, "mirrored")).toHaveLength(partial ? 1 : 0);
+        expect(judgingLeft(recorded, fixed, mirroredOnly ? "mirrored" : "all")).toHaveLength(partial ? 1 : 0);
       }
       pushEvent(scoredReport(report));
     };
@@ -1425,7 +1483,7 @@ describe("dual-family release proof gate", () => {
     writeFileSync(
       join(dir, "launch-run-1.json"),
       JSON.stringify({
-        at: AT,
+        at: opts.receiptAt ?? AT,
         commit: opts.commit ?? HEAD,
         dirty: opts.dirty ?? false,
         command: [],
@@ -1814,6 +1872,46 @@ describe("dual-family release proof gate", () => {
           "partial-4solve-aa",
           { family: "claude", confirmed: 2, omittedMixedAA: "partial4" },
           /omitted mirrored A\/A judging/u,
+        ],
+        [
+          "missing-candidate-4solve-judge",
+          { family: "claude", confirmed: 2, omittedMixedAA: "missingCandidate4" },
+          /omitted 32 required judge votes/u,
+        ],
+        [
+          "missing-judge-declaration",
+          { family: "claude", confirmed: 2, omittedMixedAA: "missingDecl" },
+          /preregistered judge terms disagree with the frozen exam/u,
+        ],
+        [
+          "invalid-measured-timestamp",
+          {
+            family: "claude",
+            confirmed: 2,
+            measuredAt: "not-a-timestamp",
+            receiptAt: "2026-12-13T00:00:00.000Z",
+          },
+          /post-dates or cannot verify the first measured event/u,
+        ],
+        [
+          "impossible-measured-date",
+          {
+            family: "claude",
+            confirmed: 2,
+            measuredAt: "2026-02-30T00:00:00.000Z",
+            receiptAt: "2026-12-13T00:00:00.000Z",
+          },
+          /post-dates or cannot verify the first measured event/u,
+        ],
+        [
+          "non-canonical-offset-timestamp",
+          {
+            family: "claude",
+            confirmed: 2,
+            measuredAt: "2026-12-12T00:00:00+00:00",
+            receiptAt: "2026-12-13T00:00:00.000Z",
+          },
+          /post-dates or cannot verify the first measured event/u,
         ],
       ];
       const complete4Ok = writeProofRun(join(root, "complete-4solve-aa"), {

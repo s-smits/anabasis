@@ -1,7 +1,16 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
 import { needsStarterCheck, starterIn } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
-import { affords, AGENT_ROLES, flying, inFlight, openingOf, planOf, TERMS } from "#src/campaign/opening.ts";
+import {
+  affords,
+  AGENT_ROLES,
+  BudgetExhausted,
+  flying,
+  inFlight,
+  openingOf,
+  planOf,
+  TERMS,
+} from "#src/campaign/opening.ts";
 import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
@@ -136,6 +145,7 @@ export function gated(
           });
         }
         kill?.throwIfAborted();
+        if (!affords(log, 1)) throw new BudgetExhausted();
         return flying(log, () => seats.solve(task, harness, kill, comparison));
       },
     };

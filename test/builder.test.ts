@@ -354,6 +354,91 @@ describe.concurrent("the Builder running its campaign", () => {
     append(standalone.request.log, "campaign.opened", { budget: { dollars: 30, reserve: 1 } });
     await session({ ...standalone.request, id: "b-standalone" }, standalone, standalone.walled);
     expect(standalone.of("build.started")[0]?.limits).toMatchObject({ practiceSolves: 3 });
+
+    const depleted = await setup([
+      fauxAssistantMessage([fauxToolCall("practice", { tasks: ["t-1", "t-2"] })], { stopReason: "toolUse" }),
+      finish,
+    ]);
+    append(depleted.request.log, "campaign.opened", { budget: { dollars: 2.5, reserve: 1 } });
+    let ranSolves = 0;
+    const depletedResult = await session(
+      {
+        ...depleted.request,
+        id: "b-depleted",
+        limits: { ...depleted.request.limits, concurrency: 1 },
+        practise: async (task, dir, digest, kill) => {
+          ranSolves += 1;
+          const out = await depleted.request.practise(task, dir, digest, kill);
+          append(depleted.request.log, "solve.finished", {
+            solve: `s-dep-${String(ranSolves)}`,
+            billed: 1.6,
+            ending: { outcome: "pass" },
+          });
+          return out;
+        },
+        campaign: () => ({ tools: [], hook: () => "" }),
+      },
+      depleted,
+      depleted.walled,
+    );
+    expect(ranSolves).toBe(1);
+    expect(depletedResult.ended).toBe("stopped");
+    expect(depleted.of("build.finished")[0]?.practiceSolves).toBe(1);
+    const depPractice = depleted.of("build.call").find(({ tool: name }) => name === "practice")?.text;
+    expect(depPractice).toContain("Campaign budget exhausted before 1 remaining practice solve could start.");
+
+    const conc = await setup([
+      fauxAssistantMessage([fauxToolCall("practice", { tasks: ["t-1", "t-2", "t-3"] })], {
+        stopReason: "toolUse",
+      }),
+      finish,
+    ]);
+    append(conc.request.log, "task.proposed", { version: "v-3", taskId: "t-3", family: "fixture" });
+    append(conc.request.log, "task.gate", { version: "v-3", gate: 1, outcome: "passed" });
+    append(conc.request.log, "task.state", { version: "v-3", state: "released" });
+    const thirdTask: PracticeTask = {
+      version: "v-3",
+      task: { taskId: "t-3", family: "fixture", publicInput: { base: 9 } },
+    };
+    let concStarted = 0;
+    let secondSawAbort = false;
+    const secondStarted = Promise.withResolvers<void>();
+    const firstDone = Promise.withResolvers<void>();
+    const concResult = await session(
+      {
+        ...conc.request,
+        id: "b-conc-reserve",
+        tasks: [...conc.request.tasks, thirdTask],
+        cap: { dollars: 3.1, reserve: 1 },
+        limits: { ...conc.request.limits, concurrency: 2, practiceSolves: 3 },
+        practise: async (task, dir, digest, kill) => {
+          concStarted += 1;
+          const idx = concStarted;
+          if (idx === 1) await secondStarted.promise;
+          if (idx === 2) {
+            secondStarted.resolve();
+            await firstDone.promise;
+            await Promise.resolve();
+            await Promise.resolve();
+            secondSawAbort = kill.aborted;
+          }
+          const out = await conc.request.practise(task, dir, digest, kill);
+          append(conc.request.log, "solve.finished", {
+            solve: `s-conc-${String(idx)}`,
+            billed: idx === 1 ? 1.6 : 0.2,
+            ending: { outcome: "pass" },
+          });
+          if (idx === 1) firstDone.resolve();
+          return out;
+        },
+      },
+      conc,
+      conc.walled,
+    );
+    expect(concStarted).toBe(2);
+    expect(secondSawAbort).toBe(false);
+    expect(concResult.ended).toBe("stopped");
+    expect(conc.of("build.finished")[0]?.practiceSolves).toBe(2);
   });
 
   it("keeps its conversation and edits across a nested Examiner call, and refreshes practice", async () => {

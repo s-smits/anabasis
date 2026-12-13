@@ -449,11 +449,12 @@ export async function harnessBuilder(
   const log = campaignLog(name);
   return await runLockedCampaign(log, name, given["dry-run"], async (lockNow) => {
     let campaign: Campaign | null = null;
-    const setting = settingOf(log, given);
+    settingOf(log, given);
     const preview = opened(log, { ...given, "dry-run": true }, paid);
     let pendingFork = forkFlagsOf(log, preview, given, most, seats);
-    let opening = await served(opened(log, given, paid), paid, given.solver);
     lockNow();
+    const setting = settingOf(log, given);
+    let opening = await served(opened(log, given, paid), paid, given.solver);
     const began = read(log).length;
     if (paid === "paid" && !given["dry-run"]) keepReceipt(log, args);
     if (!given["dry-run"]) await endCut(log);

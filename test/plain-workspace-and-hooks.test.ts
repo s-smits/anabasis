@@ -20,7 +20,7 @@ import { readHarnessFiles } from "../src/harness/files.ts";
 import { beforeSubmitHook } from "../src/harness/programs.ts";
 import { readChecker } from "../src/kernel/acceptance.ts";
 import { isSignificant, signTestP, testOf } from "../src/kernel/compare.ts";
-import { lastReports, pairsReported } from "../src/kernel/reports.ts";
+import { lastReports, pairsReported, publicDraw } from "../src/kernel/reports.ts";
 import { recordCondition, settingId } from "../src/kernel/condition.ts";
 import { answerFormatFault, contractHash, isWorkspaceContract } from "../src/kernel/contract.ts";
 import type { Contract } from "../src/kernel/contract.ts";
@@ -637,10 +637,11 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       const defectStage1 = await runCase("g-def-s1", () => false, { defects: 0 });
       expect(defectStage1.out.reading).toBe("check-defects");
       const resumeId = "g-resume-s2";
+      const stage2First = publicDraw(read(log), tasks.slice(SCREEN_TASKS), resumeId)[0] ?? "t-9";
       append(log, "solve.started", {
         solve: `${resumeId}-0`,
-        condition: condOf("t-9", "old"),
-        task: "t-9",
+        condition: condOf(stage2First, "old"),
+        task: stage2First,
         comparison: resumeId,
       });
       append(log, "solve.finished", {

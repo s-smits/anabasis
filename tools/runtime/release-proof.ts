@@ -30,15 +30,21 @@ import {
   JUDGE,
   unadmitted,
 } from "../../src/kernel/acceptance.ts";
-import { isSignificant, scoresIn } from "../../src/kernel/compare.ts";
-import { codeObjective, type Objective } from "../../src/kernel/contract.ts";
+import {
+  isSignificant,
+  JUDGE_STEP,
+  type JudgeWeights,
+  scoresIn,
+  TIE_BREAK_STEP,
+} from "../../src/kernel/compare.ts";
+import { codeObjective, hasJudge, type Objective } from "../../src/kernel/contract.ts";
 import { eventsOf, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
 import { type Cap, capHolds, type ComparisonReport, lastReports } from "../../src/kernel/reports.ts";
 import { ranUnder } from "../../src/kernel/solves.ts";
 import { taskStates } from "../../src/kernel/task.ts";
 import { OBJECTIVE } from "../../src/kernel/verify.ts";
 import { sha256 } from "../../src/meta/digest.ts";
-import { existsSync } from "../../src/meta/filesystem.ts";
+import { existsSync, realpathSync } from "../../src/meta/filesystem.ts";
 import { parseJsonAs } from "../../src/meta/json-runtime.ts";
 import {
   asRecord,
@@ -57,6 +63,13 @@ import { SEED_FILE } from "../runs/registry.ts";
 import { short } from "./gate.ts";
 
 const PROOF_FAMILIES = ["claude", "openai-codex"] as const;
+const MEASURED_STARTS = [
+  "draft.started",
+  "exam.started",
+  "build.started",
+  "comparison.started",
+  "solve.started",
+] as const;
 type ProofFamily = (typeof PROOF_FAMILIES)[number];
 const POLICY_MODELS: Readonly<Record<ProofFamily, string>> = {
   claude: "claude/claude-opus-5-5",
@@ -498,10 +511,20 @@ function preregistrationFault(
   return null;
 }
 
+function expectedJudgeWeights(events: readonly LogEvent[]): JudgeWeights | undefined {
+  const rawObj = asRecord(asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft)?.objective);
+  const obj = rawObj === null ? undefined : parseJsonAs<Objective>(rawObj);
+  if (!hasJudge(obj)) return undefined;
+  return codeObjective(obj) === undefined
+    ? { code: 0, judge: 1, step: JUDGE_STEP }
+    : { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true };
+}
+
 function comparisonProofFault(
   path: string,
   events: readonly LogEvent[],
 ): { readonly reason: string } | { readonly current: ReadonlyMap<string, CurrentReading> } {
+  const expectedJudge = expectedJudgeWeights(events);
   const allStarts = eventsOf(events, "comparison.started");
   const allReports = eventsOf(events, "comparison.reported");
   const ladder = [...allStarts, ...allReports].find(({ event }) => event.data.ladder === true);
@@ -555,6 +578,11 @@ function comparisonProofFault(
       preregistrationFault(path, report, start, fixed, cap) ??
       screenProofFault(path, report, atReport, fixed);
     if (fault !== null) return { reason: fault };
+    if (!sameJsonValue(fixed.judge ?? null, expectedJudge ?? null)) {
+      return {
+        reason: `${path}: comparison ${report.session} preregistered judge terms disagree with the frozen exam`,
+      };
+    }
     const effective = { ...fixed, tasks: executedTasks(start, report.data) };
     const settled = settledInput(path, atReport, report);
     if (settled.reason !== undefined) return { reason: settled.reason };
@@ -593,6 +621,14 @@ function comparisonProofFault(
     }
     const aaFault = noiseProofFault(path, report.session, report.data.noise, rebuilt.noise);
     if (aaFault !== null) return { reason: aaFault };
+    const judgeScope =
+      report.data.screened === true && effective.judge?.tieBreak === true ? "mirrored" : "all";
+    const missingVotes = judgingLeft(settled.events, effective, judgeScope);
+    if (missingVotes.length > 0) {
+      return {
+        reason: `${path}: comparison ${report.session} omitted ${plural(missingVotes.length, "required judge vote")}`,
+      };
+    }
     const nowFailed = wrongAsFailed(events, settled.rawLabels, settled.passes);
     const now = compared(nowFailed.events, effective, nowFailed.labels);
     current.set(report.session, {
@@ -613,42 +649,58 @@ function comparisonProofFault(
 }
 
 export function inspectRunIntegrity(path: string, headSha: string) {
-  const log = path.endsWith(LOG_FILE) ? path : join(path, LOG_FILE);
-  if (!existsSync(log)) return { reason: `${path}: missing ${LOG_FILE}` };
-  if (existsSync(join(dirname(log), SEED_FILE))) {
-    return { reason: `${path}: seeded run (${SEED_FILE} present); release proofs require fresh runs` };
+  const rawLog = path.endsWith(LOG_FILE) ? path : join(path, LOG_FILE);
+  if (!existsSync(rawLog)) return { reason: `${path}: missing ${LOG_FILE}` };
+  let canon: readonly [string, string];
+  try {
+    canon = [realpathSync(dirname(rawLog)), realpathSync(rawLog)];
+  } catch (error) {
+    return { reason: `${path}: unreadable run directory or log (${errorMessage(error)})` };
   }
+  const [canonDir, canonLog] = canon;
+  if (dirname(canonLog) !== canonDir)
+    return { reason: `${path}: ${LOG_FILE} resolves outside its run directory` };
+  const log = join(canonDir, basename(canonLog));
+  if (existsSync(join(canonDir, SEED_FILE)))
+    return { reason: `${path}: seeded run (${SEED_FILE} present); release proofs require fresh runs` };
   let launches: ReturnType<typeof receipts>;
   try {
     launches = receipts(log);
   } catch (error) {
     return { reason: `${path}: unreadable launch receipt (${errorMessage(error)})` };
   }
-  if (launches.length === 0) return { reason: `${path}: no launch-run-*.json receipt found` };
-  const isCleanReceipt = (dirty: unknown): boolean => isBoolean(dirty) && !dirty;
-  if (launches.some((one) => !isCleanReceipt(one.dirty))) {
+  const runReceipts = launches
+    .flatMap((one) => {
+      const m = /^run-(\d+)$/u.exec(one.session);
+      return m === null ? [] : [{ index: Number(m[1]), at: parseReceiptTimestamp(one.at) }];
+    })
+    .toSorted((a, b) => a.index - b.index);
+  if (runReceipts.length === 0 || runReceipts.some((one, i) => one.index !== i + 1))
+    return { reason: `${path}: launch-run receipts must form a complete sequence starting at run-1` };
+  if (launches.some((one) => !isBoolean(one.dirty) || one.dirty))
     return { reason: `${path}: launch receipt recorded uncommitted changes or omitted dirty: false` };
-  }
-  if (launches.some((one) => !isString(one.commit) || !/^[0-9a-f]{40}$/u.test(one.commit))) {
+  if (launches.some((one) => !isString(one.commit) || !/^[0-9a-f]{40}$/u.test(one.commit)))
     return { reason: `${path}: launch receipt missing valid 40-char commit SHA` };
-  }
-  if (launches.some((one) => parseReceiptTimestamp(one.at) === null)) {
+  if (launches.some((one) => parseReceiptTimestamp(one.at) === null))
     return { reason: `${path}: launch receipt missing valid ISO UTC timestamp` };
-  }
-  if (!launches.every((one) => one.commit === headSha)) {
-    const seen = [...new Set(launches.map((one) => short(one.commit)))].join(", ");
-    return { reason: `${path}: ran at ${seen}, not stack top ${short(headSha)}` };
-  }
+  if (!launches.every((one) => one.commit === headSha))
+    return {
+      reason: `${path}: ran at ${[...new Set(launches.map((one) => short(one.commit)))].join(", ")}, not stack top ${short(headSha)}`,
+    };
   let events: ReturnType<typeof read>;
   try {
     events = read(log);
   } catch (error) {
     return { reason: `${path}: unreadable log (${errorMessage(error)})` };
   }
+  const firstMeasured = eventsOf(events, MEASURED_STARTS)[0];
+  const firstAt = firstMeasured === undefined ? null : parseReceiptTimestamp(firstMeasured.event.at);
+  if (firstMeasured !== undefined && (firstAt === null || (runReceipts[0]?.at ?? Infinity) > firstAt))
+    return {
+      reason: `${path}: launch-run-1.json post-dates or cannot verify the first measured event in ${LOG_FILE}`,
+    };
   const opening = openingOf(events);
-  if (!opening?.solver) {
-    return { reason: `${path}: missing campaign.opened solver record` };
-  }
+  if (!opening?.solver) return { reason: `${path}: missing campaign.opened solver record` };
   const seated = seatPolicyFault(path, events, opening);
   if ("reason" in seated) return seated;
   const checkerFault = checkerProofFault(path, events);
@@ -658,9 +710,7 @@ export function inspectRunIntegrity(path: string, headSha: string) {
   const reverts = eventsOf(events, "harness.reverted").length;
   if (reverts > 0) return { reason: `${path}: recorded ${plural(reverts, "revert")}` };
   const { controls, reads } = climbReportData(events);
-  if (!controls.some((one) => one.able)) {
-    return { reason: `${path}: no powered A/A control recorded` };
-  }
+  if (!controls.some((one) => one.able)) return { reason: `${path}: no powered A/A control recorded` };
   const aaSteps = controls.filter((one) => one.step).length;
   if (aaSteps > 0) return { reason: `${path}: recorded ${plural(aaSteps, "A/A false step")}` };
   return {

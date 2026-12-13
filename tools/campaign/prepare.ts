@@ -1,7 +1,7 @@
 import { draftOf } from "#src/examiner/draft.ts";
 import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";
-import { contractHash } from "#src/kernel/contract.ts";
+import { publicContractHash } from "#src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/size.ts";
@@ -132,7 +132,7 @@ export async function runPrepare(input: {
     limit === 0
       ? []
       : input.picked === undefined
-        ? releaseOrder(events, pool, limit, `${contractHash(contract)}:practice`)
+        ? releaseOrder(events, pool, limit, `${publicContractHash(contract)}:practice`)
         : input.picked.filter(([version]) => poolSet.has(version)).slice(0, limit);
   for (const [version, why] of picked) {
     record("task.state", { version, state: "released" });

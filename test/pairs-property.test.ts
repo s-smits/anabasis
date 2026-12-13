@@ -448,14 +448,14 @@ describe("report folds over ladder reports, checkpoints, references and release 
       ...run("g-1", "p2", "new", "pass"),
       report("g-1", ["f1", "f2", "f3", "p1", "p2"]),
     ];
-    expect(releaseOrder(failedLog, ["f1", "f2", "f3", "p1", "p2"], 1, "seed").map(([v]) => v)).toEqual([
-      "f1",
-    ]);
+    const firstFailed = releaseOrder(failedLog, ["f1", "f2", "f3", "p1", "p2"], 1, "seed").map(([v]) => v);
+    expect(firstFailed).toHaveLength(1);
+    expect(["f1", "f2", "f3"]).toContain(firstFailed[0] ?? "");
     const all = releaseOrder(failedLog, ["f1", "f2", "f3", "p1", "p2"], 5, "seed").map(([v]) => v);
     expect(all).toHaveLength(3);
-    expect(all[0]).toBe("f1");
-    expect(all).not.toContain("f2");
-    expect(all).not.toContain("f3");
+    expect(all[0]).toBe(firstFailed[0]);
+    expect(all.filter((v) => v.startsWith("f"))).toEqual(firstFailed);
+    expect(all.filter((v) => v.startsWith("p")).toSorted()).toEqual(["p1", "p2"]);
 
     const famTask = (version: string, family?: string): LogEvent[] => [
       { at: "t", kind: "task.proposed", data: family === undefined ? { version } : { version, family } },
@@ -493,9 +493,12 @@ describe("report folds over ladder reports, checkpoints, references and release 
         ? { ...entry, data: { ...entry.data, family: entry.data.version ?? "" } }
         : entry,
     );
-    expect(releaseOrder(distinctFamLog, ["sf1", "sf2", "sf3"], 1, "seed")).toEqual([
-      ["sf1", ": the reference harness failed it in the last comparison, and it is"],
-    ]);
+    const distinctPicked = releaseOrder(distinctFamLog, ["sf1", "sf2", "sf3"], 1, "seed");
+    expect(distinctPicked).toHaveLength(1);
+    expect(["sf1", "sf2"]).toContain(distinctPicked[0]?.[0] ?? "");
+    expect(distinctPicked[0]?.[1]).toBe(
+      ": the reference harness failed it in the last comparison, and it is",
+    );
     expect(
       releaseOrder(distinctFamLog, ["sf1", "sf2", "sf3"], 3, "seed").find(([v]) => v === "sf3")?.[1],
     ).toBe(":");

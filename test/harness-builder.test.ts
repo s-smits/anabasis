@@ -18,8 +18,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import { hold, release } from "../src/meta/holder.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { errorMessage } from "../src/meta/runtime-values.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
@@ -1165,5 +1167,110 @@ describe("a comparison's packet for a person", () => {
     expect(decodeOutput(help.stdout)).toContain("--new");
     expect(decodeOutput(help.stdout)).toContain("--target");
     expect(decodeOutput(help.stderr)).toBe("");
+  });
+
+  it("acquires campaign.lock before the first persistent opening on fresh runs while keeping dry runs read-only", async () => {
+    const dryName = `${STEM}-fresh-lock-dry`;
+    names.push(dryName);
+    const dryFolder = join(REPO, ".ana", "d2", dryName);
+    const baseSeated = scriptedSeats(
+      { held: { old: "none", fresh: "pass" }, starter: "none" },
+      GRADED_SMALL,
+      [],
+    );
+    await harnessBuilder(
+      [
+        "--name",
+        dryName,
+        "--project",
+        PROJECT,
+        "--prompt",
+        "dry run lock check",
+        ...OPENED_FROM,
+        "--dry-run",
+        "--moves",
+        "0",
+      ],
+      { seated: baseSeated },
+    );
+    expect(existsSync(dryFolder)).toBe(false);
+
+    const lockedFreshName = `${STEM}-fresh-lock-preheld`;
+    names.push(lockedFreshName);
+    const lockedFreshFolder = join(REPO, ".ana", "d2", lockedFreshName);
+    mkdirSync(lockedFreshFolder, { recursive: true });
+    const preheldLock = join(lockedFreshFolder, "campaign.lock");
+    expect(hold(preheldLock, "other-holder")).toBe(true);
+    try {
+      await expect(
+        harnessBuilder(
+          [
+            "--name",
+            lockedFreshName,
+            "--project",
+            PROJECT,
+            "--prompt",
+            "blocked before opening",
+            ...OPENED_FROM,
+            "--moves",
+            "0",
+          ],
+          { seated: baseSeated },
+        ),
+      ).rejects.toThrow(/already held by another live harness-builder process/u);
+      expect(existsSync(join(lockedFreshFolder, LOG_FILE))).toBe(false);
+    } finally {
+      release(preheldLock);
+    }
+
+    const raceName = `${STEM}-fresh-lock-race`;
+    names.push(raceName);
+    const raceFolder = join(REPO, ".ana", "d2", raceName);
+    let sawLockAtDraft = false;
+    let secondError = "";
+    const seats: Seats = {
+      seated: baseSeated,
+      draft: async () => {
+        sawLockAtDraft = readlinkSync(join(raceFolder, "campaign.lock")).length > 0;
+        try {
+          await harnessBuilder(
+            [
+              "--name",
+              raceName,
+              "--project",
+              PROJECT,
+              "--prompt",
+              "second launch",
+              ...OPENED_FROM,
+              "--moves",
+              "0",
+            ],
+            { seated: baseSeated },
+          );
+        } catch (error) {
+          secondError = errorMessage(error);
+        }
+        throw new Error("stop-after-lock-check");
+      },
+    };
+    await expect(
+      harnessBuilder(
+        [
+          "--name",
+          raceName,
+          "--project",
+          PROJECT,
+          "--prompt",
+          "first launch",
+          ...OPENED_FROM,
+          "--moves",
+          "1",
+        ],
+        seats,
+      ),
+    ).rejects.toThrow("stop-after-lock-check");
+    expect(sawLockAtDraft).toBe(true);
+    expect(secondError).toMatch(/already held by another live harness-builder process/u);
+    expect(of(raceName, OPENED)).toHaveLength(1);
   });
 });

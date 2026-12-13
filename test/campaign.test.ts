@@ -49,7 +49,7 @@ import {
 } from "../tools/campaign/round.ts";
 import { scoredSet, SCREEN_TASKS } from "../src/campaign/round.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
-import { contractHash } from "../src/kernel/contract.ts";
+import { contractHash, publicContractHash } from "../src/kernel/contract.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { condition as testCondition } from "./helpers/examiner-seat.ts";
 import { sessionCommand } from "../tools/campaign/session.ts";
@@ -643,7 +643,7 @@ describe("the judged comparison's reserve", () => {
       append(campaign.log, "task.proposed", { version, family: task.family, taskId: task.taskId });
       append(campaign.log, "task.gate", { version, outcome: "passed", gate: 1 });
     }
-    const expectedStarter = scoredSet(read(campaign.log), 15, contractHash(campaign.contract)).tasks;
+    const expectedStarter = scoredSet(read(campaign.log), 15, publicContractHash(campaign.contract)).tasks;
     expect(expectedStarter).toHaveLength(15);
     let solveSeq = 0;
     const sampleCond = testCondition(expectedStarter[0] ?? "", baseStarter.digest);

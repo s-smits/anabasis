@@ -42,7 +42,7 @@ import { ending as endSession, ENVIRONMENT_NOTES, environmentNotesOf, text, tool
 import { CODING_TOOLS, codingTools, prepareImage } from "../tools/coding.ts";
 import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { budgetLeft } from "../campaign/opening.ts";
+import { affords, BudgetExhausted, budgetLeft, inFlight as solvesInFlight } from "../campaign/opening.ts";
 import {
   checkTool,
   exactPracticeSummary,
@@ -586,27 +586,47 @@ export function practiceTool(bench: Bench): AgentTool {
           const failed = new AbortController();
           const kill = AbortSignal.any([bench.kill, failed.signal]);
           bench.spent += chosen.length;
-          let unstarted = 0;
+          let [unstarted, budgetStopped, active] = [0, 0, 0];
+          const skip = (budget: boolean) => {
+            unstarted += 1;
+            if (budget) budgetStopped += 1;
+            return [];
+          };
+          const budgetOut = () =>
+            request.campaign !== undefined
+              ? solvesInFlight(request.log) === 0 && !affords(request.log, 1)
+              : request.cap !== undefined &&
+                billedParts(read(request.log, CALL_KINDS), request.id).session +
+                  request.cap.reserve * (active + 1) >
+                  request.cap.dollars;
           const solved = await pooled(chosen, request.limits.concurrency, async (task) => {
             if (bench.fatal !== null) return [];
+            if (kill.aborted || budgetStopped > 0 || budgetOut()) return skip(!kill.aborted);
+            active += 1;
             try {
               return [await practise(bench, task, ran, kill)];
             } catch (error) {
-              if (error === kill.reason) {
-                unstarted += 1;
-                return [];
+              if (error instanceof BudgetExhausted || error === kill.reason) {
+                return skip(error instanceof BudgetExhausted);
               }
               bench.fatal ??= asError(error);
               failed.abort();
               return [];
+            } finally {
+              active -= 1;
             }
           });
           if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
-          if (unstarted > 0) {
-            bench.spent -= unstarted;
-            throw new Error("The session has ended.");
+          const results = solved.flat();
+          if (unstarted > 0) bench.spent -= unstarted;
+          if (budgetStopped > 0) {
+            bench.halt.abort();
+            if (results.length === 0)
+              throw new Error("No practice solve could start: campaign budget exhausted.");
+            return `${formatPracticeResults(bench, ran, under, candidateDigest, results)}\n\nCampaign budget exhausted before ${plural(unstarted, "remaining practice solve")} could start.`;
           }
-          return formatPracticeResults(bench, ran, under, candidateDigest, solved.flat());
+          if (unstarted > 0) throw new Error("The session has ended.");
+          return formatPracticeResults(bench, ran, under, candidateDigest, results);
         })
         .finally(() => {
           inFlight -= 1;

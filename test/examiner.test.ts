@@ -1289,6 +1289,7 @@ describe("one Examiner conversation across the host's asks", () => {
     );
     expect(homeExamined.held).toHaveLength(1);
     expect(readdirSync(outsideDir)).toEqual([]);
+    expect(existsSync(join(keep, "tasks", "pending.json"))).toBe(true);
     const homeTexts = withHome.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
     expect(homeTexts[0]).toContain(cue);
     expect(homeTexts[0]).toContain("## Frozen Contract");

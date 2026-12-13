@@ -110,12 +110,29 @@ export function objectiveLine(
   return `${base} Weighted rubric on [0, 1]: ${listed}.`;
 }
 
-export function contractHash(contract: Contract): string {
+function validateContractIdentity(contract: Contract): void {
   if (contract.answerFormat !== undefined) answerSchema(contract.answerFormat);
   const ids = contract.rules.map((rule) => rule.id);
   const twice = ids.find((id, index) => ids.indexOf(id) !== index);
   if (twice !== undefined) throw new Error(`the contract names rule ${twice} twice`);
+}
+
+export function contractHash(contract: Contract): string {
+  validateContractIdentity(contract);
   return hashJsonValue(contract);
+}
+
+export function publicContractHash(contract: Contract): string {
+  validateContractIdentity(contract);
+  const items = contract.objective?.items?.map((item) =>
+    item.kind === "judge" ? { id: item.id, kind: item.kind, weight: item.weight } : item,
+  );
+  return hashJsonValue({
+    ...contract,
+    ...(contract.objective === undefined
+      ? {}
+      : { objective: { ...contract.objective, ...(items === undefined ? {} : { items }) } }),
+  });
 }
 
 const COMPILED = new WeakMap<object, ReturnType<typeof Compile>>();

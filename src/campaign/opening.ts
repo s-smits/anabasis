@@ -56,6 +56,12 @@ export function budgetLeft(events: readonly LogEvent[], opening = openingOf(even
     : { dollars: budget.dollars - billedAll(events), reserve: budget.reserve };
 }
 
+export class BudgetExhausted extends Error {
+  constructor() {
+    super("campaign budget exhausted");
+  }
+}
+
 export function affords(log: string, count: number): boolean {
   const left = budgetLeft(read(log, UNBILLED));
   return left === null || left.dollars >= (inFlight(log) + count) * left.reserve;

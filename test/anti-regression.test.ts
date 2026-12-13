@@ -33,6 +33,7 @@ import { dirname, join, relative } from "#src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { receipts } from "#tools/runs/receipt.ts";
+import { inspectRunIntegrity } from "#tools/runtime/release-proof.ts";
 import { SEED_FILE } from "#tools/runs/registry.ts";
 import { baselineBand } from "#tools/wri/regressions.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
@@ -64,9 +65,14 @@ const putFile = (file: string, content: string): string => {
   return file;
 };
 
-function writeReceipt(dir: string, commit: string, dirty: boolean | "omit" = false, run = 1): void {
+function writeReceipt(
+  dir: string,
+  commit: string,
+  dirty: boolean | "omit" = false,
+  run = 1,
+  at = `2026-12-10T00:00:0${String(Math.min(run, 9))}.000Z`,
+): void {
   const dirtyPart = dirty === "omit" ? "" : `,"dirty":${String(dirty)}`;
-  const at = `2026-12-10T0${String(run)}:00:00.000Z`;
   putFile(
     join(dir, `launch-run-${String(run)}.json`),
     `{"at":"${at}","pid":${String(120 + run)},"flags":[],"commit":"${commit}","load":1,"cores":8${dirtyPart}}`,
@@ -103,8 +109,9 @@ let uniqueOffset = 0;
 function makeCampaignLog(dir: string, opts: FixtureOpts): string {
   mkdirSync(dir, { recursive: true });
   if (opts.noReceipt !== true) {
-    writeReceipt(dir, opts.commit, opts.dirty ?? false, 1);
-    if (opts.secondCommit !== undefined) writeReceipt(dir, opts.secondCommit, false, 2);
+    const firstAt = opts.baseIso ?? "2026-12-10T00:00:00.000Z";
+    writeReceipt(dir, opts.commit, opts.dirty ?? false, 1, firstAt);
+    if (opts.secondCommit !== undefined) writeReceipt(dir, opts.secondCommit, false, 2, firstAt);
   }
   if (opts.seed === true) writeFileSync(join(dir, SEED_FILE), "{}");
   if (opts.stoppedObservation === true) {
@@ -770,7 +777,16 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
   it("enforces provenance, clean receipts, seedDir freshness, malformed-receipt resilience, local-only CLI, and empty-arg refusals", () => {
     const dir = join(root, "canary-runs");
     const c = (name: string, opts: FixtureOpts) => ({ name, path: makeCampaignLog(join(dir, name), opts) });
-    const [stale, badReceipt, missingCommit, corruptProof, withPublicSeedDir, cleanClaude, cleanCodex] = [
+    const [
+      stale,
+      badReceipt,
+      missingCommit,
+      corruptProof,
+      withPublicSeedDir,
+      cleanClaude,
+      cleanCodex,
+      nonRunReceipt,
+    ] = [
       c("buffer-stale", { commit: OLD_SHA }),
       c("buffer-bad-receipt", { commit: HEAD_SHA }),
       c("buffer-missing-commit", { commit: HEAD_SHA }),
@@ -778,10 +794,46 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       c("buffer-public-seeddir", { commit: HEAD_SHA, seedDir: "/public/examiner" }),
       c("buffer-claude-clean", { commit: HEAD_SHA, ablationPaused: true }),
       c("buffer-codex-clean", { commit: HEAD_SHA, family: "openai-codex" }),
+      c("buffer-non-run-receipt", { commit: HEAD_SHA }),
     ];
     writeFileSync(join(dirname(badReceipt.path), "launch-run-1.json"), "{not json\n");
     writeFileSync(join(dirname(missingCommit.path), "launch-run-1.json"), '{"dirty":false}\n');
     writeFileSync(corruptProof.path, "{corrupt jsonl\n");
+    rmSync(join(dirname(nonRunReceipt.path), "launch-run-1.json"), { force: true });
+    writeFileSync(
+      join(dirname(nonRunReceipt.path), "launch-other.json"),
+      JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
+    );
+    const symlinkLogDir = join(dir, "a-symlink-log");
+    mkdirSync(symlinkLogDir, { recursive: true });
+    writeFileSync(
+      join(symlinkLogDir, "launch-run-1.json"),
+      JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
+    );
+    symlinkSync(stale.path, join(symlinkLogDir, "log.jsonl"));
+    const symlinkLog = { name: "a-symlink-log", path: join(symlinkLogDir, "log.jsonl") };
+    expect(rawLocalLogs(dir, root).some((r) => r.name === "a-symlink-log")).toBe(false);
+    expect(rawLocalLogs(dir, root).some((r) => r.name === "buffer-stale")).toBe(true);
+    const symlinkCheck = inspectRunIntegrity(symlinkLog.path, HEAD_SHA);
+    expect("reason" in symlinkCheck && symlinkCheck.reason).toContain("resolves outside its run directory");
+    const nonRunCheck = inspectRunIntegrity(nonRunReceipt.path, HEAD_SHA);
+    expect("reason" in nonRunCheck && nonRunCheck.reason).toContain(
+      "launch-run receipts must form a complete sequence starting at run-1",
+    );
+    const runZeroReceipt = c("buffer-run-zero", { commit: HEAD_SHA, noReceipt: true });
+    writeReceipt(dirname(runZeroReceipt.path), HEAD_SHA, false, 0, "2026-12-10T00:00:00.000Z");
+    const runTwoOnlyReceipt = c("buffer-run-two-only", { commit: HEAD_SHA, noReceipt: true });
+    writeReceipt(dirname(runTwoOnlyReceipt.path), HEAD_SHA, false, 2, "2026-12-10T00:00:00.000Z");
+    const postDatedReceipt = c("buffer-post-dated", { commit: HEAD_SHA, noReceipt: true });
+    writeReceipt(dirname(postDatedReceipt.path), HEAD_SHA, false, 1, "2026-12-11T00:00:00.000Z");
+    const runZeroCheck = inspectRunIntegrity(runZeroReceipt.path, HEAD_SHA);
+    expect("reason" in runZeroCheck && runZeroCheck.reason).toContain("complete sequence starting at run-1");
+    const runTwoCheck = inspectRunIntegrity(runTwoOnlyReceipt.path, HEAD_SHA);
+    expect("reason" in runTwoCheck && runTwoCheck.reason).toContain("complete sequence starting at run-1");
+    const postDatedCheck = inspectRunIntegrity(postDatedReceipt.path, HEAD_SHA);
+    expect("reason" in postDatedCheck && postDatedCheck.reason).toContain(
+      "launch-run-1.json post-dates or cannot verify the first measured event",
+    );
     const invalids = [
       stale,
       c("buffer-dirty", { commit: HEAD_SHA, dirty: true }),
@@ -795,6 +847,11 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       badReceipt,
       missingCommit,
       corruptProof,
+      nonRunReceipt,
+      runZeroReceipt,
+      runTwoOnlyReceipt,
+      postDatedReceipt,
+      symlinkLog,
     ];
     const claudeOk = (list: readonly { name: string; path: string }[]) =>
       bufferCanaryStatus(HEAD_SHA, list).lines.find((l) => l.family === "claude")?.ok;
@@ -817,6 +874,8 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       "buffer-bad-receipt",
       "buffer-missing-commit",
       "buffer-corrupt-proof",
+      "buffer-non-run-receipt",
+      symlinkLog.path,
       "buffer-codex-clean",
     ].flatMap((p) => ["--proof", p]);
     const baseCli = ["--runs", dir, "--since", "2026-12-01", "--log", "buffer-claude-clean"];
@@ -825,7 +884,7 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       "--baseline",
       "buffer-stale",
       "--head",
-      HEAD_SHA,
+      HEAD_SHA.toUpperCase(),
       "--tag",
       "v0.16.1",
       ...proofs,
@@ -837,6 +896,7 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       "unreadable launch receipt",
       "missing valid 40-char commit SHA",
       "unreadable log",
+      "launch-run receipts must form a complete sequence starting at run-1",
       "ok · selected Buffer canary (claude)",
     ]) {
       expect(stdout).toContain(want);

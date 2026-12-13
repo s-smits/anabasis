@@ -444,8 +444,13 @@ describe("a task's ordered solves", () => {
         expectMirrored(request);
       } else {
         expect(report.short).toEqual([first]);
-        expect(calls).toBe(3);
-        expect(countedStarts(request, first).map(({ under }) => under.harness)).toEqual([s.old]);
+        expect(calls).toBe(6);
+        expect(countedStarts(request, first).map(({ under }) => under.harness)).toEqual([
+          s.old,
+          s.old,
+          s.old,
+          s.old,
+        ]);
       }
     },
   );
@@ -530,10 +535,83 @@ describe("a task's ordered solves", () => {
     const request = s.compare("g-continue", { solves: 4 });
     await expect(checkpoint(request)).rejects.toThrow(STOPS);
     expect(countedStarts(request, first).map(({ under }) => under.harness)).toEqual([s.old]);
-    expect(calls).toBe(stop === "throw" ? 2 : 3);
+    expect(calls).toBe(stop === "throw" ? 2 : 5);
     stopping = false;
     expect(await checkpoint(request)).toMatchObject({ short: [] });
     expectMirrored(request);
+  });
+
+  it("never fills missing candidate solves out of mirrored order on screen expansion or resume after candidate exhaustion", async () => {
+    const s = await setup([], (version, side, nth) => {
+      if (version === "s1" && side === "fresh" && nth < 2) {
+        return { outcome: "non-result", kind: "provider", reason: "WebSocket closed 1000" };
+      }
+      return PASS;
+    });
+    const extra = ["s6", "s7", "s8", "s9"];
+    for (const version of extra) {
+      append(s.log, "task.proposed", { version, family: `fam-${version}` });
+      append(s.log, "task.gate", passedPackageCheck(version));
+    }
+    const allTasks = [...HELD, ...extra];
+    const screened = await checkpoint(s.paired("g-screen-mirror", { tasks: allTasks, screen: 4, solves: 2 }));
+    expect(screened.short).toContain("s1");
+    expect(screened.versions).not.toContain("s1");
+    expect(
+      countedStarts(s.paired("g-screen-mirror", { tasks: allTasks, solves: 2 }), "s1").map(
+        ({ under }) => under.harness,
+      ),
+    ).toEqual([s.old, s.old]);
+
+    let failOnce = true;
+    const resumed = await setup([], (version, side, nth) => {
+      if (version === "s1" && side === "fresh" && failOnce && nth < 2) {
+        return { outcome: "non-result", kind: "provider", reason: "WebSocket closed 1000" };
+      }
+      if (version === "s2" && failOnce) throw new Error(STOPS);
+      return PASS;
+    });
+    const req = resumed.paired("g-resume-mirror", { solves: 2 });
+    await expect(checkpoint(req)).rejects.toThrow(STOPS);
+    failOnce = false;
+    const after = await checkpoint(req);
+    expect(after.short).toContain("s1");
+    expect(after.versions).not.toContain("s1");
+    expect(countedStarts(req, "s1").map(({ under }) => under.harness)).toEqual([resumed.old, resumed.old]);
+
+    const extra12 = Array.from({ length: 8 }, (_, idx) => `m-${String(idx + 1)}`);
+    const tasks12 = [...HELD, ...extra12];
+    const wins6 = new Set(tasks12.slice(0, 6));
+    const stage2 = tasks12.slice(8);
+    for (const target of stage2) {
+      let seen = 0;
+      let resumedRun = false;
+      const s2 = await setup([], (version, side) => {
+        if (version === target && !resumedRun) {
+          seen += 1;
+          if (seen === 2) throw new Error(STOPS);
+        }
+        if (wins6.has(version)) return side === "old" ? LATE : PASS;
+        if (version === target) return side === "fresh" ? LATE : PASS;
+        return PASS;
+      });
+      for (const version of extra12) {
+        append(s2.log, "task.proposed", { version, family: `fam-${version}` });
+        append(s2.log, "task.gate", passedPackageCheck(version));
+      }
+      const s2Req = s2.paired(`g-s2-resume-${target}`, { tasks: tasks12, screen: 8, solves: 2, level: 0.02 });
+      await expect(checkpoint(s2Req)).rejects.toThrow(STOPS);
+      resumedRun = true;
+      const done = await checkpoint(s2Req);
+      expect(done.short).toEqual([]);
+      expect(done.reading).toBe(NO_STEP);
+      expect(done.scored).toMatchObject({ wins: 6, losses: 1, ties: 5 });
+      const order = countedStarts(s2Req, target).map(({ under }) => under.harness);
+      expect([
+        [s2.old, s2Req.fresh.digest, s2Req.fresh.digest, s2.old],
+        [s2Req.fresh.digest, s2.old, s2.old, s2Req.fresh.digest],
+      ]).toContainEqual(order);
+    }
   });
 });
 
@@ -677,10 +755,12 @@ describe("a round", () => {
       short: ["s4"],
       reading: NO_STEP,
     });
-    const ran = s.asked.flatMap(({ version }, at) => (version === "s4" ? [at] : []));
-    expect(ran).toHaveLength(2);
-    expect((ran.at(-1) ?? 0) - (ran[0] ?? 0)).toBe(1);
-    expect(s.asked.filter(({ version, side }) => version === "s4" && side === "fresh")).toHaveLength(2);
+    const freshAt = s.asked.flatMap(({ version, side }, at) =>
+      version === "s4" && side === "fresh" ? [at] : [],
+    );
+    expect(freshAt).toHaveLength(2);
+    expect((freshAt[1] ?? 0) - (freshAt[0] ?? 0)).toBe(1);
+    expect(s.asked.filter(({ version, side }) => version === "s4" && side === "old")).toHaveLength(2);
   });
 
   it("sets every rejection aside where no reviewer is seated, which reads not scored and is no test that found no gain, and reads it once a person has labelled them", async () => {
@@ -933,8 +1013,8 @@ describe("a round", () => {
     expect(taskSets(read(s.log)).held).toEqual([...HELD, "s5"]);
     expect(s.of(TASK_STATE).filter(({ state }) => state === "disputed")).toEqual([]);
     const disputed = s.asked.filter(({ version }) => version === "s2");
-    expect(disputed.at(-1)).toEqual({ version: "s2", side: "fresh" });
     expect(disputed.filter(({ side }) => side === "fresh")).toHaveLength(1);
+    expect(disputed.filter(({ side }) => side === "old")).toHaveLength(2);
     expect(refereed.filter((version) => version !== "s2").toSorted()).toEqual([
       "s1",
       "s1",
@@ -943,7 +1023,7 @@ describe("a round", () => {
       "s3",
       "s3",
     ]);
-    expect(refereed.filter((version) => version === "s2")).toHaveLength(disputed.length - 1);
+    expect(refereed.filter((version) => version === "s2")).toHaveLength(2);
     expect(s.of(COMPARISON_REPORTED)[0]?.reviewFaults).toHaveLength(2);
   });
 
@@ -1211,7 +1291,7 @@ describe("a round", () => {
       expect(s.of(COMPARISON_REPORTED)).toEqual([]);
       expect(stoppedAtFirst(s.asked)).toBe(true);
       expect(new Set(s.asked.map(({ version }) => version)).size).toBe(3);
-      expect(s.asked).toHaveLength(5);
+      expect(s.asked).toHaveLength(7);
     }
   });
 
@@ -1225,11 +1305,13 @@ describe("a round", () => {
     expect(s.of(COMPARISON_REPORTED)).toEqual([]);
     expect(await checkpoint(s.paired("g0"))).toMatchObject({ short: [expect.any(String)] });
     let calls = 0;
+    let limited = true;
     const back = await setup([], (version, side, nth, digest) => {
       calls += 1;
-      return calls > 12 && calls <= 14 ? LIMITED : step(version, side, nth, digest);
+      return calls > 12 && limited ? LIMITED : step(version, side, nth, digest);
     });
     await expect(checkpoint(back.paired("g0"))).rejects.toThrow("then wrote nothing");
+    limited = false;
     expect(await checkpoint(back.paired("g0"))).toMatchObject({ short: [], scored: { wins: 4, losses: 0 } });
   });
 

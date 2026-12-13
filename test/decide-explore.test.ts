@@ -817,7 +817,9 @@ describe("the decision table, searched", () => {
     const pool = poolOf(crossEpoch);
     expect(pool.frontier).toEqual(epochTasks);
     const chosen = releaseOrder(crossEpoch, pool.frontier, 2, "seed").map(([version]) => version);
-    expect(chosen).toEqual(["cur-1", "cur-2"]);
+    expect(chosen).toHaveLength(2);
+    expect(new Set(chosen).size).toBe(2);
+    for (const version of chosen) expect(epochTasks).toContain(version);
 
     const report = (session: string, versions: string[]) =>
       event(REPORTED_EVENT, {

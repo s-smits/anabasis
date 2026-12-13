@@ -28,13 +28,13 @@ import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { countBy } from "../meta/tally.ts";
-import { hasWholeToken, plural } from "../meta/text.ts";
+import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../harness/files.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
-import { beforeSubmitHook, installedDocs, installedPrograms } from "../harness/programs.ts";
+import { beforeSubmitHook, formatBytes, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { BEFORE_SUBMIT, text, tool } from "../tools/answer.ts";
 import { selectedCodingTools } from "../tools/coding.ts";
@@ -303,22 +303,16 @@ export function practiceRecords(
   return { records, excluded };
 }
 
-const practiceRuns = (events: readonly LogEvent[], reference: string) =>
-  ended(practiceRan(events)).filter(
-    ({ under, ending }) => under.harness !== reference && ending?.outcome !== "non-result",
-  );
-
 function programUsageLine(
   events: readonly LogEvent[],
-  states: string,
-  ran: ReturnType<typeof practiceRuns>,
+  solves: readonly string[],
   programs: readonly string[],
 ): string[] {
-  if (programs.length === 0 || ran.length === 0) return [];
-  const runs = ran.map(({ id, under }) => {
+  if (programs.length === 0) return [];
+  if (solves.length === 0) return ["Practice use: no practice on this version."];
+  const runs = solves.map((id) => {
     const { calls } = traceOf(events, "solve", id);
     return {
-      present: new Set(installedPrograms(join(states, under.harness, TOOL_TREE_DIR))),
       called: new Set(calls.flatMap((call) => callPrograms(call).programs)),
       failed: countBy(
         calls.flatMap((call) => (call.isError ? [...new Set(callPrograms(call).programs)] : [])),
@@ -326,26 +320,22 @@ function programUsageLine(
       ),
     };
   });
-  const tallies = programs.map((name) => {
-    const eligible = runs.filter(({ present }) => present.has(name));
-    return {
-      name,
-      total: eligible.length,
-      used: eligible.filter(({ called }) => called.has(name)).length,
-      failed: eligible.reduce((sum, { failed }) => sum + (failed[name] ?? 0), 0),
-    };
-  });
+  const total = runs.length;
+  const tallies = programs.map((name) => ({
+    name,
+    used: runs.filter(({ called }) => called.has(name)).length,
+    failed: runs.reduce((sum, { failed }) => sum + (failed[name] ?? 0), 0),
+  }));
   const format = (group: readonly (typeof tallies)[number][]) =>
     group
-      .map(({ name, total, used, failed }) =>
-        total === 0
-          ? `${name} (unpractised)`
-          : `${name} ${String(used)}/${String(total)}${failed === 0 ? "" : ` (${plural(failed, "failed call")})`}`,
+      .map(
+        ({ name, used, failed }) =>
+          `${name} ${String(used)}/${String(total)}${failed === 0 ? "" : ` (${plural(failed, "failed call")})`}`,
       )
       .join(", ") || "none";
   const used = tallies.filter((each) => each.used > 0);
-  const unused = tallies.filter((each) => each.used === 0);
-  return [`Practice use: ${format(used)}. Unused in practice: ${format(unused)}.`];
+  const unobserved = tallies.filter((each) => each.used === 0);
+  return [`Practice use: ${format(used)}. No direct call observed: ${format(unobserved)}.`];
 }
 
 function namedTaskIds(
@@ -370,23 +360,15 @@ function formatForeign(tree: string | null): string[] {
   ];
 }
 
-function hookLine(
-  events: readonly LogEvent[],
-  states: string,
-  runs: ReturnType<typeof practiceRuns>,
-  hook: string | null,
-): string[] {
+function hookLine(events: readonly LogEvent[], solves: readonly string[], hook: string | null): string[] {
   if (hook === null) return [];
-  const ran = runs.filter(
-    ({ under }) => beforeSubmitHook(join(states, under.harness, TOOL_TREE_DIR)) !== null,
-  );
-  if (ran.length === 0) return ["Hooks: before_submit."];
-  const nudged = ran.filter(({ id }) =>
+  if (solves.length === 0) return ["Hooks: before_submit (no practice on this version)."];
+  const nudged = solves.filter((id) =>
     traceOf(events, "solve", id).calls.some(
       (call) => call.tool === "submit" && call.text.startsWith(BEFORE_SUBMIT.nudgePrefix),
     ),
   ).length;
-  return [`Hooks: before_submit (${String(nudged)}/${String(ran.length)} nudged in practice).`];
+  return [`Hooks: before_submit (${String(nudged)}/${String(solves.length)} nudged in practice).`];
 }
 
 function practiceLeakNotes(
@@ -435,24 +417,29 @@ function checkSummary(
   const mentions = namedTaskIds(info.written, bench.tasks);
   const leaks = practiceLeakNotes(info.written, bench.tasks);
   const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
+  const practice = practiceRecords(events, {
+    digest: harness.digest,
+    referenceDigest: bench.reference.harness.digest,
+  });
   const exactSummary = exactPracticeSummary(
     events,
     harness.digest,
     bench.reference.harness.digest,
     bench.faulty,
+    practice,
   );
-  const runs =
-    hook === null && programs.length === 0 ? [] : practiceRuns(events, bench.reference.harness.digest);
-  const guideLines = info.size?.guide ?? 0;
+  const exactSolves = [...practice.records.values()].flatMap(
+    (byHarness) => byHarness.get(harness.digest)?.solves ?? [],
+  );
   return [
     "The harness opens.",
     `Programs: ${programs.join(", ") || "none"}.`,
-    ...hookLine(events, bench.request.states, runs, hook),
+    ...hookLine(events, exactSolves, hook),
     ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
-    ...programUsageLine(events, bench.request.states, runs, programs),
+    ...programUsageLine(events, exactSolves, programs),
     harness.guide === null
       ? "Guide: none."
-      : `Guide: ${plural(guideLines, "line")}${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
+      : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(Buffer.byteLength(harness.guide, "utf8"))})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
     ...(runtime.env === null ? [] : [runtime.env]),
     ...(runtime.bins.length === 0 ? [] : [`Startup check (clean PYTHONPATH): ${runtime.bins.join("; ")}.`]),
     ...formatForeign(harness.toolTree),
@@ -481,8 +468,9 @@ export function exactPracticeSummary(
   digest: string,
   referenceDigest: string | null = null,
   faulty?: ReadonlySet<string>,
+  precomputed?: ReturnType<typeof practiceRecords>,
 ): string {
-  const { records, excluded } = practiceRecords(events, { digest, referenceDigest });
+  const { records, excluded } = precomputed ?? practiceRecords(events, { digest, referenceDigest });
   const states = taskStates(events);
   const compare = referenceDigest !== null && referenceDigest !== digest;
   let solves = 0;

@@ -529,14 +529,19 @@ function formatPracticeResults(
         : "";
     return [header, ...(record === "" ? [] : [record]), ...lines].join("\n");
   });
-  const after = practiceLeft(bench, events);
+  const budgetEvents =
+    request.cap === undefined && request.campaign === undefined ? events : read(request.log, CALL_KINDS);
+  const after = practiceLeft(bench, budgetEvents);
+  const shared = request.campaign !== undefined && budgetLeft(budgetEvents) !== null;
   const exactTag =
     candidateDigest === null
       ? ""
       : `${under === "reference" ? "Last practised harness" : "Harness"} ${candidateDigest.slice(0, 8)}: ${exactPracticeSummary(events, candidateDigest, bench.reference.harness.digest, bench.faulty)}.\n`;
   return `${said.join("\n\n")}${summary === "" ? "" : `\n\n${summary}`}\n\n${exactTag}${
     after > 0
-      ? `${plural(after, "practice solve")} left.`
+      ? shared
+        ? `Up to ${plural(after, "practice solve")} left at current shared campaign budget.`
+        : `${plural(after, "practice solve")} left.`
       : "No practice solve is left: what you change from here on is measured without a solve having run it."
   }`;
 }

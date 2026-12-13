@@ -42,6 +42,7 @@ interface SessionLimits {
   readonly wallSeconds: number;
   readonly turns: number;
   readonly practiceSolves: number;
+  readonly sharedBudget?: boolean;
   readonly solver: Solver;
   readonly solve: Pick<Limits, "wallSeconds" | "modelTurns">;
 }
@@ -88,6 +89,7 @@ export interface Used {
   readonly practiceLeft: number;
   readonly practised: string | null;
   readonly dollarsLeft?: number | undefined;
+  readonly reserve?: number | undefined;
 }
 
 function tried(harness: string | Error, practice: "counted" | "uncounted"): string {
@@ -119,12 +121,14 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
   ].join("\n\n");
 }
 
+const budgetClause = (used: Used): string =>
+  used.dollarsLeft === undefined
+    ? `${plural(used.practiceLeft, "practice solve")} left`
+    : `$${used.dollarsLeft.toFixed(2)} campaign budget left${used.reserve === undefined ? "" : ` ($${String(used.reserve)} reserve/solve)`}`;
+
 export function usedLine(used: Used, limits: Pick<SessionLimits, "wallSeconds" | "turns">): string {
-  const budget =
-    used.dollarsLeft === undefined
-      ? `${clockText(used.seconds)} of ${clockText(limits.wallSeconds)} used, ${plural(used.practiceLeft, "practice solve")} left`
-      : `${clockText(used.seconds)} elapsed, $${used.dollarsLeft.toFixed(2)} campaign budget left`;
-  return `[Session: turn ${String(used.turns + 1)} of ${String(limits.turns)}, ${budget}${used.practised === null ? ", no practice solve has run harness/" : ""}]`;
+  const active = `${clockText(used.seconds)} of ${clockText(limits.wallSeconds)} active`;
+  return `[Session: turn ${String(used.turns + 1)} of ${String(limits.turns)}, ${active}, ${budgetClause(used)}${used.practised === null ? ", no practice solve has run harness/" : ""}]`;
 }
 
 export function continuation(
@@ -135,14 +139,11 @@ export function continuation(
   practice: "counted" | "uncounted",
 ): string {
   const minutes = (seconds: number) => String(Math.floor(seconds / 60));
-  const budget =
-    used.dollarsLeft === undefined
-      ? `${minutes(used.seconds)} of ${plural(Number(minutes(limits.wallSeconds)), "minute")} used, ${plural(used.practiceLeft, "practice solve")} left`
-      : `${minutes(used.seconds)} min elapsed, $${used.dollarsLeft.toFixed(2)} campaign budget left`;
+  const active = `${minutes(used.seconds)} of ${plural(Number(minutes(limits.wallSeconds)), "minute")} active`;
   return [
     `You have not called finish, and the session goes on: ending a turn does not end it. It ends when you call finish or at its limits, and what harness/ holds then is ${modePrompts.frozen}.`,
     `The goal, unchanged: ${GOAL}`,
-    `This session so far: ${String(used.turns)} of ${plural(limits.turns, "turn")} and ${budget}. ${tried(harness, practice)}`,
+    `This session so far: ${String(used.turns)} of ${plural(limits.turns, "turn")}, ${active}, ${budgetClause(used)}. ${tried(harness, practice)}`,
     "opening.md in your home holds the current opening record.",
   ].join("\n\n");
 }
@@ -198,7 +199,9 @@ export function firstMessage(
       : [`Comparisons so far, on tasks you are not shown:\n${past.comparisons.join("\n")}`]),
     `The solver your harness is measured with is ${limits.solver.model} at ${limits.solver.effort} effort. Each of its solves, in practice and in a comparison, has ${plural(Math.round(limits.solve.wallSeconds / 60), "minute")} and ${limits.solve.modelTurns === undefined ? "its model turns unlimited" : plural(limits.solve.modelTurns, "model turn")}.`,
     HANDOVER,
-    `This session has ${plural(limits.practiceSolves, "practice solve")}, ${plural(Math.round(limits.wallSeconds / 60), "minute")} and ${plural(limits.turns, "turn")}.`,
+    limits.sharedBudget === true
+      ? `This session has up to ${plural(limits.practiceSolves, "practice solve")} at the current shared campaign budget, ${plural(Math.round(limits.wallSeconds / 60), "minute")} active and ${plural(limits.turns, "turn")}.`
+      : `This session has ${plural(limits.practiceSolves, "practice solve")}, ${plural(Math.round(limits.wallSeconds / 60), "minute")} and ${plural(limits.turns, "turn")}.`,
   ].join("\n\n");
 }
 

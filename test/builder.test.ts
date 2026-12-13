@@ -96,7 +96,8 @@ afterAll(() => {
   for (const dir of scratches) rmSync(dir, { recursive: true, force: true });
 });
 
-const clockless = (context: string) => context.replaceAll(/\d+:\d\d of 10:00 used/gu, "0:00 of 10:00 used");
+const clockless = (context: string) =>
+  context.replaceAll(/\d+:\d\d of 10:00 active/gu, "0:00 of 10:00 active");
 
 async function setup(
   responses: FauxResponseStep[],
@@ -294,18 +295,60 @@ describe.concurrent("the Builder running its campaign", () => {
     expect(left).toEqual([2, 0, 20]);
     expect(s.of("build.started")[0]?.limits).toMatchObject({ practiceSolves: 3 });
 
-    const budgeted = await setup([finish]);
+    const budgeted = await setup([
+      fauxAssistantMessage([fauxToolCall("practice", { tasks: ["t-1"] }), fauxToolCall("compare", {})], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage([{ type: "text", text: "still thinking" }]),
+      finish,
+    ]);
     append(budgeted.request.log, "campaign.opened", { budget: { dollars: 30, reserve: 1 } });
+    let raisedBudget = false;
     await session(
       {
         ...budgeted.request,
         id: "b-budget",
-        campaign: () => ({ tools: [], hook: () => "" }),
+        campaign: () => ({
+          tools: [
+            tool({
+              name: "compare",
+              description: "stub compare",
+              parameters: Type.Object({}),
+              execute: async () => {
+                append(budgeted.request.log, "comparison.reported", { session: "g-1", billed: 5 });
+                append(budgeted.request.log, "solve.finished", {
+                  solve: "s-cmp",
+                  comparison: "g-1",
+                  billed: 5,
+                  ending: { outcome: "pass" },
+                });
+                return text("Comparison done.");
+              },
+            }),
+          ],
+          hook: (omitBudget = false) => {
+            if (omitBudget && !raisedBudget) {
+              raisedBudget = true;
+              append(budgeted.request.log, "campaign.opened", { budget: { dollars: 45, reserve: 2 } });
+            }
+            return omitBudget
+              ? "Campaign facts."
+              : "Campaign budget: 30.00 dollars left; 1 reserved for a solve.";
+          },
+        }),
       },
       budgeted,
       budgeted.walled,
     );
     expect(budgeted.of("build.started")[0]?.limits).not.toHaveProperty("practiceSolves");
+    expect(budgeted.sent[0]).toContain("up to 30 practice solves at the current shared campaign budget");
+    expect(budgeted.sent[0]).toContain("active and 12 turns.");
+    const capPractice = budgeted.of("build.call").find(({ tool: name }) => name === "practice")?.text;
+    expect(capPractice).toContain("Up to 29 practice solves left at current shared campaign budget.");
+    expect(capPractice).toContain("active, $29.99 campaign budget left ($1 reserve/solve)");
+    const capCompare = budgeted.of("build.call").find(({ tool: name }) => name === "compare")?.text;
+    expect(capCompare).toContain("active, $24.99 campaign budget left ($1 reserve/solve)");
+    expect(budgeted.sent.join("\n")).toContain("$39.99 campaign budget left ($2 reserve/solve)");
 
     const standalone = await setup([finish]);
     append(standalone.request.log, "campaign.opened", { budget: { dollars: 30, reserve: 1 } });
@@ -2354,8 +2397,8 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("hello-from-the-tool-tree");
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
-    expect(calls[8]).toContain(
-      String.raw`The harness opens.\nPrograms: greet, hello, real.\nGuide: 2 lines.\nPractice and comparisons refuse it: it ties .toolchain/lib/inspect.py to this campaign.`,
+    expect(calls[8]).toMatch(
+      /The harness opens\.\\nPrograms: greet, hello, real\.\\nPractice use: no practice on this version\.\\nGuide: 2 lines \(\d+ B\)\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
     );
     expect(calls[8]).toMatch(/Digest: [0-9a-f]{8} \(0 practice solves on these exact bytes\)\./u);
     expect(calls[8]).not.toContain("Names a practice task id:");
@@ -2393,6 +2436,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
             'mkdir -p "$HOME/harness/.toolchain/lib" "$HOME/harness/.toolchain/docs" "$HOME/harness/.toolchain/hooks" && printf "x = 1\\n" > "$HOME/harness/.toolchain/lib/usedmod.py" && printf "z = 3\\n" > "$HOME/harness/.toolchain/lib/editmod.py" && printf "y = 2\\n" > "$HOME/harness/.toolchain/lib/deadmod.py" && printf "#!/usr/bin/env python3\\n" > "$HOME/harness/.toolchain/bin/cli.py" && printf "# Guide\\n" > "$HOME/harness/.toolchain/docs/unused-guide.md" && printf "# Used\\n" > "$HOME/harness/.toolchain/docs/used-guide.md" && printf "#!/bin/sh\\ntest -f result.txt || { echo missing result.txt; exit 1; }\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit"',
         }),
         call("practice", { tasks: ["t-1"] }),
+        call("check_harness", {}),
         install("late", String.raw`#!/bin/sh\n# --schema answer cohortSummary\n`),
         install("bad-import", String.raw`#!/usr/bin/env python3\nimport no_such_dep_xyz\n`),
         install("bad-interp", String.raw`#!/no/such/interpreter-xyz\necho hi\n`),
@@ -2419,6 +2463,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     );
     await build({
       ...s.request,
+      limits: { ...s.request.limits, turns: 16 },
       id: `b-use-${s.scratch.slice(-6)}`,
       practise: async (task, dir, digest, kill) => {
         const ran = await s.request.practise(task, dir, digest, kill);
@@ -2469,12 +2514,17 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         },
       },
     });
-    const [checked, emptied] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
-    expect(checked?.text).toContain("Hooks: before_submit (1/1 nudged in practice).\n");
-    expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");
-    expect(checked?.text).toContain(
-      "Practice use: run 1/1 (2 failed calls). Unused in practice: bad-import (unpractised), bad-interp (unpractised), hello 0/1, late (unpractised), offline-fetch (unpractised), silent-127 (unpractised).\n",
+    const [practisedCheck, checked, emptied] = s
+      .of(BUILD_CALL)
+      .filter(({ tool: name }) => name === "check_harness");
+    expect(practisedCheck?.text).toContain("Hooks: before_submit (1/1 nudged in practice).\n");
+    expect(practisedCheck?.text).toContain(
+      "Practice use: run 1/1 (2 failed calls). No direct call observed: hello 0/1.\n",
     );
+    expect(checked?.text).toContain("Hooks: before_submit (no practice on this version).\n");
+    expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");
+    expect(checked?.text).toContain("Practice use: no practice on this version.\n");
+    expect(checked?.text).not.toContain("run 1/1");
     expect(checked?.text).toContain(
       "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
     );

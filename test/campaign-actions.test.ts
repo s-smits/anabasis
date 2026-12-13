@@ -236,6 +236,14 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       undefined,
     );
     expect(withoutSolves).toContain("Campaign budget: 12.50 dollars left; 3 reserved for a solve.");
+    expect(
+      formatCampaignStatus(
+        turnWith(openNoSolves, { ...PLAN, left: { dollars: 12.5, reserve: 3 } }),
+        undefined,
+        undefined,
+        true,
+      ),
+    ).not.toContain("Campaign budget:");
     expect(withoutSolves).toContain("Comparison g-1 has run 0 minutes and billed 0.00 dollars.");
     expect(withoutSolves).toContain("Examiner session x-1 stopped with the run of the campaign");
     expect(withoutSolves).toContain("The conversation before this one made no campaign move.");

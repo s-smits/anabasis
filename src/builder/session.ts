@@ -124,7 +124,7 @@ export interface BuildRequest {
   readonly practiceWaitSeconds?: number;
   readonly campaign?: (bench: Bench) => {
     readonly tools: AgentTool[];
-    readonly hook: () => string;
+    readonly hook: (omitBudget?: boolean) => string;
     readonly halts?: () => void;
     readonly closing?: () => Promise<void>;
     readonly start?: () => Promise<string>;
@@ -321,6 +321,7 @@ export function openingFor(bench: Bench): string {
     {
       ...request.limits,
       practiceSolves: practiceLeft(bench, recorded),
+      ...(request.campaign !== undefined && budgetLeft(recorded) !== null ? { sharedBudget: true } : {}),
       solver: request.solver,
       solve: request.solve,
     },
@@ -433,20 +434,24 @@ async function converse(
       practiceLeft: practiceLeft(bench, events),
       practised: working !== null && hasPractice(bench, read(log, TRACE_KINDS), working) ? working : null,
       ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
+      ...keyIfDefined("reserve", remaining === null ? undefined : remaining.reserve),
     };
   };
   let footerSent = false;
   let compacted = false;
-  const footer = async () => {
-    if (footerSent) return "";
+  const footer = async (name: string) => {
+    if (footerSent && name !== "compare") return "";
     footerSent = true;
+    const hook = compacted ? campaign?.hook(true) : undefined;
     const cue = compacted
-      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${joinSections(campaign === undefined ? first : opening(), campaign?.hook())}`
+      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${joinSections(campaign === undefined ? first : opening(), hook)}`
       : "";
     compacted = false;
     return `${usedLine(await used("during-tools"), limits)}${cue}`;
   };
-  const tools = builderTools(bench, sandboxed(bench), campaign).map((each) => endingWith(each, footer));
+  const tools = builderTools(bench, sandboxed(bench), campaign).map((each) =>
+    endingWith(each, () => footer(each.name)),
+  );
   const halted = () => {
     campaign?.halts?.();
     if (
@@ -479,13 +484,11 @@ async function converse(
     over: () => bench.note !== null || bench.fatal !== null,
     next: async () => {
       await bench.practising;
+      const hook = campaign?.hook(true) ?? "";
       const harness = await harnessNow(bench);
       const practice =
         isString(harness) && hasPractice(bench, read(log, TRACE_KINDS), harness) ? "counted" : "uncounted";
-      return [
-        continuation(await used(), limits, harness, bench.modePrompts, practice),
-        campaign?.hook() ?? "",
-      ]
+      return [continuation(await used(), limits, harness, bench.modePrompts, practice), hook]
         .filter((part) => part !== "")
         .join("\n\n");
     },

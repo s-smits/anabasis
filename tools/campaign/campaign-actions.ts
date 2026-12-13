@@ -134,8 +134,8 @@ function halted(context: CampaignContext, bench: Bench) {
   return reading;
 }
 
-const statusOf = (context: CampaignContext, bench: Bench): string =>
-  formatCampaignStatus(halted(context, bench).turn, context.examining?.session);
+const statusOf = (context: CampaignContext, bench: Bench, omitBudget = false): string =>
+  formatCampaignStatus(halted(context, bench).turn, context.examining?.session, undefined, omitBudget);
 
 async function refreshCampaign(context: CampaignContext, bench: Bench): Promise<void> {
   const { campaign } = context;
@@ -652,7 +652,7 @@ export function campaignTools(
         parameters: Type.Object({}),
         execute: async (_args, _api, execution) => runCompare(context, bench, execution.abortSignal),
       }),
-      () => statusOf(context, bench),
+      () => statusOf(context, bench, true),
     );
     return {
       start: async () =>
@@ -660,7 +660,7 @@ export function campaignTools(
           ? ((await startBackgroundExaminer(context, bench, undefined)) ?? "")
           : "",
       tools: [compare],
-      hook: () => statusOf(context, bench),
+      hook: (omitBudget = false) => statusOf(context, bench, omitBudget),
       halts: () => {
         halted(context, bench);
       },
@@ -763,6 +763,7 @@ export function formatCampaignStatus(
   turn: Pick<Turn, "events" | "plan">,
   writing: string | undefined,
   now?: string,
+  omitBudget = false,
 ): string {
   const pool = poolOf(turn.events);
   const frontier = pool.frontier.length;
@@ -793,7 +794,7 @@ export function formatCampaignStatus(
     ...(thinPool === null ? [] : [thinPool]),
     ...(lowHeadroom === null ? [] : [lowHeadroom]),
     ...(missingFiles === null ? [] : [missingFiles]),
-    ...(turn.plan.left === null
+    ...(turn.plan.left === null || omitBudget
       ? []
       : [
           `Campaign budget: ${turn.plan.left.dollars.toFixed(2)} dollars left; ${String(turn.plan.left.reserve)} reserved for a solve.`,

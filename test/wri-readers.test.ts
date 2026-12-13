@@ -80,7 +80,14 @@ import {
   ROWS,
   sessionsOf,
 } from "../tools/wri/investigation.ts";
-import { pairRows, scoreRows, sideGap } from "../tools/wri/pairs.ts";
+import {
+  authorGapOf,
+  formatGapCell,
+  formatSideGap,
+  pairRows,
+  scoreRows,
+  sideGap,
+} from "../tools/wri/pairs.ts";
 import {
   equalMost,
   equalNeed,
@@ -1900,36 +1907,206 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(seatSummaryRows(padded)[0]).toContain("pause overshoots: g-2 after pause(reported)");
   });
 
-  it("reads unit-scale sideGap near zero without dividing by zero or misclassifying atBest", () => {
-    const unitPairs = [
+  it("reads signed unit-scale and oriented ratio-scale author gaps with exact atBest and withinFloor counts", () => {
+    const [uBetter, uEdge, uLower, uBeat] = [
       {
-        task: "u-zero",
+        task: "u-higher-better",
         old: [true, true],
         fresh: [true, true],
         objective: {
           direction: "higher" as const,
           scale: "unit" as const,
-          old: [0, 0],
+          old: [0.9, 0.9],
           fresh: [0.895, 0.905],
         },
       },
       {
-        task: "u-low",
+        task: "u-higher-above-and-floor-edge",
+        old: [true],
+        fresh: [true],
+        objective: {
+          direction: "higher" as const,
+          scale: "unit" as const,
+          old: [0.79],
+          fresh: [0.795],
+        },
+      },
+      {
+        task: "u-lower",
         old: [true],
         fresh: [true],
         objective: { direction: "lower" as const, scale: "unit" as const, old: [0.05], fresh: [0] },
       },
-    ];
+      {
+        task: "u-beat-higher",
+        old: [true],
+        fresh: [true],
+        objective: { direction: "higher" as const, scale: "unit" as const, old: [0.9], fresh: [0.5] },
+      },
+    ] as const;
+    const unitPairs = [uBetter, uEdge, uLower, uBeat];
     const bests = new Map([
-      ["u-zero", 0.9],
-      ["u-low", 0],
+      ["u-higher-better", 0.9],
+      ["u-higher-above-and-floor-edge", 0.8],
+      ["u-lower", 0],
+      ["u-beat-higher", 0.7],
     ]);
     const oldGap = sideGap(unitPairs, "old", bests);
     const freshGap = sideGap(unitPairs, "fresh", bests);
-    expect(oldGap).toMatchObject({ read: 2, unread: 0, atBest: 0 });
-    expect(oldGap.ratio).toBeCloseTo((1.9 + 1.05) / 2, 12);
-    expect(freshGap).toMatchObject({ read: 2, unread: 0, atBest: 2 });
-    expect(freshGap.ratio).toBeCloseTo(1, 12);
+    expect(oldGap).toMatchObject({ scale: "unit", read: 4, unread: 0, atBest: 2, withinFloor: 2 });
+    expect(oldGap.value).toBeCloseTo((-0.01 + 0) / 2, 12);
+    expect(formatGapCell(sideGap([uBeat], "old", bests))).toBe("+0.20");
+    expect(formatGapCell(sideGap([uLower], "old", bests))).toBe("-0.05");
+    expect(formatGapCell(sideGap([uBetter], "old", bests))).toBe("0.00");
+    expect(formatSideGap(oldGap)).toContain("+ better");
+    expect(formatSideGap(oldGap)).toContain(">=best 2/4");
+    expect(formatSideGap(oldGap)).toContain("within 0.01 of best 2/4");
+    expect(freshGap).toMatchObject({ scale: "unit", read: 4, unread: 0, atBest: 2, withinFloor: 3 });
+    expect(freshGap.value).toBeCloseTo((-0.005 + 0) / 2, 12);
+
+    const [rLower, rHigher, rZero] = [
+      {
+        task: "r-lower",
+        old: [true],
+        fresh: [true],
+        objective: { direction: "lower" as const, old: [110], fresh: [90] },
+      },
+      {
+        task: "r-higher",
+        old: [true],
+        fresh: [true],
+        objective: { direction: "higher" as const, old: [80], fresh: [125] },
+      },
+      {
+        task: "r-zero-best",
+        old: [true],
+        fresh: [true],
+        objective: { direction: "lower" as const, old: [0], fresh: [0.5] },
+      },
+    ] as const;
+    const ratioPairs = [rLower, rHigher, rZero];
+    const ratioBests = new Map([
+      ["r-lower", 100],
+      ["r-higher", 100],
+      ["r-zero-best", 0],
+    ]);
+    const ratioOld = sideGap(ratioPairs, "old", ratioBests);
+    const ratioFresh = sideGap(ratioPairs, "fresh", ratioBests);
+    expect(ratioOld).toMatchObject({ scale: "ratio", read: 3, unread: 0, atBest: 1, withinFloor: 1 });
+    expect(ratioOld.value).toBeCloseTo((1.1 + 1.25) / 2, 12);
+    expect(formatGapCell(ratioOld)).toBe("1.18x");
+    expect(formatSideGap(ratioOld)).toContain("<=1 better");
+    expect(ratioFresh).toMatchObject({ scale: "ratio", read: 3, unread: 0, atBest: 2, withinFloor: 2 });
+    expect(ratioFresh.value).toBeCloseTo((0.9 + 0.8) / 2, 12);
+    expect(formatGapCell(ratioFresh)).toBe("0.85x");
+
+    const mixed = sideGap([uBetter, rLower], "old", new Map([...bests, ...ratioBests]));
+    expect(mixed).toMatchObject({ scale: null, value: null, read: 2, unread: 0, atBest: 1, withinFloor: 1 });
+
+    expect(authorGapOf({ direction: "higher", scale: "unit" }, 0.7, 0.9)).toEqual({
+      scale: "unit",
+      value: 0.2,
+      atBest: true,
+      withinFloor: true,
+    });
+    expect(authorGapOf({ direction: "higher", scale: "unit" }, 0.8, 0.79)).toEqual({
+      scale: "unit",
+      value: -0.01,
+      atBest: false,
+      withinFloor: false,
+    });
+    expect(authorGapOf({ direction: "higher", scale: "unit" }, 0.8, 0.795)).toEqual({
+      scale: "unit",
+      value: -0.005,
+      atBest: false,
+      withinFloor: true,
+    });
+    expect(
+      sideGap(
+        [
+          {
+            task: "u-med-edge",
+            old: [true, true],
+            fresh: [true, true],
+            objective: { direction: "higher", scale: "unit", old: [0.47, 0.51], fresh: [0.41, 0.57] },
+          },
+        ],
+        "old",
+        new Map([["u-med-edge", 0.5]]),
+      ),
+    ).toMatchObject({ scale: "unit", value: -0.01, atBest: 0, withinFloor: 0 });
+    expect(
+      sideGap(
+        [
+          {
+            task: "u-med-edge",
+            old: [true, true],
+            fresh: [true, true],
+            objective: { direction: "higher", scale: "unit", old: [0.47, 0.51], fresh: [0.41, 0.57] },
+          },
+        ],
+        "fresh",
+        new Map([["u-med-edge", 0.5]]),
+      ),
+    ).toMatchObject({ scale: "unit", value: -0.01, atBest: 0, withinFloor: 0 });
+    expect(formatGapCell({ scale: "unit", value: -0.001 })).toBe("-0.001");
+    expect(formatGapCell({ scale: "unit", value: 0.001 })).toBe("+0.001");
+    expect(formatGapCell({ scale: "unit", value: -0.0001 })).toBe("-<0.001");
+    expect(formatGapCell({ scale: "unit", value: 0 })).toBe("0.00");
+    const ratioConsistency = sideGap(
+      [
+        {
+          task: "r-med-consistent",
+          old: [true, true],
+          fresh: [true, true],
+          objective: { direction: "lower", old: [50, 180], fresh: [0, 160] },
+        },
+      ],
+      "old",
+      new Map([["r-med-consistent", 100]]),
+    );
+    expect(ratioConsistency).toMatchObject({ scale: "ratio", value: 1.15, atBest: 0, withinFloor: 0 });
+    const ratioZeroRollout = sideGap(
+      [
+        {
+          task: "r-med-consistent",
+          old: [true, true],
+          fresh: [true, true],
+          objective: { direction: "lower", old: [50, 180], fresh: [0, 160] },
+        },
+      ],
+      "fresh",
+      new Map([["r-med-consistent", 100]]),
+    );
+    expect(ratioZeroRollout).toMatchObject({ scale: "ratio", value: 0.8, atBest: 1, withinFloor: 1 });
+    const ratioHigherConsistency = sideGap(
+      [
+        {
+          task: "r-higher-consistent",
+          old: [true, true],
+          fresh: [true, true],
+          objective: { direction: "higher", old: [60, 200], fresh: [0, 150] },
+        },
+      ],
+      "old",
+      new Map([["r-higher-consistent", 100]]),
+    );
+    expect(ratioHigherConsistency).toMatchObject({ scale: "ratio", atBest: 1, withinFloor: 1 });
+    expect(ratioHigherConsistency.value).toBeCloseTo(100 / 130, 12);
+    const ratioHigherZero = sideGap(
+      [
+        {
+          task: "r-higher-consistent",
+          old: [true, true],
+          fresh: [true, true],
+          objective: { direction: "higher", old: [60, 200], fresh: [0, 150] },
+        },
+      ],
+      "fresh",
+      new Map([["r-higher-consistent", 100]]),
+    );
+    expect(ratioHigherZero).toMatchObject({ scale: "ratio", atBest: 0, withinFloor: 0 });
+    expect(ratioHigherZero.value).toBeCloseTo(100 / 75, 12);
   });
 });
 

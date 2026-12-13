@@ -23,7 +23,7 @@ import { asNumber, asRecord, asString, isBoolean, isNumber, isString } from "#sr
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { percent } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { sideGap, type SideGap } from "#tools/wri/pairs.ts";
+import { formatSideGap, sideGap, type SideGap } from "#tools/wri/pairs.ts";
 import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/promotion.ts";
 
 const USAGE = `usage:
@@ -245,13 +245,6 @@ function rowsOf(events: readonly LogEvent[], level: number | null, only: string 
     }));
 }
 
-function sideLine({ ratio, atBest, read: gave, unread }: SideGap): string {
-  const left = unread === 0 ? "" : `, ${String(unread)} unread`;
-  return ratio === null
-    ? `nothing read${left}`
-    : `${ratio.toFixed(2)} x best, at it on ${String(atBest)} of ${String(gave)} tasks${left}`;
-}
-
 function rowLines(row: Row, called: Called): string[] {
   const apart = APART.flatMap((k) => (row.apart[k] === 0 ? [] : [`${String(row.apart[k])} ${k}`]));
   const { scored, unbilled, frontier, retained, aa, reverse, margin, need, cap, level, zone, gap } = row;
@@ -306,7 +299,9 @@ function rowLines(row: Row, called: Called): string[] {
       : [
           `  zone: reference none/some/every ${String(zone.none)}/${String(zone.some)}/${String(zone.all)} of ${String(zone.tasks)}, valid share ${share(zone.valid, zone.solves)}; untied by validity ${String(zone.validity)}, by code items ${String(zone.code)}, by judged criteria ${String(zone.judge)}, tied ${String(zone.tied)}`,
         ]),
-    ...(gap === null ? [] : [`  gap: reference ${sideLine(gap.old)} | candidate ${sideLine(gap.fresh)}`]),
+    ...(gap === null
+      ? []
+      : [`  gap: reference ${formatSideGap(gap.old)} | candidate ${formatSideGap(gap.fresh)}`]),
     `  reference headroom: ${row.room}; ${String(row.tallied)} scored${apart.length === 0 ? "" : `, ${apart.join(", ")}`}`,
     rereadLine,
   ];

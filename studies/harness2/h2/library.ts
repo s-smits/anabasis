@@ -1,13 +1,15 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { join } from "#src/meta/path.ts";
+import { join, relative, resolve } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
 import { pyLen, pyStrip, splitLines, walkFiles } from "./py.ts";
 import { treeHasNoGraderVerdicts } from "./context.ts";
 import { alwaysOn, readTree, type Tree, writeTree } from "./tree.ts";
@@ -43,32 +45,82 @@ function field(path: string, name: string): string {
   return line === undefined ? "" : pyStrip(line.slice(line.indexOf(":") + 1));
 }
 
+function assertLibraryContained(root: string, target: string, leafKind: "dir" | "file" = "dir"): void {
+  const absRoot = resolve(root);
+  const absTarget = resolve(target);
+  const rootStat = lstatSync(absRoot, { throwIfNoEntry: false });
+  if (rootStat !== undefined && (rootStat.isSymbolicLink() || !rootStat.isDirectory())) {
+    throw new Error(`${absRoot}: library root must be a real directory`);
+  }
+  const rel = relative(absRoot, absTarget);
+  if (rel.startsWith("..") || rel.startsWith("/")) {
+    throw new Error(`${absTarget}: escapes library root ${absRoot}`);
+  }
+  const canonRoot = rootStat === undefined ? null : realpathSync(absRoot);
+  const parts = rel === "" ? [] : rel.split("/");
+  let cur = absRoot;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (part === undefined || part === "") continue;
+    cur = join(cur, part);
+    const st = lstatSync(cur, { throwIfNoEntry: false });
+    if (st === undefined) continue;
+    if (st.isSymbolicLink()) {
+      throw new Error(`${cur}: refusing symlink inside library root ${absRoot}`);
+    }
+    const isLeaf = i === parts.length - 1;
+    if (isLeaf && leafKind === "file") {
+      if (!st.isFile()) throw new Error(`${cur}: expected regular file inside library root ${absRoot}`);
+    } else if (!st.isDirectory()) {
+      throw new Error(`${cur}: expected real directory inside library root ${absRoot}`);
+    }
+    if (canonRoot !== null && !containsPath(realpathSync(cur), canonRoot)) {
+      throw new Error(`${cur}: resolves outside library root ${absRoot}`);
+    }
+  }
+}
+
 export class Library {
+  readonly root: string;
   readonly dir: string;
   readonly domain: string;
 
   constructor(root: string, domain: string) {
+    this.root = resolve(root);
     this.domain = domain;
-    this.dir = join(root, pyStrip(domain.replaceAll(/\s*[/\\]\s*/gu, "__")) || "unknown");
+    this.dir = join(this.root, pyStrip(domain.replaceAll(/\s*[/\\]\s*/gu, "__")) || "unknown");
   }
 
   contextDir(): string | null {
+    assertLibraryContained(this.root, this.dir, "dir");
     const lessons = walkFiles(this.dir).some((rel) => rel.split("/").at(-1) === LESSON_FILE);
     return existsSync(join(this.dir, "INDEX.md")) && lessons ? this.dir : null;
   }
 
   entries(): string[] {
     const dir = join(this.dir, "harnesses");
+    assertLibraryContained(this.root, dir, "dir");
     if (!existsSync(dir)) return [];
     return readdirSync(dir)
-      .filter((name) => statSync(join(dir, name)).isDirectory())
+      .filter((name) => {
+        const full = join(dir, name);
+        const st = lstatSync(full, { throwIfNoEntry: false });
+        if (st?.isSymbolicLink() === true) {
+          throw new Error(`${full}: refusing symlink inside library root ${this.root}`);
+        }
+        return st?.isDirectory() === true;
+      })
       .toSorted();
   }
 
   retain(tasks: readonly string[]): void {
     const keep = new Set(tasks.map((task) => task.replaceAll("/", "__")));
     const drop = this.entries().filter((entry) => !keep.has(entry));
-    for (const entry of drop) rmSync(join(this.dir, "harnesses", entry), { recursive: true, force: true });
+    for (const entry of drop) {
+      const target = join(this.dir, "harnesses", entry);
+      assertLibraryContained(this.root, target, "dir");
+      rmSync(target, { recursive: true, force: true });
+    }
     if (drop.length > 0) this.rebuildIndex();
   }
 
@@ -82,8 +134,12 @@ export class Library {
     treeHasNoGraderVerdicts(harness);
     treeHasNoGraderVerdicts(new Map([[LESSON_FILE, [...Object.values(experience), why].join("\n")]]));
     const dir = join(this.dir, "harnesses", task.replaceAll("/", "__"));
-    rmSync(join(dir, "harness"), { recursive: true, force: true });
-    writeTree(harness, join(dir, "harness"), "bare");
+    const harnessDir = join(dir, "harness");
+    const lessonPath = join(dir, LESSON_FILE);
+    assertLibraryContained(this.root, harnessDir, "dir");
+    assertLibraryContained(this.root, lessonPath, "file");
+    rmSync(harnessDir, { recursive: true, force: true });
+    writeTree(harness, harnessDir, "bare");
     const lines = [
       `# ${task}`,
       "",
@@ -105,7 +161,7 @@ export class Library {
       }
       lines.push("");
     }
-    writeFileSync(join(dir, LESSON_FILE), lines.join("\n"));
+    writeFileSync(lessonPath, lines.join("\n"));
     this.rebuildIndex();
   }
 
@@ -129,7 +185,9 @@ export class Library {
       if (cue !== "") rows.push(`- cue:     ${cue}`);
       rows.push("");
     }
+    const indexPath = join(this.dir, "INDEX.md");
+    assertLibraryContained(this.root, indexPath, "file");
     mkdirSync(this.dir, { recursive: true });
-    writeFileSync(join(this.dir, "INDEX.md"), rows.join("\n"));
+    writeFileSync(indexPath, rows.join("\n"));
   }
 }

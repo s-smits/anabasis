@@ -1,10 +1,20 @@
 import { errorMessage } from "#src/meta/runtime-values.ts";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "#src/meta/filesystem.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { isRecord, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
-import { join } from "#src/meta/path.ts";
+import { join, relative, resolve } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
 import { ProposerError, type Reply } from "./claude.ts";
 import {
   build,
@@ -35,6 +45,7 @@ export interface Bench {
     task: string,
     harnessDir: string | null,
     runId: string,
+    onDispatch?: () => void,
   ) => Promise<{ runDir: string; usd: number }>;
   improve: (call: Call) => Promise<Reply>;
 }
@@ -244,9 +255,12 @@ async function roll(
   task: string,
   label: string,
   tree: Tree | null,
-  workDir: string,
+  dirs: { readonly workDir: string; readonly runsRoot: string },
 ): Promise<[RunView, number]> {
-  const harnessDir = tree === null ? null : writeTree(tree, join(workDir, "harnesses", label));
+  const { workDir, runsRoot } = dirs;
+  const targetHarnessDir = join(workDir, "harnesses", label);
+  if (tree !== null) assertRunsContained(runsRoot, targetHarnessDir, "dir");
+  const harnessDir = tree === null ? null : writeTree(tree, targetHarnessDir);
   const runId = `${NAMESPACE}/${task}/${label}`;
   try {
     const { runDir, usd } = await bench.execute(task, harnessDir, runId);
@@ -295,13 +309,18 @@ async function runParallel(
   bench: Bench,
   task: string,
   base: [RunView, number],
-  workDir: string,
+  dirs: { readonly workDir: string; readonly runsRoot: string },
   libraryDir: string | null,
 ) {
+  const { workDir, runsRoot } = dirs;
   const entries: Entry[] = [{ kind: "rollout", label: base[0].label, usd: base[1], attempts: 1 }];
   const baseTree = readTree(bench.baseHarness);
-  const baseDir = writeTree(baseTree, join(workDir, "harnesses", "base"));
-  const common = { fallback: baseTree, contextDir: join(workDir, "context"), task };
+  const baseHarnessDest = join(workDir, "harnesses", "base");
+  const contextDir = join(workDir, "context");
+  assertRunsContained(runsRoot, baseHarnessDest, "dir");
+  assertRunsContained(runsRoot, contextDir, "dir");
+  const baseDir = writeTree(baseTree, baseHarnessDest);
+  const common = { fallback: baseTree, contextDir, task };
   const evidence = { rollouts: [base[0]], harnessDir: baseDir, libraryDir };
   const editors = await Promise.all([
     runStage(bench, { ...common, label: "inv1", dim: "INV", job: "propose INV" }, evidence),
@@ -310,15 +329,13 @@ async function runParallel(
   for (const stage of editors) {
     entries.push({ kind: "session", label: stage.label, usd: stage.usd, attempts: stage.attempts });
   }
-  const rolled = await Promise.all(
-    editors.map((stage) => roll(bench, task, stage.label, stage.tree, workDir)),
-  );
+  const rolled = await Promise.all(editors.map((stage) => roll(bench, task, stage.label, stage.tree, dirs)));
   for (const [run, usd] of rolled) entries.push({ kind: "rollout", label: run.label, usd, attempts: 1 });
   const pool: Candidate[] = rolled.map(([run]) => [run.label, join(workDir, "harnesses", run.label), run]);
   const aggInputs = { ...evidence, pool, decisions: decisionsOf(editors) };
   const agg = await runStage(bench, { ...common, label: "agg1", dim: "AGG", job: "aggregate" }, aggInputs);
   entries.push({ kind: "session", label: agg.label, usd: agg.usd, attempts: agg.attempts });
-  const [final, finalUsd] = await roll(bench, task, "agg1", agg.tree, workDir);
+  const [final, finalUsd] = await roll(bench, task, "agg1", agg.tree, dirs);
   entries.push({ kind: "rollout", label: "agg1", usd: finalUsd, attempts: 1 });
   const stages = [...editors, agg];
   const record: JsonObject = {
@@ -371,12 +388,26 @@ const failedSelection = (error: string): Selection => ({
   experience: {},
 });
 
-function persist(task: string, selection: Selection, workDir: string, runDir: string): void {
+function persist(
+  task: string,
+  selection: Selection,
+  workDir: string,
+  runDir: string,
+  runsRoot: string,
+): void {
+  const selFile = join(workDir, "selection", "agg1", "selection.json");
+  assertRunsContained(runsRoot, selFile, "file");
   const record = { ...selectionRecord(task, selection), chosen_run_dir: runDir };
-  writeFileSync(join(workDir, "selection", "agg1", "selection.json"), pyDumps(record, { indent: 2 }));
+  writeFileSync(selFile, pyDumps(record, { indent: 2 }));
 }
 
-function trivialSelection(bench: Bench, task: string, final: RunView, workDir: string): Selection {
+function trivialSelection(
+  bench: Bench,
+  task: string,
+  final: RunView,
+  workDir: string,
+  runsRoot: string,
+): Selection {
   const selection = failedSelection(
     "no candidate produced an artifact (finals-only pool has no base fallback)",
   );
@@ -388,9 +419,11 @@ function trivialSelection(bench: Bench, task: string, final: RunView, workDir: s
     selection.dropped.push(pySlice(`${final.label} (render failed: ${described(error)})`, 0, 200));
   }
   if (!selection.ok) return selection;
-  rmSync(join(workDir, "selection", "agg1"), { recursive: true, force: true });
-  mkdirSync(join(workDir, "selection", "agg1"), { recursive: true });
-  persist(task, selection, workDir, final.runDir);
+  const selDir = join(workDir, "selection", "agg1");
+  assertRunsContained(runsRoot, selDir, "dir");
+  rmSync(selDir, { recursive: true, force: true });
+  mkdirSync(selDir, { recursive: true });
+  persist(task, selection, workDir, final.runDir, runsRoot);
   return selection;
 }
 
@@ -415,10 +448,13 @@ async function reflect(
   task: string,
   selection: Selection,
   run: Awaited<ReturnType<typeof runParallel>>,
-  workDir: string,
+  dirs: { readonly workDir: string; readonly runsRoot: string },
 ): Promise<void> {
+  const { workDir, runsRoot } = dirs;
   const root = join(workDir, "reflection", "agg1");
+  assertRunsContained(runsRoot, root, "dir");
   const harnesses = join(workDir, "harnesses");
+  assertRunsContained(runsRoot, harnesses, "dir");
   const built = build(root, bench.evidence, task, {
     rollouts: run.rollouts,
     harnessDir: join(harnesses, selection.chosenLabel),
@@ -433,10 +469,13 @@ async function reflect(
     candidate_ids: { A: selection.chosenLabel },
     reason: TRIVIAL_WHY,
   };
-  writeFileSync(join(root, "adoption.json"), `${pyDumps(adoption, { indent: 2 })}\n`);
+  const adoptionPath = join(root, "adoption.json");
+  assertRunsContained(runsRoot, adoptionPath, "file");
+  writeFileSync(adoptionPath, `${pyDumps(adoption, { indent: 2 })}\n`);
   noLeakPaths(root);
   noGraderVerdicts(root);
   const copy = `${root}.experience`;
+  assertRunsContained(runsRoot, copy, "dir");
   rmSync(copy, { recursive: true, force: true });
   cpSync(root, copy, { recursive: true, filter: (path) => !path.endsWith("/selection.json") });
   noGraderVerdicts(copy);
@@ -456,7 +495,7 @@ async function reflect(
     selection.usd += error.costUsd;
     return;
   }
-  persist(task, selection, workDir, run.final.runDir);
+  persist(task, selection, workDir, run.final.runDir, runsRoot);
 }
 
 function digestOf(parts: readonly (readonly [name: string, content: string | Uint8Array])[]): string {
@@ -469,21 +508,24 @@ function treeParts(dir: string): [string, Uint8Array][] {
     .map((rel) => [rel, readFileSync(join(dir, rel))]);
 }
 
+export const sweepHarnessFingerprint = (dir: string): string => digestOf(treeParts(dir));
+
 async function runMode(
   bench: Bench,
-  { task, workDir }: { task: string; workDir: string },
+  { task, workDir, runsRoot }: { task: string; workDir: string; runsRoot: string },
   base: [RunView, number],
   library: Library,
   summary: Summary,
 ): Promise<void> {
-  const run = await runParallel(bench, task, base, workDir, library.contextDir());
+  const dirs = { workDir, runsRoot };
+  const run = await runParallel(bench, task, base, dirs, library.contextDir());
   summary.modes.agg = run.record;
   for (const stage of run.stages.filter((each) => each.outcome === "execution-failed")) {
     summary.errors.push(`agg: ${stage.label}: proposer execution failed: ${stage.error}`);
   }
-  const selection = trivialSelection(bench, task, run.final, workDir);
+  const selection = trivialSelection(bench, task, run.final, workDir, runsRoot);
   summary.selections.agg = selectionRecord(task, selection);
-  if (selection.ok) await reflect(bench, task, selection, run, workDir);
+  if (selection.ok) await reflect(bench, task, selection, run, dirs);
   const chosenTree = selection.ok ? run.agg.tree : run.baseTree;
   const record: JsonObject = {
     ...selectionRecord(task, selection),
@@ -523,6 +565,41 @@ function mergedStatus(summary: Summary): string {
     : "partial";
 }
 
+function assertRunsContained(runsRoot: string, target: string, leafKind: "dir" | "file" = "dir"): void {
+  const absRoot = resolve(runsRoot);
+  const absTarget = resolve(target);
+  const rootStat = lstatSync(absRoot, { throwIfNoEntry: false });
+  if (rootStat !== undefined && (rootStat.isSymbolicLink() || !rootStat.isDirectory())) {
+    throw new Error(`${absRoot}: sweep adapt root must be a real directory`);
+  }
+  const rel = relative(absRoot, absTarget);
+  if (rel.startsWith("..") || rel.startsWith("/")) {
+    throw new Error(`${absTarget}: escapes sweep adapt root ${absRoot}`);
+  }
+  const canonRoot = rootStat === undefined ? null : realpathSync(absRoot);
+  const parts = rel === "" ? [] : rel.split("/");
+  let cur = absRoot;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (part === undefined || part === "") continue;
+    cur = join(cur, part);
+    const st = lstatSync(cur, { throwIfNoEntry: false });
+    if (st === undefined) continue;
+    if (st.isSymbolicLink()) {
+      throw new Error(`${cur}: refusing symlink inside sweep adapt root ${absRoot}`);
+    }
+    const isLeaf = i === parts.length - 1;
+    if (isLeaf && leafKind === "file") {
+      if (!st.isFile()) throw new Error(`${cur}: expected regular file inside sweep adapt root ${absRoot}`);
+    } else if (!st.isDirectory()) {
+      throw new Error(`${cur}: expected real directory inside sweep adapt root ${absRoot}`);
+    }
+    if (canonRoot !== null && !containsPath(realpathSync(cur), canonRoot)) {
+      throw new Error(`${cur}: resolves outside sweep adapt root ${absRoot}`);
+    }
+  }
+}
+
 const workDirOf = (runsRoot: string, task: string): string =>
   join(runsRoot, NAMESPACE, task.replaceAll("/", "__"));
 
@@ -533,13 +610,16 @@ async function runTask(
   library: Library,
 ): Promise<{ status: string; errors: string[] }> {
   const workDir = workDirOf(runsRoot, task);
+  const summaryPath = join(workDir, "summary.json");
+  assertRunsContained(runsRoot, workDir, "dir");
+  assertRunsContained(runsRoot, summaryPath, "file");
   mkdirSync(workDir, { recursive: true });
-  const base = await roll(bench, task, "base1", null, workDir);
+  const base = await roll(bench, task, "base1", null, { workDir, runsRoot });
   const summary: Summary = { modes: {}, selections: {}, errors: [] };
   let status = "base-failed";
   if (base[0].ok) {
     try {
-      await runMode(bench, { task, workDir }, base, library, summary);
+      await runMode(bench, { task, workDir, runsRoot }, base, library, summary);
     } catch (error) {
       summary.modes.agg = {
         ok: false,
@@ -570,7 +650,8 @@ async function runTask(
     base: [{ label: base[0].label, run_id: base[0].runId, run_dir: base[0].runDir }],
     ...summary,
   };
-  writeFileSync(join(workDir, "summary.json"), pyDumps(record, { indent: 2 }));
+  assertRunsContained(runsRoot, summaryPath, "file");
+  writeFileSync(summaryPath, pyDumps(record, { indent: 2 }));
   return { status, errors: summary.errors };
 }
 
@@ -585,11 +666,12 @@ export async function runDomain(
   for (const [index, task] of tasks.entries()) {
     let row: { task: string; status: string; error?: string; library_entries_before?: JsonObject };
     try {
-      library.retain(tasks.slice(0, index));
-      const before = { agg: library.entries().length };
       const summaryPath = join(workDirOf(runsRoot, task), "summary.json");
+      assertRunsContained(runsRoot, summaryPath, "file");
       const recorded = existsSync(summaryPath) ? capturedJsonParse(readFileSync(summaryPath, "utf8")) : null;
       const done = isRecord(recorded) && recorded.status === "ok";
+      if (!done) library.retain(tasks.slice(0, index));
+      const before = { agg: library.entries().length };
       const { status, errors } = done
         ? { status: "skipped", errors: [] }
         : await runTask(bench, task, runsRoot, library);

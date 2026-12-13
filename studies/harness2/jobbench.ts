@@ -11,12 +11,18 @@
  * ported: other substrates, report rendering, k > 1 with its selector, the judge (`score.ts` runs
  * judge.py), and completion marks that reuse a rollout.
  */
+import { treeContent } from "#src/meta/digest.ts";
 import {
+  closeSync,
   cpSync,
   existsSync,
-  mkdirSync,
+  linkSync,
+  lockExclusiveSync,
+  lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -24,10 +30,15 @@ import {
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
-import { dirname, join, resolve, sep } from "#src/meta/path.ts";
+import { basename, dirname, join, resolve, sep } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
+import { validateTaskId } from "#tools/runs/bench-contract.ts";
+import { assertSealedProfessionsAllowed, reserveSweepProfessions } from "./confirm-seal.ts";
+import { assertContainedStorePath, withMetaLock } from "./score-guard.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { type Agent, type Claude, improve, renderEvents, rollout } from "./h2/claude.ts";
+import { type Agent, type Claude, improve, renderEvents, rollout, type RolloutBinding } from "./h2/claude.ts";
 import type { Evidence } from "./h2/context.ts";
 import { Library } from "./h2/library.ts";
 import { prompt, readSections } from "./h2/prompts.ts";
@@ -85,7 +96,7 @@ spec = importlib.util.spec_from_file_location("_jb_judge_extractor", judge_py)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 ${NO_INLINE_IMAGES}files = {}
-for f in sorted(p for p in run_dir.rglob("*") if p.is_file()):
+for f in sorted(p for p in run_dir.rglob("*") if p.is_file() and not p.is_symlink()):
     rel = str(f.relative_to(run_dir))
     try:
         files[rel] = str(mod.convert_file_to_text(f))
@@ -150,11 +161,12 @@ function rawExtract(dir: string): Extract {
   return { files, flat: parts.join("\n"), images: images.slice(0, MAX_VISION) };
 }
 
-function judgeExtract(jb: string, dir: string): Extract | null {
+function judgeExtract(jb: string, dir: string, pythonBin?: string): Extract | null {
   const judge = join(jb, "eval", "judge.py");
   if (!existsSync(judge)) return null;
   const venv = join(jb, ".venv", "bin", "python");
-  const python = existsSync(venv) ? venv : "python3";
+  const python =
+    pythonBin !== undefined && existsSync(pythonBin) ? pythonBin : existsSync(venv) ? venv : "python3";
   const ran = runSync([python, "-c", EXTRACT_DRIVER, judge, dir], {
     env: envOf(SCRUB),
     timeout: 900_000,
@@ -188,8 +200,9 @@ export function cutOf(
   jb: string,
   dir: string,
   limit = MAX_CHARS_PER_FILE,
+  pythonBin?: string,
 ): { file: string; chars: number }[] | null {
-  const read = judgeExtract(jb, dir);
+  const read = judgeExtract(jb, dir, pythonBin);
   if (read === null) return null;
   return [...read.files].flatMap(([file, text]) => {
     const name = file.split("/").at(-1) ?? file;
@@ -200,16 +213,107 @@ export function cutOf(
   });
 }
 
+function hasNestedSymlink(dir: string): boolean {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isSymbolicLink()) return true;
+    if (entry.isDirectory() && hasNestedSymlink(full)) return true;
+  }
+  return false;
+}
+
+export function canonicalBenchmarkTasks(
+  jb: string,
+  options: { readonly requireRubrics?: boolean } = {},
+): string[] {
+  const { requireRubrics = true } = options;
+  const tasksRoot = join(jb, "dataset", "main");
+  const rootStat = lstatSync(tasksRoot, { throwIfNoEntry: false });
+  if (rootStat === undefined || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
+  const realRoot = realpathSync(tasksRoot);
+  return readdirSync(tasksRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+    .flatMap((profession) =>
+      readdirSync(join(tasksRoot, profession.name), { withFileTypes: true })
+        .filter((task) => {
+          if (!task.isDirectory() || task.isSymbolicLink()) return false;
+          const id = `${profession.name}/${task.name}`;
+          try {
+            validateTaskId(id);
+          } catch {
+            return false;
+          }
+          const taskDir = join(tasksRoot, profession.name, task.name);
+          if (!containsPath(realpathSync(taskDir), realRoot)) return false;
+          const inputDir = join(taskDir, "task_folder");
+          const inputStat = lstatSync(inputDir, { throwIfNoEntry: false });
+          if (
+            inputStat === undefined ||
+            inputStat.isSymbolicLink() ||
+            !inputStat.isDirectory() ||
+            !containsPath(realpathSync(inputDir), realRoot) ||
+            hasNestedSymlink(inputDir)
+          ) {
+            return false;
+          }
+          const instructions = join(inputDir, "TASK_INSTRUCTIONS.txt");
+          const instStat = lstatSync(instructions, { throwIfNoEntry: false });
+          if (instStat === undefined || instStat.isSymbolicLink() || !instStat.isFile()) return false;
+          if (!requireRubrics) return true;
+          const rubricFile = join(taskDir, "RUBRICS.json");
+          const rubricStat = lstatSync(rubricFile, { throwIfNoEntry: false });
+          return rubricStat !== undefined && !rubricStat.isSymbolicLink() && rubricStat.isFile();
+        })
+        .map((task) => `${profession.name}/${task.name}`),
+    )
+    .toSorted();
+}
+
+export function assertCanonicalBenchmarkTasks(
+  jb: string,
+  tasks: readonly string[],
+  options: { readonly requireRubrics?: boolean } = {},
+): void {
+  const canonical = new Set(canonicalBenchmarkTasks(jb, options));
+  for (const task of tasks) {
+    if (!canonical.has(task)) {
+      throw new Error(
+        `task '${task}' does not match an exact canonical benchmark task directory under ${join(jb, "dataset", "main")}`,
+      );
+    }
+  }
+}
+
 export function jobBench(
   jb: string,
   store: string,
   claude: Claude,
   agent?: Agent,
+  options?: {
+    readonly storeRoot?: string | undefined;
+    readonly expectedInputHashes?: Readonly<Record<string, string>> | undefined;
+    readonly rolloutBinding?: (() => Omit<RolloutBinding, "inputDigest"> | undefined) | undefined;
+    readonly rolloutBudget?:
+      | ((
+          task: string,
+          label: string,
+        ) =>
+          | {
+              readonly priorAttempts?: number | undefined;
+              readonly priorSpentUsd?: number | undefined;
+              readonly maxTaskBudgetUsd?: number | undefined;
+              readonly maxRefusals?: number | undefined;
+            }
+          | undefined)
+      | undefined;
+    readonly stopOnUnknownCost?: boolean | undefined;
+  },
 ): Omit<Bench, "sections"> & { cache: Map<string, Extract> } {
+  const { storeRoot, expectedInputHashes, rolloutBinding, rolloutBudget, stopOnUnknownCost } = options ?? {};
+  const rootBoundary =
+    storeRoot ?? (basename(resolve(store)) === "dataset" ? dirname(resolve(store)) : store);
   const dataset = (task: string): string => {
-    if (!task.includes("/") || task.includes("..") || task.startsWith("/")) {
-      throw new Error(`malformed JobBench task id '${task}' (expected '<profession>/task<N>')`);
-    }
+    validateTaskId(task);
     return join(jb, "dataset", "main", task, "task_folder");
   };
   const cache = new Map<string, Extract>();
@@ -238,26 +342,79 @@ export function jobBench(
     images: (runDir) => (isDir(runDir) ? extract(runDir).images : []),
     text: (runDir) => (isDir(runDir) ? extract(runDir).flat : ""),
   };
-  const seed = (task: string): void => {
+  const seed = (task: string): string => {
     const dest = join(store, task, "task_folder");
-    if (isDir(dest)) return;
-    if (!isDir(dataset(task))) throw new Error(`dataset task inputs missing: ${dataset(task)}`);
-    const tmp = join(store, task, `.task_folder.tmp.${runtimeProcess.pid}`);
-    cpSync(dataset(task), tmp, { recursive: true });
-    renameSync(tmp, dest);
+    const src = dataset(task);
+    if (!isDir(src)) throw new Error(`dataset task inputs missing: ${src}`);
+    assertContainedStorePath(rootBoundary, store);
+    assertContainedStorePath(rootBoundary, join(store, task), { createDir: true });
+    assertContainedStorePath(rootBoundary, dest, { allowMissingLeaf: true });
+    const expected = expectedInputHashes?.[task];
+    const destStat = lstatSync(dest, { throwIfNoEntry: false });
+    if (destStat !== undefined) {
+      if (destStat.isSymbolicLink() || !destStat.isDirectory()) {
+        throw new Error(`${dest}: cached task_folder is symlinked or not a real directory`);
+      }
+      const destDigest = hashJsonValue(treeContent(dest));
+      const srcDigest = hashJsonValue(treeContent(src));
+      if (expected !== undefined && destDigest !== expected) {
+        throw new Error(`${dest}: cached task_folder disagrees with registered inputs`);
+      }
+      if (destDigest !== srcDigest) {
+        throw new Error(`${dest}: cached task_folder disagrees with source dataset ${src}`);
+      }
+      return destDigest;
+    }
+    const tmp = join(store, task, `.task_folder.tmp.${String(runtimeProcess.pid)}-${String(Date.now())}`);
+    assertContainedStorePath(rootBoundary, tmp, { allowMissingLeaf: true });
+    rmSync(tmp, { recursive: true, force: true });
+    cpSync(src, tmp, { recursive: true });
+    const stagedDigest = hashJsonValue(treeContent(tmp));
+    if (expected !== undefined && stagedDigest !== expected) {
+      rmSync(tmp, { recursive: true, force: true });
+      throw new Error(`${src}: staged task inputs disagree with registered preflight digest`);
+    }
+    try {
+      renameSync(tmp, dest);
+      return stagedDigest;
+    } catch (error) {
+      rmSync(tmp, { recursive: true, force: true });
+      assertContainedStorePath(rootBoundary, dest);
+      const racedStat = lstatSync(dest, { throwIfNoEntry: false });
+      if (racedStat === undefined || racedStat.isSymbolicLink() || !racedStat.isDirectory()) throw error;
+      const racedDigest = hashJsonValue(treeContent(dest));
+      if (expected !== undefined && racedDigest !== expected) {
+        throw new Error(`${dest}: concurrently seeded task_folder disagrees with registered inputs`, {
+          cause: error,
+        });
+      }
+      if (racedDigest !== stagedDigest) {
+        throw new Error(`${dest}: concurrently seeded task_folder disagrees with source dataset ${src}`, {
+          cause: error,
+        });
+      }
+      return racedDigest;
+    }
   };
   return {
     evidence,
     baseHarness: BASE_HARNESS,
     cache,
-    async execute(task, harnessDir, runId) {
+    async execute(task, harnessDir, runId, onDispatch) {
       const label = runId.replaceAll("/", "__");
       const out = join(store, task, "model_output", label);
       const traj = join(store, task, "model_traj", label);
+      assertContainedStorePath(rootBoundary, store);
+      assertContainedStorePath(rootBoundary, join(store, task));
+      assertContainedStorePath(rootBoundary, dirname(out));
+      assertContainedStorePath(rootBoundary, dirname(traj));
+      const outStat = lstatSync(out, { throwIfNoEntry: false });
+      if (outStat?.isSymbolicLink() === true) {
+        throw new Error(`${out}: refusing to remove symlinked model_output target`);
+      }
+      const inputDigest = seed(task);
       rmSync(out, { recursive: true, force: true });
-      rmSync(traj, { recursive: true, force: true });
       cache.delete(resolve(out));
-      seed(task);
       // `jb_claude_runner.py`'s settings but its task, label and store, which reached the solver's
       // commands through its environment: the arm's name and the folder holding every arm's
       // deliverables.
@@ -267,13 +424,46 @@ export function jobBench(
         MAX_BUDGET_USD: claude.budgetUsd,
       };
       const env = { ...claude.env, ...runner, TIMEOUT_PER_TASK: String(claude.timeoutS), MAX_RETRIES: "2" };
+      const bindingBase = rolloutBinding?.();
+      const budgetState = rolloutBudget?.(task, label);
       const usd = await rollout(
-        { store, task, label },
+        {
+          store,
+          storeRoot: rootBoundary,
+          task,
+          label,
+          ...(bindingBase === undefined ? {} : { binding: { ...bindingBase, inputDigest } }),
+          ...(onDispatch === undefined ? {} : { onDispatch }),
+          ...(stopOnUnknownCost === true ? { stopOnUnknownCost: true } : {}),
+          ...(budgetState?.priorAttempts === undefined ? {} : { priorAttempts: budgetState.priorAttempts }),
+          ...(budgetState?.priorSpentUsd === undefined ? {} : { priorSpentUsd: budgetState.priorSpentUsd }),
+          ...(budgetState?.maxTaskBudgetUsd === undefined
+            ? {}
+            : { maxTaskBudgetUsd: budgetState.maxTaskBudgetUsd }),
+          ...(budgetState?.maxRefusals === undefined ? {} : { maxRefusals: budgetState.maxRefusals }),
+        },
         harnessDir ?? BASE_HARNESS,
         { ...claude, env },
         agent,
       );
-      if (isDir(out) && readdirSync(out).length > 0) return { runDir: out, usd };
+      const postOutStat = lstatSync(out, { throwIfNoEntry: false });
+      if (
+        postOutStat !== undefined &&
+        !postOutStat.isSymbolicLink() &&
+        postOutStat.isDirectory() &&
+        readdirSync(out).some((entry) => !entry.startsWith("."))
+      ) {
+        assertContainedStorePath(rootBoundary, out);
+        return { runDir: out, usd };
+      }
+      const handoffStat = lstatSync(`${out}.rollout.json`, { throwIfNoEntry: false });
+      if (handoffStat !== undefined && !handoffStat.isSymbolicLink() && handoffStat.isFile()) {
+        assertContainedStorePath(rootBoundary, `${out}.rollout.json`, { leafKind: "file" });
+        throw new DeadRollout(
+          `JobBench produced no deliverables for ${task} @ ${label} (terminal solver failure; handoff recorded for deterministic zero grade)`,
+          usd,
+        );
+      }
       const traced =
         isDir(traj) &&
         readdirSync(traj).some(
@@ -291,6 +481,7 @@ export function jobBench(
         { ...call, tries: 2 },
         { ...claude, env: envOf([]) },
         join(dirname(store), "adapt", "_audit", NAMESPACE),
+        dirname(store),
       ),
   };
 }
@@ -325,11 +516,15 @@ export function ownInstaller(python: string): string | null {
 
 function streamsOf(list: string): Map<string, string[]> {
   const streams = new Map<string, string[]>();
+  const seen = new Set<string>();
   for (const task of list
     .split(",")
     .map((each) => each.trim())
     .filter((each) => each !== "")
     .toSorted()) {
+    validateTaskId(task);
+    if (seen.has(task)) throw new Error(`duplicate task '${task}' in --tasks`);
+    seen.add(task);
     const domain = task.split("/")[0] ?? "";
     streams.set(domain, [...(streams.get(domain) ?? []), task]);
   }
@@ -337,14 +532,26 @@ function streamsOf(list: string): Map<string, string[]> {
 }
 
 /** `_check_identity`: a second sweep into one directory must be the same experiment. */
-function holdIdentity(dir: string, identity: JsonObject): void {
+let identitySeq = 0;
+
+function holdIdentity(out: string, dir: string, identity: JsonObject): void {
+  assertContainedStorePath(out, dir, { createDir: true });
   const path = join(dir, "config.json");
-  mkdirSync(dir, { recursive: true });
-  if (!existsSync(path)) {
-    writeFileSync(path, `${pyDumps(identity, { indent: 2 })}\n`);
+  assertContainedStorePath(out, path, { leafKind: "file", allowMissingLeaf: true });
+  const payload = `${pyDumps(identity, { indent: 2 })}\n`;
+  const part = join(dir, `.config.json.part-${String(runtimeProcess.pid)}-${String(++identitySeq)}`);
+  assertContainedStorePath(out, part, { leafKind: "file", allowMissingLeaf: true });
+  writeFileSync(part, payload, { flag: "wx" });
+  try {
+    linkSync(part, path);
     return;
+  } catch (error) {
+    if (!isRecord(error) || error.code !== "EEXIST") throw error;
+  } finally {
+    rmSync(part, { force: true });
   }
-  if (readFileSync(path, "utf8") !== `${pyDumps(identity, { indent: 2 })}\n`) {
+  assertContainedStorePath(out, path, { leafKind: "file" });
+  if (readFileSync(path, "utf8") !== payload) {
     throw new Error(`${path} belongs to different models or tasks; choose a new --out for a new experiment`);
   }
 }
@@ -364,74 +571,104 @@ async function sweep(values: {
   const streams = streamsOf(values.tasks);
   const sections = readSections(values.sections);
   const out = resolve(values.out);
-  for (const task of [...streams.values()].flat()) {
-    if (!existsSync(join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"))) {
+  const tasks = [...streams.values()].flat();
+  assertCanonicalBenchmarkTasks(jb, tasks, { requireRubrics: false });
+  for (const task of tasks) {
+    const instrFile = join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt");
+    const instrStat = lstatSync(instrFile, { throwIfNoEntry: false });
+    if (instrStat === undefined || instrStat.isSymbolicLink() || !instrStat.isFile()) {
       throw new Error(`${task}: no TASK_INSTRUCTIONS.txt under ${jb}/dataset/main`);
     }
   }
-  const tasks = [...streams.values()].flat();
-  console.log(
-    `jb-cc k=1 on ${PILOT.model} (effort ${PILOT.effort}, $${PILOT.budgetUsd} a rollout): ${tasks.length} tasks in ${streams.size} streams`,
-  );
-  console.log(
-    `  each task: 4 rollouts (base1, inv1, dom1, agg1) and 3 sessions (inv1, dom1, agg1), then experience.agg1`,
-  );
-  console.log(`  prompts: ${JOBS.map((job) => `${job} ${pyLen(prompt(job, sections))} chars`).join(", ")}`);
-  console.log(`  writes: ${join(out, "adapt")}, ${join(out, "dataset")}, ${join(out, "library")}`);
-  if (values["dry-run"] === true) return;
-  if (values.yes !== true) {
-    throw new Error(
-      "a sweep starts paid claude sessions; --yes is the operator's word for it, --dry-run checks without one",
-    );
-  }
-  const claude = pilotClaude(jb);
   const runsRoot = join(out, "adapt");
-  holdIdentity(join(runsRoot, NAMESPACE), {
+  const identity = {
     executor: PILOT.model,
     improver: PILOT.model,
     effort: PILOT.effort,
     budget_usd: PILOT.budgetUsd,
     tasks,
     sections,
-  });
-  const bench = { ...jobBench(jb, join(out, "dataset"), claude), sections };
-  const started = new Date().toISOString();
-  const domains = await Promise.all(
-    [...streams].map(
-      async ([domain, list]) =>
-        await runDomain(
-          bench,
-          domain,
-          list,
-          runsRoot,
-          new Library(join(out, "library", "jb", "k1-cc", "agg"), domain),
-        ),
-    ),
-  );
-  const finished = new Date();
-  const record = {
-    benchmark: "jb",
-    substrate: "cc",
-    k: 1,
-    modes: ["agg"],
-    seed: null,
-    tag: "",
-    domain_order: [...streams.keys()],
-    max_tasks: null,
-    only_tasks: tasks,
-    started_at: started,
-    finished_at: finished.toISOString(),
-    n_domains: streams.size,
-    domains,
   };
-  mkdirSync(join(runsRoot, "_sweeps"), { recursive: true });
-  const stamp = finished.toISOString().replaceAll(/[-:]|\.\d+/gu, "");
-  writeFileSync(
-    join(runsRoot, "_sweeps", `${NAMESPACE}-${stamp}.json`),
-    `${pyDumps(record, { indent: 2 })}\n`,
-  );
-  const failed = domains.reduce((sum, domain) => sum + (isNumber(domain.failed) ? domain.failed : 0), 0);
-  if (failed > 0) runtimeProcess.exitCode = 1;
+  const announce = () => {
+    console.log(
+      `jb-cc k=1 on ${PILOT.model} (effort ${PILOT.effort}, $${PILOT.budgetUsd} a rollout): ${tasks.length} tasks in ${streams.size} streams`,
+    );
+    console.log(
+      `  each task: 4 rollouts (base1, inv1, dom1, agg1) and 3 sessions (inv1, dom1, agg1), then experience.agg1`,
+    );
+    console.log(`  prompts: ${JOBS.map((job) => `${job} ${pyLen(prompt(job, sections))} chars`).join(", ")}`);
+    console.log(`  writes: ${join(out, "adapt")}, ${join(out, "dataset")}, ${join(out, "library")}`);
+  };
+  if (values["dry-run"] === true) {
+    withMetaLock(out, () => {
+      assertSealedProfessionsAllowed(out, NAMESPACE, tasks, undefined);
+    });
+    announce();
+    return;
+  }
+  if (values.yes !== true) {
+    withMetaLock(out, () => {
+      assertSealedProfessionsAllowed(out, NAMESPACE, tasks, undefined);
+    });
+    announce();
+    throw new Error(
+      "a sweep starts paid claude sessions; --yes is the operator's word for it, --dry-run checks without one",
+    );
+  }
+  const expDir = join(runsRoot, NAMESPACE);
+  const libDir = join(out, "library", "jb", "k1-cc", "agg");
+  withMetaLock(out, () => {
+    assertSealedProfessionsAllowed(out, NAMESPACE, tasks, undefined);
+    assertContainedStorePath(out, runsRoot, { createDir: true });
+    assertContainedStorePath(out, libDir, { createDir: true });
+    assertContainedStorePath(out, join(runsRoot, "_sweeps"), { allowMissingLeaf: true });
+    holdIdentity(out, expDir, identity);
+    reserveSweepProfessions(out, tasks);
+  });
+  const sweepLockPath = join(expDir, ".sweep.lock");
+  assertContainedStorePath(out, sweepLockPath, { leafKind: "file", allowMissingLeaf: true });
+  const sweepLockFd = openSync(sweepLockPath, "a");
+  try {
+    lockExclusiveSync(sweepLockFd);
+    announce();
+    const claude = pilotClaude(jb);
+    const bench = { ...jobBench(jb, join(out, "dataset"), claude), sections };
+    const started = new Date().toISOString();
+    const domains = await Promise.all(
+      [...streams].map(
+        async ([domain, list]) => await runDomain(bench, domain, list, runsRoot, new Library(libDir, domain)),
+      ),
+    );
+    const finished = new Date();
+    const record = {
+      benchmark: "jb",
+      substrate: "cc",
+      k: 1,
+      modes: ["agg"],
+      seed: null,
+      tag: "",
+      domain_order: [...streams.keys()],
+      max_tasks: null,
+      only_tasks: tasks,
+      started_at: started,
+      finished_at: finished.toISOString(),
+      n_domains: streams.size,
+      domains,
+    };
+    const sweepsDir = join(runsRoot, "_sweeps");
+    assertContainedStorePath(out, sweepsDir, { createDir: true });
+    const stamp = finished.toISOString().replaceAll(/[-:]|\.\d+/gu, "");
+    const reportPath = join(sweepsDir, `${NAMESPACE}-${stamp}.json`);
+    assertContainedStorePath(out, reportPath, { leafKind: "file", allowMissingLeaf: true });
+    const part = `${reportPath}.part-${String(runtimeProcess.pid)}`;
+    assertContainedStorePath(out, part, { leafKind: "file", allowMissingLeaf: true });
+    writeFileSync(part, `${pyDumps(record, { indent: 2 })}\n`, { flag: "wx" });
+    renameSync(part, reportPath);
+    const failed = domains.reduce((sum, domain) => sum + (isNumber(domain.failed) ? domain.failed : 0), 0);
+    if (failed > 0) runtimeProcess.exitCode = 1;
+  } finally {
+    closeSync(sweepLockFd);
+  }
 }
 
 async function main(args: readonly string[]): Promise<void> {

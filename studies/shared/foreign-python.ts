@@ -1,4 +1,12 @@
-import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "#src/meta/filesystem.ts";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "#src/meta/filesystem.ts";
 import { TOOL_TREE_ENV } from "#src/meta/bundle-layout.ts";
 import { hostTool } from "#src/meta/host-tool.ts";
 import { homedir, tmpdir } from "#src/meta/os.ts";
@@ -13,9 +21,16 @@ export interface PythonFor {
   readonly install: (target: string, requirement: string, python: string) => string | null;
 }
 
+export interface RebuiltDistributionTarget {
+  readonly requirement: string;
+  readonly python: string;
+  readonly site: string;
+}
+
 interface Rebuilt {
   readonly interpreters: readonly string[];
   readonly distributions: readonly string[];
+  readonly distributionTargets?: readonly RebuiltDistributionTarget[];
 }
 
 interface Distribution {
@@ -28,6 +43,7 @@ interface Distribution {
 const SHARED_LIBRARY = /\.(?:so(?:\.\d+)*|dylib|dll|pyd)$/u;
 
 const RECORD_PATH = /^(?:"((?:[^"]|"")*)"|([^,]*))/u;
+export const MAX_ORIG_BIN_PROOF_BYTES = 64 * 1024 * 1024;
 
 export class PlatformRefusal extends Error {}
 
@@ -103,9 +119,17 @@ export async function rebuildForeignPython(
       });
     }
     await foreignPrograms(tree, place);
+    const distributionTargets = staged
+      .map(({ one }) => ({
+        requirement: one.requirement,
+        python: minorOf(one) ?? "",
+        site: one.site,
+      }))
+      .toSorted((a, b) => a.site.localeCompare(b.site) || a.requirement.localeCompare(b.requirement));
     return {
       interpreters: interpreters.map(({ named }) => named),
       distributions: [...new Set(staged.map(({ one }) => one.requirement))].toSorted(),
+      ...(distributionTargets.length > 0 ? { distributionTargets } : {}),
     };
   } finally {
     rmSync(stage, { recursive: true, force: true });
@@ -166,7 +190,9 @@ function prefixOf(tree: string, path: string): string | null {
 function venvOf(prefix: string): string | null {
   const cfg = join(prefix, "pyvenv.cfg");
   if (!existsSync(cfg)) return null;
-  return /^version(?:_info)?\s*=\s*(\d+(?:\.\d+)+)/mu.exec(readFileSync(cfg, "utf8"))?.[1] ?? null;
+  return (
+    /^version(?:_info)?\s*=\s*(\d+\.\d+(?:\.\d+)?)(?![0-9])/mu.exec(readFileSync(cfg, "utf8"))?.[1] ?? null
+  );
 }
 
 function libraryOf(prefix: string): string | null {
@@ -201,6 +227,13 @@ function interpreterFor(tree: string, prefix: string, files: readonly string[], 
     return { file, from: existsSync(executable) ? executable : null };
   });
   const lacking = standIns.filter(({ file, from }) => from === null && !own(file)).map(({ file }) => file);
+  const oversized = standIns
+    .filter(({ file, from }) => {
+      if (from === null) return false;
+      const st = lstatSync(join(tree, file), { throwIfNoEntry: false });
+      return st !== undefined && !st.isSymbolicLink() && st.isFile() && st.size > MAX_ORIG_BIN_PROOF_BYTES;
+    })
+    .map(({ file }) => file);
   const apply = () => {
     for (const { file } of standIns) rmSync(join(tree, file));
     if (venv !== null) rmSync(join(at, "pyvenv.cfg"));
@@ -217,9 +250,12 @@ function interpreterFor(tree: string, prefix: string, files: readonly string[], 
   };
   return {
     named,
-    refused: lacking.map(
-      (file) => `${file}, a program of ${named} that this machine's CPython has no file named for`,
-    ),
+    refused: [
+      ...lacking.map(
+        (file) => `${file}, a program of ${named} that this machine's CPython has no file named for`,
+      ),
+      ...oversized.map((file) => `${file}, a binary of ${named} exceeding the 64 MiB transform-proof limit`),
+    ],
     apply,
   };
 }

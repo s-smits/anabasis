@@ -1,5 +1,5 @@
-import { epochsOf } from "#src/campaign/climb.ts";
 import { DIGEST } from "#src/campaign/names.ts";
+import { openingOf } from "#src/campaign/opening.ts";
 import { ownFiles } from "#src/harness/files.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { practiceRan } from "#src/kernel/solves.ts";
@@ -11,7 +11,17 @@ import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-sha
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { pairedArmsOf, readJudgedStore, type SolverTier } from "../runs/bench.ts";
+import { benchEligibilityOf, benchMinPromo } from "../runs/bench.ts";
+import {
+  contractFilterFor,
+  expectedBenchCondition,
+  JOBBENCH_CANONICAL_MAX,
+  type PairedBenchArm,
+  type PairFilter,
+  qualifiedPairsInStore,
+  readJudgedStore,
+  type SolverTier,
+} from "../runs/bench-store.ts";
 import { type Bench, benchesForRoot } from "../runs/host-config.ts";
 import { domainOf, packOf, recordsHere } from "../runs/registry.ts";
 import { type Lane, LANES_FILE, lanesOf } from "./findings.ts";
@@ -140,8 +150,11 @@ export interface DomainReadiness {
   readonly evalsActive: boolean;
   readonly promotedDigests: readonly string[];
   readonly bench: Bench | null;
+  readonly inferredBench: string | null;
   readonly store: string | null;
   readonly pairedArm: PairedArm | null;
+  readonly qualifiedPair: PairedBenchArm | null;
+  readonly diagnosticArm: PairedArm | null;
   readonly extensionDirs: readonly string[];
   readonly customLanes: readonly Lane[];
   readonly ablationNeeded: boolean;
@@ -211,22 +224,36 @@ function readCustomLanes(dir: string, seen: Set<number>): Lane[] {
   return parsed;
 }
 
-export function findPairedArm(
+function selectQualifiedPair(
   store: string,
   promotedDigests: readonly string[],
   explicitArm?: string,
-): PairedArm | null {
-  const digestRank = new Map(promotedDigests.map((d, i) => [d, i]));
-  const matches = pairedArmsOf(readJudgedStore(store)).flatMap((p) => {
-    const rank = digestRank.get(p.harness);
-    if (
-      p.runtime !== p.baselineRuntime ||
-      (explicitArm === undefined ? rank === undefined : p.arm !== explicitArm)
-    ) {
-      return [];
-    }
-    return [
-      {
+  filter?: PairFilter | readonly string[],
+): PairedBenchArm | null {
+  const latestDigest = promotedDigests.at(-1);
+  if (explicitArm === undefined && latestDigest === undefined) return null;
+  const resolvedFilter: PairFilter = Array.isArray(filter)
+    ? contractFilterFor(undefined, { requiredTasks: filter })
+    : { requireSameRuntime: true, ...filter };
+  const query: PairFilter =
+    explicitArm === undefined
+      ? { ...resolvedFilter, harness: latestDigest }
+      : { requireSameRuntime: true, arm: explicitArm };
+  const matches = qualifiedPairsInStore(store, query);
+  matches.sort(
+    (a, b) =>
+      Number(b.runtime.startsWith("pi-durable")) - Number(a.runtime.startsWith("pi-durable")) ||
+      b.sharedTasks.length - a.sharedTasks.length ||
+      Number(b.baselineTier === "bareSolver") - Number(a.baselineTier === "bareSolver") ||
+      a.arm.localeCompare(b.arm),
+  );
+  return matches[0] ?? null;
+}
+
+const toPairedSummary = (p: PairedBenchArm | null): PairedArm | null =>
+  p === null
+    ? null
+    : {
         arm: p.arm,
         baselineArm: p.baselineArm,
         builtTier: p.builtTier,
@@ -234,31 +261,20 @@ export function findPairedArm(
         harness: p.harness,
         runtime: p.runtime,
         tasks: p.sharedTasks.length,
-        rank: rank ?? -1,
-      },
-    ];
-  });
-  matches.sort(
-    (a, b) =>
-      b.rank - a.rank ||
-      Number(b.runtime === "pi-durable") - Number(a.runtime === "pi-durable") ||
-      b.tasks - a.tasks ||
-      Number(b.baselineTier === "bareSolver") - Number(a.baselineTier === "bareSolver") ||
-      a.arm.localeCompare(b.arm),
-  );
-  const [best] = matches;
-  if (best === undefined) {
-    return null;
-  }
-  const { rank: _rank, ...paired } = best;
-  return paired;
+      };
+
+export function findPairedArm(
+  store: string,
+  promotedDigests: readonly string[],
+  explicitArm?: string,
+  filter?: PairFilter | readonly string[],
+): PairedArm | null {
+  return toPairedSummary(selectQualifiedPair(store, promotedDigests, explicitArm, filter));
 }
 
 export function domainReadinessOf(options: ReadinessOptions): DomainReadiness {
   const { campaign, log, events, repo } = options;
   const [pack, domain] = [packOf(campaign), domainOf(campaign)];
-  const promotedDigests = epochsOf(events).flatMap(({ promoted }) => (promoted === null ? [] : [promoted]));
-  const promotions = promotedDigests.length;
   const extRoot = options.extensionsRoot ?? join(mainTree(repo), DOMAIN_EXTENSIONS_DIR);
   const extensionDirs = [...new Set([domain, pack])].map((n) => join(extRoot, n)).filter(existsSync);
   const seen = new Set<number>();
@@ -269,19 +285,65 @@ export function domainReadinessOf(options: ReadinessOptions): DomainReadiness {
     customLanes.push(...readCustomLanes(dir, seen));
   }
   const wantedBench = options.benchName ?? mergedConfig.bench;
+  const availableBenches = options.benches ?? benchesForRoot(repo);
   const bench =
-    (options.benches ?? benchesForRoot(repo)).find((b) =>
+    availableBenches.find((b) =>
       wantedBench === undefined ? b.packs.some((p) => packMatches(pack, p)) : b.name === wantedBench,
     ) ?? null;
-  const minPromo = options.minPromo ?? mergedConfig.minPromo ?? bench?.minPromo ?? DEFAULT_MIN_PROMO;
-  const meetsMinPromo = promotions >= minPromo;
+  if (wantedBench !== undefined && bench === null) {
+    throw new Error(`no benchmark named '${wantedBench}' in EVAL_RUNNER`);
+  }
   const rawStore =
     options.storeOverride ?? mergedConfig.store ?? (bench === null ? null : recordsHere(bench));
   const store =
     rawStore === null ? null : isAbsolute(rawStore) ? rawStore : resolve(dirname(extRoot), rawStore);
-  const pairedArm =
-    store !== null && existsSync(store) ? findPairedArm(store, promotedDigests, options.armName) : null;
-  const ablationNeeded = bench !== null && meetsMinPromo && pairedArm === null;
+  const hasStore = store !== null && existsSync(store);
+  const inferredBench =
+    bench !== null
+      ? bench.name
+      : domain === "jobstat" ||
+          packMatches(pack, "jobstat") ||
+          (hasStore && readJudgedStore(store).some((rec) => JOBBENCH_CANONICAL_MAX.has(rec.task)))
+        ? "jobbench"
+        : undefined;
+  const minPromo =
+    options.minPromo ??
+    mergedConfig.minPromo ??
+    (bench !== null
+      ? benchMinPromo(bench)
+      : inferredBench === "jobbench"
+        ? benchMinPromo({ name: "jobbench" })
+        : DEFAULT_MIN_PROMO);
+  const eligibility = benchEligibilityOf(events, minPromo);
+  const promotedDigests = [...eligibility.retained];
+  const promotions = promotedDigests.length;
+  const meetsMinPromo = promotions >= minPromo;
+  const contract = contractFilterFor(inferredBench, {
+    expectedRuntime:
+      inferredBench === "jobbench" || (openingOf(events)?.solver ?? null) !== null
+        ? expectedBenchCondition(events)
+        : undefined,
+  });
+  const campaignContract =
+    inferredBench === "jobbench" ? { ...contract, expectedCampaign: campaign } : contract;
+  const canScore =
+    eligibility.pending.length === 0 &&
+    (eligibility.eligible || options.withEvals === true || minPromo === 0);
+  const qualifiedPair =
+    hasStore && canScore
+      ? ((options.armName !== undefined
+          ? selectQualifiedPair(store, promotedDigests, undefined, {
+              ...campaignContract,
+              arm: options.armName,
+            })
+          : null) ?? selectQualifiedPair(store, promotedDigests, undefined, campaignContract))
+      : null;
+  const pairedArm = toPairedSummary(qualifiedPair);
+  const explicitMatch =
+    hasStore && options.armName !== undefined ? findPairedArm(store, promotedDigests, options.armName) : null;
+  const diagnosticArm = explicitMatch !== null && explicitMatch.arm !== pairedArm?.arm ? explicitMatch : null;
+  const ablationNeeded =
+    (bench !== null || inferredBench !== undefined) && eligibility.eligible && qualifiedPair === null;
   return {
     campaign,
     log,
@@ -293,8 +355,11 @@ export function domainReadinessOf(options: ReadinessOptions): DomainReadiness {
     evalsActive: meetsMinPromo || options.withEvals === true,
     promotedDigests,
     bench,
+    inferredBench: inferredBench ?? null,
     store,
     pairedArm,
+    qualifiedPair,
+    diagnosticArm,
     extensionDirs,
     customLanes,
     ablationNeeded,
@@ -303,12 +368,23 @@ export function domainReadinessOf(options: ReadinessOptions): DomainReadiness {
 }
 
 export function formatDomainCheck(r: DomainReadiness): string {
+  const benchLine =
+    r.bench !== null
+      ? `${r.bench.name} (store: ${r.store ?? "none"})`
+      : r.inferredBench !== null
+        ? `${r.inferredBench} (inferred; unconfigured in EVAL_RUNNER, store: ${r.store ?? "none"})`
+        : "none configured in EVAL_RUNNER";
   return [
     `campaign: ${r.campaign}`,
     `domain: ${r.domain} (pack: ${r.pack})`,
     `promotions: ${String(r.promotions)} (minPromo: ${String(r.minPromo)} — ${r.meetsMinPromo ? "met" : "below threshold"})`,
-    `benchmark: ${r.bench === null ? "none configured in EVAL_RUNNER" : `${r.bench.name} (store: ${r.store ?? "none"})`}`,
+    `benchmark: ${benchLine}`,
     `paired external arm: ${r.pairedArm === null ? "none found" : `${r.pairedArm.arm} (${r.pairedArm.builtTier}) vs ${r.pairedArm.baselineArm} (${r.pairedArm.baselineTier}, ${r.pairedArm.runtime}, harness ${r.pairedArm.harness.slice(0, 8)}, ${String(r.pairedArm.tasks)} tasks)`}`,
+    ...(r.diagnosticArm === null
+      ? []
+      : [
+          `diagnostic external arm (non-qualifying): ${r.diagnosticArm.arm} (${r.diagnosticArm.builtTier}) vs ${r.diagnosticArm.baselineArm} (${r.diagnosticArm.baselineTier}, ${r.diagnosticArm.runtime}, harness ${r.diagnosticArm.harness.slice(0, 8)}, ${String(r.diagnosticArm.tasks)} tasks)`,
+        ]),
     `domain extensions: ${r.extensionDirs.length === 0 ? `none (optional gitignored path: ${DOMAIN_EXTENSIONS_DIR}/${r.domain}/)` : r.extensionDirs.join(", ")}`,
     `custom lanes active: ${r.customLanes.map((l) => `${String(l.number)} (${l.title})`).join(", ") || "none"}`,
     ...(r.ablationCommand === null ? [] : [`next (ablate first): ${r.ablationCommand}`]),

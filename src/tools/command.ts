@@ -47,6 +47,7 @@ interface SandboxPolicy {
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
   readonly readAllowRoots?: readonly string[] | undefined;
+  readonly network?: boolean | undefined;
 }
 
 export interface ExaminerSandboxPolicy extends SandboxPolicy {
@@ -141,6 +142,7 @@ export async function sandboxBase(
     otherTrees,
     packRoots: policy.packRoots ?? [],
     readAllowRoots: policy.readAllowRoots ?? [],
+    ...(policy.network === undefined ? {} : { network: policy.network }),
   });
   if ("unsupported" in base) throw new Error(`this host cannot sandbox ${who}: ${base.unsupported}`);
   const tested =

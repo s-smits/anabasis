@@ -3,6 +3,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -143,8 +144,25 @@ function write(path: string, text: string): void {
   writeFileSync(path, text);
 }
 
+function assertNoSymlinkSegments(root: string, rel: string): void {
+  let cur = root;
+  for (const part of rel.split("/")) {
+    if (part === "" || part === ".") continue;
+    cur = join(cur, part);
+    const st = lstatSync(cur, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink() === true) {
+      throw new Error(`${cur}: refusing to copy symbolic link into adaptation context`);
+    }
+  }
+}
+
 function copyFiles(src: string, dst: string, files: readonly string[]): number {
+  const rootStat = lstatSync(src, { throwIfNoEntry: false });
+  if (rootStat?.isSymbolicLink() === true) {
+    throw new Error(`${src}: refusing to copy symlinked source root into adaptation context`);
+  }
   for (const rel of files) {
+    assertNoSymlinkSegments(src, rel);
     mkdirSync(dirname(join(dst, rel)), { recursive: true });
     copyFileSync(join(src, rel), join(dst, rel));
   }

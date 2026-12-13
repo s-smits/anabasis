@@ -99,6 +99,7 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
     expect(await rebuildForeignPython(tree, LINUX, python)).toStrictEqual({
       interpreters: ["py/cp312 (CPython 3.12.15)"],
       distributions: ["numpy==2.5.4"],
+      distributionTargets: [{ python: "3.12", requirement: "numpy==2.5.4", site: SITE }],
     });
     expect(asked).toStrictEqual(["interpreter 3.12.15", "install numpy==2.5.4 for 3.12"]);
     expect(kept.map((path) => readFileSync(join(tree, path)))).toStrictEqual(before);
@@ -151,6 +152,13 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
       expect(await rebuildForeignPython(tree, LINUX, python)).toStrictEqual({
         interpreters: [interpreter],
         distributions: ["numpy==2.5.4"],
+        distributionTargets: [
+          {
+            python: "3.12",
+            requirement: "numpy==2.5.4",
+            site: at === "." ? "lib/python3.12/site-packages" : `${at}/lib/python3.12/site-packages`,
+          },
+        ],
       });
       expect(asked).toStrictEqual(["interpreter 3.12.15", "install numpy==2.5.4 for 3.12"]);
       expect(readFileSync(join(env, "bin/python3"))).toStrictEqual(elf("host python"));
@@ -241,6 +249,10 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
     expect(await rebuildForeignPython(flat("flat-for-place"), runs, python)).toStrictEqual({
       interpreters: [],
       distributions: ["numpy==2.5.4", "wrapt==2.0"],
+      distributionTargets: [
+        { python: "3.14", requirement: "wrapt==2.0", site: "lib/python3.14/site-packages" },
+        { python: "3.12", requirement: "numpy==2.5.4", site: "pylib" },
+      ],
     });
     expect(asked.toSorted()).toStrictEqual(["install numpy==2.5.4 for 3.12", "install wrapt==2.0 for 3.14"]);
     const none: PythonFor = {
@@ -268,6 +280,7 @@ describe("a tool tree built on a Mac, made to run on Linux", () => {
     expect(await rebuildForeignPython(moved, runs, standIn().python)).toStrictEqual({
       interpreters: [],
       distributions: ["numpy==2.5.4"],
+      distributionTargets: [{ python: "3.12", requirement: "numpy==2.5.4", site: "pylib" }],
     });
     expect(
       ["_core.cpython-314-x86_64-linux-gnu.so", "_core.cpython-312-x86_64-linux-gnu.so"].map((file) =>

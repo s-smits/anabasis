@@ -11,7 +11,28 @@ import { asString, isBoolean, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
-import { type BenchRecord, isCut, pairedArmsOf, readJudgedStore, uniformRuntime } from "#tools/runs/bench.ts";
+import { type BenchRecord, isCut, pairedArmsOf, uniformRuntime } from "#tools/runs/bench.ts";
+import {
+  armRubricKey,
+  BARE_HARNESS_DIGEST,
+  baselineRecordProvenanceOk,
+  CANONICAL_HARNESS_DIGEST,
+  hasValidBuiltProvenance,
+  isScoredBenchOutcome,
+  JOBBENCH_CANONICAL,
+  JOBBENCH_TASKS,
+  localExportProvenanceMatches,
+  lockMatchesRecords,
+  NATIVE_RUNTIME,
+  pairLocksConsistent,
+  pairRubricKey,
+  readConditionLockSnapshot,
+  readJudgedStoreSnapshot,
+  registeredBlindConfirmSides,
+  shortInstrumentTag,
+  standaloneArmExportOk,
+  withheldConfirmationFor,
+} from "#tools/runs/bench-store.ts";
 import { parseReceiptTimestamp, receipts } from "#tools/runs/receipt.ts";
 import { campaignOriginKey, domainOf, HERE } from "#tools/runs/registry.ts";
 import { inspectRunIntegrity } from "#tools/runtime/release-proof.ts";
@@ -20,24 +41,12 @@ import { investigationEntries, REPORTS, SYNTHESIS, VETTING } from "#tools/wri/in
 import { baselineBand, tallyPaired } from "#tools/wri/regressions.ts";
 
 const FAMILIES = ["claude", "openai-codex"] as const;
-const NATIVE_RUNTIME = /^pi-durable(?:$| \(|, )/u;
 const HEX_SHA = /^[0-9a-f]{7,40}$/iu;
-const HEX_DIGEST = /^[0-9a-f]{8,64}$/iu;
 
-const JOBBENCH_CANONICAL = [
-  ["biostatisticians/task2", 58],
-  ["statisticians/task2", 66],
-  ["statisticians/task3", 54],
-  ["social_science_research_assistants/task2", 68],
-  ["social_science_research_assistants/task3", 50],
-  ["statisticians/task1", 116],
-  ["supply_chain_managers/task2", 40],
-  ["sociology_teachers_postsecondary/task2", 66],
-] as const;
 const JOBBENCH_FAIR_FIVE = JOBBENCH_CANONICAL.slice(0, 5).map(([task]) => task);
 const JOBBENCH_FIRST_TASK = [JOBBENCH_CANONICAL[5][0]] as const;
 const JOBBENCH_OUTSIDE_PAIR = JOBBENCH_CANONICAL.slice(6).map(([task]) => task);
-const JOBBENCH_ALL_EIGHT = JOBBENCH_CANONICAL.map(([task]) => task);
+const JOBBENCH_ALL_EIGHT = JOBBENCH_TASKS;
 const CANONICAL_MAX = new Map<string, number>(JOBBENCH_CANONICAL);
 
 export interface PartScore {
@@ -361,19 +370,59 @@ function canonicalEightFaults(records: readonly BenchRecord[], role: string): st
       : []),
     ...(records.some((r) => !r.cutKnown) ? [`${role} missing cut field`] : []),
     ...(records.some((r) => !r.deliveredKnown) ? [`${role} missing delivered flag`] : []),
-    ...(records.some((r) => r.deliveredKnown && !r.delivered) ? [`${role} undelivered`] : []),
+    ...(records.some((r) => r.deliveredKnown && !isScoredBenchOutcome(r)) ? [`${role} undelivered`] : []),
     ...(records.some((r) => !r.peekedKnown) ? [`${role} missing peeked field`] : []),
     ...(records.some((r) => r.peekedCount > 0) ? [`${role} PEEKED`] : []),
   ];
 }
 
-function bareStatsOf(byArm: ReadonlyMap<string, readonly BenchRecord[]>, runtime: string) {
+function bareStatsOf(
+  store: string,
+  byArm: ReadonlyMap<string, readonly BenchRecord[]>,
+  fileCounts: ReadonlyMap<string, number>,
+  runtime: string,
+  rubricKey: string | null,
+) {
   const totals: number[] = [];
   const excludedBare: string[] = [];
   for (const [arm, own] of [...byArm.entries()].toSorted(([a], [b]) => compareCodeUnits(a, b))) {
     if (!own.every((r) => r.tier === "bareSolver")) continue;
     if (uniformRuntime(own) !== runtime) continue;
-    const faults = canonicalEightFaults(own, "bareSolver");
+    const lock = readConditionLockSnapshot(store, arm);
+    const armKey = armRubricKey(own, lock, JOBBENCH_ALL_EIGHT);
+    if (rubricKey !== null && armKey !== null && armKey !== rubricKey) continue;
+    const faults = [
+      ...canonicalEightFaults(own, "bareSolver"),
+      ...((fileCounts.get(arm) ?? 0) !== own.length ? ["bareSolver unreadable/corrupt judged file(s)"] : []),
+      ...(own.some(
+        (r) =>
+          !r.scoreValid ||
+          !r.fileMatchesTask ||
+          !r.labelValid ||
+          !r.buildValid ||
+          !r.solveUsdKnown ||
+          !r.judgeUsdKnown,
+      )
+        ? ["bareSolver invalid score, filename, label, build, or unknown spend"]
+        : []),
+      ...(!standaloneArmExportOk(store, arm, own, lock !== null)
+        ? ["bareSolver export provenance mismatch"]
+        : []),
+      ...(own.some(
+        (r) =>
+          !baselineRecordProvenanceOk(r, {
+            tier: "bareSolver",
+            hasLock: lock !== null,
+            requireCanonicalNative: true,
+          }),
+      )
+        ? ["unverified bareSolver baseline provenance"]
+        : []),
+      ...(!lockMatchesRecords(lock, arm, own, JOBBENCH_ALL_EIGHT)
+        ? ["mismatched or corrupt condition/rubric lock"]
+        : []),
+      ...(armKey === null ? ["inconsistent rubric hashes"] : []),
+    ];
     if (faults.length > 0) {
       excludedBare.push(`${arm} (${faults.join(", ")})`);
       continue;
@@ -392,10 +441,45 @@ function bareStatsOf(byArm: ReadonlyMap<string, readonly BenchRecord[]>, runtime
   };
 }
 
+function pairExclusionFaults(
+  store: string,
+  p: ReturnType<typeof pairedArmsOf>[number],
+  ownBuilt: readonly BenchRecord[],
+  ownBase: readonly BenchRecord[],
+  fileCounts: ReadonlyMap<string, number>,
+): string[] {
+  const badDigest = ownBuilt.some(
+    (r) => !CANONICAL_HARNESS_DIGEST.test(r.harness) || r.harness === BARE_HARNESS_DIGEST,
+  );
+  const digests = new Set(ownBuilt.map((r) => r.harness));
+  const both = [...ownBuilt, ...ownBase];
+  return [
+    ...canonicalEightFaults(ownBuilt, "built"),
+    ...canonicalEightFaults(ownBase, "baseline"),
+    ...(p.droppedBaselineTasks.length > 0 ? [`${String(p.droppedBaselineTasks.length)} dropped`] : []),
+    ...(badDigest || digests.size !== 1 ? ["invalid/mixed/missing harness digest"] : []),
+    ...(!hasValidBuiltProvenance(ownBuilt) ? ["missing or non-campaign built provenance"] : []),
+    ...(!p.validRecords ? ["invalid/mismatched records or mixed baseline digest"] : []),
+    ...(!p.baselineProvenanceValid ? ["unverified bareSolver baseline provenance"] : []),
+    ...(!pairLocksConsistent(store, p) || pairRubricKey(store, p) === null
+      ? ["mismatched, incomplete, or corrupt condition/rubric lock"]
+      : []),
+    ...(!localExportProvenanceMatches(store, p) ? ["mismatched export or build provenance"] : []),
+    ...((fileCounts.get(p.arm) ?? 0) !== ownBuilt.length ||
+    (fileCounts.get(p.baselineArm) ?? 0) !== ownBase.length
+      ? ["unreadable or corrupt judged file(s)"]
+      : []),
+    ...(both.some((r) => !r.labelValid) ? ["invalid or mismatched rollout label"] : []),
+    ...(both.some((r) => !r.solveUsdKnown || !r.judgeUsdKnown) ? ["unknown solve or judge spend"] : []),
+  ];
+}
+
 export function jobBenchOverview(store: string) {
-  const records = readJudgedStore(store);
+  const { records: rawRecords, fileCounts } = readJudgedStoreSnapshot(store);
+  const withheld = registeredBlindConfirmSides(store);
+  const records = rawRecords.filter((rec) => withheldConfirmationFor(withheld, rec.arm) === undefined);
   const byArm = Map.groupBy(records, ({ arm }) => arm);
-  const pairs = pairedArmsOf(records);
+  const pairs = pairedArmsOf(records, { requireValid: false });
   const mixedArms = [...byArm.entries()]
     .filter(([, own]) => own.some((r) => r.tier === "builtSolver") && uniformRuntime(own) === null)
     .map(([arm]) => `${arm} (mixed runtime/judge)`);
@@ -413,22 +497,37 @@ export function jobBenchOverview(store: string) {
             : `non-native ${p.runtime}`;
       return `${p.arm} (${reason})`;
     });
-  const strata = [...Map.groupBy(nativePairs, ({ runtime }) => runtime).entries()]
+  const validRubricOf = (p: (typeof nativePairs)[number]): string | null =>
+    pairLocksConsistent(store, p) ? pairRubricKey(store, p) : null;
+  const defaultRubricByRt = new Map<string, string>();
+  for (const p of nativePairs) {
+    const rKey = validRubricOf(p);
+    if (rKey !== null && !defaultRubricByRt.has(p.runtime)) defaultRubricByRt.set(p.runtime, rKey);
+  }
+  const strataByKey = Map.groupBy(
+    nativePairs,
+    (p) => `${p.runtime}\0${validRubricOf(p) ?? defaultRubricByRt.get(p.runtime) ?? "invalid"}`,
+  );
+  const rubricCountByRuntime = new Map<string, number>();
+  for (const key of strataByKey.keys()) {
+    const rt = key.split("\0")[0] ?? "";
+    rubricCountByRuntime.set(rt, (rubricCountByRuntime.get(rt) ?? 0) + 1);
+  }
+  const strata = [...strataByKey.entries()]
     .toSorted(([a], [b]) => compareCodeUnits(a, b))
-    .map(([runtime, stratum]) => {
+    .map(([key, stratum]) => {
+      const [runtime = "", rKey = ""] = key.split("\0");
+      const stratumRubricKey = rKey === "invalid" ? null : rKey;
       const clean: typeof stratum = [];
       const excluded: string[] = [];
       for (const p of stratum) {
-        const ownBuilt = byArm.get(p.arm) ?? [];
-        const ownBase = byArm.get(p.baselineArm) ?? [];
-        const badDigest = ownBuilt.some((r) => !HEX_DIGEST.test(r.harness));
-        const digests = new Set(ownBuilt.map((r) => r.harness));
-        const faults = [
-          ...canonicalEightFaults(ownBuilt, "built"),
-          ...canonicalEightFaults(ownBase, "baseline"),
-          ...(p.droppedBaselineTasks.length > 0 ? [`${String(p.droppedBaselineTasks.length)} dropped`] : []),
-          ...(badDigest || digests.size !== 1 ? ["invalid/mixed/missing harness digest"] : []),
-        ];
+        const faults = pairExclusionFaults(
+          store,
+          p,
+          byArm.get(p.arm) ?? [],
+          byArm.get(p.baselineArm) ?? [],
+          fileCounts,
+        );
         if (faults.length > 0) excluded.push(`${p.arm} (${faults.join(", ")})`);
         else clean.push(p);
       }
@@ -452,8 +551,21 @@ export function jobBenchOverview(store: string) {
           pairUsd: [...p.built, ...p.baseline].reduce((s, r) => s + r.solveUsd + r.judgeUsd, 0),
         };
       });
-      const bare = bareStatsOf(byArm, runtime);
-      return { runtime, ...bare, uncutTasks, rows, excluded: [...excluded, ...bare.excludedBare] };
+      const bare = bareStatsOf(store, byArm, fileCounts, runtime, stratumRubricKey);
+      const multiRubric = (rubricCountByRuntime.get(runtime) ?? 0) > 1;
+      const rubricTag =
+        stratumRubricKey === null
+          ? " [invalid-rubrics]"
+          : stratumRubricKey === "legacy"
+            ? " [legacy-rubrics]"
+            : ` [rubrics ${shortInstrumentTag(stratumRubricKey)}]`;
+      return {
+        runtime: multiRubric ? `${runtime}${rubricTag}` : runtime,
+        ...bare,
+        uncutTasks,
+        rows,
+        excluded: [...excluded, ...bare.excludedBare],
+      };
     });
   return { strata, excluded: [...mixedArms, ...otherPairs] };
 }

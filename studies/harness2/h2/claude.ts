@@ -1,24 +1,31 @@
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import {
   appendFileSync,
+  closeSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { join } from "#src/meta/path.ts";
-import { capturedSpawn } from "#src/meta/process.ts";
+import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
+import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { killProcessGroupId, terminateAndReapProcessGroupId } from "#src/meta/subprocess.ts";
-import { sha256 } from "#src/meta/digest.ts";
+import { sha256, sha256OfFile, treeContent } from "#src/meta/digest.ts";
+import { isTerminalSolverOutcome } from "#tools/runs/bench-store.ts";
+import { hasSymlinkInTree } from "../../shared/bundle.ts";
 import { pyDumps, pyLen, pySlice, pyStr, pyStrip, splitLines, truthy, walkFiles } from "./py.ts";
 import { installTree } from "./tree.ts";
 
@@ -31,10 +38,26 @@ export interface Claude {
   readonly env: Readonly<Record<string, string>>;
 }
 
+export interface RolloutBinding {
+  readonly arm: string;
+  readonly harness: string;
+  readonly portableHarness?: string | undefined;
+  readonly condition: string;
+  readonly inputDigest?: string | undefined;
+}
+
 export interface RolloutPlace {
   readonly store: string;
+  readonly storeRoot?: string | undefined;
   readonly task: string;
   readonly label: string;
+  readonly binding?: RolloutBinding | undefined;
+  readonly onDispatch?: (() => void) | undefined;
+  readonly stopOnUnknownCost?: boolean | undefined;
+  readonly priorAttempts?: number | undefined;
+  readonly priorSpentUsd?: number | undefined;
+  readonly maxTaskBudgetUsd?: number | undefined;
+  readonly maxRefusals?: number | undefined;
 }
 
 export interface Reply {
@@ -48,8 +71,14 @@ export const REFUSED = "refused";
 
 export interface Agent {
   readonly stage?: (treeDir: string, workspace: string) => void;
-  readonly argv: (ask: Readonly<Record<"prompt" | "treeDir" | "workspace" | "traj", string>>) => string[];
-  readonly seen: (traj: string) => ReturnType<typeof summarize>;
+  readonly argv: (
+    ask: Readonly<Record<"prompt" | "treeDir" | "workspace" | "traj", string>> & {
+      readonly budgetUsd?: string | undefined;
+    },
+  ) => string[];
+  readonly seen: (traj: string) => Omit<ReturnType<typeof summarize>, "costUsd"> & {
+    readonly costUsd: number | null;
+  };
 }
 
 const IMPROVER_EFFORT = "high";
@@ -225,7 +254,12 @@ export function renderEvents(path: string): string {
     : rendered;
 }
 
-export function summarize(path: string): { turns: number; subtype: string; tools: number; costUsd: number } {
+export function summarize(path: string): {
+  turns: number;
+  subtype: string;
+  tools: number;
+  costUsd: number | null;
+} {
   let events: JsonObject[];
   try {
     events = parseEvents(path);
@@ -240,6 +274,7 @@ export function summarize(path: string): { turns: number; subtype: string; tools
       tools += message.content.filter((block) => isRecord(block) && block.type === "tool_use").length;
     } else if (event.type === "result") result = event;
   }
+  const rawCost = result.total_cost_usd;
   return {
     turns: isNumber(result.num_turns) ? Math.trunc(result.num_turns) : 0,
     subtype:
@@ -247,7 +282,7 @@ export function summarize(path: string): { turns: number; subtype: string; tools
         ? REFUSED
         : pyStr(result.subtype),
     tools,
-    costUsd: isNumber(result.total_cost_usd) ? result.total_cost_usd : 0,
+    costUsd: isNumber(rawCost) && Number.isFinite(rawCost) && rawCost >= 0 ? rawCost : null,
   };
 }
 
@@ -268,6 +303,7 @@ export async function inGroup(
     stdout: string;
     stderr: string;
     timeoutS: number;
+    onSpawned?: () => void;
   },
 ): Promise<number> {
   const child = capturedSpawn([...argv], {
@@ -278,6 +314,13 @@ export async function inGroup(
     stdout: Bun.file(options.stdout),
     stderr: Bun.file(options.stderr),
   });
+  try {
+    options.onSpawned?.();
+  } catch (error) {
+    await terminateAndReapProcessGroupId(child.pid);
+    await child.exited;
+    throw error;
+  }
   if (await exitedWithin(child, options.timeoutS * 1000)) return await child.exited;
   killProcessGroupId(child.pid, "SIGTERM");
   if (!(await exitedWithin(child, GRACE_MS))) await terminateAndReapProcessGroupId(child.pid);
@@ -286,7 +329,13 @@ export async function inGroup(
 }
 
 function nonEmpty(dir: string): boolean {
-  return existsSync(dir) && statSync(dir).isDirectory() && readdirSync(dir).length > 0;
+  const stat = lstatSync(dir, { throwIfNoEntry: false });
+  return (
+    stat !== undefined &&
+    !stat.isSymbolicLink() &&
+    stat.isDirectory() &&
+    readdirSync(dir).some((entry) => !entry.startsWith("."))
+  );
 }
 
 function stamp(at: Date, form: "file" | "clock"): string {
@@ -299,27 +348,201 @@ function stamp(at: Date, form: "file" | "clock"): string {
 function claudeCode(claude: Claude): Agent {
   return {
     stage: installTree,
-    argv: ({ prompt, workspace }) => [
-      claude.bin,
-      "-p",
-      prompt,
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--include-hook-events",
-      "--dangerously-skip-permissions",
-      "--setting-sources",
-      "project",
-      "--strict-mcp-config",
-      "--no-session-persistence",
-      "--add-dir",
-      workspace,
-      ...(claude.model === "" ? [] : ["--model", claude.model]),
-      ...(claude.effort === "" ? [] : ["--effort", claude.effort]),
-      ...(claude.budgetUsd === "" ? [] : ["--max-budget-usd", claude.budgetUsd]),
-    ],
+    argv: ({ prompt, workspace, budgetUsd }) => {
+      const effectiveBudget = budgetUsd ?? claude.budgetUsd;
+      return [
+        claude.bin,
+        "-p",
+        prompt,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-hook-events",
+        "--dangerously-skip-permissions",
+        "--setting-sources",
+        "project",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--add-dir",
+        workspace,
+        ...(claude.model === "" ? [] : ["--model", claude.model]),
+        ...(claude.effort === "" ? [] : ["--effort", claude.effort]),
+        ...(effectiveBudget === "" ? [] : ["--max-budget-usd", effectiveBudget]),
+      ];
+    },
     seen: summarize,
   };
+}
+
+function formatCostUsd(value: number): string {
+  const full = value.toFixed(12).replace(/0+$/u, "");
+  const dot = full.indexOf(".");
+  if (dot === -1) return `${full}.0000`;
+  const frac = full.slice(dot + 1);
+  return frac.length < 4 ? `${full}${"0".repeat(4 - frac.length)}` : full;
+}
+
+const NON_RETRYABLE_TERMINAL = new Set([
+  "wall-ended",
+  "context-ended",
+  "turns-ended",
+  "broken-harness",
+  "error_max_turns",
+  "error_max_budget_usd",
+  "error_max_structured_output_retries",
+]);
+
+function allocateRolloutLog(logDir: string, prefix: string, stampStr: string): string {
+  mkdirSync(logDir, { recursive: true });
+  for (let seq = 1; seq < 10_000; seq += 1) {
+    const suffix = seq === 1 ? "" : `_${String(seq).padStart(4, "0")}`;
+    const candidate = join(logDir, `${prefix}${stampStr}${suffix}.log`);
+    try {
+      const fd = openSync(candidate, "wx");
+      closeSync(fd);
+      return candidate;
+    } catch (error) {
+      if (isRecord(error) && error.code === "EEXIST") continue;
+      throw error;
+    }
+  }
+  throw new Error(`${logDir}: failed to allocate unique rollout log for ${prefix}`);
+}
+
+function assertContainedDirUnder(root: string, targetDir: string, create = false): void {
+  const realRoot = existsSync(root) ? realpathSync(root) : resolve(root);
+  const rel = relative(resolve(root), resolve(targetDir));
+  if (rel.startsWith("..") || rel.startsWith("/")) {
+    throw new Error(`${targetDir}: escapes store root ${root}`);
+  }
+  let cur = resolve(root);
+  for (const part of rel === "" ? [] : rel.split("/")) {
+    if (part === "" || part === ".") continue;
+    cur = join(cur, part);
+    const st = lstatSync(cur, { throwIfNoEntry: false });
+    if (st !== undefined && (st.isSymbolicLink() || !st.isDirectory())) {
+      throw new Error(`${cur}: refusing to traverse symlink or non-directory inside ${root}`);
+    }
+  }
+  if (create) mkdirSync(targetDir, { recursive: true });
+  if (existsSync(targetDir) && !containsPath(realpathSync(targetDir), realRoot)) {
+    throw new Error(`${targetDir}: resolves outside store root ${root}`);
+  }
+}
+
+function assertNotSymlinkLeaf(path: string): void {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (st?.isSymbolicLink() === true) {
+    throw new Error(`${path}: refusing symlink leaf during rollout`);
+  }
+}
+
+function effectiveAttemptBudget(
+  claudeBudget: string,
+  remainingUsd: number,
+  taskCap: number,
+  perAttemptBudget: number,
+  hasAttemptBudget: boolean,
+): string {
+  if (hasAttemptBudget) {
+    return remainingUsd < perAttemptBudget ? formatCostUsd(remainingUsd) : claudeBudget;
+  }
+  return Number.isFinite(taskCap) ? formatCostUsd(remainingUsd) : claudeBudget;
+}
+
+function nextTrajFile(trajDir: string, name: string, label: string, attempt: number): string {
+  const stampStr = stamp(new Date(), "file");
+  let traj = join(trajDir, `${name}_${label}_attempt${attempt}_${stampStr}.jsonl`);
+  for (let seq = 2; existsSync(traj); seq += 1) {
+    traj = join(trajDir, `${name}_${label}_attempt${attempt}_${stampStr}_${seq}.jsonl`);
+  }
+  assertNotSymlinkLeaf(traj);
+  return traj;
+}
+
+async function runRolloutAttempt(args: {
+  readonly place: RolloutPlace;
+  readonly treeDir: string;
+  readonly taskDir: string;
+  readonly trajDir: string;
+  readonly name: string;
+  readonly logFile: string;
+  readonly log: (line: string) => void;
+  readonly claude: Claude;
+  readonly agent: Agent;
+  readonly attempt: number;
+  readonly effectiveBudgetUsd: string;
+}): Promise<{
+  readonly code: number;
+  readonly seen: ReturnType<Agent["seen"]>;
+  readonly deliveredWorkspace: string | null;
+}> {
+  const { place, treeDir, taskDir, trajDir, name, logFile, log, claude, agent, attempt, effectiveBudgetUsd } =
+    args;
+  const workspace = mkdtempSync(join(tmpdir(), "hevo_ws_cc", `${name}_`));
+  let keepWorkspace = false;
+  try {
+    const output = join(workspace, "output");
+    const wsTaskDir = join(workspace, TASK_FOLDER);
+    mkdirSync(output, { recursive: true });
+    cpSync(taskDir, wsTaskDir, { recursive: true });
+    if (
+      place.binding?.inputDigest !== undefined &&
+      hashJsonValue(treeContent(wsTaskDir)) !== place.binding.inputDigest
+    ) {
+      throw new Error(
+        `${place.task} (${place.label}): workspace task inputs changed before attempt ${attempt}`,
+      );
+    }
+    agent.stage?.(treeDir, workspace);
+    const traj = nextTrajFile(trajDir, name, place.label, attempt);
+    const stderrFile = `${logFile}.stderr`;
+    const stderrLogFile = `${logFile}.stderr.log`;
+    assertNotSymlinkLeaf(stderrFile);
+    assertNotSymlinkLeaf(stderrLogFile);
+    const prompt = ROLLOUT_PROMPT.replaceAll("{task_folder}", wsTaskDir)
+      .replaceAll("{output_dir}", output)
+      .replaceAll("{workspace}", workspace);
+    const argv = agent.argv({ prompt, treeDir, workspace, traj, budgetUsd: effectiveBudgetUsd });
+    const code = await inGroup(argv, {
+      cwd: workspace,
+      env: {
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+        DISABLE_AUTOUPDATER: "1",
+        ...Object.fromEntries(Object.entries(claude.env).filter(([key]) => !NESTED.has(key))),
+      },
+      stdout: traj,
+      stderr: stderrFile,
+      timeoutS: claude.timeoutS,
+      onSpawned: () => {
+        place.onDispatch?.();
+        log(
+          `[${stamp(new Date(), "clock")}] run ${place.task} (${place.label}) attempt ${attempt} -> ${traj}`,
+        );
+      },
+    });
+    if (existsSync(stderrFile)) {
+      assertNotSymlinkLeaf(stderrFile);
+      assertNotSymlinkLeaf(stderrLogFile);
+      const stderrBytes = readFileSync(stderrFile);
+      if (stderrBytes.length > 0) appendFileSync(stderrLogFile, stderrBytes);
+      rmSync(stderrFile);
+    }
+    const seen = agent.seen(traj);
+    const costText = seen.costUsd === null ? "unknown" : formatCostUsd(seen.costUsd);
+    log(
+      `[${stamp(new Date(), "clock")}] attempt ${attempt}: rc=${code} result=${seen.subtype} turns=${seen.turns} tools=${seen.tools} cost_usd=${costText}`,
+    );
+    const unknownStopped =
+      (seen.costUsd === null || seen.subtype === "None") && place.stopOnUnknownCost === true;
+    const deliveredWorkspace =
+      !unknownStopped && seen.subtype !== REFUSED && nonEmpty(output) ? workspace : null;
+    if (deliveredWorkspace !== null) keepWorkspace = true;
+    return { code, seen, deliveredWorkspace };
+  } finally {
+    if (!keepWorkspace) rmSync(workspace, { recursive: true, force: true });
+  }
 }
 
 export async function rollout(
@@ -328,81 +551,234 @@ export async function rollout(
   claude: Claude,
   agent: Agent = claudeCode(claude),
 ): Promise<number> {
+  const root = place.storeRoot ?? place.store;
   const taskDir = join(place.store, place.task, TASK_FOLDER);
   const name = place.task.replaceAll("/", "_");
   const finalDir = join(place.store, place.task, "model_output", place.label);
   const trajDir = join(place.store, place.task, "model_traj", place.label);
-  const logFile = join(
-    place.store,
-    ".harness2-logs",
-    `hevo_${name}_${place.label}_${stamp(new Date(), "file")}.log`,
-  );
-  mkdirSync(join(place.store, ".harness2-logs"), { recursive: true });
+  const logDir = join(place.store, ".harness2-logs");
+  assertContainedDirUnder(root, place.store, true);
+  assertContainedDirUnder(root, dirname(finalDir), true);
+  assertContainedDirUnder(root, trajDir, true);
+  assertContainedDirUnder(root, logDir, true);
+  assertNotSymlinkLeaf(finalDir);
+  const priorAttempts = Math.max(0, place.priorAttempts ?? 0);
+  const maxAttempts = Math.max(0, ROLLOUT_ATTEMPTS - priorAttempts);
+  if (maxAttempts === 0) {
+    throw new Error(
+      `${place.task} (${place.label}): rollout attempts exhausted (${String(priorAttempts)}/${String(ROLLOUT_ATTEMPTS)})`,
+    );
+  }
+  const maxRefusals = place.maxRefusals === undefined ? ROLLOUT_ATTEMPTS : Math.max(0, place.maxRefusals);
+  if (maxRefusals === 0) {
+    throw new Error(`${place.task} (${place.label}): provider refusal allowance exhausted`);
+  }
+  const logPrefix = `hevo_${name}_${place.label}_`;
+  const logFile = allocateRolloutLog(logDir, logPrefix, stamp(new Date(), "file"));
   const log = (line: string): void => appendFileSync(logFile, `${line}\n`);
-  mkdirSync(trajDir, { recursive: true });
   mkdirSync(join(tmpdir(), "hevo_ws_cc"), { recursive: true });
-  const workspace = mkdtempSync(join(tmpdir(), "hevo_ws_cc", `${name}_`));
-  const output = join(workspace, "output");
+  let deliveredWorkspace: string | null = null;
   let billed = 0;
+  let solverAttempts = 0;
+  let totalRuns = 0;
+  let refusalsInBatch = 0;
+  let budgetExhausted = false;
+  let nonRetryableTerminal = false;
   let lastSubtype = "None";
+  let lastTerminalSubtype: string | null = null;
+  const priorSpentUsd = Math.max(0, place.priorSpentUsd ?? 0);
+  const perAttemptBudget = Number(claude.budgetUsd);
+  const hasAttemptBudget =
+    claude.budgetUsd !== "" && Number.isFinite(perAttemptBudget) && perAttemptBudget > 0;
+  const taskCap =
+    place.maxTaskBudgetUsd !== undefined
+      ? Math.max(0, place.maxTaskBudgetUsd)
+      : hasAttemptBudget
+        ? ROLLOUT_ATTEMPTS * perAttemptBudget
+        : Number.POSITIVE_INFINITY;
   try {
-    for (let attempt = 1; attempt <= ROLLOUT_ATTEMPTS; attempt += 1) {
-      rmSync(join(workspace, TASK_FOLDER), { recursive: true, force: true });
-      rmSync(output, { recursive: true, force: true });
-      mkdirSync(output, { recursive: true });
-      cpSync(taskDir, join(workspace, TASK_FOLDER), { recursive: true });
-      if (attempt === 1) agent.stage?.(treeDir, workspace);
-      const traj = join(
-        trajDir,
-        `${name}_${place.label}_attempt${attempt}_${stamp(new Date(), "file")}.jsonl`,
-      );
-      log(`[${stamp(new Date(), "clock")}] run ${place.task} (${place.label}) attempt ${attempt} -> ${traj}`);
-      const prompt = ROLLOUT_PROMPT.replaceAll("{task_folder}", join(workspace, TASK_FOLDER))
-        .replaceAll("{output_dir}", output)
-        .replaceAll("{workspace}", workspace);
-      const code = await inGroup(agent.argv({ prompt, treeDir, workspace, traj }), {
-        cwd: workspace,
-        env: {
-          CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-          DISABLE_AUTOUPDATER: "1",
-          ...Object.fromEntries(Object.entries(claude.env).filter(([key]) => !NESTED.has(key))),
-        },
-        stdout: traj,
-        stderr: `${logFile}.stderr`,
-        timeoutS: claude.timeoutS,
-      });
-      if (existsSync(`${logFile}.stderr`)) {
-        appendFileSync(logFile, readFileSync(`${logFile}.stderr`));
-        rmSync(`${logFile}.stderr`);
-      }
-      const seen = agent.seen(traj);
-      lastSubtype = seen.subtype;
-      billed += seen.costUsd;
-      log(
-        `[${stamp(new Date(), "clock")}] attempt ${attempt}: rc=${code} result=${seen.subtype} turns=${seen.turns} tools=${seen.tools} cost_usd=${seen.costUsd.toFixed(4)}`,
-      );
-      if (seen.subtype !== REFUSED && nonEmpty(output)) break;
-      if (seen.subtype.startsWith("error_max_budget")) {
+    while (solverAttempts < maxAttempts && refusalsInBatch < maxRefusals) {
+      const remainingUsd = Math.max(0, taskCap - (priorSpentUsd + billed));
+      if (Number.isFinite(taskCap) && remainingUsd <= 0) {
+        budgetExhausted = true;
         log(`[${stamp(new Date(), "clock")}] BUDGET SPENT ${place.task}; not retrying`);
         break;
       }
-      if (code === 124) log(`[${stamp(new Date(), "clock")}] TIMEOUT ${place.task} attempt ${attempt}`);
+      totalRuns += 1;
+      const effectiveBudgetUsd = effectiveAttemptBudget(
+        claude.budgetUsd,
+        remainingUsd,
+        taskCap,
+        perAttemptBudget,
+        hasAttemptBudget,
+      );
+      const ran = await runRolloutAttempt({
+        place,
+        treeDir,
+        taskDir,
+        trajDir,
+        name,
+        logFile,
+        log,
+        claude,
+        agent,
+        attempt: totalRuns,
+        effectiveBudgetUsd,
+      });
+      const { code, seen } = ran;
+      lastSubtype = seen.subtype;
+      if (isTerminalSolverOutcome(seen.subtype)) lastTerminalSubtype = seen.subtype;
+      if (seen.costUsd !== null) billed += seen.costUsd;
+      if ((seen.costUsd === null || seen.subtype === "None") && place.stopOnUnknownCost === true) {
+        log(`[${stamp(new Date(), "clock")}] UNKNOWN COST ${place.task}; not retrying`);
+        break;
+      }
+      if (seen.subtype === REFUSED) {
+        refusalsInBatch += 1;
+        if (refusalsInBatch >= maxRefusals) break;
+        continue;
+      }
+      solverAttempts += 1;
+      if (ran.deliveredWorkspace !== null) {
+        deliveredWorkspace = ran.deliveredWorkspace;
+        break;
+      }
+      if (seen.subtype.startsWith("error_max_budget")) {
+        budgetExhausted = true;
+        log(`[${stamp(new Date(), "clock")}] BUDGET SPENT ${place.task}; not retrying`);
+        break;
+      }
+      if (NON_RETRYABLE_TERMINAL.has(seen.subtype)) {
+        nonRetryableTerminal = true;
+        break;
+      }
+      if (code === 124) log(`[${stamp(new Date(), "clock")}] TIMEOUT ${place.task} attempt ${totalRuns}`);
     }
-    if (lastSubtype !== REFUSED && nonEmpty(output)) {
-      if (statSync(finalDir, { throwIfNoEntry: false })?.isDirectory() === true) {
+    const priorLogs = readdirSync(logDir)
+      .filter(
+        (entry) =>
+          entry.startsWith(logPrefix) && /^\d{8}_\d{6}(?:_\d+)?\.log$/u.test(entry.slice(logPrefix.length)),
+      )
+      .toSorted()
+      .filter((entry) => entry !== basename(logFile));
+    const priorLogDigests = Object.fromEntries(
+      priorLogs.map((entry) => [entry, sha256OfFile(join(logDir, entry))]),
+    );
+    const writeHandoff = (metaObj: JsonObject): void => {
+      const metaPath = `${finalDir}.rollout.json`;
+      assertContainedDirUnder(root, dirname(metaPath), true);
+      assertNotSymlinkLeaf(metaPath);
+      const metaPart = `${metaPath}.part-${String(runtimeProcess.pid)}`;
+      assertNotSymlinkLeaf(metaPart);
+      writeFileSync(metaPart, `${capturedJsonStringify(metaObj, null, 2)}\n`);
+      renameSync(metaPart, metaPath);
+    };
+    const bindingFields =
+      place.binding === undefined
+        ? {}
+        : {
+            arm: place.binding.arm,
+            harness: place.binding.harness,
+            ...(place.binding.portableHarness === undefined
+              ? {}
+              : { portableHarness: place.binding.portableHarness }),
+            condition: place.binding.condition,
+            ...(place.binding.inputDigest === undefined ? {} : { inputDigest: place.binding.inputDigest }),
+          };
+    const effectiveTerminal = isTerminalSolverOutcome(lastSubtype) ? lastSubtype : lastTerminalSubtype;
+    const retryBudgetSpent =
+      nonRetryableTerminal ||
+      budgetExhausted ||
+      priorAttempts + solverAttempts >= ROLLOUT_ATTEMPTS ||
+      (Number.isFinite(taskCap) && priorSpentUsd + billed >= taskCap);
+    const output = deliveredWorkspace === null ? null : join(deliveredWorkspace, "output");
+    if (output !== null && isTerminalSolverOutcome(lastSubtype) && nonEmpty(output)) {
+      const items = readdirSync(output)
+        .toSorted()
+        .filter((entry) => !entry.startsWith("."));
+      const linked = items.find((item) => hasSymlinkInTree(join(output, item)));
+      if (linked !== undefined) {
+        log(
+          `[${stamp(new Date(), "clock")}] DELIVERY REJECTED ${place.task} (${place.label}): deliverable '${linked}' contains a symlink`,
+        );
+        throw new Error(`${place.task} (${place.label}): deliverable '${linked}' contains a symlink`);
+      }
+      const stageDir = `${finalDir}.part-${String(runtimeProcess.pid)}`;
+      assertNotSymlinkLeaf(stageDir);
+      assertNotSymlinkLeaf(finalDir);
+      rmSync(stageDir, { recursive: true, force: true });
+      mkdirSync(stageDir, { recursive: true });
+      for (const item of items) {
+        cpSync(join(output, item), join(stageDir, item), { recursive: true, verbatimSymlinks: true });
+      }
+      const outputDigest = hashJsonValue(treeContent(stageDir));
+      const traceFiles = existsSync(trajDir) ? readdirSync(trajDir).toSorted() : [];
+      const traceDigest = hashJsonValue(
+        traceFiles.map((entry) => [entry, sha256OfFile(join(trajDir, entry))]),
+      );
+      const preTerminalLogDigest = sha256OfFile(logFile);
+      const baseMeta: JsonObject = {
+        task: place.task,
+        label: place.label,
+        delivered: true,
+        result: lastSubtype,
+        logFile: basename(logFile),
+        preTerminalLogDigest,
+        logDigest: preTerminalLogDigest,
+        priorLogDigests,
+        stageDir: basename(stageDir),
+        ...bindingFields,
+        outputDigest,
+        traceCount: traceFiles.length,
+        traceFiles,
+        traceDigest,
+      };
+      const pendingPath = `${finalDir}.rollout.pending.json`;
+      assertContainedDirUnder(root, dirname(pendingPath), true);
+      assertNotSymlinkLeaf(pendingPath);
+      const pendingPart = `${pendingPath}.part-${String(runtimeProcess.pid)}`;
+      assertNotSymlinkLeaf(pendingPart);
+      writeFileSync(pendingPart, `${capturedJsonStringify(baseMeta, null, 2)}\n`);
+      renameSync(pendingPart, pendingPath);
+      if (lstatSync(finalDir, { throwIfNoEntry: false })?.isDirectory() === true) {
         rmSync(finalDir, { recursive: true, force: true });
       }
-      mkdirSync(finalDir, { recursive: true });
-      for (const item of readdirSync(output)
-        .toSorted()
-        .filter((entry) => !entry.startsWith("."))) {
-        cpSync(join(output, item), join(finalDir, item), { recursive: true });
-      }
+      renameSync(stageDir, finalDir);
+      writeHandoff(baseMeta);
+      rmSync(pendingPath, { force: true });
       log(`[${stamp(new Date(), "clock")}] output -> ${finalDir}`);
+      writeHandoff({ ...baseMeta, logDigest: sha256OfFile(logFile) });
+    } else if (effectiveTerminal !== null && retryBudgetSpent) {
+      assertNotSymlinkLeaf(finalDir);
+      if (lstatSync(finalDir, { throwIfNoEntry: false })?.isDirectory() === true) {
+        rmSync(finalDir, { recursive: true, force: true });
+      }
+      const traceFiles = existsSync(trajDir) ? readdirSync(trajDir).toSorted() : [];
+      const traceDigest = hashJsonValue(
+        traceFiles.map((entry) => [entry, sha256OfFile(join(trajDir, entry))]),
+      );
+      const preTerminalLogDigest = sha256OfFile(logFile);
+      const baseMeta: JsonObject = {
+        task: place.task,
+        label: place.label,
+        delivered: false,
+        result: effectiveTerminal,
+        logFile: basename(logFile),
+        preTerminalLogDigest,
+        logDigest: preTerminalLogDigest,
+        priorLogDigests,
+        ...bindingFields,
+        outputDigest: null,
+        traceCount: traceFiles.length,
+        traceFiles,
+        traceDigest,
+      };
+      writeHandoff(baseMeta);
+      log(`[${stamp(new Date(), "clock")}] NO OUTPUT for ${place.task} (${place.label})`);
+      writeHandoff({ ...baseMeta, logDigest: sha256OfFile(logFile) });
     } else log(`[${stamp(new Date(), "clock")}] NO OUTPUT for ${place.task} (${place.label})`);
   } finally {
-    rmSync(workspace, { recursive: true, force: true });
+    if (deliveredWorkspace !== null) rmSync(deliveredWorkspace, { recursive: true, force: true });
   }
   return billed;
 }
@@ -454,15 +830,23 @@ export async function improve(
   call: { mission: string; contextDir: string; label: string; harvest: string | null; tries: number },
   claude: Claude,
   auditDir: string,
+  storeRoot?: string,
 ): Promise<Reply> {
   const safe = `${call.label.replaceAll(/[^A-Za-z0-9_.-]+/gu, "_")}.${callKey(call.label, call.mission, call.contextDir)}`;
   const started = Date.now();
   let spent = 0;
   let last = "";
-  mkdirSync(auditDir, { recursive: true });
+  const containRoot = storeRoot === undefined ? null : resolve(storeRoot);
+  if (containRoot !== null) assertContainedDirUnder(containRoot, auditDir, true);
+  else mkdirSync(auditDir, { recursive: true });
+  const safeAuditFile = (filePath: string): string => {
+    if (containRoot !== null) assertContainedDirUnder(containRoot, dirname(filePath), true);
+    assertNotSymlinkLeaf(filePath);
+    return filePath;
+  };
   const audit = (text: string, meta: { ok: boolean; attempts: number; error: string }): void => {
-    writeFileSync(join(auditDir, `${safe}.mission.md`), call.mission);
-    writeFileSync(join(auditDir, `${safe}.response.md`), text);
+    writeFileSync(safeAuditFile(join(auditDir, `${safe}.mission.md`)), call.mission);
+    writeFileSync(safeAuditFile(join(auditDir, `${safe}.response.md`)), text);
     const wall = Math.round((Date.now() - started) / 100) / 10;
     const record = {
       label: call.label,
@@ -475,7 +859,7 @@ export async function improve(
       cost_usd: spent,
       error: meta.error,
     };
-    writeFileSync(join(auditDir, `${safe}.meta.json`), pyDumps(record, { indent: 2 }));
+    writeFileSync(safeAuditFile(join(auditDir, `${safe}.meta.json`)), pyDumps(record, { indent: 2 }));
   };
   for (let attempt = 1; attempt <= call.tries; attempt += 1) {
     if (attempt > 1) await Bun.sleep(10_000 * (attempt - 1));
@@ -535,8 +919,10 @@ export async function improve(
       let workspace: string | null = null;
       if (call.harvest !== null && existsSync(join(tmp, call.harvest))) {
         workspace = join(auditDir, `${safe}.workspace`);
+        if (containRoot !== null) assertContainedDirUnder(containRoot, workspace, false);
+        assertNotSymlinkLeaf(workspace);
         rmSync(workspace, { recursive: true, force: true });
-        cpSync(join(tmp, call.harvest), workspace, { recursive: true });
+        cpSync(join(tmp, call.harvest), workspace, { recursive: true, verbatimSymlinks: true });
       }
       audit(text, { ok: true, attempts: attempt, error: "" });
       return { text, costUsd: spent, attempts: attempt, workspace };

@@ -363,8 +363,11 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
     expect(nextOf(dir, { root, campaigns: [fork], lengthOf: () => 42, promotionsOf: () => 0 })[0]).toBe(
       `step: done · #101, #102 measured by ${fork}`,
     );
+    expect(nextOf(dir, { root, campaigns: [fork], lengthOf: () => 42, promotionsOf: () => 1 })[0]).toBe(
+      `step: done · #101, #102 measured by ${fork}`,
+    );
     expect(
-      nextOf(dir, { root, campaigns: [fork], lengthOf: () => 42, promotionsOf: () => 1 })[0],
+      nextOf(dir, { root, campaigns: [fork], lengthOf: () => 42, promotionsOf: () => 2 })[0],
     ).toStartWith("step: outside ·");
   });
 

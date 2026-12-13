@@ -235,7 +235,10 @@ export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? ""): readonly Hos
   });
 }
 
-export const envRunsFile = (root: string): string => join(mainTree(root), ".env.runs");
+export const envRunsFile = (root: string): string => {
+  const top = gitMaybe(root, "rev-parse", "--show-toplevel");
+  return join(top === null ? root : mainTree(root), ".env.runs");
+};
 
 function readEnvRuns(root: string, keys: readonly string[]): Record<string, string | undefined> {
   const file = envRunsFile(root);

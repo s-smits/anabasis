@@ -27,6 +27,8 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
+import { BARE_HARNESS_DIGEST, qualifiedPairsInStore } from "#tools/runs/bench-store.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { asRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join, relative } from "#src/meta/path.ts";
@@ -684,12 +686,14 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
     ) => {
       const dir = join(store, "judged", arm);
       mkdirSync(dir, { recursive: true });
+      const seenTasks = new Set<string>();
+      let firstRec: JsonObject | null = null;
       for (const [idx, { task, total }] of tasks.entries()) {
         const rec: JsonObject = {
           arm,
           task,
           label: `${arm}__${task.replace("/", "__")}`,
-          harness: "11111111",
+          harness: arm.startsWith("base-") ? BARE_HARNESS_DIGEST : "1".repeat(64),
           runtime: "pi-durable",
           points: pointsByTask[task] ?? Math.floor(total / 2),
           total,
@@ -702,9 +706,30 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
           build: { of: arm.startsWith("base-") ? "base" : "jobstat-r1" },
         };
         mutate?.(task, rec);
+        firstRec ??= rec;
+        const fileName = seenTasks.has(task)
+          ? `${task.replace("/", "__")}_${String(idx)}.json`
+          : `${task.replace("/", "__")}.json`;
+        seenTasks.add(task);
+        writeFileSync(join(dir, fileName), capturedJsonStringify(rec));
+      }
+      const treeDir = join(store, "trees", arm);
+      mkdirSync(treeDir, { recursive: true });
+      const firstHarness = firstRec !== null && isString(firstRec.harness) ? firstRec.harness : "";
+      const firstBuild = firstRec === null ? null : asRecord(firstRec.build);
+      const firstOf = firstBuild !== null && isString(firstBuild.of) ? firstBuild.of : null;
+      writeFileSync(
+        join(treeDir, "export.json"),
+        capturedJsonStringify({
+          harness: firstHarness,
+          mode: "pi",
+          campaign: firstOf === "base" || firstOf === "starter" ? null : firstOf,
+        }),
+      );
+      if (firstOf !== null) {
         writeFileSync(
-          join(dir, `${task.replace("/", "__")}_${String(idx)}.json`),
-          capturedJsonStringify(rec),
+          join(store, "trees", `${arm}.build.json`),
+          capturedJsonStringify({ of: firstOf, usd: 0 }),
         );
       }
     };
@@ -715,7 +740,7 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
       return base;
     };
     writeArm("pi-arm1", REAL_CANONICAL_TASKS, scaled(312), (task, rec) => {
-      rec.harness = "aaaa1111";
+      rec.harness = "a".repeat(64);
       if (task === "biostatisticians/task2") rec.cut = ["report.md"];
     });
     writeArm("base-pi-arm1", REAL_CANONICAL_TASKS, scaled(bareScores[0] ?? 282));
@@ -736,11 +761,15 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
       ["pi-peek", t2, { peeked: ["leak"] }],
       ["pi-nocut", t2, {}, "cut"],
       ["pi-baddigest", null, { harness: "not-a-hex" }],
-      ["pi-mixeddigest", t2, { harness: "bbbb2222" }],
+      ["pi-shortdigest", null, { harness: BARE_HARNESS_DIGEST.slice(0, 8) }],
+      ["pi-upperbare", null, { harness: BARE_HARNESS_DIGEST.toUpperCase() }],
+      ["pi-mixeddigest", t2, { harness: "b".repeat(64) }],
       ["pi-mixed-rt", "statisticians/task1", { judgeEffort: "low" }],
       ["pi-omit-deliv", t2, {}, "delivered"],
       ["pi-omit-peek", t2, {}, "peeked"],
+      ["pi-null-spend", t2, { judgeUsd: null }, null, true],
       ["pi-fakert", null, { runtime: "pi-durable-fake" }, null, true],
+      ["pi-colliding-rt", null, { runtime: "pi-durable (test/other@high)" }, null, false],
     ];
     for (const [arm, onlyTask, patch, dropKey, sameBase] of armCases) {
       const fn = (t: string, r: JsonObject) => {
@@ -753,6 +782,69 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
       writeArm(arm, REAL_CANONICAL_TASKS, scaled(300), fn);
       writeArm(`base-${arm}`, REAL_CANONICAL_TASKS, scaled(290), sameBase === true ? fn : undefined);
     }
+    writeArm("pi-mixed-base-digest", REAL_CANONICAL_TASKS, scaled(300), (_t, r) => {
+      r.harness = "c".repeat(64);
+    });
+    writeArm("base-pi-mixed-base-digest", REAL_CANONICAL_TASKS, scaled(290), (t, r) => {
+      if (t === t2) r.harness = "d".repeat(64);
+    });
+    writeArm("pi-self-base", REAL_CANONICAL_TASKS, scaled(300), (_t, r) => {
+      r.harness = "e".repeat(64);
+    });
+    writeArm("base-pi-self-base", REAL_CANONICAL_TASKS, scaled(290), (_t, r) => {
+      r.harness = "e".repeat(64);
+      delete r.build;
+    });
+    writeArm("pi-corrupt-file", REAL_CANONICAL_TASKS, scaled(300), (_t, r) => {
+      r.harness = "f".repeat(64);
+    });
+    writeArm("base-pi-corrupt-file", REAL_CANONICAL_TASKS, scaled(290));
+    writeFileSync(join(store, "judged", "base-pi-corrupt-file", "bad.json"), "{corrupt\n");
+    writeArm("pi-diff-rubric", REAL_CANONICAL_TASKS, scaled(300), (_t, r) => {
+      r.harness = "9".repeat(64);
+    });
+    writeArm("base-pi-diff-rubric", REAL_CANONICAL_TASKS, scaled(290));
+    mkdirSync(join(store, "judged-meta"), { recursive: true });
+    writeFileSync(
+      join(store, "judged-meta", "pi-diff-rubric.condition.json"),
+      capturedJsonStringify({
+        arm: "pi-diff-rubric",
+        harness: "9".repeat(64),
+        condition: "pi-durable",
+        cap: 200_000,
+        rubrics: Object.fromEntries(REAL_CANONICAL_TASKS.map(({ task }) => [task, "1".repeat(64)])),
+      }),
+    );
+    writeFileSync(
+      join(store, "judged-meta", "base-pi-diff-rubric.condition.json"),
+      capturedJsonStringify({
+        arm: "base-pi-diff-rubric",
+        harness: BARE_HARNESS_DIGEST,
+        condition: "pi-durable",
+        cap: 200_000,
+        rubrics: Object.fromEntries(REAL_CANONICAL_TASKS.map(({ task }) => [task, "2".repeat(64)])),
+      }),
+    );
+
+    writeArm("base-bad-details", REAL_CANONICAL_TASKS, scaled(290));
+    const badDetDir = join(
+      store,
+      "dataset",
+      "biostatisticians",
+      "task2",
+      "eval_result",
+      "eval_base-bad-details__biostatisticians__task2",
+    );
+    mkdirSync(badDetDir, { recursive: true });
+    writeFileSync(
+      join(badDetDir, "claude-opus-5-5_judge.json"),
+      capturedJsonStringify({
+        total_score: 0,
+        max_score: 58,
+        total_count: 1,
+        rubrics: [{ index: 0, weight: 58, result: { score: 0, criteria_passed: 0, criteria_count: 1 } }],
+      }),
+    );
 
     const overview = jobBenchOverview(store);
     const [stratum] = overview.strata;
@@ -762,7 +854,7 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
     expect(stratum?.rows[0]?.uncut).toEqual({ built: 140, base: 140, max: 238 });
     expect(stratum?.rows[0]?.first).toEqual({ built: 67, base: 37, max: 116 });
     expect(stratum?.rows[0]?.outside).toEqual({ built: 70, base: 70, max: 106 });
-    const fullPool = [...bareScores, 290, 290, 290, 290, 290, 290, 290, 290];
+    const fullPool = [...bareScores, ...Array.from({ length: 11 }, () => 290)];
     expect(stratum?.bareCount).toBe(fullPool.length);
     expect(stratum?.bareLowerBound).toBeCloseTo(baselineBand(fullPool).lower ?? 0, 4);
     const [mean12, big] = [
@@ -775,10 +867,59 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
     expect(baselineBand(big).lower).toBeCloseTo(297 - 1.307 * bigSd * Math.sqrt(1 + 1 / 35), 1);
     const ex = stratum?.excluded.join("\n") ?? "";
     const badTags =
-      "base-oob-score base-dup-bare base-bad-max base-extra-task pi-undeliv pi-peek pi-nocut pi-baddigest pi-mixeddigest pi-omit-deliv pi-omit-peek";
+      "base-oob-score base-dup-bare base-bad-max base-extra-task base-bad-details pi-undeliv pi-peek pi-nocut pi-baddigest pi-mixeddigest pi-omit-deliv pi-omit-peek pi-null-spend base-pi-null-spend pi-mixed-base-digest pi-self-base pi-corrupt-file base-pi-corrupt-file";
     for (const tag of badTags.split(" ")) expect(ex).toContain(tag);
     expect(overview.excluded).toContain("pi-mixed-rt (mixed runtime/judge)");
     expect(overview.excluded).toContain("pi-fakert (non-native pi-durable-fake)");
+
+    const blindStore = join(root, "bench-blind-complete");
+    const blindBuilt = "x111111r1";
+    const blindBase = "x222222r1";
+    const builtH = "8".repeat(64);
+    const termsObj = {
+      id: "blind-done-1",
+      salt: "r22",
+      tasks: REAL_CANONICAL_TASKS.map(({ task }) => task),
+      sides: [blindBuilt, blindBase],
+      burned: [],
+      primary: "points",
+      level: 0.02,
+      prediction: "completed blinded confirmation",
+      confirm: true,
+    };
+    putFile(
+      join(blindStore, "comparisons", "blind-done-1", "terms.json"),
+      capturedJsonStringify(termsObj) ?? "",
+    );
+    putFile(join(blindStore, "comparisons", "blind-done-1", "terms.sha256"), `${hashJsonValue(termsObj)}\n`);
+    for (const [side, ofName, digest] of [
+      [blindBuilt, "jobstat-blind-camp", builtH],
+      [blindBase, "base", BARE_HARNESS_DIGEST],
+    ] as const) {
+      for (const { task, total } of REAL_CANONICAL_TASKS) {
+        putFile(
+          join(blindStore, "judged", side, `${task.replace("/", "__")}.json`),
+          capturedJsonStringify({
+            arm: side,
+            task,
+            label: `${side}__${task.replace("/", "__")}`,
+            harness: digest,
+            runtime: "pi-durable",
+            points: 35,
+            total,
+            delivered: true,
+            cut: [],
+            peeked: [],
+            build: { of: ofName, usd: ofName === "base" ? 0 : 12 },
+          }) ?? "",
+        );
+      }
+    }
+    const blindOv = jobBenchOverview(blindStore);
+    expect(blindOv.strata).toEqual([]);
+    expect(blindOv.excluded.join("\n")).not.toContain(blindBuilt);
+    expect(blindOv.excluded.join("\n")).not.toContain(blindBase);
+    expect(qualifiedPairsInStore(blindStore)).toEqual([]);
   });
 });
 

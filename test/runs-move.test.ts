@@ -101,7 +101,7 @@ describe.concurrent("moving a campaign to another machine", () => {
     const made = seedMove();
     const tree = join(made.folder, "states", "a".repeat(64), ".toolchain");
     mkdirSync(tree, { recursive: true });
-    writeFileSync(join(tree, "tool"), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]));
+    writeFileSync(join(tree, "tool"), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 0x01]));
     writeFileSync(join(made.root, "bin", "uname"), `#!/bin/sh\necho "\${FAKE_UNAME:-Darwin arm64}"\n`, {
       mode: 0o755,
     });

@@ -73,6 +73,7 @@ interface Routes {
 
 const PROGRAMS_ONLY = [
   "--include=/trees/",
+  "--include=/trees/*.build.json",
   "--include=/trees/*/",
   "--include=/trees/*/export.json",
   "--include=/trees/*/scripts/",

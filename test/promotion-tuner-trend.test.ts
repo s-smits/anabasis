@@ -4,6 +4,7 @@ import { outsideLines, type Score, scoresOf } from "#skills/promotion-tuner/scri
 import { changeOf, comparable, MEASURES, windowsOf } from "#skills/promotion-tuner/scripts/trend.ts";
 import type { Measure } from "#skills/promotion-tuner/scripts/trend.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
+import { sha256OfFile, treeContent } from "../src/meta/digest.ts";
 import {
   chmodSync,
   mkdirSync,
@@ -17,7 +18,9 @@ import { keyIfNotNull } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
+import { hashJsonValue } from "../src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
+import { BARE_HARNESS_DIGEST } from "../tools/runs/bench-store.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -167,6 +170,13 @@ const score = (
   criteriaTotal: null,
   solveUsd: 1,
   delivered: true,
+  terminalOutcome: null,
+  cap: 200_000,
+  rubricHash: null,
+  inputHash: null,
+  scorerCommit: null,
+  judgeHash: null,
+  locked: false,
   of: of === "starter" || of === "base" ? null : of,
   cut: false,
   ...over,
@@ -234,7 +244,8 @@ it("stratifies baselines by runtime and solver tier, persists criteria and solve
       `${JSON.stringify({
         arm,
         task: "t1",
-        harness: "h",
+        label: `${arm}__t1`,
+        harness: buildOf === "base" || buildOf === "starter" ? BARE_HARNESS_DIGEST : "1".repeat(64),
         runtime: "pi-durable",
         points,
         total: 50,
@@ -253,11 +264,25 @@ it("stratifies baselines by runtime and solver tier, persists criteria and solve
   put("starter-cc-only", "starter", 10, { runtime: "claude-code" });
   put("starter-pi-crash", "starter", 0, { delivered: false });
   put("pi-lone", "jobstat-run", 20, { runtime: "other-rt" });
+  put("pi-invalid-score", "jobstat-run", 99, { total: 50 });
+  mkdirSync(join(store, "comparisons", "blind-c1"), { recursive: true });
+  writeFileSync(
+    join(store, "comparisons", "blind-c1", "terms.json"),
+    JSON.stringify({
+      id: "blind-c1",
+      confirm: true,
+      tasks: ["t1", "t2"],
+      sides: ["s111111r1", "s222222r1"],
+    }),
+  );
+  put("s111111r1", "jobstat-run", 45);
   const loaded = scoresOf(store);
   const rows = outsideRows(loaded, []);
   expect(rows.has("base-pi-a1")).toBe(false);
   expect(rows.has("starter-pi-a1")).toBe(false);
   expect(rows.has("starter-cc-only")).toBe(false);
+  expect(rows.has("pi-invalid-score")).toBe(false);
+  expect(rows.has("s111111r1")).toBe(false);
   expect(rows.get("pi-a1")?.slice(1, 2)).toEqual(["pi-durable"]);
   expect(rows.get("pi-a1")?.slice(7, 13)).toEqual([
     "40/50",
@@ -457,4 +482,313 @@ it("tabulates kept harness inventories and log-only check_harness fallbacks via 
   expect(text).toContain("1 (2L)\t1f / 2L\t1 (10 B)\t2L (23 B)\tstat-scan");
   expect(text).toContain("remote-log-only\t");
   expect(text).toContain("2 (log)\tlog-only\t1 (log)\t4L\taq-check, aq-solve");
+});
+
+it("includes verified terminal-zero baselines symmetrically, rejects incompatible instruments, and withholds modern terms lacking terms.sha256", () => {
+  const rows = outsideRows(
+    [
+      score("cand-a", "t1", 4, "jobstat-run", { total: 5 }),
+      score("base-1", "t1", 0, "base", { total: 5, delivered: false, terminalOutcome: "no-answer" }),
+      score("base-2", "t1", 5, "base", { total: 5 }),
+      score("cand-mismatch", "t2", 5, "jobstat-run", { total: 100, rubricHash: "a".repeat(64) }),
+      score("base-mismatch", "t2", 4, "base", { total: 4, rubricHash: "b".repeat(64) }),
+      score("cand-diff-judge", "t3", 8, "jobstat-run", { total: 10, judgeHash: "1".repeat(64) }),
+      score("base-diff-judge", "t3", 5, "base", { total: 10, judgeHash: "2".repeat(64) }),
+    ],
+    [],
+  );
+  expect(rows.get("cand-a")?.slice(10, 13)).toEqual(["bareSolver", "0 to 5", "inside"]);
+  expect(rows.get("cand-mismatch")?.slice(10, 13)).toEqual(["-", "-", "-"]);
+  expect(rows.get("cand-diff-judge")?.slice(10, 13)).toEqual(["-", "-", "-"]);
+
+  const store = join(home, "outside-missing-sha");
+  const compDir = join(store, "comparisons", "mod-c1");
+  mkdirSync(compDir, { recursive: true });
+  mkdirSync(join(store, "judged", "xabcdef1r1"), { recursive: true });
+  writeFileSync(
+    join(compDir, "terms.json"),
+    JSON.stringify({
+      id: "mod-c1",
+      confirm: false,
+      keyHash: "a".repeat(64),
+      tasks: ["t1"],
+      sides: ["xabcdef1r1"],
+    }),
+  );
+  writeFileSync(join(compDir, "blind.json"), JSON.stringify({ salt: "s", nonce: "n" }));
+  writeFileSync(join(compDir, "key.json"), JSON.stringify({ xabcdef1: "pi:base" }));
+  writeFileSync(
+    join(store, "judged", "xabcdef1r1", "t1.json"),
+    JSON.stringify({
+      arm: "xabcdef1r1",
+      task: "t1",
+      harness: "a".repeat(64),
+      runtime: "pi-durable",
+      points: 40,
+      total: 50,
+      solveUsd: 1,
+      delivered: true,
+      build: { of: "jobstat-run", usd: 0 },
+    }),
+  );
+  expect(() => scoresOf(store)).toThrow(/corrupt or incomplete comparison terms/u);
+
+  const r18Store = join(home, "outside-r18");
+  const compDone = join(r18Store, "comparisons", "done-c1");
+  mkdirSync(compDone, { recursive: true });
+  const rHashA = "a".repeat(64);
+  const rHashB = "b".repeat(64);
+  const inHash = "c".repeat(64);
+  const bTerms = {
+    id: "done-c1",
+    confirm: true,
+    tasks: ["p1/t1"],
+    sides: ["xaaaa11r1", "xbbbb22r1"],
+    condition: "pi-durable",
+    cap: 200_000,
+    rubricHashes: { "p1/t1": rHashA },
+    inputHashes: { "p1/t1": inHash },
+  };
+  writeFileSync(join(compDone, "terms.json"), `${JSON.stringify(bTerms)}\n`);
+  writeFileSync(join(compDone, "terms.sha256"), `${hashJsonValue(bTerms)}\n`);
+  for (const [side, harness, pts, bOf] of [
+    ["xaaaa11r1", "1".repeat(64), 9, "jobstat-run"],
+    ["xbbbb22r1", BARE_HARNESS_DIGEST, 4, "base"],
+  ] as const) {
+    mkdirSync(join(r18Store, "judged", side), { recursive: true });
+    mkdirSync(join(r18Store, "judged-meta"), { recursive: true });
+    const evalDir = join(r18Store, "dataset", "p1/t1", "eval_result", `eval_${side}__p1__t1`);
+    const outDir = join(r18Store, "dataset", "p1/t1", "model_output", `${side}__p1__t1`);
+    mkdirSync(evalDir, { recursive: true });
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, "out.md"), "ok\n");
+    const dFile = join(evalDir, "claude-opus-5-5_judge.json");
+    writeFileSync(
+      dFile,
+      JSON.stringify({
+        total_score: pts,
+        max_score: 10,
+        rubrics: [{ index: 0, weight: 10, result: { score: pts, criteria_passed: 1, criteria_count: 1 } }],
+      }),
+    );
+    writeFileSync(
+      join(evalDir, "judge-meta.json"),
+      JSON.stringify({
+        detailsDigest: sha256OfFile(dFile),
+        outputDigest: hashJsonValue(treeContent(outDir)),
+        rubricHash: rHashA,
+        effort: "medium",
+        cap: 200_000,
+        peeked: [],
+        cut: [],
+      }),
+    );
+    writeFileSync(
+      join(r18Store, "judged-meta", `${side}.condition.json`),
+      JSON.stringify({
+        arm: side,
+        harness,
+        condition: "pi-durable",
+        cap: 200_000,
+        peer: side === "xaaaa11r1" ? "xbbbb22r1" : "xaaaa11r1",
+        rubrics: { "p1/t1": rHashA },
+        inputs: { "p1/t1": inHash },
+      }),
+    );
+    writeFileSync(
+      join(r18Store, "judged", side, "p1__t1.json"),
+      JSON.stringify({
+        arm: side,
+        task: "p1/t1",
+        label: `${side}__p1__t1`,
+        harness,
+        runtime: "pi-durable",
+        points: pts,
+        total: 10,
+        rubricHash: rHashA,
+        solveUsd: 1,
+        delivered: true,
+        peeked: [],
+        cut: [],
+        build: { of: bOf, usd: 0 },
+      }),
+    );
+  }
+  const addLockedArm = (arm: string, recRubric: string, lockRubric: string, peeked: readonly string[]) => {
+    mkdirSync(join(r18Store, "judged", arm), { recursive: true });
+    mkdirSync(join(r18Store, "judged-meta"), { recursive: true });
+    const evalDir = join(r18Store, "dataset", "p1/t1", "eval_result", `eval_${arm}__p1__t1`);
+    const outDir = join(r18Store, "dataset", "p1/t1", "model_output", `${arm}__p1__t1`);
+    mkdirSync(evalDir, { recursive: true });
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, "out.md"), "ok\n");
+    const dFile = join(evalDir, "claude-opus-5-5_judge.json");
+    writeFileSync(
+      dFile,
+      JSON.stringify({
+        total_score: 6,
+        max_score: 10,
+        rubrics: [{ index: 0, weight: 10, result: { score: 6, criteria_passed: 1, criteria_count: 1 } }],
+      }),
+    );
+    writeFileSync(
+      join(evalDir, "judge-meta.json"),
+      JSON.stringify({
+        detailsDigest: sha256OfFile(dFile),
+        outputDigest: hashJsonValue(treeContent(outDir)),
+        rubricHash: recRubric,
+        effort: "medium",
+        cap: 200_000,
+        peeked,
+        cut: [],
+      }),
+    );
+    writeFileSync(
+      join(r18Store, "judged-meta", `${arm}.condition.json`),
+      JSON.stringify({
+        arm,
+        harness: "3".repeat(64),
+        condition: "pi-durable",
+        cap: 200_000,
+        rubrics: { "p1/t1": lockRubric },
+        inputs: { "p1/t1": inHash },
+      }),
+    );
+    writeFileSync(
+      join(r18Store, "judged", arm, "p1__t1.json"),
+      JSON.stringify({
+        arm,
+        task: "p1/t1",
+        label: `${arm}__p1__t1`,
+        harness: "3".repeat(64),
+        runtime: "pi-durable",
+        points: 6,
+        total: 10,
+        rubricHash: recRubric,
+        solveUsd: 1,
+        delivered: true,
+        peeked,
+        cut: [],
+        build: { of: "jobstat-run", usd: 0 },
+      }),
+    );
+  };
+  addLockedArm("pi-contradict", rHashA, rHashB, []);
+  addLockedArm("pi-peeked", rHashA, rHashA, ["RUBRICS.json"]);
+  addLockedArm("pi-clean", rHashA, rHashA, []);
+  const loadedR18 = scoresOf(r18Store).map((s) => s.arm);
+  expect(loadedR18).toEqual(["pi-clean"]);
+  mkdirSync(join(r18Store, "judged", "base-bad-digest"), { recursive: true });
+  writeFileSync(
+    join(r18Store, "judged", "base-bad-digest", "p1__t1.json"),
+    JSON.stringify({
+      arm: "base-bad-digest",
+      task: "p1/t1",
+      label: "base-bad-digest__p1__t1",
+      harness: "2".repeat(64),
+      runtime: "pi-durable",
+      points: 4,
+      total: 10,
+      solveUsd: 1,
+      delivered: true,
+      peeked: [],
+      build: { of: "base", usd: 0 },
+    }),
+  );
+  expect(scoresOf(r18Store).map((s) => s.arm)).toEqual(["pi-clean"]);
+  mkdirSync(join(r18Store, "judged", "starter-bad-native"), { recursive: true });
+  writeFileSync(
+    join(r18Store, "judged", "starter-bad-native", "p1__t1.json"),
+    JSON.stringify({
+      arm: "starter-bad-native",
+      task: "p1/t1",
+      label: "starter-bad-native__p1__t1",
+      harness: "9".repeat(64),
+      runtime: "pi-durable",
+      points: 4,
+      total: 10,
+      solveUsd: 1,
+      delivered: true,
+      peeked: [],
+      build: { of: "starter", usd: 0 },
+    }),
+  );
+  mkdirSync(join(r18Store, "judged", "base-empty-digest"), { recursive: true });
+  writeFileSync(
+    join(r18Store, "judged", "base-empty-digest", "p1__t1.json"),
+    JSON.stringify({
+      arm: "base-empty-digest",
+      task: "p1/t1",
+      label: "base-empty-digest__p1__t1",
+      harness: "",
+      runtime: "pi-durable",
+      points: 4,
+      total: 10,
+      solveUsd: 1,
+      delivered: true,
+      peeked: [],
+      build: { of: "base", usd: 0 },
+    }),
+  );
+  expect(scoresOf(r18Store).map((s) => s.arm)).toEqual(["pi-clean"]);
+  const baseLineText = outsideLines([], [], "md").join("\n");
+  expect(baseLineText).toContain("scored baseline rollouts (including verified terminal zeros)");
+
+  const sharedH = "7".repeat(64);
+  const runA = run({
+    name: "jobstat-run-a",
+    pack: "jobstat",
+    promotions: [{ ...promotion(1, sharedH, false), tally: "10-2-0" }],
+  });
+  const runB = run({
+    name: "jobstat-run-b",
+    pack: "jobstat",
+    promotions: [{ ...promotion(1, sharedH, true), tally: "12-1-0" }],
+  });
+  const r21Out = outsideLines(
+    [
+      score("pi-shared", "p1/task1", 35, "jobstat-run-b", {
+        harness: sharedH,
+        runtime: "pi-durable",
+        criteriaPassed: 7,
+        criteriaTotal: 10,
+        solveUsd: null,
+      }),
+      score("base-pi-shared", "p1/task1", 35, "base", {
+        harness: BARE_HARNESS_DIGEST,
+        runtime: "pi-durable",
+        criteriaPassed: 7,
+        criteriaTotal: 10,
+        solveUsd: 1,
+      }),
+    ],
+    [runA, runB],
+    "md",
+  ).join("\n");
+  expect(r21Out).toContain("| 12-1-0 | confirmed |");
+  expect(r21Out).toContain("| - | bareSolver |");
+  expect(r21Out).toContain("0 of 0 directional confirmed/unconfirmed readings");
+
+  const missingCampOut = outsideLines(
+    [
+      score("pi-missing-camp", "p1/task1", 35, "missing-campaign", {
+        harness: sharedH,
+        runtime: "pi-durable",
+        criteriaPassed: 7,
+        criteriaTotal: 10,
+        solveUsd: 1,
+      }),
+      score("base-pi-missing", "p1/task1", 30, "base", {
+        harness: BARE_HARNESS_DIGEST,
+        runtime: "pi-durable",
+        criteriaPassed: 6,
+        criteriaTotal: 10,
+        solveUsd: 1,
+      }),
+    ],
+    [runA, runB],
+    "md",
+  ).join("\n");
+  expect(missingCampOut).toContain("| pi-missing-camp | pi-durable | - | no recorded promotion | - | - |");
+  expect(missingCampOut).not.toContain("12-1-0");
 });

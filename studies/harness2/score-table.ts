@@ -1,82 +1,110 @@
-import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
-import { join } from "#src/meta/path.ts";
-import { conditionOf, criteriaOfDetails, formatCriteria, solverTierOf } from "#tools/runs/bench.ts";
+import {
+  armRubricKey,
+  baselineRecordProvenanceOk,
+  hasOneBefore,
+  incompleteBlindConfirmSides,
+  isCut,
+  isScoredBenchOutcome,
+  lockMatchesRecords,
+  readConditionLockSnapshot,
+  readJudgedStoreSnapshot,
+  standaloneArmExportOk,
+  uniformRuntime,
+  withheldConfirmationFor,
+} from "#tools/runs/bench-store.ts";
+import type { BenchRecord } from "#tools/runs/bench-store.ts";
+import {
+  fairTasksOf,
+  jsonField,
+  jsonText,
+  parseTasksFlag,
+  readBenchJson,
+  renderBenchTableLines,
+} from "#tools/runs/bench-table.ts";
 
-export const hasOneBefore = (task: string): boolean => !task.endsWith("/task1");
-export const fair = (tasks: readonly string[]): string[] => tasks.filter(hasOneBefore);
-export const tasksOf = (named: string | undefined, otherwise: readonly string[]): string[] =>
-  named === undefined
-    ? [...otherwise]
-    : named
-        .split(",")
-        .map((task) => task.trim())
-        .filter((task) => task !== "");
-export const field = (value: JsonValue | undefined, ...keys: string[]): JsonValue | undefined => {
-  let at = value;
-  for (const key of keys) at = isRecord(at) ? at[key] : undefined;
-  return at;
-};
-export const readJson = (path: string): JsonValue =>
-  existsSync(path) ? capturedJsonParse(readFileSync(path, "utf8")) : null;
-export const text = (value: JsonValue | undefined): string =>
-  isString(value) ? value : value === undefined ? "" : capturedJsonStringify(value);
+export { hasOneBefore };
+export const fair = fairTasksOf;
+export const tasksOf = parseTasksFlag;
+export const field = jsonField;
+export const readJson = readBenchJson;
+export const text = jsonText;
 
-function recordsOf(out: string, shown: readonly string[] | undefined): JsonObject[] {
-  const root = join(out, "judged");
-  return (shown ?? (existsSync(root) ? readdirSync(root) : [])).flatMap((arm) =>
-    readdirSync(join(root, arm)).flatMap((name) => {
-      const record = readJson(join(root, arm, name));
-      return isRecord(record) ? [record] : [];
-    }),
-  );
+function spreadFairTasks(shared: readonly string[], records: readonly BenchRecord[]): string[] {
+  return fair(shared).filter((task) => !records.some((record) => record.task === task && isCut(record)));
 }
 
-const cuts = (record: JsonObject | undefined): number => (Array.isArray(record?.cut) ? record.cut.length : 0);
-
-const uncutOf = (tasks: readonly string[], records: readonly JsonObject[]): string[] =>
-  fair(tasks).filter(
-    (task) =>
-      !records.some(
-        (record) =>
-          record.task === task && record.delivered !== false && (record.cut === null || cuts(record) > 0),
-      ),
-  );
-
-const indexRecords = (records: readonly JsonObject[]) =>
-  new Map(records.toReversed().map((r) => [`${text(r.arm)}\0${text(r.task)}`, r] as const));
-
-const armTag = (arm: string, held: readonly JsonObject[]): string => {
-  const runtimes = [...new Set(held.map(conditionOf))].toSorted();
-  const buildOfValue = field(held[0]?.build, "of");
-  const tier = solverTierOf({ arm, buildOf: asString(buildOfValue) });
-  const cutTasks = held.filter(
-    (row) => row.delivered !== false && (row.cut === null || cuts(row) > 0),
-  ).length;
-  const peekTasks = held.filter((row) => Array.isArray(row.peeked) && row.peeked.length > 0).length;
-  const undelivered = held.filter((row) => row.delivered === false).length;
-  return [
-    runtimes.join("+"),
-    tier,
-    ...(cutTasks > 0 ? [`cut ${String(cutTasks)}`] : []),
-    ...(peekTasks > 0 ? [`PEEKED ${String(peekTasks)}`] : []),
-    ...(undelivered > 0 ? [`undelivered ${String(undelivered)}`] : []),
-  ].join(", ");
-};
-
 export function spread(out: string, shown: readonly string[]): void {
-  const store = recordsOf(out, undefined);
-  const byKey = indexRecords(store);
-  const rowOf = (label: string, task: string) => byKey.get(`${label}\0${task}`);
-  const held = [...new Set(store.map((record) => text(record.task)))].toSorted();
-  const tasks = uncutOf(held, store).filter((task) =>
-    shown.every((label) => isNumber(rowOf(label, task)?.points)),
+  if (new Set(shown).size !== shown.length) {
+    throw new Error(`spread: duplicate arm name in ${shown.join(", ")}`);
+  }
+  const withheld = incompleteBlindConfirmSides(out);
+  for (const arm of shown) {
+    const compId = withheldConfirmationFor(withheld, arm);
+    if (compId !== undefined) {
+      throw new Error(
+        `spread: arm '${arm}' belongs to incomplete blinded confirmation '${compId}'; partial grades are withheld`,
+      );
+    }
+  }
+  const { records: allRecords } = readJudgedStoreSnapshot(out);
+  const shownSet = new Set(shown);
+  const records = allRecords.filter(
+    (rec) =>
+      shownSet.has(rec.arm) &&
+      rec.fileMatchesTask &&
+      rec.scoreValid &&
+      rec.labelValid &&
+      rec.buildValid &&
+      rec.deliveredKnown &&
+      isScoredBenchOutcome(rec) &&
+      rec.peekedKnown &&
+      rec.peekedCount === 0 &&
+      rec.cutKnown,
   );
+  if (records.length > 0 && uniformRuntime(records) === null) {
+    throw new Error(`spread: disagreeing execution conditions across ${shown.join(", ")}`);
+  }
+  const byKey = new Map(records.map((rec) => [`${rec.arm}\0${rec.task}`, rec] as const));
+  const rowOf = (label: string, task: string) => byKey.get(`${label}\0${task}`);
+  const shared = [...new Set(records.map((rec) => rec.task))]
+    .filter((task) => shown.every((label) => rowOf(label, task) !== undefined))
+    .toSorted();
+  for (const task of shared) {
+    const totals = new Set(shown.map((label) => rowOf(label, task)?.total));
+    if (totals.size !== 1) {
+      throw new Error(`spread: ${task} has disagreeing task maxima across ${shown.join(", ")}`);
+    }
+  }
+  const tasks = spreadFairTasks(shared, records);
   if (tasks.length === 0) throw new Error(`no fair uncut task that each of ${shown.join(", ")} scored`);
-  const pointsOf = (label: string, task: string) => Number(rowOf(label, task)?.points);
-  const totalOf = (task: string) => Number(rowOf(shown[0] ?? "", task)?.total);
+  const keys = new Set<string>();
+  for (const label of shown) {
+    const own = tasks.flatMap((task) => rowOf(label, task) ?? []);
+    const lock = readConditionLockSnapshot(out, label);
+    if (!lockMatchesRecords(lock, label, own, tasks)) {
+      throw new Error(`spread: ${label} has corrupt or mismatched condition lock`);
+    }
+    if (!standaloneArmExportOk(out, label, own, lock !== null)) {
+      throw new Error(`spread: ${label} failed export provenance verification`);
+    }
+    if (
+      own.some(
+        (rec) =>
+          (rec.tier === "bareSolver" || rec.tier === "baseStarter") &&
+          !baselineRecordProvenanceOk(rec, { tier: rec.tier, hasLock: lock !== null }),
+      )
+    ) {
+      throw new Error(`spread: ${label} failed baseline provenance verification`);
+    }
+    const key = armRubricKey(own, lock, tasks);
+    if (key === null) throw new Error(`spread: ${label} has inconsistent rubric or input provenance`);
+    keys.add(key);
+  }
+  if (keys.size > 1) {
+    throw new Error(`spread: ${shown.join(", ")} were evaluated under different rubrics or inputs`);
+  }
+  const pointsOf = (label: string, task: string) => rowOf(label, task)?.points ?? 0;
+  const totalOf = (task: string) => rowOf(shown[0] ?? "", task)?.total ?? 0;
   const whole = tasks.reduce((all, task) => all + totalOf(task), 0);
   const sums = shown.map((label) => tasks.reduce((all, task) => all + pointsOf(label, task), 0));
   const [low, high] = [Math.min(...sums), Math.max(...sums)];
@@ -99,88 +127,6 @@ export function spread(out: string, shown: readonly string[]): void {
   }
 }
 
-function summarizeArmRow(
-  arm: string,
-  held: readonly JsonObject[],
-  width: number,
-  criteria: (rows: readonly JsonObject[]) => string,
-): string {
-  const money = (value: number | null): string => (value === null ? "?" : value.toFixed(2));
-  const sumNumbers = (values: Iterable<JsonValue | undefined>): number | null => {
-    let all = 0;
-    for (const value of values) {
-      if (!isNumber(value)) return null;
-      all += value;
-    }
-    return all;
-  };
-  const sum = (key: string): number | null => sumNumbers(held.map((row) => row[key]));
-  const builds = new Map(
-    held.map((row) => [text(field(row.build, "of") ?? row.task), field(row.build, "usd")] as const),
-  );
-  const build = sumNumbers(builds.values());
-  const [points, total, solve] = [sum("points"), sum("total"), sum("solveUsd")];
-  const [judgeUsd, seconds] = [sum("judgeUsd"), sum("seconds")];
-  const system = build === null || solve === null ? null : build + solve;
-  const share = points === null || total === null || total === 0 ? "?" : ((100 * points) / total).toFixed(1);
-  return `  ${arm.padEnd(width)} score ${String(points)}/${String(total)} (${share}%) criteria ${criteria(held)} system ${money(system)} (build ${money(build)}, solve ${money(solve)}) judge ${money(judgeUsd)} solve hours ${seconds === null ? "?" : (seconds / 3600).toFixed(2)} [${armTag(arm, held)}]`;
-}
-
 export function table(out: string, named: string | undefined, shown: readonly string[] | undefined): void {
-  const records = recordsOf(out, shown);
-  const byKey = indexRecords(records);
-  const arms = [...new Set(records.map((record) => text(record.arm)))].toSorted();
-  const tasks = tasksOf(named, [...new Set(records.map((record) => text(record.task)))].toSorted());
-  const width = Math.max(10, ...arms.map((arm) => arm.length));
-  const [uncut, dataset] = [uncutOf(tasks, records), join(out, "dataset")];
-  const detailTotals = new Map<string, readonly [number | null, number | null]>();
-  const rowCriteria = (row: JsonObject): readonly [number | null, number | null] => {
-    if (isNumber(row.criteriaPassed) && isNumber(row.criteriaTotal)) {
-      return [row.criteriaPassed, row.criteriaTotal];
-    }
-    const [task, label] = [text(row.task), text(row.label)];
-    const key = `${task}\0${label}`;
-    const cached = detailTotals.get(key);
-    if (cached !== undefined) return cached;
-    const totals = criteriaOfDetails(dataset, task, label);
-    detailTotals.set(key, totals);
-    return totals;
-  };
-  const criteria = (rows: readonly JsonObject[]): string =>
-    formatCriteria(
-      rows.map((row) => {
-        const [criteriaPassed, criteriaTotal] = rowCriteria(row);
-        return { criteriaPassed, criteriaTotal };
-      }),
-    );
-  for (const [title, set] of [
-    ["all", tasks],
-    ["fair", fair(tasks)],
-    ["fair uncut", uncut],
-  ] as const) {
-    console.log(`${title} ${set.length}`);
-    for (const arm of arms) {
-      const held = set.flatMap((task) => {
-        const row = byKey.get(`${arm}\0${task}`);
-        return row === undefined ? [] : [row];
-      });
-      if (held.length < set.length) {
-        console.log(`  ${arm.padEnd(width)} ${held.length} of ${set.length} tasks scored`);
-        continue;
-      }
-      console.log(summarizeArmRow(arm, held, width, criteria));
-    }
-  }
-  for (const task of tasks) {
-    const cells = arms.flatMap((arm) => {
-      const row = byKey.get(`${arm}\0${task}`);
-      const peeked = Array.isArray(row?.peeked) && row.peeked.length > 0 ? " PEEKED" : "";
-      const cut = cuts(row) > 0 ? ` CUT ${String(cuts(row))}` : "";
-      const undelivered = row?.delivered === false ? " UNDELIVERED" : "";
-      return row === undefined
-        ? []
-        : [`${arm} ${text(row.points)}/${text(row.total)}${peeked}${cut}${undelivered}`];
-    });
-    if (cells.length > 0) console.log(`${task}: ${cells.join(", ")}`);
-  }
+  for (const line of renderBenchTableLines(out, named, shown)) console.log(line);
 }

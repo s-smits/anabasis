@@ -6,11 +6,19 @@ import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/files
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
+import {
+  AMBIGUOUS_JUDGE_DETAILS,
+  resolveJudgeDetailsFile,
+  type RubricDef,
+  validateJudgeDetails,
+} from "#tools/runs/bench-locks.ts";
+import { isRegularFileNoSymlink, validateArmName } from "#tools/runs/bench-store.ts";
 import { HARNESS_DIR } from "../shared/bundle.ts";
+
+export type { RubricDef } from "#tools/runs/bench-locks.ts";
 
 const TOOLCHAIN_PATHS = [join(HARNESS_DIR, TOOL_TREE_DIR), "scripts/toolchain"] as const;
 
-const SUFFIX = "judge.json";
 const UNITS = 100;
 
 interface Rubric {
@@ -59,6 +67,7 @@ interface Asked {
   readonly b: Arm;
   readonly salt: string | null;
   readonly unseal: boolean;
+  readonly blind?: boolean | undefined;
 }
 
 function numberAt(record: JsonObject, key: string): number {
@@ -144,13 +153,73 @@ function shellIn(folder: string, programs: ReadonlySet<string> | null): Shell | 
   };
 }
 
+export function parseRubricSource(rubricsFile: string): readonly JsonObject[] {
+  let parsed: unknown;
+  try {
+    parsed = capturedJsonParse(readFileSync(rubricsFile, "utf8"));
+  } catch {
+    throw new Error(`${rubricsFile}: corrupt rubrics JSON`);
+  }
+  const rows: readonly unknown[] | null = Array.isArray(parsed)
+    ? parsed
+    : (() => {
+        const rec = asRecord(parsed);
+        return rec !== null && Array.isArray(rec.rubrics) ? rec.rubrics : null;
+      })();
+  if (rows === null || rows.length === 0) {
+    throw new Error(`${rubricsFile}: rubrics file must be a non-empty array or { rubrics: [...] }`);
+  }
+  const defs: JsonObject[] = [];
+  for (const [index, item] of rows.entries()) {
+    const rec = asRecord(item);
+    if (rec === null) {
+      throw new Error(`${rubricsFile}: rubric entry ${String(index)} is not an object`);
+    }
+    if (
+      rec.weight !== undefined &&
+      (!isNumber(rec.weight) || !Number.isFinite(rec.weight) || rec.weight < 0)
+    ) {
+      throw new Error(`${rubricsFile}: rubric entry ${String(index)} has invalid weight`);
+    }
+    defs.push(rec);
+  }
+  return defs;
+}
+
+export function rubricDefsOf(rubricsFile: string): readonly RubricDef[] | null {
+  if (!existsSync(rubricsFile)) return null;
+  return parseRubricSource(rubricsFile).map((rec) => (isNumber(rec.weight) ? { weight: rec.weight } : {}));
+}
+
+export function judgeRecordFault(
+  record: JsonObject | null,
+  expectedRubrics?: readonly RubricDef[] | null,
+): string | null {
+  return validateJudgeDetails(record, expectedRubrics).fault;
+}
+
 function gradedIn(file: string, trajectories: string, programs: ReadonlySet<string> | null): Graded {
-  const record = asRecord(capturedJsonParse(readFileSync(file, "utf8"))) ?? {};
-  const { rubrics } = record;
+  let parsed: unknown;
+  try {
+    parsed = capturedJsonParse(readFileSync(file, "utf8"));
+  } catch {
+    throw new Error(`${file}: corrupt judge JSON`);
+  }
+  const record = asRecord(parsed);
+  if (record === null) throw new Error(`${file}: judgement is not an object`);
+  const points = numberAt(record, "total_score");
+  const most = numberAt(record, "max_score");
+  const fault = judgeRecordFault(record);
+  if (fault !== null) throw new Error(`${file}: ${fault}`);
+  const rows = Array.isArray(record.rubrics)
+    ? record.rubrics
+    : Array.isArray(record.details)
+      ? record.details
+      : [];
   return {
-    points: numberAt(record, "total_score"),
-    most: numberAt(record, "max_score"),
-    rubrics: Array.isArray(rubrics) ? rubrics.map(rubricOf) : [],
+    points,
+    most,
+    rubrics: rows.map(rubricOf),
     shell: shellIn(trajectories, programs),
   };
 }
@@ -162,27 +231,53 @@ function foldersIn(folder: string): string[] {
     .toSorted();
 }
 
-export function armOf(dataset: string, arm: string, treeOverride?: string): Map<string, Graded> {
+export function armOf(
+  dataset: string,
+  arm: string,
+  treeOverride?: string,
+  allowedTasks?: ReadonlySet<string>,
+  expectedHarness?: string,
+): Map<string, Graded> {
+  validateArmName(arm, { allowBaselinePrefix: true });
   const graded = new Map<string, Graded>();
   const tree = treeOverride ?? join(dirname(dataset), "trees", arm);
-  const programs =
-    statSync(tree, { throwIfNoEntry: false })?.isDirectory() === true && readdirSync(tree).length > 0
-      ? new Set(
-          TOOLCHAIN_PATHS.flatMap((rel) => programsOf(join(tree, rel)))
-            .filter(({ name }) => !/^(?:python|pip)[\d.]*$/u.test(name))
-            .map(({ name }) => name),
-        )
-      : null;
+  const treeMatchesExpected = (() => {
+    if (statSync(tree, { throwIfNoEntry: false })?.isDirectory() !== true || readdirSync(tree).length === 0) {
+      return false;
+    }
+    if (expectedHarness === undefined) return true;
+    const expPath = join(tree, "export.json");
+    if (!existsSync(expPath)) return true;
+    try {
+      const rec = asRecord(capturedJsonParse(readFileSync(expPath, "utf8")));
+      if (rec === null) return false;
+      if (isString(rec.harness) && rec.harness !== expectedHarness) return false;
+    } catch {
+      return false;
+    }
+    return true;
+  })();
+  const programs = treeMatchesExpected
+    ? new Set(
+        TOOLCHAIN_PATHS.flatMap((rel) => programsOf(join(tree, rel)))
+          .filter(({ name }) => !/^(?:python|pip)[\d.]*$/u.test(name))
+          .map(({ name }) => name),
+      )
+    : null;
+  if (!existsSync(dataset)) return graded;
   for (const group of foldersIn(dataset)) {
     for (const task of foldersIn(join(dataset, group))) {
+      const key = `${group}/${task}`;
+      if (allowedTasks !== undefined && !allowedTasks.has(key)) continue;
       const folder = join(dataset, group, task, "eval_result", `eval_${arm}__${group}__${task}`);
-      if (!existsSync(folder)) continue;
-      const records = readdirSync(folder).filter((name) => name.endsWith(SUFFIX));
-      if (records.length > 1) throw new Error(`${group}/${task} holds ${String(records.length)} gradings`);
-      const [record] = records;
+      const resolved = resolveJudgeDetailsFile(folder, true);
+      if (resolved === AMBIGUOUS_JUDGE_DETAILS)
+        throw new Error(`${key} holds competing or symlinked gradings`);
+      if (resolved === null) continue;
+      if (!isRegularFileNoSymlink(resolved))
+        throw new Error(`${key} holds a symlinked or non-regular grading`);
       const trajectories = join(dataset, group, task, "model_traj", `${arm}__${group}__${task}`);
-      if (record === undefined) continue;
-      graded.set(`${group}/${task}`, gradedIn(join(folder, record), trajectories, programs));
+      graded.set(key, gradedIn(resolved, trajectories, programs));
     }
   }
   return graded;
@@ -255,10 +350,20 @@ function splitLines(label: { a: string; b: string }, tasks: readonly string[], a
   ];
 }
 
-function blockLines(label: { a: string; b: string }, tasks: readonly string[], a: Arm, b: Arm): string[] {
+function blockLines(
+  label: { a: string; b: string },
+  tasks: readonly string[],
+  a: Arm,
+  b: Arm,
+  blind = false,
+): string[] {
   const pairs = tasks.flatMap((task) => {
     const [one, other] = [a.get(task), b.get(task)];
-    return one === undefined || other === undefined ? [] : [{ task, one, other }];
+    if (one === undefined || other === undefined) return [];
+    if (one.most !== other.most) {
+      throw new Error(`${task}: disagreeing task maxima (${String(one.most)} v ${String(other.most)})`);
+    }
+    return [{ task, one, other }];
   });
   const sum = (read: (pair: (typeof pairs)[number]) => number) =>
     pairs.reduce((total, pair) => total + read(pair), 0);
@@ -273,7 +378,11 @@ function blockLines(label: { a: string; b: string }, tasks: readonly string[], a
     `criteria: ${String(sum(({ one }) => passedAll(one)))} v ${String(sum(({ other }) => passedAll(other)))} of ${String(sum(({ one }) => criteriaAll(one)))}`,
     `rubrics one criterion short of scoring: ${String(sum(({ one }) => oneShort(one)))} v ${String(sum(({ other }) => oneShort(other)))}`,
     `rubrics scored in part: ${String(sum(({ one }) => partial(one)))} v ${String(sum(({ other }) => partial(other)))}`,
-    `shell commands and the harness's programs, by folder or name: ${shellOf(pairs.map(({ one }) => one))} v ${shellOf(pairs.map(({ other }) => other))}`,
+    ...(blind
+      ? []
+      : [
+          `shell commands and the harness's programs, by folder or name: ${shellOf(pairs.map(({ one }) => one))} v ${shellOf(pairs.map(({ other }) => other))}`,
+        ]),
     bothWays(
       "points",
       label,
@@ -288,20 +397,20 @@ function blockLines(label: { a: string; b: string }, tasks: readonly string[], a
   ];
 }
 
-export function levelLines({ label, a, b, salt, unseal }: Asked): string[] {
+export function levelLines({ label, a, b, salt, unseal, blind = false }: Asked): string[] {
   const both = [...a.keys()].filter((task) => b.has(task)).toSorted();
   const short = [...new Set([...a.keys(), ...b.keys()])].filter((task) => !both.includes(task)).toSorted();
   const head = [
     `graded on both: ${String(both.length)}; ${label.a} ${String(a.size)}, ${label.b} ${String(b.size)}; left out as short on one side: ${short.join(", ") || "none"}`,
   ];
-  if (salt === null) return [...head, ...blockLines(label, both, a, b)];
+  if (salt === null) return [...head, ...blockLines(label, both, a, b, blind)];
   const { open, sealed } = sealOf(both, salt);
   return [
     ...head,
     `sealed by ${salt}: ${sealed.join(", ") || "none"}`,
     "",
     "open half",
-    ...blockLines(label, open, a, b),
-    ...(unseal ? ["", "sealed half, read once, not pooled", ...blockLines(label, sealed, a, b)] : []),
+    ...blockLines(label, open, a, b, blind),
+    ...(unseal ? ["", "sealed half, read once, not pooled", ...blockLines(label, sealed, a, b, blind)] : []),
   ];
 }

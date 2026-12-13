@@ -1,4 +1,4 @@
-import { climbReportData } from "#src/campaign/climb.ts";
+import { climbReportData, retainedPromotedDigests, standingEpochs } from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import {
@@ -154,26 +154,25 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   [REPORTED]: reportLine,
 };
 
+export { retainedPromotedDigests };
+
 export function promotionsOf(
   events: readonly LogEvent[],
   climb: ReturnType<typeof climbReportData> = climbReportData(events),
 ): Promotion[] {
-  const { epochs, reads } = climb;
-  const standing: typeof epochs = [];
-  for (const epoch of epochs.slice(1)) {
-    if (epoch.reverted === true) standing.pop();
-    else standing.push(epoch);
-  }
-  return standing.map(({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
-    const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
-    return {
-      digest: reference.slice(0, DIGEST_CHARS),
-      read:
-        session === null || tally === null
-          ? null
-          : { session, tally, confirmed: confirmed === true, ...keyIfDefined("writtenAfter", after) },
-    };
-  });
+  const { reads } = climb;
+  return standingEpochs(events, climb.epochs).map(
+    ({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
+      const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
+      return {
+        digest: reference.slice(0, DIGEST_CHARS),
+        read:
+          session === null || tally === null
+            ? null
+            : { session, tally, confirmed: confirmed === true, ...keyIfDefined("writtenAfter", after) },
+      };
+    },
+  );
 }
 
 export function climbed(
@@ -242,11 +241,9 @@ export function progressOf<Run extends { readonly live: boolean }>(
 ): Run & Progress {
   const opened = Date.parse(events[0]?.at ?? "");
   const reported = lastReports(events);
-  const promoted = eventsOf(events, PROMOTED).length;
-  const reverted = eventsOf(events, "harness.reverted").length;
   return {
     ...seen,
-    promotions: Math.max(0, promoted - reverted),
+    promotions: retainedPromotedDigests(events).length,
     compared: reported.length,
     allTied: reported.some(({ data }) => {
       const scored = asRecord(data.scored);

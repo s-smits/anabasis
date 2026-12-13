@@ -8,6 +8,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
@@ -17,6 +18,8 @@ import { basename, join } from "../src/meta/path.ts";
 import { pooled } from "../src/meta/pool.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
+import { openHarness } from "../src/harness/open.ts";
+import { harnessExportDigest } from "../studies/shared/bundle.ts";
 
 interface RunOut {
   readonly exitCode: number;
@@ -47,8 +50,16 @@ if (args.includes("stream-json")) {
   // trajectory its stdout writes: <store>/<group>/<task>/model_traj/<label>/<file>. Only the store is
   // walked: the sweep's temporary folders beside it come and go while rollouts run.
   const ino = fstatSync(1).ino;
-  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? (entry.name === ".venv" ? [] : walk(join(dir, entry.name))) : entry.name.endsWith(".jsonl") && statSync(join(dir, entry.name)).ino === ino ? [join(dir, entry.name)] : []);
-  const traj = walk(${JSON.stringify(out)})[0];
+  const walk = (dir) => {
+    try {
+      return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        if (entry.isDirectory()) return entry.name === ".venv" || entry.name === "model_output" ? [] : walk(join(dir, entry.name));
+        if (!entry.name.endsWith(".jsonl")) return [];
+        try { return statSync(join(dir, entry.name)).ino === ino ? [join(dir, entry.name)] : []; } catch { return []; }
+      });
+    } catch { return []; }
+  };
+  const traj = walk(${JSON.stringify(join(out, "dataset"))})[0];
   const label = basename(dirname(traj));
   const taskDir = dirname(dirname(dirname(traj)));
   const attempt = rows().filter((row) => row.label === label).length + 1;
@@ -110,7 +121,7 @@ function setUp() {
     }),
   );
   mkdirSync(join(root, "tmp"), { recursive: true });
-  return { PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), TMPDIR: join(root, "tmp") };
+  return { PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`, HOME: join(root, "home"), TMPDIR: join(root, "tmp") };
 }
 
 const sweep = (env: Record<string, string>, ...flags: string[]) =>
@@ -373,11 +384,22 @@ describe("every arm scored on the sweep's rollout and JobBench's judge, on stand
       join(out, "trees", name, "harness", "agent", "tools-spec.json"),
       JSON.stringify({ presets: ["bash"], tools: [] }),
     );
-    writeFileSync(
-      join(out, "trees", name, "export.json"),
-      JSON.stringify({ harness: name, mode: "pi", toolchain: "harness/.toolchain" }),
-    );
   }
+  const writePiTreeMeta = async () => {
+    for (const name of ["foreign", "native"] as const) {
+      const harnessDir = join(out, "trees", name, "harness");
+      const { digest } = await openHarness(harnessDir);
+      writeFileSync(
+        join(out, "trees", name, "export.json"),
+        JSON.stringify({
+          harness: digest,
+          mode: "pi",
+          toolchain: "harness/.toolchain",
+          exportDigest: harnessExportDigest(harnessDir),
+        }),
+      );
+    }
+  };
   const alpha = "alpha/task1,alpha/task2";
   const treeArm = (word: string) =>
     scored(`tree:${join(root, "trees", word)}`, word.toLowerCase(), BETA, "--yes");
@@ -404,10 +426,11 @@ describe("every arm scored on the sweep's rollout and JobBench's judge, on stand
   const rollsOf = (name: string) => rolls.filter((row) => text(field(row, "label")).startsWith(`${name}__`));
 
   beforeAll(async () => {
+    await writePiTreeMeta();
     before = rowsOf(calls).length;
     [foreignArm, nativeArm, refused, planned] = await Promise.all([
-      scored("pi:starter", "foreign", FIRST, "--dry-run"),
-      scored("pi:starter", "native", FIRST, "--dry-run"),
+      scored(`pi:tree:${join(out, "trees", "foreign")}`, "foreign", FIRST, "--dry-run"),
+      scored(`pi:tree:${join(out, "trees", "native")}`, "native", FIRST, "--dry-run"),
       scored("base", "base", alpha),
       scored("base", "base", alpha, "--dry-run"),
     ]);
@@ -442,7 +465,7 @@ describe("every arm scored on the sweep's rollout and JobBench's judge, on stand
     mkdirSync(join(out, "judged", "uncounted"));
     writeFileSync(
       join(out, "judged", "uncounted", "alpha__task2.json"),
-      JSON.stringify({ ...heldout, arm: "uncounted", cut: null }),
+      JSON.stringify({ ...heldout, arm: "uncounted", rubricHash: undefined, cut: null }),
     );
     [tabledUncounted, tabledOwn, tabledAbsent] = await Promise.all([
       tableCmd("--tasks", `alpha/task2,${LONG}`, "--name", "heldout,uncounted"),
@@ -517,12 +540,13 @@ describe("every arm scored on the sweep's rollout and JobBench's judge, on stand
       return Array.isArray(args) && args.at(-1) === "base__alpha__task1";
     });
     const details = join(out, "dataset", "alpha", "task1", "eval_result", "eval_base__alpha__task1");
-    expect(field(first, "args")).toEqual([
-      join(jb, "eval", "judge.py"),
-      "--output-dir",
-      join(out, "dataset", "alpha", "task1", "model_output", "base__alpha__task1"),
-      "--rubrics-file",
-      join(jb, "dataset", "main", "alpha", "task1", "RUBRICS.json"),
+    const judgeArgs = field(first, "args");
+    expect(Array.isArray(judgeArgs) ? judgeArgs[0] : "").toMatch(/ana-eval-snap-[^/]+\/eval\/judge\.py$/u);
+    expect(Array.isArray(judgeArgs) ? judgeArgs[1] : "").toBe("--output-dir");
+    expect(Array.isArray(judgeArgs) ? judgeArgs[2] : "").toMatch(/ana-eval-snap-[^/]+\/output$/u);
+    expect(Array.isArray(judgeArgs) ? judgeArgs[3] : "").toBe("--rubrics-file");
+    expect(Array.isArray(judgeArgs) ? judgeArgs[4] : "").toMatch(/ana-eval-snap-[^/]+\/RUBRICS\.json$/u);
+    expect(Array.isArray(judgeArgs) ? judgeArgs.slice(5) : []).toEqual([
       "--details-file",
       join(details, "claude-opus-5-5_judge.json"),
       "--judge-model",
@@ -538,9 +562,17 @@ describe("every arm scored on the sweep's rollout and JobBench's judge, on stand
       "--evaluated-model",
       "base__alpha__task1",
     ]);
+    expect(existsSync(join(out, "dataset", "alpha", "task1", "eval_result", "eval_k1__alpha__task1"))).toBe(
+      true,
+    );
+    expect(
+      existsSync(
+        join(out, "dataset", "alpha", "task1", "eval_result", "eval_jb-cc-agg1__alpha__task1__agg1"),
+      ),
+    ).toBe(false);
     for (const row of judges) {
-      expect([field(row, "cwd"), field(row, "effort"), field(row, "key"), field(row, "scrubbed")]).toEqual([
-        jb,
+      expect(text(field(row, "cwd"))).toMatch(/ana-eval-snap-[^/]+$/u);
+      expect([field(row, "effort"), field(row, "key"), field(row, "scrubbed")]).toEqual([
         "medium",
         "local-shim",
         null,
@@ -584,12 +616,12 @@ describe("every arm scored on the sweep's rollout and JobBench's judge, on stand
     expect(readdirSync(failed)).toContain("claude-opus-5-5_judge.json.judge_failed");
   });
 
-  it("reads a rollout that threw at its delivery as a non-result, and rolls it again", () => {
-    for (const run of [runs.cut, runs.cutAgain]) {
-      expect(run?.exitCode).toBe(1);
-      expect(run?.stdout).toContain("a non-result");
-    }
-    expect(rollsOf("cut")).toHaveLength(2);
+  it("reads a rollout that threw at its delivery as a non-result and refuses to re-purchase it on resume", () => {
+    expect(runs.cut?.exitCode).toBe(1);
+    expect(runs.cut?.stdout).toContain("a non-result");
+    expect(runs.cutAgain?.exitCode).toBe(1);
+    expect(runs.cutAgain?.stderr).toContain("completed rollout exists without .rollout.json handoff");
+    expect(rollsOf("cut")).toHaveLength(1);
     expect(judges.filter((row) => text(field(row, "args")).includes("cut__beta__task1"))).toEqual([]);
     expect(existsSync(join(out, "judged", "cut"))).toBe(false);
   });
@@ -644,5 +676,130 @@ describe("every arm scored on the sweep's rollout and JobBench's judge, on stand
     expect(own).toContain("  heldout    1 of 2 tasks scored");
     expect(tabledAbsent.exitCode).not.toBe(0);
     expect(tabledAbsent.stderr).toContain(join("judged", "absent"));
+  });
+
+  it("refuses stale cached judge details on deliverable change and quarantines unaccounted judge spend", async () => {
+    const baseOut = join(out, "dataset", "alpha", "task1", "model_output", "base__alpha__task1");
+    const baseJudged = join(out, "judged", "base", "alpha__task1.json");
+    const baseEvalMeta = join(
+      out,
+      "dataset",
+      "alpha",
+      "task1",
+      "eval_result",
+      "eval_base__alpha__task1",
+      "judge-meta.json",
+    );
+    const savedJudged = readFileSync(baseJudged, "utf8");
+    const savedEvalMeta = readFileSync(baseEvalMeta, "utf8");
+    const extraFile = join(baseOut, "edited.txt");
+    writeFileSync(extraFile, "changed deliverable\n");
+    try {
+      const staleResumed = await scored("base", "base", FIRST, "--yes");
+      expect(staleResumed.exitCode).not.toBe(0);
+      expect(staleResumed.stderr).toContain("deliverable, raw judgement, or judge-meta disagrees");
+      rmSync(baseJudged, { force: true });
+      const staleHandoff = await scored("base", "base", FIRST, "--yes");
+      expect(staleHandoff.exitCode).not.toBe(0);
+      expect(staleHandoff.stderr).toContain("deliverable or trajectory changed after solve phase");
+      rmSync(extraFile, { force: true });
+      writeFileSync(baseEvalMeta, savedEvalMeta.replace('"outputDigest": "', '"outputDigest": "0'));
+      const staleMeta = await scored("base", "base", FIRST, "--yes");
+      expect(staleMeta.exitCode).not.toBe(0);
+      expect(staleMeta.stderr).toContain("cached judgement metadata is missing or mismatches");
+    } finally {
+      rmSync(extraFile, { force: true });
+      writeFileSync(baseEvalMeta, savedEvalMeta);
+      writeFileSync(baseJudged, savedJudged);
+    }
+    const noTsShim = join(root, "no-ts-shim.jsonl");
+    writeFileSync(noTsShim, '{"usage":{"total_cost_usd":7}}\n');
+    const badShim = join(root, "bad-shim.jsonl");
+    writeFileSync(badShim, "{not-valid-json\n");
+    for (const [armName, shimFile] of [
+      ["badspend", badShim],
+      ["notsspend", noTsShim],
+    ] as const) {
+      const badSpend = await spawnOut(
+        [
+          capturedExecPath,
+          SCORE,
+          "score",
+          "--arm",
+          "base",
+          "--name",
+          armName,
+          "--tasks",
+          FIRST,
+          "--out",
+          out,
+          "--jb",
+          jb,
+          "--api-base",
+          "http://127.0.0.1:9/v1",
+          "--judge-log",
+          shimFile,
+          "--max-usd",
+          "250",
+          "--yes",
+        ],
+        { ...env, ANTHROPIC_API_KEY: "never-reaches-the-judge" },
+      );
+      expect(badSpend.exitCode).toBe(1);
+      expect(badSpend.stdout).toContain("unknown expenditure");
+      const evalDir = join(out, "dataset", "alpha", "task1", "eval_result", `eval_${armName}__alpha__task1`);
+      expect(existsSync(join(evalDir, "claude-opus-5-5_judge.json"))).toBe(false);
+      expect(existsSync(join(evalDir, "claude-opus-5-5_judge.json.unaccounted_spend"))).toBe(true);
+      expect(readFileSync(join(out, "judged-meta", `${armName}.spend.jsonl`), "utf8")).toContain(
+        '"usd":null',
+      );
+    }
+
+    const alphaLib = join(out, "library", "jb", "k1-cc", "agg", "alpha", "harnesses");
+    const resumedSweep = sweep(env, "--yes");
+    expect(resumedSweep.exitCode).toBe(1);
+    expect(readdirSync(alphaLib).toSorted()).toEqual(["alpha__task1", "alpha__task2"]);
+
+    const agg1Guide = join(out, "adapt", "jb-cc-agg1", "alpha__task1", "harnesses", "agg1", "CLAUDE.md");
+    const savedAgg1Guide = readFileSync(agg1Guide, "utf8");
+    writeFileSync(agg1Guide, `${savedAgg1Guide}\n# tampered\n`);
+    try {
+      const mutHeldout = await scored("heldout", "heldout-mut", "alpha/task2", "--yes");
+      expect(mutHeldout.exitCode).not.toBe(0);
+      expect(mutHeldout.stderr).toContain("heldout harness fingerprint disagrees");
+    } finally {
+      writeFileSync(agg1Guide, savedAgg1Guide);
+    }
+
+    const extTraj = join(root, "ext-traj-dir");
+    mkdirSync(extTraj, { recursive: true });
+    writeFileSync(join(extTraj, "fake_20261214_000000.jsonl"), '{"type":"result","total_cost_usd":0.1}\n');
+    const symTrajDir = join(out, "dataset", "alpha", "task1", "model_traj", "symtraj__alpha__task1");
+    mkdirSync(join(out, "dataset", "alpha", "task1", "model_traj"), { recursive: true });
+    symlinkSync(extTraj, symTrajDir);
+    try {
+      const symTrajRun = await scored("base", "symtraj", FIRST, "--yes");
+      expect(symTrajRun.exitCode).not.toBe(0);
+      expect(symTrajRun.stderr).toMatch(/symlink|escapes store root/u);
+    } finally {
+      rmSync(symTrajDir, { force: true });
+    }
+
+    const extTaskDir = join(root, "ext-task-folder");
+    mkdirSync(extTaskDir, { recursive: true });
+    writeFileSync(join(extTaskDir, "TASK_INSTRUCTIONS.txt"), "hijacked\n");
+    const taskFolderPath = join(out, "dataset", "alpha", "task1", "task_folder");
+    const taskFolderBackup = join(root, "task-folder-backup");
+    rmSync(taskFolderBackup, { recursive: true, force: true });
+    runSync(["mv", taskFolderPath, taskFolderBackup]);
+    symlinkSync(extTaskDir, taskFolderPath);
+    try {
+      const symTaskRun = await scored("base", "symtask", FIRST, "--yes");
+      expect(symTaskRun.exitCode).not.toBe(0);
+      expect(symTaskRun.stderr).toMatch(/symlink|escapes store root/u);
+    } finally {
+      rmSync(taskFolderPath, { force: true });
+      runSync(["mv", taskFolderBackup, taskFolderPath]);
+    }
   });
 });

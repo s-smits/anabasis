@@ -8,55 +8,40 @@ import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { median } from "#src/meta/tally.ts";
-import { formatCriteria, hasOneBefore, isCut, pairedArmsOf, readJudgedStore } from "../runs/bench.ts";
-import type { BenchRecord, PairedBenchArm, SolverTier } from "../runs/bench.ts";
+import {
+  armRubricKey,
+  BARE_HARNESS_DIGEST,
+  baselineRecordProvenanceOk,
+  CANONICAL_HARNESS_DIGEST,
+  deliveredTrajFile,
+  formatCriteria,
+  hasOneBefore,
+  hasValidBuiltProvenance,
+  isCut,
+  isJobBenchTaskList,
+  isNativeRuntime,
+  isScoredBenchOutcome,
+  JOBBENCH_CANONICAL_MAX,
+  JOBBENCH_FAIR_TASKS,
+  JOBBENCH_TASKS,
+  localExportProvenanceMatches,
+  lockMatchesRecords,
+  pairedArmsOf,
+  pairLocksConsistent,
+  pairRubricKey,
+  readConditionLockSnapshot,
+  readJudgedStoreSnapshot,
+  registeredBlindConfirmSides,
+  shortInstrumentTag,
+  standaloneArmExportOk,
+  uniformRuntime,
+  withheldConfirmationFor,
+} from "../runs/bench-store.ts";
+import type { BenchRecord, PairedBenchArm, SolverTier } from "../runs/bench-store.ts";
 import { indexOf } from "./folds.ts";
 import type { DomainReadiness } from "./trajectory.ts";
 
-interface CohortArmRow {
-  readonly arm: string;
-  readonly harness: string;
-  readonly flags: readonly string[];
-  readonly builtTotal: number;
-  readonly baselineTotal: number;
-  readonly maxTotal: number;
-  readonly delta: number;
-  readonly builtCriteria: string;
-  readonly baselineCriteria: string;
-  readonly builtSolveUsd: number;
-  readonly baselineSolveUsd: number;
-  readonly wins: number;
-  readonly losses: number;
-  readonly ties: number;
-  readonly uncutBuilt: number;
-  readonly uncutBaseline: number;
-  readonly uncutMax: number;
-  readonly uncutDelta: number;
-  readonly builtCuts: number;
-  readonly baselineCuts: number;
-}
-
-interface RuntimeCohort {
-  readonly runtime: string;
-  readonly baselineTier: SolverTier;
-  readonly fullTaskCount: number;
-  readonly uncutTaskCount: number;
-  readonly rows: readonly CohortArmRow[];
-  readonly baselineAllRange: readonly [number, number] | null;
-  readonly baselineUncutRange: readonly [number, number] | null;
-  readonly medianAllDelta: number | null;
-  readonly medianUncutDelta: number | null;
-  readonly bestByDelta: CohortArmRow | null;
-  readonly bestByRaw: CohortArmRow | null;
-  readonly targetVerdict: string | null;
-}
-
-interface RubricMiss {
-  readonly index: number;
-  readonly weight: number;
-  readonly passed: number;
-  readonly total: number;
-}
+type RubricMiss = ReturnType<typeof rubricMissesFor>[number];
 
 interface TaskDelta {
   readonly task: string;
@@ -66,17 +51,11 @@ interface TaskDelta {
   readonly delta: number;
   readonly builtCuts: number;
   readonly baselineCuts: number;
+  readonly builtCutUnknown: boolean;
+  readonly baselineCutUnknown: boolean;
   readonly builtRubricMisses: readonly RubricMiss[];
   readonly baselineRubricMisses: readonly RubricMiss[];
   readonly builtToolsUsed: readonly string[];
-}
-
-interface ToolTransferRow {
-  readonly tool: string;
-  readonly campaignSolves: number;
-  readonly externalTasks: number;
-  readonly externalWins: number;
-  readonly externalLosses: number;
 }
 
 interface RegressionReport {
@@ -99,11 +78,19 @@ interface RegressionReport {
   readonly guideBytes: number | null;
   readonly internalStarterSummary: string;
   readonly tasks: readonly TaskDelta[];
-  readonly tools: readonly ToolTransferRow[];
+  readonly tools: readonly {
+    readonly tool: string;
+    readonly campaignSolves: number;
+    readonly externalTasks: number;
+    readonly externalWins: number;
+    readonly externalLosses: number;
+  }[];
   readonly campaignSolveCount: number;
   readonly externalTrajCount: number;
   readonly cohorts: readonly RuntimeCohort[];
 }
+
+type RuntimeCohort = ReturnType<typeof buildRuntimeCohort>;
 
 const T_ONE_SIDED_90 = [
   3.0777, 1.8856, 1.6377, 1.5332, 1.4759, 1.4398, 1.4149, 1.3968, 1.383, 1.3722, 1.3634, 1.3562, 1.3502,
@@ -121,14 +108,11 @@ function oneSidedT90(k: number): number {
 
 export function baselineBand(values: readonly number[]) {
   const k = values.length;
-  if (k === 0) {
+  if (k === 0)
     return { k: 0, mean: null, sd: null, se: null, range: null, halfWidth: null, lower: null, upper: null };
-  }
   const mean = values.reduce((s, v) => s + v, 0) / k;
   const range: readonly [number, number] = [Math.min(...values), Math.max(...values)];
-  if (k < 2) {
-    return { k, mean, sd: null, se: null, range, halfWidth: null, lower: null, upper: null };
-  }
+  if (k < 2) return { k, mean, sd: null, se: null, range, halfWidth: null, lower: null, upper: null };
   const sd = Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / (k - 1));
   const halfWidth = oneSidedT90(k) * sd * Math.sqrt(1 + 1 / k);
   return {
@@ -153,45 +137,163 @@ export function tallyPaired(built: readonly BenchRecord[], base: readonly BenchR
   let [wins, losses, ties] = [0, 0, 0];
   for (const [i, b] of built.entries()) {
     const a = base[i];
-    if (a === undefined) {
-      continue;
-    }
-    if (b.points > a.points) {
-      wins += 1;
-    } else if (b.points < a.points) {
-      losses += 1;
-    } else {
-      ties += 1;
-    }
+    if (a === undefined) continue;
+    if (b.points > a.points) wins += 1;
+    else if (b.points < a.points) losses += 1;
+    else ties += 1;
   }
   return { wins, losses, ties };
 }
 
 function cohortVerdict(
-  target: CohortArmRow | undefined,
+  target: { readonly uncutBuilt: number; readonly uncutDelta: number } | undefined,
   baselines: readonly number[],
   tier: SolverTier,
-  best: CohortArmRow | null,
+  best: { readonly arm: string; readonly uncutDelta: number } | null,
+  uncutTaskCount: number,
 ): string | null {
-  if (target === undefined) {
-    return null;
-  }
+  if (target === undefined) return null;
+  if (uncutTaskCount === 0)
+    return `insufficient-baseline (0 common fair-uncut tasks; ${tier} direction only)`;
   const band = baselineBand(baselines);
   if (band.k < 2 || band.mean === null || band.sd === null || band.halfWidth === null) {
     return `insufficient-baseline (k=${String(band.k)} same-runtime ${tier}; direction only)`;
   }
   const { k, mean, sd, halfWidth: w } = band;
   const label = `${tier} band ${(mean - w).toFixed(1)}–${(mean + w).toFixed(1)} (k=${String(k)}, mean ${mean.toFixed(1)}, s ${sd.toFixed(1)}, one-sided 10%)`;
-  if (target.uncutBuilt > mean + w) {
-    return `above ${label}`;
-  }
-  if (target.uncutBuilt < mean - w) {
-    return `below ${label}`;
-  }
+  if (target.uncutBuilt > mean + w) return `above ${label}`;
+  if (target.uncutBuilt < mean - w) return `below ${label}`;
   if (best !== null && best.uncutDelta - target.uncutDelta > w) {
     return `regressed vs best (${best.arm}, gap ${String(target.uncutDelta - best.uncutDelta)} > ${w.toFixed(0)}) within ${label}`;
   }
   return `within ${label}`;
+}
+
+const JOBBENCH_FAIR_SET: ReadonlySet<string> = new Set(JOBBENCH_FAIR_TASKS);
+const isCanonicalJobBenchRecord = (r: BenchRecord): boolean =>
+  r.labelValid &&
+  r.cutKnown &&
+  r.peekedKnown &&
+  r.deliveredKnown &&
+  r.solveUsdKnown &&
+  r.judgeUsdKnown &&
+  JOBBENCH_CANONICAL_MAX.get(r.task) === r.total;
+
+function pairCohortFlags(
+  p: PairedBenchArm,
+  fullTaskCount: number,
+  canonicalJobBench: boolean,
+  counts: {
+    readonly store: string | null;
+    readonly fileCounts: ReadonlyMap<string, number>;
+    readonly validCounts: ReadonlyMap<string, number>;
+  },
+): readonly string[] {
+  const anyPeeked = [...p.built, ...p.baseline].some((r) => r.peekedCount > 0);
+  const ownFiles = counts.fileCounts.get(p.arm) ?? 0;
+  const baseFiles = counts.fileCounts.get(p.baselineArm) ?? 0;
+  const ownValid = counts.validCounts.get(p.arm) ?? 0;
+  const baseValid = counts.validCounts.get(p.baselineArm) ?? 0;
+  const extraOrCorrupt =
+    ownFiles !== ownValid ||
+    baseFiles !== baseValid ||
+    ownValid !== p.sharedTasks.length ||
+    baseValid !== p.sharedTasks.length;
+  const locksOk =
+    (counts.store === null || pairLocksConsistent(counts.store, p)) &&
+    pairRubricKey(counts.store, p) !== null;
+  const exportOk = counts.store === null || localExportProvenanceMatches(counts.store, p);
+  const badCanonical =
+    canonicalJobBench &&
+    (!p.baselineProvenanceValid ||
+      !p.validRecords ||
+      !locksOk ||
+      !exportOk ||
+      !CANONICAL_HARNESS_DIGEST.test(p.harness) ||
+      p.harness === BARE_HARNESS_DIGEST ||
+      !hasValidBuiltProvenance(p.built) ||
+      extraOrCorrupt ||
+      p.sharedTasks.some((t) => !JOBBENCH_CANONICAL_MAX.has(t)) ||
+      [...p.built, ...p.baseline].some((r) => !isCanonicalJobBenchRecord(r)));
+  return [
+    ...(p.sharedTasks.length !== fullTaskCount
+      ? [`partial ${String(p.sharedTasks.length)}/${String(fullTaskCount)}`]
+      : []),
+    ...(anyPeeked ? ["PEEKED"] : []),
+    ...(badCanonical ? ["NON-CANONICAL"] : []),
+    ...(!canonicalJobBench && (extraOrCorrupt || !locksOk || !exportOk) ? ["EXTRA-OR-CORRUPT"] : []),
+    ...(p.droppedBaselineTasks.length > 0
+      ? [`${String(p.droppedBaselineTasks.length)} undelivered-baseline dropped`]
+      : []),
+  ];
+}
+
+function eligibleStandaloneBaselines(
+  runtime: string,
+  baselineTier: SolverTier,
+  tasks: {
+    readonly common: readonly string[];
+    readonly fair: ReadonlySet<string>;
+    readonly fullCount: number;
+  },
+  options: {
+    readonly store: string | null;
+    readonly rubricKey: string | null;
+    readonly canonicalJobBench: boolean;
+    readonly byArm: ReadonlyMap<string, readonly BenchRecord[]>;
+    readonly fileCounts: ReadonlyMap<string, number>;
+  },
+): { readonly all: number[]; readonly uncut: number[] } {
+  const { store, rubricKey, canonicalJobBench, byArm, fileCounts } = options;
+  const all: number[] = [];
+  const uncut: number[] = [];
+  if (tasks.common.length === 0 || rubricKey === null) return { all, uncut };
+  for (const [arm, own] of [...byArm.entries()].toSorted(([a], [b]) => a.localeCompare(b))) {
+    const byTask = new Map(own.map((r) => [r.task, r]));
+    const lock = store === null ? null : readConditionLockSnapshot(store, arm);
+    const allClean = own.every(
+      (r) =>
+        r.tier === baselineTier &&
+        r.fileMatchesTask &&
+        r.scoreValid &&
+        r.buildValid &&
+        r.deliveredKnown &&
+        isScoredBenchOutcome(r),
+    );
+    if (
+      !allClean ||
+      uniformRuntime(own) !== runtime ||
+      (fileCounts.get(arm) ?? 0) !== own.length ||
+      own.length !== tasks.fullCount ||
+      byTask.size !== own.length ||
+      !tasks.common.every((t) => byTask.has(t)) ||
+      !lockMatchesRecords(lock, arm, own, tasks.common) ||
+      (store !== null && !standaloneArmExportOk(store, arm, own, lock !== null)) ||
+      armRubricKey(own, lock, tasks.common) !== rubricKey
+    ) {
+      continue;
+    }
+    if (
+      canonicalJobBench &&
+      own.some(
+        (r) =>
+          !baselineRecordProvenanceOk(r, {
+            tier: baselineTier,
+            hasLock: lock !== null,
+            requireCanonicalNative: true,
+          }) ||
+          !isCanonicalJobBenchRecord(r) ||
+          r.peekedCount > 0,
+      )
+    ) {
+      continue;
+    }
+    const commonRows = tasks.common.flatMap((t) => byTask.get(t) ?? []);
+    const fairRows = commonRows.filter((r) => tasks.fair.has(r.task));
+    all.push(sumBy(commonRows, "points"));
+    if (tasks.fair.size > 0 && !fairRows.some(isCut)) uncut.push(sumBy(fairRows, "points"));
+  }
+  return { all, uncut };
 }
 
 function buildRuntimeCohort(
@@ -199,35 +301,45 @@ function buildRuntimeCohort(
   baselineTier: SolverTier,
   pairs: readonly PairedBenchArm[],
   targetArm: string | null,
-): RuntimeCohort {
-  const fullTaskCount = Math.max(0, ...pairs.map((p) => p.sharedTasks.length));
-  const full = pairs.filter((p) => p.sharedTasks.length === fullTaskCount);
-  const [firstFull, ...restFull] = full;
-  let common = firstFull === undefined ? [] : [...firstFull.sharedTasks];
-  for (const p of restFull) common = common.filter((t) => p.sharedTasks.includes(t));
+  options: {
+    readonly store: string | null;
+    readonly rubricKey: string | null;
+    readonly canonicalJobBench: boolean;
+    readonly byArm: ReadonlyMap<string, readonly BenchRecord[]>;
+    readonly fileCounts: ReadonlyMap<string, number>;
+    readonly validCounts: ReadonlyMap<string, number>;
+  },
+) {
+  const { store, rubricKey, canonicalJobBench, byArm, fileCounts, validCounts } = options;
+  const fullTaskCount = canonicalJobBench
+    ? JOBBENCH_TASKS.length
+    : Math.max(0, ...pairs.map((p) => p.sharedTasks.length));
+  const flagged = pairs.map((pair) => ({
+    pair,
+    flags: pairCohortFlags(pair, fullTaskCount, canonicalJobBench, { store, fileCounts, validCounts }),
+  }));
+  const cleanPairs = flagged.filter(({ flags }) => flags.length === 0).map(({ pair }) => pair);
+  const basis =
+    cleanPairs.length > 0 ? cleanPairs : pairs.filter((p) => p.sharedTasks.length === fullTaskCount);
+  const [firstBasis, ...restBasis] = basis;
+  let common = firstBasis === undefined ? [] : [...firstBasis.sharedTasks];
+  for (const p of restBasis) common = common.filter((t) => p.sharedTasks.includes(t));
+  const useCanonicalFair = isJobBenchTaskList(common);
   const fair = new Set(
     common.filter(
       (t) =>
-        hasOneBefore(t) &&
-        full.every((p) => ![...p.built, ...p.baseline].some((r) => r.task === t && isCut(r))),
+        (useCanonicalFair ? JOBBENCH_FAIR_SET.has(t) : hasOneBefore(t)) &&
+        basis.every((p) => ![...p.built, ...p.baseline].some((r) => r.task === t && isCut(r))),
     ),
   );
-  const rows: CohortArmRow[] = pairs.map((p) => {
+  const rows = flagged.map(({ pair: p, flags }) => {
     const [builtTotal, baselineTotal] = [sumBy(p.built, "points"), sumBy(p.baseline, "points")];
     const [uB, uBase] = [p.built.filter((r) => fair.has(r.task)), p.baseline.filter((r) => fair.has(r.task))];
     const [uncutBuilt, uncutBaseline] = [sumBy(uB, "points"), sumBy(uBase, "points")];
     return {
       arm: p.arm,
       harness: p.harness,
-      flags: [
-        ...(p.sharedTasks.length < fullTaskCount
-          ? [`partial ${String(p.sharedTasks.length)}/${String(fullTaskCount)}`]
-          : []),
-        ...(p.built.some((r) => r.peekedCount > 0) ? ["PEEKED"] : []),
-        ...(p.droppedBaselineTasks.length > 0
-          ? [`${String(p.droppedBaselineTasks.length)} undelivered-baseline dropped`]
-          : []),
-      ],
+      flags,
       builtTotal,
       baselineTotal,
       maxTotal: sumBy(p.built, "total"),
@@ -247,23 +359,34 @@ function buildRuntimeCohort(
   });
   const clean = rows.filter((r) => r.flags.length === 0);
   const bestByDelta = clean.toSorted((a, b) => b.uncutDelta - a.uncutDelta || b.delta - a.delta)[0] ?? null;
+  const standalone = eligibleStandaloneBaselines(
+    runtime,
+    baselineTier,
+    { common, fair, fullCount: fullTaskCount },
+    { store, rubricKey, canonicalJobBench, byArm, fileCounts },
+  );
+  const allBaselines = standalone.all.length > 0 ? standalone.all : clean.map((r) => r.baselineTotal);
+  const uncutBaselines =
+    fair.size === 0 ? [] : standalone.uncut.length > 0 ? standalone.uncut : clean.map((r) => r.uncutBaseline);
   return {
     runtime,
+    instrumentTag: rubricKey === null ? null : shortInstrumentTag(rubricKey),
     baselineTier,
     fullTaskCount,
     uncutTaskCount: fair.size,
     rows,
-    baselineAllRange: rangeOf(clean.map((r) => r.baselineTotal)),
-    baselineUncutRange: rangeOf(clean.map((r) => r.uncutBaseline)),
+    baselineAllRange: rangeOf(allBaselines),
+    baselineUncutRange: rangeOf(uncutBaselines),
     medianAllDelta: clean.length > 0 ? median(clean.map((r) => r.delta)) : null,
-    medianUncutDelta: clean.length > 0 ? median(clean.map((r) => r.uncutDelta)) : null,
-    bestByDelta,
+    medianUncutDelta: clean.length > 0 && fair.size > 0 ? median(clean.map((r) => r.uncutDelta)) : null,
+    bestByDelta: fair.size > 0 ? bestByDelta : (clean.toSorted((a, b) => b.delta - a.delta)[0] ?? null),
     bestByRaw: clean.toSorted((a, b) => b.builtTotal - a.builtTotal)[0] ?? null,
     targetVerdict: cohortVerdict(
       targetArm === null ? undefined : clean.find((r) => r.arm === targetArm),
-      clean.map((r) => r.uncutBaseline),
+      uncutBaselines,
       baselineTier,
       bestByDelta,
+      fair.size,
     ),
   };
 }
@@ -276,20 +399,16 @@ function parseJsonSafe(raw: string) {
   }
 }
 
-function rubricMissesFor(store: string, arm: string, task: string): RubricMiss[] {
+function rubricMissesFor(store: string, arm: string, task: string) {
   const [group = "", name = "", extra] = task.split("/");
-  if (extra !== undefined || name === "") {
-    return [];
-  }
+  if (extra !== undefined || name === "") return [];
   const dir = join(store, "dataset", group, name, "eval_result", `eval_${arm}__${group}__${name}`);
   const file = existsSync(dir) ? readdirSync(dir).find((e) => e.endsWith("_judge.json")) : undefined;
   const rubrics = file === undefined ? null : parseJsonSafe(readFileSync(join(dir, file), "utf8"))?.rubrics;
   return (Array.isArray(rubrics) ? rubrics : []).flatMap((entry, pos) => {
     const item = asRecord(entry);
     const res = asRecord(item?.result);
-    if (item === null || res === null || res.passed === true) {
-      return [];
-    }
+    if (item === null || res === null || res.passed === true) return [];
     return [
       {
         index: (isNumber(item.index) ? item.index : pos) + 1,
@@ -303,9 +422,7 @@ function rubricMissesFor(store: string, arm: string, task: string): RubricMiss[]
 
 function commandsInLine(line: string): string[] {
   const obj = line.trim() === "" ? null : parseJsonSafe(line);
-  if (obj === null) {
-    return [];
-  }
+  if (obj === null) return [];
   if (obj.kind === "solve.call") {
     const args = asRecord(asRecord(obj.data)?.args ?? asRecord(obj.data)?.input);
     return isString(args?.command) ? [args.command] : [];
@@ -355,20 +472,12 @@ function externalTools(store: string, arm: string, tasks: readonly string[], too
   let trajCount = 0;
   for (const task of tasks) {
     const [group = "", name = ""] = task.split("/");
-    const tDir = join(store, "dataset", group, name, "model_traj", `${arm}__${group}__${name}`);
-    const latest = existsSync(tDir)
-      ? readdirSync(tDir)
-          .filter((e) => e.endsWith(".jsonl"))
-          .toSorted()
-          .at(-1)
-      : undefined;
-    if (latest === undefined) {
-      continue;
-    }
+    const label = `${arm}__${group}__${name}`;
+    const tDir = join(store, "dataset", group, name, "model_traj", label);
+    const latest = deliveredTrajFile(store, task, label);
+    if (latest === undefined) continue;
     trajCount += 1;
-    if (toolNames.length === 0) {
-      continue;
-    }
+    if (toolNames.length === 0) continue;
     const inv = new Set(
       readFileSync(join(tDir, latest), "utf8")
         .split("\n")
@@ -377,11 +486,66 @@ function externalTools(store: string, arm: string, tasks: readonly string[], too
     );
     const used = toolNames.filter((t) => inv.has(t));
     byTask.set(task, used);
-    for (const t of used) {
-      counts.set(t, (counts.get(t) ?? 0) + 1);
-    }
+    for (const t of used) counts.set(t, (counts.get(t) ?? 0) + 1);
   }
   return { counts, byTask, trajCount };
+}
+
+function buildCohorts(readiness: DomainReadiness): RuntimeCohort[] {
+  const snapshot =
+    readiness.store === null
+      ? { records: [], fileCounts: new Map<string, number>() }
+      : readJudgedStoreSnapshot(readiness.store);
+  const withheld =
+    readiness.store === null ? new Map<string, string>() : registeredBlindConfirmSides(readiness.store);
+  const visibleRecords = snapshot.records.filter(
+    (rec) => withheldConfirmationFor(withheld, rec.arm) === undefined,
+  );
+  const isJobBench =
+    readiness.bench !== null
+      ? readiness.bench.name === "jobbench"
+      : readiness.domain === "jobstat" || visibleRecords.some((r) => JOBBENCH_CANONICAL_MAX.has(r.task));
+  const byArm = Map.groupBy(visibleRecords, ({ arm }) => arm);
+  const validCounts = new Map([...byArm.entries()].map(([arm, rows]) => [arm, rows.length] as const));
+  const sameRt = pairedArmsOf(visibleRecords, { requireSameRuntime: true }).filter(
+    (p) => p.runtime === p.baselineRuntime,
+  );
+  const validRubricFor = (pair: PairedBenchArm): string | null =>
+    readiness.store !== null && !pairLocksConsistent(readiness.store, pair)
+      ? null
+      : pairRubricKey(readiness.store, pair);
+  const defaultRubricByBase = new Map<string, string>();
+  for (const pair of sameRt) {
+    const baseKey = `${pair.runtime}\0${pair.baselineTier}`;
+    const rKey = validRubricFor(pair);
+    if (rKey !== null && !defaultRubricByBase.has(baseKey)) defaultRubricByBase.set(baseKey, rKey);
+  }
+  const cohortKeyOf = (pair: PairedBenchArm): string => {
+    const baseKey = `${pair.runtime}\0${pair.baselineTier}`;
+    const rKey = validRubricFor(pair) ?? defaultRubricByBase.get(baseKey) ?? "invalid";
+    return `${baseKey}\0${rKey}`;
+  };
+  const grouped = Map.groupBy(sameRt, cohortKeyOf);
+  const scored = readiness.evalsActive && readiness.qualifiedPair !== null && readiness.store !== null;
+  const cohortTarget = scored ? readiness.pairedArm : (readiness.diagnosticArm ?? readiness.pairedArm);
+  const targetPair = cohortTarget === null ? undefined : sameRt.find((p) => p.arm === cohortTarget.arm);
+  const targetKey = targetPair === undefined ? null : cohortKeyOf(targetPair);
+  return [...grouped.keys()]
+    .toSorted((a, b) => (a === targetKey ? -1 : b === targetKey ? 1 : a.localeCompare(b)))
+    .map((key) => {
+      const g = grouped.get(key) ?? [];
+      const rt = g[0]?.runtime ?? "";
+      const tier = g[0]?.baselineTier ?? "baseStarter";
+      const rKeyPart = key.split("\0")[2] ?? "invalid";
+      return buildRuntimeCohort(rt, tier, g, key === targetKey ? (cohortTarget?.arm ?? null) : null, {
+        store: readiness.store,
+        rubricKey: rKeyPart === "invalid" ? null : rKeyPart,
+        canonicalJobBench: isJobBench && isNativeRuntime(rt) && tier === "bareSolver",
+        byArm,
+        fileCounts: snapshot.fileCounts,
+        validCounts,
+      });
+    });
 }
 
 export function analyzeRegressions(
@@ -389,31 +553,13 @@ export function analyzeRegressions(
   events: readonly LogEvent[],
   campaignDir = dirname(readiness.log),
 ): RegressionReport {
-  const all = readiness.store === null ? [] : readJudgedStore(readiness.store);
-  const sameRt = pairedArmsOf(all).filter((p) => p.runtime === p.baselineRuntime);
-  const grouped = Map.groupBy(sameRt, ({ runtime, baselineTier }) => `${runtime}\0${baselineTier}`);
-  const targetKey =
-    readiness.pairedArm === null
-      ? null
-      : `${readiness.pairedArm.runtime}\0${readiness.pairedArm.baselineTier}`;
-  const cohorts = [...grouped.keys()]
-    .toSorted((a, b) => (a === targetKey ? -1 : b === targetKey ? 1 : a.localeCompare(b)))
-    .map((key) => {
-      const g = grouped.get(key) ?? [];
-      return buildRuntimeCohort(
-        g[0]?.runtime ?? "",
-        g[0]?.baselineTier ?? "baseStarter",
-        g,
-        key === targetKey ? (readiness.pairedArm?.arm ?? null) : null,
-      );
-    });
+  const cohorts = buildCohorts(readiness);
   if (!readiness.evalsActive) return emptyReport(readiness, cohorts, "below-min-promo");
-  if (readiness.pairedArm === null || readiness.store === null) {
+  if (readiness.pairedArm === null || readiness.qualifiedPair === null || readiness.store === null) {
     return emptyReport(readiness, cohorts, readiness.ablationNeeded ? "ablation-needed" : "no-bench");
   }
   const { arm, baselineArm, harness } = readiness.pairedArm;
-  const pair = pairedArmsOf(all).find((p) => p.arm === arm && p.baselineArm === baselineArm);
-  if (pair === undefined) return emptyReport(readiness, cohorts, "no-bench");
+  const pair = readiness.qualifiedPair;
   const { store } = readiness;
   const stateDir = join(campaignDir, "states", harness);
   const binDir = [
@@ -450,6 +596,8 @@ export function analyzeRegressions(
           delta,
           builtCuts: b.cutCount,
           baselineCuts: a.cutCount,
+          builtCutUnknown: b.cutUnknown,
+          baselineCutUnknown: a.cutUnknown,
           builtRubricMisses: delta < 0 ? rubricMissesFor(store, arm, b.task) : [],
           baselineRubricMisses: delta > 0 ? rubricMissesFor(store, baselineArm, b.task) : [],
           builtToolsUsed: byTask.get(b.task) ?? [],
@@ -505,23 +653,30 @@ const formatMisses = (misses: readonly RubricMiss[]) =>
         .join(" ");
 
 function formatCohortLines(cohorts: readonly RuntimeCohort[], targetArm: string | null): string[] {
-  if (cohorts.length === 0) {
-    return [];
-  }
+  if (cohorts.length === 0) return [];
   const out = [
     "",
     "## Cross-version cohort backtrack (paired arms in store, stratified by runtime and baseline tier)",
   ];
   for (const c of cohorts) {
     const same = targetArm !== null && c.rows.some((r) => r.arm === targetArm);
+    const inst =
+      c.instrumentTag !== null &&
+      cohorts.filter((o) => o.runtime === c.runtime && o.baselineTier === c.baselineTier).length > 1
+        ? ` [${c.instrumentTag}]`
+        : "";
     out.push(
       "",
-      `### ${c.runtime} vs ${c.baselineTier}${same ? "" : " (other stratum — non-comparable reference)"} (${String(c.rows.length)} paired arms, full=${String(c.fullTaskCount)} tasks, fair-uncut=${String(c.uncutTaskCount)} tasks)`,
+      `### ${c.runtime}${inst} vs ${c.baselineTier}${same ? "" : " (other stratum — non-comparable reference)"} (${String(c.rows.length)} paired arms, full=${String(c.fullTaskCount)} tasks, fair-uncut=${String(c.uncutTaskCount)} tasks)`,
     );
-    if (c.baselineAllRange !== null && c.baselineUncutRange !== null) {
-      const [[aMin, aMax], [uMin, uMax]] = [c.baselineAllRange, c.baselineUncutRange];
+    if (c.baselineAllRange !== null) {
+      const [aMin, aMax] = c.baselineAllRange;
+      const uncutSpread =
+        c.baselineUncutRange === null
+          ? "n/a"
+          : `${String(c.baselineUncutRange[0])}–${String(c.baselineUncutRange[1])} (span ${String(c.baselineUncutRange[1] - c.baselineUncutRange[0])})`;
       out.push(
-        `  ${c.baselineTier} spread: all ${String(aMin)}–${String(aMax)} (span ${String(aMax - aMin)}) | fair-uncut ${String(uMin)}–${String(uMax)} (span ${String(uMax - uMin)})`,
+        `  ${c.baselineTier} spread: all ${String(aMin)}–${String(aMax)} (span ${String(aMax - aMin)}) | fair-uncut ${uncutSpread}`,
         `  cohort median delta: all ${c.medianAllDelta === null ? "n/a" : signed(Math.round(c.medianAllDelta))} | fair-uncut ${c.medianUncutDelta === null ? "n/a" : signed(Math.round(c.medianUncutDelta))}`,
       );
     }
@@ -534,9 +689,7 @@ function formatCohortLines(cohorts: readonly RuntimeCohort[], targetArm: string 
         `  best paired delta: ${c.bestByDelta.arm} (fair-uncut ${signed(c.bestByDelta.uncutDelta)}, all ${signed(c.bestByDelta.delta)})${rawNote}`,
       );
     }
-    if (c.targetVerdict !== null) {
-      out.push(`  target verdict: ${c.targetVerdict}`);
-    }
+    if (c.targetVerdict !== null) out.push(`  target verdict: ${c.targetVerdict}`);
     for (const r of c.rows) {
       const crit =
         r.builtCriteria !== UNKNOWN || r.baselineCriteria !== UNKNOWN
@@ -557,21 +710,33 @@ export function formatRegressionReport(report: RegressionReport): string {
     `# External benchmark regression analysis: ${rd.campaign}`,
     `domain: ${rd.domain} (pack: ${rd.pack}) | promotions: ${String(rd.promotions)} (minPromo: ${String(rd.minPromo)})`,
   ];
-  const cohorts = formatCohortLines(report.cohorts, rd.pairedArm?.arm ?? null);
-  if (report.status !== "scored") {
-    const detail =
-      report.status === "below-min-promo"
-        ? [
-            `status: skipped — promotions (${String(rd.promotions)}) below minPromo (${String(rd.minPromo)}). Pass --min-promo 0 or --with-evals to override.`,
-          ]
-        : report.status === "ablation-needed"
-          ? [
-              `status: ablation required — benchmark ${rd.bench?.name ?? "unknown"} has no paired external arm for promoted harness ${rd.promotedDigests.at(-1)?.slice(0, 8) ?? "none"}.`,
-              `run first: ${rd.ablationCommand ?? ""}`,
-            ]
-          : ["status: no external benchmark configured or paired arm found for this domain."];
-    return [...header, ...detail, ...cohorts].join("\n");
-  }
+  const cohorts = formatCohortLines(
+    report.cohorts,
+    report.status === "scored"
+      ? (rd.pairedArm?.arm ?? null)
+      : ((rd.diagnosticArm ?? rd.pairedArm)?.arm ?? null),
+  );
+  const diagnosticNote =
+    rd.diagnosticArm === null
+      ? []
+      : [
+          `diagnostic arm (non-qualifying): ${rd.diagnosticArm.arm} vs ${rd.diagnosticArm.baselineArm} (${rd.diagnosticArm.runtime}, ${rd.diagnosticArm.baselineTier}, harness ${rd.diagnosticArm.harness.slice(0, 8)}, ${String(rd.diagnosticArm.tasks)} tasks) — does not satisfy campaign benchmark contract`,
+        ];
+  const statusLines: Record<Exclude<RegressionReport["status"], "scored">, readonly string[]> = {
+    "below-min-promo": [
+      `status: skipped — promotions (${String(rd.promotions)}) below minPromo (${String(rd.minPromo)}). Pass --min-promo 0 or --with-evals to override.`,
+    ],
+    "ablation-needed": [
+      `status: ablation required — benchmark ${rd.bench?.name ?? rd.inferredBench ?? "unknown"}${rd.bench === null && rd.store === null ? " (inferred; configure EVAL_RUNNER or --store)" : ""} has no paired external arm for promoted harness ${rd.promotedDigests.at(-1)?.slice(0, 8) ?? "none"}.`,
+      `run first: ${rd.ablationCommand ?? ""}`,
+      ...diagnosticNote,
+    ],
+    "no-bench": [
+      "status: no external benchmark configured or paired arm found for this domain.",
+      ...diagnosticNote,
+    ],
+  };
+  if (report.status !== "scored") return [...header, ...statusLines[report.status], ...cohorts].join("\n");
   const pair = rd.pairedArm;
   const pct = (pts: number) => (report.maxTotal > 0 ? ((100 * pts) / report.maxTotal).toFixed(1) : "0.0");
   const baseLabel = pair?.baselineTier ?? "baseline";
@@ -586,6 +751,7 @@ export function formatRegressionReport(report: RegressionReport): string {
   return [
     ...header,
     `benchmark: ${rd.bench?.name ?? "local"} | pair: ${pair?.arm ?? ""} (${pair?.builtTier ?? "builtSolver"}) vs ${pair?.baselineArm ?? ""} (${baseLabel}, ${pair?.runtime ?? ""}, harness ${pair?.harness.slice(0, 8) ?? ""})`,
+    ...diagnosticNote,
     `internal starter read: ${report.internalStarterSummary}`,
     `score: ${String(report.builtTotal)}/${String(report.maxTotal)} (${pct(report.builtTotal)}%) vs ${String(report.baselineTotal)}/${String(report.maxTotal)} (${pct(report.baselineTotal)}%) | delta ${signed(report.delta)} | W-L-T ${String(report.wins)}-${String(report.losses)}-${String(report.ties)}${crit}${dropped}`,
     `spend: built $${(report.builtSolveUsd + report.builtJudgeUsd).toFixed(2)} (solve $${report.builtSolveUsd.toFixed(2)}, judge $${report.builtJudgeUsd.toFixed(2)}) | ${baseLabel} $${(report.baselineSolveUsd + report.baselineJudgeUsd).toFixed(2)} (solve $${report.baselineSolveUsd.toFixed(2)}, judge $${report.baselineJudgeUsd.toFixed(2)})`,
@@ -593,9 +759,10 @@ export function formatRegressionReport(report: RegressionReport): string {
     "",
     "## Per-task deltas (regressions and improvements; equal tasks summarized)",
     ...report.tasks.map((r) => {
+      const fmtCut = (count: number, unknown: boolean) => (unknown ? "?" : String(count));
       const cuts =
-        r.builtCuts > 0 || r.baselineCuts > 0
-          ? ` | cuts built=${String(r.builtCuts)} ${baseLabel}=${String(r.baselineCuts)}`
+        r.builtCuts > 0 || r.baselineCuts > 0 || r.builtCutUnknown || r.baselineCutUnknown
+          ? ` | cuts built=${fmtCut(r.builtCuts, r.builtCutUnknown)} ${baseLabel}=${fmtCut(r.baselineCuts, r.baselineCutUnknown)}`
           : "";
       const misses =
         r.delta < 0

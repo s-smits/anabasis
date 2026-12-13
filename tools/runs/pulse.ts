@@ -1,9 +1,15 @@
 import { testsBySession } from "#src/campaign/climb.ts";
-import { isAblationPaused, PAUSE, paused, pausePointReached, pauseSince } from "#src/campaign/signal.ts";
+import {
+  isAblationPaused,
+  PAUSE,
+  pausePointReached,
+  pauseWaitMs,
+  reachedPausesSince,
+} from "#src/campaign/signal.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
 import { type EventKind, eventsOf, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
-import { endingOf, lastReports } from "#src/kernel/reports.ts";
+import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { degradations, unfinished } from "#src/kernel/trace.ts";
@@ -22,7 +28,7 @@ import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { LIMITS } from "../campaign/campaign.ts";
 import { hostsOf } from "./host-config.ts";
-import { lastLaunch, launchedIn, lifeOf, runReason, runState, stateOf, unlaunchedSeed } from "./receipt.ts";
+import { lastLaunch, launchOf, lifeOf, runReason, runState, stateOf, unlaunchedSeed } from "./receipt.ts";
 import type { Life, RunState } from "./receipt.ts";
 import {
   ARCHIVE,
@@ -100,7 +106,7 @@ const count = (log: readonly LogEvent[], kind: EventKind) => log.filter((e) => e
 
 function standing(run: Run, log: readonly LogEvent[]) {
   const solves = solvesIn(log);
-  const begun = launchedIn(run, log);
+  const { index: begun, at: begunAt } = launchOf(run, log);
   const start = Math.max(
     0,
     log.findLastIndex(({ kind }) => STARTS.has(kind)),
@@ -114,8 +120,10 @@ function standing(run: Run, log: readonly LogEvent[]) {
   const led = log.some(({ kind }) => kind === "campaign.opened");
   const end: EventKind = led ? ENDED : log[start]?.kind === "exam.started" ? "exam.finished" : run.end;
   const running = solves.filter(({ finished, started }) => finished === null && started >= begun).length;
-  const ended = log.at(-1)?.kind === ENDED || (running === 0 && count(work, end) > 0);
-  return { solves, start, work, end, running, begun, ended };
+  const ended = led
+    ? effectiveEndedOf(log) !== null
+    : effectiveEndedOf(log) !== null || (running === 0 && count(work, end) > 0);
+  return { solves, start, work, end, running, begun, begunAt, ended };
 }
 type Standing = ReturnType<typeof standing>;
 
@@ -158,7 +166,14 @@ function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean,
   const minutesSetting = eventsOf(log, "campaign.setting").at(-1)?.event.data.minutes;
   const wallSeconds =
     (isNumber(minutesSetting) && minutesSetting > 0 ? minutesSetting : LIMITS.wallSeconds / 60) * 60;
-  const latestReached = pauseSince(log, begun);
+  const activeOrdinary = new Set(
+    reachedPausesSince(log, begun)
+      .filter(
+        ({ bounded, immediate, reached }) =>
+          immediate !== true && !bounded && now - reached < pauseWaitMs(wallSeconds) + 60_000,
+      )
+      .map(({ event }) => event),
+  );
   for (const { event, index } of eventsOf(log, "campaign.word").toReversed()) {
     if (index < begun) break;
     if (event.data.word !== PAUSE || event.data.after === "ablation") continue;
@@ -172,7 +187,7 @@ function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean,
       }
       continue;
     }
-    if (latestReached !== event || !paused(log, begun, now, wallSeconds)) continue;
+    if (!activeOrdinary.has(event)) continue;
     return after === "next" || (isString(why) && why.includes("--after next"))
       ? "pause armed (next)"
       : "pause armed";
@@ -359,9 +374,11 @@ export function pulse(
   { now }: { readonly now: number },
 ): Look {
   const stand = standing(run, log);
-  const state = stateOf(log, life, now, stand.begun);
+  const state = stateOf(log, life, now, stand.begun, stand.begunAt);
   const open = life.writing;
-  const from = before?.lines ?? (log.at(-1)?.kind === ENDED ? log.length - 1 : log.length);
+  const from =
+    before?.lines ??
+    (effectiveEndedOf(log) !== null ? log.findLastIndex(({ kind }) => kind === ENDED) : log.length);
   const climb = climbAt(run.name, log, from);
   const tests = testsBySession(log);
   const events = log.slice(from).map(({ kind, data }, nth) => {
@@ -593,7 +610,7 @@ export async function runsStatus(args: readonly string[]): Promise<void> {
     }
     const log = logEvents(run.path);
     const kept = lastLaunch(run.path);
-    const ending = endingOf(log);
+    const ending = effectiveEndedOf(log)?.ending ?? null;
     const comparing = openComparisons(log);
     const [steps, reads] = [count(log, PROMOTED), lastReports(log).length];
     [promoted, compared] = [promoted + steps, compared + reads];
@@ -608,7 +625,7 @@ export async function runsStatus(args: readonly string[]): Promise<void> {
       open || age > RECENT_MS ? "" : `off status in ${String(Math.ceil((RECENT_MS - age) / HOUR_MS))}h`,
     ];
     const stand = standing(run, log);
-    const state = stateOf(log, { writing: open, kept: false }, now, stand.begun);
+    const state = stateOf(log, { writing: open, kept: false }, now, stand.begun, stand.begunAt);
     const pauseLabel = armedPauseLabel(log, stand.begun, open, now);
     console.log(
       `${status(run, log, { stand, state, open, now, pauseLabel })}\n  ${where.filter(Boolean).join(" · ")}`,

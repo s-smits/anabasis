@@ -64,9 +64,9 @@ const WAIT_KINDS = ["provider", "network", "load"] as const;
 
 export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[] {
   const refused = log.of("referee.refused");
-  const last = log.events.length - 1;
+  const lastSubstantive = log.events.findLastIndex(({ kind }) => kind !== "campaign.word");
   const endings = log.events.flatMap(({ kind, data }, i) =>
-    kind === "campaign.ended" && i < last ? [`${text(data.ending)} at event ${String(i)}`] : [],
+    kind === "campaign.ended" && i < lastSubstantive ? [`${text(data.ending)} at event ${String(i)}`] : [],
   );
   const words = log.events.filter(({ kind }) => kind === "campaign.word");
   const saidWord = ({ data }: LogEvent) =>

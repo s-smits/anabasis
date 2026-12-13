@@ -10,7 +10,7 @@ import {
   testOf,
 } from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { endingOf, lastReports } from "#src/kernel/reports.ts";
+import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
 import { comparisonFloor, minSignificantTallies, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
@@ -252,7 +252,7 @@ export function progressOf<Run extends { readonly live: boolean }>(
       const scored = asRecord(data.scored);
       return data.reading !== "not-scored" && scored?.wins === 0 && scored.losses === 0;
     }),
-    ending: endingOf(events),
+    ending: effectiveEndedOf(events)?.ending ?? null,
     ablationPaused: isAblationPaused(events),
     hours: Number.isNaN(opened)
       ? 0

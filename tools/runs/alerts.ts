@@ -11,7 +11,7 @@ import { plural } from "#src/meta/text.ts";
 import { keeperActed } from "./keep.ts";
 import { keepsItself } from "./manage.ts";
 import { onStatus } from "./pulse.ts";
-import { lastLaunch, runState, type RunState } from "./receipt.ts";
+import { effectiveEndedOf, lastLaunch, runState, type RunState } from "./receipt.ts";
 import {
   archived,
   archiveOf,
@@ -37,6 +37,7 @@ export interface Row {
   readonly kept: readonly string[];
   readonly paused: boolean;
   readonly endings: readonly string[];
+  readonly endingStands?: boolean;
 }
 
 export interface HostRows {
@@ -83,6 +84,7 @@ const HOST_ROW = Type.Unsafe<Row>(
     kept: Type.Array(Type.Unknown()),
     paused: Type.Boolean(),
     endings: Type.Array(Type.String()),
+    endingStands: Type.Optional(Type.Boolean()),
     promotions: Type.Array(HOST_PROMOTION),
   }),
 );
@@ -96,15 +98,17 @@ function rowOf(run: Run, running: readonly Running[], now: number): Row {
   const events = logEvents(run.path);
   const file = keeperLogPath(run);
   const state = runState(run, events, running, now);
+  const lastEvent = events.findLast(({ kind }) => kind !== "campaign.word") ?? events.at(-1);
   return {
     name: run.name,
     promotions: promotionsOf(events),
     state,
     owed: keepsItself(runtimeProcess.env, lastLaunch(run.path)?.login),
-    lastAt: events.at(-1)?.at ?? null,
+    lastAt: lastEvent?.at ?? null,
     kept: existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(keeperActed) : [],
     paused: state.kind === "stopped" && state.pause !== undefined,
     endings: events.flatMap(({ kind, data }) => (kind === ENDED ? [word(data.ending)] : [])),
+    endingStands: effectiveEndedOf(events) !== null,
   };
 }
 
@@ -158,7 +162,11 @@ function newsOf(row: Row, now: Seen, seen: Seen | undefined): string[] {
   const gap = now.gap === seen?.gap ? null : now.gap;
   const fresh = now.ending === null || now.ending === seen?.ending ? [] : [now.ending];
   const gained = seen?.endings === undefined ? fresh : row.endings.slice(seen.endings);
-  const stands = now.ending === null ? -1 : gained.length - 1;
+  const stands = (row.endingStands ?? now.ending !== null) ? gained.length - 1 : -1;
+  const quietSince =
+    row.state.kind === "quiet" && Number.isFinite(row.state.since)
+      ? new Date(row.state.since).toISOString()
+      : (row.lastAt ?? "its start");
   return [
     ...(seen === undefined ? first : climbed(row, seen).map(({ line }) => line)),
     ...row.kept
@@ -166,7 +174,7 @@ function newsOf(row: Row, now: Seen, seen: Seen | undefined): string[] {
       .map((line) => `keeper: ${line.replace(`${row.name}: `, "")}`),
     ...(gap === null ? [] : [gap]),
     ...(now.quiet && seen?.quiet !== true
-      ? [`quiet: no new event since ${row.lastAt ?? "its start"}, and no login limit waited on`]
+      ? [`quiet: no new event since ${quietSince}, and no login limit waited on`]
       : []),
     ...gained.map((said, at) => `ended ${said}${at === stands ? "" : ", and went on"}`),
   ];

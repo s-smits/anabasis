@@ -152,6 +152,45 @@ async function refreshCampaign(context: CampaignContext, bench: Bench): Promise<
   writeOpening(bench.home, [openingFor(bench), statusOf(context, bench)].filter(Boolean).join("\n\n"));
 }
 
+function launchBackgroundExamPass(
+  context: CampaignContext,
+  bench: Bench,
+  passTurn: Turn,
+  passDecided: ScheduledAction,
+) {
+  const session = nextId(passTurn.events, "x");
+  const run = examinerRun(passTurn, session, "write");
+  const named = passDecided.move === "examine";
+  context.used += 1;
+  moved(
+    context.log,
+    { move: "examine", code: named ? passDecided.code : LED, why: named ? passDecided.why : CHOSE },
+    {
+      session,
+      ...keyIfDefined(
+        "answers",
+        named && passDecided.answers !== undefined ? [...passDecided.answers] : undefined,
+      ),
+    },
+  );
+  const { promise: onRecord, resolve } = Promise.withResolvers<void>();
+  const examiner = context.examiner ?? conversing(context.seats.examine ?? examine);
+  context.examiner = examiner;
+  const work = runExamine({
+    campaign: context.campaign,
+    setting: settingFor(context, passTurn.events),
+    id: session,
+    examiner: run.examiner,
+    tasks: run.tasks,
+    session: (request, wall) => examiner.session({ ...request, opened: resolve }, wall),
+    kill: AbortSignal.any([
+      bench.halt.signal,
+      ...(bench.request.kill === undefined ? [] : [bench.request.kill]),
+    ]),
+  }).then(() => refreshCampaign(context, bench));
+  return { session, run, work, onRecord };
+}
+
 async function startBackgroundExaminer(
   context: CampaignContext,
   bench: Bench,
@@ -173,47 +212,13 @@ async function startBackgroundExaminer(
     return null;
   }
 
-  const launchPass = (passTurn: Turn, passDecided: ScheduledAction) => {
-    const session = nextId(passTurn.events, "x");
-    const run = examinerRun(passTurn, session, "write");
-    const named = passDecided.move === "examine";
-    context.used += 1;
-    moved(
-      context.log,
-      { move: "examine", code: named ? passDecided.code : LED, why: named ? passDecided.why : CHOSE },
-      {
-        session,
-        ...keyIfDefined(
-          "answers",
-          named && passDecided.answers !== undefined ? [...passDecided.answers] : undefined,
-        ),
-      },
-    );
-    const { promise: onRecord, resolve } = Promise.withResolvers<void>();
-    const examiner = context.examiner ?? conversing(context.seats.examine ?? examine);
-    context.examiner = examiner;
-    const work = runExamine({
-      campaign: context.campaign,
-      setting: settingFor(context, passTurn.events),
-      id: session,
-      examiner: run.examiner,
-      tasks: run.tasks,
-      session: (request, wall) => examiner.session({ ...request, opened: resolve }, wall),
-      kill: AbortSignal.any([
-        bench.halt.signal,
-        ...(bench.request.kill === undefined ? [] : [bench.request.kill]),
-      ]),
-    }).then(() => refreshCampaign(context, bench));
-    return { session, run, work, onRecord };
-  };
-
   let heldBefore = new Set(taskSets(turn.events).held);
   const beforeCount = read(context.log).length;
-  const first = launchPass(turn, decided);
+  const first = launchBackgroundExamPass(context, bench, turn, decided);
   try {
     await Promise.race([first.work, first.onRecord]);
   } catch (error) {
-    if (await waitOut(context.log, error, context.seats.host?.sleep)) {
+    if (await waitOut(context.log, error, context.seats.host?.sleep, new Date(), { exam: first.session })) {
       return "The provider's limit ended Examiner, and the host waited it out.";
     }
     if (read(context.log).length <= beforeCount + 1) {
@@ -224,12 +229,12 @@ async function startBackgroundExaminer(
     return "The host could not complete Examiner. The campaign has been stopped.";
   }
   const done = (async () => {
+    let lastSession = first.session;
     try {
       await first.work;
-      let lastSession = first.session;
       for (;;) {
         halted(context, bench);
-        await waitCrashed(context.log, context.seats.host);
+        await waitCrashed(context.log, context.seats.host, { exam: lastSession });
         if (context.failed !== null || bench.halt.signal.aborted || context.used >= context.maxMoves) break;
         const current = actionTurn(context);
         const nowHeld = taskSets(current.turn.events).held;
@@ -244,7 +249,7 @@ async function startBackgroundExaminer(
           break;
         }
         heldBefore = new Set(nowHeld);
-        const next = launchPass(current.turn, current.decided);
+        const next = launchBackgroundExamPass(context, bench, current.turn, current.decided);
         lastSession = next.session;
         await next.work;
       }
@@ -254,7 +259,9 @@ async function startBackgroundExaminer(
         bench,
       );
     } catch (error) {
-      if (await waitOut(context.log, error, context.seats.host?.sleep)) return;
+      if (await waitOut(context.log, error, context.seats.host?.sleep, new Date(), { exam: lastSession })) {
+        return;
+      }
       context.failed = { move: "examine", why: errorMessage(error) };
       bench.halt.abort();
     } finally {

@@ -103,6 +103,9 @@ interface KindCache {
   readonly map: Map<EventKind, IndexedEvent[]>;
 }
 const BY_KIND = new WeakMap<readonly LogEvent[], KindCache>();
+const ORIGINAL_INDEX = new WeakMap<LogEvent, number>();
+export const logIndexOf = (event: LogEvent, fallback: number): number =>
+  ORIGINAL_INDEX.get(event) ?? fallback;
 export const isKind = (value: unknown): value is EventKind => isString(value) && KINDS.has(value);
 export const isReferenceChange = (kind: EventKind): boolean =>
   kind === "harness.promoted" || kind === "harness.reverted";
@@ -197,7 +200,11 @@ export function eachEvent(
         if (raw === null || !isString(raw.at) || !isKind(raw.kind) || data === null) {
           throw new Error(`${path}:${lineNo} is not a log event`);
         }
-        if (skip === null || !skip(raw.kind)) visit({ at: raw.at, kind: raw.kind, data }, lineNo - 1);
+        if (skip === null || !skip(raw.kind)) {
+          const event: LogEvent = { at: raw.at, kind: raw.kind, data };
+          ORIGINAL_INDEX.set(event, lineNo - 1);
+          visit(event, lineNo - 1);
+        }
       }
       const tail = len - start;
       if (tail > 0) buf.copyWithin(0, start, len);

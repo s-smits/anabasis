@@ -524,7 +524,10 @@ export async function runAuditSession(given: {
       error === null ||
       over() ||
       (spent.billed > 0 && waitedBilled) ||
-      !(await waitOut(log, error, undefined, new Date(), reader.kill)) ||
+      !(await waitOut(log, error, undefined, new Date(), {
+        ...keyIfDefined("kill", reader.kill),
+        referee: id,
+      })) ||
       reader.kill?.aborted === true
     ) {
       return {

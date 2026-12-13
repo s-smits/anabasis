@@ -12,6 +12,7 @@ import { type EventKind, isReferenceChange, type LogEvent } from "../src/kernel/
 import {
   activePromotionAt,
   comparedAs,
+  effectiveEndedOf,
   endedOf,
   endingOf,
   latestBuilt,
@@ -392,6 +393,7 @@ describe("the folds the table and the operator read", () => {
     const lasts = [
       [],
       [event("campaign.word", { word: "go" })],
+      [event("build.started", {})],
       [ended()],
       [ended(undefined, "spent")],
       [ended("budget")],
@@ -400,12 +402,22 @@ describe("the folds the table and the operator read", () => {
     for (const before of [[], [ended("stop", "asked")]]) {
       for (const last of lasts) {
         const log = [...before, ...last];
-        const { kind, data } = log.at(-1) ?? event("campaign.word", {});
-        const { ending, why } = data;
-        const expected =
-          kind === "campaign.ended" && isString(ending) ? { ending, why: isString(why) ? why : "" } : null;
-        expect(endedOf(log)).toEqual(expected);
-        expect(endingOf(log)).toBe(expected?.ending ?? null);
+        const tail = log.at(-1) ?? event("campaign.word", {});
+        const expectedStrict =
+          tail.kind === "campaign.ended" && isString(tail.data.ending)
+            ? { ending: tail.data.ending, why: isString(tail.data.why) ? tail.data.why : "" }
+            : null;
+        const effectiveTail = log.findLast(({ kind }) => kind !== "campaign.word");
+        const expectedEffective =
+          effectiveTail?.kind === "campaign.ended" && isString(effectiveTail.data.ending)
+            ? {
+                ending: effectiveTail.data.ending,
+                why: isString(effectiveTail.data.why) ? effectiveTail.data.why : "",
+              }
+            : null;
+        expect(endedOf(log)).toEqual(expectedStrict);
+        expect(effectiveEndedOf(log)).toEqual(expectedEffective);
+        expect(endingOf(log)).toBe(expectedEffective?.ending ?? null);
       }
     }
   });

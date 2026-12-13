@@ -127,7 +127,16 @@ export function endedOf(events: readonly LogEvent[]) {
   return { ending: last.data.ending, why: isString(last.data.why) ? last.data.why : "" };
 }
 
-export const endingOf = (events: readonly LogEvent[]): string | null => endedOf(events)?.ending ?? null;
+export function effectiveEndedOf(events: readonly LogEvent[]) {
+  const direct = endedOf(events);
+  if (direct !== null) return direct;
+  const last = events.findLast(({ kind }) => kind !== "campaign.word");
+  if (last?.kind !== "campaign.ended" || !isString(last.data.ending)) return null;
+  return { ending: last.data.ending, why: isString(last.data.why) ? last.data.why : "" };
+}
+
+export const endingOf = (events: readonly LogEvent[]): string | null =>
+  effectiveEndedOf(events)?.ending ?? null;
 
 export function endedData(
   events: readonly LogEvent[],

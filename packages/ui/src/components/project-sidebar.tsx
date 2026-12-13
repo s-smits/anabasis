@@ -12,14 +12,14 @@ import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { countBy } from "../../../../src/meta/tally.ts";
 import type { CampaignRow } from "../models.ts";
 import type { Pane } from "../route.ts";
-import { tallyText } from "../views/campaign-data.ts";
+import { outcomeLabel, tallyText } from "../views/campaign-data.ts";
 import { standing } from "../views/format.ts";
 import { AnabasisMark, AnabasisWordmark } from "./brand.tsx";
 import { Picker } from "./picker.tsx";
 
 const NAV: readonly { readonly id: Pane; readonly label: string; readonly icon: typeof Activity }[] = [
   { id: "campaign", label: "Campaign", icon: Activity },
-  { id: "moves", label: "Moves", icon: ListOrdered },
+  { id: "moves", label: "Timeline", icon: ListOrdered },
   { id: "tasks", label: "Tasks", icon: ListChecks },
   { id: "log", label: "Log", icon: FileJson },
 ];
@@ -31,8 +31,6 @@ function shortName(row: CampaignRow): string {
     : row.name;
 }
 
-/** The campaigns grouped by project, in the list's order of projects, running ones first; each
- *  option says its state, last reading and, where its name repeats, its worktree. */
 function groupsOf(campaigns: readonly CampaignRow[], now: number) {
   const repeated = countBy(campaigns, (row) => row.name);
   const projects = [...new Set(campaigns.map((row) => row.project))];
@@ -47,7 +45,8 @@ function groupsOf(campaigns: readonly CampaignRow[], now: number) {
       label: project,
       options: ordered.map((row) => {
         const last = row.lastReading;
-        const reading = last === null ? null : `${last.id} ${last.reading} ${tallyText(last.tally)}`;
+        const reading =
+          last === null ? null : `${last.id} ${outcomeLabel(last.reading)} ${tallyText(last.tally)}`;
         const notes = [reading, (repeated[row.name] ?? 0) > 1 ? row.tree : null].filter(
           (note) => note !== null,
         );
@@ -78,9 +77,7 @@ export function ProjectSidebar({
   onPane: (pane: Pane) => void;
   collapsed: boolean;
   onCollapse: () => void;
-}) {
-  // Memoised so that `Picker`'s own memo holds across a poll that changed nothing; the ages it says
-  // move with the list's poll.
+}): React.JSX.Element {
   const groups = useMemo(() => groupsOf(campaigns ?? [], Date.now()), [campaigns]);
   const current = campaigns?.find((row) => row.key === campaign);
   const shown = useMemo(
@@ -130,7 +127,6 @@ export function ProjectSidebar({
         ))}
       </nav>
       <div className="ana-sidebar-footer">
-        {/* Collapsed, the label is hidden and the icon alone would leave the button unnamed. */}
         <button
           type="button"
           className="ana-collapse-button"

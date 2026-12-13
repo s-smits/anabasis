@@ -1,7 +1,8 @@
 import { resetOf } from "#src/agent/backends/claude.ts";
+import { executedTasks } from "#src/campaign/comparison.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { short } from "#src/campaign/move.ts";
-import { campaignOf as handoverOf, type Handover, nextBound, openSteps } from "#src/campaign/summary.ts";
+import { campaignOf, type CampaignStep, nextBound, openSteps } from "#src/campaign/summary.ts";
 import { differenceOf, isSignificant, scoresIn, testOf } from "#src/kernel/compare.ts";
 import type { Condition } from "#src/kernel/condition.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -11,7 +12,6 @@ import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import {
   admittedCost,
-  type Build,
   BUILD_END,
   count,
   emit,
@@ -20,7 +20,6 @@ import {
   EXAM_START,
   FILE_WRITERS,
   fired,
-  type Index,
   indexOf,
   instrumentTriggers,
   items,
@@ -29,16 +28,15 @@ import {
   REPORTED,
   share,
   SMALL_DEADLINE_SHARE,
-  type Solve,
   strings,
   tally,
   tallyOf,
   taskTriggers,
   TEST,
   text,
-  type Trigger,
   unprobedEarned,
 } from "./folds.ts";
+import type { Build, Index, Solve, Trigger } from "./folds.ts";
 import { safeguardTriggers } from "./climb.ts";
 import { componentTriggers } from "./components.ts";
 import {
@@ -221,13 +219,13 @@ function harnessTriggers(log: Index, wonList: ReturnType<typeof wonOf>): Trigger
     ];
     const written = [
       ...files,
-      ...new Set(calls.flatMap(({ args }) => /\.toolchain/.exec(text(args?.command)) ?? [])),
+      ...new Set(calls.flatMap(({ args }) => /\.toolchain/u.exec(text(args?.command)) ?? [])),
     ];
     const edited =
       finished?.changed === undefined
         ? files.length > 0 || (left !== "" && left !== parent)
         : finished.changed === true;
-    const toolFiles = edited ? written.filter((p) => /tools|\.toolchain/.test(p)) : [];
+    const toolFiles = edited ? written.filter((p) => /tools|\.toolchain/u.test(p)) : [];
     const fresh = edited ? round.scoring : [];
     const erring = fresh.filter((s) => s.errors > 0).length;
     const read: PracticeCandidate[] = comparisons.flatMap(({ id, at, fresh: cf, report }) =>
@@ -292,16 +290,22 @@ function harnessTriggers(log: Index, wonList: ReturnType<typeof wonOf>): Trigger
 
 function comparisonTriggers(log: Index): Trigger[] {
   const hosts = new Set([...log.conditions.values()].map((c) => c.host)).size;
-  const perComparison = log.compared.flatMap(({ session, own, began: start, last, scoring }) => {
+  const perComparison = log.compared.flatMap(({ session, own, test, began: start, last, scoring }) => {
     const aside = new Set(strings(own.aside));
     const open = scoring.filter(
       (s) => s.kind === "rejected" && aside.has(s.version) && log.stands.get(s.id) !== "solver-fail",
     );
     const underOld = open.filter((s) => s.harness === own.old).length;
-    const fixed = strings(log.events[start]?.data.tasks);
+    const emptyNothing = last.scored === null && Array.isArray(last.versions) && last.versions.length === 0;
+    const fixed = emptyNothing ? [] : executedTasks(log.events[start]?.data, last);
     const moved = fixed.filter((v) => !strings(last.versions).includes(v)).length;
     const seen = new Map<string, Set<string>>();
-    for (const s of scoring.filter(measured)) {
+    for (const s of scoring.filter(
+      (solve) =>
+        measured(solve) &&
+        !aside.has(solve.version) &&
+        (solve.kind !== "rejected" || log.stands.get(solve.id) === "solver-fail"),
+    )) {
       const k = `${s.version} ${s.harness}`;
       seen.set(k, (seen.get(k) ?? new Set()).add(String(s.outcome === "pass")));
     }
@@ -310,6 +314,7 @@ function comparisonTriggers(log: Index): Trigger[] {
     const tasks = count(scored?.wins) + count(scored?.losses) + count(scored?.ties);
     const lacking = items(last.short).length;
     const noise = tallyOf(last.noise);
+    const omittedAa = asRecord(last.noise)?.judging === "omitted";
     return emit([
       [
         moved > 0,
@@ -344,7 +349,7 @@ function comparisonTriggers(log: Index): Trigger[] {
         "REFERENCE AGAINST ITSELF",
         noise === null
           ? ""
-          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${isSignificant(scoresIn(last.noise), count(last.level)) ? ", which reads a step where none can be" : ""}`,
+          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${omittedAa ? " (judging omitted)" : isSignificant(scoresIn(last.noise), count(last.level), test) ? ", which reads a step where none can be" : ""}`,
       ],
     ]);
   });
@@ -375,7 +380,7 @@ function unendedSolves(log: Index) {
 const apart = (cut: string, open: string) =>
   [cut, open === "" ? "" : `${open} open at the log's end`].filter(Boolean).join("; ");
 
-function solveTriggers(log: Index, steps: readonly Handover[]): Trigger[] {
+function solveTriggers(log: Index, steps: readonly CampaignStep[]): Trigger[] {
   const done = log.solves.filter((s) => s.outcome !== null);
   const unended = steps.flatMap((s) => (s.step === "examiner" && s.ended === null ? [s] : []));
   const ids = (cut: boolean) => unended.flatMap((s) => (s.cut === cut ? [s.id] : [])).join(", ");
@@ -450,14 +455,19 @@ function reviewTriggers(log: Index): Trigger[] {
         `${plural(standing, "task")} left out of a comparison on a rejection no person has labelled`,
       ],
     ]),
-    ...log.compared.flatMap(({ session, own, last }) => {
+    ...log.compared.flatMap(({ session, own, test, last }) => {
       const level = count(own.level);
       const flipped = (v: JsonValue | undefined) => {
         const s = scoresIn(v);
-        return s.length === 0 ? null : testOf(s.map((one) => -one));
+        return s.length === 0
+          ? null
+          : testOf(
+              s.map((one) => -one),
+              test,
+            );
       };
       const sides = [
-        [tallyOf(own.counted), tallyOf(own.scored), ""],
+        [tallyOf(own.counted, test), tallyOf(own.scored, test), ""],
         ...(own.fresh === own.starter
           ? [[flipped(own.counted), flipped(own.scored), " for the reference"] as const]
           : []),
@@ -488,7 +498,7 @@ function reviewTriggers(log: Index): Trigger[] {
   ];
 }
 
-function rowsOf(log: Index, steps: readonly Handover[]): Overview["rows"] {
+function rowsOf(log: Index, steps: readonly CampaignStep[]): Overview["rows"] {
   const { cut, open } = unendedSolves(log);
   const conditions = [...log.conditions.values()];
   const distinct = (pick: (c: Condition) => string) => String(new Set(conditions.map(pick)).size);
@@ -606,7 +616,7 @@ function rowsOf(log: Index, steps: readonly Handover[]): Overview["rows"] {
 
 export function overview(events: readonly LogEvent[], launches: readonly Receipt[] = []): Overview {
   const log = indexOf(events);
-  const { steps } = handoverOf(events);
+  const { steps } = campaignOf(events);
   const won = wonOf(log);
   const wins = won.flatMap(({ session, pairs, won: w }) =>
     emitIf(

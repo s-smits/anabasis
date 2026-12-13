@@ -420,9 +420,6 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
     if (plain.some((w) => CAMPAIGN.has(basename(w)))) {
       return "a campaign command";
     }
-    if (plain.some((w) => basename(w).replace(/\.ts$/u, "") === "gpt-sessions")) {
-      return "a paid session";
-    }
     const runs = plain.findIndex((w) => w === "runs" || w.endsWith("runs/cli.ts"));
     if (runs !== -1 && plain.slice(runs + 1).some((w) => LIFE.has(w))) {
       return "a run's life";
@@ -478,7 +475,8 @@ function refusalOfLine(line: string, start: string): string | null {
     if (why !== null) {
       return why;
     }
-    named.push(...words.filter((w) => CAMPAIGN_PATH.test(`${pathOf(w, cwd)}/`)));
+    const currentCwd = cwd;
+    named.push(...words.filter((w) => CAMPAIGN_PATH.test(`${pathOf(w, currentCwd)}/`)));
     if (words[0] === "cd" || words[0] === "pushd") {
       cwd = pathOf(words[1] ?? "~", cwd);
     }

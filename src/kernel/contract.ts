@@ -23,15 +23,18 @@ export interface Objective {
 }
 
 export interface Contract {
-  readonly answerFormat: JsonValue;
+  readonly answerFormat?: JsonValue;
   readonly objective?: Objective;
   readonly conventions: string;
   readonly rules: readonly Rule[];
   readonly scope: string;
 }
 
+export const isWorkspaceContract = (contract: Pick<Contract, "answerFormat">): boolean =>
+  contract.answerFormat === undefined;
+
 export const CRITERION = { least: 20, most: 220, perContract: 1 };
-const RESERVED_RUBRIC_IDS = new Set(["holistic"]);
+const RESERVED_RUBRIC_IDS = new Set(["holistic", "objective"]);
 
 export const hasJudge = (objective: Objective | undefined): boolean =>
   (objective?.items ?? []).some(({ kind }) => kind === "judge");
@@ -107,17 +110,35 @@ export function objectiveLine(
   return `${base} Weighted rubric on [0, 1]: ${listed}.`;
 }
 
-export function contractHash(contract: Contract): string {
-  answerSchema(contract.answerFormat);
+function validateContractIdentity(contract: Contract): void {
+  if (contract.answerFormat !== undefined) answerSchema(contract.answerFormat);
   const ids = contract.rules.map((rule) => rule.id);
   const twice = ids.find((id, index) => ids.indexOf(id) !== index);
   if (twice !== undefined) throw new Error(`the contract names rule ${twice} twice`);
+}
+
+export function contractHash(contract: Contract): string {
+  validateContractIdentity(contract);
   return hashJsonValue(contract);
+}
+
+export function publicContractHash(contract: Contract): string {
+  validateContractIdentity(contract);
+  const items = contract.objective?.items?.map((item) =>
+    item.kind === "judge" ? { id: item.id, kind: item.kind, weight: item.weight } : item,
+  );
+  return hashJsonValue({
+    ...contract,
+    ...(contract.objective === undefined
+      ? {}
+      : { objective: { ...contract.objective, ...(items === undefined ? {} : { items }) } }),
+  });
 }
 
 const COMPILED = new WeakMap<object, ReturnType<typeof Compile>>();
 
 export function answerFormatFault(answerFormat: Contract["answerFormat"], answer: JsonValue): string | null {
+  if (answerFormat === undefined) return null;
   const schema = answerSchema(answerFormat);
   try {
     let format = COMPILED.get(schema);

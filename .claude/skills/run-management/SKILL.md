@@ -11,7 +11,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 
 | Verb | Purpose | Owner |
 | --- | --- | --- |
-| `fresh <pack>... [--model opus\|sonnet\|gpt\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--ablation] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
+| `fresh <pack>... [--model opus\|sonnet\|gpt\|astra\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--ablation] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
 | `launch <name> [--login N] [--yes] -- <flags>` | Start new campaign in current worktree | `manage.ts` |
 | `continue <name> [--at <c>] [--login N] [--budget N] [--after <ev>] [--yes] [-- <flags>]` | Resume stopped run from log (or drain at `--after`) | `manage.ts` |
 | `pause <name> [--after <ev>] [--eval] [--yes]` | Stop at clean boundary (`--eval` runs `runs bench --wait`) | `manage.ts` |
@@ -21,7 +21,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `stop <name>... [--yes]` | Kill campaign process group + keeper and release scratch roots | `manage.ts` |
 | `status [--all]`, `hosts [--all] [--health]`, `on <host> <verb...>` | Fleet summary, host health/load, and remote verb execution | `pulse.ts`, `snapshots.ts` |
 | `usage [N...] [--json]`, `active` | 5h/weekly utilisation and active runs per login | `logins.ts` |
-| `loadwatch [<sec>] [--once \| -s [-w 1m\|5m\|15m] \| --json]` | Host CPU/GPU load (`--once` sorts least loaded first; `--json` streams JSONL) | `load.ts`, `loadstream.ts` |
+| `loadwatch [--once \| -s [-w 1m\|5m\|15m] \| --json]` | One-shot fleet load per core for host placement | `load.ts` |
 | `pulse [<part>...] [--every 290] [--state <f>] [--no-readers]`, `alerts [--state <f>]` | Incremental event/reader deltas; one-line cron alerts | `pulse.ts`, `alerts.ts` |
 | `view <name>`, `source <name> [--holds <c>]...` | State + `decide` recommendation; launch commits & ancestry | `view.ts`, `receipt.ts` |
 | `bench [<run>] [--bench <n>] [--host <h>] [--store <d>] [--as <l>] [--harness <k>] [--login N] [--wait] [--yes]` | Export promoted reference and queue external benchmark read | `bench.ts` |
@@ -34,7 +34,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 bun --env-file=<file> run runs fresh <pack> [--ablation] [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
 ```
 
-`fresh` reads `<pack>-prompt.txt` from `ANA_PROMPTS`, defaults to Opus in every seat (`--effort hhmm` Opus, `xxhh` Sonnet/`gpt`, `hhhh` else), `\$800` budget, and `20`-turn / `30`-min solve limits (`LIMITS`, `tools/campaign/campaign.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
+`fresh` reads `<pack>-prompt.txt` from `ANA_PROMPTS`, defaults to Opus in every seat (`--effort hhmm` Opus/`gpt`, `xxhh` Sonnet/`agy`/`gemini`, `hhhh` else), `\$800` budget, and `20`-turn / `30`-min solve limits (`LIMITS`, `tools/campaign/campaign.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
 - **Seats:** `--model a,b,c,d` names Builder, Examiner, Auditor, solver in order. Seat strictly the backend the operator named.
 - **Placement & env:** check `runs loadwatch --once` before `fresh`, `continue`, or `move`; launch sequentially. Pass `--env-file=<file>` (+ `--env-file=.env.runs` for `ANA_LOGINS`, `ANA_LOGIN_RUNS`, `ANA_LOGIN_SUBS`, `ANA_HOSTS`, `ANA_KEEP`); never print or copy env files.
 - **Provenance:** after launch, tag `git tag -f run/<first-9-sha> <commit> && git push origin run/<first-9-sha>`.
@@ -42,10 +42,16 @@ bun --env-file=<file> run runs fresh <pack> [--ablation] [--model opus] [--login
 ## Continue, pause, keep, signals & status reporting
 
 - **`continue`:** reuses latest receipt flags/login (`--budget` raises cap); refuses `--at` another commit while `openComparisons` is non-empty.
-- **`pause` vs `stop`:** `pause` appends a `PAUSE` word immediately (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` waits until any `starterOwed` read finishes) and is followed by WRI. `stop --yes` kills in-flight processes immediately and belongs solely to the operator (`AGENTS.md` §3).
+- **`pause` vs `stop`:** `pause` appends a `PAUSE` word immediately (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` waits until any `needsStarterCheck` read finishes) and is followed by WRI. `stop --yes` kills in-flight processes immediately and belongs solely to the operator (`AGENTS.md` §3).
 - **`keep` & signals:** `keep` rotates logins across waits (`ANA_KEEP=off` disables) and restarts after crashes (`<= 3` without a turn). `tools/campaign/signal.ts --name <name>` sends `--stop "<why>"`, `--budget N`, or `--tasks "<why>"` invisibly to seats. `sync` refuses solver-visible updates on busy hosts without `--force`.
 - **Status reports:** always include per live run: phase/position, ETA from archived runs, armed pauses (`heldBy`), live smart hooks/waiters (and whether they survive session close), and sent signals.
 
-## Related skills
+## When to combine or hand off
 
-- [run-improvement-campaign](../run-improvement-campaign/SKILL.md) · [campaign-mechanics](../campaign-mechanics/SKILL.md) · [whole-run-investigation](../whole-run-investigation/SKILL.md) · [system-path-simulation](../system-path-simulation/SKILL.md) · [oracle-handover](../oracle-handover/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Fast read-only mid-run health, harness size, climb, and A/A snapshot | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs pulse`, `table.ts --rows harnesses`, `runs view`) |
+| Pausing an ablation for WRI, Keep-or-Revert, overhaul, and fresh fork | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
+| Debugging why a campaign refused a move, hit a stop counter, or ended | [campaign-mechanics](../campaign-mechanics/SKILL.md) |
+| Seeding or rehearsing a candidate fix before live fleet launch | [system-path-simulation](../system-path-simulation/SKILL.md) (`runs seed`, `runs rehearse`) |
+| Exporting run zips, traces, or pasteable briefs for external review | [oracle-handover](../oracle-handover/SKILL.md) (`runs zip`, `grab-traces.ts`) |

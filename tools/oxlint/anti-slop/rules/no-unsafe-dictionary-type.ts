@@ -31,7 +31,7 @@ function isInsideTypeAliasDeclaration(node: ESTree.Node): boolean {
 
 function isInsideTypeParameterConstraint(node: ESTree.TSType): boolean {
   let child: ESTree.Node = node;
-  for (let parent = child.parent; parent.type !== "Program"; child = parent, parent = child.parent) {
+  for (let { parent } = child; parent.type !== "Program"; child = parent, parent = child.parent) {
     if (parent.type === "TSTypeParameter" && parent.constraint === child) return true;
   }
   return false;

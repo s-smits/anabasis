@@ -51,7 +51,7 @@ Standard push runs `git diff --check` + secrets (`ANA_PUSH_VERIFY=1` adds `gate 
 
 ## 6. Restack, land & release notes
 
-Confirm GitHub shows the pushed head (`gh pr view <n> --json headRefOid`) before `--sanitize`. When a parent moves, replay children via `git rebase --onto` or `bun run land -- <top> --sanitize`. When `stack.ts` prints `off main:`, replay onto `origin/main` on operator approval:
+Confirm GitHub shows the pushed head (`gh pr view <n> --json headRefOid`) before `--sanitize`. Before pushing reordered or amended heads, check `gh pr list --base <branch>` and retarget child PR bases on GitHub first so GitHub does not close dependent pull requests. When a parent moves, replay children via `git rebase --onto` or `bun run land -- <top> --sanitize`. When `stack.ts` prints `off main:`, replay onto `origin/main` on operator approval:
 ```sh
 bun .claude/skills/stack-pr/scripts/republish.ts --onto-main <top> [--yes]
 ```
@@ -62,10 +62,17 @@ bun run land -- <top> [--watch] [--sanitize [--from <pr>] | --merge [--alone] [-
 bun run split -- <pr> --yes   # split stack prefix (operator approval)
 ```
 
-Before `--merge --tag vX.Y.Z`: (1) `land.ts` mechanically enforces fresh dual-family `--proof` logs at `top` for **both** Claude (`Opus 5.5`) and Codex (`gpt-6.2-sol`) (`0` A/A false steps, `0` reverts, `0` unadmitted instruments; patch `>= 1` confirmed promo/family, minor `>= 2` confirmed promos/family; operator-only `--waive-proof "<why>"`, [lifecycle-policy.md](../run-improvement-campaign/references/lifecycle-policy.md)); (2) three read-only reviewers over `origin/main..<top>`: **Measurement** (`seat-view.ts --base origin/main`, wall tests, `runs replay`, rungs), **Run's life** (kill/stop/limit recovery, locks, dry runs), **Owner & shape** (`git complexity origin/main <top>`, rules 12–13, hostile tests, `"Not done"`).
+Before `--merge --tag vX.Y.Z`: (1) `land.ts` mechanically enforces fresh dual-family `--proof` logs at `top` for **both** Claude (`Opus 5.5`) and Codex (`gpt-6.2-sol`) (`0` A/A false steps, `0` reverts, `0` unadmitted instruments; patch `>= 1` confirmed promo/family, minor `>= 2` confirmed promos/family; operator-only `--waive-proof "<why>"`, [lifecycle-policy.md](../run-improvement-campaign/references/lifecycle-policy.md)); (2) three read-only reviewers over `origin/main..<top>`: **Measurement** (`seat-view.ts --base origin/main`, wall tests, `runs replay`, rungs), **Run's life** (kill/stop/limit recovery, locks, dry runs), **Owner & shape** (`git complexity origin/main <top>`, rules 12–13, hostile tests, `"Not done"`); (3) optional fluid pre-proof alignment pass once at stack top after `--sanitize` and before launching proof runs or dispatching `ci.yml` ([test-code-alignment](../test-code-alignment/SKILL.md): full-diff `reach.ts --diff origin/main` + Tier 1 diff-line mutation / Tier 2 dense clusters, stacking any alignment-fix PR before proof receipts pin `headSha`).
 
 Release notes (`gh release edit vX.Y.Z --notes-file <file>`): 550–800 words — opening sentences (what changed, small vs big release, proof run), `Includes **N PRs from #a to #b**, merged at \`<sha>\`.`, 3–4 subject groups with counts/PRs, and **Validation and limits** (zero host/login/account names). Open every stack status report with PR number/base/head, bodies read (`n of N`), proof status, ETA, armed hooks, and net prod lines for consolidations.
 
-## Related skills
+## When to combine or hand off
 
-- [consolidate-stack](../consolidate-stack/SKILL.md) · [simplify](../simplify/SKILL.md) · [commit-r](../commit-r/SKILL.md) · [repository-practice](../repository-practice/SKILL.md) · [comparison-reading](../comparison-reading/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Folding or shrinking a multi-PR open stack before release | [consolidate-stack](../consolidate-stack/SKILL.md) (`analyze.ts`, `republish.ts`) |
+| Cleaning your working diff (`H1`–`H11`) or rewriting a compartment before push | [simplify](../simplify/SKILL.md) or [commit-r](../commit-r/SKILL.md) |
+| Checking preflight obligations, CI budget, and check placement | [repository-practice](../repository-practice/SKILL.md) (`preflight.ts`, `local-checks.md`) |
+| Running the optional pre-proof stack reach and mutation alignment pass | [test-code-alignment](../test-code-alignment/SKILL.md) (`reach.ts --diff origin/main`, Tier 1 `mutate.ts`) |
+| Verifying dual-family `--proof` runs, unseen `after` reads, and A/A bar before `--merge --tag` | [campaign-checkup](../campaign-checkup/SKILL.md) + [comparison-reading](../comparison-reading/SKILL.md) + [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |
+| Exporting "open PRs in md format" for an external review | [oracle-handover](../oracle-handover/SKILL.md) (`open-pulls.ts --diffs`) |

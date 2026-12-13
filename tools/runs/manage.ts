@@ -1,6 +1,6 @@
 import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { epochsOf, revertOwed, starterOwed } from "#src/campaign/climb.ts";
+import { epochsOf } from "#src/campaign/climb.ts";
 import {
   PAUSE,
   pauseCountOf,
@@ -8,7 +8,7 @@ import {
   pausePointReached,
   pauseSince,
   pauseWaitMs,
-  unpromotedStep,
+  pendingAfterReport,
 } from "#src/campaign/signal.ts";
 import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
 import { lastHost } from "#src/kernel/condition.ts";
@@ -44,15 +44,15 @@ import {
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
 import { releaseRoot } from "#src/sandbox/sandbox-root.ts";
-import { type SolveDirs, solveDirs } from "#src/tools/command.ts";
+import { solveDirs, type SolveDirs } from "#src/tools/command.ts";
 import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
 import { rawLocalForRoot } from "./host-config.ts";
 import { allowedLogins, type Env, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import { GOES_ON, lastLaunch, launchedIn, launchRun, payerOf, receipts, runState } from "./receipt.ts";
 import {
   BUILDER,
-  CAMPAIGNS,
   campaignOf,
+  CAMPAIGNS,
   DRAFT,
   everyRun,
   flagOf,
@@ -66,9 +66,7 @@ import {
   openComparisons,
   processes,
   publishedAt,
-  type Run,
   runNamed,
-  type Running,
   runsAs,
   SEED_FILE,
   standing,
@@ -77,6 +75,7 @@ import {
   wholeLines,
   writers,
 } from "./registry.ts";
+import type { Run, Running } from "./registry.ts";
 import { logAcross } from "./snapshots.ts";
 
 export const WAIT_HOURS = "0.25";
@@ -97,7 +96,7 @@ interface SeedCut {
 export function family(table: string, pid: number): number[] {
   const started = new Map<number, number[]>();
   for (const row of table.trim().split("\n")) {
-    const [child = 0, parent = 0] = row.trim().split(/\s+/).map(Number);
+    const [child = 0, parent = 0] = row.trim().split(/\s+/u).map(Number);
     started.set(parent, [...(started.get(parent) ?? []), child]);
   }
   const found = [pid];
@@ -195,7 +194,7 @@ export async function release(
       if (build !== undefined) keepCutNotes(run.path, build);
       await releaseRoot(root);
     } catch (error) {
-      kept++;
+      kept += 1;
       console.log(`  ⚠ ${errorMessage(error)}`);
     }
   }
@@ -250,7 +249,7 @@ export function rerun(flags: readonly string[], budget: string | undefined): str
   return budget === undefined ? kept : [...kept, "--budget", budget];
 }
 
-export function loginEnv(env: Env, login: string | undefined) {
+export function loginEnv(env: Env, login: string | undefined): { [k: string]: string | undefined } {
   const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !NUMBERED.test(key)));
   if (login === undefined) return kept;
   const token = tokenOf(env, login);
@@ -274,12 +273,7 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
   const led = events.slice(events.findLastIndex(({ kind }) => kind === "build.started"));
   return [
     ...more,
-    ...held(after === "reported" && unpromotedStep(events), "the promotion of a reported step"),
-    ...held(
-      after === "reported" && starterOwed(events),
-      "a starter comparison that tallies a task under the newest promotion",
-    ),
-    ...held(after === "reported" && revertOwed(events), "the revert of an unconfirmed promotion"),
+    ...(after === "reported" ? pendingAfterReport(events) : []),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
     ...held(!unfinished(led).every(({ of }) => of === "build"), "the open solve or Referee reading"),
@@ -467,7 +461,7 @@ export function lastRun(run: Run) {
   return kept;
 }
 
-export const said = (run: Run, what: string) =>
+export const said = (run: Run, what: string): void =>
   console.log(`${run.name} in ${run.tree}: ${what}; nothing is done without --yes`);
 
 export async function launch(args: readonly string[]): Promise<void> {
@@ -591,8 +585,9 @@ function prefixLineCount(lines: readonly string[], cut: SeedCut): number {
   return cutStart;
 }
 
-export const seedCut = (folder: string): number =>
-  parseJsonAs<{ events: number }>(readFileSync(join(folder, SEED_FILE), "utf8")).events;
+export function seedCut(folder: string): number {
+  return parseJsonAs<{ events: number }>(readFileSync(join(folder, SEED_FILE), "utf8")).events;
+}
 
 function seedLinesOf(from: string): string[] {
   const source = join(from, LOG_FILE);
@@ -623,10 +618,11 @@ export function treeAsRan(from: string, cut: SeedCut, repo: string): string {
   );
 }
 
-export const hostOf = (tree: string): string | undefined =>
-  ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
+export function hostOf(tree: string): string | undefined {
+  return ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
     ? codeOf(tree).host
     : undefined;
+}
 
 function seedPointsOf(events: readonly LogEvent[]): string[] {
   const starterReads = new Set<unknown>(epochsOf(events).flatMap(({ starter_read }) => starter_read ?? []));

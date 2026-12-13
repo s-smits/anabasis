@@ -1,5 +1,3 @@
-// Every price, count and expected dollar is written out in the test that uses it, with the arithmetic
-// beside it, so a reader checks each figure by hand.
 import { describe, expect, it } from "bun:test";
 import type { Usage } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
@@ -18,8 +16,8 @@ import {
   NOTHING_SPENT,
   overloadOf,
   reportedShare,
-  seatMeter,
   sessionLedger,
+  sessionMeter,
   solveEconomyOf,
   spansOf,
   spendOf,
@@ -37,13 +35,11 @@ const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 
 const catalog = getBuiltinModels("anthropic").find((model) => model.id === "claude-opus-5-5");
 if (catalog === undefined) throw new Error("pi's Anthropic catalog has no claude-opus-5-5");
-// Dollars per million tokens: input 4, output 20, cache read 0.20, cache write 5.
 const opus = {
   ...catalog,
   provider: "claude",
   cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 };
-// A model Claude Code has answered opus's requests with, at half opus's prices.
 const served = {
   ...opus,
   id: "claude-opus-5",
@@ -75,12 +71,6 @@ describe("prices", () => {
         dollars: 123,
       },
     });
-    // input        1,500 x  4.00 = 0.006
-    // output       5,000 x 20.00 = 0.1
-    // cache read 900,000 x  0.20 = 0.18
-    // 5-min write  8,500 x  5.00 = 0.0425
-    // 1-h write   90,000 x  8.00 = 0.72
-    // The backend's own 123 dollars are ignored: the table lists the model.
     expect(bill).toEqual(nearly(0.006 + 0.1 + 0.18 + 0.0425 + 0.72, 10));
   });
 
@@ -96,7 +86,6 @@ describe("prices", () => {
   it("prices a model the table does not list at the dollars its backend reported, never at zero", () => {
     const bill = billOf(freezePrices([opus]), {
       "claude/claude-opus-5-5": { ...none, input: 1_000_000, dollars: 99 },
-      // Not listed: the backend's $0.42 for a model Claude Code called on its own.
       "claude/claude-side-model": { ...none, input: 1_000_000, dollars: 0.42 },
       "tool/web_search": { ...none, dollars: 0.01 },
     });
@@ -104,11 +93,11 @@ describe("prices", () => {
   });
 
   it("refuses to freeze a model with no input or no output price", () => {
-    expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, input: 0 } }])).toThrow(/no list price/);
-    expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, output: 0 } }])).toThrow(/no list price/);
+    expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, input: 0 } }])).toThrow(/no list price/u);
+    expect(() => freezePrices([{ ...opus, cost: { ...opus.cost, output: 0 } }])).toThrow(/no list price/u);
     expect(() =>
       freezePrices([{ ...opus, provider: "local", cost: { ...opus.cost, input: 0, output: -1 } }]),
-    ).toThrow(/no list price/);
+    ).toThrow(/no list price/u);
     const localZero = freezePrices([
       { ...opus, provider: "local", cost: { ...opus.cost, input: 0, output: 0, tiers: [] } },
     ]);
@@ -186,7 +175,6 @@ describe("a backend's ledger", () => {
       total_cost_usd: 1.5,
       modelUsage: {
         "claude-opus-5": { ...used(1000, 1), cacheCreationEphemeral1hInputTokens: 40 },
-        // A dated name Claude Code reports beside the plain one: one model, one key.
         "claude-opus-5-20261001": { ...used(500, 0.25), canonicalModel: "claude-opus-5" },
         "claude-haiku-5-5": used(20, 0.25),
       },
@@ -242,14 +230,11 @@ describe("a session's ledger", () => {
   const turns = { "claude/claude-opus-5-5": spend(100, 0.1) };
 
   it("is the backend's where it files the turns as served and holds at least their tokens", () => {
-    // Claude Code's result: the turns' 5,150 tokens and a compaction's 40,000 the turns never saw.
     const backend = { "claude/claude-opus-5-5": spend(40_100, 0.3) };
     expect(sessionLedger(backend, turns, turns)).toEqual(backend);
   });
 
   it("bills the turns at the model that served them, and only the backend's excess at the key it filed", () => {
-    // pi-durable files every turn under the model asked for; the turns were served by another, and a
-    // retried attempt of 1,000 input tokens is in pi's ledger alone.
     const ledger = sessionLedger(
       { "openai-codex/gpt-6-luna": spend(1100, 0.12) },
       { "openai-codex/gpt-6-luna": spend(100, 0.1) },
@@ -273,7 +258,7 @@ describe("a session's ledger", () => {
 
 describe("a seat's meter", () => {
   const catalogued = () => {
-    const meter = seatMeter(opus);
+    const meter = sessionMeter(opus);
     meter.catalogue({ getModels: () => [served, { ...served, id: "claude-free", cost: { ...zero } }] });
     return meter;
   };
@@ -287,7 +272,7 @@ describe("a seat's meter", () => {
   });
 
   it("prices a turn at the seat's own model before the catalogue is read", () => {
-    expect(seatMeter(opus).turn(turn("claude-opus-5", { input: 1_000_000 }))).toEqual(nearly(4, 10));
+    expect(sessionMeter(opus).turn(turn("claude-opus-5", { input: 1_000_000 }))).toEqual(nearly(4, 10));
   });
 
   it("bills a seat Claude Code served on its result, a compaction included, with the total it reported", () => {
@@ -362,6 +347,56 @@ describe("a seat's meter", () => {
       }),
     ).toEqual(nearly(0.85, 10));
   });
+
+  it("re-prices served-model drift at the served model's own tiers instead of leaking requested-model dollars", () => {
+    const requestedTiered = {
+      ...opus,
+      provider: "openai-codex",
+      id: "gpt-6.3-astra",
+      cost: {
+        input: 8,
+        output: 40,
+        cacheRead: 0.4,
+        cacheWrite: 10,
+        tiers: [{ inputTokensAbove: 272_000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }],
+      },
+    };
+    const servedTiered = {
+      ...requestedTiered,
+      id: "gpt-6.2-sol",
+      cost: {
+        input: 2,
+        output: 10,
+        cacheRead: 0.1,
+        cacheWrite: 2.5,
+        tiers: [{ inputTokensAbove: 272_000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5 }],
+      },
+    };
+    const meter = sessionMeter(requestedTiered);
+    meter.catalogue({ getModels: () => [requestedTiered, servedTiered] });
+    servedTiered.cost.input = 40;
+    const [firstTier] = servedTiered.cost.tiers;
+    if (firstTier !== undefined) firstTier.input = 40;
+    const driftedLow = {
+      provider: "openai-codex",
+      model: "gpt-6.3-astra",
+      responseModel: "gpt-6.2-sol",
+      usage: usage({ input: 100_000 }, 0.8),
+    };
+    const driftedHigh = {
+      provider: "openai-codex",
+      model: "gpt-6.3-astra",
+      responseModel: "gpt-6.2-sol",
+      usage: usage({ input: 300_000 }, 4.8),
+    };
+    expect(meter.turn(driftedLow)).toEqual(nearly(0.2, 10));
+    expect(meter.turn(driftedHigh)).toEqual(nearly(1.2, 10));
+    const backend = durableSpend({
+      models: { "openai-codex/gpt-6.3-astra": usage({ input: 200_000 }, 1.6) },
+      tools: {},
+    });
+    expect(meter.spent([driftedLow], backend).billed).toEqual(nearly(1, 10));
+  });
 });
 
 describe("what a log holds billed", () => {
@@ -372,19 +407,18 @@ describe("what a log holds billed", () => {
       event("exam.finished", { session: "x-1", billed: 5 }),
       event("solve.started", { solve: "s-2", billed: 7, reportedCost: 7 }),
     ]);
-    expect(line).toMatch(/\$3\.30\D+2\D+3\D+\$3\.00\D+\+10\.0%/);
+    expect(line).toMatch(/\$3\.30\D+2\D+3\D+\$3\.00\D+\+10\.0%/u);
   });
 
   it("gives each ask of one conversation its own share of the backend's total, and none where a read gave no total", () => {
     expect([reportedShare(5, 0), reportedShare(7, 5)]).toEqual([5, 2]);
-    // A read that gave no total voids its own ask and the next, which would take both asks' dollars.
     expect([reportedShare(null, 5), reportedShare(9, null)]).toEqual([null, null]);
     const asks = (second: number | null) => [
       event("exam.finished", { session: "x-1", billed: 4, reportedCost: reportedShare(5, 0) }),
       event("exam.finished", { session: "x-2", billed: 2, reportedCost: second }),
     ];
-    expect(costLine(asks(reportedShare(7, 5)))).toMatch(/\$7\.00\D+2\D+2\D+\$6\.00\D+\+16\.7%/);
-    expect(costLine(asks(null))).toMatch(/\$5\.00\D+1\D+2\D+\$4\.00\D+\+25\.0%/);
+    expect(costLine(asks(reportedShare(7, 5)))).toMatch(/\$7\.00\D+2\D+2\D+\$6\.00\D+\+16\.7%/u);
+    expect(costLine(asks(null))).toMatch(/\$5\.00\D+1\D+2\D+\$4\.00\D+\+25\.0%/u);
   });
 
   it("bills each role its own, the Examiner the solves its sessions asked for, and leaves out a role with no event", () => {
@@ -414,7 +448,6 @@ describe("what a log holds billed", () => {
       event("build.started", { session: "b-1" }),
       event("solve.started", { solve: "p-1" }),
       event("solve.finished", { solve: "p-1", billed: 1 }),
-      // An Examiner session inside the Builder's span: in the span, not the session's own.
       event("exam.finished", { session: "x-1", billed: 4 }),
       event("build.finished", { session: "b-1", billed: 0.5 }),
       event("solve.started", { solve: "s-1", comparison: "b-1" }),

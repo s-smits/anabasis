@@ -1,6 +1,6 @@
 import { defineRule } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
-import { calleeName, importTracker, isOneOf, isUnder } from "../shared.ts";
+import { calleeName, importTracker, isOneOf, isTestFile, isUnder } from "../shared.ts";
 
 const CAPTURED = new Map([
   [
@@ -17,7 +17,7 @@ export const requireCapturedJsonRuntimeRule = defineRule({
     fixable: "code",
     docs: {
       description:
-        "Read and write JSON through the captured bindings in src/meta/json-runtime.ts, not the ambient globals.",
+        "Read JSON through capturedJsonParse/parseJsonAs in src, vendor, tools and skills, and write JSON through capturedJsonStringify in src and vendor.",
       examples: [
         {
           before: "const event = JSON.parse(line);",
@@ -33,18 +33,23 @@ export const requireCapturedJsonRuntimeRule = defineRule({
     },
     messages: {
       ambient:
-        "`{{global}}` is the ambient global, which a generated module loaded into this process can replace. Import {{binding}}{{advice}} from src/meta/json-runtime.ts, which captured it before any generated module ran.",
+        "`{{global}}` is the ambient global (returning `any` on parse and replaceable by loaded modules). Import {{binding}}{{advice}} from src/meta/json-runtime.ts.",
     },
   },
   createOnce(context) {
     const imports = importTracker("json-runtime.ts", MODULE);
+    let parseOnly = false;
     return {
-      before: () =>
-        (isUnder(context.filename, "src") || isUnder(context.filename, "vendor")) &&
-        !isOneOf(context.filename, [MODULE]),
+      before: () => {
+        if (isTestFile(context.filename) || isOneOf(context.filename, [MODULE])) return false;
+        const full = isUnder(context.filename, "src") || isUnder(context.filename, "vendor");
+        parseOnly = !full;
+        return full || isUnder(context.filename, "tools") || isUnder(context.filename, ".claude");
+      },
       Program: (node) => imports.read(node),
       CallExpression(node) {
         const spelled = calleeName(node) ?? "";
+        if (parseOnly && spelled !== "JSON.parse") return;
         const captured = CAPTURED.get(spelled);
         if (captured === undefined) return;
         context.report({

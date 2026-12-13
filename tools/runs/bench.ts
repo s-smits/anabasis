@@ -1,23 +1,17 @@
+import { openingOf } from "#src/campaign/opening.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { UNAME_PLACES } from "#src/harness/place.ts";
 import { promoted } from "#src/kernel/reports.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { runTextOrThrow } from "#src/meta/subprocess.ts";
-import {
-  type Bench,
-  benchesOf,
-  type Host,
-  hostNamed,
-  quoted,
-  shellOn,
-  shellPath,
-  treeBun,
-} from "./host-config.ts";
+import { benchesOf, hostNamed, quoted, shellOn, shellPath, treeBun } from "./host-config.ts";
+import type { Bench, Host } from "./host-config.ts";
 import type { Env } from "./logins.ts";
 import { logEvents, Misused, namedIn, packOf, readControllers, recordsHere, runs } from "./registry.ts";
 
@@ -44,6 +38,7 @@ export interface Plan {
   readonly wait: boolean;
   readonly baseline: "base" | "starter";
   readonly judged: string;
+  readonly solveFlags?: string;
 }
 
 export type SolverTier = "bareSolver" | "baseStarter" | "builtSolver";
@@ -66,8 +61,11 @@ export interface BenchRecord {
   readonly seconds: number;
   readonly cutCount: number;
   readonly cutUnknown: boolean;
+  readonly cutKnown: boolean;
   readonly peekedCount: number;
+  readonly peekedKnown: boolean;
   readonly delivered: boolean;
+  readonly deliveredKnown: boolean;
   readonly campaign: string | null;
   readonly buildOf: string | null;
 }
@@ -216,8 +214,9 @@ export function stepsOf(plan: Plan): Step[] {
   const stage = `"\${TMPDIR:-/tmp}"/${quoted(`ana-outside-read-${label}`)}`;
   const on = (says: string, script: string): Step => ({ says, command: shellOn(runner, script) });
   const piped = (host: Host | undefined, script: string) => shellOn(host, script).map(quoted).join(" ");
-  const reference = `${sitting} run ${quoted(login)} ${quoted(label)} --arm ${quoted(`pi:${run}`)} --harness ${quoted(plan.harness)}${plan.judged}`;
-  const bare = `${sitting} run ${quoted(login)} ${quoted(baselineLabel)} --arm ${quoted(`pi:${baseline}`)}${plan.judged}`;
+  const solveFlags = plan.solveFlags ?? "";
+  const reference = `${sitting} run ${quoted(login)} ${quoted(label)} --arm ${quoted(`pi:${run}`)} --harness ${quoted(plan.harness)}${solveFlags}${plan.judged}`;
+  const bare = `${sitting} run ${quoted(login)} ${quoted(baselineLabel)} --arm ${quoted(`pi:${baseline}`)}${solveFlags}${plan.judged}`;
   const idle = `${sitting} status | head -n 1 | grep -qx idle`;
   const rolled = `${plan.store}/rolled-${label}.log`;
   const exported: Step[] = [
@@ -392,10 +391,14 @@ async function planOf(
   if (baseline !== "base" && baseline !== "starter") throw new Misused("--baseline takes base or starter");
   const { env } = runtimeProcess;
   const settings = settingsOf(run, env, values.bench);
-  const harness =
-    values.harness ??
-    promoted(logEvents((await (await import("./snapshots.ts")).readAcross(run, "record")).path));
+  const events = logEvents((await (await import("./snapshots.ts")).readAcross(run, "record")).path);
+  const harness = values.harness ?? promoted(events);
   if (harness === null) throw new Error(`${run} has promoted no harness: there is nothing to read outside`);
+  const solver = openingOf(events)?.solver ?? null;
+  const nonClaudeSolver = solver !== null && !solver.model.startsWith("claude/");
+  const solveFlags = nonClaudeSolver
+    ? ` --solver ${quoted(solver.model)} --effort ${quoted(solver.effort)}`
+    : "";
   const label = values.as ?? defaultBenchLabel(harness);
   if (!isSafePathSegment(label)) throw new Misused();
   const said = await runTextOrThrow(shellOn(settings.runner, probed(settings)));
@@ -430,13 +433,18 @@ async function planOf(
   }
   const { logins, why } =
     values.login === undefined
-      ? await (async () => {
-          const [{ roomFor }, { allowedLogins, asGathered, liveEverywhere }] = await Promise.all([
-            import("./keep.ts"),
-            import("./logins.ts"),
-          ]);
-          return await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere()));
-        })()
+      ? nonClaudeSolver
+        ? await (async () => {
+            const { allowedLogins } = await import("./logins.ts");
+            return { logins: [allowedLogins(env)[0] ?? "codex"], why: "" };
+          })()
+        : await (async () => {
+            const [{ roomFor }, { allowedLogins, asGathered, liveEverywhere }] = await Promise.all([
+              import("./keep.ts"),
+              import("./logins.ts"),
+            ]);
+            return await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere()));
+          })()
       : { logins: [values.login], why: "" };
   const [login] = logins;
   if (login === undefined) {
@@ -456,6 +464,7 @@ async function planOf(
     wait: values.wait,
     baseline,
     judged: values["judge-effort"] === undefined ? "" : ` --judge-effort ${quoted(values["judge-effort"])}`,
+    ...(solveFlags === "" ? {} : { solveFlags }),
   };
 }
 
@@ -587,7 +596,7 @@ function parseBenchRecord(store: string, armDir: string, file: string): BenchRec
   const arm = isString(raw.arm) ? raw.arm : armDir;
   const label = isString(raw.label) ? raw.label : "";
   const buildOfValue = asRecord(raw.build)?.of;
-  const buildOf = isString(buildOfValue) ? buildOfValue : null;
+  const buildOf = asString(buildOfValue);
   const [criteriaPassed, criteriaTotal] =
     isNumber(raw.criteriaPassed) && isNumber(raw.criteriaTotal)
       ? [raw.criteriaPassed, raw.criteriaTotal]
@@ -603,15 +612,18 @@ function parseBenchRecord(store: string, armDir: string, file: string): BenchRec
     total: raw.total,
     criteriaPassed,
     criteriaTotal,
-    rubricsPassed: isNumber(raw.passed) ? raw.passed : null,
-    rubricsTotal: isNumber(raw.rubrics) ? raw.rubrics : null,
+    rubricsPassed: asNumber(raw.passed),
+    rubricsTotal: asNumber(raw.rubrics),
     solveUsd: isNumber(raw.solveUsd) ? raw.solveUsd : 0,
     judgeUsd: isNumber(raw.judgeUsd) ? raw.judgeUsd : 0,
     seconds: isNumber(raw.seconds) ? raw.seconds : 0,
     cutCount: Array.isArray(raw.cut) ? raw.cut.length : 0,
     cutUnknown: raw.cut === null,
+    cutKnown: Array.isArray(raw.cut) || raw.cut === null,
     peekedCount: Array.isArray(raw.peeked) ? raw.peeked.length : 0,
+    peekedKnown: Array.isArray(raw.peeked),
     delivered: isBoolean(raw.delivered) ? raw.delivered : true,
+    deliveredKnown: isBoolean(raw.delivered),
     campaign: campaignNameOf(buildOf),
     buildOf,
   };

@@ -1,8 +1,8 @@
 import { backends } from "#src/agent/backends/models.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { sessionEnded } from "#src/campaign/state.ts";
-import { type ScheduledAction, decidedLine } from "#src/campaign/move.ts";
-import { type Opening, openingOf, SEATS } from "#src/campaign/opening.ts";
+import { decidedLine, type ScheduledAction } from "#src/campaign/move.ts";
+import { AGENT_ROLES, type Opening, openingOf } from "#src/campaign/opening.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { keepCutNotes, keepPractised } from "#src/builder/session.ts";
 import { draftOf } from "#src/examiner/draft.ts";
@@ -26,20 +26,20 @@ import { runDraft } from "../eval/draft.ts";
 import { hostPython, nextRun, writeReceipt } from "../runs/receipt.ts";
 import { standing } from "../runs/registry.ts";
 import {
+  type AskedSetting,
   campaignLog,
+  firstRecord,
+  keepSetting,
   LIMITS,
   modelNamed,
   openCampaign,
   packNamed,
+  recordedSetting,
   REPO,
   seatFork,
+  settingAsked,
   sweepOptions,
   treeFault,
-  type AskedSetting,
-  firstRecord,
-  keepSetting,
-  recordedSetting,
-  settingAsked,
 } from "./campaign.ts";
 import { type CampaignContext, campaignTools, releasePendingPractice } from "./campaign-actions.ts";
 import {
@@ -47,7 +47,9 @@ import {
   checkAblationPause,
   comparisonOf,
   examinerRun,
+  flagsHelp,
   flagsOf,
+  HOST,
   IDLE,
   idleOf,
   moved,
@@ -55,18 +57,14 @@ import {
   opened,
   prepared,
   promoteMade,
-  revertMade,
-  type Seats,
-  sharedOf,
-  type Turn,
-  turnOf,
-  type Values,
-  flagsHelp,
   gated as queued,
-  HOST,
+  revertMade,
+  sharedOf,
+  turnOf,
   waitCrashed,
   waitPaused,
 } from "./campaign-terms.ts";
+import type { Seats, Turn, Values } from "./campaign-terms.ts";
 import { runClose } from "./close.ts";
 import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved } from "./round.ts";
 
@@ -308,7 +306,7 @@ async function served(opening: Opening, paid: "paid" | "scripted", named?: strin
   if (paid === "scripted") return opening;
   const models = backends(sweepOptions());
   const roles = [
-    ...SEATS.map((name) => [name, opening.seats[name]?.model] as const),
+    ...AGENT_ROLES.map((name) => [name, opening.seats[name]?.model] as const),
     ["solver", named ?? opening.solver?.model] as const,
   ];
   for (const [role, model] of roles) {
@@ -327,20 +325,21 @@ async function runMade(
   log: string,
   from: number,
   setting: AskedSetting,
-): Promise<boolean> {
+): Promise<Made["move"] | null> {
   try {
     await make(decided, turn, log, setting);
     if (read(log).length <= from + 1) {
       throw new Error(`the move changed nothing in ${log}: made again it would change nothing again`);
     }
-    return true;
   } catch (error) {
-    if (await goesOn(log, from, asError(error), turn.seats.host)) return false;
+    if (await goesOn(log, from, asError(error), turn.seats.host)) return null;
     if (read(log).length > from) {
       append(log, ENDED, { ending: "environment", why: errorMessage(error), move: decided.move });
     }
     throw error;
   }
+  await waitCrashed(log, turn.seats.host);
+  return decided.move;
 }
 
 function keepReceipt(log: string, args: readonly string[]): void {
@@ -438,9 +437,11 @@ function forkFlagsOf(
   return given;
 }
 
+const DEFAULT_SEATS: Seats = { seated: solved };
+
 export async function harnessBuilder(
   args: readonly string[],
-  seats: Seats = { seated: solved },
+  seats: Seats = DEFAULT_SEATS,
 ): Promise<ScheduledAction> {
   const given = flagsOf(args);
   const paid = seats.seated === solved ? "paid" : "scripted";
@@ -448,11 +449,12 @@ export async function harnessBuilder(
   const log = campaignLog(name);
   return await runLockedCampaign(log, name, given["dry-run"], async (lockNow) => {
     let campaign: Campaign | null = null;
-    const setting = settingOf(log, given);
+    settingOf(log, given);
     const preview = opened(log, { ...given, "dry-run": true }, paid);
     let pendingFork = forkFlagsOf(log, preview, given, most, seats);
-    let opening = await served(opened(log, given, paid), paid, given.solver);
     lockNow();
+    const setting = settingOf(log, given);
+    let opening = await served(opened(log, given, paid), paid, given.solver);
     const began = read(log).length;
     if (paid === "paid" && !given["dry-run"]) keepReceipt(log, args);
     if (!given["dry-run"]) await endCut(log);
@@ -461,7 +463,7 @@ export async function harnessBuilder(
     let last: ScheduledAction["move"] | null = null;
     for (let made = 0; ; ) {
       let events = read(log);
-      const totals = pendingSignals(events).filter(({ word }) => word === "budget");
+      const totals = pendingSignals(events).filter(({ kind }) => kind === "budget");
       if (totals.length > 0) {
         opening = opened(log, values, paid, totals);
         events = read(log);
@@ -543,11 +545,9 @@ export async function harnessBuilder(
         console.log(awaitsOperator(name, decided.harness));
         return decided;
       }
-      const completed = await runMade(decided, turn, log, from, setting);
+      last = await runMade(decided, turn, log, from, setting);
+      if (decided.move === "draft") campaign = null;
       made += 1;
-      if (!completed) continue;
-      last = decided.move;
-      await waitCrashed(log, seats.host);
     }
   });
 }

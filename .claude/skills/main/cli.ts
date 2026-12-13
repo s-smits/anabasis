@@ -18,6 +18,7 @@ interface CommandSpec {
   usage: string;
   options?: Readonly<Record<string, OptionKind>>;
   positionals?: number | readonly [number, number];
+  localOnly?: boolean;
 }
 
 export interface CommandArgs {
@@ -113,7 +114,7 @@ function commandArgs(spec: CommandSpec, parsed: Parsed, die: ExitWith): CommandA
       kindOf(name, "int");
       const raw = text(name);
       if (raw === undefined) return null;
-      if (!/^-?\d+$/.test(raw)) die(`--${name} must be an integer, got ${capturedJsonStringify(raw)}`);
+      if (!/^-?\d+$/u.test(raw)) die(`--${name} must be an integer, got ${capturedJsonStringify(raw)}`);
       return Number(raw);
     },
     number: (name) => {
@@ -187,6 +188,7 @@ export async function runCommand(
   const home = homedir();
   const route = hostRoute(argv, home);
   if (route !== null) {
+    if (spec.localOnly === true) die("--host is refused on local-only commands");
     if (route.host === "") die("--host needs a host's name");
     const { scriptOn } = await import("#tools/runs/snapshots.ts");
     const { hostNamed } = await import("#tools/runs/host-config.ts");
@@ -208,7 +210,11 @@ export async function runCommand(
     die(errorMessage(error).replaceAll("\n", " "));
   }
   if (parsed.values.help === true) {
-    console.log(`${spec.usage}\n\n--host <name> runs it on a host ANA_HOSTS names.`);
+    console.log(
+      spec.localOnly === true
+        ? spec.usage
+        : `${spec.usage}\n\n--host <name> runs it on a host ANA_HOSTS names.`,
+    );
     return;
   }
   let code: CommandResult;

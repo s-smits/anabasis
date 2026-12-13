@@ -1,5 +1,5 @@
 import { backends } from "#src/agent/backends/models.ts";
-import { epochsOf, ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
+import { climbReportData, starterIn } from "#src/campaign/climb.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
@@ -7,27 +7,28 @@ import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import type { Tally } from "#src/kernel/compare.ts";
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { activeClockOf, billedBetween, seatMeter } from "#src/kernel/meter.ts";
-import { endingOf, lastReports } from "#src/kernel/reports.ts";
-import { askedOf, type Seat, traced } from "#src/kernel/trace.ts";
+import { activeClockOf, billedBetween, sessionMeter } from "#src/kernel/meter.ts";
+import { endingOf, firstComparisonSaturation, lastReports, pairsReported } from "#src/kernel/reports.ts";
+import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
+import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfNotNull } from "#src/meta/optional-key.ts";
-import { relative, sep } from "#src/meta/path.ts";
+import { dirname, join, relative, sep } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { median } from "#src/meta/tally.ts";
 import { validityOf } from "#tools/campaign/close.ts";
-import { recordedSetting, modelNamed, sweepOptions } from "#tools/campaign/campaign.ts";
-import { ranWith, receipts } from "#tools/runs/receipt.ts";
-import { packOf } from "#tools/runs/registry.ts";
+import { modelNamed, recordedSetting, sweepOptions } from "#tools/campaign/campaign.ts";
+import { parseReceiptTimestamp, ranWith, receipts } from "#tools/runs/receipt.ts";
+import { campaignOriginKey, domainOf, packOf, SEED_FILE } from "#tools/runs/registry.ts";
+import { promotionsOf } from "#tools/runs/summary.ts";
 import { firstComparisonDelay } from "#tools/runs/view.ts";
-import { campaignLogs, type Found, rehearsed } from "./logs.ts";
+import { campaignLogs, canonicalPath, type Found, rehearsed } from "./logs.ts";
 import { MISSING } from "./print.ts";
 import { summed } from "./stats.ts";
 import { overloadOf } from "./time.ts";
 
-const CALLS: ReadonlySet<EventKind> = new Set([...CALL_KINDS].filter((kind) => kind !== "draft.call"));
 const TURN_KINDS: readonly EventKind[] = [...TRACE_KINDS].filter((kind) => !CALL_KINDS.has(kind));
 const LIVE_MS = 2 * HOUR_MS;
 const OPENED = {
@@ -36,9 +37,9 @@ const OPENED = {
   draft: "examiner",
   referee: "reviewer",
   solve: "solver",
-} as const satisfies Record<Seat, string>;
+} as const satisfies Record<TraceRole, string>;
 
-type Meter = ReturnType<typeof seatMeter>;
+type Meter = ReturnType<typeof sessionMeter>;
 
 export interface Promotion {
   readonly nth: number;
@@ -58,8 +59,16 @@ export interface Run {
   readonly name: string;
   readonly host: string;
   readonly release: string;
+  readonly domain: string;
+  readonly openingProject: string | null;
+  readonly originKey: string | null;
+  readonly eventCount: number;
   readonly pack: string;
+  readonly solverFamily: string;
+  readonly solverLabel: string | null;
   readonly setting: string;
+  readonly hasSetting: boolean;
+  readonly seeded: boolean;
   readonly cores: number | null;
   readonly load: number | null;
   readonly solveSeconds: number | null;
@@ -74,6 +83,8 @@ export interface Run {
   readonly firstAdmissible: number | null;
   readonly compared: number;
   readonly promotions: readonly Promotion[];
+  readonly retainedPromotions: number;
+  readonly reverts: number;
   readonly dollars: number;
   readonly repriced: number | null;
   readonly unpriced: string | null;
@@ -83,7 +94,9 @@ export interface Run {
   readonly onValidity: number;
   readonly reads: number;
   readonly confirmed: number;
+  readonly afterGains: number;
   readonly after: Tally;
+  readonly saturation: { readonly saturated: number; readonly total: number };
   readonly controls: number;
   readonly aaSteps: number;
   readonly aaValidityControls: number;
@@ -92,9 +105,14 @@ export interface Run {
   readonly aaObjectiveSteps: number;
   readonly aaLevels: readonly number[];
   readonly ending: string;
+  readonly logPath: string;
+  readonly starterHarness: string | null;
+  readonly checkpoints: number;
+  readonly latestHarness: string | null;
+  readonly promotedHarness: string | null;
 }
 
-export interface Asked {
+interface Asked {
   readonly home: string | null;
   readonly since: string;
   readonly names?: readonly string[];
@@ -102,16 +120,18 @@ export interface Asked {
   readonly holds?: readonly string[];
   readonly repo: string;
   readonly until?: number;
+  readonly localOnly?: boolean;
 }
 
 interface Cut {
   readonly until?: number | undefined;
   readonly age?: number;
+  readonly activeAge?: number;
 }
 
 const hours = (ms: number) => ms / HOUR_MS;
 const numeral = (value: JsonValue | undefined) => (isNumber(value) ? String(value) : "?");
-export const rungsOf = (run: Run) => run.promotions.slice(1);
+export const rungsOf = (run: Run): Promotion[] => run.promotions.slice(1);
 
 function releasesOf(repo: string): { name: string; at: number }[] {
   const lines = gitMaybe(
@@ -137,15 +157,17 @@ function judgedLabel(events: readonly LogEvent[], opening: ReturnType<typeof ope
 }
 
 function settingOf(events: readonly LogEvent[]): string {
-  const judged = judgedLabel(events, openingOf(events));
+  const opening = openingOf(events);
+  const judged = judgedLabel(events, opening);
   const kept = recordedSetting(events);
   if (kept === null) return `no setting${judged}`;
   const { solver, minutes, modelTurns, target, solves } = kept;
+  const effective = solver ?? opening?.solver ?? null;
   const window = solver?.window === undefined ? "" : `@${String(solver.window)}`;
   const by =
-    solver === null
+    effective === null
       ? "the cycle's solver"
-      : `${solver.model.replace(/^claude\//u, "")}/${solver.effort}${window}`;
+      : `${effective.model.replace(/^claude\//u, "")}/${effective.effort}${window}`;
   return `${by} ${String(minutes)}m ${modelTurns === null ? "unlimited" : String(modelTurns)}t ${String(target)}x${String(solves)}${judged}`;
 }
 
@@ -182,11 +204,14 @@ function tallyOf(
   return `${numeral(scored.wins)}-${numeral(scored.losses)}-${numeral(scored.ties)}${p}`;
 }
 
-function heldOf(events: readonly LogEvent[], comparisons: ReturnType<typeof comparisonsOf>) {
-  const reads = starterReads(events);
+function heldOf(
+  events: readonly LogEvent[],
+  comparisons: ReturnType<typeof comparisonsOf>,
+  reads: ReturnType<typeof climbReportData>["reads"],
+) {
   const starter = starterIn(events);
   return {
-    after: summed(reads.map(({ origins }) => origins[ORIGINS[2]].whole)),
+    after: summed(reads.map(({ cohorts }) => cohorts["post-promotion"].whole)),
     compared: comparisons.filter(
       ({ report, old, fresh }) => report !== null && fresh !== old && fresh !== starter,
     ).length,
@@ -201,7 +226,7 @@ function validitySteps(events: readonly LogEvent[], comparisons: ReturnType<type
     const fresh = freshBy.get(session) ?? (isString(data.fresh) ? data.fresh : "");
     return {
       fresh,
-      reading: isString(data.reading) ? data.reading : null,
+      reading: asString(data.reading),
       valid: Array.isArray(valid?.old) ? { old: valid.old.map((each) => (isNumber(each) ? each : 0)) } : null,
       points: isNumber(points?.validity) ? { validity: points.validity } : null,
     };
@@ -215,7 +240,7 @@ function meters(): (name: string) => Meter {
     const found = held.get(name);
     if (found !== undefined) return found;
     models ??= backends(sweepOptions());
-    const meter = seatMeter(modelNamed(name));
+    const meter = sessionMeter(modelNamed(name));
     meter.catalogue(models);
     held.set(name, meter);
     return meter;
@@ -223,7 +248,7 @@ function meters(): (name: string) => Meter {
 }
 
 function repricedOf(events: readonly LogEvent[], meterOf: (name: string) => Meter) {
-  const asked = askedOf(events);
+  const asked = requestedModels(events);
   const opening = openingOf(events);
   const seats = { ...opening?.seats, solver: opening?.solver ?? null };
   let total = 0;
@@ -248,14 +273,91 @@ function repricedOf(events: readonly LogEvent[], meterOf: (name: string) => Mete
   return { repriced: total, unpriced: null };
 }
 
-function cutOf(logged: readonly LogEvent[], { until, age = Infinity }: Cut) {
+function maxAtOf(events: readonly LogEvent[]): string | null {
+  let maxMs = Number.NEGATIVE_INFINITY;
+  let maxAt: string | null = null;
+  for (const event of events) {
+    const ms = Date.parse(event.at);
+    if (!Number.isNaN(ms) && ms > maxMs) {
+      maxMs = ms;
+      maxAt = event.at;
+    }
+  }
+  return maxAt;
+}
+
+export function totalActiveHours(events: readonly LogEvent[]): number {
+  const maxAt = maxAtOf(events);
+  return maxAt === null ? 0 : activeClockOf(events)(maxAt);
+}
+
+function activePrefixOf(events: readonly LogEvent[], limitHours: number): LogEvent[] {
+  const clock = activeClockOf(events);
+  let end = 0;
+  for (const [index, event] of events.entries()) {
+    if (clock(event.at) <= limitHours + 1e-9) end = index + 1;
+    else break;
+  }
+  return events.slice(0, end);
+}
+
+function cutOf(logged: readonly LogEvent[], { until, age = Infinity, activeAge = Infinity }: Cut) {
   const now = until ?? Date.now();
   const seen = until === undefined ? logged : logged.filter(({ at }) => Date.parse(at) <= until);
   const aged = Date.parse(seen[0]?.at ?? "") + age * HOUR_MS;
-  const events = age === Infinity ? seen : seen.filter(({ at }) => Date.parse(at) <= aged);
+  const byAge = age === Infinity ? seen : seen.filter(({ at }) => Date.parse(at) <= aged);
+  const events = activeAge === Infinity ? byAge : activePrefixOf(byAge, activeAge);
   const end = events.at(-1)?.at;
-  const last = events.length < seen.length ? aged : end === undefined ? 0 : Date.parse(end);
+  const last =
+    activeAge === Infinity && events.length < seen.length ? aged : end === undefined ? 0 : Date.parse(end);
   return { events, last, moment: Math.min(now, aged) };
+}
+
+function harnessesOf(events: readonly LogEvent[]) {
+  const starter = starterIn(events);
+  const seen = new Set<string>();
+  let latest: string | null = null;
+  for (const { kind, data } of events) {
+    const raw =
+      kind === "build.checkpoint" || kind === "build.finished" || kind === "harness.promoted"
+        ? [data.harness]
+        : kind === "harness.version"
+          ? [data.version]
+          : kind === "comparison.started"
+            ? [data.fresh, data.old]
+            : [];
+    for (const digest of raw) {
+      if (isString(digest) && digest !== "" && digest !== starter) {
+        seen.add(digest);
+        latest = digest;
+      }
+    }
+  }
+  return { starterHarness: starter, checkpoints: seen.size, latestHarness: latest };
+}
+
+function saturationOf(events: readonly LogEvent[]) {
+  const reported = lastReports(events).map((r) => ({ pairs: pairsReported(events, r, "both") }));
+  if (reported.length === 0) return { saturated: 0, total: 0 };
+  const { totalSaturated, totalFirst } = firstComparisonSaturation(events, reported);
+  return { saturated: totalSaturated, total: totalFirst };
+}
+
+function firstReceiptOf(path: string) {
+  try {
+    return receipts(path)[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function solverInfoOf(events: readonly LogEvent[], opening: ReturnType<typeof openingOf>) {
+  const recorded = recordedSetting(events);
+  const effective = recorded?.solver ?? opening?.solver ?? null;
+  const solverFamily = effective === null ? "unknown" : (effective.model.split("/")[0] ?? "unknown");
+  const solverLabel =
+    effective === null ? null : `${effective.model.replace(/^claude\//u, "")}/${effective.effort}`;
+  return { solverFamily, solverLabel, hasSetting: recorded !== null && effective !== null };
 }
 
 function runOf(
@@ -266,14 +368,18 @@ function runOf(
   cut: Cut = {},
 ): Run | null {
   if (rehearsed(logged)) return null;
+  if (logged.length === 0 || openingOf(logged) === null) {
+    throw new Error(`${found.name}: empty log or missing campaign.opened`);
+  }
+  const fullActive = totalActiveHours(logged);
   const { events, last, moment } = cutOf(logged, cut);
   const stamp = (at: number) => {
     const raw = events[at]?.at;
     return raw === undefined ? undefined : Date.parse(raw);
   };
   const first = stamp(0) ?? 0;
-  const launch = receipts(found.path)[0];
-  const launched = launch === undefined ? first : Date.parse(launch.at);
+  const launch = firstReceiptOf(found.path);
+  const launched = (launch === null ? null : parseReceiptTimestamp(launch.at)) ?? first;
   const tag = tags.findLast(({ at }) => at <= launched);
   const clock = activeClockOf(events);
   const overload = overloadOf(events);
@@ -283,7 +389,8 @@ function runOf(
     Math.max(0, activeAt(to, from) - hours(overload(from, to)));
   const comparisons = comparisonsOf(events);
   const indexes = eventsOf(events, "harness.promoted").map(({ index }) => index);
-  const epochs = epochsOf(events);
+  const climb = climbReportData(events);
+  const { epochs, reads: starter } = climb;
   const promotions = indexes.map((at, nth): Promotion => {
     const built = epochs.find((epoch) => epoch.to === at);
     const opened = epochs.find((epoch) => epoch.from === at);
@@ -311,34 +418,61 @@ function runOf(
   const admissible = stamp(firstComparisonDelay(events)?.index ?? -1);
   const ended = endingOf(events);
   const noise = epochs[0]?.falsePromotion;
+  const { starterHarness, checkpoints, latestHarness } = harnessesOf(events);
+  const opening = openingOf(events);
+  const openEvent = eventsOf(logged, "campaign.opened")[0];
+  const originKey =
+    openEvent === undefined ? null : campaignOriginKey(openEvent.event.at, opening?.project ?? null);
+  const { solverFamily, solverLabel, hasSetting } = solverInfoOf(events, opening);
+  const reverts = eventsOf(events, "harness.reverted").length;
+  const retainedPromotions = promotionsOf(events, climb).length;
+  const saturation = saturationOf(events);
+  const logPath = canonicalPath(found.path);
+  const maxEventAt = maxAtOf(events);
+  const active =
+    cut.activeAge !== undefined && Number.isFinite(cut.activeAge)
+      ? Math.min(fullActive, cut.activeAge)
+      : Math.max(activeAt(last), maxEventAt === null ? 0 : clock(maxEventAt));
   return {
     name: found.name,
     host: found.archived ?? "here",
     release: tag === undefined ? `before ${tags[0]?.name ?? "the first release"}` : `after ${tag.name}`,
+    domain: domainOf(found.name),
+    openingProject: opening?.project ?? null,
+    originKey,
+    eventCount: logged.length,
     pack: packOf(found.name),
+    solverFamily,
+    solverLabel,
     setting: settingOf(events),
+    hasSetting,
+    seeded: existsSync(join(dirname(logPath), SEED_FILE)),
     cores: launch?.cores ?? null,
     ...machineOf(events),
     launched,
     last,
     elapsed: hours(last - first),
-    active: activeAt(last),
+    active,
     unloaded: unloadedAt(last),
     live: ended === null && moment - last < LIVE_MS,
     firstCompared: firstOf("comparison.started"),
     firstReported: firstOf("comparison.reported"),
     firstAdmissible: admissible === undefined ? null : hours(admissible - first),
     promotions,
+    retainedPromotions,
+    reverts,
     dollars: billedBetween(events, 0),
     ...(meterOf === null ? { repriced: null, unpriced: null } : repricedOf(events, meterOf)),
     ...validityOf(validitySteps(events, comparisons), events),
-    ...heldOf(events, comparisons),
+    ...heldOf(events, comparisons, starter),
     reads: epochs.filter(
       ({ nth, reverted, starter_tally }) => nth > 1 && reverted !== true && starter_tally !== null,
     ).length,
     confirmed: epochs.filter(
       ({ nth, reverted, confirmed }) => nth > 1 && reverted !== true && confirmed === true,
     ).length,
+    afterGains: starter.filter(({ confirmed, after }) => confirmed && after === "gain").length,
+    saturation,
     controls: noise?.controls ?? 0,
     aaSteps: noise?.errors ?? 0,
     aaValidityControls: noise?.byMeasure.validity.controls ?? 0,
@@ -347,11 +481,25 @@ function runOf(
     aaObjectiveSteps: noise?.byMeasure.objective.errors ?? 0,
     aaLevels: noise?.levels ?? [],
     ending: ended ?? "no ending",
+    logPath,
+    starterHarness,
+    checkpoints,
+    latestHarness,
+    promotedHarness: promotions.at(-1)?.harness ?? null,
   };
 }
 
+export function runFromEvents(
+  found: Found,
+  logged: readonly LogEvent[],
+  repo: string,
+  cut: Cut = {},
+): Run | null {
+  return runOf(found, logged, releasesOf(repo), null, cut);
+}
+
 export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full") {
-  const { home, names = [], has = [], holds = [], repo, until } = asked;
+  const { home, names = [], has = [], holds = [], repo, until, localOnly = false } = asked;
   const tags = releasesOf(repo);
   const meterOf = mode === "full" ? meters() : null;
   const skipped: string[] = [];
@@ -364,17 +512,22 @@ export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full")
     const key = `${found.path}\0${String(age)}`;
     const cached = cutCache.get(key);
     if (cached !== undefined) return cached;
-    const cut = runOf(found, read(found.path, CALLS), tags, meterOf, { until, age }) ?? run;
+    const cut = runOf(found, read(found.path), tags, meterOf, { until, age }) ?? run;
     cutCache.set(key, cut);
     return cut;
   };
   const match = names.length > 0 ? (name: string) => names.some((part) => name.includes(part)) : null;
-  for (const each of await campaignLogs(home, names, asked.since, match)) {
-    const parts = home === null ? [] : relative(home, each.path).split(sep);
-    const found = parts.length === 3 ? { ...each, archived: parts[0] ?? "here" } : each;
+  const discovered = await campaignLogs(home, names, asked.since, match, { localOnly, repo });
+  const seen = new Set<string>();
+  for (const entry of discovered) {
+    const path = canonicalPath(entry.path);
+    if (seen.has(path)) continue;
+    seen.add(path);
+    const parts = home === null ? [] : relative(canonicalPath(home), path).split(sep);
+    const found = parts.length === 3 ? { ...entry, path, archived: parts[0] ?? "here" } : { ...entry, path };
     if (has.length + holds.length > 0 && !ranWith(found.path, repo, { has, holds })) continue;
     try {
-      const run = runOf(found, read(found.path, CALLS), tags, meterOf, { until });
+      const run = runOf(found, read(found.path), tags, meterOf, { until });
       if (run === null) continue;
       runs.push(run);
       logOf.set(run, found);

@@ -129,7 +129,8 @@ export function fakeHosts() {
   };
   let nextDriver = 0;
   const run = (code: string, extra: Record<string, string> = {}) => {
-    const driver = join(root, `driver-${String(nextDriver++)}.ts`);
+    const driver = join(root, `driver-${String(nextDriver)}.ts`);
+    nextDriver += 1;
     writeFileSync(driver, code.replaceAll("REPOSITORY/", `${REPO}/`));
     const result = runSync([capturedExecPath, driver], { cwd: main, env: { ...env, ...extra } });
     return { code: result.exitCode, out: decodeOutput(result.stdout), err: decodeOutput(result.stderr) };
@@ -149,7 +150,8 @@ export function fakeHosts() {
     return { code, out, err };
   };
   const runAsync = (code: string, extra: Record<string, string> = {}) => {
-    const driver = join(root, `driver-${String(nextDriver++)}.ts`);
+    const driver = join(root, `driver-${String(nextDriver)}.ts`);
+    nextDriver += 1;
     writeFileSync(driver, code.replaceAll("REPOSITORY/", `${REPO}/`));
     return spawnAsync([capturedExecPath, driver], extra);
   };

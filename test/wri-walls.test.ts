@@ -1,10 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
+import { BEFORE_SUBMIT } from "../src/tools/answer.ts";
 import { catalogueText, lanesOf, ownersOf } from "../tools/wri/findings.ts";
-import { READERS, readerOutput, sourceOf } from "../tools/wri/derive.ts";
+import { readerOutput, READERS, sourceOf } from "../tools/wri/derive.ts";
 import type { Trigger } from "../tools/wri/folds.ts";
 import { type Campaign, lanePrompt, selected, sharedPrompt } from "../tools/wri/investigation.ts";
 import { overview } from "../tools/wri/read.ts";
@@ -43,13 +44,36 @@ const SECRETS: readonly [Secret, Secret] = [(tag) => `CANARY ${tag}`, (tag) => `
 async function derived(secret: (tag: string) => string, at: string) {
   const dir = join(base, at);
   mkdirSync(join(dir, "camp"), { recursive: true });
-  const log = join(dir, "camp", "log.jsonl");
-  writeFileSync(
-    log,
-    wriCampaign(secret)
-      .map((event) => `${JSON.stringify(event)}\n`)
-      .join(""),
+  for (const digest of ["hc", "hb"]) {
+    const binDir = join(dir, "camp", "states", digest, ".toolchain", "bin");
+    const hooksDir = join(dir, "camp", "states", digest, ".toolchain", "hooks");
+    const docsDir = join(dir, "camp", "states", digest, ".toolchain", "docs");
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(hooksDir, { recursive: true });
+    mkdirSync(docsDir, { recursive: true });
+    for (const name of ["solve.py", "unused-bin"]) {
+      const bin = join(binDir, name);
+      writeFileSync(bin, `#!/bin/sh\n# ${secret(`bin ${name}`)}\n`);
+      chmodSync(bin, 0o755);
+    }
+    const hook = join(hooksDir, "before_submit");
+    writeFileSync(hook, `#!/bin/sh\necho "${secret("hook script")}"\n`);
+    chmodSync(hook, 0o755);
+    writeFileSync(join(docsDir, "guide.md"), `${secret("doc body")}\n`);
+  }
+  const events = wriCampaign(secret).map((event) =>
+    event.kind === "solve.call" && event.data.tool === "submit"
+      ? {
+          ...event,
+          data: {
+            ...event.data,
+            text: `${BEFORE_SUBMIT.nudgePrefix} (check 1 of 2):\n${secret("hook feedback")}`,
+          },
+        }
+      : event,
   );
+  const log = join(dir, "camp", "log.jsonl");
+  writeFileSync(log, events.map((event) => `${JSON.stringify(event)}\n`).join(""));
   const out: Record<string, string> = {};
   for (const reader of READERS) {
     out[reader.name] = (await readerOutput(reader, sourceOf(log, REPO))).text.replaceAll(dir, "<dir>");
@@ -83,6 +107,8 @@ describe("the no-quote wall", () => {
   it("writes every derived file byte for byte alike, whatever the log's hidden values and texts", async () => {
     const [one, two] = [await derived(SECRETS[0], "one"), await derived(SECRETS[1], "two")];
     expect(Object.keys(one).length).toBeGreaterThan(20);
+    expect(one.calls).toContain("toolset:");
+    expect(one.calls).toContain("before_submit: present (nudged");
     expect(one.tasks).toContain("CANARY statement");
     expect(two.tasks).not.toEqual(one.tasks);
     expect(new Set(one.tasks?.match(/CANARY \w+/gu))).toEqual(new Set(["CANARY statement"]));

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { resetOf } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
-import { affords, flying } from "../src/campaign/opening.ts";
+import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
 import { append, type LogEvent, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
 import { mkdtempSync } from "../src/meta/filesystem.ts";
@@ -12,7 +12,7 @@ import type { Kept } from "../tools/campaign/campaign.ts";
 import { waitOut } from "../src/solver/run.ts";
 import { gated, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
 import type { Campaign, Seats } from "../tools/campaign/round.ts";
-import { EXAMPLE, seat as examinerSeat, sweep } from "./helpers/examiner-seat.ts";
+import { seat as examinerSeat, EXAMPLE, sweep } from "./helpers/examiner-seat.ts";
 import { anyOf, present } from "./helpers/matchers.ts";
 
 const NOW = new Date("2026-10-12T12:09:00Z");
@@ -44,14 +44,21 @@ function hostOf(
   return { ...host, slept: sleeps };
 }
 
-function gate(log: string, host: Host | undefined, loaded = false, concurrency = 4) {
+function gate(
+  log: string,
+  host: Host | undefined,
+  loaded = false,
+  concurrency = 4,
+  onSolve?: (count: number) => void,
+) {
   const calls: string[] = [];
   const seat: Seats = {
     builder: null,
     setting: "s",
     solve: async (task) => {
       calls.push(task.taskId);
-      return { solve: "s-1", ending: { outcome: "pass" } };
+      onSolve?.(calls.length);
+      return { solve: `s-${String(calls.length)}`, ending: { outcome: "pass" } };
     },
   };
   // SAFETY: the host reads only these solve limits; the scripted seat reads no campaign fields.
@@ -66,7 +73,7 @@ function gate(log: string, host: Host | undefined, loaded = false, concurrency =
 describe("shared solve slots", () => {
   it("holds the solves of two seatings within the condition's shared concurrency", async () => {
     const s = examinerSeat("write", []);
-    const log = s.log;
+    const { log } = s;
     const release = Promise.withResolvers<void>();
     const ready = Promise.withResolvers<void>();
     let running = 0;
@@ -196,7 +203,9 @@ describe("load and reserve admission", () => {
     const host = hostOf(
       () => 0,
       4,
-      (count) => count === 3 && kill.abort(reason),
+      (count) => {
+        if (count === 3) kill.abort(reason);
+      },
     );
     const held = gate(log, host);
     await expect(flying(log, () => held.solve(TASK, HARNESS, kill.signal))).rejects.toBe(reason);
@@ -382,6 +391,23 @@ describe("shared solve reserve", () => {
       expect([affords(log, 1), affords(log, 2)]).toEqual([true, false]);
     });
     expect(affords(log, 2)).toBe(true);
+  });
+
+  it("refuses a queued solve once balance drops below reserve with zero solves in flight", async () => {
+    const log = logIn("reserve-exhausted");
+    append(log, "campaign.opened", { budget: { dollars: 2, reserve: 1 } });
+    const held = gate(
+      log,
+      hostOf(() => 0, 4),
+      true,
+      1,
+      (n) => {
+        append(log, "solve.finished", { solve: `s-${String(n)}`, billed: 1.5, ending: { outcome: "pass" } });
+      },
+    );
+    await held.solve(TASK, HARNESS, undefined);
+    await expect(held.solve(TASK, HARNESS, undefined)).rejects.toBeInstanceOf(BudgetExhausted);
+    expect(held.calls).toHaveLength(1);
   });
 });
 

@@ -1,6 +1,6 @@
 # Which rules fix, and which only report
 
-Every `ana` and `anti-slop` rule gates at `error`. **Four carry an autofixer; the rest intentionally report without fixing.**
+Every `ana` and `anti-slop` rule gates at `error`. **Five carry an autofixer; the rest intentionally report without fixing.**
 
 ## Criteria for an autofixer
 
@@ -10,13 +10,14 @@ A fixer must satisfy all four conditions:
 3. **Matches established repository idiom**: verified empirically on the tree.
 4. **Preserves the prompt for real repair**: never silence a rule while leaving the underlying smell unaddressed.
 
-## The four rules that fix
+## The five rules that fix
 
 | Rule | Automated edit | Why mechanical |
 | --- | --- | --- |
 | `no-hand-rolled-error-render` | routes through `errorMessage` / `asError` | single existing owners |
+| `no-hand-rolled-json-narrow` | `isString`/`isNumber`/`isRecord` null ternary → `asString`/`asNumber`/`asRecord` | single existing owners for `JsonValue`/`unknown` narrowing |
 | `prefer-subpath-import` | relative climb → `#src/...` alias | resolved directly from `package.json` |
-| `require-captured-json-runtime` | imports and calls `capturedJsonParse` | single owner and name |
+| `require-captured-json-runtime` | imports and calls `capturedJsonParse` / `capturedJsonStringify` | single owner and name |
 | `require-meta-runtime-import` | redirects 7 `node:` builtins to `src/meta` | one-to-one wrappers only |
 
 ## Report-only rules (context unavailable per file)
@@ -24,7 +25,7 @@ A fixer must satisfy all four conditions:
 Each states `no fix` in its source (`test/lint-registry.test.ts` enforces this):
 
 - **Type design (6)**: `no-unproven-unknown-parameter`, `no-unknown-returns`, `no-unknown-type-aliases`, `no-unsafe-dictionary-type`, `no-runtime-typeof`, `require-safety-comment-for-type-assertion`.
-- **Structural & boundary invariants (9)**: `no-comments`, `no-side-effect-in-predicate`, `no-hand-rolled-sleep`, `no-hand-read-argv`, `no-react-effect`, `no-lifetime-outside-owner`, `no-module-mocking`, `no-object-parameters`, `no-inline-slop-answer`.
+- **Structural & boundary invariants (11)**: `no-comments`, `no-focused-or-skipped-test`, `no-math-random`, `no-side-effect-in-predicate`, `no-hand-rolled-sleep`, `no-hand-read-argv`, `no-react-effect`, `no-lifetime-outside-owner`, `no-module-mocking`, `no-object-parameters`, `no-inline-slop-answer`.
 - **Semantic ambiguity (2)**: `no-transposed-argument`, `no-hand-spelled-git`.
 
 ## Fixable findings cannot use the ledger

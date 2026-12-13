@@ -1,3 +1,6 @@
+import { type Static, Type } from "typebox";
+import { Value } from "typebox/value";
+import { antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -5,18 +8,19 @@ import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
 import { type Bench, benchesOf, shellOn, shellPath } from "./host-config.ts";
-import { CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
+import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
 import { archived, HERE, isCampaign, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
 
-export interface Window {
+interface Window {
   readonly pct: number | null;
   readonly resetsAt: string | null;
   readonly status?: string;
@@ -35,7 +39,7 @@ export type Env = Readonly<Record<string, string | undefined>>;
 type Closures = Readonly<Record<string, { readonly at: number; readonly until: number }>>;
 
 export const TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
-export const NUMBERED = new RegExp(`^${TOKEN}(\\d+)$`);
+export const NUMBERED = new RegExp(`^${TOKEN}(\\d+)$`, "u");
 const PLAIN = "";
 const BASE = "https://api.anthropic.com";
 const BETA = "oauth-2025-04-20";
@@ -50,11 +54,50 @@ const NOTED = [
   ["seven_day_oauth_apps", "oauth apps"],
   ["seven_day_routines", "routines"],
 ] as const;
-const SUBS: Readonly<Record<"claude" | "codex", Readonly<Record<string, string>>>> = {
+const SUBS: Readonly<Record<"claude" | "codex" | "antigravity", Readonly<Record<string, string>>>> = {
   claude: { max: "1", ultra: "2" },
   codex: { pro100: "2", pro200: "4" },
+  antigravity: { pro: "1", ultra: "2" },
 };
+const HOST_PAYERS: ReadonlySet<string> = new Set([CODEX, ANTIGRAVITY]);
 const FLAG = { type: "boolean", default: false } as const;
+const LOGIN_MAP = Type.Record(
+  Type.String(),
+  Type.Object(
+    {
+      sub: Type.Optional(Type.String()),
+      runs: Type.Optional(Type.Integer({ minimum: 0 })),
+      account: Type.Optional(Type.String()),
+    },
+    { additionalProperties: false },
+  ),
+);
+const LOGIN_DOC = Type.Object(
+  { active: LOGIN_MAP, inactive: Type.Optional(LOGIN_MAP) },
+  { additionalProperties: false },
+);
+const loginId = (k: string): string | null =>
+  /^(?:claude)?(\d+)$/iu.exec(k.trim())?.[1] ??
+  (HOST_PAYERS.has(k.trim().toLowerCase()) ? k.trim().toLowerCase() : null);
+
+function loginTable(env: Env) {
+  const raw = env.ANA_LOGINS?.trim();
+  if (raw === undefined || !raw.startsWith("{")) return null;
+  const doc = capturedJsonParse(raw);
+  if (!Value.Check(LOGIN_DOC, doc)) throw new Error("invalid ANA_LOGINS JSON (.env.runs.example)");
+  const map = new Map<string, Static<typeof LOGIN_MAP>[string] & { readonly on: boolean }>();
+  for (const [on, group] of [
+    [true, doc.active],
+    [false, doc.inactive ?? {}],
+  ] as const) {
+    for (const [k, v] of Object.entries(group)) {
+      const id = loginId(k);
+      if (id === null || map.has(id)) throw new Error(`invalid ANA_LOGINS key: ${k}`);
+      map.set(id, { ...v, on });
+    }
+  }
+  return map;
+}
 
 const loginsIn = (env: Env): string[] =>
   Object.entries(env)
@@ -70,10 +113,15 @@ export function noLogin(env: Env, allowed: readonly string[]): string | null {
   return `no login here: set ${keys} in the process environment, or in a file named with bun --env-file=<file>`;
 }
 
-export const allowedLogins = (env: Env): string[] =>
-  env.ANA_LOGINS?.split(",")
-    .map((l) => l.trim())
-    .filter((l) => l !== "") ?? loginsIn(env);
+export const allowedLogins = (env: Env): string[] => {
+  const table = loginTable(env);
+  if (table !== null) return [...table].flatMap(([k, v]) => (v.on && !HOST_PAYERS.has(k) ? [k] : []));
+  return (
+    env.ANA_LOGINS?.split(",")
+      .map((l) => l.trim())
+      .filter((l) => l !== "") ?? loginsIn(env)
+  );
+};
 
 export const plainOnly = (env: Env): boolean => allowedLogins(env).length === 0 && hasText(env[TOKEN]);
 
@@ -102,23 +150,26 @@ const valueOf = (list: string | undefined, login: string): string | undefined =>
     .find(([who]) => who === login)?.[1];
 
 function subOf(env: Env, login: string): { readonly sub: string; readonly runs: string } | null {
-  const offered = SUBS[login === CODEX ? "codex" : "claude"];
-  const sub = valueOf(env.ANA_LOGIN_SUBS, login);
+  const offered = SUBS[login === CODEX ? "codex" : login === ANTIGRAVITY ? "antigravity" : "claude"];
+  const sub = loginTable(env)?.get(login)?.sub ?? valueOf(env.ANA_LOGIN_SUBS, login);
   const runs = sub !== undefined && Object.hasOwn(offered, sub) ? offered[sub] : undefined;
   return sub === undefined || runs === undefined ? null : { sub, runs };
 }
 
 export function capOf(env: Env, login: string): string | null {
   const entries = (env.ANA_LOGIN_RUNS ?? "").split(",").map((e) => e.trim().split(":"));
-  const own = entries.find(([w, m]) => w === login && m !== undefined)?.[1] ?? subOf(env, login)?.runs;
-  if (login === CODEX) return own ?? "1";
+  const own =
+    loginTable(env)?.get(login)?.runs?.toString() ??
+    entries.find(([w, m]) => w === login && m !== undefined)?.[1] ??
+    subOf(env, login)?.runs;
+  if (HOST_PAYERS.has(login)) return own ?? "1";
   return own ?? entries.find(([m, r]) => m !== "" && r === undefined)?.[0] ?? null;
 }
 
 export const atCap = (env: Env, allowed: readonly string[], live: readonly Live[]): Set<string> =>
   new Set(
     allowed.filter((login) => {
-      const cap = login === CODEX ? null : capOf(env, login);
+      const cap = HOST_PAYERS.has(login) ? null : capOf(env, login);
       return cap !== null && live.filter((run) => run.login === login).length >= Number(cap);
     }),
   );
@@ -129,11 +180,11 @@ export function fullOn(
   host: string,
   live: readonly Live[],
 ): string | null {
-  if (payer !== CODEX) return null;
-  const cap = capOf(env, CODEX);
-  const on = live.filter((run) => run.host === host && run.login === CODEX).length;
+  if (payer === undefined || !HOST_PAYERS.has(payer)) return null;
+  const cap = capOf(env, payer);
+  const on = live.filter((run) => run.host === host && run.login === payer).length;
   return on >= Number(cap ?? 1)
-    ? `${host} carries ${String(on)} live ${CODEX} run(s), at most ${cap ?? "1"} per host (ANA_LOGIN_RUNS): pass another --host or omit it`
+    ? `${host} carries ${String(on)} live ${payer} run(s), at most ${cap ?? "1"} per host (ANA_LOGIN_RUNS): pass another --host or omit it`
     : null;
 }
 
@@ -168,8 +219,8 @@ export async function roomToStart(
 const windowOf = (value: JsonValue | undefined): Window => {
   const w = asRecord(value);
   return {
-    pct: isNumber(w?.utilization) ? w.utilization : null,
-    resetsAt: isString(w?.resets_at) ? w.resets_at : null,
+    pct: asNumber(w?.utilization),
+    resetsAt: asString(w?.resets_at),
   };
 };
 
@@ -183,7 +234,7 @@ function oauthNotes(body: JsonObject): string[] {
     const model = asRecord(asRecord(limit?.scope)?.model)?.display_name;
     if (isString(model) && isNumber(limit?.percent)) {
       const group = [limit.group, limit.kind].find(isString) ?? "";
-      notes.push(`${model} ${group} ${String(Math.round(limit.percent))}%`.replaceAll(/\s+/g, " "));
+      notes.push(`${model} ${group} ${String(Math.round(limit.percent))}%`.replaceAll(/\s+/gu, " "));
     }
   }
   const extra = asRecord(body.extra_usage);
@@ -213,7 +264,7 @@ async function viaOAuthUsage(token: string, agent: string): Promise<Read | { rea
     };
   }
   if (!res.ok) {
-    const code = /"error_code":"([^"]+)"/.exec(await res.text())?.[1];
+    const code = /"error_code":"([^"]+)"/u.exec(await res.text())?.[1];
     return { error: `OAuth error: HTTP ${String(res.status)}${code === undefined ? "" : ` – ${code}`}` };
   }
   const body = asRecord(capturedJsonParse(await res.text())) ?? {};
@@ -254,23 +305,15 @@ async function viaRateLimitHeaders(token: string, agent: string): Promise<Read |
     const w: Window = {
       pct: used === null ? null : Number(used) * 100,
       resetsAt:
-        reset === null ? null : /^\d+$/.test(reset) ? new Date(Number(reset) * 1000).toISOString() : reset,
+        reset === null ? null : /^\d+$/u.test(reset) ? new Date(Number(reset) * 1000).toISOString() : reset,
     };
     return status === null ? w : { ...w, status };
   };
-  const [overage, why, claim] = [
-    header("overage-status"),
-    header("overage-disabled-reason"),
-    header("representative-claim"),
-  ];
   return {
     via: "ratelimit-headers",
     fiveHour: win("5h"),
     sevenDay: win("7d"),
-    notes: [
-      ...(overage === null ? [] : [`overage ${overage}${why === null ? "" : ` (${why})`}`]),
-      ...(claim === null ? [] : [`binding ${claim}`]),
-    ],
+    notes: [],
   };
 }
 
@@ -285,7 +328,7 @@ function planned(reading: Reading, env: Env): Reading {
 }
 
 export async function readLogins(wanted: readonly string[], env: Env): Promise<Reading[]> {
-  const version = zeroExitText(runSync(["claude", "--version"], { timeout: VERSION_MS }))?.split(/\s+/)[0];
+  const version = zeroExitText(runSync(["claude", "--version"], { timeout: VERSION_MS }))?.split(/\s+/u)[0];
   const agent = `claude-code/${textOr(version, "2.1.0")}`;
   return Promise.all(
     wanted.map(async (login): Promise<Reading> => {
@@ -384,7 +427,10 @@ export async function liveEverywhere(): Promise<{ live: Live[]; unasked: string[
   };
 }
 
-export function asGathered({ live, unasked }: { live: Live[]; unasked: string[] }, copies = archived()) {
+export function asGathered(
+  { live, unasked }: { live: Live[]; unasked: string[] },
+  copies = archived(),
+): { live: Live[]; unasked: string[] } {
   const gathered = unasked.map((host) => ({
     host,
     own: copies.filter((run) => run.archived === host && isCampaign(run)),
@@ -400,19 +446,31 @@ function activeLines(
   allowed: readonly string[],
   unasked: readonly string[],
   env: Env,
+  inactiveHint = "",
 ): string[] {
-  const named = [...new Set([...allowed, CODEX, ...live.flatMap(({ login }) => login ?? [])])];
+  const table = loginTable(env);
+  const payers =
+    table === null ? [CODEX] : [...table].flatMap(([k, v]) => (v.on && HOST_PAYERS.has(k) ? [k] : []));
+  const liveIds = new Set(live.flatMap(({ login }) => login ?? []));
+  const named = [...new Set([...allowed, ...payers, ...liveIds])];
   const lines = [...named, null].flatMap((login) => {
     const on = live.filter((run) => run.login === login).map(({ name, host }) => `${name} (${host})`);
     if (login === null && on.length === 0) return [];
-    const head = login === null ? "no login" : login === CODEX ? CODEX : `login ${login}`;
+    const hostPayer = login !== null && HOST_PAYERS.has(login);
+    const head = login === null ? "no login" : hostPayer ? login : `login ${login}`;
     const [cap, sub] = login === null ? [null, null] : [capOf(env, login), subOf(env, login)];
-    const of = cap === null || login === CODEX ? "" : `/${cap}`;
-    const most = login === CODEX ? `, at most ${String(cap)} per host` : "";
+    const of = cap === null || hostPayer ? "" : `/${cap}`;
+    const most = hostPayer ? `, at most ${String(cap)} per host` : "";
     return [
       `${head.padEnd(10)}${String(on.length)}${of} live${most}${sub === null ? "" : ` (${sub.sub})`}${on.length === 0 ? "" : `: ${on.join(", ")}`}`,
     ];
   });
+  const off = [...(table ?? [])].flatMap(([id, r]) =>
+    r.on || liveIds.has(id)
+      ? []
+      : [`${HOST_PAYERS.has(id) ? id : `claude${id}`}${hasText(r.account) ? ` (${r.account})` : ""}`],
+  );
+  if (off.length > 0 && inactiveHint !== "hide") lines.push(`inactive  ${off.join(", ")}${inactiveHint}`);
   return unasked.length === 0 ? lines : [...lines, uncounted(unasked)];
 }
 
@@ -422,7 +480,7 @@ const sittingOf = ({ name, host, sitting }: Bench): string =>
 export async function active(args: readonly string[]): Promise<void> {
   const { values } = parseArgs({
     args: [...args],
-    options: { here: FLAG, login: { type: "string" }, codex: FLAG },
+    options: { here: FLAG, login: { type: "string" }, codex: FLAG, antigravity: FLAG },
   });
   const { env } = runtimeProcess;
   if (values.here) {
@@ -430,9 +488,11 @@ export async function active(args: readonly string[]): Promise<void> {
       capturedJsonStringify(
         values.codex
           ? codexAuthStatus()
-          : values.login === undefined
-            ? liveHere()
-            : loginsIn(env).includes(values.login),
+          : values.antigravity
+            ? antigravityAuthStatus()
+            : values.login === undefined
+              ? liveHere()
+              : loginsIn(env).includes(values.login),
       ),
     );
     return;
@@ -454,13 +514,15 @@ function formatReading(
   on: number,
   now: number,
 ): string {
+  const row = loginTable(env)?.get(reading.login);
   const [sub, cap, account] = [
     subOf(env, reading.login),
     capOf(env, reading.login),
-    valueOf(env.ANA_LOGIN_ACCOUNTS, reading.login),
+    row?.account ?? valueOf(env.ANA_LOGIN_ACCOUNTS, reading.login),
   ];
   const own = `${reading.login === PLAIN ? `plain ${TOKEN}` : `login ${reading.login}`}${account === undefined ? "" : ` (${account})`}`;
-  const head = `${own}${sub === null ? "" : ` · ${sub.sub}`}${stateWords(reading, allowed, clock)} · ${String(on)}${cap === null ? "" : `/${cap}`} active${reading.plain && reading.login !== PLAIN ? `  (= plain ${TOKEN})` : ""}`;
+  const state = `${stateWords(reading, row?.on === false ? [reading.login] : allowed, clock)}${row?.on === false ? " · inactive" : ""}`;
+  const head = `${own}${sub === null ? "" : ` · ${sub.sub}`}${state} · ${String(on)}${cap === null ? "" : `/${cap}`} active${reading.plain && reading.login !== PLAIN ? `  (= plain ${TOKEN})` : ""}`;
   if ("error" in reading) return `${head}\n  ${reading.error}`;
   return `${head}${reading.fiveHour === null ? "" : `\n  5h    ${shown(reading.fiveHour, FIVE_HOURS, now)}`}\n  week  ${shown(reading.sevenDay, 7 * 1440, now)}${reading.notes.length > 0 ? `\n  ${reading.notes.join(" · ")}` : ""}`;
 }
@@ -469,18 +531,24 @@ export async function logins(args: readonly string[], readUsage = readLogins): P
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
-    options: { json: FLAG, open: FLAG, closed: FLAG },
+    options: { json: FLAG, open: FLAG, closed: FLAG, all: FLAG },
   });
   const { env } = runtimeProcess;
+  const table = loginTable(env);
   const numbered = loginsIn(env);
-  const held = numbered.length === 0 && plainOnly(env) ? [PLAIN] : numbered;
-  if (held.length === 0) {
+  const held =
+    table !== null
+      ? [...table].flatMap(([k, v]) => ((values.all || v.on) && !HOST_PAYERS.has(k) ? [k] : []))
+      : numbered.length === 0 && plainOnly(env)
+        ? [PLAIN]
+        : numbered;
+  if (held.length === 0 && table === null) {
     throw new Error(
       `neither ${TOKEN} nor ${TOKEN}<N> is set: add ${TOKEN} to .env (\`bun run setup --token\`) or pass bun --env-file=<file>`,
     );
   }
   const [readings, counted] = await Promise.all([
-    readUsage(positionals.length > 0 ? positionals : held, env),
+    readUsage(positionals.length > 0 ? positionals.map((p) => loginId(p) ?? p) : held, env),
     values.json ? null : liveEverywhere(),
   ]);
   const now = Date.now();
@@ -500,22 +568,23 @@ export async function logins(args: readonly string[], readUsage = readLogins): P
     const on = held.reduce((s, l) => s + onEach(l), 0);
     console.log(`subs  ${kinds.join(", ")}: ${String(on)}/${String(most)} live runs across the logins`);
   }
-  console.log(
-    activeLines(
-      counted.live.filter((r) => r.login === CODEX),
-      [CODEX],
-      counted.unasked,
-      env,
-    ).join("\n"),
+  const tail = activeLines(
+    counted.live.filter((r) => r.login !== null && HOST_PAYERS.has(r.login)),
+    [],
+    counted.unasked,
+    env,
+    values.all || positionals.length > 0 ? "hide" : "  (--all to read)",
   );
+  if (tail.length > 0) console.log(tail.join("\n"));
 }
 
-export const resetOf = (iso: string | null): number | null => {
+function resetOf(iso: string | null): number | null {
   const at = iso === null ? Number.NaN : new Date(iso).getTime();
   return Number.isNaN(at) ? null : at;
-};
-export const windowOpen = (w: Window): boolean =>
-  (w.status ?? "allowed").startsWith("allowed") && (w.pct ?? 0) < 100;
+}
+function windowOpen(w: Window): boolean {
+  return (w.status ?? "allowed").startsWith("allowed") && (w.pct ?? 0) < 100;
+}
 
 export function closedOf(reading: Reading): { until: number | null } | null {
   if ("error" in reading) return null;
@@ -525,13 +594,14 @@ export function closedOf(reading: Reading): { until: number | null } | null {
   return { until: resets.includes(null) ? null : Math.max(...resets.flatMap((at) => at ?? [])) };
 }
 
-export const listedBy = (
+function listedBy(
   readings: readonly Reading[],
   { open, closed }: { readonly open: boolean; readonly closed: boolean },
-): readonly Reading[] =>
-  !open && !closed
+): readonly Reading[] {
+  return !open && !closed
     ? readings
     : readings.filter((r) => !("error" in r) && (closedOf(r) === null ? open : closed));
+}
 
 export function stateWords(
   reading: Reading,
@@ -545,21 +615,22 @@ export function stateWords(
   return ` · ${state}${allowed.includes(reading.login) ? "" : " · not in the pool"}`;
 }
 
-export const notClosed = (wanted: readonly string[], kept: Closures, now: number): string[] =>
-  wanted.filter((login) => {
+export function notClosed(wanted: readonly string[], kept: Closures, now: number): string[] {
+  return wanted.filter((login) => {
     const c = kept[login];
     return c === undefined || now - c.at >= CLOSED_CACHE_MS || c.until <= now;
   });
+}
 
 export function noted(kept: Closures, readings: readonly Reading[], now: number): Closures {
-  const next = { ...kept };
+  const next = new Map(Object.entries(kept));
   for (const r of readings) {
     if ("error" in r) continue;
     const until = closedOf(r)?.until ?? null;
-    if (until === null) delete next[r.login];
-    else next[r.login] = { at: now, until };
+    if (until === null) next.delete(r.login);
+    else next.set(r.login, { at: now, until });
   }
-  return Object.fromEntries(Object.entries(next).filter(([, { until }]) => until > now));
+  return Object.fromEntries([...next].filter(([, { until }]) => until > now));
 }
 
 const closuresFile = (): string => join(mainTree(runtimeProcess.cwd()), ".ana", "logins-closed.json");
@@ -582,12 +653,15 @@ export function closures(file = closuresFile()): Closures {
   }
 }
 
-export const noteReadings = (readings: readonly Reading[], now = Date.now(), file = closuresFile()): void =>
-  remember(file, capturedJsonStringify(noted(closures(file), readings, now)));
+export function noteReadings(readings: readonly Reading[], now = Date.now(), file = closuresFile()): void {
+  return remember(file, capturedJsonStringify(noted(closures(file), readings, now)));
+}
 
-export const spanOf = (mins: number): string =>
-  mins >= 1440
+function spanOf(mins: number): string {
+  return mins >= 1440
     ? `${String(Math.floor(mins / 1440))}d${String(Math.floor((mins % 1440) / 60))}h`
     : `${String(Math.floor(mins / 60))}h${String(mins % 60).padStart(2, "0")}m`;
-export const clock = (at: number): string =>
-  new Date(at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+}
+export function clock(at: number): string {
+  return new Date(at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+}

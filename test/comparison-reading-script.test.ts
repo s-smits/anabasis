@@ -152,4 +152,47 @@ describe("what the next comparison would score", () => {
     expect(lines.find((line) => line.startsWith("admission "))).toContain("refused held-short");
     for (const canary of [HIDDEN, "task-", "v-"]) expect(lines.join("\n")).not.toContain(canary);
   });
+
+  it("threads --test sign through size.ts and surfaces test=sign + screened in reading.ts", () => {
+    const sizeScript = join(import.meta.dir, "..", ".claude/skills/comparison-reading/scripts/size.ts");
+    const readingScript = join(import.meta.dir, "..", ".claude/skills/comparison-reading/scripts/reading.ts");
+    const scoresArg = "1000,1000,1000,1000,1000,1000,-100,-100";
+    const wilcoxon = runSync([capturedExecPath, sizeScript, "--scores", scoresArg]);
+    const sign = runSync([capturedExecPath, sizeScript, "--test", "sign", "--scores", scoresArg]);
+    expect([wilcoxon.exitCode, sign.exitCode]).toEqual([0, 0]);
+    expect(decodeOutput(wilcoxon.stdout)).toContain("(wilcoxon):");
+    expect(decodeOutput(wilcoxon.stdout)).toContain("clears 0.02");
+    expect(decodeOutput(sign.stdout)).toContain("(sign):");
+    expect(decodeOutput(sign.stdout)).toContain("does not clear 0.02");
+
+    const dir = mkdtempSync(join(tmpdir(), "reading-sign-"));
+    const diffs = [1000, 1000, 1000, 1000, 1000, 1000, -100, -100];
+    const events: LogEvent[] = [
+      {
+        at: AT,
+        kind: "comparison.started",
+        data: { session: "g-1", old: STARTER, fresh: NEW, test: "sign" },
+      },
+      {
+        at: AT,
+        kind: "comparison.reported",
+        data: {
+          session: "g-1",
+          old: STARTER,
+          fresh: NEW,
+          level: 0.02,
+          reading: "no-step",
+          screened: true,
+          noise: null,
+          scored: { wins: 6, losses: 2, ties: 0, p: 0.1445, differences: diffs },
+        },
+      },
+    ];
+    writeFileSync(join(dir, LOG_FILE), `${events.map((e) => capturedJsonStringify(e)).join("\n")}\n`);
+    const ran = runSync([capturedExecPath, readingScript, dir]);
+    expect(ran.exitCode).toBe(0);
+    const out = decodeOutput(ran.stdout);
+    expect(out).toContain("test=sign, screened after stage 1");
+    expect(out).not.toContain("re-read under");
+  });
 });

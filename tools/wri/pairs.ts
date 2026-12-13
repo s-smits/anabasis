@@ -1,19 +1,21 @@
+import { executedTasks } from "#src/campaign/comparison.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
 import { manifestOf } from "#src/kernel/answer-files.ts";
 import {
-  carriedBy,
+  decidedBy,
   differenceOf,
-  gainOver,
-  GAP_FLOOR,
   isSignificant,
+  objectiveScoreDelta,
   type Paired,
   pointsOf,
   scoresIn,
   spreadApart,
+  type StepTest,
+  stepTestIn,
   testOf,
+  TIE_TOLERANCE,
   unsolved,
   wholePoints,
-  wilcoxonP,
 } from "#src/kernel/compare.ts";
 import { familiesOf, OPENING, proposalsOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -21,16 +23,17 @@ import {
   lastReports,
   pairsReported,
   poolOf,
-  type Reported,
+  releasedFamiliesOf,
   startedComparisons,
 } from "#src/kernel/reports.ts";
+import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ended, type Judged, passed, type Ran, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
-import { taskSets } from "#src/kernel/task.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { median } from "#src/meta/tally.ts";
-import { indexOf } from "./folds.ts";
+import { indexOf, strings } from "./folds.ts";
 import { formatPValue, formatTestSummary, spareOf, testedOf } from "./promotion.ts";
 
 export interface SideGap {
@@ -47,12 +50,14 @@ type Grain = { readonly largest: number; readonly of: number } | null;
 interface PairCtx {
   readonly session: string;
   readonly read: "candidate" | "starter";
+  readonly method: StepTest;
   readonly retained: ReadonlySet<string>;
   readonly writers: ReadonlyMap<string, { readonly session: string; readonly family: string }>;
   readonly ran: ReadonlyMap<string, Counted>;
   readonly byTask: ReadonlyMap<string, readonly Counted[]>;
   readonly stored: ReadonlyMap<string, number>;
   readonly aa: ReadonlyMap<string, Paired>;
+  readonly noiseOmitted: boolean;
   readonly self: ReadonlyMap<string, Paired>;
   readonly bests: ReadonlyMap<string, number>;
 }
@@ -72,7 +77,6 @@ const MEASURES: readonly (readonly [string, (p: Paired) => number])[] = [
   ["objective alone", (p) => wholePoints(pointsOf(p).objective)],
 ];
 
-const versionsIn = (v: JsonValue | undefined): string[] => (Array.isArray(v) ? v.filter(isString) : []);
 const measuresOf = (p: Paired): (number | null)[] =>
   p.objective === undefined ? [] : [...p.objective.old, ...p.objective.fresh];
 const flipped = (valid: readonly boolean[]) => valid.includes(true) && valid.includes(false);
@@ -169,6 +173,7 @@ const placeOf = (ctx: PairCtx, part: string, task: string) => [
 ];
 
 function againstNoise(ctx: PairCtx, p: Paired): "inside" | "level" | "outside" | "none" | null {
+  if (ctx.noiseOmitted) return null;
   const [win, aa] = [differenceOf(p), ctx.aa.get(p.task)];
   if (win <= 0) {
     return null;
@@ -181,7 +186,7 @@ function againstNoise(ctx: PairCtx, p: Paired): "inside" | "level" | "outside" |
 }
 
 function storedOf(data: JsonObject): Map<string, number> {
-  const versions = versionsIn(data.versions);
+  const versions = strings(data.versions);
   const scores = scoresIn(asRecord(data.noise) ?? {});
   return scores.length === versions.length && scores.length > 0
     ? new Map(versions.map((v, i) => [v, scores[i] ?? 0]))
@@ -203,7 +208,7 @@ export function sideGap(
     const best = bests.get(task);
     let entry: number | null = null;
     if (best !== undefined && objective?.scale === "unit") {
-      entry = median(measures.map((m) => 1 + gainOver(objective, best, m)));
+      entry = median(measures.map((m) => 1 + objectiveScoreDelta(objective, best, m)));
     } else if (best !== undefined && best > 0) {
       entry = median(
         measures.filter((m) => m > 0).map((m) => (objective?.direction === "lower" ? m / best : best / m)),
@@ -217,7 +222,7 @@ export function sideGap(
   }
   return {
     ratio: median(ratios),
-    atBest: ratios.filter((r) => r <= 1 + GAP_FLOOR).length,
+    atBest: ratios.filter((r) => r <= 1 + TIE_TOLERANCE).length,
     read: ratios.length,
     unread,
   };
@@ -229,7 +234,7 @@ function judgeBiasIndex(events: readonly LogEvent[]) {
     isNumber(d.judge) && isNumber(d.holistic) && isString(d.solve) && isString(d.old)
       ? [
           {
-            comparison: isString(d.comparison) ? d.comparison : null,
+            comparison: asString(d.comparison),
             solve: d.solve,
             old: d.old,
             score: (d.judge + d.holistic) / 2,
@@ -350,9 +355,11 @@ function pairSummaryLines(
         const diffs = some.map(differenceOf);
         const cnt = (s: number) => String(diffs.filter((d) => Math.sign(d) === s).length);
         const net = diffs.reduce((a, b) => a + b, 0);
-        const out = some.filter((p) => againstNoise(ctx, p) === "outside").length;
+        const out = ctx.noiseOmitted
+          ? "omitted"
+          : `${String(some.filter((p) => againstNoise(ctx, p) === "outside").length)} outside`;
         const ret = some.filter(({ task }) => ctx.retained.has(task)).length;
-        return `${k} ${cnt(1)}-${cnt(-1)}-${cnt(0)}, diff ${net > 0 ? "+" : ""}${String(net)}, ${String(out)} outside${ret === 0 ? "" : `, ${String(ret)} retained`}`;
+        return `${k} ${cnt(1)}-${cnt(-1)}-${cnt(0)}, diff ${net > 0 ? "+" : ""}${String(net)}, ${out}${ret === 0 ? "" : `, ${String(ret)} retained`}`;
       })
       .join("; ")}`;
   const [largest = 0, ...rest] = pairs.map((p) => Math.abs(differenceOf(p))).toSorted((a, b) => b - a);
@@ -377,24 +384,38 @@ function pairSummaryLines(
     pairs.length === 0 || pairs.some(({ old, fresh }) => old.length < 2 || fresh.length < 2)
       ? "solve halves: not split, fewer than two rollouts per arm"
       : `solve halves (descriptive only): first rollouts ${(() => {
-          const t = testOf(pairs.map((p) => differenceOf(pairingOf(p, 0, 0))));
+          const t = testOf(
+            pairs.map((p) => differenceOf(pairingOf(p, 0, 0))),
+            ctx.method,
+          );
           return `${String(t.wins)}-${String(t.losses)}-${String(t.ties)} p ${t.p.toFixed(4)}`;
         })()}, second rollouts ${(() => {
-          const t = testOf(pairs.map((p) => differenceOf(pairingOf(p, 1, 1))));
+          const t = testOf(
+            pairs.map((p) => differenceOf(pairingOf(p, 1, 1))),
+            ctx.method,
+          );
           return `${String(t.wins)}-${String(t.losses)}-${String(t.ties)} p ${t.p.toFixed(4)}`;
         })()}`;
   const retained = pairs.filter(({ task }) => ctx.retained.has(task)).length;
   return [
-    `== ${ctx.session} wins of the new side against their own task's rebuilt A/A: inside ${String(counts.inside)}, level ${String(counts.level)}, outside ${String(counts.outside)}, no A/A ${String(counts.none)}`,
+    ...(ctx.noiseOmitted
+      ? [
+          `== ${ctx.session} wins of the new side against their own task's rebuilt A/A: omitted (judging omitted)`,
+        ]
+      : [
+          `== ${ctx.session} wins of the new side against their own task's rebuilt A/A: inside ${String(counts.inside)}, level ${String(counts.level)}, outside ${String(counts.outside)}, no A/A ${String(counts.none)}`,
+        ]),
     groupLine("writer"),
     groupLine("family"),
     `== ${ctx.session} grain, naming no family: ${grain === null ? "no family tallies" : `the largest family holds ${String(grain.largest)} of ${String(grain.of)} tallied frontier tasks`}; ${rest.length > 0 && largest > others ? `one task's diff (${String(largest)} in size) exceeds the other ${String(rest.length)} together (${String(others)})` : "no task's diff exceeds the others together"}`,
     [
       `== ${ctx.session} ${ctx.read} ${isString(report.reading) ? report.reading : "unread"}: tallied ${String(pairs.length)} (frontier ${String(pairs.length - retained)}, retained ${String(retained)})${untallied}`,
       `ties ${String(tied.length)}: ${KINDS.map((k) => `${k} ${String(kinds.filter((x) => x === k).length)}`).join(", ")}`,
-      rebuilt.length === 0
-        ? "A/A not rebuilt"
-        : `A/A |difference| rebuilt median ${String(quantile(rebuilt, 0.5))}, p75 ${String(quantile(rebuilt, 0.75))}, p90 ${String(quantile(rebuilt, 0.9))}, max ${String(quantile(rebuilt, 1))} over ${String(rebuilt.length)}; stored ${ctx.stored.size === 0 ? NOT_RECORDED : `differs from rebuilt on ${String(differ)} of ${String(rebuilt.length)}`}`,
+      ctx.noiseOmitted
+        ? "A/A omitted (judging omitted)"
+        : rebuilt.length === 0
+          ? "A/A not rebuilt"
+          : `A/A |difference| rebuilt median ${String(quantile(rebuilt, 0.5))}, p75 ${String(quantile(rebuilt, 0.75))}, p90 ${String(quantile(rebuilt, 0.9))}, max ${String(quantile(rebuilt, 1))} over ${String(rebuilt.length)}; stored ${ctx.stored.size === 0 ? NOT_RECORDED : `differs from rebuilt on ${String(differ)} of ${String(rebuilt.length)}`}`,
       halves,
       `billed ${billed(tied)} on tied tasks, ${billed(pairs.filter((p) => differenceOf(p) !== 0))} on untied`,
     ].join("; "),
@@ -404,7 +425,7 @@ function pairSummaryLines(
 function comparisonRows(
   events: readonly LogEvent[],
   start: JsonObject,
-  report: Reported | undefined,
+  report: ComparisonReport | undefined,
   shared: Pick<PairCtx, "writers" | "ran" | "byTask" | "bests"> & {
     readonly bias: ReturnType<typeof judgeBiasIndex>;
   },
@@ -417,9 +438,11 @@ function comparisonRows(
     ...shared,
     session: isString(start.session) ? start.session : "",
     read: fresh === data.starter && old !== data.starter ? "starter" : "candidate",
-    retained: new Set(versionsIn(start.retained)),
+    method: stepTestIn(start),
+    retained: new Set(strings(start.retained)),
     stored: report === undefined ? new Map() : storedOf(report.data),
     aa: report === undefined ? new Map() : byTaskMap(pairsReported(events, report, "old")),
+    noiseOmitted: asRecord(report?.data.noise)?.judging === "omitted",
     self: report === undefined ? new Map() : byTaskMap(pairsReported(events, report, "fresh")),
   };
   const unpairedRow = (part: string, task: string) => {
@@ -434,13 +457,13 @@ function comparisonRows(
       said(old),
       said(fresh),
       ...Array.from({ length: 9 }, () => NONE),
-      billedOf(solves.map(({ end }) => (isNumber(end.billed) ? end.billed : null))),
+      billedOf(solves.map(({ end }) => asNumber(end.billed))),
       NONE,
     ].join("\t");
   };
   const judged = judgeSummaryOf(events, ctx.session, shared.bias);
   if (report === undefined) {
-    const rows = versionsIn(start.tasks).map((t) => unpairedRow("open", t));
+    const rows = strings(start.tasks).map((t) => unpairedRow("open", t));
     return [
       ...rows,
       `== ${ctx.session} ${ctx.read} open: no report; ${String(rows.length)} tasks named at its start`,
@@ -448,14 +471,24 @@ function comparisonRows(
     ];
   }
   const pairs = pairsReported(events, report);
-  const listed = new Map(
-    APART.flatMap((part) => versionsIn(report.data[part]).map((t) => [t, part] as const)),
-  );
+  const listed = new Map(APART.flatMap((part) => strings(report.data[part]).map((t) => [t, part] as const)));
   const tallied = new Set(pairs.map(({ task }) => task));
-  const unpaired = versionsIn(start.tasks).filter((t) => !tallied.has(t) && !listed.has(t));
+  const emptyNothing =
+    report.data.scored === null && Array.isArray(report.data.versions) && report.data.versions.length === 0;
+  const executed = new Set(
+    emptyNothing
+      ? ranUnder(events, solvesIn(events, events.length, ctx.session)).map(({ under }) => under.task)
+      : executedTasks(start, report.data),
+  );
+  const unpaired = [...executed].filter((t) => !tallied.has(t) && !listed.has(t));
+  const screened =
+    report.data.screened === true
+      ? strings(start.tasks).filter((t) => !executed.has(t) && !tallied.has(t) && !listed.has(t))
+      : [];
   const untallied = [
     ...APART.map((p) => [p, [...listed.values()].filter((x) => x === p).length] as const),
     ["unpaired", unpaired.length] as const,
+    ["screened", screened.length] as const,
   ]
     .flatMap(([part, n]) => (n === 0 ? [] : [`, ${part} ${String(n)}`]))
     .join("");
@@ -469,10 +502,10 @@ function comparisonRows(
         sideText(p, "old"),
         sideText(p, "fresh"),
         String(differenceOf(p)),
-        carriedBy(p) ?? NONE,
-        st === undefined ? NONE : String(st),
-        reb === undefined ? NONE : String(differenceOf(reb)),
-        self === undefined ? NONE : String(differenceOf(self)),
+        decidedBy(p) ?? NONE,
+        ctx.noiseOmitted ? "omitted" : st === undefined ? NONE : String(st),
+        ctx.noiseOmitted ? "omitted" : reb === undefined ? NONE : String(differenceOf(reb)),
+        ctx.noiseOmitted ? "omitted" : self === undefined ? NONE : String(differenceOf(self)),
         `${flipped(p.old) ? "1" : "0"}/${flipped(p.fresh) ? "1" : "0"}`,
         `${repeatOf(p, "old")}/${repeatOf(p, "fresh")}`,
         measureSpread(p),
@@ -483,6 +516,7 @@ function comparisonRows(
     }),
     ...[...listed].map(([t, part]) => unpairedRow(part, t)),
     ...unpaired.map((t) => unpairedRow("unpaired", t)),
+    ...screened.map((t) => unpairedRow("screened", t)),
     ...pairSummaryLines(ctx, report.data, pairs, untallied, grain),
     ...judged,
   ];
@@ -527,8 +561,8 @@ export function pairRows(events: readonly LogEvent[]): string[] {
   ];
 }
 
-const talliedScores = (scores: readonly number[]): string => {
-  const { wins, losses, ties, p } = testOf(scores);
+const talliedScores = (scores: readonly number[], method: StepTest): string => {
+  const { wins, losses, ties, p } = testOf(scores, method);
   return `${String(wins)}-${String(losses)}-${String(ties)} p ${formatPValue(p)}`;
 };
 
@@ -582,11 +616,11 @@ function repeatLine(pairs: readonly Paired[], verdicts: ReadonlyMap<string, Judg
 
 function reportedScoreLines(
   events: readonly LogEvent[],
-  report: Reported,
+  report: ComparisonReport,
   ctx: {
     readonly family: ReadonlyMap<string, string | null>;
     readonly verdicts: ReadonlyMap<string, Judged>;
-    readonly reports: readonly Reported[];
+    readonly reports: readonly ComparisonReport[];
     readonly starts: ReturnType<typeof eventsOf>;
     readonly taskEvents: ReturnType<typeof eventsOf>;
   },
@@ -595,8 +629,14 @@ function reportedScoreLines(
   const level = isNumber(data.level) ? data.level : SCORE_LEVEL;
   const head = `${session}: ${isString(data.reading) ? data.reading : NOT_RECORDED}, level ${String(level)}${isNumber(data.level) ? "" : " (not recorded; the default)"}`;
   const { differences, of } = testedOf(data);
+  const start = ctx.starts.findLast(({ index: at, event }) => at < index && event.data.session === session);
+  const cut = start?.index ?? index;
+  const method = stepTestIn(start?.event.data);
   if (data.scored === null || differences.length === 0) {
-    return [head, `  recorded: ${formatTestSummary(data.scored)}; no task scores recorded, so no recount`];
+    return [
+      head,
+      `  recorded: ${formatTestSummary(data.scored, method)}; no task scores recorded, so no recount`,
+    ];
   }
   const pairs = pairsReported(events, report);
   const byTask = new Map(pairs.map((p) => [p.task, p]));
@@ -612,9 +652,12 @@ function reportedScoreLines(
     }
   }
   const halves = pairsReported(events, report, "old");
-  const noise = asRecord(data.noise)?.differences;
+  const noiseRec = asRecord(data.noise);
+  const noiseOmitted = noiseRec?.judging === "omitted";
+  const noise = noiseRec?.differences;
   const noted = Array.isArray(noise) ? noise.filter(isNumber) : [];
-  const step = isSignificant(recorded, level);
+  const aaSummary = noiseOmitted ? "judging omitted; code-only" : formatTestSummary(data.noise, method);
+  const step = isSignificant(recorded, level, method);
   const repeat = repeatLine(pairs, ctx.verdicts);
   const beatsAll = (p: Paired) =>
     p.fresh.every((fv, f) =>
@@ -622,17 +665,12 @@ function reportedScoreLines(
         fv === ov
           ? fv &&
             p.objective !== undefined &&
-            gainOver(p.objective, p.objective.fresh[f], p.objective.old[o]) >= GAP_FLOOR
+            objectiveScoreDelta(p.objective, p.objective.fresh[f], p.objective.old[o]) >= TIE_TOLERANCE
           : fv,
       ),
     );
-  const cut =
-    ctx.starts.findLast(({ index: at, event }) => at < index && event.data.session === session)?.index ??
-    index;
-  const practised = new Set(
-    taskSets(ctx.taskEvents.flatMap(({ index: at, event }) => (at < cut ? [event] : []))).released.map((v) =>
-      ctx.family.get(v),
-    ),
+  const practised = releasedFamiliesOf(
+    ctx.taskEvents.flatMap(({ index: at, event }) => (at < cut ? [event] : [])),
   );
   const before = new Set(ctx.reports.filter((r) => r.index < index).flatMap(({ data: d }) => testedOf(d).of));
   const split = (keep: (t: string) => boolean) => {
@@ -643,19 +681,31 @@ function reportedScoreLines(
         return keep(t) && (fam !== null && practised.has(fam)) === w;
       }),
     );
-    return `a task of the family was practice before the start ${talliedScores(kin ?? [])}; none was ${talliedScores(none ?? [])}`;
+    return `a task of the family was practice before the start ${talliedScores(kin ?? [], method)}; none was ${talliedScores(none ?? [], method)}`;
   };
   const wins = recorded.flatMap((s, i) => (s > 0 ? [i] : []));
-  const ps = wins.map((i) => wilcoxonP(recorded.filter((_, j) => j !== i)));
-  const spare = spareOf(recorded, level);
+  const ps = wins.map(
+    (i) =>
+      testOf(
+        recorded.filter((_, j) => j !== i),
+        method,
+      ).p,
+  );
+  const spare = spareOf(recorded, level, method);
   return [
-    `${head} · validity ${talliedScores(tested.map((p) => wholePoints(pointsOf(p).validity)))} · objective ${talliedScores(tested.map((p) => wholePoints(pointsOf(p).objective)))} · A/A ${formatTestSummary(data.noise)}${step ? `; spare ${String(spare)} wins` : ""}`,
-    `  recorded: ${talliedScores(differences)} over ${String(differences.length)} tested tasks; the report's A/A ${formatTestSummary(data.noise)}`,
+    `${head} · validity ${talliedScores(
+      tested.map((p) => wholePoints(pointsOf(p).validity)),
+      method,
+    )} · objective ${talliedScores(
+      tested.map((p) => wholePoints(pointsOf(p).objective)),
+      method,
+    )} · A/A ${aaSummary}${step ? `; spare ${String(spare)} wins` : ""}`,
+    `  recorded: ${talliedScores(differences, method)} over ${String(differences.length)} tested tasks; the report's A/A ${aaSummary}`,
     `  recount: ${String(tested.filter((p, i) => differenceOf(p) !== recorded[i]).length)} of ${String(tested.length)} tasks matched by task (${String(unmatched)} unmatched) score otherwise in this tree than the report recorded; the recorded tally and the step lines read the record, the tallies by measure read the recount`,
-    `  ${noted.length === halves.length ? `${String(halves.filter((p, i) => differenceOf(p) !== noted[i]).length)} of ${String(halves.length)} A/A scores differ from the report's, by position (its A/A names no task; a report written before the mirrored split ran on from task to task split otherwise, pairsReported)` : `the report's A/A holds ${String(noted.length)} scores and this tree's halves ${String(halves.length)}`}`,
+    `  ${noiseOmitted ? "the report's A/A omitted judging (code-only; excluded from A/A comparison)" : noted.length === halves.length ? `${String(halves.filter((p, i) => differenceOf(p) !== noted[i]).length)} of ${String(halves.length)} A/A scores differ from the report's, by position (its A/A names no task; a report written before the mirrored split ran on from task to task split otherwise, pairsReported)` : `the report's A/A holds ${String(noted.length)} scores and this tree's halves ${String(halves.length)}`}`,
     ...MEASURES.map(
       ([name, m]) =>
-        `  ${name}: ${talliedScores(tested.map(m))}; A/A halves ${halves.length === 0 ? NOT_RECORDED : talliedScores(halves.map(m))}`,
+        `  ${name}: ${talliedScores(tested.map(m), method)}; A/A halves ${noiseOmitted ? "judging omitted" : halves.length === 0 ? NOT_RECORDED : talliedScores(halves.map(m), method)}`,
     ),
     ...(repeat === null ? [] : [`  ${repeat}`]),
     `  every new solve beat every reference solve: ${String(tested.filter(beatsAll).length)} of ${String(tested.length)} tasks`,

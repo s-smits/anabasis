@@ -1,14 +1,6 @@
-/**
- * `GET /api/log?key=` and `GET /api/event?key=&index=`: the log as a timeline, one line a thing
- * that happened, and one event whole (exam tier only, refused by the router before this is asked).
- * A line is worded from what the default tier serves (`models.ts`); a session's or solve's turns,
- * calls and compactions are counted into its own line, from its start to its end. The author's
- * answer behind `task.feasible` is the exam side's, so its line says only that one is on record. A
- * verdict, a condition and a ruling have no line.
- */
 import type { LogEvent } from "../../../../src/kernel/log.ts";
-import type { Seat } from "../../../../src/kernel/trace.ts";
-import { isNumber, isRecord, isString } from "../../../../src/meta/json-shape.ts";
+import type { TraceRole } from "../../../../src/kernel/trace.ts";
+import { asNumber, asString, isNumber, isRecord, isString } from "../../../../src/meta/json-shape.ts";
 import { plural } from "../../../../src/meta/text.ts";
 import type { LogEventDetail, Query, Timeline, TimelineGroup, TimelineRow } from "../models.ts";
 import { money, seconds } from "../views/format.ts";
@@ -34,9 +26,8 @@ const SEAT_LABELS = new Map<string, string | null>(
     draft: "Exam draft",
     referee: null,
     solve: null,
-  } satisfies Record<Seat, string | null>),
+  } satisfies Record<TraceRole, string | null>),
 );
-/** The kinds a line leaves out: what a solve's ending or the exam side already says. */
 const UNSAID: ReadonlySet<string> = new Set([
   "verdict",
   "condition.recorded",
@@ -44,7 +35,6 @@ const UNSAID: ReadonlySet<string> = new Set([
   "referee.pair",
   "referee.brief",
 ]);
-/** Why the campaign waited, by a wait's `for` (`tools/campaign/campaign-terms.ts`, `src/solver/run.ts`). */
 const WAITS = new Map([
   ["provider", "for the provider's limit to reset"],
   ["network", "after the network failed a session"],
@@ -55,14 +45,12 @@ const TRACE_PART = new Map<string, "turns" | "calls" | "compactions">([
   ["compacted", "compactions"],
 ]);
 const TASK_NOTE = new Map<string, (data: LogEvent["data"]) => string | null>([
-  ["task.proposed", (data) => `proposed in ${text(data.session) ?? "?"}`],
-  ["task.state", (data) => text(data.state)],
+  ["task.proposed", (data) => `proposed in ${asString(data.session) ?? "?"}`],
+  ["task.state", (data) => asString(data.state)],
   ["task.feasible", () => "valid answer recorded"],
 ]);
 
-const many = (value: unknown): number | null =>
-  Array.isArray(value) ? value.length : isNumber(value) ? value : null;
-const text = (value: unknown): string | null => (isString(value) ? value : null);
+const many = (value: unknown): number | null => (Array.isArray(value) ? value.length : asNumber(value));
 const joined = (...parts: readonly (string | null)[]): string =>
   parts.filter((part): part is string => part !== null && part !== "").join(" · ");
 
@@ -86,13 +74,13 @@ const checkerLine: LineFormatter = (data, kind) => {
 const EVENT_FORMATTERS = new Map<string, LineFormatter>(
   Object.entries({
     "campaign.opened": (data) => {
-      const solver = text(isRecord(data.solver) ? data.solver.model : data.solver);
-      const parent = text(isRecord(data.parent) ? data.parent.campaign : null);
+      const solver = asString(isRecord(data.solver) ? data.solver.model : data.solver);
+      const parent = asString(isRecord(data.parent) ? data.parent.campaign : null);
       return {
         group: "campaign",
         what: joined(
           "Campaign opened",
-          text(data.project),
+          asString(data.project),
           parent === null ? null : `from ${parent}`,
           solver === null ? null : `solver ${solver}`,
           isNumber(data.budget) ? `budget ${money(data.budget)}` : null,
@@ -110,25 +98,28 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
     }),
     "campaign.move": (data) => ({
       group: "campaign",
-      what: joined(`Move: ${text(data.move) ?? "?"}`, text(data.why)),
+      what: joined(`Move: ${asString(data.move) ?? "?"}`, asString(data.why)),
     }),
     "campaign.word": (data) => ({
       group: "campaign",
-      what: joined(`The operator's word: ${text(data.word) ?? "?"}`, text(data.why)),
+      what: joined(`Operator signal: ${asString(data.word) ?? "?"}`, asString(data.why)),
     }),
     "campaign.ended": (data) => ({
       group: "campaign",
       what: joined(
-        `Campaign ended: ${text(data.ending) ?? "?"}`,
-        isString(data.successor) ? `successor ${data.successor}` : text(data.why),
+        `Campaign ended: ${asString(data.ending) ?? "?"}`,
+        isString(data.successor) ? `successor ${data.successor}` : asString(data.why),
       ),
     }),
     "exam.revised": (data) => ({
       group: "campaign",
-      what: joined(`Exam revised (${text(data.kind) ?? "?"})`, text(data.draftHash)?.slice(0, 12) ?? null),
+      what: joined(
+        `Exam revised (${asString(data.kind) ?? "?"})`,
+        asString(data.draftHash)?.slice(0, 12) ?? null,
+      ),
     }),
     "campaign.waited": (data) => {
-      const waitedFor = text(data.for);
+      const waitedFor = asString(data.for);
       return {
         group: "wait",
         what: [
@@ -144,19 +135,19 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
     "contract.frozen": checkerLine,
     "harness.version": (data) => ({
       group: "harness",
-      what: joined("Harness version", text(data.version), text(data.note)),
+      what: joined("Harness version", asString(data.version), asString(data.note)),
     }),
     "harness.promoted": (data) => ({
       group: "harness",
-      what: `Promoted ${text(data.harness)?.slice(0, 12) ?? "a harness"} to reference`,
+      what: `Promoted ${asString(data.harness)?.slice(0, 12) ?? "a harness"} to reference`,
     }),
     "harness.reverted": (data) => ({
       group: "harness",
-      what: `Reverted reference to ${text(data.harness)?.slice(0, 12) ?? "a harness"}`,
+      what: `Reverted reference to ${asString(data.harness)?.slice(0, 12) ?? "a harness"}`,
     }),
     "harness.imported": (data) => ({
       group: "harness",
-      what: `Imported ${text(data.harness)?.slice(0, 12) ?? "a harness"}`,
+      what: `Imported ${asString(data.harness)?.slice(0, 12) ?? "a harness"}`,
     }),
     "build.checkpoint": () => ({ group: "harness", what: "Harness kept before a comparison" }),
     "comparison.started": (data) => {
@@ -172,17 +163,16 @@ const EVENT_FORMATTERS = new Map<string, LineFormatter>(
     },
     "comparison.reported": (data) => ({
       group: "session",
-      what: `Comparison read ${text(data.reading) ?? "nothing"}`,
+      what: `Comparison read ${asString(data.reading) ?? "nothing"}${data.screened === true ? " (screened)" : ""}`,
     }),
   } satisfies Record<string, LineFormatter>),
 );
 
-/** A solve's ending in the words its badge uses (`endingOf`, `drill.tsx`). */
 function endingWords(ending: unknown): string {
   if (!isRecord(ending)) return "ended";
   if (ending.outcome === "pass") return "valid";
   if (ending.outcome === "flagged") return "flagged";
-  return text(ending.kind) ?? text(ending.outcome) ?? "ended";
+  return asString(ending.kind) ?? asString(ending.outcome) ?? "ended";
 }
 
 function handedOver(seat: string, data: LogEvent["data"]): string | null {
@@ -204,8 +194,6 @@ function handedOver(seat: string, data: LogEvent["data"]): string | null {
   );
 }
 
-/** The owner a turn, call or compaction counts into, and the line it opens: a session, solve or
- *  Referee reading. */
 function ownerOf(seat: string, data: LogEvent["data"]): string | null {
   if (seat === "solve") return isString(data.solve) ? `solve ${data.solve}` : null;
   if (seat === "referee") return isString(data.reader) ? `referee ${data.reader}` : null;
@@ -215,7 +203,9 @@ function ownerOf(seat: string, data: LogEvent["data"]): string | null {
 function finishLine(line: Open, seat: string, event: LogEvent): void {
   const { data } = event;
   const outcome =
-    seat === "solve" ? endingWords(data.ending) : joined(text(data.ended) ?? "ended", handedOver(seat, data));
+    seat === "solve"
+      ? endingWords(data.ending)
+      : joined(asString(data.ended) ?? "ended", handedOver(seat, data));
   line.said = joined(
     line.said,
     outcome,
@@ -225,12 +215,12 @@ function finishLine(line: Open, seat: string, event: LogEvent): void {
   line.until = event.at;
 }
 
-/** Every line of the log, in the order its first event stands. */
 const linesIn = once(({ events }) => {
   const lines: Open[] = [];
   const open = new Map<string, Open>();
   const held = new Map<string, string>();
-  const solveOf = (data: LogEvent["data"]) => `${text(data.task) ?? "?"} ${text(data.comparison) ?? ""}`;
+  const solveOf = (data: LogEvent["data"]) =>
+    `${asString(data.task) ?? "?"} ${asString(data.comparison) ?? ""}`;
   const start = (index: number, event: LogEvent, group: TimelineGroup, what: string, owner?: string) => {
     const { data } = event;
     const line: Open = {
@@ -240,9 +230,9 @@ const linesIn = once(({ events }) => {
         until: null,
         group,
         what,
-        session: text(data.session) ?? text(data.comparison),
-        solve: text(data.solve),
-        task: text(data.version) ?? (event.kind === "solve.started" ? text(data.task) : null),
+        session: asString(data.session) ?? asString(data.comparison),
+        solve: asString(data.solve),
+        task: asString(data.version) ?? (event.kind === "solve.started" ? asString(data.task) : null),
       },
       until: null,
       turns: 0,
@@ -282,7 +272,7 @@ const linesIn = once(({ events }) => {
           index,
           event,
           "solve",
-          joined(`Solve ${text(data.solve) ?? "?"}`, text(data.comparison) ?? "practice", waited),
+          joined(`Solve ${asString(data.solve) ?? "?"}`, asString(data.comparison) ?? "practice", waited),
           owner,
         );
       } else {
@@ -290,7 +280,7 @@ const linesIn = once(({ events }) => {
           index,
           event,
           "session",
-          joined(`${label} ${text(data.session) ?? "?"}`, text(data.model)),
+          joined(`${label} ${asString(data.session) ?? "?"}`, asString(data.model)),
           owner,
         );
       }
@@ -305,7 +295,7 @@ const linesIn = once(({ events }) => {
       const task = `task ${data.version}`;
       const known =
         open.get(task) ??
-        start(index, event, "task", `Task ${text(data.taskId) ?? data.version.slice(0, 12)}`, task);
+        start(index, event, "task", `Task ${asString(data.taskId) ?? data.version.slice(0, 12)}`, task);
       known.said = joined(known.said, TASK_NOTE.get(kind)?.(data) ?? null);
       if (known.row.index !== index) known.until = event.at;
       continue;

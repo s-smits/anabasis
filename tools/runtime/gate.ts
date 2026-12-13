@@ -248,7 +248,11 @@ function nearbyTests(
 export const testsNear = (root: string, changed: ReadonlySet<string>): string[] =>
   nearbyTests(root, changed, listed(root, "test", TEST_FILE), NEAR.root);
 
-export const uiTestsNear = (root: string, changed: ReadonlySet<string>, files: "all" | "no-browser") =>
+export const uiTestsNear = (
+  root: string,
+  changed: ReadonlySet<string>,
+  files: "all" | "no-browser",
+): string[] =>
   nearbyTests(
     root,
     changed,

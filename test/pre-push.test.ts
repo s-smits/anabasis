@@ -60,7 +60,8 @@ afterAll(() => rmSync(fixture, { recursive: true, force: true }));
 
 let nextBox = 0;
 function sandbox() {
-  const dir = join(fixture, `box-${String(nextBox++)}`);
+  const dir = join(fixture, `box-${String(nextBox)}`);
+  nextBox += 1;
   const work = join(dir, "work");
   const bin = join(dir, "bin");
   const log = join(dir, "gates.log");

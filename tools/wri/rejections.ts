@@ -7,23 +7,18 @@ import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import {
   checkerVerdict,
   examinerSessions,
+  isExcludedRejection,
   labelsIn,
   rejected,
-  rejectionAside,
   solvesIn,
 } from "#src/kernel/solves.ts";
-import {
-  blockingOf,
-  type Brief,
-  checkProgramVersion,
-  OBJECTIVE,
-  readBrief,
-  spelled,
-} from "#src/kernel/verify.ts";
+import { blockingOf, checkProgramVersion, OBJECTIVE, readBrief, spelled } from "#src/kernel/verify.ts";
+import type { Brief } from "#src/kernel/verify.ts";
 import { CHECK_BRIEF } from "#src/meta/bundle-layout.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
@@ -33,17 +28,16 @@ import { stagedExamOf } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import {
   count,
-  type Index,
   indexOf,
   items,
   refusals,
   refusalsByCheck,
-  type Solve,
   strings,
   tally,
   text,
   unprobedEarned,
 } from "./folds.ts";
+import type { Index, Solve } from "./folds.ts";
 
 type Asked = "scored" | "examiner" | "practice";
 interface OnDisk {
@@ -64,6 +58,29 @@ const verdictText = (v: JsonValue | undefined) => {
   const verdict = rec === null ? null : checkerVerdict(rec);
   return verdict === null ? NOT_RECORDED : spelled(verdict);
 };
+
+function probeDelta(p: JsonObject): { readonly cleared: string[]; readonly introduced: string[] } | null {
+  const orig = asRecord(p.original);
+  const next = asRecord(p.changed);
+  const before = orig === null ? null : checkerVerdict(orig);
+  const after = next === null ? null : checkerVerdict(next);
+  if (
+    before === null ||
+    after === null ||
+    before.kind === "faulty" ||
+    after.kind === "faulty" ||
+    before.kind === "non-result" ||
+    after.kind === "non-result"
+  ) {
+    return null;
+  }
+  const origSet = new Set(before.kind === "fail" ? before.blocking : []);
+  const nextSet = new Set(after.kind === "fail" ? after.blocking : []);
+  return {
+    cleared: [...origSet].filter((c) => !nextSet.has(c)).toSorted(),
+    introduced: [...nextSet].filter((c) => !origSet.has(c)).toSorted(),
+  };
+}
 
 function askedOf(log: Index): (s: Solve) => Asked {
   const [examiner, counted] = [
@@ -114,11 +131,11 @@ export function rejectionRows(events: readonly LogEvent[]): string[] {
     if (!Array.isArray(f.probeRows)) {
       return `${String(cited.size)}/${NOT_RECORDED}`;
     }
-    const moved = items(f.probeRows).filter((r) => {
+    const cleared = items(f.probeRows).filter((r) => {
       const p = asRecord(r);
-      return isNumber(p?.id) && cited.has(p.id) && items(p.moved).length > 0;
+      return isNumber(p?.id) && cited.has(p.id) && (probeDelta(p)?.cleared.length ?? 0) > 0;
     }).length;
-    return `${String(cited.size)}/${String(moved)}`;
+    return `${String(cited.size)}/${String(cleared)}`;
   };
   const lines = rows.map((s) => {
     const [f, scored, own, blocking] = [
@@ -139,7 +156,7 @@ export function rejectionRows(events: readonly LogEvent[]): string[] {
       probesOf(f),
       labels.get(s.id) ?? "-",
       log.stands.get(s.id) ?? "unread",
-      scored && own !== undefined ? (rejectionAside(events, own) ? "yes" : "no") : "-",
+      scored && own !== undefined ? (isExcludedRejection(events, own) ? "yes" : "no") : "-",
       ...(f !== undefined && unprobedEarned(f) ? ["earned, no probe cited"] : []),
     ].join("  ");
   });
@@ -151,7 +168,7 @@ export function rejectionRows(events: readonly LogEvent[]): string[] {
   const otherwise = refusals(log).filter((s) => !ending.has(s.id));
   return [
     `rejections: one row a solve whose ending is a rejection, ${String(rows.length)} of ${String(log.solves.length)} solves`,
-    "solve  task  asked  comparison  side  harness  blocking  ruling  probes cited/moved  label  stands  aside",
+    "solve  task  asked  comparison  side  harness  blocking  ruling  probes cited/cleared  label  stands  aside",
     ...lines,
     `totals: ${totals.join(", ")}; labelled ${String(rows.filter((s) => labels.has(s.id)).length)}`,
     `refused verdicts on solves that ended otherwise, no rejection: ${String(otherwise.length)}${otherwise.length === 0 ? "" : ` (${tally(countBy(otherwise, (s) => s.kind ?? s.outcome ?? "no ending"))})`}`,
@@ -176,8 +193,13 @@ function probeLines(events: readonly LogEvent[], wanted: string): string[] {
         if (p === null) {
           return [];
         }
+        const delta = probeDelta(p);
+        const dir =
+          delta === null
+            ? ""
+            : `; cleared ${delta.cleared.join(",") || "none"}; introduced ${delta.introduced.join(",") || "none"}`;
         return [
-          `  probe ${shown(p.id)}${isNumber(p.id) && cited.has(p.id) ? " (cited)" : ""}: original ${verdictText(p.original)}; changed ${verdictText(p.changed)}; moved ${strings(p.moved).join(",") || "none"}`,
+          `  probe ${shown(p.id)}${isNumber(p.id) && cited.has(p.id) ? " (cited)" : ""}: original ${verdictText(p.original)}; changed ${verdictText(p.changed)}; moved ${strings(p.moved).join(",") || "none"}${dir}`,
           ...items(p.changes).map((c) => {
             const { path, value, edit } = asRecord(c) ?? {};
             const how = asRecord(edit);
@@ -219,7 +241,7 @@ export function checkRows(events: readonly LogEvent[], disk: OnDisk): string[] {
   const frozen = frozenChecker(events)?.checks ?? null;
   const readings = log.of("checker.read");
   const reading = readings.findLast((d) => d.checks === frozen) ?? readings.at(-1);
-  const program = isString(reading?.checks) ? reading.checks : null;
+  const program = asString(reading?.checks);
   const indexedReadings = eventsOf(events, "checker.read").flatMap(({ index, event: { data } }) =>
     isString(data.checks) ? [{ index, checks: data.checks }] : [],
   );

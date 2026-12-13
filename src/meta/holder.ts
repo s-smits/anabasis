@@ -3,13 +3,12 @@ import {
   existsSync,
   lockExclusiveSync,
   openSync,
-  readdirSync,
   readlinkSync,
   rmSync,
   symlinkSync,
 } from "./filesystem.ts";
 import { hostname } from "./os.ts";
-import { dirname, join } from "./path.ts";
+import { dirname } from "./path.ts";
 import { runtimeProcess } from "./process.ts";
 import { decodeOutput, runSync } from "./subprocess.ts";
 
@@ -67,13 +66,6 @@ export function hold(file: string, note = ""): boolean {
     return true;
   } finally {
     closeSync(guard);
-  }
-}
-
-export function dropCutWrites(folder: string, named: RegExp, { deep = false } = {}): void {
-  for (const name of readdirSync(folder, { recursive: deep, encoding: "utf8" })) {
-    const pid = named.exec(name)?.[1];
-    if (pid !== undefined && recordOf(Number(pid)) === "") rmSync(join(folder, name), { force: true });
   }
 }
 

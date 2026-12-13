@@ -114,8 +114,8 @@ export function runSync(cmd: readonly string[], options: RunSyncOptions = {}): R
     const cappedAt = maxBuffer !== undefined && result.stdout.length >= maxBuffer ? maxBuffer : null;
     return {
       cappedAt,
-      exitCode: result.signalCode == null ? result.exitCode : null,
-      signal: result.signalCode == null ? null : String(result.signalCode),
+      exitCode: result.signalCode === undefined ? result.exitCode : null,
+      signal: result.signalCode === undefined ? null : String(result.signalCode),
       stdout: result.stdout,
       stderr: result.stderr,
     };
@@ -210,8 +210,11 @@ function releaseGroup(id: number): void {
 
 export async function runCaptured(
   cmd: readonly string[],
-  options: Pick<RunSyncOptions, "cwd" | "env" | "timeout"> = {},
+  options: Pick<RunSyncOptions, "cwd" | "env" | "timeout"> & { readonly signal?: AbortSignal } = {},
 ): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string }> {
+  if (options.signal?.aborted === true) {
+    return { exitCode: null, signal: "ABORT", stdout: "", stderr: "" };
+  }
   try {
     const child = capturedSpawn([...cmd], {
       stdin: "ignore",
@@ -222,8 +225,13 @@ export async function runCaptured(
       ...keyIfDefined("env", options.env),
       ...keyIfDefined("timeout", options.timeout),
     });
+    const onAbort = (): void => {
+      killProcessGroup(child, "SIGTERM");
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
     holdGroup(child.pid);
     const exited = child.exited.then(async (code) => {
+      options.signal?.removeEventListener("abort", onAbort);
       await terminateAndReapProcessGroupId(child.pid);
       releaseGroup(child.pid);
       return code;
@@ -233,7 +241,7 @@ export async function runCaptured(
       drainBounded(child.stderr, exited),
       exited,
     ]);
-    const signal = child.signalCode == null ? null : String(child.signalCode);
+    const signal = child.signalCode === null ? null : String(child.signalCode);
     return { exitCode: signal === null ? code : null, signal, stdout, stderr };
   } catch (error) {
     return { exitCode: null, signal: null, stdout: "", stderr: errorMessage(error) };

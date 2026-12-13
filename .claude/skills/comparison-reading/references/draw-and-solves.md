@@ -22,7 +22,7 @@ family subsampling via `unit=first`), though family tallies do not gate decision
 doubted tasks (`poolOf`, `src/kernel/reports.ts`) and tasks the Examiner retired (`retire_tasks`,
 `src/examiner/write.ts`); retiring easy tasks is the Examiner's judgement rather than a host
 threshold. A task leaves the reference room whenever any recorded answer beats one of the
-reference's answers by at least `GAP_FLOOR` (`gapAgainst`). Sizes live in `SIZE`
+reference's answers by at least `TIE_TOLERANCE` (`objectiveScoreDelta` / `informative`). Sizes live in `SIZE`
 (`src/kernel/size.ts`), and every predicate is expressed in terms of all, some, or none of a side's
 solves so that the logic holds for any rollout count.
 

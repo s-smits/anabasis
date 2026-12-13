@@ -1,8 +1,13 @@
-import { type EventKind, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
+import { testsBySession } from "#src/campaign/climb.ts";
+import { isAblationPaused, PAUSE, paused, pausePointReached, pauseSince } from "#src/campaign/signal.ts";
+import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
+import { type EventKind, eventsOf, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
-import { endingOf } from "#src/kernel/reports.ts";
+import { endingOf, lastReports } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
-import { degradations, traceKind } from "#src/kernel/trace.ts";
+import { heldAtGate } from "#src/kernel/task.ts";
+import { degradations, unfinished } from "#src/kernel/trace.ts";
+import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, readFileSync, rmSync, statfsSync } from "#src/meta/filesystem.ts";
@@ -11,21 +16,14 @@ import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { isNumber, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
-import { basename, resolve } from "#src/meta/path.ts";
+import { basename, dirname, join, resolve } from "#src/meta/path.ts";
+import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
+import { LIMITS } from "../campaign/campaign.ts";
 import { hostsOf } from "./host-config.ts";
-import {
-  lastLaunch,
-  launchedIn,
-  type Life,
-  lifeOf,
-  runReason,
-  type RunState,
-  runState,
-  stateOf,
-  unlaunchedSeed,
-} from "./receipt.ts";
+import { lastLaunch, launchedIn, lifeOf, runReason, runState, stateOf, unlaunchedSeed } from "./receipt.ts";
+import type { Life, RunState } from "./receipt.ts";
 import {
   ARCHIVE,
   archiveOf,
@@ -58,6 +56,7 @@ import {
   PROMOTED,
   promotionsOf,
   REPORTED,
+  reportLine,
   short,
   TRIGGER_AT,
   triggerOf,
@@ -72,6 +71,7 @@ interface Seen {
   readonly heldOff?: boolean;
   readonly due?: boolean | string;
   readonly state?: string;
+  readonly pause?: string;
 }
 interface Look {
   readonly state: RunState;
@@ -90,10 +90,11 @@ const RECENT_MS = DAY_MS;
 const NEWEST = 3;
 const GIB = 2 ** 30;
 const BEGAN = "comparison.started";
-const STARTS: ReadonlySet<string> = new Set(["build.started", "exam.started", BEGAN]);
+const STARTS: ReadonlySet<string> = new Set(["draft.started", "build.started", "exam.started", BEGAN]);
 const LOAD_WAIT_MS = 15 * 60_000;
+const GATE_REFUSAL_BURST = 3;
 const PEERS_MS = 33_000;
-const ACK_LINE = /^ack ([0-9a-f]+)$/;
+const ACK_LINE = /^ack ([0-9a-f]+)$/u;
 
 const count = (log: readonly LogEvent[], kind: EventKind) => log.filter((e) => e.kind === kind).length;
 
@@ -118,37 +119,105 @@ function standing(run: Run, log: readonly LogEvent[]) {
 }
 type Standing = ReturnType<typeof standing>;
 
-function stage(log: readonly LogEvent[], { start, work, running }: Standing, open: boolean): string {
+function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open: boolean): string {
+  const { work, running, solves, begun } = stand;
   const report = work.findLast(({ kind }) => kind === REPORTED);
-  if (report !== undefined) return `${open ? "" : "closed, "}reported ${word(report.data.reading)}`;
-  if (!open) return "closed";
-  const since = log.slice(start);
-  const session = (["build", "exam"] as const).find(
-    (role) => log[start]?.kind === `${role}.started` && count(since, `${role}.finished`) === 0,
-  );
-  if (session !== undefined) return `${session} turn ${String(count(since, traceKind(session, "turn")))}`;
+  if (!open) return report !== undefined ? `closed, reported ${word(report.data.reading)}` : "closed";
+  if (state.kind === "waiting") {
+    const until = Number.isFinite(state.wait.until)
+      ? ` until ${new Date(state.wait.until).toISOString().slice(0, 16)}Z`
+      : "";
+    return `waiting for ${state.wait.for}${until}`;
+  }
+  const openComparison = openComparisons(log).at(-1);
+  if (openComparison !== undefined) {
+    const started = eventsOf(log, BEGAN).findLast(({ event: { data } }) => data.session === openComparison)
+      ?.event.data;
+    const starter = isString(started?.starter) && started.fresh === started.starter ? " starter" : "";
+    const expected =
+      Array.isArray(started?.tasks) && isNumber(started.solves)
+        ? started.tasks.length * started.solves * 2
+        : 0;
+    const done = solves.filter(
+      ({ start: s, finished, ending }) =>
+        s.comparison === openComparison && finished !== null && ending?.outcome !== "non-result",
+    ).length;
+    return `compare ${openComparison}${starter}${expected > 0 ? ` ${String(done)}/${String(expected)}` : ""}`;
+  }
+  const seats = unfinished(log.slice(begun))
+    .filter(({ of }) => of === "draft" || of === "build" || of === "exam")
+    .map(({ of, id, turns }) => `${of}${isString(id) ? ` ${id}` : ""} turn ${String(turns)}`);
+  if (seats.length > 0) return seats.join(" + ");
+  if (report !== undefined) return `reported ${word(report.data.reading)}`;
   return running > 0 ? "solving" : "working";
 }
 
-function status(run: Run, log: readonly LogEvent[], stand: Standing, open: boolean, now: number): string {
+function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean, now: number): string | null {
+  if (isAblationPaused(log)) return "ablation paused";
+  if (!open) return null;
+  const minutesSetting = eventsOf(log, "campaign.setting").at(-1)?.event.data.minutes;
+  const wallSeconds =
+    (isNumber(minutesSetting) && minutesSetting > 0 ? minutesSetting : LIMITS.wallSeconds / 60) * 60;
+  const latestReached = pauseSince(log, begun);
+  for (const { event, index } of eventsOf(log, "campaign.word").toReversed()) {
+    if (index < begun) break;
+    if (event.data.word !== PAUSE || event.data.after === "ablation") continue;
+    const { after, base, why } = event.data;
+    if (isString(after) && after !== "next") {
+      if (!isNumber(base)) continue;
+      try {
+        if (!pausePointReached(log, after, base)) return `pause armed (${after})`;
+      } catch {
+        continue;
+      }
+      continue;
+    }
+    if (latestReached !== event || !paused(log, begun, now, wallSeconds)) continue;
+    return after === "next" || (isString(why) && why.includes("--after next"))
+      ? "pause armed (next)"
+      : "pause armed";
+  }
+  return null;
+}
+
+function status(
+  run: Run,
+  log: readonly LogEvent[],
+  {
+    stand,
+    state,
+    open,
+    now,
+    pauseLabel,
+  }: {
+    readonly stand: Standing;
+    readonly state: RunState;
+    readonly open: boolean;
+    readonly now: number;
+    readonly pauseLabel: string | null;
+  },
+): string {
   const { solves } = stand;
   const said = ["pass", "fail", "flagged", "non-result"].flatMap((outcome) => {
     const n = solves.filter(({ ending }) => ending?.outcome === outcome).length;
     return n === 0 ? [] : [`${String(n)} ${outcome}`];
   });
-  const unfinished = solves.filter(({ finished }) => finished === null).length;
+  const unfinishedSolves = solves.filter(({ finished }) => finished === null).length;
   const running = open ? stand.running : 0;
   if (running > 0) said.push(`${String(running)} running`);
-  if (unfinished > running) said.push(`${String(unfinished - running)} unfinished`);
-  const promoted = count(log, PROMOTED);
-  if (promoted > 0) {
-    const confirmed = promotionsOf(log).filter(({ read }) => read?.confirmed === true).length;
-    said.push(`${String(promoted)} promoted, ${String(confirmed)} confirmed`);
+  if (unfinishedSolves > running) said.push(`${String(unfinishedSolves - running)} unfinished`);
+  const compared = lastReports(log).length;
+  if (compared > 0) said.push(`${String(compared)} compared`);
+  const promoted = promotionsOf(log);
+  if (promoted.length > 0) {
+    const confirmed = promoted.filter(({ read }) => read?.confirmed === true).length;
+    said.push(`${String(promoted.length)} promoted, ${String(confirmed)} confirmed`);
   }
   const last = log.at(-1);
   return [
-    `${run.name}${run.seed === true ? " (a seed)" : ""}  ${stage(log, stand, open)}`,
+    `${run.name}${run.seed === true ? " (a seed)" : ""}  ${stage(log, stand, state, open)}`,
     `solves ${said.join(", ") || "none"}`,
+    ...(pauseLabel === null ? [] : [pauseLabel]),
     dollars(billedAll(log)),
     last === undefined ? "no events" : `${minutes(now - Date.parse(last.at))} since the last event`,
   ].join(" · ");
@@ -181,7 +250,58 @@ function troubles(log: readonly LogEvent[], from: number): string[] {
       `⚠ ${plural(served, "turn")} served by another model: ${[...new Set(others.map((r) => `${r.served} for ${r.asked}`))].join("; ")}`,
     );
   }
+  const compacted = fresh.filter(({ kind }) => kind.endsWith(".compacted"));
+  if (compacted.length > 0) {
+    const bySeat = Map.groupBy(compacted, ({ kind }) => kind.split(".")[0] ?? "seat");
+    const erred = compacted.some(({ data }) => isString(data.error));
+    const parts = [...bySeat].map(([seat, list]) => `${seat} ×${String(list.length)}`);
+    lines.push(`${erred ? "⚠" : "◆"} compacted: ${parts.join(", ")}`);
+  }
+  const notes = fresh.flatMap(({ kind, data }) =>
+    Array.isArray(data.environmentNotes)
+      ? data.environmentNotes
+          .filter(isString)
+          .map((note) => `${kind.split(".")[0] ?? "seat"}: ${short(note)}`)
+      : [],
+  );
+  for (const note of [...new Set(notes)].slice(0, 3)) {
+    lines.push(`⚠ environment note (${note})`);
+  }
+  const refused = fresh.filter(({ kind, data }) => kind === "task.gate" && !heldAtGate(data.outcome)).length;
+  if (refused >= GATE_REFUSAL_BURST) {
+    lines.push(`⚠ ${plural(refused, "task")} refused at gate`);
+  }
   return lines;
+}
+
+function harnessFootprintLines(runPath: string, fresh: readonly LogEvent[]): string[] {
+  const digests = [
+    ...new Set(
+      fresh.flatMap(({ kind, data }) =>
+        (kind === "build.finished" && data.changed === true) || kind === PROMOTED
+          ? isString(data.harness)
+            ? [data.harness]
+            : []
+          : [],
+      ),
+    ),
+  ];
+  const statesDir = join(dirname(runPath), "states");
+  return digests.flatMap((digest) => {
+    if (!isSafePathSegment(digest)) return [];
+    const tree = join(statesDir, digest, TOOL_TREE_DIR);
+    if (!existsSync(tree)) return [];
+    try {
+      const programs = installedPrograms(tree);
+      const hook = beforeSubmitHook(tree) !== null;
+      const docs = installedDocs(tree);
+      return [
+        `◆ harness ${digest.slice(0, 8)} footprint: ${plural(programs.length, "program")}${hook ? ", before_submit" : ""}${docs.length > 0 ? `, ${plural(docs.length, "doc")}` : ""}`,
+      ];
+    } catch {
+      return [];
+    }
+  });
 }
 
 function folded(
@@ -243,15 +363,27 @@ export function pulse(
   const open = life.writing;
   const from = before?.lines ?? (log.at(-1)?.kind === ENDED ? log.length - 1 : log.length);
   const climb = climbAt(run.name, log, from);
+  const tests = testsBySession(log);
   const events = log.slice(from).map(({ kind, data }, nth) => {
     const climbed = climb.get(from + nth) ?? [];
+    const line =
+      kind === PROMOTED
+        ? (climbed[0] ?? null)
+        : kind === REPORTED
+          ? reportLine(data, isString(data.session) ? tests.get(data.session) : undefined)
+          : (EVENT_FORMATTERS[kind]?.(data) ?? null);
     return {
-      line: kind === PROMOTED ? (climbed[0] ?? null) : (EVENT_FORMATTERS[kind]?.(data) ?? null),
+      line,
       below: kind === PROMOTED ? climbed.slice(1) : climbed,
     };
   });
+  const pauseLabel = armedPauseLabel(log, stand.begun, open, now);
   const lines = [
     ...troubles(log, from),
+    ...harnessFootprintLines(run.path, log.slice(from)),
+    ...(before !== undefined && pauseLabel !== null && pauseLabel !== before.pause
+      ? [`· ${pauseLabel}`]
+      : []),
     ...(state.kind === "quiet" && before?.quiet !== true
       ? [`⚠ quiet for ${minutes(now - state.since)}`]
       : []),
@@ -274,16 +406,16 @@ export function pulse(
   }
   return {
     state,
-    status: status(run, log, stand, open, now),
+    status: status(run, log, { stand, state, open, now, pauseLabel }),
     said: [...folded(events, lines), ...events.flatMap(({ line, below }) => (line === null ? below : []))],
     seen: {
-      ...before,
       lines: log.length,
       open,
       quiet: state.kind === "quiet",
       state: state.kind,
-      ...keyIfDefined("due", due?.dueKey),
-      ...keyIfDefined("heldOff", delay?.long === true ? true : undefined),
+      ...keyIfDefined("pause", pauseLabel ?? undefined),
+      ...keyIfDefined("due", due?.dueKey ?? before?.due),
+      ...keyIfDefined("heldOff", delay?.long === true || before?.heldOff === true ? true : undefined),
     },
   };
 }
@@ -338,7 +470,7 @@ async function pollPeerHosts(
   started: number,
   { acks = {}, down = [] }: Pick<Memory, "acks" | "down">,
 ): Promise<{ acks: Record<string, string>; down: string[]; unanswered: boolean }> {
-  const tokens = { ...acks };
+  const tokens = new Map(Object.entries(acks));
   const silent: string[] = [];
   let unanswered = false;
   for (const { name, ask } of away) {
@@ -356,11 +488,11 @@ async function pollPeerHosts(
     if (down.includes(name)) console.log(`⚠ ${name} is online again`);
     const token = ACK_LINE.exec(lines.at(-1) ?? "")?.[1];
     const said = token === undefined ? lines : lines.slice(0, -1);
-    if (token === undefined) delete tokens[name];
-    else tokens[name] = token;
+    if (token === undefined) tokens.delete(name);
+    else tokens.set(name, token);
     if (said.some((l) => l.trim() !== "")) console.log(`── ${name} (${elapsed} s)\n${said.join("\n")}`);
   }
-  return { acks: tokens, down: silent, unanswered };
+  return { acks: Object.fromEntries(tokens), down: silent, unanswered };
 }
 
 export async function watch(args: readonly string[]): Promise<void> {
@@ -373,7 +505,6 @@ export async function watch(args: readonly string[]): Promise<void> {
       here: { type: "boolean", default: false },
       ack: { type: "string" },
       "no-readers": { type: "boolean", default: false },
-      "no-embed": { type: "boolean", default: false },
     },
   });
   const every = values.every === undefined ? null : Number(values.every);
@@ -464,7 +595,7 @@ export async function runsStatus(args: readonly string[]): Promise<void> {
     const kept = lastLaunch(run.path);
     const ending = endingOf(log);
     const comparing = openComparisons(log);
-    const [steps, reads] = [count(log, PROMOTED), count(log, REPORTED)];
+    const [steps, reads] = [count(log, PROMOTED), lastReports(log).length];
     [promoted, compared] = [promoted + steps, compared + reads];
     const where = [
       basename(run.tree),
@@ -476,7 +607,12 @@ export async function runsStatus(args: readonly string[]): Promise<void> {
       open || ending === null ? "" : `ended ${ending}`,
       open || age > RECENT_MS ? "" : `off status in ${String(Math.ceil((RECENT_MS - age) / HOUR_MS))}h`,
     ];
-    console.log(`${status(run, log, standing(run, log), open, now)}\n  ${where.filter(Boolean).join(" · ")}`);
+    const stand = standing(run, log);
+    const state = stateOf(log, { writing: open, kept: false }, now, stand.begun);
+    const pauseLabel = armedPauseLabel(log, stand.begun, open, now);
+    console.log(
+      `${status(run, log, { stand, state, open, now, pauseLabel })}\n  ${where.filter(Boolean).join(" · ")}`,
+    );
   }
   console.log(`${plural(promoted, "promotion")} in ${plural(compared, "comparison")} over the runs shown`);
   const main = mainTree(runtimeProcess.cwd());

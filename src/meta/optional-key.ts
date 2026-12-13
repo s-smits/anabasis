@@ -1,4 +1,3 @@
-// oxlint-disable-next-line typescript/consistent-indexed-object-style -- `keyIfDefined` and `keyIfNotNull` typecheck against this mapped form and not against `Partial<Record<K, ...>>`
 type Key<K extends string, V> = { [P in K]?: Exclude<V, null | undefined> };
 
 function keyed<K extends string, V>(key: K, value: V) {

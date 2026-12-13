@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import {
-  LIMITS,
   firstRecord,
   keepSetting,
+  LIMITS,
   type Recorded,
   recordedSetting,
   SETTING_OPTIONS,

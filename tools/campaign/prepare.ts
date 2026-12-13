@@ -1,12 +1,13 @@
 import { draftOf } from "#src/examiner/draft.ts";
 import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";
-import { contractHash } from "#src/kernel/contract.ts";
+import { publicContractHash } from "#src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/size.ts";
-import { calibratedTasks } from "#src/kernel/solves.ts";
+import { ranUnder, solvesIn } from "#src/kernel/solves.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import { pooled } from "#src/meta/pool.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { openCampaign, PACK_OPTIONS, packNamed, recordedSetting, targetNamed } from "./campaign.ts";
@@ -26,7 +27,12 @@ const OPTIONS = {
 } as const;
 
 export function ungated(campaign: Pick<Campaign, "tasks" | "pack">, events: readonly LogEvent[]) {
-  const [gated, calibrated] = [admissionsOf(events), calibratedTasks(events)];
+  const gated = admissionsOf(events);
+  const calibrated = new Set(
+    ranUnder(events, solvesIn(events)).flatMap(({ under, start }) =>
+      under.side === "calibrate" && isString(start.task) ? [start.task] : [],
+    ),
+  );
   return campaign.tasks
     .map(campaign.pack)
     .filter((task) => !gated.has(taskVersion(task)) && !calibrated.has(task.taskId));
@@ -126,7 +132,7 @@ export async function runPrepare(input: {
     limit === 0
       ? []
       : input.picked === undefined
-        ? releaseOrder(events, pool, limit, `${contractHash(contract)}:practice`)
+        ? releaseOrder(events, pool, limit, `${publicContractHash(contract)}:practice`)
         : input.picked.filter(([version]) => poolSet.has(version)).slice(0, limit);
   for (const [version, why] of picked) {
     record("task.state", { version, state: "released" });

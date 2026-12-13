@@ -1,17 +1,10 @@
-import {
-  asNumber,
-  asRecord,
-  asString,
-  isString,
-  type JsonObject,
-  type JsonValue,
-  recordOf,
-} from "../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isString, recordOf } from "../meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { DELIVERABLES, type FileManifest, manifestOf } from "./answer-files.ts";
 import { type Condition, conditionsOf, type Limits, limitsIn } from "./condition.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
-import { type Verdict, validScores } from "./verify.ts";
+import { validScores, type VerifyResult } from "./verify.ts";
 
 export interface Solve {
   readonly id: string;
@@ -42,18 +35,18 @@ export interface Judged {
   readonly files?: readonly FileManifest[];
   readonly kind: string;
   readonly fault: string | null;
-  readonly checker: Verdict | null;
+  readonly checker: VerifyResult | null;
 }
 
 const EXAMINER_STARTS = ["exam.started", "draft.started"] as const;
 
-export function solvesIn(events: readonly LogEvent[], upTo = events.length - 1): Solve[] {
+export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
   const solves = new Map<string, Solve>();
   for (const {
     index,
     event: { data },
   } of eventsOf(events, "solve.started", upTo)) {
-    if (!isString(data.solve)) continue;
+    if (!isString(data.solve) || (comparison !== undefined && data.comparison !== comparison)) continue;
     solves.set(data.solve, {
       id: data.solve,
       started: index,
@@ -78,35 +71,26 @@ export function solvesIn(events: readonly LogEvent[], upTo = events.length - 1):
 
 export function examinerSessions(
   events: readonly LogEvent[],
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Set<JsonValue | undefined> {
   return new Set(
     EXAMINER_STARTS.flatMap((kind) => eventsOf(events, kind, upTo).map(({ event }) => event.data.session)),
   );
 }
 
-export function countedSolves(events: readonly LogEvent[], upTo = events.length - 1): Solve[] {
+export function countedSolves(
+  events: readonly LogEvent[],
+  upTo = events.length,
+  comparison?: string,
+): Solve[] {
   const sessions = examinerSessions(events, upTo);
-  return solvesIn(events, upTo).filter(({ start }) => !sessions.has(start.comparison));
-}
-
-export function calibratedTasks(events: readonly LogEvent[]): Set<string> {
-  const calibrated = new Set(
-    eventsOf(events, "condition.recorded").flatMap(({ event: { data } }) =>
-      isString(data.id) && asRecord(data.condition)?.side === "calibrate" ? [data.id] : [],
-    ),
-  );
-  return new Set(
-    eventsOf(events, "solve.started").flatMap(({ event: { data } }) =>
-      isString(data.condition) && calibrated.has(data.condition) && isString(data.task) ? [data.task] : [],
-    ),
-  );
+  return solvesIn(events, upTo, comparison).filter(({ start }) => !sessions.has(start.comparison));
 }
 
 export function ranUnder(
   events: readonly LogEvent[],
   solves = countedSolves(events),
-  upTo = events.length - 1,
+  upTo = events.length,
 ): Ran[] {
   if (solves.length === 0) return [];
   const conditions = conditionsOf(events, new Set(solves.map(({ condition }) => condition)), upTo);
@@ -163,7 +147,7 @@ export function normalizeRuling(value: unknown): string | null {
   return value === "earned" ? "solver-fail" : value;
 }
 
-export function rulingsOf(events: readonly LogEvent[], upTo = events.length - 1): Map<string, string | null> {
+export function rulingsOf(events: readonly LogEvent[], upTo = events.length): Map<string, string | null> {
   return new Map(
     eventsOf(events, "referee.finding", upTo).flatMap(({ event: { data } }) =>
       isString(data.solve) ? [[data.solve, normalizeRuling(data.ruling)] as const] : [],
@@ -171,7 +155,7 @@ export function rulingsOf(events: readonly LogEvent[], upTo = events.length - 1)
   );
 }
 
-export function refereeErrorOf(events: readonly LogEvent[], solves: readonly string[]): string | null {
+export function auditErrorOf(events: readonly LogEvent[], solves: readonly string[]): string | null {
   const wanted = new Set(solves);
   return asString(
     eventsOf(events, "referee.finding").findLast(
@@ -196,16 +180,16 @@ export function labelsIn(
   );
 }
 
-export function standsOf(events: readonly LogEvent[]): Map<string, string | null> {
+export function effectiveRulings(events: readonly LogEvent[]): Map<string, string | null> {
   return new Map([...rulingsOf(events), ...labelsIn(events)]);
 }
 
-export function rejectionAside(
+export function isExcludedRejection(
   events: readonly LogEvent[],
   solve: Checked,
-  stands: Stands | null = null,
+  rulings: Stands | null = null,
 ): boolean {
-  return rejected(solve.ending) && (stands ?? standsOf(events)).get(solve.id) !== "solver-fail";
+  return rejected(solve.ending) && (rulings ?? effectiveRulings(events)).get(solve.id) !== "solver-fail";
 }
 
 export function verdictsOf(events: readonly LogEvent[]): Map<string, Judged> {
@@ -227,7 +211,7 @@ export function verdictsOf(events: readonly LogEvent[]): Map<string, Judged> {
   return found;
 }
 
-export function checkerVerdict(data: JsonObject): Verdict | null {
+export function checkerVerdict(data: JsonObject): VerifyResult | null {
   if (data.kind === "pass") {
     return {
       kind: "pass",

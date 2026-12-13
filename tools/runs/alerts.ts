@@ -1,6 +1,6 @@
 import { type Static, Type } from "typebox";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { type Degradation, degradations, SEATS, tracesIn, unservedTurns } from "#src/kernel/trace.ts";
+import { type Degradation, degradations, TRACE_ROLES, tracesIn, unservedTurns } from "#src/kernel/trace.ts";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -11,7 +11,7 @@ import { plural } from "#src/meta/text.ts";
 import { keeperActed } from "./keep.ts";
 import { keepsItself } from "./manage.ts";
 import { onStatus } from "./pulse.ts";
-import { lastLaunch, type RunState, runState } from "./receipt.ts";
+import { lastLaunch, runState, type RunState } from "./receipt.ts";
 import {
   archived,
   archiveOf,
@@ -21,11 +21,10 @@ import {
   logEvents,
   processes,
   remember,
-  type Run,
-  type Running,
   runs,
   writers,
 } from "./registry.ts";
+import type { Run, Running } from "./registry.ts";
 import { answerOf, asked, logAcross } from "./snapshots.ts";
 import { climbed, ENDED, type Promotion, promotionsOf, word } from "./summary.ts";
 
@@ -72,24 +71,23 @@ const ALERT_STATE = Type.Object({
 const REPEAT_ALERT_CYCLES = 6;
 export type AlertState = Static<typeof ALERT_STATE>;
 
+const PROMOTION_READ = Type.Object({ session: Type.String(), tally: Type.Object({}) });
+const HOST_PROMOTION = Type.Object({
+  digest: Type.String(),
+  read: Type.Union([Type.Null(), PROMOTION_READ]),
+});
+const HOST_ROW = Type.Unsafe<Row>(
+  Type.Object({
+    name: Type.String(),
+    state: Type.Object({ kind: Type.String() }),
+    kept: Type.Array(Type.Unknown()),
+    paused: Type.Boolean(),
+    endings: Type.Array(Type.String()),
+    promotions: Type.Array(HOST_PROMOTION),
+  }),
+);
 const HOST_ROWS = Type.Object({
-  rows: Type.Array(
-    Type.Unsafe<Row>(
-      Type.Object({
-        name: Type.String(),
-        state: Type.Object({ kind: Type.String() }),
-        kept: Type.Array(Type.Unknown()),
-        paused: Type.Boolean(),
-        endings: Type.Array(Type.String()),
-        promotions: Type.Array(
-          Type.Object({
-            digest: Type.String(),
-            read: Type.Union([Type.Null(), Type.Object({ session: Type.String(), tally: Type.Object({}) })]),
-          }),
-        ),
-      }),
-    ),
-  ),
+  rows: Type.Array(HOST_ROW),
   held: Type.Array(Type.String()),
   retired: Type.Array(Type.String()),
 });
@@ -309,7 +307,7 @@ export function degradationLines(events: readonly LogEvent[]): string[] {
         : [],
     ),
   );
-  const seats = SEATS.flatMap((seat) => {
+  const seats = TRACE_ROLES.flatMap((seat) => {
     const own = rows.filter((row) => row.seat === seat);
     return own.length === 0
       ? []

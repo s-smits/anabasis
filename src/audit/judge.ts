@@ -2,19 +2,18 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { Contract } from "../kernel/contract.ts";
 import { DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
-import { answerImages, extract, headOf } from "../kernel/extract.ts";
+import { answerImages, extract, type Extracted, headOf } from "../kernel/extract.ts";
 import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
-import { sumSpent } from "../kernel/meter.ts";
+import { priceKey, sumSpent } from "../kernel/meter.ts";
 import type { Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import { pooled } from "../meta/pool.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { prepareImage } from "../tools/coding.ts";
-import { loggedVerdict, type Reader, runAuditSession } from "./auditor.ts";
+import { type AuditorConfig, loggedVerdict, runAuditSession } from "./auditor.ts";
 
 const PAIRED = "referee.pair";
 const HOLISTIC = "holistic";
@@ -26,7 +25,8 @@ const PROMPT_BYTES = 4000;
 const CONVENTIONS_BYTES = 2000;
 const TASK_JSON_BYTES = 48_000;
 const TASK_FILES_PREVIEW_BUDGET_BYTES = 32_000;
-const PAIR_CONCURRENCY = 4;
+const TABULAR_PREVIEW_BYTES = 24_000;
+const TABULAR_EXT_RE = /\.(?:csv|tsv)$/iu;
 const VOTE = new Map(Object.entries({ A: 1, B: -1, neither: 0 }));
 
 interface JudgeCase {
@@ -35,15 +35,16 @@ interface JudgeCase {
   readonly task: Task;
   readonly contract: Contract;
   readonly prompt?: string | undefined;
+  readonly extractFile?: typeof extract | undefined;
 }
 
-export interface Asked {
+export interface PairRequest {
   readonly comparison: string;
   readonly first: string;
   readonly second: string;
 }
 
-interface PairCase extends JudgeCase, Asked {}
+interface PairCase extends JudgeCase, PairRequest {}
 
 const PAIR_SYSTEM = [
   "Compare answers A and B to one task and record which serves the task better overall (holistic), or neither.",
@@ -54,9 +55,14 @@ const PAIR_SYSTEM = [
 const HOLISTIC_LINE =
   "Overall, which answer serves the person who set this task better? Weigh factual and quantitative accuracy, complete requirement coverage, sound methodology, source traceability, directly usable deliverables, and actionable conclusions; penalise errors, omissions, padding, and boilerplate. Choose neither unless a clear substantive difference separates them.";
 
-const CHOICE = Type.Union([Type.Literal("A"), Type.Literal("B"), Type.Literal("neither")]);
+const CHOICE = Type.Union([Type.Literal("A"), Type.Literal("B"), Type.Literal("neither")], {
+  description: 'Winner: exactly "A", "B", or "neither".',
+});
 const VOTE_PARAMETERS = Type.Object({
-  holistic_reason: Type.String({ minLength: 1 }),
+  holistic_reason: Type.String({
+    minLength: 1,
+    description: "Concise substantive justification for your choice.",
+  }),
   holistic: CHOICE,
 });
 
@@ -67,7 +73,10 @@ function focusOf(contract: Contract): string {
   return focus.length === 0 ? HOLISTIC_LINE : `${HOLISTIC_LINE}\nDomain focus: ${focus.join(" ")}`;
 }
 
-function boundPublicInput(publicInput: JsonValue): {
+function boundPublicInput(
+  publicInput: JsonValue,
+  extractFile: typeof extract = extract,
+): {
   readonly value: JsonValue;
   readonly hostFaults: readonly string[];
 } {
@@ -81,7 +90,7 @@ function boundPublicInput(publicInput: JsonValue): {
       const bytes = fileRowBytes(row);
       const { base64: _omitted, ...rest } = row;
       if (bytes === null) return { value: { ...rest, omittedBytes: row.base64.length, invalidBase64: true } };
-      const extracted = extract({ path: row.path, base64: row.base64 });
+      const extracted = extractFile({ path: row.path, base64: row.base64 });
       if (extracted.hostFault !== undefined) {
         hostFaults.push(`${row.path}: ${extracted.hostFault}`);
       }
@@ -109,14 +118,14 @@ function boundPublicInput(publicInput: JsonValue): {
   return { value: { ...record, files }, hostFaults };
 }
 
-function taskLines({ task, contract, prompt }: JudgeCase): {
+function taskLines({ task, contract, prompt, extractFile = extract }: JudgeCase): {
   readonly lines: string[];
   readonly hostFaults: string[];
 } {
   const clip = (value: string, bytes: number) => boundText(value, bytes).shown;
   const hostFaults: string[] = [];
   const json = (value: JsonValue) => {
-    const bounded = boundPublicInput(value);
+    const bounded = boundPublicInput(value, extractFile);
     hostFaults.push(...bounded.hostFaults);
     return clip(capturedJsonStringify(bounded.value), TASK_JSON_BYTES);
   };
@@ -148,10 +157,28 @@ function fairCap(parts: readonly string[], budget: number): number {
   return budget;
 }
 
-async function answerOf(events: readonly LogEvent[], log: string, solve: string, model: Reader["model"]) {
+function previewText(file: Extracted): { readonly text: string; readonly truncated: boolean } {
+  const tabular = file.kind === "sheet" || file.kind === "database" || TABULAR_EXT_RE.test(file.path);
+  const whole = file.text.trim();
+  const totalBytes = Buffer.byteLength(whole);
+  if (!tabular || totalBytes <= TABULAR_PREVIEW_BYTES) return { text: file.text, truncated: false };
+  const half = Math.floor(TABULAR_PREVIEW_BYTES / 2);
+  const head = boundText(whole, half, "head").text;
+  const tail = boundText(whole, half, "tail").text;
+  const omitted = Math.max(0, totalBytes - Buffer.byteLength(head) - Buffer.byteLength(tail));
+  return { text: `${head}\n[…${String(omitted)} bytes omitted…]\n${tail}`, truncated: true };
+}
+
+async function answerOf(
+  events: readonly LogEvent[],
+  log: string,
+  solve: string,
+  model: AuditorConfig["model"],
+  extractFile: typeof extract = extract,
+) {
   const verdict = loggedVerdict(events, solve, log);
   if (verdict === null) throw new Error(`solve ${solve} has no answer on record to judge`);
-  const extracted = verdict.files.map(extract);
+  const extracted = verdict.files.map((file) => extractFile(file));
   const images = new Map<string, ImageContent>();
   for (const raw of verdict.files) {
     for (const candidate of answerImages(raw)) {
@@ -160,15 +187,18 @@ async function answerOf(events: readonly LogEvent[], log: string, solve: string,
       if (prepared !== null) images.set(candidate.path, prepared);
     }
   }
+  const previews = extracted.map(previewText);
   const parts = [
     `answer: ${capturedJsonStringify(verdict.answer)}`,
-    ...extracted.map((file) =>
+    ...extracted.map((file, index) =>
       [
         ...headOf(file),
         ...[...images.keys()]
           .filter((ref) => ref.startsWith(`${file.path}#`))
           .map((ref) => `[image available via view_image: ${ref}]`),
-        images.has(file.path) ? `[image available via view_image: ${file.path}]` : file.text,
+        images.has(file.path)
+          ? `[image available via view_image: ${file.path}]`
+          : (previews[index]?.text ?? file.text),
       ].join("\n"),
     ),
   ];
@@ -181,7 +211,9 @@ async function answerOf(events: readonly LogEvent[], log: string, solve: string,
       files: extracted.length,
       empty: extracted.filter((file) => file.text.trim() === "" && !images.has(file.path)).length,
       faults: extracted.filter((file) => file.fault !== null).length,
-      truncated: bounded.slice(1).filter(({ truncated }) => truncated).length,
+      truncated: bounded
+        .slice(1)
+        .filter(({ truncated }, index) => truncated || previews[index]?.truncated === true).length,
     },
     hostFaults: extracted.flatMap((file) =>
       file.hostFault === undefined ? [] : [`${file.path}: ${file.hostFault}`],
@@ -190,8 +222,13 @@ async function answerOf(events: readonly LogEvent[], log: string, solve: string,
 }
 
 async function voted(
-  reader: Reader,
-  given: PairCase & { readonly id: string; readonly lines: readonly string[]; readonly fence: string },
+  reader: AuditorConfig,
+  given: PairCase & {
+    readonly id: string;
+    readonly cacheSessionId: string;
+    readonly lines: readonly string[];
+    readonly fence: string;
+  },
   focus: string,
   [a, b]: readonly [Awaited<ReturnType<typeof answerOf>>, Awaited<ReturnType<typeof answerOf>>],
 ) {
@@ -202,7 +239,7 @@ async function voted(
     description: "Inspect an image file delivered by Answer A or Answer B.",
     parameters: Type.Object({
       answer: Type.Union([Type.Literal("A"), Type.Literal("B")]),
-      path: Type.String({ minLength: 1 }),
+      path: Type.String(),
     }),
     execute: async (args) => {
       const image = (args.answer === "A" ? a.images : b.images).get(
@@ -216,6 +253,7 @@ async function voted(
   });
   const meter = await runAuditSession({
     id: given.id,
+    cacheSessionId: given.cacheSessionId,
     reader,
     system: PAIR_SYSTEM,
     opening: [
@@ -228,7 +266,7 @@ async function voted(
       ...(a.images.size + b.images.size > 0 ? [view] : []),
       tool({
         name: "record_vote",
-        description: "Record which answer serves the task better overall (holistic), or neither.",
+        description: 'Record your holistic vote ("A", "B", or "neither") and concise holistic_reason.',
         parameters: VOTE_PARAMETERS,
         execute: async (args) => {
           kept.push(args.holistic);
@@ -245,10 +283,10 @@ async function voted(
   return { choice: kept.at(-1) ?? null, meter };
 }
 
-export async function judgePair(reader: Reader, given: PairCase): Promise<void> {
+export async function judgePair(reader: AuditorConfig, given: PairCase): Promise<void> {
   const events = read(given.log, TRACE_KINDS);
-  const first = await answerOf(events, given.log, given.first, reader.model);
-  const second = await answerOf(events, given.log, given.second, reader.model);
+  const first = await answerOf(events, given.log, given.first, reader.model, given.extractFile);
+  const second = await answerOf(events, given.log, given.second, reader.model, given.extractFile);
   const seed = `${given.comparison}:${given.first}:${given.second}`;
   const firstIsA = Number.parseInt(sha256(seed).slice(0, 1), 16) % 2 === 0;
   const id = `judge-${crypto.randomUUID()}`;
@@ -260,6 +298,8 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
     solve: given.first,
     old: given.second,
     reader: id,
+    model: priceKey(reader.model),
+    effort: reader.effort,
     extracts: {
       files: first.extracts.files + second.extracts.files,
       empty: first.extracts.empty + second.extracts.empty,
@@ -273,7 +313,7 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
       readers: [],
       billed: 0,
       turns: 0,
-      reportedCost: 0,
+      reportedCost: null,
       judge: null,
       holistic: null,
     });
@@ -287,31 +327,45 @@ export async function judgePair(reader: Reader, given: PairCase): Promise<void> 
     aIsFirst,
     voteId: `${id}:${aIsFirst ? "ab" : "ba"}`,
   }));
-  const settled = await pooled(jobs, PAIR_CONCURRENCY, async ({ aIsFirst, voteId }) => {
+  const settled: (
+    | {
+        readonly status: "fulfilled";
+        readonly value: {
+          readonly voteId: string;
+          readonly sign: number | null;
+          readonly meter: Awaited<ReturnType<typeof runAuditSession>>;
+        };
+      }
+    | { readonly status: "rejected"; readonly reason: unknown }
+  )[] = [];
+  for (const { aIsFirst, voteId } of jobs) {
+    if (reader.kill?.aborted === true) break;
     try {
       const { choice, meter } = await voted(
         reader,
-        { ...given, id: voteId, lines, fence },
+        { ...given, id: voteId, cacheSessionId: id, lines, fence },
         focus,
         aIsFirst ? [first, second] : [second, first],
       );
       const sign = choice === null ? null : (VOTE.get(choice) ?? 0) * (aIsFirst ? 1 : -1);
-      return { status: "fulfilled" as const, value: { voteId, sign, meter } };
+      settled.push({ status: "fulfilled", value: { voteId, sign, meter } });
+      if (sign === null) break;
     } catch (error) {
-      return { status: "rejected" as const, reason: error };
+      settled.push({ status: "rejected", reason: error });
+      break;
     }
-  });
+  }
   const passes = settled.flatMap((one) => (one.status === "fulfilled" ? [one.value] : []));
   const { billed, turns, reportedCost } = sumSpent(passes.map(({ meter }) => meter));
   const record = {
     ...baseRecord,
-    readers: jobs.map(({ voteId }) => voteId),
+    readers: jobs.slice(0, settled.length).map(({ voteId }) => voteId),
     billed,
     turns,
     reportedCost,
   };
   const signs = passes.flatMap((pass) => (pass.sign === null ? [] : [pass.sign]));
-  if (signs.length < settled.length) {
+  if (signs.length < jobs.length) {
     append(given.log, PAIRED, { ...record, judge: null, holistic: null });
     const failed =
       settled.flatMap((one) => (one.status === "rejected" ? [errorMessage(one.reason)] : []))[0] ??

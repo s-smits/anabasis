@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { recordCondition } from "../src/kernel/condition.ts";
 import { append } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
@@ -51,7 +52,19 @@ append(log, "task.proposed", {
   task: task("x-1-003", { volume_L: 3, systems: ["Only practised"] }),
 });
 append(log, "comparison.started", { session: "g-1", tasks: ["a".repeat(64), "b".repeat(64)], retained: [] });
+append(log, "comparison.reported", {
+  session: "g-1",
+  reading: "no-step",
+  scored: { wins: 1, losses: 1, ties: 0 },
+  frontier: { of: ["a".repeat(64), "b".repeat(64)], differences: [100, -100] },
+});
 append(log, "comparison.started", { session: "g-2", tasks: ["b".repeat(64)], retained: ["b".repeat(64)] });
+append(log, "comparison.reported", {
+  session: "g-2",
+  reading: "no-step",
+  scored: { wins: 0, losses: 0, ties: 1 },
+  frontier: { of: ["b".repeat(64)], differences: [0] },
+});
 for (const version of ["b".repeat(64), "e".repeat(64)]) {
   append(log, "task.gate", { version, gate: 1, outcome: "passed" });
   append(log, "task.state", { version, state: "released" });
@@ -93,6 +106,12 @@ describe("the scored tasks", () => {
     });
     append(drafted, "task.proposed", { version: "d".repeat(64), taskId: "ex-001", family: "drafted family" });
     append(drafted, "comparison.started", { session: "g-1", tasks: ["d".repeat(64)], retained: [] });
+    append(drafted, "comparison.reported", {
+      session: "g-1",
+      reading: "no-step",
+      scored: { wins: 0, losses: 0, ties: 1 },
+      frontier: { of: ["d".repeat(64)], differences: [0] },
+    });
     const { out } = tasksOf(drafted);
     expect(out).toContain("ex-001  written by the draft  scored in g-1");
     expect(out).toContain('"load":"DRAFT-INPUT"');
@@ -189,5 +208,116 @@ describe("the grade rows", () => {
       `version\tcamp-x\t${FRESH}\t`,
     ]);
     for (const banned of BLIND) expect(out).not.toMatch(banned);
+  });
+
+  it("excludes unexecuted screened suffixes from scored tasks and --rows, and marks executed unscored tasks separately", () => {
+    const screenedLog = join(dir, "screened", "log.jsonl");
+    mkdirSync(join(dir, "screened"), { recursive: true });
+    const [vScored, vDisputed, vScreened] = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
+    for (const [version, taskId] of [
+      [vScored, "s-1"],
+      [vDisputed, "s-2"],
+      [vScreened, "s-3"],
+    ] as const) {
+      append(screenedLog, "task.proposed", { version, taskId, session: "x-1", task: task(taskId, TRIS) });
+      append(screenedLog, "task.gate", { version, gate: 1, outcome: "passed" });
+    }
+    append(screenedLog, "comparison.started", {
+      session: "g-1",
+      old: STARTER,
+      fresh: FRESH,
+      starter: STARTER,
+      screen: 2,
+      tasks: [vScored, vDisputed, vScreened],
+    });
+    append(screenedLog, "comparison.reported", {
+      session: "g-1",
+      old: STARTER,
+      fresh: FRESH,
+      screened: true,
+      tasks: 2,
+      disputed: [vDisputed],
+      frontier: { of: [vScored], differences: [-100] },
+      reading: "not-scored",
+    });
+    const body = tasksOf(screenedLog).out;
+    expect(body).toContain("s-1  written by x-1  scored in g-1");
+    expect(body).toContain("s-2  written by x-1  executed, not scored in g-1");
+    expect(body).not.toContain("s-3");
+    const rows = tasksOf(screenedLog, "--rows").out.replace(/\n$/u, "").split("\n");
+    expect(rows).toEqual(["task\tscreened\ts-1\t", `version\tscreened\t${FRESH}\t`]);
+
+    const emptyCases: readonly [string, JsonObject | null][] = [
+      ["open-unreported", null],
+      [
+        "capped-nothing",
+        { session: "g-1", reading: "not-scored", capped: true, scored: null, frontier: null, versions: [] },
+      ],
+      [
+        "screened-empty",
+        {
+          session: "g-1",
+          reading: "not-scored",
+          screened: true,
+          tasks: 2,
+          scored: null,
+          frontier: { of: [], differences: [] },
+          versions: [vScored, vDisputed],
+        },
+      ],
+    ];
+    for (const [slug, rep] of emptyCases) {
+      const emptyLog = join(dir, slug, "log.jsonl");
+      mkdirSync(join(dir, slug), { recursive: true });
+      for (const [version, taskId] of [
+        [vScored, "e-1"],
+        [vDisputed, "e-2"],
+        [vScreened, "e-3"],
+      ] as const) {
+        append(emptyLog, "task.proposed", { version, taskId, session: "x-1", task: task(taskId, TRIS) });
+        append(emptyLog, "task.gate", { version, gate: 1, outcome: "passed" });
+      }
+      append(emptyLog, "comparison.started", {
+        session: "g-1",
+        old: STARTER,
+        fresh: FRESH,
+        starter: STARTER,
+        screen: 2,
+        tasks: [vScored, vDisputed, vScreened],
+      });
+      if (rep !== null) append(emptyLog, "comparison.reported", rep);
+      expect(tasksOf(emptyLog).out).not.toContain("  scored in g-1");
+      expect(tasksOf(emptyLog, "--rows").out.trim()).toBe(`version\t${slug}\t${FRESH}`);
+      if (slug === "capped-nothing") {
+        expect(tasksOf(emptyLog).out).not.toContain("  executed, not scored in g-1");
+        const cid = recordCondition(emptyLog, {
+          contract: "c",
+          harness: FRESH,
+          task: vDisputed,
+          model: "m",
+          effort: "low",
+          prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+          runtime: {},
+          compaction: "off",
+          solverTools: "t",
+          verifierTools: "v",
+          sandbox: "sb",
+          limits: {
+            wallSeconds: 10,
+            turns: 1,
+            shellDefaultSeconds: 5,
+            shellMaxSeconds: 5,
+            concurrency: 1,
+          },
+          host: "h",
+          side: "test",
+        });
+        append(emptyLog, "solve.started", { solve: "s-partial", condition: cid, comparison: "g-1" });
+        const partialOut = tasksOf(emptyLog).out;
+        expect(partialOut).toContain("e-2  written by x-1  executed, not scored in g-1");
+        expect(partialOut).not.toContain("e-1  written by x-1  executed");
+        expect(partialOut).not.toContain("e-3  written by x-1  executed");
+      }
+    }
   });
 });

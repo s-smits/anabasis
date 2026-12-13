@@ -88,7 +88,7 @@ export async function releaseLeft(
   const left: string[] = [];
   for (const parent of parents.filter(existsSync)) {
     const roots = new Set(
-      readdirSync(parent).map((name) => join(parent, name.replace(/\.(?:host|owner)$/, ""))),
+      readdirSync(parent).map((name) => join(parent, name.replace(/\.(?:host|owner)$/u, ""))),
     );
     for (const root of roots) {
       try {

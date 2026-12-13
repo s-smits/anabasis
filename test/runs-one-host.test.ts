@@ -64,6 +64,7 @@ describe("a clone with no hosts", () => {
       const result = runs(verb);
       expect([verb, result.code, result.err]).toEqual([verb, 0, ""]);
     }
+    expect(runs(["active"]).out).toContain("codex");
     expect(runs(["sync", "--yes"]).out).toContain("nothing to do");
     expect(sshAttempts()).toBe(false);
   });

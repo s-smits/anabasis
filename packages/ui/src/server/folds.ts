@@ -1,11 +1,6 @@
-/**
- * The repository's folds of one log, each computed once and kept with the log as read, so every
- * endpoint and the list's poll share one reading. A log read again after it changed is another
- * `Log`, and the old one's folds go with it.
- */
 import { epochsOf } from "../../../../src/campaign/climb.ts";
 import { toLabel } from "../../../../src/campaign/comparison.ts";
-import { campaignOf, type Handover } from "../../../../src/campaign/summary.ts";
+import { campaignOf, type CampaignStep } from "../../../../src/campaign/summary.ts";
 import { openingOf } from "../../../../src/campaign/opening.ts";
 import { conditionsOf } from "../../../../src/kernel/condition.ts";
 import { proposalsOf } from "../../../../src/kernel/history.ts";
@@ -41,7 +36,6 @@ export const ranIn = once(({ events }) => ranUnder(events));
 export const practiceIn = once(({ events }) => new Set(practiceRan(events).map(({ id }) => id)));
 export const verdictsIn = once(({ events }) => verdictsOf(events));
 export const conditionsIn = once(({ events }) => conditionsOf(events));
-/** The one place each held-out task has (`poolOf`). */
 const poolIn = once(({ events }) => poolOf(events));
 export const awaitingReviewIn = once((log) => new Set(poolIn(log).awaitingReview));
 export const drawsIn = once((log): ReadonlyMap<string, TaskDraw> => {
@@ -93,7 +87,7 @@ export function rulingWithheld(log: Log, solve: string): Withheld {
 
 export const unsettledCount = (log: Log): number => unsettledIn(log).size;
 
-export function rulingsOf(log: Log, step: Extract<Handover, { readonly step: "comparison" }>): Rulings {
+export function rulingsOf(log: Log, step: Extract<CampaignStep, { readonly step: "comparison" }>): Rulings {
   const { rulings: kinds } = step;
   return !reportedIdsIn(log).has(step.id) || withheldComparisonsIn(log).has(step.id)
     ? { withheld: true, ruled: kinds["solver-fail"] + kinds["check-defect"] + kinds.unclear }

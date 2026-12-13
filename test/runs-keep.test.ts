@@ -185,7 +185,9 @@ describe("a keeper's looks, scripted", () => {
         state.acted.push(`start ${to ?? "none"}`);
         return Promise.resolve("running" as const);
       },
-      say: (line) => state.said.push(line),
+      say: (line) => {
+        state.said.push(line);
+      },
       env: { ANA_LOGIN_RUNS: "2" },
     });
     return { state, look };

@@ -3,6 +3,7 @@ export const CORRECTNESS_MODEL_DIR = "correctness-model/";
 export const AGENT_DIR = "agent/";
 
 export const EVALUATOR_FILE = "evaluator.ts";
+export const EVALUATOR_PY_FILE = "evaluator.py";
 
 export const GUIDE_FILE = "BUILT_AGENTS.md";
 
@@ -15,12 +16,10 @@ export const CONTROLS_FILE = "correctness-model/controls.json";
 
 export const TOOLS_SPEC_FILE = "agent/tools-spec.json";
 
-export const GENERATED_TOOLS_FILE = "agent/tools.ts";
-
 export const TOOL_TREE_DIR = ".toolchain";
 
 export const TOOL_HOST_DIR = "host";
 
 export const TOOL_TREE_ENV = "env.sh";
 
-export const BYTECODE = /(^|\/)__pycache__(\/|$)/;
+export const BYTECODE = /(^|\/)__pycache__(\/|$)/u;

@@ -347,7 +347,8 @@ function isBroadMappedKey(
     const unwrapped = unwrapTransparentType(state.type);
     if (BROAD_KEY_KEYWORDS.has(unwrapped.type)) return true;
     if (unwrapped.type === "TSUnionType") {
-      return unwrapped.types.some((member) => isBroadMappedKey(member, environment, state.substitutions));
+      const currentSubstitutions = state.substitutions;
+      return unwrapped.types.some((member) => isBroadMappedKey(member, environment, currentSubstitutions));
     }
     if (unwrapped.type !== "TSTypeReference") return false;
     const resolution = resolveReference(unwrapped, environment, state);
@@ -386,7 +387,8 @@ function unsafeDirectValue(
       const empty = unwrapped.members.length === 0 || unwrapped.members.every(isEffectivelyEmptyMember);
       return empty ? "empty-object" : null;
     }
-    const nested = (member: ESTree.TSType) => unsafeDirectValue(member, environment, state.substitutions);
+    const currentSubstitutions = state.substitutions;
+    const nested = (member: ESTree.TSType) => unsafeDirectValue(member, environment, currentSubstitutions);
     if (unwrapped.type === "TSUnionType") {
       return unwrapped.types.some((member) => nested(member) !== null) ? "union" : null;
     }
@@ -414,9 +416,10 @@ function dictionaryValueTypes(
   for (;;) {
     const unwrapped = unwrapTransparentType(state.type);
     if (unwrapped.type === "TSTypeLiteral") {
+      const currentSubstitutions = state.substitutions;
       return unwrapped.members.flatMap((member) =>
         member.type === "TSIndexSignature"
-          ? [{ type: member.typeAnnotation.typeAnnotation, substitutions: state.substitutions }]
+          ? [{ type: member.typeAnnotation.typeAnnotation, substitutions: currentSubstitutions }]
           : [],
       );
     }

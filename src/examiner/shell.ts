@@ -31,26 +31,20 @@ import { isSafePathSegment } from "../meta/path-segment.ts";
 import { runtimeProcess, warn } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
-import {
-  type CommandSandbox,
-  type ExamWall,
-  inExamSandbox,
-  networkReach,
-  networkSentence,
-  type SolveDirs,
-  solveDirs,
-} from "../tools/command.ts";
+import { inExamSandbox, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
+import type { CommandSandbox, ExaminerSandboxPolicy, SolveDirs } from "../tools/command.ts";
 import { codingTools } from "../tools/coding.ts";
 import { installedPrograms } from "../harness/programs.ts";
 
 const FROM_FILE =
-  'Any JSON value may be given as { "from_file": "<path>" } relative to your home: a "base64" field loads raw bytes as base64 (for .xlsx/.docx/.pdf/.sqlite/.png), a "text" field loads raw UTF-8 text (including .json files), any other .json loads as JSON, and other files load as UTF-8 text.';
+  'Any JSON value may be given as { "from_file": "<path>" } relative to your home (e.g. "text": { "from_file": "a.csv" } loads raw UTF-8 text including .json files, "base64": { "from_file": "a.xlsx" } loads raw bytes as base64, other .json files load as JSON, and other files load as UTF-8 text).';
 
-export interface Wall extends ExamWall {
+export interface ExaminerSandbox extends ExaminerSandboxPolicy {
   readonly keep?: string | undefined;
+  readonly seedDir?: string | undefined;
 }
 
-export interface Walls {
+export interface ExaminerRuntime {
   readonly shell: CommandSandbox;
   readonly pinned: readonly Engine[];
   readonly began: number;
@@ -64,28 +58,45 @@ export async function examinerShell(shell: CommandSandbox | undefined, enters: s
   if (shell === undefined) return [];
   const network = await networkReach(shell);
   const engines = installedPrograms(shell.toolTree);
-  const walls = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer alone runs the checks on an answer.`} Nothing a command starts runs on after it returns. ${enters}.`;
+  const hasSeeds = existsSync(join(shell.dirs.home, "seeds"));
+  const seedNote = hasSeeds
+    ? " seeds/ holds read-only unlabeled public workspaces for domain realism (author original tasks; never copy tasks verbatim)."
+    : "";
+  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer alone runs the checks on an answer.`}${seedNote} Nothing a command starts runs on after it returns. ${enters}.`;
   return codingTools(shell, ["bash", "read", "write"]).map((each) =>
-    each.name === "bash" ? { ...each, description: `${each.description}${walls}` } : each,
+    each.name === "bash" ? { ...each, description: `${each.description}${sandboxNote}` } : each,
   );
 }
 
+export const EXAMINER_HOMES = "examiner-homes";
+
 export async function inExaminerSandbox<T>(
   { log, id }: { readonly log: string; readonly id: string },
-  wall: Wall,
-  run: (walls: Walls) => Promise<T>,
+  sandbox: ExaminerSandbox,
+  run: (runtime: ExaminerRuntime) => Promise<T>,
 ): Promise<T> {
   const began = performance.now();
   const dirs = examinerDirs(log, id);
-  const { keep } = wall;
+  const { keep, seedDir } = sandbox;
+  const resolvedSeeds = seedDir === undefined ? undefined : realpathSync(seedDir);
+  const policy: ExaminerSandboxPolicy =
+    resolvedSeeds === undefined
+      ? sandbox
+      : { ...sandbox, readAllowRoots: [...(sandbox.readAllowRoots ?? []), resolvedSeeds] };
   return inExamSandbox(
-    { dirs, wall, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
+    { dirs, sandbox: policy, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
     async ({ shell, pinned }) => {
       const { home } = dirs;
       const carry = { recursive: true, verbatimSymlinks: true } as const;
       if (keep !== undefined && existsSync(keep)) cpSync(keep, home, carry);
+      const seedLink = join(home, "seeds");
+      if (resolvedSeeds !== undefined) {
+        rmSync(seedLink, { recursive: true, force: true });
+        symlinkSync(resolvedSeeds, seedLink);
+      }
       const kept = (sessionId: string) => {
         if (keep === undefined) return;
+        if (resolvedSeeds !== undefined) rmSync(seedLink, { force: true });
         rmSync(keep, { recursive: true, force: true });
         cpSync(home, keep, carry);
         try {
@@ -93,6 +104,7 @@ export async function inExaminerSandbox<T>(
         } catch (error) {
           warn(`examiner home snapshot skipped for ${sessionId}: ${errorMessage(error)}`);
         }
+        if (resolvedSeeds !== undefined) symlinkSync(resolvedSeeds, seedLink);
       };
       const result = await run({ shell, pinned, began, keep: kept });
       const ended = read(log, (kind) => kind !== "exam.finished" && kind !== "draft.finished").at(-1)?.data;
@@ -115,7 +127,10 @@ export function fromHome<Parameters extends TSchema>(
     }
     if (!isRecord(value)) return value;
     const keys = Object.keys(value);
-    if (keys.length === 1 && keys[0] === "from_file" && isString(value.from_file)) {
+    if (keys.length === 1 && keys[0] === "from_file") {
+      if (!isString(value.from_file)) {
+        throw new Error('from_file must be a relative path string, e.g. { "from_file": "path/to/file" }');
+      }
       if (deep === 4) {
         throw new Error(`from_file names ${value.from_file} from a file 4 files deep: give it inline`);
       }
@@ -187,8 +202,6 @@ function homeFile(home: string | undefined, path: string, encoding: "raw" | "jso
   }
 }
 
-export const EXAMINER_HOMES = "examiner-homes";
-
 const OBJECTS = "objects";
 const SKIP_DIRS: ReadonlySet<string> = new Set([
   "node_modules",
@@ -200,6 +213,7 @@ const SKIP_DIRS: ReadonlySet<string> = new Set([
   ".local",
   ".matplotlib",
   "Library",
+  "seeds",
 ]);
 
 const isPrivateName = (name: string): boolean =>

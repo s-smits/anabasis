@@ -1,22 +1,21 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { CLAUDE_SESSIONS_DIR } from "#src/agent/backends/claude-transcript.ts";
-import type { Reader } from "#src/audit/auditor.ts";
+import type { AuditorConfig } from "#src/audit/auditor.ts";
 import {
-  type DraftAuditCase,
-  type DraftAuditFinding,
+  draftInstrumentDigest,
   formatDraftFinding,
   persistedDraftDefects,
   replayDraftProbes,
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
-import { openingOf, type Seat } from "#src/campaign/opening.ts";
-import { DEFECTS_AFTER_STANDING, unaudited } from "#src/campaign/scheduler.ts";
+import type { DraftAuditCase, DraftAuditFinding } from "#src/audit/draft-audit.ts";
+import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
+import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campaign/scheduler.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { type Examined, examine, type Session } from "#src/examiner/session.ts";
-import { codeObjective } from "#src/kernel/contract.ts";
+import { examine, type Examined, type Session } from "#src/examiner/session.ts";
+import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
-import { OBJECTIVE } from "#src/kernel/verify.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
@@ -40,11 +39,10 @@ import { draftReading } from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
 import { keepReading } from "./accept.ts";
 
-export type DraftAuditor = (reader: Reader, target: DraftAuditCase) => Promise<DraftAuditFinding>;
+export type DraftAuditor = (reader: AuditorConfig, target: DraftAuditCase) => Promise<DraftAuditFinding>;
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 
-const MAX_FRESH_AUDITS = 1;
-const MAX_TOTAL_AUDITS = 3;
+const MAX_AUDITS = 3;
 
 const OPTIONS = {
   name: { type: "string" },
@@ -65,86 +63,92 @@ const OPTIONS = {
 const auditFailure = (error: string): Error =>
   new Error(`the reviewer's audit of the drafted exam ended on an error, so it is not frozen: ${error}`);
 
-const auditLimitFaults = (
-  unverified: readonly string[],
-  newChecks: readonly string[],
-  newItems: readonly string[],
-): readonly string[] => [
-  ...unverified,
-  ...(unverified.length === 0
-    ? []
-    : [
-        "draft audit limit reached in this session: restore the audited example task content so prior probes can replay, or finish this session",
-      ]),
-  ...(newChecks.length === 0
-    ? []
-    : [`new unaudited check(s) added after audit limit: ${newChecks.join(", ")}`]),
-  ...(newItems.length === 0
-    ? []
-    : [`new unaudited rubric item(s) added after audit limit: ${newItems.join(", ")}`]),
-];
+const isRetryableAuditError = (error: string | null): error is string =>
+  error !== null && error !== DEFECTS_AFTER_FREEZE && !nonRetryableProvider(error);
+
+function supersededBy(later: ReturnType<typeof persistedDraftDefects>["prior"]) {
+  const probed = new Set<string>();
+  const defected = new Set<string>();
+  for (const entry of later) {
+    const seen = new Set<string>();
+    for (const { task, taskDigest } of entry.probes) {
+      if (taskDigest === undefined) continue;
+      probed.add(`${task}:${taskDigest}`);
+      seen.add(task);
+    }
+    for (const { task } of entry.findings) {
+      if (seen.has(task)) defected.add(task);
+    }
+  }
+  return (taskId: string, digest: string) => probed.has(`${taskId}:${digest}`) || defected.has(taskId);
+}
+
+async function replayPriorAudits(
+  prior: ReturnType<typeof persistedDraftDefects>["prior"],
+  seen: DraftSeen,
+  log: string,
+): Promise<{
+  readonly stillBroken: readonly string[];
+  readonly verifiedFixed: readonly string[];
+  readonly unverified: readonly string[];
+}> {
+  const verifiedFixed: string[] = [];
+  const unverified: string[] = [];
+  for (const [index, entry] of prior.entries()) {
+    const replay = await replayDraftProbes(entry, {
+      contract: seen.contract,
+      verify: seen.verify,
+      tasks: seen.tasks,
+      controls: seen.controls,
+      log,
+      superseded: supersededBy(prior.slice(index + 1)),
+    });
+    if (replay.stillBroken.length > 0) return { stillBroken: replay.stillBroken, verifiedFixed, unverified };
+    verifiedFixed.push(...replay.verifiedFixed);
+    unverified.push(...replay.unverified);
+  }
+  return { stillBroken: [], verifiedFixed, unverified };
+}
 
 function draftAuditGate(given: {
   readonly session: string;
   readonly prompt: string;
   readonly log: string;
   readonly auditor: DraftAuditor | null;
-  readonly reader: Reader | null;
+  readonly reader: AuditorConfig | null;
 }) {
+  let lastAudited: DraftSeen | null = null;
   return async (
     seen: DraftSeen,
     signal?: AbortSignal,
   ): Promise<{ readonly faults: readonly string[]; readonly notes: readonly string[] }> => {
-    const {
-      audits,
-      sessionAudits,
-      prior: priorReviews,
-      auditedChecks,
-      auditedItems,
-    } = persistedDraftDefects(read(given.log, TRACE_KINDS), given.session);
-    const verifiedFixed: string[] = [];
-    const unverified: string[] = [];
-    for (const [index, prior] of priorReviews.entries()) {
-      const later = priorReviews.slice(index + 1);
-      const laterProbedTasks = new Set(
-        later.flatMap((next) =>
-          next.probes.flatMap(({ task, taskDigest }) =>
-            taskDigest === undefined ? [] : [`${task}:${taskDigest}`],
-          ),
-        ),
-      );
-      const supersededTasks = new Set(
-        later.flatMap((next) => {
-          const probed = new Set(
-            next.probes.flatMap(({ task, taskDigest }) => (taskDigest === undefined ? [] : [task])),
-          );
-          return next.findings.flatMap(({ task }) => (probed.has(task) ? [task] : []));
-        }),
-      );
-      const replay = await replayDraftProbes(prior, {
-        contract: seen.contract,
-        verify: seen.verify,
-        tasks: seen.tasks,
-        controls: seen.controls,
-        log: given.log,
-        laterProbedTasks,
-        supersededTasks,
-      });
-      if (replay.stillBroken.length > 0) return { faults: replay.stillBroken, notes: [] };
-      verifiedFixed.push(...replay.verifiedFixed);
-      unverified.push(...replay.unverified);
-    }
+    const { audits, sessionAudits, prior, lastSummary, instrumentDigest } = persistedDraftDefects(
+      read(given.log, TRACE_KINDS),
+      given.session,
+    );
+    const replayed = await replayPriorAudits(prior, seen, given.log);
+    if (replayed.stillBroken.length > 0) return { faults: replayed.stillBroken, notes: [] };
     if (given.auditor === null || given.reader === null) return { faults: [], notes: [] };
-    const obj = codeObjective(seen.contract.objective);
-    const itemIds =
-      obj === undefined ? [] : obj.items === undefined ? [OBJECTIVE.id] : obj.items.map(({ id }) => id);
-    const newChecks = auditedChecks.size === 0 ? [] : seen.checkIds.filter((id) => !auditedChecks.has(id));
-    const newItems = auditedChecks.size === 0 ? [] : itemIds.filter((id) => !auditedItems.has(id));
-    if (sessionAudits >= MAX_TOTAL_AUDITS) {
-      return { faults: auditLimitFaults(unverified, newChecks, newItems), notes: [] };
+    const currentInstrument = draftInstrumentDigest(seen.contract, {
+      checks: seen.checks,
+      tools: join(seen.bundle, ".toolchain"),
+    });
+    const instrumentReason =
+      instrumentDigest === null
+        ? "last draft audit did not record a complete instrument identity (contract, checks, and verifier tools) and must be re-audited"
+        : instrumentDigest !== currentInstrument
+          ? "exam instrument (contract, checks, or verifier tools) changed after the last draft audit and has not been reviewed"
+          : null;
+    if (sessionAudits >= MAX_AUDITS) {
+      return {
+        faults: [
+          ...replayed.unverified,
+          ...(instrumentReason === null ? [] : [instrumentReason]),
+          "draft audit limit reached in this session without a sound audit: finish this session so a fresh draft session can audit the revised exam",
+        ],
+        notes: [],
+      };
     }
-    const needsTargeted = newChecks.length > 0 || newItems.length > 0 || unverified.length > 0;
-    if (audits >= MAX_FRESH_AUDITS && !needsTargeted) return { faults: [], notes: [] };
     const review = await given.auditor(
       { ...given.reader, ...keyIfDefined("kill", signal) },
       {
@@ -157,13 +161,22 @@ function draftAuditGate(given: {
         tasks: seen.tasks,
         controls: seen.controls,
         notes: [...seen.reading.notes],
-        priorFindings: unverified,
-        verifiedFixed,
-        auditedChecks: seen.checkIds,
-        auditedItems: itemIds,
-        auditedRules: seen.contract.rules.map(({ id }) => id),
+        priorFindings: replayed.unverified,
+        verifiedFixed: replayed.verifiedFixed,
+        ...keyIfDefined(
+          "previous",
+          lastAudited === null
+            ? undefined
+            : {
+                checks: lastAudited.checks,
+                contract: lastAudited.contract,
+                tasks: lastAudited.tasks,
+                summary: lastSummary,
+                toolsDigest: lastAudited.checker.tools,
+              },
+        ),
         log: given.log,
-        wall: {
+        sandbox: {
           repoRoot: REPO,
           otherTrees: worktreesOf(REPO),
           engines: { checks: seen.checks, tools: join(seen.bundle, ".toolchain") },
@@ -181,40 +194,60 @@ function draftAuditGate(given: {
         notes: [],
       };
     }
-    if (review.verdict !== "defects") return { faults: [], notes: [] };
-    const auditsLeft = Math.max(0, MAX_TOTAL_AUDITS - (sessionAudits + 1));
-    const replayNote =
-      auditsLeft === 0
-        ? "Final draft audit pass used in this session: keep audited example tasks (family, public_input, hidden) and check/rubric IDs unchanged so every prior defect probe replays mechanically and the draft can freeze."
-        : `Keep audited example tasks (family, public_input, hidden) and check/rubric IDs unchanged unless a finding specifically requires editing them so prior defect probes replay mechanically (${String(auditsLeft)} targeted audit ${auditsLeft === 1 ? "pass" : "passes"} left in this session).`;
-    return { faults: review.findings.map(formatDraftFinding), notes: [replayNote] };
+    if (review.verdict !== "defects") {
+      const afterInstrument = draftInstrumentDigest(seen.contract, {
+        checks: seen.checks,
+        tools: join(seen.bundle, ".toolchain"),
+      });
+      if (
+        afterInstrument !== currentInstrument ||
+        (review.instrumentDigest !== undefined && review.instrumentDigest !== afterInstrument)
+      ) {
+        return {
+          faults: [
+            "exam instrument (contract, checks, or verifier tools) changed during draft audit and must be re-audited",
+          ],
+          notes: [],
+        };
+      }
+      return { faults: [], notes: [] };
+    }
+    lastAudited = seen;
+    const left = Math.max(0, MAX_AUDITS - (sessionAudits + 1));
+    return {
+      faults: review.findings.map(formatDraftFinding),
+      notes: [
+        left === 0
+          ? "Final draft audit pass used in this session: any further unaudited evaluator or instrument change will end this session without freezing."
+          : `Keep audited example tasks (family, public_input, hidden) unchanged unless a finding specifically requires editing them so prior defect probes replay mechanically (${String(left)} diff-only revision pass${left === 1 ? "" : "es"} left in this session).`,
+      ],
+    };
   };
 }
 
-function draftAuditReader(
-  reviewer: { readonly model?: string | undefined; readonly effort?: string | undefined } | undefined,
-  recorded: Seat | null,
-): { readonly model: string | undefined; readonly reader: Reader | null } {
-  const model = reviewer?.model ?? recorded?.model;
-  if (model === undefined) return { model: undefined, reader: null };
-  return {
-    model,
-    reader: {
-      model: modelNamed(model),
-      // SAFETY: `effort` is a pi thinking level validated by the backend on call.
-      effort: (reviewer?.effort ?? recorded?.effort ?? "high") as ThinkingLevel,
-      models: examinerSession,
-    },
-  };
-}
-
-function finishDraft(log: string, id: string, last: DraftSeen | undefined): void {
+function finishDraft(log: string, id: string, last: DraftSeen | undefined, requireAudit: boolean): void {
   const after = read(log);
   const stood = after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id);
-  const error = stood ? unaudited(after) : null;
-  if (error !== null && error !== DEFECTS_AFTER_STANDING && !nonRetryableProvider(error)) {
-    throw auditFailure(error);
+  const currentInstrument =
+    last === undefined
+      ? undefined
+      : draftInstrumentDigest(last.contract, {
+          checks: last.checks,
+          tools: join(last.bundle, ".toolchain"),
+        });
+  const error = stood ? unaudited(after, currentInstrument, requireAudit) : null;
+  if (
+    stood &&
+    last !== undefined &&
+    (currentInstrument === undefined ||
+      checkerDigest(last.checker) !== currentInstrument ||
+      error === INSTRUMENT_MISMATCH)
+  ) {
+    throw new Error(
+      "exam instrument (contract, checks, or verifier tools) changed after draft audit before freezing; re-audit the revised exam before freezing",
+    );
   }
+  if (isRetryableAuditError(error)) throw auditFailure(error);
   if (!stood || error !== null || last === undefined) return;
   const unattended = openingOf(after)?.attended !== true;
   keepReading(log, last.checker, last.reading, {
@@ -232,24 +265,21 @@ async function recoverStandingDraft(given: {
   readonly prompt: string;
   readonly jobs: number;
   readonly auditor: DraftAuditor | null;
-  readonly reader: Reader | null;
+  readonly reader: AuditorConfig | null;
 }): Promise<Examined | null> {
   const { log, events, prompt, jobs, auditor, reader } = given;
   const standing = draftOf(events);
-  const priorError = standing === null ? null : unaudited(events);
   const priorSession = events.findLast(({ kind }) => kind === "exam.drafted")?.data.session;
-  if (
-    standing === null ||
-    priorError === null ||
-    priorError === DEFECTS_AFTER_STANDING ||
-    nonRetryableProvider(priorError) ||
-    !isString(priorSession) ||
-    priorSession === ""
-  ) {
+  if (standing === null || !isString(priorSession) || frozenChecker(events) !== null) {
     return null;
   }
+  const preliminary = unaudited(events);
+  if (preliminary !== null && !isRetryableAuditError(preliminary)) return null;
   const { faults, read: seen } = await draftReading(dirname(log), standing, jobs);
   if (faults.length > 0 || seen === undefined) return null;
+  const currentInstrument = checkerDigest(seen.checker);
+  const needed = unaudited(events, currentInstrument);
+  if (!isRetryableAuditError(needed) && needed !== INSTRUMENT_MISMATCH) return null;
   const { faults: auditFaults } = await draftAuditGate({
     session: priorSession,
     prompt,
@@ -257,17 +287,15 @@ async function recoverStandingDraft(given: {
     auditor,
     reader,
   })(seen);
-  const afterError = unaudited(read(log));
-  if (afterError !== null && afterError !== DEFECTS_AFTER_STANDING) {
-    if (nonRetryableProvider(afterError)) {
-      const crashed: Examined = { ended: "crashed", puts: 0, held: [], refused: [] };
-      console.log(JSON.stringify(crashed, null, 2));
-      return crashed;
-    }
-    throw auditFailure(afterError);
+  const afterError = unaudited(read(log), currentInstrument);
+  if (isRetryableAuditError(afterError)) throw auditFailure(afterError);
+  if (afterError !== null && afterError !== DEFECTS_AFTER_FREEZE) {
+    const crashed: Examined = { ended: "crashed", puts: 0, held: [], refused: [] };
+    console.log(JSON.stringify(crashed, null, 2));
+    return crashed;
   }
   if (auditFaults.length > 0) return null;
-  finishDraft(log, priorSession, seen);
+  finishDraft(log, priorSession, seen, auditor !== null && reader !== null);
   const recovered: Examined = { ended: "stands", puts: 0, held: [], refused: [] };
   console.log(JSON.stringify(recovered, null, 2));
   return recovered;
@@ -276,7 +304,7 @@ async function recoverStandingDraft(given: {
 export async function runDraft(input: {
   readonly name: string;
   readonly id: string;
-  readonly examiner: Seat;
+  readonly examiner: AgentConfig;
   readonly reviewer?:
     | { readonly model?: string | undefined; readonly effort?: string | undefined }
     | undefined;
@@ -289,13 +317,12 @@ export async function runDraft(input: {
   readonly session?: Session<"draft"> | undefined;
   readonly audit?: DraftAuditor | null | undefined;
 }): Promise<Examined> {
-  const { name, id, examiner, session = examine } = input;
-  const tries = input.tries ?? Number(OPTIONS.tries.default);
-  const minutes = input.minutes ?? Number(OPTIONS.minutes.default);
-  const turns = input.turns ?? Number(OPTIONS.turns.default);
-  const jobs = input.jobs ?? Number(OPTIONS.jobs.default);
+  const { name, id, examiner, session = examine, tries = 8, minutes = 90, turns = 80, jobs = 4 } = input;
   const log = campaignLog(name);
   const events = read(log);
+  if (frozenChecker(events) !== null) {
+    throw new Error(`campaign ${name} already has a frozen exam; refusing to draft over a frozen exam`);
+  }
   const opening = openingOf(events);
   const prompt = opening?.prompt;
   if (!isString(prompt)) {
@@ -303,10 +330,17 @@ export async function runDraft(input: {
       `campaign ${name} did not open from a prompt, so there is nothing to draft its exam from: open it with tools/campaign/harness-builder.ts --prompt`,
     );
   }
-  const { model: reviewerModel, reader: auditReader } = draftAuditReader(
-    input.reviewer,
-    opening?.seats.reviewer ?? null,
-  );
+  const recordedReviewer = opening?.seats.reviewer ?? null;
+  const reviewerModel = input.reviewer?.model ?? recordedReviewer?.model;
+  const auditReader: AuditorConfig | null =
+    reviewerModel === undefined
+      ? null
+      : {
+          model: modelNamed(reviewerModel),
+          // SAFETY: `effort` is a pi thinking level validated by the backend on call.
+          effort: (input.reviewer?.effort ?? recordedReviewer?.effort ?? "high") as ThinkingLevel,
+          models: examinerSession,
+        };
   const setting = input.setting ?? settingAsked({}, recordedSetting(events));
   const { wallSeconds, modelTurns } = setting.named.limits;
   const auditor = input.audit === undefined ? (session === examine ? reviewDraft : null) : input.audit;
@@ -329,10 +363,7 @@ export async function runDraft(input: {
         readings.push(seen);
         if (faults.length > 0 || seen === undefined) return { faults, notes: seen?.reading.notes ?? [] };
         const audited = await auditClean(seen, signal);
-        return {
-          faults: audited.faults,
-          notes: [...seen.reading.notes, ...audited.notes],
-        };
+        return { faults: audited.faults, notes: [...seen.reading.notes, ...audited.notes] };
       },
       model,
       // SAFETY: effort is a pi thinking level; unsupported values are rejected by the backend.
@@ -347,9 +378,14 @@ export async function runDraft(input: {
       log,
       ...keyIfDefined("resumeWith", forked?.resumeWith),
     },
-    { repoRoot: REPO, otherTrees: worktreesOf(REPO), keep: join(dirname(log), "examiner-home") },
+    {
+      repoRoot: REPO,
+      otherTrees: worktreesOf(REPO),
+      keep: join(dirname(log), "examiner-home"),
+      ...keyIfDefined("seedDir", opening?.seedDir),
+    },
   );
-  finishDraft(log, id, readings.at(-1));
+  finishDraft(log, id, readings.at(-1), auditor !== null && auditReader !== null);
   console.log(JSON.stringify(drafted, null, 2));
   return drafted;
 }

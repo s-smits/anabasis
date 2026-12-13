@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { SEATS } from "#src/campaign/opening.ts";
+import { AGENT_ROLES } from "#src/campaign/opening.ts";
 import { pauseSince } from "#src/campaign/signal.ts";
 import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
@@ -11,6 +11,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
@@ -18,24 +19,14 @@ import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta
 import { isNumber, isString } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { hasText } from "#src/meta/text.ts";
 import { toolchainPathDirs } from "#src/sandbox/policy.ts";
-import {
-  flagOf,
-  HERE,
-  keepers,
-  ownArgs,
-  processes,
-  remember,
-  type Run,
-  type Running,
-  runs,
-  SEAT,
-  writers,
-} from "./registry.ts";
+import { flagOf, HERE, keepers, ownArgs, processes, remember, runs, SEAT, writers } from "./registry.ts";
+import type { Run, Running } from "./registry.ts";
 
 interface Asked {
   readonly holds: readonly string[];
@@ -61,7 +52,7 @@ export interface HostPython {
   readonly packages: readonly string[];
 }
 
-const RECEIPT = /^launch-(.+)\.json$/;
+const RECEIPT = /^launch-(.+)\.json$/u;
 const SHOWN = 3;
 const SHOWN_CHARS = 40;
 const CODE = ["src", "tools", "packages"];
@@ -79,7 +70,7 @@ def named(many):
     return name + "==" + version
 print(json.dumps([sys.version.split()[0], [named(many) for many in found.values()]]))`;
 const PYTHON_SECONDS = 10;
-const runOf = (session: string) => Number(/^run-(\d+)$/.exec(session)?.[1] ?? 0);
+const runOf = (session: string) => Number(/^run-(\d+)$/u.exec(session)?.[1] ?? 0);
 
 export function hostPython(dirs: readonly string[] = toolchainPathDirs()): HostPython | null {
   const path = dirs.map((dir) => join(dir, "python3")).find((file) => existsSync(file));
@@ -145,15 +136,31 @@ export function writeReceipt(log: string, session: string, receipt: Receipt): vo
   writeFileSync(join(dirname(log), `launch-${session}.json`), `${capturedJsonStringify(receipt, null, 2)}\n`);
 }
 
+const ISO_UTC = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?Z$/u;
+
+export function parseReceiptTimestamp(raw: unknown): number | null {
+  if (!isString(raw)) return null;
+  const match = ISO_UTC.exec(raw);
+  if (match === null) return null;
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return null;
+  const head = `${match[1] ?? ""}-${match[2] ?? ""}-${match[3] ?? ""}T${match[4] ?? ""}:${match[5] ?? ""}:${match[6] ?? ""}`;
+  return new Date(ms).toISOString().startsWith(head) ? ms : null;
+}
+
 export function receipts(log: string): (Receipt & { readonly session: string })[] {
   const folder = dirname(log);
   if (!existsSync(folder)) return [];
+  const canonFolder = realpathSync(folder);
   return readdirSync(folder)
     .flatMap((file) => {
       const session = RECEIPT.exec(file)?.[1];
-      return session === undefined
-        ? []
-        : [{ ...parseJsonAs<Receipt>(readFileSync(join(folder, file), "utf8")), session }];
+      if (session === undefined) return [];
+      const full = join(folder, file);
+      if (!containsPath(realpathSync(full), canonFolder)) {
+        throw new Error(`${full} escapes ${folder}`);
+      }
+      return [{ ...parseJsonAs<Receipt>(readFileSync(full, "utf8")), session }];
     })
     .toSorted((a, b) => compareCodeUnits(a.at, b.at) || runOf(a.session) - runOf(b.session));
 }
@@ -171,7 +178,7 @@ export function launchRun(
   command: readonly string[],
   log: string,
   { cwd, env }: { cwd: string; env: Readonly<Record<string, string | undefined>> },
-) {
+): { pid: number; err: string } {
   const out = join(dirname(log), `launch-${nextRun(log)}`);
   const child = capturedSpawn([...command], {
     cwd,
@@ -280,12 +287,13 @@ export type RunState =
 
 export const GOES_ON = "environment";
 export const CODEX = "codex";
+export const ANTIGRAVITY = "antigravity";
 
 const OBSERVATION = "observation.json";
 const QUIET_MS = 20 * 60_000;
 const WAIT_BOUND_MS = 60 * 60_000;
 const SEAT_OPTIONS = Object.fromEntries(
-  [...SEATS, "solver"].map((name) => [name, { type: "string" as const }]),
+  [...AGENT_ROLES, "solver"].map((name) => [name, { type: "string" as const }]),
 );
 const LIVE_SCHEMA = Type.Array(
   Type.Object({
@@ -298,7 +306,7 @@ const LIVE_SCHEMA = Type.Array(
 export async function stderrTail(log: string): Promise<string | null> {
   const folder = dirname(log);
   const newest = readdirSync(folder)
-    .filter((file) => /^launch-.*\.err$/.test(file))
+    .filter((file) => /^launch-.*\.err$/u.test(file))
     .map((file) => ({ path: join(folder, file), stat: lstatSync(join(folder, file)) }))
     .filter((file) => file.stat.isFile())
     .toSorted((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)[0];
@@ -309,7 +317,7 @@ export async function stderrTail(log: string): Promise<string | null> {
   return boundText(tail, 2048, "tail", 20).shown;
 }
 
-export const keepObservation = (folder: string, observation: Observation) =>
+export const keepObservation = (folder: string, observation: Observation): void =>
   remember(join(folder, OBSERVATION), capturedJsonStringify(observation));
 
 export const observationAt = (folder: string): Observation | null => {
@@ -412,11 +420,13 @@ export function seatFlagsOf(flags: readonly string[]): Record<string, string | u
   );
 }
 
-export const payerOf = (login: string | undefined, flags: readonly string[]): string | undefined =>
-  login ??
-  (Object.values(seatFlagsOf(flags)).some((value) => isString(value) && value.startsWith("openai-codex/"))
-    ? CODEX
-    : undefined);
+export function payerOf(login: string | undefined, flags: readonly string[]): string | undefined {
+  if (login !== undefined) return login;
+  const models = Object.values(seatFlagsOf(flags)).filter(isString);
+  if (models.some((value) => value.startsWith("openai-codex/"))) return CODEX;
+  if (models.some((value) => value.startsWith("antigravity/"))) return ANTIGRAVITY;
+  return undefined;
+}
 
 export function seatsIn(table: readonly { readonly args: readonly string[] }[], host: string): Live[] {
   const seats = table.flatMap(({ args }) => {

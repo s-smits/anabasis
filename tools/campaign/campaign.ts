@@ -1,33 +1,25 @@
-import {
-  type Api,
-  clampThinkingLevel,
-  type Model,
-  type Models,
-  type ThinkingLevel,
-} from "@earendil-works/pi-ai";
+import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import type { Api, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
+import { antigravityExecutable } from "#src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, servedByClaude, SWEEP_COMPACT_WINDOW } from "#src/agent/backends/claude.ts";
 import { CLAUDE_SESSIONS_DIR, type ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
 import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
-import { type Reader, auditRejection } from "#src/audit/auditor.ts";
-import { type Asked, judgePair } from "#src/audit/judge.ts";
-import { type Practised, practised } from "#src/builder/session.ts";
+import { type AuditorConfig, auditRejection } from "#src/audit/auditor.ts";
+import { judgePair, type PairRequest } from "#src/audit/judge.ts";
+import { practised, type Practised } from "#src/builder/session.ts";
 import { writeProgramsControl } from "#src/builder/store.ts";
 import { STARTED } from "#src/campaign/comparison.ts";
 import { DIGEST, namesOf } from "#src/campaign/names.ts";
 import { type Opening, openingOf } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
-import { openHarness, treeContent } from "#src/harness/open.ts";
+import { openHarness } from "#src/harness/open.ts";
+import { treeContent } from "#src/meta/digest.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { departure } from "#src/kernel/acceptance.ts";
-import {
-  type Condition,
-  type Limits,
-  recordCondition,
-  type Setting,
-  settingId,
-} from "#src/kernel/condition.ts";
+import { recordCondition, settingId } from "#src/kernel/condition.ts";
+import type { Condition, Limits, Setting } from "#src/kernel/condition.ts";
 import { type Contract, contractHash } from "#src/kernel/contract.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
@@ -37,13 +29,8 @@ import { SIZE } from "#src/kernel/size.ts";
 import type { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import { traceOf } from "#src/kernel/trace.ts";
-import {
-  checkProgramVersion,
-  HOST_TOOLS_FILE,
-  openVerifier,
-  pinnedEngines,
-  type Task,
-} from "#src/kernel/verify.ts";
+import { checkProgramVersion, openVerifier, verifierToolsDigest } from "#src/kernel/verify.ts";
+import type { Task } from "#src/kernel/verify.ts";
 import {
   cpSync,
   existsSync,
@@ -123,6 +110,10 @@ export function sweepOptions(
       cacheTtl: "5m",
       shutdown,
     },
+    antigravity: {
+      executable: antigravityExecutable(),
+      webSearch: false,
+    },
   };
 }
 
@@ -172,7 +163,7 @@ export function seatFork(
       const transcript = join(dir, CLAUDE_SESSIONS_DIR, `${root}.jsonl`);
       if (!existsSync(transcript)) continue;
       const turn = root === from ? atTurn : traceOf(events, seat, from).turns[atTurn - 1]?.turn;
-      if (turn == null) {
+      if (turn === null || turn === undefined) {
         throw new Error(`--at-turn ${String(atTurn)}: session ${from} recorded fewer ${seat} turns`);
       }
       fork = { transcript, atTurn: turn };
@@ -221,7 +212,7 @@ export const campaignLog = (name: string): string => join(REPO, ".ana", "d2", na
 export function harnessNamed(flags: {
   readonly name?: string | undefined;
   readonly harness?: string | undefined;
-}) {
+}): { log: string; harness: string } {
   if (flags.name === undefined || flags.harness === undefined) throw new Error("name --name and --harness");
   return { log: campaignLog(flags.name), harness: flags.harness };
 }
@@ -236,7 +227,7 @@ export function packNamed(flags: { readonly name?: string | undefined }, also = 
   return { name: flags.name };
 }
 
-export function codeOf(tree: string) {
+export function codeOf(tree: string): { runtime: { bun: string }; host: string } {
   const pins = parseJsonAs<{ dependencies: Record<string, string> }>(
     readFileSync(join(tree, "package.json"), "utf8"),
   ).dependencies;
@@ -274,16 +265,10 @@ let here: ReturnType<typeof codeOf> | undefined;
 
 function recordedUnder(given: {
   readonly contract: Contract;
-  readonly checks: string;
-  readonly tools: string;
+  readonly verifierTools: string;
   readonly limits: Limits;
 }) {
-  const { contract, checks, tools, limits } = given;
-  const engines = pinnedEngines({ checks, tools });
-  const verifierTools =
-    existsSync(join(tools, HOST_TOOLS_FILE)) || engines.some(({ external }) => external)
-      ? hashJsonValue([treeContent(tools), engines.map(({ name, sha256 }) => [name, sha256])])
-      : hashJsonValue(treeContent(tools));
+  const { contract, verifierTools, limits } = given;
   here ??= codeOf(REPO);
   const { runtime, host } = here;
   const settingOf = (by: Solver): Setting => ({
@@ -337,17 +322,25 @@ export async function openCampaign(args: CampaignArgs) {
   const draft = draftOf(events);
   if (draft === null) throw new Error(`${log} holds no drafted exam`);
   const { bundle, checks } = stageExam(dir, draft);
-  const { brief, tasks } = readPack(bundle);
-  const contract = contractOf(brief, draft.answerFormat);
-  const checker = { contract: contractHash(contract), checks: hashJsonValue(checkProgramVersion(checks)) };
-  const moved = departure(events, checker);
-  if (moved !== null) throw new Error(`${log}: ${moved}`);
-  const resources = sweepResources(brief);
   const tools = join(bundle, ".toolchain");
   const trees = worktreesOf(REPO);
   const verify = openVerifier({ checks, tools, otherTrees: trees });
+  const captured = verify.identity;
+  const { brief, tasks } = readPack(bundle, checks);
+  if (captured !== undefined && hashJsonValue(checkProgramVersion(checks)) !== captured.checks) {
+    throw new Error(`${log}: check program changed while opening verifier`);
+  }
+  const contract = contractOf(brief, draft.answerFormat);
+  const resources = sweepResources(brief);
+  const checker = {
+    contract: contractHash(contract),
+    checks: captured?.checks ?? hashJsonValue(checkProgramVersion(checks)),
+    tools: captured?.tools ?? verifierToolsDigest({ checks, tools }),
+  };
+  const moved = departure(events, checker);
+  if (moved !== null) throw new Error(`${log}: ${moved}`);
   const limits = args.limits ?? LIMITS;
-  const { conditionOf, setting } = recordedUnder({ contract, checks, tools, limits });
+  const { conditionOf, setting } = recordedUnder({ contract, verifierTools: checker.tools, limits });
   const pack = (task: Task): TaskPackage => packageOf(checks, task);
   const packages = (): Map<string, TaskPackage> =>
     new Map(
@@ -405,18 +398,21 @@ export async function openCampaign(args: CampaignArgs) {
       }),
     conditionOf,
     setting,
-    reviewers: (reader: Reader) => {
+    reviewers: (reader: AuditorConfig) => {
       const prompt = openingOf(read(written, TRACE_KINDS))?.prompt ?? undefined;
-      const wall = { repoRoot: REPO, otherTrees: trees, engines: { checks, tools } };
+      const sandbox = { repoRoot: REPO, otherTrees: trees, engines: { checks, tools } };
       return {
-        referee: (solve: string, task: TaskPackage, kill: AbortSignal) =>
-          auditRejection({ ...reader, kill }, { solve, task, contract, checks, verify, log: written, wall }),
+        auditor: (solve: string, task: TaskPackage, kill: AbortSignal) =>
+          auditRejection(
+            { ...reader, kill },
+            { solve, task, contract, checks, verify, log: written, sandbox },
+          ),
         reviewer: priceKey(reader.model),
-        pair: (task: TaskPackage, asked: Asked, kill: AbortSignal) =>
+        pair: (task: TaskPackage, asked: PairRequest, kill: AbortSignal) =>
           judgePair({ ...reader, kill }, { log: written, task, contract, prompt, ...asked }),
       };
     },
-    reader: (model: Model<Api>, effort: ThinkingLevel): Reader => ({
+    reader: (model: Model<Api>, effort: ThinkingLevel): AuditorConfig => ({
       model,
       effort,
       models: hostSession({ webSearch: false, cacheTtl: "5m" }),
@@ -504,6 +500,10 @@ export function hostSession(seat: {
           seat.persistDir === undefined || id === undefined ? undefined : { dir: seat.persistDir, seat: id },
         ),
         ...keyIfDefined("fork", seat.fork),
+      },
+      antigravity: {
+        executable: antigravityExecutable(),
+        webSearch: seat.webSearch,
       },
     });
 }

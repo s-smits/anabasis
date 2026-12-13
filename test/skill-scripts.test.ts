@@ -16,8 +16,8 @@ import { firstStack, offMain, type Pull, stackHolding } from "#tools/runtime/pul
 import {
   existsSync,
   mkdirSync,
-  readFileSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,

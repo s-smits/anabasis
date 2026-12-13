@@ -1,11 +1,12 @@
-/**
- * What the page computes before it draws, without a browser: a route's address both ways
- * (`route.ts`), the values a pane formats (`format.ts`) and what the Campaign pane reads off a
- * comparison (`campaign-data.ts`), each over a space of inputs.
- */
 import { describe, expect, test } from "bun:test";
 import { keyIfDefined } from "../../../src/meta/optional-key.ts";
-import type { ComparisonBar, Outcomes, Promotion, SpendPoint } from "../src/models.ts";
+import {
+  type ComparisonBar,
+  type Outcomes,
+  type Promotion,
+  shortHash,
+  type SpendPoint,
+} from "../src/models.ts";
 import { changedRoute, PANES, type Route, type RouteChange, routeOf, searchOf } from "../src/route.ts";
 import {
   carriedText,
@@ -15,6 +16,8 @@ import {
   efficiencyRows,
   headroomRows,
   leftOutText,
+  moveTitle,
+  outcomeLabel,
   outcomeTotals,
   promotionSpendMarks,
   pText,
@@ -26,6 +29,7 @@ import {
   tallyText,
 } from "../src/views/campaign-data.ts";
 import { ago, bytes, duration, money, percent, seconds, standing, time } from "../src/views/format.ts";
+import { PART_NAMES, partOf } from "../src/views/harness-parts.tsx";
 import { OUTCOMES } from "../src/views/outcome.ts";
 
 const NONE: Outcomes = { won: 0, lost: 0, tiedEvery: 0, tiedSome: 0, tiedNone: 0, aside: 0 };
@@ -44,7 +48,6 @@ const BARE: Route = {
   token: null,
 };
 
-/** Every route over two values a key, one of them needing escapes, and every pane. */
 function* routes(): Generator<Route> {
   const texts = [null, "a b&c=d/é"] as const;
   const places = [null, 0, 7] as const;
@@ -145,7 +148,6 @@ describe("the address of a route", () => {
         ]);
       }
     }
-    // The shell writing back the project of a link that named a campaign alone moves nothing in it.
     expect(changedRoute({ ...full, project: null }, { project: "vowels", campaign: "c1" })).toEqual(full);
   });
 });
@@ -179,6 +181,11 @@ describe("a formatted value", () => {
       [ago("2026-11-01T00:00:00Z", Date.parse("2026-11-01T02:00:00Z")), "2 h ago"],
       [time(null), "not recorded"],
       [time("not a date"), "not a date"],
+      [shortHash(null), "not recorded"],
+      [shortHash(""), "not recorded"],
+      [shortHash("abcd1234", 8), "abcd1234"],
+      [shortHash("abcdef0123456789", 8), "abcdef01…"],
+      [shortHash("0123456789abcdef"), "0123456789ab…"],
     ];
     for (const [said, expected] of rows) expect(said).toBe(expected);
     expect(time("2026-11-01T00:00:00Z")).not.toContain("2026-11-01T");
@@ -428,5 +435,49 @@ describe("what the Campaign pane reads off its comparisons", () => {
     expect(promotionSpendMarks(spend, promos, { "h-b": "B", "h-c": "C" })).toEqual([
       { move: "g-1", label: "B, C", toStarter: true },
     ]);
+  });
+  test("partitions harness files into Guide, Tools, Programs, Library, Docs, Toolchain, and Other", () => {
+    expect(PART_NAMES).toEqual(["Guide", "Tools", "Programs", "Library", "Docs", "Toolchain", "Other"]);
+    const cases: readonly (readonly [string, string])[] = [
+      ["agent/BUILT_AGENTS.md", "Guide"],
+      ["agent/tools-spec.json", "Tools"],
+      ["agent/tools.ts", "Tools"],
+      [".toolchain/bin/stat-scan", "Programs"],
+      [".toolchain/lib/pkg/core.py", "Library"],
+      [".toolchain/docs/methods.md", "Docs"],
+      [".toolchain/env.sh", "Toolchain"],
+      ["notes/readme.txt", "Other"],
+    ];
+    for (const [path, expected] of cases) expect(partOf(path)).toBe(expected);
+  });
+
+  test("formats comparison outcomes and session titles cleanly", () => {
+    expect([
+      outcomeLabel("step"),
+      outcomeLabel("no-step"),
+      outcomeLabel("not-scored"),
+      outcomeLabel("check-defects"),
+      outcomeLabel("no-change"),
+      outcomeLabel(null),
+      outcomeLabel("custom"),
+    ]).toEqual([
+      "significant",
+      "inconclusive",
+      "unscorable",
+      "check defects",
+      "no change",
+      "no outcome",
+      "custom",
+    ]);
+    expect([
+      moveTitle("g-1", "comparison"),
+      moveTitle("r-1", "comparison"),
+      moveTitle("c-1", "comparison"),
+      moveTitle("b-1", "comparison"),
+      moveTitle("x-4", "examiner"),
+      moveTitle("d-2", "examiner"),
+      moveTitle("b-3", "builder"),
+      moveTitle("custom", "comparison"),
+    ]).toEqual(["Compare 1", "Repeat 1", "Control 1", "b-1", "Exam 4", "Draft 2", "Build 3", "custom"]);
   });
 });

@@ -1,16 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import {
   informative,
+  isReferenceSaturated,
   JUDGE_STEP,
   judgedGain,
   judgedPairs,
   judgeIn,
-  type JudgeWeights,
   needsTieBreak,
-  type Paired,
   pointsOf,
-  type Vote,
+  TIE_BREAK_STEP,
 } from "../src/kernel/compare.ts";
+import type { JudgeWeights, Paired } from "../src/kernel/compare.ts";
 
 const MIRRORED = [-1, -0.5, 0, 0.5, 1];
 const CODE = [-1, -0.2, -0.05, 0, 0.05, 0.2, 1];
@@ -20,6 +20,7 @@ const WEIGHTS: JudgeWeights[] = [
   { code: 3, judge: 1 },
   { code: 1, judge: 4 },
 ];
+type Vote = NonNullable<Paired["judged"]>["votes"][number];
 const vote = (judge: number, holistic: number): Vote => ({ fresh: 0, old: 0, judge, holistic });
 
 describe("the judged composite gain", () => {
@@ -79,20 +80,30 @@ describe("valid-only judged pairing", () => {
 });
 
 describe("judged points", () => {
-  const pair: Paired = {
+  const equalPartial: Paired = {
     task: "t-1",
+    fresh: [true, true, false],
+    old: [true, true, false],
+    objective: { direction: "higher", scale: "unit", fresh: [0.6, 0.5, null], old: [0.4, 0.4, null] },
+  };
+  const unequalValid: Paired = {
+    task: "t-1u",
     fresh: [true, true],
     old: [true, false],
     objective: { direction: "higher", scale: "unit", fresh: [0.6, 0.5], old: [0.4, null] },
   };
-  it("reads a pair as before without votes, and scales its judged gains to the valid pairs it stands for", () => {
-    const legacy = pointsOf(pair);
-    expect(pointsOf({ ...pair, judged: { weights: { code: 1, judge: 1 }, votes: [] } })).toEqual(legacy);
+  it("reads equal-validity pairs as before without votes, scales judged gains to valid pairs, and zeroes objective on unequal validity", () => {
+    const legacy = pointsOf(equalPartial);
+    expect(pointsOf({ ...equalPartial, judged: { weights: { code: 1, judge: 1 }, votes: [] } })).toEqual(
+      legacy,
+    );
     const votes = [{ fresh: 1, old: 0, judge: 1, holistic: 0.5 }];
-    const judged = pointsOf({ ...pair, judged: { weights: { code: 1, judge: 1 }, votes } });
-    expect(judged.validity).toBe(legacy.validity);
+    const judged = pointsOf({ ...equalPartial, judged: { weights: { code: 1, judge: 1 }, votes } });
+    expect(judged.validity).toBe(0);
     const gain = judgedGain({ code: 1, judge: 1 }, 0.1, votes[0] ?? vote(0, 0));
-    expect(judged.objective).toBeCloseTo(gain * 2 * (1000 / 4), 9);
+    expect(judged.objective).toBeCloseTo(gain * 4 * (1000 / 9), 9);
+    const unequal = pointsOf({ ...unequalValid, judged: { weights: { code: 1, judge: 1 }, votes } });
+    expect(unequal).toEqual({ validity: 500, objective: 0 });
   });
 
   it("floors both code and judged gains at GAP_FLOOR so micro-noise scores zero while real gains count", () => {
@@ -177,28 +188,13 @@ describe("judged points", () => {
     expect(needsTieBreak(saturatedCode)).toBe(false);
     expect(needsTieBreak(tbPair([false], [false], [null], [null]))).toBe(false);
     expect(needsTieBreak(tbPair([true], [false], [0.8], [null]))).toBe(false);
+    expect(needsTieBreak(tbPair([true, true], [true, false], [0.8, 0.8], [0.8, null]))).toBe(false);
     expect(needsTieBreak(tbPair([true], [true], [0.8], [0.5]))).toBe(false);
     expect(needsTieBreak(tbPair([true], [true], [0.8], [0.8]))).toBe(true);
     expect(judgedGain(tb, 0.2, vote(-1, -1))).toBe(0.2);
-    expect(judgedGain(tb, 0, vote(-1, -1))).toBe(-JUDGE_STEP);
+    expect(judgedGain(tb, 0, vote(-1, -1))).toBe(-TIE_BREAK_STEP);
     expect(
       informative(tbPair([true], [true], [0.8], [0.8], []), "old", new Set(), new Map([["t-tb", 0.8]])),
-    ).toBe(true);
-    expect(
-      informative(
-        tbPair([true], [true], [0.8], [0.8], [vote(0, 0)]),
-        "old",
-        new Set(),
-        new Map([["t-tb", 0.8]]),
-      ),
-    ).toBe(false);
-    expect(
-      informative(
-        tbPair([true], [true], [0.8], [0.8], [vote(0, 1)]),
-        "old",
-        new Set(),
-        new Map([["t-tb", 0.8]]),
-      ),
     ).toBe(false);
     expect(
       informative(
@@ -207,6 +203,19 @@ describe("judged points", () => {
         new Set(),
         new Map([["t-tb", 0.8]]),
       ),
+    ).toBe(false);
+    expect(isReferenceSaturated(tbPair([true], [true], [0.8], [0.8], []), 0.8)).toBe(true);
+    expect(isReferenceSaturated(tbPair([true], [true], [0.8], [0.8], [vote(1, 1)]), 0.8)).toBe(true);
+    expect(
+      informative(
+        tbPair([true, true], [true, true], [0.9, 0.9], [0.8, 0.9], []),
+        "old",
+        new Set(),
+        new Map([["t-tb", 0.7]]),
+      ),
     ).toBe(true);
+    expect(isReferenceSaturated(tbPair([true, true], [true, true], [0.9, 0.9], [0.8, 0.9], []), 0.7)).toBe(
+      false,
+    );
   });
 });

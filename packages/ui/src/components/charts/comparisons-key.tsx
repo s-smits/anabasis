@@ -1,14 +1,7 @@
 import type { ReactNode } from "react";
 import type { ComparisonBar, Promotion } from "../../models.ts";
-import { outcomeTotals, type Slot } from "../../views/campaign-data.ts";
+import { outcomeLabel, outcomeTotals, type Slot } from "../../views/campaign-data.ts";
 import { OUTCOMES } from "../../views/outcome.ts";
-
-/*
- * The comparisons chart's legend: the six outcomes with their totals over reported comparisons, then
- * the marks this chart draws. `CountsTable` gives the same counts a row a comparison, each opening it
- * in Moves as its bar does; the bars take pointer input only, so the table is the keyboard's way in,
- * hidden until focused.
- */
 
 const TEXT = "var(--ana-text)";
 const DIM = "var(--ana-dim)";
@@ -29,7 +22,7 @@ export function ChartKey({
   bars: readonly ComparisonBar[];
   slots: readonly Slot[];
   promotions: readonly Promotion[];
-}) {
+}): React.JSX.Element {
   const totals = outcomeTotals(bars);
   const flag = (fill: string, dash?: string) => (
     <Glyph>
@@ -130,12 +123,17 @@ export function ChartKey({
   );
 }
 
-export function CountsTable({ slots, onOpen }: { slots: readonly Slot[]; onOpen: (move: number) => void }) {
+export function CountsTable({
+  slots,
+  onOpen,
+}: {
+  slots: readonly Slot[];
+  onOpen: (move: number) => void;
+}): React.JSX.Element {
   return (
-    // Tables ignore a 1px width, so the visually hidden container wraps the table in a block.
     <div className="ana-sr-only ana-shown-on-focus">
       <table className="ana-table">
-        <caption>Scored tasks by outcome, one row a comparison, each opening in Moves</caption>
+        <caption>Scored tasks by outcome, one row per comparison, each opening in Timeline</caption>
         <thead>
           <tr>
             <th scope="col">Comparison</th>
@@ -144,7 +142,7 @@ export function CountsTable({ slots, onOpen }: { slots: readonly Slot[]; onOpen:
                 {label}
               </th>
             ))}
-            <th scope="col">Reading</th>
+            <th scope="col">Outcome</th>
           </tr>
         </thead>
         <tbody>
@@ -164,7 +162,7 @@ export function CountsTable({ slots, onOpen }: { slots: readonly Slot[]; onOpen:
                 ) : (
                   OUTCOMES.map(({ outcome }) => <td key={outcome}>{outcomes[outcome]}</td>)
                 )}
-                <td>{bar.reading ?? "none"}</td>
+                <td>{bar.reading === null ? "none" : outcomeLabel(bar.reading)}</td>
               </tr>,
             ];
           })}

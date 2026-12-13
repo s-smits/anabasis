@@ -1,5 +1,3 @@
-// The solver's role, durable tool descriptions, rules, duty, environment and guide, then the public
-// opening and files. The assertions hold the facts and the wall, rather than a vendor prompt copy.
 import { describe, expect, it } from "bun:test";
 import type { Contract } from "../src/kernel/contract.ts";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "../src/meta/filesystem.ts";
@@ -7,7 +5,8 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { publicResource } from "../src/tools/answer.ts";
 import type { NetworkReach } from "../src/tools/command.ts";
-import { firstTurn, seedHome, systemPrompt, taskFiles, type Told } from "../src/solver/prompt.ts";
+import { firstTurn, seedHome, systemPrompt, taskFiles } from "../src/solver/prompt.ts";
+import type { SolvePromptContext } from "../src/solver/prompt.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 
 const CONTRACT: Contract = {
@@ -18,7 +17,7 @@ const CONTRACT: Contract = {
 };
 const HOME = "/scratch/solve-s1/home";
 
-const TOLD: Told = {
+const TOLD: SolvePromptContext = {
   home: HOME,
   guide: null,
   wallSeconds: 7200,
@@ -34,7 +33,7 @@ function commandLimits(prompt: string): number[] {
     prompt
       .split("\n")
       .find((line) => line.startsWith("- A command "))
-      ?.match(/\d+/g)
+      ?.match(/\d+/gu)
       ?.map(Number) ?? []
   );
 }
@@ -164,10 +163,7 @@ describe("what a solve opens with", () => {
       ]) {
         expect(existsSync(stray)).toBe(false);
       }
-      // The JSON keeps every row as written: the files are a second form of it, not a cut.
       expect(JSON.parse(readFileSync(join(home, "public", "task.json"), "utf8"))).toEqual(listed);
-      // The first message names each written file instead of repeating it; any row not written
-      // as a file, the second row of one path included, stays as written.
       const opening: unknown = JSON.parse(firstTurn(listed).split("Public input:\n")[1] ?? "");
       const rows = listed.publicInput.files;
       expect(opening).toEqual({
@@ -186,7 +182,6 @@ describe("what a solve opens with", () => {
       });
       expect(firstTurn(listed)).not.toContain("region,units");
       expect(firstTurn(listed)).not.toContain("UEsDBA==");
-      // A public input whose `files` is no list has none, and its home no folder for them.
       const other = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-files-")));
       try {
         const none = { ...listed, publicInput: { files: { "a.csv": "x" } } };
@@ -268,7 +263,7 @@ describe("what a solve opens with", () => {
       docs: [{ name: "audit.md", path: "/kept/.toolchain/docs/audit.md" }],
     });
     expect(withDocs).toContain(
-      "Reference docs this harness installed under /kept/.toolchain/docs (open on demand with read): audit.md.",
+      "Reference docs this harness installed under $ANA_HARNESS_DOCS (/kept/.toolchain/docs; open on demand with read or bash): audit.md.",
     );
   });
 });

@@ -1,27 +1,22 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import {
-  codeObjective,
-  type Contract,
-  CRITERION,
-  hasJudge,
-  type Objective,
-  objectiveLine,
-  rubricFaults,
-  type RubricItem,
-} from "../src/kernel/contract.ts";
+import { codeObjective, CRITERION, hasJudge, objectiveLine, rubricFaults } from "../src/kernel/contract.ts";
+import type { Contract, Objective, RubricItem } from "../src/kernel/contract.ts";
 import { authoredFaults, JUDGE } from "../src/kernel/acceptance.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import {
-  carriedBy,
+  decidedBy,
+  differenceOf,
   informative,
   JUDGE_STEP,
   judgeIn,
   needsTieBreak,
   type Paired,
   pointsOf,
+  TIE_BREAK_STEP,
 } from "../src/kernel/compare.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { priceKey } from "../src/kernel/meter.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -92,13 +87,14 @@ describe("the unified rubric", () => {
       const item = { id: "j", weight: 1, kind: "judge", criterion } as RubricItem;
       expect(rubricFaults(unit([item])).length === 0).toBe(sound);
     }
-    // SAFETY: as above.
+    // SAFETY: tests invalid draft JSON where `kind` is an unknown string outside the RubricItem union.
     const odd = ["vote"].map((kind) => ({ id: "j", weight: 1, kind }) as RubricItem);
     expect(rubricFaults(unit(odd))).toEqual(["objective.items.j is of kind code or judge"]);
   });
 
   it("refuses a reserved id and more judged items than a contract holds", () => {
     expect(rubricFaults(unit([judge("holistic")]))).toHaveLength(1);
+    expect(rubricFaults(unit([judge("objective")]))).toHaveLength(1);
     expect(
       rubricFaults(unit(Array.from({ length: CRITERION.perContract + 1 }, (_, i) => judge(`j${String(i)}`)))),
     ).toEqual([`objective.items holds at most ${String(CRITERION.perContract)} judged items`]);
@@ -226,11 +222,13 @@ describe("referee.pair extract telemetry", () => {
     );
     const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
     expect(pair?.extracts).toEqual({ files: 3, empty: 1, faults: 1, truncated: 1 });
+    expect(pair?.effort).toBe("low");
+    expect(pair?.model).toBe(priceKey(faux.getModel()));
     expect(Number.isFinite(pair?.judge)).toBe(true);
   });
 
   it("scores hierarchical code-then-judge with exact antisymmetry: code wins never overridden, judge breaks code ties only", () => {
-    const weights = { code: 1, judge: 1, step: JUDGE_STEP, tieBreak: true as const };
+    const weights = { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true as const };
     expect(judgeIn({ judge: { weights } })).toEqual(weights);
     const measures = [0.5, 0.95, 0.955];
     const votes = [-1, -0.5, 0, 0.5, 1];
@@ -257,13 +255,13 @@ describe("referee.pair extract telemetry", () => {
       if (Math.abs(diff) >= 0.01) {
         expect(needsTieBreak(forward)).toBe(false);
         expect(pf).toBeCloseTo(diff * 1000, 9);
-        expect(carriedBy(forward)).toBe("code");
+        expect(decidedBy(forward)).toBe("code");
       } else {
         expect(needsTieBreak(forward)).toBe(true);
-        const expected = Math.abs(v) >= 1 ? Math.sign(v) * JUDGE_STEP * 1000 : 0;
+        const expected = Math.abs(v) >= 1 ? Math.sign(v) * TIE_BREAK_STEP * 1000 : 0;
         expect(pf).toBeCloseTo(expected, 9);
-        expect(carriedBy(forward)).toBe(expected === 0 ? null : "judge");
-        expect(informative(forward, "old", new Set(["t-1"]))).toBe(expected !== 0);
+        expect(decidedBy(forward)).toBe(expected === 0 ? null : "judge");
+        expect(informative(forward, "old", new Set(["t-1"]))).toBe(false);
       }
     }
     const multiCodeWin: Paired = {
@@ -275,7 +273,7 @@ describe("referee.pair extract telemetry", () => {
     };
     expect(needsTieBreak(multiCodeWin)).toBe(false);
     expect(pointsOf(multiCodeWin).objective).toBeCloseTo(-10, 9);
-    expect(carriedBy(multiCodeWin)).toBe("code");
+    expect(decidedBy(multiCodeWin)).toBe("code");
 
     const multiCodeTie: Paired = {
       task: "t-multi-tie",
@@ -285,8 +283,18 @@ describe("referee.pair extract telemetry", () => {
       judged: { weights, votes: [{ fresh: 0, old: 1, judge: 1, holistic: 1 }] },
     };
     expect(needsTieBreak(multiCodeTie)).toBe(true);
-    expect(pointsOf(multiCodeTie).objective).toBeCloseTo(JUDGE_STEP * 1000, 9);
-    expect(carriedBy(multiCodeTie)).toBe("judge");
+    expect(pointsOf(multiCodeTie).objective).toBeCloseTo(TIE_BREAK_STEP * 1000, 9);
+    expect(decidedBy(multiCodeTie)).toBe("judge");
+    const smallestCodeWin: Paired = {
+      task: "t-smallest-code",
+      old: [true, true],
+      fresh: [true, true],
+      objective: { direction: "higher", scale: "unit", old: [0.5, 0.5], fresh: [0.51, 0.5] },
+      judged: { weights, votes: [] },
+    };
+    expect(Math.abs(pointsOf(multiCodeTie).objective)).toBeLessThan(
+      Math.abs(pointsOf(smallestCodeWin).objective),
+    );
 
     const floatResidueTie: Paired = {
       task: "t-float-tie",
@@ -302,7 +310,37 @@ describe("referee.pair extract telemetry", () => {
     };
     expect(needsTieBreak(floatResidueTie)).toBe(true);
     expect(needsTieBreak(floatResidueFlipped)).toBe(true);
-    expect(pointsOf(floatResidueTie).objective).toBeCloseTo(JUDGE_STEP * 1000, 9);
+    expect(pointsOf(floatResidueTie).objective).toBeCloseTo(TIE_BREAK_STEP * 1000, 9);
     expect(pointsOf(floatResidueTie).objective + pointsOf(floatResidueFlipped).objective).toBeCloseTo(0, 12);
+
+    const legacyStep = {
+      ...multiCodeTie,
+      judged: {
+        weights: { code: 1, judge: 1, step: JUDGE_STEP, tieBreak: true as const },
+        votes: [{ fresh: 0, old: 1, judge: 1, holistic: 1 }],
+      },
+    };
+    expect(pointsOf(legacyStep).objective).toBeCloseTo(JUDGE_STEP * 1000, 9);
+
+    const fourSolveSingleValid: Paired = {
+      task: "t-4s-1v",
+      old: [true, false, false, false],
+      fresh: [true, false, false, false],
+      objective: {
+        direction: "higher",
+        scale: "unit",
+        old: [0.5, null, null, null],
+        fresh: [0.5, null, null, null],
+      },
+      judged: { weights, votes: [{ fresh: 0, old: 0, judge: 1, holistic: 1 }] },
+    };
+    const fourSolveFlipped: Paired = {
+      ...fourSolveSingleValid,
+      judged: { weights, votes: [{ fresh: 0, old: 0, judge: -1, holistic: -1 }] },
+    };
+    expect(needsTieBreak(fourSolveSingleValid)).toBe(true);
+    expect(differenceOf(fourSolveSingleValid)).toBe(1);
+    expect(differenceOf(fourSolveFlipped)).toBe(-1);
+    expect(decidedBy(fourSolveSingleValid)).toBe("judge");
   });
 });

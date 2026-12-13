@@ -1,10 +1,10 @@
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
 import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
-import { seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
+import { exactPracticeSummary, harnessNow, seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
 import { type Bench, endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
-import { originSplitSummary, starterOwed, starterReads } from "#src/campaign/climb.ts";
+import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction, practiceDue, supplyRun } from "#src/campaign/scheduler.ts";
@@ -12,17 +12,17 @@ import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
 import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
-import { conversing, type Examined, examine } from "#src/examiner/session.ts";
+import { conversing, examine, type Examined } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
-import { contractHash } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { publicContractHash } from "#src/kernel/contract.ts";
+import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { billedParts } from "#src/kernel/meter.ts";
-import { patienceOf, poolOf, promoted as lastPromoted } from "#src/kernel/reports.ts";
-import { deliverablesSummary, practiceRan, solvesIn } from "#src/kernel/solves.ts";
+import { promoted as lastPromoted, maxStalledRoundsOf, poolOf } from "#src/kernel/reports.ts";
+import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
-import { isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
@@ -40,22 +40,20 @@ import {
   headroomStatus,
   idleOf,
   LED,
-  MOVED,
   moved,
+  MOVED,
   nextId,
   opened,
   prepared,
   promoteMade,
   readAgainst,
   revertMade,
-  type Seats,
   selectComparison,
-  type Turn,
   turnOf,
-  type Values,
   waitCrashed,
   waitPaused,
 } from "./campaign-terms.ts";
+import type { Seats, Turn, Values } from "./campaign-terms.ts";
 import { type Campaign, runCheckpoint, type Seated, solved } from "./round.ts";
 
 type Compare = Extract<ScheduledAction, { move: "compare" }>;
@@ -100,6 +98,8 @@ const hasExaminerSeat = (context: CampaignContext): boolean =>
 const settingFor = (context: CampaignContext, events: readonly LogEvent[]): AskedSetting =>
   context.setting ?? settingAsked(context.values, recordedSetting(events));
 
+const activeExam = (context: CampaignContext) => context.examining ?? null;
+
 async function awaitExam(context: CampaignContext, bench: Bench, writing: { readonly done: Promise<void> }) {
   context.awaitingExam = (context.awaitingExam ?? 0) + 1;
   try {
@@ -111,7 +111,7 @@ async function awaitExam(context: CampaignContext, bench: Bench, writing: { read
 
 function actionTurn(context: CampaignContext) {
   let turn = turnOf(context);
-  const words = pendingSignals(turn.events).filter(({ word }) => word === "budget");
+  const words = pendingSignals(turn.events).filter(({ kind }) => kind === "budget");
   if (words.length > 0) {
     context.opening = opened(context.log, context.values, context.paid, words);
     turn = turnOf(context);
@@ -124,7 +124,7 @@ function halted(context: CampaignContext, bench: Bench) {
   const { decided } = reading;
   const waits = decided.move === "promote" && context.opening.attended;
   if (
-    (context.used >= context.maxMoves && context.examining == null) ||
+    (context.used >= context.maxMoves && (context.examining === null || context.examining === undefined)) ||
     decided.move === "end" ||
     decided.code === "bound" ||
     waits
@@ -134,8 +134,8 @@ function halted(context: CampaignContext, bench: Bench) {
   return reading;
 }
 
-const statusOf = (context: CampaignContext, bench: Bench): string =>
-  formatCampaignStatus(halted(context, bench).turn, context.examining?.session);
+const statusOf = (context: CampaignContext, bench: Bench, omitBudget = false): string =>
+  formatCampaignStatus(halted(context, bench).turn, context.examining?.session, undefined, omitBudget);
 
 async function refreshCampaign(context: CampaignContext, bench: Bench): Promise<void> {
   const { campaign } = context;
@@ -159,7 +159,7 @@ async function startBackgroundExaminer(
 ): Promise<string | null> {
   if (
     !hasExaminerSeat(context) ||
-    context.examining != null ||
+    (context.examining !== null && context.examining !== undefined) ||
     context.failed !== null ||
     bench.halt.signal.aborted ||
     signal?.aborted === true ||
@@ -169,7 +169,9 @@ async function startBackgroundExaminer(
   }
   const { turn, decided } = actionTurn(context);
   if (decided.move === "end" || boundedPause(turn.events, context.began)) return null;
-  if (starterOwed(turn.events) && decided.move === "compare" && decided.fresh === "starter") return null;
+  if (needsStarterCheck(turn.events) && decided.move === "compare" && decided.fresh === "starter") {
+    return null;
+  }
 
   const launchPass = (passTurn: Turn, passDecided: ScheduledAction) => {
     const session = nextId(passTurn.events, "x");
@@ -221,8 +223,9 @@ async function startBackgroundExaminer(
     bench.halt.abort();
     return "The host could not complete Examiner. The campaign has been stopped.";
   }
-  const done = first.work
-    .then(async () => {
+  const done = (async () => {
+    try {
+      await first.work;
       let lastSession = first.session;
       for (;;) {
         halted(context, bench);
@@ -230,11 +233,12 @@ async function startBackgroundExaminer(
         if (context.failed !== null || bench.halt.signal.aborted || context.used >= context.maxMoves) break;
         const current = actionTurn(context);
         const nowHeld = taskSets(current.turn.events).held;
-        const added = nowHeld.some((version) => !heldBefore.has(version));
+        const previousHeld = heldBefore;
+        const added = nowHeld.some((version) => !previousHeld.has(version));
         if (
           !added ||
           boundedPause(current.turn.events, context.began) ||
-          !starterOwed(current.turn.events) ||
+          !needsStarterCheck(current.turn.events) ||
           current.decided.move !== "examine"
         ) {
           break;
@@ -249,18 +253,17 @@ async function startBackgroundExaminer(
         `Examiner session ${lastSession} beside the conversation ended`,
         bench,
       );
-    })
-    .catch(async (error: unknown) => {
+    } catch (error) {
       if (await waitOut(context.log, error, context.seats.host?.sleep)) return;
       context.failed = { move: "examine", why: errorMessage(error) };
       bench.halt.abort();
-    })
-    .then(async () => {
+    } finally {
       context.examining = null;
       if ((context.awaitingExam ?? 0) === 0 && context.failed === null && !bench.halt.signal.aborted) {
         await bench.steer(`Background Examiner finished:\n${statusOf(context, bench)}`);
       }
-    });
+    }
+  })();
   context.examining = { session: first.session, done };
   return `Examiner session ${first.session} is writing tasks beside this conversation${first.run.tasks === undefined ? "" : `, stopping once it holds ${plural(first.run.tasks, "task")}`}.`;
 }
@@ -272,8 +275,8 @@ export function releasePendingPractice(
 ): Promise<boolean> {
   const release = Promise.resolve(context.releasing).then(() => releaseOnce(context, cause, bench));
   context.releasing = release.then(
-    () => {},
-    () => {},
+    () => undefined,
+    () => undefined,
   );
   return release;
 }
@@ -293,7 +296,7 @@ async function releaseOnce(context: CampaignContext, cause: string, bench?: Benc
     turn.plan.practice,
     turn.plan.wanted.level,
     turn.plan.wanted.target,
-    `${contractHash(context.campaign.contract)}:practice`,
+    `${publicContractHash(context.campaign.contract)}:practice`,
   );
   if (selected === null) return false;
   if ((await prepared(context, selected.to, comparing, selected.picked)) !== 0) {
@@ -333,7 +336,7 @@ async function comparedOf(
     decided,
     working,
     reference,
-    contractHash: () => contractHash(context.campaign.contract),
+    contractHash: () => publicContractHash(context.campaign.contract),
     hasExaminer: hasExaminerSeat(context),
     examiningSession: context.examining?.session ?? null,
   });
@@ -358,9 +361,12 @@ async function topUpForCompare(
   if (checked === null) return;
   const writing = context.examining;
   if (
-    writing != null &&
+    writing !== null &&
+    writing !== undefined &&
     ("needsTasks" in checked.named ||
-      starterOwed(checked.turn.events) ||
+      needsStarterCheck(checked.turn.events) ||
+      checked.decided.move === "examine" ||
+      !("refused" in checked.named) ||
       poolOf(checked.turn.events).frontier.length <
         poweredFloor(checked.turn.plan.wanted.level, checked.turn.plan.wanted.target))
   ) {
@@ -372,7 +378,7 @@ async function topUpForCompare(
   for (let pass = 0; pass < 2; pass += 1) {
     if (
       !hasExaminerSeat(context) ||
-      context.examining != null ||
+      (context.examining !== null && context.examining !== undefined) ||
       context.used + 1 >= context.maxMoves ||
       boundedPause(checked.turn.events, context.began)
     ) {
@@ -383,23 +389,57 @@ async function topUpForCompare(
     const beforeFrontier = new Set(poolOf(turn.events).frontier);
     const wantsMore =
       "needsTasks" in named ||
-      pendingSignals(turn.events).some(({ word }) => word === "tasks") ||
+      pendingSignals(turn.events).some(({ kind }) => kind === "tasks") ||
       (!("refused" in named) &&
         supplyRun(turn.events, turn.plan) < turn.plan.patience &&
         beforeFrontier.size < floor);
     if (!wantsMore) return;
     await startBackgroundExaminer(context, bench, signal);
-    const started = context.examining;
-    if (started != null) await awaitExam(context, bench, started);
+    const started = activeExam(context);
+    if (started !== null) await awaitExam(context, bench, started);
     if (stopped()) return;
     checked = await probe();
     if (checked === null) return;
     const afterFrontier = poolOf(checked.turn.events).frontier;
     const added = afterFrontier.some((version) => !beforeFrontier.has(version));
-    if (!added || (afterFrontier.length >= floor && !("needsTasks" in checked.named))) {
+    const crashed =
+      started !== null &&
+      eventsOf(checked.turn.events, "exam.finished").findLast(
+        ({ event: { data } }) => data.session === started.session,
+      )?.event.data.ended === "crashed" &&
+      crashedRun(checked.turn.events).count < CRASHES_IN_A_ROW;
+    if ((!added && !crashed) || (afterFrontier.length >= floor && !("needsTasks" in checked.named))) {
       return;
     }
   }
+}
+
+function practiceWaitNotice(
+  before: readonly LogEvent[],
+  after: readonly LogEvent[],
+  currentDigest?: string | null,
+): string | null {
+  const afterDone = endedSolves(practiceRan(after));
+  const drained = afterDone.length - endedSolves(practiceRan(before)).length;
+  const releasedAfter = taskSets(after).released.length;
+  const newTasks = needsStarterCheck(after) ? 0 : releasedAfter - taskSets(before).released.length;
+  if (drained <= 0 && newTasks <= 0) return null;
+  const untried =
+    drained > 0 &&
+    isString(currentDigest) &&
+    currentDigest !== "" &&
+    !afterDone.some(
+      ({ under, ending }) => under.harness === currentDigest && ending?.outcome !== "non-result",
+    )
+      ? " Current harness/ bytes have 0 practice solves; practise them before calling compare again."
+      : "";
+  if (drained > 0 && newTasks > 0) {
+    return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered practice/ (${String(releasedAfter)} total) while compare waited.${untried} Review them or call compare again to measure harness/ as it stands.`;
+  }
+  if (drained > 0) {
+    return `In-flight practice solves finished while compare waited.${untried} Review their results or call compare again to measure harness/ as it stands.`;
+  }
+  return `Examiner finished a batch and released ${plural(newTasks, "new practice task")} into practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
 }
 
 async function applyPendingPromotions(context: CampaignContext, bench: Bench): Promise<string[]> {
@@ -411,7 +451,8 @@ async function applyPendingPromotions(context: CampaignContext, bench: Bench): P
     console.log(awaitsOperator(context.values.name ?? "", decided.harness));
     return [];
   }
-  if (context.examining != null) await awaitExam(context, bench, context.examining);
+  if (context.examining !== null && context.examining !== undefined)
+    await awaitExam(context, bench, context.examining);
   const owed = actionTurn(context).decided;
   if (!canSettle(owed)) return [];
   context.used += 1;
@@ -450,22 +491,33 @@ async function settleCompare(
     actionTurn(context).decided.move !== "end" && checkAblationPause(context.log, context.values) !== null;
   let examNote: string | null = null;
   if (ablated) {
-    if (context.examining != null) await awaitExam(context, bench, context.examining);
+    if (context.examining !== null && context.examining !== undefined)
+      await awaitExam(context, bench, context.examining);
     bench.halt.abort();
   } else {
     await releasePendingPractice(context, `comparison ${session} reported`, bench);
     await refreshCampaign(context, bench);
     if (
       !bench.halt.signal.aborted &&
-      context.examining == null &&
+      (context.examining === null || context.examining === undefined) &&
       actionTurn(context).decided.move === "examine"
     ) {
       examNote = await startBackgroundExaminer(context, bench, signal);
     }
   }
+  const startedData = eventsOf(events, "comparison.started").findLast(
+    ({ event }) => event.data.session === session,
+  )?.event.data;
+  const comparedDigest = asString(startedData?.fresh);
+  const comparedRef = asString(startedData?.old);
   return [
+    ...(comparedDigest === null
+      ? []
+      : [
+          `Compared harness ${short(comparedDigest)} (${exactPracticeSummary(events, comparedDigest, comparedRef, bench.faulty)}).`,
+        ]),
     ...(tallied ? [] : ["The comparison has no tally yet."]),
-    ...(starterRead === undefined ? [] : [`Starter split (aggregate): ${originSplitSummary(starterRead)}.`]),
+    ...(starterRead === undefined ? [] : [`Starter split (aggregate): ${cohortSplitSummary(starterRead)}.`]),
     ...(isHighToolErrorRate(armErrors.reference.errors, armErrors.reference.calls) ||
     isHighToolErrorRate(armErrors.candidate.errors, armErrors.candidate.calls)
       ? [
@@ -489,6 +541,7 @@ async function runCompare(
   };
   const aborted = () => signal?.aborted === true;
   if (aborted()) return text("The campaign has been stopped by the host.");
+  const beforeCompare = read(context.log, TRACE_KINDS);
   await bench.within(async () => {
     await topUpForCompare(context, bench, signal);
     await bench.practising;
@@ -521,7 +574,16 @@ async function runCompare(
     if (decided.move === "end") {
       return halt(`The campaign is at its ${decided.ending} gate; no action may start.`);
     }
-    if (pendingSignals(turn.events).some(({ word }) => word === "tasks")) {
+    const drainedPractice =
+      endedSolves(practiceRan(turn.events)).length > endedSolves(practiceRan(beforeCompare)).length;
+    const nowDigest = drainedPractice ? await harnessNow(bench) : null;
+    const waitingNotice = practiceWaitNotice(
+      beforeCompare,
+      turn.events,
+      nowDigest instanceof Error ? null : nowDigest,
+    );
+    if (waitingNotice !== null) return text(waitingNotice);
+    if (pendingSignals(turn.events).some(({ kind }) => kind === "tasks")) {
       return text("Other tasks are requested before another comparison, and none could be written.");
     }
     let begun: number | null = null;
@@ -590,7 +652,7 @@ export function campaignTools(
         parameters: Type.Object({}),
         execute: async (_args, _api, execution) => runCompare(context, bench, execution.abortSignal),
       }),
-      () => statusOf(context, bench),
+      () => statusOf(context, bench, true),
     );
     return {
       start: async () =>
@@ -598,12 +660,13 @@ export function campaignTools(
           ? ((await startBackgroundExaminer(context, bench, undefined)) ?? "")
           : "",
       tools: [compare],
-      hook: () => statusOf(context, bench),
+      hook: (omitBudget = false) => statusOf(context, bench, omitBudget),
       halts: () => {
         halted(context, bench);
       },
       closing: async () => {
-        if (context.examining != null) await awaitExam(context, bench, context.examining);
+        if (context.examining !== null && context.examining !== undefined)
+          await awaitExam(context, bench, context.examining);
         await context.examiner?.close();
       },
       unmeasured: async (digest) => {
@@ -670,7 +733,7 @@ function spentLines({ events }: Pick<Turn, "events">): string[] {
       : [
           `Comparison ${last.id} ${last.reported === null ? "has run" : "took"} ${minutesFrom(events[last.at]?.at, events[last.reported ?? lastSolveAt(events, last.id, last.at)]?.at)} and billed ${billedParts(events, last.id).comparison.toFixed(2)} dollars.`,
         ]),
-    `Moves without a gain since the last step: ${String(sinceStep)} of the patience's ${String(patienceOf(events))}. A move here is a candidate harness compared with room left to gain, counted once however often it is compared, or a revert since the last promotion.`,
+    `Moves without a gain since the last step: ${String(sinceStep)} of the patience's ${String(maxStalledRoundsOf(events))}. A move here is a candidate harness compared with room left to gain, counted once however often it is compared, or a revert since the last promotion.`,
     ...(count === 0
       ? []
       : [
@@ -700,13 +763,14 @@ export function formatCampaignStatus(
   turn: Pick<Turn, "events" | "plan">,
   writing: string | undefined,
   now?: string,
+  omitBudget = false,
 ): string {
-  const sets = taskSets(turn.events);
-  const frontier = poolOf(turn.events).frontier.length;
+  const pool = poolOf(turn.events);
+  const frontier = pool.frontier.length;
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
   const idle = idleOf(turn.events) - 1;
   const starterNotice =
-    writing === undefined && starterOwed(turn.events)
+    writing === undefined && needsStarterCheck(turn.events)
       ? "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare)."
       : null;
   const thinPool =
@@ -716,27 +780,27 @@ export function formatCampaignStatus(
   const headroom =
     writing === undefined && starterNotice === null && thinPool === null
       ? headroomStatus(turn.events)
-      : "room";
+      : "open";
   const lowHeadroom =
-    headroom === "room"
+    headroom === "open"
       ? null
-      : headroom === "too-hard"
+      : headroom === "unsolvable"
         ? "Last comparison produced no valid answer on either harness; Examiner writes replacement tasks automatically."
         : "Last comparison left too little scoring headroom for the reference; Examiner writes fresh tasks automatically.";
   const missingFiles = deliverableNotice(turn.events);
   return [
-    `Campaign facts: ${plural(sets.held.length, "held-out task")}, ${plural(sets.released.length, "practice task")}.`,
+    `Campaign facts: ${plural(pool.held, "held-out task")}, ${plural(pool.released, "practice task")}.`,
     ...(starterNotice === null ? [] : [starterNotice]),
     ...(thinPool === null ? [] : [thinPool]),
     ...(lowHeadroom === null ? [] : [lowHeadroom]),
     ...(missingFiles === null ? [] : [missingFiles]),
-    ...(turn.plan.left == null
+    ...(turn.plan.left === null || omitBudget
       ? []
       : [
           `Campaign budget: ${turn.plan.left.dollars.toFixed(2)} dollars left; ${String(turn.plan.left.reserve)} reserved for a solve.`,
         ]),
     tallies.length === 0
-      ? `No comparison has a tally yet.${firstFacts(turn.plan, sets.released.length)}`
+      ? `No comparison has a tally yet.${firstFacts(turn.plan, pool.released)}`
       : `${plural(tallies.length, "comparison")} with a tally; the last:\n${tallies.at(-1) ?? ""}`,
     ...examinedLines(turn.events, writing, now),
     ...spentLines(turn),

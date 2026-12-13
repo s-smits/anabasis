@@ -1,6 +1,6 @@
-import { ORIGINS, starterIn, starterReads } from "#src/campaign/climb.ts";
+import { starterIn, starterReads } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { DRAFT_NOTES_HEADING, draftOf } from "#src/examiner/draft.ts";
 import {
   formatKeys,
   harnessPortabilitySummary,
@@ -8,22 +8,30 @@ import {
   readHarnessFiles,
   scanTaskLeaks,
 } from "#src/harness/files.ts";
-import { objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
+import {
+  beforeSubmitHook,
+  formatBytes,
+  harnessInventory,
+  installedDocs,
+  installedPrograms,
+} from "#src/harness/programs.ts";
+import type { callPrograms } from "#src/kernel/call-programs.ts";
+import { objectiveCeiling, objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { objectiveCeiling } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
-import { callsOf } from "#src/kernel/trace.ts";
+import { type Call, callsOf } from "#src/kernel/trace.ts";
 import { objectiveOf } from "#src/kernel/verify.ts";
-import { lstatSync, readFileSync } from "#src/meta/filesystem.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { join } from "#src/meta/path.ts";
+import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
+import { existsSync, lstatSync, readFileSync } from "#src/meta/filesystem.ts";
+import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
+import { basename, join } from "#src/meta/path.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
+import { BEFORE_SUBMIT } from "#src/tools/answer.ts";
 import { draftAuditPasses, unverifiedFinalPasses } from "./components.ts";
 import {
   emitIf,
   heavyPracticeByBuild,
-  type Index,
   indexOf,
   measured,
   percent,
@@ -31,8 +39,8 @@ import {
   tally,
   TEST,
   text,
-  type Trigger,
 } from "./folds.ts";
+import type { Index, Solve, Trigger } from "./folds.ts";
 import { proposedTasks } from "./tasks.ts";
 import { keptStates, writtenIn } from "./trajectory.ts";
 
@@ -57,7 +65,7 @@ export function nameRows(events: readonly LogEvent[], states: string, only: stri
   const tasks = proposedTasks(events).map(({ version, taskId, family, input }) => ({
     version,
     taskId,
-    family: isString(family) ? family : null,
+    family: asString(family),
     publicInput: input?.publicInput,
   }));
   const { scanned, ids, versions, familyCount, publics } = scanTaskLeaks(loaded, tasks);
@@ -123,11 +131,17 @@ export function portabilityRows(events: readonly LogEvent[], statesDir: string):
   return [
     `portability: ${plural(kept.length, "kept harness")} audited for host paths, shebangs, bin modes, broken links, exam answer-format key coupling (${String(answerKeys.length)} keys) and guide/tool weight`,
     ...ordered.map((d) => {
-      const info = readHarnessFiles(join(statesDir, d), answerKeys, ruleIds);
+      const stateDir = join(statesDir, d);
+      const info = readHarnessFiles(stateDir, answerKeys, ruleIds);
+      const inv = harnessInventory(stateDir);
       const { guide, toolFiles, toolLines, ratio, hazards, coupledBins } = harnessPortabilitySummary(info);
       const exam =
         answerKeys.length === 0 ? "coupled-bins n/a" : `coupled-bins ${String(coupledBins.length)}`;
-      return `${d.slice(0, 8)} (${roleOf(d)}): guide ${String(guide)}L (host-only ${info.hasSplit ? "yes" : "no"}, portable ${String(info.keptLines)}L, above-leaks ${String(info.keptHostRefs)}, above-keys ${String(info.keptFormatKeys)}, above-rules ${String(info.keptRuleIds)}), own ${String(toolFiles)}f/${String(toolLines)}L (${ratio}), tree ${String(info.treeFiles)}f · hazards ${String(hazards)} (host-paths ${String(info.hostPaths)}, bad-shebangs ${String(info.hostShebangs)}, non-exec-bins ${String(info.plainBins)}, broken-links ${String(info.brokenLinks)}) · ${exam}`;
+      const split =
+        inv === null
+          ? ""
+          : ` · bin ${String(inv.programs.length)} (${String(inv.binLines)}L), lib ${String(inv.libFiles)}f/${String(inv.libLines)}L, docs ${String(inv.docs.length)} (${formatBytes(inv.docBytes)})`;
+      return `${d.slice(0, 8)} (${roleOf(d)}): guide ${String(guide)}L (host-only ${info.hasSplit ? "yes" : "no"}, portable ${String(info.keptLines)}L, above-leaks ${String(info.keptHostRefs)}, above-keys ${String(info.keptFormatKeys)}, above-rules ${String(info.keptRuleIds)}), own ${String(toolFiles)}f/${String(toolLines)}L (${ratio}), tree ${String(info.treeFiles)}f${split} · hazards ${String(hazards)} (host-paths ${String(info.hostPaths)}, bad-shebangs ${String(info.hostShebangs)}, non-exec-bins ${String(info.plainBins)}, broken-links ${String(info.brokenLinks)}) · ${exam}`;
     }),
   ];
 }
@@ -139,7 +153,7 @@ function objectiveClusters(
 ) {
   const rule =
     standing?.objective ?? log.compared.map((c) => objectiveRuleIn(c.own)).find((r) => r !== undefined);
-  const ceilKey = rule?.scale === "unit" ? (objectiveCeiling(rule, undefined)?.toPrecision(6) ?? null) : null;
+  const ceil = rule?.scale === "unit" ? (objectiveCeiling(rule, undefined) ?? null) : null;
   const [gaming, ceiling] = [new Map<string, Set<string>>(), new Map<string, Set<string>>()];
   for (const s of valid) {
     const c = log.verdicts.get(s.id)?.checker;
@@ -147,7 +161,7 @@ function objectiveClusters(
     if (obj === null || !Number.isFinite(obj)) {
       continue;
     }
-    const map = obj.toPrecision(6) === ceilKey ? ceiling : gaming;
+    const map = ceil !== null && Math.abs(obj - ceil) <= 1e-5 ? ceiling : gaming;
     const key = `${short(s.harness)}@${obj.toPrecision(6)}`;
     map.set(key, (map.get(key) ?? new Set()).add(s.version));
   }
@@ -160,7 +174,8 @@ function gamingScanOf(log: Index) {
   const puts = callsOf(log.traces, "draft").filter(({ tool }) => tool === "draft_exam");
   const series = (key: "checks" | "rules") => {
     const calls = puts.flatMap(({ args, text: reply }) => {
-      const faults = key === "rules" ? reply.split("\n").filter((l) => l.startsWith("- ")) : [];
+      const [faultSection = ""] = reply.split(`\n${DRAFT_NOTES_HEADING}\n`, 2);
+      const faults = key === "rules" ? faultSection.split("\n").filter((l) => l.startsWith("- ")) : [];
       if (faults.length > 0 && faults.every((l) => l.includes(ZERO_CHECK_RULE_FAULT))) {
         return [];
       }
@@ -182,8 +197,8 @@ function gamingScanOf(log: Index) {
   const valid = scored.filter((s) => s.outcome === "pass");
   const audits = draftAuditPasses(log.events);
   const reversals = starterReads(log.events).flatMap((r) => {
-    const c = testOf(r.rows.filter(({ origin }) => origin === ORIGINS[0]).map(({ margin }) => margin));
-    const a = testOf(r.rows.filter(({ origin }) => origin === ORIGINS[2]).map(({ margin }) => margin));
+    const c = testOf(r.rows.filter(({ cohort }) => cohort === "selection").map(({ margin }) => margin));
+    const a = testOf(r.rows.filter(({ cohort }) => cohort === "post-promotion").map(({ margin }) => margin));
     return c.wins > c.losses && a.losses > a.wins
       ? [
           `${r.session} (chosen ${String(c.wins)}-${String(c.losses)}, after ${String(a.wins)}-${String(a.losses)})`,
@@ -192,7 +207,20 @@ function gamingScanOf(log: Index) {
   });
   let [maxTaskRepeats, heavyTasks, untriedCompares] = [0, 0, 0];
   const heavySessions: string[] = [];
-  const byBuild = Map.groupBy(log.compared, ({ build }) => build);
+  const reportedIds = new Set(log.compared.map(({ session }) => session));
+  const openCompares = eventsOf(log.events, "comparison.started").flatMap(({ index, event: { data } }) => {
+    const session = text(data.session);
+    if (session === "" || reportedIds.has(session)) return [];
+    const build = log.builds.findLast(({ from }) => from < index) ?? null;
+    return [{ build, began: index, fresh: text(data.fresh) }];
+  });
+  const byBuild = Map.groupBy(
+    [
+      ...log.compared.map((c) => ({ build: c.build, began: c.began, fresh: text(c.own.fresh) })),
+      ...openCompares,
+    ],
+    ({ build }) => build,
+  );
   for (const { build, practice, peak, heavy } of heavyPracticeByBuild(log, HILL_CLIMB_REPEATS)) {
     maxTaskRepeats = Math.max(maxTaskRepeats, peak);
     heavyTasks += heavy.length;
@@ -202,7 +230,7 @@ function gamingScanOf(log: Index) {
       );
     }
     for (const comp of byBuild.get(build) ?? []) {
-      const fresh = text(comp.own.fresh);
+      const { fresh } = comp;
       if (fresh !== "" && !practice.some((s) => s.harness === fresh && s.index < comp.began)) {
         untriedCompares += 1;
       }
@@ -306,4 +334,200 @@ export function gamingTriggers(log: Index): Trigger[] {
     ...emitIf(hill.length > 0, "PRACTICE HILL-CLIMBING", hill.join("; ")),
     ...emitIf(spec.length > 0, "SPECIFICATION GAMING LEAD", spec.join("; ")),
   ];
+}
+
+const HELD_OUT_SIDES: ReadonlySet<string> = new Set(["candidate", "reference", "control"]);
+type ParsedCall = ReturnType<typeof callPrograms>;
+
+interface ToolsetMeta {
+  readonly programs: readonly string[];
+  readonly shipped: ReadonlySet<string>;
+  readonly hook: boolean;
+  readonly docs: readonly string[];
+}
+
+interface ProgCalls {
+  solo: number;
+  soloErr: number;
+  comp: number;
+  compErr: number;
+}
+
+interface SolveUsage {
+  readonly ok: Set<string>;
+  readonly attempted: Set<string>;
+  readonly helpOnly: Set<string>;
+  readonly stats: Map<string, ProgCalls>;
+  readonly written: Set<string>;
+  readonly docsRead: Set<string>;
+  readonly docsBash: Set<string>;
+  hookNudged: boolean;
+  adhoc: boolean;
+  wroteThenRan: boolean;
+}
+
+const normPath = (path: string) => path.replaceAll(/\/+/gu, "/").replace(/^(?:\.\/)+/u, "");
+const docRefRegex = (doc: string) =>
+  new RegExp(`(?:^|[\\s"'=/])${doc.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?=$|[\\s"'|;&)])`, "u");
+const docReadMatches = (rawPath: string, doc: string): boolean => {
+  const path = normPath(rawPath);
+  return (
+    path === `.toolchain/docs/${doc}` ||
+    path.endsWith(`/.toolchain/docs/${doc}`) ||
+    path === `$ANA_HARNESS_DOCS/${doc}` ||
+    path === `\${ANA_HARNESS_DOCS}/${doc}`
+  );
+};
+
+function formatToolsetScope(
+  scope: { readonly harness: string; readonly label: string; readonly all: readonly Solve[] },
+  meta: ToolsetMeta,
+  usage: ReadonlyMap<string, SolveUsage>,
+): string {
+  const done = scope.all.filter(measured);
+  const unmeasured = scope.all.length - done.length;
+  const tag = `${scope.label}, ${String(done.length)} measured${unmeasured > 0 ? `, +${String(unmeasured)} unmeasured` : ""}`;
+  if (done.length === 0) return `  ${scope.harness.slice(0, 8)} (${tag}): no measured solves`;
+  const total = done.length;
+  const [ok, errOnly, helpOnly, unobserved]: [string[], string[], string[], string[]] = [[], [], [], []];
+  for (const prog of meta.programs) {
+    let [okN, attN, helpN] = [0, 0, 0];
+    const st: ProgCalls = { solo: 0, soloErr: 0, comp: 0, compErr: 0 };
+    for (const s of done) {
+      const sig = usage.get(s.id);
+      if (sig?.ok.has(prog) === true) okN += 1;
+      if (sig?.attempted.has(prog) === true) attN += 1;
+      else if (sig?.helpOnly.has(prog) === true) helpN += 1;
+      const cur = sig?.stats.get(prog);
+      if (cur !== undefined) {
+        st.solo += cur.solo;
+        st.soloErr += cur.soloErr;
+        st.comp += cur.comp;
+        st.compErr += cur.compErr;
+      }
+    }
+    const errParts = [
+      ...(st.soloErr > 0 ? [`solo ${String(st.soloErr)}/${String(st.solo)}`] : []),
+      ...(st.compErr > 0 ? [`compound ${String(st.compErr)}/${String(st.comp)}`] : []),
+    ];
+    const err = errParts.length === 0 ? "" : ` [err ${errParts.join(", ")}]`;
+    if (okN > 0) ok.push(`${prog} ${String(okN)}/${String(total)}${err}`);
+    else if (attN > 0) errOnly.push(`${prog} 0/${String(total)} ok${err}`);
+    else if (helpN > 0) helpOnly.push(`${prog} ${String(helpN)}/${String(total)}`);
+    else unobserved.push(prog);
+  }
+  const progParts = [
+    ...(ok.length > 0 ? [`ok: ${ok.join(", ")}`] : []),
+    ...(errOnly.length > 0 ? [`error-only: ${errOnly.join(", ")}`] : []),
+    ...(helpOnly.length > 0 ? [`help-flag-only: ${helpOnly.join(", ")}`] : []),
+    ...(unobserved.length > 0 ? [`unobserved: ${unobserved.join(", ")}`] : []),
+  ];
+  const nudged = done.filter((s) => usage.get(s.id)?.hookNudged === true).length;
+  const hookText = meta.hook ? `present (nudged ${String(nudged)}/${String(total)})` : "absent";
+  const readDocs = meta.docs.filter((d) => done.some((s) => usage.get(s.id)?.docsRead.has(d) === true));
+  const readSet = new Set(readDocs);
+  const bashDocs = meta.docs.filter(
+    (d) => !readSet.has(d) && done.some((s) => usage.get(s.id)?.docsBash.has(d) === true),
+  );
+  const unseenDocs = meta.docs.filter((d) => !readSet.has(d) && !bashDocs.includes(d));
+  const docsText =
+    meta.docs.length === 0
+      ? "none"
+      : `${String(readDocs.length)}/${String(meta.docs.length)} read, ${String(bashDocs.length)} bash-ref${unseenDocs.length > 0 ? ` (unseen: ${unseenDocs.join(", ")})` : ""}`;
+  const adhocSolves = done.filter((s) => usage.get(s.id)?.adhoc === true);
+  const wroteRan = done.filter((s) => usage.get(s.id)?.wroteThenRan === true).length;
+  const adhocNoOk = adhocSolves.filter((s) => (usage.get(s.id)?.ok.size ?? 0) === 0).length;
+  const progSummary = `${String(ok.length)}/${String(meta.programs.length)} ok${progParts.length > 0 ? ` (${progParts.join("; ")})` : ""}`;
+  return `  ${scope.harness.slice(0, 8)} (${tag}): programs ${progSummary}; before_submit: ${hookText}; docs: ${docsText}; ad-hoc: ${String(adhocSolves.length)}/${String(total)} solves (${String(wroteRan)} wrote+ran, ${String(adhocNoOk)} with 0 ok harness calls)`;
+}
+
+export function toolsetCollector(harnesses: readonly string[], statesDir?: string) {
+  if (statesDir === undefined) return null;
+  const metaByHarness = new Map<string, ToolsetMeta>();
+  for (const harness of harnesses) {
+    const tree = join(statesDir, harness, TOOL_TREE_DIR);
+    if (!existsSync(tree)) continue;
+    const [programs, hook, docs] = [
+      installedPrograms(tree),
+      beforeSubmitHook(tree) !== null,
+      installedDocs(tree).map(({ name }) => name),
+    ];
+    if (programs.length > 0 || hook || docs.length > 0) {
+      metaByHarness.set(harness, { programs, shipped: new Set(programs), hook, docs });
+    }
+  }
+  if (metaByHarness.size === 0) return null;
+  const docMatchers = new Map(
+    [...new Set([...metaByHarness.values()].flatMap((m) => m.docs))].map((doc) => [doc, docRefRegex(doc)]),
+  );
+  const usage = new Map<string, SolveUsage>();
+  return {
+    observe(c: Call, solve: Solve, ran: ParsedCall, nonzero: boolean): void {
+      const meta = metaByHarness.get(solve.harness);
+      if (meta === undefined) return;
+      let sig = usage.get(c.id);
+      if (sig === undefined) {
+        sig = {
+          ok: new Set(),
+          attempted: new Set(),
+          helpOnly: new Set(),
+          stats: new Map(),
+          written: new Set(),
+          docsRead: new Set(),
+          docsBash: new Set(),
+          hookNudged: false,
+          adhoc: false,
+          wroteThenRan: false,
+        };
+        usage.set(c.id, sig);
+      }
+      if (c.tool === "submit" && c.text.startsWith(BEFORE_SUBMIT.nudgePrefix)) sig.hookNudged = true;
+      const args = asRecord(c.args);
+      if (c.tool === "write" && !c.isError && isString(args?.path)) sig.written.add(normPath(args.path));
+      if (c.tool === "read" && !c.isError && isString(args?.path)) {
+        for (const doc of meta.docs) if (docReadMatches(args.path, doc)) sig.docsRead.add(doc);
+      }
+      if (c.tool !== "bash") return;
+      const cmd = isString(args?.command) ? args.command : "";
+      for (const doc of meta.docs) if (docMatchers.get(doc)?.test(cmd) === true) sig.docsBash.add(doc);
+      const [helpSet, unshippedSet] = [new Set(ran.helpOnly), new Set(ran.unshipped)];
+      const failed = c.isError || nonzero;
+      const solo = !ran.compound && ran.unattributed === 0 && ran.programs.length === 1;
+      for (const rawTarget of ran.interpreted) {
+        const norm = normPath(rawTarget);
+        if (sig.written.has(norm)) [sig.adhoc, sig.wroteThenRan] = [true, true];
+        else if (!((norm.includes(".toolchain/") || norm.includes("$")) && meta.shipped.has(basename(norm))))
+          sig.adhoc = true;
+      }
+      for (const prog of new Set(ran.programs)) {
+        if (!meta.shipped.has(prog) || unshippedSet.has(prog)) continue;
+        if (helpSet.has(prog)) sig.helpOnly.add(prog);
+        else {
+          sig.attempted.add(prog);
+          if (!failed) sig.ok.add(prog);
+          const st = sig.stats.get(prog) ?? { solo: 0, soloErr: 0, comp: 0, compErr: 0 };
+          st[solo ? "solo" : "comp"] += 1;
+          if (failed) st[solo ? "soloErr" : "compErr"] += 1;
+          sig.stats.set(prog, st);
+        }
+      }
+    },
+    rows(index: Index, sideOf: (s: Solve) => string): string[] {
+      const out: string[] = [];
+      for (const [harness, meta] of metaByHarness) {
+        const heldOut = index.solves.filter((s) => s.harness === harness && HELD_OUT_SIDES.has(sideOf(s)));
+        const practice = index.solves.filter((s) => s.harness === harness && sideOf(s) === "practice");
+        if (heldOut.length > 0)
+          out.push(formatToolsetScope({ harness, label: "held-out", all: heldOut }, meta, usage));
+        if (practice.length > 0)
+          out.push(formatToolsetScope({ harness, label: "practice", all: practice }, meta, usage));
+      }
+      return out.length === 0
+        ? []
+        : [
+            "toolset: per kept harness and scope (measured solves only), shipped .toolchain/bin ok (>=1 zero-exit enclosing call) vs error-only vs help-flag-only vs unobserved with solo/compound error splits, before_submit nudges, confirmed doc reads vs bash refs, and ad-hoc scripting",
+            ...out,
+          ];
+    },
+  };
 }

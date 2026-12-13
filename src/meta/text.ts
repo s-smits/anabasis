@@ -4,6 +4,9 @@ export function hasText(value: string | null | undefined): value is string {
   return value !== null && value !== undefined && value !== "";
 }
 
+export const nonblankLines = (body: string): number =>
+  body.split("\n").filter((line) => line.trim() !== "").length;
+
 export function plural(count: number, noun: string): string {
   return `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
 }

@@ -12,8 +12,9 @@ import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { capturedExecPath } from "../meta/process.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
-import { LINUX_BWRAP_ID, bwrapCommandArgs, nodeRuntimeReadRoots } from "./linux-bwrap.ts";
+import { bwrapCommandArgs, LINUX_BWRAP_ID, nodeRuntimeReadRoots } from "./linux-bwrap.ts";
 import { covers, moveBlockingRules, sbRule, seatbeltBaseRules } from "./darwin-seatbelt.ts";
 import type { SolveIsolationPolicy } from "./base.ts";
 import {
@@ -22,10 +23,10 @@ import {
   canonicalRoots,
   darwinToolchainInstallRoots,
   type EnvValues,
+  hostRoots,
   hostToolchainEnv,
   toolchainPathDirs,
   traversalMetadataRules,
-  hostRoots,
   userTempRules,
 } from "./policy.ts";
 
@@ -52,7 +53,7 @@ interface CommandIsolationPolicy {
   mechanismPath: string;
   network: boolean;
   scratchRoots: string[];
-  keptRoots: string[];
+  stagedRoots: string[];
   readAllowRoots: string[];
   readDenies: string[];
   environment: CommandIsolationEnvironment;
@@ -60,7 +61,7 @@ interface CommandIsolationPolicy {
 
 interface CommandDirectories {
   root: string;
-  kept: string;
+  staged: string;
   home: string;
   temp: string;
   toolTree?: string | null;
@@ -133,6 +134,10 @@ function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolation
     BLIS_NUM_THREADS: "1",
     RAYON_NUM_THREADS: "1",
     ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / 4))),
+    ...keyIfDefined(
+      "ANA_HARNESS_DOCS",
+      dirs.toolTree === null || dirs.toolTree === undefined ? undefined : join(dirs.toolTree, "docs"),
+    ),
   };
 }
 
@@ -150,8 +155,8 @@ function commandReadAllows(
   ]).filter((path) => coveredDenies.some((root) => covers(root, path)));
   const toolTree = dirs.toolTree ?? null;
   const tree = toolTree === null || !existsSync(toolTree) ? null : resolve(toolTree);
-  const seated = tree !== null && canonicalForms(dirs.root).some((root) => containsPath(tree, root));
-  const escapes = seated && !containsPath(realpathSync(tree), realpathSync(dirs.root));
+  const inRoot = tree !== null && canonicalForms(dirs.root).some((root) => containsPath(tree, root));
+  const escapes = inRoot && !containsPath(realpathSync(tree), realpathSync(dirs.root));
   const own = tree === null || escapes ? [] : canonicalForms(tree);
   const inside = (dir: string) => readDenies.some((root) => dir !== root && covers(root, dir));
   const manifests = own.flatMap((path) => ancestorDirectories(path).filter(inside));
@@ -164,7 +169,7 @@ function commandReadAllows(
 function darwinCommandProfile(
   base: SolveIsolationPolicy,
   scratchRoots: string[],
-  keptRoots: string[],
+  stagedRoots: string[],
   dirs: Pick<CommandDirectories, "root" | "toolTree">,
 ) {
   const closed = hostRoots();
@@ -197,10 +202,10 @@ function darwinCommandProfile(
     ...sbRule("allow file-read* file-read-metadata", "literal", manifests),
     ...sbRule("deny file-read* file-read-metadata file-write*", "subpath", closed),
     ...moveBlockingRules(base.deniedReadRoots),
-    ...sbRule("allow file-read* file-read-metadata", "subpath", scratchRoots),
+    ...sbRule("allow file-read* file-read-metadata", "subpath", [...scratchRoots, ...stagedRoots]),
     ...sbRule("allow file-write*", "subpath", scratchRoots),
-    ...sbRule("deny file-write*", "subpath", keptRoots),
-    ...traversalMetadataRules(scratchRoots),
+    ...sbRule("deny file-write*", "subpath", stagedRoots),
+    ...traversalMetadataRules([...scratchRoots, ...stagedRoots]),
     ...sbRule("allow file-write*", "literal", [
       "/dev/stdout",
       "/dev/stderr",
@@ -222,19 +227,21 @@ export function commandIsolationPolicy(
   const shared = {
     mechanismPath: base.mechanismPath,
     network: base.network,
-    scratchRoots: canonicalRoots([dirs.root]),
-    keptRoots: canonicalRoots([dirs.kept]),
+    scratchRoots: canonicalRoots([dirs.home, dirs.temp]),
+    stagedRoots: canonicalRoots([dirs.staged]),
     environment: commandIsolationEnvironment(dirs),
   };
   if (base.mechanismId !== LINUX_BWRAP_ID) {
-    const { profile, readAllows } = darwinCommandProfile(base, shared.scratchRoots, shared.keptRoots, dirs);
+    const { profile, readAllows } = darwinCommandProfile(base, shared.scratchRoots, shared.stagedRoots, dirs);
     return { ...shared, profile, readAllowRoots: readAllows, readDenies: [] };
   }
   const readDenies = [...new Set([...base.deniedReadRoots, tmpdir(), "/tmp", "/var/tmp", "/run"])].toSorted();
   return {
     ...shared,
     profile: null,
-    readAllowRoots: commandReadAllows(base, readDenies, dirs).roots,
+    readAllowRoots: [
+      ...new Set([...commandReadAllows(base, readDenies, dirs).roots, ...canonicalRoots([dirs.root])]),
+    ].toSorted(),
     readDenies,
   };
 }

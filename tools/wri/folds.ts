@@ -1,24 +1,25 @@
 import { JUDGE, unadmitted } from "#src/kernel/acceptance.ts";
 import { type Condition, conditionsOf } from "#src/kernel/condition.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { type Paired, testOf, unsolved as noneAnswered } from "#src/kernel/compare.ts";
-import { lastReports, poolOf, pairsReported, referenceOf } from "#src/kernel/reports.ts";
+import {
+  unsolved as noneAnswered,
+  type Paired,
+  type StepTest,
+  stepTestIn,
+  testOf,
+} from "#src/kernel/compare.ts";
+import { lastReports, pairsReported, poolOf, referenceOf } from "#src/kernel/reports.ts";
 import { type Traced, tracesIn } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
-import {
-  examinerSessions,
-  type Judged,
-  practiceRan,
-  solvesIn,
-  standsOf,
-  verdictsOf,
-} from "#src/kernel/solves.ts";
+import { effectiveRulings, examinerSessions, practiceRan, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
+import type { Judged } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
-import { DEFECT, REPORTED, STARTED as COMPARISON_STARTED } from "#src/campaign/comparison.ts";
-import type { Handover } from "#src/campaign/summary.ts";
+import { CHECK_DEFECT, STARTED as COMPARISON_STARTED, REPORTED } from "#src/campaign/comparison.ts";
+import type { CampaignStep } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
@@ -229,6 +230,7 @@ type Split = NonNullable<Parameters<typeof pairsReported>[2]>;
 export interface Compared {
   readonly session: string;
   readonly own: JsonObject;
+  readonly test: StepTest;
   readonly began: number;
   readonly at: number;
   readonly last: JsonObject;
@@ -268,13 +270,13 @@ export const emitIf = (holds: boolean, name: TriggerName, detail: string): Trigg
 export const emit = (specs: readonly (readonly [boolean, TriggerName, string])[]): Trigger[] =>
   specs.flatMap(([holds, name, detail]) => (holds ? [fired(name, detail)] : []));
 
-export function tallyOf(tested: JsonValue | undefined) {
+export function tallyOf(tested: JsonValue | undefined, method: StepTest = "wilcoxon") {
   const record = asRecord(tested);
   if (record === null) {
     return null;
   }
   if (Array.isArray(record.unbilled)) {
-    return testOf(record.unbilled.filter(isNumber));
+    return testOf(record.unbilled.filter(isNumber), method);
   }
   return {
     wins: count(record.wins),
@@ -317,7 +319,7 @@ function solvesOf(
       const cond = conditions.get(named);
       const [minute] = items(start.load);
       const limits = asRecord(start.limits);
-      const modelTurns = isNumber(limits?.modelTurns) ? limits.modelTurns : null;
+      const modelTurns = asNumber(limits?.modelTurns);
       return [
         id,
         {
@@ -327,14 +329,14 @@ function solvesOf(
           harness: cond?.harness ?? "",
           condition: named,
           side: cond?.side ?? "",
-          comparison: isString(start.comparison) ? start.comparison : null,
+          comparison: asString(start.comparison),
           wallSeconds: count(limits?.wallSeconds),
           modelTurns,
-          load: isNumber(minute) ? minute : null,
-          cores: isNumber(start.cores) ? start.cores : null,
+          load: asNumber(minute),
+          cores: asNumber(start.cores),
           outcome: end === null ? null : text(ending?.outcome),
-          kind: isString(ending?.kind) ? ending.kind : null,
-          cancelledBy: isString(ending?.cancelledBy) ? ending.cancelledBy : null,
+          kind: asString(ending?.kind),
+          cancelledBy: asString(ending?.cancelledBy),
           seconds: count(end?.seconds),
           calls: [],
           programs: [],
@@ -343,9 +345,9 @@ function solvesOf(
           model: cond?.model ?? "",
           served: strings(end?.responseModels),
           task: text(start.task),
-          turns: isNumber(end?.turns) ? end.turns : null,
-          prompts: isNumber(end?.prompts) ? end.prompts : null,
-          billed: isNumber(end?.billed) ? end.billed : null,
+          turns: asNumber(end?.turns),
+          prompts: asNumber(end?.prompts),
+          billed: asNumber(end?.billed),
           role:
             placeIn(begun.get(start.comparison), cond?.harness) ??
             (tries.has(start.comparison) ? "try" : null),
@@ -413,6 +415,7 @@ function comparedOf(events: readonly LogEvent[], log: Pick<Index, "solves" | "bu
   return lastReports(events).map(({ session, index: at, data: last }) => {
     const began = beganBy.get(session) ?? -1;
     const own = events[at]?.data ?? last;
+    const test = stepTestIn(events[began]?.data ?? own);
     const frozen = new Set(
       checkpoints.flatMap(({ index, event: { data } }) =>
         index < at && data.harness === own.fresh ? [data.session] : [],
@@ -440,7 +443,7 @@ function comparedOf(events: readonly LogEvent[], log: Pick<Index, "solves" | "bu
       folded.set(sides, found);
       return found;
     };
-    return { session, own, began, at, last, build, scoredSet, scoring, pairs };
+    return { session, own, test, began, at, last, build, scoredSet, scoring, pairs };
   });
 }
 
@@ -470,7 +473,7 @@ export function indexOf(events: readonly LogEvent[]): Index {
     traces,
     verdicts: verdictsOf(events),
     rulings: new Map(of("referee.finding").map((data) => [text(data.solve), data] as const)),
-    stands: standsOf(events),
+    stands: effectiveRulings(events),
     states,
     builds,
     compared,
@@ -482,7 +485,7 @@ export function indexOf(events: readonly LogEvent[]): Index {
   return built;
 }
 
-export function admittedCost(log: Index, steps: readonly Handover[]): string[] {
+export function admittedCost(log: Index, steps: readonly CampaignStep[]): string[] {
   const admitted = steps.reduce((sum, s) => sum + (s.step === "examiner" ? s.held : 0), 0);
   const [, dollars = 0] = spendOf(log.events).find(([role]) => role === "examiner") ?? [];
   return admitted === 0
@@ -523,7 +526,7 @@ export function instrumentTriggers(log: Index): Trigger[] {
   const refused = refusals(log);
   const rulingOf = (s: Solve) => log.stands.get(s.id) ?? (s.role === "try" ? "try" : "unread");
   const ruled = countBy(refused, rulingOf);
-  const defects = refused.filter((s) => rulingOf(s) === DEFECT);
+  const defects = refused.filter((s) => rulingOf(s) === CHECK_DEFECT);
   const defectChecks = countBy(defects, (s) => text(log.rulings.get(s.id)?.check));
   const byCheck = refusalsByCheck(log);
   const [top, next] = Object.entries(byCheck).toSorted(([, a], [, b]) => b - a);

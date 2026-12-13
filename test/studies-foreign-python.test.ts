@@ -1,11 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { foreignPrograms } from "../src/harness/place.ts";
-import {
-  packageFolders,
-  PlatformRefusal,
-  type PythonFor,
-  rebuildForeignPython,
-} from "../studies/shared/foreign-python.ts";
+import { packageFolders, PlatformRefusal, rebuildForeignPython } from "../studies/shared/foreign-python.ts";
+import type { PythonFor } from "../studies/shared/foreign-python.ts";
 import {
   existsSync,
   lstatSync,

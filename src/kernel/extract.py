@@ -5,11 +5,11 @@ CELL_REF = re.compile(r"(?<![A-Za-z0-9_])\$?[A-Z]{1,3}\$?\d+(?![A-Za-z0-9_(])|[A
 UNDECLARED_NS = re.compile(r"</?([A-Za-z_][\w.-]*):")
 MAX_MEMBER_BYTES = 16 * 1024 * 1024
 MAX_DB_CELL_CHARS = 2000
-MAX_DB_CHARS = 500_000
 MAX_SQLITE_LENGTH = 16 * 1024 * 1024
 tag = lambda el: el.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1]
 num = lambda path: int(m.group(1)) if (m := re.search(r"(\d+)\.xml$", path)) else 0
 text_of = lambda el, name: "".join(n.text or "" for n in el.iter() if tag(n) == name)
+cap_text = lambda value, limit: value if len(value) <= limit else value[:limit] + "\n[truncated]"
 
 def read_member(zf, path):
     if zf.getinfo(path).file_size > MAX_MEMBER_BYTES:
@@ -107,7 +107,7 @@ def xlsx(zf, max_cells, max_empty):
         out.append(f"## {title}\n" + "\n".join(rows))
     return {"text": "\n\n".join(out), "formulas": counts}
 
-def db(raw):
+def db(raw, max_chars):
     import sqlite3
     buf = bytearray(raw)
     if len(buf) >= 20 and (buf[18] == 2 or buf[19] == 2):
@@ -128,8 +128,17 @@ def db(raw):
             q = tbl.replace('"', '""')
             cols = [r[1] for r in con.execute(f'PRAGMA table_info("{q}")')]
             if not cols:
-                blocks.append(f"## {tbl}")
+                header = f"## {tbl}"
+                total += len(header)
+                blocks.append(header)
+                if total > max_chars:
+                    break
                 continue
+            header = f"## {tbl}\n" + "\t".join(cols)
+            total += len(header)
+            if total > max_chars:
+                blocks.append(header)
+                break
             exprs = []
             for c in cols:
                 qc = '"' + c.replace('"', '""') + '"'
@@ -144,21 +153,21 @@ def db(raw):
             for r in con.execute(f'SELECT {", ".join(exprs)} FROM "{q}" LIMIT 50'):
                 line = "\t".join("" if v is None else str(v) for v in r)
                 total += len(line)
-                if total > MAX_DB_CHARS:
+                if total > max_chars:
                     rows.append("[truncated]")
                     break
                 rows.append(line)
-            blocks.append(f"## {tbl}\n" + "\t".join(cols) + ("\n" + "\n".join(rows) if rows else ""))
-            if total > MAX_DB_CHARS:
+            blocks.append(header + ("\n" + "\n".join(rows) if rows else ""))
+            if total > max_chars:
                 break
         return {"text": "\n\n".join(blocks), "formulas": None}
     finally:
         con.close()
 
-mode, max_cells, max_empty = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+mode, max_cells, max_empty, max_chars = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
 raw = sys.stdin.buffer.read()
 if mode == "sqlite":
-    res = db(raw)
+    res = db(raw, max_chars)
 else:
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         if mode == "xlsx":
@@ -168,4 +177,5 @@ else:
         else:
             slides = sorted((p for p in zf.namelist() if re.match(r"^ppt/slides/slide\d+\.xml$", p)), key=num)
             res = {"text": "\n\n".join(f"## slide {num(p)}\n{paras(read_member(zf, p))}" for p in slides), "formulas": None}
+res["text"] = cap_text(res["text"], max_chars)
 sys.stdout.write(json.dumps(res))

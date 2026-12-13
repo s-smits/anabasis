@@ -1,11 +1,9 @@
-/**
- * Two smoke tests of what only a drawn page shows (`browser.ts`): in the default tier no pane,
- * move, solve or task shows or receives anything of the exam side (`MARKERS`) and the page reports
- * no error; on an upright phone every pane fits the width and breaks no WCAG 2.2 AA rule axe
- * checks.
- */
-import { afterAll, beforeAll, test } from "bun:test";
+import { afterAll, beforeAll, expect as bunExpect, describe, test } from "bun:test";
 import type { Browser, Page } from "@playwright/test";
+import { rmSync } from "../../../src/meta/filesystem.ts";
+import { dirname, join } from "../../../src/meta/path.ts";
+import { capturedExecPath, capturedSpawn } from "../../../src/meta/process.ts";
+import { decodeOutput, killProcessGroupId, runSync } from "../../../src/meta/subprocess.ts";
 import { PANES } from "../src/route.ts";
 import {
   accessibilityViolations,
@@ -32,7 +30,6 @@ afterAll(async () => {
   await served.stop();
 });
 
-/** The page at `query` within the fixture's main campaign, once it has drawn, and its text. */
 async function shown(page: Page, query: string): Promise<string> {
   await page.goto(served.url(`campaign=${encodeURIComponent(served.fixture.key)}&${query}`));
   await expect.poll(() => drawn(page)).toBe("settled");
@@ -41,7 +38,7 @@ async function shown(page: Page, query: string): Promise<string> {
 
 test("in the default tier shows and receives nothing of the exam side on any pane, move, solve or task", async () => {
   const { fixture } = served;
-  const moves = answersOver(fixture.root, "default").campaign(fixture.key).moves;
+  const { moves } = answersOver(fixture.root, "default").campaign(fixture.key);
   const opened = await openPage(browser, "about:blank");
   const { page } = opened;
   const read = await keepAnswers(page);
@@ -62,8 +59,6 @@ test("in the default tier shows and receives nothing of the exam side on any pan
   const texts: string[] = [];
   for (const query of queries) texts.push(await shown(page, query));
   expect(read.length).toBeGreaterThan(queries.length);
-  // The nearest hostile case: the pages drew the fixture's solves rather than an empty shell, and every
-  // marker is one the exam tier answers with (`readings.test.ts`).
   const pages = texts.join("\n");
   expect([fixture.practiceSolve, fixture.heldOutSolve].filter((solve) => !pages.includes(solve))).toEqual([]);
   for (const marker of Object.values(MARKERS)) {
@@ -85,4 +80,51 @@ test("fits every pane to a phone's width and breaks no WCAG 2.2 AA rule there", 
   }
   expectQuiet(opened);
   await opened.context.close();
+});
+
+describe("serve.ts", () => {
+  const naming = (root: string): number[] =>
+    decodeOutput(runSync(["ps", "-axo", "pid=,args="]).stdout)
+      .split("\n")
+      .filter((row) => row.includes(root))
+      .map((row) => Number.parseInt(row, 10));
+
+  test("ends with the test that started it when that test is killed before it stops the server", async () => {
+    const helper = JSON.stringify(join(import.meta.dir, "browser.ts"));
+    const parent = capturedSpawn(
+      [
+        capturedExecPath,
+        "-e",
+        `const { serveFixture } = await import(${helper});\nconsole.log((await serveFixture()).fixture.root);\nawait Bun.sleep(600_000);`,
+      ],
+      { stdout: "pipe", stderr: "inherit" },
+    );
+    let root = "";
+    try {
+      const reader = parent.stdout.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      while (!text.includes("\n")) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      reader.releaseLock();
+      root = text.split("\n")[0]?.trim() ?? "";
+      bunExpect(root).toStartWith("/");
+      bunExpect(root).toContain("ana-ui-browser-");
+      bunExpect(naming(root).length).toBeGreaterThan(0);
+      parent.kill("SIGKILL");
+      await parent.exited;
+      const until = performance.now() + 10_000;
+      while (naming(root).length > 0 && performance.now() < until) await Bun.sleep(100);
+      bunExpect(naming(root)).toEqual([]);
+    } finally {
+      parent.kill("SIGKILL");
+      if (root.includes("ana-ui-browser-")) {
+        for (const pid of naming(root)) killProcessGroupId(pid, "SIGKILL");
+        rmSync(dirname(root), { recursive: true, force: true });
+      }
+    }
+  }, 40_000);
 });

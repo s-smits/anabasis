@@ -4,9 +4,9 @@ import { dirname, isAbsolute, join } from "../meta/path.ts";
 import { posixContainsPath } from "../meta/path-containment.ts";
 import { asError, type RuntimePlatform } from "../meta/runtime-values.ts";
 import { sha256OfFile } from "../meta/digest.ts";
-import { runtimeProcess, capturedExecPath } from "../meta/process.ts";
+import { capturedExecPath, runtimeProcess } from "../meta/process.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { type OptionalEnvValues, surroundingSandbox, type WallSupport } from "./policy.ts";
+import { type OptionalEnvValues, type SandboxSupport, surroundingSandbox } from "./policy.ts";
 
 export const LINUX_BWRAP_ID = "linux-bwrap/v1" as const;
 
@@ -16,7 +16,7 @@ export interface LinuxBwrapRuntime {
   outerSandboxed?: boolean;
 }
 
-const UNKNOWN_OPTION = /Unknown option (--[a-z0-9-]+)/;
+const UNKNOWN_OPTION = /Unknown option (--[a-z0-9-]+)/u;
 
 const ATTESTED_BWRAP = new Map<string, { metadata: string; mechanismDigest: string }>();
 
@@ -91,7 +91,7 @@ function classifyBwrapRefusal(stderr: string, bwrapPath?: string): string {
   const unknown = UNKNOWN_OPTION.exec(stderr);
   if (unknown !== null) {
     const probe = bwrapPath === undefined ? null : runBwrap(bwrapPath, ["--version"]);
-    const version = probe?.ok === true ? (/bubblewrap\s+(\S+)/.exec(probe.stdout)?.[1] ?? null) : null;
+    const version = probe?.ok === true ? (/bubblewrap\s+(\S+)/u.exec(probe.stdout)?.[1] ?? null) : null;
     const installed = version === null ? "" : ` (installed bubblewrap ${version})`;
     return `this bubblewrap does not support ${unknown[1]}${installed} — the OS isolation needs bubblewrap 0.8.0 or newer; upgrade the bubblewrap package`;
   }
@@ -119,8 +119,8 @@ function attestBwrap(bwrapPath: string): { mechanismDigest: string } | { refused
   return { mechanismDigest };
 }
 
-export function linuxBwrapSupport(runtime: LinuxBwrapRuntime = {}): WallSupport {
-  const unavailable = (reason: string): WallSupport => ({
+export function linuxBwrapSupport(runtime: LinuxBwrapRuntime = {}): SandboxSupport {
+  const unavailable = (reason: string): SandboxSupport => ({
     ok: false,
     reason,
     mechanismPath: runtime.bwrapPath ?? BWRAP_CANDIDATES[0],
@@ -153,7 +153,7 @@ function bwrapEnvironmentArgs(environment: OptionalEnvValues): string[] {
     .filter((entry): entry is [string, string] => entry[1] !== undefined)
     .toSorted(([left], [right]) => (left < right ? -1 : 1))
     .flatMap(([name, value]) => {
-      if (name === "" || /[=\0]/.test(name) || value.includes("\0")) {
+      if (name === "" || /[=\0]/u.test(name) || value.includes("\0")) {
         throw new Error("the explicit Bubblewrap environment is invalid");
       }
       return ["--setenv", name, value];
@@ -192,7 +192,7 @@ export function bwrapCommandArgs(options: {
   readonly readDenies: readonly string[];
   readonly readAllowRoots: readonly string[];
   readonly scratchRoots: readonly string[];
-  readonly keptRoots: readonly string[];
+  readonly stagedRoots: readonly string[];
   readonly remounts: readonly string[];
   readonly environment: OptionalEnvValues;
 }): string[] {
@@ -202,7 +202,7 @@ export function bwrapCommandArgs(options: {
     ...(options.network ? bwrapBinds("--ro-bind", networkResolverReadPaths()) : []),
     ...bwrapBinds("--ro-bind", options.readAllowRoots),
     ...bwrapBinds("--bind", options.scratchRoots),
-    ...bwrapBinds("--ro-bind", options.keptRoots),
+    ...bwrapBinds("--ro-bind", options.stagedRoots),
     ...options.remounts.flatMap((path) => (existsSync(path) ? ["--remount-ro", path] : [])),
     ...bwrapEnvironmentArgs(options.environment),
   ];

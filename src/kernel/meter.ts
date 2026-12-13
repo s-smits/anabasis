@@ -1,8 +1,15 @@
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
-import type { Api, AssistantMessage, Model, Models, Usage } from "@earendil-works/pi-ai";
+import {
+  type Api,
+  type AssistantMessage,
+  calculateCost,
+  type Model,
+  type Models,
+  type Usage,
+} from "@earendil-works/pi-ai";
 import type { UsageState } from "@earendil-works/pi-durable";
 import { HOUR_MS, MINUTE_MS } from "../meta/clock.ts";
-import { isNumber, isString } from "../meta/json-shape.ts";
+import { asString, isNumber, isString } from "../meta/json-shape.ts";
 import { mean, median } from "../meta/tally.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { examinerSessions } from "./solves.ts";
@@ -55,24 +62,20 @@ export const NOTHING_SPENT: Spent = { turns: 0, tokens: NO_TOKENS, billed: 0, re
 export function sumSpent(items: readonly Spent[]): Spent {
   const [first, ...rest] = items;
   if (first === undefined) return NOTHING_SPENT;
-  return rest.reduce(
-    (total, next) => ({
-      turns: total.turns + next.turns,
-      billed: total.billed + next.billed,
-      reportedCost:
-        total.reportedCost !== null && next.reportedCost !== null
-          ? total.reportedCost + next.reportedCost
-          : null,
-      tokens: {
-        input: total.tokens.input + next.tokens.input,
-        output: total.tokens.output + next.tokens.output,
-        cacheRead: total.tokens.cacheRead + next.tokens.cacheRead,
-        cacheWrite: total.tokens.cacheWrite + next.tokens.cacheWrite,
-        cacheWrite1h: total.tokens.cacheWrite1h + next.tokens.cacheWrite1h,
-      },
-    }),
-    first,
-  );
+  let { turns, billed, reportedCost } = first;
+  const tokens = { ...first.tokens };
+  for (const next of rest) {
+    turns += next.turns;
+    billed += next.billed;
+    reportedCost =
+      reportedCost !== null && next.reportedCost !== null ? reportedCost + next.reportedCost : null;
+    tokens.input += next.tokens.input;
+    tokens.output += next.tokens.output;
+    tokens.cacheRead += next.tokens.cacheRead;
+    tokens.cacheWrite += next.tokens.cacheWrite;
+    tokens.cacheWrite1h += next.tokens.cacheWrite1h;
+  }
+  return { turns, billed, reportedCost, tokens };
 }
 
 const BILLED_KINDS: readonly EventKind[] = [
@@ -203,18 +206,43 @@ export function sessionLedger(backend: Ledger | null, filed: Ledger, served: Led
   return sum([...signed(served, 1), ...signed(filed, -1), ...signed(backend, 1)]);
 }
 
-export function seatMeter(model: Model<Api>) {
+const snapshotModel = (model: Model<Api>): Model<Api> => ({
+  ...model,
+  cost: {
+    ...model.cost,
+    ...(model.cost.tiers === undefined ? {} : { tiers: model.cost.tiers.map((tier) => ({ ...tier })) }),
+  },
+});
+
+export function sessionMeter(model: Model<Api>) {
   let prices = freezePrices([model]);
   const own = priceKey(model);
+  let byKey = new Map<string, Model<Api>>([[own, snapshotModel(model)]]);
   const servedKey = ({ responseModel }: Turn) => {
     const key = responseModel === undefined ? own : priceKey({ provider: model.provider, id: responseModel });
     return Object.hasOwn(prices, key) ? key : own;
   };
   const turnsOf = (turns: readonly Turn[], keyOf: (turn: Turn) => string) =>
-    ledgerOf(turns.map((turn) => [keyOf(turn), turn.usage]));
+    ledgerOf(
+      turns.map((turn) => {
+        const key = keyOf(turn);
+        const requested = priceKey({ provider: turn.provider, id: turn.model });
+        const servedModel = key !== requested ? byKey.get(key) : undefined;
+        const usage =
+          servedModel === undefined
+            ? turn.usage
+            : {
+                ...turn.usage,
+                cost: calculateCost(servedModel, { ...turn.usage, cost: { ...turn.usage.cost } }),
+              };
+        return [key, usage] as const;
+      }),
+    );
   return {
     catalogue: (models: Pick<Models, "getModels">) => {
-      prices = freezePrices([...models.getModels(model.provider).filter(priced), model]);
+      const listed = [...models.getModels(model.provider).filter(priced), model];
+      prices = freezePrices(listed);
+      byKey = new Map(listed.map((each) => [priceKey(each), snapshotModel(each)]));
     },
     turn: (turn: Turn) => billOf(prices, turnsOf([turn], servedKey)),
     rows: (ledger: Ledger) =>
@@ -250,7 +278,7 @@ export function billedAll(events: readonly LogEvent[], upTo = events.length - 1)
   return unfinished(events, upTo).reduce((all, { dollars }) => all + dollars, total);
 }
 
-export const reportedShare = (total: number | null, before: number | null) =>
+export const reportedShare = (total: number | null, before: number | null): number | null =>
   total === null || before === null ? null : Math.max(0, total - before);
 
 export function billedBetween(events: readonly LogEvent[], from: number, to = events.length): number {
@@ -308,7 +336,7 @@ function billedIndex(events: readonly LogEvent[]): Map<string, Parts> {
     }
   };
   for (const { event } of eventsOf(events, BILL_SPAN_KINDS)) {
-    const session = isString(event.data.session) ? event.data.session : null;
+    const session = asString(event.data.session);
     if (event.kind === BUILD_STARTED && session !== null) active.add(session);
     const own = billedOn(event);
     if (own !== null) credit(event, session, own);
@@ -446,7 +474,11 @@ export function waitsOf(events: readonly LogEvent[]): { from: number; until: num
   return waits;
 }
 
-export const waitedMs = (waits: readonly { from: number; until: number }[], from: number, to: number) =>
+export const waitedMs = (
+  waits: readonly { from: number; until: number }[],
+  from: number,
+  to: number,
+): number =>
   unionMs(waits.map((wait) => ({ from: Math.max(wait.from, from), until: Math.min(wait.until, to) })));
 
 export function overloadOf(events: readonly LogEvent[]): (from: number, to: number) => number {
@@ -464,11 +496,14 @@ export function overloadOf(events: readonly LogEvent[]): (from: number, to: numb
       ? [{ at, until: Math.min(at + SAMPLE_MS, samples[index + 1]?.at ?? Infinity), unserved }]
       : [],
   );
-  return (from, to) =>
-    overloaded.reduce((lost, { at, until, unserved }) => {
+  return (from, to) => {
+    let lost = 0;
+    for (const { at, until, unserved } of overloaded) {
       const [start, end] = [Math.max(at, from), Math.min(until, to)];
-      return lost + Math.max(0, end - start - waitedMs(waits, start, end)) * unserved;
-    }, 0);
+      lost += Math.max(0, end - start - waitedMs(waits, start, end)) * unserved;
+    }
+    return lost;
+  };
 }
 
 export function activeClockOf(events: readonly LogEvent[]): (at: string) => number {
@@ -483,7 +518,7 @@ export function activeClockOf(events: readonly LogEvent[]): (at: string) => numb
   const idle = [...waits, ...silences];
   return (at) => {
     const ms = Date.parse(at);
-    return ms > first ? (ms - first - waitedMs(idle, first, ms)) / HOUR_MS : 0;
+    return Number.isNaN(ms) ? 0 : Math.max(0, ms - first - waitedMs(idle, first, ms)) / HOUR_MS;
   };
 }
 

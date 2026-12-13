@@ -342,7 +342,7 @@ const pinOf = (env: Env): Pin | null => {
     return null;
   }
   if (!/^\d+\.\d+\.\d+$/u.test(version)) throw new Error("ANA_PYTHON takes a full version, such as 3.14.0");
-  const faulty = packages.find((one) => !/^[A-Za-z0-9._-]+(==[A-Za-z0-9._+!-]+)?$/u.test(one));
+  const faulty = packages.find((one) => !/^[A-Za-z0-9._-]+(?:==[A-Za-z0-9._+!-]+)?$/u.test(one));
   if (faulty !== undefined) throw new Error(`ANA_PYTHON_PACKAGES: ${faulty} is not a name or name==version`);
   return { version, packages };
 };

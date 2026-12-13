@@ -1,13 +1,9 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import {
-  createModels,
-  fauxAssistantMessage,
-  fauxProvider,
-  fauxToolCall,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
+import { EXTRACT, extract } from "../src/kernel/extract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task } from "../src/kernel/verify.ts";
@@ -17,7 +13,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { storedZip } from "../src/meta/zip.ts";
 import { judgePair } from "../src/audit/judge.ts";
-import type { Reader } from "../src/audit/auditor.ts";
+import type { AuditorConfig } from "../src/audit/auditor.ts";
 
 const CANARY = "hidden-canary-j4";
 const TASK: Task = {
@@ -70,8 +66,9 @@ function seated(said: Said) {
   faux.setResponses(Array.from({ length: 16 }, () => reply));
   const models = createModels();
   models.setProvider(faux.provider);
-  const reader: Reader = { model: faux.getModel(), effort: "medium", models: () => models };
-  const log = join(scratch, `judged-${String(++logs)}.jsonl`);
+  const reader: AuditorConfig = { model: faux.getModel(), effort: "medium", models: () => models };
+  logs += 1;
+  const log = join(scratch, `judged-${String(logs)}.jsonl`);
   append(log, "verdict", { solve: "s-strong", task: TASK.taskId, kind: "pass", answer: { memo: STRONG } });
   append(log, "verdict", { solve: "s-weak", task: TASK.taskId, kind: "pass", answer: { memo: WEAK } });
   return { reader, log, sent };
@@ -170,7 +167,9 @@ describe("the pairwise judge", () => {
   it("bills a pair the judge left unfinished and records no vote for it", async () => {
     let calls = 0;
     const at = seated((shown) => {
-      if (calls++ === 1) throw new Error("the judge's login is at its limit");
+      const current = calls;
+      calls += 1;
+      if (current === 1) throw new Error("the judge's login is at its limit");
       return onSubstance(shown);
     });
     const given = { log: at.log, comparison: "g-1", task: TASK, contract: CONTRACT };
@@ -183,10 +182,11 @@ describe("the pairwise judge", () => {
   });
 
   it("waits out a judge's usage limit and asks the vote again", async () => {
-    const reset = Math.floor(Date.now() / 1000) - 58;
+    const reset = Math.floor(Date.now() / 1000) - 57;
     let limited = 0;
     const at = seated((shown) => {
-      if (limited++ < 2) {
+      if (limited === 0) {
+        limited += 1;
         throw new Error(`limit reached|${String(reset)}`);
       }
       return onSubstance(shown);
@@ -194,22 +194,56 @@ describe("the pairwise judge", () => {
     const given = { log: at.log, comparison: "g-1", task: TASK, contract: CONTRACT };
     await judgePair(at.reader, { ...given, first: "s-strong", second: "s-weak" });
     const events = read(at.log);
-    expect(events.filter(({ kind }) => kind === "campaign.waited")).toHaveLength(2);
+    expect(events.filter(({ kind }) => kind === "campaign.waited")).toHaveLength(1);
     expect(events.find(({ kind }) => kind === "referee.pair")?.data).toMatchObject({ judge: 1, holistic: 1 });
   });
 
-  it("asks no vote again once a session has billed before its limit", async () => {
-    const reset = Math.floor(Date.now() / 1000) - 59;
+  it("waits out one mid-session usage limit after billing, then stops if the limit persists", async () => {
+    const reset = Math.floor(Date.now() / 1000) - 58;
     const weighing = "Let me weigh both answers first.";
-    const at = seated((shown) => {
+    let recovered = false;
+    const ok = seated((shown) => {
       if (!shown.includes(weighing)) return weighing;
-      throw new Error(`limit reached|${String(reset)}`);
+      if (!recovered) {
+        recovered = true;
+        throw new Error(`limit reached|${String(reset)}`);
+      }
+      return onSubstance(shown);
     });
-    const given = { log: at.log, comparison: "g-1", task: TASK, contract: CONTRACT };
-    await expect(judgePair(at.reader, { ...given, first: "s-strong", second: "s-weak" })).rejects.toThrow(
-      "limit reached",
-    );
-    expect(read(at.log).filter(({ kind }) => kind === "campaign.waited")).toEqual([]);
+    await judgePair(ok.reader, {
+      log: ok.log,
+      comparison: "g-recover",
+      task: TASK,
+      contract: CONTRACT,
+      first: "s-strong",
+      second: "s-weak",
+    });
+    expect(read(ok.log).filter(({ kind }) => kind === "campaign.waited")).toHaveLength(1);
+    expect(read(ok.log).find(({ kind }) => kind === "referee.pair")?.data).toMatchObject({
+      judge: 1,
+      holistic: 1,
+    });
+
+    let stuckCalls = 0;
+    const stuck = seated((shown) => {
+      stuckCalls += 1;
+      if (!shown.includes(weighing)) return weighing;
+      throw new Error(`limit reached|${String(Math.floor(Date.now() / 1000) - 58)}`);
+    });
+    await expect(
+      judgePair(stuck.reader, {
+        log: stuck.log,
+        comparison: "g-stuck",
+        task: TASK,
+        contract: CONTRACT,
+        first: "s-strong",
+        second: "s-weak",
+      }),
+    ).rejects.toThrow("limit reached");
+    expect(read(stuck.log).filter(({ kind }) => kind === "campaign.waited")).toHaveLength(1);
+    const stuckPair = read(stuck.log).findLast(({ kind }) => kind === "referee.pair")?.data;
+    expect(Array.isArray(stuckPair?.readers) ? stuckPair.readers : []).toHaveLength(1);
+    expect(stuckCalls).toBe(4);
   });
 
   it("runs two swapped sessions covering all criteria and holistic with hidden values, fences once, and lists criteria last", async () => {
@@ -293,7 +327,7 @@ describe("the pairwise judge", () => {
     expect(Math.max(...pairPrompts.map((shown) => Buffer.byteLength(answerA(shown))))).toBeLessThan(96_500);
   });
 
-  it("prepares valid delivered images via pi-durable Photon and exposes view_image to vision-capable judges", async () => {
+  it("prepares valid delivered images via pi-durable pi-images and exposes view_image to vision-capable judges", async () => {
     const png1x1 =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     const faux = fauxProvider({
@@ -348,7 +382,8 @@ describe("the pairwise judge", () => {
     faux.setResponses(Array.from({ length: 18 }, () => reply));
     const models = createModels();
     models.setProvider(faux.provider);
-    const log = join(scratch, `judged-vision-${String(++logs)}.jsonl`);
+    logs += 1;
+    const log = join(scratch, `judged-vision-${String(logs)}.jsonl`);
     const docx = storedZip([
       {
         path: "word/document.xml",
@@ -398,7 +433,8 @@ describe("the pairwise judge", () => {
     expect(viewErrors.some((msg) => msg.includes("has no viewable image extra-fifth.png"))).toBe(true);
     expect(sawImage).toEqual([true, true]);
 
-    const singleLog = join(scratch, `judged-vision-one-${String(++logs)}.jsonl`);
+    logs += 1;
+    const singleLog = join(scratch, `judged-vision-one-${String(logs)}.jsonl`);
     const singleFile = keepAnswerFiles(singleLog, [{ path: "solo.png", base64: png1x1 }]);
     append(singleLog, "verdict", {
       solve: "s-one",
@@ -521,15 +557,141 @@ describe("the pairwise judge", () => {
         text: `<w:document><w:p><w:r><w:t>${"é".repeat(3_000_000)}</w:t></w:r></w:p></w:document>`,
       },
     ]).toString("base64");
+    await judgePair(at.reader, {
+      log: at.log,
+      comparison: "g-bounded-docx",
+      task: { ...TASK, publicInput: { files: [{ path: "big.docx", base64: bigDocx }] } },
+      contract: CONTRACT,
+      first: "s-strong",
+      second: "s-weak",
+    });
     await expect(
       judgePair(at.reader, {
         log: at.log,
         comparison: "g-host-fault",
         task: { ...TASK, publicInput: { files: [{ path: "big.docx", base64: bigDocx }] } },
         contract: CONTRACT,
+        extractFile: (file) => extract(file, { ...EXTRACT, maxChars: 4_000_000 }),
         first: "s-strong",
         second: "s-weak",
       }),
     ).rejects.toThrow(/host extractor fault/u);
+    const faulted = read(at.log).findLast(
+      ({ kind, data }) => kind === "referee.pair" && data.comparison === "g-host-fault",
+    )?.data;
+    expect(faulted?.reportedCost).toBeNull();
+  });
+
+  it("caps oversized tabular deliverables with head+tail previews and describes record_vote fields", async () => {
+    const at = seated(onSubstance);
+    const bigCsv = [
+      "id,metric,value",
+      ...Array.from({ length: 3000 }, (_, i) => `row-${String(i)},m,${String(i * 1.5)}`),
+      "FINAL_TOTAL_ROW,sum,999999",
+    ].join("\n");
+    const bigTsv = bigCsv.replaceAll(",", "\t");
+    const files = keepAnswerFiles(
+      at.log,
+      textFiles([
+        { path: "analysis/joint.csv", text: bigCsv },
+        { path: "analysis/joint.tsv", text: bigTsv },
+      ]),
+    );
+    append(at.log, "verdict", {
+      solve: "s-csv",
+      task: TASK.taskId,
+      kind: "pass",
+      answer: { note: "ok" },
+      files: files.map((file) => ({ ...file })),
+    });
+    await judgePair(at.reader, {
+      log: at.log,
+      comparison: "g-csv",
+      task: TASK,
+      contract: CONTRACT,
+      first: "s-csv",
+      second: "s-weak",
+    });
+    const opening = at.sent[0] ?? "";
+    expect(opening).toContain("id,metric,value");
+    expect(opening).toContain("FINAL_TOTAL_ROW,sum,999999");
+    expect(opening).toContain("id\\tmetric\\tvalue");
+    expect(opening).toContain("Concise substantive justification");
+    expect(opening).toContain('Winner: exactly \\"A\\", \\"B\\", or \\"neither\\".');
+    expect(Buffer.byteLength(answerA(opening))).toBeLessThan(55_000);
+    const pair = read(at.log).find(({ kind }) => kind === "referee.pair")?.data;
+    expect(pair?.extracts).toMatchObject({ files: 2, truncated: 2 });
+
+    const exact = "a".repeat(24_000);
+    const over = "a".repeat(24_001);
+    const prose = `${"a".repeat(12_000)}PROSE-MID${"a".repeat(12_000)}`;
+    const boundAt = seated(onSubstance);
+    const firstFiles = keepAnswerFiles(
+      boundAt.log,
+      textFiles([
+        { path: "exact.csv", text: exact },
+        { path: "over.csv", text: over },
+        { path: "prose.md", text: prose },
+      ]),
+    );
+    const secondFiles = keepAnswerFiles(
+      boundAt.log,
+      textFiles([
+        { path: "sheet.bin", text: over },
+        { path: "store.bin", text: over },
+      ]),
+    );
+    append(boundAt.log, "verdict", {
+      solve: "s-bound",
+      task: TASK.taskId,
+      kind: "pass",
+      answer: {},
+      files: firstFiles.map((file) => ({ ...file })),
+    });
+    append(boundAt.log, "verdict", {
+      solve: "s-bound-2",
+      task: TASK.taskId,
+      kind: "pass",
+      answer: {},
+      files: secondFiles.map((file) => ({ ...file })),
+    });
+    await judgePair(boundAt.reader, {
+      log: boundAt.log,
+      comparison: "g-bound",
+      task: TASK,
+      contract: CONTRACT,
+      first: "s-bound",
+      second: "s-bound-2",
+      extractFile: (file) =>
+        file.path === "sheet.bin"
+          ? { path: file.path, kind: "sheet", text: over, formulas: null, fault: null }
+          : file.path === "store.bin"
+            ? { path: file.path, kind: "database", text: over, formulas: null, fault: null }
+            : extract(file),
+    });
+    expect(boundAt.sent[0]).toContain("[…1 bytes omitted…]");
+    expect(boundAt.sent[0]).toContain("PROSE-MID");
+    expect(read(boundAt.log).findLast(({ kind }) => kind === "referee.pair")?.data.extracts).toMatchObject({
+      files: 5,
+      truncated: 3,
+    });
+
+    const aborted = new AbortController();
+    aborted.abort();
+    const killAt = seated(onSubstance);
+    await expect(
+      judgePair(
+        { ...killAt.reader, kill: aborted.signal },
+        {
+          log: killAt.log,
+          comparison: "g-kill",
+          task: TASK,
+          contract: CONTRACT,
+          first: "s-strong",
+          second: "s-weak",
+        },
+      ),
+    ).rejects.toThrow("recorded no vote");
+    expect(read(killAt.log).at(-1)?.data.readers).toEqual([]);
   });
 });

@@ -18,6 +18,7 @@ import {
   countTicks,
   digestText,
   leftOutText,
+  outcomeLabel,
   pText,
   type Slot,
   tallyText,
@@ -26,15 +27,6 @@ import { OUTCOMES } from "../../views/outcome.ts";
 import { ChartContainer, ChartTooltip } from "../ui/chart.tsx";
 import { ChartKey, CountsTable } from "./comparisons-key.tsx";
 
-// The Campaign pane's chart: one stacked column of scored tasks by outcome a comparison, with no lines
-// between columns since the task set changes from one comparison to the next. `Marks` draws, on the
-// chart's own scales, what Recharts lacks: promotion dividers (`--despite` and returns to the starter
-// marked apart), setting breaks, repeat brackets, the sessions between comparisons, and labels over
-// open or cut ones. It is memoised on the reading's arrays, which `live.ts` keeps by reference while
-// unchanged. Bars are capped at `BAR_PX`; under `FEW` comparisons the columns pack left at
-// `FEW_SLOT_PX`, and beyond that they share the card and scroll past it.
-
-/** Control (A/A) counts stack under their own quiet keys, drawn faintly in the same outcome colours. */
 type Series = Outcome | `${Outcome}Quiet` | "open";
 type Row = { readonly key: string } & Partial<Record<Series, number>>;
 
@@ -45,7 +37,6 @@ interface Props {
   readonly onOpen: (move: number) => void;
 }
 
-/** Minimum slot width per comparison before the chart scrolls horizontally. */
 const SLOT_PX = 80;
 const FEW = 8;
 const FEW_SLOT_PX = 96;
@@ -53,8 +44,6 @@ const BAR_PX = 48;
 const AXIS_PX = 36;
 const MARGIN = { top: 54, right: 20, bottom: 4, left: 0 } as const;
 const KIND_WORD = { candidate: null, repeat: "repeat", control: "control" } as const;
-/** Offsets above the plot: promotions take the upper two rows and setting breaks the third, spaced
- *  so the lower promotion row clears the setting labels. */
 const PROMOTION_ROW = 46;
 const FLAG_ROW_PX = 14;
 const SETTING_ROW = 10;
@@ -95,7 +84,6 @@ function promotionWord(promotion: Promotion, names: Readonly<Record<string, stri
   return `${named}${despite}${starter}`;
 }
 
-/** Up to four sessions between comparisons as single glyphs, or one glyph with a count above four. */
 function sessionGlyphs(x: number, y: number, examiner: number, builder: number): ReactNode[] {
   const glyph = (kind: "examiner" | "builder", at: number) =>
     kind === "examiner" ? (
@@ -129,12 +117,6 @@ function sessionGlyphs(x: number, y: number, examiner: number, builder: number):
   return parts;
 }
 
-/**
- * Each promotion's divider and flag, after the last comparison begun before it. A flag shows only
- * the harness letter, so neighbours neither overlap nor clip; the summary, digest and any
- * `--despite` reason show on hover. Near the right edge a flag flips leftward, and a second
- * promotion at one position drops a row.
- */
 function promotionFlags(
   promotions: readonly Promotion[],
   names: Readonly<Record<string, string>>,
@@ -307,7 +289,7 @@ function SlotTooltip({
   const slot = key === undefined ? undefined : slots.get(key);
   if (active !== true || slot?.kind !== "bar") return null;
   const { bar } = slot;
-  const tally = bar.tally;
+  const { tally } = bar;
   const left = leftOutText(bar);
   return (
     <div className="ana-chart-tooltip ana-comparisons-tooltip">
@@ -343,11 +325,11 @@ function SlotTooltip({
         {tally === null
           ? "No tally"
           : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied`}
-        {` · ${bar.reading ?? "no reading"} · level ${bar.level.toFixed(2)} · ${pText(bar.p)}`}
+        {` · ${outcomeLabel(bar.reading)} · alpha ${bar.level.toFixed(2)} · ${pText(bar.p)}`}
       </span>
       {bar.valid === null ? null : (
         <small className="ana-num">
-          {`Valid: ref ${String(bar.valid.old.valid)}/${String(bar.valid.old.solves)}, new ${String(bar.valid.fresh.valid)}/${String(bar.valid.fresh.solves)}`}
+          {`Valid: ref ${String(bar.valid.old.valid)}/${String(bar.valid.old.solves)}, cand ${String(bar.valid.fresh.valid)}/${String(bar.valid.fresh.solves)}`}
           {bar.informative === null || tally === null
             ? ""
             : ` · ref headroom ${String(bar.informative.old)}/${String(tally.wins + tally.losses + tally.ties)}`}
@@ -384,7 +366,9 @@ export const ComparisonsChart = memo(function ComparisonsChart({ bars, promotion
     const slot = slots[index];
     if (slot?.kind !== "bar") return null;
     const step = slot.bar.reading === "step";
-    const word = [KIND_WORD[slot.bar.kind], step ? "step" : null].filter((part) => part !== null).join(", ");
+    const word = [KIND_WORD[slot.bar.kind], step ? "significant" : null]
+      .filter((part) => part !== null)
+      .join(", ");
     const openLabel = (event: MouseEvent) => {
       event.stopPropagation();
       onOpen(slot.bar.move);

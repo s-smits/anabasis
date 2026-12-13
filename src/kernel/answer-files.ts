@@ -14,7 +14,6 @@ export interface AnswerFile {
   readonly entries?: readonly TextFile[];
 }
 
-// oxlint-disable-next-line typescript/consistent-type-definitions -- a type alias stays assignable to `JsonObject`, and an interface has no implicit index signature
 type TextFile = { readonly path: string; readonly text: string };
 
 export type ControlFile =
@@ -91,7 +90,7 @@ export function manifestOf(value: JsonValue | undefined): FileManifest[] {
       !Number.isSafeInteger(row.bytes) ||
       row.bytes < 0 ||
       !isString(row.sha256) ||
-      !/^[a-f0-9]{64}$/.test(row.sha256)
+      !/^[a-f0-9]{64}$/u.test(row.sha256)
     ) {
       throw new Error("invalid answer file manifest entry");
     }

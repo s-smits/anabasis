@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { type Task, openVerifier } from "#src/kernel/verify.ts";
+import { openVerifier, type Task } from "#src/kernel/verify.ts";
 import {
   mkdirSync,
   mkdtempSync,

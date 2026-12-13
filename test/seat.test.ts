@@ -1,12 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import {
-  type AssistantMessage,
-  createModels,
-  fauxAssistantMessage,
-  type FauxResponseStep,
-  fauxProvider,
-  fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { AssistantMessage, FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { read } from "../src/kernel/log.ts";
 import { billOf, freezePrices, ledgerOf } from "../src/kernel/meter.ts";

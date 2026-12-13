@@ -1,48 +1,41 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
-import { starterIn, starterOwed } from "#src/campaign/climb.ts";
+import { needsStarterCheck, starterIn } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import {
   affords,
+  AGENT_ROLES,
+  BudgetExhausted,
   flying,
   inFlight,
-  type Opening,
   openingOf,
   planOf,
-  SEATS,
-  type Seat,
   TERMS,
 } from "#src/campaign/opening.ts";
+import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, cutShort, type Plan } from "#src/campaign/state.ts";
+import { comparisonsOf, crashedRun, type Plan, sessionInterrupted } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
-import { frozenChecker } from "#src/kernel/acceptance.ts";
+import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import {
-  append,
-  CALL_KINDS,
-  eachEvent,
-  eventsOf,
-  type LogEvent,
-  read,
-  TRACE_KINDS,
-} from "#src/kernel/log.ts";
+import { append, CALL_KINDS, eachEvent, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
 import {
   type Cap,
-  evalHeadroom,
   lastReports,
   latestBuilt,
-  PATIENCE,
+  MAX_STALLED_ROUNDS,
   referenceOf,
+  headroomStatus as reportHeadroomStatus,
 } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
-import { mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
-import { dirname } from "#src/meta/path.ts";
+import { dirname, resolve } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
 import { waiting, waitOut } from "#src/solver/run.ts";
@@ -59,14 +52,13 @@ import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
 import {
   assertKnownReviewer,
-  type Campaign,
   capRead,
   COMPARISON_OPTIONS,
   knownReviewer,
-  type Seated,
   SESSION_OPTIONS,
   solved,
 } from "./round.ts";
+import type { Campaign, Seated } from "./round.ts";
 
 export interface Host {
   readonly load: () => number;
@@ -86,7 +78,7 @@ const LOOKS = 60;
 const PAUSE_POLL_MS = 5000;
 const NETWORK_WAITS_MS = [60_000, 300_000];
 const NETWORK =
-  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare)\b/;
+  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare)\b/u;
 const WAITED = "campaign.waited";
 const SCRIPTED_HOST: Host = { load: () => 0, cores: 1, waitMs: 1000 };
 
@@ -153,6 +145,7 @@ export function gated(
           });
         }
         kill?.throwIfAborted();
+        if (!affords(log, 1)) throw new BudgetExhausted();
         return flying(log, () => seats.solve(task, harness, kill, comparison));
       },
     };
@@ -195,7 +188,7 @@ export async function waitPaused(
     readonly within?: (<T>(work: () => Promise<T>) => Promise<T>) | undefined;
   } = {},
 ): Promise<boolean> {
-  const { host = HOST, signal, within = (work) => work() } = options;
+  const { host = HOST, signal, within = <T>(work: () => Promise<T>) => work() } = options;
   const waitMs = Math.min(host.waitMs, PAUSE_POLL_MS);
   const clock = host.now ?? Date.now;
   const shouldWait = () => signal?.aborted !== true && isPaused(log, began, clock(), wallSeconds);
@@ -242,6 +235,10 @@ const FLAG_SPECS = {
   project: [STR, "the project the campaign is filed under; required at its opening, kept after"],
   prompt: [STR, "the operator's prompt, for a campaign whose Examiner drafts its exam"],
   "prompt-file": [STR, "the operator's prompt, read from a file (see --prompt)"],
+  "seed-dir": [
+    STR,
+    "optional directory of unlabeled public workspaces mounted read-only as seeds/ for Examiner",
+  ],
   budget: [STR, "the campaign's total in dollars; each move's cap is what is left of it"],
   reserve: [
     STR,
@@ -249,7 +246,7 @@ const FLAG_SPECS = {
   ],
   patience: [
     STR,
-    `improvement patience (moves without a gain) and supply patience (readings without room) (${String(PATIENCE)})`,
+    `improvement patience (moves without a gain) and supply patience (readings without room) (${String(MAX_STALLED_ROUNDS)})`,
   ],
   builder: [SESSION_OPTIONS.builder, "the Builder's model"],
   "builder-effort": [STR, "the Builder's effort"],
@@ -314,7 +311,7 @@ export const moved = (
   log: string,
   { move, code, why }: Pick<ScheduledAction, "move" | "code" | "why">,
   named: JsonObject = {},
-) => append(log, MOVED, { move, code, why, ...named });
+): LogEvent => append(log, MOVED, { move, code, why, ...named });
 
 export async function prepared(
   { seats, values, campaign }: Pick<Turn, "seats" | "values" | "campaign">,
@@ -364,8 +361,8 @@ const counted = (count: number, what: string): void => {
 const seatOf = (
   model: string | undefined,
   effort: string | undefined,
-  kept: Seat | null | undefined,
-): Seat | null => {
+  kept: AgentConfig | null | undefined,
+): AgentConfig | null => {
   const named = model ?? kept?.model;
   return named === undefined ? null : { model: named, effort: effort ?? kept?.effort ?? DEFAULTS.effort };
 };
@@ -397,14 +394,36 @@ function openingRecord(opening: Opening): JsonObject {
     budget: opening.budget === null ? null : { ...opening.budget },
     patience: opening.patience,
     seats: Object.fromEntries(
-      SEATS.map((each) => [each, opening.seats[each] === null ? null : { ...opening.seats[each] }]),
+      AGENT_ROLES.map((each) => [each, opening.seats[each] === null ? null : { ...opening.seats[each] }]),
     ),
     ...keyIfDefined("attended", opening.attended || undefined),
     ...keyIfDefined("judged", opening.judged || undefined),
     ...keyIfDefined("prompt", opening.prompt ?? undefined),
+    ...keyIfDefined("seedDir", opening.seedDir),
     ...keyIfDefined("solver", opening.solver === null ? undefined : { ...opening.solver }),
     terms: { ...opening.terms },
   };
+}
+
+function resolveBudget(
+  values: Values,
+  was: Opening | null,
+  seats: "paid" | "scripted",
+  heard: readonly ControlSignal[],
+): Cap | null {
+  const dollars = heard.at(-1)?.dollars ?? values.budget ?? was?.budget?.dollars;
+  if (
+    seats === "paid" &&
+    values.budget === undefined &&
+    (was?.budget === null || was?.budget === undefined)
+  ) {
+    throw new Error(
+      "name --budget, the dollars this campaign may bill in all: each move is held to what is left of it, and the campaign ends where less is left than one solve is held at",
+    );
+  }
+  return dollars === undefined
+    ? null
+    : capRead(String(dollars), values.reserve ?? String(was?.budget?.reserve ?? DEFAULTS.reserve));
 }
 
 export function opened(
@@ -415,16 +434,7 @@ export function opened(
 ): Opening {
   const events = read(log, CALL_KINDS);
   const was = openingOf(events);
-  const dollars = heard.at(-1)?.dollars ?? values.budget ?? was?.budget?.dollars;
-  if (seats === "paid" && values.budget === undefined && was?.budget == null) {
-    throw new Error(
-      "name --budget, the dollars this campaign may bill in all: each move is held to what is left of it, and the campaign ends where less is left than one solve is held at",
-    );
-  }
-  const budget =
-    dollars === undefined
-      ? null
-      : capRead(String(dollars), values.reserve ?? String(was?.budget?.reserve ?? DEFAULTS.reserve));
+  const budget = resolveBudget(values, was, seats, heard);
   const prompt = resolvePrompt(values, was, log, events);
   const solver = seatOf(
     values.solver,
@@ -449,14 +459,20 @@ export function opened(
   }
   const attended = values.hitl ?? was?.attended ?? false;
   const judged = !attended && resolvedSeats.reviewer !== null && knownReviewer(resolvedSeats.reviewer.model);
+  const rawSeed = values["seed-dir"] ?? was?.seedDir;
+  const seedDir = rawSeed === undefined ? undefined : resolve(rawSeed);
+  if (seedDir !== undefined && statSync(seedDir, { throwIfNoEntry: false })?.isDirectory() !== true) {
+    throw new Error(`--seed-dir ${rawSeed}: not an existing directory`);
+  }
   const opening: Opening = {
     project: projectOf(log, values.project, was),
     budget,
-    patience: values.patience === undefined ? (was?.patience ?? PATIENCE) : Number(values.patience),
+    patience: values.patience === undefined ? (was?.patience ?? MAX_STALLED_ROUNDS) : Number(values.patience),
     seats: resolvedSeats,
     attended,
     judged,
     prompt,
+    ...keyIfDefined("seedDir", seedDir),
     solver,
     terms: {
       level: COMPARISON_OPTIONS.level.default,
@@ -502,7 +518,7 @@ export function idleOf(events: readonly LogEvent[]): number {
     if (isString(data.session)) counts.set(data.session, (counts.get(data.session) ?? 0) + 1);
   }
   const cut = new Set([
-    ...since.filter(cutShort).map(({ data }) => data.session),
+    ...since.filter(sessionInterrupted).map(({ data }) => data.session),
     ...[...counts].flatMap(([session, seen]) => (seen === 1 ? [session] : [])),
   ]);
   const moves = since.flatMap(({ kind, data }) => (kind === MOVED && !cut.has(data.session) ? [data] : []));
@@ -520,12 +536,12 @@ export function nextId(events: readonly LogEvent[], prefix: string): string {
 
 export function sharedOf({ plan, opening, values, seats }: Turn): {
   readonly cap: Cap | undefined;
-  readonly reviewer: Seat | null;
+  readonly reviewer: AgentConfig | null;
   readonly pastStop: string | undefined;
 } {
   return {
     cap:
-      plan.left == null
+      plan.left === null
         ? undefined
         : { dollars: Number(plan.left.dollars.toFixed(2)), reserve: plan.left.reserve },
     reviewer: seats.unreviewed === true ? null : opening.seats.reviewer,
@@ -553,10 +569,10 @@ export const readAgainst = (events: readonly LogEvent[], fresh: string, referenc
 export function headroomStatus(
   events: readonly LogEvent[],
   reference = referenceOf(events) ?? starterIn(events),
-): "none" | "too-hard" | "room" {
+): "saturated" | "unsolvable" | "open" {
   const last = lastReports(events).findLast(({ data }) => data.old === reference || data.fresh === reference);
-  if (last === undefined) return "room";
-  return evalHeadroom(last.data, last.data.old === reference ? "old" : "fresh");
+  if (last === undefined) return "open";
+  return reportHeadroomStatus(last.data, last.data.old === reference ? "old" : "fresh");
 }
 
 export function selectComparison(input: {
@@ -573,7 +589,7 @@ export function selectComparison(input: {
   | { readonly refused: string; readonly needsTasks?: true } {
   const { events, plan, decided, working, reference, hasExaminer, examiningSession } = input;
   const latest = latestBuilt(events);
-  if (starterOwed(events) && !(decided.move === "compare" && decided.fresh === "starter")) {
+  if (needsStarterCheck(events) && !(decided.move === "compare" && decided.fresh === "starter")) {
     const nextStep =
       examiningSession === null
         ? "More post-promotion tasks are needed before comparing."
@@ -611,10 +627,10 @@ export function selectComparison(input: {
         ? "Fresh tasks are needed before comparing another candidate."
         : `Examiner session ${examiningSession} is still writing tasks.`;
     if (decided.move === "examine" && decided.code === "no-room") {
-      const room = headroomStatus(events, reference);
-      if (room !== "room") {
+      const status = headroomStatus(events, reference);
+      if (status !== "open") {
         const why =
-          room === "too-hard"
+          status === "unsolvable"
             ? "The last comparison produced no valid answer on either harness."
             : "The last comparison left too little scoring headroom for the reference harness.";
         return { refused: `${why} ${nextStep}`, needsTasks: true };
@@ -692,6 +708,7 @@ export function turnOf({ log, values, opening, seats, held, campaign }: TurnSour
         pastStop: values["past-stop"],
         admits: (values.admit ?? "").split(",").flatMap((id) => (id.trim() === "" ? [] : [id.trim()])),
         practice: values.practice === undefined ? PRACTICE : Number(values.practice),
+        currentInstrument: campaign === null ? undefined : checkerDigest(campaign.checker),
       },
       opening,
     ),

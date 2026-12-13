@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "../src/meta/filesystem.ts";
 import { drafting } from "../src/examiner/draft.ts";
-import { FIELDS, GRADES, DIFFICULTY_SCALE, REACH } from "../src/examiner/difficulty.ts";
+import { DIFFICULTY_SCALE, FIELDS, GRADES, REACH } from "../src/examiner/difficulty.ts";
 import { systemPrompt } from "../src/examiner/prompt.ts";
-import { GAP_FLOOR } from "../src/kernel/compare.ts";
+import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
 
 const DRAFTING = drafting(
   {
@@ -18,7 +18,7 @@ const DRAFTING = drafting(
 ).system;
 
 const EXAMINED =
-  /buffer|ledger|invoice|reconcil|statist|regress|cohort|survey|codebook|truss|beam|column|esp32|gpio|pin map|microcontroller|kernel|memory.safety|overflow|double.free|C11|chemi|reaction|circuit|impedance|seating|guest|timetabl|roster/i;
+  /buffer|ledger|invoice|reconcil|statist|regress|cohort|survey|codebook|truss|beam|column|esp32|gpio|pin map|microcontroller|kernel|memory.safety|overflow|double.free|C11|chemi|reaction|circuit|impedance|seating|guest|timetabl|roster/iu;
 
 describe("the Examiner's ladder", () => {
   it("grades on lane 8's reach scale, word for word", () => {
@@ -43,7 +43,7 @@ describe("the Examiner's ladder", () => {
   });
 
   it("tells a drafting session the floor two valid answers are compared at, and the export that measures them", () => {
-    expect(DRAFTING).toContain(`${String(GAP_FLOOR * 100)}%`);
+    expect(DRAFTING).toContain(`${String(TIE_TOLERANCE * 100)}%`);
     expect(DRAFTING).toContain("`objective`");
     expect(systemPrompt()).toContain("of the larger measure");
     expect(systemPrompt({ direction: "higher", scale: "unit" })).toContain("on the [0, 1] scale");

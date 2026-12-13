@@ -1,29 +1,24 @@
 import { refusals, supplyOf } from "#src/campaign/admission.ts";
-import { epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { climbReportData, starterIn } from "#src/campaign/climb.ts";
 import { decidedLine, type ScheduledAction, short } from "#src/campaign/move.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
-import { askedOf, type Plan } from "#src/campaign/state.ts";
-import { type Campaign, campaignOf, type Handover, openSteps } from "#src/campaign/summary.ts";
+import { compareRequestOf, type Plan } from "#src/campaign/state.ts";
+import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
+import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
 import { conditionsOf } from "#src/kernel/condition.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import {
-  eachEvent,
-  type EventKind,
-  eventsOf,
-  type LogEvent,
-  read as readEvents,
-  TRACE_KINDS,
-} from "#src/kernel/log.ts";
+import { eachEvent, eventsOf, read as readEvents, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
-import { comparisonFloor } from "#src/kernel/size.ts";
+import { poweredFloor, SIZE } from "#src/kernel/size.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { traced } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { gitText } from "#src/meta/git.ts";
-import { isString } from "#src/meta/json-shape.ts";
-import { resolve } from "#src/meta/path.ts";
+import { isNumber, isString } from "#src/meta/json-shape.ts";
+import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
@@ -52,14 +47,14 @@ const STANDINGS = [
 
 const row = (id: string, body: string) => `  ${id.padEnd(11)} ${body}`;
 
-function stateOf(step: Exclude<Handover, { readonly step: "comparison" }>, now: number): string {
+function stateOf(step: Exclude<CampaignStep, { readonly step: "comparison" }>, now: number): string {
   if (step.ended !== null) return step.ended;
   if (step.cut) return "interrupted before completion (superseded by a later step)";
   const mins = Math.max(0, Math.round((now - Date.parse(step.last)) / MINUTE_MS));
   return `active, ${plural(step.turns, "turn")}, last event at ${step.last.slice(11, 19)}Z (${plural(mins, "minute")} ago)`;
 }
 
-function stepLine(step: Handover, now: number, called: Called): string {
+function stepLine(step: CampaignStep, now: number, called: Called): string {
   if (step.step === "examiner") {
     return row(
       step.id,
@@ -127,6 +122,11 @@ export function viewLines(name: string, campaign: Campaign, now: number, called:
   ];
 }
 
+function safeLevel(raw: string): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : Number(DEFAULT_LEVEL);
+}
+
 export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Plan {
   const opening = openingOf(events);
   const term = (flag: "level" | "practice", fallback: string) =>
@@ -134,8 +134,10 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
   return planOf(
     events,
     {
-      unprepared: opening?.prompt == null && eventsOf(events, "task.proposed").length === 0,
-      level: Number(term("level", DEFAULT_LEVEL)),
+      unprepared:
+        (opening?.prompt === null || opening?.prompt === undefined) &&
+        eventsOf(events, "task.proposed").length === 0,
+      level: safeLevel(term("level", DEFAULT_LEVEL)),
       target: values.target === undefined ? undefined : Number(values.target),
       pastStop: values["past-stop"],
       practice: Number(term("practice", DEFAULT_PRACTICE)),
@@ -146,6 +148,22 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
 
 export const decidedOn = (events: readonly LogEvent[], values: ViewFlags = {}): ScheduledAction =>
   nextAction(events, planOn(events, values));
+
+function harnessSummaryRow(
+  logPath: string,
+  campaign: Campaign,
+  events: readonly LogEvent[],
+  called: Called,
+): string | null {
+  const found = latestHarnessInventory(
+    join(dirname(logPath), "states"),
+    [campaign.latest, campaign.reference],
+    starterIn(events),
+  );
+  return found === null
+    ? null
+    : row("harness", `${called(found.digest)} · ${formatHarnessInventory(found.inventory)}`);
+}
 
 export async function view(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
@@ -168,16 +186,18 @@ export async function view(args: readonly string[]): Promise<void> {
   const successor = eventsOf(events, "campaign.ended").at(-1)?.event.data.successor;
   const lines = viewLines(name, campaign, Date.now(), called);
   const open = openSteps(campaign.steps);
-  const reads = starterReads(events);
+  const climb = climbReportData(events);
   const { barLines, epochLine } = await import("../campaign/close.ts");
+  const harnessLine = harnessSummaryRow(run.path, campaign, events, called);
   console.log(
     [
       ...lines.slice(0, 2),
+      ...(harnessLine === null ? [] : [harnessLine]),
       ...(isString(successor) ? [row("successor", successor)] : []),
       ...lines.slice(2),
       "Climb summary",
-      ...epochsOf(events).map((epoch) => `  ${epochLine(epoch, called, reads)}`),
-      ...barLines(events).map((bar) => `  ${bar}`),
+      ...climb.epochs.map((epoch) => `  ${epochLine(epoch, called, climb.reads)}`),
+      ...barLines(events, climb).map((bar) => `  ${bar}`),
       open.length === 0 ? "Next step" : `Next step (with ${open.join(", ")} still open)`,
       `  ${decidedLine(decidedOn(events, values))}`,
     ].join("\n"),
@@ -185,7 +205,8 @@ export async function view(args: readonly string[]): Promise<void> {
 }
 
 function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number {
-  let [checkerRead, gates, floor] = [false, 0, comparisonFloor(Number(DEFAULT_LEVEL))];
+  let [checkerRead, gates, level] = [false, 0, Number(DEFAULT_LEVEL)];
+  let target: number = SIZE.tasks;
   for (let at = 0; at < end; at += 1) {
     const event = events[at];
     if (event === undefined) continue;
@@ -193,12 +214,17 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
     if (kind === "checker.read") checkerRead = true;
     else if (kind === "task.gate" && data.outcome !== "refused") gates += 1;
     else if (kind === "campaign.opened") {
-      const level = Number(openingOf([event])?.terms.level ?? DEFAULT_LEVEL);
-      if (Number.isFinite(level) && level > 0) floor = comparisonFloor(level);
+      level = safeLevel(openingOf([event])?.terms.level ?? DEFAULT_LEVEL);
+    } else if (kind === "campaign.setting" && isNumber(data.target) && data.target > 0) {
+      target = data.target;
     }
-    if (checkerRead && gates >= floor && /^(task|campaign)\./.test(kind)) {
+    const floor = poweredFloor(level, target);
+    if (checkerRead && gates >= floor && /^(?:task|campaign|checker|contract)\./u.test(kind)) {
       const prefix = events.slice(0, at + 1);
-      if (refusals(supplyOf(prefix), askedOf(planOn(prefix))).length === 0) return at;
+      const supply = supplyOf(prefix);
+      if (supply.held >= floor && refusals(supply, compareRequestOf(planOn(prefix))).length === 0) {
+        return at;
+      }
     }
   }
   return -1;
@@ -206,27 +232,48 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
 
 export function firstComparisonDelay(events: readonly LogEvent[]) {
   const first = eventsOf(events, "comparison.started")[0]?.index ?? -1;
-  const index = firstAdmissibleIndex(events, first === -1 ? events.length : first);
+  const limit = first === -1 ? events.length : first;
+  let index = firstAdmissibleIndex(events, limit);
   if (index === -1) return null;
+  const openExamIndex = events.slice(0, index + 1).findLastIndex(({ kind }) => kind === "exam.started");
+  const examId = openExamIndex === -1 ? undefined : events[openExamIndex]?.data.session;
+  if (isString(examId)) {
+    const finishedBefore = events
+      .slice(0, index + 1)
+      .some(({ kind, data }) => kind === "exam.finished" && data.session === examId);
+    if (!finishedBefore) {
+      const doneAt = events.findIndex(
+        ({ kind, data }, at) =>
+          at > index && at < limit && kind === "exam.finished" && data.session === examId,
+      );
+      if (doneAt !== -1) {
+        index = doneAt;
+      } else if (first === -1) {
+        const reopened = events
+          .slice(openExamIndex + 1, limit)
+          .some(({ kind }) => kind === "campaign.opened");
+        if (!reopened) return null;
+      }
+    }
+  }
   const from = events[index]?.at ?? "";
   const to = events[first === -1 ? events.length - 1 : first]?.at ?? from;
   const [start, end] = [Date.parse(from), Date.parse(to)];
-  const waited =
-    eventsOf(events, "build.call").reduce((sum, { index: at, event }) => {
-      if (event.data.tool !== "wait") return sum;
-      const call = traced(event, at);
-      if (call?.part !== "call") return sum;
-      return (
-        sum +
-        Math.max(
-          0,
-          Math.min(end, Date.parse(call.at)) - Math.max(start, Date.parse(call.at) - (call.ms ?? 0)),
-        )
-      );
-    }, 0) / HOUR_MS;
+  let waitedMs = 0;
+  for (const { index: at, event } of eventsOf(events, "build.call")) {
+    if (event.data.tool !== "wait" && event.data.tool !== "compare") continue;
+    const call = traced(event, at);
+    if (call?.part !== "call") continue;
+    waitedMs += Math.max(
+      0,
+      Math.min(end, Date.parse(call.at)) - Math.max(start, Date.parse(call.at) - (call.ms ?? 0)),
+    );
+  }
+  const waited = waitedMs / HOUR_MS;
   const hours = (end - start) / HOUR_MS;
+  const activeMs = Math.max(0, end - start - waitedMs);
   const summary = `${hours.toFixed(2)} h ${first === -1 ? "to log end (no comparison started)" : "until first comparison started"}, ${waited.toFixed(2)} h inside Builder waits`;
-  return { index, summary, hours, long: hours * HOUR_MS >= DELAY_FLAG_MS };
+  return { index, summary, hours, long: activeMs >= DELAY_FLAG_MS };
 }
 
 function replayed(path: string): string {

@@ -36,7 +36,7 @@ export interface Extracted {
 
 class HostExtractorError extends Error {}
 
-export const EXTRACT = { cellsPerSheet: 100_000, emptyRows: 500, pdfMs: 15_000 };
+export const EXTRACT = { cellsPerSheet: 100_000, emptyRows: 500, pdfMs: 15_000, maxChars: 500_000 };
 const SQLITE_MAGIC = "SQLite format 3\0";
 const PY_MAX_BUFFER = 16 * 1024 * 1024;
 const cachedBins = new Map<string, string>();
@@ -60,40 +60,53 @@ const isSqlite = (bytes: Buffer): boolean =>
 
 const lastLine = (text: string): string => text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
 
-function hostExitFault(
+function runExtractor(
   tool: string,
-  ran: { readonly exitCode: number | null; readonly signal: string | null },
-): string | null {
-  if (ran.exitCode !== null) return null;
-  const why = ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`;
-  return `${tool} ${why}`;
+  args: readonly string[],
+  bytes: Buffer,
+  limits = EXTRACT,
+): { readonly stdout: string } | { readonly fault: string; readonly hostFault?: string } {
+  const ran = runSync([toolBin(tool), ...args], {
+    input: bytes,
+    timeout: limits.pdfMs,
+    maxBuffer: PY_MAX_BUFFER,
+  });
+  if (ran.cappedAt !== null) {
+    const host = `${tool} exceeded ${String(ran.cappedAt)} bytes of output`;
+    return { fault: host, hostFault: host };
+  }
+  if (ran.exitCode === 0) return { stdout: decodeOutput(ran.stdout) };
+  if (ran.exitCode === null) {
+    const host = `${tool} ${ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`}`;
+    return { fault: host, hostFault: host };
+  }
+  return { fault: lastLine(decodeOutput(ran.stderr)) || `${tool} exited ${String(ran.exitCode)}` };
 }
 
 function pyExtract(
   mode: "xlsx" | "docx" | "pptx" | "sqlite",
   bytes: Buffer,
+  limits = EXTRACT,
 ): Pick<Extracted, "text" | "formulas"> {
-  const ran = runSync(
+  const out = runExtractor(
+    "python3",
     [
-      toolBin("python3"),
       "-I",
       "-c",
       EXTRACT_PY,
       mode,
-      String(EXTRACT.cellsPerSheet),
-      String(EXTRACT.emptyRows),
+      String(limits.cellsPerSheet),
+      String(limits.emptyRows),
+      String(limits.maxChars),
     ],
-    { input: bytes, timeout: EXTRACT.pdfMs, maxBuffer: PY_MAX_BUFFER },
+    bytes,
+    limits,
   );
-  if (ran.cappedAt !== null) {
-    throw new HostExtractorError(`python3 extractor exceeded ${String(ran.cappedAt)} bytes of output`);
+  if ("fault" in out) {
+    if (out.hostFault !== undefined) throw new HostExtractorError(out.hostFault);
+    throw new Error(out.fault);
   }
-  if (ran.exitCode !== 0) {
-    const host = hostExitFault("python3", ran);
-    if (host !== null) throw new HostExtractorError(host);
-    throw new Error(lastLine(decodeOutput(ran.stderr)) || `python3 extractor exited ${String(ran.exitCode)}`);
-  }
-  return parseJsonAs<Pick<Extracted, "text" | "formulas">>(decodeOutput(ran.stdout));
+  return parseJsonAs<Pick<Extracted, "text" | "formulas">>(out.stdout);
 }
 
 function notebookOf(text: string): string {
@@ -115,18 +128,17 @@ function notebookOf(text: string): string {
     .join("\n\n");
 }
 
-function pdfOf(bytes: Buffer): Pick<Extracted, "text" | "fault" | "hostFault"> {
-  const ran = runSync([toolBin("pdftotext"), "-q", "-layout", "fd://0", "-"], {
-    input: bytes,
-    timeout: EXTRACT.pdfMs,
-  });
-  if (ran.exitCode === 0) return { text: decodeOutput(ran.stdout), fault: null };
-  const host = hostExitFault("pdftotext", ran);
-  if (host !== null) return { text: "", fault: host, hostFault: host };
-  return { text: "", fault: `pdftotext ${decodeOutput(ran.stderr).trim() || "failed"}` };
+function pdfOf(bytes: Buffer, limits = EXTRACT): Pick<Extracted, "text" | "fault" | "hostFault"> {
+  const out = runExtractor("pdftotext", ["-q", "-layout", "fd://0", "-"], bytes, limits);
+  if ("fault" in out) return { text: "", ...out };
+  const text =
+    out.stdout.length <= limits.maxChars
+      ? out.stdout
+      : `${out.stdout.slice(0, limits.maxChars)}\n[truncated]`;
+  return { text, fault: null };
 }
 
-export function extract(file: AnswerFile): Extracted {
+export function extract(file: AnswerFile, limits = EXTRACT): Extracted {
   const { path } = file;
   const members = new Map((file.entries ?? []).map((entry) => [entry.path, entry.text]));
   const base = { path, formulas: null, fault: null };
@@ -135,17 +147,17 @@ export function extract(file: AnswerFile): Extracted {
   const zipLike = members.size > 0 || isZip(bytes);
   try {
     if (zipLike && (lower.endsWith(".xlsx") || members.has("xl/workbook.xml"))) {
-      return { ...base, kind: "sheet", ...pyExtract("xlsx", bytes) };
+      return { ...base, kind: "sheet", ...pyExtract("xlsx", bytes, limits) };
     }
     if (zipLike && (lower.endsWith(".docx") || members.has("word/document.xml"))) {
-      return { ...base, kind: "document", ...pyExtract("docx", bytes) };
+      return { ...base, kind: "document", ...pyExtract("docx", bytes, limits) };
     }
     if (
       zipLike &&
       (lower.endsWith(".pptx") ||
         [...members.keys()].some((name) => /^ppt\/slides\/slide\d+\.xml$/u.test(name)))
     ) {
-      return { ...base, kind: "slides", ...pyExtract("pptx", bytes) };
+      return { ...base, kind: "slides", ...pyExtract("pptx", bytes, limits) };
     }
     if (members.size > 0) {
       return {
@@ -154,8 +166,8 @@ export function extract(file: AnswerFile): Extracted {
         text: [...members].map(([name, text]) => `## ${name}\n${text}`).join("\n\n"),
       };
     }
-    if (lower.endsWith(".pdf")) return { ...base, kind: "pdf", ...pdfOf(bytes) };
-    if (isSqlite(bytes)) return { ...base, kind: "database", ...pyExtract("sqlite", bytes) };
+    if (lower.endsWith(".pdf")) return { ...base, kind: "pdf", ...pdfOf(bytes, limits) };
+    if (isSqlite(bytes)) return { ...base, kind: "database", ...pyExtract("sqlite", bytes, limits) };
     if (file.text === undefined) return { ...base, kind: "binary", text: "" };
     const notebook = lower.endsWith(".ipynb");
     return {
@@ -182,8 +194,9 @@ const IMAGE_EXT = {
   "image/gif": "gif",
 } as const;
 
-const joinedText = (value: unknown): string =>
-  Array.isArray(value) ? value.filter(isString).join("") : isString(value) ? value : "";
+function joinedText(value: unknown): string {
+  return Array.isArray(value) ? value.filter(isString).join("") : isString(value) ? value : "";
+}
 
 function notebookImages(filePath: string, text: string): { readonly path: string; readonly bytes: Buffer }[] {
   let cells: unknown;
@@ -231,8 +244,8 @@ const FORMULA_ANOMALIES = [
   ["zeroRefFormulaCount", "zero-ref formula"],
 ] as const;
 
-export function deliverableAnomalies(file: AnswerFile): string[] {
-  const extracted = extract(file);
+export function deliverableAnomalies(file: AnswerFile, limits = EXTRACT): string[] {
+  const extracted = extract(file, limits);
   if (extracted.hostFault !== undefined) return [];
   if (extracted.fault !== null) return ["extract fault"];
   const { formulas } = extracted;

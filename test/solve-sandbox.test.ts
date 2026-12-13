@@ -1,5 +1,3 @@
-// Each command runs as a seat's commands run (`runSandboxed`), and each refusal is paired with a read that
-// must succeed, since a wall refusing everything passes refusals alone.
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -16,24 +14,15 @@ import { homedir, tmpdir } from "../src/meta/os.ts";
 import { containsPath } from "../src/meta/path-containment.ts";
 import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
-import {
-  type CommandSandbox,
-  makeSeatDirs,
-  probeSandbox,
-  runSandboxed,
-  solveDirs,
-  sandboxBase,
-} from "../src/tools/command.ts";
+import { makeSolveDirs, probeSandbox, runSandboxed, sandboxBase, solveDirs } from "../src/tools/command.ts";
+import type { CommandSandbox } from "../src/tools/command.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 import { LINUX_BWRAP_ID } from "../src/sandbox/linux-bwrap.ts";
 import { commandIsolationPolicy, isolatedArgv } from "../src/sandbox/isolation.ts";
 import { userTempRules } from "../src/sandbox/policy.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
-import {
-  HOST_SOLVE_ISOLATION_PROFILE_ID,
-  type SolveIsolationPolicy,
-  solveIsolationPolicy,
-} from "../src/sandbox/base.ts";
+import { HOST_SOLVE_ISOLATION_PROFILE_ID, solveIsolationPolicy } from "../src/sandbox/base.ts";
+import type { SolveIsolationPolicy } from "../src/sandbox/base.ts";
 import { CLOSED } from "./helpers/wall.ts";
 
 const onDarwin = runtimeProcess.platform === "darwin";
@@ -60,10 +49,11 @@ async function inSeat(
   ) => Promise<void>,
   readAllowRoots: readonly string[] = [],
 ) {
-  const dirs = solveDirs(`sandbox-${String(runtimeProcess.pid)}-${String(Date.now())}-${String(seats++)}`);
+  const dirs = solveDirs(`sandbox-${String(runtimeProcess.pid)}-${String(Date.now())}-${String(seats)}`);
+  seats += 1;
   const release = await claimRoot(dirs.root);
   try {
-    makeSeatDirs(dirs);
+    makeSolveDirs(dirs);
     const base = solveIsolationPolicy({ repoRoot, otherTrees, readAllowRoots });
     if ("unsupported" in base) throw new Error(`this host cannot run the isolation: ${base.unsupported}`);
     const wall: CommandSandbox = {
@@ -94,7 +84,6 @@ describe("the solve isolation's policy", () => {
     const policy = solveIsolationPolicy({ repoRoot });
     if ("unsupported" in policy) throw new Error(`this host cannot run the isolation: ${policy.unsupported}`);
     expect(policy.deniedReadRoots).toContain(homedir());
-    // Both path forms of the repository, or the symlink form stays readable and the isolation leaks.
     expect(policy.deniedReadRoots).toContain(repoRoot);
     expect(policy.deniedReadRoots).toContain(realpathSync.native(repoRoot));
     expect(policy.allowedReadRoots.every((root) => root.startsWith(`${homedir()}/`))).toBe(true);
@@ -105,8 +94,6 @@ describe("the solve isolation's policy", () => {
   });
 
   it("reopens a tool tree with what it links to, but for one in the seat's root that links out of it", () => {
-    // A link must not reopen a tree's real path, or a Builder linking `harness/.toolchain` to the
-    // repository reads it through the wall; host- and pack-provided trees keep their links.
     const repoRoot = realpathSync(workRepo());
     const base: SolveIsolationPolicy = {
       profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
@@ -126,7 +113,7 @@ describe("the solve isolation's policy", () => {
     const home = join(seat, "home");
     const homeTree = join(home, "harness", ".toolchain");
     mkdirSync(join(home, "harness"), { recursive: true });
-    const dirs = { root: seat, kept: join(seat, "kept"), home, temp: join(seat, "tmp") };
+    const dirs = { root: seat, staged: join(seat, "staged"), home, temp: join(seat, "tmp") };
     const allows = (toolTree: string) => commandIsolationPolicy(base, { ...dirs, toolTree }).readAllowRoots;
     expect(allows(keptTree)).toContain(join(states, "tree-abc"));
     const bundleTree = join(realpathSync(workRepo()), "bundle", ".toolchain");
@@ -178,8 +165,6 @@ describe("the solve isolation's policy", () => {
     });
   }, 60_000);
 
-  // Node's module-type walk from a kept tree reaches the checkout's package.json; the wall's refusal
-  // there must not end the tree's programs.
   it.skipIf(!realNode)(
     "runs a program of a kept tool tree with no manifest of its own, and keeps the checkout's closed",
     async () => {
@@ -221,7 +206,6 @@ describe("the solve isolation's policy", () => {
     60_000,
   );
 
-  // pip installs into the user base, and refused there it reads as a broken pip.
   it.skipIf(Bun.which("python3") === null)(
     "keeps Python's user base in the seat's home, where a package installs",
     async () => {
@@ -280,6 +264,31 @@ describe("the solve isolation's policy", () => {
     },
     60_000,
   );
+
+  it("refuses writes beside $HOME in the solve root while keeping $HOME, $TMPDIR, and read-only staged usable", async () => {
+    await inSeat(workRepo(), [], async (wall, run) => {
+      writeFileSync(join(wall.dirs.staged, "fixture.txt"), "STAGED_OK\n");
+      const out = await run(
+        [
+          `printf ok > "$HOME/in-home.txt" && echo home-ok`,
+          `printf ok > "$TMPDIR/in-tmp.txt" && echo tmp-ok`,
+          `cat "${join(wall.dirs.staged, "fixture.txt")}"`,
+          `(printf leak > "${join(wall.dirs.staged, "leak.txt")}") 2>/dev/null && echo staged-wrote || echo staged-denied`,
+          `(mkdir -p ../output || printf leak > ../escape.txt) 2>/dev/null && echo parent-wrote || echo parent-denied`,
+        ].join("\n"),
+      );
+      expect(out.trim().split("\n")).toEqual([
+        "home-ok",
+        "tmp-ok",
+        "STAGED_OK",
+        "staged-denied",
+        "parent-denied",
+      ]);
+      expect(existsSync(join(wall.dirs.staged, "leak.txt"))).toBe(false);
+      expect(existsSync(join(wall.dirs.root, "output"))).toBe(false);
+      expect(existsSync(join(wall.dirs.root, "escape.txt"))).toBe(false);
+    });
+  }, 60_000);
 });
 
 describe("the wall's probe", () => {
@@ -293,12 +302,10 @@ describe("the wall's probe", () => {
       expect(await probeSandbox(wall, repoRoot, bare)).toBeNull();
       const base = await sandboxBase(wall.dirs, { repoRoot, otherTrees: [sibling, bare] }, "a test");
       expect(base.policyHash).toBe(wall.base.policyHash);
-      // The probe writes nothing in a sibling, which another user may own, nor in the repository or the
-      // seat's own folders.
       expect(readdirSync(sibling)).toEqual(["package.json"]);
       expect(readdirSync(bare)).toEqual([]);
       expect(readdirSync(repoRoot)).toEqual([]);
-      expect(readdirSync(wall.dirs.kept)).toEqual([]);
+      expect(readdirSync(wall.dirs.staged)).toEqual([]);
       expect(readdirSync(wall.dirs.temp)).toEqual([]);
     });
   }, 60_000);
@@ -318,7 +325,7 @@ describe("the rename guard", () => {
       expect(output).toStartWith("started\n");
       if (onDarwin) {
         expect(output.split("\n")).toContain("parent");
-        expect(output).toMatch(/^mv: .*Operation not permitted$/m);
+        expect(output).toMatch(/^mv: .*Operation not permitted$/mu);
       }
       expect(output).not.toContain("RENAMED-CANARY");
       expect(existsSync(join(repoRoot, "canary.txt"))).toBe(true);
@@ -331,8 +338,8 @@ describe("the rename guard", () => {
     const canary = join(repoRoot, "canary.txt");
     writeFileSync(canary, "LINKED-CANARY\n");
     await inSeat(repoRoot, [], async (wall, run) => {
-      expect(statSync(canary).dev).toBe(statSync(wall.dirs.root).dev);
-      const [linked, cloned] = [join(wall.dirs.root, "linked.txt"), join(wall.dirs.root, "cloned.txt")];
+      expect(statSync(canary).dev).toBe(statSync(wall.dirs.home).dev);
+      const [linked, cloned] = [join(wall.dirs.home, "linked.txt"), join(wall.dirs.home, "cloned.txt")];
       const output = await run(
         `echo started; ln ${canary} ${linked} 2>&1; cat ${linked} 2>&1; cp -c ${canary} ${cloned} 2>&1; cat ${cloned} 2>&1; true`,
       );
@@ -342,15 +349,13 @@ describe("the rename guard", () => {
   }, 60_000);
 });
 
-// Seatbelt confines a process, not what it asks of an unconfined one: each case asks one to act and
-// checks nothing came back.
 describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
   it("is not started by `open` on an app the command wrote", async () => {
     const repoRoot = workRepo();
     writeFileSync(join(repoRoot, "secret.txt"), "OPEN-CANARY\n");
     await inSeat(repoRoot, [], async (wall, run) => {
-      const app = join(wall.dirs.root, "Probe.app");
-      const leak = join(wall.dirs.root, "leak.txt");
+      const app = join(wall.dirs.home, "Probe.app");
+      const leak = join(wall.dirs.home, "leak.txt");
       mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
       writeFileSync(
         join(app, "Contents", "MacOS", "Probe"),
@@ -372,8 +377,6 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
   }, 60_000);
 
   it("reaches a socket in the seat's root and the resolver's, and no other listener's", async () => {
-    // A folder the wall reopens for reading, so only the socket rule stands between the command and
-    // the listener, as for the VPN daemon's and print server's sockets.
     const unclosed = mkdtempSync(join(tmpdir(), "ana-wall-"));
     made.push(unclosed);
     let heard = 0;
@@ -478,7 +481,7 @@ describe.skipIf(runtimeProcess.platform !== "linux")("the Linux wall's edges", (
 
   it("caps the writable /tmp and /var/tmp in memory", async () => {
     await inSeat(workRepo(), [], async (_wall, run) => {
-      const sizes = (await run("df -B1 --output=size /tmp /var/tmp | tail -n 2")).trim().split(/\s+/);
+      const sizes = (await run("df -B1 --output=size /tmp /var/tmp | tail -n 2")).trim().split(/\s+/u);
       expect(sizes).toEqual([String(4 * 1024 ** 3), String(4 * 1024 ** 3)]);
     });
   }, 60_000);
@@ -494,13 +497,18 @@ describe("explicit readAllowRoots inside tmpdir", () => {
     const base = solveIsolationPolicy({ repoRoot: workRepo(), readAllowRoots: [allowed] });
     if ("unsupported" in base) throw new Error(base.unsupported);
     const dirs = solveDirs(`allow-tmp-${String(runtimeProcess.pid)}-${String(Date.now())}`);
-    makeSeatDirs(dirs);
+    makeSolveDirs(dirs);
     try {
       const chunks: string[] = [];
       const res = await runSandboxed(
         { base, dirs, toolTree: null, limits: { shellDefaultSeconds: 30, shellMaxSeconds: 30 } },
         `cat ${join(allowed, "ok.txt")}; cat ${join(sibling, "secret.txt")} 2>/dev/null || echo sibling-denied`,
-        { timeout: 15, onData: (b) => chunks.push(b.toString()) },
+        {
+          timeout: 15,
+          onData: (b) => {
+            chunks.push(b.toString());
+          },
+        },
       );
       expect(res.exitCode).toBe(0);
       expect(chunks.join("").trim().split("\n")).toEqual(["ALLOWED_OK", "sibling-denied"]);

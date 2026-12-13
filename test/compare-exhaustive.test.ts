@@ -1,30 +1,29 @@
 import { describe, expect, it } from "bun:test";
 import {
-  carriedBy,
-  detectable,
+  decidedBy,
   differenceOf,
   draw,
-  wilcoxonP,
-  GAP_FLOOR,
-  gainOver,
-  gapAgainst,
-  spreadApart,
   informative,
-  judgedOpen,
+  isReferenceSaturated,
+  isSignificant,
+  isSignificantTwoSided,
+  minDetectableWinRate,
+  minUnanimousTasks,
   objectiveRuleIn,
-  objectiveRuleOf,
+  objectiveScoreDelta,
   type Paired,
   pointsOf,
   power,
-  signFlipP,
-  isSignificant,
-  isSignificantTwoSided,
+  remainingCodeHeadroom,
   scored,
   scoresIn,
-  upperBound,
-  minSweep,
+  signFlipP,
+  spreadApart,
   testOf,
+  TIE_TOLERANCE,
+  upperBound,
   wholePoints,
+  wilcoxonP,
 } from "../src/kernel/compare.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
@@ -32,21 +31,21 @@ import type { LogEvent } from "../src/kernel/log.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import {
-  PATIENCE,
-  patienceOf,
-  evalHeadroom,
-  codeRoomFor,
+  headroomStatus,
+  MAX_STALLED_ROUNDS,
+  maxStalledRoundsOf,
   poolOf,
   releaseOrder,
 } from "../src/kernel/reports.ts";
+import { SCREEN_TASKS } from "../src/campaign/round.ts";
 import {
   EXAMINE_BATCH,
-  howOftenValid,
   isUnderpoweredPool,
   MIN_POWERED_TASKS,
+  minSignificantTallies,
   SIZE,
   sizeLines,
-  smallestSteps,
+  validityConsistency,
 } from "../src/kernel/size.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
@@ -111,7 +110,8 @@ function talliedP(scores: readonly number[]): number {
     sums = reached;
   }
   const observed = sum(ranked);
-  const atLeast = [...sums].reduce((total, [at, ways]) => (at >= observed ? total + ways : total), 0n);
+  let atLeast = 0n;
+  for (const [at, ways] of sums) if (at >= observed) atLeast += ways;
   return Number(atLeast) / 2 ** margins.length;
 }
 
@@ -205,6 +205,8 @@ describe("the exact upper bound", () => {
       expect(upperBound(trials, trials)).toBe(1);
       expect(upperBound(0, trials)).toBeCloseTo(1 - 0.05 ** (1 / trials), 9);
     }
+    expect(upperBound(199, 200)).toBeGreaterThan(199 / 200);
+    expect(upperBound(199, 200)).toBeLessThan(1);
   });
 });
 
@@ -229,8 +231,12 @@ describe("the test's power", () => {
       }));
       for (const level of [...LEVELS, 1]) {
         expect(power(scores, 0.5, level)).toBeLessThanOrEqual(level + CLOSE);
-        for (const share of [0.5, 0.7, 0.9]) {
+        const signs = scores.map(Math.sign);
+        for (const share of [0, 0.5, 0.7, 0.9, 1]) {
           expect(Math.abs(power(scores, share, level) - weighed(drawn, share, level))).toBeLessThan(1e-9);
+          expect(Math.abs(power(scores, share, level, "sign") - power(signs, share, level))).toBeLessThan(
+            1e-9,
+          );
         }
       }
     }
@@ -238,7 +244,7 @@ describe("the test's power", () => {
 
   it("names as the sweep the fewest tasks, every one won, that read a step", () => {
     for (const level of [...LEVELS, 0.01, 0.2, 0.5]) {
-      const sweep = minSweep(level);
+      const sweep = minUnanimousTasks(level);
       expect(
         isSignificant(
           Array.from({ length: sweep }, () => 1),
@@ -256,8 +262,11 @@ describe("the test's power", () => {
 
   it("names as detectable the smallest hundredth of wins that reads a step four times in five", () => {
     for (const scores of upTo([-3, -1, 0, 2, 4], 6)) {
-      for (const level of LEVELS) {
-        const share = detectable(scores, level);
+      for (const level of [...LEVELS, 1]) {
+        const share = minDetectableWinRate(scores, level);
+        expect(minDetectableWinRate(scores, level, "sign")).toBe(
+          minDetectableWinRate(scores.map(Math.sign), level),
+        );
         if (share === null) {
           expect(power(scores, 1, level)).toBeLessThan(0.8);
           continue;
@@ -268,13 +277,13 @@ describe("the test's power", () => {
       }
     }
     expect(
-      detectable(
+      minDetectableWinRate(
         Array.from({ length: 25 }, () => 1),
         0.5 ** 25,
       ),
     ).toBe(1);
     expect(
-      detectable(
+      minDetectableWinRate(
         Array.from({ length: 3 }, () => 1),
         0.05,
       ),
@@ -315,11 +324,13 @@ describe("a task's score", () => {
     ),
   });
   function pairsAt(solves: number): Paired[] {
-    const measuresOf = (valid: readonly boolean[]) =>
-      valid.reduce<(number | null)[][]>(
-        (sets, one) => sets.flatMap((set) => (one ? MEASURES : [null]).map((measure) => [...set, measure])),
-        [[]],
-      );
+    const measuresOf = (valid: readonly boolean[]) => {
+      let sets: (number | null)[][] = [[]];
+      for (const one of valid) {
+        sets = sets.flatMap((set) => (one ? MEASURES : [null]).map((measure) => [...set, measure]));
+      }
+      return sets;
+    };
     const objectivesOf = (old: readonly boolean[], fresh: readonly boolean[]) =>
       (["lower", "higher"] as const).flatMap((direction) =>
         measuresOf(old).flatMap((oldMeasures) =>
@@ -353,7 +364,7 @@ describe("a task's score", () => {
       expect(differenceOf(swap(pair))).toBe(score === 0 ? 0 : -score);
       expect(Object.is(differenceOf(pair), -0)).toBe(false);
       expect(Math.abs(score)).toBeLessThanOrEqual(most);
-      expect(carriedBy(pair) === null).toBe(score === 0);
+      expect(decidedBy(pair) === null).toBe(score === 0);
       if (pair.objective === undefined) expect(pointsOf(pair).objective).toBe(0);
     }
   });
@@ -361,7 +372,7 @@ describe("a task's score", () => {
   it("credits the judged criteria only with a vote that turns the score, and with every turned score that code items leave tied", () => {
     let turned = 0;
     for (const pair of every) {
-      expect(carriedBy(pair)).not.toBe("judge");
+      expect(decidedBy(pair)).not.toBe("judge");
       const [fresh, old] = [pair.fresh.indexOf(true), pair.old.indexOf(true)];
       if (fresh < 0 || old < 0) continue;
       for (const sign of [-1, 0, 1]) {
@@ -369,7 +380,7 @@ describe("a task's score", () => {
         const judged = { ...pair, judged: { weights: { code: 1, judge: 1 }, votes } };
         const judgedScore = differenceOf(judged);
         expect(differenceOf(swap(judged))).toBe(judgedScore === 0 ? 0 : -judgedScore);
-        const by = carriedBy(judged);
+        const by = decidedBy(judged);
         if (sign === 0) expect(by).not.toBe("judge");
         if (pair.objective === undefined && wholePoints(pointsOf(judged).validity) === 0 && by !== null) {
           expect(by).toBe("judge");
@@ -390,8 +401,10 @@ describe("a task's score", () => {
           return (
             freshValid &&
             oldValid &&
-            mine != null &&
-            theirs != null &&
+            mine !== null &&
+            mine !== undefined &&
+            theirs !== null &&
+            theirs !== undefined &&
             Math.abs(mine - theirs) / Math.max(mine, theirs) >= 0.01
           );
         }),
@@ -406,7 +419,7 @@ describe("a task's score", () => {
         objective: { direction: "higher", ...keyIfDefined("scale", scale), old: [old], fresh: [fresh] },
       }).objective;
     expect(once(undefined, 100, 99)).toBeGreaterThan(0);
-    expect(once("unit", GAP_FLOOR, 0)).toBeGreaterThan(0);
+    expect(once("unit", TIE_TOLERANCE, 0)).toBeGreaterThan(0);
     for (let k = 0; k < 100; k += 1) {
       expect(once("unit", (k + 1) / 100, k / 100)).toBeGreaterThan(0);
     }
@@ -423,12 +436,54 @@ describe("a task's score", () => {
     }
   });
 
-  it("ranks a task one side alone answered validly above every task the objective alone decides", () => {
+  it("ranks a task one side alone answered validly above every task the objective alone decides, and never lets objective cancel or reverse unequal validity", () => {
     const byObjective = every.filter((pair) => pointsOf(pair).validity === 0).map(differenceOf);
     const byValidity = every
       .filter((pair) => pair.fresh.every(Boolean) && !pair.old.some(Boolean))
       .map(differenceOf);
     expect(Math.min(...byValidity)).toBeGreaterThan(Math.max(...byObjective));
+    for (const solves of [1, 2, 3, 4]) {
+      for (const oldValid of lists(solves)) {
+        for (const freshValid of lists(solves)) {
+          const oldCount = oldValid.filter(Boolean).length;
+          const freshCount = freshValid.filter(Boolean).length;
+          if (oldCount === freshCount) continue;
+          const pair: Paired = {
+            task: "t-lex",
+            old: oldValid,
+            fresh: freshValid,
+            objective: {
+              direction: "higher",
+              scale: "unit",
+              old: oldValid.map((v) => (v ? 1 : null)),
+              fresh: freshValid.map((v) => (v ? 0 : null)),
+            },
+          };
+          const pts = pointsOf(pair);
+          expect(pts.objective).toBe(0);
+          expect(Math.sign(differenceOf(pair))).toBe(Math.sign(freshCount - oldCount));
+          expect(decidedBy(pair)).toBe("validity");
+        }
+      }
+    }
+    for (const [solves, expected] of [
+      [2, 500],
+      [3, 333],
+      [4, 250],
+    ] as const) {
+      const pair: Paired = {
+        task: "t-astra",
+        fresh: Array.from({ length: solves }, () => true),
+        old: Array.from({ length: solves }, (_, i) => i > 0),
+        objective: {
+          direction: "higher",
+          scale: "unit",
+          fresh: Array.from({ length: solves }, () => 0),
+          old: Array.from({ length: solves }, (_, i) => (i > 0 ? 1 : null)),
+        },
+      };
+      expect(differenceOf(pair)).toBe(expected);
+    }
   });
 });
 
@@ -446,14 +501,13 @@ function sidesOf(solves: number, measures: readonly (number | null)[]) {
   const valid = Array.from({ length: 2 ** solves }, (_, bits) =>
     Array.from({ length: solves }, (__, at) => ((bits >> at) & 1) === 1),
   );
-  return valid.flatMap((side) =>
-    side
-      .reduce<(number | null)[][]>(
-        (lists, ok) => lists.flatMap((list) => (ok ? measures : [null]).map((one) => [...list, one])),
-        [[]],
-      )
-      .map((measured) => ({ valid: side, measured })),
-  );
+  return valid.flatMap((side) => {
+    let measuredLists: (number | null)[][] = [[]];
+    for (const ok of side) {
+      measuredLists = measuredLists.flatMap((list) => (ok ? measures : [null]).map((one) => [...list, one]));
+    }
+    return measuredLists.map((measured) => ({ valid: side, measured }));
+  });
 }
 
 describe("how much better one measure is than another", () => {
@@ -462,7 +516,7 @@ describe("how much better one measure is than another", () => {
     for (const direction of ["higher", "lower"] as const) {
       for (const one of values) {
         for (const other of values) {
-          const gain = gainOver({ direction }, one, other);
+          const gain = objectiveScoreDelta({ direction }, one, other);
           if (one === null || other === null || (one === 0 && other === 0)) {
             expect(gain).toBe(0);
             continue;
@@ -470,7 +524,7 @@ describe("how much better one measure is than another", () => {
           const raw =
             (direction === "higher" ? one - other : other - one) / Math.max(Math.abs(one), Math.abs(other));
           expect(gain).toBeCloseTo(Math.max(-1, Math.min(1, raw)), 12);
-          expect(gainOver({ direction }, other, one)).toBeCloseTo(-gain, 12);
+          expect(objectiveScoreDelta({ direction }, other, one)).toBeCloseTo(-gain, 12);
         }
       }
       for (const [one, other] of [
@@ -478,10 +532,10 @@ describe("how much better one measure is than another", () => {
         [1e-13, 0],
         [-5e-13, 5e-13],
       ] as const) {
-        expect(gainOver({ direction }, one, other)).toBe(0);
+        expect(objectiveScoreDelta({ direction }, one, other)).toBe(0);
       }
-      expect(gainOver({ direction }, 0, 1e-9)).toBe(direction === "lower" ? 1 : -1);
-      expect(gainOver({ direction }, 1e-12, 0)).toBe(direction === "higher" ? 1 : -1);
+      expect(objectiveScoreDelta({ direction }, 0, 1e-9)).toBe(direction === "lower" ? 1 : -1);
+      expect(objectiveScoreDelta({ direction }, 1e-12, 0)).toBe(direction === "higher" ? 1 : -1);
     }
   });
 });
@@ -495,21 +549,48 @@ describe("the room a task leaves a harness", () => {
       for (const against of others) {
         const pair: Paired = {
           task: "t",
-          old: [],
-          fresh: [],
-          objective: { ...RULE, old: measured, fresh: [] },
+          old: [true, true],
+          fresh: [true, true],
+          objective: { ...RULE, old: measured, fresh: [against, against] },
         };
         const own = measured.filter((one) => one !== null);
         const avg = own.length === 0 ? null : own.reduce((acc, one) => acc + one, 0) / own.length;
-        const expected = avg !== null && against !== null && gainOver(RULE, against, avg) >= GAP_FLOOR;
-        expect(gapAgainst(pair, "old", [against])).toBe(expected);
-        expect(gapAgainst({ task: pair.task, old: [], fresh: [] }, "old", [against])).toBe(false);
+        const expected =
+          avg !== null && against !== null && objectiveScoreDelta(RULE, against, avg) >= TIE_TOLERANCE;
+        expect(informative(pair, "old", new Set())).toBe(expected);
+        expect(
+          informative({ task: pair.task, old: [true, true], fresh: [true, true] }, "old", new Set()),
+        ).toBe(false);
         const selfExpected = own.some((mine) =>
-          own.some((other) => gainOver(RULE, other, mine) >= GAP_FLOOR),
+          own.some((other) => objectiveScoreDelta(RULE, other, mine) >= TIE_TOLERANCE),
         );
         expect(spreadApart(pair, "old")).toBe(selfExpected);
       }
     }
+    expect(
+      spreadApart(
+        {
+          task: "edge",
+          old: [true, true],
+          fresh: [true, true],
+          objective: {
+            direction: "higher",
+            scale: "unit",
+            old: [0.5, 0.5 + TIE_TOLERANCE],
+            fresh: [0.5, 0.5],
+          },
+        },
+        "old",
+      ),
+    ).toBe(true);
+    expect(
+      pointsOf({
+        task: "stray-invalid",
+        old: [false],
+        fresh: [true],
+        objective: { direction: "higher", old: [100], fresh: [10] },
+      }).objective,
+    ).toBe(0);
   });
 
   it("is room where the reference's side meets the sweep floor for the report level or the count is missing, else none where some solve was valid, else too hard", () => {
@@ -525,10 +606,11 @@ describe("the room a task leaves a harness", () => {
     for (const { side, level, count, old, fresh } of cases) {
       const counts = { [side === "old" ? "fresh" : "old"]: 6, ...keyIfDefined(side, count) };
       const someValid = [...old.slice(1), ...fresh.slice(1)].some((n) => n > 0);
-      const floor = level !== undefined && level > 0 && level < 1 ? minSweep(level) : 1;
-      const expected = count === undefined || count >= floor ? "room" : someValid ? "none" : "too-hard";
+      const floor = level !== undefined && level > 0 && level < 1 ? minUnanimousTasks(level) : 1;
+      const expected =
+        count === undefined || count >= floor ? "open" : someValid ? "saturated" : "unsolvable";
       expect(
-        evalHeadroom({ ...keyIfDefined("level", level), valid: { informative: counts, old, fresh } }, side),
+        headroomStatus({ ...keyIfDefined("level", level), valid: { informative: counts, old, fresh } }, side),
       ).toBe(expected);
     }
   });
@@ -552,10 +634,16 @@ describe("the room a task leaves a harness", () => {
       const theirNums = theirs.measured.filter((one) => one !== null);
       const theirMean =
         theirNums.length === 0 ? null : theirNums.reduce((acc, one) => acc + one, 0) / theirNums.length;
-      const expected =
-        count === 0
-          ? onRecord
-          : count < mine.valid.length || gapAgainst(pair, "old", [theirMean, best ?? null]);
+      const observed = [...mine.measured, ...theirs.measured].filter((one): one is number => one !== null);
+      const effectiveBest =
+        best === undefined ? null : observed.length === 0 ? best : Math.max(best, ...observed);
+      const ownNums = mine.measured.filter((one) => one !== null);
+      const ownMean =
+        ownNums.length === 0 ? null : ownNums.reduce((acc, one) => acc + one, 0) / ownNums.length;
+      const hasRoom = [theirMean, effectiveBest].some(
+        (other) => other !== null && objectiveScoreDelta(RULE, other, ownMean) >= TIE_TOLERANCE,
+      );
+      const expected = count === 0 ? onRecord : count < mine.valid.length || hasRoom;
       const bests = new Map(best === undefined ? [] : [["t", best]]);
       expect(informative(pair, "old", new Set(onRecord ? ["t"] : []), bests)).toBe(expected);
     }
@@ -633,10 +721,10 @@ describe("a comparison's size, said before it runs", () => {
           );
           return wins === undefined ? [] : [{ wins, losses }];
         });
-        expect(smallestSteps(tasks, level)).toEqual(expected);
+        expect(minSignificantTallies(tasks, level)).toEqual(expected);
       }
     }
-    expect(smallestSteps(24, 0.02).slice(0, 4)).toEqual([
+    expect(minSignificantTallies(24, 0.02).slice(0, 4)).toEqual([
       { wins: 6, losses: 0 },
       { wins: 8, losses: 1 },
       { wins: 10, losses: 2 },
@@ -648,17 +736,17 @@ describe("a comparison's size, said before it runs", () => {
     for (const level of SIZE_LEVELS) {
       for (let tasks = 0; tasks <= 30; tasks += 3) {
         const lines = sizeLines(tasks, level);
-        const steps = smallestSteps(tasks, level);
+        const steps = minSignificantTallies(tasks, level);
         expect(lines).toHaveLength(1);
         if (steps.length === 0) {
           expect(lines[0]).toContain(
-            `a step takes ${String(minSweep(level))}, all won: this comparison cannot read a step`,
+            `significance requires at least ${String(minUnanimousTasks(level))} unanimous wins, so this comparison cannot reach significance`,
           );
           continue;
         }
         const results = steps.slice(0, 3).map(({ wins, losses }) => `${String(wins)}-${String(losses)}`);
         expect(lines[0]).toContain(`${String(tasks)} held-out task${tasks === 1 ? "" : "s"} can be scored`);
-        expect(lines[0]).toContain(`are ${results.join(", ")}, each task`);
+        expect(lines[0]).toContain(`significance requires at least ${results.join(", ")}`);
       }
     }
   });
@@ -666,7 +754,7 @@ describe("a comparison's size, said before it runs", () => {
   it("reads a side as valid in every, some or no solve", () => {
     for (const { valid } of sidesOf(3, [1])) {
       const count = valid.filter(Boolean).length;
-      expect(howOftenValid(valid)).toBe(count === 3 ? "every" : count === 0 ? "none" : "some");
+      expect(validityConsistency(valid)).toBe(count === 3 ? "all" : count === 0 ? "none" : "partial");
     }
   });
 
@@ -682,15 +770,18 @@ describe("a comparison's size, said before it runs", () => {
 
 describe("the protocol's measured constants", () => {
   it("hold the values chosen from measurement, pinned once, since a check derived from them would only restate them", () => {
-    expect({ GAP_FLOOR, SIZE, EXAMINE_BATCH, PATIENCE }).toEqual({
-      GAP_FLOOR: 0.01,
+    expect({ TIE_TOLERANCE, SIZE, EXAMINE_BATCH, MAX_STALLED_ROUNDS, SCREEN_TASKS }).toEqual({
+      TIE_TOLERANCE: 0.01,
       SIZE: { tasks: 20, solves: 2 },
       EXAMINE_BATCH: 20,
-      PATIENCE: 6,
+      MAX_STALLED_ROUNDS: 6,
+      SCREEN_TASKS: 8,
     });
-    expect(patienceOf([])).toBe(PATIENCE);
+    expect(maxStalledRoundsOf([])).toBe(MAX_STALLED_ROUNDS);
     expect(
-      patienceOf([{ at: "2026-11-21T00:00:00.000Z", kind: "campaign.opened", data: { patience: 2 } }]),
+      maxStalledRoundsOf([
+        { at: "2026-11-21T00:00:00.000Z", kind: "campaign.opened", data: { patience: 2 } },
+      ]),
     ).toBe(2);
   });
 
@@ -700,15 +791,15 @@ describe("the protocol's measured constants", () => {
       const rule = { direction, scale: "unit" as const };
       for (const a of grid) {
         for (const b of grid) {
-          const got = gainOver(rule, a, b);
+          const got = objectiveScoreDelta(rule, a, b);
           const expected = Math.max(-1, Math.min(1, direction === "lower" ? b - a : a - b));
           expect(got).toBeCloseTo(expected, 12);
-          expect(gainOver(rule, b, a)).toBeCloseTo(-got, 12);
+          expect(objectiveScoreDelta(rule, b, a)).toBeCloseTo(-got, 12);
         }
       }
     }
-    expect(gainOver({ direction: "lower", scale: "unit" }, 0, 0.02)).toBeCloseTo(0.02, 12);
-    expect(gainOver({ direction: "higher", scale: "unit" }, 0.85, 0)).toBeCloseTo(0.85, 12);
+    expect(objectiveScoreDelta({ direction: "lower", scale: "unit" }, 0, 0.02)).toBeCloseTo(0.02, 12);
+    expect(objectiveScoreDelta({ direction: "higher", scale: "unit" }, 0.85, 0)).toBeCloseTo(0.85, 12);
     expect(
       differenceOf({
         task: "u1",
@@ -725,10 +816,6 @@ describe("the protocol's measured constants", () => {
         objective: { direction: "higher", scale: "unit", old: [0.7], fresh: [0.85] },
       }),
     ).toBe(150);
-    expect(objectiveRuleOf({ direction: "higher", scale: "unit" })).toEqual({
-      direction: "higher",
-      scale: "unit",
-    });
     expect(objectiveRuleIn({ objective: { direction: "higher", scale: "unit" } })).toEqual({
       direction: "higher",
       scale: "unit",
@@ -756,31 +843,40 @@ describe("the protocol's measured constants", () => {
     ).toBe(1000);
   });
 
-  it("pins codeRoomFor unit ceiling, poolOf awaitingReview/feasible/bestScores, and pickPractice failed cap", () => {
+  it("pins codeHeadroom unit ceiling, poolOf awaitingReview/feasible/bestScores, and pickPractice failed cap", () => {
     const unitPair: Paired = {
       task: "t1",
       old: [true],
       fresh: [true],
       objective: { direction: "higher", scale: "unit", old: [0.6], fresh: [0.7] },
     };
-    expect(codeRoomFor(unitPair, "old", undefined)).toEqual({ mean: 0.6, room: 0.1 });
+    expect(remainingCodeHeadroom(unitPair, "old", undefined)).toEqual({ mean: 0.6, headroom: 0.1 });
     expect(
-      codeRoomFor(
+      remainingCodeHeadroom(
         { ...unitPair, objective: { direction: "higher", scale: "unit", old: [0.6], fresh: [0.6] } },
         "old",
         undefined,
       ),
-    ).toEqual({ mean: 0.6, room: 0 });
+    ).toEqual({ mean: 0.6, headroom: 0 });
     expect(
-      codeRoomFor(
+      remainingCodeHeadroom(
         { ...unitPair, objective: { direction: "higher", old: [6], fresh: [8] } },
         "old",
         undefined,
       ),
-    ).toEqual({ mean: 6, room: 0.25 });
+    ).toEqual({ mean: 6, headroom: 0.25 });
+    const tbJudge = { weights: { code: 1, judge: 0, tieBreak: true as const }, votes: [] };
+    expect(isReferenceSaturated({ ...unitPair, judged: tbJudge }, 0.7)).toBe(false);
     expect(
-      judgedOpen({ ...unitPair, judged: { weights: { code: 1, judge: 0, tieBreak: true }, votes: [] } }),
-    ).toBe(false);
+      isReferenceSaturated(
+        {
+          ...unitPair,
+          objective: { direction: "higher", scale: "unit", old: [0.7], fresh: [0.7] },
+          judged: tbJudge,
+        },
+        0.7,
+      ),
+    ).toBe(true);
 
     const ev = (kind: LogEvent["kind"], data: LogEvent["data"]): LogEvent => ({
       at: "2026-10-01T00:00:00.000Z",
@@ -820,9 +916,9 @@ describe("the protocol's measured constants", () => {
       ev("campaign.opened", { starter: "h0" }),
       c0Ev,
       c1Ev,
-      ...["v1", "v2"].flatMap((version, i) => [
+      ...["v1", "v2", "v3"].flatMap((version, i) => [
         ev("task.proposed", { version }),
-        ev("task.gate", { version, gate: 1, outcome: "passed", reference: { valid: i === 0 ? 1 : 0 } }),
+        ev("task.gate", { version, gate: 1, outcome: "passed", reference: { valid: i === 2 ? 1 : 0 } }),
         ev("task.state", { version, state: "held" }),
       ]),
       ev("task.feasible", {
@@ -838,9 +934,10 @@ describe("the protocol's measured constants", () => {
     expect([
       p1.feasible.has("v1"),
       p1.feasible.has("v2"),
+      p1.feasible.has("v3"),
       p1.bestScores.get("v1"),
       p1.awaitingReview,
-    ]).toEqual([true, false, { q: 0.8 }, ["v1"]]);
+    ]).toEqual([true, false, true, { q: 0.8 }, ["v1"]]);
     expect(poolOf([...base, ev("task.state", { version: "v1", state: "held" })]).awaitingReview).toEqual([]);
     expect(
       poolOf([
@@ -857,7 +954,7 @@ describe("the protocol's measured constants", () => {
       ev("campaign.opened", { starter: "h0" }),
       ...tasks.flatMap((t) => [condEv(t, "h0")[1], condEv(t, "h1")[1]]),
       ...tasks.flatMap((version) => [
-        ev("task.proposed", { version, family: "f" }),
+        ev("task.proposed", { version, family: version }),
         ev("task.gate", { version, gate: 1, outcome: "passed" }),
         ev("task.state", { version, state: "held" }),
       ]),
@@ -877,5 +974,84 @@ describe("the protocol's measured constants", () => {
       picked.filter((v) => v.startsWith("f")).length,
       picked.filter((v) => v.startsWith("p")).length,
     ]).toEqual([1, 2]);
+    const oneFamilyLog: LogEvent[] = [
+      ev("campaign.opened", { starter: "h0" }),
+      ...["a1", "a2", "a3"].flatMap((version) => [
+        ev("task.proposed", { version, family: "solo" }),
+        ev("task.gate", { version, gate: 1, outcome: "passed" }),
+      ]),
+    ];
+    expect(releaseOrder(oneFamilyLog, ["a1", "a2", "a3"], 2, "seed")).toEqual([]);
+    expect(releaseOrder(oneFamilyLog, ["a1", "a2", "a3"], 3, "seed").map(([v]) => v)).toEqual([
+      "a1",
+      "a2",
+      "a3",
+    ]);
+  });
+
+  it("rounds unit objective deltas symmetrically so identical arms score zero in every order and permutation", () => {
+    const boundaries = [
+      0,
+      0.5e-9,
+      1.5e-9,
+      TIE_TOLERANCE - 0.5e-9,
+      TIE_TOLERANCE,
+      TIE_TOLERANCE + 0.5e-9,
+      0.25,
+      0.5,
+      1,
+    ];
+    for (const direction of ["higher", "lower"] as const) {
+      const rule = { direction, scale: "unit" as const };
+      for (const a of boundaries) {
+        expect(Object.is(objectiveScoreDelta(rule, a, a), 0)).toBe(true);
+        for (const b of boundaries) {
+          expect(objectiveScoreDelta(rule, a, b)).toBe(-objectiveScoreDelta(rule, b, a) || 0);
+        }
+      }
+    }
+    const edge = [0, 0.0099999995] as const;
+    const perms = [edge, [edge[1], edge[0]] as const];
+    const equalPairs: Paired[] = [];
+    for (const direction of ["higher", "lower"] as const) {
+      for (const oldScores of perms) {
+        for (const freshScores of perms) {
+          const pair: Paired = {
+            task: "sym",
+            old: [true, true],
+            fresh: [true, true],
+            objective: { direction, scale: "unit", old: [...oldScores], fresh: [...freshScores] },
+          };
+          expect(Object.is(differenceOf(pair), 0)).toBe(true);
+          if (direction === "higher" && equalPairs.length < 6) equalPairs.push(pair);
+        }
+      }
+    }
+    const twenty: Paired[] = [
+      ...Array.from({ length: 6 }, (_, i) => ({
+        task: `t-${String(i)}`,
+        old: [true, true],
+        fresh: [true, true],
+        objective: { direction: "higher" as const, scale: "unit" as const, old: [...edge], fresh: [...edge] },
+      })),
+      ...Array.from({ length: 14 }, (_, i) => ({
+        task: `tie-${String(i)}`,
+        old: [true, true],
+        fresh: [true, true],
+        objective: {
+          direction: "higher" as const,
+          scale: "unit" as const,
+          old: [0.5, 0.5],
+          fresh: [0.5, 0.5],
+        },
+      })),
+    ];
+    const tested = scored(twenty);
+    expect([tested.wins, tested.losses, tested.p, isSignificant(tested.differences, 0.02)]).toEqual([
+      0,
+      0,
+      1,
+      false,
+    ]);
   });
 });

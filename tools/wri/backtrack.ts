@@ -9,7 +9,7 @@ import { plural } from "#src/meta/text.ts";
 import { receipts } from "#tools/runs/receipt.ts";
 import { archiveOf, domainOf } from "#tools/runs/registry.ts";
 import { ledgerFiles, OUTSIDE, rowsOf } from "./findings.ts";
-import { type SynthesisRef, synthesesByCampaign } from "./index.ts";
+import { synthesesByCampaign, type SynthesisRef } from "./index.ts";
 
 export interface Semver {
   readonly major: number;
@@ -162,9 +162,11 @@ export function versionGap(
   return { gap: maj * 10 + min + tie, direction };
 }
 
+const baseSetting = (setting: string): string => setting.replace(/ judged(?:\([^)]*\))?$/u, "");
+
 export function attentionOf(target: CohortKey, other: CohortKey): Attention {
   const samePack = other.pack === target.pack;
-  if (other.setting !== target.setting) {
+  if (baseSetting(other.setting) !== baseSetting(target.setting)) {
     return { gap: Infinity, weight: 0, tier: "other-setting", samePack, direction: "older" };
   }
   const { gap, direction } =
@@ -257,7 +259,12 @@ export function buildBacktrack(
   const distantReleases = new Set<string>();
   let [distantCount, otherSettingCount, newerCount] = [0, 0, 0];
   for (const peer of peers) {
-    if (peer.domain !== lead.domain || targetNames.has(peer.name)) {
+    if (
+      peer.domain !== lead.domain ||
+      targetNames.has(peer.name) ||
+      peer.ending === "environment" ||
+      (peer.activeHours === 0 && peer.dollars === 0 && peer.compared === 0 && !peer.live)
+    ) {
       continue;
     }
     const semver = parseReleaseTag(peer.releaseTag ?? peer.releaseLabel);

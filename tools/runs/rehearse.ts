@@ -1,14 +1,10 @@
-import {
-  createModels,
-  fauxAssistantMessage,
-  fauxProvider,
-  fauxToolCall,
-  type FauxResponseFactory,
-} from "@earendil-works/pi-ai";
-import type { Reader } from "#src/audit/auditor.ts";
-import { type Examined, examine, type Session } from "#src/examiner/session.ts";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { FauxResponseFactory } from "@earendil-works/pi-ai";
+import type { AuditorConfig } from "#src/audit/auditor.ts";
+import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
+import { isWorkspaceContract } from "#src/kernel/contract.ts";
 import { DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { proposalsOf } from "#src/kernel/history.ts";
 import { LOG_FILE, read } from "#src/kernel/log.ts";
@@ -108,7 +104,8 @@ function scripted(calls: readonly (readonly [string, JsonObject] | FauxResponseF
     ) {
       return fauxAssistantMessage("A scripted session holds nothing to summarise.");
     }
-    const at = next++;
+    const at = next;
+    next += 1;
     const call = calls[at];
     if (call !== undefined) {
       return isFunction(call)
@@ -158,7 +155,7 @@ function scriptedBuilder() {
   );
 }
 
-function scriptedJudge(): Reader {
+function scriptedJudge(): AuditorConfig {
   const faux = fauxProvider({ models: [{ id: "script-judge", contextWindow: 200_000, cost: PRICE }] });
   const vote: FauxResponseFactory = (context) => {
     faux.appendResponses([vote]);
@@ -229,10 +226,11 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
           bash
             ? ["bash", { command: `printf %s ${shellQuote(content)} > ${path}` }]
             : ["write", { path, content }];
+        const workspace = isWorkspaceContract(campaign.contract);
         const delivered = (control?.files ?? []).flatMap(({ path, text, base64 }) => {
-          const at = `${DELIVERABLES.folder}/${path}`;
+          const at = workspace ? path : `${DELIVERABLES.folder}/${path}`;
           if (!bash) return text === undefined ? [] : [put(at, text)];
-          const chunks = (base64.match(/.{1,65536}/gs) ?? []).map(
+          const chunks = (base64.match(/.{1,65536}/gsu) ?? []).map(
             (chunk) => `printf %s ${shellQuote(chunk)} | base64 -d >> ${shellQuote(at)}`,
           );
           return [`mkdir -p "$(dirname ${shellQuote(at)})" && : > ${shellQuote(at)}`, ...chunks].map(
@@ -241,7 +239,11 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
         });
         const by = scripted(
           [
-            ...(answer === null ? [] : [...delivered, put(ANSWER_FILE, JSON.stringify(answer))]),
+            ...(answer === null
+              ? []
+              : workspace
+                ? delivered
+                : [...delivered, put(ANSWER_FILE, JSON.stringify(answer))]),
             ["submit", {}],
           ],
           campaign.limits.turns + 1,

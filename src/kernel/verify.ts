@@ -1,4 +1,4 @@
-import { CHECK_BRIEF, EVALUATOR_FILE } from "../meta/bundle-layout.ts";
+import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import {
   copyFileSync,
@@ -10,7 +10,7 @@ import {
   realpathSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { sha256OfFile } from "../meta/digest.ts";
+import { sha256, sha256OfFile, treeContent } from "../meta/digest.ts";
 import { jsonPathTokens } from "../meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import {
@@ -27,15 +27,15 @@ import { dirname, join, resolve } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { compareCodeUnits } from "../meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { commandIsolationPolicy, isolatedArgv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { hostFolder, releaseRoot } from "../sandbox/sandbox-root.ts";
-import { type SolveIsolationPolicy, solveIsolationPolicy } from "../sandbox/base.ts";
+import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
 import { closedHome, hostScratch, toolchainPathDirs } from "../sandbox/policy.ts";
 import type { CellInput, CellResult, CheckInput, CheckResult } from "./check-child.ts";
-import { codeObjective, type Objective, type RubricItem, rubricFaults } from "./contract.ts";
+import { codeObjective, type Objective, rubricFaults, type RubricItem } from "./contract.ts";
 import { type AnswerFile, fileRowBytes } from "./answer-files.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 
@@ -100,7 +100,7 @@ interface Closed {
   readonly checkMs?: number | undefined;
 }
 
-export type Verdict =
+export type VerifyResult =
   | {
       readonly kind: "pass";
       readonly objective?: number;
@@ -114,17 +114,23 @@ export type Verdict =
   | { readonly kind: "faulty"; readonly check: string; readonly reason: string }
   | { readonly kind: "non-result"; readonly reason: string };
 
-export type Verifier = (
+interface VerifierIdentity {
+  readonly checks: string;
+  readonly tools: string;
+}
+
+export type Verifier = ((
   task: Task,
   answer: JsonValue | undefined,
   signal?: AbortSignal,
   files?: readonly AnswerFile[],
-) => Promise<Verdict>;
+) => Promise<VerifyResult>) & { readonly identity?: VerifierIdentity };
 
-interface Wall {
+interface VerifySandbox {
   readonly tree: VerifierTree;
-  readonly program: readonly string[];
+  readonly program: readonly (readonly [string, Buffer])[];
   readonly toolMap: Readonly<Record<string, string>>;
+  readonly toolsDigest: string;
   readonly base: SolveIsolationPolicy | { readonly unsupported: string };
   readonly checkMs: number;
 }
@@ -157,11 +163,11 @@ const CHECKS_AT_ONCE = 4;
 const DETAIL_MAX_BYTES = 500;
 export const PER_CHECK_MS = 120_000;
 
-export function objectiveOf(verdict: Verdict | null | undefined): number | null {
+export function objectiveOf(verdict: VerifyResult | null | undefined): number | null {
   return verdict?.kind === "pass" ? (verdict.objective ?? null) : null;
 }
 
-export function scoresOf(verdict: Verdict | null | undefined): Readonly<Record<string, number>> | null {
+export function scoresOf(verdict: VerifyResult | null | undefined): Readonly<Record<string, number>> | null {
   return verdict?.kind === "pass" ? (verdict.scores ?? null) : null;
 }
 
@@ -180,11 +186,11 @@ export function formatScores(
     .join(separator);
 }
 
-export function blockingOf(verdict: Verdict | null | undefined): readonly string[] {
+export function blockingOf(verdict: VerifyResult | null | undefined): readonly string[] {
   return verdict?.kind === "fail" ? verdict.blocking : [];
 }
 
-export function formatFailureDetails(verdict: Verdict | null | undefined): string {
+export function formatFailureDetails(verdict: VerifyResult | null | undefined): string {
   if (verdict?.kind !== "fail" || verdict.details === undefined) return "";
   const lines = Object.entries(verdict.details)
     .toSorted(([a], [b]) => compareCodeUnits(a, b))
@@ -193,16 +199,16 @@ export function formatFailureDetails(verdict: Verdict | null | undefined): strin
 }
 
 export function faultyOf(
-  verdict: Verdict | null | undefined,
+  verdict: VerifyResult | null | undefined,
 ): { readonly check: string; readonly reason: string } | null {
   return verdict?.kind === "faulty" ? { check: verdict.check, reason: verdict.reason } : null;
 }
 
-export function decides(verdict: Verdict): verdict is Extract<Verdict, { kind: "pass" | "fail" }> {
+export function decides(verdict: VerifyResult): verdict is Extract<VerifyResult, { kind: "pass" | "fail" }> {
   return verdict.kind === "pass" || verdict.kind === "fail";
 }
 
-export function spelled(verdict: Verdict): string {
+export function spelled(verdict: VerifyResult): string {
   if (verdict.kind === "fail") return `fail ${[...verdict.blocking].toSorted().join(",")}`;
   if (verdict.kind === "faulty") return `faulty ${verdict.check}: ${verdict.reason}`;
   if (verdict.kind === "pass") {
@@ -271,6 +277,15 @@ export function pinnedEngines({ checks, tools }: VerifierTree): Engine[] {
     const external = toolsReal === null || !containsPath(realpathSync(resolved.path), toolsReal);
     return [{ name, path: resolved.path, sha256: resolved.sha256, external }];
   });
+}
+
+export function verifierToolsDigest({ checks, tools }: VerifierTree): string {
+  const engines = pinnedEngines({ checks, tools });
+  const hasTools = tools !== "" && existsSync(tools);
+  const tree = hasTools ? treeContent(tools) : [];
+  return (hasTools && existsSync(join(tools, HOST_TOOLS_FILE))) || engines.some(({ external }) => external)
+    ? hashJsonValue([tree, engines.map(({ name, sha256: digest }) => [name, digest])])
+    : hashJsonValue(tree);
 }
 
 export function applicableTruthChecks(brief: Brief, task: { family: string }): BriefTruthCheck[] {
@@ -370,8 +385,8 @@ export function checkProgramVersion(checks: string): Record<string, string> {
   );
 }
 
-export function readBrief(checks: string): Brief {
-  const brief = parseJsonAs<Brief>(readFileSync(join(checks, CHECK_BRIEF), "utf8"));
+function parseBrief(raw: string): Brief {
+  const brief = parseJsonAs<Brief>(raw);
   if (brief.truthChecks.some((check) => check.id === OBJECTIVE.id)) {
     throw new Error(`a check is named ${OBJECTIVE.id}, which names the objective`);
   }
@@ -381,6 +396,10 @@ export function readBrief(checks: string): Brief {
   );
   if (fault !== undefined) throw new Error(fault);
   return brief;
+}
+
+export function readBrief(checks: string): Brief {
+  return parseBrief(readFileSync(join(checks, CHECK_BRIEF), "utf8"));
 }
 
 export function engineReadRoots(
@@ -408,7 +427,7 @@ export function engineReadRoots(
 const stopVerdict = (
   id: string,
   outcome: CheckResult | NonNullable<CellResult["measured"]>,
-): Verdict | null =>
+): VerifyResult | null =>
   "nonResult" in outcome
     ? { kind: "non-result", reason: `${id}: ${outcome.nonResult}` }
     : "faulty" in outcome
@@ -417,7 +436,15 @@ const stopVerdict = (
 
 export function openVerifier(given: VerifierTree & Closed): Verifier {
   const tree: VerifierTree = { checks: resolve(given.checks), tools: resolve(given.tools) };
-  const brief = readBrief(tree.checks);
+  const program = checkProgramFiles(tree.checks).map(
+    (file) => [file, readFileSync(join(tree.checks, file))] as const,
+  );
+  const briefEntry = program.find(([file]) => file === CHECK_BRIEF);
+  if (briefEntry === undefined) throw new Error(`check program missing ${CHECK_BRIEF}`);
+  const brief = parseBrief(briefEntry[1].toString("utf8"));
+  const checksDigest = hashJsonValue(
+    Object.fromEntries(program.map(([file, bytes]) => [file, sha256(bytes)])),
+  );
   const scored = codeObjective(brief.objective);
   const [firstTool, ...moreTools] = brief.objectiveTools ?? [];
   const objective: BriefTruthCheck | null =
@@ -426,15 +453,20 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
       : firstTool === undefined
         ? OBJECTIVE
         : { ...OBJECTIVE, execution: { ...OBJECTIVE.execution, requiredToolIds: [firstTool, ...moreTools] } };
+  const toolsDigest = verifierToolsDigest(tree);
   const lookup = toolLookup(tree.tools);
   const resolvedTools = declaredTools(brief).flatMap((name) => {
     const resolved = resolveVerifierTool(tree.tools, name, lookup);
-    return resolved === null ? [] : [[name, resolved.path] as const];
+    return resolved === null ? [] : [[name, resolved.path, resolved.sha256] as const];
   });
-  const wall: Wall = {
+  if (verifierToolsDigest(tree) !== toolsDigest) {
+    throw new Error("verifier tools changed while opening verifier");
+  }
+  const sandbox: VerifySandbox = {
     tree,
-    program: checkProgramFiles(tree.checks),
-    toolMap: Object.fromEntries(resolvedTools),
+    program,
+    toolMap: Object.fromEntries(resolvedTools.map(([name, path]) => [name, path])),
+    toolsDigest,
     base: solveIsolationPolicy({
       repoRoot: REPO,
       otherTrees: given.otherTrees ?? [],
@@ -450,7 +482,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
     }),
     checkMs: given.checkMs ?? PER_CHECK_MS,
   };
-  return async (task, answer, signal, files) => {
+  const verifyFn: Verifier = async (task, answer, signal, files) => {
     if (answer === undefined) return { kind: "fail", blocking: [] };
     const request = {
       publicTask: task,
@@ -462,7 +494,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
     if (checks.length === 0) {
       return { kind: "faulty", check: "brief", reason: `no check applies to family ${task.family}` };
     }
-    const ran = await runCell(wall, {
+    const ran = await runCell(sandbox, {
       checks,
       objective,
       ...keyIfDefined("objectiveScale", scored?.scale),
@@ -500,6 +532,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
       }
     );
   };
+  return Object.assign(verifyFn, { identity: { checks: checksDigest, tools: toolsDigest } });
 }
 
 export async function decided(
@@ -625,8 +658,18 @@ function heldCheck(runningDir: string): string | null {
   return held?.checkId ?? null;
 }
 
+function toolsIntact(sandbox: VerifySandbox): string | null {
+  try {
+    return verifierToolsDigest(sandbox.tree) === sandbox.toolsDigest
+      ? null
+      : "verifier tools changed after opening";
+  } catch (error) {
+    return `verifier tools unreadable after opening: ${errorMessage(error)}`;
+  }
+}
+
 async function runCell(
-  wall: Wall,
+  sandbox: VerifySandbox,
   run: {
     readonly checks: readonly BriefTruthCheck[];
     readonly objective: BriefTruthCheck | null;
@@ -637,19 +680,21 @@ async function runCell(
   },
 ): Promise<CellResult | { readonly nonResult: string } | { readonly held: string; readonly reason: string }> {
   const { checks, objective, objectiveScale, rubricItems, request, signal } = run;
-  const { base } = wall;
+  const { base } = sandbox;
   if (signal?.aborted === true) return { nonResult: "the verifier was cancelled" };
-  if ("unsupported" in base) return { nonResult: `this host cannot wall a check: ${base.unsupported}` };
+  if ("unsupported" in base) return { nonResult: `this host cannot sandbox a check: ${base.unsupported}` };
+  const preDrift = toolsIntact(sandbox);
+  if (preDrift !== null) return { nonResult: preDrift };
   const root = hostScratch("cell-");
   const dirs = {
     root,
     home: join(root, "home"),
     temp: join(root, "tmp"),
-    kept: join(root, "kept"),
+    staged: join(root, "staged"),
     host: hostFolder(root),
   };
   const itemWaves = Math.ceil((rubricItems?.length ?? 1) / CHECKS_AT_ONCE);
-  const cellMs = (Math.ceil(checks.length / CHECKS_AT_ONCE) + itemWaves + 1) * wall.checkMs;
+  const cellMs = (Math.ceil(checks.length / CHECKS_AT_ONCE) + itemWaves + 1) * sandbox.checkMs;
   let child: Bun.Subprocess | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let abort: (() => void) | null = null;
@@ -657,20 +702,23 @@ async function runCell(
     for (const dir of [dirs.home, dirs.temp, dirs.host]) mkdirSync(dir, { recursive: true });
     const runningDir = join(dirs.temp, ".ana-running");
     mkdirSync(runningDir, { recursive: true });
-    const copy = join(dirs.kept, "program");
-    for (const file of wall.program) {
+    const copy = join(dirs.staged, "program");
+    for (const [file, bytes] of sandbox.program) {
       mkdirSync(dirname(join(copy, file)), { recursive: true });
-      copyFileSync(join(wall.tree.checks, file), join(copy, file));
+      writeFileSync(join(copy, file), bytes);
     }
-    const evalRoot = join(dirs.kept, "eval");
+    const evalRoot = join(dirs.staged, "eval");
     const shared = stageSharedFiles(evalRoot, request);
     const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
+    const programFile = sandbox.program.some(([file]) => file === EVALUATOR_PY_FILE)
+      ? EVALUATOR_PY_FILE
+      : EVALUATOR_FILE;
     const input: CellInput = {
-      program: join(copy, EVALUATOR_FILE),
+      program: join(copy, programFile),
       sentinel,
-      tools: wall.toolMap,
-      toolCeilingMs: wall.checkMs,
-      checkMs: wall.checkMs,
+      tools: sandbox.toolMap,
+      toolCeilingMs: sandbox.checkMs,
+      checkMs: sandbox.checkMs,
       width: CHECKS_AT_ONCE,
       checks: checks.map((check, i) => inputOf(check, request, join(evalRoot, `c-${String(i)}`), shared)),
       objective: objective === null ? null : inputOf(objective, request, join(evalRoot, "objective"), shared),
@@ -678,10 +726,10 @@ async function runCell(
       ...keyIfDefined("rubricItems", rubricItems),
       running: runningDir,
     };
-    const policy = commandIsolationPolicy(base, { ...dirs, toolTree: wall.tree.tools });
+    const policy = commandIsolationPolicy(base, { ...dirs, toolTree: sandbox.tree.tools });
     const process = capturedSpawn({
       cmd: isolatedArgv(policy, join(dirs.host, "check.sb"), [capturedExecPath, CHECK_CHILD]),
-      cwd: root,
+      cwd: dirs.home,
       env: policy.environment,
       detached: true,
       stdin: new TextEncoder().encode(capturedJsonStringify(input)),
@@ -711,6 +759,8 @@ async function runCell(
     ]).then(([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode }));
     const outcome = await Promise.race([finished, stopped.promise]);
     if ("nonResult" in outcome || "held" in outcome) return outcome;
+    const postDrift = toolsIntact(sandbox);
+    if (postDrift !== null) return { nonResult: postDrift };
     const { stdout, stderr, exitCode } = outcome;
     return (
       readCellOutput(stdout, sentinel, checks.length, objectiveScale, rubricItems) ?? {

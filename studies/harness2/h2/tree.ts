@@ -10,7 +10,7 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isRecord, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, relative } from "#src/meta/path.ts";
-import { runSync, decodeOutput } from "#src/meta/subprocess.ts";
+import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { pyDumps, pyLen, pyLstrip, pyRepr, pySlice, pyStr, pyStrip, walkFiles } from "./py.ts";
 
 export type Tree = Map<string, string>;

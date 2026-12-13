@@ -34,12 +34,12 @@ export const VERDICTS = ["confirmed", "plausible", "refuted"] as const;
 
 const TUNER = ".claude/skills/promotion-tuner/scripts";
 const READING = ".claude/skills/comparison-reading/scripts";
-const HEADING = /^\*\*(\d+)\. (.+)\.\*\*$/;
-const TRIGGER = /`([A-Z][A-Z0-9 ,'-]+) \(lane (\d+)\)`/g;
-const OWNER_ROW = /^\| (`[^|]+) \|/;
-const LABEL = /^Label: `([a-z]+)`\.$/;
-const IMPORTANCE_LINE = /^Importance: (0(?:\.\d+)?|1)\.$/;
-const MARKS = /^Marks: (none|`[a-z-]+`(?:, `[a-z-]+`)*)\.$/;
+const HEADING = /^\*\*(\d+)\. (.+)\.\*\*$/u;
+const TRIGGER = /`([A-Z][A-Z0-9 ,'-]+) \(lane (\d+)\)`/gu;
+const OWNER_ROW = /^\| (`[^|]+) \|/u;
+const LABEL = /^Label: `([a-z]+)`\.$/u;
+const IMPORTANCE_LINE = /^Importance: (0(?:\.\d+)?|1)\.$/u;
+const MARKS = /^Marks: (none|`[a-z-]+`(?:, `[a-z-]+`)*)\.$/u;
 const MARK_NAMES = new Set(["standing", "alone", "blind", "side-by-side"]);
 const FATES = ["repair", "carry", "operator", "none"] as const;
 const COLUMNS = ["id", "finding", "lanes", "standing", "owner", "importance", "verdict", "fate"] as const;
@@ -50,7 +50,7 @@ const VETTING = "vetting.md";
 const REGISTER = join(REFERENCES, "standing-findings.md");
 const DATED = /^(\d{4}-\d{2}-\d{2})-/u;
 const FINDING = /lane\d+-[a-z]+\d+|\d+(?:\.\d+)?|primary/gu;
-const OUTCOMES = ["confirmed", "refuted", "not-observed", "pending"] as const;
+const OUTCOMES = ["confirmed", "refuted", "inconclusive", "not-observed", "pending"] as const;
 const OUTCOME_SYNONYMS = new Map<string, (typeof OUTCOMES)[number]>([
   ["held", "confirmed"],
   ["falsified", "refuted"],
@@ -68,7 +68,7 @@ const stripNonProse = (t: string) =>
 const stripTicks = (cell: string) => cell.replaceAll("`", "");
 const laneOf = (ref: string) => /^lane(\d+)-/u.exec(ref)?.[1] ?? ref.split(".")[0] ?? ref;
 export const plain = (cell = "") => cell.replaceAll(/[*`]/gu, "").trim();
-export const firstWord = (cell: string) => /^[a-z]+/u.exec(cell.toLowerCase())?.[0] ?? "";
+export const firstWord = (cell: string): string => /^[a-z]+/u.exec(cell.toLowerCase())?.[0] ?? "";
 export const catalogueText = (): string => readFileSync(join(REFERENCES, LANES_FILE), "utf8");
 
 export function section(markdown: string, heading: string): string {
@@ -117,7 +117,7 @@ export function lanesOf(markdown: string): Lane[] {
     if (marked === undefined) {
       throw new Error(`lane ${number} has no marks line`);
     }
-    const marks = new Set([...marked.matchAll(/`([a-z-]+)`/g)].map(([, m = ""]) => m));
+    const marks = new Set([...marked.matchAll(/`([a-z-]+)`/gu)].map(([, m = ""]) => m));
     const unknown = [...marks].filter((m) => !MARK_NAMES.has(m));
     if (unknown.length > 0) {
       throw new Error(`lane ${number} carries unknown marks: ${unknown.join(", ")}`);
@@ -154,25 +154,25 @@ export function lanesOf(markdown: string): Lane[] {
 export const ownersOf = (markdown: string): string[] =>
   markdown.split("\n").flatMap((l) => {
     const cell = OWNER_ROW.exec(l)?.[1];
-    return cell === undefined ? [] : [...cell.matchAll(/`([^`]+)`/g)].flatMap(([, o]) => o ?? []);
+    return cell === undefined ? [] : [...cell.matchAll(/`([^`]+)`/gu)].flatMap(([, o]) => o ?? []);
   });
 
-export function checkedStepsOf(names: readonly string[]): string[][] {
+export function checkedStepsOf(campaigns: readonly string[]): string[][] {
   return [
-    ...[...new Set(names.map(domainOf))].map((d) => [WRI, "backtrack", "--domain", d]),
-    ...[...new Set(names.map(packOf))].flatMap((p) => [
+    ...[...new Set(campaigns.map(domainOf))].map((d) => [WRI, "backtrack", "--domain", d]),
+    ...[...new Set(campaigns.map(packOf))].flatMap((p) => [
       [`${TUNER}/trend.ts`, "--pack", p],
       [`${TUNER}/table.ts`, "--name", p, "--rows", "promotions"],
       [`${READING}/starter-reads.ts`, "--all", "--name", p],
     ]),
-    ...names.map((n) => [`${TUNER}/replay.ts`, "--name", n, "--totals"]),
+    ...campaigns.map((n) => [`${TUNER}/replay.ts`, "--name", n, "--totals"]),
     [WRI, "findings"],
   ];
 }
 
-export function missingRecordSections(record: string, names: readonly string[]): string[][] {
+export function missingRecordSections(record: string, campaigns: readonly string[]): string[][] {
   const sections = record.split(/^## /mu).slice(1);
-  return checkedStepsOf(names).filter(
+  return checkedStepsOf(campaigns).filter(
     (words) =>
       !sections
         .filter((s) => (s.split("\n")[0] ?? "").includes(words.join(" ")))
@@ -189,11 +189,11 @@ export const recordStep = (owed: number, dir: string): string[] =>
 
 export function recordWith(
   record: string,
-  names: readonly string[],
+  campaigns: readonly string[],
   stand: () => string,
   run: (words: readonly string[]) => Ran,
-) {
-  const sections = missingRecordSections(record, names).map((words) => {
+): { text: string; failed: string[] } {
+  const sections = missingRecordSections(record, campaigns).map((words) => {
     const { exitCode, text } = run(words);
     return {
       words,
@@ -210,6 +210,7 @@ export function recordWith(
 
 interface Finding {
   readonly id: string;
+  readonly finding: string;
   readonly verdict: (typeof VERDICTS)[number];
   readonly lanes: readonly string[];
   readonly standing: string;
@@ -218,7 +219,7 @@ interface Finding {
   readonly fate: string;
 }
 
-function findingsIn(vetting: string): Finding[] {
+export function findingsIn(vetting: string): Finding[] {
   return tablesOf(vetting).flatMap(({ header, rows }) => {
     const cols = header.map(plain);
     const at = (n: string) => cols.indexOf(n);
@@ -234,6 +235,7 @@ function findingsIn(vetting: string): Finding[] {
         : [
             {
               id: `vet-${id}`,
+              finding: cell(row, "finding"),
               verdict,
               lanes: cell(row, "lanes").toLowerCase().match(FINDING) ?? [],
               standing: cell(row, "standing"),
@@ -255,6 +257,34 @@ export const standingLines = (register = readFileSync(REGISTER, "utf8")): string
     .map(([key = "", finding = ""]) => `- \`${key}\`: ${finding}`)
     .join("\n");
 
+const LANE_LINE = /^- lane (\d+): ([a-z]+)(.*)$/gmu;
+const OK_COUNT = /^, [a-z ]+, (\d+) findings?,/u;
+
+export function reportCoverageFaults(reports: string): string[] {
+  const lanes = [...reports.matchAll(LANE_LINE)].map(([, lane = "", state = "", rest = ""]) => ({
+    lane,
+    state,
+    count: state === "ok" ? (OK_COUNT.exec(rest)?.[1] ?? null) : null,
+  }));
+  if (lanes.length === 0) {
+    return ["reports.md has no recognisable lane summary rows (lane coverage unverified)"];
+  }
+  const incomplete = lanes.filter(({ state }) => state !== "ok");
+  const badCounts = lanes.filter(({ state, count }) => state === "ok" && count === null);
+  return [
+    ...(incomplete.length === 0
+      ? []
+      : [
+          `reports.md has incomplete lanes: ${incomplete.map(({ lane, state }) => `lane ${lane} (${state})`).join(", ")}`,
+        ]),
+    ...(badCounts.length === 0
+      ? []
+      : [
+          `reports.md has malformed finding count on lane(s) ${badCounts.map(({ lane }) => lane).join(", ")}`,
+        ]),
+  ];
+}
+
 export function vettingFaults(
   vetting: string,
   reports: string,
@@ -271,15 +301,25 @@ export function vettingFaults(
   const rows = tables.reduce((s, t) => s + t.rows.length, 0);
   const named = new Set(found.flatMap(({ lanes }) => lanes));
   const counts = new Map(
-    [...reports.matchAll(/^- lane (\d+): ok, [a-z ]+, (\d+) findings?,/gmu)].map(([, l = "", c]) => [
-      l,
-      Number(c),
-    ]),
+    [...reports.matchAll(LANE_LINE)].flatMap(([, l = "", state = "", rest = ""]) => {
+      const c = state === "ok" ? OK_COUNT.exec(rest)?.[1] : undefined;
+      return c === undefined ? [] : [[l, Number(c)] as const];
+    }),
   );
-  const listed = [
+  const hasTable = tablesOf(reports).some(({ header }) => plain(header[0] ?? "") === "id");
+  const allListed = [
     ...idsOf(reports),
     ...[...reports.matchAll(/^ {2}- (\d+\.\d+), observation/gmu)].map(([, id = ""]) => id),
-  ].filter((id) => counts.has(laneOf(id)));
+  ];
+  const dupListed = [...new Set(allListed.filter((id, i) => allListed.indexOf(id) !== i))];
+  const orphaned = [...new Set(allListed.filter((id) => !counts.has(laneOf(id))))];
+  const listed = allListed.filter((id) => counts.has(laneOf(id)));
+  const mismatched = [...counts].flatMap(([lane, n]) => {
+    const shown = listed.filter((id) => laneOf(id) === lane).length;
+    return (hasTable ? shown !== n : shown > 0 && shown !== n)
+      ? [`lane ${lane} declares ${String(n)} findings but reports.md lists ${String(shown)}`]
+      : [];
+  });
   const counted = [...counts].flatMap(([lane, n]) =>
     listed.some((id) => laneOf(id) === lane)
       ? []
@@ -304,6 +344,11 @@ export function vettingFaults(
           : [`no fate (${FATES.join(", ")})`]),
       ].map((fault) => `${f.id}: ${fault}`),
     ),
+    ...(dupListed.length === 0 ? [] : [`reports.md lists duplicate finding ids: ${dupListed.join(", ")}`]),
+    ...(orphaned.length === 0
+      ? []
+      : [`reports.md lists findings without an ok lane summary: ${orphaned.join(", ")}`]),
+    ...mismatched,
     ...(unnamed.length === 0 ? [] : [`no row names the lane findings ${unnamed.join(", ")}`]),
   ];
 }
@@ -454,13 +499,16 @@ export function tablesOf(text: string): { header: string[]; rows: string[][] }[]
   return tables;
 }
 
-export const rowsOf = (text: string, head: string): string[][] =>
-  tablesOf(text)
+export function rowsOf(text: string, head: string): string[][] {
+  return tablesOf(text)
     .filter(({ header }) => header[0] === head)
     .flatMap(({ rows }) => rows.map((r) => r.map(stripTicks)))
     .filter(([f]) => f !== "");
+}
 
-export const idsOf = (text: string): string[] => rowsOf(text, "id").map(([id = ""]) => id);
+export function idsOf(text: string): string[] {
+  return rowsOf(text, "id").map(([id = ""]) => id);
+}
 
 export function outcomesOf(text: string): Map<string, string> {
   return new Map(
@@ -616,7 +664,10 @@ export function stillMissingOf(run: RunLedgers): string[] {
   ];
 }
 
-export function carryOf(predictions: string, parents: readonly Parent[]) {
+export function carryOf(
+  predictions: string,
+  parents: readonly Parent[],
+): { owed: string[]; missing: string[] } {
   const owed = parents.flatMap(({ name, predictions: p, outcomes, plan = "" }) => {
     const opposed = (sectionOf(plan, OPPOSED) ?? []).join("\n");
     return unconfirmedIds(idsOf(p), outcomes)
@@ -647,11 +698,12 @@ export function pullsOf(plan: string): number[] {
 export const noPullOf = (plan: string): boolean =>
   [...stripNonProse(plan).matchAll(PULL_LINE)].some((m) => /^none\b.*\S/iu.test((m[1] ?? "").trim()));
 
-export const names = (text: string, token: string): boolean =>
-  new RegExp(
+export function names(text: string, token: string): boolean {
+  return new RegExp(
     `(?:^|[^\\w-])${token.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)}(?:[^\\w-]|$)`,
     "mu",
   ).test(stripNonProse(text));
+}
 
 const ledgerFolders = (root: string, dir: string) => [
   ...new Set([

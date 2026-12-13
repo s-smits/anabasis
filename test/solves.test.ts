@@ -1,16 +1,14 @@
-// A rejection's standing has one reader, `rulingsOf`, so a comparison's `rejections` and practice's
-// `rejectionAside` cannot disagree over a finding with no ruling behind an earned one.
 import { describe, expect, it } from "bun:test";
-import { rejections, type Fixed } from "../src/campaign/comparison.ts";
+import { type ComparisonSpec, rejections } from "../src/campaign/comparison.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import {
-  calibratedTasks,
+  auditErrorOf,
   deliverablesSummary,
+  effectiveRulings,
+  isExcludedRejection,
   labelsIn,
-  rejectionAside,
-  standsOf,
 } from "../src/kernel/solves.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
@@ -19,7 +17,7 @@ import { conditionOf } from "./helpers/logged-round.ts";
 const at = "2026-11-05T00:00:00.000Z";
 const rejection = { id: "s-1", ending: { outcome: "fail", kind: "rejected" } satisfies JsonObject };
 const condition = conditionOf("t-1", "old");
-const fixed: Fixed = {
+const fixed: ComparisonSpec = {
   id: "g-1",
   old: "old",
   fresh: "new",
@@ -56,17 +54,30 @@ describe("a rejection's standing", () => {
       [[], null],
     ];
     for (const [findings, ruling] of cases) {
-      expect(rejectionAside(findings, rejection)).toBe(ruling !== "solver-fail");
+      expect(isExcludedRejection(findings, rejection)).toBe(ruling !== "solver-fail");
       expect(rejections([...solved, ...findings], fixed, new Map())).toEqual([
         { solve: "s-1", task: "t-1", ruling },
       ]);
     }
-    expect(rejectionAside([], { id: "s-1", ending: { outcome: "fail", kind: "no-answer" } })).toBe(false);
+    expect(isExcludedRejection([], { id: "s-1", ending: { outcome: "fail", kind: "no-answer" } })).toBe(
+      false,
+    );
+    expect(
+      auditErrorOf(
+        [
+          { at, kind: "referee.finding", data: { solve: "s-1", error: "usage limit" } },
+          { at, kind: "referee.finding", data: { solve: "s-1", ruling: "solver-fail" } },
+          { at, kind: "referee.finding", data: { solve: "other", error: "wrong solve" } },
+        ],
+        ["s-1"],
+      ),
+    ).toBe("usage limit");
+    expect(
+      auditErrorOf([{ at, kind: "referee.finding", data: { solve: "other", error: "wrong" } }], ["s-1"]),
+    ).toBeNull();
   });
 });
 
-// Rule 8: a person's label stands over the Referee's ruling, in practice's `rejectionAside` as in
-// the task table and the Examiner's view.
 describe("a labelled rejection's standing", () => {
   const settled = (session: string, labels: JsonObject): LogEvent => ({
     at,
@@ -82,8 +93,8 @@ describe("a labelled rejection's standing", () => {
       [[finding("solver-fail"), settled("g-2", { "s-2": "unclear" })], "solver-fail"],
     ];
     for (const [events, standing] of cases) {
-      expect(standsOf(events).get("s-1") ?? null).toBe(standing);
-      expect(rejectionAside(events, rejection)).toBe(standing !== "solver-fail");
+      expect(effectiveRulings(events).get("s-1") ?? null).toBe(standing);
+      expect(isExcludedRejection(events, rejection)).toBe(standing !== "solver-fail");
     }
     expect(labelsIn([finding("solver-fail"), settled("g-1", { "s-1": "unclear", "s-3": 4 })])).toEqual(
       new Map([["s-1", "unclear"]]),
@@ -91,20 +102,8 @@ describe("a labelled rejection's standing", () => {
   });
 });
 
-describe("calibratedTasks and deliverablesSummary", () => {
-  it("collects calibrate tasks and tallies deliverables bounds with optional solve filter", () => {
-    expect(calibratedTasks([])).toEqual(new Set());
-    expect(
-      calibratedTasks([
-        { at, kind: "condition.recorded", data: { id: "c-cal", condition: { side: "calibrate" } } },
-        { at, kind: "condition.recorded", data: { id: "c-ref", condition: { side: "reference" } } },
-        { at, kind: "condition.recorded", data: { id: 7, condition: { side: "calibrate" } } },
-        { at, kind: "solve.started", data: { solve: "s-1", condition: "c-cal", task: "t-1" } },
-        { at, kind: "solve.started", data: { solve: "s-2", condition: "c-ref", task: "t-2" } },
-        { at, kind: "solve.started", data: { solve: "s-3", condition: "c-cal", task: 9 } },
-        { at, kind: "solve.started", data: { solve: "s-4", condition: 7, task: "t-4" } },
-      ]),
-    ).toEqual(new Set(["t-1"]));
+describe("deliverablesSummary", () => {
+  it("tallies deliverables bounds with optional solve filter", () => {
     expect(deliverablesSummary([])).toEqual({
       verdicts: 0,
       withFiles: 0,

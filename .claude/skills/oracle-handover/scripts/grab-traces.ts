@@ -2,7 +2,7 @@
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
-import { type Call, type Seat, type Turn, tracesIn } from "#src/kernel/trace.ts";
+import { type Call, type TraceRole, tracesIn, type Turn } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull } from "#src/meta/optional-key.ts";
@@ -14,7 +14,7 @@ import { logAcross } from "#tools/runs/snapshots.ts";
 const UNSHOWN_RESULTS = new Set<string>([...CODING_TOOLS, "read_trace"]);
 
 interface Group {
-  readonly seat: Seat;
+  readonly seat: TraceRole;
   readonly id: string;
   readonly turn: number | null;
   readonly at: string;
@@ -23,7 +23,7 @@ interface Group {
 }
 
 interface Selector {
-  readonly seat: Seat | null;
+  readonly seat: TraceRole | null;
   readonly kind: string | null;
   readonly id: string | null;
   readonly items: string | null;
@@ -48,7 +48,7 @@ const SEAT_NAMES = {
   referee: "referee",
   solver: "solve",
   solve: "solve",
-} as const satisfies Record<string, Seat>;
+} as const satisfies Record<string, TraceRole>;
 
 const SEAT_TITLES = {
   build: "Builder",
@@ -56,7 +56,7 @@ const SEAT_TITLES = {
   draft: "Drafter",
   referee: "Referee",
   solve: "Solver",
-} as const satisfies Record<Seat, string>;
+} as const satisfies Record<TraceRole, string>;
 
 const SELECTOR =
   /^(?<what>[A-Za-z][\w.]*)(?::(?<id>[^{}[\]]+))?(?:\[(?<tools>[^[\]]*)\])?(?:\{(?<items>[^{}]*)\})?$/u;
@@ -90,7 +90,7 @@ export function parseSelector(text: string): Selector {
   };
 }
 
-export function pick(items: string, count: number): number[] {
+function pick(items: string, count: number): number[] {
   const out = new Set<number>();
   for (const raw of items.split(",")) {
     const item = raw.trim();
@@ -112,7 +112,7 @@ export function pick(items: string, count: number): number[] {
   return [...out];
 }
 
-export function groupsOf(events: readonly LogEvent[], seat: Seat, id: string | null): Group[] {
+function groupsOf(events: readonly LogEvent[], seat: TraceRole, id: string | null): Group[] {
   const own = tracesIn(events).filter(
     (each): each is Turn | Call =>
       each.part !== "compacted" &&
@@ -282,7 +282,9 @@ function eventsMarkdown(events: readonly LogEvent[], selector: Selector, shown: 
     .join("\n\n");
 }
 
-const occurrences = (text: string, phrase: string): number => text.split(phrase).length - 1;
+function occurrences(text: string, phrase: string): number {
+  return text.split(phrase).length - 1;
+}
 
 function countRows(groups: readonly Group[], phrase: string): string {
   const calls = groups.flatMap(({ calls: each }) => each);

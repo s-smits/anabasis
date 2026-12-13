@@ -1,32 +1,21 @@
 import { starterIn } from "#src/campaign/climb.ts";
-import { PAUSE, pauseKindsOf, pausePointReached } from "#src/campaign/signal.ts";
+import { PAUSE, pauseKindsOf, pausePointReached, pauseSince } from "#src/campaign/signal.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { DRAFT_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
+import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { spendOf } from "#src/kernel/meter.ts";
-import { type Seat, type Traced, tracesIn } from "#src/kernel/trace.ts";
+import { type Traced, type TraceRole, tracesIn } from "#src/kernel/trace.ts";
 import { HOST_TOOLS_FILE } from "#src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { hasWholeToken, plural } from "#src/meta/text.ts";
-import {
-  emit,
-  EXAM_END,
-  FILE_WRITERS,
-  type Index,
-  items,
-  percent,
-  share,
-  strings,
-  tally,
-  text,
-  type Trigger,
-} from "./folds.ts";
+import { emit, EXAM_END, FILE_WRITERS, items, percent, share, strings, tally, text } from "./folds.ts";
+import type { Index, Trigger } from "./folds.ts";
 
 interface DraftAuditPass {
   readonly index: number;
@@ -70,7 +59,7 @@ const SEAT_ROLES = {
   build: "builder",
   solve: "solver",
   referee: REFEREE_ADJUDICATE,
-} satisfies Record<Seat, string>;
+} satisfies Record<TraceRole, string>;
 const WALL_TARGET_KINDS: readonly EventKind[] = [
   "task.state",
   "task.proposed",
@@ -84,6 +73,8 @@ const refereeRole = (id: string) =>
 const passesText = (n: number) => (n === 1 ? "1 pass" : `${String(n)} passes`);
 const tallyStrings = (values: readonly string[]) => tally(countBy(values, (v) => v));
 
+const sessionOf = (data: LogEvent["data"]) => text(data.session) || "d-?";
+
 export function draftAuditPasses(events: readonly LogEvent[]): DraftAuditPass[] {
   return eventsOf(events, REFEREE_DRAFT).map(({ index, event: { data } }) => {
     const probeRows = items(data.probeRows);
@@ -96,11 +87,11 @@ export function draftAuditPasses(events: readonly LogEvent[]): DraftAuditPass[] 
     const rawFindings = items(data.findings).flatMap((e) => {
       const r = asRecord(e);
       const kind = text(r?.kind);
-      return kind === "" ? [] : [{ kind, probe: isNumber(r?.probe) ? r.probe : null }];
+      return kind === "" ? [] : [{ kind, probe: asNumber(r?.probe) }];
     });
     return {
       index,
-      session: text(data.session) || "d-?",
+      session: sessionOf(data),
       pass: isNumber(data.pass) ? data.pass : 1,
       verdict: text(data.verdict) || "unknown",
       findings: rawFindings.map(({ kind }) => kind),
@@ -114,18 +105,21 @@ export function draftAuditPasses(events: readonly LogEvent[]): DraftAuditPass[] 
 }
 
 function finalDefectPasses(events: readonly LogEvent[], passes: readonly DraftAuditPass[]) {
-  const draftedBy = new Map(
-    eventsOf(events, "exam.drafted").map(
-      ({ index, event }) => [text(event.data.session) || "d-?", index] as const,
-    ),
-  );
-  const [unverified, replayed]: [DraftAuditPass[], DraftAuditPass[]] = [[], []];
-  for (const [session, freezeAt] of draftedBy) {
-    const last = passes.findLast((r) => r.session === session && r.index < freezeAt);
-    if (last?.verdict !== "defects") {
-      continue;
+  const byIndex = new Map(passes.map((pass) => [pass.index, pass]));
+  const latest = new Map<string, DraftAuditPass>();
+  const finalBySession = new Map<string, DraftAuditPass | undefined>();
+  for (const { index, event } of eventsOf(events, [REFEREE_DRAFT, "exam.drafted"])) {
+    if (event.kind === "exam.drafted") {
+      const session = sessionOf(event.data);
+      finalBySession.set(session, latest.get(session));
+    } else {
+      const pass = byIndex.get(index);
+      if (pass !== undefined) latest.set(pass.session, pass);
     }
-    (last.allFindingsProbed ? replayed : unverified).push(last);
+  }
+  const [unverified, replayed]: [DraftAuditPass[], DraftAuditPass[]] = [[], []];
+  for (const last of finalBySession.values()) {
+    if (last?.verdict === "defects") (last.allFindingsProbed ? replayed : unverified).push(last);
   }
   return { unverified, replayed };
 }
@@ -177,13 +171,27 @@ function groundingStats(events: readonly LogEvent[]) {
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data;
   const frozen = eventsOf(events, "contract.frozen").at(-1)?.event.data;
   const rows = items(reading?.rows);
+  const hostNames = [
+    ...new Set(
+      rows.flatMap((row) =>
+        text(asRecord(row)?.instrument)
+          .split(",")
+          .map((part) => part.trim())
+          .filter((part) => part.startsWith(HOST_TOOL))
+          .map((part) => part.slice(HOST_TOOL.length))
+          .filter((name) => name !== ""),
+      ),
+    ),
+  ].toSorted();
   return {
     hasDraft: draft !== null,
     totalChecks: checks.length,
     checksWithTools: checks.filter(({ tools }) => (tools?.length ?? 0) > 0).length,
     objectiveTools: draft?.objectiveTools?.length ?? 0,
     readRows: rows.length,
-    draftEngines: rows.filter((row) => text(asRecord(row)?.instrument).startsWith(DRAFT_TOOL)).length,
+    draftStaged: rows.filter((row) => text(asRecord(row)?.instrument).startsWith(DRAFT_TOOL)).length,
+    hostTools: rows.filter((row) => text(asRecord(row)?.instrument).startsWith(HOST_TOOL)).length,
+    hostNames,
     authored: unadmitted(events, []).length,
     admitted: strings(frozen?.admitted).length,
     faultyVerdicts: eventsOf(events, "verdict").filter(({ event }) => event.data.kind === "faulty").length,
@@ -222,8 +230,9 @@ export function groundingRows(events: readonly LogEvent[], examsDir?: string): s
       stagedText = `staged toolchain: host-tools origin=${origin}, host-tools=${String(hostTools)}, staged-bins=${String(stagedNames.length)}${suffix}`;
     }
   }
+  const hostLabel = s.hostNames.length === 0 ? "" : ` (${s.hostNames.join(", ")})`;
   return [
-    `grounding: ${plural(s.totalChecks, "drafted check")} (${String(s.checksWithTools)} with tools), ${plural(s.objectiveTools, "objective tool")}; checker.read ${String(s.readRows)} rows, ${String(s.draftEngines)} draft-engine, ${String(s.authored)} author-decided, ${String(s.admitted)} admitted`,
+    `grounding: ${plural(s.totalChecks, "drafted check")} (${String(s.checksWithTools)} with tools), ${plural(s.objectiveTools, "objective tool")}; checker.read ${String(s.readRows)} rows, ${String(s.draftStaged)} draft-staged, ${String(s.hostTools)} host-tool${hostLabel}, ${String(s.authored)} author-decided, ${String(s.admitted)} admitted`,
     `  ${stagedText}`,
     `  verifier faults: ${plural(s.faultyVerdicts, "faulty verdict")}, ${plural(s.nonResults.length, "verifier non-result")} (${tallyStrings(s.nonResults)})`,
   ];
@@ -469,13 +478,22 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     );
   const [pairBilled, draftBilled] = [billedSum(REFEREE_PAIR), billedSum("draft.finished")];
   const campaignEnded = eventsOf(events, "campaign.ended").map(({ index }) => index);
+  const pauseResets = events.flatMap((event, index) =>
+    event.kind === "campaign.opened" ||
+    event.kind === "campaign.ended" ||
+    (event.kind === "build.finished" && text(event.data.ended) === "stopped")
+      ? [index]
+      : [],
+  );
   const stopBounds = eventsOf(events, ["build.started", "campaign.move"]).map(({ index }) => index);
   const stoppedClean = (i: number, d: LogEvent["data"]) => {
-    if (text(d.ended) !== "stopped") {
-      return false;
-    }
+    if (text(d.ended) !== "stopped") return false;
     const b = stopBounds.find((at) => at > i) ?? events.length;
-    return campaignEnded.some((at) => at > i && at < b);
+    const reset = pauseResets.findLast((at) => at < i);
+    const since = reset === undefined ? 0 : reset + 1;
+    return (
+      campaignEnded.some((at) => at > i && at < b) || pauseSince(events.slice(0, i), since) !== undefined
+    );
   };
   const specs: readonly [string, EventKind, EventKind, (d: LogEvent["data"], i: number) => boolean][] = [
     ["draft", "draft.started", "draft.finished", (d) => !CLEAN_DRAFT_ENDS.has(text(d.ended))],
@@ -593,7 +611,7 @@ export function componentTriggers(log: Index): Trigger[] {
     [
       stats.hasDraft && (stats.checksWithTools > 0 || stats.objectiveTools > 0 || stats.readRows > 0),
       "VERIFIER TOOL PROVENANCE",
-      `${String(stats.checksWithTools)}/${String(stats.totalChecks)} drafted checks declare tools, ${String(stats.objectiveTools)} objective tools; ${String(stats.draftEngines)} draft-engine, ${String(stats.authored)} author-decided, ${String(stats.admitted)} admitted`,
+      `${String(stats.checksWithTools)}/${String(stats.totalChecks)} drafted checks declare tools, ${String(stats.objectiveTools)} objective tools; ${String(stats.draftStaged)} draft-staged, ${String(stats.hostTools)} host-tool, ${String(stats.authored)} author-decided, ${String(stats.admitted)} admitted`,
     ],
     [
       stats.faultyVerdicts > 0 || stats.nonResults.length > 0,

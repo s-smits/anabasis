@@ -1,31 +1,21 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
-import { type Found, campaignLogs, rehearsed } from "#skills/main/logs.ts";
+import { campaignLogs, type Found, rehearsed } from "#skills/main/logs.ts";
 import { falseSteps } from "#skills/main/stats.ts";
 import { type Span, spansOf, unionMs } from "#skills/main/time.ts";
+import { startOf } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/move.ts";
-import { type Paired, wholePoints } from "#src/kernel/compare.ts";
+import { type Paired, type StepTest, stepTestIn, wholePoints } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import type { Reported } from "#src/kernel/reports.ts";
+import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ownersOf } from "#src/kernel/trace.ts";
 import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, type JsonValue, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { median } from "#src/meta/tally.ts";
 import { dollars } from "#tools/runs/summary.ts";
-import {
-  formatTally,
-  FROM,
-  loadTree,
-  lost,
-  type Measure,
-  MEASURES,
-  panelMain,
-  type Points,
-  type Tree,
-  treeMechanism,
-  won,
-} from "./panel.ts";
+import { formatTally, FROM, loadTree, lost, MEASURES, panelMain, treeMechanism, won } from "./panel.ts";
+import type { Measure, Points, Tree } from "./panel.ts";
 import { readsStarter, selfTerms } from "./record.ts";
 
 const USAGE = `usage:
@@ -56,6 +46,8 @@ interface Reading {
   readonly differences: readonly number[];
   readonly unbilled: readonly number[] | null;
   readonly level: number;
+  readonly test: StepTest;
+  readonly screened: boolean;
   readonly step: boolean;
   readonly starter: boolean;
   readonly noise: boolean;
@@ -96,6 +88,10 @@ export function emptyTotals() {
     powered: 0,
     aaSteps: 0,
     levels: new Set<number>(),
+    releaseControls: 0,
+    releasePowered: 0,
+    releaseSteps: 0,
+    releaseLevels: new Set<number>(),
     aaWon: 0,
     aaLost: 0,
     aaMoved: 0,
@@ -155,18 +151,24 @@ function scoredSet(
   };
 }
 
-function aaOf(tree: Tree, events: readonly LogEvent[], report: Reported, level: number): Reading["aa"] {
+function aaOf(
+  tree: Tree,
+  events: readonly LogEvent[],
+  report: ComparisonReport,
+  level: number,
+  method: StepTest,
+): Reading["aa"] {
   const terms = selfTerms(events, report);
   if (terms === null) return null;
   const tasks = Array.isArray(report.data.versions) ? report.data.versions.filter(isString) : [];
   const scores = tree
-    .pairsOf(events.slice(0, report.index + 1), tasks, terms.sides, terms.solves)
+    .pairsOf(events, tasks, terms.sides, terms.solves)
     .map((pair) => scoresOf(tree.points(pair)));
   const [differences, unbilled] = [scores.map((o) => o.scored), scores.map((o) => o.unbilled)];
   return {
     differences,
-    powered: tree.isSignificant(differences.map(Math.abs), unbilled.map(Math.abs), level),
-    step: tree.isSignificant(differences, unbilled, level),
+    powered: tree.isSignificant(differences.map(Math.abs), unbilled.map(Math.abs), level, method),
+    step: tree.isSignificant(differences, unbilled, level, method),
   };
 }
 
@@ -178,13 +180,15 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
     const sets = [scoredSet(tree, frontier, pairs, totals), scoredSet(tree, retained, pairs, totals)];
     const differences = sets.flatMap((set) => set.differences);
     const level = isNumber(recorded) ? recorded : 0;
+    const method = stepTestIn(startOf(events, report.session));
+    const screened = report.data.screened === true;
     const unbilled = sets.every((set) => set.unbilled !== null)
       ? sets.flatMap((set) => set.unbilled ?? [])
       : null;
-    const step = tree.isSignificant(differences, unbilled, level);
+    const step = tree.isSignificant(differences, unbilled, level, method);
     const pts = asRecord(points);
     const weighted = isNumber(pts?.validity) && isNumber(pts?.objective);
-    const aa = aaOf(tree, events, report, level);
+    const aa = aaOf(tree, events, report, level, method);
     const starter = readsStarter(events, report);
     const noiseOnly = !starter && old === fresh;
     totals.readings += 1;
@@ -202,6 +206,7 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
           sets.flatMap((set) => set.stored),
           null,
           level,
+          method,
         ) === step
           ? 1
           : 0;
@@ -218,6 +223,8 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
         differences,
         unbilled,
         level,
+        test: method,
+        screened,
         step,
         starter,
         noise: noiseOnly,
@@ -256,10 +263,10 @@ export function epochLines(tree: Tree, events: readonly LogEvent[], promotions: 
       isString(data.reader) && isString(data.session) ? [[data.reader, data.session] as const] : [],
     ),
   ]);
-  const partOf = (event: LogEvent) => {
+  const eventParts = events.map((event) => {
     const owner = ownerOf(event.data, owners);
     return (owner === undefined ? undefined : ids.get(owner)) ?? unownedRefereePart(event) ?? "builder";
-  };
+  });
   const hours = (ms: number) => (ms / HOUR_MS).toFixed(1);
   const block = ([from, to]: readonly [number, number], title: string) => {
     const [start, end] = [Date.parse(events[from]?.at ?? ""), Date.parse(events[to]?.at ?? "")];
@@ -270,14 +277,16 @@ export function epochLines(tree: Tree, events: readonly LogEvent[], promotions: 
           : [],
       );
     const [examiner, comparisons, builder] = [cut("examiner"), cut("comparisons"), cut("builder")];
-    const upto = events.slice(0, to + 1);
     const billed = (part: string) => {
-      const own = upto.filter((e) => partOf(e) === part);
-      return tree.billedBetween(
-        own,
-        upto.slice(0, from).filter((e) => partOf(e) === part).length,
-        own.length,
-      );
+      const own: LogEvent[] = [];
+      let startAt = 0;
+      for (let i = 0; i <= to; i += 1) {
+        if (eventParts[i] !== part) continue;
+        const event = events[i];
+        if (event !== undefined) own.push(event);
+        if (i < from) startAt += 1;
+      }
+      return tree.billedBetween(own, startAt, own.length);
     };
     const parts = {
       examiner: billed("examiner"),
@@ -323,8 +332,11 @@ export function epochLines(tree: Tree, events: readonly LogEvent[], promotions: 
   };
 }
 
-const toldReading = (tree: Tree, reading: Reading) =>
-  `${reading.session} ${formatTally(reading.differences)} p ${tree.wilcoxonP(reading.differences).toFixed(4)}; without the bill ${reading.unbilled === null ? "unread" : `${formatTally(reading.unbilled)} p ${tree.wilcoxonP(reading.unbilled).toFixed(4)}`}`;
+const toldReading = (tree: Tree, reading: Reading) => {
+  const flags = [...(reading.test === "sign" ? ["sign"] : []), ...(reading.screened ? ["screened"] : [])];
+  const note = flags.length === 0 ? "" : ` [${flags.join(", ")}]`;
+  return `${reading.session}${note} ${formatTally(reading.differences)} p ${tree.testP(reading.differences, reading.test).toFixed(4)}; without the bill ${reading.unbilled === null ? "unread" : `${formatTally(reading.unbilled)} p ${tree.testP(reading.unbilled, reading.test).toFixed(4)}`}`;
+};
 const aaLine = (reading: Reading) =>
   reading.aa === null
     ? "A/A unread"
@@ -418,6 +430,13 @@ export function campaignLines(tree: Tree, found: Found, totals: Totals): string[
     totals.aaWon += won(aa.differences);
     totals.aaLost += lost(aa.differences);
   }
+  for (const control of tree.releaseControls?.(events) ?? []) {
+    totals.releaseControls += 1;
+    if (!control.able) continue;
+    totals.releasePowered += 1;
+    totals.releaseSteps += control.step ? 1 : 0;
+    totals.releaseLevels.add(control.level);
+  }
   const time = epochLines(
     tree,
     events,
@@ -444,7 +463,10 @@ function totalLines(tree: Tree, totals: Totals): string[] {
     `  campaigns ${String(totals.campaigns)}, with a reading ${String(totals.compared)}; promotions on record ${String(totals.recorded)}: rightful ${String(totals.rightful)}, in doubt ${String(totals.doubted)}, not promoted by this score ${String(totals.dropped)}, on readings with no frontier (before 12 October) ${String(totals.unread)}`,
     `  pairs this score promotes ${String(totals.rightful + totals.doubted + totals.added)} (added ${String(totals.added)})`,
     `  readings ${String(totals.readings)}; of the ${String(totals.weighted)} written under the weights, read otherwise than stored ${String(totals.moved)}, A/A ${String(totals.aaMoved)}; candidates read otherwise than recorded: to a step ${String(totals.toStep)}, from a step ${String(totals.fromStep)}, of which ${String(totals.byTest)} by this tree's test on the stored scores and the rest by its scores; tasks read from the stored difference for want of a pair ${String(totals.storedTasks)}`,
-    `  A/A controls ${String(totals.controls)}, powered ${String(totals.powered)}, false steps ${falseSteps(totals.aaSteps, totals.powered, [...totals.levels])}; untied won ${String(totals.aaWon)} lost ${String(totals.aaLost)}`,
+    `  A/A controls (reference-only replay) ${String(totals.controls)}, powered ${String(totals.powered)}, false steps ${falseSteps(totals.aaSteps, totals.powered, [...totals.levels])}; untied won ${String(totals.aaWon)} lost ${String(totals.aaLost)}`,
+    tree.releaseControls === undefined
+      ? "  A/A controls (release fold) unavailable on this tree"
+      : `  A/A controls (release fold) ${String(totals.releaseControls)}, powered ${String(totals.releasePowered)}, false steps ${falseSteps(totals.releaseSteps, totals.releasePowered, [...totals.releaseLevels])}`,
     `  tasks the promoting readings won: by validity ${String(validity)}, by the objective ${String(objective)}, by the bill alone ${String(bill)}`,
     `  steps followed by a reading of the same pair ${String(totals.followed)}, of which stepped again ${String(totals.cleared)} and won at least as many as lost ${String(totals.held)}`,
     `  per promotion: hours ${per(totals.hours, " h")}; dollars ${per(totals.dollars, "")}`,

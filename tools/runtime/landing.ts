@@ -94,7 +94,7 @@ export function claimOf(
   };
 }
 
-export function watching(moved: () => Error | null) {
+export function watching(moved: () => Error | null): { signal: AbortSignal; end: () => void } {
   const stop = new AbortController();
   const watch = setInterval(() => {
     try {

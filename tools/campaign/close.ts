@@ -1,27 +1,18 @@
-import {
-  aloneOf,
-  climbReportData,
-  type ControlReading,
-  type Epoch,
-  epochsOf,
-  type FalsePromotion,
-  ORIGINS,
-  starterIn,
-  type StarterRead,
-} from "#src/campaign/climb.ts";
+import { aloneOf, climbReportData, epochsOf, starterIn } from "#src/campaign/climb.ts";
+import type { ControlReading, Epoch, FalsePromotion, StarterRead } from "#src/campaign/climb.ts";
 import { UNSETTLED } from "#src/campaign/comparison.ts";
-import { campaignOf, type Handover } from "#src/campaign/summary.ts";
+import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
 import { copyHarness } from "#src/builder/store.ts";
 import { harnessesOf } from "../runs/registry.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
-import { upperBound, spreadApart } from "#src/kernel/compare.ts";
+import { spreadApart, upperBound } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
-import { endedOf, lastReports, pairsReported, promoted, type Reported } from "#src/kernel/reports.ts";
+import { type ComparisonReport, endedOf, lastReports, pairsReported, promoted } from "#src/kernel/reports.ts";
 import { billedAll, billedBetween, billedParts, costLine, spendOf } from "#src/kernel/meter.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -33,18 +24,18 @@ import { plural, tallyText } from "#src/meta/text.ts";
 import { openHarness } from "#src/harness/open.ts";
 import {
   campaignLog,
-  resolveCheckpoint,
   openCampaign,
   PACK_OPTIONS,
-  PROMOTED,
   packNamed,
+  PROMOTED,
   recordedSetting,
+  resolveCheckpoint,
   SETTING_OPTIONS,
   settingNamed,
 } from "./campaign.ts";
 import { type Campaign, type Seated, solved } from "./round.ts";
 
-type Compared = Extract<Handover, { step: "comparison" }>;
+type Compared = Extract<CampaignStep, { step: "comparison" }>;
 
 const OPTIONS = {
   ...PACK_OPTIONS,
@@ -68,14 +59,14 @@ function starterClause({ reference, starter_tally: tally, confirmed }: Epoch, st
   if (tally === null) return ", waiting for Starter Pack check";
   const step = confirmed === true ? "confirmed against Starter Pack" : "no step";
   const afterWriters = new Set(
-    starter?.rows.filter(({ origin }) => origin === ORIGINS[2]).map(({ writer }) => writer),
+    starter?.rows.filter(({ cohort }) => cohort === "post-promotion").map(({ writer }) => writer),
   ).size;
   const pooled = `, vs Starter Pack ${tallyText(tally)} (${step})`;
   if (starter === undefined) return pooled;
-  const unchosenClause = `, on unseen tasks ${tallyText(starter.unchosen.tally)} (${starter.unchosen.read})`;
-  if (afterWriters === 0) return `${pooled}${unchosenClause}`;
-  const { whole, validity, rest } = starter.origins[ORIGINS[2]];
-  return `${pooled}, including ${tallyText(whole)} (validity differed ${tallyText(validity)}; validity tied ${tallyText(rest)}) on fresh post-promotion tasks from ${plural(afterWriters, "Examiner session")} (${starter.after})${unchosenClause}`;
+  const unseenClause = `, on unseen tasks ${tallyText(starter.unseenTasks.tally)} (${starter.unseenTasks.outcome})`;
+  if (afterWriters === 0) return `${pooled}${unseenClause}`;
+  const { whole, validity, rest } = starter.cohorts["post-promotion"];
+  return `${pooled}, including ${tallyText(whole)} (validity differed ${tallyText(validity)}; validity tied ${tallyText(rest)}) on fresh post-promotion tasks from ${plural(afterWriters, "Examiner session")} (${starter.after})${unseenClause}`;
 }
 
 function controlsClause(risk: FalsePromotion): string {
@@ -114,7 +105,7 @@ export function riskLines(events: readonly LogEvent[]): string[] {
         `- Epoch ${String(nth)}: ${plural(risk.attempts, ATTEMPT)}, estimated false-promotion risk ${percent(risk.union)}; ${controlsClause(risk)}.`,
     ),
     `Campaign-wide estimated false-promotion risk across all epochs: ${percent(total)} (sum of per-epoch estimates capped at 100%, assuming no independence between attempts; an estimate rather than a formal bound).`,
-    "The permutation test assumes each untied task is equally likely to favour either arm under the null; solver drift can violate exchangeability. A/A controls provide an empirical check: each false positive signals noise, although a single event does not establish miscalibration. With 0 false positives in n independent comparisons sharing a common rate, the approximate 95% upper confidence limit is 3/n (the log does not establish those assumptions). These estimates cover recorded attempts only; additional attempts increase cumulative risk.",
+    "The permutation test assumes each untied task is equally likely to favour either arm under the null; solver drift can violate exchangeability. A/A controls provide an empirical check: each false positive signals excess variance or solver drift, although a single event does not establish miscalibration. With 0 false positives in n independent comparisons sharing a common rate, the approximate 95% upper confidence limit is 3/n (the log does not establish those assumptions). These estimates cover recorded attempts only; additional attempts increase cumulative risk.",
   ];
 }
 
@@ -140,7 +131,7 @@ function controlCounts(controls: readonly ControlReading[]): string {
   return `${plural(able, "powered A/A control")}: ${String(steps)} one-sided (95% bound ${percent(upperBound(steps, able))}), ${String(either)} two-sided false positives`;
 }
 
-function repeatLine(events: readonly LogEvent[], reports: readonly Reported[]): string {
+function repeatLine(events: readonly LogEvent[], reports: readonly ComparisonReport[]): string {
   const allSame = (values: readonly boolean[]) => new Set(values).size <= 1;
   const uniform = reports.flatMap((report) => {
     const pairs = pairsReported(events, report);
@@ -157,8 +148,8 @@ function repeatLine(events: readonly LogEvent[], reports: readonly Reported[]): 
   return `- Rollout consistency: in ${plural(uniform.length, "comparison")} both arms had uniform validity across all rollouts per task, and in ${String(fully.length)} uniform objective scores as well${named}. Observational only.`;
 }
 
-export function barLines(events: readonly LogEvent[]): string[] {
-  const { reports, splits, controls, epochs, reads } = climbReportData(events);
+export function barLines(events: readonly LogEvent[], climb = climbReportData(events)): string[] {
+  const { reports, splits, controls, epochs, reads } = climb;
   const climbed = epochs.filter(({ nth, reverted }) => nth > 1 && reverted !== true);
   const reverts = epochs.filter(({ reverted }) => reverted === true).length;
   const confirmed = climbed.filter((epoch) => epoch.confirmed === true);
@@ -214,14 +205,12 @@ function closingReport(name: string, events: readonly LogEvent[], handed: string
   const setting = recordedSetting(events);
   const reference = promoted(events);
   const called = calledBy(namesOf(events));
-  const ruled = comparisons.reduce(
-    (sum, { rulings }) => ({
-      earned: sum.earned + rulings["solver-fail"],
-      defect: sum.defect + rulings["check-defect"],
-      unclear: sum.unclear + rulings.unclear,
-    }),
-    { earned: 0, defect: 0, unclear: 0 },
-  );
+  const ruled = { earned: 0, defect: 0, unclear: 0 };
+  for (const { rulings } of comparisons) {
+    ruled.earned += rulings["solver-fail"];
+    ruled.defect += rulings["check-defect"];
+    ruled.unclear += rulings.unclear;
+  }
   const packets = lastReports(events, "all").map(({ data }) => data.settled);
   const settled = packets.map((each) => asRecord(each)).filter((each) => each !== null);
   const unsettled = packets.filter((each) => each === UNSETTLED).length;
@@ -311,11 +300,11 @@ export function validityOf(
   }[],
   events: readonly LogEvent[],
 ) {
-  const shares = steps.flatMap(({ valid }) => (valid == null ? [] : [valid.old]));
+  const shares = steps.flatMap(({ valid }) => (valid === null || valid === undefined ? [] : [valid.old]));
   const scored = shares.reduce((sum, old) => sum + old.reduce((a, b) => a + b, 0), 0);
   const starter = starterIn(events);
   const stepped = steps.flatMap(({ fresh, reading, points }) =>
-    reading === "step" && fresh !== starter && points != null ? [points] : [],
+    reading === "step" && fresh !== starter && points !== null && points !== undefined ? [points] : [],
   );
   return {
     scored,
@@ -325,7 +314,7 @@ export function validityOf(
   };
 }
 
-function economyLines(events: readonly LogEvent[], steps: readonly Handover[]): string[] {
+function economyLines(events: readonly LogEvent[], steps: readonly CampaignStep[]): string[] {
   const per = (dollars: number, count: number, what: string) =>
     count > 0 ? `$${(dollars / count).toFixed(2)} a ${what} (${String(count)})` : `no ${what}`;
   const held = steps.reduce((sum, step) => sum + (step.step === "examiner" ? step.held : 0), 0);
@@ -397,7 +386,9 @@ function rulesOf({ contract }: Pick<Campaign, "contract">): string {
     `Scope: ${contract.scope}`,
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n"),
-    `An answer is one JSON value that follows this schema:\n\n\`\`\`json\n${capturedJsonStringify(contract.answerFormat, null, 2)}\n\`\`\``,
+    contract.answerFormat === undefined
+      ? "Solvers work directly in their working directory and submit created or modified workspace files."
+      : `An answer is one JSON value that follows this schema:\n\n\`\`\`json\n${capturedJsonStringify(contract.answerFormat, null, 2)}\n\`\`\``,
     "",
   ].join("\n\n");
 }

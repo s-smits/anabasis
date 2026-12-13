@@ -1,18 +1,3 @@
-/**
- * Three campaign logs written from typed events, as the repository's own tests build theirs: the
- * one sample the page's tests render from, through the server's handlers and the repository's
- * folds, and the one the page is started on to be looked at (real logs are the operator's and
- * private). `bun packages/ui/test/fixture-campaign.ts <dir>` writes
- * `<dir>/.ana/d2/<name>/log.jsonl` with each campaign's kept harnesses beside it, for `bun serve.ts
- * --repo <dir>` run in `packages/ui`. Hidden values, answers and the check's name carry `MARKERS`,
- * so a test can show no default-tier answer holds them. `fixture` holds every case a pane draws:
- * Examiner sessions, rounds and an open Builder session, practice, repeats and a control, a change
- * of setting, promotions by the rule, `--despite` and back to the starter, a cut comparison, every
- * ruling kind, labels each way, a disputed task and a non-result solved again. `early` (same
- * project) holds no comparison yet; `units` (another project) ended on its budget after a control
- * the later sample lost 0 to 4. Reports are `compared`'s and settling is `settleReading`'s, so
- * nothing in a report is typed by hand.
- */
 import { setSystemTime } from "bun:test";
 import { compared, fixedIn, NO_LABELS } from "../../../src/campaign/comparison.ts";
 import { settleReading } from "../../../src/campaign/settle.ts";
@@ -33,7 +18,6 @@ import { eventAnswer, logAnswer } from "../src/server/log.ts";
 import { moveAnswer, solveAnswer } from "../src/server/move.ts";
 import { taskAnswer, tasksAnswer } from "../src/server/tasks.ts";
 
-/** What the server must never show in the default tier. */
 export const MARKERS = {
   hidden: "hidden-quartz-5521",
   answer: "answer-quartz-7730",
@@ -50,13 +34,10 @@ interface SolveAsked {
   readonly heldOut: boolean;
 }
 
-/** One comparison's plan: by task id, how each side's solves end, and the rulings of the
- *  rejections; `cutAfter` writes that many solves and no report. */
 interface Planned {
   readonly id: string;
   readonly old: string;
   readonly fresh: string;
-  /** Its solves a side, two unless named: at four the report reads the reference against itself. */
   readonly solves?: number;
   readonly tasks: Readonly<
     Record<string, { readonly old: readonly Ends[]; readonly fresh: readonly Ends[] }>
@@ -137,7 +118,6 @@ const UNITS = {
   b: sha256("units harness b"),
 };
 const CAP = { dollars: 12, reserve: 0.5 };
-/** The held-out tasks the reference's room solves answered at the gate (`task.gate`). */
 const ROOM_ANSWERED = new Set(["word-02", "word-07", "word-08", "word-10", "word-11", "word-12", "word-16"]);
 const range = (prefix: string, from: number, to: number): string[] =>
   Array.from({ length: to - from + 1 }, (_, at) => `${prefix}-${String(from + at).padStart(2, "0")}`);
@@ -234,7 +214,6 @@ function writer(log: string, t0: string, starter: string) {
       seconds: 160,
       load: [2, 1.8, 1.5],
     });
-    // A non-result is solved again, as the runner solves it again (`solve`, src/solver/run.ts).
     return ends === "provider" || ends === "faulty" ? solve({ ...asked, ends: "pass" }, attempt + 1) : id;
   };
   const ruled = (solveId: string, taskId: string, ruling: Ruling) =>
@@ -365,7 +344,6 @@ function examined(w: Writer, session: string, ids: readonly string[], refused: r
       },
     });
     if (refused.includes(id)) {
-      // The author's answer is on record for a refused task too, and stays on the exam side.
       w.record("task.feasible", { version, session, answer: { count: `${MARKERS.answer}-${id}` } });
       w.record("task.gate", {
         version,
@@ -499,8 +477,6 @@ function compare(w: Writer, planned: Planned): Map<string, string> {
     ] as const;
     for (const [side, harness, ends] of arms) {
       for (const [n, each] of ends.entries()) {
-        // The Referee rules each rejection before it counts, so a comparison cut before its report
-        // holds the rulings of the rejections it made.
         if (planned.cutAfter !== undefined && made.size >= planned.cutAfter) {
           rule();
           return made;
@@ -579,7 +555,6 @@ function keptStates(dir: string, digests: readonly string[]): void {
 }
 
 function folderOf(root: string, name: string): string {
-  // The repository's own `.ana/` holds the operator's campaigns, and a fixture is none of them.
   if (resolve(root) === resolve(import.meta.dir, "../../..")) {
     throw new Error("a fixture is written under a directory of its own, never the repository's .ana/");
   }
@@ -775,8 +750,6 @@ function earlyCampaign(root: string, name: string): void {
   prepared(w, ["word-p8", "word-p9"]);
 }
 
-/** A campaign its Builder leads, whose open session `b-1` began Examiner session `x-2` and then ran
- *  one practice solve: the session's solves are read up to its next start, not its first move. */
 export function writeLedCampaign(root: string): string {
   const name = "led";
   try {
@@ -818,9 +791,6 @@ function unitsCampaign(root: string, name: string): void {
       "unit-04": { old: ["no-answer", "no-answer"], fresh: ["no-answer", "no-answer"] },
     },
   });
-  // A control with the reference against itself whose second sample lost every task, 0 to 4: a
-  // one-sided test of wins reads nothing, yet it is a false step. The halves are mirrored in time, the
-  // first and last of four solves against the two between.
   const lostLater = {
     old: ["pass", "no-answer", "no-answer", "pass"],
     fresh: ["pass", "pass", "pass", "pass"],
@@ -880,8 +850,6 @@ export function writeFixtureCampaign(root: string): Fixture {
   }
 }
 
-/** Every handler of the server over the campaigns under `root` in `tier`, called as the router
- *  calls them (`api.ts`). */
 export function answersOver(root: string, tier: Tier) {
   const reading: Reading = { repo: root, trees: "directory", tier };
   return {

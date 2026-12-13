@@ -20,17 +20,8 @@ import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { recordDegradations } from "./alerts.ts";
 import { loginPresent } from "./fresh.ts";
-import {
-  type Host,
-  hostNamed,
-  hostsOf,
-  ownName,
-  quoted,
-  rsync,
-  shellOn,
-  shellPath,
-  sideOf,
-} from "./host-config.ts";
+import { hostNamed, hostsOf, ownName, quoted, rsync, shellOn, shellPath, sideOf } from "./host-config.ts";
+import type { Host } from "./host-config.ts";
 import { roomToStart } from "./logins.ts";
 import { continueRun, pause, said } from "./manage.ts";
 import { lastLaunch, payerOf, stillRunning } from "./receipt.ts";
@@ -332,8 +323,9 @@ export function copy(args: readonly string[]): void {
   console.log(`${name} is in ${to} now, and its folder was set aside as ${aside}; go on with runs continue`);
 }
 
-const backupPathFor = (tree: string, name: string): string =>
-  join(tree, ".ana", "moved", `${name}-${new Date().toISOString().replaceAll(/[:.]/g, "")}`);
+function backupPathFor(tree: string, name: string): string {
+  return join(tree, ".ana", "moved", `${name}-${new Date().toISOString().replaceAll(/[:.]/gu, "")}`);
+}
 
 function setAside(folder: string, aside: string): void {
   mkdirSync(dirname(aside), { recursive: true });

@@ -4,15 +4,17 @@ import { writeBare } from "../src/harness/starter.ts";
 import { callPrograms } from "../src/kernel/call-programs.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { BEFORE_SUBMIT } from "../src/tools/answer.ts";
 import { placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { degradationLines } from "../tools/runs/alerts.ts";
+import { callRows } from "../tools/wri/climb.ts";
 import {
   DEFAULT_MIN_PROMO,
   domainReadinessOf,
@@ -612,6 +614,26 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(cc?.targetVerdict).toContain(
       "regressed vs best (cc-old, gap -40 > 27) within baseStarter band 28.3–81.7",
     );
+
+    const belowMin = domainReadinessOf({
+      campaign: "jobstat-anabasis-v9-fresh-opus",
+      log: join(campaignDir, "log.jsonl"),
+      events: syntheticLog([]),
+      repo: root,
+      benches: [{ name: "jobbench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
+      extensionsRoot: join(root, ".wri", "domains"),
+    });
+    expect(analyzeRegressions(belowMin, syntheticLog([]), campaignDir).status).toBe("below-min-promo");
+
+    const noBench = domainReadinessOf({
+      campaign: "jobstat-anabasis-v9-fresh-opus",
+      log: join(campaignDir, "log.jsonl"),
+      events,
+      repo: root,
+      benches: [],
+      extensionsRoot: join(root, ".wri", "domains"),
+    });
+    expect(analyzeRegressions(noBench, events, campaignDir).status).toBe("no-bench");
   });
 
   it("blocks primary bun run wri steps in lane-guard while permitting check, regressions, and 2-digit custom reports", () => {
@@ -683,26 +705,422 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(lines.join("\n")).not.toContain("round-override");
   });
 
-  it("handles quoted paths with spaces and long non-matching head tokens in callPrograms without backtracking", () => {
+  it("handles quoted paths with spaces, help-flag-only, interpreter provenance, command -v, compound commands, and long non-matching head tokens in callPrograms without backtracking", () => {
     const start = performance.now();
     expect(
       callPrograms({
         tool: "bash",
         args: { command: '"/Users/someone/Library/Application Support/tool" --version' },
       }),
-    ).toEqual({ programs: [], unattributed: 1 });
+    ).toEqual({
+      programs: [],
+      helpOnly: [],
+      interpreted: [],
+      unshipped: [],
+      compound: false,
+      unattributed: 1,
+    });
     expect(
       callPrograms({
         tool: "bash",
         args: { command: `${"results_by_configuration_name".repeat(4)}[0]=x` },
       }),
-    ).toEqual({ programs: [], unattributed: 1 });
+    ).toEqual({
+      programs: [],
+      helpOnly: [],
+      interpreted: [],
+      unshipped: [],
+      compound: false,
+      unattributed: 1,
+    });
     expect(
       callPrograms({
         tool: "bash",
         args: { command: 'timeout -s TERM 30 "${HOME}/.toolchain/bin/boot" data.csv' },
       }),
-    ).toEqual({ programs: ["boot"], unattributed: 0 });
+    ).toEqual({
+      programs: ["boot"],
+      helpOnly: [],
+      interpreted: [],
+      unshipped: [],
+      compound: false,
+      unattributed: 0,
+    });
+    expect(
+      callPrograms({
+        tool: "bash",
+        args: { command: "extra-est --help && sh -c 'other-est -h' && command -v ignored-bin" },
+      }),
+    ).toEqual({
+      programs: ["extra-est", "other-est"],
+      helpOnly: ["extra-est", "other-est"],
+      interpreted: [],
+      unshipped: [],
+      compound: true,
+      unattributed: 0,
+    });
+    expect(
+      callPrograms({
+        tool: "bash",
+        args: { command: "boot --help && boot run data.csv && boot -- --help" },
+      }),
+    ).toEqual({
+      programs: ["boot", "boot", "boot"],
+      helpOnly: [],
+      interpreted: [],
+      unshipped: [],
+      compound: true,
+      unattributed: 0,
+    });
+    expect(
+      callPrograms({
+        tool: "bash",
+        args: {
+          command: "python3 .toolchain/bin/foo.py -c config.json && python3 .toolchain/bin/foo.py -m fast",
+        },
+      }),
+    ).toEqual({
+      programs: ["foo.py", "foo.py"],
+      helpOnly: [],
+      interpreted: [".toolchain/bin/foo.py"],
+      unshipped: [],
+      compound: true,
+      unattributed: 0,
+    });
+    expect(
+      callPrograms({
+        tool: "bash",
+        args: { command: "python3 scratch.py && python3 --help && python3 -m foo && cd /missing" },
+      }),
+    ).toEqual({
+      programs: ["scratch.py", "python3", "foo"],
+      helpOnly: ["python3"],
+      interpreted: ["scratch.py", "python3"],
+      unshipped: ["scratch.py", "foo"],
+      compound: true,
+      unattributed: 0,
+    });
+    expect(
+      callPrograms({
+        tool: "bash",
+        args: { command: "cd /missing && boot run" },
+      }),
+    ).toEqual({
+      programs: ["boot"],
+      helpOnly: [],
+      interpreted: [],
+      unshipped: [],
+      compound: true,
+      unattributed: 0,
+    });
     expect(performance.now() - start).toBeLessThan(200);
+  });
+
+  it("summarises shipped toolset utilisation honestly across ok, error-only, help-flag-only, unobserved, compound errors, docs, hooks, ad-hoc scripts, unmeasured solves, and practice vs held-out scopes", () => {
+    const statesDir = tempDir("wri-toolset-");
+    const hDir = join(statesDir, PROMO_1);
+    writeBare(hDir);
+    const binDir = join(hDir, ".toolchain", "bin");
+    const hooksDir = join(hDir, ".toolchain", "hooks");
+    const docsDir = join(hDir, ".toolchain", "docs");
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(hooksDir, { recursive: true });
+    mkdirSync(docsDir, { recursive: true });
+    for (const name of [
+      "active-tool",
+      "broken-tool",
+      "flaky-tool",
+      "probe-tool",
+      "dead-tool",
+      "shipped.py",
+    ]) {
+      const p = join(binDir, name);
+      writeFileSync(p, "#!/bin/sh\necho ok\n");
+      chmodSync(p, 0o755);
+    }
+    const hook = join(hooksDir, "before_submit");
+    writeFileSync(hook, "#!/bin/sh\nexit 0\n");
+    chmodSync(hook, 0o755);
+    writeFileSync(join(docsDir, "used.md"), "# Used\n");
+    writeFileSync(join(docsDir, "ref.md"), "# Ref\n");
+    writeFileSync(join(docsDir, "ignored.md"), "# Ignored\n");
+
+    const cond = conditionOf("t-1", PROMO_1);
+    const cid = conditionId(cond);
+    const events: LogEvent[] = [
+      { at: AT, kind: "condition.recorded", data: { id: cid, condition: requireJsonValue(cond) } },
+      {
+        at: AT,
+        kind: "comparison.started",
+        data: { session: "g-1", old: STARTER, fresh: PROMO_1, tasks: ["t-1", "t-2", "t-3"] },
+      },
+      {
+        at: AT,
+        kind: "solve.started",
+        data: {
+          solve: "s-1",
+          task: "t-1",
+          harness: PROMO_1,
+          condition: cid,
+          side: "test",
+          comparison: "g-1",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "read",
+          args: { path: ".toolchain/docs/used.md" },
+          isError: false,
+          text: "# Used",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "read",
+          args: { path: ".toolchain/docs/ignored.md" },
+          isError: true,
+          text: "ENOENT",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "read",
+          args: { path: "other/docs/ignored.md" },
+          isError: false,
+          text: "decoy workspace doc",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "read",
+          args: { path: "$ANA_HARNESS_DOCS/ignored.md.bak" },
+          isError: false,
+          text: "decoy backup",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "bash",
+          args: { command: "cat $ANA_HARNESS_DOCS/ref.md && ls ignored.md.bak && command -v dead-tool" },
+          isError: false,
+          text: "ok",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "bash",
+          args: {
+            command:
+              "active-tool run in.csv && probe-tool --help && python3 .toolchain/bin/shipped.py -c cfg.json",
+          },
+          isError: false,
+          text: "ok",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "bash",
+          args: { command: "flaky-tool a && false" },
+          isError: false,
+          text: "Command exited with code 1",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "bash",
+          args: { command: "cd /missing && flaky-tool b" },
+          isError: false,
+          text: "Command exited with code 1",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "bash",
+          args: { command: "flaky-tool --help && flaky-tool run" },
+          isError: false,
+          text: "Command exited with code 1",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "bash",
+          args: { command: "flaky-tool b" },
+          isError: false,
+          text: "ok",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "bash",
+          args: { command: "broken-tool run" },
+          isError: true,
+          text: "Command exited with code 2",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          tool: "submit",
+          args: {},
+          isError: false,
+          text: `${BEFORE_SUBMIT.nudgePrefix} (check 1 of 2):\nmissing column`,
+        },
+      },
+      { at: AT, kind: "solve.finished", data: { solve: "s-1", ending: { outcome: "pass" } } },
+      {
+        at: AT,
+        kind: "solve.started",
+        data: {
+          solve: "s-2",
+          task: "t-2",
+          harness: PROMO_1,
+          condition: cid,
+          side: "test",
+          comparison: "g-1",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-2",
+          tool: "write",
+          args: { path: "a/util.py", content: "print(1)\n" },
+          isError: false,
+          text: "ok",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-2",
+          tool: "bash",
+          args: { command: "python3 b/util.py && python3 -m dead-tool" },
+          isError: false,
+          text: "1",
+        },
+      },
+      { at: AT, kind: "solve.finished", data: { solve: "s-2", ending: { outcome: "pass" } } },
+      {
+        at: AT,
+        kind: "solve.started",
+        data: {
+          solve: "s-2b",
+          task: "t-2",
+          harness: PROMO_1,
+          condition: cid,
+          side: "test",
+          comparison: "g-1",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-2b",
+          tool: "write",
+          args: { path: "a/util.py", content: "print(2)\n" },
+          isError: false,
+          text: "ok",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-2b",
+          tool: "bash",
+          args: { command: "python3 ./a/util.py" },
+          isError: false,
+          text: "2",
+        },
+      },
+      { at: AT, kind: "solve.finished", data: { solve: "s-2b", ending: { outcome: "pass" } } },
+      {
+        at: AT,
+        kind: "solve.started",
+        data: {
+          solve: "s-3",
+          task: "t-3",
+          harness: PROMO_1,
+          condition: cid,
+          side: "test",
+          comparison: "g-1",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "s-3",
+          tool: "bash",
+          args: { command: "dead-tool run" },
+          isError: false,
+          text: "ok",
+        },
+      },
+      {
+        at: AT,
+        kind: "solve.started",
+        data: { solve: "p-1", task: "t-1", harness: PROMO_1, condition: cid, side: "test" },
+      },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: {
+          solve: "p-1",
+          tool: "bash",
+          args: { command: "active-tool run in.csv" },
+          isError: false,
+          text: "ok",
+        },
+      },
+      { at: AT, kind: "solve.finished", data: { solve: "p-1", ending: { outcome: "pass" } } },
+    ];
+
+    const out = callRows(events, statesDir).join("\n");
+    expect(out).toContain("toolset: per kept harness and scope (measured solves only)");
+    expect(out).toContain(
+      `${PROMO_1.slice(0, 8)} (held-out, 3 measured, +1 unmeasured): programs 3/6 ok (ok: active-tool 1/3, flaky-tool 1/3 [err compound 3/3], shipped.py 1/3; error-only: broken-tool 0/3 ok [err solo 1/1]; help-flag-only: probe-tool 1/3; unobserved: dead-tool); before_submit: present (nudged 1/3); docs: 1/3 read, 1 bash-ref (unseen: ignored.md); ad-hoc: 2/3 solves (1 wrote+ran, 2 with 0 ok harness calls)`,
+    );
+    expect(out).toContain(
+      `${PROMO_1.slice(0, 8)} (practice, 1 measured): programs 1/6 ok (ok: active-tool 1/1; unobserved: broken-tool, dead-tool, flaky-tool, probe-tool, shipped.py); before_submit: present (nudged 0/1); docs: 0/3 read, 0 bash-ref (unseen: ignored.md, ref.md, used.md); ad-hoc: 0/1 solves (0 wrote+ran, 0 with 0 ok harness calls)`,
+    );
   });
 });

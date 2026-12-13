@@ -8,7 +8,7 @@ export type Sections = Readonly<Record<Field, string>>;
 export type Job = "propose INV" | "propose DOM" | "aggregate" | "experience";
 
 const TEMPLATES = new Map(
-  readFileSync(new URL("prompts.txt", import.meta.url), "utf8")
+  readFileSync(new URL("./prompts.txt", import.meta.url), "utf8")
     .split(/^=== (.+)\n/mu)
     .slice(1)
     .flatMap((part, index, parts) => (index % 2 === 0 ? [[part, parts[index + 1] ?? ""] as const] : [])),

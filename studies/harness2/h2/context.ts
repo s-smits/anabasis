@@ -204,7 +204,7 @@ function writeRollout(dest: string, run: RunView, evidence: Evidence): string {
   }
   const lines = [...perFile].map(
     ([name, body]) =>
-      `- \`${name}\`  (${String(pyLen(body)).replaceAll(/\B(?=(\d{3})+(?!\d))/gu, ",")} chars extracted)`,
+      `- \`${name}\`  (${String(pyLen(body)).replaceAll(/\B(?=(?:\d{3})+(?!\d))/gu, ",")} chars extracted)`,
   );
   write(
     join(dir, "INDEX.md"),

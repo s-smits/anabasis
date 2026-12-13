@@ -3,15 +3,15 @@ import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import {
   activePromotionAt,
   type Cap,
-  evalHeadroom,
+  headroomStatus,
   lastReports,
-  patienceOf,
+  maxStalledRoundsOf,
   poolOf,
 } from "../kernel/reports.ts";
 import { countedSolves, ended } from "../kernel/solves.ts";
 import { comparisonFloor, sizeLines } from "../kernel/size.ts";
-import { taskSets } from "../kernel/task.ts";
 import { isNumber } from "../meta/json-shape.ts";
+import { plural } from "../meta/text.ts";
 
 export interface Supply {
   readonly held: number;
@@ -22,7 +22,7 @@ export interface Supply {
   readonly stop: ReturnType<typeof stopRule>;
 }
 
-export interface Wanted {
+export interface CompareRequest {
   readonly target: number;
   readonly solves: number;
   readonly level: number;
@@ -34,18 +34,18 @@ export interface Wanted {
 
 export const JUDGED_TASK_DOLLARS = 1.5;
 
-type SizedWant = Pick<Wanted, "target" | "level" | "solves" | "cap" | "pastStop" | "judged">;
+type CompareLimits = Pick<CompareRequest, "target" | "level" | "solves" | "cap" | "pastStop" | "judged">;
 
-interface WantedSession extends Pick<Wanted, "cap" | "pastStop"> {
+interface SessionRequest extends Pick<CompareRequest, "cap" | "pastStop"> {
   readonly practiceSolves?: number | undefined;
 }
 
-type Seats = "paid" | "scripted";
+type BackendMode = "paid" | "scripted";
 
 interface Starting {
   readonly id: string;
-  readonly wanted: Wanted;
-  readonly seats: Seats;
+  readonly wanted: CompareRequest;
+  readonly seats: BackendMode;
   readonly own: () => void;
 }
 
@@ -68,11 +68,11 @@ export function billedRate(solves: ReturnType<typeof ended>): number | null {
 }
 
 export function supplyOf(events: readonly LogEvent[]): Supply {
-  const { frontier } = poolOf(events);
+  const { frontier, released } = poolOf(events);
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data.faults;
   return {
     held: frontier.length,
-    released: taskSets(events).released.length,
+    released,
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
     billed: billedRate(ended(countedSolves(events))),
@@ -80,25 +80,31 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
   };
 }
 
-export function stopRule(events: readonly LogEvent[]) {
+export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop: boolean } {
   const activeAt = activePromotionAt(events);
-  const reverts = eventsOf(events, "harness.reverted").filter(({ index }) => index > activeAt);
-  const floor = reverts.at(-1)?.index ?? activeAt;
-  const moves = lastReports(events).filter(
-    ({ index, data }) =>
-      index > floor &&
+  const reportAt = new Map(lastReports(events).map((report) => [report.index, report.data]));
+  const timeline = eventsOf(events, ["harness.promoted", "harness.reverted", "comparison.reported"]);
+  const after =
+    activeAt === null ? timeline : timeline.slice(timeline.findIndex(({ index }) => index === activeAt));
+  const reverts = after.flatMap(({ event: { kind } }, at) => (kind === "harness.reverted" ? [at] : []));
+  const moves = after.slice(reverts.at(-1)).flatMap(({ index }) => {
+    const data = reportAt.get(index);
+    return data !== undefined &&
       data.fresh !== data.starter &&
+      data.reading !== "not-scored" &&
       Array.isArray(data.versions) &&
       data.versions.length > 0 &&
-      (data.reading === "step" || evalHeadroom(data) === "room"),
-  );
-  const lastStep = moves.findLastIndex(({ data }) => data.reading === "step");
-  const candidates = new Set(moves.slice(lastStep + 1).map(({ data }) => data.fresh));
+      (data.reading === "step" || headroomStatus(data) === "open")
+      ? [data]
+      : [];
+  });
+  const lastStep = moves.findLastIndex((data) => data.reading === "step");
+  const candidates = new Set(moves.slice(lastStep + 1).map((data) => data.fresh));
   const sinceStep = candidates.size + (lastStep === -1 ? reverts.length : 0);
-  return { sinceStep, stop: sinceStep >= patienceOf(events) };
+  return { sinceStep, stop: sinceStep >= maxStalledRoundsOf(events) };
 }
 
-function sizeOf(supply: Supply, wanted: Pick<Wanted, "target" | "level" | "solves" | "judged">) {
+function sizeOf(supply: Supply, wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged">) {
   const scored = Math.min(wanted.target, supply.held);
   const floor = comparisonFloor(wanted.level);
   const judging = wanted.judged === true ? JUDGED_TASK_DOLLARS * scored * Math.max(1, wanted.solves / 2) : 0;
@@ -119,7 +125,7 @@ function stopVerdict({ stop }: Supply, pastStop: string | undefined) {
   };
 }
 
-export function refusals(supply: Supply, wanted: SizedWant) {
+export function refusals(supply: Supply, wanted: CompareLimits) {
   const { scored, floor, test, judging } = sizeOf(supply, wanted);
   const { cap } = wanted;
   const [size = ""] = sizeLines(scored, wanted.level);
@@ -139,6 +145,11 @@ export function refusals(supply: Supply, wanted: SizedWant) {
     ],
     ["unread", supply.faults === null, `${UNREAD}. Cannot run a comparison before the checker is audited`],
     [
+      "unfrozen",
+      supply.faults !== null && !supply.frozen,
+      "exam checker is not frozen: freeze via tools/eval/accept.ts --freeze before spending on solves",
+    ],
+    [
       "cap-short",
       cap !== null && price !== null && cap.dollars < price,
       `budget cap of $${String(cap?.dollars.toFixed(2))} is below the estimated $${String(price?.toFixed(2))} needed for ${String(test)} comparison solves (based on mean spend so far): comparison would be cut short and unscored`,
@@ -155,7 +166,7 @@ function faultNote(supply: Supply): readonly [boolean, string] {
   ];
 }
 
-function comparisonAdmission(supply: Supply, wanted: Wanted): Admission {
+function comparisonAdmission(supply: Supply, wanted: CompareRequest): Admission {
   const { scored, test, judging } = sizeOf(supply, wanted);
   const { cap, pastStop } = wanted;
   const afforded = cap === null ? test : Math.max(0, Math.floor((cap.dollars - judging) / cap.reserve));
@@ -174,7 +185,7 @@ function comparisonAdmission(supply: Supply, wanted: Wanted): Admission {
         faultNote(supply),
         [
           cap !== null && afforded < test,
-          `the cap of $${String(cap?.dollars)} holds a reserve of $${String(cap?.reserve)} for ${String(afforded)} solves${judging > 0 ? ` beside about $${judging.toFixed(2)} of judging` : ""}, and the comparison's test alone makes ${String(test)}${wanted.builds ? ", after a session whose spend the same cap holds" : ""}: it is cut short and reads not-scored unless its solves bill well under their reserve`,
+          `The $${String(cap?.dollars)} cap reserves $${String(cap?.reserve)} per solve (${plural(afforded, "solve")} guaranteed${judging > 0 ? ` beside ~$${judging.toFixed(2)} for judging` : ""}) against ${String(test)} scheduled solves${wanted.builds ? " (after the Builder session shares the same cap)" : ""}; the comparison will finish unscorable unless solves bill well below reserve.`,
         ],
       ]),
       ...stopVerdict(supply, pastStop).notes,
@@ -182,7 +193,7 @@ function comparisonAdmission(supply: Supply, wanted: Wanted): Admission {
   };
 }
 
-function sessionAdmission(supply: Supply, wanted: WantedSession): Admission {
+function sessionAdmission(supply: Supply, wanted: SessionRequest): Admission {
   const { cap, pastStop, practiceSolves } = wanted;
   const afforded = cap === null ? null : Math.floor(cap.dollars / cap.reserve);
   const stop = stopVerdict(supply, pastStop);
@@ -195,6 +206,10 @@ function sessionAdmission(supply: Supply, wanted: WantedSession): Admission {
       [
         supply.released > 0 && supply.faults === null,
         `${UNREAD}. A practice solve is judged by the same checks, and a Builder builds on what they reject`,
+      ],
+      [
+        !supply.frozen,
+        "exam checker is not frozen: freeze via tools/eval/accept.ts --freeze before spending on solves",
       ],
       [stop.refuses, stop.why],
     ]),
@@ -215,6 +230,8 @@ function sessionAdmission(supply: Supply, wanted: WantedSession): Admission {
 
 const alreadyStarted = (events: readonly LogEvent[], id: string, kind: typeof STARTED | "build.started") =>
   eventsOf(events, kind).some(({ event }) => event.data.session === id);
+
+export class Refused extends Error {}
 
 function admitStart(
   log: string,
@@ -239,8 +256,6 @@ function admitStart(
   return [...notes];
 }
 
-export class Refused extends Error {}
-
 export function admitComparison(log: string, starting: Starting): string[] {
   const { id, wanted, seats, own } = starting;
   if (seats === "scripted") {
@@ -255,7 +270,11 @@ export function admitComparison(log: string, starting: Starting): string[] {
 
 export function admitSession(
   log: string,
-  { id, wanted, seats }: { readonly id: string; readonly wanted: WantedSession; readonly seats: Seats },
+  {
+    id,
+    wanted,
+    seats,
+  }: { readonly id: string; readonly wanted: SessionRequest; readonly seats: BackendMode },
 ): string[] {
   if (seats === "scripted") return [];
   return admitStart(log, { id, kind: "build.started", own: null }, wanted.pastStop, (supply) => ({

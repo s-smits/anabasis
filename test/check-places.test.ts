@@ -1,12 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import {
-  checkPlaces,
-  fleetPlaces,
-  namedPlaces,
-  type Place,
-  placeEnv,
-  spread,
-} from "../tools/runs/host-config.ts";
+import { checkPlaces, fleetPlaces, namedPlaces, placeEnv, spread } from "../tools/runs/host-config.ts";
+import type { Place } from "../tools/runs/host-config.ts";
 
 const CHECKS = [undefined, 1, 2, 3] as const;
 const lists = (length: number): (number | undefined)[][] =>
@@ -31,7 +25,7 @@ describe("where check tasks run", () => {
   it("deals every host list's slots in turn, or keeps one place where ANA_CHECK_HOST names one, no host is listed or a peer sent the verb", () => {
     const saved = { hosts: Bun.env.ANA_HOSTS, check: Bun.env.ANA_CHECK_HOST, hop: Bun.env.ANA_HOP };
     const set = (key: string, value: string | undefined) => {
-      if (value === undefined) delete Bun.env[key];
+      if (value === undefined) Reflect.deleteProperty(Bun.env, key);
       else Bun.env[key] = value;
     };
     const hostLists = [0, 1, 2, 3]

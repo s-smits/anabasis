@@ -299,7 +299,7 @@ function selfUses(file: ts.SourceFile, name: string, declNode: ts.Identifier): n
   const walk = (node: ts.Node): void => {
     if (node === declNode) return;
     if (ts.isIdentifier(node) && node.text === name) {
-      const parent = node.parent;
+      const { parent } = node;
       const ignored =
         ts.isExportSpecifier(parent) ||
         (ts.isPropertyAccessExpression(parent) && parent.name === node) ||

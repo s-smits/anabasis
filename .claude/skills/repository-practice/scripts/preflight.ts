@@ -21,7 +21,7 @@ import { CATEGORIES } from "#tools/runtime/land.ts";
 import { formatStackSummary, openPulls } from "#tools/runtime/pulls.ts";
 import { momentsOf } from "#tools/runtime/moments.ts";
 
-export interface Change {
+interface Change {
   readonly all: readonly string[];
   readonly code: readonly string[];
   readonly at: string | null;
@@ -40,7 +40,7 @@ interface Area {
   readonly files: string[];
 }
 
-export interface Owed {
+interface Owed {
   readonly changed: number;
   readonly documentationOnly: boolean;
   readonly tests: readonly string[];
@@ -91,10 +91,7 @@ const CATEGORY_OF: readonly (readonly [RegExp, string])[] = [
 const FALLBACK = new Set(["docs"]);
 const ENGINE = new Set(["comparison", "exam", "verdicts", "climb", "supply", "harness", "solve"]);
 
-export function changeOf(
-  root: string,
-  from: { readonly commit: string } | { readonly base: string },
-): Change {
+function changeOf(root: string, from: { readonly commit: string } | { readonly base: string }): Change {
   if ("commit" in from) {
     const range = [parentOf(root, from.commit), from.commit];
     return {
@@ -209,7 +206,7 @@ function proseLines(found: readonly ProseFinding[]): string[] {
   });
 }
 
-export function told(owed: Owed): string[] {
+function told(owed: Owed): string[] {
   const counts = countsLine(owed.category.counts, "");
   return [
     `changed: ${String(owed.changed)} files${owed.documentationOnly ? ", documentation only: the static steps have nothing to read" : ""}`,

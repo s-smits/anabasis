@@ -27,15 +27,15 @@ import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "#
 import { dirname, join, resolve, sep } from "#src/meta/path.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { improve, renderEvents, rollout, type Agent, type Claude } from "./h2/claude.ts";
+import { type Agent, type Claude, improve, renderEvents, rollout } from "./h2/claude.ts";
 import type { Evidence } from "./h2/context.ts";
 import { Library } from "./h2/library.ts";
 import { prompt, readSections } from "./h2/prompts.ts";
 import { pyDumps, pyLen, pyLstrip, pySlice, splitLines, walkFiles } from "./h2/py.ts";
-import { DeadRollout, NAMESPACE, runDomain, type Bench } from "./h2/recursion.ts";
+import { type Bench, DeadRollout, NAMESPACE, runDomain } from "./h2/recursion.ts";
 
 const PILOT = { model: "claude-opus-5-5", effort: "high", budgetUsd: "5", timeoutS: 3600 };
-const BASE_HARNESS = new URL("h2/base", import.meta.url).pathname;
+const BASE_HARNESS = new URL("./h2/base", import.meta.url).pathname;
 export const MAX_CHARS_PER_FILE = 200_000;
 /** judge.py's `SQLITE_EXTS`: a database's text is never cut. */
 const SQLITE_EXTS = new Set(["db", "sqlite", "sqlite3"]);

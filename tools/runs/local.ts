@@ -78,7 +78,7 @@ const nums = (r: JsonObject, k: string): number[] => (Array.isArray(r[k]) ? r[k]
 const dumpJson = (value: JsonValue) => console.log(capturedJsonStringify(value, null, 2));
 
 function bound(raw: string | undefined, name: string, min: number, max?: number, int = false) {
-  if (raw === undefined) return undefined;
+  if (raw === undefined) return;
   const v = Number(raw);
   const ok = int ? Number.isSafeInteger(v) : Number.isFinite(v);
   if (!ok || v < min || (max !== undefined && v > max)) {

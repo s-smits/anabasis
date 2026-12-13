@@ -1,23 +1,12 @@
 import { withheldWords } from "../components/exam-side.tsx";
 import { Badge } from "../components/primitives.tsx";
-import { type Column as TableColumn, Table } from "../components/table.tsx";
-import {
-  type CampaignReading,
-  type SolveRow,
-  isRejection,
-  shortHash,
-  type Tier,
-  type Tone,
-  type Withheld,
-} from "../models.ts";
+import { Table, type Column as TableColumn } from "../components/table.tsx";
+import { isRejection, shortHash } from "../models.ts";
+import type { CampaignReading, SolveRow, Tier, Tone, Withheld } from "../models.ts";
 import { EndingBadge, endingOf, harnessLabel, sideLabel } from "./drill.tsx";
 import { money, seconds } from "./format.ts";
 import type { Ruling } from "../../../../src/audit/auditor.ts";
 import { plural } from "../../../../src/meta/text.ts";
-
-// Solves as rows, each opening its detail. A rejection's ruling cell says what the tier lets it: the
-// Referee's ruling on the exam side, why it is withheld from both tiers where it is, and otherwise that
-// the exam side holds it.
 
 type Column = "task" | "comparison" | "side" | "harness" | "ruling";
 
@@ -27,7 +16,7 @@ const RULINGS = {
   unclear: { label: "unclear", tone: "neutral" },
 } as const satisfies Record<Ruling, { readonly label: string; readonly tone: Tone }>;
 
-export function RulingBadge({ ruling }: { ruling: Ruling }) {
+export function RulingBadge({ ruling }: { ruling: Ruling }): React.JSX.Element {
   return <Badge tone={RULINGS[ruling].tone}>{RULINGS[ruling].label}</Badge>;
 }
 
@@ -35,8 +24,6 @@ export function rulingLabel(ruling: Ruling): string {
   return RULINGS[ruling].label;
 }
 
-/** What a rejection's ruling cell says in `tier`, with `withheld` as why it is held back from both
- *  tiers; nothing for a solve not rejected. */
 function RulingCell({ row, tier, withheld }: { row: SolveRow; tier: Tier; withheld: Withheld }) {
   if (!isRejection(row)) return null;
   if (row.ruling !== undefined) {
@@ -47,7 +34,6 @@ function RulingCell({ row, tier, withheld }: { row: SolveRow; tier: Tier; withhe
     );
   }
   if (withheld !== null) return <span className="ana-faint">withheld {withheldWords(withheld)}</span>;
-  // The exam tier leaves a ruling out only where it is withheld from both tiers.
   if (tier === "exam") return <span className="ana-faint">withheld in either tier</span>;
   return <span className="ana-faint">exam side</span>;
 }
@@ -60,7 +46,7 @@ export function RulingsCell({
   rows: readonly SolveRow[];
   tier: Tier;
   withheld: Withheld;
-}) {
+}): React.JSX.Element {
   const rejected = rows.filter(isRejection);
   if (rejected.length === 0) return <span className="ana-faint">no rejection</span>;
   if (tier === "default" || withheld !== null) {
@@ -88,7 +74,7 @@ export function SolveTable({
   tier: Tier;
   show: readonly Column[];
   onOpen: (id: string) => void;
-}) {
+}): React.JSX.Element {
   const task = (row: SolveRow) => row.taskId ?? shortHash(row.task, 8);
   const comparison = (row: SolveRow) => row.comparison ?? "practice";
   const columns: readonly (TableColumn<SolveRow> & { readonly part?: Column })[] = [

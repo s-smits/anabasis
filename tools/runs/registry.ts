@@ -21,15 +21,8 @@ import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts"
 import { capturedExecPath, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync, runTextOrThrow, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
-import {
-  type Bench,
-  configuredRuntime,
-  type Host,
-  quoted,
-  shellPath,
-  sshScript,
-  treeBun,
-} from "./host-config.ts";
+import { configuredRuntime, quoted, shellPath, sshScript, treeBun } from "./host-config.ts";
+import type { Bench, Host } from "./host-config.ts";
 
 export interface Run {
   readonly name: string;
@@ -82,10 +75,11 @@ export const recordsHere = ({ name, host, store }: Pick<Bench, "name" | "host" |
     ? store.replace(/^~\//u, `${homedir()}/`)
     : join(dirname(archiveOf(runtimeProcess.cwd())), "bench", name);
 
-export const harnessesOf = (repo: string, ...parts: readonly string[]) =>
+export const harnessesOf = (repo: string, ...parts: readonly string[]): string =>
   join(mainTree(repo), "data", "harnesses", ...parts);
-export const archiveOf = (repo: string, ...parts: readonly string[]) =>
-  join(mainTree(repo), ARCHIVE, ...parts);
+export function archiveOf(repo: string, ...parts: readonly string[]): string {
+  return join(mainTree(repo), ARCHIVE, ...parts);
+}
 export const fileStat = (path: string) => statSync(path, { throwIfNoEntry: false });
 
 export function remember(file: string, text: string): void {
@@ -113,12 +107,12 @@ const campaignIn = (dir: string, name: string, tree: string): Run => ({
   end: CAMPAIGN_END,
   seed: existsSync(join(dir, name, SEED_FILE)),
 });
-export const campaignOf = (tree: string, name: string) => campaignIn(join(tree, CAMPAIGNS), name, tree);
+export const campaignOf = (tree: string, name: string): Run => campaignIn(join(tree, CAMPAIGNS), name, tree);
 export const campaignsIn = (dir: string, tree: string): Run[] =>
   listed(dir)
     .filter((name) => existsSync(join(dir, name, LOG_FILE)))
     .map((name) => campaignIn(dir, name, tree));
-export const isCampaign = (run: Run) => run.end === CAMPAIGN_END;
+export const isCampaign = (run: Run): boolean => run.end === CAMPAIGN_END;
 export class Misused extends Error {}
 
 export function packOf(name: string): string {
@@ -139,7 +133,7 @@ function scriptOf(args: readonly string[]): string | undefined {
   return named[0] === "run" ? named[1] : named[0];
 }
 
-export const runsAs = (args: readonly string[], tools: readonly string[]) => {
+export const runsAs = (args: readonly string[], tools: readonly string[]): boolean => {
   const script = scriptOf(args);
   if (script === undefined) return false;
   const normalized = script.replace(
@@ -229,6 +223,36 @@ export function wholeLines(path: string): string {
   return text.slice(0, text.lastIndexOf("\n") + 1);
 }
 
+export const campaignOriginKey = (openedAt: string, project: string | null): string | null =>
+  openedAt === "" ? null : `${openedAt}\0${project ?? ""}`;
+
+function compareScores(a: readonly number[], b: readonly number[]): number {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+export function keepBestOrigin<T extends { readonly name: string; readonly score: readonly number[] }>(
+  byOrigin: Map<string, T>,
+  key: string,
+  item: T,
+): T | null {
+  const prev = byOrigin.get(key);
+  if (prev === undefined) {
+    byOrigin.set(key, item);
+    return null;
+  }
+  const cmp = compareScores(item.score, prev.score);
+  if (cmp > 0 || (cmp === 0 && item.name < prev.name)) {
+    byOrigin.set(key, item);
+    return prev;
+  }
+  return item;
+}
+
 export function promptOpeningOf(
   path: string,
 ): { readonly opened: number; readonly promptHash: string } | null {
@@ -259,7 +283,7 @@ export function readLog(path: string): { readonly events: LogEvent[]; readonly s
   return size === undefined ? null : { events, size };
 }
 
-export const standing = (tree: string) => ({
+export const standing = (tree: string): { commit: string; dirty: boolean } => ({
   commit: gitText(tree, "rev-parse", "HEAD"),
   dirty: gitText(tree, "status", "--porcelain") !== "",
 });
@@ -274,7 +298,7 @@ function cwdOf(pid: string): string {
 
 export function processes(table = runTextSyncOrThrow(["ps", "-axo", "pid=,args="]).split("\n")): Running[] {
   const found = table.flatMap((row) => {
-    const [pid = "", ...args] = row.trim().split(/\s+/);
+    const [pid = "", ...args] = row.trim().split(/\s+/u);
     return writesCampaign(args) || runsAs(args, [CLI]) || args.some((arg) => arg.endsWith(SEAT))
       ? [{ pid, args }]
       : [];
@@ -303,7 +327,7 @@ export function flagOf(args: readonly string[], name: string): string | undefine
   return at === -1 ? undefined : args[at + 1];
 }
 
-export const ownArgs = (args: readonly string[]) =>
+export const ownArgs = (args: readonly string[]): string[] =>
   args.slice(0, args.includes("--") ? args.indexOf("--") : args.length);
 
 export function writers(run: Run, running: readonly Running[]): Running[] {
@@ -323,7 +347,7 @@ export function openComparisons(events: readonly LogEvent[]): string[] {
   return startedComparisons(events).filter((session) => !reported.has(session));
 }
 
-export const keeperLogPath = (run: Run) => join(dirname(run.path), "keep.out");
+export const keeperLogPath = (run: Run): string => join(dirname(run.path), "keep.out");
 
 const cliMatches = (running: readonly Running[], match: (args: readonly string[]) => boolean) =>
   running.flatMap(({ pid, args }) =>
@@ -381,7 +405,7 @@ $cwds" in *"$candidate"*) continue;; esac
   fi
 fi`;
 
-export const controllersOf = (repo: string) =>
+export const controllersOf = (repo: string): string =>
   join(gitText(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"), CONTROLLERS);
 
 function readCommit(): string {
@@ -423,7 +447,7 @@ export function installAt(tree: string, commit: string): void {
   runTextSyncOrThrow(["nice", "-n", "10", capturedExecPath, "install", "--frozen-lockfile"], { cwd: tree });
 }
 
-export const atCommit = (repo: string, commit: string) =>
+export const atCommit = (repo: string, commit: string): string =>
   join(dirname(mainTree(repo)), `anabasis-at-${commit.slice(0, 9)}`);
 
 export function treeAt(repo: string, commit: string): string | null {
@@ -435,7 +459,7 @@ export function treeAt(repo: string, commit: string): string | null {
 }
 
 function preparation(host: Host, commit: string, mode: ControllerMode): string {
-  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("host preparation needs a whole commit id");
+  if (!/^[0-9a-f]{40}$/u.test(commit)) throw new Error("host preparation needs a whole commit id");
   return `set -eu
 ${STALE_LOCK}
 cd ${shellPath(host.tree)}

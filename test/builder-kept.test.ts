@@ -3,8 +3,8 @@ import { copyHarness, seedSavedHarnesses } from "../src/builder/store.ts";
 import {
   closeSync,
   existsSync,
-  mkdirSync,
   ftruncateSync,
+  mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,

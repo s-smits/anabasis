@@ -6,11 +6,11 @@ import { GUIDE_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import type { JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { plural } from "../meta/text.ts";
 import { ANSWER_FILE, ANSWER_FORMAT_FILE, type PublicResource } from "../tools/answer.ts";
-import { INSTALLER_TOLD, type NetworkReach, reserveSeconds } from "../tools/command.ts";
+import { INSTALLER_NOTE, type NetworkReach, reserveSeconds } from "../tools/command.ts";
 import type { HarnessDoc } from "../harness/programs.ts";
 
 export interface PublicTask {
@@ -26,7 +26,7 @@ interface PromptEnvelope {
   readonly environment: string;
 }
 
-export interface Told {
+export interface SolvePromptContext {
   readonly home: string;
   readonly guide: string | null;
   readonly wallSeconds: number;
@@ -34,16 +34,45 @@ export interface Told {
   readonly resources: number;
   readonly files: number;
   readonly programs: readonly string[];
-  readonly docs?: readonly HarnessDoc[] | undefined;
+  readonly docs?: readonly Pick<HarnessDoc, "name" | "path">[] | undefined;
   readonly docsDir?: string | undefined;
+  readonly workspace?: boolean | undefined;
   readonly network: NetworkReach;
 }
 
 export const NUDGE = "Finish the task with the available tools, then submit your answer.";
-
+const INSTRUCTION_FILE = "INSTRUCTION.md";
 const LISTED_PROGRAMS = 20;
+const INSTRUCTION_KEYS = ["instruction", "prompt", "brief", "task"] as const;
 
-function duty({ wallSeconds, limits, resources, files, guide }: Told): string {
+const jsonText = (value: JsonValue): string => capturedJsonStringify(value, null, 2);
+const jsonBlock = (value: JsonValue): string => `\`\`\`json\n${jsonText(value)}\n\`\`\``;
+
+function workspaceInstruction(publicInput: JsonValue, resources: readonly PublicResource[]): string {
+  const direct = taskFiles(publicInput).get(INSTRUCTION_FILE)?.toString("utf8").trimEnd();
+  const clean = opened(publicInput);
+  const row = asRecord(clean);
+  const key =
+    direct === undefined && row !== null ? INSTRUCTION_KEYS.find((name) => isString(row[name])) : undefined;
+  const lead =
+    direct ??
+    (isString(clean)
+      ? clean.trimEnd()
+      : key !== undefined && isString(row?.[key])
+        ? row[key].trimEnd()
+        : undefined);
+  const rest = row === null ? [] : Object.entries(row).filter(([name]) => name !== key && name !== "files");
+  const body =
+    lead === undefined
+      ? [jsonText(clean)]
+      : [lead, ...(rest.length > 0 ? [jsonBlock(Object.fromEntries(rest))] : [])];
+  const extras = resources.map(
+    ({ name, content }) => `## ${name}\n\n${isString(content) ? content.trimEnd() : jsonBlock(content)}`,
+  );
+  return `${[...body, ...extras].join("\n\n")}\n`;
+}
+
+function duty({ wallSeconds, limits, resources, files, guide, workspace }: SolvePromptContext): string {
   const minutes = `${String(Math.round(wallSeconds / 60))} minutes of solve time`;
   const given =
     limits.modelTurns === undefined
@@ -53,16 +82,28 @@ function duty({ wallSeconds, limits, resources, files, guide }: Told): string {
     resources === 0
       ? ""
       : `, together with the domain's public rules in the ${plural(resources, "file")} under public/resources/; read both before you build`;
+  const modeLines =
+    workspace === true
+      ? [
+          `The published requirements are in ${INSTRUCTION_FILE} in your working directory.`,
+          ...(files === 0
+            ? []
+            : [`Your working directory starts with ${plural(files, "task file")} at their paths.`]),
+          "Write your deliverable files directly in your working directory and call submit when done; submit captures every file you created or modified.",
+        ]
+      : [
+          `The published requirements are the public input, which public/task.json holds${rules}.`,
+          ...(files === 0
+            ? []
+            : [
+                `What the public input lists under files is in your working directory, ${plural(files, "file")}, each at its path.`,
+              ]),
+          `Your answer is the file ${ANSWER_FILE} in the working directory, as JSON in the format ${ANSWER_FORMAT_FILE} gives; submit sends it, and no other file is read as your answer.`,
+        ];
   return [
     "Complete the task with the available tools and submit one answer that meets every published requirement; the method is yours to choose.",
     "For source code or files, write complete working files, not fragments or descriptions.",
-    `The published requirements are the public input, which public/task.json holds${rules}.`,
-    ...(files === 0
-      ? []
-      : [
-          `What the public input lists under files is in your working directory, ${plural(files, "file")}, each at its path.`,
-        ]),
-    `Your answer is the file ${ANSWER_FILE} in the working directory, as JSON in the format ${ANSWER_FORMAT_FILE} gives; submit sends it, and no other file is read as your answer.`,
+    ...modeLines,
     given,
     ...(guide === null
       ? []
@@ -72,42 +113,50 @@ function duty({ wallSeconds, limits, resources, files, guide }: Told): string {
   ].join(" ");
 }
 
-function listedNames(names: readonly string[], suffix = ""): string {
-  const rest = names.length - LISTED_PROGRAMS;
-  return names.slice(0, LISTED_PROGRAMS).join(", ") + (rest > 0 ? `, and ${String(rest)} more${suffix}` : "");
-}
+const listedNames = (names: readonly string[], suffix = ""): string =>
+  names.slice(0, LISTED_PROGRAMS).join(", ") +
+  (names.length > LISTED_PROGRAMS ? `, and ${String(names.length - LISTED_PROGRAMS)} more${suffix}` : "");
 
-export function listedPrograms(programs: readonly string[]): string {
-  return listedNames(programs, " on PATH");
-}
+export const listedPrograms = (programs: readonly string[]): string => listedNames(programs, " on PATH");
 
-export function docsEnvironmentLine(docs: readonly HarnessDoc[], docsDir: string | undefined): string | null {
-  if (docs.length === 0 || docsDir === undefined) return null;
-  return `Reference docs this harness installed under ${docsDir} (open on demand with read): ${listedNames(docs.map(({ name }) => name))}.`;
-}
+export const docsEnvironmentLine = (
+  docs: readonly Pick<HarnessDoc, "name" | "path">[],
+  docsDir: string | undefined,
+): string | null =>
+  docs.length === 0 || docsDir === undefined
+    ? null
+    : `Reference docs this harness installed under $ANA_HARNESS_DOCS (${docsDir}; open on demand with read or bash): ${listedNames(docs.map(({ name }) => name))}.`;
 
-function environment({ limits, programs, docs = [], docsDir, wallSeconds, network }: Told): string {
-  const listed = listedPrograms(programs);
+function environment({
+  limits,
+  programs,
+  docs = [],
+  docsDir,
+  wallSeconds,
+  network,
+}: SolvePromptContext): string {
   const docsLine = docsEnvironmentLine(docs, docsDir);
   const reach =
     network === "unreached"
       ? "Commands have no network access: a package index could not be reached from inside the command wall when this process started, so nothing can be installed, and what the host and this harness hold is all there is."
-      : `Commands have network access: a package index was reached from inside the command wall when this process started, so a toolchain or package can be installed into the home directory.${INSTALLER_TOLD[network]}`;
+      : `Commands have network access: a package index was reached from inside the command wall when this process started, so a toolchain or package can be installed into the home directory.${INSTALLER_NOTE[network]}`;
   return [
     "The working directory is your home directory, $HOME. Commands and the file tools can write it and $TMPDIR, both kept for the whole task; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. They can read the host's toolchains and public runtime roots, but no repository or private data.",
     `${reach} sh, bun, node, python3 and the system C and C++ compilers run, with versions and libraries that differ by host.`,
     `A command runs for at most ${String(limits.shellDefaultSeconds)} seconds unless it names a longer timeout, and ${String(limits.shellMaxSeconds)} seconds is the longest it may name. One that would run into the last ${String(reserveSeconds(wallSeconds))} seconds of the solve time is cut there, so that its result still reaches you; one started within them keeps its own limit, and the end of the solve stops it.`,
     "Nothing a command starts, a background job included, runs on after the command returns.",
     "Sibling solves share this host: cap parallel worker processes (ProcessPoolExecutor, background subshells) to at most $ANA_SOLVE_CPUS workers.",
-    ...(programs.length === 0 ? [] : [`Programs this harness installed run by name: ${listed}.`]),
+    ...(programs.length === 0
+      ? []
+      : [`Programs this harness installed run by name: ${listedPrograms(programs)}.`]),
     ...(docsLine === null ? [] : [docsLine]),
   ]
     .map((fact) => `- ${fact}`)
     .join("\n");
 }
 
-export function promptEnvelope({ home, guide, addendum, environment: env }: PromptEnvelope): string {
-  return [
+export const promptEnvelope = ({ home, guide, addendum, environment: env }: PromptEnvelope): string =>
+  [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     `<addendum>\n${addendum}\n</addendum>`,
     ...(guide === null
@@ -118,66 +167,86 @@ export function promptEnvelope({ home, guide, addendum, environment: env }: Prom
     `<cwd>\n${home.replaceAll("\\", "/")}\n</cwd>`,
     `<environment>\n${env}\n</environment>`,
   ].join("\n\n");
-}
 
-export function systemPrompt(told: Told): string {
-  return promptEnvelope({
-    home: told.home,
-    guide: told.guide,
-    addendum: duty(told),
-    environment: environment(told),
+export const systemPrompt = (context: SolvePromptContext): string =>
+  promptEnvelope({
+    home: context.home,
+    guide: context.guide,
+    addendum: duty(context),
+    environment: environment(context),
   });
-}
 
-export function publicView({ taskId, family, publicInput }: PublicTask): PublicTask {
-  return { taskId, family, publicInput };
-}
+export const publicView = ({ taskId, family, publicInput }: PublicTask): PublicTask => ({
+  taskId,
+  family,
+  publicInput,
+});
 
 export { opened, taskFiles };
 
-export function firstTurn(task: PublicTask): string {
-  const body = capturedJsonStringify(opened(task.publicInput), null, 2);
+export function firstTurn(
+  task: PublicTask,
+  resources: readonly PublicResource[] = [],
+  workspace = false,
+): string {
+  const body = workspace
+    ? workspaceInstruction(task.publicInput, resources).trimEnd()
+    : jsonText(opened(task.publicInput));
   const { text: preview, truncated, totalBytes } = boundText(body, INLINE_INPUT_BYTES);
-  if (!truncated) {
-    return `Task ${task.taskId} (family ${task.family}).\n\nPublic input:\n${body}`;
+  if (workspace) {
+    return truncated
+      ? `${preview}\n...\n\n(Truncated from ${String(totalBytes)} bytes; read ${INSTRUCTION_FILE} for the full instructions.)`
+      : body;
   }
-  return `Task ${task.taskId} (family ${task.family}).\n\nPublic input (truncated from ${String(totalBytes)} bytes; read public/task.json for the full public input):\n${preview}\n...`;
+  return truncated
+    ? `Task ${task.taskId} (family ${task.family}).\n\nPublic input (truncated from ${String(totalBytes)} bytes; read public/task.json for the full public input):\n${preview}\n...`
+    : `Task ${task.taskId} (family ${task.family}).\n\nPublic input:\n${body}`;
 }
 
-export function seededDigests(publicInput: JsonValue): Readonly<Record<string, string>> {
-  const entries = [...taskFiles(publicInput)]
-    .filter(([path]) => !isReservedWorkspacePath(path))
-    .map(([path, bytes]) => [path, sha256(bytes)] as const);
-  return Object.fromEntries(entries);
-}
+export const seededDigests = (
+  publicInput: JsonValue,
+  resources: readonly PublicResource[] = [],
+  workspace = false,
+): Readonly<Record<string, string>> => ({
+  ...Object.fromEntries(
+    [...taskFiles(publicInput)]
+      .filter(([path]) => workspace || !isReservedWorkspacePath(path))
+      .map(([path, bytes]) => [seededPath(path), sha256(bytes)] as const),
+  ),
+  ...(workspace
+    ? { [INSTRUCTION_FILE]: sha256(Buffer.from(workspaceInstruction(publicInput, resources), "utf8")) }
+    : {}),
+});
 
 export function seedHome(
   home: string,
   task: PublicTask,
   resources: readonly PublicResource[],
-  answerFormat: JsonValue,
-): Pick<Told, "resources" | "files"> {
-  const root = join(home, "public");
-  mkdirSync(join(root, "resources"), { recursive: true });
-  writeFileSync(join(root, "task.json"), `${capturedJsonStringify(publicView(task), null, 2)}\n`, "utf8");
-  writeFileSync(join(home, ANSWER_FORMAT_FILE), `${capturedJsonStringify(answerFormat, null, 2)}\n`, "utf8");
-  const used = new Set<string>();
-  for (const resource of resources) {
-    const base = resource.name.replaceAll(/[^A-Za-z0-9._-]+/g, "-").replaceAll(/^-+|-+$/g, "") || "resource";
-    let name = base;
-    for (let n = 2; used.has(name); n++) name = `${base}-${String(n)}`;
-    used.add(name);
-    writeFileSync(
-      join(root, "resources", `${name}.json`),
-      `${capturedJsonStringify(resource, null, 2)}\n`,
-      "utf8",
-    );
-  }
+  answerFormat: JsonValue | undefined,
+): Pick<SolvePromptContext, "resources" | "files"> {
   const files = taskFiles(task.publicInput);
   for (const [path, bytes] of files) {
     const target = join(home, seededPath(path));
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, bytes);
+  }
+  if (answerFormat === undefined) {
+    writeFileSync(join(home, INSTRUCTION_FILE), workspaceInstruction(task.publicInput, resources), "utf8");
+    return { resources: resources.length, files: files.size };
+  }
+  const writeJson = (path: string, value: JsonValue) => writeFileSync(path, `${jsonText(value)}\n`, "utf8");
+  const root = join(home, "public");
+  mkdirSync(join(root, "resources"), { recursive: true });
+  writeJson(join(root, "task.json"), { ...publicView(task) });
+  writeJson(join(home, ANSWER_FORMAT_FILE), answerFormat);
+  const used = new Set<string>();
+  for (const resource of resources) {
+    const base =
+      resource.name.replaceAll(/[^A-Za-z0-9._-]+/gu, "-").replaceAll(/^-+|-+$/gu, "") || "resource";
+    let name = base;
+    for (let n = 2; used.has(name); n++) name = `${base}-${String(n)}`;
+    used.add(name);
+    writeJson(join(root, "resources", `${name}.json`), { ...resource });
   }
   return { resources: resources.length, files: files.size };
 }

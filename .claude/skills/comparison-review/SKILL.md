@@ -41,6 +41,14 @@ For comparisons **across whole campaigns**, replace the sealed split with a chan
 
 External transfer uses native `runs bench` (`bareSolver` vs `builtSolver`). When an operator explicitly authorises a cross-solver test on a campaign's own held-out tasks (e.g. a cheaper solver inside a built harness vs a stronger bare solver), seed the campaign (`bun run runs seed`), import harnesses (`tools/campaign/import.ts`), interleave solves symmetrically across systems under identical task draws and limits, adjudicate all rejections with the operator-named Referee, and score via `scored` / `isSignificant` (excluding cost) with an A/A half-split whenever `--solves >= 2`. Trash throwaway trial dirs afterward.
 
-## Related skills
+## When to combine or hand off
 
-- [comparison-reading](../comparison-reading/SKILL.md) · [whole-run-investigation](../whole-run-investigation/SKILL.md) · [promotion-tuner](../promotion-tuner/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md) · [oracle-handover](../oracle-handover/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Fast mid-run pulse or harness-size comparison before launching a sealed review | [campaign-checkup](../campaign-checkup/SKILL.md) (`table.ts --rows harnesses,recent`) |
+| Computing exact power, A/A noise, or unseen post-promotion `after` splits | [comparison-reading](../comparison-reading/SKILL.md) (`starter-reads.ts`, `reading.ts --zone`) |
+| Checking whether an external/cross-arm pattern recurs across archived campaigns | [promotion-tuner](../promotion-tuner/SKILL.md) (`replay.ts`, `trend.ts --bench`) |
+| Running a full 6-lane internal log audit alongside an external review | [whole-run-investigation](../whole-run-investigation/SKILL.md) (`wri regressions`) |
+| Inspecting saved harness diffs or seat-side walls behind a shape card | [design-and-seats](../design-and-seats/SKILL.md) (`harness-versions.ts --blind --diff`) |
+| Packaging a blinded second-opinion brief for an external analyst | [oracle-handover](../oracle-handover/SKILL.md) (`document.ts`, `grab-traces.ts`) |
+| Turning surviving shape cards into an ablation prediction & overhaul | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |

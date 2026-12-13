@@ -13,14 +13,12 @@ import {
   noGraderVerdicts,
   noLeakPaths,
   treeHasNoGraderVerdicts,
-  type Candidate,
-  type Evidence,
-  type RunView,
 } from "./context.ts";
-import { hasExperience, type Experience, type Library } from "./library.ts";
-import { prompt, type Job, type Sections } from "./prompts.ts";
+import type { Candidate, Evidence, RunView } from "./context.ts";
+import { type Experience, hasExperience, type Library } from "./library.ts";
+import { type Job, prompt, type Sections } from "./prompts.ts";
 import { pyDumps, pySlice, pyStrip, splitLines, walkFiles } from "./py.ts";
-import { autotrigger, changedFrom, readTree, validate, writeTree, type Tree } from "./tree.ts";
+import { autotrigger, changedFrom, readTree, type Tree, validate, writeTree } from "./tree.ts";
 
 interface Call {
   readonly mission: string;

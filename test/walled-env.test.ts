@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import type { ExecutionEnv, Result, FileError } from "@earendil-works/pi-durable/env";
+import type { ExecutionEnv, FileError, Result } from "@earendil-works/pi-durable/env";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -11,9 +12,9 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
-import { type CommandSandbox, solveDirs, sandboxBase } from "../src/tools/command.ts";
-import { walledEnv } from "../src/tools/env.ts";
+import { dirname, join } from "../src/meta/path.ts";
+import { type CommandSandbox, sandboxBase, solveDirs } from "../src/tools/command.ts";
+import { sandboxedEnv } from "../src/tools/env.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
@@ -24,6 +25,7 @@ async function withSeat(run: (env: ExecutionEnv, wall: CommandSandbox, canary: s
   const repoRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-env-repo-")));
   const canary = join(repoRoot, "canary.txt");
   writeFileSync(canary, SECRET);
+  mkdirSync(join(repoRoot, "secret-dir"));
   const dirs = solveDirs(`env-test-${crypto.randomUUID()}`);
   const release = await claimRoot(dirs.root);
   let env: ExecutionEnv | undefined;
@@ -35,7 +37,7 @@ async function withSeat(run: (env: ExecutionEnv, wall: CommandSandbox, canary: s
       toolTree: null,
       limits: { shellDefaultSeconds: 1, shellMaxSeconds: 2 },
     };
-    env = walledEnv(wall);
+    env = sandboxedEnv(wall);
     await run(env, wall, canary);
   } finally {
     await env?.cleanup(context);
@@ -94,9 +96,11 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect((await env.appendFile(canary, "escape", context)).ok).toBe(false);
       expect((await env.truncateFile(canary, 0, context)).ok).toBe(false);
       expect((await env.flushFile(canary, context)).ok).toBe(false);
+      expect((await env.flushDir(join(dirname(canary), "secret-dir"), context)).ok).toBe(false);
+      expect((await env.flushDir(canary, context)).ok).toBe(false);
       expect((await env.remove(canary, undefined, context)).ok).toBe(false);
       expect((await env.createDir(outside, undefined, context)).ok).toBe(false);
-      expect((await env.writeFile(join(wall.dirs.kept, "escape"), "escape", context)).ok).toBe(false);
+      expect((await env.writeFile(join(wall.dirs.staged, "escape"), "escape", context)).ok).toBe(false);
       value(await env.writeFile("own", "safe", context));
       expect((await env.renameFile("own", outside, context)).ok).toBe(false);
       symlinkSync(canary, join(wall.dirs.home, "link"));
@@ -106,6 +110,10 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect(existsSync(outside)).toBe(false);
 
       value(await env.createDir("work", undefined, context));
+      value(await env.flushDir("work", context));
+      const notDir = await env.flushDir("own", context);
+      expect(notDir.ok).toBe(false);
+      if (!notDir.ok) expect(notDir.error.code).toBe("not_directory");
       const output = { stdout: "", stderr: "" };
       const shell = await env.exec(
         ["/bin/sh", "-c", String.raw`printf "%s\n" "$PWD" "$NOTE"; printf error >&2`],
@@ -124,7 +132,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect(output.stdout).toContain(join(wall.dirs.home, "work"));
       expect(output.stdout).toContain("literal $(touch escaped)");
       expect(output.stderr).toBe("error");
-      const spillPath = shell.value.spillPath;
+      const { spillPath } = shell.value;
       expect(spillPath).toBeDefined();
       if (spillPath === undefined) throw new Error("Missing spill file");
       expect(value(await env.readTextFile(spillPath, context))).toContain("literal $(touch escaped)");
@@ -145,7 +153,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       expect(shell.ok).toBe(false);
       if (shell.ok) return;
       expect(shell.error.code).toBe("timeout");
-      const spillPath = shell.error.spillPath;
+      const { spillPath } = shell.error;
       if (spillPath === undefined) throw new Error("The timeout lost its spill file");
       expect(value(await env.readTextFile(spillPath, context))).toContain("before the end");
     });
@@ -214,11 +222,12 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
         `echo x >> "${countFile}"\necho "noisy env stderr" >&2\nexport ANA_ONCE_MARKER=ok\n`,
         context,
       );
-      const env = walledEnv({ ...wall, toolTree });
+      await _env.writeFile("harness/.toolchain/docs/guide.md", "DOC-SEAM-OK\n", context);
+      const env = sandboxedEnv({ ...wall, toolTree });
       try {
         let output = "";
         const result = await env.exec(
-          `echo "noisy cmd stderr" >&2; printf '%s' "$ANA_ONCE_MARKER"`,
+          `echo "noisy cmd stderr" >&2; printf '%s:%s' "$ANA_ONCE_MARKER" "$(cat "$ANA_HARNESS_DOCS/guide.md")"`,
           {
             onOutput: (text) => {
               output += text;
@@ -229,7 +238,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
         expect(result.ok).toBe(true);
         if (!result.ok) return;
         expect(result.value.exitCode).toBe(0);
-        expect(output).toContain("ok");
+        expect(output).toContain("ok:DOC-SEAM-OK");
         expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(1);
       } finally {
         await env.cleanup(context);

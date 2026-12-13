@@ -1,11 +1,6 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import {
-  createAssistantMessageEventStream,
-  type FauxResponseStep,
-  fauxAssistantMessage,
-  fauxToolCall,
-} from "@earendil-works/pi-ai";
-import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
+import { createAssistantMessageEventStream, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { type Ask, examine } from "../src/examiner/session.ts";
@@ -27,7 +22,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import {
   bash,
@@ -38,17 +33,18 @@ import {
   finish,
   instance,
   invoke,
-  toolOf,
   KIND,
   MODES,
   NOTE,
-  PUT,
   propose,
+  PUT,
   REPO,
-  SOUND,
   seat,
+  SOUND,
   sweep,
+  toolOf,
   WALL,
+  withFirstTurnCompaction,
 } from "./helpers/examiner-seat.ts";
 import { containing, present } from "./helpers/matchers.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
@@ -71,7 +67,8 @@ const ENTERS = {
 const TOOL_USE = { stopReason: "toolUse" } as const;
 const verify: Verifier = async (_task, answer) =>
   asRecord(answer)?.answer === "42" ? { kind: "pass" } : { kind: "fail", blocking: ["check-product"] };
-const tried = (base: number, answer: JsonValue = GOOD, hidden: JsonValue = { seed: 1 }) =>
+const DEFAULT_HIDDEN: JsonValue = { seed: 1 };
+const tried = (base: number, answer: JsonValue = GOOD, hidden: JsonValue = DEFAULT_HIDDEN) =>
   call("try_answer", { family: "fixture", public_input: { base }, hidden, answer });
 
 setDefaultTimeout(120_000);
@@ -89,7 +86,7 @@ function billing(models: ReturnType<ReturnType<typeof seat>["request"]["models"]
           continue;
         }
         const output = Math.ceil((cost * 1_000_000) / asked[0].cost.output);
-        const usage = event.message.usage;
+        const { usage } = event.message;
         streamed.push({
           ...event,
           message: {
@@ -254,7 +251,7 @@ describe("a session of any mode", () => {
       expect(existsSync(examinerDirs(s.log, s.request.id).host)).toBe(false);
       const told = s.sent[0] ?? "";
       expect(told).toContain("but no repository or private data");
-      expect(told).toMatch(/It has (no )?network access: a package index (was|could not be) reached/);
+      expect(told).toMatch(/It has (?:no )?network access: a package index (?:was|could not be) reached/u);
       expect(told).toContain(`${ENTERS[mode]}.`);
     }
   });
@@ -463,7 +460,7 @@ describe("a session that drafts an exam", () => {
 
 function admissionSaid(text: JsonValue | undefined): (string | number | null)[][] {
   return (isString(text) ? text : "").split("\n").flatMap((line) => {
-    const said = /^(\S+): (held out|refused)(?:.*? validly in (\d+) of)?/.exec(line);
+    const said = /^(\S+): (held out|refused)(?:.*? validly in (\d+) of)?/u.exec(line);
     if (said === null) {
       return line === "" ||
         line.endsWith("put to the gate in this session.") ||
@@ -589,7 +586,7 @@ describe("a session that writes tasks", () => {
     ]) {
       expect(opening).not.toContain(unsaid);
     }
-    expect(opening.replaceAll(/"timestamp":\d+/g, "")).not.toContain("24");
+    expect(opening.replaceAll(/"timestamp":\d+/gu, "")).not.toContain("24");
     expect(s.sent[1]).toContain("You have not called finish. Propose further tasks, or call finish.");
     expect(s.of("exam.started")).toMatchObject([
       {
@@ -799,6 +796,38 @@ describe("a session that writes tasks", () => {
       ["x-1-003", "held out", null],
     ]);
     expect(examined.held).toEqual([s.versionOf("x-1-003", 2)]);
+  });
+
+  it("refuses tasks proposed into any family previously released for practice and warns in try_answer", async () => {
+    const s = seat("write", [
+      call("try_answer", {
+        family: "closed-fam",
+        public_input: { base: 2 },
+        hidden: { seed: 1 },
+        answer: GOOD,
+      }),
+      call(PROPOSE, {
+        tasks: [
+          { family: "closed-fam", public_input: { base: 2 }, hidden: { seed: 1 } },
+          { family: "fresh-fam", public_input: { base: 3 }, hidden: { seed: 1 } },
+        ],
+      }),
+      finish,
+      finish,
+    ]);
+    append(s.log, PROPOSED, {
+      version: "v-prac",
+      taskId: "t-prac",
+      task: { taskId: "t-prac", family: "closed-fam", publicInput: {}, hidden: null },
+    });
+    append(s.log, TASK_ADMISSION, { version: "v-prac", gate: 1, outcome: "passed" });
+    append(s.log, "task.state", { version: "v-prac", state: "released" });
+    append(s.log, "task.state", { version: "v-prac", state: "disputed" });
+    const examined = await examine({ ...s.request, verify });
+    expect(s.of(CALLED)[0]?.text).toContain('family "closed-fam" was already released for practice');
+    expect(s.of(CALLED)[1]?.text).toContain('refused: family "closed-fam" was already released for practice');
+    expect(examined.refused).toHaveLength(1);
+    expect(examined.held).toHaveLength(1);
   });
 
   it("writes a draft of this session into tasks/ once the gate has read it", async () => {
@@ -1026,13 +1055,19 @@ describe("a session that writes tasks", () => {
       append(log, "task.state", { version, state: "held" });
     };
     const sameEpoch = seat("write", [
-      call("retire_tasks", { tasks: ["t-prev"], reason: "no headroom" }),
+      call("retire_tasks", { tasks: ["t-prev", "t-prev2"], reason: "no headroom" }),
       propose(1),
       propose(2),
+      propose(3),
       finish,
     ]);
     seedTask(sameEpoch.log, "v-prev", "t-prev");
-    const replaced = await examine({ ...sameEpoch.request, wanted: 1 });
+    seedTask(sameEpoch.log, "v-prev2", "t-prev2");
+    const replaced = await examine({
+      ...sameEpoch.request,
+      wanted: 1,
+      limits: { ...sameEpoch.request.limits, puts: 2 },
+    });
     expect(replaced.ended).toBe("supplied");
     expect(replaced.held).toHaveLength(2);
 
@@ -1077,18 +1112,35 @@ describe("one Examiner conversation across the host's asks", () => {
     ]);
     expect(s.of("exam.finished").map((ended) => "reportedCost" in ended)).toEqual([true, true]);
     expect(s.of("exam.turn").map(({ session }) => session)).toEqual(["x-1", "x-1", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ session }) => session)).toEqual(["x-1", "x-1", "x-2", "x-2"]);
-    expect(s.of(CALLED).map(({ ms }) => ms === null)).toEqual([false, true, false, false]);
+    expect(s.of(CALLED).map(({ session, tool }) => [session, tool])).toEqual([
+      ["x-1", PROPOSE],
+      ["x-1", "finish"],
+      ["x-2", "steer"],
+      ["x-2", PROPOSE],
+      ["x-2", "finish"],
+    ]);
+    expect(
+      s
+        .of(CALLED)
+        .filter(({ tool }) => tool !== "steer")
+        .every(({ ms }) => isNumber(ms) && ms >= 0),
+    ).toBe(true);
+    const events = read(s.log);
+    for (const id of ["x-1", "x-2"]) {
+      const finishedAt = events.findIndex((e) => e.kind === EXAM_FINISHED && e.data.session === id);
+      const lastCallAt = events.findLastIndex((e) => e.kind === CALLED && e.data.session === id);
+      expect(lastCallAt).toBeLessThan(finishedAt);
+    }
     expect(s.of("task.proposed").map(({ taskId }) => taskId)).toEqual(["x-1-001", "x-2-001"]);
     const [opening = "", , woken = ""] = s.sent;
-    const called = s.of(CALLED)[1]?.text;
+    const called = s.of(CALLED).find(({ tool }) => tool === "steer")?.text;
     const told = isString(called) ? called : "";
     expect(told).toContain("The host asks for more tasks");
     expect(woken).toContain(JSON.stringify(told.split("\n\n").at(-1)).slice(1, -1));
     expect(opening).toContain("## Frozen Contract");
     expect(woken).toContain("## Frozen Contract");
     expect(told).toContain("The reference harness was promoted on the step of comparison c-1");
-    expect(told).toContain("This is a new ask. No comparison reported since the last ask.");
+    expect(told).toContain("New request. No comparison has reported since the previous request.");
     for (const unsaid of ["17", "harder", "wanted"]) expect(told).not.toContain(unsaid);
   });
 
@@ -1200,36 +1252,7 @@ describe("one Examiner conversation across the host's asks", () => {
       { stopReason: "toolUse" },
     );
     const s = seat("write", [propose(2), propose(5), propose(3), multiFinishThenTrailing, finish]);
-    const baseModels = s.request.models();
-    // SAFETY: the inherited instance supplies every method; streamSimple alone attaches compaction diagnostics on turn 1.
-    const compactedModels = Object.create(baseModels) as typeof baseModels;
-    let firstTurn = true;
-    compactedModels.streamSimple = (...asked: Parameters<typeof baseModels.streamSimple>) => {
-      const streamed = createAssistantMessageEventStream();
-      (async () => {
-        for await (const event of baseModels.streamSimple(...asked)) {
-          if (event.type === "done" && firstTurn) {
-            firstTurn = false;
-            streamed.push({
-              ...event,
-              message: {
-                ...event.message,
-                diagnostics: [
-                  {
-                    type: CLAUDE_COMPACTED,
-                    timestamp: Date.now(),
-                    details: { tokensBefore: 1000, seconds: 1 },
-                  },
-                ],
-              },
-            });
-          } else {
-            streamed.push(event);
-          }
-        }
-      })().catch(() => undefined);
-      return streamed;
-    };
+    const compactedModels = withFirstTurnCompaction(s.request.models());
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 2, models: () => compactedModels }];
     await examine({
       ...s.request,
@@ -1244,7 +1267,34 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(texts[0]).toContain("- x-1-001 (fixture)");
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
-    expect(texts[4]).toContain("The previous ask ended and the host moved to a new ask");
+    expect(texts[4]).toContain("The previous ask ended; any further work waits for the next ask.");
+
+    const keep = join(dirname(s.log), "examiner-home");
+    const outsideDir = join(dirname(s.log), "outside-tasks");
+    mkdirSync(keep, { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+    symlinkSync(outsideDir, join(keep, "tasks"));
+    const draftJson = JSON.stringify({ tasks: [instance(2)] });
+    const withHome = seat("write", [
+      bash(`cat <<'EOF' > tasks/pending.json\n${draftJson}\nEOF`),
+      fauxAssistantMessage([fauxToolCall(PROPOSE, { from_file: "tasks/pending.json" })], {
+        stopReason: "toolUse",
+      }),
+      finish,
+    ]);
+    const homeCompacted = withFirstTurnCompaction(withHome.request.models());
+    const homeExamined = await examine(
+      { ...withHome.request, id: "x-compact", wanted: 2, models: () => homeCompacted },
+      { ...WALL, keep },
+    );
+    expect(homeExamined.held).toHaveLength(1);
+    expect(readdirSync(outsideDir)).toEqual([]);
+    expect(existsSync(join(keep, "tasks", "pending.json"))).toBe(true);
+    const homeTexts = withHome.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
+    expect(homeTexts[0]).toContain(cue);
+    expect(homeTexts[0]).toContain("## Frozen Contract");
+    expect(homeTexts[1]).toContain("held out.");
+    expect(readFileSync(join(keep, "opening.md"), "utf8")).toContain("## Frozen Contract");
   });
 
   it("skips trailing calls in a multi-tool turn when rest closes the conversation", async () => {
@@ -1256,12 +1306,21 @@ describe("one Examiner conversation across the host's asks", () => {
     const examined = await examine({
       ...s.request,
       wanted: 1,
-      rest: async () => null,
+      rest: async () => {
+        await Bun.sleep(80);
+        return null;
+      },
     });
     expect(examined.ended).toBe("supplied");
     expect(examined.held).toHaveLength(1);
     const texts = s.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
-    expect(texts[2]).toContain("The previous ask ended and the session is closing.");
+    expect(texts[2]).toContain("The previous ask ended; any further work waits for the next ask.");
+    const events = read(s.log);
+    const finishedAt = events.findIndex((e) => e.kind === EXAM_FINISHED && e.data.session === "x-1");
+    const lastCallAt = events.findLastIndex((e) => e.kind === CALLED && e.data.session === "x-1");
+    expect(lastCallAt).toBeLessThan(finishedAt);
+    const finishCall = s.of(CALLED).find(({ tool }) => tool === "finish");
+    expect(isNumber(finishCall?.ms) && finishCall.ms < 60).toBe(true);
   });
 
   it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes read_opening on hold and retire", async () => {

@@ -129,24 +129,21 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     const remoteCodex =
       'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "--host", "runner", "--model", "gpt"]);';
     const missingHome = join(codexFixture.root, "no-codex-home");
-    const [missingLocalDry, missingRemoteDry, unknownRemoteDry, codexCli, removedFlag] = await Promise.all([
-      codexFixture.runAsync(localCodex, {
-        CLAUDE_CODE_OAUTH_TOKEN: "fixture",
-        CODEX_HOME: missingHome,
-      }),
-      codexFixture.runAsync(remoteCodex, {
-        FAKE_EXECUTE: "1",
-        FAKE_RUN_CLI: "1",
-        CODEX_HOME: missingHome,
-      }),
-      codexFixture.runAsync(remoteCodex),
-      codexFixture.runScriptAsync("tools/runs/cli.ts", ["active", "--here", "--codex"], {
-        CODEX_HOME: missingHome,
-      }),
-      codexFixture.runAsync(
-        'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "--host", "runner", "--", "--admit-judge"]);',
-      ),
-    ]);
+    const agyEnv = { ANA_ANTIGRAVITY_CLI: join(codexFixture.root, "no-agy-bin") };
+    const [missingLocalDry, missingRemoteDry, unknownRemoteDry, codexCli, removedFlag, agyDry, agyCli] =
+      await Promise.all([
+        codexFixture.runAsync(localCodex, { CLAUDE_CODE_OAUTH_TOKEN: "fixture", CODEX_HOME: missingHome }),
+        codexFixture.runAsync(remoteCodex, { FAKE_EXECUTE: "1", FAKE_RUN_CLI: "1", CODEX_HOME: missingHome }),
+        codexFixture.runAsync(remoteCodex),
+        codexFixture.runScriptAsync("tools/runs/cli.ts", ["active", "--here", "--codex"], {
+          CODEX_HOME: missingHome,
+        }),
+        codexFixture.runAsync(
+          'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "--host", "runner", "--", "--admit-judge"]);',
+        ),
+        codexFixture.runAsync(localCodex.replace("opus,opus,gpt,opus", "agy"), agyEnv),
+        codexFixture.runScriptAsync("tools/runs/cli.ts", ["active", "--here", "--antigravity"], agyEnv),
+      ]);
     expect(missingLocalDry.code).toBe(1);
     expect(missingLocalDry.err).toContain("Codex login on this host is missing");
     expect(missingLocalDry.out).not.toContain("nothing is done without --yes");
@@ -162,6 +159,8 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     expect(codexCli.out.trim()).toBe('"missing"');
     expect(removedFlag.code).toBe(1);
     expect(removedFlag.err).toContain("--admit-judge was removed");
+    expect([agyDry.code, agyCli.code, agyCli.out.trim()]).toEqual([1, 0, '"missing"']);
+    expect(agyDry.err).toContain("Antigravity CLI on this host is missing");
   });
 
   it("restricts automatic placement to ANA_RUN_HOSTS while defaulting to all and letting --host override", async () => {
@@ -194,28 +193,33 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     expect(empty.err).toContain('ANA_RUN_HOSTS takes "all" or configured host names');
   });
 
-  it("seats the standard gpt alias on gpt-6.2-sol with xxhh effort", async () => {
+  it("seats the standard gpt and astra aliases on gpt-6.2-sol and gpt-6.3-astra with hhmm effort", async () => {
     const { seats } = await import("../tools/runs/fresh.ts");
-    expect(seats("gpt", undefined)).toEqual({
-      label: "gpt",
-      seated: [
-        "--builder",
-        "openai-codex/gpt-6.2-sol",
-        "--builder-effort",
-        "xhigh",
-        "--examiner",
-        "openai-codex/gpt-6.2-sol",
-        "--examiner-effort",
-        "xhigh",
-        "--reviewer",
-        "openai-codex/gpt-6.2-sol",
-        "--reviewer-effort",
-        "high",
-        "--solver",
-        "openai-codex/gpt-6.2-sol",
-        "--solver-effort",
-        "high",
-      ],
-    });
+    for (const [alias, id] of [
+      ["gpt", "openai-codex/gpt-6.2-sol"],
+      ["astra", "openai-codex/gpt-6.3-astra"],
+    ] as const) {
+      expect(seats(alias, undefined)).toEqual({
+        label: alias,
+        seated: [
+          "--builder",
+          id,
+          "--builder-effort",
+          "high",
+          "--examiner",
+          id,
+          "--examiner-effort",
+          "high",
+          "--reviewer",
+          id,
+          "--reviewer-effort",
+          "medium",
+          "--solver",
+          id,
+          "--solver-effort",
+          "medium",
+        ],
+      });
+    }
   });
 });

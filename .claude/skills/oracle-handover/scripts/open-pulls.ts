@@ -64,7 +64,7 @@ function zipped(dir: string, maxBytes: number) {
   return { out, bytes, files: files.length };
 }
 
-export function bundle(dir: string, maxBytes: number) {
+export function bundle(dir: string, maxBytes: number): { out: string; bytes: number; files: number } {
   if (!existsSync(join(dir, "REVIEW.md"))) {
     throw new CommandFailure(`${dir} holds no REVIEW.md: the task document goes at the root`);
   }

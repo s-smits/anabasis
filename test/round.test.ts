@@ -1,15 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import {
-  createModels,
-  fauxAssistantMessage,
-  type FauxResponseStep,
-  fauxProvider,
-  fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
+  compared as compareLog,
   fixedIn,
   judgingLeft,
+  NO_LABELS,
   overlapOf,
   passesIn,
   predicted,
@@ -17,27 +14,14 @@ import {
   toLabel,
 } from "../src/campaign/comparison.ts";
 import type { PassLabel } from "../src/audit/agreement.ts";
-import {
-  type CheckpointRequest,
-  checkpoint,
-  type Judging,
-  frontierOverlap,
-  OVERLAP_LIMIT,
-  refuseTerms,
-  scoredSet,
-} from "../src/campaign/round.ts";
+import { checkpoint, frontierOverlap, OVERLAP_LIMIT, refuseTerms, scoredSet } from "../src/campaign/round.ts";
+import type { CheckpointRequest, Judging } from "../src/campaign/round.ts";
 import { settleReading } from "../src/campaign/settle.ts";
-import {
-  type BuildRequest,
-  type Built,
-  type Practised,
-  session,
-  sessionOnce,
-  spent,
-} from "../src/builder/session.ts";
+import { session, sessionOnce, spent } from "../src/builder/session.ts";
+import type { BuildRequest, Built, Practised } from "../src/builder/session.ts";
 import type { Bench } from "../src/builder/tools.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
-import { draw, informative, pairsOf } from "../src/kernel/compare.ts";
+import { draw, informative, pairArms } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { Refused, stopRule } from "../src/campaign/admission.ts";
@@ -76,7 +60,7 @@ interface Used {
 }
 type Table = (version: string, side: Side, nth: number, digest: string) => Ending | Used;
 
-const FIXTURE = new URL("fixtures/harness-min", import.meta.url).pathname;
+const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const CONTRACT: Contract = {
   answerFormat: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
   conventions: "",
@@ -314,7 +298,9 @@ async function compared(table: Table, more: Partial<CheckpointRequest> = {}) {
   return { s, report: await checkpoint(s.paired("g0", more)) };
 }
 
-const passedPackageCheck = (version: string) => ({ version, gate: 1, outcome: "passed" });
+function passedPackageCheck(version: string) {
+  return { version, gate: 1, outcome: "passed" };
+}
 
 const stoppedAtFirst = (asked: readonly { readonly version: string }[]) => {
   const last = asked.at(-1)?.version;
@@ -344,7 +330,7 @@ function countedStarts(request: CheckpointRequest, task: string) {
 
 function expectMirrored(request: CheckpointRequest) {
   const events = read(request.log);
-  const { pairs, short } = pairsOf(
+  const { pairs, short } = pairArms(
     events,
     request.tasks,
     {
@@ -458,8 +444,13 @@ describe("a task's ordered solves", () => {
         expectMirrored(request);
       } else {
         expect(report.short).toEqual([first]);
-        expect(calls).toBe(3);
-        expect(countedStarts(request, first).map(({ under }) => under.harness)).toEqual([s.old]);
+        expect(calls).toBe(6);
+        expect(countedStarts(request, first).map(({ under }) => under.harness)).toEqual([
+          s.old,
+          s.old,
+          s.old,
+          s.old,
+        ]);
       }
     },
   );
@@ -544,10 +535,83 @@ describe("a task's ordered solves", () => {
     const request = s.compare("g-continue", { solves: 4 });
     await expect(checkpoint(request)).rejects.toThrow(STOPS);
     expect(countedStarts(request, first).map(({ under }) => under.harness)).toEqual([s.old]);
-    expect(calls).toBe(stop === "throw" ? 2 : 3);
+    expect(calls).toBe(stop === "throw" ? 2 : 5);
     stopping = false;
     expect(await checkpoint(request)).toMatchObject({ short: [] });
     expectMirrored(request);
+  });
+
+  it("never fills missing candidate solves out of mirrored order on screen expansion or resume after candidate exhaustion", async () => {
+    const s = await setup([], (version, side, nth) => {
+      if (version === "s1" && side === "fresh" && nth < 2) {
+        return { outcome: "non-result", kind: "provider", reason: "WebSocket closed 1000" };
+      }
+      return PASS;
+    });
+    const extra = ["s6", "s7", "s8", "s9"];
+    for (const version of extra) {
+      append(s.log, "task.proposed", { version, family: `fam-${version}` });
+      append(s.log, "task.gate", passedPackageCheck(version));
+    }
+    const allTasks = [...HELD, ...extra];
+    const screened = await checkpoint(s.paired("g-screen-mirror", { tasks: allTasks, screen: 4, solves: 2 }));
+    expect(screened.short).toContain("s1");
+    expect(screened.versions).not.toContain("s1");
+    expect(
+      countedStarts(s.paired("g-screen-mirror", { tasks: allTasks, solves: 2 }), "s1").map(
+        ({ under }) => under.harness,
+      ),
+    ).toEqual([s.old, s.old]);
+
+    let failOnce = true;
+    const resumed = await setup([], (version, side, nth) => {
+      if (version === "s1" && side === "fresh" && failOnce && nth < 2) {
+        return { outcome: "non-result", kind: "provider", reason: "WebSocket closed 1000" };
+      }
+      if (version === "s2" && failOnce) throw new Error(STOPS);
+      return PASS;
+    });
+    const req = resumed.paired("g-resume-mirror", { solves: 2 });
+    await expect(checkpoint(req)).rejects.toThrow(STOPS);
+    failOnce = false;
+    const after = await checkpoint(req);
+    expect(after.short).toContain("s1");
+    expect(after.versions).not.toContain("s1");
+    expect(countedStarts(req, "s1").map(({ under }) => under.harness)).toEqual([resumed.old, resumed.old]);
+
+    const extra12 = Array.from({ length: 8 }, (_, idx) => `m-${String(idx + 1)}`);
+    const tasks12 = [...HELD, ...extra12];
+    const wins6 = new Set(tasks12.slice(0, 6));
+    const stage2 = tasks12.slice(8);
+    for (const target of stage2) {
+      let seen = 0;
+      let resumedRun = false;
+      const s2 = await setup([], (version, side) => {
+        if (version === target && !resumedRun) {
+          seen += 1;
+          if (seen === 2) throw new Error(STOPS);
+        }
+        if (wins6.has(version)) return side === "old" ? LATE : PASS;
+        if (version === target) return side === "fresh" ? LATE : PASS;
+        return PASS;
+      });
+      for (const version of extra12) {
+        append(s2.log, "task.proposed", { version, family: `fam-${version}` });
+        append(s2.log, "task.gate", passedPackageCheck(version));
+      }
+      const s2Req = s2.paired(`g-s2-resume-${target}`, { tasks: tasks12, screen: 8, solves: 2, level: 0.02 });
+      await expect(checkpoint(s2Req)).rejects.toThrow(STOPS);
+      resumedRun = true;
+      const done = await checkpoint(s2Req);
+      expect(done.short).toEqual([]);
+      expect(done.reading).toBe(NO_STEP);
+      expect(done.scored).toMatchObject({ wins: 6, losses: 1, ties: 5 });
+      const order = countedStarts(s2Req, target).map(({ under }) => under.harness);
+      expect([
+        [s2.old, s2Req.fresh.digest, s2Req.fresh.digest, s2.old],
+        [s2Req.fresh.digest, s2.old, s2.old, s2Req.fresh.digest],
+      ]).toContainEqual(order);
+    }
   });
 });
 
@@ -624,6 +688,7 @@ describe("a round", () => {
         setting: s.request.setting,
         solves: 2,
         level: 0.1,
+        defects: 3,
         cap: null,
         tasks: HELD,
       },
@@ -690,10 +755,12 @@ describe("a round", () => {
       short: ["s4"],
       reading: NO_STEP,
     });
-    const ran = s.asked.flatMap(({ version }, at) => (version === "s4" ? [at] : []));
-    expect(ran).toHaveLength(2);
-    expect((ran.at(-1) ?? 0) - (ran[0] ?? 0)).toBe(1);
-    expect(s.asked.filter(({ version, side }) => version === "s4" && side === "fresh")).toHaveLength(2);
+    const freshAt = s.asked.flatMap(({ version, side }, at) =>
+      version === "s4" && side === "fresh" ? [at] : [],
+    );
+    expect(freshAt).toHaveLength(2);
+    expect((freshAt[1] ?? 0) - (freshAt[0] ?? 0)).toBe(1);
+    expect(s.asked.filter(({ version, side }) => version === "s4" && side === "old")).toHaveLength(2);
   });
 
   it("sets every rejection aside where no reviewer is seated, which reads not scored and is no test that found no gain, and reads it once a person has labelled them", async () => {
@@ -707,7 +774,7 @@ describe("a round", () => {
       reading: NOT_SCORED,
     });
     expect(s.asked).toHaveLength(16);
-    expect(s.of(COMPARISON_REPORTED)[0]).toMatchObject({ tasks: 4, reading: NOT_SCORED });
+    expect(s.of(COMPARISON_REPORTED)[0]).toMatchObject({ tasks: 4, reading: NOT_SCORED, reviewFaults: [] });
     expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
     const asked = toLabel(read(s.log), "b-1");
     expect(asked.aside).toHaveLength(8);
@@ -828,6 +895,7 @@ describe("a round", () => {
       scored: { wins: 2, losses: 0, ties: 2, p: 0.25, unsolved: 1 },
       objective,
       points: { validity: 0, objective: gained },
+      carried: { validity: [0, 0], code: [2, 0], judge: [0, 0] },
       reading: NO_STEP,
     });
     expect(s.of(COMPARISON_STARTED)[0]).toMatchObject({ objective });
@@ -932,7 +1000,7 @@ describe("a round", () => {
       }
       return await ruled(solve, version);
     };
-    const report = await checkpoint(s.paired("g0", { referee: reading }));
+    const report = await checkpoint(s.paired("g0", { auditor: reading }));
     expect(report).toMatchObject({
       scored: { wins: 2, losses: 0, p: 0.25 },
       counted: { wins: 3, losses: 0, p: 0.125 },
@@ -945,8 +1013,8 @@ describe("a round", () => {
     expect(taskSets(read(s.log)).held).toEqual([...HELD, "s5"]);
     expect(s.of(TASK_STATE).filter(({ state }) => state === "disputed")).toEqual([]);
     const disputed = s.asked.filter(({ version }) => version === "s2");
-    expect(disputed.at(-1)).toEqual({ version: "s2", side: "fresh" });
     expect(disputed.filter(({ side }) => side === "fresh")).toHaveLength(1);
+    expect(disputed.filter(({ side }) => side === "old")).toHaveLength(2);
     expect(refereed.filter((version) => version !== "s2").toSorted()).toEqual([
       "s1",
       "s1",
@@ -955,7 +1023,7 @@ describe("a round", () => {
       "s3",
       "s3",
     ]);
-    expect(refereed.filter((version) => version === "s2")).toHaveLength(disputed.length - 1);
+    expect(refereed.filter((version) => version === "s2")).toHaveLength(2);
     expect(s.of(COMPARISON_REPORTED)[0]?.reviewFaults).toHaveLength(2);
   });
 
@@ -965,7 +1033,7 @@ describe("a round", () => {
         ? { outcome: "non-result", kind: "check", reason: "check-9: threw" }
         : rejecting(version, side, nth, digest),
     );
-    const report = await checkpoint(s.paired("g0", { referee: referee(s.log, {}) }));
+    const report = await checkpoint(s.paired("g0", { auditor: referee(s.log, {}) }));
     expect(report).toMatchObject({ disputed: ["s2"], short: [] });
     expect(taskSets(read(s.log)).held).toEqual(["s1", "s3", "s4", "s5"]);
     expect(s.of(TASK_STATE).filter(({ state }) => state === "disputed")).toMatchObject([
@@ -988,18 +1056,23 @@ describe("a round", () => {
       asked.add(solve);
       return await silent(s.log)(solve);
     };
-    expect(await checkpoint(s.paired("g0", { referee: once }))).toMatchObject({
+    expect(await checkpoint(s.paired("g0", { auditor: once }))).toMatchObject({
       scored: { wins: 4, losses: 0 },
       aside: [],
       versions: HELD,
     });
     expect(asked.size).toBe(8);
     const t = await setup([], rejecting);
-    await expect(checkpoint(t.paired("g0", { referee: silent(t.log) }))).rejects.toThrow(
+    let heldBack: string | null = null;
+    const leaveOne = async (solve: string, version: string): Promise<AuditFinding> => {
+      heldBack ??= solve;
+      return solve === heldBack ? await silent(t.log)(solve) : await referee(t.log)(solve, version);
+    };
+    await expect(checkpoint(t.paired("g0", { auditor: leaveOne }))).rejects.toThrow(
       "put to the Referee again (the session limit is reached)",
     );
     expect(t.of(COMPARISON_REPORTED)).toEqual([]);
-    expect(await checkpoint(t.paired("g0", { referee: referee(t.log) }))).toMatchObject({
+    expect(await checkpoint(t.paired("g0", { auditor: referee(t.log) }))).toMatchObject({
       scored: { wins: 4, losses: 0 },
       aside: [],
     });
@@ -1011,7 +1084,7 @@ describe("a round", () => {
     let asked: ReturnType<typeof toLabel>;
     beforeAll(async () => {
       first = await setup([edit, finish], rejecting);
-      report = await first.built("b-1", { referee: referee(first.log, { s1: "check-defect" }) });
+      report = await first.built("b-1", { auditor: referee(first.log, { s1: "check-defect" }) });
       asked = toLabel(read(first.log), "b-1");
     });
     const ruledOn = async () => setup([again, finish], rejecting, first.log);
@@ -1170,7 +1243,7 @@ describe("a round", () => {
 
   it("draws every rejection ruled a true fail into the packet, where a label stands over it", async () => {
     const s = await setup([], rejecting);
-    const report = await checkpoint(s.paired("g0", { referee: referee(s.log) }));
+    const report = await checkpoint(s.paired("g0", { auditor: referee(s.log) }));
     expect(report).toMatchObject({ aside: [], scored: { wins: 4 } });
     expect(toLabel(read(s.log), "g0").aside).toEqual([]);
     const [one = ""] = toLabel(read(s.log), "g0").others;
@@ -1218,7 +1291,7 @@ describe("a round", () => {
       expect(s.of(COMPARISON_REPORTED)).toEqual([]);
       expect(stoppedAtFirst(s.asked)).toBe(true);
       expect(new Set(s.asked.map(({ version }) => version)).size).toBe(3);
-      expect(s.asked).toHaveLength(5);
+      expect(s.asked).toHaveLength(7);
     }
   });
 
@@ -1232,11 +1305,13 @@ describe("a round", () => {
     expect(s.of(COMPARISON_REPORTED)).toEqual([]);
     expect(await checkpoint(s.paired("g0"))).toMatchObject({ short: [expect.any(String)] });
     let calls = 0;
+    let limited = true;
     const back = await setup([], (version, side, nth, digest) => {
       calls += 1;
-      return calls > 12 && calls <= 14 ? LIMITED : step(version, side, nth, digest);
+      return calls > 12 && limited ? LIMITED : step(version, side, nth, digest);
     });
     await expect(checkpoint(back.paired("g0"))).rejects.toThrow("then wrote nothing");
+    limited = false;
     expect(await checkpoint(back.paired("g0"))).toMatchObject({ short: [], scored: { wins: 4, losses: 0 } });
   });
 
@@ -1349,7 +1424,7 @@ describe("a round", () => {
     const s = await setup([edit, finish], () => REJECTED);
     const ruled = { s1: "check-defect", s2: "check-defect", s3: "check-defect" } as const;
     const objective = { direction: "lower" } as const;
-    const report = await s.built("b-1", { referee: referee(s.log, ruled), defects: 1, objective });
+    const report = await s.built("b-1", { auditor: referee(s.log, ruled), defects: 1, objective });
     expect(report).toMatchObject({
       scored: null,
       aside: ["s1", "s2"],
@@ -1540,7 +1615,7 @@ describe("a session with no comparison after it", () => {
     const s = await setup([edit, practise, finish, again, finish], step);
     const { session: build, builder } = s.request;
     const first = await sessionOnce(build, builder);
-    const kept = first.kept;
+    const { kept } = first;
     if (kept === null) throw new Error("the first session left no harness");
     const second = await sessionOnce({ ...build, id: "b-2", parent: kept.dir }, builder);
     expect(second.kept?.digest).not.toBe(kept.digest);
@@ -1798,6 +1873,17 @@ describe("a judged comparison", () => {
     };
   };
   const pairs = (log: string) => read(log).filter(({ kind }) => kind === "referee.pair").length;
+  const splitPairs = (log: string) => {
+    const events = read(log);
+    const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness] as const));
+    let [cross, aa] = [0, 0];
+    for (const { kind, data } of events) {
+      if (kind !== "referee.pair" || !isString(data.solve) || !isString(data.old)) continue;
+      if (harnessOf.get(data.solve) === harnessOf.get(data.old)) aa += 1;
+      else cross += 1;
+    }
+    return { cross, aa };
+  };
 
   it("reads a step that the judge alone carries, holds its A/A at zero, and locks its terms", async () => {
     const all: Table = () => PASS;
@@ -1921,5 +2007,261 @@ describe("a judged comparison", () => {
     });
     expect(report.reading).toBe("step");
     expect(pairs(s.log)).toBe((HELD.length - 1) * 3 + 1);
+
+    const allSep = await setup([], (_version, side) => ({
+      ending: PASS,
+      objective: side === "old" ? 0.2 : 0.8,
+    }));
+    const sepReq = allSep.paired("g-tiebreak-none");
+    const sepReport = await checkpoint({
+      ...sepReq,
+      objective: { direction: "higher", scale: "unit" },
+      judge: { ...judging(allSep.log, sepReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
+    });
+    expect(sepReport.reading).toBe("step");
+    expect(splitPairs(allSep.log)).toEqual({ cross: 0, aa: HELD.length });
+    expect(sepReport.noise?.judging).toBe("measured");
+
+    const futile = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
+    }));
+    const futileReq = futile.paired("g-tiebreak-futile");
+    const futileReport = await checkpoint({
+      ...futileReq,
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(futile.log, futileReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(futileReport.reading).toBe(NO_STEP);
+    expect(splitPairs(futile.log)).toEqual({ cross: 0, aa: HELD.length });
+    expect(futileReport.noise?.judging).toBe("measured");
+    const stripped = read(futile.log).filter(
+      (ev) => ev.kind !== "referee.pair" && ev.kind !== "comparison.reported",
+    );
+    const fSpec = fixedIn(stripped, "g-tiebreak-futile");
+    expect(fSpec === null ? null : compareLog(stripped, fSpec, NO_LABELS).noise?.judging).toBe("omitted");
+
+    const starter = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.2 : 0.8) : 0.5,
+    }));
+    const stReq = starter.paired("g-tiebreak-starter");
+    const stReport = await checkpoint({
+      ...stReq,
+      old: stReq.fresh,
+      fresh: stReq.old,
+      starter: stReq.old,
+      objective: { direction: "higher", scale: "unit" },
+      judge: { ...judging(starter.log, stReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
+    });
+    expect(stReport.reading).toBe(NO_STEP);
+    expect(pairs(starter.log)).toBe((HELD.length - 2) * 2 + HELD.length);
+
+    const rejected = await setup([], (version, side) => {
+      if (version === HELD[0] && side === "fresh") return REJECTED;
+      if (version === HELD[1]) return { ending: PASS, objective: side === "old" ? 0.8 : 0.2 };
+      return { ending: PASS, objective: 0.5 };
+    });
+    const rejReq = rejected.paired("g-tiebreak-rejected");
+    const rejReport = await checkpoint({
+      ...rejReq,
+      auditor: referee(rejected.log),
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(rejected.log, rejReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(rejReport.reading).toBe(NO_STEP);
+    expect(rejReport.aside).toEqual([]);
+    expect(pairs(rejected.log)).toBe((HELD.length - 2) * 2 + HELD.length);
+  });
+
+  it("keeps Wilcoxon non-monotone tieBreak states, stage-1 screening, sign/step/partial fail-opens, and already-won comparisons sound", async () => {
+    const extra = ["s6", "s7", "s8", "s9"];
+    const nine = [...HELD, "s5", ...extra];
+    const addExtra = (logPath: string) => {
+      for (const version of extra) {
+        append(logPath, "task.proposed", { version, family: "f2" });
+        append(logPath, "task.gate", passedPackageCheck(version));
+      }
+    };
+
+    const nonMonotone = await setup([], (version, side, nth) => {
+      if (version === nine[0]) return { ending: PASS, objective: side === "old" ? 0.611 : 0.5 };
+      if (nine.slice(1, 6).includes(version)) {
+        return {
+          ending: PASS,
+          objective: side === "fresh" ? (nth === 0 ? 0.51 : 0.5) : nth === 0 ? 0.5 : 0.505,
+        };
+      }
+      return { ending: PASS, objective: 0.5 };
+    });
+    addExtra(nonMonotone.log);
+    const nmReq = nonMonotone.paired("g-tiebreak-nonmono");
+    const nmReport = await checkpoint({
+      ...nmReq,
+      tasks: nine,
+      solves: 4,
+      level: 0.05,
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(nonMonotone.log, nmReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(nmReport.reading).toBe(NO_STEP);
+    expect(pairs(nonMonotone.log)).toBe(3 * 4 + nine.length * 2);
+
+    const signFutile = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
+    }));
+    const sfReq = signFutile.paired("g-tiebreak-sign-futile");
+    const sfReport = await checkpoint({
+      ...sfReq,
+      test: "sign",
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(signFutile.log, sfReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(sfReport.reading).toBe(NO_STEP);
+    expect(splitPairs(signFutile.log)).toEqual({ cross: 0, aa: HELD.length });
+
+    const bigStep = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
+    }));
+    const bsReq = bigStep.paired("g-tiebreak-big-step");
+    const bsReport = await checkpoint({
+      ...bsReq,
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(bigStep.log, bsReq.fresh.digest),
+        weights: { code: 1, judge: 0, step: 0.005, tieBreak: true },
+      },
+    });
+    expect(bsReport.reading).toBe(NO_STEP);
+    expect(pairs(bigStep.log)).toBe((HELD.length - 2) * 2 + HELD.length);
+
+    const partial = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
+    }));
+    const pReq = partial.paired("g-tiebreak-partial");
+    const pStart = {
+      ...pReq,
+      objective: { direction: "higher" as const, scale: "unit" as const },
+      judge: {
+        ...judging(partial.log, pReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true as const },
+      },
+    };
+    await checkpoint(pStart);
+    expect(splitPairs(partial.log)).toEqual({ cross: 0, aa: HELD.length });
+    const task = HELD[2];
+    const pEvents = read(partial.log).filter((e) => e.kind !== "comparison.reported");
+    const pSolves = ranUnder(pEvents).filter(
+      (s) => s.start.comparison === "g-tiebreak-partial" && s.under.task === task,
+    );
+    const freshSolve = pSolves.find((s) => s.under.harness === pReq.fresh.digest)?.id;
+    const oldSolve = pSolves.find((s) => s.under.harness === pReq.old.digest)?.id;
+    const pFixed = fixedIn(pEvents, "g-tiebreak-partial");
+    if (pFixed === null || task === undefined || freshSolve === undefined || oldSolve === undefined) {
+      throw new Error("missing partial fixed spec");
+    }
+    expect(judgingLeft(pEvents, pFixed)).toEqual([]);
+    const withOneVote = [
+      ...pEvents,
+      {
+        at: pEvents[0]?.at ?? "2026-01-01T00:00:00Z",
+        kind: "referee.pair" as const,
+        data: {
+          comparison: "g-tiebreak-partial",
+          task,
+          solve: freshSolve,
+          old: oldSolve,
+          judge: 1,
+          holistic: 1,
+        },
+      },
+    ];
+    expect(judgingLeft(withOneVote, pFixed).length).toBeGreaterThan(0);
+
+    const screened = await setup([], (version, side) => {
+      if (nine.slice(0, 3).includes(version)) {
+        return { ending: PASS, objective: side === "old" ? 0.2 : 0.8 };
+      }
+      if (version === nine[3]) return { ending: PASS, objective: 0.5 };
+      return { ending: PASS, objective: side === "old" ? 0.8 : 0.2 };
+    });
+    addExtra(screened.log);
+    const scReq = screened.paired("g-tiebreak-screen");
+    const scReport = await checkpoint({
+      ...scReq,
+      tasks: nine,
+      screen: 4,
+      level: 0.0625,
+      objective: { direction: "higher", scale: "unit" },
+      judge: { ...judging(screened.log, scReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
+    });
+    expect(scReport.reading).toBe(NO_STEP);
+    expect(splitPairs(screened.log)).toEqual({ cross: 0, aa: nine.length });
+
+    const alreadyWon = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: version === nine[8] ? 0.5 : side === "old" ? 0.2 : 0.8,
+    }));
+    addExtra(alreadyWon.log);
+    const awReq = alreadyWon.paired("g-tiebreak-already-won");
+    const awReport = await checkpoint({
+      ...awReq,
+      tasks: nine,
+      level: 0.02,
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(alreadyWon.log, awReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(awReport.reading).toBe("step");
+    expect(splitPairs(alreadyWon.log)).toEqual({ cross: 0, aa: nine.length });
+
+    const twelveExtra = ["s6", "s7", "s8", "s9", "s10", "s11", "s12"];
+    const twelve = [...HELD, "s5", ...twelveExtra];
+    const adverseScreen = await setup([], (version, side, nth) => {
+      if (side === "fresh") return REJECTED;
+      if (version === twelve[7]) return { ending: PASS, objective: 0.5 };
+      const idx = twelve.indexOf(version);
+      const wantPass = idx % 2 === 0 ? nth === 1 : nth === 0;
+      return wantPass ? { ending: PASS, objective: 0.5 } : REJECTED;
+    });
+    for (const version of twelveExtra) {
+      append(adverseScreen.log, "task.proposed", { version, family: "f2" });
+      append(adverseScreen.log, "task.gate", passedPackageCheck(version));
+    }
+    const advReq = adverseScreen.paired("g-tiebreak-screen-stop");
+    const advReport = await checkpoint({
+      ...advReq,
+      tasks: twelve,
+      screen: 8,
+      level: 0.02,
+      auditor: referee(adverseScreen.log),
+      objective: { direction: "higher", scale: "unit" },
+      judge: {
+        ...judging(adverseScreen.log, advReq.fresh.digest),
+        weights: { code: 1, judge: 0, tieBreak: true },
+      },
+    });
+    expect(advReport.reading).toBe(NO_STEP);
+    expect(advReport.versions).toHaveLength(8);
+    expect(splitPairs(adverseScreen.log)).toEqual({ cross: 0, aa: 1 });
+    expect(advReport.noise?.judging).toBe("measured");
+    expect(advReport.noise?.p ?? 1).toBeLessThanOrEqual(0.02);
   });
 });

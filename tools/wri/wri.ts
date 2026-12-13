@@ -18,17 +18,16 @@ import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";
 import {
-  type Derived,
   derive,
+  type Derived,
   derivedLine,
   derivedMap,
   derivedOf,
   derivedText,
   folderOf,
   overviewText,
-  READERS,
   readerOutput,
-  readersFor,
+  READERS,
   sourceOf,
 } from "./derive.ts";
 import { grade } from "./drafted.ts";
@@ -94,7 +93,6 @@ const { values, positionals } = parseArgs({
     all: { type: "boolean" },
     verbose: { type: "boolean" },
     force: { type: "boolean" },
-    "no-embed": { type: "boolean" },
     snapshot: { type: "boolean" },
     window: { type: "string" },
     until: { type: "string" },
@@ -131,10 +129,10 @@ function needed(name: "log" | "out"): string {
 }
 
 async function derived(logs: readonly string[]): Promise<{ done: Derived[]; line: string }> {
-  const [root, readers] = [derivedOf(REPO), readersFor(values["no-embed"] === true)];
+  const root = derivedOf(REPO);
   const done: Derived[] = [];
   for (const log of logs) {
-    done.push(await derive(log, { root, repo: REPO, force: values.force === true, readers }));
+    done.push(await derive(log, { root, repo: REPO, force: values.force === true, readers: READERS }));
   }
   return { done, line: derivedLine(done, root) };
 }
@@ -210,10 +208,8 @@ function opened() {
     }
     return { name: nameOf(stored, logs), log, overview: overview(read(log), receipts(log)) };
   });
-  const shared = campaigns.reduce(
-    (t, { log }, i) => t.replaceAll(logs[i] ?? log, log),
-    readFileSync(join(out, SHARED), "utf8"),
-  );
+  let shared = readFileSync(join(out, SHARED), "utf8");
+  for (const [i, { log }] of campaigns.entries()) shared = shared.replaceAll(logs[i] ?? log, log);
   return { out, shared, campaigns };
 }
 
@@ -497,7 +493,7 @@ async function synthesis(): Promise<number> {
           ? readFileSync(regFile, "utf8").trim()
           : "No external benchmark store configured for these campaigns."),
       reports: reportIndex(reports, (l) => reportPath(inv.out, l), inv.campaigns, inv.shared, unframed),
-      sharedInstructions: inv.shared.replaceAll(/<!--[\s\S]*?-->\n?/g, "").trim(),
+      sharedInstructions: inv.shared.replaceAll(/<!--[\s\S]*?-->\n?/gu, "").trim(),
       register: standingLines(),
     }),
   );

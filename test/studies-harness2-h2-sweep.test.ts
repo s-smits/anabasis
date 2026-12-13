@@ -141,8 +141,11 @@ const rowsOf = (path: string): JsonValue[] =>
         .map((line) => capturedJsonParse(line))
     : [];
 const text = (value: JsonValue | undefined): string => (isString(value) ? value : "");
-const field = (value: JsonValue | undefined, ...keys: string[]): JsonValue | undefined =>
-  keys.reduce<JsonValue | undefined>((at, key) => (isRecord(at) ? at[key] : undefined), value);
+const field = (value: JsonValue | undefined, ...keys: string[]): JsonValue | undefined => {
+  let at = value;
+  for (const key of keys) at = isRecord(at) ? at[key] : undefined;
+  return at;
+};
 const summaryOf = (task: string): JsonObject => {
   const summary = readJson(join(out, "adapt", "jb-cc-agg1", task.replaceAll("/", "__"), "summary.json"));
   return isRecord(summary) ? summary : {};

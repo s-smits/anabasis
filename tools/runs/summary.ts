@@ -1,10 +1,17 @@
-import { epochsOf, starterReads } from "#src/campaign/climb.ts";
+import { climbReportData } from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
-import { isSignificant, scoresIn, type Tally, testOf } from "#src/kernel/compare.ts";
+import {
+  isSignificant,
+  scoresIn,
+  type StepTest,
+  stepTestIn,
+  type Tally,
+  testOf,
+} from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { endingOf } from "#src/kernel/reports.ts";
-import { comparisonFloor, smallestSteps, sizeLines } from "#src/kernel/size.ts";
+import { endingOf, lastReports } from "#src/kernel/reports.ts";
+import { comparisonFloor, minSignificantTallies, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -38,15 +45,16 @@ export interface Progress {
   readonly ablationPaused?: boolean;
 }
 
-export const minutes = (ms: number) => `${String(Math.round(ms / 60_000))}m`;
-export const dollars = (value: number) => `$${value.toFixed(2)}`;
-export const short = (value: unknown) => (isString(value) ? value.replaceAll(/\s+/g, " ").slice(0, 160) : "");
-export const word = (value: unknown) => (isString(value) || isNumber(value) ? String(value) : "?");
+export const minutes = (ms: number): string => `${String(Math.round(ms / 60_000))}m`;
+export const dollars = (value: number): string => `$${value.toFixed(2)}`;
+export const short = (value: unknown) =>
+  isString(value) ? value.replaceAll(/\s+/gu, " ").slice(0, 160) : "";
+export const word = (value: unknown): string => (isString(value) || isNumber(value) ? String(value) : "?");
 const sized = (value: unknown) => (Array.isArray(value) ? value.length : 0);
 const cost = (data: JsonObject) =>
   `${isNumber(data.seconds) ? ` in ${minutes(data.seconds * 1000)}` : ""}${isNumber(data.billed) ? `, ${dollars(data.billed)}` : ""}`;
 
-function reportLine(data: JsonObject): string {
+export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)): string {
   const settled = asRecord(data.settled);
   const aside = sized(data.aside);
   const level = isNumber(data.level) ? data.level : 0.02;
@@ -57,7 +65,8 @@ function reportLine(data: JsonObject): string {
     head = `⚠ reported ${word(data.reading)}: budget cap cut ${asRecord(data.scored) === null ? "comparison short" : "starter solves short (test retained)"}`;
   } else if (aside > 0) {
     const counted = asRecord(data.counted);
-    const flips = data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level);
+    const flips =
+      data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level, method);
     head = `⚠ reported ${word(data.reading)} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
   } else {
     head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}`;
@@ -66,18 +75,19 @@ function reportLine(data: JsonObject): string {
   const floor = comparisonFloor(level);
   const noise = asRecord(data.noise);
   const scores = Array.isArray(noise?.differences) ? scoresIn(noise) : undefined;
-  const aa = scores === undefined ? null : testOf(scores);
-  const clears = scores !== undefined && isSignificant(scores, level);
+  const aa = scores === undefined ? null : testOf(scores, method);
+  const omittedAa = noise?.judging === "omitted";
+  const clears = scores !== undefined && !omittedAa && isSignificant(scores, level, method);
   const parts = [
     isNumber(informative)
       ? `supply ${String(informative)}/${word(data.tasks)} informative (floor ${String(floor)})`
       : "",
     aa === null
       ? ""
-      : `A/A ${String(aa.wins)}-${String(aa.losses)}-${String(aa.ties)}${clears ? " false positive" : ""}`,
+      : `A/A ${String(aa.wins)}-${String(aa.losses)}-${String(aa.ties)}${clears ? " false positive" : omittedAa ? " (judging omitted)" : ""}`,
   ].filter(Boolean);
   const flag = clears || (isNumber(informative) && informative < floor);
-  return `${flag ? head.replace(/^◆/, "⚠") : head}${parts.map((p) => ` · ${p}`).join("")}`;
+  return `${flag ? head.replace(/^◆/u, "⚠") : head}${parts.map((p) => ` · ${p}`).join("")}`;
 }
 
 function startLine(data: JsonObject): string {
@@ -90,7 +100,7 @@ function startLine(data: JsonObject): string {
     `${plural(data.solves, "rollout")} per arm`,
     ...(retained > 0 ? [`${plural(retained, "task")} retained`] : []),
   ];
-  return `${smallestSteps(tasks, data.level).length === 0 ? "⚠" : "·"} ${terms.join(", ")}: ${sizeLines(tasks, data.level)[0] ?? ""}`;
+  return `${minSignificantTallies(tasks, data.level).length === 0 ? "⚠" : "·"} ${terms.join(", ")}: ${sizeLines(tasks, data.level)[0] ?? ""}`;
 }
 
 export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => string | null>> = {
@@ -106,6 +116,8 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   },
   "contract.frozen": (d) =>
     `${isNumber(d.faults) && d.faults > 0 ? `⚠ contract frozen despite ${plural(d.faults, "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,
+  "draft.started": (d) => `· draft ${word(d.session)} started on ${word(d.model)}`,
+  "draft.finished": (d) => `◆ draft ${word(d.session)} ended (${word(d.ended)})${cost(d)}`,
   "build.started": (d) => `· build ${word(d.session)} started on ${word(d.model)}`,
   "exam.started": (d) => `· exam ${word(d.session)} started on ${word(d.model)}`,
   "build.finished": (d) => {
@@ -132,27 +144,36 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
     isString(d.for)
       ? `⚠ waited ${isNumber(d.ms) ? minutes(d.ms) : "?"} for ${d.for}${isString(d.until) ? ` until ${d.until}` : ""}`
       : null,
-  "referee.finding": (d) => `· Referee on ${word(d.task)}: ${short(d.reason)}`,
+  "referee.finding": (d) =>
+    d.ruling === "check-defect" || d.ruling === "unclear"
+      ? `⚠ Referee ruled ${word(d.ruling)} on ${word(d.task)}: ${short(d.reason)}`
+      : `· Referee on ${word(d.task)}: ${short(d.reason)}`,
   "referee.draft": (d) =>
-    `· Referee audited draft ${word(d.session)} (${word(d.verdict)}): ${short(d.summary)}`,
+    `${d.verdict === "sound" ? "◆" : "⚠"} Referee audited draft ${word(d.session)} (${word(d.verdict)}): ${short(d.summary)}`,
   "comparison.started": startLine,
   [REPORTED]: reportLine,
 };
 
-export function promotionsOf(events: readonly LogEvent[]): Promotion[] {
-  const reads = starterReads(events);
-  return epochsOf(events)
-    .slice(1)
-    .map(({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
-      const after = reads.find((each) => each.session === session)?.origins["written after"].whole;
-      return {
-        digest: reference.slice(0, DIGEST_CHARS),
-        read:
-          session === null || tally === null
-            ? null
-            : { session, tally, confirmed: confirmed === true, ...keyIfDefined("writtenAfter", after) },
-      };
-    });
+export function promotionsOf(
+  events: readonly LogEvent[],
+  climb: ReturnType<typeof climbReportData> = climbReportData(events),
+): Promotion[] {
+  const { epochs, reads } = climb;
+  const standing: typeof epochs = [];
+  for (const epoch of epochs.slice(1)) {
+    if (epoch.reverted === true) standing.pop();
+    else standing.push(epoch);
+  }
+  return standing.map(({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
+    const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
+    return {
+      digest: reference.slice(0, DIGEST_CHARS),
+      read:
+        session === null || tally === null
+          ? null
+          : { session, tally, confirmed: confirmed === true, ...keyIfDefined("writtenAfter", after) },
+    };
+  });
 }
 
 export function climbed(
@@ -196,7 +217,7 @@ export function climbAt(name: string, log: readonly LogEvent[], from: number): M
   for (const {
     index: at,
     event: { kind },
-  } of eventsOf(log, [PROMOTED, REPORTED])) {
+  } of eventsOf(log, [PROMOTED, "harness.reverted", REPORTED])) {
     if (at < from) continue;
     before ??= promotionsOf(log.slice(0, at));
     if (kind === REPORTED && before.length === 0) continue;
@@ -220,12 +241,14 @@ export function progressOf<Run extends { readonly live: boolean }>(
   now: number,
 ): Run & Progress {
   const opened = Date.parse(events[0]?.at ?? "");
-  const reported = eventsOf(events, REPORTED);
+  const reported = lastReports(events);
+  const promoted = eventsOf(events, PROMOTED).length;
+  const reverted = eventsOf(events, "harness.reverted").length;
   return {
     ...seen,
-    promotions: eventsOf(events, PROMOTED).length,
+    promotions: Math.max(0, promoted - reverted),
     compared: reported.length,
-    allTied: reported.some(({ event: { data } }) => {
+    allTied: reported.some(({ data }) => {
       const scored = asRecord(data.scored);
       return data.reading !== "not-scored" && scored?.wins === 0 && scored.losses === 0;
     }),

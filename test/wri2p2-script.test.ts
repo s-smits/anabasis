@@ -11,13 +11,14 @@ import { pulse } from "#tools/runs/pulse.ts";
 import { promptOpeningOf, type Run } from "#tools/runs/registry.ts";
 import { clockTurns, progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
 import {
-  carryOf,
   carriedIn,
+  carryOf,
   checkedStepsOf,
   madeBy,
   noPullOf,
   outcomesOf,
   pullsOf,
+  unresolvedOf,
 } from "#tools/wri/findings.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -49,7 +50,11 @@ const event = (hours: number, kind: LogEvent["kind"], data: JsonObject = {}): Lo
 });
 const opening = (hours = 0) => event(hours, "campaign.opened");
 const reported = (hours: number, wins: number, losses: number, ties: number, reading = "no-step") =>
-  event(hours, "comparison.reported", { reading, scored: { wins, losses, ties } });
+  event(hours, "comparison.reported", {
+    session: `g-${String(hours)}`,
+    reading,
+    scored: { wins, losses, ties },
+  });
 const promotedEvents = (count: number) => [
   opening(),
   ...Array.from({ length: count }, (_, idx) =>
@@ -86,6 +91,22 @@ describe("the trigger across promotions 0..5 and non-promotion bounds", () => {
       reported(4, 2, 2, 4),
     ];
     expect(triggerOf(rowOf(live, fourNoStep, now))).toBe("4 comparisons with 0 promotions");
+    const settledAndReverted = [
+      opening(),
+      event(1, "comparison.reported", {
+        session: "g-1",
+        reading: "no-step",
+        scored: { wins: 2, losses: 1, ties: 5 },
+      }),
+      event(2, "comparison.reported", {
+        session: "g-1",
+        reading: "no-step",
+        scored: { wins: 2, losses: 1, ties: 5 },
+      }),
+      event(2, "harness.promoted", { harness: "1".repeat(8) }),
+      event(3, "harness.reverted", { harness: "0".repeat(8), from: "1".repeat(8) }),
+    ];
+    expect(rowOf(live, settledAndReverted, now)).toMatchObject({ compared: 1, promotions: 0 });
 
     const pausedLog = [
       opening(),
@@ -443,6 +464,17 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
       owed: ["parent-run:P1"],
       missing: ["parent-run:P1"],
     });
+    expect(
+      unresolvedOf(
+        {
+          predictions: "| id | group | claim |\n| --- | --- | --- |\n| P1 | first | spend <= $55 |\n",
+          outcomes: "| id | outcome |\n| --- | --- |\n| P1 | inconclusive ($66 between $55 and $75) |\n",
+          events: 10,
+        },
+        undefined,
+        "predictions.md",
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -472,6 +504,193 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     const e5 = promotedEvents(5);
     const l5 = pulse(run, e5, life, l4.seen, { now: OPENED + 5 * HOUR });
     expect(l5.said.join("\n")).toContain("⚠ investigation due, 5 promotions:");
+
+    const eReverted = [...e1, event(2, "harness.reverted", { harness: "0".repeat(8), from: "1".repeat(8) })];
+    expect(pulse(run, eReverted, life, undefined, { now: OPENED + 6 * HOUR }).status).not.toContain(
+      "1 promoted",
+    );
+  });
+
+  it("reports exact stage, concurrent sessions, comparison progress, armed pauses, troubles, and harness footprint", () => {
+    const root = scratch();
+    const runDir = join(root, "camp-stage");
+    const log = join(runDir, "log.jsonl");
+    const digest = "abcdef0123456789";
+    mkdirSync(join(runDir, "states", digest, ".toolchain", "bin"), { recursive: true });
+    mkdirSync(join(runDir, "states", digest, ".toolchain", "hooks"), { recursive: true });
+    mkdirSync(join(runDir, "states", digest, ".toolchain", "docs"), { recursive: true });
+    writeFileSync(join(runDir, "states", digest, ".toolchain", "bin", "calc"), "#!/bin/sh\necho ok\n", {
+      mode: 0o755,
+    });
+    writeFileSync(
+      join(runDir, "states", digest, ".toolchain", "hooks", "before_submit"),
+      "#!/bin/sh\nexit 0\n",
+      { mode: 0o755 },
+    );
+    writeFileSync(join(runDir, "states", digest, ".toolchain", "docs", "guide.md"), "# guide\n");
+    const run: Run = { name: "camp-stage", path: log, tree: root, end: "comparison.reported" };
+    const liveLife = { writing: true, kept: false };
+
+    const draftEvents = [
+      opening(),
+      event(0.1, "draft.started", { session: "d-1", model: "claude/opus" }),
+      event(0.2, "draft.turn", { session: "d-1" }),
+      event(0.3, "draft.turn", { session: "d-1" }),
+    ];
+    expect(pulse(run, draftEvents, liveLife, undefined, { now: OPENED + HOUR }).status).toContain(
+      "camp-stage  draft d-1 turn 2",
+    );
+
+    const buildAndExam = [
+      ...draftEvents,
+      event(0.4, "draft.finished", { session: "d-1", ended: "stands", seconds: 60, billed: 0.5 }),
+      event(0.5, "build.started", { session: "b-1", model: "claude/opus" }),
+      event(0.6, "build.turn", { session: "b-1" }),
+      event(0.7, "exam.started", { session: "x-1", model: "claude/opus" }),
+      event(0.8, "exam.turn", { session: "x-1" }),
+      event(0.9, "build.turn", { session: "b-1" }),
+    ];
+    expect(pulse(run, buildAndExam, liveLife, undefined, { now: OPENED + HOUR }).status).toContain(
+      "camp-stage  build b-1 turn 2 + exam x-1 turn 1",
+    );
+
+    const afterExamAndCompare = [
+      ...buildAndExam,
+      event(1, "exam.finished", { session: "x-1", proposed: 2, held: ["t1"], refused: ["t2"] }),
+      event(1.1, "comparison.started", {
+        session: "g-1",
+        old: "starter",
+        fresh: digest,
+        starter: "starter",
+        tasks: ["t1", "t2"],
+        solves: 1,
+        level: 0.02,
+      }),
+      event(1.2, "solve.started", { solve: "s-1", comparison: "g-1", task: "t1", condition: "c1" }),
+      event(1.3, "solve.finished", {
+        solve: "s-1",
+        ending: { outcome: "pass", kind: "valid" },
+      }),
+      event(1.4, "solve.started", { solve: "s-2", comparison: "g-1", task: "t1", condition: "c2" }),
+      event(1.5, "solve.finished", {
+        solve: "s-2",
+        ending: { outcome: "non-result", kind: "provider", reason: "529" },
+      }),
+      event(1.6, "campaign.word", { word: "pause", after: "reported", base: 0 }),
+    ];
+    const beforePause = afterExamAndCompare.slice(0, -1);
+    const prevLook = pulse(run, beforePause, liveLife, undefined, { now: OPENED + 2 * HOUR });
+    expect(prevLook.status).toContain("camp-stage  compare g-1 1/4");
+    expect(prevLook.status).not.toContain("pause armed");
+
+    const duringCompare = pulse(run, afterExamAndCompare, liveLife, prevLook.seen, {
+      now: OPENED + 2 * HOUR,
+    });
+    expect(duringCompare.status).toContain("camp-stage  compare g-1 1/4");
+    expect(duringCompare.status).toContain("pause armed (reported)");
+    expect(duringCompare.said).toContain("· pause armed (reported)");
+
+    const nextPauseEvents = [
+      ...beforePause,
+      event(1.55, "campaign.setting", { minutes: 8, turns: 60 }),
+      event(1.6, "campaign.word", { word: "pause", why: "runs pause --after next" }),
+    ];
+    const nextPauseActive = pulse(run, nextPauseEvents, liveLife, prevLook.seen, {
+      now: OPENED + 1.65 * HOUR,
+    });
+    expect(nextPauseActive.status).toContain("pause armed (next)");
+    expect(nextPauseActive.said).toContain("· pause armed (next)");
+    const nextPauseExpired = pulse(run, nextPauseEvents, liveLife, nextPauseActive.seen, {
+      now: OPENED + 1.9 * HOUR,
+    });
+    expect(nextPauseExpired.status).not.toContain("pause armed");
+    expect(nextPauseExpired.seen.pause).toBeUndefined();
+
+    const laterReportedPause = [
+      ...nextPauseEvents,
+      event(1.95, "campaign.word", { word: "pause", after: "reported", base: 0 }),
+      event(2, "comparison.reported", {
+        session: "g-1",
+        reading: "no-step",
+        scored: { wins: 1, losses: 0, ties: 1 },
+      }),
+    ];
+    const afterLaterReport = pulse(run, laterReportedPause, liveLife, nextPauseExpired.seen, {
+      now: OPENED + 2.01 * HOUR,
+    });
+    expect(afterLaterReport.status).not.toContain("pause armed");
+    expect(afterLaterReport.seen.pause).toBeUndefined();
+
+    const waitingEvents = [
+      ...afterExamAndCompare,
+      event(1.7, "campaign.waited", {
+        for: "provider",
+        until: at(5),
+      }),
+    ];
+    expect(pulse(run, waitingEvents, liveLife, undefined, { now: OPENED + 2 * HOUR }).status).toContain(
+      "camp-stage  waiting for provider until 2026-11-04T05:00Z",
+    );
+
+    const resumedBuild = [
+      ...afterExamAndCompare,
+      event(1.8, "comparison.reported", {
+        session: "g-1",
+        reading: "no-step",
+        scored: { wins: 1, losses: 0, ties: 1 },
+      }),
+      event(1.85, "comparison.reported", {
+        session: "g-1",
+        reading: "no-step",
+        settled: { labelled: 1, defects: 0 },
+        scored: { wins: 1, losses: 0, ties: 1 },
+      }),
+      event(1.9, "build.turn", { session: "b-1" }),
+    ];
+    const afterReport = pulse(run, resumedBuild, liveLife, undefined, { now: OPENED + 2 * HOUR });
+    expect(afterReport.status).toContain("camp-stage  build b-1 turn 3");
+    expect(afterReport.status).toContain("1 compared");
+    expect(afterReport.status).not.toContain("2 compared");
+    expect(afterReport.status).not.toContain("pause armed (reported)");
+
+    const badDigest = "deadbeef12345678";
+    mkdirSync(join(runDir, "states", badDigest, ".toolchain"), { recursive: true });
+    writeFileSync(join(runDir, "states", badDigest, ".toolchain", "bin"), "not-a-directory\n");
+
+    const troubleEvents = [
+      ...resumedBuild,
+      event(2, "build.compacted", { session: "b-1" }),
+      event(2.1, "exam.compacted", { session: "x-1", error: "prompt too long" }),
+      event(2.2, "referee.finding", { task: "t1", ruling: "check-defect", reason: "bad assert" }),
+      event(2.3, "referee.finding", { task: "t2", ruling: "solver-fail", reason: "wrong output" }),
+      event(2.4, "referee.draft", { session: "d-1", verdict: "defects", summary: "broken check" }),
+      event(2.5, "task.gate", { version: "v1", outcome: "refused" }),
+      event(2.6, "task.gate", { version: "v2", outcome: "refused" }),
+      event(2.7, "task.gate", { version: "v3", outcome: "refused" }),
+      event(2.75, "build.finished", {
+        session: "b-0",
+        ended: "finished",
+        changed: true,
+        harness: badDigest,
+      }),
+      event(2.8, "build.finished", {
+        session: "b-1",
+        ended: "finished",
+        changed: true,
+        harness: digest,
+        environmentNotes: ["uv cache missing"],
+      }),
+    ];
+    const troublePulse = pulse(run, troubleEvents, liveLife, afterReport.seen, { now: OPENED + 3 * HOUR });
+    const joined = troublePulse.said.join("\n");
+    expect(joined).toContain("⚠ compacted: build ×1, exam ×1");
+    expect(joined).toContain("⚠ environment note (build: uv cache missing)");
+    expect(joined).toContain("⚠ 3 tasks refused at gate");
+    expect(joined).toContain("⚠ Referee ruled check-defect on t1: bad assert");
+    expect(joined).toContain("· Referee on t2: wrong output");
+    expect(joined).toContain("⚠ Referee audited draft d-1 (defects): broken check");
+    expect(joined).toContain("◆ harness abcdef01 footprint: 1 program, before_submit, 1 doc");
+    expect(joined).not.toContain("deadbeef");
   });
 
   it("until.ts --at harness.promoted:next wakes immediately when count already exceeds start + 1 on explicit count and rejects invalid targets", async () => {

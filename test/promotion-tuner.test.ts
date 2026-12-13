@@ -8,6 +8,9 @@ import type { LogEvent } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
+import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { execTextSync } from "./helpers/bun-spawn-sync.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -62,7 +65,13 @@ function replay(
   ];
   const totals = emptyTotals();
   campaignLines(
-    { ...tree, read: () => events, pairsReported: () => [...pairs], pairsOf: () => [...aa] },
+    {
+      ...tree,
+      read: () => events,
+      pairsReported: () => [...pairs],
+      pairsOf: () => [...aa],
+      releaseControls: undefined,
+    },
     { name: "recorded", path: "unused" },
     totals,
   );
@@ -120,16 +129,16 @@ it("credits a won task to the measure that carried it, the bill where a tree bef
   };
   const rescued: Paired = {
     task: "rescued",
-    old: [false, true, true, true],
+    old: [true, true, true, true],
     fresh: [true, true, true, true],
-    objective: { direction: "lower", old: [null, 1000, 1000, 1000], fresh: [4000, 4000, 4000, 4000] },
+    objective: { direction: "lower", old: [1000, 1000, 1000, 1000], fresh: [1200, 1200, 1200, 1200] },
     used: {
       old: Array.from({ length: 4 }, () => ({ billed: 2 })),
       fresh: Array.from({ length: 4 }, () => ({ billed: 1 })),
     },
   };
   const { validity, objective, bill } = tree.points(rescued);
-  expect([validity + objective + bill, validity + objective, validity].map(Math.sign)).toEqual([1, -1, 1]);
+  expect([validity + objective + bill, validity + objective, validity].map(Math.sign)).toEqual([1, -1, 0]);
   expect(own.points(rescued).bill).toBe(0);
   const won: Paired[] = CHEAP.map(({ task }) => ({
     task,
@@ -160,7 +169,7 @@ it("uses a candidate tree's own stepOf without requiring a isSignificant export"
       writeFileSync(
         join(tree, "src", "kernel", "compare.ts"),
         `import * as real from "${join(ROOT, "src", "kernel", "compare.ts")}";\n` +
-          "export const { wilcoxonP, pairsOf, pointsOf } = real;\n" +
+          "export const { wilcoxonP, splitMirroredAA, pointsOf } = real;\n" +
           `export const stepOf = ${rule};\n`,
       );
       execTextSync("git", ["-C", tree, "init", "-q"]);
@@ -200,7 +209,8 @@ it("loads a pre-rename worktree exporting readsStep without isSignificant", asyn
     writeFileSync(
       join(tree, "src", "kernel", "compare.ts"),
       `import * as real from "${join(ROOT, "src", "kernel", "compare.ts")}";\n` +
-        "export const { wilcoxonP, pairsOf, pointsOf } = real;\n" +
+        "export const { wilcoxonP, pointsOf } = real;\n" +
+        "export const pairsOf = (events, versions, sides, solves) => real.splitMirroredAA(events, versions, { ...sides, harness: sides.old }, solves);\n" +
         "export const readsStep = real.isSignificant;\n",
     );
     execTextSync("git", ["-C", tree, "init", "-q"]);
@@ -218,9 +228,29 @@ it("loads a pre-rename worktree exporting readsStep without isSignificant", asyn
       "t",
     ]);
     const loaded = await loadTree(tree);
+    expect(loaded.releaseControls).toBeUndefined();
     const totals = replay(loaded, won);
     expect(totals.rightful + totals.doubted).toBe(1);
     expect(replay(loaded, CHEAP).dropped).toBe(1);
+    const unavailable = execTextSync(process.execPath, [
+      join(ROOT, ".claude", "skills", "promotion-tuner", "scripts", "replay.ts"),
+      "--tree",
+      tree,
+      "--logs",
+      home,
+      "--since",
+      "2020-01-01",
+      "--totals",
+    ]);
+    expect(unavailable).toContain("A/A controls (release fold) unavailable on this tree");
+
+    mkdirSync(join(tree, "src", "campaign"), { recursive: true });
+    writeFileSync(
+      join(tree, "src", "campaign", "climb.ts"),
+      "export const climbReportData = () => ({ controls: [{ able: true, step: true, level: 2 }] });\n",
+    );
+    const badTree = await loadTree(tree);
+    expect(() => badTree.releaseControls?.([])).toThrow("malformed A/A control");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -374,4 +404,133 @@ it("scores judged unit-scale tasks through treeMechanism and reconciles via repl
   } finally {
     rmSync(logsDir, { recursive: true, force: true });
   }
+});
+
+it("honours recorded test=sign and screened flags when replaying comparisons and A/A controls", async () => {
+  const tree = await loadTree(ROOT);
+  const splitPairs: Paired[] = [
+    ...Array.from({ length: 6 }, (_, at) => ({
+      task: `win-${String(at)}`,
+      old: [false, false],
+      fresh: [true, true],
+    })),
+    ...Array.from({ length: 2 }, (_, at) => ({
+      task: `loss-${String(at)}`,
+      old: [true, true],
+      fresh: [true, true],
+      objective: { direction: "higher" as const, scale: "unit" as const, old: [0.5, 0.5], fresh: [0.4, 0.4] },
+    })),
+  ];
+  const signStart: LogEvent = {
+    at: "2026-10-25T23:59:00.000Z",
+    kind: "comparison.started",
+    data: { session: "g-1", old: "reference", fresh: "candidate", test: "sign" },
+  };
+  const baseEvents: LogEvent[] = [
+    signStart,
+    {
+      at: "2026-10-26T00:00:00.000Z",
+      kind: "comparison.reported",
+      data: {
+        session: "g-1",
+        old: "reference",
+        fresh: "candidate",
+        setting: "s",
+        solves: 4,
+        versions: splitPairs.map(({ task }) => task),
+        frontier: { ...scored(splitPairs, "sign"), of: splitPairs.map(({ task }) => task) },
+        retained: "unmeasured",
+        scored: scored(splitPairs, "sign"),
+        level: 0.02,
+        reading: "no-step",
+        screened: true,
+        points: { validity: 6000, objective: -200 },
+      },
+    },
+  ];
+  const signTotals = emptyTotals();
+  const signLines = campaignLines(
+    { ...tree, read: () => baseEvents, pairsReported: () => [...splitPairs], pairsOf: () => [...splitPairs] },
+    { name: "sign-run", path: "unused" },
+    signTotals,
+  );
+  expect([signTotals.added, signTotals.toStep, signTotals.fromStep, signTotals.aaSteps]).toEqual([
+    0, 0, 0, 0,
+  ]);
+  expect(signLines.join("\n")).toContain("[sign, screened]");
+  const wilcoxonTotals = replay(tree, splitPairs, { promoted: false });
+  expect([wilcoxonTotals.added, wilcoxonTotals.aaSteps]).toEqual([1, 1]);
+});
+
+it("counts both reference-only replay A/A and release-fold starter splits", async () => {
+  const tree = await loadTree(ROOT);
+  const at = "2026-10-26T00:00:00.000Z";
+  const versions = Array.from({ length: 6 }, (_, i) => `v${String(i)}`);
+  const events: LogEvent[] = [
+    ...versions.flatMap((version): LogEvent[] => [
+      { at, kind: "task.proposed", data: { version, family: `f-${version}` } },
+      { at, kind: "task.gate", data: { version, outcome: "passed", gate: 1 } },
+    ]),
+    {
+      at,
+      kind: "comparison.started",
+      data: { session: "g-1", old: "promoted", fresh: "starter", starter: "starter", tasks: versions },
+    },
+    ...versions.flatMap((version, idx): LogEvent[] =>
+      ["promoted", "starter"].flatMap((harness): LogEvent[] => {
+        const condObj = conditionOf(version, harness);
+        const cond = conditionId(condObj);
+        return [
+          { at, kind: "condition.recorded", data: { id: cond, condition: requireJsonValue(condObj) } },
+          ...[0, 1].flatMap((rollout): LogEvent[] => {
+            const solve = `s-${harness}-${String(idx)}-${String(rollout)}`;
+            const valid = harness === "promoted" ? true : rollout === idx % 2;
+            return [
+              {
+                at,
+                kind: "solve.started",
+                data: { solve, task: version, harness, condition: cond, comparison: "g-1" },
+              },
+              {
+                at,
+                kind: "solve.finished",
+                data: { solve, ending: valid ? { outcome: "pass" } : { outcome: "fail", kind: "no-answer" } },
+              },
+              { at, kind: "verdict", data: { solve, task: version, harness, valid } },
+            ];
+          }),
+        ];
+      }),
+    ),
+    {
+      at,
+      kind: "comparison.reported",
+      data: {
+        session: "g-1",
+        old: "promoted",
+        fresh: "starter",
+        starter: "starter",
+        setting: settingId(conditionOf("v0", "promoted")),
+        solves: 2,
+        versions,
+        frontier: { of: versions, differences: [0, 0, 0, 0, 0, 0] },
+        retained: "unmeasured",
+        scored: { differences: [0, 0, 0, 0, 0, 0], wins: 0, losses: 0, ties: 6, p: 1 },
+        noise: { differences: [0, 0, 0, 0, 0, 0], flips: 0 },
+        level: 0.02,
+        reading: "no-step",
+        points: { validity: 0, objective: 0 },
+      },
+    },
+  ];
+  const totals = emptyTotals();
+  campaignLines({ ...tree, read: () => events }, { name: "starter-aa", path: "unused" }, totals);
+  expect([
+    totals.controls,
+    totals.powered,
+    totals.aaSteps,
+    totals.releaseControls,
+    totals.releasePowered,
+    totals.releaseSteps,
+  ]).toEqual([1, 0, 0, 1, 1, 0]);
 });

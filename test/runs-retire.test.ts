@@ -20,13 +20,8 @@ import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
 
 import { RUNNER_SLOTS } from "../tools/runs/host-config.ts";
-import {
-  archiveIdle,
-  releaseScratch,
-  retireUnused,
-  trashIdleSlots,
-  type Sweep,
-} from "../tools/runs/retire.ts";
+import { archiveIdle, releaseScratch, retireUnused, trashIdleSlots } from "../tools/runs/retire.ts";
+import type { Sweep } from "../tools/runs/retire.ts";
 import { arrayWith } from "./helpers/matchers.ts";
 
 const DAY = 86_400_000;

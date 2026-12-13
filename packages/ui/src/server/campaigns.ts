@@ -1,10 +1,10 @@
-import { type ScheduledAction, decidedLine } from "../../../../src/campaign/move.ts";
+import { decidedLine, type ScheduledAction } from "../../../../src/campaign/move.ts";
 import { openSteps } from "../../../../src/campaign/summary.ts";
 import { reported } from "../../../../src/campaign/comparison.ts";
 import { namesOf } from "../../../../src/campaign/names.ts";
 import { budgetLeft } from "../../../../src/campaign/opening.ts";
 import { isSignificant } from "../../../../src/kernel/compare.ts";
-import { endedOf, patienceOf } from "../../../../src/kernel/reports.ts";
+import { endedOf, maxStalledRoundsOf } from "../../../../src/kernel/reports.ts";
 import { billedAll, billedParts } from "../../../../src/kernel/meter.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
@@ -24,8 +24,8 @@ import {
 } from "../models.ts";
 import type { Reading } from "./context.ts";
 import {
-  campaignIn,
   awaitingReviewIn,
+  campaignIn,
   epochsIn,
   type Log,
   once,
@@ -35,16 +35,8 @@ import {
   unsettledCount,
 } from "./folds.ts";
 import { harnessesIn, promotionsIn, spendByRoleIn, spendIn } from "./lineage.ts";
-import {
-  campaignAt,
-  campaignsFound,
-  type Found,
-  loaded,
-  type Process,
-  sourceOf,
-  stampOf,
-  writing,
-} from "./logs.ts";
+import { campaignAt, campaignsFound, loaded, sourceOf, stampOf, writing } from "./logs.ts";
+import type { Found, Process } from "./logs.ts";
 import { barsIn, movesIn, starterIn, steppedOf } from "./moves.ts";
 import { examTier } from "./trace.ts";
 
@@ -184,7 +176,7 @@ const coreIn = once((log) => {
     spendByRole: spendByRoleIn(log),
     counters: {
       withoutGain: sinceStep,
-      patience: patienceOf(log.events),
+      patience: maxStalledRoundsOf(log.events),
       labels: { rejections: unsettledCount(log) },
       controls: bars.filter((bar) => bar.noise !== null).length,
       controlSteps: bars.filter(({ noise, level }) => noise !== null && isSignificant(noise.scores, level))

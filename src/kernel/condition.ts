@@ -9,7 +9,6 @@ const RECORDED: EventKind = "condition.recorded";
 const VERIFIED = new WeakMap<LogEvent, { readonly id: string; readonly condition: Condition }>();
 const SETTING_OF = new WeakMap<Setting, string>();
 
-// oxlint-disable-next-line typescript/consistent-type-definitions -- a type alias stays assignable to `JsonObject`, and an interface has no implicit index signature
 export type Limits = {
   readonly wallSeconds: number;
   readonly turns: number;

@@ -21,6 +21,13 @@ Use existing production readers rather than duplicate dump scripts (output stays
 - **Solve settings & parity:** `bun run runs source <name>` and `bun run wri reader wall-audit --log <name>` report commits, host/verifier digests, and network parity.
 - **Cost & reserve outliers:** `table.ts --rows cost` and `bun run wri reader epoch-spend --log <name>` break down spend by role and epoch; when debugging turn-vs-bill spikes, check per-seat `billed/turns`, `10x`-median outlier turns, and solves exceeding `--reserve`.
 
-## Related skills
+## When to combine or hand off
 
-- [comparison-reading](../comparison-reading/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md) · [run-management](../run-management/SKILL.md) · [run-improvement-campaign](../run-improvement-campaign/SKILL.md) · [system-path-simulation](../system-path-simulation/SKILL.md) · [whole-run-investigation](../whole-run-investigation/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Inspecting a live run's endings, harness size, or supply quickly | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs view`, `table.ts --rows harnesses`) |
+| Starting, pausing, moving, or rotating logins on fleet runs | [run-management](../run-management/SKILL.md) (`bun run runs`) |
+| Editing `scheduler.ts`, `poolOf`, or comparison/promotion rules | [comparison-reading](../comparison-reading/SKILL.md) + [promotion-tuner](../promotion-tuner/SKILL.md) (archive replay first) |
+| Changing Builder/Examiner home files or Rule 3 boundaries | [design-and-seats](../design-and-seats/SKILL.md) (`seat-view.ts` + wall tests) |
+| Testing an ending, pause, or practice-release fix before spend | [system-path-simulation](../system-path-simulation/SKILL.md) (`runs rehearse`, paired counterfactual) |
+| Turning a logged failure or deadlock into an autonomous fix cycle | [whole-run-investigation](../whole-run-investigation/SKILL.md) → [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |

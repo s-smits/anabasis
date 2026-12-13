@@ -1,9 +1,5 @@
-import {
-  type EffortLevel,
-  type Query,
-  query,
-  type SDKAssistantMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel, Query, SDKAssistantMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   type Api,
   type AssistantMessage,
@@ -22,16 +18,11 @@ import {
   type Usage,
 } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
-import {
-  extractAllToolResults,
-  type McpResult,
-} from "../../../vendor/pi-claude-bridge/extract-tool-results.ts";
+import { extractAllToolResults } from "../../../vendor/pi-claude-bridge/extract-tool-results.ts";
+import type { McpResult } from "../../../vendor/pi-claude-bridge/extract-tool-results.ts";
 import { createToolServer } from "../../../vendor/pi-claude-bridge/mcp-server.ts";
-import {
-  makePromptStream,
-  type PromptStream,
-  userMessage,
-} from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
+import { makePromptStream, userMessage } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
+import type { PromptStream } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
 import { updateUsage } from "../../../vendor/pi-claude-bridge/usage.ts";
 import { existsSync, mkdirSync } from "../../meta/filesystem.ts";
 import { asRecord, isString } from "../../meta/json-shape.ts";
@@ -40,13 +31,8 @@ import { dirname, join } from "../../meta/path.ts";
 import { runtimeProcess, warn } from "../../meta/process.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
 import { errorMessage } from "../../meta/runtime-values.ts";
-import {
-  CLAUDE_PROJECT_DIR,
-  type ClaudeFork,
-  type ClaudePersist,
-  saveTranscript,
-  stageFork,
-} from "./claude-transcript.ts";
+import { CLAUDE_PROJECT_DIR, saveTranscript, stageFork } from "./claude-transcript.ts";
+import type { ClaudeFork, ClaudePersist } from "./claude-transcript.ts";
 
 const CLAUDE_PROVIDER = "claude";
 export const CLAUDE_API_PROVIDER = "claude-api";
@@ -456,7 +442,7 @@ async function readMessages(
   let apiStop: string | null = null;
   let limited = "";
   for (;;) {
-    const next = await heard(key, session);
+    const next = await nextMessage(key, session);
     if (next.done === true) throw new Error("Claude Code ended the query without a result");
     const message = next.value;
     if ("session_id" in message && isString(message.session_id)) session.sdkSessionId = message.session_id;
@@ -502,7 +488,7 @@ async function readMessages(
   }
 }
 
-async function heard(key: string, session: Session) {
+async function nextMessage(key: string, session: Session) {
   const { promise: silent, reject } = Promise.withResolvers<never>();
   const timer = setTimeout(() => {
     close(key, session);
@@ -636,16 +622,16 @@ const UNIT_MS = new Map([
   ["d", 86_400_000],
 ]);
 
-function delayOf(said: string, now: Date): Date | null {
-  const seconds = /\b(?:resets_in_seconds|retry-after)"?\s*[:=]\s*(\d+)/i.exec(said)?.[1];
+function delayOf(text: string, now: Date): Date | null {
+  const seconds = /\b(?:resets_in_seconds|retry-after)"?\s*[:=]\s*(\d+)/iu.exec(text)?.[1];
   if (seconds !== undefined) return new Date(now.getTime() + Number(seconds) * 1000);
-  const phrase = /\btry again in\s+(?:~|about\s+)?((?:\d+(?:\.\d+)?\s*[a-z]+[\s,]*(?:and\s+)?)+)/i.exec(
-    said,
+  const phrase = /\btry again in\s+(?:~|about\s+)?((?:\d+(?:\.\d+)?\s*[a-z]+[\s,]*(?:and\s+)?)+)/iu.exec(
+    text,
   )?.[1];
   if (phrase === undefined) return null;
   let ms = 0;
-  for (const [, amount = "", word = ""] of phrase.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]+)/gi)) {
-    const lower = word.toLowerCase();
+  for (const [, amount = "", unitWord = ""] of phrase.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]+)/giu)) {
+    const lower = unitWord.toLowerCase();
     const unit = UNIT_MS.get(
       lower === "ms" || lower.startsWith("mil") ? "ms" : lower.startsWith("mi") ? "m" : (lower[0] ?? ""),
     );
@@ -655,15 +641,20 @@ function delayOf(said: string, now: Date): Date | null {
   return new Date(now.getTime() + Math.ceil(ms));
 }
 
-export function resetOf(said: string, now: Date): Date | null {
-  if (!/(?:\b|_)limit(?:\b|_)/i.test(said)) return null;
-  const unix = /(?:limit reached\||\bresets_at"?\s*[:=]\s*)(\d{10})\b/i.exec(said)?.[1];
+export function resetOf(text: string, now: Date): Date | null {
+  if (!/(?:\b|_)limit(?:\b|_)/iu.test(text)) return null;
+  const iso = /\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\b/u.exec(text)?.[1];
+  if (iso !== undefined) {
+    const at = Date.parse(iso);
+    if (Number.isFinite(at)) return new Date(at);
+  }
+  const unix = /(?:limit reached\||\bresets_at"?\s*[:=]\s*)(\d{10})\b/iu.exec(text)?.[1];
   if (unix !== undefined) return new Date(Number(unix) * 1000);
-  const delayed = delayOf(said, now);
+  const delayed = delayOf(text, now);
   if (delayed !== null) return delayed;
   const clock =
-    /\breset[s]?\b\D{0,24}?(?:\b([a-z]{3})[a-z]*\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:\(([A-Za-z_]+(?:\/[A-Za-z_+-]+)+)\))?/i.exec(
-      said,
+    /\breset[s]?\b\D{0,24}?(?:\b([a-z]{3})[a-z]*\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:\(([A-Za-z_]+(?:\/[A-Za-z_+-]+)+)\))?/iu.exec(
+      text,
     );
   if (clock === null) return null;
   const [, named, date, h = "", m = "0", half, zone] = clock;

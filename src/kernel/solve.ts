@@ -54,7 +54,7 @@ function providerFailed(last: LastTurn): boolean {
 }
 
 export function nonRetryableProvider(reason: string): boolean {
-  return /disabled Claude subscription access|Provider is not configured|requires more credits|model is not supported|only reads the Codex CLI's login|holds no ChatGPT login|access token carries no expiry|Credential store (?:read|modify) failed/u.test(
+  return /disabled Claude subscription access|Provider is not configured|requires more credits|model is not supported|only reads the Codex CLI's login|holds no ChatGPT login|access token carries no expiry|Credential store (?:read|modify) failed|Antigravity CLI.*not found|authentication required|not recognized as a known model/iu.test(
     reason,
   );
 }

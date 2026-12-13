@@ -5,26 +5,26 @@ import { asRecord } from "../meta/json-shape.ts";
 import type { PassLabel } from "../audit/agreement.ts";
 import type { Ruling } from "../audit/auditor.ts";
 import {
+  CHECK_DEFECT,
   compared,
   coverageOf,
-  DEFECT,
-  type Fixed,
   fixedIn,
   passesIn,
-  type Report,
-  REPORTED,
   reported,
+  REPORTED,
+  screenedReading,
   startOf,
   toLabel,
   UNSETTLED,
   wrongAsFailed,
 } from "./comparison.ts";
+import type { ComparisonSpec, Report } from "./comparison.ts";
 import { dispute } from "./round.ts";
 
 function restopped(
   report: Report,
   events: readonly LogEvent[],
-  fixed: Fixed,
+  fixed: ComparisonSpec,
   labels: ReadonlyMap<string, Ruling>,
 ): Report {
   const { short, aside, withdrawn } = coverageOf(events, fixed, labels);
@@ -75,7 +75,7 @@ export function settleReading(
   const unpassed = [...passes.keys()].find((solve) => !valid.has(solve));
   if (unpassed !== undefined) throw new Error(`${unpassed} is no answer that passed in comparison ${id}`);
   const versionOf = new Map(ranUnder(before).map((solve) => [solve.id, solve.under.task] as const));
-  const defects = [...labels].flatMap(([solve, label]) => (label === DEFECT ? [solve] : []));
+  const defects = [...labels].flatMap(([solve, label]) => (label === CHECK_DEFECT ? [solve] : []));
   const reason = "a person labelled the rejection a check defect";
   const disputed = defects.flatMap((solve) => {
     const version = versionOf.get(solve) ?? "";
@@ -86,10 +86,14 @@ export function settleReading(
     labels,
     Object.fromEntries(passes),
   );
-  const found =
+  const screened = last.screened === true;
+  const effective =
+    screened && fixed.screen !== undefined ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) } : fixed;
+  const raw =
     report.scored === null
-      ? restopped(report, failed.events, fixed, failed.labels)
-      : compared(failed.events, fixed, failed.labels);
+      ? restopped(report, failed.events, effective, failed.labels)
+      : compared(failed.events, effective, failed.labels);
+  const found = { ...raw, reading: screenedReading(raw.reading, screened) };
   const settled: Report = {
     old: report.old,
     fresh: report.fresh,

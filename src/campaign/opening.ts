@@ -1,12 +1,15 @@
+import { draftOf } from "../examiner/draft.ts";
+import { hasJudge } from "../kernel/contract.ts";
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
-import { type Cap, patienceOf } from "../kernel/reports.ts";
+import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
 import { SIZE } from "../kernel/size.ts";
 import { unadmitted } from "../kernel/acceptance.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import type { Plan } from "./state.ts";
 
-export interface Seat {
+export interface AgentConfig {
   readonly model: string;
   readonly effort: string;
 }
@@ -14,18 +17,19 @@ export interface Opening {
   readonly project: string | null;
   readonly budget: Cap | null;
   readonly patience: number;
-  readonly seats: Readonly<Record<(typeof SEATS)[number], Seat | null>>;
+  readonly seats: Readonly<Record<(typeof AGENT_ROLES)[number], AgentConfig | null>>;
   readonly attended: boolean;
   readonly judged: boolean;
   readonly prompt: string | null;
-  readonly solver: Seat | null;
+  readonly seedDir?: string | undefined;
+  readonly solver: AgentConfig | null;
   readonly terms: Terms;
 }
 
 export const TERMS = ["level", "minutes", "turns", "practice", "promotions"] as const;
 export type Terms = Readonly<Partial<Record<(typeof TERMS)[number], string>>>;
 
-export const SEATS = ["builder", "examiner", "reviewer"] as const;
+export const AGENT_ROLES = ["builder", "examiner", "reviewer"] as const;
 const SETTING = "campaign.setting";
 const FLYING = new Map<string, number>();
 
@@ -47,7 +51,15 @@ export function inFlight(log: string): number {
 
 export function budgetLeft(events: readonly LogEvent[], opening = openingOf(events)): Cap | null {
   const budget = opening?.budget;
-  return budget == null ? null : { dollars: budget.dollars - billedAll(events), reserve: budget.reserve };
+  return budget === null || budget === undefined
+    ? null
+    : { dollars: budget.dollars - billedAll(events), reserve: budget.reserve };
+}
+
+export class BudgetExhausted extends Error {
+  constructor() {
+    super("campaign budget exhausted");
+  }
 }
 
 export function affords(log: string, count: number): boolean {
@@ -68,22 +80,28 @@ export function openingOf(events: readonly LogEvent[]): Opening | null {
   const data = eventsOf(events, "campaign.opened").at(-1)?.event.data;
   if (data === undefined) return null;
   const budget = asRecord(data.budget);
-  const seated = (named: JsonObject | null): Seat | null =>
+  const agentConfig = (named: JsonObject | null): AgentConfig | null =>
     isString(named?.model) && isString(named.effort) ? { model: named.model, effort: named.effort } : null;
-  const seat = (name: (typeof SEATS)[number]) => seated(asRecord(asRecord(data.seats)?.[name]));
+  const roleConfig = (name: (typeof AGENT_ROLES)[number]) =>
+    agentConfig(asRecord(asRecord(data.seats)?.[name]));
   const terms = asRecord(data.terms);
   return {
-    project: isString(data.project) ? data.project : null,
+    project: asString(data.project),
     budget:
       isNumber(budget?.dollars) && isNumber(budget.reserve)
         ? { dollars: budget.dollars, reserve: budget.reserve }
         : null,
-    patience: patienceOf(events),
-    seats: { builder: seat("builder"), examiner: seat("examiner"), reviewer: seat("reviewer") },
+    patience: maxStalledRoundsOf(events),
+    seats: {
+      builder: roleConfig("builder"),
+      examiner: roleConfig("examiner"),
+      reviewer: roleConfig("reviewer"),
+    },
     attended: data.attended === true,
     judged: data.judged === true,
-    prompt: isString(data.prompt) ? data.prompt : null,
-    solver: seated(asRecord(data.solver)),
+    prompt: asString(data.prompt),
+    ...(isString(data.seedDir) ? { seedDir: data.seedDir } : {}),
+    solver: agentConfig(asRecord(data.solver)),
     terms: Object.fromEntries(
       TERMS.flatMap((term) => {
         const named = terms?.[term];
@@ -102,6 +120,7 @@ export function planOf(
     readonly pastStop?: string | undefined;
     readonly admits?: readonly string[] | undefined;
     readonly practice?: number | undefined;
+    readonly currentInstrument?: string | undefined;
   },
   opening: Opening | null = openingOf(events),
 ): Plan {
@@ -111,18 +130,21 @@ export function planOf(
   const autoAuthor = opening?.attended === true ? [] : unadmitted(events, undefined, "author");
   const autoJudge = opening?.judged === true ? unadmitted(events, undefined, "judge") : [];
   return {
-    patience: patienceOf(events),
+    patience: maxStalledRoundsOf(events),
     unprepared: beside.unprepared,
     wanted: {
       target: isNumber(named) ? named : (beside.target ?? SIZE.tasks),
       level: beside.level,
       solves: isNumber(recorded?.solves) ? recorded.solves : SIZE.solves,
+      ...keyIfDefined("judged", hasJudge(draftOf(events)?.objective) ? true : undefined),
     },
     left: budgetLeft(events, opening),
-    prompted: opening?.prompt != null,
+    prompted: opening?.prompt !== null && opening?.prompt !== undefined,
     pastStop: beside.pastStop ?? null,
     admits: [...new Set([...(beside.admits ?? []), ...autoAuthor, ...autoJudge])],
     practice: beside.practice ?? null,
     promotions: Number.isInteger(cap) && cap > 0 ? cap : null,
+    attended: opening?.attended === true,
+    ...keyIfDefined("currentInstrument", beside.currentInstrument),
   };
 }

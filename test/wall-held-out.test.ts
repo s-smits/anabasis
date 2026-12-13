@@ -5,7 +5,7 @@ import {
   formatSessionStart,
 } from "../src/builder/prompt.ts";
 import { spent } from "../src/builder/session.ts";
-import { recordsOf } from "../src/builder/tools.ts";
+import { practiceRecords } from "../src/builder/store.ts";
 import { practiceDue } from "../src/campaign/scheduler.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
@@ -103,7 +103,7 @@ function builderView(events: readonly LogEvent[]): string {
         new Map(sets.released.map((version) => [version, version])),
       ),
       start: formatSessionStart(campaign, "hc", "b-9"),
-      records: [...recordsOf(events)].map(([task, records]) => [task, [...records]]),
+      records: [...practiceRecords(events).records].map(([task, records]) => [task, [...records]]),
       held: sets.held,
       released: sets.released,
       pool: poolOf(events),

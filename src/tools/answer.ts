@@ -1,28 +1,20 @@
 import type { Context } from "@earendil-works/chord/context";
 import { copyJson } from "@earendil-works/chord/json";
-import {
-  defineTool,
-  type ToolExecutionApi,
-  type ToolExecutionResult,
-  type ToolRegistration,
-} from "@earendil-works/pi-durable";
+import { defineTool } from "@earendil-works/pi-durable";
+import type { ToolExecutionApi, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type TSchema, Type } from "typebox";
-import { answerFormatFault, type Contract } from "../kernel/contract.ts";
-import {
-  ANSWER_FILE,
-  type AnswerFile,
-  capturedFiles,
-  DELIVERABLES,
-  isReservedWorkspacePath,
-} from "../kernel/answer-files.ts";
+import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { ANSWER_FILE, capturedFiles, DELIVERABLES, isReservedWorkspacePath } from "../kernel/answer-files.ts";
+import type { AnswerFile } from "../kernel/answer-files.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
 import { capturedJsonParse } from "../meta/json-runtime.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { canonicalJson, hashJsonValue } from "../meta/stable-json.ts";
+import { canonicalJson, compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { plural } from "../meta/text.ts";
 import { type AgentTool, textsOf } from "../agent/session.ts";
 
@@ -42,14 +34,51 @@ export { ANSWER_FILE };
 export const ANSWER_FORMAT_FILE = "public/answer-format.json";
 const ANSWER_MAX_BYTES = 1024 * 1024;
 const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
-const SKIP_DIRS = new Set(["node_modules", "__pycache__", "venv"]);
-const SUBMIT_PARAMETERS = Type.Object({
-  malformed: Type.Optional(
-    Type.String({
-      description: `Only for a malformed task: why no answer could meet it as posed. ${ANSWER_FILE} is then not read.`,
-    }),
-  ),
-});
+const SKIP_DIRS = new Set([
+  "node_modules",
+  "__pycache__",
+  "venv",
+  ".git",
+  ".venv",
+  ".cache",
+  ".npm",
+  ".bun",
+  ".local",
+  ".config",
+  ".pi",
+  ".codex",
+  ".claude",
+  ".tmp",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+]);
+const HOST_DOTFILES = new Set([
+  ".DS_Store",
+  ".bashrc",
+  ".profile",
+  ".bash_profile",
+  ".zshenv",
+  ".zshrc",
+  ".zprofile",
+  ".wget-hsts",
+  ".python_history",
+  ".lesshst",
+  ".bash_history",
+  ".sh_history",
+  ".node_repl_history",
+  ".sqlite_history",
+]);
+const submitParameters = (workspace: boolean) =>
+  Type.Object({
+    malformed: Type.Optional(
+      Type.String({
+        description: `Only for a malformed task: why no answer could meet it as posed. ${
+          workspace ? "Workspace files are then not submitted." : `${ANSWER_FILE} is then not read.`
+        }`,
+      }),
+    ),
+  });
 
 export const ENVIRONMENT_NOTES = Type.Optional(
   Type.Array(Type.String({ minLength: 1 }), {
@@ -123,14 +152,17 @@ interface WalkState {
   readonly env: ExecutionEnv;
   readonly context: Context;
   readonly rootMode: boolean;
+  readonly workspace: boolean;
   readonly rootCanonical: string | null;
   readonly seeded: Readonly<Record<string, string>>;
   readonly files: JsonObject[];
   remaining: number;
 }
 
-const skipRootEntry = (prefix: string, name: string): boolean =>
-  name.startsWith(".") || SKIP_DIRS.has(name) || (prefix === "" && isReservedWorkspacePath(name));
+const skipRootEntry = (prefix: string, name: string, workspace: boolean): boolean =>
+  SKIP_DIRS.has(name) ||
+  (prefix === "" && HOST_DOTFILES.has(name)) ||
+  (!workspace && prefix === "" && isReservedWorkspacePath(name));
 
 async function captureOneFile(
   state: WalkState,
@@ -172,9 +204,9 @@ async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise
   if (!listed.ok) {
     return state.rootMode && listed.error.code === "permission_denied" ? null : listed.error.message;
   }
-  const entries = listed.value.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const entries = listed.value.toSorted((a, b) => compareCodeUnits(a.name, b.name));
   for (const { name, kind, size } of entries) {
-    if (state.rootMode && skipRootEntry(prefix, name)) continue;
+    if (state.rootMode && skipRootEntry(prefix, name, state.workspace)) continue;
     if (name.includes("\\")) return `${name} holds a backslash, which no deliverable path may`;
     const rel = prefix === "" ? name : `${prefix}/${name}`;
     const fsPath = `${fsDir}/${name}`;
@@ -194,30 +226,34 @@ async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise
 async function captureDeliverables(
   env: ExecutionEnv,
   seeded: Readonly<Record<string, string>>,
+  workspace: boolean,
   context: Context,
 ): Promise<{ readonly files: readonly AnswerFile[] } | { readonly fault: string }> {
-  const folder = await env.fileInfo(DELIVERABLES.folder, context);
   let useFolder = false;
   let rootCanonical: string | null = null;
-  if (folder.ok) {
-    if (folder.value.kind !== "directory") {
-      return { fault: `${DELIVERABLES.folder} is a symlink or is not a directory` };
+  if (!workspace) {
+    const folder = await env.fileInfo(DELIVERABLES.folder, context);
+    if (folder.ok) {
+      if (folder.value.kind !== "directory") {
+        return { fault: `${DELIVERABLES.folder} is a symlink or is not a directory` };
+      }
+      const entries = await env.listDir(DELIVERABLES.folder, context);
+      if (!entries.ok) return { fault: entries.error.message };
+      if (entries.value.length > 0) {
+        const real = await env.canonicalPath(DELIVERABLES.folder, context);
+        if (!real.ok) return { fault: real.error.message };
+        useFolder = true;
+        rootCanonical = real.value;
+      }
+    } else if (folder.error.code !== "not_found") {
+      return { fault: folder.error.message };
     }
-    const entries = await env.listDir(DELIVERABLES.folder, context);
-    if (!entries.ok) return { fault: entries.error.message };
-    if (entries.value.length > 0) {
-      const real = await env.canonicalPath(DELIVERABLES.folder, context);
-      if (!real.ok) return { fault: real.error.message };
-      useFolder = true;
-      rootCanonical = real.value;
-    }
-  } else if (folder.error.code !== "not_found") {
-    return { fault: folder.error.message };
   }
   const state: WalkState = {
     env,
     context,
     rootMode: !useFolder,
+    workspace,
     rootCanonical,
     seeded,
     files: [],
@@ -227,15 +263,97 @@ async function captureDeliverables(
   return fault === null ? { files: capturedFiles(state.files) } : { fault };
 }
 
+const MAX_HOOK_NUDGES = 2;
+
+export const BEFORE_SUBMIT = {
+  seconds: 30,
+  bytes: 4096,
+  nudgePrefix: "Submit paused by harness before_submit hook",
+  format: (exitCode: number | null, output: string): string | null => {
+    if (exitCode === 0) return null;
+    const { shown } = boundText(output.trim(), BEFORE_SUBMIT.bytes);
+    return shown === "" ? `hook exited with status ${String(exitCode ?? "unknown")}` : shown;
+  },
+  gate: (beforeSubmit: ((context: Context) => Promise<string | null>) | undefined) => {
+    let nudges = 0;
+    return async (context: Context): Promise<ToolExecutionResult | null> => {
+      if (beforeSubmit === undefined || nudges >= MAX_HOOK_NUDGES) return null;
+      const notice = await beforeSubmit(context);
+      if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
+      if (notice === null) return null;
+      nudges += 1;
+      return text(
+        `${BEFORE_SUBMIT.nudgePrefix} (check ${String(nudges)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
+      );
+    };
+  },
+} as const;
+
+async function deletedSeeded(
+  env: ExecutionEnv,
+  seeded: Readonly<Record<string, string>>,
+  context: Context,
+): Promise<string[]> {
+  const removed: string[] = [];
+  for (const path of Object.keys(seeded).toSorted(compareCodeUnits)) {
+    const info = await env.fileInfo(path, context);
+    if (!info.ok && info.error.code === "not_found") removed.push(path);
+  }
+  return removed;
+}
+
+async function readSubmittedAnswer(
+  env: ExecutionEnv,
+  contract: Contract,
+  seeded: Readonly<Record<string, string>>,
+  context: Context,
+): Promise<
+  { readonly answer: JsonValue; readonly files: readonly AnswerFile[] } | { readonly blocked: string }
+> {
+  const workspace = isWorkspaceContract(contract);
+  const captured = await captureDeliverables(env, seeded, workspace, context);
+  if ("fault" in captured) {
+    return { blocked: `Submit blocked: submission could not be read: ${captured.fault}` };
+  }
+  if (workspace) {
+    const deleted = await deletedSeeded(env, seeded, context);
+    const answer: JsonObject = {
+      files: captured.files.map(({ path }) => path),
+      ...keyIfDefined("deleted", deleted.length > 0 ? deleted : undefined),
+    };
+    return { answer, files: captured.files };
+  }
+  const raw = await readBoundedFile(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, { strict: false }, context);
+  if ("fault" in raw) {
+    return {
+      blocked:
+        raw.missing === true
+          ? `Submit blocked: there is no ${ANSWER_FILE} in your working directory. Write your answer there as JSON, in the format ${ANSWER_FORMAT_FILE} gives, then submit again.`
+          : `Submit blocked: submission could not be read: ${raw.fault}`,
+    };
+  }
+  const read = answerIn(raw.bytes, contract);
+  if ("fault" in read) return { blocked: `Submit blocked: ${ANSWER_FILE} ${read.fault}` };
+  return { answer: read.answer, files: captured.files };
+}
+
 export function submitTool(
   desk: Desk,
   contract: Contract,
   seeded: Readonly<Record<string, string>> = {},
+  beforeSubmit?: (context: Context) => Promise<string | null>,
 ): AgentTool {
+  const workspace = isWorkspaceContract(contract);
+  const pause = BEFORE_SUBMIT.gate(beforeSubmit);
+  const tail = `at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing ${
+    workspace ? "" : `symlinks in ${DELIVERABLES.folder}/, `
+  }special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`;
   return tool({
     name: "submit",
-    description: `Send ${ANSWER_FILE} from your working directory as your answer. It holds the answer as JSON, in the format ${ANSWER_FORMAT_FILE} gives. A file that does not is refused with the reason, and you may submit again. Submit also captures regular deliverable files you wrote or modified in your working directory (or under ${DELIVERABLES.folder}/ when that folder is used), at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing symlinks in ${DELIVERABLES.folder}/, special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`,
-    parameters: SUBMIT_PARAMETERS,
+    description: workspace
+      ? `Submit your completed workspace files. Submit captures regular files you created or modified in your working directory, ${tail}`
+      : `Send ${ANSWER_FILE} from your working directory as your answer. It holds the answer as JSON, in the format ${ANSWER_FORMAT_FILE} gives. A file that does not is refused with the reason, and you may submit again. Submit also captures regular deliverable files you wrote or modified in your working directory (or under ${DELIVERABLES.folder}/ when that folder is used), ${tail}`,
+    parameters: submitParameters(workspace),
     execute: async ({ malformed }, api, context) => {
       if (desk.submitted !== undefined) return ending(text("Submitted."));
       const why = malformed?.trim() ?? "";
@@ -243,21 +361,13 @@ export function submitTool(
       if (desk.flagged !== undefined) return ending(text("Flagged."));
       const { env } = api;
       if (env === undefined) throw new Error("submit requires an execution environment");
-      const raw = await readBoundedFile(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, { strict: false }, context);
-      if ("fault" in raw) {
-        return text(
-          raw.missing === true
-            ? `Submit blocked: there is no ${ANSWER_FILE} in your working directory. Write your answer there as JSON, in the format ${ANSWER_FORMAT_FILE} gives, then submit again.`
-            : `Submit blocked: submission could not be read: ${raw.fault}`,
-        );
-      }
-      const read = answerIn(raw.bytes, contract);
-      if ("fault" in read) return text(`Submit blocked: ${ANSWER_FILE} ${read.fault}`);
-      const captured = await captureDeliverables(env, seeded, context);
-      if ("fault" in captured) return text(`Submit blocked: submission could not be read: ${captured.fault}`);
-      if (captured.files.length > 0) desk.files = captured.files;
-      desk.submitted = read.answer;
-      return ending(text("Submitted.", { answerDigest: hashJsonValue(read.answer) }));
+      const paused = await pause(context);
+      if (paused !== null) return paused;
+      const prepared = await readSubmittedAnswer(env, contract, seeded, context);
+      if ("blocked" in prepared) return text(prepared.blocked);
+      if (prepared.files.length > 0) desk.files = prepared.files;
+      desk.submitted = prepared.answer;
+      return ending(text("Submitted.", { answerDigest: hashJsonValue(prepared.answer) }));
     },
   });
 }
@@ -304,11 +414,11 @@ async function spill(value: string, name: string, api: ToolExecutionApi, context
     { prefix: isSafePathSegment(name) ? `${name}-` : "", suffix: ".log" },
     context,
   );
-  if (created?.ok !== true) return undefined;
+  if (created?.ok !== true) return;
   const info = await api.env?.fileInfo(created.value, context);
   if (info?.ok === true && info.value.kind === "symlink") {
     const removed = await api.env?.remove(created.value, { force: true }, context);
-    if (removed?.ok !== true) return undefined;
+    if (removed?.ok !== true) return;
   }
   const written = await api.env?.writeFile(created.value, value, context);
   return written?.ok === true ? created.value : undefined;

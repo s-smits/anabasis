@@ -1,12 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-  createModels,
-  fauxAssistantMessage,
-  fauxProvider,
-  fauxToolCall,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
@@ -28,14 +23,8 @@ import { join, resolve } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { storedZip, zipMembers } from "../src/meta/zip.ts";
 import { agreement } from "../src/audit/agreement.ts";
-import {
-  type DraftProbeRow,
-  inAuditWorkspace,
-  type ProbeRow,
-  type ProbeSnapshot,
-  replayProbeRow,
-  verifyDirTool,
-} from "../src/audit/probe.ts";
+import { inAuditWorkspace, replayProbeRow, verifyDirTool } from "../src/audit/probe.ts";
+import type { DraftProbeRow, ProbeRow, ProbeSnapshot } from "../src/audit/probe.ts";
 import { auditRejection } from "../src/audit/auditor.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { containing, objectWith } from "./helpers/matchers.ts";
@@ -137,7 +126,8 @@ async function reading(
   );
   const models = createModels();
   models.setProvider(faux.provider);
-  const log = join(scratch, `reading-${String(++readings)}.jsonl`);
+  readings += 1;
+  const log = join(scratch, `reading-${String(readings)}.jsonl`);
   const kept = files.map(({ path, text }) => ({ path, text, base64: Buffer.from(text).toString("base64") }));
   append(log, "verdict", {
     solve: "s-1",
@@ -316,7 +306,8 @@ describe("audit workspace staging and verify_dir file probes", () => {
         ? { kind: "pass" }
         : { kind: "fail", blocking: ["check-xlsx"] };
     };
-    const log = join(scratch, `binary-replay-${String(++readings)}.jsonl`);
+    readings += 1;
+    const log = join(scratch, `binary-replay-${String(readings)}.jsonl`);
     const recorded: { row: ProbeRow; snapshot?: ProbeSnapshot }[] = [];
     await inAuditWorkspace(
       {
@@ -335,7 +326,9 @@ describe("audit workspace staging and verify_dir file probes", () => {
           targets: [{ slot: TASK.taskId, task: TASK, answer: {}, files }],
           singleSlot: true,
           log,
-          onRow: (_task, row, snapshot) => recorded.push({ row, ...keyIfDefined("snapshot", snapshot) }),
+          onRow: (_task, row, snapshot) => {
+            recorded.push({ row, ...keyIfDefined("snapshot", snapshot) });
+          },
           used: () => recorded.length,
         });
         writeFileSync(join(ws.cwd, "work/deliverables/analysis.xlsx"), editedZip);
@@ -412,7 +405,7 @@ describe("audit workspace staging and verify_dir file probes", () => {
         contract: CONTRACT,
         targets: [{ slot: TASK.taskId, task: TASK, answer: {}, files: [] }],
         singleSlot: true,
-        wall: { repoRoot: resolve("."), engines: { checks: engineChecks, tools: engineTools } },
+        sandbox: { repoRoot: resolve("."), engines: { checks: engineChecks, tools: engineTools } },
       },
       async (ws) => {
         const bash = ws.tools.find((t) => t.name === "bash");
@@ -421,7 +414,12 @@ describe("audit workspace staging and verify_dir file probes", () => {
         let out = "";
         const ran = await ws.env.exec(
           "eng-demo",
-          { cwd: ws.cwd, onOutput: (chunk) => (out += chunk) },
+          {
+            cwd: ws.cwd,
+            onOutput: (chunk) => {
+              out += chunk;
+            },
+          },
           BACKGROUND_CONTEXT,
         );
         expect(ran.ok && out.trim()).toBe("engine-ok");
@@ -432,7 +430,8 @@ describe("audit workspace staging and verify_dir file probes", () => {
 
 describe("ruling reuse", () => {
   it("reuses same-check check-defect rulings across comparisons for the same task, checks, and contract while failing closed on overturns and excluding reused rows from agreement", async () => {
-    const log = join(scratch, `reading-reuse-${String(++readings)}.jsonl`);
+    readings += 1;
+    const log = join(scratch, `reading-reuse-${String(readings)}.jsonl`);
     const task: Task = { taskId: "t-reuse", family: "ledger", publicInput: { summary: false }, hidden: {} };
     const reg = (cond: ReturnType<typeof conditionOf>) => {
       const id = conditionId(cond);
@@ -448,6 +447,7 @@ describe("ruling reuse", () => {
     const cidSup = reg(conditionOf("v-reuse-sup", "h-1"));
     const cidReaudit = reg(conditionOf("v-reuse-reaudit", "h-1"));
     const cidDual = reg(conditionOf("v-reuse-dual", "h-1"));
+    const cidExhausted = reg(conditionOf("v-reuse-exhausted", "h-1"));
     const recordSolve = (
       solve: string,
       comparison: string | undefined,
@@ -516,6 +516,15 @@ describe("ruling reuse", () => {
     });
     recordSolve("b-3", "g-d3", ["span"], cidDual);
 
+    recordSolve("s-exhausted", "g-exh", ["span"], cidExhausted);
+    found("s-exhausted", {
+      ruling: "unclear",
+      reason: "the Referee recorded no ruling",
+      walled: false,
+      probes: [],
+    });
+    recordSolve("s-after-exhausted", "g-exh", ["span"], cidExhausted);
+
     let llmCalls = 0;
     const faux = fauxProvider({
       models: [
@@ -527,7 +536,7 @@ describe("ruling reuse", () => {
       ],
     });
     faux.setResponses(
-      Array.from({ length: 12 }, () => () => {
+      Array.from({ length: 13 }, () => () => {
         llmCalls += 1;
         return ruling({ ruling: "unclear", reason: "Fresh session.", probes: [] });
       }),
@@ -570,15 +579,29 @@ describe("ruling reuse", () => {
       ["s-after-walled", ["span"]],
       ["s-after-sup", ["span"]],
       ["b-3", ["span"]],
+      ["s-after-exhausted", ["span"]],
     ] as const) {
       expect((await run(solve, blk)).ruling).toBe("unclear");
     }
-    expect(llmCalls).toBe(9);
+    expect(llmCalls).toBe(10);
     recordSolve("s-3b", "g-2", ["rows"]);
     expect(await run("s-3b", ["rows"])).toMatchObject({ ruling: "unclear", check: null });
+    expect(llmCalls).toBe(10);
     recordSolve("s-3c", "g-1", ["rows", "span"]);
-    expect(await run("s-3c", ["rows", "span"])).toMatchObject({ ruling: "check-defect", check: "span" });
-    expect(llmCalls).toBe(9);
+    expect(await run("s-3c", ["rows", "span"])).toMatchObject({ ruling: "unclear", check: null });
+    expect(llmCalls).toBe(11);
+    recordSolve("s-rows-def", "g-1", ["rows"]);
+    append(log, "referee.finding", {
+      solve: "s-rows-def",
+      task: task.taskId,
+      ruling: "check-defect",
+      check: "rows",
+      reason: "Rows check bug.",
+      probes: [{ id: 1, files: ["a.json"] }],
+    });
+    recordSolve("s-3d", "g-1", ["rows", "span"]);
+    expect(await run("s-3d", ["rows", "span"])).toMatchObject({ ruling: "check-defect", probes: [] });
+    expect(llmCalls).toBe(11);
 
     append(log, "comparison.reported", {
       session: "g-2",
@@ -586,12 +609,12 @@ describe("ruling reuse", () => {
     });
     recordSolve("s-after-reused-settled", "g-3", ["span"]);
     expect((await run("s-after-reused-settled", ["span"])).ruling).toBe("unclear");
-    expect(llmCalls).toBe(10);
+    expect(llmCalls).toBe(12);
 
     append(log, "checker.read", { checks: "reloaded" });
     recordSolve("c-after-reload", "g-re3", ["span"], cidReaudit);
     expect((await run("c-after-reload", ["span"])).ruling).toBe("unclear");
-    expect(llmCalls).toBe(11);
+    expect(llmCalls).toBe(13);
 
     const events = read(log);
     const reusedRow = events.find(({ kind, data }) => kind === "referee.finding" && data.solve === "s-2");

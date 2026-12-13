@@ -1,28 +1,27 @@
-import {
-  type Api,
-  type AssistantMessageEventStream,
-  type CredentialStore,
-  createModels,
-  createProvider,
-  envApiKeyAuth,
-  lazyStream,
-  type Model,
-  ModelsError,
-  type MutableModels,
-  type Provider,
-  type StreamOptions,
+import { createModels, createProvider, envApiKeyAuth, lazyStream, ModelsError } from "@earendil-works/pi-ai";
+import type {
+  Api,
+  AssistantMessageEventStream,
+  CredentialStore,
+  Model,
+  MutableModels,
+  Provider,
+  StreamOptions,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { hasText } from "../../meta/text.ts";
+import { ANTIGRAVITY_PROVIDER, servedByAntigravity } from "./antigravity-auth.ts";
+import { type AntigravityOptions, antigravityProvider } from "./antigravity.ts";
 import {
   CLAUDE_API_PROVIDER,
-  type ClaudeOptions,
   claudeCompactionMode,
+  type ClaudeOptions,
   claudeProvider,
   resetOf,
   servedByClaude,
@@ -32,6 +31,8 @@ import { durableCompactionMode } from "./compaction.ts";
 import type { ConversationRetryPolicy } from "@earendil-works/pi-durable";
 
 export const CODEX = "openai-codex";
+const GOOGLE = "google";
+export const ANTIGRAVITY = ANTIGRAVITY_PROVIDER;
 const LOCAL = "local";
 const DEFAULT_LOCAL_MODEL = "inkling-2-mini";
 const LOCAL_CONTEXT_WINDOW = 131_072;
@@ -62,11 +63,12 @@ const ENDPOINTS: readonly {
 
 export interface BackendOptions {
   readonly claude: ClaudeOptions;
+  readonly antigravity?: AntigravityOptions | undefined;
 }
 
 const codexLogin: CredentialStore = {
   read: async (providerId) => (providerId === CODEX && hasCodexAuth() ? codexCredential() : undefined),
-  list: async () => (hasCodexAuth() ? [{ providerId: CODEX, type: "oauth" }] : []),
+  list: async () => [],
   modify: async (providerId) => {
     throw new ModelsError(
       "auth",
@@ -81,22 +83,38 @@ const codexLogin: CredentialStore = {
   },
 };
 
+export const CODEX_STREAM_TIMEOUT_MS = 360_000;
+
 export function backends(options: BackendOptions): MutableModels {
   const models = createModels({ credentials: codexLogin });
   const codex: Provider = openaiCodexProvider();
+  const timed = <T extends StreamOptions | undefined>(request: T) => ({
+    ...request,
+    timeoutMs: request?.timeoutMs ?? CODEX_STREAM_TIMEOUT_MS,
+  });
   models.setProvider({
     ...codex,
     stream: (model, context, request) =>
-      codexStream(model, (hooks) => codex.stream<Api>(model, context, { ...request, ...hooks }), request),
+      codexStream(
+        model,
+        (hooks) => codex.stream<Api>(model, context, { ...timed(request), ...hooks }),
+        request,
+      ),
     streamSimple: (model, context, request) =>
-      codexStream(model, (hooks) => codex.streamSimple(model, context, { ...request, ...hooks }), request),
+      codexStream(
+        model,
+        (hooks) => codex.streamSimple(model, context, { ...timed(request), ...hooks }),
+        request,
+      ),
   });
+  models.setProvider(googleProvider());
   models.setProvider(openrouter());
   for (const each of ENDPOINTS) models.setProvider(endpoint(each));
   const local = localProvider();
   if (local !== undefined) models.setProvider(local);
   models.setProvider(claudeProvider(options.claude));
   models.setProvider(claudeProvider(options.claude, CLAUDE_API_PROVIDER));
+  models.setProvider(antigravityProvider(options.antigravity));
   return models;
 }
 
@@ -134,56 +152,97 @@ function codexResponseResetAt(headers: Readonly<Record<string, string>>): number
 
 function codexStream(
   model: Model<Api>,
-  start: (hooks: Pick<StreamOptions, "onProviderStreamEvent" | "onResponse">) => AssistantMessageEventStream,
+  start: (
+    hooks: Pick<StreamOptions, "onProviderStreamEvent" | "onResponse" | "signal">,
+  ) => AssistantMessageEventStream,
   request: StreamOptions | undefined,
 ): AssistantMessageEventStream {
-  return lazyStream(model, async () => {
-    let responseModel: string | undefined;
-    let resetsAt: number | undefined;
-    const stream = start({
-      onResponse: async (response, asked) => {
-        resetsAt = response.status === 429 ? (codexResponseResetAt(response.headers) ?? resetsAt) : undefined;
-        await request?.onResponse?.(response, asked);
-      },
-      onProviderStreamEvent: async (event, asked) => {
-        const data = asRecord(event);
-        if (
-          isString(data?.type) &&
-          ["response.done", "response.completed", "response.incomplete", "response.failed"].includes(
-            data.type,
-          )
-        ) {
-          const served = asRecord(data.response)?.model;
-          responseModel = isString(served) ? served : undefined;
-        }
-        resetsAt = codexEventResetAt(data) ?? resetsAt;
-        await request?.onProviderStreamEvent?.(event, asked);
-      },
-    });
-    return {
-      async *[Symbol.asyncIterator]() {
-        for await (const event of stream) {
-          const turn =
-            event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
-          if (turn !== undefined && responseModel !== undefined) turn.responseModel = responseModel;
+  const timeoutMs = request?.timeoutMs ?? CODEX_STREAM_TIMEOUT_MS;
+  const outerTimeoutMs =
+    timeoutMs > 0 ? timeoutMs + Math.min(30_000, Math.max(10, Math.round(timeoutMs * 0.1))) : 0;
+  return lazyStream(
+    model,
+    async () => {
+      let responseModel: string | undefined;
+      let resetsAt: number | undefined;
+      const idle = new AbortController();
+      const signal =
+        request?.signal === undefined ? idle.signal : AbortSignal.any([request.signal, idle.signal]);
+      const stream = start({
+        signal,
+        onResponse: async (response, asked) => {
+          resetsAt =
+            response.status === 429 ? (codexResponseResetAt(response.headers) ?? resetsAt) : undefined;
+          await request?.onResponse?.(response, asked);
+        },
+        onProviderStreamEvent: async (event, asked) => {
+          const data = asRecord(event);
           if (
-            event.type === "error" &&
-            resetsAt !== undefined &&
-            turn?.errorMessage !== undefined &&
-            resetOf(turn.errorMessage, new Date()) === null
+            isString(data?.type) &&
+            ["response.done", "response.completed", "response.incomplete", "response.failed"].includes(
+              data.type,
+            )
           ) {
-            turn.errorMessage = `${turn.errorMessage} (limit reached|${String(resetsAt)})`;
+            const served = asRecord(data.response)?.model;
+            responseModel = isString(served) ? served : undefined;
           }
-          yield event;
-        }
-      },
-    };
-  });
+          resetsAt = codexEventResetAt(data) ?? resetsAt;
+          await request?.onProviderStreamEvent?.(event, asked);
+        },
+      });
+      return {
+        async *[Symbol.asyncIterator]() {
+          const iterator = stream[Symbol.asyncIterator]();
+          const idleError = () => new Error(`Codex stream idle timeout after ${String(outerTimeoutMs)}ms`);
+          try {
+            for (;;) {
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              const next =
+                outerTimeoutMs > 0
+                  ? await Promise.race([
+                      iterator.next(),
+                      new Promise<never>((_, reject) => {
+                        timer = setTimeout(() => {
+                          const err = idleError();
+                          reject(err);
+                          idle.abort(err);
+                        }, outerTimeoutMs);
+                      }),
+                    ]).finally(() => {
+                      if (timer !== undefined) clearTimeout(timer);
+                    })
+                  : await iterator.next();
+              if (next.done === true) break;
+              const event = next.value;
+              const turn =
+                event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
+              if (turn !== undefined && responseModel !== undefined) turn.responseModel = responseModel;
+              if (
+                event.type === "error" &&
+                resetsAt !== undefined &&
+                turn?.errorMessage !== undefined &&
+                resetOf(turn.errorMessage, new Date()) === null
+              ) {
+                turn.errorMessage = `${turn.errorMessage} (limit reached|${String(resetsAt)})`;
+              }
+              yield event;
+            }
+          } finally {
+            if (!idle.signal.aborted) idle.abort();
+            iterator.return?.().catch(() => undefined);
+          }
+        },
+      };
+    },
+    undefined,
+    request?.signal,
+  );
 }
 
 export function retryPolicy(provider: string): ConversationRetryPolicy {
   const enabled =
     provider === CODEX ||
+    provider === GOOGLE ||
     provider === "openrouter" ||
     provider === LOCAL ||
     ENDPOINTS.some(({ id }) => id === provider);
@@ -279,7 +338,7 @@ export function compactionMode(
   model: Pick<Model<Api>, "provider" | "id" | "contextWindow">,
   options: BackendOptions,
 ): string {
-  return servedByClaude(model.provider)
-    ? claudeCompactionMode(options.claude.compaction, model.id)
-    : durableCompactionMode(model);
+  if (servedByClaude(model.provider)) return claudeCompactionMode(options.claude.compaction, model.id);
+  if (servedByAntigravity(model.provider)) return "antigravity";
+  return durableCompactionMode(model);
 }

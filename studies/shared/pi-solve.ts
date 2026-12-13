@@ -14,6 +14,7 @@
  * so the check stage proves the path for free. A harness that declares tools of its own is not
  * refused, so a learned harness that writes any can be scored.
  */
+import type { Context } from "@earendil-works/chord/context";
 import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
@@ -29,13 +30,13 @@ import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { directCodingTools, selectedCodingTools } from "#src/tools/coding.ts";
-import { ending, text, tool } from "#src/tools/answer.ts";
+import { BEFORE_SUBMIT, ending, text, tool } from "#src/tools/answer.ts";
 import type { SolveClock } from "#src/tools/command.ts";
 import { CAMPAIGN_FILE_RE, readHarnessFiles } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
-import { installedDocs, installedPrograms } from "#src/harness/programs.ts";
+import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
 import { docsEnvironmentLine, listedPrograms, NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
-import { raiseWall, timed, type Wall } from "#src/solver/run.ts";
+import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { shellQuote, toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
@@ -136,12 +137,18 @@ function duty(ask: Asked, guide: string | null): string {
   ].join(" ");
 }
 
-function submitTool(said: { submitted: boolean }): AgentTool {
+function submitTool(
+  said: { submitted: boolean },
+  beforeSubmit?: (context: Context) => Promise<string | null>,
+): AgentTool {
+  const pause = BEFORE_SUBMIT.gate(beforeSubmit);
   return tool({
     name: "submit",
     description: "End the task: the working directory and the files the task names are graded as they stand.",
     parameters: Type.Object({}),
-    execute: async () => {
+    execute: async (_args, _api, context) => {
+      const paused = await pause(context);
+      if (paused !== null) return paused;
       said.submitted = true;
       return ending(text("Submitted."));
     },
@@ -180,12 +187,59 @@ async function solve(ask: Asked) {
   const env = new NodeExecutionEnv({
     cwd,
     shellPath: "/bin/bash",
-    shellEnv: { ...baseEnv, MPLBACKEND: "Agg", ...keyIfDefined("BASH_ENV", envScript) },
+    shellEnv: {
+      ...baseEnv,
+      MPLBACKEND: "Agg",
+      ...keyIfDefined("BASH_ENV", envScript),
+      ...keyIfDefined(
+        "ANA_HARNESS_DOCS",
+        harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
+      ),
+    },
   });
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   const said = { submitted: false };
+  const hookPath = beforeSubmitHook(harness.toolTree);
+  const runHook =
+    hookPath === null
+      ? undefined
+      : async (context: Context): Promise<string | null> => {
+          const left =
+            clock.started === null
+              ? BEFORE_SUBMIT.seconds
+              : Math.max(
+                  1,
+                  Math.min(
+                    BEFORE_SUBMIT.seconds,
+                    Math.floor(clock.seconds - (performance.now() - clock.started) / 1000),
+                  ),
+                );
+          const cmd = prefix === undefined ? shellQuote(hookPath) : `${prefix}\n${shellQuote(hookPath)}`;
+          let out = "";
+          let res: Awaited<ReturnType<typeof env.exec>> | null = null;
+          try {
+            res = await env.exec(
+              cmd,
+              {
+                cwd,
+                timeout: left,
+                onOutput: (chunk) => {
+                  if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk;
+                },
+              },
+              context,
+            );
+          } catch (error) {
+            if (context.abortSignal?.aborted === true) throw error;
+          }
+          if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
+          return res === null || !res.ok ? null : BEFORE_SUBMIT.format(res.value.exitCode, out);
+        };
   // In the order a campaign's solver is given them (`solverTools`, `src/solver/run.ts`).
-  const defined = [...directCodingTools(selectedCodingTools(harness.presets), prefix), submitTool(said)];
+  const defined = [
+    ...directCodingTools(selectedCodingTools(harness.presets), prefix),
+    submitTool(said, runHook),
+  ];
   const programs = installedPrograms(harness.toolTree);
   const campaignBins = new Set(
     readHarnessFiles(ask.harness, [], []).campaignRefFiles.map((file) => basename(file)),
@@ -235,7 +289,7 @@ async function solve(ask: Asked) {
   const turns: AssistantMessage[] = [];
   const started = performance.now();
   clock.started = started;
-  const wall = raiseWall(ask.wallSeconds);
+  const deadline = startDeadline(ask.wallSeconds);
   const tools = defined.map((entry) =>
     timed(entry, { clock, turns: () => turns.length, modelTurns: ask.modelTurns }),
   );
@@ -252,25 +306,25 @@ async function solve(ask: Asked) {
     system: prompt,
     opening: ask.instruction,
     tools,
-    // The benchmark's container is this seat's wall; this adapter runs only inside that container.
+    // The benchmark's container is this agent's sandbox; this adapter runs only inside that container.
     env,
     trace: { log, of: "solve" },
     turns,
     most: ask.modelTurns,
     onTurn: () => {
-      wall.onTurn();
+      deadline.onTurn();
       if (turns.reduce((sum, turn) => sum + turn.usage.cost.total, 0) >= bound) budget.abort();
     },
-    onTool: wall.onTool,
+    onTool: deadline.onTool,
     over: () => said.submitted,
     next: async () => {
       if (said.submitted || prompts >= ask.prompts) return null;
       prompts += 1;
       return NUDGE;
     },
-    stops: [wall.signal, budget.signal],
+    stops: [deadline.signal, budget.signal],
   });
-  wall.lower();
+  deadline.stop();
   // Harbor's viewer and `harbor analyze` read an agent's run from `agent/trajectory.json`.
   const named = "solver" in route ? route.solver : route.model;
   const trajectory = trajectoryOf(read(log), "solve", "pi-solve", {
@@ -280,7 +334,14 @@ async function solve(ask: Asked) {
   });
   writeFileSync(join(ask.logs, "trajectory.json"), `${capturedJsonStringify(trajectory, null, 2)}\n`);
   return {
-    ending: endingOf({ crash, submitted: said.submitted, budget: budget.signal.aborted, wall, turns, ask }),
+    ending: endingOf({
+      crash,
+      submitted: said.submitted,
+      budget: budget.signal.aborted,
+      deadline,
+      turns,
+      ask,
+    }),
     crash,
     harness: harness.digest,
     model: named,
@@ -300,22 +361,26 @@ function resolved(prefix: string | undefined, programs: readonly string[]): stri
   );
 }
 
-function endingOf(played: {
+function endingOf(run: {
   crash: string | null;
   submitted: boolean;
   budget: boolean;
-  wall: Wall;
+  deadline: Deadline;
   turns: readonly AssistantMessage[];
   ask: Asked;
 }): Ending {
-  if (played.crash !== null) return "crash";
-  if (played.submitted) return "submitted";
-  if (played.budget) return "budget";
-  const turnsEnded = played.turns.length >= (played.ask.modelTurns ?? Infinity);
-  const { wall } = played;
-  const last = played.turns.at(-1);
-  return unanswered({ wallEnded: wall.signal.aborted, silentSeconds: wall.silentSeconds, turnsEnded, last })
-    .kind;
+  if (run.crash !== null) return "crash";
+  if (run.submitted) return "submitted";
+  if (run.budget) return "budget";
+  const turnsEnded = run.turns.length >= (run.ask.modelTurns ?? Infinity);
+  const { deadline } = run;
+  const last = run.turns.at(-1);
+  return unanswered({
+    wallEnded: deadline.signal.aborted,
+    silentSeconds: deadline.silentSeconds,
+    turnsEnded,
+    last,
+  }).kind;
 }
 
 if (import.meta.main) {

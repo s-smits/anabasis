@@ -3,7 +3,7 @@ import { stepCount } from "#skills/comparison-reading/scripts/starter-reads.ts";
 import { epochsOf, starterReads } from "../src/campaign/climb.ts";
 import { OPENING } from "../src/kernel/history.ts";
 import { scoredSet } from "../src/campaign/round.ts";
-import { wilcoxonP, isSignificant } from "../src/kernel/compare.ts";
+import { isSignificant, wilcoxonP } from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
@@ -81,12 +81,14 @@ const gate = (version: string, session?: string): LogEvent[] => [
   { at: AT, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } },
 ];
 
+const DEFAULT_MORE: JsonObject = { level: 0.02 };
+
 function comparison(
   session: string,
   sides: readonly [string, string],
   outcomes: Readonly<Record<string, string>>,
   reading: string,
-  more: JsonObject = { level: 0.02 },
+  more: JsonObject = DEFAULT_MORE,
 ): LogEvent[] {
   const { events, terms } = roundSolves(session, sides, outcomes);
   const [old, fresh] = sides;
@@ -130,9 +132,9 @@ describe("a starter read on the tasks no step chose", () => {
 
   it("leaves out an ancestor's chosen tasks, which the origins count as written before and not chosen on", () => {
     const [read] = starterReads(log);
-    expect(read?.origins["read at the promotion"].whole.wins).toBe(second.length);
-    expect(read?.origins["written before, not chosen on"].whole.wins).toBe(chose.length);
-    expect(read?.unchosen).toEqual({ tally: { wins: 2, losses: 0, ties: 0 }, read: "too few" });
+    expect(read?.cohorts.selection.whole.wins).toBe(second.length);
+    expect(read?.cohorts["prior-unseen"].whole.wins).toBe(chose.length);
+    expect(read?.unseenTasks).toEqual({ tally: { wins: 2, losses: 0, ties: 0 }, outcome: "underpowered" });
   });
 
   it("keeps the tasks of a step the starter won, which chose nothing the reference descends from", () => {
@@ -153,14 +155,14 @@ describe("a starter read on the tasks no step chose", () => {
       ),
     ]).at(-1);
     expect(read?.session).toBe("g-3");
-    expect(read?.unchosen.tally.wins).toBe(after.length + lost.length);
+    expect(read?.unseenTasks.tally.wins).toBe(after.length + lost.length);
   });
 
   it("splits written-after starter reads across both validity signs and objectives, isolating read.after from earlier tasks", () => {
     const valWin = () => ({ outcomes: "PP FF", oldObj: [10, 10], freshObj: [10, 10] });
     const valLoss = () => ({ outcomes: "FF PP", oldObj: [10, 10], freshObj: [10, 10] });
     const afterValTasks = Array.from({ length: 7 }, (_, i) => `a-val-${String(i + 1)}`);
-    const mixMargin = Math.round(0.5 * 1000 - 0.25 * 1000);
+    const mixMargin = Math.round(0.5 * 1000);
     const objLog: LogEvent[] = [
       ...gate("open-0"),
       ...comparison("g-1", [STARTER, NEW], { "open-0": "FF PP" }, "step"),
@@ -186,12 +188,12 @@ describe("a starter read on the tasks no step chose", () => {
     ];
     const [read] = starterReads(objLog);
     expect(read?.confirmed).toBe(false);
-    expect(read?.origins["written after"]).toEqual({
+    expect(read?.cohorts["post-promotion"]).toEqual({
       whole: { wins: 9, losses: 1, ties: 0 },
       validity: { wins: 8, losses: 1, ties: 0 },
       rest: { wins: 1, losses: 0, ties: 0 },
     });
-    expect(read?.after).toBe("a step");
+    expect(read?.after).toBe("gain");
     expect(read?.rows.find(({ task }) => task === "open-0")?.writer).toBe(OPENING);
     expect(read?.rows.find(({ task }) => task === "a-mix")?.margin).toBe(mixMargin);
   });
@@ -241,11 +243,13 @@ describe("a starter read on the tasks no step chose", () => {
   });
 });
 
-const eventBuild = (session: string): LogEvent => ({
-  at: AT,
-  kind: "build.started",
-  data: { session },
-});
+function eventBuild(session: string): LogEvent {
+  return {
+    at: AT,
+    kind: "build.started",
+    data: { session },
+  };
+}
 
 function comparisonWithObjectives(
   session: string,

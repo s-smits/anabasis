@@ -10,18 +10,19 @@ import {
 } from "../meta/filesystem.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { join, relative } from "../meta/path.ts";
-import { hasWholeToken } from "../meta/text.ts";
+import { hasWholeToken, nonblankLines } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { portableGuide } from "./starter.ts";
 
-const INSTALLED = /(^|\/)(site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(\/|$)/;
-const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/;
-const SITE_DIR = /^(?:site|dist)-packages$/;
-const INTERPRETER_HOME = /\/lib\/python\d[\d.]*\//;
-const PYTHON_LIB = /^python\d[\d.]*$/;
-const METADATA = /\.(?:dist-info|egg-info)$/;
-const PAST_NAME = /(?:-[^/]*)?\.(?:dist-info|egg-info)$/;
-const WHEEL_LIBS = /(^|\/)[^/]+\.libs\//;
+const INSTALLED =
+  /(?:^|\/)(?:site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(?:\/|$)/u;
+const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
+const SITE_DIR = /^(?:site|dist)-packages$/u;
+const INTERPRETER_HOME = /\/lib\/python\d[\d.]*\//u;
+const PYTHON_LIB = /^python\d[\d.]*$/u;
+const METADATA = /\.(?:dist-info|egg-info)$/u;
+const PAST_NAME = /(?:-[^/]*)?\.(?:dist-info|egg-info)$/u;
+const WHEEL_LIBS = /(?:^|\/)[^/]+\.libs\//u;
 const MAX_WRITTEN_BYTES = 256 * 1024;
 const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
 const HOST_PATH_RE = /(?:\/Users\/|\/home\/|\/opt\/homebrew\/|\/private\/tmp\/|\/var\/folders\/|\.ana\/)/gu;
@@ -29,7 +30,18 @@ const HOST_SHEBANG_RE = /^#!\s*\/(?:Users|home|opt\/homebrew|Library)\//u;
 export const CAMPAIGN_FILE_RE =
   /public\/(?:task\.json|files\/|resources\/)|\banswer-format\.json\b|\banswer\.json\b|\bpublicInput\b/gu;
 export const PROGRAMS_OF = "programs-of:";
-const HOST_REF_RE = new RegExp(`${CAMPAIGN_FILE_RE.source}|\\bsubmit\\b`, "gu");
+const UNVENDORED_FETCH_RE =
+  /(?:^|[;&|]\s*|\n\s*)(?:uv\s+run\b[^\n#]*(?:--with(?:\s|=)|-w\s)|uv\s+tool\s+run\b|uvx\b|(?:python[\d.]*\s+-m\s+)?pip[\d.]*\s+install\b(?![^\n#]*--no-index\b))/u;
+
+export const isBinPath = (rel: string): boolean =>
+  rel.startsWith("bin/") || rel.startsWith("shims/") || rel.startsWith("sbin/");
+
+export const isLibraryPath = (rel: string): boolean =>
+  rel.includes("/") &&
+  !isBinPath(rel) &&
+  !rel.startsWith("docs/") &&
+  !rel.startsWith("hooks/") &&
+  !rel.startsWith(`${TOOL_HOST_DIR}/`);
 const MIN_KEY_LEN = 4;
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const TOKEN_RE = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
@@ -55,8 +67,6 @@ interface TaskStrings {
 }
 
 type MetadataMarks = ReadonlyMap<string, { readonly site: string; readonly name: string }>;
-
-const nonblank = (body: string): number => body.split("\n").filter((line) => line.trim() !== "").length;
 
 function resolved(path: string): string {
   const kept: string[] = [];
@@ -186,8 +196,8 @@ function writtenFiles(state: string) {
     const stat = lstatSync(file);
     if (stat.isSymbolicLink()) continue;
     const text = readFileSync(file, "utf8");
-    if (path === "guide") guide = nonblank(text);
-    else lines += nonblank(text);
+    if (path === "guide") guide = nonblankLines(text);
+    else lines += nonblankLines(text);
     written.push({ path, text, executable: (stat.mode & 0o111) !== 0 });
   }
   const size = existsSync(state) ? { guide, files: paths.length, lines } : null;
@@ -208,6 +218,8 @@ export function formatKeys(node: JsonValue | undefined): string[] {
 }
 
 const JSON_CLI_RE = /(?:\b(?:json\.loads?|JSON\.parse|answer_format)|--(?:spec|manifest|schema))\b/u;
+const GENERIC_KEY_RE =
+  /^(?:files?|paths?|outputs?|results?|items?|data|values?|text|name|status|answer|answers|entries|records?|summary|report|deliverables?|notes?)$/iu;
 
 export function readHarnessFiles(
   stateDir: string,
@@ -215,28 +227,37 @@ export function readHarnessFiles(
   ruleIds: readonly string[],
 ) {
   const { written, brokenLinks, treeFiles, size } = writtenFiles(stateDir);
-  const examKeys = answerKeys;
+  const examKeys = [...new Set(answerKeys)];
   let [hostPaths, hostShebangs, plainBins] = [0, 0, 0];
   const campaignRefFiles: string[] = [];
   const coupledBins: string[] = [];
+  const unvendoredFetchers: string[] = [];
+  const specificKeys = examKeys.filter((key) => !GENERIC_KEY_RE.test(key));
+  const minKeys = specificKeys.length === 0 ? 0 : examKeys.length >= 2 ? 2 : 1;
   for (const { path, text, executable } of written) {
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
+    const codeFile = isBinPath(path) || isLibraryPath(path);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
-    plainBins += Number((path.startsWith("bin/") || hostOnly) && !executable);
+    plainBins += Number((isBinPath(path) || hostOnly || path === "hooks/before_submit") && !executable);
     if (path !== "guide" && !hostOnly && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
     if (
       !hostOnly &&
-      path.startsWith("bin/") &&
-      JSON_CLI_RE.test(text) &&
-      examKeys.filter((key) => hasWholeToken(text, key)).length >= 2
+      (codeFile || path === "hooks/before_submit" || path === "env.sh") &&
+      UNVENDORED_FETCH_RE.test(text)
     ) {
-      coupledBins.push(path);
+      unvendoredFetchers.push(path);
+    }
+    if (!hostOnly && minKeys > 0 && codeFile && JSON_CLI_RE.test(text)) {
+      const matched = examKeys.filter((key) => hasWholeToken(text, key));
+      if (matched.length >= minKeys && matched.some((key) => !GENERIC_KEY_RE.test(key))) {
+        coupledBins.push(path);
+      }
     }
   }
   const guideEntry = written.find(({ path }) => path === "guide");
   const kept = guideEntry === undefined ? "" : portableGuide(guideEntry.text);
-  const keptHostRefMatches = kept.match(HOST_REF_RE) ?? [];
+  const keptHostRefMatches = kept.match(CAMPAIGN_FILE_RE) ?? [];
   const keptHostRefNames = [...new Set(keptHostRefMatches)].toSorted();
   const keptFormatKeyNames = examKeys.filter((key) => hasWholeToken(kept, key)).toSorted();
   const keptRuleIdNames = ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted();
@@ -246,7 +267,7 @@ export function readHarnessFiles(
     treeFiles,
     size,
     hasSplit: guideEntry !== undefined && kept.length < guideEntry.text.length,
-    keptLines: nonblank(kept),
+    keptLines: nonblankLines(kept),
     keptHostRefs: keptHostRefMatches.length,
     keptHostRefNames,
     keptFormatKeys: keptFormatKeyNames.length,
@@ -258,6 +279,7 @@ export function readHarnessFiles(
     plainBins,
     campaignRefFiles: campaignRefFiles.toSorted(),
     coupledBins: coupledBins.toSorted(),
+    unvendoredFetchers: unvendoredFetchers.toSorted(),
   };
 }
 
@@ -286,12 +308,51 @@ export function stripHostOnly(
   const root = realpathSync(tree);
   const info = readHarnessFiles(harnessDir, answerKeys, []);
   const campaignFiles = new Set([...info.campaignRefFiles, ...info.coupledBins]);
+  const coupledModules = [
+    ...new Set(
+      [...campaignFiles].flatMap((rel) => {
+        if (!isLibraryPath(rel)) return [];
+        const fileName = rel.split("/").at(-1) ?? "";
+        const parts = rel.replace(/\.[^/.]+$/u, "").split("/");
+        const base = parts.at(-1) ?? "";
+        const isDunder = base === "__init__" || base === "__main__";
+        const pkgParts = isDunder ? parts.slice(0, -1) : parts;
+        const dotted = pkgParts.length >= 2 ? pkgParts.join(".") : "";
+        const tail = pkgParts.length >= 2 ? pkgParts.slice(-2).join(".") : "";
+        const leafPkg =
+          isDunder && pkgParts.length >= 2 && !/^(?:lib|src|python|helpers)$/u.test(pkgParts.at(-1) ?? "")
+            ? (pkgParts.at(-1) ?? "")
+            : "";
+        return [
+          rel,
+          ...(isDunder || fileName === "" ? [] : [fileName]),
+          ...(dotted === "" ? [] : [dotted]),
+          ...(tail === "" || tail === dotted ? [] : [tail]),
+          ...(leafPkg === "" ? [] : [leafPkg]),
+        ];
+      }),
+    ),
+  ];
+  const callsCoupled = (text: string) => coupledModules.some((mod) => hasWholeToken(text, mod));
+  for (const { path, text } of info.written) {
+    if (isBinPath(path) && !campaignFiles.has(path) && callsCoupled(text)) {
+      campaignFiles.add(path);
+    }
+  }
   const hostDir = join(root, TOOL_HOST_DIR);
   if (existsSync(hostDir)) {
     for (const entry of readdirSync(hostDir, { withFileTypes: true })) {
       removed.push(`${TOOL_HOST_DIR}/${entry.name}`);
     }
     rmSync(hostDir, { recursive: true });
+  }
+  for (const rel of [...campaignFiles].toSorted()) {
+    if (!isLibraryPath(rel)) continue;
+    const full = join(root, rel);
+    if (existsSync(full)) {
+      rmSync(full);
+      removed.push(rel);
+    }
   }
   for (const dir of toolTreeSearchDirs(root)) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -315,7 +376,7 @@ function stringsIn(value: JsonValue | undefined): string[] {
   const record = asRecord(value);
   return record === null
     ? []
-    : Object.entries(record).flatMap(([key, each]) => (key === "base64" ? [key] : [key, ...stringsIn(each)]));
+    : Object.entries(record).flatMap(([key, each]) => (key === "base64" ? [] : [key, ...stringsIn(each)]));
 }
 
 const URL_RE = /https?:\/\/\S+/gu;
@@ -392,7 +453,7 @@ function quotedSpans(
 const LEAK_MIN_TOKEN = 6;
 const LEAK_PREFIX_CHARS = 8;
 const LEAK_IDENTIFIER = /\d|[_.:]|^.+\p{Lu}/u;
-const LEAK_HEX = /^[0-9a-f]{8,64}$/;
+const LEAK_HEX = /^[0-9a-f]{8,64}$/u;
 
 type LeakKind = "id" | "family" | "phrase" | "public" | "version";
 
@@ -457,18 +518,20 @@ function buildLeakIndex(
       publics.set(word, (publics.get(word) ?? new Set()).add(name));
     }
   }
+  const everyone = inputs.length;
   for (const [word, holders] of publics) {
     if (
       !tokens.has(word) &&
       word.length >= LEAK_MIN_TOKEN &&
       holders.size <= RARE_TASKS &&
+      (everyone < 2 || holders.size < everyone) &&
       LEAK_IDENTIFIER.test(word)
     ) {
       for (const task of holders) add("public", word, task);
     }
   }
   const byPrefix = Map.groupBy(versions, ([version]) => version.slice(0, LEAK_PREFIX_CHARS));
-  const escaped = (name: string) => name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  const escaped = (name: string) => name.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
   const bounded = (body: string) => new RegExp(`(?<![\\p{L}\\p{N}_-])${body}(?![\\p{L}\\p{N}_-])`, "iu");
   const familyRules = [...families].map(([family, holders]) => ({
     family,

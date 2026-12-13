@@ -1,4 +1,4 @@
-import type { Carrier, Tally } from "../../../../src/kernel/compare.ts";
+import type { DecidingFactor, Tally } from "../../../../src/kernel/compare.ts";
 import { short } from "../../../../src/campaign/move.ts";
 import type {
   Carried,
@@ -11,11 +11,6 @@ import type {
 } from "../models.ts";
 import { OUTCOMES } from "./outcome.ts";
 
-// What the Campaign pane reads off its `CampaignReading` before it draws: the chart's slots, its axis
-// and the legend's outcome totals. Each reads only what the server sent, so the page and `bun run runs
-// view` agree as far as the contract does; the totals count a task once a comparison.
-
-/** The Starter's letter, which it holds by role (`namesOf`), and its name on the page. */
 const STARTER_LETTER = "A";
 export const STARTER_NAME = "Starter Pack";
 
@@ -24,8 +19,6 @@ export type Slot =
       readonly kind: "bar";
       readonly key: string;
       readonly bar: ComparisonBar;
-      /** What Recharts stacks: each outcome's count, absent at zero, and a comparison with no
-       *  report yet as one open column of its scored tasks. */
       readonly values: Partial<Record<Outcome | "open", number>>;
       readonly height: number;
     }
@@ -33,7 +26,7 @@ export type Slot =
 
 const STEPS = [1, 2, 5, 10, 20, 25, 50, 100] as const;
 
-export const CARRIERS = ["validity", "code", "judge"] as const satisfies readonly Carrier[];
+export const CARRIERS = ["validity", "code", "judge"] as const satisfies readonly DecidingFactor[];
 
 export function comparisonSlots(bars: readonly ComparisonBar[]): Slot[] {
   return bars.flatMap((bar, at): Slot[] => {
@@ -52,9 +45,6 @@ export function comparisonSlots(bars: readonly ComparisonBar[]): Slot[] {
   });
 }
 
-/** A count axis up to `top`: whole numbers from nought at one even step, the last at or above
- *  `top`, about five ticks at most. Recharts left to itself prints 7, 6, 4, 2, 0 on a column of
- *  seven. */
 export function countTicks(top: number): number[] {
   const step = STEPS.find((each) => top / each <= 5) ?? Math.ceil(top / 5);
   const last = Math.max(step, Math.ceil(top / step) * step);
@@ -85,9 +75,38 @@ export function tallyText(tally: Tally | null): string {
   return `${String(tally.wins)}–${String(tally.losses)}–${String(tally.ties)}`;
 }
 
-/** A sign test's p to three places, or "no test": at two places 0.016 prints as 0.02, the level itself. */
 export function pText(p: number | null): string {
   return p === null ? "no test" : `p ${p.toFixed(3)}`;
+}
+
+const OUTCOME_LABELS: Readonly<Record<string, string>> = {
+  step: "significant",
+  "no-step": "inconclusive",
+  "not-scored": "unscorable",
+  "check-defects": "check defects",
+  "no-change": "no change",
+};
+
+export function outcomeLabel(reading: string | null): string {
+  if (reading === null) return "no outcome";
+  return OUTCOME_LABELS[reading] ?? reading;
+}
+
+const SESSION_PREFIX = /^(?<prefix>[a-z]+)-(?<num>\d+)$/u;
+
+export function moveTitle(id: string, step: "examiner" | "builder" | "comparison"): string {
+  const match = SESSION_PREFIX.exec(id);
+  if (match?.[1] === undefined || match[2] === undefined) return id;
+  const [, prefix, num] = match;
+  if (step === "comparison") {
+    if (prefix === "g") return `Compare ${num}`;
+    if (prefix === "r") return `Repeat ${num}`;
+    if (prefix === "c") return `Control ${num}`;
+    return id;
+  }
+  if (step === "builder") return prefix === "b" ? `Build ${num}` : id;
+  if (prefix === "d") return `Draft ${num}`;
+  return prefix === "x" ? `Exam ${num}` : id;
 }
 
 export function carriedText(counts: Carried): string {
@@ -95,9 +114,6 @@ export function carriedText(counts: Carried): string {
   return said.length === 0 ? "none" : said.join(", ");
 }
 
-/** A harness as the view, the closing report and promote.ts name it (`calledBy`): the Starter
- *  "Starter A", another its letter and digest's head, "B (f94de8ab)", an unnamed digest its head
- *  alone. Null is the Starter before any event names its digest. */
 export function digestText(digest: string | null, names: Readonly<Record<string, string>>): string {
   if (digest === null) return STARTER_NAME;
   const letter = names[digest];

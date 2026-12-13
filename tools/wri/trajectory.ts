@@ -81,7 +81,7 @@ export function madeOf(events: readonly LogEvent[], digest: string, starter: str
   const version = eventsOf(events, "harness.version").find(({ event: { data } }) => data.version === digest)
     ?.event.data;
   if (isString(version?.parent)) {
-    const note = isString(version.note) ? `${version.note.split(/\s+/).length}-word note` : "no note";
+    const note = isString(version.note) ? `${version.note.split(/\s+/u).length}-word note` : "no note";
     return {
       made: `session ${unrecorded(version.session)} from ${version.parent.slice(0, 8)}, ${note}`,
       parent: version.parent,
@@ -96,7 +96,7 @@ export function madeOf(events: readonly LogEvent[], digest: string, starter: str
     ({ event: { data } }) => data.harness === digest,
   );
   if (checkpoint !== undefined) {
-    const session = checkpoint.event.data.session;
+    const { session } = checkpoint.event.data;
     const before = eventsOf(events, ["build.checkpoint", "build.started"]).filter(
       ({ index, event: { data } }) => index < checkpoint.index && data.session === session,
     );

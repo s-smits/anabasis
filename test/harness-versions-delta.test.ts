@@ -81,7 +81,7 @@ describe("what moved between kept harnesses", () => {
       expect(stdout).toContain(`${short(grand)}  made: checkpoint of session b-1 from ${short(child)}`);
       expect(stdout).toContain(`${short(child)}  made: checkpoint of session b-1 from ${short(starter)}`);
       for (const result of ["step", "g-1", "won", "wins", "tally", "6 to 0", "promoted", "reference"]) {
-        expect(stdout.replaceAll(/[0-9a-f]{8}/g, "")).not.toContain(result);
+        expect(stdout.replaceAll(/[0-9a-f]{8}/gu, "")).not.toContain(result);
       }
     }
   });

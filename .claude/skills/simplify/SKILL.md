@@ -20,7 +20,7 @@ Scope defaults to named arguments (code, worktree, PR, commit, range, paths) or 
 | `"consolidate files"` / `"merge adjacent modules"` | Run step 3's adjacent-file fold check (`H8`); escalate cross-compartment rewrites to `commit-r` |
 | Comment cleanup / `ana/no-comments` ratchet | Audit categories & tighten `tools/oxlint/comment-ratchet.tsv` via `ratchet.ts` ([complexity-and-comments.md](references/complexity-and-comments.md)) |
 | Bare `/simplify` on own diff or PR | Read the diff as if a colleague wrote it; apply steps 2–6 |
-| Mutation survivor ([mutation-testing](../mutation-testing/SKILL.md)) | Try `H1`, `H6`, and `H7` before adding any test; kill clusters, never pinned wording |
+| Mutation survivor / cold function ([test-code-alignment](../test-code-alignment/SKILL.md)) | Try `H1`, `H6`, and `H7` before adding any test; kill clusters, never pinned wording |
 
 **Self-escalate to `commit-r`** whenever (a) a diff carries `>= 3` interacting patches/workarounds, (b) you are simplifying a hand-rolled adapter or implicit state machine, or (c) local cuts leave total concepts or branches flat because the compartment boundary itself is wrong.
 
@@ -80,6 +80,12 @@ Remove or update every field, guard, caller, test, `not-slop.tsv`, `comment-ratc
 
 Re-run `git complexity <base> HEAD --per-file`, `bun run runs replay` (on log changes), owning tests, `bun run commit:check`, and `bun run gate`. Lead your report with one sentence on what got simpler + commit SHA, then grouped cuts (`removed` | `folded` | `kept: <sentence>` | `open`), before/after metrics, ledger audit, and any pattern recurring at `>= 3` sites for the lint census.
 
-## Related skills
+## When to combine or hand off
 
-- [commit-r](../commit-r/SKILL.md) · [mutation-testing](../mutation-testing/SKILL.md) · [consolidate-stack](../consolidate-stack/SKILL.md) · [stack-pr](../stack-pr/SKILL.md) · [repository-practice](../repository-practice/SKILL.md) · [design-and-seats](../design-and-seats/SKILL.md)
+| Scenario | Combine with / hand off to |
+| --- | --- |
+| Escalating `>= 3` interacting patches, implicit state machines, or wrong boundaries | [commit-r](../commit-r/SKILL.md) (full compartment rewrite; skip `/simplify` after squash) |
+| Closing surviving mutants structurally (`H1`/`H3`/`H6`/`H7`) before adding tests | [test-code-alignment](../test-code-alignment/SKILL.md) |
+| Consolidating or shrinking an entire multi-PR open stack | [consolidate-stack](../consolidate-stack/SKILL.md) + [stack-pr](../stack-pr/SKILL.md) |
+| Checking Rule 3 wall parity when simplifying seat or harness files | [design-and-seats](../design-and-seats/SKILL.md) (`seat-view.ts`) |
+| Checking source policy, doc limits, and preflight before committing | [repository-practice](../repository-practice/SKILL.md) (`preflight.ts`) |

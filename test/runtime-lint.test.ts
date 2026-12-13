@@ -16,16 +16,23 @@ describe("runtime lint configuration", () => {
     const text = `
 import { capturedJsonParse } from "${root}/src/meta/json-runtime.ts";
 export const json = capturedJsonParse("{}");
-export const raw = JSON.parse("1"); // REPORT no-unsafe-assignment
-Promise.resolve("lost"); // REPORT no-floating-promises
-void Promise.resolve("still lost"); // REPORT no-floating-promises no-void
-if (Promise.resolve(false)) console.log("wrong branch"); // REPORT no-misused-promises strict-boolean-expressions
-[1].forEach(async () => { await Promise.resolve(); }); // REPORT no-misused-promises
+// REPORT no-unsafe-assignment
+export const raw = JSON.parse("1");
+// REPORT no-floating-promises
+Promise.resolve("lost");
+// REPORT no-floating-promises no-void
+void Promise.resolve("still lost");
+// REPORT no-misused-promises strict-boolean-expressions
+if (Promise.resolve(false)) console.log("wrong branch");
+// REPORT no-misused-promises strict-void-return
+[1].forEach(async () => { await Promise.resolve(); });
 export function label(flag?: boolean): string {
-  return flag ? "on" : "off"; // REPORT strict-boolean-expressions
+  // REPORT strict-boolean-expressions
+  return flag ? "on" : "off";
 }
 export function partial(value: "ok" | "failed"): void {
-  switch (value) { case "ok": break; default: break; } // REPORT switch-exhaustiveness-check
+  // REPORT switch-exhaustiveness-check
+  switch (value) { case "ok": break; default: break; }
 }
 await Promise.resolve("owned");
 Promise.reject(new Error("handled")).catch(console.error);
@@ -64,17 +71,17 @@ export function complete(value: "ok" | "failed"): void {
       expect(result.error).toBeNull();
       expect(result.status).toBe(1);
       const expected = text.split("\n").flatMap((line, index) => {
-        const marked = /\/\/ REPORT (.+)$/.exec(line)?.[1];
+        const marked = /\/\/ REPORT (.+)$/u.exec(line)?.[1];
         return marked === undefined
           ? []
           : marked
               .trim()
-              .split(/\s+/)
-              .map((rule) => `${index + 1}:${rule}`);
+              .split(/\s+/u)
+              .map((rule) => `${index + 2}:${rule}`);
       });
       const actual = [
         ...result.stdout.matchAll(
-          /fixture\.ts:(\d+):\d+:.*\[(?:Error|Warning)\/(?:typescript|eslint)\(([^)]+)\)\]/g,
+          /fixture\.ts:(\d+):\d+:.*\[(?:Error|Warning)\/(?:typescript|eslint)\(([^)]+)\)\]/gu,
         ),
       ].map(([, line, rule]) => `${line}:${rule}`);
       expect(actual.toSorted()).toEqual(expected.toSorted());

@@ -2,17 +2,13 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { short } from "#src/campaign/move.ts";
 import { DIGEST, namesOf } from "#src/campaign/names.ts";
-import { campaignOf, type Handover } from "#src/campaign/summary.ts";
-import { openHarness, pathsUnder, treeContent } from "#src/harness/open.ts";
+import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
+import { openHarness } from "#src/harness/open.ts";
+import { pathsUnder, treeContent } from "#src/meta/digest.ts";
+import { formatHarnessInventory, harnessInventory, type HarnessInventory } from "#src/harness/programs.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { type LogEvent, read } from "#src/kernel/log.ts";
-import {
-  AGENT_DIR,
-  BYTECODE,
-  GENERATED_TOOLS_FILE,
-  GUIDE_FILE,
-  TOOLS_SPEC_FILE,
-} from "#src/meta/bundle-layout.ts";
+import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOLS_SPEC_FILE } from "#src/meta/bundle-layout.ts";
 import {
   existsSync,
   lstatSync,
@@ -49,18 +45,17 @@ const OPTIONS = {
   lines: "flag",
   chain: "flag",
 } as const;
-const PREFIX = /^[0-9a-f]{8,63}$/;
+const PREFIX = /^[0-9a-f]{8,63}$/u;
 const TOOL_TREE = ".toolchain";
 const GUIDE = `${AGENT_DIR}${GUIDE_FILE}`;
-const PARTS: ReadonlySet<string> = new Set([GUIDE, TOOLS_SPEC_FILE, GENERATED_TOOLS_FILE]);
+const PARTS: ReadonlySet<string> = new Set([GUIDE, TOOLS_SPEC_FILE]);
 type Depth = "counts" | "files" | "lines";
 
 interface Parts {
   readonly guide: number | null;
   readonly presets: readonly string[];
-  readonly tools: readonly string[];
-  readonly module: number;
   readonly toolTree: { readonly files: number; readonly bytes: number; readonly linked: boolean } | null;
+  readonly inventory: HarnessInventory | null;
   readonly other: readonly string[];
 }
 export interface Version {
@@ -105,30 +100,15 @@ async function starterDigest(): Promise<string> {
 
 async function partsOf(dir: string): Promise<Parts> {
   const spec = asRecord(capturedJsonParse((await own(dir, TOOLS_SPEC_FILE)) ?? "null"));
-  const tree = join(dir, TOOL_TREE);
-  const real = existsSync(tree) ? realpathSync(tree) : null;
-  const files =
-    real === null
-      ? []
-      : pathsUnder(real).filter((p) => !BYTECODE.test(p) && lstatSync(join(real, p)).isFile());
-  const guide = await own(dir, GUIDE);
-  const rows = Array.isArray(spec?.tools) ? spec.tools : [];
+  const inv = harnessInventory(dir);
   return {
-    guide: guide === null ? null : lines(guide).length,
+    guide: inv?.guideLines ?? null,
     presets: Array.isArray(spec?.presets) ? spec.presets.filter(isString) : [],
-    tools: rows.flatMap((row) => {
-      const name = asRecord(row)?.name;
-      return isString(name) ? [name] : [];
-    }),
-    module: lines(await own(dir, GENERATED_TOOLS_FILE)).length,
     toolTree:
-      real === null
+      inv === null || (inv.treeFiles === 0 && !inv.linked && !existsSync(join(dir, TOOL_TREE)))
         ? null
-        : {
-            files: files.length,
-            bytes: files.reduce((s, p) => s + lstatSync(join(real, p)).size, 0),
-            linked: lstatSync(tree).isSymbolicLink(),
-          },
+        : { files: inv.treeFiles, bytes: inv.treeBytes, linked: inv.linked },
+    inventory: inv,
     other: pathsUnder(dir).filter(
       (p) =>
         !PARTS.has(p) &&
@@ -139,7 +119,7 @@ async function partsOf(dir: string): Promise<Parts> {
   };
 }
 
-function measured(steps: readonly Handover[], digest: string) {
+function measured(steps: readonly CampaignStep[], digest: string) {
   return {
     sessions: steps.flatMap((s) => {
       if (s.step !== "builder" || s.parent !== digest) return [];
@@ -186,10 +166,7 @@ function turnsOf(events: readonly LogEvent[], digest: string): string | null {
     : `${session}{${String(Math.min(...turns))}-${String(Math.max(...turns))}}`;
 }
 
-export async function versionsOf(
-  keeping: Keeping,
-  detail: "opened" | "named" = "opened",
-): Promise<Version[]> {
+async function versionsOf(keeping: Keeping, detail: "opened" | "named" = "opened"): Promise<Version[]> {
   const whole = detail === "opened";
   const events = read(keeping.log);
   const [{ steps, reference, latest }, starter] = [campaignOf(events), await starterDigest()];
@@ -265,10 +242,8 @@ function authored(state: string): Map<string, string> {
     if (path === "guide") found.set(GUIDE, file);
     else if (!BYTECODE.test(path)) found.set(`${TOOL_TREE}/${path}`, file);
   }
-  for (const part of [TOOLS_SPEC_FILE, GENERATED_TOOLS_FILE]) {
-    const file = join(state, part);
-    if (existsSync(file) && lstatSync(file).isFile()) found.set(part, file);
-  }
+  const specFile = join(state, TOOLS_SPEC_FILE);
+  if (existsSync(specFile) && lstatSync(specFile).isFile()) found.set(TOOLS_SPEC_FILE, specFile);
   return new Map([...found].toSorted(([a], [b]) => a.localeCompare(b)));
 }
 
@@ -283,11 +258,9 @@ async function movesAt(parent: string, child: string, depth: Depth): Promise<str
   const outside = (p: string) => !PARTS.has(p) && p !== TOOL_TREE && !p.startsWith(`${TOOL_TREE}/`);
   const other = moved(entries(parent, outside), entries(child, outside));
   const named = (list: readonly string[]) => (list.length === 0 ? "none" : list.join(", "));
-  const gone = (list: readonly string[], from: readonly string[]) => list.filter((e) => !from.includes(e));
   const counts = [
     `guide: ${churn(await own(parent, GUIDE), await own(child, GUIDE))}`,
-    `spec: presets ${named(old.presets)} to ${named(fresh.presets)}; tools added ${named(gone(fresh.tools, old.tools))}, removed ${named(gone(old.tools, fresh.tools))}`,
-    `tools.ts: ${churn(await own(parent, GENERATED_TOOLS_FILE), await own(child, GENERATED_TOOLS_FILE))}`,
+    `spec: presets ${named(old.presets)} to ${named(fresh.presets)}`,
     `${TOOL_TREE}: ${old.toolTree?.files ?? 0} to ${fresh.toolTree?.files ?? 0} files, +${tree.added.length} -${tree.removed.length} changed ${tree.changed.length}${roots.length === 0 ? "" : `, under ${roots.join(", ")}`}`,
     `other files: added ${named(other.added)}; removed ${named(other.removed)}; changed ${named(other.changed)}`,
   ];
@@ -322,7 +295,7 @@ const printed = (v: Version): string[] => {
     ...(parts === null
       ? []
       : [
-          `  parts: guide ${parts.guide === null ? "none" : `${parts.guide} lines`}; presets ${parts.presets.join(", ") || "none"}; ${parts.tools.length} tools of its own; tools.ts ${parts.module} lines; ${TOOL_TREE} ${tree ? `${tree.files} files, ${Math.round(tree.bytes / 1024)} KiB${tree.linked ? ", a link" : ""}` : "none"}${parts.other.length === 0 ? "" : `; other ${parts.other.join(", ")}`}`,
+          `  parts: ${parts.inventory === null ? `guide ${parts.guide === null ? "none" : `${parts.guide} lines`}` : formatHarnessInventory(parts.inventory)}; presets ${parts.presets.join(", ") || "none"}; ${TOOL_TREE} ${tree ? `${tree.files} files, ${Math.round(tree.bytes / 1024)} KiB${tree.linked ? ", a link" : ""}` : "none"}${parts.other.length === 0 ? "" : `; other ${parts.other.join(", ")}`}`,
         ]),
     ...v.sessions.map((l) => `  session ${l}`),
     ...v.compared.map((l) => `  comparison ${l}`),
@@ -435,7 +408,7 @@ async function main(args: CommandArgs): Promise<number> {
   };
   const child = await named("--diff", asked);
   const parent = args.value("against") ?? versions.find((v) => v.digest === child.digest)?.parent;
-  if (parent == null) {
+  if (parent === null || parent === undefined) {
     return args.die(
       `${short(child.digest)} has no parent on record; name the harness to read it against with --against`,
     );

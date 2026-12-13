@@ -12,7 +12,7 @@ import type { Host } from "../tools/runs/host-config.ts";
 import { leastOccupied } from "../tools/runs/fresh.ts";
 import { packOf, type Run, runNamed } from "../tools/runs/registry.ts";
 import { seed } from "../tools/runs/manage.ts";
-import { decidedOn, planOn } from "../tools/runs/view.ts";
+import { decidedOn, firstComparisonDelay, planOn } from "../tools/runs/view.ts";
 import { EVENT_FORMATTERS } from "../tools/runs/summary.ts";
 
 describe("each login's live runs, on every host", () => {
@@ -67,16 +67,22 @@ describe("each login's live runs, on every host", () => {
   });
 
   it("takes a login's cap from its subscription, below its own entry and above the bare number", () => {
-    const env = { ANA_LOGIN_SUBS: "1:ultra,2:max,3:ultra,4:pro200,codex:pro200", ANA_LOGIN_RUNS: "5,3:3" };
-    expect(["1", "2", "3", "4", "5", "codex"].map((login) => capOf(env, login))).toEqual([
+    const env = {
+      ANA_LOGIN_SUBS: "1:ultra,2:max,3:ultra,4:pro200,codex:pro200,antigravity:ultra",
+      ANA_LOGIN_RUNS: "5,3:3",
+    };
+    expect(["1", "2", "3", "4", "5", "codex", "antigravity"].map((login) => capOf(env, login))).toEqual([
       "2",
       "1",
       "3",
       "5",
       "5",
       "4",
+      "2",
     ]);
     expect(capOf({ ANA_LOGIN_SUBS: "codex:ultra" }, "codex")).toBe("1");
+    expect(capOf({ ANA_LOGIN_SUBS: "antigravity:pro" }, "antigravity")).toBe("1");
+    expect(capOf({}, "antigravity")).toBe("1");
   });
 
   it("refuses a start over a login's cap or a machine's Codex run, counting every run but its own", () => {
@@ -85,15 +91,21 @@ describe("each login's live runs, on every host", () => {
       { name: "a", login: "2", host: "here" },
       { name: "b", login: "2", host: "m1" },
       { name: "g", login: "codex", host: "m1" },
+      { name: "k", login: "antigravity", host: "m1" },
     ];
     const counted = { live, unasked: [] };
     const gpt = payerOf(undefined, ["--solver", "openai-codex/gpt-6.1-sol"]);
+    const agy = payerOf(undefined, ["--solver", "antigravity/gemini-4-neon"]);
     const rows: [string | undefined, string, string, string | null][] = [
       [payerOf("2", []), "here", "c", "login 2 is at its live-run cap"],
       [payerOf("2", []), "here", "a", null],
       [gpt, "m1", "h", "m1 carries 1 live codex run(s)"],
       [gpt, "here", "h", null],
       [gpt, "m1", "g", null],
+      [agy, "m1", "h", "m1 carries 1 live antigravity run(s)"],
+      [agy, "here", "h", null],
+      [agy, "m1", "k", null],
+      [payerOf(undefined, ["--solver", "google/gemini-4-neon"]), "m1", "h", null],
       [payerOf(undefined, ["--solver", "openrouter/x"]), "m1", "h", null],
       [payerOf(undefined, ["--model=openai-codex/z", "--prompt", "openai-codex/z"]), "m1", "h", null],
       [payerOf(undefined, ["--examiner=openai-codex/z"]), "m1", "h", "m1 carries 1 live codex run(s)"],
@@ -278,6 +290,33 @@ describe("the machines a kept harness's programs run on", () => {
     expect(allowedLogins({ ...env, ANA_LOGINS: "3" })).toEqual(["3"]);
   });
 
+  it("parses structured active/inactive ANA_LOGINS JSON, excludes inactive logins from the pool, and rejects malformed configs", () => {
+    const structured = JSON.stringify({
+      inactive: {
+        claude1: { sub: "ultra", runs: 2, account: "a@example.com" },
+        claude3: { sub: "ultra", account: "c@example.com" },
+        claude4: { account: "d@example.com" },
+      },
+      active: {
+        claude2: { sub: "ultra", runs: 2, account: "b@example.com" },
+        codex: { runs: 1 },
+      },
+    });
+    const env = { ANA_LOGINS: structured, CLAUDE_CODE_OAUTH_TOKEN1: "t1", CLAUDE_CODE_OAUTH_TOKEN2: "t2" };
+    expect(allowedLogins(env)).toEqual(["2"]);
+    expect(["1", "2", "3", "4", "codex"].map((id) => capOf(env, id))).toEqual(["2", "2", "2", null, "1"]);
+    for (const bad of [
+      "{broken",
+      JSON.stringify({ inactive: { claude1: {} } }),
+      JSON.stringify({ active: { unknown: {} } }),
+      JSON.stringify({ active: { claude2: {} }, inactive: { "2": {} } }),
+      JSON.stringify({ active: { claude2: { runs: -1 } } }),
+      JSON.stringify({ active: {}, extra: {} }),
+    ]) {
+      expect(() => allowedLogins({ ANA_LOGINS: bad })).toThrow();
+    }
+  });
+
   it("reads a prompt-opened campaign with a frozen exam and zero tasks as examine, not prepare", () => {
     const at = "2026-11-22T00:00:00.000Z";
     const events = [
@@ -367,5 +406,144 @@ describe("runs seed --points", () => {
       console.log = originalLog;
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("firstComparisonDelay", () => {
+  it("measures delay from the powered floor rather than comparisonFloor across targets and pool sizes", () => {
+    const at = (minutes: number) =>
+      new Date(Date.parse("2026-12-10T00:00:00.000Z") + minutes * 60_000).toISOString();
+    const build = (target: number | undefined, gatesAt: readonly number[], comparedAt: number) => [
+      {
+        at: at(0),
+        kind: "campaign.opened" as const,
+        data: { terms: { level: "0.02" } },
+      },
+      ...(target === undefined ? [] : [{ at: at(0), kind: "campaign.setting" as const, data: { target } }]),
+      { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
+      { at: at(2), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
+      ...gatesAt.flatMap((minute, index) => {
+        const version = `v-${String(index)}`;
+        return [
+          { at: at(minute), kind: "task.proposed" as const, data: { version } },
+          { at: at(minute), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+        ];
+      }),
+      { at: at(comparedAt), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+
+    const subPowered = build(
+      undefined,
+      Array.from({ length: 12 }, (_, i) => 5 + i),
+      150,
+    );
+    expect(firstComparisonDelay(subPowered)).toBeNull();
+
+    const latePowered = build(
+      undefined,
+      [...Array.from({ length: 10 }, (_, i) => 5 + i), ...Array.from({ length: 5 }, (_, i) => 120 + i)],
+      150,
+    );
+    const late = firstComparisonDelay(latePowered);
+    expect(late?.long).toBe(false);
+    expect(late?.hours).toBeCloseTo(26 / 60, 2);
+
+    const trueHoldOff = build(
+      undefined,
+      Array.from({ length: 15 }, (_, i) => 5 + i),
+      150,
+    );
+    const heldOff = firstComparisonDelay(trueHoldOff);
+    expect(heldOff?.long).toBe(true);
+    expect(heldOff?.hours).toBeCloseTo(131 / 60, 2);
+
+    const smallerTarget = build(
+      10,
+      Array.from({ length: 10 }, (_, i) => 5 + i),
+      150,
+    );
+    const small = firstComparisonDelay(smallerTarget);
+    expect(small?.long).toBe(true);
+    expect(small?.hours).toBeCloseTo(136 / 60, 2);
+
+    const releasedBelowFloor = [
+      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "0.02" } } },
+      { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
+      { at: at(2), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
+      ...Array.from({ length: 15 }, (_, index) => {
+        const version = `r-${String(index)}`;
+        return [
+          { at: at(5 + index), kind: "task.proposed" as const, data: { version } },
+          { at: at(5 + index), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+          ...(index < 2
+            ? [{ at: at(5 + index), kind: "task.state" as const, data: { version, state: "released" } }]
+            : []),
+        ];
+      }).flat(),
+      { at: at(150), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+    expect(firstComparisonDelay(releasedBelowFloor)).toBeNull();
+
+    const lateSetting = [
+      ...build(
+        undefined,
+        Array.from({ length: 10 }, (_, i) => 5 + i),
+        150,
+      ).slice(0, -1),
+      { at: at(100), kind: "campaign.setting" as const, data: { target: 10 } },
+      { at: at(150), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+    const fromSetting = firstComparisonDelay(lateSetting);
+    expect(fromSetting?.long).toBe(false);
+    expect(fromSetting?.hours).toBeCloseTo(50 / 60, 2);
+
+    const lateChecker = [
+      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "-0.02" } } },
+      ...Array.from({ length: 15 }, (_, index) => {
+        const version = `c-${String(index)}`;
+        return [
+          { at: at(5 + index), kind: "task.proposed" as const, data: { version } },
+          { at: at(5 + index), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+        ];
+      }).flat(),
+      { at: at(90), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
+      { at: at(90), kind: "checker.read" as const, data: { faults: [] } },
+      { at: at(150), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+    const fromChecker = firstComparisonDelay(lateChecker);
+    expect(fromChecker?.long).toBe(false);
+    expect(fromChecker?.hours).toBeCloseTo(60 / 60, 2);
+
+    const duringOpenExam = [
+      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "0.02" } } },
+      { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
+      { at: at(2), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },
+      { at: at(3), kind: "exam.started" as const, data: { session: "x-1" } },
+      ...Array.from({ length: 15 }, (_, index) => {
+        const version = `x-${String(index)}`;
+        return [
+          { at: at(5 + index), kind: "task.proposed" as const, data: { version } },
+          { at: at(5 + index), kind: "task.gate" as const, data: { version, gate: 1, outcome: "passed" } },
+        ];
+      }).flat(),
+      { at: at(90), kind: "exam.finished" as const, data: { session: "x-1" } },
+      { at: at(175), kind: "build.call" as const, data: { tool: "compare", ms: 40 * 60_000 } },
+      { at: at(180), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+    const examWait = firstComparisonDelay(duringOpenExam);
+    expect(examWait?.long).toBe(false);
+    expect(examWait?.hours).toBeCloseTo(90 / 60, 2);
+    expect(examWait?.summary).toContain("0.67 h inside Builder waits");
+
+    const stillExamining = duringOpenExam.slice(0, -3);
+    expect(firstComparisonDelay(stillExamining)).toBeNull();
+
+    const crashedExam = [
+      ...stillExamining,
+      { at: at(200), kind: "comparison.started" as const, data: { session: "g-1" } },
+    ];
+    const crashedDelay = firstComparisonDelay(crashedExam);
+    expect(crashedDelay?.long).toBe(true);
+    expect(crashedDelay?.hours).toBeGreaterThan(2.5);
   });
 });

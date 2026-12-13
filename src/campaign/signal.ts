@@ -1,9 +1,9 @@
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports, referenceOf } from "../kernel/reports.ts";
-import { SEATS, traceKind, unfinished } from "../kernel/trace.ts";
-import { isNumber, isString } from "../meta/json-shape.ts";
+import { TRACE_ROLES, traceKind, unfinished } from "../kernel/trace.ts";
+import { asNumber, isNumber, isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, revertOwed, starterIn, starterOwed } from "./climb.ts";
+import { epochsOf, starterAction, starterIn } from "./climb.ts";
 
 export const PAUSE = "pause";
 export const ABLATION_AFTER = "ablation";
@@ -11,7 +11,7 @@ export const ABLATION = { comparisons: 4, promotions: 2 } as const;
 
 const PAUSE_AFTER = {
   next: ["solve.finished", ...CALL_KINDS],
-  compacted: SEATS.map((seat) => traceKind(seat, "compacted")),
+  compacted: TRACE_ROLES.map((role) => traceKind(role, "compacted")),
   reported: ["comparison.reported"],
   promoted: ["harness.promoted"],
   examined: ["exam.finished"],
@@ -22,12 +22,12 @@ const ANSWER_KINDS: readonly EventKind[] = ["campaign.ended", "campaign.move", "
 
 export const PAUSE_STOP_WINDOW_MS = 180_000;
 
-export const ANSWERED = ["stop", "tasks", "budget"] as const;
-export type Answered = (typeof ANSWERED)[number];
+export const SIGNAL_KINDS = ["stop", "tasks", "budget"] as const;
+export type SignalKind = (typeof SIGNAL_KINDS)[number];
 
 export interface ControlSignal {
   readonly at: number;
-  readonly word: Answered;
+  readonly kind: SignalKind;
   readonly why: string;
   readonly dollars: number | null;
 }
@@ -44,34 +44,42 @@ export function pauseKindsOf(after: string): readonly EventKind[] {
 export const pauseCountOf = (events: readonly LogEvent[], kinds: readonly EventKind[]): number =>
   kinds.reduce((sum, kind) => sum + eventsOf(events, kind).length, 0);
 
-export function unpromotedStep(events: readonly LogEvent[]): boolean {
+export function pendingAfterReport(events: readonly LogEvent[]): string[] {
   const reports = lastReports(events);
   const reference = referenceOf(events);
-  if (reference === null) return false;
   const starter = starterIn(events) ?? reports.map(({ data }) => data.starter).find(isString) ?? null;
-  const since = epochsOf(events).at(-1)?.from ?? 0;
-  return reports.some(
-    ({ index, data }) =>
-      index >= since &&
-      data.old === reference &&
-      isString(data.fresh) &&
-      data.fresh !== reference &&
-      data.fresh !== starter &&
-      data.reading === "step",
-  );
+  const last = epochsOf(events).at(-1);
+  const since = last?.from ?? 0;
+  const pending = [];
+  if (
+    reference !== null &&
+    reports.some(
+      ({ index, data }) =>
+        index >= since &&
+        data.old === reference &&
+        isString(data.fresh) &&
+        data.fresh !== reference &&
+        data.fresh !== starter &&
+        data.reading === "step",
+    )
+  )
+    pending.push("the promotion of a reported step");
+  const action = starterAction(last);
+  if (action === "check") pending.push("a starter comparison that tallies a task under the newest promotion");
+  if (action === "revert") pending.push("the revert of an unconfirmed promotion");
+  return pending;
 }
 
 export function pausePointReached(events: readonly LogEvent[], after: string, base: number): boolean {
   if (pauseCountOf(events, pauseKindsOf(after)) <= base) return false;
-  if (after !== "reported") return true;
-  return !unpromotedStep(events) && !starterOwed(events) && !revertOwed(events);
+  return after !== "reported" || pendingAfterReport(events).length === 0;
 }
 
 export function ablationPause(events: readonly LogEvent[]): string | null {
   const already = events.some(
     ({ kind, data }) => kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER,
   );
-  if (already || unpromotedStep(events) || starterOwed(events) || revertOwed(events)) return null;
+  if (already || pendingAfterReport(events).length > 0) return null;
   const compared = lastReports(events).length;
   const promoted = Math.max(
     0,
@@ -151,7 +159,7 @@ function latestReachedPause(events: readonly LogEvent[], since: number) {
 
 export const boundedPause = (events: readonly LogEvent[], since: number): boolean =>
   latestReachedPause(events, since)?.bounded === true &&
-  !pendingSignals(events).some(({ word }) => word === "stop");
+  !pendingSignals(events).some(({ kind }) => kind === "stop");
 
 export const pauseSince = (events: readonly LogEvent[], since: number): LogEvent | undefined =>
   latestReachedPause(events, since)?.event;
@@ -169,26 +177,25 @@ export function paused(
 }
 
 export function pendingSignals(events: readonly LogEvent[]): ControlSignal[] {
-  const words = eventsOf(events, "campaign.word").flatMap(({ index: at, event: { data } }) => {
-    const word = ANSWERED.find((each) => each === data.word);
-    return word === undefined
+  const signals = eventsOf(events, "campaign.word").flatMap(({ index: at, event: { data } }) => {
+    const kind = SIGNAL_KINDS.find((each) => each === data.word);
+    return kind === undefined
       ? []
       : [
           {
             at,
-            word,
+            kind,
             why: isString(data.why) ? data.why : "",
-            dollars: isNumber(data.dollars) ? data.dollars : null,
+            dollars: asNumber(data.dollars),
           },
         ];
   });
-  if (words.length === 0) return [];
-  const heard = new Set(
+  const acknowledged = new Set(
     ANSWER_KINDS.flatMap((kind) =>
       eventsOf(events, kind).flatMap(({ event: { data } }) =>
         Array.isArray(data.answers) ? data.answers.filter(isNumber) : [],
       ),
     ),
   );
-  return words.filter(({ at }) => !heard.has(at));
+  return signals.filter(({ at }) => !acknowledged.has(at));
 }

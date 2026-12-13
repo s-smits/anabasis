@@ -15,7 +15,7 @@ interface Target {
   readonly pulls: readonly number[];
 }
 
-const STACK_BRANCH = /^stack-pr\d+$/;
+const STACK_BRANCH = /^stack-pr\d+$/u;
 const UNDER_WAY = [
   "index.lock",
   "MERGE_HEAD",
@@ -25,7 +25,8 @@ const UNDER_WAY = [
   "rebase-merge",
   "rebase-apply",
 ];
-const WORKING = /^\S*git\b|\b(land|gate|test|typecheck|lint|install|preflight|simplify)\b|tools\/runtime\//;
+const WORKING =
+  /^\S*git\b|\b(?:land|gate|test|typecheck|lint|install|preflight|simplify)\b|tools\/runtime\//u;
 const QUIET_MS = 10 * 60_000;
 
 export function targetOf(line: readonly Pull[], trunk: string): Target {

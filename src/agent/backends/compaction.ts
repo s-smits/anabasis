@@ -1,15 +1,9 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import {
-  CompactionTask,
-  hook,
-  UsageDoc,
-  type CommitPublication,
-  type CompactionPolicy,
-  type UsageState,
-  type TaskId,
-} from "@earendil-works/pi-durable";
-import { SWEEP_COMPACT_WINDOW, servedByClaude } from "./claude.ts";
+import { CompactionTask, hook, UsageDoc } from "@earendil-works/pi-durable";
+import type { CommitPublication, CompactionPolicy, TaskId, UsageState } from "@earendil-works/pi-durable";
+import { servedByAntigravity } from "./antigravity-auth.ts";
+import { servedByClaude, SWEEP_COMPACT_WINDOW } from "./claude.ts";
 import { durableSpend, type Ledger, minus } from "../../kernel/meter.ts";
 
 interface Compacted {
@@ -21,7 +15,7 @@ interface Compacted {
 
 export function compactionPolicy(model: Pick<Model<Api>, "provider" | "contextWindow">): CompactionPolicy {
   return {
-    enabled: !servedByClaude(model.provider),
+    enabled: !servedByClaude(model.provider) && !servedByAntigravity(model.provider),
     reserveTokens: 16_384 + Math.max(0, model.contextWindow - SWEEP_COMPACT_WINDOW),
     keepRecentTokens: 20_000,
     backgroundTokens: 0,

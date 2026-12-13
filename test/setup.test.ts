@@ -21,12 +21,11 @@ import {
   feedHiddenInput,
   formatReport,
   readBunPin,
-  type SetupProbe,
   tokenCommandRefusal,
   upsertEnvValue,
-  type WallStatus,
   writeEnvFileAtomic,
 } from "../tools/runtime/setup.ts";
+import type { SetupProbe, WallStatus } from "../tools/runtime/setup.ts";
 
 const BASE_PROBE: SetupProbe = {
   bunVersion: "1.4.5",
@@ -37,7 +36,9 @@ const BASE_PROBE: SetupProbe = {
   envFile: "ok",
   claudeOAuth: ["CLAUDE_CODE_OAUTH_TOKEN"],
   codexAuth: "missing",
+  antigravityAuth: "missing",
   anthropicApiKey: "missing",
+  geminiApiKey: "missing",
   openrouterApiKey: "missing",
   rg: "ok",
   python3: "ok",
@@ -53,7 +54,17 @@ describe("assessSetup over the bounded prerequisite state space", () => {
       "unsupported",
       "passed",
     ];
-    const creds = ["claude", "codex-ready", "codex-expired", "api", "openrouter", "none"] as const;
+    const creds = [
+      "claude",
+      "codex-ready",
+      "codex-expired",
+      "antigravity-ready",
+      "antigravity-unauth",
+      "api",
+      "gemini",
+      "openrouter",
+      "none",
+    ] as const;
     const grid = ["1.4.5", "1.4.4"].flatMap((bunVersion) =>
       walls.flatMap((wall) =>
         (["ok", "missing"] as const).flatMap((deps) =>
@@ -69,7 +80,14 @@ describe("assessSetup over the bounded prerequisite state space", () => {
         deps,
         claudeOAuth: cred === "claude" ? ["CLAUDE_CODE_OAUTH_TOKEN"] : [],
         codexAuth: cred === "codex-ready" ? "ready" : cred === "codex-expired" ? "expired" : "missing",
+        antigravityAuth:
+          cred === "antigravity-ready"
+            ? "ready"
+            : cred === "antigravity-unauth"
+              ? "unauthenticated"
+              : "missing",
         anthropicApiKey: cred === "api" ? "ok" : "missing",
+        geminiApiKey: cred === "gemini" ? "ok" : "missing",
         openrouterApiKey: cred === "openrouter" ? "ok" : "missing",
       };
       const report = assessSetup(probe);
@@ -77,11 +95,12 @@ describe("assessSetup over the bounded prerequisite state space", () => {
         bunVersion === "1.4.5" &&
         (wall === "darwin" || wall === "linux-ready" || wall === "passed") &&
         deps === "ok" &&
-        cred !== "none";
+        cred !== "none" &&
+        cred !== "antigravity-unauth";
       expect(report.ready).toBe(expectedReady);
       if (!expectedReady && wall !== "unsupported") expect(report.actions.length).toBeGreaterThan(0);
     }
-    expect(grid).toHaveLength(144);
+    expect(grid).toHaveLength(216);
   });
 
   it("recommends the exact remediation commands for Bun mismatch, Linux wall blocks, and missing credentials", () => {

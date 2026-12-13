@@ -1,15 +1,6 @@
 import { memo, useMemo } from "react";
-import {
-  Area,
-  Bar,
-  type BarShapeProps,
-  CartesianGrid,
-  ComposedChart,
-  Rectangle,
-  ReferenceLine,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Area, Bar, CartesianGrid, ComposedChart, Rectangle, ReferenceLine, XAxis, YAxis } from "recharts";
+import type { BarShapeProps } from "recharts";
 import type { Move, Promotion, RoleSpend, SpendPoint } from "../../models.ts";
 import { promotionSpendMarks, spendRoles } from "../../views/campaign-data.ts";
 import { money, time } from "../../views/format.ts";
@@ -78,7 +69,7 @@ export const SpendChart = memo(function SpendChart({
   const roles = useMemo(() => spendRoles(spendByRole), [spendByRole]);
   const marks = useMemo(() => promotionSpendMarks(spend, promotions, names), [spend, promotions, names]);
   const openAt = (index: number | string | null | undefined) => {
-    if (index == null || index === "") return;
+    if (index === null || index === undefined || index === "") return;
     const point = spend[Number(index)];
     if (point !== undefined) onOpen(point.moveIndex);
   };

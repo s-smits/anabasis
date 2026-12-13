@@ -15,6 +15,7 @@ import {
   digestText,
   efficiencyRows,
   headroomRows,
+  outcomeLabel,
   pText,
   signalRows,
   STARTER_NAME,
@@ -22,7 +23,7 @@ import {
 } from "./campaign-data.ts";
 import { Search } from "./controls.tsx";
 import { AnswerIssues } from "./drill.tsx";
-import { money, percent, time } from "./format.ts";
+import { bytes, money, percent, time } from "./format.ts";
 import { PART_NAMES, partOf, useHarnessFiles } from "./harness-parts.tsx";
 
 const KEYS = { ArrowLeft: -1, ArrowRight: 1 } as const;
@@ -52,8 +53,8 @@ const HOSTS_OWN: ReadonlySet<ScheduledAction["move"]> = new Set([
 ]);
 
 const ATTENDED_WAITS = new Map<ScheduledAction["move"], string>([
-  ["accept", "; under --hitl the exam is read and its freeze waits for the operator's word"],
-  ["promote", "; under --hitl the promotion waits for the operator's word (promote.ts)"],
+  ["accept", "; under --hitl the exam is audited and freezing waits for operator approval"],
+  ["promote", "; under --hitl promotion waits for operator approval (promote.ts)"],
 ]);
 
 const READING_TONE = new Map<string, Tone>([
@@ -69,7 +70,7 @@ const routeName = (card: HarnessCard): string => (card.by === "starter" ? STARTE
 function revealInStrip(button: HTMLButtonElement | null): void {
   const item = button?.parentElement;
   const strip = item?.parentElement;
-  if (item == null || strip == null) return;
+  if (item === null || item === undefined || strip === null || strip === undefined) return;
   const end = item.offsetLeft + item.offsetWidth - strip.clientWidth;
   if (item.offsetLeft < strip.scrollLeft) strip.scrollLeft = item.offsetLeft;
   else if (end > strip.scrollLeft) strip.scrollLeft = end;
@@ -101,9 +102,12 @@ function Files({ of, digest, navigation }: { of: Of; digest: string; navigation:
       <div className="ana-harness-file-list">
         {PART_NAMES.map((part) => {
           const held = shown.filter(({ path }) => partOf(path) === part);
+          const totalBytes = held.reduce((sum, { bytes: size }) => sum + size, 0);
           return held.length === 0 ? null : (
             <section key={part} className="ana-harness-part" aria-label={part}>
-              <small>{part}</small>
+              <small>
+                {part} · {plural(held.length, "file")} · {bytes(totalBytes)}
+              </small>
               {held.map(({ path, about }) => (
                 <div key={path} className="ana-harness-entry">
                   <button
@@ -184,7 +188,7 @@ function Detail({
         )}
       </dl>
       {card.comparedIn.length === 0 ? null : (
-        <ul className="ana-harness-comparisons" aria-label="Comparisons it was the new harness of">
+        <ul className="ana-harness-comparisons" aria-label="Comparisons as candidate harness">
           {card.comparedIn.map((each) => (
             <li key={each.id}>
               <button
@@ -195,7 +199,7 @@ function Detail({
                 {each.id}
               </button>
               <span className="ana-num">{tallyText(each.tally)}</span>
-              <span>{each.reading ?? "no reading"}</span>
+              <span>{outcomeLabel(each.reading)}</span>
               <span className="ana-harness-against">against {digestText(each.against, names)}</span>
             </li>
           ))}
@@ -250,7 +254,9 @@ function Face({ card, names }: { card: HarnessCard; names: Names }) {
       </span>
       <span className="ana-harness-roles">{roles}</span>
       <span className="ana-harness-figure ana-num">
-        {last === undefined ? "not compared" : `${tallyText(last.tally)} ${last.reading ?? ""}`}
+        {last === undefined
+          ? "not compared"
+          : `${tallyText(last.tally)} ${last.reading === null ? "" : outcomeLabel(last.reading)}`}
       </span>
       <span className="ana-harness-caption">
         {last === undefined ? uncompared : `in ${last.id}, against ${digestText(last.against, names)}`}
@@ -322,7 +328,7 @@ function Head({ reading }: { reading: CampaignReading }) {
       <div className="ana-campaign-status">
         <Badge tone={tone}>{status}</Badge>
         {row.status === "running" ? null : (
-          <span className="ana-num">last wrote {time(row.lastEventAt)}</span>
+          <span className="ana-num">last activity {time(row.lastEventAt)}</span>
         )}
         <span className="ana-num">
           {money(row.billed)}
@@ -347,9 +353,12 @@ function Readouts({ reading }: { reading: CampaignReading }) {
     last === undefined
       ? "no promotion yet"
       : `${plural(promotions.length, "promotion")}, ${String(promotions.filter((each) => each.confirmed).length)} confirmed against the starter${last.despite === null && !last.toStarter ? "" : lastWay}`;
-  const lastReading = row.lastReading;
+  const { lastReading } = row;
   const lastBar = reading.comparisons.find((bar) => bar.id === lastReading?.id);
-  const beside = lastBar?.carried == null ? "" : `; won on ${carriedText(lastBar.carried.won)}`;
+  const beside =
+    lastBar?.carried === null || lastBar?.carried === undefined
+      ? ""
+      : `; won on ${carriedText(lastBar.carried.won)}`;
   const ended = row.ending;
   const advised = nextMove !== null && !HOSTS_OWN.has(nextMove.move);
   const open =
@@ -371,18 +380,18 @@ function Readouts({ reading }: { reading: CampaignReading }) {
         tone={promotions.length > 0 ? "info" : "neutral"}
       />
       <MetricCard
-        label="Last reading"
+        label="Last outcome"
         value={lastReading === null ? "None" : tallyText(lastReading.tally)}
         detail={
           lastReading === null
             ? "no comparison has reported"
-            : `${lastReading.reading} in ${lastReading.id}, won–lost–tied, ${pText(lastBar?.p ?? null)}${beside}`
+            : `${outcomeLabel(lastReading.reading)} in ${lastReading.id}, won–lost–tied, ${pText(lastBar?.p ?? null)}${beside}`
         }
         tone={lastReading === null ? "neutral" : (READING_TONE.get(lastReading.reading) ?? "neutral")}
       />
       {ended === null ? (
         <MetricCard
-          label={advised ? "Table advises" : "Next move"}
+          label={advised ? "Scheduler advises" : "Next move"}
           value={
             nextMove === null ? (
               "Not known"
@@ -455,7 +464,7 @@ function SetUp({ reading }: { reading: CampaignReading }) {
         {attended ? (
           <div>
             <dt>attended</dt>
-            <dd>the freeze and a promotion wait for the operator's word</dd>
+            <dd>contract freeze and promotions wait for operator approval</dd>
           </div>
         ) : null}
       </dl>
@@ -499,8 +508,8 @@ function Counters({ reading }: { reading: CampaignReading }) {
         </span>
       )}
       {promotions.length === 0 ? null : (
-        <span title="Everything billed so far over the promotions made: how fast the reference moves for its price">
-          Billed a promotion <b className="ana-num">{money(row.billed / promotions.length)}</b>
+        <span title="Total spend so far divided by promotions: average cost per promotion">
+          Cost per promotion <b className="ana-num">{money(row.billed / promotions.length)}</b>
         </span>
       )}
       {runway === null || affords === null ? null : (
@@ -576,7 +585,7 @@ function Diagnostics({ reading, onOpen }: { reading: CampaignReading; onOpen: (i
   );
 }
 
-export function CampaignPane({ reading, navigation }: PaneProps) {
+export function CampaignPane({ reading, navigation }: PaneProps): React.JSX.Element {
   const { push } = navigation;
   const open = useCallback((index: number) => push({ pane: "moves", move: index }), [push]);
   const { comparisons } = reading;
@@ -588,7 +597,7 @@ export function CampaignPane({ reading, navigation }: PaneProps) {
       <Card className="ana-campaign-chart">
         <div className="ana-section-head">
           <h2>Comparisons</h2>
-          <span className="ana-campaign-qualifier">Scored tasks by outcome for the new harness</span>
+          <span className="ana-campaign-qualifier">Scored tasks by outcome for the candidate harness</span>
         </div>
         {comparisons.length === 0 ? (
           <NoComparison reading={reading} />

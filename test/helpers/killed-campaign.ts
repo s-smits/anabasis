@@ -32,7 +32,7 @@ if (import.meta.main) {
     ),
     examine: (request) => {
       const tasks = Array.from({ length: WRITTEN }, (_, index) => ({
-        family: "fixture",
+        family: `written-${String(baseOf(request.id) + index + 1)}`,
         public_input: { base: baseOf(request.id) + index + 1 },
         hidden: null,
       }));

@@ -1,6 +1,7 @@
 import { copyHarness, writeProgramsControl } from "#src/builder/store.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
-import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { draftOf } from "#src/examiner/draft.ts";
+import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { existsSync, lstatSync, mkdirSync, renameSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
@@ -16,7 +17,7 @@ import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import { writeBare, writeStarter } from "#src/harness/starter.ts";
 import { toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { resolveCheckpoint, PROMOTED } from "#tools/campaign/campaign.ts";
+import { PROMOTED, resolveCheckpoint } from "#tools/campaign/campaign.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { packageFolders } from "./foreign-python.ts";
 
@@ -113,8 +114,7 @@ export async function placeHarness(dir: string, source: "base" | "starter" | Sou
 export async function answerKeysOfSource(source: "base" | "starter" | Source): Promise<string[]> {
   if (isString(source)) return [];
   const log = await logAcross(source.campaign);
-  const frozen = eventsOf(read(log, TRACE_KINDS), "contract.frozen").at(-1)?.event.data;
-  const format = asRecord(asRecord(frozen?.contract)?.answerFormat);
+  const format = asRecord(draftOf(read(log, TRACE_KINDS))?.answerFormat);
   return format === null ? [] : [...new Set(formatKeys(format))];
 }
 

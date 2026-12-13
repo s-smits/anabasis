@@ -1,30 +1,36 @@
+import { draftOf } from "../examiner/draft.ts";
+import { hasJudge } from "../kernel/contract.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { INTERRUPTED, lastReports, latestBuilt, referenceOf } from "../kernel/reports.ts";
 import { isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
-import { refusals, supplyOf, type Wanted } from "./admission.ts";
+import { type CompareRequest, refusals, supplyOf } from "./admission.ts";
+import { starterTarget } from "./climb.ts";
 
 export interface Plan {
   readonly patience: number;
   readonly unprepared: boolean;
   readonly practice: number | null;
-  readonly wanted: Pick<Wanted, "target" | "level" | "solves">;
+  readonly wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged">;
   readonly pastStop: string | null;
   readonly prompted: boolean;
   readonly admits: readonly string[];
   readonly left: { readonly dollars: number; readonly reserve: number } | null;
   readonly promotions: number | null;
+  readonly attended?: boolean;
+  readonly currentInstrument?: string;
 }
 
-interface Compared {
+type Compared = {
   readonly id: string;
   readonly at: number;
   readonly old: string;
   readonly fresh: string;
-  readonly report: JsonObject | null;
-  readonly reported: number | null;
-}
+} & (
+  | { readonly report: JsonObject; readonly reported: number }
+  | { readonly report: null; readonly reported: null }
+);
 
-type Reported = Compared & { readonly report: JsonObject; readonly reported: number };
+type ReportedComparison = Compared & { readonly report: JsonObject; readonly reported: number };
 
 const SESSION_FINISHED_KINDS: readonly EventKind[] = ["build.finished", "exam.finished", "draft.finished"];
 const SESSION_TURN_KINDS: readonly EventKind[] = ["build.turn", "exam.turn", "draft.turn"];
@@ -41,19 +47,20 @@ export function comparisonsOf(events: readonly LogEvent[]): Compared[] {
       at,
       old,
       fresh,
-      report: last?.data ?? null,
-      reported: last?.index ?? null,
+      ...(last === undefined
+        ? { report: null, reported: null }
+        : { report: last.data, reported: last.index }),
     });
   }
   return [...begun.values()].toSorted((one, other) => one.at - other.at);
 }
 
-export const sessionEnded = ({ kind, data }: LogEvent) =>
+export const sessionEnded = ({ kind, data }: LogEvent): boolean =>
   kind.endsWith(".finished") && isString(data.session);
 
-export const heldOut = (data: JsonObject) => Array.isArray(data.held) && data.held.length > 0;
+export const heldOut = (data: JsonObject): boolean => Array.isArray(data.held) && data.held.length > 0;
 
-export const cutShort = (event: LogEvent) =>
+export const sessionInterrupted = (event: LogEvent): boolean =>
   sessionEnded(event) && INTERRUPTED.has(event.data.ended) && !heldOut(event.data);
 
 export function crashedRun(events: readonly LogEvent[]) {
@@ -102,8 +109,9 @@ export function crashedRun(events: readonly LogEvent[]) {
   };
 }
 
-export const askedOf = (plan: Plan) => ({
+export const compareRequestOf = (plan: Plan, target = plan.wanted.target) => ({
   ...plan.wanted,
+  target,
   cap: plan.left,
   pastStop: plan.pastStop ?? undefined,
 });
@@ -111,7 +119,7 @@ export const askedOf = (plan: Plan) => ({
 export function campaignState(events: readonly LogEvent[], plan: Plan) {
   const supply = supplyOf(events);
   const all = comparisonsOf(events);
-  const reports = all.filter((each): each is Reported => each.report !== null && each.reported !== null);
+  const reports = all.filter((each): each is ReportedComparison => each.report !== null);
   const reference = referenceOf(events);
   const starter = reports.map(({ report }) => report.starter).find(isString) ?? null;
   const latest = latestBuilt(events);
@@ -121,11 +129,15 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     last?.fresh === starter && last.old === reference && starter !== reference ? last : undefined;
   const pair = reports.findLast(({ fresh, old }) => fresh === waiting && old === reference);
   const read = waiting === null ? starterComparison : pair;
+  const judged = plan.wanted.judged ?? hasJudge(draftOf(events)?.objective);
+  const target = starterTarget(events, plan.wanted.level, plan.wanted.target, judged);
   return {
     events,
     plan,
     supply,
-    refused: new Set<string>(refusals(supply, askedOf(plan)).map(({ code }) => code)),
+    refused: new Set<string>(
+      refusals(supply, { ...compareRequestOf(plan, target), judged }).map(({ code }) => code),
+    ),
     all,
     reports,
     reference,

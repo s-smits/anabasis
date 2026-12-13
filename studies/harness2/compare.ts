@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { minSweep } from "#src/kernel/compare.ts";
+import { minUnanimousTasks } from "#src/kernel/compare.ts";
 import { sizeLines } from "#src/kernel/size.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import { sha256 } from "#src/meta/digest.ts";
@@ -135,7 +135,11 @@ export function drawTasks(
   return drawn.toSorted();
 }
 
-export function sidesOf(arms: readonly string[], repeats: number, salt: string) {
+export function sidesOf(
+  arms: readonly string[],
+  repeats: number,
+  salt: string,
+): { sides: string[]; key: Map<string, string> } {
   const key = new Map(arms.map((arm) => [`x${sha256(`${salt}\n${arm}`).slice(0, 6)}`, arm]));
   if (key.size !== arms.length) throw new Error("an arm is named twice; --repeats gives an arm two sides");
   const sides = [...key.keys()].flatMap((tag) =>
@@ -144,7 +148,7 @@ export function sidesOf(arms: readonly string[], repeats: number, salt: string) 
   return { sides, key };
 }
 
-export function blocksOf(terms: Pick<Terms, "tasks" | "sides" | "salt">) {
+export function blocksOf(terms: Pick<Terms, "tasks" | "sides" | "salt">): { task: string; side: string }[] {
   return inHashOrder(terms.tasks, (task) => `${terms.salt}\n${task}`).flatMap((task) =>
     inHashOrder(terms.sides, (side) => `${terms.salt}\n${task}\n${side}`).map((side) => ({ task, side })),
   );
@@ -193,7 +197,7 @@ export function fixTerms(planned: Planned): string[] {
   if (minGain !== undefined && (!Number.isFinite(minGain) || minGain < 0)) {
     throw new Error("--min-gain takes a number of points per task from 0");
   }
-  const minTasks = minSweep(LEVEL);
+  const minTasks = minUnanimousTasks(LEVEL);
   let sealedProfessions: string[] | undefined;
   if (confirm === true) {
     if (arms.length < 2) throw new Error("confirmation compares at least two arms");
@@ -274,7 +278,7 @@ function termsIn(out: string, id: string): Terms {
     if (!Array.isArray(value)) throw new Error(`${file} has no ${key}`);
     return value.filter(isString);
   };
-  const level = held.level;
+  const { level } = held;
   if (!isNumber(level)) throw new Error(`${file} has no level`);
   return {
     id: text("id"),

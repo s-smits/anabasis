@@ -10,9 +10,9 @@ import { capturedSpawn } from "../src/meta/process.ts";
 import { processGroupExists, runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import type { Run } from "../tools/runs/registry.ts";
 import {
-  seedCampaign,
   family,
   recordStop,
+  seedCampaign,
   stopProcessTree,
   unreleasedSandboxes,
 } from "../tools/runs/manage.ts";
@@ -101,7 +101,7 @@ describe("a stop", () => {
     expect(
       ps("pid=", "pgid=")
         .split("\n")
-        .map((row) => row.trim().split(/\s+/).map(Number)),
+        .map((row) => row.trim().split(/\s+/u).map(Number)),
     ).toContainEqual([child.pid, child.pid]);
     expect(await out.text()).toBe("up\n");
     expect(existsSync(join(root, "launch-run-1.err"))).toBe(true);

@@ -23,14 +23,14 @@ Keep the **same** triage subagent alive across all rounds via follow-up messages
 
 ### Round 1: Pre-design prior triage (before writing code or tests)
 
-Launch in parallel with step 2 (oracle capture) or while an earlier commit's simulation runs:
+Launch in parallel with step 1 (oracle capture) or while an earlier commit's simulation runs:
 
 1. **State 3 to 4 explicit initial priors**: your concrete assumptions about failure frequencies, missing invariants, seat reactions, or gate strictness. Explicitly invite the subagent to **challenge, refute, or redirect** them against `data/runs/` and current WRI syntheses.
 2. **Ask for empirical prevalence**: for each assumed failure class, how often does it occur across archived logs (`k/N` campaigns, `m/M` events), and what real failure modes did the priors miss?
 3. **Ask for behavioural backtrack**: under the intended change, how would real seats from archived runs respond? Check specifically for prompt contradictions, hedging incentives, hidden denominators, ceiling saturation, and overly strict seat gates that stall supply.
 4. **Deviate freely**: treat initial priors as disposable. If primary-source counts show a prior is rare, low-leverage, or counterproductive, pivot to the evidence-backed terms before writing code or tests.
 
-### Round 2: Live tuning & cross-boundary validation (during steps 4 to 7)
+### Round 2: Live tuning & cross-boundary validation (during steps 3 to 4)
 
 Once the first implementation or refinement is in place, continue the **same** subagent with `git diff <base>` and **3 to 5 closely coupled files outside the rewritten compartment** (for example: `src/campaign/scheduler.ts`, `src/campaign/admission.ts`, `src/kernel/condition.ts`, `src/audit/auditor.ts`, `test/builder-led.test.ts`, picking the real neighbours of the edited owner).
 
@@ -41,7 +41,7 @@ Require a concrete verdict per adjacent file citing exact `file:line` interactio
 
 Feed any non-trivial refinement back to the same subagent for updated priors while tuning.
 
-### Round 3: Final oracle & refinement sign-off (step 8)
+### Round 3: Final oracle & refinement sign-off (step 5)
 
 Before squashing, send the final diff to the same subagent to confirm:
 - every Round 1 and Round 2 finding is cleanly closed (no residual wording or contract drift);

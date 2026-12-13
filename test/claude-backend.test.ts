@@ -1,19 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import {
-  type Api,
-  type AssistantMessage,
-  createModels,
-  type Message,
-  type Model,
-  normalizeContext,
-  type ThinkingLevel,
-} from "@earendil-works/pi-ai";
+import { createModels, normalizeContext } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Message, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
   CLAUDE_COMPACTED,
-  type ClaudeOptions,
   claudeCompactionMode,
   claudeLedger,
+  type ClaudeOptions,
   claudeProvider,
   claudeSpendNow,
   servedByClaude,
@@ -436,7 +429,39 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
       parent_tool_use_id: null,
       message: { model: "<synthetic>", content: [{ type: "text", text: "ignore" }], usage: {} },
     });
-    const compacted = sandbox({}, "claude", TEXT, (raw) => `${compact}\n${synth}\n${raw}`);
+    const internalTool = [
+      JSON.stringify({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          model: "claude-haiku-4-5-20251001",
+          content: [{ type: "tool_use", id: "toolu_internal", name: "WebSearch", input: { q: "x" } }],
+          usage: {
+            input_tokens: 5,
+            cache_creation_input_tokens: 100,
+            cache_read_input_tokens: 2,
+            output_tokens: 12,
+            cache_creation: { ephemeral_1h_input_tokens: 100 },
+          },
+        },
+      }),
+      JSON.stringify({
+        type: "stream_event",
+        event: {
+          type: "message_delta",
+          delta: { stop_reason: "tool_use" },
+          usage: {
+            input_tokens: 5,
+            cache_creation_input_tokens: 100,
+            cache_read_input_tokens: 2,
+            output_tokens: 12,
+            output_tokens_details: { thinking_tokens: 4 },
+          },
+        },
+      }),
+      JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
+    ].join("\n");
+    const compacted = sandbox({}, "claude", TEXT, (raw) => `${compact}\n${synth}\n${internalTool}\n${raw}`);
     try {
       const out = await compacted.turn([OPENING]);
       expect(out.stopReason).toBe("stop");
@@ -444,6 +469,14 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
         expect.objectContaining({ type: CLAUDE_COMPACTED, details: { tokensBefore: 180_000, seconds: 2.5 } }),
       ]);
       expect(out.content.some((part) => part.type === "text" && part.text.includes("ignore"))).toBe(false);
+      expect(out.usage).toMatchObject({
+        input: 15,
+        output: 59,
+        cacheRead: 2,
+        cacheWrite: 10_188,
+        cacheWrite1h: 10_188,
+        reasoning: 43,
+      });
     } finally {
       compacted.shutdown.abort();
     }
@@ -534,7 +567,7 @@ describe.concurrent("Claude pre-turn guards, interrupts, and quiet timeouts", ()
       expect((await silent.turn([OPENING])).errorMessage).toContain("already has a turn in flight");
       const timedOut = await first;
       expect(timedOut.stopReason).toBe("error");
-      expect(Number(timedOut.errorMessage?.match(/[\d.]+/)?.[0])).toBeCloseTo(3000 / 60_000, 6);
+      expect(Number(timedOut.errorMessage?.match(/[\d.]+/u)?.[0])).toBeCloseTo(3000 / 60_000, 6);
       silent.replay(TEXT);
       expect(
         (await silent.turn([OPENING, timedOut, { role: "user", content: "Again.", timestamp: 0 }]))
@@ -801,7 +834,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
   ].join("\n")}\n`;
 
   it("persists under CLAUDE_CODE_PROJECT_DIR_NAME, forks cleanly, and never masks turns on save failure", async () => {
-    const withSid = (raw: string) => raw.replaceAll(/"session_id":"[^"]+"/g, `"session_id":"${sid}"`);
+    const withSid = (raw: string) => raw.replaceAll(/"session_id":"[^"]+"/gu, `"session_id":"${sid}"`);
     const persistDir = mkdtempSync(join(root, "persist-"));
     const writer = sandbox(
       { compaction: "off", persist: { dir: persistDir, seat: "x-1" } },
@@ -840,7 +873,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
 
     const childSid = "22222222-2222-3333-4444-555555555555";
     const withChildSid = (raw: string) =>
-      raw.replaceAll(/"session_id":"[^"]+"/g, `"session_id":"${childSid}"`);
+      raw.replaceAll(/"session_id":"[^"]+"/gu, `"session_id":"${childSid}"`);
     const forked = sandbox(
       {
         compaction: "off",

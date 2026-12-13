@@ -254,6 +254,7 @@ function sandbox() {
     ...fake,
     ANA_FAKE_LOG: gateLog,
     ANA_HOSTS: "",
+    EVAL_RUNNER: "",
     ANA_RUNNER_SPARE_HELD: undefined,
     ANA_GH_LOG: ghLog,
     ANA_FAKE_PULLS: stack(),
@@ -330,7 +331,7 @@ describe.concurrent("bun run land", () => {
       `${upper} passed the whole gate on its own checkout`,
     ]);
     expect(statuses("mergeable")).toEqual([`success ${lowerDocs}`, `success ${upper}`]);
-    expect(writes().filter((line) => !/context=(ana\/commit|mergeable) /u.test(line))).toEqual([]);
+    expect(writes().filter((line) => !/context=(?:ana\/commit|mergeable) /u.test(line))).toEqual([]);
     expect(logLines(ghLog).some((line) => line.startsWith("run list"))).toBe(false);
   });
 
@@ -1023,7 +1024,7 @@ describe.concurrent("bun run land", () => {
     );
     expect(statuses("ci.yml")).toEqual([`failure ${upper}`]);
     expect(
-      logLines(ghLog).some((line) => /^(workflow run|run rerun)/u.test(line) || line.includes("/merge")),
+      logLines(ghLog).some((line) => /^(?:workflow run|run rerun)/u.test(line) || line.includes("/merge")),
     ).toBe(false);
     expect(statuses("ana/stack-gate")).toEqual([]);
 

@@ -1,11 +1,14 @@
-// The Harness² study's halves that need no container: an arm's harness taken from a campaign by the
-// owners its handover uses, and two arms read as a campaign reads a comparison. The compiled solver
-// runs where the container's platform is the host's, and the solver from source, as the scorer's `pi:`
-// arm starts it, everywhere.
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { bundleArm, HERE, ownPython, placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
+import {
+  answerKeysOfSource,
+  bundleArm,
+  HERE,
+  ownPython,
+  placeHarness,
+  sourceNamed,
+} from "../studies/shared/bundle.ts";
 import { foreignHead, foreignPrograms } from "../src/harness/place.ts";
 import { keyless, RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
 import { type Agent, type Claude, REFUSED, rollout } from "../studies/harness2/h2/claude.ts";
@@ -33,7 +36,8 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { stripHostOnly } from "../src/harness/files.ts";
-import { openHarness, treeContent } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/open.ts";
+import { treeContent } from "../src/meta/digest.ts";
 import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { shellQuote, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
@@ -42,7 +46,6 @@ import { writeHarness } from "./helpers/write-harness.ts";
 
 const HOST_ONLY = "## Validity and score";
 
-/** A harness of the shell and one program, `mark`. */
 const MARKED = {
   spec: { presets: ["bash"], tools: [] },
   programs: { mark: "#!/bin/sh\necho marked\n" },
@@ -85,6 +88,30 @@ describe("an arm's harness, taken from a campaign", () => {
     const origin = await placeHarness(into, { campaign: ended.log });
     expect((await openHarness(into)).digest).toBe(ended.child);
     expect(origin).toStrictEqual({ campaign: "ended", ending: "budget", confirmed: false });
+    const legacy = await campaign("legacy-format", (log) => {
+      append(log, "exam.drafted", {
+        draft: {
+          domain: "demo",
+          scope: "demo",
+          conventions: "plain",
+          rules: [{ id: "R1", statement: "rule" }],
+          checks: [],
+          answerFormat: {
+            type: "object",
+            properties: { totalScore: { type: "number" }, cohortSummary: { type: "string" } },
+          },
+        },
+      });
+      append(log, "contract.frozen", {
+        contract: "a".repeat(64),
+        checks: "b".repeat(64),
+        tools: "c".repeat(64),
+      });
+    });
+    expect((await answerKeysOfSource({ campaign: legacy.log })).toSorted()).toEqual([
+      "cohortSummary",
+      "totalScore",
+    ]);
   });
 
   it("refuses the reference of a campaign that has not ended, and takes a harness named by digest", async () => {
@@ -196,8 +223,6 @@ describe("an arm's harness, taken from a campaign", () => {
 
 describe("the container solver", () => {
   it("loads as one compiled file, where no file of the tree is beside it", () => {
-    // The answer tool does not read its capture program from beside itself as it loads, which a
-    // compiled solver does not hold, or the solver would end before reading a flag.
     const solver = join(root, "pi-solve-here");
     const source = join(import.meta.dir, "..", "studies", "shared", "pi-solve.ts");
     runSync([capturedExecPath, "build", "--compile", source, "--outfile", solver]);
@@ -317,8 +342,6 @@ describe("a harness tree staged for a benchmark rollout", () => {
     writeFileSync(join(toolchain, "lib", "pkg", "mod.py"), "X = 1\n");
     writeFileSync(join(toolchain, "lib", "pkg", "__pycache__", "mod.pyc"), "compiled");
     writeFileSync(join(tree, ".claude", "settings.json"), '{"hooks": "of the tree"}\n');
-    // A link to a file, a link to a folder (as a venv's `lib64 -> lib`), and one that leads nowhere: a
-    // file-by-file copy would write the first as its target and drop the others.
     symlinkSync("python3", join(toolchain, "bin", "python"));
     symlinkSync("lib", join(toolchain, "lib64"));
     symlinkSync("/nowhere/python3.14", join(toolchain, "bin", "python3.14"));
@@ -531,7 +554,6 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(decodeOutput(dry.stderr)).toBe("");
     expect(dry.exitCode).toBe(0);
     expect(told).toContain("on pi-durable, inside the harness itself");
-    // Here `mark` leads the path; the export of this same harness puts it behind the machine's own.
     expect(told).toMatch(/pi-solve: tools \["bash","submit"\]; 1 installed programs: \S+\/bin\/mark/u);
     const tree = join(out, "trees", "pi-tooled");
     const inlineDry = score("--arm", `pi:${made.log}@${made.child}`, "--name", "pi-inline", "--dry-run");
@@ -542,16 +564,30 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(decodeOutput(treeDry.stdout)).toMatch(/1 installed programs: \S+\/bin\/mark/u);
     expect((await openHarness(join(tree, "harness"))).digest).toBe(made.child);
     expect(existsSync(join(tree, "CLAUDE.md"))).toBe(false);
-    expect(
-      parseJsonAs<{ harness: string; mode: string }>(readFileSync(join(tree, "export.json"), "utf8")),
-    ).toMatchObject({ harness: made.child, mode: "pi" });
+    const exported = parseJsonAs<{ harness: string; mode: string; toolchainDigest: string }>(
+      readFileSync(join(tree, "export.json"), "utf8"),
+    );
+    expect(exported).toMatchObject({ harness: made.child, mode: "pi" });
+    expect(exported.toolchainDigest).toMatch(/^[0-9a-f]{64}$/u);
+    const progDry = score(
+      "--arm",
+      `pi:${made.log}`,
+      "--harness",
+      `programs-of:${made.child}`,
+      "--name",
+      "pi-programs",
+      "--dry-run",
+    );
+    expect(progDry.exitCode).toBe(0);
+    const progExport = parseJsonAs<{ toolchainDigest: string }>(
+      readFileSync(join(out, "trees", "pi-programs", "export.json"), "utf8"),
+    );
+    expect(progExport.toolchainDigest).toBe(exported.toolchainDigest);
     const elsewhere = ["--arm", `pi:${join(place, "no-campaign")}`, "--name", "pi-tooled"];
     expect(score(...elsewhere, "--dry-run").exitCode).toBe(0);
     renameSync(`${tree}.build.json`, `${tree}.build.kept`);
     expect(score(...elsewhere, "--dry-run").exitCode).not.toBe(0);
     renameSync(`${tree}.build.kept`, `${tree}.build.json`);
-    // `pi:starter` has no `.toolchain` and records `toolchain: null`, so a dry run must not probe a
-    // missing toolchain folder.
     const readExport = (name: string) =>
       parseJsonAs<{ mode: string; toolchain: string | null }>(
         readFileSync(join(out, "trees", name, "export.json"), "utf8"),
@@ -715,15 +751,45 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       hostPrograms: { "run-host": "#!/bin/sh\necho host\n" },
     });
     mkdirSync(join(linkedDir, TOOL_TREE_DIR, "lib"), { recursive: true });
+    mkdirSync(join(linkedDir, TOOL_TREE_DIR, "python"), { recursive: true });
     writeFileSync(join(linkedDir, TOOL_TREE_DIR, "lib", "check_lib.sh"), "#!/bin/sh\ncat answer.json\n", {
       mode: 0o755,
     });
+    writeFileSync(join(linkedDir, TOOL_TREE_DIR, "lib", "parse.py"), 'x = open("answer.json").read()\n', {
+      mode: 0o644,
+    });
+    writeFileSync(
+      join(linkedDir, TOOL_TREE_DIR, "bin", "analyze"),
+      "#!/usr/bin/env python3\nimport argparse\nprint('ok')\n",
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(linkedDir, TOOL_TREE_DIR, "python", "coupled_release.py"),
+      'import json\ndef run(): return json.loads(open("x").read())["study_payload"]\n',
+      { mode: 0o644 },
+    );
+    writeFileSync(
+      join(linkedDir, TOOL_TREE_DIR, "bin", "release-shim"),
+      '#!/bin/sh\nexec python3 -m python.coupled_release "$@"\n',
+      { mode: 0o755 },
+    );
     symlinkSync("../lib/check_lib.sh", join(linkedDir, TOOL_TREE_DIR, "bin", "check-link"));
     symlinkSync("../host/run-host", join(linkedDir, TOOL_TREE_DIR, "bin", "host-link"));
-    const linkedRemoved = stripHostOnly(linkedDir).removed;
-    expect(linkedRemoved).toStrictEqual(["bin/check-link", "bin/host-link", "host/run-host"]);
+    const linkedRemoved = stripHostOnly(linkedDir, ["study_payload"]).removed;
+    expect(linkedRemoved).toStrictEqual([
+      "bin/check-link",
+      "bin/host-link",
+      "bin/release-shim",
+      "host/run-host",
+      "lib/check_lib.sh",
+      "lib/parse.py",
+      "python/coupled_release.py",
+    ]);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "check-link"))).toBe(false);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "host-link"))).toBe(false);
+    expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "release-shim"))).toBe(false);
+    expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "python", "coupled_release.py"))).toBe(false);
+    expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "analyze"))).toBe(true);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "ws-scan"))).toBe(true);
     const linkedGuide = join(linkedDir, "agent", "BUILT_AGENTS.md");
     for (const [guide, kept] of [
@@ -884,6 +950,8 @@ describe("the arms table over a store of judged records", () => {
       criteriaPassed: 2,
       criteriaTotal: 2,
       build: { of: "base", usd: 0 },
+      delivered: false,
+      cut: null,
     });
     const score = new URL("../studies/harness2/score.ts", import.meta.url).pathname;
     const printed = decodeOutput(
@@ -897,7 +965,9 @@ describe("the arms table over a store of judged records", () => {
     expect(line("far")).toContain("[claude-code, builtSolver]");
     expect(line("blind")).toContain("score 20/20 (100.0%) criteria ?/? ");
     expect(line("base-pi")).toContain("score 20/20 (100.0%) criteria 7/8 ");
-    expect(line("base-pi")).toContain("[pi-durable, bareSolver]");
+    expect(line("base-pi")).toContain("[pi-durable, bareSolver, undelivered 1]");
+    expect(printed).toContain("fair uncut 1\n");
+    expect(printed).toContain("base-pi 10/10 UNDELIVERED");
   });
 
   it("reads one arm's rollouts as a spread over the fair uncut tasks every one scored, the worst task first", () => {
@@ -913,8 +983,6 @@ describe("the arms table over a store of judged records", () => {
     judged("b", "stat/task2", 6);
     judged("a", "bio/task2", 2);
     judged("b", "bio/task2", 4);
-    // A task one rollout lacks, a first task, which is not fair, and a task another arm's record cut,
-    // which leaves the block for every arm as in `table`.
     judged("a", "chem/task2", 10);
     judged("a", "stat/task1", 10);
     judged("b", "stat/task1", 10);

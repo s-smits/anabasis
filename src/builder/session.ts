@@ -3,15 +3,8 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { conditionsOf, type Limits } from "../kernel/condition.ts";
 import type { Contract } from "../kernel/contract.ts";
-import {
-  append,
-  CALL_KINDS,
-  eventsOf,
-  isReferenceChange,
-  type LogEvent,
-  read,
-  TRACE_KINDS,
-} from "../kernel/log.ts";
+import { append, CALL_KINDS, eventsOf, isReferenceChange, read, TRACE_KINDS } from "../kernel/log.ts";
+import type { LogEvent } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import type { Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
@@ -20,29 +13,25 @@ import { ended as endedSolves, practiceRan, solvesIn } from "../kernel/solves.ts
 import { taskStates } from "../kernel/task.ts";
 import { existsSync, mkdirSync, renameSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { isString } from "../meta/json-shape.ts";
+import { asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { basename, dirname, join } from "../meta/path.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hasText } from "../meta/text.ts";
+import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "../agent/backends/claude.ts";
 import { webSearchTool } from "../tools/web-search.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
-import {
-  type CommandSandbox,
-  networkReach,
-  type SolveDirs,
-  solveDirs,
-  sandboxBase,
-} from "../tools/command.ts";
+import { networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
+import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
-import { walledEnv } from "../tools/env.ts";
+import { sandboxedEnv } from "../tools/env.ts";
 import { openHarness } from "../harness/open.ts";
 import { opened as openedInput, type PublicTask, publicView, taskFiles } from "../solver/prompt.ts";
 import { HARNESS_ACCOUNT } from "../harness/starter.ts";
-import { type SolveRequest, solve } from "../solver/run.ts";
-import { type AgentRun, type AgentTool, sessionClock, runAgent } from "../agent/session.ts";
+import { solve, type SolveRequest } from "../solver/run.ts";
+import { type AgentRun, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
 import { claimRoot } from "../sandbox/sandbox-root.ts";
 import { budgetLeft, openingOf } from "../campaign/opening.ts";
@@ -64,11 +53,10 @@ import {
   formatPracticeFailures,
   formatSessionStart,
   MODE_PROMPTS,
-  type Solver,
   systemPrompt,
-  type Used,
   usedLine,
 } from "./prompt.ts";
+import type { Solver, Used } from "./prompt.ts";
 import {
   type Bench,
   COMPACTED_OPENING_CUE,
@@ -78,8 +66,8 @@ import {
   listedPractice,
   practiceLeft,
   practiceTool,
+  sandboxedTools,
   traceTool,
-  walledTools,
 } from "./tools.ts";
 
 const BUILD_FINISHED = "build.finished";
@@ -128,7 +116,7 @@ export interface BuildRequest {
     digest: string,
     kill: AbortSignal,
   ) => Promise<Practised>;
-  readonly referee?:
+  readonly auditor?:
     | ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>)
     | undefined;
   readonly cap?: Cap | undefined;
@@ -136,7 +124,7 @@ export interface BuildRequest {
   readonly practiceWaitSeconds?: number;
   readonly campaign?: (bench: Bench) => {
     readonly tools: AgentTool[];
-    readonly hook: () => string;
+    readonly hook: (omitBudget?: boolean) => string;
     readonly halts?: () => void;
     readonly closing?: () => Promise<void>;
     readonly start?: () => Promise<string>;
@@ -201,7 +189,7 @@ export function layPractice(home: string, tasks: readonly PracticeTask[]): void 
   for (const path of [next, old]) rmSync(path, { recursive: true, force: true });
   mkdirSync(next, { recursive: true });
   for (const { task } of tasks) {
-    const slug = task.taskId.replaceAll(/[^A-Za-z0-9._-]+/g, "-");
+    const slug = task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
     const files = taskFiles(task.publicInput);
     const shown =
       files.size === 0
@@ -240,7 +228,7 @@ function makeBench(
     parent,
     tree: null,
     opened: null,
-    told: new Map(),
+    shown: new Map(),
     spent: 0,
     faulty: new Set(),
     faults: [],
@@ -285,7 +273,9 @@ export async function session(
   writeFileSync(join(dirs.home, "HARNESS.md"), HARNESS_ACCOUNT);
   seedSavedHarnesses(dirs.home, request.states, before, parent.digest);
   const { practiceSolves, ...sessionLimits } = limits;
-  const boundedByBudget = request.campaign !== undefined && openingOf(before)?.budget != null;
+  const openingBudget = openingOf(before)?.budget;
+  const boundedByBudget =
+    request.campaign !== undefined && openingBudget !== null && openingBudget !== undefined;
   append(log, BUILD_STARTED, {
     session: request.id,
     parent: parent.digest,
@@ -331,6 +321,7 @@ export function openingFor(bench: Bench): string {
     {
       ...request.limits,
       practiceSolves: practiceLeft(bench, recorded),
+      ...(request.campaign !== undefined && budgetLeft(recorded) !== null ? { sharedBudget: true } : {}),
       solver: request.solver,
       solve: request.solve,
     },
@@ -363,7 +354,9 @@ function builderTools(
   const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
   return [
     ...baseTools,
-    ...(!servedByClaude(bench.request.model.provider) && hasText(tavilyKey)
+    ...(!servedByClaude(bench.request.model.provider) &&
+    !servedByAntigravity(bench.request.model.provider) &&
+    hasText(tavilyKey)
       ? [webSearchTool(tavilyKey)]
       : []),
     practiceTool(bench),
@@ -386,7 +379,7 @@ export async function building(request: BuildRequest) {
   const campaign = request.campaign?.(bench);
   const first = openingFor(bench);
   const dirs = sessionDirs(request.log, request.id);
-  const wall: CommandSandbox = {
+  const sandbox: CommandSandbox = {
     base: {
       profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
       policyHash: "",
@@ -400,7 +393,7 @@ export async function building(request: BuildRequest) {
     toolTree: join(dirs.home, HOME_TOOL_TREE),
     limits: request.limits,
   };
-  const tools = builderTools(bench, walledTools(bench, wall, "uv"), campaign);
+  const tools = builderTools(bench, sandboxedTools(bench, sandbox, "uv"), campaign);
   return {
     system: systemPrompt(bench.modePrompts, request.contract.objective),
     opening: request.resumeWith ?? joinSections(first, campaign?.hook()),
@@ -419,7 +412,7 @@ export async function building(request: BuildRequest) {
 async function converse(
   bench: Bench,
   { host, clock, end }: { readonly host: string; readonly clock: BuildClock; readonly end: AbortController },
-  walled: (bench: Bench) => AgentTool[],
+  sandboxed: (bench: Bench) => AgentTool[],
   env: ExecutionEnv | undefined,
 ): Promise<Built> {
   const { request } = bench;
@@ -428,29 +421,37 @@ async function converse(
   const campaign = request.campaign?.(bench);
   const first = opening();
   const turns: AssistantMessage[] = [];
-  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used => {
+  const used = async (moment: "during-tools" | "between-turns" = "between-turns"): Promise<Used> => {
     const events = request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS);
     const remaining = campaign === undefined ? null : budgetLeft(events);
+    const working = await openHarness(join(bench.home, "harness")).then(
+      ({ digest }) => digest,
+      () => null,
+    );
     return {
       turns: turns.length - (moment === "during-tools" ? 1 : 0),
       seconds: clock.seconds(),
       practiceLeft: practiceLeft(bench, events),
-      practised: bench.opened?.harness.digest ?? null,
+      practised: working !== null && hasPractice(bench, read(log, TRACE_KINDS), working) ? working : null,
       ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
+      ...keyIfDefined("reserve", remaining === null ? undefined : remaining.reserve),
     };
   };
-  let told = false;
+  let footerSent = false;
   let compacted = false;
-  const footer = () => {
-    if (told) return "";
-    told = true;
+  const footer = async (name: string) => {
+    if (footerSent && name !== "compare") return "";
+    footerSent = true;
+    const hook = compacted ? campaign?.hook(true) : undefined;
     const cue = compacted
-      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${joinSections(campaign === undefined ? first : opening(), campaign?.hook())}`
+      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${joinSections(campaign === undefined ? first : opening(), hook)}`
       : "";
     compacted = false;
-    return `${usedLine(used("during-tools"), limits)}${cue}`;
+    return `${usedLine(await used("during-tools"), limits)}${cue}`;
   };
-  const tools = builderTools(bench, walled(bench), campaign).map((each) => endingWith(each, footer));
+  const tools = builderTools(bench, sandboxed(bench), campaign).map((each) =>
+    endingWith(each, () => footer(each.name)),
+  );
   const halted = () => {
     campaign?.halts?.();
     if (
@@ -483,15 +484,16 @@ async function converse(
     over: () => bench.note !== null || bench.fatal !== null,
     next: async () => {
       await bench.practising;
+      const hook = campaign?.hook(true) ?? "";
       const harness = await harnessNow(bench);
       const practice =
         isString(harness) && hasPractice(bench, read(log, TRACE_KINDS), harness) ? "counted" : "uncounted";
-      return [continuation(used(), limits, harness, bench.modePrompts, practice), campaign?.hook() ?? ""]
+      return [continuation(await used(), limits, harness, bench.modePrompts, practice), hook]
         .filter((part) => part !== "")
         .join("\n\n");
     },
     onTurn: () => {
-      told = false;
+      footerSent = false;
     },
     onCompact: () => {
       compacted = true;
@@ -580,13 +582,13 @@ async function left(events: readonly LogEvent[], request: BuildRequest, parent: 
   const mine = events.filter(({ data }) => data.session === request.id);
   const started = mine.find(({ kind }) => kind === BUILD_STARTED)?.data;
   const finished = mine.findLast(({ kind }) => kind === BUILD_FINISHED)?.data;
-  if (started === undefined) return undefined;
+  if (started === undefined) return;
   if (started.parent !== parent) {
     throw new Error(`session ${request.id} started from another harness than ${request.parent}`);
   }
   const why = spent(events, request.id);
   if (why !== null) throw new Error(why);
-  const broken = isString(finished?.broken) ? finished.broken : null;
+  const broken = asString(finished?.broken);
   if (finished?.changed !== true || !isString(finished.harness)) return { kept: null, broken };
   const dir = join(request.states, finished.harness);
   if ((await openHarness(dir)).digest !== finished.harness) {
@@ -608,14 +610,15 @@ export async function sessionOnce(
   return built;
 }
 
-export const sessionDirs = (log: string, id: string): SolveDirs =>
-  solveDirs(`build-${basename(dirname(log))}-${id}`);
+export function sessionDirs(log: string, id: string): SolveDirs {
+  return solveDirs(`build-${basename(dirname(log))}-${id}`);
+}
 
 export async function build(request: BuildRequest): Promise<Built> {
   const dirs = sessionDirs(request.log, request.id);
   const release = await claimRoot(dirs.root);
   try {
-    const wall: CommandSandbox = {
+    const sandbox: CommandSandbox = {
       base: await sandboxBase(
         dirs,
         { repoRoot: request.repoRoot, otherTrees: request.otherTrees, packRoots: request.packRoots },
@@ -625,10 +628,10 @@ export async function build(request: BuildRequest): Promise<Built> {
       toolTree: join(dirs.home, HOME_TOOL_TREE),
       limits: request.limits,
     };
-    const network = await networkReach(wall);
-    const env = walledEnv(wall);
+    const network = await networkReach(sandbox);
+    const env = sandboxedEnv(sandbox);
     try {
-      return await session(request, dirs, (bench) => walledTools(bench, wall, network), env);
+      return await session(request, dirs, (bench) => sandboxedTools(bench, sandbox, network), env);
     } finally {
       await env.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     }

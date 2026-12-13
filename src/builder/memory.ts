@@ -54,7 +54,9 @@ export function builderMemoryBlock(root: string, sessions: readonly string[]): s
   return shown.length === 0 ? "" : render(shown);
 }
 
-const roomFor = (session: string) => MEMORY_LIMIT - render([{ session, text: "" }]).length;
+function roomFor(session: string) {
+  return MEMORY_LIMIT - render([{ session, text: "" }]).length;
+}
 
 export function keepMemory(home: string, root: string, session: string): void {
   try {

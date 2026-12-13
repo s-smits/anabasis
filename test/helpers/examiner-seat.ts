@@ -1,16 +1,18 @@
 import {
+  createAssistantMessageEventStream,
   createModels,
   fauxAssistantMessage,
-  type FauxResponseStep,
   fauxProvider,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
+import type { FauxResponseStep, Models } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { CLAUDE_COMPACTED } from "../../src/agent/backends/claude.ts";
 import type { AgentTool } from "../../src/agent/session.ts";
 import type { Draft } from "../../src/examiner/draft.ts";
 import type { ExamRequest } from "../../src/examiner/session.ts";
-import type { Wall } from "../../src/examiner/shell.ts";
+import type { ExaminerSandbox } from "../../src/examiner/shell.ts";
 import type { Condition } from "../../src/kernel/condition.ts";
 import type { Contract } from "../../src/kernel/contract.ts";
 import { type EventKind, read } from "../../src/kernel/log.ts";
@@ -32,8 +34,8 @@ export const KIND = { draft: "draft", write: "exam" } as const;
 export const NOTE = "Stacked two requirements.";
 export const REPO = resolve(import.meta.dir, "..", "..");
 export const USED =
-  /(?:^|\s*\n)Turn \d+ of \d+; \d+ of \d+ minutes? used; \d+ (?:drafts?|proposals?) left\.$/;
-export const WALL: Wall = { repoRoot: REPO, packRoots: [] };
+  /(?:^|\s*\n)Turn \d+ of \d+; \d+ of \d+ minutes? used; \d+ (?:drafts?|proposals?) left\.$/u;
+export const WALL: ExaminerSandbox = { repoRoot: REPO, packRoots: [] };
 export const CONTRACT: Contract = {
   answerFormat: {
     type: "object",
@@ -92,7 +94,8 @@ export const draftArgs = (draft: Draft): JsonObject => ({
   scope: draft.scope,
   conventions: draft.conventions,
   rules: draft.rules.map((rule) => ({ ...rule })),
-  answer_format: draft.answerFormat,
+  ...keyIfDefined("answer_format", draft.answerFormat),
+  ...keyIfDefined("evaluator_language", draft.evaluatorLanguage),
   checks: draft.checks.map((check) => ({ ...check })),
   evaluator: draft.evaluator,
   tasks: draft.tasks.map(({ family, publicInput, hidden }) => ({
@@ -101,6 +104,10 @@ export const draftArgs = (draft: Draft): JsonObject => ({
     hidden,
   })),
   accept_controls: draft.accept.map((control) => ({ ...control })),
+  ...keyIfDefined(
+    "baseline_controls",
+    draft.baseline?.map((control) => ({ ...control })),
+  ),
   reject_controls: draft.reject.map((control) => ({ ...control })),
   objective: {
     ...draft.objective,
@@ -131,6 +138,39 @@ export const condition = (task: string, harness: string): Condition => ({
   host: "h",
   side: "test",
 });
+
+export function withFirstTurnCompaction<M extends Pick<Models, "streamSimple">>(baseModels: M): M {
+  let firstTurn = true;
+  // SAFETY: inherited instance supplies every method; streamSimple attaches compaction diagnostics on turn 1.
+  const compacted = Object.create(baseModels) as M;
+  compacted.streamSimple = (...asked: Parameters<Models["streamSimple"]>) => {
+    const streamed = createAssistantMessageEventStream();
+    (async () => {
+      for await (const event of baseModels.streamSimple(...asked)) {
+        if (event.type === "done" && firstTurn) {
+          firstTurn = false;
+          streamed.push({
+            ...event,
+            message: {
+              ...event.message,
+              diagnostics: [
+                {
+                  type: CLAUDE_COMPACTED,
+                  timestamp: Date.now(),
+                  details: { tokensBefore: 1000, seconds: 1 },
+                },
+              ],
+            },
+          });
+        } else {
+          streamed.push(event);
+        }
+      }
+    })().catch(() => undefined);
+    return streamed;
+  };
+  return compacted;
+}
 
 export function toolOf(opened: { readonly tools: readonly AgentTool[] }, named?: string): AgentTool {
   return present(

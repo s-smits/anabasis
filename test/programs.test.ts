@@ -1,16 +1,26 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { installedDocs, installedPrograms, programsOf } from "../src/harness/programs.ts";
+import {
+  formatBytes,
+  formatHarnessInventory,
+  harnessInventory,
+  installedDocs,
+  installedPrograms,
+  latestHarnessInventory,
+  programsOf,
+} from "../src/harness/programs.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -100,14 +110,18 @@ describe("the programs a harness installed", () => {
     const host = folder();
     program(join(host, "script"), "#!/bin/sh\n# the host's own words\n");
     program(join(tree, "lib", "plan.sh"), "#!/bin/sh\n# plan [task.json]\n");
+    program(join(tree, "config", "plan.yaml"), "# config shadow\n", 0o644);
+    program(join(tree, "python", "fit_model.py"), "#!/usr/bin/env python3\n# fit-model [csv]\n", 0o644);
     mkdirSync(join(tree, "bin"), { recursive: true });
     symlinkSync(join(host, "script"), join(tree, "bin", "outside"));
     symlinkSync("../lib/plan.sh", join(tree, "bin", "plan"));
+    program(join(tree, "bin", "fit-model"), "#!/bin/sh\nexec python3 ../python/fit_model.py\n");
     program(join(tree, "bin", "sneak"), "#!/bin/sh\nexec sh ../lib/sneak.sh\n");
     symlinkSync(join(host, "script"), join(tree, "lib", "sneak.sh"));
     program(join(tree, "correctness-model", "check.sh"), "#!/bin/sh\n# the hidden values\n");
     symlinkSync("../correctness-model/check.sh", join(tree, "bin", "peek"));
     expect(accounts(tree)).toEqual([
+      ["fit-model", "fit-model [csv]"],
       ["outside", null],
       ["peek", null],
       ["plan", "plan [task.json]"],
@@ -133,5 +147,70 @@ describe("the programs a harness installed", () => {
       installedDocs(fileTree),
       installedDocs(linkTree),
     ]).toEqual([[], [], [], []]);
+  });
+
+  it("inventories bin, authored lib, docs, and guide while skipping installed packages, bytecode, binaries, and escaping links", () => {
+    const [state, linkedState, tree, host, badTree] = [folder(), folder(), folder(), folder(), folder()];
+    program(join(tree, "bin", "stat-scan"), "#!/bin/sh\necho scan\n");
+    program(join(tree, "bin", "native-bin"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 1, 2]));
+    program(join(tree, "lib", "core.py"), "def fit():\n    return 1\n\n# done\n", 0o644);
+    program(join(tree, "python", "extra.py"), "def helper():\n    return 2\n", 0o644);
+    program(join(tree, "README.md"), "# Top-level readme is not a library file\n", 0o644);
+    program(join(tree, "hooks", "before_submit"), "#!/bin/sh\nexit 0\n");
+    program(join(tree, "lib", "__pycache__", "core.cpython-314.pyc"), "pyc", 0o644);
+    program(join(tree, "lib", "python3.14", "site-packages", "pkg", "mod.py"), "x = 1\n", 0o644);
+    program(join(tree, "docs", "methods.md"), "# Methods\nUse stat-scan.\n", 0o644);
+    program(join(state, "agent", "BUILT_AGENTS.md"), "# Guide\n\nCall stat-scan.\n", 0o644);
+    symlinkSync(tree, join(state, ".toolchain"));
+    const inv = harnessInventory(state);
+    expect(inv).toMatchObject({
+      programs: ["native-bin", "stat-scan"],
+      binLines: 2,
+      libFiles: 2,
+      libLines: 5,
+      hook: true,
+      docs: ["methods.md"],
+      docBytes: 25,
+      guideLines: 2,
+      guideBytes: 25,
+      treeFiles: 8,
+      linked: true,
+    });
+    expect(inv === null ? "" : formatHarnessInventory(inv)).toBe(
+      "2 programs (2L: native-bin, stat-scan) · 2 lib (5L) · hook · 1 doc (25 B) · guide 2L (25 B)",
+    );
+    expect([formatBytes(512), formatBytes(2048), formatBytes(2 * 1024 * 1024)]).toEqual([
+      "512 B",
+      "2.0 KB",
+      "2.0 MB",
+    ]);
+
+    program(join(host, "outside.md"), "secret\n", 0o644);
+    mkdirSync(join(linkedState, "agent"), { recursive: true });
+    symlinkSync(join(host, "outside.md"), join(linkedState, "agent", "BUILT_AGENTS.md"));
+    expect(harnessInventory(linkedState)).toMatchObject({ guideLines: null, guideBytes: 0, programs: [] });
+
+    writeFileSync(join(badTree, ".toolchain"), "not-a-dir");
+    expect(harnessInventory(badTree)).toMatchObject({ programs: [], treeFiles: 0 });
+    expect(harnessInventory(join(host, "missing"))).toBeNull();
+
+    const statesDir = folder();
+    const [older, newer, tied] = ["a".repeat(64), "b".repeat(64), "0".repeat(64)];
+    cpSync(state, join(statesDir, older), { recursive: true });
+    cpSync(state, join(statesDir, newer), { recursive: true });
+    cpSync(state, join(statesDir, tied), { recursive: true });
+    symlinkSync(state, join(statesDir, "c".repeat(64)));
+    mkdirSync(join(statesDir, "not-a-digest"), { recursive: true });
+    utimesSync(join(statesDir, older), 1_700_000_000, 1_700_000_000);
+    utimesSync(join(statesDir, newer), 1_700_000_100, 1_700_000_100);
+    utimesSync(join(statesDir, tied), 1_700_000_100, 1_700_000_100);
+    expect(latestHarnessInventory(statesDir, ["missing", older], "starter")).toMatchObject({
+      digest: older,
+      inventory: { programs: ["native-bin", "stat-scan"] },
+    });
+    expect(latestHarnessInventory(statesDir, [older], older)?.digest).toBe(tied);
+    expect(latestHarnessInventory(statesDir, [], tied)?.digest).toBe(newer);
+    expect(latestHarnessInventory(statesDir, [], null)?.digest).toBe(tied);
+    expect(latestHarnessInventory(join(host, "no-states"))).toBeNull();
   });
 });

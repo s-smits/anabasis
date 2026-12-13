@@ -6,7 +6,7 @@ import { DAY_MS } from "#src/meta/clock.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { basename, join } from "#src/meta/path.ts";
+import { basename, join, normalize } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural, textOr } from "#src/meta/text.ts";
@@ -14,6 +14,20 @@ import { isCampaign, logEvents, packOf, type Run } from "../runs/registry.ts";
 import { tablesOf, VERDICTS, WRI } from "./findings.ts";
 
 export { WRI };
+
+interface InvestigationEntry {
+  readonly folder: string;
+  readonly date: string | null;
+  readonly campaigns: readonly string[];
+  readonly logs: readonly string[];
+  readonly multiCampaign: boolean;
+  readonly summary: string | null;
+  readonly constraint: string | null;
+  readonly findings: Readonly<Record<string, number>> | null;
+  readonly vetting: Readonly<Record<string, number>> | null;
+  readonly files: readonly string[];
+  readonly parsed: string;
+}
 
 export interface SynthesisRef {
   readonly folder: string;
@@ -60,7 +74,7 @@ function firstSentence(section: string): string | null {
   const para = section
     .split(/\n\s*\n/u)
     .map((s) => s.trim())
-    .find((s) => s !== "" && !/^(#|\||```|>)/u.test(s));
+    .find((s) => s !== "" && !/^(?:#|\||```|>)/u.test(s));
   if (para === undefined) {
     return null;
   }
@@ -72,11 +86,11 @@ function firstSentence(section: string): string | null {
   );
 }
 
-function campaignsOf(dir: string): string[] {
+function campaignLogsOf(dir: string): string[] {
   const json = textAt(join(dir, INVESTIGATION));
   const read = asRecord(json === null ? null : capturedJsonParse(json));
   const listed = [read?.logs, read?.peers].flatMap((e) => (Array.isArray(e) ? e : []));
-  return [...new Set([read?.log, ...listed].filter(isString).map(campaignName))];
+  return [...new Set([read?.log, ...listed].filter(isString).map(normalize))];
 }
 
 function counted(counts: Readonly<Record<string, number>> | null): string {
@@ -89,7 +103,7 @@ function counted(counts: Readonly<Record<string, number>> | null): string {
         .join(", ");
 }
 
-function entryOf(root: string, folder: string) {
+function entryOf(root: string, folder: string): InvestigationEntry {
   const dir = join(root, folder);
   const names = readdirSync(dir).toSorted((a, b) => compareCodeUnits(basename(b, ".md"), basename(a, ".md")));
   const summary = STAND_INS.flatMap((re) => names.find((n) => re.test(n)) ?? [])[0] ?? null;
@@ -123,7 +137,7 @@ function entryOf(root: string, folder: string) {
     vetting === null
       ? []
       : tablesOf(vetting).flatMap(({ header, rows }) => {
-          const col = header.findIndex((c) => /^(verdict|resolution)\b/u.test(c));
+          const col = header.findIndex((c) => /^(?:verdict|resolution)\b/u.test(c));
           return col === -1 ? [] : rows.flatMap((r) => WORDS.exec((r[col] ?? "").toLowerCase())?.[1] ?? []);
         });
   const laneLines = (reports ?? "").split("\n").filter((l) => l.startsWith("- lane "));
@@ -148,10 +162,13 @@ function entryOf(root: string, folder: string) {
       : constraint !== null && (vetting === null || vetWords.length > 0)
         ? "read whole"
         : "read in part";
+  const logs = campaignLogsOf(dir);
   return {
     folder,
     date: dateOf(folder),
-    campaigns: campaignsOf(dir),
+    campaigns: [...new Set(logs.map(campaignName))],
+    logs,
+    multiCampaign: logs.length > 1,
     summary,
     constraint,
     findings,
@@ -173,23 +190,29 @@ export function synthesesByCampaign(root: string): Map<string, SynthesisRef> {
     if (e.summary === null) {
       continue;
     }
+    const constraint = e.multiCampaign ? null : e.constraint;
     for (const c of e.campaigns) {
       if (!found.has(c)) {
-        found.set(c, { folder: e.folder, date: e.date, summary: e.summary, constraint: e.constraint });
+        found.set(c, { folder: e.folder, date: e.date, summary: e.summary, constraint });
       }
     }
   }
   return found;
 }
 
+export function investigationEntries(root: string): InvestigationEntry[] {
+  if (!existsSync(root)) return [];
+  return readdirSync(root)
+    .filter((n) => !n.startsWith(".") && n !== INDEX && isDir(join(root, n)))
+    .map((f) => entryOf(root, f))
+    .toSorted((a, b) => compareCodeUnits(b.date ?? "", a.date ?? "") || compareCodeUnits(b.folder, a.folder));
+}
+
 export function investigationIndex(
   root: string,
   { runs, now }: { readonly runs: readonly Run[]; readonly now: number },
 ) {
-  const folders = readdirSync(root).filter((n) => n !== INDEX && isDir(join(root, n)));
-  const entries = folders
-    .map((f) => entryOf(root, f))
-    .toSorted((a, b) => compareCodeUnits(b.date ?? "", a.date ?? "") || compareCodeUnits(b.folder, a.folder));
+  const entries = investigationEntries(root);
   const parsed = countBy(entries, ({ parsed: p }) => p);
   const formatCampaigns = (campaigns: readonly string[]) =>
     campaigns.length === 0

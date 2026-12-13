@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
-import type { Seat } from "#src/campaign/opening.ts";
+import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
 import { read } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/size.ts";
@@ -44,7 +44,7 @@ export async function runExamine(input: {
   readonly campaign: Campaign;
   readonly setting: AskedSetting;
   readonly id: string;
-  readonly examiner: Seat;
+  readonly examiner: AgentConfig;
   readonly tasks?: number | undefined;
   readonly proposals?: number;
   readonly minutes?: number;
@@ -108,6 +108,7 @@ export async function runExamine(input: {
       otherTrees: campaign.trees,
       engines: { checks: campaign.checks, tools: join(campaign.bundle, ".toolchain") },
       keep: join(dirname(campaign.log), "examiner-home"),
+      ...keyIfDefined("seedDir", openingOf(read(campaign.log))?.seedDir),
     },
   );
   const sets = taskSets(read(campaign.log));

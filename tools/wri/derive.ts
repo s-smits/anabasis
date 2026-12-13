@@ -24,8 +24,8 @@ import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { degradationLines } from "#tools/runs/alerts.ts";
 import { hostOf } from "#tools/runs/manage.ts";
-import { receipts } from "#tools/runs/receipt.ts";
-import { atCommit, CLI, logEvents, readNamed } from "#tools/runs/registry.ts";
+import { receipts, sources } from "#tools/runs/receipt.ts";
+import { atCommit, logEvents } from "#tools/runs/registry.ts";
 import { callRows, climbText, epochSpendLines, executionRows, transferRows } from "./climb.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "./components.ts";
 import { draftRows } from "./drafted.ts";
@@ -55,8 +55,6 @@ interface Source {
 interface About {
   readonly name: string;
   readonly answers: string;
-  readonly named?: boolean;
-  readonly embeds?: boolean;
 }
 
 type Reader =
@@ -155,12 +153,11 @@ export const READERS: readonly Reader[] = [
     "promotions, whether each was confirmed, and the comparisons between them",
     ({ log, events }) => [climbText([{ name: campaignName(log), events }])],
   ),
-  {
-    name: "source",
-    answers: "each launch's commit, whether clean, load, Python, and the flags that differ between launches",
-    named: true,
-    args: (log) => [CLI, "source", campaignName(log)],
-  },
+  inProc(
+    "source",
+    "each launch's commit, whether clean, load, Python, and the flags that differ between launches",
+    ({ log, repo }) => sources(log, repo, []),
+  ),
   {
     name: "replay",
     answers: "each reading again under this tree's promotion rule, with and without the bill",
@@ -251,8 +248,8 @@ export const READERS: readonly Reader[] = [
   ),
   inProc(
     "calls",
-    "per harness, side and program: calling solves, calls, errors and non-zero exits",
-    ({ events }) => callRows(events),
+    "per harness, side and program: calling solves, calls, errors, non-zero exits, and shipped toolset utilization (ok vs error-only/help-flag-only/unobserved programs, solo/compound errors, hooks, docs, ad-hoc scripting)",
+    ({ log, events }) => callRows(events, join(dirname(log), "states")),
   ),
   inProc(
     "epoch-spend",
@@ -262,13 +259,6 @@ export const READERS: readonly Reader[] = [
   inProc("nearness", "word 3-gram Jaccard overlap between each task and earlier ones", ({ events }) =>
     nearnessRows(events),
   ),
-  {
-    name: "semantics",
-    embeds: true,
-    answers:
-      "quantised CLS semantic clustering over tasks (centred novelty and cross-family clones), Auditor rulings (split and restated defects), and solver tool error modes by harness",
-    args: (log) => ["tools/wri/semantics.ts", log],
-  },
   inProc(
     "names",
     "where a kept harness's own files name a task or copy six words of its public input",
@@ -306,37 +296,17 @@ export function sourceOf(log: string, repo: string): Source {
   };
 }
 
-export const readersFor = (noEmbed: boolean): readonly Reader[] =>
-  noEmbed ? READERS.filter((reader) => reader.embeds !== true) : READERS;
-
 export async function readerOutput(
   reader: Reader,
   source: Source,
   timeout = READER_MS,
 ): Promise<{ text: string; ok: boolean; cut: boolean; size: number }> {
-  if (reader.named === true) {
-    const name = campaignName(source.log);
-    let found: string | null = null;
-    try {
-      found = readNamed(name, source.repo).path;
-    } catch {
-      // missing or duplicate name leaves `found` null
-    }
-    if (found !== source.log) {
-      return {
-        text: `not read: ${reader.name} finds a campaign by its name, and ${name} names ${found ?? "no one campaign here"}, not ${source.log}\n`,
-        ok: true,
-        cut: false,
-        size: Bun.file(source.log).size,
-      };
-    }
-  }
   if ("args" in reader) {
     const env: Record<string, string> = { ANA_HOP: "1" };
     for (const key of ENV_KEYS) {
       Object.assign(env, keyIfDefined(key, runtimeProcess.env[key]));
     }
-    const size = Bun.file(source.log).size;
+    const { size } = Bun.file(source.log);
     const ran = await runCaptured([capturedExecPath, ...reader.args(source.log, source.repo)], {
       cwd: source.repo,
       timeout,
@@ -363,8 +333,8 @@ export async function readerOutput(
   }
 }
 
-export const derivedOf = (repo: string) => join(mainTree(repo), "data", "derived");
-export const folderOf = (root: string, log: string) =>
+export const derivedOf = (repo: string): string => join(mainTree(repo), "data", "derived");
+export const folderOf = (root: string, log: string): string =>
   join(root, `${campaignName(log)}@${hashJsonValue(log).slice(0, 12)}`);
 
 function kept(dir: string): { stamp: string; failed: string[] } | null {

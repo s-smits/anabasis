@@ -1,40 +1,39 @@
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   renameSync,
+  replaceFile,
   rmSync,
   statSync,
-  writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText } from "#src/meta/git.ts";
 import { hostTool } from "#src/meta/host-tool.ts";
-import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, type JsonValue } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedSpawn, processAnswers, runtimeProcess } from "#src/meta/process.ts";
 import { errorCode, errorMessage } from "#src/meta/runtime-values.ts";
 import { sshOptions } from "#src/meta/ssh.ts";
-import { killProcessGroup, runCaptured, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
+import { killProcessGroup, runCaptured } from "#src/meta/subprocess.ts";
 import {
-  type Bench,
   benchesOf,
   checkHost,
   checkSlots,
-  type Host,
   hostsOf,
   NO_VERDICT,
   ownName,
   quoted,
   RUNNER_SLOTS,
   shellPath,
+  snapshotTree,
   spread,
   sshCommand,
 } from "../../runs/host-config.ts";
+import type { Bench, Host } from "../../runs/host-config.ts";
 import { minuteLoads } from "../../runs/load.ts";
 
 const TASKS = ["test", "typecheck", "lint", "secrets", "gate"];
@@ -49,8 +48,6 @@ const FORWARDED = [
 ];
 const EXIT = { usage: 2, unavailable: 69, noSlot: 75, interrupted: 130, noVerdict: 255 } as const;
 const TASK_SCRIPT = join(import.meta.dir, "task.sh");
-const EPOCH = "2000-01-01T00:00:00Z";
-const IDENTITY = ["-c", "user.name=Runner Snapshot", "-c", "user.email=runner@snapshot.invalid"];
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const LINUX_TESTS = /platform\s*[!=]==\s*"linux"|osIsolationSupport\(/u;
 const BUN_TIMES = "test/.test-timings.json";
@@ -134,35 +131,6 @@ function listed(choice: string): { hosts: readonly Host[]; benches: readonly Ben
   }
 }
 
-async function sshProbe(
-  ssh: string,
-  command: string,
-  timeoutMs: number,
-  capture: "pipe" | "ignore",
-): Promise<{ readonly ok: boolean; readonly stdout: string }> {
-  const child = capturedSpawn(["ssh", ...sshOptions(ssh), ssh, command], {
-    detached: true,
-    stdin: "ignore",
-    stdout: capture,
-    stderr: "ignore",
-  });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    killProcessGroup(child, "SIGKILL");
-  }, timeoutMs);
-  timer.unref();
-  try {
-    const [stdout, exitCode] = await Promise.all([
-      capture === "pipe" ? new Response(child.stdout).text() : Promise.resolve(""),
-      child.exited,
-    ]);
-    return { ok: !timedOut && exitCode === 0, stdout };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function armHolds(
   { name, ssh }: Host,
   benches: readonly Bench[],
@@ -172,8 +140,11 @@ async function armHolds(
   const asked = benches
     .filter((bench) => bench.host?.name === name)
     .map(async ({ sitting }) => {
-      const { ok, stdout } = await sshProbe(ssh, `${shellPath(sitting)} status`, timeoutMs, "pipe");
-      return !ok || stdout.split("\n")[0]?.trim() !== "idle";
+      const { exitCode, stdout } = await runCaptured(
+        ["ssh", ...sshOptions(ssh), ssh, `${shellPath(sitting)} status`],
+        { timeout: timeoutMs },
+      );
+      return exitCode !== 0 || stdout.split("\n")[0]?.trim() !== "idle";
     });
   const holds = (await Promise.all(asked)).some(Boolean);
   if (holds) say(`a benchmark's arm holds ${name}: ${then}`);
@@ -328,46 +299,6 @@ async function slotAmong(
     }
     if (waited % 15 === 14) say(`waiting for a slot on ${named} (${String(waited + 1)}s)`);
     await Bun.sleep(1000);
-  }
-}
-
-function snapshot(root: string): string {
-  const index = join(tmpdir(), `ana-runner-index-${String(runtimeProcess.pid)}`);
-  const git = (...args: string[]): string =>
-    runTextSyncOrThrow([hostTool("git"), "-C", root, ...args], {
-      env: {
-        ...runtimeProcess.env,
-        GIT_INDEX_FILE: index,
-        GIT_AUTHOR_DATE: EPOCH,
-        GIT_COMMITTER_DATE: EPOCH,
-      },
-    }).trim();
-  const head = gitMaybe(root, "rev-parse", "-q", "--verify", "HEAD^{commit}");
-  try {
-    try {
-      copyFileSync(gitText(root, "rev-parse", "--path-format=absolute", "--git-path", "index"), index);
-    } catch {
-      // Fresh repository with no index yet.
-    }
-    git(
-      "-c",
-      "advice.addEmbeddedRepo=false",
-      "add",
-      "-A",
-      "--",
-      ".",
-      ":(exclude,glob)**/.env",
-      ":(exclude,glob)**/.env.*",
-    );
-    const tree = git("write-tree");
-    if (head === null) return git(...IDENTITY, "commit-tree", tree, "-m", "runner snapshot");
-    if (tree === gitText(root, "rev-parse", `${head}^{tree}`)) return head;
-    const parents = gitText(root, "rev-parse", `${head}^@`)
-      .split("\n")
-      .flatMap((parent) => (parent === "" ? [] : ["-p", parent]));
-    return git(...IDENTITY, "commit-tree", tree, ...parents, "-m", "runner snapshot");
-  } finally {
-    rmSync(index, { force: true });
   }
 }
 
@@ -560,9 +491,7 @@ function learn(store: string, place: string, files: readonly string[], text: str
     }
   }
   times[place] = mine;
-  const next = `${store}.${String(runtimeProcess.pid)}`;
-  writeFileSync(next, `${JSON.stringify(times)}\n`);
-  renameSync(next, store);
+  replaceFile(store, `${capturedJsonStringify(times)}\n`);
 }
 
 function shardChunks(
@@ -588,7 +517,11 @@ function shardChunks(
     weight: 0,
   }));
   for (const file of files.toSorted((a, b) => weight(b) - weight(a))) {
-    const lightest = chunks.reduce((least, chunk) => (chunk.weight < least.weight ? chunk : least));
+    let lightest = chunks[0];
+    for (const chunk of chunks.slice(1)) {
+      if (lightest === undefined || chunk.weight < lightest.weight) lightest = chunk;
+    }
+    if (lightest === undefined) continue;
     lightest.files.push(file);
     lightest.weight += weight(file);
   }
@@ -700,7 +633,10 @@ async function hasChrome(place: Place, timeoutMs: number): Promise<boolean> {
     if (configured !== "") return existsSync(configured);
     return existsSync(CHROME_MAC) || (await runCaptured(["/bin/sh", "-c", CHROME_PROBE])).exitCode === 0;
   }
-  return (await sshProbe(place.ssh, CHROME_PROBE, timeoutMs, "ignore")).ok;
+  return (
+    (await runCaptured(["ssh", ...sshOptions(place.ssh), place.ssh, CHROME_PROBE], { timeout: timeoutMs }))
+      .exitCode === 0
+  );
 }
 
 async function filterChromePlaces(places: readonly Place[]): Promise<readonly Place[]> {
@@ -747,7 +683,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const { places: rawPlaces, picked, linux } = await placesFor(shards);
   const places = picked && needsChrome(task) ? await filterChromePlaces(rawPlaces) : rawPlaces;
   let commit: string | null = null;
-  const commitOf = (): string => (commit ??= snapshot(root));
+  const commitOf = (): string => (commit ??= snapshotTree(root, "runner snapshot"));
   if (shards) return await sharded(job, places, linux, commitOf);
   let remaining = [...places];
   for (;;) {

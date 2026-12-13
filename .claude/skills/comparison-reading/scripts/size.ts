@@ -1,15 +1,22 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { refusals, supplyOf } from "#src/campaign/admission.ts";
-import { tasksByEpoch } from "#src/campaign/climb.ts";
+import { starterTarget, tasksByEpoch } from "#src/campaign/climb.ts";
 import { scoredSet } from "#src/campaign/round.ts";
-import { askedOf } from "#src/campaign/state.ts";
+import { compareRequestOf } from "#src/campaign/state.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
-import { detectable, isSignificant, minSweep, power, testOf } from "#src/kernel/compare.ts";
+import {
+  isSignificant,
+  minDetectableWinRate,
+  minUnanimousTasks,
+  power,
+  type StepTest,
+  testOf,
+} from "#src/kernel/compare.ts";
 import { familySizes } from "#src/kernel/history.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { lastReports, poolOf } from "#src/kernel/reports.ts";
-import { comparisonFloor, SIZE, sizeLines, smallestSteps } from "#src/kernel/size.ts";
+import { comparisonFloor, minSignificantTallies, SIZE, sizeLines } from "#src/kernel/size.ts";
 import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 import { logEvents } from "#tools/runs/registry.ts";
@@ -18,11 +25,12 @@ import { planOn } from "#tools/runs/view.ts";
 import { testedOf } from "#tools/wri/promotion.ts";
 
 const USAGE = `usage:
-  bun .claude/skills/comparison-reading/scripts/size.ts [--level <n>] [--untied <n>] [--scores <s,...> [--unbilled <s,...>]]
+  bun .claude/skills/comparison-reading/scripts/size.ts [--level <n>] [--untied <n>] [--test wilcoxon|sign] [--scores <s,...> [--unbilled <s,...>]]
   bun .claude/skills/comparison-reading/scripts/size.ts --draw <log.jsonl | campaign name> [--target <n>] [--level <n>]`;
 const OPTIONS = {
   level: "number",
   untied: "int",
+  test: "text",
   scores: "text",
   unbilled: "text",
   draw: "text",
@@ -35,8 +43,13 @@ export function drawLines(
   values: { target?: number; level?: number } = {},
 ): string[] {
   const plan = planOn(events);
-  const target = values.target ?? plan.wanted.target;
   const level = values.level ?? plan.wanted.level;
+  const target = starterTarget(
+    events,
+    level,
+    values.target ?? plan.wanted.target,
+    plan.wanted.judged === true,
+  );
   const contract = frozenChecker(events)?.contract ?? "";
   const pool = poolOf(events);
   const { tasks } = scoredSet(events, target, contract);
@@ -54,7 +67,7 @@ export function drawLines(
     largest === undefined
       ? `${taskLabel}, none of which names a family`
       : `${taskLabel} in ${String(sizes.length)} ${sizes.length === 1 ? "family" : "families"}, the largest ${String(largest)}${unnamed === 0 ? "" : `, and ${String(unnamed)} that name none`}`;
-  const refused = refusals(supplyOf(events), { ...askedOf(plan), target, level });
+  const refused = refusals(supplyOf(events), { ...compareRequestOf(plan, target), level });
   return [
     `held-out pool: ${String(pool.frontier.length)} frontier`,
     `next comparison at target ${String(target)}: ${plural(tasks.length, "frontier task")}`,
@@ -103,11 +116,11 @@ if (import.meta.main) {
     if (scores === null) {
       console.log(
         [
-          `level ${String(lv)}: the smallest scored set that can read a step is ${String(minSweep(lv))} tasks, all won (minSweep)`,
-          `comparison admission asks for ${String(comparisonFloor(lv))} frontier tasks (comparisonFloor: a sweep plus one set aside and one tie)`,
+          `level ${String(lv)}: the smallest scored set that can clear significance is ${String(minUnanimousTasks(lv))} tasks, all won (minUnanimousTasks)`,
+          `comparison admission asks for ${String(comparisonFloor(lv))} frontier tasks (comparisonFloor: unanimous sweep plus one excluded and one tie)`,
           ...sizeLines(untied, lv),
           `every tally that clears with equal margins on ${String(untied)} untied tasks: ${
-            smallestSteps(untied, lv)
+            minSignificantTallies(untied, lv)
               .map(({ wins, losses }) => `${String(wins)}-${String(losses)}`)
               .join(", ") || "none"
           }`,
@@ -120,17 +133,25 @@ if (import.meta.main) {
         `--unbilled holds ${String(unbilled.length)} scores and --scores ${String(scores.length)}`,
       );
     }
-    const read = { ...testOf(scores), falseRate: power(scores, 0.5, lv), detectable: detectable(scores, lv) };
+    const rawTest = args.value("test") ?? "wilcoxon";
+    if (rawTest !== "wilcoxon" && rawTest !== "sign")
+      args.die(`--test takes wilcoxon or sign; got ${rawTest}`);
+    const method: StepTest = rawTest;
+    const read = {
+      ...testOf(scores, method),
+      falseRate: power(scores, 0.5, lv, method),
+      detectable: minDetectableWinRate(scores, lv, method),
+    };
     const u = read.wins + read.losses;
     console.log(
       [
-        `${String(read.wins)}-${String(read.losses)}-${String(read.ties)} on ${String(scores.length)} tasks, ${String(u)} untied: p ${read.p.toFixed(4)}, ${read.p <= lv ? "clears" : "does not clear"} ${String(lv)} on the full score`,
+        `${String(read.wins)}-${String(read.losses)}-${String(read.ties)} on ${String(scores.length)} tasks, ${String(u)} untied (${method}): p ${read.p.toFixed(4)}, ${read.p <= lv ? "clears" : "does not clear"} ${String(lv)} on the full score`,
         `false rate between equal harnesses at these margins: ${pct(read.falseRate)}`,
         `detected four times in five at these margins: ${read.detectable === null ? "none: even every task won reads no step" : `${pct(read.detectable)} of the untied tasks won`}`,
         ...(unbilled === null
           ? []
           : [
-              `with the unbilled scores: ${isSignificant(unbilled, lv) ? "step" : "no-step"} (isSignificant: a step is read on these alone)`,
+              `with the unbilled scores: ${isSignificant(unbilled, lv, method) ? "step" : "no-step"} (isSignificant: a step is read on these alone)`,
             ]),
       ].join("\n"),
     );

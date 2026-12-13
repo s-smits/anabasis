@@ -1,17 +1,9 @@
-/**
- * `GET /api/move?key=&move=`: one step's detail. A session's own turns and calls (an Examiner's in
- * the exam tier only) and a Builder session's practice solves; a comparison's terms (`fixedIn`),
- * its scored tasks with each side's solves (`pairsReported`) and the tasks it set aside, or before
- * its report the tasks its start fixed with their solves so far. A round runs a Builder session and
- * its comparison under one id, so a move is named by its start's place in the log (`Move.index`);
- * an id is taken where it names exactly one move.
- */
 import { fixedIn, predicted, type Report, reported } from "../../../../src/campaign/comparison.ts";
-import { type Carrier, carriedBy, testedSet } from "../../../../src/kernel/compare.ts";
+import { decidedBy, type DecidingFactor, testedSet } from "../../../../src/kernel/compare.ts";
 import type { Ran } from "../../../../src/kernel/solves.ts";
 import { taskSets } from "../../../../src/kernel/task.ts";
 import { blockingOf } from "../../../../src/kernel/verify.ts";
-import { isNumber, isString } from "../../../../src/meta/json-shape.ts";
+import { asNumber, asString } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import {
   isRejection,
@@ -25,28 +17,17 @@ import {
   type SolveRow,
   type Tier,
 } from "../models.ts";
-import { Unanswerable, type Reading } from "./context.ts";
-import {
-  type Log,
-  once,
-  practiceIn,
-  proposalsIn,
-  ranIn,
-  rulingWithheld,
-  solvedIn,
-  verdictsIn,
-} from "./folds.ts";
+import { type Reading, Unanswerable } from "./context.ts";
+import { once, practiceIn, proposalsIn, ranIn, rulingWithheld, solvedIn, verdictsIn } from "./folds.ts";
+import type { Log } from "./folds.ts";
 import { campaignAt } from "./logs.ts";
 import { barsIn, movesIn, outcomeOf, ownSolves, pairsIn, steppedOf } from "./moves.ts";
 import { examTier, rulingOf, sessionTrace, solveRow, solveTrace } from "./trace.ts";
 
 type ComparisonMove = Extract<Move, { readonly step: "comparison" }>;
 
-/** A task's rulings are withheld for the first of these that holds of one of its rejections. */
 const WITHHELD_ORDER = ["report", "label"] as const;
 
-/** The move `named` names: the one starting at that place in the log, else the one move of that id;
- *  an id naming two is refused with both places. */
 function moveNamed(log: Log, named: string): Move {
   const moves = movesIn(log);
   if (/^\d+$/u.test(named)) {
@@ -77,7 +58,7 @@ function scoredTasks(log: Log, move: ComparisonMove, tier: Tier): ScoredTask[] {
     task: string,
     outcome: Outcome | null,
     [old, fresh]: readonly [SolveRow[], SolveRow[]],
-    carried: Carrier | null = null,
+    carried: DecidingFactor | null = null,
   ): ScoredTask => {
     const reasons = new Set(
       [...old, ...fresh].flatMap((row) => (isRejection(row) ? [rulingWithheld(log, row.id)] : [])),
@@ -106,11 +87,9 @@ function scoredTasks(log: Log, move: ComparisonMove, tier: Tier): ScoredTask[] {
       pair.task,
       outcomeOf(pair),
       [byId(pair.solves?.old ?? []), byId(pair.solves?.fresh ?? [])],
-      carriedBy(pair),
+      decidedBy(pair),
     ),
   );
-  // A task set aside is in no pair: its solves are the comparison's on it under each side, cut to its
-  // solves a side as a pair is.
   const aside = report.aside.map((task) => {
     const side = (harness: string) => rows(ownSolves(log, move.id, task, harness, move.solves));
     return scoredTask(task, "aside", [side(move.old), side(move.fresh)]);
@@ -122,8 +101,6 @@ function sensitivityOf(report: Report): Sensitivity | null {
   const { scored, frontier, valid, noise, families, overlap } = report;
   if (scored === null) return null;
   const untied = Object.values(families ?? {}).map(({ frontier: { wins, losses } }) => wins + losses);
-  // The set the step was read on: the scored tasks, or the frontier in an older report; untied on the
-  // scores the step reads (`steppedOf`).
   const test = testedSet(scored, frontier);
   const { wins, losses } = test === null ? { wins: 0, losses: 0 } : steppedOf(test).tally;
   return {
@@ -154,8 +131,6 @@ export function moveAnswer(reading: Reading, query: Query<"move">): MoveDetail {
       move.step === "builder" || examTier(tier)
         ? sessionTrace(log, move.id, move.step === "builder" ? "build" : "exam")
         : null;
-    // A Builder session's practice solves are those that started inside its window, as `campaignOf`
-    // counts them; cut at its first move, an open session would list far fewer than its head reads.
     const solves =
       move.step === "builder"
         ? ranIn(log).flatMap((solve) =>
@@ -227,9 +202,9 @@ export function solveAnswer(reading: Reading, query: Query<"solve">): SolveDetai
     solve: row,
     heldOut: then.held.includes(row.task),
     withheld: isRejection(row) ? withheld : null,
-    model: isString(solve.start.model) ? solve.start.model : null,
-    effort: isString(solve.start.effort) ? solve.start.effort : null,
-    load: isNumber(load) ? load : null,
+    model: asString(solve.start.model),
+    effort: asString(solve.start.effort),
+    load: asNumber(load),
     ...keyIfDefined("trace", exam || practised ? solveTrace(log, solve.id) : undefined),
     ...keyIfDefined("verdict", exam ? verdict : undefined),
     ...keyIfDefined("ruling", exam && withheld === null ? rulingOf(log, solve.id) : undefined),

@@ -39,33 +39,32 @@ export function decidedLine(decided: ScheduledAction): string {
   const named = (harness: string) => (harness === "starter" ? "the Starter Pack" : short(harness));
   const what = (): string => {
     switch (decided.move) {
-      case "draft": {
+      case "draft":
         return "Examiner drafts the exam";
-      }
-      case "accept": {
+
+      case "accept":
         return "audit the exam checker";
-      }
-      case "prepare": {
+
+      case "prepare":
         return "prepare and release practice tasks";
-      }
-      case "examine": {
+
+      case "examine":
         return "wake Examiner";
-      }
-      case "build": {
+
+      case "build":
         return "run Builder";
-      }
-      case "compare": {
+
+      case "compare":
         return `compare ${named(decided.fresh)} against ${named(decided.reference)}`;
-      }
-      case "promote": {
+
+      case "promote":
         return `promote harness ${short(decided.harness)}`;
-      }
-      case "revert": {
+
+      case "revert":
         return `revert reference to ${named(decided.harness)}`;
-      }
-      case "end": {
+
+      case "end":
         return `campaign ends (${decided.ending})`;
-      }
     }
   };
   return `${what()}: ${decided.why}`;

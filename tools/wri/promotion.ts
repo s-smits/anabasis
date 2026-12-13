@@ -1,34 +1,32 @@
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import { epochsOf as epochsRead, ORIGINS, type Origin, starterReads } from "#src/campaign/climb.ts";
+import { epochsOf as epochsRead, starterReads, type TaskCohort } from "#src/campaign/climb.ts";
 import { validTotals } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
-  gainOver,
-  GAP_FLOOR,
   isSignificant,
+  objectiveScoreDelta,
   pointsOf,
   scoresIn,
+  type StepTest,
   testOf,
-  wilcoxonP,
+  TIE_TOLERANCE,
 } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
-import { smallestSteps } from "#src/kernel/size.ts";
-import type { Call, Seat } from "#src/kernel/trace.ts";
+import { minSignificantTallies } from "#src/kernel/size.ts";
+import type { Call, TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import {
-  type Compared,
   count,
   emit,
   emitIf,
   EXAM_END,
   fired,
-  type Index,
   items,
   measured,
   practiceOf,
@@ -37,33 +35,36 @@ import {
   tally,
   tallyOf,
   text,
-  type Trigger,
 } from "./folds.ts";
+import type { Compared, Index, Trigger } from "./folds.ts";
 
 const MOST_TASKS = 4096;
-const [CHOSEN, BEFORE, AFTER] = ORIGINS;
 const UNITS = ["turns", "prompts", "cpu", "seconds"] as const;
 const WALL_DENIED_RE = /\b(?:Operation not permitted|EPERM|Read-only file system)\b/u;
 const BARE = 0.5;
 const SHARED_PATH =
-  /(?:^|[\s"'=:;(|&>])(\/(?:private\/)?(?:var\/)?tmp\/(?!ana-built-bash\/)[^\s"'\\;)|&<>*]+)/g;
+  /(?:^|[\s"'=:;(|&>])(\/(?:private\/)?(?:var\/)?tmp\/(?!ana-built-bash\/)[^\s"'\\;)|&<>*]+)/gu;
 const MOST_PATHS = 6;
 
 const largestOf = (scores: readonly number[], sign: 1 | -1) =>
   scores.filter((one) => Math.sign(one) === sign).toSorted((a, b) => Math.abs(b) - Math.abs(a));
 
-export function spareOf(scores: readonly number[], level: number): number {
+export function spareOf(scores: readonly number[], level: number, method: StepTest = "wilcoxon"): number {
   const wins = largestOf(scores, 1);
   const rest = scores.filter((one) => one <= 0);
-  const lost = wins.findIndex((_, i) => !isSignificant([...rest, ...wins.slice(i + 1)], level));
+  const lost = wins.findIndex((_, i) => !isSignificant([...rest, ...wins.slice(i + 1)], level, method));
   return lost === -1 ? wins.length : lost;
 }
 
-export function shortOf(scores: readonly number[], level: number): number | null {
+export function shortOf(
+  scores: readonly number[],
+  level: number,
+  method: StepTest = "wilcoxon",
+): number | null {
   const losses = largestOf(scores, -1);
   const rest = scores.filter((one) => one >= 0);
   for (let turned = 0; turned <= losses.length; turned += 1) {
-    if (isSignificant([...rest, ...losses.map((one, i) => (i < turned ? -one : one))], level)) {
+    if (isSignificant([...rest, ...losses.map((one, i) => (i < turned ? -one : one))], level, method)) {
       return turned;
     }
   }
@@ -72,7 +73,7 @@ export function shortOf(scores: readonly number[], level: number): number | null
 
 export function equalNeed(losses: number, level: number): number | null {
   for (let tasks = losses + 8; tasks <= MOST_TASKS; tasks *= 2) {
-    const found = smallestSteps(tasks, level).find((r) => r.losses === losses);
+    const found = minSignificantTallies(tasks, level).find((r) => r.losses === losses);
     if (found !== undefined) {
       return found.wins;
     }
@@ -81,18 +82,18 @@ export function equalNeed(losses: number, level: number): number | null {
 }
 
 export const equalMost = (countUntied: number, level: number) =>
-  smallestSteps(countUntied, level).at(-1) ?? null;
+  minSignificantTallies(countUntied, level).at(-1) ?? null;
 
 export function sharedPaths({ args }: Call): string[] {
   const raw = JSON.stringify(args);
   return raw.includes("tmp/") ? [...raw.matchAll(SHARED_PATH)].map(([, path = ""]) => path) : [];
 }
 
-export const formatPValue = (p: number) => (p < 0.001 ? p.toExponential(1) : p.toFixed(3));
+export const formatPValue = (p: number): string => (p < 0.001 ? p.toExponential(1) : p.toFixed(3));
 
-export function formatTestSummary(tested: JsonValue | undefined): string {
+export function formatTestSummary(tested: JsonValue | undefined, method: StepTest = "wilcoxon"): string {
   const record = asRecord(tested);
-  const step = tallyOf(tested);
+  const step = tallyOf(tested, method);
   if (record === null || step === null) {
     return "not scored";
   }
@@ -143,7 +144,7 @@ export function validOf(side: JsonValue | undefined) {
 export const formatValidityRate = (value: number | null): string =>
   value === null ? "unmeasured" : `${(value * 100).toFixed(0)}%`;
 
-export function epochsOf(events: readonly LogEvent[]) {
+export function epochsOf(events: readonly LogEvent[]): { at: number; until: number; data: JsonObject }[] {
   const promoted = eventsOf(events, "harness.promoted");
   return promoted.map(({ index, event }, pos) => ({
     at: index,
@@ -172,15 +173,15 @@ export function spentTo(log: Index, from: number, to: number): string {
   return `${hours.toFixed(1)} h and $${billedBetween(events, from, to).toFixed(0)}`;
 }
 
-function formatSupporting(log: Index, { session, last }: Compared): string {
+function formatSupporting(log: Index, { session, last, test }: Compared): string {
   const noise =
     asRecord(last.noise) === null
       ? ""
-      : `, against the reference's own ${untied(last.noise)} (${formatTestSummary(last.noise)})`;
+      : `, against the reference's own ${untied(last.noise)} (${formatTestSummary(last.noise, test)})`;
   const budgets = items(last.budgets).flatMap((b) => {
     const r = asRecord(b);
     const u = UNITS.find((each) => isNumber(r?.[each]));
-    return r === null || u === undefined ? [] : [`${u} ${String(count(r[u]))} ${formatTestSummary(r)}`];
+    return r === null || u === undefined ? [] : [`${u} ${String(count(r[u]))} ${formatTestSummary(r, test)}`];
   });
   const solves = log.solves.filter((s) => s.comparison === session && measured(s));
   const loads = solves.flatMap(({ load }) => (load === null ? [] : [load]));
@@ -189,7 +190,7 @@ function formatSupporting(log: Index, { session, last }: Compared): string {
     loads.length === 0
       ? ""
       : `; load median ${(median(loads) ?? 0).toFixed(1)}${cores === null ? "" : ` on ${String(cores)} cores`}`;
-  return `${session} ${formatTestSummary(last.scored)} at level ${String(count(last.level))}, untied ${untied(last.scored)}${noise}${budgets.length > 0 ? `; by budget ${budgets.join(", ")}` : ""}${load}`;
+  return `${session} ${formatTestSummary(last.scored, test)} at level ${String(count(last.level))}, untied ${untied(last.scored)}${noise}${budgets.length > 0 ? `; by budget ${budgets.join(", ")}` : ""}${load}`;
 }
 
 function restTriggers(
@@ -210,10 +211,12 @@ function restTriggers(
   });
   const joined = joinedTest(rests.map(({ last }) => last));
   const [wins, losses] = [joined.filter((o) => o > 0).length, joined.filter((o) => o < 0).length];
+  const joinedMethod: StepTest =
+    rests.length > 0 && rests.every(({ test }) => test === "sign") ? "sign" : "wilcoxon";
   const together =
     rests.length < 2 || joined.length === 0
       ? ""
-      : `; joined ${String(wins)}-${String(losses)}-${String(joined.length - wins - losses)} p ${formatPValue(wilcoxonP(joined))}`;
+      : `; joined ${String(wins)}-${String(losses)}-${String(joined.length - wins - losses)} p ${formatPValue(testOf(joined, joinedMethod).p)}`;
   const bare = rests.flatMap(({ session, last }) => {
     const [old, fresh] = [validOf(asRecord(last.valid)?.old), validOf(asRecord(last.valid)?.fresh)];
     return old.tasks > 0 && old.none / old.tasks > BARE
@@ -255,7 +258,7 @@ function afterTrigger(
       within(index) ? [text(event.data.version)] : [],
     ),
   );
-  const byAge = (last: JsonObject) => {
+  const byAge = (last: JsonObject, method: StepTest) => {
     const ages = ["frontier", "retained"].flatMap((part) => {
       const r = asRecord(last[part]);
       const [tasks, scores] = [items(r?.of), scoresIn(r)];
@@ -265,16 +268,16 @@ function afterTrigger(
     });
     const fmt = (newer: boolean) => {
       const s = ages.filter((a) => a.newer === newer).map(({ score }) => score);
-      const step = tallyOf({ unbilled: s });
+      const step = tallyOf({ unbilled: s }, method);
       return step === null || s.length === 0 ? "none" : `${formatTally(step)} p ${formatPValue(step.p)}`;
     };
     return `; for the reference on tasks first drawn after the promotion ${fmt(true)}, before it ${fmt(false)}`;
   };
-  const read = ({ session, last }: Compared) => {
+  const read = ({ session, last, test }: Compared) => {
     const old = validOf(asRecord(last.valid)?.old);
     return last.fresh === starter && last.old === promoted
-      ? `control ${session}: the promoted harness valid on ${formatValidityRate(old.share)} of its solves of ${plural(old.tasks, "task")}, ${formatTestSummary(last.scored)}${byAge(last)}`
-      : `${session} ${short(text(last.fresh))} against ${last.old === promoted ? "the promoted harness" : short(text(last.old))} ${formatTestSummary(last.scored)}, ${text(last.reading)}, valid ${formatValidityRate(validOf(asRecord(last.valid)?.fresh).share)} against ${formatValidityRate(old.share)}`;
+      ? `control ${session}: the promoted harness valid on ${formatValidityRate(old.share)} of its solves of ${plural(old.tasks, "task")}, ${formatTestSummary(last.scored, test)}${byAge(last, test)}`
+      : `${session} ${short(text(last.fresh))} against ${last.old === promoted ? "the promoted harness" : short(text(last.old))} ${formatTestSummary(last.scored, test)}, ${text(last.reading)}, valid ${formatValidityRate(validOf(asRecord(last.valid)?.fresh).share)} against ${formatValidityRate(old.share)}`;
   };
   const reported = new Set(log.of("comparison.reported").map((r) => text(r.session)));
   const running = eventsOf(log.events, "comparison.started").flatMap(({ index, event: { data: s } }) =>
@@ -315,7 +318,7 @@ function sharedTmpTrigger(log: Index): Trigger[] {
   if (hits.length === 0) {
     return [];
   }
-  const of = (seat: Seat) => hits.filter(({ call }) => call.seat === seat).map(({ call }) => call);
+  const of = (role: TraceRole) => hits.filter(({ call }) => call.seat === role).map(({ call }) => call);
   const solves = new Map(log.solves.map((s) => [s.id, s]));
   const ref = new Map(log.of("comparison.started").map((s) => [text(s.session), text(s.old)]));
   const touched = [...new Set(of("solve").map(({ id }) => id))];
@@ -346,7 +349,7 @@ function sharedTmpTrigger(log: Index): Trigger[] {
   const programs = [...namers].flatMap(([p, b]) =>
     p.includes("/bin/") ? [`${p} by ${[...b].toSorted().join(" ")}`] : [],
   );
-  const sessions = (seat: Seat) => tally(countBy(of(seat), ({ id }) => id || "unknown"));
+  const sessions = (role: TraceRole) => tally(countBy(of(role), ({ id }) => id || "unknown"));
   const lines = [
     ...(touched.length > 0 ? [`${plural(touched.length, "solve")} by side: ${tally(bySide)}`] : []),
     ...(of("build").length > 0 ? [`Builder calls: ${sessions("build")}`] : []),
@@ -382,15 +385,15 @@ export function promotionTriggers(log: Index): Trigger[] {
       : [],
   );
   const reads = starterReads(log.events);
-  const sumOrigin = (o: Origin) => summed(reads.map(({ origins }) => origins[o].whole));
-  const afterSum = reads.length >= 2 ? sumOrigin(AFTER) : null;
-  const carriers = log.compared.flatMap(({ session, last }) => {
+  const sumCohort = (c: TaskCohort) => summed(reads.map(({ cohorts }) => cohorts[c].whole));
+  const afterSum = reads.length >= 2 ? sumCohort("post-promotion") : null;
+  const carriers = log.compared.flatMap(({ session, test, last }) => {
     const unbilled = scoresIn(last.scored);
     if (text(last.reading) !== "step" || unbilled.length === 0) {
       return [];
     }
-    const spare = spareOf(unbilled, count(last.level));
-    const ret = testOf(scoresIn(last.retained));
+    const spare = spareOf(unbilled, count(last.level), test);
+    const ret = testOf(scoresIn(last.retained), test);
     const won = Object.values(asRecord(last.families) ?? {})
       .map((f) => asRecord(asRecord(f)?.frontier))
       .filter((h) => count(h?.wins) + count(h?.losses) + count(h?.ties) > 0)
@@ -403,8 +406,8 @@ export function promotionTriggers(log: Index): Trigger[] {
     if (report.last.reading !== "step") {
       return [];
     }
-    const unequal = report.pairs().filter((p) => differenceOf(p) !== 0);
-    if (unequal.length === 0 || unequal.some((p) => pointsOf(p).validity !== 0)) {
+    const unequal = report.pairs().filter((p) => differenceOf(p) !== 0 && pointsOf(p).validity === 0);
+    if (unequal.length === 0) {
       return [];
     }
     const own = (side: "old" | "fresh") =>
@@ -419,6 +422,9 @@ export function promotionTriggers(log: Index): Trigger[] {
       return [];
     }
     const wins = unequal.filter((p) => differenceOf(p) > 0);
+    if (wins.length === 0) {
+      return [];
+    }
     const inside = wins.filter(
       (p) => differenceOf(p) <= Math.max(ref.get(p.task) ?? -1, cand.get(p.task) ?? -1),
     );
@@ -428,7 +434,7 @@ export function promotionTriggers(log: Index): Trigger[] {
     const steady = inside.filter(
       ({ task, objective: r }) =>
         cand.get(task) === 0 &&
-        r?.fresh.every((a) => r.old.every((b) => gainOver(r, a, b) > -GAP_FLOOR)) === true,
+        r?.fresh.every((a) => r.old.every((b) => objectiveScoreDelta(r, a, b) > -TIE_TOLERANCE)) === true,
     ).length;
     return [
       `${report.session} won ${share(inside.length, wins.length)} by no more than the wider of the two sides' own differences on the same task where validity tied${steady === 0 ? "" : `, ${String(steady)} of them where the new side repeated itself and lost no pairing`}`,
@@ -450,7 +456,7 @@ export function promotionTriggers(log: Index): Trigger[] {
         "CHAIN AGAINST THE STARTER",
         afterSum === null
           ? ""
-          : `the reference's wins, losses and ties against the starter on tasks written after its promotion, oldest read first: ${reads.map(({ session, origins }) => `${session} ${formatTally(origins[AFTER].whole)}`).join(", ")}; summed ${formatTally(afterSum)}, on tasks written before and not chosen on ${formatTally(sumOrigin(BEFORE))}, on the tasks that chose the harness ${formatTally(sumOrigin(CHOSEN))}; on the tasks written after alone, ${share(reads.filter((r) => r.after === "a step").length, reads.length)} reads a step and ${String(reads.filter((r) => r.after === "a step for the starter").length)} a step for the starter`,
+          : `the reference's wins, losses and ties against the starter on tasks written after its promotion, oldest read first: ${reads.map(({ session, cohorts }) => `${session} ${formatTally(cohorts["post-promotion"].whole)}`).join(", ")}; summed ${formatTally(afterSum)}, on prior unseen tasks ${formatTally(sumCohort("prior-unseen"))}, on selection tasks ${formatTally(sumCohort("selection"))}; on post-promotion tasks alone, ${share(reads.filter((r) => r.after === "gain").length, reads.length)} gain and ${String(reads.filter((r) => r.after === "regression").length)} regression`,
       ],
       [carriers.length > 0, "STEP CARRIERS", carriers.join("; ")],
       [margins.length > 0, "MARGINS INSIDE THE NOISE", margins.join("; ")],

@@ -21,7 +21,6 @@ Six deterministic rows (A–F) settled from `wri.ts read`, plus **6 orthogonal i
 ## Tools a lane runs
 
 Run read-only as `bun <path> ...`:
-- `tools/wri/log.ts kinds|events|solves --log <log> ...` (`solve.<column>` joins events to solve rows)
 - `.claude/skills/oracle-handover/scripts/grab-traces.ts <log> '<Role>:<id>'` (`--count`, `--whole`)
 - `tools/wri/rejections.ts <log> --solve <id>` · `tools/wri/tasks.ts <log> --task <id>` · `tools/wri/wri.ts reader calls --log <log>`
 - `.claude/skills/design-and-seats/scripts/harness-versions.ts <log> --diff <d>` · `.claude/skills/comparison-reading/scripts/starter-reads.ts <log> --tasks`
@@ -68,7 +67,7 @@ Marks: `standing`.
 
 Starts from `INSTRUMENT AUTHORED (lane 2)`, `PASSES UNREAD (lane 2)`, `PASSES LABELLED (lane 2)`, `REFUSALS BY CHECK (lane 2)`, `NO CHECKER READING (lane 2)`, `CHECKER READ WITH FAULTS (lane 2)`, `CONTROL COVERAGE (lane 2)`, `CHECKER NOT FROZEN (lane 2)`, `FROZEN DESPITE FAULTS (lane 2)`, `READ AT ANOTHER VERSION (lane 2)`, `TASKS CARRIED (lane 2)`, `DELIVERABLES CAPTURED (lane 2)`, `NO DELIVERABLES CAPTURED (lane 2)`, `VERIFIER TOOL PROVENANCE (lane 2)`, `VERIFIER FAULTS (lane 2)`, `EXAM DRAFTED (lane 2)`, `PASSES AT A SMALL WALL SHARE (lane 2)`, `DRAFT AUDITED (lane 2)`, `DRAFT AUDIT DEFECTS (lane 2)`, `DRAFT AUDIT REFUSED (lane 2)`, `DRAFT AUDIT SKIPPED (lane 2)`, `REFUSED UNREAD (lane 2)`, `CHECK DEFECT RULED (lane 2)`, `RULED UNCLEAR (lane 2)`, `REPLAY MOVED THE VERDICT (lane 2)`, `SET ASIDE AND UNSETTLED (lane 2)`, `READING MOVES WITH THE SET-ASIDE (lane 2)`, `SET ASIDE BY SIDE (lane 2)`, `SETTLED BY HAND (lane 2)`, `REVIEW FAULTS (lane 2)`, `EARNED WITHOUT A PROBE (lane 2)`, `RULINGS REFUSED (lane 2)`, `SCORED SET MOVED (lane 2)`, `FAILS ON ONE CHECK (lane 2)`, and `DEFECT RULED BESIDE PASSES (lane 2)`, and is standing.
 
-Did the frozen exam, pre-freeze Draft Auditor, offline verifier, and rejection Auditor ground the domain faithfully—installing and invoking a real OSS domain engine in `.toolchain/` where one exists (not hand-rolled approximations, `F32`) and realistic multi-file datasets—without false passes or false rejections? Read `drafted.txt`, `draft-audit.txt`, `checks.txt`, `deliverables.txt`, `grounding.txt`, `rejections.txt`, `semantics.txt`, `exams/<digest>/checks/brief.json`, and `evaluator.ts`. Actively probe passing solves and disputed checks with `wri.ts grade --solve <id> --set <path>=<json>` (or `--answers <dir>` for constructive valid alternatives); verify `origin: "draft"` verifier provenance and declared OSS engine use, probe-backed `earned` vs `check-defect` rulings, set-aside symmetry, and `.counted` survival. Route to `pack/evaluator`, `pack/brief`, `pack/controls`, `examiner-prompt`, `reviewer-prompt`, `host`, or `operator`.
+Did the frozen exam, pre-freeze Draft Auditor, offline verifier, and rejection Auditor ground the domain faithfully—installing and invoking a real OSS domain engine in `.toolchain/` where one exists (not hand-rolled approximations, `F32`) and realistic multi-file datasets—without false passes or false rejections? Read `drafted.txt`, `draft-audit.txt`, `checks.txt`, `deliverables.txt`, `grounding.txt`, `rejections.txt`, `exams/<digest>/checks/brief.json`, and `evaluator.ts`. Actively probe passing solves and disputed checks with `wri.ts grade --solve <id> --set <path>=<json>` (or `--answers <dir>` for constructive valid alternatives); verify `origin: "draft"` verifier provenance and declared OSS engine use, probe-backed `solver-fail` vs `check-defect` rulings, set-aside symmetry, and `.counted` survival. Route to `pack/evaluator`, `pack/brief`, `pack/controls`, `examiner-prompt`, `reviewer-prompt`, `host`, or `operator`.
 
 **3. Comparison power, rollout noise, reward hacking and judge bias.**
 
@@ -88,7 +87,7 @@ Marks: `standing`.
 
 Starts from `OUTCOMES BY SESSION (lane 4)`, `SUPPLY THIN (lane 4)`, `GATE REFUSED (lane 4)`, `EXAMINER ZERO YIELD (lane 4)`, and `FAMILY CONCENTRATION (lane 4)`, and is standing.
 
-Did post-promotion Examiner batches produce structurally distinct tasks with learnable headroom and retire saturated tasks before comparison redraws? Read `aim.txt`, `tasks.txt`, `drafted.txt`, `nearness.txt`, `semantics.txt`, `execution.txt`, and `starter-reads.ts --tasks`. Audit first-comparison DOA rate, saturated-redraw spend, `retire_tasks` calls, `try_answer` and `task.gate` refusals, `EXAMINER ZERO YIELD` sessions, and family/wording collapses. Never propose numeric targets (`AGENTS.md` §2). Route to `examiner-prompt`, `examiner/task`, `host`, or `operator`.
+Did post-promotion Examiner batches produce structurally distinct tasks with learnable headroom and retire saturated tasks before comparison redraws? Read `aim.txt`, `tasks.txt`, `drafted.txt`, `nearness.txt`, `execution.txt`, and `starter-reads.ts --tasks`. Audit first-comparison DOA rate, saturated-redraw spend, `retire_tasks` calls, `try_answer` and `task.gate` refusals, `EXAMINER ZERO YIELD` sessions, and family/wording collapses. Never propose numeric targets (`AGENTS.md` §2). Route to `examiner-prompt`, `examiner/task`, `host`, or `operator`.
 
 **5. Harness delta, tool use, portability and Builder practice.**
 
@@ -98,7 +97,11 @@ Marks: `standing`.
 
 Starts from `HARNESS CHANGED (lane 5)`, `BROKEN AT END (lane 5)`, `MEASURED AN EARLIER STATE (lane 5)`, `TOOLS EDITED (lane 5)`, `NEVER CHECKED (lane 5)`, `TOOLS CALLED (lane 5)`, `TOOL CALLS ERRED (lane 5)`, `BUILT HARNESS FOR EXPORT (lane 5)`, `WINS (lane 5)`, `WIN AT A SMALL WALL SHARE (lane 5)`, `ANSWER FROM A PROGRAM (lane 5)`, `NO PRACTICE (lane 5)`, `FINAL BYTES NEVER PRACTISED (lane 5)`, `PRACTICE FAILS (lane 5)`, `PRACTICE CONCENTRATION (lane 5)`, and `PRE-PROMOTION PRACTICE RELEASED (lane 5)`, and is standing.
 
-Inspect harness diffs (`harness-versions.ts --diff <d>`) before reading outcome summaries, judging task reach on the 0–7 scale:
+Read `versions.txt`, `calls.txt`, `portability.txt`, `practice.txt`, `transfer.txt`, `pairs.txt`, `execution.txt`, `rejections.txt`, `names.txt`, and `regressions.txt`.
+
+First—*before* inspecting harness implementation files (`harness-versions.ts --diff <d>`)—build the **pre-inspection capability census** from public domain requirements and sampled passing/failing solver work (`calls.txt`, `pairs.txt`, `execution.txt`, `rejections.txt`, `grab-traces.ts`): enumerate distinct, reusable domain capabilities justified by recurring solver work (defining input/output boundaries and feasibility from available engines, existing patterns, or repeated successful manual methods, and excluding shortcuts relying on hidden values, task identities, or private evaluator behaviour).
+
+Next, inspect harness diffs (`harness-versions.ts --diff <d>`) before reading outcome summaries, judging task reach on the 0–7 scale:
 - 0: one lookup, or a direct transform of the input;
 - 1: a routine method applied once;
 - 2: a few standard steps, one constraint at a time;
@@ -108,7 +111,11 @@ Inspect harness diffs (`harness-versions.ts --diff <d>`) before reading outcome 
 - 6: work a specialist gets wrong on a first pass;
 - 7: the field's edge, where no published method fits whole.
 
-Read `versions.txt`, `calls.txt`, `semantics.txt`, `portability.txt`, `practice.txt`, `transfer.txt`, `names.txt`, and `regressions.txt`. Check whether Builder installed and wrapped real domain OSS engines and reusable workspace tools under `.toolchain/` (rather than campaign-coupled scripts or guide bloat), whether winning solves actually solve tasks *through* `.toolchain/bin` programs, separate wins vs lags (skipping ties) into **protect**, **unblock**, and **prune**, verify export portability and concise `BUILT_AGENTS.md`, confirm the Builder practised final bytes and saw only coarse `bandOf` bands, and flag any seat-prompt contradiction that visibly altered a move. Route to `harness/guide`, `harness/tools`, `harness/tool-tree`, `builder-prompt`, `examiner-prompt`, `host`, or `operator`.
+Check whether Builder installed and wrapped real domain OSS engines and reusable workspace tools under `.toolchain/` (rather than campaign-coupled scripts or guide bloat), and answer both toolset questions from `calls.txt`'s `toolset:` summary plus sampled solver traces (`grab-traces.ts`):
+- **Proper toolset use:** separate observed invocation, successful enclosing-call evidence (`ok`), `error-only` programs, `help-flag-only` probes, `unobserved` programs, practice-vs-held-out retention, `before_submit` nudges (noting 0 nudges never proves an idle hook), confirmed `.toolchain/docs/` reads vs bash references, and whether concise `BUILT_AGENTS.md` steers solvers accurately; always inspect implicated traces before diagnosing a broken CLI from compound-call errors.
+- **Toolset exhaustiveness (census classification):** classify every pre-inspection capability in a compact table (`Capability | Feasibility | Demand (solves & families) | Coverage (full/partial/missing/unresolved) | Consequence | Reverses if`), counting capabilities independently of executable count and counting implemented-but-poorly-used capabilities as built while reporting their utilisation defect separately. Report coverage as `k/m` full (+ partial separately) with explicit assumptions behind `m` (or `unmeasured` when `m` cannot be defended), naming each material missed automatism with observed solve/family counts and falsifier.
+
+Separate wins vs lags (skipping ties) into **protect**, **unblock**, and **prune**, verify export portability, confirm the Builder practised final bytes and saw only coarse `bandOf` bands, and flag any seat-prompt contradiction that visibly altered a move. Route to `harness/guide`, `harness/tools`, `harness/tool-tree`, `builder-prompt`, `examiner-prompt`, `host`, or `operator`.
 
 **6. Evaluation wall, sandbox parity, solver execution and continuity.**
 

@@ -168,7 +168,7 @@ function systemLine(event: JsonObject): string | null {
 
 function blockLines(event: JsonObject, sub: string): string[] {
   const message = isRecord(event.message) ? event.message : {};
-  const content = message.content;
+  const { content } = message;
   if (event.type === "user" && isString(content)) {
     return pyStrip(content) === "" ? [] : [`${sub}[USER] ${clip(content, OBS_TRUNC)}`];
   }

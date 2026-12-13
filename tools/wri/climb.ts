@@ -1,22 +1,17 @@
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import {
-  epochsOf as epochsRead,
-  ORIGINS,
-  type Origin,
-  starterIn,
-  starterReads,
-} from "#src/campaign/climb.ts";
+import { epochsOf as epochsRead, starterIn, starterReads, TASK_COHORTS } from "#src/campaign/climb.ts";
+import type { TaskCohort } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
   isSignificant,
   type Paired,
   pointsOf,
+  type StepTest,
   type Tally,
   testOf,
   wholePoints,
-  wilcoxonP,
 } from "#src/kernel/compare.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
 import { familiesOf } from "#src/kernel/history.ts";
@@ -33,27 +28,16 @@ import {
   waitedMs,
   waitsOf,
 } from "#src/kernel/meter.ts";
-import { AT_A_LIMIT } from "#src/kernel/reports.ts";
-import { taskSets } from "#src/kernel/task.ts";
+import { activePromotionAt, AT_A_LIMIT, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
 import { type Call, callsOf, type Traced, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { percent, plural, printed } from "#src/meta/text.ts";
 import { validityOf } from "#tools/campaign/close.ts";
-import {
-  count,
-  emitIf,
-  type Index,
-  indexOf,
-  items,
-  measured,
-  practiceOf,
-  type Solve,
-  TEST,
-  text,
-  type Trigger,
-} from "./folds.ts";
+import { count, emitIf, indexOf, items, measured, practiceOf, TEST, text } from "./folds.ts";
+import type { Index, Solve, Trigger } from "./folds.ts";
+import { toolsetCollector } from "./names.ts";
 import {
   epochsOf,
   formatPValue,
@@ -88,10 +72,10 @@ const COLUMNS = [
   "spent so far",
   "last move ended",
 ] as const;
-const SHORT_ORIGIN: Readonly<Record<Origin, string>> = {
-  [ORIGINS[0]]: "chosen",
-  [ORIGINS[1]]: "before",
-  [ORIGINS[2]]: "after",
+const SHORT_COHORT: Readonly<Record<TaskCohort, string>> = {
+  selection: "chosen",
+  "prior-unseen": "before",
+  "post-promotion": "after",
 };
 const RAW_MEASURE_LEAK_RE = /\bobjective\s*(?:=|:)\s*-?\d+(?:\.\d+)?\b/iu;
 const EMPTY_CELL = {
@@ -143,8 +127,8 @@ function rowOf({ name, events }: Campaign): string[] {
     epoch === undefined ? "-" : spentTo(log, 0, epoch.at),
     rests
       .map(
-        ({ session, last }) =>
-          `${session} ${formatTestSummary(last.scored)}, ${untied(last.scored)}, ${untied(last.noise)}`,
+        ({ session, last, test }) =>
+          `${session} ${formatTestSummary(last.scored, test)}, ${untied(last.scored)}, ${untied(last.noise)}`,
       )
       .join("; ") || "none reported",
     rests
@@ -156,7 +140,10 @@ function rowOf({ name, events }: Campaign): string[] {
     epoch === undefined
       ? "-"
       : after
-          .map(({ session, last }) => `${session} ${formatTestSummary(last.scored)} ${text(last.reading)}`)
+          .map(
+            ({ session, last, test }) =>
+              `${session} ${formatTestSummary(last.scored, test)} ${text(last.reading)}`,
+          )
           .join("; ") || "none",
     scored === 0 ? "-" : `${String(room)} of ${String(scored)} scored tasks`,
     `${String(onValidity)} of ${String(stepped)}, ${String(epochsRead(events).filter(({ confirmed }) => confirmed === true).length)} confirmed`,
@@ -167,8 +154,8 @@ function rowOf({ name, events }: Campaign): string[] {
 
 export function safeguardTriggers(log: Index): Trigger[] {
   const reported = new Map(log.compared.map((c) => [c.session, c] as const));
-  const fmt = (ds: readonly number[]) =>
-    `${String(ds.filter((x) => x > 0).length)}-${String(ds.filter((x) => x < 0).length)} p ${formatPValue(wilcoxonP(ds))}`;
+  const fmt = (ds: readonly number[], method: StepTest) =>
+    `${String(ds.filter((x) => x > 0).length)}-${String(ds.filter((x) => x < 0).length)} p ${formatPValue(testOf(ds, method).p)}`;
   const measuredOf = (
     settled: readonly { tested: ReadonlySet<string | undefined>; pairs: readonly Paired[] }[],
     scoreOf: (p: Paired) => number,
@@ -181,16 +168,18 @@ export function safeguardTriggers(log: Index): Trigger[] {
   };
   const beyond = epochsOf(log.events).flatMap(({ data }) => {
     const rests = items(data.rests).flatMap((r) => reported.get(text(asRecord(r)?.comparison)) ?? []);
+    const method: StepTest =
+      rests.length > 0 && rests.every(({ test }) => test === "sign") ? "sign" : "wilcoxon";
     const [level, joined] = [count(rests[0]?.last.level), joinedTest(rests.map(({ last }) => last))];
-    if (rests.length === 0 || !isSignificant(joined, level)) {
+    if (rests.length === 0 || !isSignificant(joined, level, method)) {
       return [];
     }
     const settled = rests.map(({ last, pairs }) => ({ tested: new Set(testedOf(last).of), pairs: pairs() }));
     const valid = measuredOf(settled, (p) => wholePoints(pointsOf(p).validity));
-    return isSignificant(valid, level)
+    return isSignificant(valid, level, method)
       ? []
       : [
-          `${short(text(data.harness))} ${fmt(joined)} joined at level ${String(level)}, ${fmt(valid)} on validity alone, ${fmt(measuredOf(settled, differenceOf))} by the current score`,
+          `${short(text(data.harness))} ${fmt(joined, method)} joined at level ${String(level)}, ${fmt(valid, method)} on validity alone, ${fmt(measuredOf(settled, differenceOf), method)} by the current score`,
         ];
   });
   return emitIf(beyond.length > 0, "SAFEGUARD-9 PROMOTION BEYOND VALIDITY", beyond.join("; "));
@@ -270,17 +259,16 @@ export function climbText(campaigns: readonly Campaign[]): string {
 
 export function inheritedPracticeReleases(events: readonly LogEvent[]): string[] {
   const proposedAt = new Map<string, number>();
-  let lastPromo = -1;
   const inherited: string[] = [];
   for (const [i, { kind, data }] of events.entries()) {
     if (kind === "task.proposed" && isString(data.version) && !proposedAt.has(data.version)) {
       proposedAt.set(data.version, i);
-    } else if (kind === "harness.promoted") {
-      lastPromo = i;
-    } else if (kind === "task.state" && data.state === "released" && lastPromo >= 0) {
+    } else if (kind === "task.state" && data.state === "released") {
+      const activeAt = activePromotionAt(events.slice(0, i));
+      if (activeAt === null) continue;
       const v = text(data.version);
       const p = proposedAt.get(v);
-      if (p !== undefined && p < lastPromo) {
+      if (p !== undefined && p < activeAt) {
         inherited.push(v);
       }
     }
@@ -290,21 +278,17 @@ export function inheritedPracticeReleases(events: readonly LogEvent[]): string[]
 
 export function transferRows(events: readonly LogEvent[]): string[] {
   const [reads, families, log] = [starterReads(events), familiesOf(events), indexOf(events)];
+  const reportAt = new Map(lastReports(events).map(({ session, index }) => [session, index]));
   const splits = reads.map((read) => {
-    const promo = events.findIndex(
+    const rep = reportAt.get(read.session) ?? -1;
+    const beforeRep = rep === -1 ? events : events.slice(0, rep);
+    const promo = beforeRep.findLastIndex(
       ({ kind, data }) => kind === "harness.promoted" && data.harness === read.reference,
     );
-    const rep = events.findLastIndex(
-      ({ kind, data }) => kind === "comparison.reported" && data.session === read.session,
-    );
-    const practised = new Set(
-      taskSets(events.slice(0, promo === -1 ? (rep === -1 ? events.length : rep) : promo))
-        .released.map((v) => families.get(v))
-        .filter(isString),
-    );
-    const byOrigin = new Map<Origin, typeof EMPTY_CELL>();
-    for (const origin of ORIGINS) {
-      const rows = read.rows.filter((r) => r.origin === origin);
+    const practised = releasedFamiliesOf(events.slice(0, promo === -1 ? beforeRep.length : promo));
+    const byCohort = new Map<TaskCohort, typeof EMPTY_CELL>();
+    for (const cohort of TASK_COHORTS) {
+      const rows = read.rows.filter((r) => r.cohort === cohort);
       const isPrac = (t: string) => {
         const f = families.get(t);
         return isString(f) && practised.has(f);
@@ -313,40 +297,44 @@ export function transferRows(events: readonly LogEvent[]): string[] {
         testOf(rows.filter((r) => isPrac(r.task)).map((r) => r.margin)),
         testOf(rows.filter((r) => !isPrac(r.task)).map((r) => r.margin)),
       ];
-      byOrigin.set(origin, {
+      byCohort.set(cohort, {
         practised: { wins: k.wins, losses: k.losses, ties: k.ties },
         unpractised: { wins: n.wins, losses: n.losses, ties: n.ties },
       });
     }
-    const afterRows = read.rows.filter(({ origin }) => origin === ORIGINS[2]);
+    const afterRows = read.rows.filter(({ cohort }) => cohort === "post-promotion");
     return {
       read,
-      byOrigin,
+      byCohort,
       afterBatches: new Set(afterRows.map(({ writer }) => writer)).size,
-      afterFamilies: new Set(afterRows.map(({ task }) => families.get(task)).filter(isString)).size,
+      afterFamilies: new Set(
+        afterRows
+          .map(({ task }) => families.get(task))
+          .filter((family): family is string => isString(family) && !practised.has(family)),
+      ).size,
     };
   });
   const transfer =
     reads.length === 0
       ? ["starter transfer: no starter read on record"]
       : [
-          ...splits.map(({ read, byOrigin, afterBatches, afterFamilies }) => {
+          ...splits.map(({ read, byCohort, afterBatches, afterFamilies }) => {
             const [after, chosen] = [
-              byOrigin.get(ORIGINS[2]) ?? EMPTY_CELL,
-              byOrigin.get(ORIGINS[0]) ?? EMPTY_CELL,
+              byCohort.get("post-promotion") ?? EMPTY_CELL,
+              byCohort.get("selection") ?? EMPTY_CELL,
             ];
-            const parts = ORIGINS.map((o) => {
-              const c = byOrigin.get(o) ?? EMPTY_CELL;
-              return `${SHORT_ORIGIN[o]} prac ${formatTally(c.practised)} (${winShare(c.practised)}) / unprac ${formatTally(c.unpractised)} (${winShare(c.unpractised)})`;
+            const parts = TASK_COHORTS.map((c) => {
+              const cell = byCohort.get(c) ?? EMPTY_CELL;
+              return `${SHORT_COHORT[c]} prac ${formatTally(cell.practised)} (${winShare(cell.practised)}) / unprac ${formatTally(cell.unpractised)} (${winShare(cell.unpractised)})`;
             });
             return `${read.session} transfer (${read.confirmed ? "confirmed" : "unconfirmed"}, ${String(afterBatches)} post-promo batches, ${String(afterFamilies)} unseen families): after prac ${formatTally(after.practised)} (${winShare(after.practised)}) vs unprac ${formatTally(after.unpractised)} (${winShare(after.unpractised)}) | chosen prac ${formatTally(chosen.practised)} vs unprac ${formatTally(chosen.unpractised)} | all: ${parts.join("; ")}`;
           }),
-          `transfer totals (${plural(reads.length, "starter read")}): ${ORIGINS.map((o) => {
+          `transfer totals (${plural(reads.length, "starter read")}): ${TASK_COHORTS.map((c) => {
             const [prac, unprac] = [
-              summed(splits.map(({ byOrigin }) => (byOrigin.get(o) ?? EMPTY_CELL).practised)),
-              summed(splits.map(({ byOrigin }) => (byOrigin.get(o) ?? EMPTY_CELL).unpractised)),
+              summed(splits.map(({ byCohort }) => (byCohort.get(c) ?? EMPTY_CELL).practised)),
+              summed(splits.map(({ byCohort }) => (byCohort.get(c) ?? EMPTY_CELL).unpractised)),
             ];
-            return `${SHORT_ORIGIN[o]}: prac ${formatTally(prac)} (${winShare(prac)}) vs unprac ${formatTally(unprac)} (${winShare(unprac)})`;
+            return `${SHORT_COHORT[c]}: prac ${formatTally(prac)} (${winShare(prac)}) vs unprac ${formatTally(unprac)} (${winShare(unprac)})`;
           }).join(" | ")}`,
         ];
   const buildCalls = callsOf(tracesIn(events), "build");
@@ -595,12 +583,11 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
   ];
 }
 
-const CALL_NONZERO = /Command exited with code [1-9]\d*\s*$/u;
 const CALL_SIDE_RANK = new Map(
   ["practice", "candidate", "reference", "control", "examiner", "other"].map((s, i) => [s, i]),
 );
 
-export function callRows(events: readonly LogEvent[]): string[] {
+export function callRows(events: readonly LogEvent[], statesDir?: string): string[] {
   const index = indexOf(events);
   const sides = new Map(
     eventsOf(events, "comparison.started").flatMap(({ event: { data } }) =>
@@ -623,6 +610,8 @@ export function callRows(events: readonly LogEvent[]): string[] {
   const endOf = (s: Solve) =>
     s.outcome === "pass" ? "pass" : ["fail", "flagged"].includes(s.outcome ?? "") ? "fail" : "non-result";
   const solves = new Map(index.solves.map((s) => [s.id, s]));
+  const harnesses = [...new Set(index.solves.map(({ harness }) => harness))];
+  const toolset = toolsetCollector(harnesses, statesDir);
   const rows = new Map<string, { solves: Set<string>; calls: number; erred: number; nonzero: number }>();
   let [unattributed, bash] = [0, 0];
   for (const c of index.traces) {
@@ -630,6 +619,8 @@ export function callRows(events: readonly LogEvent[]): string[] {
     const s = solves.get(c.id);
     if (s === undefined) continue;
     const ran = callPrograms(c);
+    const nonzero = NONZERO.test(c.text);
+    toolset?.observe(c, s, ran, nonzero);
     unattributed += ran.unattributed;
     bash += c.tool === "bash" ? 1 : 0;
     for (const prog of new Set(ran.programs)) {
@@ -638,12 +629,11 @@ export function callRows(events: readonly LogEvent[]): string[] {
       r.solves.add(c.id);
       r.calls += 1;
       r.erred += c.isError ? 1 : 0;
-      r.nonzero += CALL_NONZERO.test(c.text) ? 1 : 0;
+      r.nonzero += nonzero ? 1 : 0;
       rows.set(key, r);
     }
   }
   const under = Map.groupBy(index.solves, (s) => `${s.harness}\0${sideOf(s)}`);
-  const harnesses = [...new Set(index.solves.map(({ harness }) => harness))];
   const lines = [...rows]
     .toSorted(([a, ra], [b, rb]) => {
       const [h1 = "", s1 = "", p1 = ""] = a.split("\0");
@@ -679,5 +669,6 @@ export function callRows(events: readonly LogEvent[]): string[] {
     "harness\tside\tsolves\tprogram\tcalling\tcalls\terred\tnonzero\tpass/fail/non-result",
     ...(lines.length === 0 ? ["no solve call on record passes the filters"] : lines),
     `${String(unattributed)} shell segments in ${String(bash)} bash calls named no program the text shows (a variable or a quoted word), counted under none`,
+    ...(toolset?.rows(index, sideOf) ?? []),
   ];
 }

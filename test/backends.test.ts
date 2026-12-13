@@ -1,8 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { fauxProvider } from "@earendil-works/pi-ai";
+import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { antigravityAuthStatus, antigravityVendor } from "../src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, resetOf } from "../src/agent/backends/claude.ts";
 import { CODEX_AUTH_ENV, codexAuthStatus, codexCredential } from "../src/agent/backends/codex-auth.ts";
-import { type BackendOptions, backends, compactionMode, retryPolicy } from "../src/agent/backends/models.ts";
+import {
+  type BackendOptions,
+  backends,
+  CODEX_STREAM_TIMEOUT_MS,
+  compactionMode,
+  retryPolicy,
+} from "../src/agent/backends/models.ts";
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
@@ -39,12 +48,36 @@ describe("the three backends", () => {
     });
     expect(catalog.getModel("openrouter", "anthropic/claude-opus-5")).toBeDefined();
     expect(catalog.getModel("claude", "claude-opus-5")?.api).toBe("claude-agent-sdk");
-    // On an API key the same backend is a provider of its own, with the same prices, and compacts as
-    // the login does.
     const [login_, key] = ["claude", "claude-api"].map((id) => catalog.getModel(id, "claude-sonnet-5-5"));
     expect(key).toMatchObject({ provider: "claude-api", api: "claude-agent-sdk", cost: login_?.cost });
     if (login_ === undefined || key === undefined) throw new Error("the catalog has no claude-sonnet-5-5");
     expect(compactionMode(key, options)).toBe(compactionMode(login_, options));
+    const geminiApi = catalog.getModel("google", "gemini-4-neon");
+    expect(geminiApi).toMatchObject({ provider: "google", cost: { input: 3, output: 15 } });
+    const agyGemini = catalog.getModel("antigravity", "gemini-4-neon");
+    const agyClaude = catalog.getModel("antigravity", "claude-opus-5-5");
+    expect(agyGemini).toMatchObject({
+      provider: "antigravity",
+      api: "antigravity-cli",
+      cost: geminiApi?.cost,
+    });
+    expect(agyClaude).toMatchObject({
+      provider: "antigravity",
+      api: "antigravity-cli",
+      cost: catalog.getModel("claude", "claude-opus-5-5")?.cost,
+    });
+    if (agyGemini === undefined || agyClaude === undefined) throw new Error("antigravity models missing");
+    expect(compactionMode(agyGemini, options)).toBe("antigravity");
+    expect(antigravityVendor(agyGemini.id)).toBe("google");
+    expect(antigravityVendor(agyClaude.id)).toBe("anthropic");
+    expect(antigravityVendor("other-model")).toBeNull();
+    expect(antigravityAuthStatus("/nonexistent/agy-binary")).toBe("missing");
+    expect(
+      resetOf(
+        "Quota limit reached, resets at 2026-12-17T15:04:53Z",
+        new Date("2026-12-17T10:00:00Z"),
+      )?.toISOString(),
+    ).toBe("2026-12-17T15:04:53.000Z");
   });
 
   it("route a model pinned to one OpenRouter endpoint there alone, at that endpoint's price", () => {
@@ -69,8 +102,6 @@ describe("the three backends", () => {
       .find(({ maxTokens }) => maxTokens < 65_536);
     if (under === undefined) throw new Error("the OpenRouter catalog has no model below 65,536 maxTokens");
     expect(catalog.getModel("openrouter", under.id)?.maxTokens).toBe(under.maxTokens);
-    // A model nobody pinned keeps pi's own entry, routed as OpenRouter chooses; the chat listing holds
-    // the pinned one too.
     const chat = catalog.getModelsOfType("chat", "openrouter");
     expect(chat.map(({ id }) => id)).toContain("deepseek/deepseek-v4.1-flash-1017");
     expect(Math.max(...chat.map(({ maxTokens }) => maxTokens))).toBeLessThanOrEqual(65_536);
@@ -88,7 +119,6 @@ describe("the three backends", () => {
       reasoning: true,
       cost: { input: 0.098, output: 0.294, cacheRead: 0.00294 },
     });
-    // The endpoint's model carries no OpenRouter routing, whatever the release OpenRouter pins.
     expect(served?.compat ?? {}).not.toHaveProperty("openRouterRouting");
     expect(catalog.getModel("deepinfra", "deepseek/deepseek-v4.1-flash-1017")).toBeUndefined();
   });
@@ -210,6 +240,93 @@ describe("the three backends", () => {
       expect(turn?.usage).toMatchObject({ input: 7, output: 4, cacheRead: 3, reasoning: 2 });
       served = undefined;
     }
+
+    const abortDuringRetry = new AbortController();
+    let retryCalls = 0;
+    const retryModels = backends(options);
+    retryModels.setProvider({
+      ...provider,
+      streamSimple: (asked, context, request) => {
+        retryCalls += 1;
+        if (retryCalls === 1) setTimeout(() => abortDuringRetry.abort(), 120);
+        expect(request?.sessionId).toBe("shared-cache-key");
+        return provider.streamSimple(asked, context, {
+          ...request,
+          transport: "sse",
+          timeoutMs: 20,
+          fetch: Object.assign(
+            async () =>
+              new Response(
+                new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(
+                      new TextEncoder().encode(
+                        `data: ${JSON.stringify({ type: "response.created", response: { id: "resp-retry-abort" } })}\n\n`,
+                      ),
+                    );
+                  },
+                }),
+                { headers: { "Content-Type": "text/event-stream" } },
+              ),
+            { preconnect: globalThis.fetch.preconnect },
+          ),
+        });
+      },
+    });
+    const aborted = await runAgent({
+      models: () => retryModels,
+      id: "aborted-mid-retry",
+      cacheSessionId: "shared-cache-key",
+      model,
+      effort: "medium",
+      system: "A seat.",
+      opening: "Begin.",
+      tools: [],
+      turns: [],
+      stops: [abortDuringRetry.signal],
+      trace: { log, of: "solve" },
+    });
+    expect(aborted.cut).toBe(true);
+    const abortedTurns = read(log).filter(
+      ({ kind, data }) => kind === "solve.turn" && data.solve === "aborted-mid-retry",
+    );
+    expect(abortedTurns).toHaveLength(1);
+    expect(abortedTurns[0]?.data.turn).toBe(1);
+    expect(
+      Array.isArray(abortedTurns[0]?.data.retried) ? abortedTurns[0].data.retried.length : 0,
+    ).toBeGreaterThanOrEqual(1);
+
+    const claudeSeen: (string | undefined)[] = [];
+    const claudeStub = backends(options);
+    const claudeModel = claudeStub.getModels("claude")[0];
+    const claudeBase = claudeStub.getProvider("claude");
+    if (claudeBase === undefined || claudeModel === undefined) throw new Error("claude provider is missing");
+    claudeStub.setProvider({
+      ...claudeBase,
+      auth: fauxProvider().provider.auth,
+      streamSimple: (_asked, context, request) => {
+        claudeSeen.push(request?.sessionId);
+        return provider.streamSimple(model, context, {
+          ...request,
+          apiKey: access,
+          transport: "sse",
+          fetch,
+        });
+      },
+    });
+    await runAgent({
+      models: () => claudeStub,
+      id: "pair:ab",
+      cacheSessionId: "pair",
+      model: claudeModel,
+      effort: "medium",
+      system: "A seat.",
+      opening: "Begin.",
+      tools: [],
+      turns: [],
+      stops: [],
+    });
+    expect(claudeSeen).toEqual(["pair:ab"]);
   });
 
   it("carries Codex reset times from stream error events and 429 headers onto errorMessage", async () => {
@@ -289,13 +406,97 @@ describe("the three backends", () => {
       entry.check(result.errorMessage ?? "");
     }
   });
+
+  it("applies default Codex stream timeout and aborts silent WebSocket hangs as retryable errors", async () => {
+    expect(CODEX_STREAM_TIMEOUT_MS).toBe(360_000);
+    const models = backends(options);
+    const model = models.getModel("openai-codex", "gpt-6.2-sol");
+    if (model === undefined) throw new Error("gpt-6.2-sol is missing");
+    let sawSignal = false;
+    const fetch: typeof globalThis.fetch = Object.assign(
+      async (
+        _input: Parameters<typeof globalThis.fetch>[0],
+        init?: Parameters<typeof globalThis.fetch>[1],
+      ) => {
+        sawSignal = init?.signal !== undefined;
+        return new Response(
+          `data: ${JSON.stringify({
+            type: "response.completed",
+            response: { id: "resp-to", status: "completed", output: [], usage: {} },
+          })}\n\n`,
+          { headers: { "Content-Type": "text/event-stream" } },
+        );
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    );
+    const ok = await models.streamSimple(model, { messages: [] }, { transport: "sse", fetch }).result();
+    expect(ok.stopReason).toBe("stop");
+    expect(sawSignal).toBe(true);
+
+    const hungSseFetch: typeof globalThis.fetch = Object.assign(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  `data: ${JSON.stringify({ type: "response.created", response: { id: "resp-sse-hang" } })}\n\n`,
+                ),
+              );
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+      { preconnect: globalThis.fetch.preconnect },
+    );
+    const hungSse = await models
+      .streamSimple(model, { messages: [] }, { transport: "sse", fetch: hungSseFetch, timeoutMs: 80 })
+      .result();
+    expect(hungSse.stopReason).toBe("error");
+    expect(hungSse.errorMessage).toContain("idle timeout");
+    expect(isRetryableAssistantError(hungSse)).toBe(true);
+
+    const noTimeout = await models
+      .streamSimple(model, { messages: [] }, { transport: "sse", fetch, timeoutMs: 0 })
+      .result();
+    expect(noTimeout.stopReason).toBe("stop");
+
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req, srv) {
+        return srv.upgrade(req) ? undefined : new Response("upgrade", { status: 426 });
+      },
+      websocket: {
+        message(ws) {
+          ws.send(JSON.stringify({ type: "response.created", response: { id: "resp-1" } }));
+        },
+      },
+    });
+    try {
+      const hung = await models
+        .streamSimple(
+          { ...model, baseUrl: `http://127.0.0.1:${String(server.port)}/backend-api` },
+          { messages: [] },
+          { transport: "websocket", timeoutMs: 80 },
+        )
+        .result();
+      expect(hung.stopReason).toBe("error");
+      expect(hung.errorMessage).toContain("idle timeout");
+      expect(isRetryableAssistantError(hung)).toBe(true);
+    } finally {
+      await server.stop(true);
+    }
+  });
 });
 
-it("lets durable retry Codex, OpenRouter and the endpoints at the previous attempts and backoff, and leaves Claude alone", () => {
-  for (const provider of ["openai-codex", "openrouter", "deepinfra"]) {
+it("lets durable retry Codex, Google, OpenRouter and the endpoints at the previous attempts and backoff, and leaves Claude and Antigravity alone", () => {
+  for (const provider of ["openai-codex", "google", "openrouter", "deepinfra"]) {
     expect(retryPolicy(provider)).toEqual({ enabled: true, maxRetries: 3, baseDelayMs: 2000 });
   }
-  for (const provider of ["claude", "claude-api", "faux"]) expect(retryPolicy(provider).enabled).toBe(false);
+  for (const provider of ["claude", "claude-api", "antigravity", "faux"]) {
+    expect(retryPolicy(provider).enabled).toBe(false);
+  }
 });
 
 it("classifies Codex auth state without exposing tokens", () => {
@@ -336,7 +537,7 @@ it("classifies Codex auth state without exposing tokens", () => {
     Bun.env[CODEX_AUTH_ENV] = "{bad";
     expect(codexAuthStatus(100_000)).toBe("invalid");
   } finally {
-    delete Bun.env[CODEX_AUTH_ENV];
+    Reflect.deleteProperty(Bun.env, CODEX_AUTH_ENV);
     if (prev === undefined) delete Bun.env.CODEX_HOME;
     else Bun.env.CODEX_HOME = prev;
   }

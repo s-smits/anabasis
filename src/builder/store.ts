@@ -3,7 +3,8 @@ import type { AgentTool } from "../agent/session.ts";
 import { callPrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { type LogEvent, read } from "../kernel/log.ts";
-import { practiceRan } from "../kernel/solves.ts";
+import { effectiveRulings, ended, isExcludedRejection, passed, practiceRan } from "../kernel/solves.ts";
+import { taskStates } from "../kernel/task.ts";
 import { traceOf } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import { CORRECTNESS_MODEL_DIR, TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
@@ -24,16 +25,18 @@ import {
 } from "../meta/filesystem.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { countBy } from "../meta/tally.ts";
-import { hasWholeToken, plural } from "../meta/text.ts";
-import { toolTreeEnv } from "../sandbox/isolation.ts";
-import { formatKeys, readHarnessFiles } from "../harness/files.ts";
-import { type Harness, openHarness, pathsUnder, treeStamp } from "../harness/open.ts";
+import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
+import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
+import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../harness/files.ts";
+import { type Harness, openHarness } from "../harness/open.ts";
+import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
-import { installedDocs, installedPrograms } from "../harness/programs.ts";
+import { beforeSubmitHook, formatBytes, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
-import { text, tool } from "../tools/answer.ts";
+import { BEFORE_SUBMIT, text, tool } from "../tools/answer.ts";
 import { selectedCodingTools } from "../tools/coding.ts";
 import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
 import { short } from "../campaign/move.ts";
@@ -221,7 +224,7 @@ async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) => T | Pr
 }
 
 function campaignTies(dir: string, files = readHarnessFiles(dir, [], [])): string[] {
-  const guideRefs = files.keptHostRefNames.filter((name) => name !== "submit");
+  const guideRefs = files.keptHostRefNames;
   return [
     ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
     ...files.campaignRefFiles.map((file) => `.toolchain/${file}`),
@@ -266,21 +269,50 @@ interface Checkable extends Freezing {
   readonly request: { readonly states: string; readonly log: string; readonly contract: Contract };
   readonly reference: HarnessSnapshot;
   readonly tasks: readonly { readonly task: PublicTask }[];
+  readonly faulty?: ReadonlySet<string>;
+}
+
+type PracticeRecord = { readonly solves: string[]; passed: number };
+
+export function practiceRecords(
+  events: readonly LogEvent[],
+  focus?: { readonly digest: string; readonly referenceDigest: string | null },
+): {
+  readonly records: Map<string, Map<string, PracticeRecord>>;
+  readonly excluded: number;
+} {
+  const stands = effectiveRulings(events);
+  const records = new Map<string, Map<string, PracticeRecord>>();
+  let excluded = 0;
+  for (const solve of ended(practiceRan(events))) {
+    const { harness, task } = solve.under;
+    if (focus !== undefined && harness !== focus.digest && harness !== focus.referenceDigest) continue;
+    if (solve.ending?.outcome === "non-result") continue;
+    const pass = passed(solve);
+    if (isExcludedRejection(events, solve, stands) || pass === null) {
+      if (harness === focus?.digest) excluded += 1;
+      continue;
+    }
+    const forTask = records.get(task) ?? new Map<string, PracticeRecord>();
+    records.set(task, forTask);
+    const held = forTask.get(harness) ?? { solves: [], passed: 0 };
+    held.solves.push(solve.id);
+    if (pass) held.passed += 1;
+    forTask.set(harness, held);
+  }
+  return { records, excluded };
 }
 
 function programUsageLine(
   events: readonly LogEvent[],
-  states: string,
-  reference: string,
+  solves: readonly string[],
   programs: readonly string[],
 ): string[] {
   if (programs.length === 0) return [];
-  const ran = practiceRan(events).filter(({ under }) => under.harness !== reference);
-  if (ran.length === 0) return [];
-  const runs = ran.map(({ id, under }) => {
-    const calls = traceOf(events, "solve", id).calls;
+  if (solves.length === 0) return ["Practice use: no practice on this version."];
+  const runs = solves.map((id) => {
+    const { calls } = traceOf(events, "solve", id);
     return {
-      present: new Set(installedPrograms(join(states, under.harness, TOOL_TREE_DIR))),
       called: new Set(calls.flatMap((call) => callPrograms(call).programs)),
       failed: countBy(
         calls.flatMap((call) => (call.isError ? [...new Set(callPrograms(call).programs)] : [])),
@@ -288,26 +320,22 @@ function programUsageLine(
       ),
     };
   });
-  const tallies = programs.map((name) => {
-    const eligible = runs.filter(({ present }) => present.has(name));
-    return {
-      name,
-      total: eligible.length,
-      used: eligible.filter(({ called }) => called.has(name)).length,
-      failed: eligible.reduce((sum, { failed }) => sum + (failed[name] ?? 0), 0),
-    };
-  });
+  const total = runs.length;
+  const tallies = programs.map((name) => ({
+    name,
+    used: runs.filter(({ called }) => called.has(name)).length,
+    failed: runs.reduce((sum, { failed }) => sum + (failed[name] ?? 0), 0),
+  }));
   const format = (group: readonly (typeof tallies)[number][]) =>
     group
-      .map(({ name, total, used, failed }) =>
-        total === 0
-          ? `${name} (unpractised)`
-          : `${name} ${String(used)}/${String(total)}${failed === 0 ? "" : ` (${plural(failed, "failed call")})`}`,
+      .map(
+        ({ name, used, failed }) =>
+          `${name} ${String(used)}/${String(total)}${failed === 0 ? "" : ` (${plural(failed, "failed call")})`}`,
       )
       .join(", ") || "none";
   const used = tallies.filter((each) => each.used > 0);
-  const unused = tallies.filter((each) => each.used === 0);
-  return [`Practice use: ${format(used)}. Unused in practice: ${format(unused)}.`];
+  const unobserved = tallies.filter((each) => each.used === 0);
+  return [`Practice use: ${format(used)}. No direct call observed: ${format(unobserved)}.`];
 }
 
 function namedTaskIds(
@@ -332,51 +360,247 @@ function formatForeign(tree: string | null): string[] {
   ];
 }
 
-function checkSummary(bench: Checkable, harness: Harness, dir: string, envIssue: string | null): string {
+function hookLine(events: readonly LogEvent[], solves: readonly string[], hook: string | null): string[] {
+  if (hook === null) return [];
+  if (solves.length === 0) return ["Hooks: before_submit (no practice on this version)."];
+  const nudged = solves.filter((id) =>
+    traceOf(events, "solve", id).calls.some(
+      (call) => call.tool === "submit" && call.text.startsWith(BEFORE_SUBMIT.nudgePrefix),
+    ),
+  ).length;
+  return [`Hooks: before_submit (${String(nudged)}/${String(solves.length)} nudged in practice).`];
+}
+
+function practiceLeakNotes(
+  written: readonly { readonly path: string; readonly text: string }[],
+  tasks: readonly { readonly task: PublicTask }[],
+): string[] {
+  if (tasks.length < 2 || written.length === 0) return [];
+  const entries = written.map(({ path, text: body }) => [path, body] as const);
+  const targets = tasks.map(({ task }, index) => ({
+    version: task.taskId || `p-${String(index)}`,
+    taskId: task.taskId || null,
+    family: task.family || null,
+    publicInput: task.publicInput,
+  }));
+  const hits = (scanTaskLeaks([{ digest: "current", entries }], targets).scanned[0]?.hits ?? []).filter(
+    ({ kind, tasks: matched }) =>
+      kind === "phrase" ||
+      (kind === "public" && matched.length < tasks.length && (tasks.length > 4 || matched.length === 1)),
+  );
+  if (hits.length === 0) return [];
+  const shown = hits
+    .slice(0, 4)
+    .map(({ path, line, tasks: matched }) => `${path}:${String(line)} (${matched.join(",")})`);
+  const extra = hits.length > 4 ? `, +${String(hits.length - 4)} more` : "";
+  return [
+    `Practice-task literals in harness (${plural(hits.length, "hit")}: ${shown.join("; ")}${extra}): generalise instead of hardcoding practice schemas or phrasing.`,
+  ];
+}
+
+function checkSummary(
+  bench: Checkable,
+  harness: Harness,
+  dir: string,
+  runtime: { readonly env: string | null; readonly bins: readonly string[] },
+): string {
   const programs = installedPrograms(harness.toolTree);
+  const hook = beforeSubmitHook(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], []);
   const ties = campaignTies(dir, info);
   const faults = [
     ...(info.hostShebangs > 0 ? [plural(info.hostShebangs, "host-specific shebang")] : []),
-    ...(info.plainBins > 0 ? [`${plural(info.plainBins, "non-executable file")} in bin/`] : []),
+    ...(info.plainBins > 0 ? [`${plural(info.plainBins, "non-executable file")} in bin/ or hooks/`] : []),
     ...(info.brokenLinks > 0 ? [plural(info.brokenLinks, "broken link")] : []),
   ];
   const mentions = namedTaskIds(info.written, bench.tasks);
+  const leaks = practiceLeakNotes(info.written, bench.tasks);
   const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
-  const guideLines = info.size?.guide ?? 0;
+  const practice = practiceRecords(events, {
+    digest: harness.digest,
+    referenceDigest: bench.reference.harness.digest,
+  });
+  const exactSummary = exactPracticeSummary(
+    events,
+    harness.digest,
+    bench.reference.harness.digest,
+    bench.faulty,
+    practice,
+  );
+  const exactSolves = [...practice.records.values()].flatMap(
+    (byHarness) => byHarness.get(harness.digest)?.solves ?? [],
+  );
   return [
     "The harness opens.",
     `Programs: ${programs.join(", ") || "none"}.`,
+    ...hookLine(events, exactSolves, hook),
     ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
-    ...programUsageLine(events, bench.request.states, bench.reference.harness.digest, programs),
+    ...programUsageLine(events, exactSolves, programs),
     harness.guide === null
       ? "Guide: none."
-      : `Guide: ${plural(guideLines, "line")}${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
-    ...(envIssue === null ? [] : [envIssue]),
+      : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(Buffer.byteLength(harness.guide, "utf8"))})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
+    ...(runtime.env === null ? [] : [runtime.env]),
+    ...(runtime.bins.length === 0 ? [] : [`Startup check (clean PYTHONPATH): ${runtime.bins.join("; ")}.`]),
     ...formatForeign(harness.toolTree),
     ...(faults.length > 0 ? [`Tree faults: ${faults.join(", ")}.`] : []),
+    ...(info.unvendoredFetchers.length > 0
+      ? [
+          `Unvendored package fetchers (${info.unvendoredFetchers.join(", ")}): vendor packages into .toolchain/ instead of running uv run --with or pip install at solve time.`,
+        ]
+      : []),
     ...(info.coupledBins.length > 0
       ? [
-          `Programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
+          `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
         ]
       : []),
     ...(ties.length > 0
       ? [`Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`]
       : []),
     ...(mentions.length > 0 ? [`Names a practice task id: ${mentions.join("; ")}.`] : []),
+    ...leaks,
+    `Digest: ${harness.digest.slice(0, 8)} (${exactSummary}).`,
   ].join("\n");
 }
 
-async function checkEnvScript(wall: CommandSandbox, toolTree: string | null): Promise<string | null> {
+export function exactPracticeSummary(
+  events: readonly LogEvent[],
+  digest: string,
+  referenceDigest: string | null = null,
+  faulty?: ReadonlySet<string>,
+  precomputed?: ReturnType<typeof practiceRecords>,
+): string {
+  const { records, excluded } = precomputed ?? practiceRecords(events, { digest, referenceDigest });
+  const states = taskStates(events);
+  const compare = referenceDigest !== null && referenceDigest !== digest;
+  let solves = 0;
+  let tasks = 0;
+  let replicated = 0;
+  for (const [task, byHarness] of records) {
+    const candidate = byHarness.get(digest);
+    if (candidate === undefined) continue;
+    tasks += 1;
+    solves += candidate.solves.length;
+    if (
+      compare &&
+      candidate.solves.length >= 2 &&
+      states.get(task) !== "disputed" &&
+      faulty?.has(task) !== true &&
+      (byHarness.get(referenceDigest)?.solves.length ?? 0) >= 2
+    )
+      replicated += 1;
+  }
+  if (solves + excluded === 0) return "0 practice solves on these exact bytes";
+  const parts = [
+    `${plural(solves, "practice solve")} across ${plural(tasks, "task")}`,
+    ...(compare ? [`${plural(replicated, "replicated pair")} vs reference`] : []),
+    ...(excluded === 0 ? [] : [`${String(excluded)} excluded`]),
+  ];
+  return `${parts.join(", ")} on these exact bytes`;
+}
+
+const BIN_SMOKE_ERR_RE =
+  /(?:ModuleNotFoundError|ImportError|SyntaxError|syntax error|Cannot find (?:module|package)|command not found|bad interpreter|No solution found|Failed to (?:fetch|download))/u;
+const BIN_SMOKE_CAP = 12;
+const BIN_SMOKE_TIMEOUT = 5;
+
+async function checkBinSmoke(
+  sandbox: CommandSandbox,
+  home: string,
+  toolTree: string | null,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const aborted = () => signal?.aborted === true;
+  if (toolTree === null || aborted()) return [];
+  const binDir = join(home, HOME_TOOL_TREE, "bin");
+  const bins = existsSync(binDir)
+    ? readdirSync(binDir)
+        .filter((name) => {
+          const stat = lstatSync(join(binDir, name));
+          return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
+        })
+        .toSorted()
+        .slice(0, BIN_SMOKE_CAP)
+        .map((name) => ({
+          label: `bin/${name}`,
+          cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && trap 'rm -rf "$d"' EXIT && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" ${shellQuote(`./harness/.toolchain/bin/${name}`)} --help </dev/null >/dev/null`,
+          timeoutNote: "on --help",
+        }))
+    : [];
+  const targets = [
+    ...bins,
+    ...(beforeSubmitHook(toolTree) === null
+      ? []
+      : [
+          {
+            label: "hooks/before_submit",
+            cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$d" "$w"' EXIT && h="$PWD/harness/.toolchain/hooks/before_submit" && (cd "$w" && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" "$h") </dev/null >/dev/null`,
+            timeoutNote: "on empty workspace",
+          },
+        ]),
+  ];
+  const issues: string[] = [];
+  for (const target of targets) {
+    if (aborted()) break;
+    const chunks: Buffer[] = [];
+    try {
+      const { exitCode } = await runSandboxed(sandbox, target.cmd, {
+        onData: (data) => {
+          chunks.push(data);
+        },
+        timeout: BIN_SMOKE_TIMEOUT,
+        envScript: false,
+        ...keyIfDefined("signal", signal),
+      });
+      if (exitCode === 0) continue;
+      const out = Buffer.concat(chunks).toString("utf8");
+      const line = out
+        .split("\n")
+        .map((each) => each.trim())
+        .find((each) => BIN_SMOKE_ERR_RE.test(each));
+      if (line !== undefined) {
+        issues.push(`${target.label}: ${line.slice(0, 140)}`);
+      } else if (exitCode === 126 || exitCode === 127) {
+        const last =
+          out
+            .split("\n")
+            .findLast((each) => each.trim() !== "")
+            ?.trim() ?? `exit ${String(exitCode)}`;
+        issues.push(`${target.label}: ${last.slice(0, 140)}`);
+      }
+    } catch (error) {
+      if (aborted()) break;
+      const msg = errorMessage(error);
+      const timed = /^timeout:(\d+)$/u.exec(msg);
+      if (timed === null) {
+        issues.push(`${target.label}: ${msg.slice(0, 140)}`);
+      } else {
+        const secs = Number(timed[1]);
+        if (secs >= BIN_SMOKE_TIMEOUT) {
+          issues.push(`${target.label}: timed out after ${String(secs)}s ${target.timeoutNote}`);
+        }
+      }
+    }
+  }
+  return issues;
+}
+
+async function checkEnvScript(
+  sandbox: CommandSandbox,
+  toolTree: string | null,
+  signal?: AbortSignal,
+): Promise<string | null> {
   if (toolTreeEnv(toolTree) === undefined) return null;
   const chunks: Buffer[] = [];
   const label = `harness/.toolchain/${TOOL_TREE_ENV}`;
   try {
-    await runSandboxed(wall, `source "${label}"; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`, {
-      onData: (data) => chunks.push(data),
+    await runSandboxed(sandbox, `source "${label}"; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`, {
+      onData: (data) => {
+        chunks.push(data);
+      },
       timeout: 15,
       envScript: false,
+      ...keyIfDefined("signal", signal),
     });
   } catch (error) {
     return `${label} failed while sourced: ${errorMessage(error)}.`;
@@ -392,16 +616,17 @@ async function checkEnvScript(wall: CommandSandbox, toolTree: string | null): Pr
   return `${label} returned status ${String(code)} when sourced${before === "" ? "" : `: ${before}`}.`;
 }
 
-export function checkTool(bench: Checkable, wall: CommandSandbox): AgentTool {
+export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool {
   return tool({
     name: "check_harness",
     description:
       "Validate harness/ (free): open/freeze check, env.sh, installed programs & docs, practice use, portability, and campaign coupling.",
     parameters: Type.Object({}),
-    execute: async () =>
+    execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {
-        const envIssue = await checkEnvScript(wall, harness.toolTree);
-        return text(checkSummary(bench, harness, dir, envIssue));
+        const env = await checkEnvScript(sandbox, harness.toolTree, context.abortSignal);
+        const bins = await checkBinSmoke(sandbox, bench.home, harness.toolTree, context.abortSignal);
+        return text(checkSummary(bench, harness, dir, { env, bins }));
       }),
   });
 }

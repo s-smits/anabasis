@@ -14,32 +14,23 @@ import {
   traceOf,
 } from "../kernel/trace.ts";
 import { type FileManifest, readAnswerFiles } from "../kernel/answer-files.ts";
-import { answerImages, type Extracted, extract, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
+import { answerImages, extract, type Extracted, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
 import { billedParts } from "../kernel/meter.ts";
 import {
-  ended,
+  effectiveRulings,
+  isExcludedRejection,
   passed,
   practiceRan,
   rejected,
-  rejectionAside,
   solvesIn,
-  standsOf,
   verdictsOf,
 } from "../kernel/solves.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
-import {
-  differenceOf,
-  GAP_FLOOR,
-  gainOver,
-  gapBasis,
-  type ObjectiveRule,
-  objectiveRuleOf,
-  type Paired,
-  testOf,
-} from "../kernel/compare.ts";
+import { differenceOf, gapBasis, objectiveScoreDelta, testOf, TIE_TOLERANCE } from "../kernel/compare.ts";
+import type { ObjectiveRule, Paired } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
-import { clockText } from "../meta/clock.ts";
+import { clockText, SECOND_MS } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -51,9 +42,18 @@ import { ending as endSession, ENVIRONMENT_NOTES, environmentNotesOf, text, tool
 import { CODING_TOOLS, codingTools, prepareImage } from "../tools/coding.ts";
 import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { budgetLeft } from "../campaign/opening.ts";
-import { checkTool, type Freezing, harnessNow, type HarnessSnapshot, snapshot } from "./store.ts";
-import { type Listed, measuredClause, type ModePrompts, shellWalls } from "./prompt.ts";
+import { affords, BudgetExhausted, budgetLeft, inFlight as solvesInFlight } from "../campaign/opening.ts";
+import {
+  checkTool,
+  exactPracticeSummary,
+  type Freezing,
+  harnessNow,
+  type HarnessSnapshot,
+  practiceRecords,
+  snapshot,
+} from "./store.ts";
+import { measuredClause, replicateDivergence, sandboxNotice } from "./prompt.ts";
+import type { Listed, ModePrompts } from "./prompt.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
 
 export interface Bench extends Freezing {
@@ -73,7 +73,7 @@ export interface Bench extends Freezing {
   fatal: Error | null;
   note: string | null;
   environmentNotes?: readonly string[];
-  readonly told: Map<"broken" | "unread", Set<string>>;
+  readonly shown: Map<"broken" | "unread", Set<string>>;
 }
 
 type Unmeasured = (digest: string) => Promise<string | null>;
@@ -85,18 +85,13 @@ interface Against {
   readonly codeItems: readonly string[];
 }
 
-interface PracticeRecord {
-  readonly solves: string[];
-  passed: number;
-}
-
 interface FoldedPractice {
-  readonly records: ReadonlyMap<string, ReadonlyMap<string, PracticeRecord>>;
+  readonly records: ReturnType<typeof practiceRecords>["records"];
   readonly verdicts: ReturnType<typeof verdictsOf>;
   readonly solves: ReadonlyMap<string, ReturnType<typeof solvesIn>[number]>;
 }
 
-const BAND_EDGES = [GAP_FLOOR, 0.1, 0.5, 0.9] as const;
+const BAND_EDGES = [TIE_TOLERANCE, 0.1, 0.5, 0.9] as const;
 const UNIT_RULE: ObjectiveRule = { direction: "higher", scale: "unit" };
 const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: number } = {
   solves: [],
@@ -105,13 +100,13 @@ const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: numbe
 const percent = (share: number): string => String(Math.round(share * 100));
 
 function bandOf(rule: ObjectiveRule, author: number, measure: number): string {
-  const gain = gainOver(rule, measure, author);
+  const gain = objectiveScoreDelta(rule, measure, author);
   const at = BAND_EDGES.findLastIndex((edge) => Math.abs(gain) >= edge);
   return at === -1 ? "level" : `${bandSize(at)} ${gain > 0 ? "better" : "worse"}`;
 }
 
 function bandSize(at: number): string {
-  const [lower, upper] = [BAND_EDGES[at] ?? GAP_FLOOR, BAND_EDGES[at + 1]];
+  const [lower, upper] = [BAND_EDGES[at] ?? TIE_TOLERANCE, BAND_EDGES[at + 1]];
   return upper === undefined ? `${percent(lower)}% or more` : `${percent(lower)} to ${percent(upper)}%`;
 }
 
@@ -170,29 +165,12 @@ function measuredText(
   return `${overall}${itemBandsText(against, scoresOf(checker))}`;
 }
 
-export function recordsOf(events: readonly LogEvent[]) {
-  const stands = standsOf(events);
-  const byTask = new Map<string, Map<string, PracticeRecord>>();
-  for (const solve of ended(practiceRan(events))) {
-    if (rejectionAside(events, solve, stands)) continue;
-    const pass = passed(solve);
-    if (pass === null) continue;
-    const forTask = byTask.get(solve.under.task) ?? new Map<string, PracticeRecord>();
-    byTask.set(solve.under.task, forTask);
-    const held = forTask.get(solve.under.harness) ?? { solves: [], passed: 0 };
-    held.solves.push(solve.id);
-    if (pass) held.passed += 1;
-    forTask.set(solve.under.harness, held);
-  }
-  return byTask;
-}
-
 export function hasPractice(
   bench: Pick<Bench, "tasks">,
   events: readonly LogEvent[],
   harness: string,
 ): boolean {
-  const records = recordsOf(events);
+  const { records } = practiceRecords(events);
   return bench.tasks.some(({ version }) => (records.get(version)?.get(harness)?.solves.length ?? 0) > 0);
 }
 
@@ -242,9 +220,9 @@ async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot,
     bench.faulty.add(task.version);
     lines.push("The task's own check could not run on this answer: the task leaves this session's practice.");
   }
-  if (rejected(ending) && request.referee !== undefined) {
+  if (rejected(ending) && request.auditor !== undefined) {
     try {
-      const finding = await request.referee(solve, task, kill);
+      const finding = await request.auditor(solve, task, kill);
       if (finding.ruling === "check-defect") {
         if (taskStates(read(request.log, TRACE_KINDS)).get(task.version) === "released") {
           append(request.log, "task.state", {
@@ -294,7 +272,7 @@ export function listedPractice(
 ): Listed[] {
   const states = taskStates(events);
   const verdicts = verdictsOf(events);
-  const records = recordsOf(events);
+  const { records } = practiceRecords(events);
   const againstFor = againstOf(events, contract);
   return tasks.map(({ version, task }) => {
     const kept = records.get(version)?.get(parent) ?? EMPTY_RECORD;
@@ -362,8 +340,8 @@ function itemDeltaText(
   const parts = codeItems.flatMap((item) => {
     const [oldVal, freshVal] = [meanFor(oldSolves, item), meanFor(freshSolves, item)];
     if (oldVal === null || freshVal === null) return [];
-    const gain = gainOver(UNIT_RULE, freshVal, oldVal);
-    return [`${item} ${Math.abs(gain) < GAP_FLOOR ? "tied" : gain > 0 ? "ahead" : "behind"}`];
+    const gain = objectiveScoreDelta(UNIT_RULE, freshVal, oldVal);
+    return [`${item} ${Math.abs(gain) < TIE_TOLERANCE ? "tied" : gain > 0 ? "ahead" : "behind"}`];
   });
   return parts.length === 0 ? "" : ` Items vs reference: ${parts.join(", ")}.`;
 }
@@ -512,22 +490,21 @@ function formatPracticeResults(
   const names = judged ? [] : [`${label} (${request.contract.objective?.quantity ?? ""})`];
   const name = () => names.shift() ?? label;
   const againstFor = againstOf(events, request.contract);
-  const stands = standsOf(events);
+  const stands = effectiveRulings(events);
   const solves = new Map(solvesIn(events).map((s) => [s.id, s]));
-  const folded = { records: recordsOf(events), verdicts: verdictsOf(events), solves };
+  const folded = { records: practiceRecords(events).records, verdicts: verdictsOf(events), solves };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
   const codeRule = codeObjective(request.contract.objective);
-  const rule = objectiveRuleOf(codeRule);
   const codeItems = (codeRule?.items ?? []).map(({ id }) => id);
   const { lineFor, summary } = pairedSummary(bench, folded, taskStates(events), {
     candidate: candidateDigest,
-    rule,
+    rule: codeRule,
     codeItems,
     under,
   });
   const said = flat.map(({ task, solve, ending, lines }, at) => {
-    const shown = rejectionAside(events, { id: solve, ending }, stands)
+    const shown = isExcludedRejection(events, { id: solve, ending }, stands)
       ? "rejection set aside"
       : endingText(ending);
     const against = againstFor(task.version);
@@ -536,25 +513,45 @@ function formatPracticeResults(
     const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves, solve)}${callsText(events, solve, programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
     const record =
       last.get(task.version) === at
-        ? [recordText(folded, task.version, roles, against, name), lineFor(task.version)]
+        ? [
+            recordText(folded, task.version, roles, against, name),
+            lineFor(task.version),
+            replicateDivergence(
+              (folded.records.get(task.version)?.get(ran.harness.digest)?.solves ?? []).flatMap((id) => {
+                const done = folded.solves.get(id);
+                const pass = done === undefined ? null : passed(done);
+                return pass === null ? [] : [{ passed: pass, files: folded.verdicts.get(id)?.files ?? [] }];
+              }),
+            ),
+          ]
             .filter((part) => part !== "")
             .join(" ")
         : "";
     return [header, ...(record === "" ? [] : [record]), ...lines].join("\n");
   });
-  const after = practiceLeft(bench, events);
-  return `${said.join("\n\n")}${summary === "" ? "" : `\n\n${summary}`}\n\n${
+  const budgetEvents =
+    request.cap === undefined && request.campaign === undefined ? events : read(request.log, CALL_KINDS);
+  const after = practiceLeft(bench, budgetEvents);
+  const shared = request.campaign !== undefined && budgetLeft(budgetEvents) !== null;
+  const exactTag =
+    candidateDigest === null
+      ? ""
+      : `${under === "reference" ? "Last practised harness" : "Harness"} ${candidateDigest.slice(0, 8)}: ${exactPracticeSummary(events, candidateDigest, bench.reference.harness.digest, bench.faulty)}.\n`;
+  return `${said.join("\n\n")}${summary === "" ? "" : `\n\n${summary}`}\n\n${exactTag}${
     after > 0
-      ? `${plural(after, "practice solve")} left.`
+      ? shared
+        ? `Up to ${plural(after, "practice solve")} left at current shared campaign budget.`
+        : `${plural(after, "practice solve")} left.`
       : "No practice solve is left: what you change from here on is measured without a solve having run it."
   }`;
 }
 
 export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
+  let inFlight = 0;
   return tool({
     name: "practice",
-    description: `Run practice tasks with harness/ (or \`under: "reference"\`) under measured solver and limits: ending, time/turns/tokens, tool/program counts, delivered files, solve id for read_trace, records, objective band vs author (level within ${percent(GAP_FLOOR)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}), and paired won/lost/tied against reference on tasks with at least 2 solves per arm (pairs with under 2 solves per arm are labeled weak evidence). Broken harnesses spend nothing.`,
+    description: `Run practice tasks with harness/ (or \`under: "reference"\`) under measured solver and limits: ending, time/turns/tokens, tool/program counts, delivered files, solve id for read_trace, records, objective band vs author (level within ${percent(TIE_TOLERANCE)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}), and paired won/lost/tied against reference on tasks with at least 2 solves per arm (pairs with under 2 solves per arm are labeled weak evidence). Broken harnesses spend nothing.`,
     parameters: Type.Object({
       tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(
@@ -566,53 +563,91 @@ export function practiceTool(bench: Bench): AgentTool {
     execute: async (args) => {
       choosePracticeTasks(bench, args.tasks);
       const under = args.under ?? "harness";
-      const ran = under === "reference" ? bench.reference : await snapshot(bench);
-      const candidateDigest =
-        under === "reference" ? (bench.opened?.harness.digest ?? null) : ran.harness.digest;
-      const run = bench.practising.then(async () => {
-        if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
-        if (bench.note !== null || bench.kill.aborted) throw new Error("The session has ended.");
-        const chosen = choosePracticeTasks(bench, args.tasks);
-        const failed = new AbortController();
-        const kill = AbortSignal.any([bench.kill, failed.signal]);
-        bench.spent += chosen.length;
-        let unstarted = 0;
-        const solved = await pooled(chosen, request.limits.concurrency, async (task) => {
-          if (bench.fatal !== null) return [];
-          try {
-            return [await practise(bench, task, ran, kill)];
-          } catch (error) {
-            if (error === kill.reason) {
-              unstarted += 1;
-              return [];
-            }
-            bench.fatal ??= asError(error);
-            failed.abort();
-            return [];
-          }
-        });
-        if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
-        if (unstarted > 0) {
-          bench.spent -= unstarted;
-          throw new Error("The session has ended.");
+      const queued = inFlight > 0;
+      inFlight += 1;
+      let immediate: HarnessSnapshot | null = null;
+      if (!queued && under !== "reference") {
+        try {
+          immediate = await snapshot(bench);
+        } catch (error) {
+          inFlight -= 1;
+          throw error;
         }
-        return formatPracticeResults(bench, ran, under, candidateDigest, solved.flat());
-      });
-      bench.practising = run.then(
+      }
+      let steerOnFinish = false;
+      const run = bench.practising
+        .then(async () => {
+          if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
+          if (bench.note !== null || bench.kill.aborted) throw new Error("The session has ended.");
+          const chosen = choosePracticeTasks(bench, args.tasks);
+          const ran = under === "reference" ? bench.reference : (immediate ?? (await snapshot(bench)));
+          const candidateDigest =
+            under === "reference" ? (bench.opened?.harness.digest ?? null) : ran.harness.digest;
+          const failed = new AbortController();
+          const kill = AbortSignal.any([bench.kill, failed.signal]);
+          bench.spent += chosen.length;
+          let [unstarted, budgetStopped, active] = [0, 0, 0];
+          const skip = (budget: boolean) => {
+            unstarted += 1;
+            if (budget) budgetStopped += 1;
+            return [];
+          };
+          const budgetOut = () =>
+            request.campaign !== undefined
+              ? solvesInFlight(request.log) === 0 && !affords(request.log, 1)
+              : request.cap !== undefined &&
+                billedParts(read(request.log, CALL_KINDS), request.id).session +
+                  request.cap.reserve * (active + 1) >
+                  request.cap.dollars;
+          const solved = await pooled(chosen, request.limits.concurrency, async (task) => {
+            if (bench.fatal !== null) return [];
+            if (kill.aborted || budgetStopped > 0 || budgetOut()) return skip(!kill.aborted);
+            active += 1;
+            try {
+              return [await practise(bench, task, ran, kill)];
+            } catch (error) {
+              if (error instanceof BudgetExhausted || error === kill.reason) {
+                return skip(error instanceof BudgetExhausted);
+              }
+              bench.fatal ??= asError(error);
+              failed.abort();
+              return [];
+            } finally {
+              active -= 1;
+            }
+          });
+          if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
+          const results = solved.flat();
+          if (unstarted > 0) bench.spent -= unstarted;
+          if (budgetStopped > 0) {
+            bench.halt.abort();
+            if (results.length === 0)
+              throw new Error("No practice solve could start: campaign budget exhausted.");
+            return `${formatPracticeResults(bench, ran, under, candidateDigest, results)}\n\nCampaign budget exhausted before ${plural(unstarted, "remaining practice solve")} could start.`;
+          }
+          if (unstarted > 0) throw new Error("The session has ended.");
+          return formatPracticeResults(bench, ran, under, candidateDigest, results);
+        })
+        .finally(() => {
+          inFlight -= 1;
+        });
+      const tail = run.then(
+        (late) => (steerOnFinish ? bench.steer(`Practice begun earlier has finished:\n${late}`) : undefined),
+        (error: unknown) =>
+          steerOnFinish ? bench.steer(`Practice begun earlier failed: ${errorMessage(error)}`) : undefined,
+      );
+      bench.practising = tail.then(
         () => undefined,
         () => undefined,
       );
       const seconds = request.practiceWaitSeconds ?? PRACTICE_WAIT_SECONDS;
       const cutoff = Promise.withResolvers<null>();
-      const timer = setTimeout(() => cutoff.resolve(null), seconds * 1000);
+      const timer = setTimeout(() => cutoff.resolve(null), seconds * SECOND_MS);
       const done = await Promise.race([run, cutoff.promise]).finally(() => clearTimeout(timer));
       if (done !== null) return text(done);
-      bench.practising = run.then(
-        (late) => bench.steer(`Practice begun earlier has finished:\n${late}`),
-        (error: unknown) => bench.steer(`Practice begun earlier failed: ${errorMessage(error)}`),
-      );
+      steerOnFinish = true;
       return text(
-        `Practice is still running after ${String(seconds)} s. Its results will arrive once it finishes, and a turn that calls no tool waits for them.`,
+        `Practice is still running after ${String(seconds)} s.${queued ? " Queued behind an in-flight batch." : ""} Continue independent work now, or end your turn with plain text (without bash sleep) to wait until its results arrive.`,
       );
     },
   });
@@ -705,7 +740,7 @@ export function traceTool(bench: Bench): AgentTool {
       }
       return text(
         [
-          `ending: ${rejectionAside(events, ran) ? "rejection set aside" : isString(ran.ending?.outcome) ? `${ran.ending.outcome}${isString(ran.ending.kind) ? ` (${ran.ending.kind})` : ""}` : "not recorded"}`,
+          `ending: ${isExcludedRejection(events, ran) ? "rejection set aside" : isString(ran.ending?.outcome) ? `${ran.ending.outcome}${isString(ran.ending.kind) ? ` (${ran.ending.kind})` : ""}` : "not recorded"}`,
           answer === undefined
             ? "no answer was submitted"
             : `submitted answer: ${capturedJsonStringify(answer)}`,
@@ -721,46 +756,46 @@ export function traceTool(bench: Bench): AgentTool {
   });
 }
 
-function rememberTold(told: Bench["told"], key: "broken" | "unread", value: string): boolean {
-  const seen = told.get(key) ?? new Set<string>();
+function rememberShown(shown: Bench["shown"], key: "broken" | "unread", value: string): boolean {
+  const seen = shown.get(key) ?? new Set<string>();
   if (seen.has(value)) return false;
   seen.add(value);
-  told.set(key, seen);
+  shown.set(key, seen);
   return true;
 }
 
 async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<string | null> {
-  const { told } = bench;
+  const { shown } = bench;
   const again = "or call finish again to end the session as it is";
   const now = await harnessNow(bench);
   if (!isString(now)) {
     const why = errorMessage(now);
-    if (!rememberTold(told, "broken", why)) return null;
+    if (!rememberShown(shown, "broken", why)) return null;
     const { unpractised, practised } = bench.modePrompts.broken;
     return `${why}. Left so, ${bench.opened === null ? unpractised : practised}. Mend it and call finish again, ${again}.`;
   }
   const unreadKey = `${now}@${bench.reference.harness.digest}`;
-  const unread = told.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
-  if (unread !== null) rememberTold(told, "unread", unreadKey);
+  const unread = shown.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
+  if (unread !== null) rememberShown(shown, "unread", unreadKey);
   return unread === null ? null : `${unread} Call finish again to end the conversation as it is.`;
 }
 
 export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
 
-export function endingWith(each: AgentTool, line: (id: string) => string): AgentTool {
+export function endingWith(each: AgentTool, line: (id: string) => string | Promise<string>): AgentTool {
   return {
     ...each,
     execute: async (args, api, context) => {
       try {
         const result = await each.execute(args, api, context);
         if (result.kind !== undefined || result.control?.terminate === true) return result;
-        const said = line(api.callId);
-        if (said === "") return result;
+        const note = await line(api.callId);
+        if (note === "") return result;
         const output = result.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
-        return { ...result, output: [...output, { type: "text", text: said }] };
+        return { ...result, output: [...output, { type: "text", text: note }] };
       } catch (error) {
-        const said = line(api.callId);
-        throw new Error(said === "" ? errorMessage(error) : `${errorMessage(error)}\n\n${said}`, {
+        const note = await line(api.callId);
+        throw new Error(note === "" ? errorMessage(error) : `${errorMessage(error)}\n\n${note}`, {
           cause: error,
         });
       }
@@ -787,11 +822,11 @@ export function finishTool(bench: Bench, unmeasured?: Unmeasured): AgentTool {
   });
 }
 
-export function walledTools(bench: Bench, wall: CommandSandbox, network: NetworkReach): AgentTool[] {
+export function sandboxedTools(bench: Bench, sandbox: CommandSandbox, network: NetworkReach): AgentTool[] {
   return [
-    ...codingTools(wall, CODING_TOOLS).map((each) =>
-      each.name === "bash" ? { ...each, description: `${each.description}${shellWalls(network)}` } : each,
+    ...codingTools(sandbox, CODING_TOOLS).map((each) =>
+      each.name === "bash" ? { ...each, description: `${each.description}${sandboxNotice(network)}` } : each,
     ),
-    checkTool(bench, wall),
+    checkTool(bench, sandbox),
   ];
 }

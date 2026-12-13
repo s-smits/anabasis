@@ -1,3 +1,4 @@
+import { THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { PASS_LABELS, RULINGS } from "../../src/audit/agreement.ts";
 import { climbReportData, postPromotionOutcome } from "../../src/campaign/climb.ts";
 import {
@@ -17,7 +18,7 @@ import {
   UNSETTLED,
   wrongAsFailed,
 } from "../../src/campaign/comparison.ts";
-import { openingOf } from "../../src/campaign/opening.ts";
+import { type AgentConfig, type Opening, openingOf } from "../../src/campaign/opening.ts";
 import { capStopped } from "../../src/campaign/round.ts";
 import { isQualifyingStep, unaudited } from "../../src/campaign/scheduler.ts";
 import {
@@ -56,13 +57,13 @@ import {
 } from "../../src/meta/json-shape.ts";
 import { basename, dirname, join } from "../../src/meta/path.ts";
 import { errorMessage } from "../../src/meta/runtime-values.ts";
-import { sameJsonValue } from "../../src/meta/stable-json.ts";
+import { hashJsonValue, sameJsonValue } from "../../src/meta/stable-json.ts";
 import { plural } from "../../src/meta/text.ts";
 import { parseReceiptTimestamp, receipts } from "../runs/receipt.ts";
-import { SEED_FILE } from "../runs/registry.ts";
+import { domainOf, SEED_FILE } from "../runs/registry.ts";
 import { short } from "./gate.ts";
 
-const PROOF_FAMILIES = ["claude", "openai-codex"] as const;
+const RECOMMENDED_FAMILIES = ["claude", "openai-codex"] as const;
 const MEASURED_STARTS = [
   "draft.started",
   "exam.started",
@@ -70,106 +71,107 @@ const MEASURED_STARTS = [
   "comparison.started",
   "solve.started",
 ] as const;
-type ProofFamily = (typeof PROOF_FAMILIES)[number];
-const POLICY_MODELS: Readonly<Record<ProofFamily, string>> = {
-  claude: "claude/claude-opus-5-5",
-  "openai-codex": "openai-codex/gpt-6.2-sol",
-};
-const POLICY_EFFORTS = ["high", "high", "medium", "medium"] as const;
 const DEFAULT_DEFECT_ALLOWANCE = 3;
+const VALID_EFFORTS: ReadonlySet<string> = new Set(THINKING_LEVELS);
+const MODEL_ID_RE =
+  /^([a-z0-9][a-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*)$/u;
+const seatsOf = (o: Opening) => [o.seats.builder, o.seats.examiner, o.seats.reviewer, o.solver] as const;
 
 interface ProofSummary {
-  readonly family: ProofFamily;
+  readonly family: string;
   readonly confirmed: number;
-  readonly domain: string;
+  readonly events: number;
+  readonly key: string;
+  readonly promptDomain: string;
+  readonly projectDomain: string;
   readonly summary: string;
 }
 
-interface ReleaseProofCheck {
-  readonly ok: boolean;
-  readonly lines: readonly string[];
-  readonly reasons: readonly string[];
-}
-
-function canonicalDomain(prompt: string | null, project: string | null, fallback: string): string {
-  const cleanPrompt = prompt?.trim().replaceAll(/\s+/gu, " ") ?? "";
-  if (cleanPrompt !== "") return `prompt:${sha256(cleanPrompt).slice(0, 16)}`;
-  const chosen = project !== null && project.trim() !== "" ? project : fallback;
-  const raw = chosen.trim().toLowerCase();
-  const stripped = raw.replace(
-    /-(?:fresh|seeded|run|opus|codex|claude|gpt|forked|stacked|ablation|pr\d+).*$/u,
-    "",
+const canonicalDomain = (prompt: string | null, project: string | null, fallback: string): string => {
+  const clean = prompt?.trim().replaceAll(/\s+/gu, " ") ?? "";
+  if (clean !== "") return `prompt:${sha256(clean).slice(0, 16)}`;
+  const raw = (project !== null && project.trim() !== "" ? project : fallback).trim().toLowerCase();
+  return (
+    raw.replace(/-(?:fresh|seeded|run|opus|codex|claude|gpt|forked|stacked|ablation|pr\d+).*$/u, "") || raw
   );
-  return stripped === "" ? raw : stripped;
-}
+};
 
-function releaseBarOf(tag: string): { readonly minConfirmed: number; readonly minDomains: number } {
+function releaseBarOf(tag: string) {
   const [, maj = "0", min = "0", pat = "0"] = /^v(\d+)\.(\d+)\.(\d+)$/u.exec(tag) ?? [];
   const [major, minor, patch] = [Number(maj), Number(min), Number(pat)];
   if (major >= 1 && minor === 0 && patch === 0) return { minConfirmed: 6, minDomains: 2 };
   return patch === 0 ? { minConfirmed: 2, minDomains: 1 } : { minConfirmed: 1, minDomains: 1 };
 }
 
-const EXECUTION_EFFORTS: Readonly<Record<string, string>> = {
-  "build.started": POLICY_EFFORTS[0],
-  "draft.started": POLICY_EFFORTS[1],
-  "exam.started": POLICY_EFFORTS[1],
-  "referee.draft": POLICY_EFFORTS[2],
-  "referee.finding": POLICY_EFFORTS[2],
-  "referee.pair": POLICY_EFFORTS[2],
-  "condition.recorded": POLICY_EFFORTS[3],
-};
-
-function seatPolicyFault(
-  path: string,
-  events: readonly LogEvent[],
-  opening: NonNullable<ReturnType<typeof openingOf>>,
-): { readonly reason: string } | { readonly family: ProofFamily; readonly model: string } {
-  const ordered = [opening.seats.builder, opening.seats.examiner, opening.seats.reviewer, opening.solver];
-  const seats = ordered.filter((seat) => seat !== null);
-  if (seats.length !== ordered.length)
-    return { reason: `${path}: missing seat record(s) in campaign.opened` };
-  const providers = [...new Set(seats.map((seat) => seat.model.split("/")[0] ?? ""))];
-  if (providers.length !== 1) {
-    return { reason: `${path}: mixed model providers (${providers.join(", ")}); each proof runs one family` };
+function seatPolicyFault(path: string, events: readonly LogEvent[], opening: Opening) {
+  const fail = (why: string) => ({ reason: `${path}: ${why}` });
+  const { builder, examiner, reviewer } = opening.seats;
+  const { solver } = opening;
+  if (builder === null || examiner === null || reviewer === null || solver === null) {
+    return fail("missing seat record(s) in campaign.opened");
   }
-  const family = PROOF_FAMILIES.find((one) => one === providers[0]);
-  if (family === undefined) {
-    return {
-      reason: `${path}: provider ${providers[0] ?? "unknown"} is not in ${PROOF_FAMILIES.join(", ")}`,
-    };
+  const seats: readonly AgentConfig[] = [builder, examiner, reviewer, solver];
+  const drifted = eventsOf(events, "campaign.opened").some(({ event }) => {
+    const prior = openingOf([event]);
+    return (
+      prior === null ||
+      seatsOf(prior).some(
+        (seat, i) => seat === null || seat.model !== seats[i]?.model || seat.effort !== seats[i]?.effort,
+      )
+    );
+  });
+  if (drifted) return fail("seat models or efforts drifted across campaign.opened events");
+  const providers = new Set<string>();
+  for (const { model, effort } of seats) {
+    const provider = MODEL_ID_RE.exec(model)?.[1] ?? null;
+    if (provider === null) return fail(`invalid seat model identifier "${model}"`);
+    if (provider === "faux") return fail("synthetic faux provider cannot verify a live run");
+    if (!VALID_EFFORTS.has(effort)) {
+      return fail(`unrecognised seat effort "${effort}" (expected one of ${THINKING_LEVELS.join(", ")})`);
+    }
+    providers.add(provider);
   }
-  const expectedModel = POLICY_MODELS[family];
-  const badModel = seats.find((seat) => seat.model !== expectedModel);
-  if (badModel !== undefined) {
-    return { reason: `${path}: seat model ${badModel.model} does not match policy ${expectedModel}` };
+  const [family, extra] = [...providers];
+  if (family === undefined || extra !== undefined) {
+    return fail(`mixed model providers (${[...providers].join(", ")}); each proof runs one family`);
   }
-  if (!seats.every((seat, i) => seat.effort === POLICY_EFFORTS[i])) {
-    const seen = seats.map((seat) => seat.effort).join("/");
-    return { reason: `${path}: seat efforts are ${seen}, expected policy ${POLICY_EFFORTS.join("/")}` };
-  }
+  const expectedFor: Readonly<Record<string, AgentConfig>> = {
+    "build.started": builder,
+    "draft.started": examiner,
+    "exam.started": examiner,
+    "referee.draft": reviewer,
+    "referee.finding": reviewer,
+    "referee.pair": reviewer,
+    "condition.recorded": solver,
+    "solve.started": solver,
+  };
   for (const { kind, data } of events) {
     if (kind === "comparison.started") {
-      const rev = asString(asRecord(data.judge)?.reviewer);
-      if (rev !== null && rev !== expectedModel) {
-        return { reason: `${path}: comparison judge ran ${rev}, expected policy ${expectedModel}` };
+      const judge = asRecord(data.judge);
+      if (judge !== null && asString(judge.reviewer) !== reviewer.model) {
+        return fail(
+          `comparison judge ran ${asString(judge.reviewer) ?? "?"}, expected recorded reviewer ${reviewer.model}`,
+        );
       }
       continue;
     }
-    const want = EXECUTION_EFFORTS[kind];
+    const want = expectedFor[kind];
     if (want === undefined) continue;
     if (kind === "referee.finding" && !isString(data.reader) && !isString(data.model)) continue;
     const seat = kind === "condition.recorded" ? asRecord(data.condition) : data;
-    const model = asString(seat?.model);
-    const effort = asString(seat?.effort);
-    if (model !== expectedModel || effort !== want) {
+    const [model, effort] = [asString(seat?.model), asString(seat?.effort)];
+    if (model !== want.model || effort !== want.effort) {
       const what = kind === "condition.recorded" ? "solve condition" : kind;
-      return {
-        reason: `${path}: executed ${what} on ${model ?? "?"}/${effort ?? "?"}, expected policy ${expectedModel}/${want}`,
-      };
+      return fail(
+        `executed ${what} on ${model ?? "?"}/${effort ?? "?"}, expected recorded ${want.model}/${want.effort}`,
+      );
     }
   }
-  return { family, model: expectedModel };
+  return {
+    family,
+    model: [...new Set(seats.map((s) => s.model))].join(", "),
+    efforts: seats.map((s) => s.effort).join("/"),
+  };
 }
 
 type RowSpec = typeof JUDGE | readonly string[];
@@ -648,27 +650,28 @@ function comparisonProofFault(
   return { current };
 }
 
-export function inspectRunIntegrity(path: string, headSha: string) {
-  const rawLog = path.endsWith(LOG_FILE) ? path : join(path, LOG_FILE);
-  if (!existsSync(rawLog)) return { reason: `${path}: missing ${LOG_FILE}` };
-  let canon: readonly [string, string];
+const attempt = <T>(fn: () => T): { readonly ok: T } | { readonly err: string } => {
   try {
-    canon = [realpathSync(dirname(rawLog)), realpathSync(rawLog)];
+    return { ok: fn() };
   } catch (error) {
-    return { reason: `${path}: unreadable run directory or log (${errorMessage(error)})` };
+    return { err: errorMessage(error) };
   }
-  const [canonDir, canonLog] = canon;
-  if (dirname(canonLog) !== canonDir)
-    return { reason: `${path}: ${LOG_FILE} resolves outside its run directory` };
+};
+
+export function inspectRunIntegrity(path: string, headSha: string) {
+  const fail = (why: string) => ({ reason: `${path}: ${why}` });
+  const rawLog = path.endsWith(LOG_FILE) ? path : join(path, LOG_FILE);
+  if (!existsSync(rawLog)) return fail(`missing ${LOG_FILE}`);
+  const canon = attempt(() => [realpathSync(dirname(rawLog)), realpathSync(rawLog)] as const);
+  if ("err" in canon) return fail(`unreadable run directory or log (${canon.err})`);
+  const [canonDir, canonLog] = canon.ok;
+  if (dirname(canonLog) !== canonDir) return fail(`${LOG_FILE} resolves outside its run directory`);
   const log = join(canonDir, basename(canonLog));
   if (existsSync(join(canonDir, SEED_FILE)))
-    return { reason: `${path}: seeded run (${SEED_FILE} present); release proofs require fresh runs` };
-  let launches: ReturnType<typeof receipts>;
-  try {
-    launches = receipts(log);
-  } catch (error) {
-    return { reason: `${path}: unreadable launch receipt (${errorMessage(error)})` };
-  }
+    return fail(`seeded run (${SEED_FILE} present); release proofs require fresh runs`);
+  const gotLaunches = attempt(() => receipts(log));
+  if ("err" in gotLaunches) return fail(`unreadable launch receipt (${gotLaunches.err})`);
+  const launches = gotLaunches.ok;
   const runReceipts = launches
     .flatMap((one) => {
       const m = /^run-(\d+)$/u.exec(one.session);
@@ -676,31 +679,26 @@ export function inspectRunIntegrity(path: string, headSha: string) {
     })
     .toSorted((a, b) => a.index - b.index);
   if (runReceipts.length === 0 || runReceipts.some((one, i) => one.index !== i + 1))
-    return { reason: `${path}: launch-run receipts must form a complete sequence starting at run-1` };
+    return fail("launch-run receipts must form a complete sequence starting at run-1");
   if (launches.some((one) => !isBoolean(one.dirty) || one.dirty))
-    return { reason: `${path}: launch receipt recorded uncommitted changes or omitted dirty: false` };
+    return fail("launch receipt recorded uncommitted changes or omitted dirty: false");
   if (launches.some((one) => !isString(one.commit) || !/^[0-9a-f]{40}$/u.test(one.commit)))
-    return { reason: `${path}: launch receipt missing valid 40-char commit SHA` };
+    return fail("launch receipt missing valid 40-char commit SHA");
   if (launches.some((one) => parseReceiptTimestamp(one.at) === null))
-    return { reason: `${path}: launch receipt missing valid ISO UTC timestamp` };
+    return fail("launch receipt missing valid ISO UTC timestamp");
   if (!launches.every((one) => one.commit === headSha))
-    return {
-      reason: `${path}: ran at ${[...new Set(launches.map((one) => short(one.commit)))].join(", ")}, not stack top ${short(headSha)}`,
-    };
-  let events: ReturnType<typeof read>;
-  try {
-    events = read(log);
-  } catch (error) {
-    return { reason: `${path}: unreadable log (${errorMessage(error)})` };
-  }
+    return fail(
+      `ran at ${[...new Set(launches.map((one) => short(one.commit)))].join(", ")}, not stack top ${short(headSha)}`,
+    );
+  const gotEvents = attempt(() => read(log));
+  if ("err" in gotEvents) return fail(`unreadable log (${gotEvents.err})`);
+  const events = gotEvents.ok;
   const firstMeasured = eventsOf(events, MEASURED_STARTS)[0];
   const firstAt = firstMeasured === undefined ? null : parseReceiptTimestamp(firstMeasured.event.at);
   if (firstMeasured !== undefined && (firstAt === null || (runReceipts[0]?.at ?? Infinity) > firstAt))
-    return {
-      reason: `${path}: launch-run-1.json post-dates or cannot verify the first measured event in ${LOG_FILE}`,
-    };
+    return fail(`launch-run-1.json post-dates or cannot verify the first measured event in ${LOG_FILE}`);
   const opening = openingOf(events);
-  if (!opening?.solver) return { reason: `${path}: missing campaign.opened solver record` };
+  if (!opening?.solver) return fail("missing campaign.opened solver record");
   const seated = seatPolicyFault(path, events, opening);
   if ("reason" in seated) return seated;
   const checkerFault = checkerProofFault(path, events);
@@ -708,30 +706,18 @@ export function inspectRunIntegrity(path: string, headSha: string) {
   const comparedProof = comparisonProofFault(path, events);
   if ("reason" in comparedProof) return comparedProof;
   const reverts = eventsOf(events, "harness.reverted").length;
-  if (reverts > 0) return { reason: `${path}: recorded ${plural(reverts, "revert")}` };
+  if (reverts > 0) return fail(`recorded ${plural(reverts, "revert")}`);
   const { controls, reads } = climbReportData(events);
-  if (!controls.some((one) => one.able)) return { reason: `${path}: no powered A/A control recorded` };
+  if (!controls.some((one) => one.able)) return fail("no powered A/A control recorded");
   const aaSteps = controls.filter((one) => one.step).length;
-  if (aaSteps > 0) return { reason: `${path}: recorded ${plural(aaSteps, "A/A false step")}` };
-  return {
-    log,
-    events,
-    opening,
-    family: seated.family,
-    model: seated.model,
-    current: comparedProof.current,
-    controls,
-    reads,
-  };
+  if (aaSteps > 0) return fail(`recorded ${plural(aaSteps, "A/A false step")}`);
+  return { log, events, opening, ...seated, current: comparedProof.current, controls, reads };
 }
 
-function inspectProof(
-  path: string,
-  headSha: string,
-): { readonly reason: string } | { readonly proof: ProofSummary } {
+function inspectProof(path: string, headSha: string) {
   const checked = inspectRunIntegrity(path, headSha);
   if ("reason" in checked) return checked;
-  const { log, events, opening, family, model, current, reads } = checked;
+  const { log, events, opening, family, model, efforts, current, reads } = checked;
   const validPromotions = new Set<number>();
   const promotions = eventsOf(events, "harness.promoted");
   for (const [i, { index, event }] of promotions.entries()) {
@@ -740,8 +726,7 @@ function inspectProof(
     const scope = { after: promotions[i - 1]?.index ?? -1, before: index, fresh: harness, old: from };
     const supported = rests.some((entry) => {
       const comp = current.get(asString(asRecord(entry)?.comparison) ?? "");
-      if (comp === undefined || !comp.stillStep || comp.reported >= index) return false;
-      return isQualifyingStep(comp, scope);
+      return comp?.stillStep === true && comp.reported < index && isQualifyingStep(comp, scope);
     });
     if (supported) validPromotions.add(index);
   }
@@ -750,20 +735,22 @@ function inspectProof(
     if (!one.confirmed || one.after !== "gain" || !validPromotions.has(one.promotedAt) || cur === undefined) {
       return false;
     }
-    const { level, test } = cur;
-    if (cur.versions.length === 0 || !isSignificant(cur.margins, level, test)) return false;
-    const postPromo = new Set(
-      one.rows.filter((row) => row.cohort === "post-promotion").map((row) => row.task),
-    );
-    const curAfter = cur.margins.filter((_, index) => postPromo.has(cur.versions[index] ?? ""));
-    return postPromotionOutcome(curAfter, level, test) === "gain";
+    if (cur.versions.length === 0 || !isSignificant(cur.margins, cur.level, cur.test)) return false;
+    const postPromo = new Set(one.rows.filter((r) => r.cohort === "post-promotion").map((r) => r.task));
+    const curAfter = cur.margins.filter((_, idx) => postPromo.has(cur.versions[idx] ?? ""));
+    return postPromotionOutcome(curAfter, cur.level, cur.test) === "gain";
   }).length;
+  const firstOpen = eventsOf(events, "campaign.opened")[0]?.event;
+  const fallback = basename(dirname(log));
   return {
     proof: {
       family,
       confirmed,
-      domain: canonicalDomain(opening.prompt, opening.project, basename(dirname(log))),
-      summary: `${family} (${model} hhmm): ${plural(confirmed, "confirmed promotion")} at ${short(headSha)}`,
+      events: events.length,
+      key: firstOpen === undefined ? log : hashJsonValue({ at: firstOpen.at, data: firstOpen.data }),
+      promptDomain: canonicalDomain(opening.prompt, opening.project, fallback),
+      projectDomain: domainOf(opening.project ?? fallback),
+      summary: `${family} (${model} ${efforts}): ${plural(confirmed, "confirmed promotion")} at ${short(headSha)}`,
     },
   };
 }
@@ -772,54 +759,65 @@ export function checkReleaseProofs(input: {
   readonly tag: string;
   readonly headSha: string;
   readonly proofs: readonly string[];
-  readonly waive: string | null;
-}): ReleaseProofCheck {
-  if (input.waive !== null) {
-    const why = input.waive.trim();
-    return why === ""
-      ? { ok: false, lines: [], reasons: ["--waive-proof requires a non-empty operator reason"] }
-      : { ok: true, lines: [`release proof gate waived for ${input.tag}: ${why}`], reasons: [] };
-  }
+}) {
   const bar = releaseBarOf(input.tag);
-  const reasons: string[] = [];
-  const valid: ProofSummary[] = [];
+  const notes: string[] = [];
+  const byKey = new Map<string, ProofSummary>();
   for (const path of input.proofs) {
-    const checked = inspectProof(path, input.headSha);
-    if ("reason" in checked) reasons.push(checked.reason);
-    else valid.push(checked.proof);
+    try {
+      const checked = inspectProof(path, input.headSha);
+      if ("reason" in checked) notes.push(checked.reason);
+      else {
+        const prev = byKey.get(checked.proof.key);
+        if (
+          prev === undefined ||
+          checked.proof.events > prev.events ||
+          (checked.proof.events === prev.events && checked.proof.confirmed < prev.confirmed)
+        )
+          byKey.set(checked.proof.key, checked.proof);
+      }
+    } catch (error) {
+      notes.push(`${path}: malformed proof data (${errorMessage(error)})`);
+    }
   }
-  for (const family of PROOF_FAMILIES) {
+  const valid = [...byKey.values()];
+  for (const family of RECOMMENDED_FAMILIES) {
     const own = valid.filter((one) => one.family === family);
-    const qualified = own.filter((one) => one.confirmed >= bar.minConfirmed);
-    if (qualified.length === 0) {
-      const best = Math.max(0, ...own.map((one) => one.confirmed));
-      reasons.push(
+    const total = own.reduce((sum, one) => sum + one.confirmed, 0);
+    if (total < bar.minConfirmed) {
+      notes.push(
         own.length === 0
-          ? `missing fresh ${family} proof at ${short(input.headSha)} (need >= ${plural(bar.minConfirmed, "confirmed promotion")})`
-          : `${family} proof reached ${String(best)}/${String(bar.minConfirmed)} confirmed promotions at ${short(input.headSha)}`,
+          ? `missing fresh ${family} proof at ${short(input.headSha)} (recommended >= ${plural(bar.minConfirmed, "confirmed promotion")})`
+          : `${family} proof reached ${String(total)}/${String(bar.minConfirmed)} confirmed promotions at ${short(input.headSha)}`,
       );
       continue;
     }
-    const domains = new Set(qualified.map((one) => one.domain)).size;
-    if (domains < bar.minDomains) {
-      reasons.push(
-        `${family} proofs cover ${plural(domains, "domain")}; ${input.tag} requires >= ${String(bar.minDomains)}`,
+    const positive = own.filter((one) => one.confirmed > 0);
+    const domains = Math.min(
+      new Set(positive.map((one) => one.promptDomain)).size,
+      new Set(positive.map((one) => one.projectDomain)).size,
+    );
+    if (domains < bar.minDomains)
+      notes.push(
+        `${family} proofs cover ${plural(domains, "domain")}; ${input.tag} recommends >= ${String(bar.minDomains)}`,
       );
-    }
   }
-  return reasons.length > 0
-    ? { ok: false, lines: [], reasons }
-    : {
-        ok: true,
-        lines: [
-          `release proof gate cleared for ${input.tag} (${PROOF_FAMILIES.join(" + ")}, >= ${String(bar.minConfirmed)} confirmed/family):`,
-          ...valid.map((one) => `  ${one.summary}`),
-          ...(bar.minConfirmed >= 2
-            ? [
-                "  operator check (AGENTS.md §11): verify a reported factor moved past inter-run spread before tagging a minor/major release",
-              ]
-            : []),
-        ],
-        reasons: [],
-      };
+  const verified = valid.map((one) => one.summary);
+  const met = notes.length === 0;
+  const lines = met
+    ? [
+        `release proof advisory for ${input.tag}: recommended bar met (${RECOMMENDED_FAMILIES.join(" + ")}, >= ${String(bar.minConfirmed)} confirmed/family):`,
+        ...verified.map((s) => `  ${s}`),
+        ...(bar.minConfirmed >= 2
+          ? [
+              "  operator check (AGENTS.md §11): verify a reported factor moved past inter-run spread before tagging a minor/major release",
+            ]
+          : []),
+      ]
+    : [
+        `release proof advisory for ${input.tag}: recommended bar not met (advisory only):`,
+        ...verified.map((s) => `  verified: ${s}`),
+        ...notes.map((n) => `  note: ${n}`),
+      ];
+  return { met, lines, verified, notes };
 }

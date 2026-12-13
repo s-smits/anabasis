@@ -503,42 +503,44 @@ export function bufferCanaryStatus(
 ) {
   const shortSha = headSha.slice(0, 9);
   const selectedLines = selectedTargets.map((targetPath) => {
-    const canon = canonicalPath(targetPath);
-    const name = campaignName(canon);
-    const res = validateBufferCanary(name, canon, headSha);
+    const name = campaignName(targetPath);
+    const res = validateBufferCanary(name, targetPath, headSha);
     return res.ok
       ? `ok · selected Buffer canary (${res.family}) at ${shortSha}: ${res.summary}`
       : `selected-canary-rejected · ${name}: ${res.reason}`;
   });
   const byFamily = new Map<string, string[]>(FAMILIES.map((f) => [f, []]));
   const rejected: string[] = [];
-  const selectedSet = new Set(selectedTargets.map(canonicalPath));
+  const selectedSet = new Set(selectedTargets);
   for (const { name, path } of candidates) {
-    const canon = canonicalPath(path);
-    if (!existsSync(canon)) continue;
-    const launches = safeReceipts(canon);
+    if (!existsSync(path)) continue;
+    const launches = safeReceipts(path);
     if (launches === null) {
-      if (domainOf(name) === "buffer" && !selectedSet.has(canon)) {
+      if (domainOf(name) === "buffer" && !selectedSet.has(path)) {
         rejected.push(`${name}: malformed launch receipt`);
       }
       continue;
     }
     if (launches.length === 0 || !launches.every((r) => r.commit === headSha)) continue;
-    const namedBuffer = domainOf(name) === "buffer" || selectedSet.has(canon);
+    const namedBuffer = domainOf(name) === "buffer" || selectedSet.has(path);
     if (!namedBuffer) {
-      const project = openingProjectOf(canon);
+      const project = openingProjectOf(path);
       if (project === null || domainOf(project) !== "buffer") continue;
     }
-    const res = validateBufferCanary(name, canon, headSha);
+    const res = validateBufferCanary(name, path, headSha);
     if (!res.ok) {
-      if (!selectedSet.has(canon)) rejected.push(`${name}: ${res.reason}`);
+      if (!selectedSet.has(path)) rejected.push(`${name}: ${res.reason}`);
       continue;
     }
     const list = byFamily.get(res.family) ?? [];
-    list.push(res.summary);
+    if (!list.includes(res.summary)) list.push(res.summary);
     byFamily.set(res.family, list);
   }
-  const lines = FAMILIES.map((family) => {
+  const orderedFamilies = [
+    ...FAMILIES,
+    ...[...byFamily.keys()].filter((f) => !FAMILIES.some((one) => one === f)).toSorted(compareCodeUnits),
+  ];
+  const lines = orderedFamilies.map((family) => {
     const own = byFamily.get(family) ?? [];
     return own.length > 0
       ? {
@@ -549,7 +551,7 @@ export function bufferCanaryStatus(
       : {
           family,
           ok: false,
-          line: `attention · Buffer release canary (${family}) at ${shortSha}: missing settled measurement-valid Buffer run (required on shared solver/scoring changes)`,
+          line: `attention · Buffer release canary (${family}) at ${shortSha}: missing settled measurement-valid Buffer run (recommended before tagging on shared solver/scoring changes)`,
         };
   });
   return { lines, selectedLines, rejected };

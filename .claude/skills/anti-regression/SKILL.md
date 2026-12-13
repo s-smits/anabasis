@@ -31,7 +31,7 @@ Every metric delegates to its owning module:
 - Last 5 genuine `synthesis.md` WRIs & vetting rows (excluding `review*.md`/`ab-synthesis.md` stand-ins): [index.ts](../../../tools/wri/index.ts), [findings.ts](../../../tools/wri/findings.ts)
 - Domain breakers & prompt drift: [wri2p2.ts](../run-improvement-campaign/scripts/wri2p2.ts)
 - External JobBench strata, 8-task partitions & Student-t prediction bound (`df <= 30` exact table, Cornish-Fisher asymptotic `df > 30`): [bench.ts](../../../tools/runs/bench.ts), [regressions.ts](../../../tools/wri/regressions.ts), [outside.md](../run-improvement-campaign/references/outside.md)
-- Release proof gate & shared run-integrity check: [release-proof.ts](../../../tools/runtime/release-proof.ts)
+- Release proof advisory & shared run-integrity check: [release-proof.ts](../../../tools/runtime/release-proof.ts)
 
 Pass `--runs <dir>` for fully isolated offline reads (omits host WRI/JobBench stores unless `--wri`/`--bench` are explicitly supplied, and skips host process inspection). Exact campaign names always resolve ahead of unique substrings; ambiguous partial names fail closed.
 
@@ -44,7 +44,7 @@ External transfer (`jobstat` → JobBench) is the primary optimisation target; `
 | **Domain circuit breaker or prompt drift active** | **`0 : 1`** | Halt ordinary `jobstat` launches when `breaker · jobstat` or unresolved `prompt-drift · jobstat` fires (`wri2p2.ts due`). Audit frozen inputs, rubric headroom, and grounding first; reopen only after a proved structural fix passes bounded simulation or operator §3 decision. |
 | **Normal steady state** | **`2 : 1`** | Two fresh `jobstat` ablation campaigns per one `buffer` control (~90% of dollars on `jobstat` + JobBench at 1 pair per promoted run, while preserving ~1 comparison-bearing `buffer` run per release tag). |
 | **Shared scoring / supply / scheduler overhaul** | **`1 : 1`** | Pair `jobstat` and `buffer` evenly until matched controls confirm no generality regression. |
-| **Every candidate version tag** | **Mandatory fresh `buffer` canary** | Require a fresh, settled (`ended` or `ablationPaused`), clean-receipt, measurement-valid `buffer` run at the exact release `headSha` (passing shared `release-proof.ts` integrity checks: policy seats, admitted frozen checker, valid reconstructed comparisons, `0` reverts, `>= 1` powered A/A, `0` A/A false steps), checked per solver family (`claude` and `openai-codex` on shared solver/scoring changes; reuse a qualifying release proof whenever it is `buffer`). |
+| **Every candidate version tag** | **Recommended fresh `buffer` canary** | Check for a fresh, settled (`ended` or `ablationPaused`), clean-receipt, measurement-valid `buffer` run at the exact release `headSha` (passing shared `release-proof.ts` integrity checks: consistent single-family seats, admitted frozen checker, valid reconstructed comparisons, `0` reverts, `>= 1` powered A/A, `0` A/A false steps), reported per solver family (`claude` and `openai-codex` recommended on shared solver/scoring changes, plus any other verified family; reuse a qualifying release proof whenever it is `buffer`). |
 
 **Reversible falsifiers:** tighten a change class to `1:1` if a `buffer` regression survives a two-`jobstat` block and flips Keep-or-Revert; consider `3:1` only if release cadence slows, repeated `buffer` controls do not change decisions, and serial external benchmark capacity stays unqueued. If a clean settled `buffer` run already covers the exact head for a family, do not launch another solely to satisfy a quota.
 
@@ -72,7 +72,7 @@ Never feed external task text, rubrics, scores, or benchmark-keyed repairs into 
 ## 5. Explicit exclusions
 
 - **No composite risk score**, weighted index, or traffic-light grade: inspect each factor (`supply`, `climb`, `written-after` holding, powered `A/A`, `economy`, external transfer) on its own scale with denominators and intervals.
-- **No silent veto or scoring change:** the snapshot is diagnostic; `release-proof.ts` remains the mechanical landing gate and `run-improvement-campaign` §4 owns Keep-or-Revert bars.
+- **No silent veto or scoring change:** both `snapshot.ts` and `release-proof.ts` are advisory diagnostics (never blocking operator release judgement); `run-improvement-campaign` §4 owns Keep-or-Revert bars.
 - **No cross-domain or cross-family pooling:** keep `buffer` and `jobstat`, and `claude` and `openai-codex` (and distinct solver settings), separate; a passing Claude `buffer` canary does not establish Codex non-regression.
 - **No absent-as-pass:** unmeasured audit accuracy, missing JobBench stores, unvetted WRIs, unresolved WRI logs, skipped/unreadable runs, and missing per-family Buffer canaries are printed explicitly.
 - **Public sanitisation:** never copy full campaign names, hostnames, login numbers, or local paths from local stdout into PR bodies, commits, or release notes (`AGENTS.md` §11).

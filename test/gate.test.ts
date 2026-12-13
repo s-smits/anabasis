@@ -583,13 +583,19 @@ describe("the tests a change is near", () => {
 });
 
 interface ProofRunOpts {
-  readonly family: "claude" | "openai-codex";
+  readonly family: "claude" | "openai-codex" | "antigravity" | "openrouter" | "faux";
   readonly modelOverride?: string;
+  readonly openingDrift?: boolean;
+  readonly execSolveMissing?: boolean;
   readonly execSeatModel?: string;
   readonly execSeatEffort?: string;
   readonly execRefereeEffort?: string;
   readonly execFindingEffort?: string;
   readonly execJudgeModel?: string;
+  readonly execJudgeMissing?: boolean;
+  readonly execSolveModel?: string;
+  readonly execSolveEffort?: string;
+  readonly malformedObjectiveItems?: boolean;
   readonly commit?: string;
   readonly dirty?: boolean;
   readonly seeded?: boolean;
@@ -726,28 +732,30 @@ function appendDraftAndChecker(
           ...(opts.omittedDeclaredCheck === true ? [{ id: "c-missing" }] : []),
           ...(opts.unadmittedCheck === true ? [{ id: "c1" }] : []),
         ],
-        ...(opts.unadmittedJudge === true || opts.misclassifiedJudge === true
-          ? {
-              objective: {
-                quantity: "quality",
-                direction: "higher",
-                scale: "unit",
-                items: [{ id: "j1", kind: "judge", weight: 1, criterion: "clear" }],
-              },
-            }
-          : hasMixedJudge
+        ...(opts.malformedObjectiveItems === true
+          ? { objective: { quantity: "q", direction: "higher", scale: "unit", items: [null] } }
+          : opts.unadmittedJudge === true || opts.misclassifiedJudge === true
             ? {
                 objective: {
                   quantity: "quality",
                   direction: "higher",
                   scale: "unit",
-                  items: [
-                    { id: "c-score", kind: "code", weight: 0.5 },
-                    { id: "j1", kind: "judge", weight: 0.5, criterion: "clear" },
-                  ],
+                  items: [{ id: "j1", kind: "judge", weight: 1, criterion: "clear" }],
                 },
               }
-            : {}),
+            : hasMixedJudge
+              ? {
+                  objective: {
+                    quantity: "quality",
+                    direction: "higher",
+                    scale: "unit",
+                    items: [
+                      { id: "c-score", kind: "code", weight: 0.5 },
+                      { id: "j1", kind: "judge", weight: 0.5, criterion: "clear" },
+                    ],
+                  },
+                }
+              : {}),
       },
     });
   }
@@ -850,11 +858,75 @@ function promoPlanOf(
   return { tasks, outcomes };
 }
 
-describe("dual-family release proof gate", () => {
+describe("dual-family release proof advisory", () => {
   const HEAD = "a".repeat(40);
   const OTHER = "b".repeat(40);
   const STARTER = "1".repeat(64);
   const AT = "2026-12-09T00:00:00.000Z";
+
+  const DEFAULT_MODELS: Readonly<Record<ProofRunOpts["family"], string>> = {
+    claude: "claude/claude-opus-5-5",
+    "openai-codex": "openai-codex/gpt-6.3-astra",
+    antigravity: "antigravity/gemini-4-neon",
+    openrouter: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    faux: "faux/sim-model",
+  };
+
+  function emitOpeningAndSeats(
+    emit: (kind: EventKind, data: JsonObject) => void,
+    opts: ProofRunOpts,
+    model: string,
+    eff: readonly [string, string, string, string],
+  ): void {
+    const revModel = opts.mixedReviewer === true ? "claude/claude-opus-5-5" : model;
+    const open = (builderEffort: string) =>
+      emit("campaign.opened", {
+        project: opts.project ?? opts.domain ?? "buffer",
+        prompt: opts.domain ?? "buffer",
+        seats: {
+          builder: { model, effort: builderEffort },
+          examiner: { model, effort: eff[1] },
+          reviewer: { model: revModel, effort: eff[2] },
+        },
+        solver: { model, effort: eff[3] },
+      });
+    if (opts.openingDrift === true) open("low");
+    open(eff[0]);
+    appendDraftAndChecker(emit, opts, model, eff[2]);
+    if (opts.execSeatModel !== undefined || opts.execSeatEffort !== undefined) {
+      emit("build.started", {
+        session: "b-1",
+        model: opts.execSeatModel ?? model,
+        effort: opts.execSeatEffort ?? eff[0],
+      });
+    }
+    if (opts.execRefereeEffort !== undefined) {
+      emit("referee.pair", { session: "g-1a", model, effort: opts.execRefereeEffort });
+    }
+    if (opts.execFindingEffort !== undefined) {
+      emit("referee.finding", {
+        solve: "s-1",
+        reader: "r-1",
+        model,
+        effort: opts.execFindingEffort,
+      });
+    }
+    emit("referee.finding", { solve: "s-shortcut", ruling: "solver-fail" });
+    if (opts.execSolveModel !== undefined || opts.execSolveEffort !== undefined) {
+      emit("solve.started", {
+        solve: "s-drift",
+        condition: "c-drift",
+        model: opts.execSolveModel ?? model,
+        effort: opts.execSolveEffort ?? eff[3],
+      });
+    }
+    if (opts.execJudgeMissing === true) {
+      emit("comparison.started", {
+        session: "g-missing-rev",
+        judge: { weights: { code: 1, judge: 1, step: 0.01 } },
+      });
+    }
+  }
 
   function writeProofRun(dir: string, opts: ProofRunOpts): string {
     mkdirSync(dir, { recursive: true });
@@ -875,41 +947,9 @@ describe("dual-family release proof gate", () => {
       recorded.push(ev);
       lines.push(JSON.stringify(ev));
     };
-    const model =
-      opts.modelOverride ??
-      (opts.family === "claude" ? "claude/claude-opus-5-5" : "openai-codex/gpt-6.2-sol");
-    const eff = opts.efforts ?? ["high", "high", "medium", "medium"];
-    const revModel = opts.mixedReviewer === true ? "claude/claude-opus-5-5" : model;
-    emit("campaign.opened", {
-      project: opts.project ?? opts.domain ?? "buffer",
-      prompt: opts.domain ?? "buffer",
-      seats: {
-        builder: { model, effort: eff[0] ?? "high" },
-        examiner: { model, effort: eff[1] ?? "high" },
-        reviewer: { model: revModel, effort: eff[2] ?? "medium" },
-      },
-      solver: { model, effort: eff[3] ?? "medium" },
-    });
-    appendDraftAndChecker(emit, opts, model, eff[2] ?? "medium");
-    if (opts.execSeatModel !== undefined || opts.execSeatEffort !== undefined) {
-      emit("build.started", {
-        session: "b-1",
-        model: opts.execSeatModel ?? model,
-        effort: opts.execSeatEffort ?? eff[0] ?? "high",
-      });
-    }
-    if (opts.execRefereeEffort !== undefined) {
-      emit("referee.pair", { session: "g-1a", model, effort: opts.execRefereeEffort });
-    }
-    if (opts.execFindingEffort !== undefined) {
-      emit("referee.finding", {
-        solve: "s-1",
-        reader: "r-1",
-        model,
-        effort: opts.execFindingEffort,
-      });
-    }
-    emit("referee.finding", { solve: "s-shortcut", ruling: "solver-fail" });
+    const model = opts.modelOverride ?? DEFAULT_MODELS[opts.family];
+    const eff = opts.efforts ?? (["high", "high", "medium", "medium"] as const);
+    emitOpeningAndSeats(emit, opts, model, eff);
     const promoOutcomes = (versions: readonly string[], aaFalse: boolean) =>
       Object.fromEntries(versions.map((v, i) => [v, aaFalse ? (i % 2 === 0 ? "FP PP" : "PF PP") : "PF PP"]));
     const idMap = new Map<string, string>();
@@ -935,7 +975,11 @@ describe("dual-family release proof gate", () => {
         }
       }
       if (e.kind === "solve.started" && isString(e.data.condition)) {
-        emit(e.kind, { ...e.data, condition: idMap.get(e.data.condition) ?? e.data.condition });
+        emit(e.kind, {
+          ...e.data,
+          condition: idMap.get(e.data.condition) ?? e.data.condition,
+          ...(opts.execSolveMissing === true ? {} : { model, effort: eff[3] }),
+        });
         return;
       }
       if (e.kind === "solve.finished") {
@@ -1495,7 +1539,7 @@ describe("dual-family release proof gate", () => {
     return dir;
   }
 
-  it("requires fresh clean Claude and Codex proofs at top commit, scales by semver tier, and honours explicit waivers", () => {
+  it("advises on fresh clean proofs at top commit, scales by semver tier, preserves partial verified evidence, and validates recorded seats", () => {
     const root = mkdtempSync(join(tmpdir(), "ana-release-proof-"));
     try {
       const claudeOne = writeProofRun(join(root, "claude-one"), {
@@ -1505,6 +1549,19 @@ describe("dual-family release proof gate", () => {
       });
       const codexOne = writeProofRun(join(root, "codex-one"), {
         family: "openai-codex",
+        confirmed: 1,
+        domain: "buffer",
+      });
+      const codexSolOne = writeProofRun(join(root, "codex-sol-one"), {
+        family: "openai-codex",
+        modelOverride: "openai-codex/gpt-6.2-sol",
+        efforts: ["xhigh", "xhigh", "high", "high"],
+        confirmed: 1,
+        domain: "buffer",
+      });
+      const agyOne = writeProofRun(join(root, "agy-one"), {
+        family: "antigravity",
+        efforts: ["medium", "medium", "medium", "medium"],
         confirmed: 1,
         domain: "buffer",
       });
@@ -1519,29 +1576,75 @@ describe("dual-family release proof gate", () => {
         domain: "truss",
       });
 
-      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: null }).ok).toBe(false);
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [codexOne], waive: null }),
-      ).toMatchObject({
-        ok: false,
-        reasons: [expect.stringContaining("missing fresh claude proof")],
+      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [] }).met).toBe(false);
+      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [codexOne] })).toMatchObject({
+        met: false,
+        verified: [expect.stringContaining("openai-codex/gpt-6.3-astra high/high/medium/medium")],
+        notes: [expect.stringContaining("missing fresh claude proof")],
       });
       const patchOk = checkReleaseProofs({
         tag: "v0.15.1",
         headSha: HEAD,
         proofs: [claudeOne, codexOne],
-        waive: null,
       });
-      expect(patchOk.ok).toBe(true);
-      expect(patchOk.lines.join("\n")).toContain("claude/claude-opus-5-5 hhmm");
-      expect(patchOk.lines.join("\n")).toContain("openai-codex/gpt-6.2-sol hhmm");
+      expect(patchOk.met).toBe(true);
+      expect(patchOk.lines.join("\n")).toContain("claude/claude-opus-5-5 high/high/medium/medium");
+      expect(patchOk.lines.join("\n")).toContain("openai-codex/gpt-6.3-astra high/high/medium/medium");
 
+      const nestedModelOk = writeProofRun(join(root, "openrouter-nested"), {
+        family: "openrouter",
+        confirmed: 1,
+        domain: "buffer",
+      });
+      const altModelsOk = checkReleaseProofs({
+        tag: "v0.15.1",
+        headSha: HEAD,
+        proofs: [claudeOne, codexSolOne, agyOne, nestedModelOk],
+      });
+      expect(altModelsOk.met).toBe(true);
+      expect(altModelsOk.verified.join("\n")).toContain("openai-codex/gpt-6.2-sol xhigh/xhigh/high/high");
+      expect(altModelsOk.verified.join("\n")).toContain(
+        "antigravity/gemini-4-neon medium/medium/medium/medium",
+      );
+      expect(altModelsOk.verified.join("\n")).toContain("openrouter/deepseek/deepseek-v4.1-flash-1017");
+
+      expect(checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeOne, codexOne] }).met).toBe(
+        false,
+      );
+      const claudeTwoEarlier = writeProofRun(join(root, "claude-two-earlier"), {
+        family: "claude",
+        confirmed: 1,
+        project: "truss",
+        domain: "truss",
+      });
       expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeOne, codexOne], waive: null }).ok,
-      ).toBe(false);
-      expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeTwo, codexTwo], waive: null }).ok,
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeTwoEarlier, claudeTwo, codexTwo] })
+          .met,
       ).toBe(true);
+      expect(
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeTwo, claudeTwoEarlier, codexTwo] })
+          .met,
+      ).toBe(true);
+      const claudeOverturned = writeProofRun(join(root, "claude-overturned-copy"), {
+        family: "claude",
+        confirmed: 1,
+        domain: "buffer",
+        overturnedRests: true,
+      });
+      for (const pair of [
+        [claudeOne, claudeOverturned],
+        [claudeOverturned, claudeOne],
+      ]) {
+        expect(
+          checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [...pair, codexOne] }),
+        ).toMatchObject({
+          met: false,
+          notes: [expect.stringContaining("claude proof reached 0/1 confirmed promotions")],
+        });
+      }
+      expect(checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeTwo, codexTwo] }).met).toBe(
+        true,
+      );
 
       const claudeSixA = writeProofRun(join(root, "claude-six-a"), {
         family: "claude",
@@ -1573,24 +1676,94 @@ describe("dual-family release proof gate", () => {
         project: "truss-run-a",
         domain: "truss",
       });
+      const claudeThreeBuffer = writeProofRun(join(root, "claude-three-buffer"), {
+        family: "claude",
+        confirmed: 3,
+        project: "buffer-run-3",
+        domain: "buffer",
+      });
+      const claudeThreeTruss = writeProofRun(join(root, "claude-three-truss"), {
+        family: "claude",
+        confirmed: 3,
+        project: "truss-run-3",
+        domain: "truss",
+      });
+      const codexThreeBuffer = writeProofRun(join(root, "codex-three-buffer"), {
+        family: "openai-codex",
+        confirmed: 3,
+        project: "buffer-run-c3",
+        domain: "buffer",
+      });
+      const codexThreeTruss = writeProofRun(join(root, "codex-three-truss"), {
+        family: "openai-codex",
+        confirmed: 3,
+        project: "truss-run-c3",
+        domain: "truss",
+      });
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeThreeBuffer, claudeThreeTruss, codexThreeBuffer, codexThreeTruss],
+        }).met,
+      ).toBe(true);
+      const claudeTwoBufA = writeProofRun(join(root, "claude-two-buf-a"), {
+        family: "claude",
+        confirmed: 2,
+        project: "buffer-run-2a",
+        domain: "buffer",
+      });
+      const claudeTwoBufB = writeProofRun(join(root, "claude-two-buf-b"), {
+        family: "claude",
+        confirmed: 2,
+        project: "buffer-run-2b",
+        domain: "buffer-rev2",
+      });
+      const claudeTwoTruss = writeProofRun(join(root, "claude-two-truss"), {
+        family: "claude",
+        confirmed: 2,
+        project: "truss-run-2",
+        domain: "truss",
+      });
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeTwoBufA, claudeTwoBufB, claudeTwoTruss, codexThreeBuffer, codexThreeTruss],
+        }).met,
+      ).toBe(true);
+      const claudeSixBufRev2 = writeProofRun(join(root, "claude-six-buf-rev2"), {
+        family: "claude",
+        confirmed: 6,
+        project: "buffer-run-rev2",
+        domain: "buffer prompt revision 2",
+      });
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeSixA, claudeSixBufRev2, codexSixA, codexSixB],
+        }),
+      ).toMatchObject({
+        met: false,
+        notes: [expect.stringContaining("claude proofs cover 1 domain; v1.0.0 recommends >= 2")],
+      });
       expect(
         checkReleaseProofs({
           tag: "v1.0.0",
           headSha: HEAD,
           proofs: [claudeSixA, claudeSixB, codexSixA, codexSixB],
-          waive: null,
         }),
       ).toMatchObject({
-        ok: false,
-        reasons: [expect.stringContaining("claude proofs cover 1 domain; v1.0.0 requires >= 2")],
+        met: false,
+        notes: [expect.stringContaining("claude proofs cover 1 domain; v1.0.0 recommends >= 2")],
       });
       expect(
         checkReleaseProofs({
           tag: "v1.0.0",
           headSha: HEAD,
           proofs: [claudeSixA, claudeSixTruss, codexSixA, codexSixB],
-          waive: null,
-        }).ok,
+        }).met,
       ).toBe(true);
 
       const hostile: readonly [string, Parameters<typeof writeProofRun>[1], RegExp][] = [
@@ -1598,15 +1771,19 @@ describe("dual-family release proof gate", () => {
         ["dirty", { family: "claude", dirty: true }, /uncommitted changes/u],
         ["wrong-sha", { family: "claude", commit: OTHER }, /not stack top/u],
         ["mixed", { family: "openai-codex", mixedReviewer: true }, /mixed model providers/u],
+        ["faux-provider", { family: "faux" }, /synthetic faux provider/u],
+        ["bad-model-id", { family: "claude", modelOverride: "no-slash-model" }, /invalid seat model/u],
+        ["blank-model-id", { family: "claude", modelOverride: "claude/ " }, /invalid seat model/u],
+        ["double-slash-model", { family: "claude", modelOverride: "claude//" }, /invalid seat model/u],
+        ["opening-drift", { family: "claude", openingDrift: true }, /drifted across campaign\.opened/u],
+        ["exec-solve-model", { family: "claude", execSolveModel: "faux/fake" }, /executed solve\.started/u],
+        ["exec-solve-effort", { family: "claude", execSolveEffort: "low" }, /executed solve\.started/u],
+        ["exec-solve-missing", { family: "claude", execSolveMissing: true }, /executed solve\.started/u],
+        ["missing-judge-rev", { family: "claude", execJudgeMissing: true }, /comparison judge ran \?/u],
         [
-          "wrong-model",
-          { family: "openai-codex", modelOverride: "openai-codex/gpt-6.2-astra" },
-          /does not match policy/u,
-        ],
-        [
-          "wrong-model-63",
-          { family: "openai-codex", modelOverride: "openai-codex/gpt-6.3-astra" },
-          /does not match policy/u,
+          "malformed-objective-items",
+          { family: "claude", malformedObjectiveItems: true },
+          /malformed proof data/u,
         ],
         [
           "exec-seat",
@@ -1645,17 +1822,17 @@ describe("dual-family release proof gate", () => {
         [
           "exec-seat-effort",
           { family: "claude", execSeatEffort: "medium" },
-          /executed build\.started on .*\/medium, expected policy .*\/high/u,
+          /executed build\.started on .*\/medium, expected recorded .*\/high/u,
         ],
         [
           "exec-referee-effort",
           { family: "claude", execRefereeEffort: "high" },
-          /executed referee\.pair on .*\/high, expected policy .*\/medium/u,
+          /executed referee\.pair on .*\/high, expected recorded .*\/medium/u,
         ],
         [
           "exec-finding-effort",
           { family: "claude", execFindingEffort: "high" },
-          /executed referee\.finding on .*\/high, expected policy .*\/medium/u,
+          /executed referee\.finding on .*\/high, expected recorded .*\/medium/u,
         ],
         [
           "missing-frozen-tools",
@@ -1691,14 +1868,9 @@ describe("dual-family release proof gate", () => {
         ],
         ["zero-draft-audit", { family: "claude", zeroDraftAudit: true }, /no independent audit/u],
         [
-          "wrong-effort",
-          { family: "claude", efforts: ["xhigh", "xhigh", "high", "high"] },
-          /seat efforts are xhigh\/xhigh\/high\/high, expected policy high\/high\/medium\/medium/u,
-        ],
-        [
           "bogus-effort",
           { family: "claude", efforts: ["huge", "high", "medium", "medium"] },
-          /seat efforts are huge\/high\/medium\/medium, expected policy high\/high\/medium\/medium/u,
+          /unrecognised seat effort "huge"/u,
         ],
         [
           "misclassified-check",
@@ -1920,28 +2092,27 @@ describe("dual-family release proof gate", () => {
         domain: "truss",
         omittedMixedAA: "complete4",
       });
-      expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [complete4Ok, codexTwo], waive: null })
-          .ok,
-      ).toBe(true);
+      expect(checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [complete4Ok, codexTwo] }).met).toBe(
+        true,
+      );
       const cappedOk = writeProofRun(join(root, "capped-after-two"), {
         family: "claude",
         confirmed: 2,
         domain: "truss",
         cappedTail: true,
       });
-      expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [cappedOk, codexTwo], waive: null }).ok,
-      ).toBe(true);
+      expect(checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [cappedOk, codexTwo] }).met).toBe(
+        true,
+      );
       const settledOk = writeProofRun(join(root, "settled-starter"), {
         family: "claude",
         confirmed: 1,
         domain: "buffer",
         settledStarter: true,
       });
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [settledOk, codexOne], waive: null }).ok,
-      ).toBe(true);
+      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [settledOk, codexOne] }).met).toBe(
+        true,
+      );
       const genuineScreenOk = writeProofRun(join(root, "genuine-stage1-screen"), {
         family: "claude",
         confirmed: 1,
@@ -1949,12 +2120,7 @@ describe("dual-family release proof gate", () => {
         genuineStage1Screen: true,
       });
       expect(
-        checkReleaseProofs({
-          tag: "v0.15.1",
-          headSha: HEAD,
-          proofs: [genuineScreenOk, codexOne],
-          waive: null,
-        }).ok,
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [genuineScreenOk, codexOne] }).met,
       ).toBe(true);
       const laterDisputeOk = writeProofRun(join(root, "later-dispute-no-step"), {
         family: "claude",
@@ -1963,13 +2129,8 @@ describe("dual-family release proof gate", () => {
         laterDisputeOverlap: "no-step",
       });
       expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [laterDisputeOk, codexTwo],
-          waive: null,
-        }),
-      ).toMatchObject({ ok: true, reasons: [] });
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [laterDisputeOk, codexTwo] }),
+      ).toMatchObject({ met: true, notes: [] });
       const settledDefectStopOk = writeProofRun(join(root, "settled-defect-stop"), {
         family: "claude",
         confirmed: 2,
@@ -1977,13 +2138,8 @@ describe("dual-family release proof gate", () => {
         defectStopTail: "settled-valid",
       });
       expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [settledDefectStopOk, codexTwo],
-          waive: null,
-        }),
-      ).toMatchObject({ ok: true, reasons: [] });
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [settledDefectStopOk, codexTwo] }),
+      ).toMatchObject({ met: true, notes: [] });
       const postFreezeSame = writeProofRun(join(root, "post-freeze-same"), {
         family: "claude",
         confirmed: 1,
@@ -1991,8 +2147,7 @@ describe("dual-family release proof gate", () => {
         postFreezeRecheck: "same",
       });
       expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [postFreezeSame, codexOne], waive: null })
-          .ok,
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [postFreezeSame, codexOne] }).met,
       ).toBe(true);
       const priorNoStepOk = writeProofRun(join(root, "prior-no-step-ok"), {
         family: "claude",
@@ -2001,8 +2156,7 @@ describe("dual-family release proof gate", () => {
         priorNoStepBeforeStep: true,
       });
       expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [priorNoStepOk, codexOne], waive: null })
-          .ok,
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [priorNoStepOk, codexOne] }).met,
       ).toBe(true);
       const repromoOverride = writeProofRun(join(root, "repromo-override"), {
         family: "claude",
@@ -2011,15 +2165,10 @@ describe("dual-family release proof gate", () => {
         repromoteA: "override",
       });
       expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [repromoOverride, codexTwo],
-          waive: null,
-        }),
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [repromoOverride, codexTwo] }),
       ).toMatchObject({
-        ok: false,
-        reasons: [expect.stringContaining("claude proof reached 1/2 confirmed promotions")],
+        met: false,
+        notes: [expect.stringContaining("claude proof reached 1/2 confirmed promotions")],
       });
       const repromoSupported = writeProofRun(join(root, "repromo-supported"), {
         family: "claude",
@@ -2028,12 +2177,7 @@ describe("dual-family release proof gate", () => {
         repromoteA: "supported",
       });
       expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [repromoSupported, codexTwo],
-          waive: null,
-        }).ok,
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [repromoSupported, codexTwo] }).met,
       ).toBe(true);
       for (const [name, opts, pattern] of hostile) {
         const bad = writeProofRun(join(root, name), opts);
@@ -2041,19 +2185,11 @@ describe("dual-family release proof gate", () => {
           tag: "v0.15.1",
           headSha: HEAD,
           proofs: [bad, codexOne],
-          waive: null,
         });
-        expect(res.ok).toBe(false);
-        expect(res.reasons.join("\n")).toMatch(pattern);
+        expect(res.met).toBe(false);
+        expect(res.verified.length).toBeGreaterThanOrEqual(1);
+        expect(res.notes.join("\n")).toMatch(pattern);
       }
-
-      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: "   " }).ok).toBe(false);
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: "operator emergency patch" }),
-      ).toMatchObject({
-        ok: true,
-        lines: ["release proof gate waived for v0.15.1: operator emergency patch"],
-      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

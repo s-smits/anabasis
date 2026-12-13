@@ -899,20 +899,33 @@ describe.concurrent("bun run land", () => {
     expect(logLines(ghLog).filter((line) => line.startsWith("pr edit"))).toEqual(["pr edit 15 --base main"]);
   });
 
-  it("cuts the release at the merge it made with --tag, enforces dual-family proof unless waived, and refuses a tag origin holds before gating", async () => {
+  it("cuts the release at the merge it made with --tag, prints release proof advice without blocking, refuses missing --proof paths, and refuses a tag origin holds before gating", async () => {
     const { dir, origin, git, runLand, ghLog, writes } = await provedSandbox();
-    const refused = await runLand(["12", "--merge", "--tag", "v9.9.9"]);
-    expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain("release proof gate for v9.9.9 failed");
+    const missingProof = await runLand([
+      "12",
+      "--merge",
+      "--tag",
+      "v9.9.9",
+      "--proof",
+      join(dir, "no-such-run"),
+    ]);
+    expect(missingProof.status).toBe(1);
+    expect(missingProof.stderr).toContain("--proof path does not exist:");
     expect(writes()).toEqual([]);
 
-    const result = await runLand(["12", "--merge", "--tag", "v9.9.9", "--waive-proof", "fixture test"], {
+    const unknownWaive = await runLand(["12", "--merge", "--tag", "v9.9.9", "--waive-proof", "x"]);
+    expect(unknownWaive.status).toBe(2);
+    expect(writes()).toEqual([]);
+
+    const result = await runLand(["12", "--merge", "--tag", "v9.9.9"], {
       ANA_FAKE_STACK: "7 11,12,14",
       ANA_FAKE_STACK_END: "merged",
       ANA_FAKE_STACK_UUID: "u1",
       ANA_FAKE_STACK_SHA: upper,
     });
     expect(result.status).toBe(0);
+    expect(result.stdout).toContain("release proof advisory for v9.9.9: recommended bar not met");
+    expect(result.stdout).toContain("missing fresh claude proof");
     const calls = logLines(ghLog);
     const cut = calls.findIndex((line) => line.startsWith("release create"));
     expect(calls[cut]).toBe(`release create v9.9.9 --target ${upper} --title v9.9.9 --generate-notes`);

@@ -6,7 +6,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import type { FauxResponseStep, Models } from "@earendil-works/pi-ai";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { CLAUDE_COMPACTED } from "../../src/agent/backends/claude.ts";
 import type { AgentTool } from "../../src/agent/session.ts";
@@ -179,7 +179,7 @@ export function toolOf(opened: { readonly tools: readonly AgentTool[] }, named?:
   );
 }
 
-export function invoke(tool: AgentTool, callId: string, spelled: JsonObject) {
+export function invoke(tool: AgentTool, callId: string, spelled: JsonObject, abortSignal?: AbortSignal) {
   const args = tool.prepareArguments?.(spelled) ?? spelled;
   // SAFETY: these host tools use no API operations. Refuse any accidental access beyond `callId`.
   const api = new Proxy(
@@ -191,7 +191,11 @@ export function invoke(tool: AgentTool, callId: string, spelled: JsonObject) {
       },
     },
   ) as ToolExecutionApi;
-  return tool.execute(args, api, BACKGROUND_CONTEXT);
+  return tool.execute(
+    args,
+    api,
+    abortSignal === undefined ? BACKGROUND_CONTEXT : withAbortSignal(abortSignal, BACKGROUND_CONTEXT),
+  );
 }
 
 export function sweep(): void {

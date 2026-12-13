@@ -257,15 +257,17 @@ async function executeDomainTool(
     }),
   };
   try {
+    const prepared =
+      tool.prepareArguments === undefined ? args : (asRecord(tool.prepareArguments(args)) ?? args);
     const validated = asRecord(
       validateToolArguments(
         { name: tool.name, description: tool.description, parameters: tool.parameters },
-        call,
+        { ...call, arguments: prepared },
       ),
     );
     // SAFETY: Anabasis host domain tools read only `env`, `callId`, `output`, `retainedOutput`, `diagnostic`, and `agent`.
     const result = await tool.execute(
-      validated ?? args,
+      validated ?? prepared,
       api as ToolExecutionApi,
       withAbortSignal(run.shutdown, BACKGROUND_CONTEXT),
     );

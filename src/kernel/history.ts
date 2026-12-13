@@ -11,6 +11,7 @@ interface Proposal {
   readonly taskId: string | null;
   readonly family: string | null;
   readonly session: string | null;
+  readonly content: string | null;
   readonly task: Task | null;
 }
 
@@ -39,6 +40,7 @@ export function proposalsOf(events: readonly LogEvent[]): Proposal[] {
         taskId: asString(data.taskId),
         family: asString(family),
         session: asString(data.session),
+        content: asString(data.content),
         task:
           task !== null && isString(task.taskId) && isString(task.family)
             ? {

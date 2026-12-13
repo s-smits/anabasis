@@ -1,5 +1,5 @@
 import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
-import { type Contract, objectiveLine } from "../kernel/contract.ts";
+import { type Contract, hasCodeObjective, type Objective, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
@@ -31,8 +31,14 @@ export const ISOLATION_RULE = "Add no limit or requirement the field itself does
 export const ORACLE_GROUNDING =
   "When grading uncertainty, intervals, or covariance against a reference distribution, derive reference uncertainty from observed data under honest prior and model uncertainty rather than centring priors on secret generating parameters or fixing unknown variance components.";
 
-export function systemPrompt(objective?: ObjectiveRule, workspace = false): string {
+export function systemPrompt(
+  objective?: ObjectiveRule & { readonly items?: Objective["items"] },
+  workspace = false,
+): string {
   const floor = `${String(TIE_TOLERANCE * 100)}%`;
+  const contrastHint = hasCodeObjective(objective)
+    ? " For code objectives, pass `contrast: true` to `try_answer` to compare a plausible alternative valid answer against your saved specialist score on the same instance without changing feasibility proofs."
+    : "";
   return [
     `You are the Examiner. Write held-out tasks under the fixed public rules${workspace ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
@@ -42,7 +48,7 @@ export function systemPrompt(objective?: ObjectiveRule, workspace = false): stri
 - Author realistic, feasible tasks across diverse families and varied multi-source files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) seeded into \`./\`—mixing formats, conflicting source authority, and silent cross-file anomalies rather than one uniform template, stating practitioner goals without handing over recipes or textbook methods.
 - Generate tasks forward from underlying hidden truth (latent parameters, held-out outcomes, or domain invariants—never your own sample estimate), exercising installed reference engines and demanding regimes. ${ORACLE_GROUNDING} Confirm feasibility with \`try_answer\` or exact forward construction, zero hint leaks, and file consistency.
 - ${ISOLATION_RULE} ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nUse reference outcomes to find room for improvement. Retire broken, noisy, or saturated tasks via \`retire_tasks\` and vary the underlying constraints. \`try_answer\` tests feasibility. \`propose_tasks\` accepts batches and reports when supply is sufficient.`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nUse reference outcomes to find room for improvement. Retire broken, noisy, or saturated tasks via \`retire_tasks\` and vary the underlying constraints. \`try_answer\` tests feasibility.${contrastHint} \`propose_tasks\` accepts batches and reports when supply is sufficient.`,
   ].join("\n\n");
 }
 

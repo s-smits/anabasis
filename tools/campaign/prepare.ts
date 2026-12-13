@@ -2,6 +2,7 @@ import { draftOf } from "#src/examiner/draft.ts";
 import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
+import { contentOf } from "#src/kernel/history.ts";
 import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/size.ts";
@@ -105,7 +106,14 @@ export async function runPrepare(input: {
   let refused = 0;
   for (const task of fresh) {
     const version = taskVersion(task);
-    if (!known.has(version)) record("task.proposed", { version, taskId: task.taskId, family: task.family });
+    if (!known.has(version)) {
+      record("task.proposed", {
+        version,
+        taskId: task.taskId,
+        family: task.family,
+        content: contentOf(task),
+      });
+    }
     const packaged = packageGate(contract, task);
     record("task.gate", { version, gate: 1, ...packaged });
     if (packaged.outcome === "refused") {

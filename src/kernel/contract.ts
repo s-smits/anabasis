@@ -39,12 +39,17 @@ const RESERVED_RUBRIC_IDS = new Set(["holistic", "objective"]);
 export const hasJudge = (objective: Objective | undefined): boolean =>
   (objective?.items ?? []).some(({ kind }) => kind === "judge");
 
+export const hasCodeObjective = (
+  objective: { readonly items?: readonly RubricItem[] | undefined } | undefined,
+): boolean =>
+  objective !== undefined &&
+  (objective.items === undefined || objective.items.some(({ kind }) => kind !== "judge"));
+
 export function codeObjective(objective: Objective | undefined): Objective | undefined {
-  if (objective?.items === undefined) return objective;
-  const { items } = objective;
-  const code = items.filter(({ kind }) => kind !== "judge");
-  if (code.length === 0) return undefined;
-  return code.length === items.length ? objective : { ...objective, items: code };
+  if (!hasCodeObjective(objective) || objective === undefined) return undefined;
+  if (objective.items === undefined) return objective;
+  const code = objective.items.filter(({ kind }) => kind !== "judge");
+  return code.length === objective.items.length ? objective : { ...objective, items: code };
 }
 
 function criterionFault(text: unknown): string | null {

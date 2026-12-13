@@ -6,6 +6,7 @@ import type { AntigravityOptions } from "../src/agent/backends/antigravity.ts";
 import { claudeExecutable, resetOf } from "../src/agent/backends/claude.ts";
 import { backends } from "../src/agent/backends/models.ts";
 import { runAgent } from "../src/agent/session.ts";
+import { fromHome } from "../src/examiner/shell.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
 import { asRecord, asString, isString } from "../src/meta/json-shape.ts";
@@ -90,6 +91,7 @@ describe("the Antigravity CLI backend", () => {
     const logPath = join(workDir, "log.jsonl");
     const recordPath = join(root, "captured-run.json");
     mkdirSync(join(workDir, ".agents"), { recursive: true });
+    writeFileSync(join(workDir, "ans.txt"), "42");
     const existingMcp = JSON.stringify({ mcpServers: { existing: { serverUrl: "http://127.0.0.1:9" } } });
     writeFileSync(join(workDir, ".agents", "mcp_config.json"), existingMcp);
 
@@ -139,7 +141,7 @@ const validCall = await (
       jsonrpc: "2.0",
       id: 4,
       method: "tools/call",
-      params: { name: "submit", arguments: { answer: "42" } },
+      params: { name: "submit", arguments: { answer: { from_file: "ans.txt" } } },
     },
     bridge.headers.Authorization,
   )
@@ -301,7 +303,7 @@ writeFileSync(
           parameters: Type.Object({ command: Type.String() }),
           execute: async () => ({ output: [{ type: "text", text: "nope" }] }),
         },
-        {
+        fromHome(workDir, {
           name: "submit",
           description: "Submit answer",
           parameters: Type.Object({ answer: Type.String() }),
@@ -314,7 +316,7 @@ writeFileSync(
               ],
             };
           },
-        },
+        }),
       ],
       stops: [],
     });

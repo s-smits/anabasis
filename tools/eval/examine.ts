@@ -1,9 +1,10 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
+import { contentOf } from "#src/kernel/history.ts";
 import { read } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/size.ts";
-import { taskSets, taskStates } from "#src/kernel/task.ts";
+import { admissionsOf, taskSets, taskStates } from "#src/kernel/task.ts";
 import { readBrief } from "#src/kernel/verify.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
@@ -66,7 +67,10 @@ export async function runExamine(input: {
     kill,
   } = input;
   if (kill?.aborted === true) throw new Error(`session ${id} was stopped before it began`);
-  const before = taskStates(read(campaign.log));
+  const beforeEvents = read(campaign.log);
+  const before = taskStates(beforeEvents);
+  const gated = admissionsOf(beforeEvents);
+  const allPackages = [...campaign.packages()];
   const model = modelNamed(examiner.model);
   const forked = input.fork === undefined ? null : seatFork(campaign.log, "exam", model, input.fork);
   stayAwake();
@@ -86,9 +90,8 @@ export async function runExamine(input: {
         assertion: campaign.brief.truthChecks[index]?.assertion ?? "",
         families: check.execution.families,
       })),
-      tasks: [...campaign.packages()].flatMap(([version, task]) =>
-        before.get(version) === "refused" ? [] : [task],
-      ),
+      tasks: allPackages.flatMap(([version, task]) => (before.get(version) === "refused" ? [] : [task])),
+      reserved: allPackages.flatMap(([version, task]) => (gated.has(version) ? [contentOf(task)] : [])),
       pack: campaign.pack,
       model,
       // SAFETY: effort is a pi thinking level; unsupported values are rejected by the backend.

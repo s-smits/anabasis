@@ -216,7 +216,7 @@ export function pairsReported(
 
 const solveKey = (comparison: string, task: string, harness: string) => `${comparison} ${task} ${harness}`;
 
-function recordFeasibleBest(record: TaskRecord, obj: JsonObject | null): void {
+function recordFeasibleBest(record: Pick<TaskRecord, "best" | "bestScores">, obj: JsonObject | null): void {
   const { measure, direction } = obj ?? {};
   if (!isNumber(measure)) return;
   const better =
@@ -225,6 +225,14 @@ function recordFeasibleBest(record: TaskRecord, obj: JsonObject | null): void {
     record.best = measure;
     record.bestScores = validScores(obj?.scores);
   }
+}
+
+export function feasibleBestOf(events: readonly LogEvent[], version: string): number | null {
+  const holder: Pick<TaskRecord, "best" | "bestScores"> = { best: null, bestScores: null };
+  for (const { event } of eventsOf(events, "task.feasible")) {
+    if (event.data.version === version) recordFeasibleBest(holder, asRecord(event.data.objective));
+  }
+  return holder.best;
 }
 
 function taskRecords(events: readonly LogEvent[]) {

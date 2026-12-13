@@ -83,13 +83,13 @@ const NAMED = {
   opus: { id: "claude/claude-opus-5-5", effort: "hhmm" },
   sonnet: { id: "claude/claude-sonnet-5-5", effort: "xxhh" },
   gpt: { id: "openai-codex/gpt-6.2-sol", effort: "hhmm" },
-  astra: { id: "openai-codex/gpt-6.3-astra", effort: "hhmm" },
+  astra: { id: "openai-codex/gpt-6.3-astra", effort: "mmll" },
   agy: { id: "antigravity/gemini-4-neon", effort: "xxhh" },
   gemini: { id: "google/gemini-4-neon", effort: "xxhh" },
   local: { id: "local/inkling-2-mini", effort: "hhhh" },
 } as const;
 const LEGACY_NAMED: Readonly<Record<string, { readonly id: string; readonly effort: string }>> = {
-  "gpt-6.2-astra": { id: "openai-codex/gpt-6.2-astra", effort: NAMED.astra.effort },
+  "gpt-6.2-astra": { id: "openai-codex/gpt-6.2-astra", effort: "hhmm" },
 };
 const LEVELS = { l: "low", m: "medium", h: "high", x: "xhigh" } as const;
 const SEATS = ["builder", "examiner", "reviewer", "solver"] as const;

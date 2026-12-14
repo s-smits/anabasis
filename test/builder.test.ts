@@ -773,7 +773,7 @@ describe.concurrent("a Builder session", () => {
     expect(after).toContain("The reference harness is harness ffffffff.");
     expect(after).toContain(moved);
     expect(after).toContain(
-      "Under the reference harness (ffffffff): passed 1 of 1, the objective against the author's answer: 10 to 50% worse. Solves: s-ref.",
+      "Under the reference harness (ffffffff): passed 1 of 1, the objective against the author's answer: 12 to 25% worse. Solves: s-ref.",
     );
   });
 
@@ -1215,7 +1215,7 @@ describe.concurrent("a Builder session", () => {
     });
     await session(measured.request, measured, measured.walled);
     expect(measured.sent[2]).toContain(
-      "passed 2 of 2, the objective against the author's answer: level, 10 to 50% worse.",
+      "passed 2 of 2, the objective against the author's answer: level, 25 to 50% worse.",
     );
     const plain = await setup(steps);
     await session(plain.request, plain, plain.walled);
@@ -1279,13 +1279,13 @@ describe.concurrent("a Builder session", () => {
       .of(BUILD_CALL)
       .flatMap(({ tool: name, text: told }) => (name === "practice" && isString(told) ? [told] : []));
     expect(first).toContain(
-      "Measured the objective (cost) against the author's answer on record: 10 to 50% worse.",
+      "Measured the objective (cost) against the author's answer on record: 12 to 25% worse.",
     );
     expect(first).toContain(
       "Measured the objective against the author's answer on record: 90% or more worse.",
     );
     expect(first).toContain(
-      "passed 2 of 2, the objective against the author's answer: 10 to 50% worse, 90% or more worse.",
+      "passed 2 of 2, the objective against the author's answer: 12 to 25% worse, 90% or more worse.",
     );
     expect(second).toContain("passed 2 of 2.");
     expect(second).not.toContain("against the author's answer");
@@ -1437,7 +1437,7 @@ describe.concurrent("a Builder session", () => {
       .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []))
       .at(-1);
     expect(authorReply).toContain(
-      "Items (vs author): accuracy level, coverage 1 to 10% worse, diagnostics 10 to 50% worse.",
+      "Items (vs author): accuracy level, coverage 3 to 6% worse, diagnostics 25 to 50% worse.",
     );
     expect(authorReply).toContain("Items vs reference: accuracy ahead, coverage tied, diagnostics behind.");
     for (const raw of ["0.955", "0.87", "0.64", "0.96", "0.92", "0.94"]) {
@@ -1471,7 +1471,7 @@ describe.concurrent("a Builder session", () => {
       .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []))
       .at(-1);
     expect(ceilingReply).toContain(
-      "Items (vs 1.0): accuracy level, coverage 1 to 10% worse, diagnostics 50 to 90% worse.",
+      "Items (vs 1.0): accuracy level, coverage 6 to 12% worse, diagnostics 50 to 90% worse.",
     );
     expect(ceilingReply).not.toContain("Items vs reference:");
     for (const raw of ["0.995", "0.94", "0.35"]) {
@@ -1480,8 +1480,19 @@ describe.concurrent("a Builder session", () => {
   });
 
   it("names each valid answer's band by the gain a comparison reads, at every band and either way", async () => {
-    const gains = [-0.95, -0.7, -0.3, -0.05, -0.005, 0.005, 0.05, 0.3, 0.7, 0.95];
-    const bands = ["90% or more worse", "50 to 90% worse", "10 to 50% worse", "1 to 10% worse", "level"];
+    const gains = [
+      -0.95, -0.7, -0.35, -0.18, -0.08, -0.04, -0.02, -0.005, 0.005, 0.02, 0.04, 0.08, 0.18, 0.35, 0.7, 0.95,
+    ];
+    const bands = [
+      "90% or more worse",
+      "50 to 90% worse",
+      "25 to 50% worse",
+      "12 to 25% worse",
+      "6 to 12% worse",
+      "3 to 6% worse",
+      "1 to 3% worse",
+      "level",
+    ];
     const expected = [...bands, ...bands.toReversed().map((band) => band.replace("worse", "better"))];
     const author = 0.8 / 8.1;
     const measureAt = (direction: "lower" | "higher", gain: number) =>
@@ -2540,7 +2551,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         install("silent-127", String.raw`#!/bin/sh\nexit 127\n`),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py"',
+            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md"',
         }),
         call("check_harness", {}),
         call("bash", {
@@ -2632,7 +2643,12 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(checked?.text).toContain(
       "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
     );
-    expect(checked?.text).toContain("Unvendored package fetchers (bin/offline-fetch):");
+    expect(checked?.text).toContain(
+      "Practice and comparisons refuse unvendored package fetchers (bin/offline-fetch):",
+    );
+    expect(checked?.text).toContain(
+      "Advisory (non-blocking): guide names campaign rule ids (R1) and answer keys (cohortSummary); keep BUILT_AGENTS.md portable to unseen domain tasks.",
+    );
     expect(checked?.text).not.toContain("bin/run");
     expect(emptied?.text).toContain("Programs: none.");
     expect(emptied?.text).toContain(
@@ -2653,13 +2669,33 @@ describe("harness file checks and practice task mentions", () => {
       mkdirSync(join(clean, TOOL_TREE_DIR, "bin"), { recursive: true });
       writeFileSync(
         join(clean, "agent", "BUILT_AGENTS.md"),
-        "# Guide\nUse tool and submit.\n\n## Validity and score\nWrite answer.json.\n",
+        "# Guide\nUse tool, check notes and summary, and submit.\n\n## Validity and score\nWrite answer.json.\n",
       );
       writeFileSync(
         join(clean, TOOL_TREE_DIR, "bin", "run-tool"),
-        "#!/usr/bin/env sh\n# uv run --with ignored-comment\nuv run --offline python3 tool.py --with-header\npip install --no-index --find-links wheels foo\necho ok\n",
+        [
+          "#!/usr/bin/env sh",
+          "# uv run --with ignored-comment",
+          "# if x; then exec uv run --with ignored",
+          'exec "$VENV/bin/python" "$@" # replaces: ; uv run --with numpy',
+          'exec uv run --offline python3 "$DIR/lib/tool.py" -w out.csv --with-header',
+          "pip install \\",
+          "  --no-index --find-links wheels foo",
+          'echo "missing deps; pip install is disabled offline"',
+          "grep -E 'uvx|pip install' \"$1\"",
+          "cat <<'EOF'",
+          "  pip install pandas",
+          "EOF",
+          "echo ok",
+          "",
+        ].join("\n"),
       );
       chmodSync(join(clean, TOOL_TREE_DIR, "bin", "run-tool"), 0o755);
+      mkdirSync(join(clean, TOOL_TREE_DIR, "lib"), { recursive: true });
+      writeFileSync(
+        join(clean, TOOL_TREE_DIR, "lib", "doc_example.py"),
+        '"""\nInstall locally with:\n  pip install statsmodels\n  exec uv run --with scipy\n"""\nVALUE = 1\n',
+      );
       writeFileSync(join(clean, TOOL_TREE_DIR, "README.md"), "Do not run pip install here.\n");
       mkdirSync(join(clean, TOOL_TREE_DIR, "host"), { recursive: true });
       writeFileSync(
@@ -2749,6 +2785,15 @@ describe("harness file checks and practice task mentions", () => {
         "#!/usr/bin/env sh\n# json.loads estimateValue DUPLICATE_ID\n",
       );
       chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "json-wrap"), 0o755);
+      writeFileSync(
+        join(dirty, TOOL_TREE_DIR, "lib", "common.sh"),
+        'UV_CACHE_DIR="$TMPDIR/uv" uv run --with pandas python3 "$@"\n',
+      );
+      writeFileSync(
+        join(dirty, TOOL_TREE_DIR, "bin", "env-fetch"),
+        "#!/usr/bin/env -i bash\nenv -u PYTHONPATH /usr/local/bin/uv pip install scipy\n",
+      );
+      chmodSync(join(dirty, TOOL_TREE_DIR, "bin", "env-fetch"), 0o755);
 
       const dirtyInfo = readHarnessFiles(dirty, answerKeys, ["R-1"]);
       expect(dirtyInfo).toMatchObject({
@@ -2765,6 +2810,7 @@ describe("harness file checks and practice task mentions", () => {
         brokenLinks: 1,
         campaignRefFiles: ["bin/inspect", "bin/legacy-adapter"],
         coupledBins: ["bin/json-wrap", "bin/schema-check", "lib/domain.py", "python/extra_schema.py"],
+        unvendoredFetchers: ["bin/env-fetch", "lib/common.sh"],
       });
       expect(readHarnessFiles(dirty, ["estimateValue"], []).coupledBins).toEqual([
         "bin/json-wrap",
@@ -2798,6 +2844,24 @@ describe("harness file checks and practice task mentions", () => {
       );
       writeFileSync(join(envDir, "env.sh"), 'export PYTHONPATH="${BASH_SOURCE%/*}/lib"\n');
       expect((await snapEnv()).harness.digest).toHaveLength(64);
+      mkdirSync(join(envDir, "bin"), { recursive: true });
+      mkdirSync(join(envDir, "lib"), { recursive: true });
+      writeFileSync(
+        join(envDir, "lib", "notes.py"),
+        '"""\n  pip install pandas\n  exec uv run --with numpy\n"""\nX = 1\n',
+      );
+      expect((await snapEnv()).harness.digest).toHaveLength(64);
+      for (const script of [
+        '#!/usr/bin/env bash\nexec uv run --with numpy python3 "$@"\n',
+        '#!/usr/bin/env bash\nif [ "$P" = "UV" ]; then\n  if command -v uv >/dev/null 2>&1; then\n    exec uv run -q --no-project --with numpy python "$@"\n  fi\nfi\n',
+        '#!/bin/sh\nif ! python3 -c "import scipy"; then exec uv run --with scipy "$@"; fi\n',
+        "#!/bin/sh\ncommand pip install pandas\n",
+        '#!/bin/sh\n"$py" -m pip install --quiet ortools\n',
+      ]) {
+        writeFileSync(join(envDir, "bin", "pyrun"), script, { mode: 0o755 });
+        await expect(snapEnv()).rejects.toThrow(/unvendored package fetchers.*\.toolchain\/bin\/pyrun/u);
+      }
+      rmSync(join(envDir, "bin", "pyrun"));
       rmSync(join(envDir, "env.sh"));
       writeFileSync(join(envDir, "real-env.sh"), "export X=1\n");
       symlinkSync("real-env.sh", join(envDir, "env.sh"));

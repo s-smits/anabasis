@@ -1,4 +1,4 @@
-import { programsOf } from "#src/harness/programs.ts";
+import { installedPrograms } from "#src/harness/programs.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { testOf } from "#src/kernel/compare.ts";
 import { sha256 } from "#src/meta/digest.ts";
@@ -174,9 +174,9 @@ export function armOf(dataset: string, arm: string, treeOverride?: string | null
     statSync(tree, { throwIfNoEntry: false })?.isDirectory() === true &&
     readdirSync(tree).length > 0
       ? new Set(
-          TOOLCHAIN_PATHS.flatMap((rel) => programsOf(join(tree, rel)))
-            .filter(({ name }) => !/^(?:python|pip)[\d.]*$/u.test(name))
-            .map(({ name }) => name),
+          TOOLCHAIN_PATHS.flatMap((rel) => installedPrograms(join(tree, rel))).filter(
+            (name) => !/^(?:python|pip)[\d.]*$/u.test(name),
+          ),
         )
       : null;
   for (const group of foldersIn(dataset)) {

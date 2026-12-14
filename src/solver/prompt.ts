@@ -117,9 +117,9 @@ const listedNames = (names: readonly string[], suffix = ""): string =>
   names.slice(0, LISTED_PROGRAMS).join(", ") +
   (names.length > LISTED_PROGRAMS ? `, and ${String(names.length - LISTED_PROGRAMS)} more${suffix}` : "");
 
-export const listedPrograms = (programs: readonly string[]): string => listedNames(programs, " on PATH");
+const listedPrograms = (programs: readonly string[]): string => listedNames(programs, " on PATH");
 
-export const docsEnvironmentLine = (
+const docsEnvironmentLine = (
   docs: readonly Pick<HarnessDoc, "name" | "path">[],
   docsDir: string | undefined,
 ): string | null =>
@@ -127,25 +127,40 @@ export const docsEnvironmentLine = (
     ? null
     : `Reference docs this harness installed under $ANA_HARNESS_DOCS (${docsDir}; open on demand with read or bash): ${listedNames(docs.map(({ name }) => name))}.`;
 
-function environment({
-  limits,
-  programs,
-  docs = [],
-  docsDir,
-  wallSeconds,
-  network,
-}: SolvePromptContext): string {
+type SandboxEnvironmentArgs =
+  | (Pick<SolvePromptContext, "limits" | "wallSeconds" | "programs" | "docs" | "docsDir"> & {
+      readonly network?: NetworkReach | undefined;
+      readonly sandboxed?: true | undefined;
+    })
+  | (Pick<SolvePromptContext, "programs" | "docs" | "docsDir"> & {
+      readonly sandboxed: false;
+    });
+
+export function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
+  const { programs, docs = [], docsDir } = args;
   const docsLine = docsEnvironmentLine(docs, docsDir);
-  const reach =
-    network === "unreached"
-      ? "Commands have no network access: a package index could not be reached from inside the command wall when this process started, so nothing can be installed, and what the host and this harness hold is all there is."
-      : `Commands have network access: a package index was reached from inside the command wall when this process started, so a toolchain or package can be installed into the home directory.${INSTALLER_NOTE[network]}`;
+  const runtime =
+    args.sandboxed === false
+      ? [
+          "Commands run in the task workspace with your working directory as cwd; each bash command starts in cwd (cd does not persist between commands).",
+        ]
+      : [
+          "The working directory is your home directory, $HOME, and each bash command starts there (cd does not persist between commands). Commands and the file tools can write it and $TMPDIR, both kept for the whole task; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. They can read the host's toolchains and public runtime roots, but no repository or private data.",
+          ...(args.network === undefined
+            ? []
+            : [
+                `${
+                  args.network === "unreached"
+                    ? "Commands have no network access: a package index could not be reached from inside the command wall when this process started, so nothing can be installed, and what the host and this harness hold is all there is."
+                    : `Commands have network access: a package index was reached from inside the command wall when this process started, so a toolchain or package can be installed into the home directory.${INSTALLER_NOTE[args.network]}`
+                } sh, bun, node, python3 and the system C and C++ compilers run, with versions and libraries that differ by host.`,
+              ]),
+          `A command runs for at most ${String(args.limits.shellDefaultSeconds)} seconds unless it names a longer timeout, and ${String(args.limits.shellMaxSeconds)} seconds is the longest it may name. One that would run into the last ${String(reserveSeconds(args.wallSeconds))} seconds of the solve time is cut there, so that its result still reaches you; one started within them keeps its own limit, and the end of the solve stops it.`,
+          "Nothing a command starts, a background job included, runs on after the command returns.",
+          "Sibling solves share this host: cap parallel worker processes (ProcessPoolExecutor, background subshells) to at most $ANA_SOLVE_CPUS workers.",
+        ];
   return [
-    "The working directory is your home directory, $HOME. Commands and the file tools can write it and $TMPDIR, both kept for the whole task; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. They can read the host's toolchains and public runtime roots, but no repository or private data.",
-    `${reach} sh, bun, node, python3 and the system C and C++ compilers run, with versions and libraries that differ by host.`,
-    `A command runs for at most ${String(limits.shellDefaultSeconds)} seconds unless it names a longer timeout, and ${String(limits.shellMaxSeconds)} seconds is the longest it may name. One that would run into the last ${String(reserveSeconds(wallSeconds))} seconds of the solve time is cut there, so that its result still reaches you; one started within them keeps its own limit, and the end of the solve stops it.`,
-    "Nothing a command starts, a background job included, runs on after the command returns.",
-    "Sibling solves share this host: cap parallel worker processes (ProcessPoolExecutor, background subshells) to at most $ANA_SOLVE_CPUS workers.",
+    ...runtime,
     ...(programs.length === 0
       ? []
       : [`Programs this harness installed run by name: ${listedPrograms(programs)}.`]),
@@ -173,7 +188,7 @@ export const systemPrompt = (context: SolvePromptContext): string =>
     home: context.home,
     guide: context.guide,
     addendum: duty(context),
-    environment: environment(context),
+    environment: sandboxEnvironment(context),
   });
 
 export const publicView = ({ taskId, family, publicInput }: PublicTask): PublicTask => ({

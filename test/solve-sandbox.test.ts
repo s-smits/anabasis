@@ -290,6 +290,30 @@ describe("the solve isolation's policy", () => {
       expect(existsSync(join(wall.dirs.root, "escape.txt"))).toBe(false);
     });
   }, 60_000);
+
+  it("runs concurrent sandboxed commands on one CommandSandbox without racing host files or killing siblings", async () => {
+    await inSeat(workRepo(), [], async (wall, run) => {
+      const localBin = join(wall.dirs.home, "slow-local");
+      writeFileSync(localBin, '#!/bin/sh\nsleep 0.35\nprintf "local-ok:%s\\n" "$(basename "$HOME")"\n', {
+        mode: 0o755,
+      });
+      const outputs = await Promise.all([
+        run('sleep 0.05 && printf "slot-0:%s\\n" "$(basename "$HOME")"'),
+        run("./slow-local"),
+        run(
+          '( (sleep 0.45 && printf "orphan-ok\\n" > "$HOME/orphan.txt") & ) && sleep 0.55 && cat "$HOME/orphan.txt"',
+        ),
+        run('sleep 0.25 && printf "slot-3:%s\\n" "$(basename "$HOME")"'),
+      ]);
+      expect(outputs.map((text) => text.trim())).toEqual([
+        "slot-0:home",
+        "local-ok:home",
+        "orphan-ok",
+        "slot-3:home",
+      ]);
+      expect(readdirSync(wall.dirs.host)).toEqual([]);
+    });
+  }, 60_000);
 });
 
 describe("the wall's probe", () => {

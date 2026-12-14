@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { join, resolve } from "../meta/path.ts";
+import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { claimRoot, endHolders, hostFolder } from "../sandbox/sandbox-root.ts";
 import {
@@ -90,6 +91,8 @@ interface SandboxOptions {
 }
 
 const SHELL = new NodeExecutionEnv({ cwd: "/", shellPath: "/bin/sh", shellEnv: {} });
+let runSeq = 0;
+const activeRuns = new Map<string, number>();
 
 export function reserveSeconds(wallSeconds: number): number {
   return Math.min(60, Math.floor(wallSeconds / 8));
@@ -288,6 +291,15 @@ export async function networkReach(
   return current.probe;
 }
 
+function killGroup(group: number): boolean {
+  try {
+    runtimeProcess.kill(-group, "SIGKILL");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function runSandboxed(
   sandbox: CommandSandbox,
   command: string,
@@ -296,8 +308,11 @@ export async function runSandboxed(
   const { dirs } = sandbox;
   for (const dir of [dirs.home, dirs.temp]) mkdirSync(dir, { recursive: true });
   let into: string | null = null;
-  const leader = join(dirs.host, "leader");
-  rmSync(leader, { force: true });
+  const rootKey = resolve(dirs.root);
+  const tag = String((runSeq += 1));
+  const leader = join(dirs.host, `leader-${tag}`);
+  const profileFile = join(dirs.host, `command-${tag}.sb`);
+  activeRuns.set(rootKey, (activeRuns.get(rootKey) ?? 0) + 1);
   try {
     if (options.stage !== undefined) {
       into = mkdtempSync(join(dirs.staged, "in-"));
@@ -311,7 +326,7 @@ export async function runSandboxed(
       into === null
         ? command
         : `w=$(mktemp -d "$TMPDIR/in.XXXXXX") || exit\ncp -R ${shellQuote(into)}/. "$w" && cd "$w" && {\n${command}\n}\ns=$?\ncd / && rm -rf "$w"\nexit $s`;
-    const staged = stageCommandIsolation(policy, join(dirs.host, "command.sb"), line);
+    const staged = stageCommandIsolation(policy, profileFile, line);
     const seconds = options.bound ?? heldSeconds(options.timeout, sandbox).seconds;
     const result = await SHELL.exec(
       `echo $$ > ${shellQuote(leader)}\n${staged}`,
@@ -332,8 +347,18 @@ export async function runSandboxed(
     }
     return { exitCode: result.value.exitCode };
   } finally {
+    const remaining = (activeRuns.get(rootKey) ?? 1) - 1;
+    if (remaining <= 0) activeRuns.delete(rootKey);
+    else activeRuns.set(rootKey, remaining);
     const parsed = existsSync(leader) ? Number.parseInt(readFileSync(leader, "utf8"), 10) : Number.NaN;
-    endHolders(dirs.root, { group: Number.isInteger(parsed) ? parsed : undefined, spareOwn: true });
+    const group = Number.isInteger(parsed) && parsed > 1 ? parsed : undefined;
+    if (remaining <= 0) {
+      endHolders(dirs.root, { group, spareOwn: true });
+    } else if (group !== undefined) {
+      killGroup(group);
+    }
+    rmSync(leader, { force: true });
+    rmSync(profileFile, { force: true });
     if (into !== null) rmSync(into, { recursive: true, force: true });
   }
 }

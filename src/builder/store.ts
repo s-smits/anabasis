@@ -33,8 +33,9 @@ import {
 } from "../meta/filesystem.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
 import { isString } from "../meta/json-shape.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
+import { pooled } from "../meta/pool.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
@@ -231,7 +232,7 @@ async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) => T | Pr
   }
 }
 
-function campaignTies(dir: string, files = readHarnessFiles(dir, [], [])): string[] {
+function campaignTies(dir: string, files: ReturnType<typeof readHarnessFiles>): string[] {
   const guideRefs = files.keptHostRefNames;
   return [
     ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
@@ -240,18 +241,25 @@ function campaignTies(dir: string, files = readHarnessFiles(dir, [], [])): strin
   ];
 }
 
-function refuseCampaignFiles(dir: string): void {
-  const coupled = campaignTies(dir);
+function refuseNonPortable(dir: string): void {
+  const files = readHarnessFiles(dir, [], []);
+  const coupled = campaignTies(dir, files);
   if (coupled.length > 0) {
     throw new Error(
       `harness/ ties ${coupled.join(", ")} to this campaign, which exported harnesses cannot follow: they meet workspaces without this campaign's task and answer files, so each program takes the files it reads as arguments and the guide names none of them`,
+    );
+  }
+  if (files.unvendoredFetchers.length > 0) {
+    const named = files.unvendoredFetchers.map((file) => `.toolchain/${file}`).join(", ");
+    throw new Error(
+      `harness/ runs unvendored package fetchers at solve time (${named}): vendor packages into .toolchain/ (for example via a relocatable .venv) instead of invoking uv run --with, uvx, or online pip install inside tool scripts`,
     );
   }
 }
 
 export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
   return await frozen(bench, ({ dir, harness }) => {
-    refuseCampaignFiles(dir);
+    refuseNonPortable(dir);
     const kept = join(dirname(dir), harness.digest);
     try {
       renameSync(dir, kept);
@@ -268,7 +276,7 @@ export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
 
 export async function harnessNow(bench: Freezing): Promise<string | Error> {
   return await frozen(bench, ({ dir, harness }) => {
-    refuseCampaignFiles(dir);
+    refuseNonPortable(dir);
     return harness.digest;
   }).catch(asError);
 }
@@ -461,8 +469,13 @@ function checkSummary(
   const programs = installedPrograms(harness.toolTree);
   const hook = beforeSubmitHook(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
-  const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], []);
+  const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
+  const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], ruleIds);
   const ties = campaignTies(dir, info);
+  const guideCoupling = [
+    ...(info.keptRuleIdNames.length > 0 ? [`rule ids (${info.keptRuleIdNames.join(", ")})`] : []),
+    ...(info.keptFormatKeyNames.length > 0 ? [`answer keys (${info.keptFormatKeyNames.join(", ")})`] : []),
+  ];
   const faults = [
     ...(info.hostShebangs > 0 ? [plural(info.hostShebangs, "host-specific shebang")] : []),
     ...(info.plainBins > 0 ? [`${plural(info.plainBins, "non-executable file")} in bin/ or hooks/`] : []),
@@ -500,7 +513,12 @@ function checkSummary(
     ...(faults.length > 0 ? [`Tree faults: ${faults.join(", ")}.`] : []),
     ...(info.unvendoredFetchers.length > 0
       ? [
-          `Unvendored package fetchers (${info.unvendoredFetchers.join(", ")}): vendor packages into .toolchain/ instead of running uv run --with or pip install at solve time.`,
+          `Practice and comparisons refuse unvendored package fetchers (${info.unvendoredFetchers.join(", ")}): vendor packages into .toolchain/ instead of running uv run --with, uvx, or online pip install at solve time.`,
+        ]
+      : []),
+    ...(guideCoupling.length > 0
+      ? [
+          `Advisory (non-blocking): guide names campaign ${guideCoupling.join(" and ")}; keep BUILT_AGENTS.md portable to unseen domain tasks.`,
         ]
       : []),
     ...(info.coupledBins.length > 0
@@ -577,7 +595,7 @@ async function checkBinSmoke(
         .slice(0, BIN_SMOKE_CAP)
         .map((name) => ({
           label: `bin/${name}`,
-          cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && trap 'rm -rf "$d"' EXIT && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" ${shellQuote(`./harness/.toolchain/bin/${name}`)} --help </dev/null >/dev/null`,
+          cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && trap 'rm -rf "$d"' EXIT && env -u PYTHONPATH UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$d" ${shellQuote(`./harness/.toolchain/bin/${name}`)} --help </dev/null >/dev/null`,
           timeoutNote: "on --help",
         }))
     : [];
@@ -588,14 +606,13 @@ async function checkBinSmoke(
       : [
           {
             label: "hooks/before_submit",
-            cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$d" "$w"' EXIT && h="$PWD/harness/.toolchain/hooks/before_submit" && (cd "$w" && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" "$h") </dev/null >/dev/null`,
+            cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$d" "$w"' EXIT && h="$PWD/harness/.toolchain/hooks/before_submit" && (cd "$w" && env -u PYTHONPATH UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$d" "$h") </dev/null >/dev/null`,
             timeoutNote: "on empty workspace",
           },
         ]),
   ];
-  const issues: string[] = [];
-  for (const target of targets) {
-    if (aborted()) break;
+  const issues = await pooled(targets, 3, async (target): Promise<string | null> => {
+    if (aborted()) return null;
     const chunks: Buffer[] = [];
     try {
       const { exitCode } = await runSandboxed(sandbox, target.cmd, {
@@ -606,37 +623,34 @@ async function checkBinSmoke(
         envScript: false,
         ...keyIfDefined("signal", signal),
       });
-      if (exitCode === 0) continue;
+      if (exitCode === 0) return null;
       const out = Buffer.concat(chunks).toString("utf8");
       const line = out
         .split("\n")
         .map((each) => each.trim())
         .find((each) => BIN_SMOKE_ERR_RE.test(each));
-      if (line !== undefined) {
-        issues.push(`${target.label}: ${line.slice(0, 140)}`);
-      } else if (exitCode === 126 || exitCode === 127) {
+      if (line !== undefined) return `${target.label}: ${line.slice(0, 140)}`;
+      if (exitCode === 126 || exitCode === 127) {
         const last =
           out
             .split("\n")
             .findLast((each) => each.trim() !== "")
             ?.trim() ?? `exit ${String(exitCode)}`;
-        issues.push(`${target.label}: ${last.slice(0, 140)}`);
+        return `${target.label}: ${last.slice(0, 140)}`;
       }
+      return null;
     } catch (error) {
-      if (aborted()) break;
+      if (aborted()) return null;
       const msg = errorMessage(error);
       const timed = /^timeout:(\d+)$/u.exec(msg);
-      if (timed === null) {
-        issues.push(`${target.label}: ${msg.slice(0, 140)}`);
-      } else {
-        const secs = Number(timed[1]);
-        if (secs >= BIN_SMOKE_TIMEOUT) {
-          issues.push(`${target.label}: timed out after ${String(secs)}s ${target.timeoutNote}`);
-        }
-      }
+      if (timed === null) return `${target.label}: ${msg.slice(0, 140)}`;
+      const secs = Number(timed[1]);
+      return secs >= BIN_SMOKE_TIMEOUT
+        ? `${target.label}: timed out after ${String(secs)}s ${target.timeoutNote}`
+        : null;
     }
-  }
-  return issues;
+  });
+  return issues.filter((issue): issue is string => issue !== null);
 }
 
 async function checkEnvScript(

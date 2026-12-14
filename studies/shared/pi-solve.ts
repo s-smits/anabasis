@@ -24,7 +24,7 @@ import { tmpdir } from "#src/meta/os.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { basename, join, resolve } from "#src/meta/path.ts";
+import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
@@ -39,10 +39,10 @@ import {
   type SolveDirs,
 } from "#src/tools/command.ts";
 import { sandboxedEnv } from "#src/tools/env.ts";
-import { CAMPAIGN_FILE_RE, readHarnessFiles } from "#src/harness/files.ts";
+import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
-import { docsEnvironmentLine, listedPrograms, NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
+import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
 import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
@@ -221,26 +221,22 @@ async function solve(ask: Asked) {
   const envScript = toolTreeEnv(harness.toolTree);
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   const said = { submitted: false };
-  const campaignFiles = readHarnessFiles(ask.harness, [], []).campaignRefFiles;
-  const hookPath = campaignFiles.includes("hooks/before_submit") ? null : beforeSubmitHook(harness.toolTree);
+  const hookPath = beforeSubmitHook(harness.toolTree);
   const selected = selectedCodingTools(harness.presets);
-  const programs = installedPrograms(harness.toolTree);
-  const campaignBins = new Set(campaignFiles.map((file) => basename(file)));
-  const visiblePrograms = programs.filter((name) => !campaignBins.has(name));
+  const visiblePrograms = installedPrograms(harness.toolTree);
   const docs = installedDocs(harness.toolTree);
-  const docsLine = docsEnvironmentLine(
-    docs,
-    harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
-  );
-  const programLine =
-    visiblePrograms.length === 0
-      ? ""
-      : `\n- Programs this harness installed run by name: ${listedPrograms(visiblePrograms)}.`;
   const prompt = promptEnvelope({
     home: cwd,
     guide: harness.guide,
     addendum: duty(ask, harness.guide),
-    environment: `- Commands run in the task workspace with your working directory as cwd.${programLine}${docsLine === null ? "" : `\n- ${docsLine}`}`,
+    environment: sandboxEnvironment({
+      programs: visiblePrograms,
+      docs,
+      docsDir: harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
+      ...(ask.sandbox
+        ? { sandboxed: true, limits: LIMITS, wallSeconds: ask.wallSeconds }
+        : { sandboxed: false }),
+    }),
   });
   const { route } = ask;
   const named = "solver" in route ? route.solver : route.model;

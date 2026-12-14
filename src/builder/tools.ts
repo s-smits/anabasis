@@ -91,7 +91,7 @@ interface FoldedPractice {
   readonly solves: ReadonlyMap<string, ReturnType<typeof solvesIn>[number]>;
 }
 
-const BAND_EDGES = [TIE_TOLERANCE, 0.1, 0.5, 0.9] as const;
+const BAND_EDGES = [TIE_TOLERANCE, 0.03, 0.06, 0.12, 0.25, 0.5, 0.9] as const;
 const UNIT_RULE: ObjectiveRule = { direction: "higher", scale: "unit" };
 const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: number } = {
   solves: [],

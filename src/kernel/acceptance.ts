@@ -6,7 +6,7 @@
 //   Rule 3  Do-nothing schema rejection (`doNothingAnswer`, `doNothingFaults`)
 //   Rule 4  Task-swap binding (`probeReading` -> `[unbound:<taskId>]`)
 //   Rule 5  Hidden-value sensitivity (`probeReading` -> `[hidden]`)
-//   Rule 6  Deliverable binding & integrity (`probeReading` -> `[files]`, `deliverableControlNotes` -> `[deliverable:*]`)
+//   Rule 6  Deliverable binding & integrity (`probeReading` -> `[files]`, `deliverableControlNotes` -> `[deliverable:*]`, `[uniform-deliverables]`)
 //   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[baseline-item:*]`, `[binary:*]`, `[ceiling:*]`, `[unprobed:*]`)
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
@@ -692,11 +692,12 @@ function acceptance(
   return { checks: [...checks, ...judged], faults };
 }
 
-// Acceptance Rule 6: inspect specialist accept deliverables for mechanical anomalies (corrupt archives, NaN, uncached formulas).
-function deliverableControlNotes(runs: readonly ControlAnswerRun[]): Finding[] {
-  return runs.flatMap(({ taskId, refusedBy, baseline, files = [] }) => {
-    if (refusedBy !== null || baseline === true) return [];
-    return files.flatMap((file) => {
+// Acceptance Rule 6: inspect specialist accept deliverables for mechanical anomalies (corrupt archives, NaN, uncached formulas)
+// and flag plain-workspace exams where >= 3 distinct example families submit identical deliverable paths.
+function deliverableControlNotes(runs: readonly ControlAnswerRun[], contract: Contract): Finding[] {
+  const accepts = runs.filter(({ refusedBy, baseline }) => refusedBy === null && baseline !== true);
+  const anomalies = accepts.flatMap(({ taskId, files = [] }) =>
+    files.flatMap((file) => {
       const issues = deliverableAnomalies(file);
       return issues.length === 0
         ? []
@@ -706,8 +707,22 @@ function deliverableControlNotes(runs: readonly ControlAnswerRun[]): Finding[] {
               text: `Accept control deliverable ${file.path} for ${taskId} has ${issues.join(", ")}. Verify deliverable integrity and checks before freezing.`,
             },
           ];
-    });
-  });
+    }),
+  );
+  if (!isWorkspaceContract(contract)) return anomalies;
+  const withFiles = accepts.filter(({ files = [] }) => files.length > 0);
+  const families = new Set(withFiles.map(({ task }) => task.family).filter((family) => family !== "")).size;
+  if (families < 3) return anomalies;
+  const sortedPaths = withFiles.map(({ files = [] }) => files.map(({ path }) => path).toSorted());
+  const distinctSets = new Set(sortedPaths.map((paths) => paths.join("\0")));
+  const shared = sortedPaths[0] ?? [];
+  return [
+    ...anomalies,
+    ...when(distinctSets.size === 1, {
+      key: "uniform-deliverables",
+      text: `All ${String(families)} example families submit the exact same deliverable paths (${shared.join(", ")}). Vary domain-natural filenames, subdirectories, or formats across families unless the operator prompt fixes exact output paths.`,
+    }),
+  ];
 }
 
 export async function readChecker(given: Read) {
@@ -749,7 +764,7 @@ export async function readChecker(given: Read) {
         `the do-nothing answer ${capturedJsonStringify(idle)} does not follow the answer format (${String(unformed)}), so the format refuses it before any check reads it: the host builds it from the schema's types, required properties, minimums, least lengths and counts, first enumerated or constant values, first choices and local references, and reads no other keyword`,
       ),
       ...probed.notes.map(tagged),
-      ...deliverableControlNotes(runs).map(tagged),
+      ...deliverableControlNotes(runs, given.contract).map(tagged),
     ],
     idle,
     unformed,

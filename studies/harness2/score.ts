@@ -225,6 +225,11 @@ export function piAgent(
       let harness = sourceHarness;
       if (existsSync(sourceHarness)) {
         cpSync(sourceHarness, stagedHarness, { recursive: true, verbatimSymlinks: true });
+        if (
+          lstatSync(join(stagedHarness, TOOL_TREE_DIR), { throwIfNoEntry: false })?.isSymbolicLink() !== true
+        ) {
+          stripHostOnly(stagedHarness);
+        }
         harness = stagedHarness;
       }
       const flags = {

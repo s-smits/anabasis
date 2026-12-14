@@ -698,6 +698,10 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "never write unrequested files named only in the guide",
         "<cwd>",
         "<environment>",
+        "cd does not persist between commands",
+        "a path under /tmp is not",
+        "background job included",
+        "$ANA_SOLVE_CPUS",
       ]) {
         expect(result.prompt).toContain(piece);
       }
@@ -710,19 +714,74 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       );
       const instructionTree = join(root, "pi-instruction-tree");
       mkdirSync(join(instructionTree, "harness", "agent"), { recursive: true });
+      mkdirSync(join(instructionTree, "harness", ".toolchain", "bin"), { recursive: true });
+      mkdirSync(join(instructionTree, "harness", ".toolchain", "lib"), { recursive: true });
       mkdirSync(join(instructionTree, "harness", ".toolchain", "hooks"), { recursive: true });
       writeFileSync(
         join(instructionTree, "harness", "agent", "BUILT_AGENTS.md"),
         "Read INSTRUCTION.md before starting.\n",
       );
       writeFileSync(
-        join(instructionTree, "harness", ".toolchain", "hooks", "before_submit"),
-        "#!/bin/sh\ntest -f INSTRUCTION.md || exit 1\n",
+        join(instructionTree, "harness", ".toolchain", "lib", "campaign_helper.py"),
+        'TEXT = open("INSTRUCTION.md").read()\n',
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "lib", "audit"),
+        'TEXT = open("INSTRUCTION.md").read()\n',
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "bin", "wrap-campaign"),
+        '#!/bin/sh\nexec python3 -c "import campaign_helper"\n',
         { mode: 0o755 },
       );
-      expect(dryRun("instruction", instructionTree).result.prompt).toContain(
-        "This task has no input.json, public/ folder, or answer.json",
+      symlinkSync(
+        "../lib/campaign_helper.py",
+        join(instructionTree, "harness", ".toolchain", "bin", "link-campaign"),
       );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "bin", "portable-tool"),
+        "#!/bin/sh\necho ok\n",
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "bin", "audit"),
+        "#!/bin/sh\necho portable-audit\n",
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "hooks", "before_submit"),
+        '#!/bin/sh\npython3 -c "import campaign_helper"\n',
+        { mode: 0o755 },
+      );
+      const { argv: instructionArgv, result: instructionDry } = dryRun("instruction", instructionTree);
+      const stagedInstruction = instructionArgv[instructionArgv.indexOf("--harness") + 1] ?? "";
+      expect(instructionDry.prompt).toContain("This task has no input.json, public/ folder, or answer.json");
+      expect(instructionDry.prompt).toContain("portable-tool");
+      expect(instructionDry.prompt).toContain("audit");
+      expect(instructionDry.prompt).not.toContain("wrap-campaign");
+      expect(instructionDry.prompt).not.toContain("link-campaign");
+      for (const stripped of [
+        "bin/wrap-campaign",
+        "bin/link-campaign",
+        "lib/campaign_helper.py",
+        "hooks/before_submit",
+      ]) {
+        expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, stripped))).toBe(false);
+      }
+      expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "bin", "portable-tool"))).toBe(true);
+      expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "bin", "audit"))).toBe(true);
+      const unsandboxedTraj = join(root, `pi-unsandboxed-${String(runtimeProcess.pid)}.jsonl`);
+      const unsandboxedArgv = piAgent(pilot)
+        .argv({ prompt: "Solve task.", treeDir: bareTree, workspace: root, traj: unsandboxedTraj })
+        .filter((arg) => arg !== "--sandbox");
+      expect(runSync([...unsandboxedArgv, "--dry-run"], { cwd: root }).exitCode).toBe(0);
+      const unsandboxedLogs = unsandboxedArgv[unsandboxedArgv.indexOf("--logs") + 1] ?? "";
+      const unsandboxedDry = parseJsonAs<{ sandboxed: boolean; prompt: string }>(
+        readFileSync(join(unsandboxedLogs, RESULT_FILE), "utf8"),
+      );
+      expect(unsandboxedDry.sandboxed).toBe(false);
+      expect(unsandboxedDry.prompt).toContain("cd does not persist between commands");
+      expect(unsandboxedDry.prompt).not.toContain("a path under /tmp is not");
       const bare = dryRun("bare", bareTree).result;
       expect(bare.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
       expect(bare.prompt).toContain("<addendum>");
@@ -799,7 +858,13 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     });
     writeFileSync(
       join(linkedDir, TOOL_TREE_DIR, "bin", "analyze"),
-      "#!/usr/bin/env python3\nimport argparse\nprint('ok')\n",
+      '#!/usr/bin/env python3\nimport argparse\n# parse csv helper\nparser = argparse.ArgumentParser(description="parse csv")\nprint(parser.parse_args([]))\n',
+      { mode: 0o755 },
+    );
+    mkdirSync(join(linkedDir, TOOL_TREE_DIR, "hooks"), { recursive: true });
+    writeFileSync(
+      join(linkedDir, TOOL_TREE_DIR, "hooks", "before_submit"),
+      '#!/bin/sh\npython3 -c "import parse"\n',
       { mode: 0o755 },
     );
     writeFileSync(
@@ -819,6 +884,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       "bin/check-link",
       "bin/host-link",
       "bin/release-shim",
+      "hooks/before_submit",
       "host/run-host",
       "lib/check_lib.sh",
       "lib/parse.py",

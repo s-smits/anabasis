@@ -10,7 +10,7 @@ Expands `AGENTS.md` §9–14 and governs where checks run (local hooks, fleet ro
 | Area | Reference | What it explains |
 | --- | --- | --- |
 | 9. Evidence & claims | [references/evidence-and-claims.md](references/evidence-and-claims.md) | Evidence rungs (`planned` → `shown in an outcome`) and claim limits |
-| 10. Real-model runs | [references/real-model-runs.md](references/real-model-runs.md) | Nine run conditions, `/goal`, macOS/Linux OS sandboxes, seat roots, network |
+| 10. Real-model runs | [references/real-model-runs.md](references/real-model-runs.md) | Run conditions, `/goal`, macOS/Linux OS sandboxes, seat roots, network |
 | 11. Working in repo | [references/working-in-the-repository.md](references/working-in-the-repository.md) | Commands, hooks, protected paths, PR labels, reviews, subagents |
 | 11. Checks & CI | [references/local-checks.md](references/local-checks.md) | Local vs fleet router (`ANA_CHECK_HOST`) vs `ci.yml` (<\$100/mo budget) |
 | 12–13. Code & writing | [references/code-and-writing.md](references/code-and-writing.md) | Strict linting, dependency direction, space-based tests, prose rules |

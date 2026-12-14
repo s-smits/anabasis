@@ -28,7 +28,7 @@ import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.
 import { shellQuote } from "../sandbox/isolation.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
-import { beforeSubmitHook, installedDocs, installedPrograms } from "../harness/programs.ts";
+import { beforeSubmitHook, harnessCapabilities } from "../harness/programs.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
 export interface SolveRequest {
@@ -297,16 +297,14 @@ async function executeSolve(
     network = await networkReach(commandSandbox, {
       ...keyIfDefined("comparison", request.comparison),
     });
-    const docs = installedDocs(harness.toolTree);
+    const capabilities = harnessCapabilities(request.harness, harness.toolTree);
     const prompt = systemPrompt({
       home: dirs.home,
       guide: harness.guide,
       wallSeconds: limits.wallSeconds,
       limits,
       ...seeded,
-      programs: installedPrograms(harness.toolTree),
-      docs,
-      ...keyIfDefined("docsDir", harness.toolTree === null ? undefined : join(harness.toolTree, "docs")),
+      capabilities,
       workspace: isWorkspaceContract(request.contract),
       network,
     });

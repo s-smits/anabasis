@@ -739,6 +739,10 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         join(instructionTree, "harness", ".toolchain", "bin", "link-campaign"),
       );
       writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "lib", "portable_stats.py"),
+        "def ci(): return (0, 1)\n",
+      );
+      writeFileSync(
         join(instructionTree, "harness", ".toolchain", "bin", "portable-tool"),
         "#!/bin/sh\necho ok\n",
         { mode: 0o755 },
@@ -748,6 +752,11 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "#!/bin/sh\necho portable-audit\n",
         { mode: 0o755 },
       );
+      mkdirSync(join(instructionTree, "harness", ".toolchain", "docs"), { recursive: true });
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "docs", "methods.md"),
+        "# Domain methods\nDetails.\n",
+      );
       writeFileSync(
         join(instructionTree, "harness", ".toolchain", "hooks", "before_submit"),
         '#!/bin/sh\npython3 -c "import campaign_helper"\n',
@@ -756,10 +765,16 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       const { argv: instructionArgv, result: instructionDry } = dryRun("instruction", instructionTree);
       const stagedInstruction = instructionArgv[instructionArgv.indexOf("--harness") + 1] ?? "";
       expect(instructionDry.prompt).toContain("This task has no input.json, public/ folder, or answer.json");
-      expect(instructionDry.prompt).toContain("portable-tool");
-      expect(instructionDry.prompt).toContain("audit");
+      expect(instructionDry.prompt).toContain("<harness_capabilities>");
+      expect(instructionDry.prompt).toContain("`audit`, `portable-tool`");
+      expect(instructionDry.prompt).toContain("Reusable files under `$ANA_TOOLCHAIN`:");
+      expect(instructionDry.prompt).toContain("- `lib/`: `portable_stats.py`");
+      expect(instructionDry.prompt).toContain("Installed docs: `methods.md`.");
+      expect(instructionDry.prompt).not.toContain(stagedInstruction);
       expect(instructionDry.prompt).not.toContain("wrap-campaign");
       expect(instructionDry.prompt).not.toContain("link-campaign");
+      expect(instructionDry.prompt).not.toContain("campaign_helper");
+      expect(instructionDry.prompt).not.toContain("## Pre-submit verification hook");
       for (const stripped of [
         "bin/wrap-campaign",
         "bin/link-campaign",
@@ -782,11 +797,13 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(unsandboxedDry.sandboxed).toBe(false);
       expect(unsandboxedDry.prompt).toContain("cd does not persist between commands");
       expect(unsandboxedDry.prompt).not.toContain("a path under /tmp is not");
+      expect(unsandboxedDry.prompt).not.toContain("<harness_capabilities>");
       const bare = dryRun("bare", bareTree).result;
       expect(bare.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
       expect(bare.prompt).toContain("<addendum>");
       expect(bare.prompt).not.toContain("<tools>");
       expect(bare.prompt).not.toContain("<project_context>");
+      expect(bare.prompt).not.toContain("<harness_capabilities>");
       expect(bare.prompt).not.toContain("never write unrequested files named only in the guide");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
       const codexDefault = dryRun(

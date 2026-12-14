@@ -198,9 +198,9 @@ describe("the solve isolation's policy", () => {
       writeFileSync(join(repoRoot, "ana_repo_mod.py"), "SAID = 'repo'\n");
       await inSeat(repoRoot, [], async (wall, run) => {
         const command =
-          "cd ~ && python3 -c 'import ana_tree_mod; print(ana_tree_mod.SAID)'; python3 -c 'import ana_repo_mod' 2>&1";
+          "cd ~ && printf \"%s\\n\" \"$ANA_TOOLCHAIN\" && python3 -c 'import ana_tree_mod; print(ana_tree_mod.SAID)'; python3 -c 'import ana_repo_mod' 2>&1";
         const output = await run(command, { ...wall, toolTree: tree });
-        expect(output).toStartWith("tree\n");
+        expect(output).toStartWith(`${tree}\ntree\n`);
         expect(output).toContain("No module named 'ana_repo_mod'");
       });
     },

@@ -39,7 +39,7 @@ import { pooled } from "../meta/pool.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../harness/files.ts";
+import { formatKeys, isLibraryPath, readHarnessFiles, scanTaskLeaks } from "../harness/files.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
@@ -471,6 +471,17 @@ function checkSummary(
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
   const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], ruleIds);
+  const libraries = info.written
+    .filter(({ path }) => isLibraryPath(path))
+    .map(({ path }) => path)
+    .toSorted();
+  const envScript = toolTreeEnv(harness.toolTree) !== undefined;
+  const librariesLine =
+    libraries.length === 0 && !envScript
+      ? []
+      : [
+          `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,
+        ];
   const ties = campaignTies(dir, info);
   const guideCoupling = [
     ...(info.keptRuleIdNames.length > 0 ? [`rule ids (${info.keptRuleIdNames.join(", ")})`] : []),
@@ -501,6 +512,7 @@ function checkSummary(
   return [
     "The harness opens.",
     `Programs: ${programs.join(", ") || "none"}.`,
+    ...librariesLine,
     ...hookLine(events, exactSolves, hook),
     ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
     ...programUsageLine(events, exactSolves, programs),

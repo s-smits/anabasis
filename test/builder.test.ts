@@ -2431,7 +2431,7 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
     expect(s.sent[0]).toContain("Build portable tools under `harness/.toolchain/`");
-    expect(s.sent[0]).toContain("See `HARNESS.md` for layout, portability, and optional hooks.");
+    expect(s.sent[0]).toContain("See `HARNESS.md` for all five component groups and portability rules.");
   });
 });
 
@@ -2502,7 +2502,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toMatch(
-      /The harness opens\.\\nPrograms: greet, hello, real\.\\nPractice use: no practice on this version\.\\nGuide: 2 lines \(\d+ B\)\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
+      /The harness opens\.\\nPrograms: greet, hello, real\.\\nLibraries: lib\/helper\.py, lib\/inspect\.py \(env\.sh auto-sourced\)\.\\nPractice use: no practice on this version\.\\nGuide: 2 lines \(\d+ B\)\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
     );
     expect(calls[8]).toMatch(/Digest: [0-9a-f]{8} \(0 practice solves on these exact bytes\)\./u);
     expect(calls[8]).not.toContain("Names a practice task id:");
@@ -2625,6 +2625,9 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(practisedCheck?.text).toContain("Hooks: before_submit (1/1 nudged in practice).\n");
     expect(practisedCheck?.text).toContain(
       "Practice use: run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1. No direct call observed: none.\n",
+    );
+    expect(checked?.text).toContain(
+      "Libraries: lib/clean_mod.py, lib/deadmod.py, lib/editmod.py, lib/helper.py, lib/usedmod.py.\n",
     );
     expect(checked?.text).toContain("Hooks: before_submit (no practice on this version).\n");
     expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");

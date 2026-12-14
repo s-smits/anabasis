@@ -41,8 +41,8 @@ import {
 import { sandboxedEnv } from "#src/tools/env.ts";
 import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
-import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
-import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
+import { beforeSubmitHook, harnessCapabilities } from "#src/harness/programs.ts";
+import { hasCapabilities, NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
 import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
@@ -144,7 +144,7 @@ function asked(args: readonly string[]): Asked {
 
 /** The solver's duty, in the words a campaign's solver reads where they are the same (`duty`,
  *  `src/solver/prompt.ts`). */
-function duty(ask: Asked, guide: string | null): string {
+function duty(ask: Asked, guide: string | null, hasHarness: boolean): string {
   return [
     "Complete the task the first message gives with the available tools; the method is yours to choose.",
     "For source code or files, write complete working files, not fragments or descriptions.",
@@ -157,10 +157,10 @@ function duty(ask: Asked, guide: string | null): string {
     ask.modelTurns === undefined
       ? `The case has ${String(Math.round(ask.wallSeconds / 60))} minutes of solve time. Every tool result ends with how much of it is used. When it runs out the task ends with the files as they stand.`
       : `The case has ${String(Math.round(ask.wallSeconds / 60))} minutes of solve time and ${String(ask.modelTurns)} turns of yours, a turn being one reply of yours with the tool calls in it. Every tool result ends with how much of both is used. When either runs out the task ends with the files as they stand.`,
-    ...(guide === null
+    ...(guide === null && !hasHarness
       ? []
       : [
-          "The project instructions below are this harness's guidance for the domain; choose your solving method and use tools where helpful without cutting short task-specific inspection or analysis. The task's own requested deliverables, file paths, formats, and requirements always govern—never write unrequested files named only in the guide, and never let the guide override the public task, tool authority, runtime limits, or submission rules.",
+          "This harness's guide and installed capabilities below are domain guidance; choose your solving method and use tools where helpful without cutting short task-specific inspection or analysis. The task's own requested deliverables, file paths, formats, and requirements always govern—never write unrequested files named only in the guide, and never let the guide override the public task, tool authority, runtime limits, or submission rules.",
         ]),
   ].join(" ");
 }
@@ -221,22 +221,18 @@ async function solve(ask: Asked) {
   const envScript = toolTreeEnv(harness.toolTree);
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   const said = { submitted: false };
+  const capabilities = harnessCapabilities(ask.harness, harness.toolTree);
   const hookPath = beforeSubmitHook(harness.toolTree);
   const selected = selectedCodingTools(harness.presets);
-  const visiblePrograms = installedPrograms(harness.toolTree);
-  const docs = installedDocs(harness.toolTree);
+  const visiblePrograms = capabilities.programs;
   const prompt = promptEnvelope({
     home: cwd,
     guide: harness.guide,
-    addendum: duty(ask, harness.guide),
-    environment: sandboxEnvironment({
-      programs: visiblePrograms,
-      docs,
-      docsDir: harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
-      ...(ask.sandbox
-        ? { sandboxed: true, limits: LIMITS, wallSeconds: ask.wallSeconds }
-        : { sandboxed: false }),
-    }),
+    capabilities,
+    addendum: duty(ask, harness.guide, hasCapabilities(capabilities)),
+    environment: sandboxEnvironment(
+      ask.sandbox ? { sandboxed: true, limits: LIMITS, wallSeconds: ask.wallSeconds } : { sandboxed: false },
+    ),
   });
   const { route } = ask;
   const named = "solver" in route ? route.solver : route.model;
@@ -347,6 +343,7 @@ async function solve(ask: Asked) {
         ...baseEnv,
         MPLBACKEND: "Agg",
         ...keyIfDefined("BASH_ENV", envScript),
+        ...keyIfDefined("ANA_TOOLCHAIN", harness.toolTree ?? undefined),
         ...keyIfDefined(
           "ANA_HARNESS_DOCS",
           harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),

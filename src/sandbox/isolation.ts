@@ -135,6 +135,7 @@ function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolation
     BLIS_NUM_THREADS: "1",
     RAYON_NUM_THREADS: "1",
     ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / 4))),
+    ...keyIfDefined("ANA_TOOLCHAIN", dirs.toolTree ?? undefined),
     ...keyIfDefined(
       "ANA_HARNESS_DOCS",
       dirs.toolTree === null || dirs.toolTree === undefined ? undefined : join(dirs.toolTree, "docs"),

@@ -493,7 +493,7 @@ async function armOf(values: Values, out: string, place = HERE): Promise<Arm> {
   const priced = `${into}.build.json`;
   if (!existsSync(priced)) {
     const usd = from === "starter" || from === "base" ? 0 : billedAll(read(await logAcross(from)));
-    const ofName = basename(from) === "log.jsonl" ? basename(dirname(from)) : from;
+    const ofName = basename(from) === "log.jsonl" ? basename(dirname(from)) : basename(from);
     replaceFile(priced, `${capturedJsonStringify({ of: ofName, usd })}\n`);
   }
   return await exportedTreeArm(name, into, place);

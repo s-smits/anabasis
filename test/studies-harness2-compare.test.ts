@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { chmodSync } from "node:fs";
 import {
   agreeLines,
   blocksOf,
@@ -12,14 +11,11 @@ import {
   sidesOf,
   splitRubrics,
 } from "../studies/harness2/compare.ts";
-import { MAX_CHARS_PER_FILE } from "../studies/harness2/runner.ts";
-import { RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
 import { BARE_HARNESS_DIGEST } from "../tools/runs/bench-store.ts";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -438,280 +434,17 @@ describe("a derived tree", () => {
 describe("a comparison run through the scorer, on stand-ins", () => {
   const COMPARE = new URL("../studies/harness2/compare.ts", import.meta.url).pathname;
   const place = join(root, "whole");
-  const [jb, out, bin] = [join(place, "jb"), join(place, "out"), join(place, "bin")];
-  const TASKS = ["alpha/task1", "beta/task1"];
-  const seen = join(place, "seen.jsonl");
-  for (const task of TASKS) {
-    mkdirSync(join(jb, "dataset", "main", task, "task_folder"), { recursive: true });
-    writeFileSync(join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"), "Report.");
-    writeFileSync(
-      join(jb, "dataset", "main", task, "RUBRICS.json"),
-      json({
-        rubrics: [
-          { rubric: SECRET, weight: 3 },
-          { rubric: SECRET, weight: 2 },
-        ],
-      }),
-    );
-  }
-  mkdirSync(join(jb, "eval"), { recursive: true });
-  mkdirSync(join(jb, ".venv", "bin"), { recursive: true });
+  const bin = join(place, "bin");
   mkdirSync(bin, { recursive: true });
   mkdirSync(join(place, "tmp"), { recursive: true });
-  writeFileSync(join(jb, "eval", "judge.py"), "# stand-in: the venv's python is judge.mjs\n");
-  writeFileSync(
-    join(place, "judge.mjs"),
-    `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-const args = process.argv.slice(2);
-const flag = (name) => args[args.indexOf(name) + 1];
-// The scorer's question before its first rollout, python -m pip --version: this interpreter has one.
-if (args[0] === "-m") process.exit(0);
-// A judge's launch is python -c <driver> <judge.py> <cap> <judge.py's flags>, a wider cut's cap above
-// the default; judgeExtract's has no cap.
-const judging = args[0] === "-c" && /^\\d+$/.test(args[3] ?? "");
-const capped = judging && Number(args[3]) > ${String(MAX_CHARS_PER_FILE)};
-if (args[0] === "-c" && !judging) process.exit(1);
-if (capped) appendFileSync(${JSON.stringify(join(place, "capped.jsonl"))}, JSON.stringify(args) + "\\n");
-appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ judge: flag("--evaluated-model") }) + "\\n");
-const handed = JSON.parse(readFileSync(flag("--rubrics-file"), "utf8")).rubrics;
-const rubrics = handed.map((rubric, index) => ({ index, weight: rubric.weight, result: { passed: true, score: rubric.weight, criteria_passed: 1, criteria_count: 1, overall_reasoning: "stand-in" } }));
-const sum = rubrics.reduce((all, rubric) => all + rubric.result.score, 0);
-writeFileSync(flag("--details-file"), JSON.stringify({ total_score: sum, max_score: sum, passed_count: rubrics.length, total_count: rubrics.length, rubrics }));
-`,
-  );
-  writeFileSync(
-    join(jb, ".venv", "bin", "python"),
-    `#!/bin/sh\nexec '${capturedExecPath}' '${join(place, "judge.mjs")}' "$@"\n`,
-  );
-  writeFileSync(
-    join(place, "pi-wrap.mjs"),
-    `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-const args = process.argv.slice(2);
-const logs = args[args.indexOf("--logs") + 1];
-mkdirSync(logs, { recursive: true });
-if (args.includes("--dry-run")) {
-  writeFileSync(join(logs, ${JSON.stringify(RESULT_FILE)}), JSON.stringify({ ending: "dry-run", tools: "read,bash,edit,write", found: "" }));
-  process.exit(0);
-}
-appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ solve: process.cwd() }) + "\\n");
-mkdirSync(join(process.cwd(), "output"), { recursive: true });
-writeFileSync(join(process.cwd(), "output", "report.md"), "# Stand-in report\\n");
-writeFileSync(join(logs, ${JSON.stringify(TRACE_FILE)}), "");
-writeFileSync(join(logs, ${JSON.stringify(RESULT_FILE)}), JSON.stringify({ ending: "finished", turns: 1, reportedCost: 0.5 }));
-`,
-  );
-  writeFileSync(
-    join(bin, "pi-wrap"),
-    `#!/bin/sh\nexec '${capturedExecPath}' '${join(place, "pi-wrap.mjs")}' "$@"\n`,
-  );
-  chmodSync(join(bin, "pi-wrap"), 0o755);
-  chmodSync(join(jb, ".venv", "bin", "python"), 0o755);
   const env = {
     ...runtimeProcess.env,
     PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`,
     HOME: join(place, "home"),
     TMPDIR: join(place, "tmp"),
   };
-  const wrapEnv = {
-    ...env,
-    ANA_SOLVER_WRAP: join(bin, "pi-wrap"),
-    ANA_PI_SOLVE_UNSANDBOXED: "1",
-  };
   const compare = (...args: string[]) =>
     runSync([capturedExecPath, COMPARE, ...args], { env, timeout: 120_000 });
-  const compareWrapped = (...args: string[]) =>
-    runSync([capturedExecPath, COMPARE, ...args], { env: wrapEnv, timeout: 120_000 });
-  const common = ["--out", out, "--id", "c1", "--jb", jb, "--api-base", "http://127.0.0.1:9/v1"];
-  const planned = compare(
-    "plan",
-    "--out",
-    out,
-    "--id",
-    "c1",
-    "--jb",
-    jb,
-    "--arm",
-    "pi:base",
-    "--repeats",
-    "2",
-    "--salt",
-    "s4lt",
-    "--predict",
-    "the two sides tie",
-    "--tasks",
-    TASKS.join(","),
-    "--burned",
-    "",
-  );
-  const refused = compareWrapped("run", ...common);
-  const before = existsSync(seen);
-  const ran = compareWrapped("run", ...common, "--yes");
-  const rows = readFileSync(seen, "utf8")
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => capturedJsonParse(line));
-  const told = compare("read", "--out", out, "--id", "c1");
-
-  it("starts nothing without --yes", () => {
-    expect(planned.exitCode).toBe(0);
-    expect(refused.exitCode).not.toBe(0);
-    expect(decodeOutput(refused.stderr)).toContain("--yes");
-    expect(before).toBe(false);
-  });
-
-  it("solves every side of every task once, every rollout before any judgement", () => {
-    expect(ran.exitCode).toBe(0);
-    const kinds = rows.map((row) => (isRecord(row) && "solve" in row ? "solve" : "judge"));
-    expect(kinds.join(" ")).toBe("solve solve solve solve judge judge judge judge");
-  });
-
-  it("reads the two sides of one arm as an A/A with nothing short", () => {
-    const text = decodeOutput(told.stdout);
-    expect(text).toContain("not graded yet: none");
-    expect(text).toContain("A/A ");
-    expect(text).toContain("tied on 2");
-    expect(text).not.toContain(SECRET);
-  });
-
-  it("judges a deliverable again without a further rollout", () => {
-    const { sides } = sidesOf(["pi:base"], 2, "s4lt");
-    const [one = "", other = ""] = sides;
-    const shared = [
-      "--out",
-      out,
-      "--jb",
-      jb,
-      "--api-base",
-      "http://127.0.0.1:9/v1",
-      "--of",
-      one,
-      "--of",
-      other,
-    ];
-    const judged = compare(
-      "rejudge",
-      ...shared,
-      "--times",
-      "1",
-      "--tasks",
-      "alpha/task1",
-      "--salt",
-      "s4lt",
-      "--yes",
-    );
-    expect(judged.exitCode).toBe(0);
-    const after = readFileSync(seen, "utf8");
-    expect(after.match(/"solve"/gu)).toHaveLength(4);
-    expect(after.match(/"judge"/gu)).toHaveLength(6);
-    const agreed = compare("agree", "--out", out, "--of", one, "--of", other, "--times", "1");
-    expect(decodeOutput(agreed.stdout)).toContain("judged 2 times: 2 rubrics, 0 moved");
-  });
-
-  it("judges under a wider cut only a deliverable judged again, under a name of its own", () => {
-    const SCORE = new URL("../studies/harness2/score.ts", import.meta.url).pathname;
-    const capped = join(place, "capped.jsonl");
-    const seenBefore = readFileSync(seen, "utf8");
-    const official = (cap: string, arm: string) =>
-      runSync(
-        [capturedExecPath, SCORE, "score", "--arm", arm, "--name", "wide", "--tasks", "alpha/task1"].concat([
-          "--out",
-          out,
-          "--jb",
-          jb,
-          "--api-base",
-          "http://127.0.0.1:9/v1",
-          "--cap",
-          cap,
-          "--yes",
-        ]),
-        { env, timeout: 120_000 },
-      );
-    const wrongArm = official("400000", "pi:base");
-    expect(wrongArm.exitCode).not.toBe(0);
-    expect(decodeOutput(wrongArm.stderr)).toContain("--cap judges only an again: arm");
-    expect(official("200000", "again:any").exitCode).not.toBe(0);
-    expect(readFileSync(seen, "utf8")).toBe(seenBefore);
-    expect(existsSync(capped)).toBe(false);
-    const { sides } = sidesOf(["pi:base"], 2, "s4lt");
-    const [one = "", other = ""] = sides;
-    const shared = [
-      "--out",
-      out,
-      "--jb",
-      jb,
-      "--api-base",
-      "http://127.0.0.1:9/v1",
-      "--of",
-      one,
-      "--of",
-      other,
-    ];
-    const equalCap = compare(
-      "rejudge",
-      ...shared,
-      "--times",
-      "1",
-      "--tasks",
-      "alpha/task1",
-      "--cap",
-      "200000",
-      "--salt",
-      "s4lt",
-      "--yes",
-    );
-    expect(equalCap.exitCode).not.toBe(0);
-    expect(readdirSync(join(out, "dataset", "alpha", "task1", "model_output")).join(" ")).not.toContain(
-      "-c200000-",
-    );
-    const judged = compare(
-      "rejudge",
-      ...shared,
-      "--times",
-      "1",
-      "--tasks",
-      "alpha/task1",
-      "--cap",
-      "400000",
-      "--salt",
-      "s4lt",
-      "--yes",
-    );
-    expect(judged.exitCode).toBe(0);
-    const launches = readFileSync(capped, "utf8")
-      .split("\n")
-      .filter((line) => line !== "")
-      .map((line) => capturedJsonParse(line));
-    expect(launches).toHaveLength(2);
-    for (const argv of launches) {
-      if (!Array.isArray(argv)) throw new Error("a launch is an argv");
-      expect(isString(argv[1]) ? argv[1] : "").toContain("mod.MAX_CHARS_PER_FILE = cap");
-      expect([argv[0], argv[2], argv[3], argv[4]]).toStrictEqual([
-        "-c",
-        join(jb, "eval", "judge.py"),
-        "400000",
-        "--output-dir",
-      ]);
-    }
-    const record = capturedJsonParse(
-      readFileSync(join(out, "judged", `${one}-c400000-j1`, "alpha__task1.json"), "utf8"),
-    );
-    expect(isRecord(record) ? record.cap : null).toBe(400_000);
-    const agreed = compare(
-      "agree",
-      "--out",
-      out,
-      "--of",
-      one,
-      "--of",
-      other,
-      "--times",
-      "1",
-      "--cap",
-      "400000",
-    );
-    expect(decodeOutput(agreed.stdout)).toContain("judged 2 times: 2 rubrics, 0 moved");
-  });
 
   it("plans and dry-runs a sealed native pi confirmation against pi:base", () => {
     const SCORE = new URL("../studies/harness2/score.ts", import.meta.url).pathname;
@@ -775,18 +508,7 @@ writeFileSync(join(logs, ${JSON.stringify(RESULT_FILE)}), JSON.stringify({ endin
     const sealedFirst = capturedJsonParse(readFileSync(join(piOut, "sealed-professions.json"), "utf8"));
     expect(Array.isArray(sealedFirst) ? sealedFirst.length : 0).toBe(3);
 
-    const dryPi = compare(
-      "run",
-      "--out",
-      piOut,
-      "--id",
-      "pi-c1",
-      "--jb",
-      piJb,
-      "--api-base",
-      "http://127.0.0.1:9/v1",
-      "--dry-run",
-    );
+    const dryPi = compare("run", "--out", piOut, "--id", "pi-c1", "--jb", piJb, "--dry-run");
     expect(decodeOutput(dryPi.stderr)).toBe("");
     expect(dryPi.exitCode).toBe(0);
     const dryPiOut = decodeOutput(dryPi.stdout);
@@ -840,8 +562,6 @@ writeFileSync(join(logs, ${JSON.stringify(RESULT_FILE)}), JSON.stringify({ endin
         piOut,
         "--jb",
         piJb,
-        "--api-base",
-        "http://127.0.0.1:9/v1",
         "--dry-run",
       ],
       { env, timeout: 120_000 },
@@ -854,18 +574,7 @@ writeFileSync(join(logs, ${JSON.stringify(RESULT_FILE)}), JSON.stringify({ endin
     expect(decodeOutput(derivedDry.stdout)).not.toContain(origDigest);
 
     writeFileSync(join(candTree, "harness", "agent", "BUILT_AGENTS.md"), "# tampered\n");
-    const tamperedRun = compare(
-      "run",
-      "--out",
-      piOut,
-      "--id",
-      "pi-c1",
-      "--jb",
-      piJb,
-      "--api-base",
-      "http://127.0.0.1:9/v1",
-      "--dry-run",
-    );
+    const tamperedRun = compare("run", "--out", piOut, "--id", "pi-c1", "--jb", piJb, "--dry-run");
     expect(tamperedRun.exitCode).not.toBe(0);
     const tamperedErr = decodeOutput(tamperedRun.stderr);
     expect(tamperedErr).toContain("exportDigest mismatch");

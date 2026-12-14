@@ -5,7 +5,7 @@ import { answerKeysOfSource, HERE, ownPython, placeHarness, sourceNamed } from "
 import { foreignHead, foreignPrograms, placeOf } from "../src/harness/place.ts";
 import { keyless, RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
 import { REFUSED, rollout, type RolloutAgent, type RunnerConfig } from "../studies/harness2/runner.ts";
-import { piAgent, provisionTree, startJudgeBudgetProxy } from "../studies/harness2/score.ts";
+import { piAgent, provisionTree } from "../studies/harness2/score.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   cpSync,
@@ -484,89 +484,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(shortBudget.log).toContain("stopping before truncated attempt");
   });
 
-  it("enforces --max-usd in the loopback judge budget proxy before forwarding upstream and verifies provisionTree", async () => {
-    let upstreamCalls = 0;
-    const upstream = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch() {
-        upstreamCalls += 1;
-        const gz = Bun.gzipSync(Buffer.from(JSON.stringify({ ok: true, usage: { total_cost_usd: 1.5 } })));
-        return new Response(gz, {
-          status: 200,
-          headers: {
-            "content-type": "application/json",
-            "content-encoding": "gzip",
-            "content-length": String(gz.byteLength),
-          },
-        });
-      },
-    });
-    let spent = 0;
-    const proxy = startJudgeBudgetProxy(`http://127.0.0.1:${String(upstream.port)}`, {
-      remaining: () => 1 - spent,
-      onSpend: (usd) => {
-        spent += usd;
-      },
-    });
-    try {
-      const r1 = await fetch(`${proxy.url}/v1/messages`, { method: "POST", body: "{}" });
-      expect(r1.status).toBe(200);
-      expect(r1.headers.get("content-encoding")).toBeNull();
-      expect(await r1.json()).toEqual({ ok: true, usage: { total_cost_usd: 1.5 } });
-      expect(spent).toBe(1.5);
-      expect(upstreamCalls).toBe(1);
-      const r2 = await fetch(`${proxy.url}/v1/messages`, { method: "POST", body: "{}" });
-      expect(r2.status).toBe(402);
-      expect(proxy.capped()).toBe(true);
-      expect(upstreamCalls).toBe(1);
-    } finally {
-      proxy.stop();
-      upstream.stop(true).catch(() => undefined);
-    }
-
-    let burstCalls = 0;
-    const slowUpstream = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(req) {
-        burstCalls += 1;
-        await Bun.sleep(15);
-        const body = req.url.includes("nocost") ? { ok: true } : { ok: true, usage: { total_cost_usd: 1 } };
-        return Response.json(body);
-      },
-    });
-    let burstSpent = 0;
-    const burstProxy = startJudgeBudgetProxy(`http://127.0.0.1:${String(slowUpstream.port)}`, {
-      remaining: () => 0.5 - burstSpent,
-      onSpend: (usd) => {
-        burstSpent += usd;
-      },
-    });
-    const noCostProxy = startJudgeBudgetProxy(`http://127.0.0.1:${String(slowUpstream.port)}`, {
-      remaining: () => 10,
-      onSpend: () => undefined,
-    });
-    try {
-      const burst = await Promise.all(
-        Array.from({ length: 8 }, () =>
-          fetch(`${burstProxy.url}/v1/messages`, { method: "POST", body: "{}" }),
-        ),
-      );
-      expect(burst.filter((r) => r.status === 200)).toHaveLength(1);
-      expect(burst.filter((r) => r.status === 402)).toHaveLength(7);
-      expect(burstCalls).toBe(1);
-      const u1 = await fetch(`${noCostProxy.url}/v1/messages?nocost=1`, { method: "POST", body: "{}" });
-      expect(u1.status).toBe(200);
-      expect(noCostProxy.unknownCost()).toBe(true);
-      const u2 = await fetch(`${noCostProxy.url}/v1/messages?nocost=1`, { method: "POST", body: "{}" });
-      expect(u2.status).toBe(402);
-      expect(noCostProxy.capped()).toBe(true);
-    } finally {
-      burstProxy.stop();
-      noCostProxy.stop();
-      slowUpstream.stop(true).catch(() => undefined);
-    }
+  it("verifies provisionTree exportDigest and rejects tampered trees", async () => {
     const provOut = join(root, "prov-out");
     const scoreScript = join(import.meta.dir, "..", "studies", "harness2", "score.ts");
     const built = runSync([
@@ -604,13 +522,10 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     writeFileSync(join(jb, "eval", "judge.py"), "# a stand-in that nothing here runs\n");
     writeFileSync(join(jb, ".venv", "bin", "python"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const score = (...args: string[]) =>
-      runSync(
-        [capturedExecPath, SCORE, "score", ...args, "--out", out, "--jb", jb, "--tasks", task].concat(
-          "--api-base",
-          "http://127.0.0.1:9/v1",
-        ),
-        { env: { ...runtimeProcess.env, TMPDIR: join(place, "tmp") }, timeout: 120_000 },
-      );
+      runSync([capturedExecPath, SCORE, "score", ...args, "--out", out, "--jb", jb, "--tasks", task], {
+        env: { ...runtimeProcess.env, TMPDIR: join(place, "tmp") },
+        timeout: 120_000,
+      });
     const arm = ["--arm", `pi:${made.log}`, "--harness", made.child, "--name", "pi-tooled"];
     const dry = score(...arm, "--dry-run");
     const told = decodeOutput(dry.stdout);

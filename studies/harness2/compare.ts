@@ -69,8 +69,6 @@ const OPTIONS = {
   from: { type: "string" },
   guide: { type: "string" },
   into: { type: "string" },
-  "api-base": { type: "string" },
-  "judge-log": { type: "string" },
   "dry-run": { type: "boolean" },
   yes: { type: "boolean" },
 } as const;
@@ -715,12 +713,10 @@ const whole = (value: string, key: string): number => {
   if (!Number.isInteger(parsed) || parsed < 1) throw new Error(`--${key} takes a whole number from 1`);
   return parsed;
 };
-const paidWith = (values: Options): Pick<Values, "out" | "jb" | "api-base" | "yes"> & Partial<Values> => ({
+const paidWith = (values: Options): Pick<Values, "out" | "jb" | "yes"> & Partial<Values> => ({
   out: resolve(named(values, "out")),
   jb: resolve(named(values, "jb")),
-  "api-base": named(values, "api-base"),
   yes: true,
-  ...keyIfDefined("judge-log", isString(values["judge-log"]) ? values["judge-log"] : undefined),
   ...keyIfDefined("max-usd", isString(values["max-usd"]) ? values["max-usd"] : undefined),
   ...keyIfDefined("solver", isString(values.solver) ? values.solver : undefined),
   ...keyIfDefined("effort", isString(values.effort) ? values.effort : undefined),

@@ -8,9 +8,8 @@ import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import { read } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
-import { sha256, sha256OfFile, treeContent } from "#src/meta/digest.ts";
+import { sha256, sha256OfFile } from "#src/meta/digest.ts";
 import {
-  appendFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -22,7 +21,6 @@ import {
   renameSync,
   replaceFile,
   rmSync,
-  statSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -38,19 +36,14 @@ import {
 } from "#src/meta/path-containment.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { usesExternalWebSearch } from "#src/agent/backends/models.ts";
 import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
 import {
   type ConditionLock,
   conditionOf,
-  criteriaFromRubrics,
-  hasFailedReasonPrefix,
-  isFailedReasonText,
   isTerminalSolverOutcome,
   JOBBENCH_TASKS,
-  JUDGE_DETAILS_FILE,
   parseRolloutLog,
   readBlindRegistry,
   readJudgedStore,
@@ -75,33 +68,19 @@ import {
 import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
 import {
-  cutOf,
   envOf,
-  inGroup,
   MAX_CHARS_PER_FILE,
-  NO_INLINE_IMAGES,
   ownInstaller,
   pilotConfig,
   REFUSED,
   rollout,
   type RolloutAgent,
   type RunnerConfig,
-  SCRUB,
 } from "./runner.ts";
 import { field, readJson, spread, table, tasksOf, text } from "./score-table.ts";
 
-const JUDGE = { model: "anthropic/claude-opus-5-5", effort: "medium", timeoutS: 1800 } as const;
+const JUDGE = { model: "claude/claude-opus-5-5", effort: "medium" } as const;
 const JUDGE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
-const JUDGE_DRIVER = `import importlib.util, sys
-
-judge_py, cap = sys.argv[1], int(sys.argv[2])
-spec = importlib.util.spec_from_file_location("_jb_judge_wider", judge_py)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-${NO_INLINE_IMAGES}mod.MAX_CHARS_PER_FILE = cap
-sys.argv = [judge_py, *sys.argv[3:]]
-mod.main()
-`;
 const PI = "pi:";
 const OUTPUT = "model_output";
 const DENY_SEARCH_DOMAINS = ["huggingface.co", "hf.co"] as const;
@@ -137,9 +116,7 @@ export interface ScoreControl {
 }
 
 interface Judging {
-  readonly apiBase: string;
   readonly effort: string;
-  readonly shimLog: string | undefined;
   readonly rubrics: string | undefined;
   readonly cap: number | undefined;
   readonly judgeHash: string;
@@ -157,7 +134,6 @@ interface SpendTracker {
   readonly spent: () => number;
   readonly remaining: () => number | undefined;
   readonly hasUnknownCost: () => boolean;
-  readonly setInFlightJudgeUsd: (usd: number) => void;
 }
 
 interface ScoreContext {
@@ -183,8 +159,6 @@ const OPTIONS = {
   tasks: { type: "string" },
   out: { type: "string" },
   jb: { type: "string" },
-  "api-base": { type: "string" },
-  "judge-log": { type: "string" },
   "judge-effort": { type: "string" },
   solver: { type: "string" },
   effort: { type: "string" },
@@ -213,86 +187,6 @@ export function capOf(cap: string | undefined): number | undefined {
 }
 
 export const keyOf = (task: string): string => task.replace("/", "__");
-
-export function startJudgeBudgetProxy(
-  upstreamBase: string,
-  budget: {
-    readonly remaining: () => number | undefined;
-    readonly onSpend: (usd: number) => void;
-    readonly externalSpent?: () => number;
-  },
-): {
-  readonly url: string;
-  readonly stop: () => void;
-  readonly capped: () => boolean;
-  readonly unknownCost: () => boolean;
-} {
-  let hitCap = false;
-  let unknown = false;
-  let queue: Promise<void> = Promise.resolve();
-  const handle = async (req: Request): Promise<Response> => {
-    const left = budget.remaining();
-    if (left !== undefined && (left <= 0 || unknown)) {
-      hitCap = true;
-      return new Response(
-        capturedJsonStringify({
-          error: { message: unknown ? "unknown judge cost under budget cap" : "budget cap reached" },
-        }),
-        { status: 402, headers: { "content-type": "application/json" } },
-      );
-    }
-    const reqUrl = new URL(req.url);
-    const base = upstreamBase.endsWith("/") ? upstreamBase : `${upstreamBase}/`;
-    const target = new URL(`${reqUrl.pathname.replace(/^\//u, "")}${reqUrl.search}`, base);
-    const headers = new Headers(req.headers);
-    headers.delete("host");
-    const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
-    const extBefore = budget.externalSpent?.() ?? 0;
-    const upstream = await fetch(target, { method: req.method, headers, body });
-    const raw = await upstream.arrayBuffer();
-    const ct = upstream.headers.get("content-type") ?? "";
-    let sawCost = false;
-    if (ct.includes("application/json")) {
-      try {
-        const parsed = capturedJsonParse(new TextDecoder().decode(raw));
-        const cost = field(parsed, "usage", "total_cost_usd") ?? field(parsed, "usage", "cost");
-        if (isNumber(cost) && Number.isFinite(cost) && cost >= 0) {
-          sawCost = true;
-          if (cost > 0) budget.onSpend(cost);
-        }
-      } catch {
-        // Non-JSON or streamed body: rely on shimLog or caller cap check.
-      }
-    }
-    if (upstream.ok && !sawCost && (budget.externalSpent?.() ?? 0) <= extBefore) unknown = true;
-    const respHeaders = new Headers(upstream.headers);
-    respHeaders.delete("content-encoding");
-    respHeaders.delete("content-length");
-    respHeaders.delete("transfer-encoding");
-    return new Response(raw, { status: upstream.status, headers: respHeaders });
-  };
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(req) {
-      if (budget.remaining() === undefined) return handle(req);
-      const next = queue.then(() => handle(req));
-      queue = next.then(
-        () => undefined,
-        () => undefined,
-      );
-      return next;
-    },
-  });
-  return {
-    url: `http://127.0.0.1:${String(server.port)}`,
-    stop: () => {
-      server.stop(true).catch(() => undefined);
-    },
-    capped: () => hitCap,
-    unknownCost: () => unknown,
-  };
-}
 
 const piLogs = (traj: string): string => join(tmpdir(), `pi-solve-logs-${basename(traj, ".jsonl")}`);
 
@@ -589,47 +483,6 @@ async function armOf(values: Values, out: string, place = HERE): Promise<Arm> {
   return await exportedTreeArm(name, into, place);
 }
 
-function unjudged(got: JsonObject): string | null {
-  const rubrics = Array.isArray(got.rubrics) ? got.rubrics : Array.isArray(got.details) ? got.details : [];
-  if (isString(got.error) && got.error.trim() !== "" && rubrics.length === 0) {
-    return `judge error: ${got.error}`;
-  }
-  if (
-    ["overall_reasoning", "reasoning", "error"].some(
-      (key) => isFailedReasonText(got[key]) || text(got[key]).toLowerCase().includes("judge failed"),
-    )
-  ) {
-    return "judge failed";
-  }
-  if (
-    rubrics.some((entry) => {
-      const row = isRecord(entry) ? entry : {};
-      const res = isRecord(row.result) ? row.result : {};
-      return hasFailedReasonPrefix(row, res);
-    })
-  ) {
-    return "a rubric the judge never answered";
-  }
-  const count = got.total_count;
-  return isNumber(count) && count > 0 && rubrics.length < count
-    ? `partial: ${String(rubrics.length)}/${String(count)} rubrics`
-    : null;
-}
-
-function shimDollars(log: string, from: number, to: number): number {
-  if (!existsSync(log)) return 0;
-  let sum = 0;
-  for (const line of readFileSync(log, "utf8")
-    .split("\n")
-    .filter((each) => each.trim() !== "")) {
-    const row = capturedJsonParse(line);
-    const [at, usd] = [field(row, "t"), field(row, "usage", "total_cost_usd")];
-    if (isNumber(at) && at >= from && at <= to && isNumber(usd) && Number.isFinite(usd) && usd >= 0)
-      sum += usd;
-  }
-  return sum;
-}
-
 function snapshotRubric(
   judgedDir: string,
   task: string,
@@ -672,137 +525,6 @@ function failedJudgeUsd(out: string, arm: string): number {
   return total;
 }
 
-function recordFailedJudgeUsd(judged: string, task: string, usd: number): void {
-  if (!Number.isFinite(usd) || usd <= 0) return;
-  mkdirSync(judged, { recursive: true });
-  appendFileSync(join(judged, FAILED_JUDGE_SPEND_FILE), `${capturedJsonStringify({ task, usd })}\n`);
-}
-
-function quarantineDetails(details: string, spendFile: string): void {
-  if (existsSync(details)) {
-    if (statSync(details).size > 0) renameSync(details, `${details}.judge_failed`);
-    else rmSync(details, { force: true });
-  }
-  rmSync(spendFile, { force: true });
-}
-
-function readSavedJudgeUsd(spendFile: string): number | null {
-  if (!existsSync(spendFile)) return null;
-  const saved = field(readJson(spendFile), "usd");
-  return isNumber(saved) && Number.isFinite(saved) && saved >= 0 ? saved : null;
-}
-
-async function judge(
-  jb: string,
-  place: { store: string; judged: string; task: string; label: string; rubricsFile: string },
-  how: Judging,
-  spend: SpendTracker,
-): Promise<{ details: JsonObject; usd: number | null; detailsPath: string } | string> {
-  const { apiBase, shimLog, cap } = how;
-  const output = join(place.store, place.task, OUTPUT, place.label);
-  const details = join(place.store, place.task, "eval_result", `eval_${place.label}`, JUDGE_DETAILS_FILE);
-  const spendFile = `${details}.spend.json`;
-  const judgePy = join(jb, "eval", "judge.py");
-  let usd: number | null = readSavedJudgeUsd(spendFile);
-  let attemptUsd = 0;
-  let ranJudge = false;
-  if (!existsSync(details) || statSync(details).size === 0) {
-    const left = spend.remaining();
-    if (left !== undefined && left <= 0)
-      return `budget cap ($${String(spend.maxUsd)}) reached before judging`;
-    mkdirSync(dirname(details), { recursive: true });
-    mkdirSync(output, { recursive: true });
-    const from = Date.now() / 1000;
-    let proxySpent = 0;
-    const shimNow = () => (shimLog === undefined ? 0 : shimDollars(shimLog, from, Date.now() / 1000));
-    const syncInFlight = (): number => {
-      const current = Math.max(proxySpent, shimNow());
-      spend.setInFlightJudgeUsd(current);
-      return current;
-    };
-    const proxy = startJudgeBudgetProxy(apiBase, {
-      remaining: () => {
-        syncInFlight();
-        return spend.remaining();
-      },
-      onSpend: (cost) => {
-        proxySpent += cost;
-        syncInFlight();
-      },
-      externalSpent: shimNow,
-    });
-    ranJudge = true;
-    let succeeded = false;
-    try {
-      const flags = {
-        "output-dir": output,
-        "rubrics-file": place.rubricsFile,
-        "details-file": details,
-        "judge-model": JUDGE.model,
-        "api-base": proxy.url,
-        "max-workers": spend.maxUsd === undefined ? "8" : "1",
-        "max-retries": "3",
-        "timeout-per-rubric": "240",
-        "evaluated-model": place.label,
-      };
-      const code = await inGroup(
-        [
-          join(jb, ".venv", "bin", "python"),
-          "-c",
-          JUDGE_DRIVER,
-          judgePy,
-          String(cap ?? MAX_CHARS_PER_FILE),
-          ...Object.entries(flags).flatMap(([k, v]) => [`--${k}`, v]),
-        ],
-        {
-          cwd: jb,
-          env: {
-            ...envOf(SCRUB),
-            JUDGE_API_KEY: runtimeProcess.env.JUDGE_API_KEY ?? "local-shim",
-            JUDGE_REASONING_EFFORT: how.effort,
-          },
-          stdout: `${details}.log`,
-          stderr: `${details}.stderr`,
-          timeoutS: JUDGE.timeoutS,
-        },
-      );
-      if (existsSync(`${details}.stderr`)) {
-        appendFileSync(`${details}.log`, readFileSync(`${details}.stderr`));
-        rmSync(`${details}.stderr`);
-      }
-      const shimDelta = shimNow();
-      attemptUsd = Math.max(proxySpent, shimDelta);
-      if (proxy.capped()) return `budget cap ($${String(spend.maxUsd)}) reached during judging`;
-      if (spend.maxUsd !== undefined && proxy.unknownCost()) {
-        return `unknown judge cost under --max-usd ($${String(spend.maxUsd)})`;
-      }
-      if (code !== 0) return `judge.py exited ${String(code)}; see ${details}.log`;
-      usd = attemptUsd > 0 ? attemptUsd : proxy.unknownCost() ? null : 0;
-      if (usd !== null) replaceFile(spendFile, `${capturedJsonStringify({ usd })}\n`);
-      succeeded = true;
-    } finally {
-      proxy.stop();
-      attemptUsd = Math.max(attemptUsd, proxySpent, shimNow());
-      spend.setInFlightJudgeUsd(0);
-      if (!succeeded) {
-        if (attemptUsd > 0) recordFailedJudgeUsd(place.judged, place.task, attemptUsd);
-        quarantineDetails(details, spendFile);
-      }
-    }
-  }
-  const got = readJson(details);
-  if (!isRecord(got)) {
-    if (ranJudge && attemptUsd > 0) recordFailedJudgeUsd(place.judged, place.task, attemptUsd);
-    quarantineDetails(details, spendFile);
-    return `${details} holds no judgement`;
-  }
-  const why = unjudged(got);
-  if (why === null) return { details: got, usd, detailsPath: details };
-  if (ranJudge && attemptUsd > 0) recordFailedJudgeUsd(place.judged, place.task, attemptUsd);
-  quarantineDetails(details, spendFile);
-  return why;
-}
-
 function runtimeFields(solve: PiSolve | undefined, effort: string): JsonObject {
   return {
     ...keysIf(solve !== undefined, () => ({
@@ -815,7 +537,7 @@ function runtimeFields(solve: PiSolve | undefined, effort: string): JsonObject {
 }
 
 async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
-  const { jb, store, judged, arm, solve, how, needles, spend } = ctx;
+  const { jb, store, judged, arm, solve, how, needles } = ctx;
   const label = arm.label(task);
   const output = join(store, task, OUTPUT, label);
   const sourceRubrics = how.rubrics ?? join(jb, "dataset", "main", task, "RUBRICS.json");
@@ -872,47 +594,8 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
     );
     return;
   }
-  const got = await judge(jb, { store, judged, task, label, rubricsFile: rubric.path }, how, spend);
-  if (isString(got)) {
-    console.log(`${task}: not judged (${got})`);
-    runtimeProcess.exitCode = 1;
-    return;
-  }
-  const cut = cutOf(jb, output, how.cap);
-  const outputHash = existsSync(output) ? hashJsonValue(treeContent(output)) : sha256("empty");
-  const [criteriaPassed, criteriaTotal] = criteriaFromRubrics(got.details.rubrics);
-  const judgeMeta = {
-    rubricHash: rubric.hash,
-    judgeHash: how.judgeHash,
-    outputHash,
-    judgeEffort: how.effort,
-    cap: how.cap ?? null,
-    peeked,
-    cut,
-  };
-  replaceFile(`${got.detailsPath}.meta.json`, `${capturedJsonStringify(judgeMeta, null, 2)}\n`);
-  const points = got.details.total_score ?? null;
-  const total = got.details.max_score ?? null;
-  writeRecord(
-    {
-      ...common,
-      delivered: hasOutput,
-      ...keyIfDefined(
-        "terminalOutcome",
-        isTerminalSolverOutcome(log.lastResult) ? log.lastResult : undefined,
-      ),
-      points,
-      total,
-      passed: got.details.passed_count ?? null,
-      rubrics: got.details.total_count ?? null,
-      ...keyIfNotNull("criteriaPassed", criteriaPassed),
-      ...keyIfNotNull("criteriaTotal", criteriaTotal),
-      judgeUsd: got.usd,
-      cut,
-      outputHash,
-    },
-    `${task}: ${text(points)}/${text(total)}, $${log.usd.toFixed(4)} solved`,
-  );
+  console.log(`${task}: not judged (native judge pending)`);
+  runtimeProcess.exitCode = 1;
 }
 
 function makeSpendTracker(options: {
@@ -925,12 +608,11 @@ function makeSpendTracker(options: {
   readonly maxUsd: number | undefined;
 }): SpendTracker {
   const { out, store, armName, peer, extraArms, tasks, maxUsd } = options;
-  let inFlightJudgeUsd = 0;
   const arms = [...new Set([armName, ...(peer === undefined ? [] : [peer]), ...(extraArms ?? [])])];
   const snapshot = () => {
     const judgedRecords = readJudgedStore(out, { includeBlinded: true }).filter((r) => arms.includes(r.arm));
     const judgedSet = new Set(judgedRecords.map((r) => `${r.arm}\0${r.task}`));
-    let total = judgedRecords.reduce((sum, r) => sum + r.solveUsd + r.judgeUsd, 0) + inFlightJudgeUsd;
+    let total = judgedRecords.reduce((sum, r) => sum + r.solveUsd + r.judgeUsd, 0);
     let unknown = judgedRecords.some((r) => !r.solveUsdKnown || !r.judgeUsdKnown);
     for (const a of arms) {
       total += failedJudgeUsd(out, a);
@@ -948,15 +630,12 @@ function makeSpendTracker(options: {
     spent: () => snapshot().total,
     remaining: () => (maxUsd === undefined ? undefined : maxUsd - snapshot().total),
     hasUnknownCost: () => snapshot().unknown,
-    setInFlightJudgeUsd: (usd) => {
-      inFlightJudgeUsd = usd;
-    },
   };
 }
 
 function validatedScoreFlags(values: Values) {
-  if (values.out === undefined || values["api-base"] === undefined || values.jb === undefined) {
-    throw new Error("score needs --arm, --name, --out, --jb and --api-base");
+  if (values.out === undefined || values.jb === undefined) {
+    throw new Error("score needs --arm, --name, --out and --jb");
   }
   if (values.for !== undefined || values.python !== undefined) {
     throw new Error("--for and --python are the tree verb's; a rollout runs on this machine");
@@ -988,7 +667,6 @@ function validatedScoreFlags(values: Values) {
   return {
     jb: resolve(values.jb),
     out: resolve(values.out),
-    apiBase: values["api-base"],
     cap,
     effort,
     pi,
@@ -1067,7 +745,7 @@ function piSolveOf(values: Values, config: RunnerConfig, pi: boolean): PiSolve |
 
 export async function score(values: Values, control: ScoreControl = {}): Promise<void> {
   const run = async (): Promise<void> => {
-    const { jb, out, apiBase, cap, effort, pi, maxUsd, peer } = validatedScoreFlags(values);
+    const { jb, out, cap, effort, pi, maxUsd, peer } = validatedScoreFlags(values);
     if (values.name !== undefined && control.allowBlindSide !== true) {
       const withheld = withheldConfirmationFor(readBlindRegistry(out), values.name);
       if (withheld !== null) {
@@ -1139,7 +817,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       console.log(blinded ? "  pi-solve: preflight ok [blinded]" : drySummary);
     }
     console.log(
-      `  judge: ${JUDGE.model} at ${effort} through ${apiBase}, one at a time, each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters${maxUsd === undefined ? "" : `, cap $${String(maxUsd)}`}`,
+      `  judge: ${JUDGE.model} at ${effort}, native cached, each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters${maxUsd === undefined ? "" : `, cap $${String(maxUsd)}`}`,
     );
     for (const task of tasks) {
       console.log(
@@ -1169,9 +847,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       "workbuddy",
     ];
     const how: Judging = {
-      apiBase,
       effort,
-      shimLog: values["judge-log"],
       rubrics: values.rubrics,
       cap,
       judgeHash,

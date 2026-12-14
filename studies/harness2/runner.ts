@@ -11,18 +11,11 @@ import {
   rmSync,
   statSync,
 } from "#src/meta/filesystem.ts";
-import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { assertContainedNoSymlink, hasSymlinkInTree } from "#src/meta/path-containment.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
-import {
-  decodeOutput,
-  killProcessGroupId,
-  runSync,
-  terminateAndReapProcessGroupId,
-} from "#src/meta/subprocess.ts";
+import { killProcessGroupId, runSync, terminateAndReapProcessGroupId } from "#src/meta/subprocess.ts";
 import { validateTaskId } from "#tools/runs/bench-store.ts";
 
 export interface RunnerConfig {
@@ -60,10 +53,6 @@ export interface RolloutPlace {
 
 export const REFUSED = "refused";
 export const MAX_CHARS_PER_FILE = 200_000;
-export const NO_INLINE_IMAGES = `import re
-_convert = mod.convert_file_to_text
-mod.convert_file_to_text = lambda path: re.sub(r"data:image/[\\w.+-]+;base64,[A-Za-z0-9+/=]+", "embedded-image", str(_convert(path)))
-`;
 export const SCRUB = [
   "HARNESS2_JUDGE_API_KEY",
   "HARNESS2_BRIDGE_KEY",
@@ -93,28 +82,11 @@ export const SCRUB = [
 ] as const;
 
 const PILOT = { model: "claude-opus-5-5", effort: "high", budgetUsd: "5", timeoutS: 3600 } as const;
-const SQLITE_EXTS = new Set(["db", "sqlite", "sqlite3"]);
 const NESTED = new Set(["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT"]);
 const TASK_FOLDER = "task_folder";
 const ROLLOUT_ATTEMPTS = 2;
 const DEFAULT_MAX_REFUSALS = 4;
 const GRACE_MS = 30_000;
-const EXTRACT_DRIVER = `import importlib.util, json, sys
-from pathlib import Path
-
-judge_py, run_dir = sys.argv[1], Path(sys.argv[2])
-spec = importlib.util.spec_from_file_location("_jb_judge_extractor", judge_py)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-${NO_INLINE_IMAGES}files = {}
-for f in sorted(p for p in run_dir.rglob("*") if p.is_file()):
-    rel = str(f.relative_to(run_dir))
-    try:
-        files[rel] = str(mod.convert_file_to_text(f))
-    except Exception as exc:
-        files[rel] = f"(extraction failed: {type(exc).__name__}: {exc})"
-print(json.dumps({"files": files}))
-`;
 const ROLLOUT_PROMPT = `=== TASK FOLDER ===
 {task_folder}
 
@@ -161,42 +133,6 @@ export function ownInstaller(python: string): string | null {
   if (runSync([python, "-m", "pip", "--version"]).exitCode === 0) return null;
   const made = runSync([python, "-m", "ensurepip", "--default-pip"]);
   return made.exitCode === 0 ? `pip added for ${python}` : `${python} has no pip, and ensurepip gave none`;
-}
-
-export function cutOf(
-  jb: string,
-  dir: string,
-  limit = MAX_CHARS_PER_FILE,
-): { file: string; chars: number }[] | null {
-  const judge = join(jb, "eval", "judge.py");
-  if (!existsSync(judge)) return null;
-  const venv = join(jb, ".venv", "bin", "python");
-  const python = existsSync(venv) ? venv : "python3";
-  const ran = runSync([python, "-c", EXTRACT_DRIVER, judge, dir], {
-    env: envOf(SCRUB),
-    timeout: 900_000,
-    maxBuffer: 1 << 30,
-  });
-  if (ran.exitCode !== 0) return null;
-  let doc: JsonValue;
-  try {
-    doc = capturedJsonParse(decodeOutput(ran.stdout));
-  } catch {
-    return null;
-  }
-  if (!isRecord(doc) || !isRecord(doc.files)) return null;
-  const entries = Object.entries(doc.files).flatMap(([rel, value]) =>
-    isString(value) ? [[rel, value] as const] : [],
-  );
-  if (entries.some(([, value]) => value.startsWith("[ERROR:") && value.includes("not available")))
-    return null;
-  return entries.flatMap(([file, value]) => {
-    const name = file.split("/").at(-1) ?? file;
-    const dot = name.lastIndexOf(".");
-    const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
-    const chars = Array.from(value).length;
-    return chars > limit && !SQLITE_EXTS.has(ext) ? [{ file, chars }] : [];
-  });
 }
 
 async function exitedWithin(child: Bun.Subprocess, ms: number): Promise<boolean> {

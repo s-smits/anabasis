@@ -28,7 +28,7 @@ const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
 const HOST_PATH_RE = /(?:\/Users\/|\/home\/|\/opt\/homebrew\/|\/private\/tmp\/|\/var\/folders\/|\.ana\/)/gu;
 const HOST_SHEBANG_RE = /^#!\s*\/(?:Users|home|opt\/homebrew|Library)\//u;
 export const CAMPAIGN_FILE_RE =
-  /public\/(?:task\.json|files\/|resources\/)|\banswer-format\.json\b|\banswer\.json\b|\bpublicInput\b/gu;
+  /public\/(?:task\.json|files\/|resources\/)|\b(?:answer-format\.json|answer\.json|publicInput|INSTRUCTION\.md)\b/gu;
 export const PROGRAMS_OF = "programs-of:";
 const UNVENDORED_FETCH_RE =
   /(?:^|[;&|]\s*|\n\s*)(?:uv\s+run\b[^\n#]*(?:--with(?:\s|=)|-w\s)|uv\s+tool\s+run\b|uvx\b|(?:python[\d.]*\s+-m\s+)?pip[\d.]*\s+install\b(?![^\n#]*--no-index\b))/u;
@@ -354,7 +354,7 @@ export function stripHostOnly(
     rmSync(hostDir, { recursive: true });
   }
   for (const rel of [...campaignFiles].toSorted()) {
-    if (!isLibraryPath(rel)) continue;
+    if (!isLibraryPath(rel) && rel !== "hooks/before_submit") continue;
     const full = join(root, rel);
     if (existsSync(full)) {
       rmSync(full);

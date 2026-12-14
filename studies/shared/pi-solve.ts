@@ -221,12 +221,11 @@ async function solve(ask: Asked) {
   const envScript = toolTreeEnv(harness.toolTree);
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   const said = { submitted: false };
-  const hookPath = beforeSubmitHook(harness.toolTree);
+  const campaignFiles = readHarnessFiles(ask.harness, [], []).campaignRefFiles;
+  const hookPath = campaignFiles.includes("hooks/before_submit") ? null : beforeSubmitHook(harness.toolTree);
   const selected = selectedCodingTools(harness.presets);
   const programs = installedPrograms(harness.toolTree);
-  const campaignBins = new Set(
-    readHarnessFiles(ask.harness, [], []).campaignRefFiles.map((file) => basename(file)),
-  );
+  const campaignBins = new Set(campaignFiles.map((file) => basename(file)));
   const visiblePrograms = programs.filter((name) => !campaignBins.has(name));
   const docs = installedDocs(harness.toolTree);
   const docsLine = docsEnvironmentLine(

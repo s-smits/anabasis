@@ -708,6 +708,21 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(dryRun("leaky", leakyTree).result.prompt).toContain(
         "This task has no input.json, public/ folder, or answer.json",
       );
+      const instructionTree = join(root, "pi-instruction-tree");
+      mkdirSync(join(instructionTree, "harness", "agent"), { recursive: true });
+      mkdirSync(join(instructionTree, "harness", ".toolchain", "hooks"), { recursive: true });
+      writeFileSync(
+        join(instructionTree, "harness", "agent", "BUILT_AGENTS.md"),
+        "Read INSTRUCTION.md before starting.\n",
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "hooks", "before_submit"),
+        "#!/bin/sh\ntest -f INSTRUCTION.md || exit 1\n",
+        { mode: 0o755 },
+      );
+      expect(dryRun("instruction", instructionTree).result.prompt).toContain(
+        "This task has no input.json, public/ folder, or answer.json",
+      );
       const bare = dryRun("bare", bareTree).result;
       expect(bare.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
       expect(bare.prompt).toContain("<addendum>");

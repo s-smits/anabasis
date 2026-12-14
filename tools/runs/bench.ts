@@ -564,10 +564,13 @@ async function planOf(
     throw new Error(`${run} has no retained promotion: there is nothing to read outside`);
   }
   const harness = resolveBenchHarness(events, rawHarness);
-  const solver = openingOf(events)?.solver ?? null;
+  const opening = openingOf(events);
+  const solver = opening?.solver ?? null;
   const nonClaudeSolver = solver !== null && !solver.model.startsWith("claude/");
-  const solveFlags =
-    solver !== null ? ` --solver ${quoted(solver.model)} --effort ${quoted(solver.effort)}` : "";
+  const solveFlags = [
+    ...(solver !== null ? [` --solver ${quoted(solver.model)} --effort ${quoted(solver.effort)}`] : []),
+    ...(opening?.externalWebSearch === true ? [" --external-web-search"] : []),
+  ].join("");
   const label = values.as ?? defaultBenchLabel(harness);
   if (!isSafePathSegment(label)) throw new Misused();
   validateArmName(label, { allowBaselinePrefix: false });

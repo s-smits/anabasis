@@ -27,6 +27,7 @@ import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import {
+  hasOneBefore,
   JOBBENCH_TASKS,
   readBlindRegistry,
   readConditionLock,
@@ -36,7 +37,7 @@ import {
 import { HARNESS_DIR, harnessExportDigest } from "../shared/bundle.ts";
 import { armOf, bothWays, type Graded, levelLines, partOf } from "./levels.ts";
 import { capOf, keyOf, score, type Values } from "./score.ts";
-import { hasOneBefore, tasksOf } from "./score-table.ts";
+import { tasksOf } from "./score-table.ts";
 
 const OPTIONS = {
   out: { type: "string" },
@@ -61,6 +62,7 @@ const OPTIONS = {
   "max-usd": { type: "string" },
   solver: { type: "string" },
   effort: { type: "string" },
+  "external-web-search": { type: "boolean" },
   "judge-effort": { type: "string" },
   unblind: { type: "boolean" },
   unseal: { type: "boolean" },
@@ -722,6 +724,7 @@ const paidWith = (values: Options): Pick<Values, "out" | "jb" | "api-base" | "ye
   ...keyIfDefined("max-usd", isString(values["max-usd"]) ? values["max-usd"] : undefined),
   ...keyIfDefined("solver", isString(values.solver) ? values.solver : undefined),
   ...keyIfDefined("effort", isString(values.effort) ? values.effort : undefined),
+  ...keyIfDefined("external-web-search", values["external-web-search"] === true ? true : undefined),
   ...keyIfDefined("judge-effort", isString(values["judge-effort"]) ? values["judge-effort"] : undefined),
 });
 

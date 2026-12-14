@@ -40,6 +40,7 @@ import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.t
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
+import { usesExternalWebSearch } from "#src/agent/backends/models.ts";
 import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
 import {
   type ConditionLock,
@@ -70,7 +71,6 @@ import {
   placeHarness,
   sourceNamed,
   stripBytecodeDirs,
-  toolchainTreeDigest,
 } from "../shared/bundle.ts";
 import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
@@ -104,15 +104,16 @@ mod.main()
 `;
 const PI = "pi:";
 const OUTPUT = "model_output";
+const DENY_SEARCH_DOMAINS = ["huggingface.co", "hf.co"] as const;
 const PI_SOLVE = join(import.meta.dir, "..", "shared", "pi-solve.ts");
 const PI_RESULT = new Map(
   Object.entries({ submitted: "success", budget: "error_max_budget_usd", crash: REFUSED, provider: REFUSED }),
 );
 
-interface Build {
+type Build = {
   readonly of: string;
   readonly usd: number;
-}
+};
 
 interface Arm {
   readonly name: string;
@@ -124,29 +125,9 @@ interface Arm {
   readonly build: Build | null;
 }
 
-export interface Values {
-  readonly arm?: string;
-  readonly name?: string;
-  readonly harness?: string;
-  readonly tasks?: string;
-  readonly out?: string;
-  readonly jb?: string;
-  readonly "api-base"?: string;
-  readonly "judge-log"?: string;
-  readonly "judge-effort"?: string;
-  readonly solver?: string;
-  readonly effort?: string;
-  readonly rubrics?: string;
-  readonly "solve-only"?: boolean;
-  readonly cap?: string;
-  readonly "max-usd"?: string;
-  readonly peer?: string;
-  readonly "dry-run"?: boolean;
-  readonly yes?: boolean;
-  readonly for?: string;
-  readonly python?: string;
-  readonly tree?: string;
-}
+export type Values = Readonly<{
+  [K in keyof typeof OPTIONS]?: (typeof OPTIONS)[K]["type"] extends "boolean" ? boolean : string;
+}>;
 
 export interface ScoreControl {
   readonly allowBlindSide?: boolean;
@@ -168,6 +149,7 @@ interface PiSolve {
   readonly solver: string;
   readonly effort: string;
   readonly custom: boolean;
+  readonly externalWebSearch: boolean;
 }
 
 interface SpendTracker {
@@ -206,6 +188,7 @@ const OPTIONS = {
   "judge-effort": { type: "string" },
   solver: { type: "string" },
   effort: { type: "string" },
+  "external-web-search": { type: "boolean" },
   rubrics: { type: "string" },
   "solve-only": { type: "boolean" },
   cap: { type: "string" },
@@ -315,7 +298,7 @@ const piLogs = (traj: string): string => join(tmpdir(), `pi-solve-logs-${basenam
 
 export function piAgent(
   config: RunnerConfig,
-  solve?: Pick<PiSolve, "solver" | "effort">,
+  solve?: Pick<PiSolve, "solver" | "effort"> & { readonly externalWebSearch?: boolean },
   denyRoots: readonly string[] = [],
 ): RolloutAgent {
   return {
@@ -342,10 +325,14 @@ export function piAgent(
         logs,
       };
       const wrap = runtimeProcess.env.ANA_SOLVER_WRAP;
+      const searchArgs = [
+        ...DENY_SEARCH_DOMAINS.flatMap((domain) => ["--deny-domain", domain]),
+        ...(solve?.externalWebSearch === true ? ["--external-web-search"] : []),
+      ];
       const sandboxArgs =
         runtimeProcess.env.ANA_PI_SOLVE_UNSANDBOXED === "1"
-          ? []
-          : ["--sandbox", ...denyRoots.flatMap((root) => ["--deny", root])];
+          ? searchArgs
+          : ["--sandbox", ...denyRoots.flatMap((root) => ["--deny", root]), ...searchArgs];
       return [
         ...(wrap !== undefined && wrap !== "" ? [wrap] : []),
         capturedExecPath,
@@ -382,7 +369,7 @@ export function piAgent(
 function piDry(
   config: RunnerConfig,
   tree: string,
-  solve: Pick<PiSolve, "solver" | "effort">,
+  solve: Pick<PiSolve, "solver" | "effort" | "externalWebSearch">,
   denyRoots: readonly string[],
 ): string {
   const scratch = mkdtempSync(join(tmpdir(), "pi-dry-"));
@@ -455,7 +442,7 @@ async function exportPiTree(
   if (hasTools) await foreignPrograms(toolTree, place);
   assertExactHarnessEntries(hDir);
   const portableHarness = (await openHarness(hDir)).digest;
-  const toolchainDigest = hasTools ? toolchainTreeDigest(toolTree) : null;
+  const toolchainDigest = hasTools ? harnessExportDigest(toolTree) : null;
   const exportDigest = harnessExportDigest(hDir);
   writeFileSync(
     join(part, "export.json"),
@@ -554,7 +541,9 @@ async function exportedTreeArm(name: string, dir: string, place: ReturnType<type
   const digest = field(record, "harness") ?? opened.digest;
   const toolchain =
     isRecord(record) && "toolchain" in record ? field(record, "toolchain") : join(HARNESS_DIR, TOOL_TREE_DIR);
-  if (isString(toolchain)) await foreignPrograms(join(into, toolchain), place);
+  if (isString(toolchain)) {
+    await foreignPrograms(assertContainedNoSymlink(into, join(into, toolchain)), place);
+  }
   const priced = `${into}.build.json`;
   const build = (() => {
     if (!existsSync(priced)) return null;
@@ -814,6 +803,17 @@ async function judge(
   return why;
 }
 
+function runtimeFields(solve: PiSolve | undefined, effort: string): JsonObject {
+  return {
+    ...keysIf(solve !== undefined, () => ({
+      runtime: "pi-durable",
+      ...(solve?.custom === true ? { solver: solve.solver, effort: solve.effort } : {}),
+      ...(solve?.externalWebSearch === true ? { externalWebSearch: true } : {}),
+    })),
+    ...keysIf(effort !== JUDGE.effort, () => ({ judgeEffort: effort })),
+  };
+}
+
 async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
   const { jb, store, judged, arm, solve, how, needles, spend } = ctx;
   const label = arm.label(task);
@@ -827,6 +827,27 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
     : [];
   const peeked = needles.filter((needle) => traces.some((trace) => trace.includes(needle.toLowerCase())));
   const hasOutput = existsSync(output) && readdirSync(output).length > 0;
+  const common = {
+    arm: arm.name,
+    harness: arm.harness,
+    ...keyIfDefined("portableHarness", arm.portableHarness),
+    task,
+    label,
+    solveUsd: log.costValid ? log.usd : null,
+    seconds: log.seconds,
+    attempts: log.attempts,
+    build: arm.build,
+    peeked,
+    rubricHash: rubric.hash,
+    judgeHash: how.judgeHash,
+    ...keyIfDefined("cap", how.cap),
+    ...runtimeFields(solve, how.effort),
+  };
+  const writeRecord = (record: JsonObject, line: string): void => {
+    mkdirSync(judged, { recursive: true });
+    replaceFile(join(judged, `${keyOf(task)}.json`), `${capturedJsonStringify(record, null, 2)}\n`);
+    console.log(ctx.blinded ? `${task}: [blinded]` : line);
+  };
   if (!hasOutput && isTerminalSolverOutcome(log.lastResult)) {
     const rubricDoc = readJson(rubric.path);
     const rubricsArr = isRecord(rubricDoc) && Array.isArray(rubricDoc.rubrics) ? rubricDoc.rubrics : [];
@@ -834,41 +855,20 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
       (sum, entry) => sum + (isRecord(entry) && isNumber(entry.weight) ? entry.weight : 0),
       0,
     );
-    const record = {
-      arm: arm.name,
-      harness: arm.harness,
-      ...keyIfDefined("portableHarness", arm.portableHarness),
-      task,
-      label,
-      delivered: false,
-      terminalOutcome: log.lastResult,
-      points: 0,
-      total,
-      passed: 0,
-      rubrics: rubricsArr.length,
-      solveUsd: log.costValid ? log.usd : null,
-      judgeUsd: 0,
-      seconds: log.seconds,
-      attempts: log.attempts,
-      build: arm.build,
-      peeked,
-      cut: [],
-      rubricHash: rubric.hash,
-      judgeHash: how.judgeHash,
-      outputHash: sha256("empty"),
-      ...keyIfDefined("cap", how.cap),
-      ...keysIf(solve !== undefined, () => ({
-        runtime: "pi-durable",
-        ...(solve?.custom === true ? { solver: solve.solver, effort: solve.effort } : {}),
-      })),
-      ...keysIf(how.effort !== JUDGE.effort, () => ({ judgeEffort: how.effort })),
-    };
-    mkdirSync(judged, { recursive: true });
-    replaceFile(join(judged, `${keyOf(task)}.json`), `${capturedJsonStringify(record, null, 2)}\n`);
-    console.log(
-      ctx.blinded
-        ? `${task}: [blinded]`
-        : `${task}: 0/${String(total)} (${log.lastResult}, no deliverable), $${log.usd.toFixed(4)} solved`,
+    writeRecord(
+      {
+        ...common,
+        delivered: false,
+        terminalOutcome: log.lastResult,
+        points: 0,
+        total,
+        passed: 0,
+        rubrics: rubricsArr.length,
+        judgeUsd: 0,
+        cut: [],
+        outputHash: sha256("empty"),
+      },
+      `${task}: 0/${String(total)} (${log.lastResult}, no deliverable), $${log.usd.toFixed(4)} solved`,
     );
     return;
   }
@@ -891,43 +891,27 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
     cut,
   };
   replaceFile(`${got.detailsPath}.meta.json`, `${capturedJsonStringify(judgeMeta, null, 2)}\n`);
-  const record = {
-    arm: arm.name,
-    harness: arm.harness,
-    ...keyIfDefined("portableHarness", arm.portableHarness),
-    task,
-    label,
-    delivered: hasOutput,
-    ...keyIfDefined("terminalOutcome", isTerminalSolverOutcome(log.lastResult) ? log.lastResult : undefined),
-    points: got.details.total_score ?? null,
-    total: got.details.max_score ?? null,
-    passed: got.details.passed_count ?? null,
-    rubrics: got.details.total_count ?? null,
-    ...keyIfNotNull("criteriaPassed", criteriaPassed),
-    ...keyIfNotNull("criteriaTotal", criteriaTotal),
-    solveUsd: log.costValid ? log.usd : null,
-    judgeUsd: got.usd,
-    seconds: log.seconds,
-    attempts: log.attempts,
-    build: arm.build,
-    peeked,
-    cut,
-    rubricHash: rubric.hash,
-    judgeHash: how.judgeHash,
-    outputHash,
-    ...keyIfDefined("cap", how.cap),
-    ...keysIf(solve !== undefined, () => ({
-      runtime: "pi-durable",
-      ...(solve?.custom === true ? { solver: solve.solver, effort: solve.effort } : {}),
-    })),
-    ...keysIf(how.effort !== JUDGE.effort, () => ({ judgeEffort: how.effort })),
-  };
-  mkdirSync(judged, { recursive: true });
-  replaceFile(join(judged, `${keyOf(task)}.json`), `${capturedJsonStringify(record, null, 2)}\n`);
-  console.log(
-    ctx.blinded
-      ? `${task}: [blinded]`
-      : `${task}: ${text(record.points)}/${text(record.total)}, $${log.usd.toFixed(4)} solved`,
+  const points = got.details.total_score ?? null;
+  const total = got.details.max_score ?? null;
+  writeRecord(
+    {
+      ...common,
+      delivered: hasOutput,
+      ...keyIfDefined(
+        "terminalOutcome",
+        isTerminalSolverOutcome(log.lastResult) ? log.lastResult : undefined,
+      ),
+      points,
+      total,
+      passed: got.details.passed_count ?? null,
+      rubrics: got.details.total_count ?? null,
+      ...keyIfNotNull("criteriaPassed", criteriaPassed),
+      ...keyIfNotNull("criteriaTotal", criteriaTotal),
+      judgeUsd: got.usd,
+      cut,
+      outputHash,
+    },
+    `${task}: ${text(points)}/${text(total)}, $${log.usd.toFixed(4)} solved`,
   );
 }
 
@@ -988,6 +972,9 @@ function validatedScoreFlags(values: Values) {
   const pi = (values.arm ?? "").startsWith(PI);
   if ((values.solver !== undefined || values.effort !== undefined) && !pi) {
     throw new Error("--solver and --effort apply only to native pi: arms");
+  }
+  if (values["external-web-search"] === true && !pi) {
+    throw new Error("--external-web-search applies only to native pi: arms");
   }
   if (values.solver !== undefined) modelNamed(values.solver);
   if (values.effort !== undefined && !JUDGE_EFFORTS.has(values.effort)) {
@@ -1064,6 +1051,20 @@ async function runScoreTasks(tasks: readonly string[], ctx: ScoreContext): Promi
   }
 }
 
+function piSolveOf(values: Values, config: RunnerConfig, pi: boolean): PiSolve | undefined {
+  if (!pi) return undefined;
+  const defaultSolver = `claude/${config.model}`;
+  const solver = values.solver ?? defaultSolver;
+  const effort = values.effort ?? config.effort;
+  const provider = values.solver === undefined ? "claude" : modelNamed(values.solver).provider;
+  return {
+    solver,
+    effort,
+    custom: solver !== defaultSolver || effort !== config.effort,
+    externalWebSearch: values["external-web-search"] === true && usesExternalWebSearch(provider),
+  };
+}
+
 export async function score(values: Values, control: ScoreControl = {}): Promise<void> {
   const run = async (): Promise<void> => {
     const { jb, out, apiBase, cap, effort, pi, maxUsd, peer } = validatedScoreFlags(values);
@@ -1076,16 +1077,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       }
     }
     const [store, config] = [join(out, "dataset"), pilotConfig(jb)];
-    const defaultSolver = `claude/${config.model}`;
-    const solve: PiSolve | undefined = pi
-      ? {
-          solver: values.solver ?? defaultSolver,
-          effort: values.effort ?? config.effort,
-          custom:
-            (values.solver ?? defaultSolver) !== defaultSolver ||
-            (values.effort ?? config.effort) !== config.effort,
-        }
-      : undefined;
+    const solve = piSolveOf(values, config, pi);
     const denyRoots = [out, jb];
     const arm = await armOf(values, out);
     const tasks = tasksOf(values.tasks, JOBBENCH_TASKS);
@@ -1111,11 +1103,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
     }
     const judged = assertContainedNoSymlink(out, join(out, "judged", arm.name));
     const judgeHash = sha256OfFile(join(jb, "eval", "judge.py"));
-    const runtime = conditionOf({
-      ...(pi ? { runtime: "pi-durable" } : {}),
-      ...(solve?.custom === true ? { solver: solve.solver, effort: solve.effort } : {}),
-      ...(effort !== JUDGE.effort ? { judgeEffort: effort } : {}),
-    });
+    const runtime = conditionOf(runtimeFields(solve, effort));
     const rubrics: Record<string, string> = {};
     for (const task of tasks) {
       rubrics[task] = sha256OfFile(values.rubrics ?? join(jb, "dataset", "main", task, "RUBRICS.json"));
@@ -1128,6 +1116,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       runtime,
       solver: solve?.solver,
       effort: solve?.effort,
+      ...(solve?.externalWebSearch === true ? { externalWebSearch: true as const } : {}),
       judgeEffort: effort,
       cap,
       maxUsd,
@@ -1227,6 +1216,13 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
   if (blindFailure !== null) throw new Error(blindFailure);
 }
 
+const targetPlace = (forTarget: string, python: string | undefined) => {
+  if (python !== undefined && !/^3\.\d+$/u.test(python)) {
+    throw new Error("--python takes a minor, as 3.12");
+  }
+  return { ...placeOf(forTarget), ...keyIfDefined("python", python) };
+};
+
 async function main(args: readonly string[]): Promise<void> {
   const [verb, ...rest] = args;
   const { values } = parseArgs({ args: [...rest], options: OPTIONS, strict: true });
@@ -1238,18 +1234,16 @@ async function main(args: readonly string[]): Promise<void> {
   } else if (verb === "spread" && values.out !== undefined && shown !== undefined) {
     spread(resolve(values.out), shown);
   } else if (verb === "tree" && values.out !== undefined && values.for !== undefined) {
-    if (values.python !== undefined && !/^3\.\d+$/u.test(values.python)) {
-      throw new Error("--python takes a minor, as 3.12");
-    }
-    const place = { ...placeOf(values.for), ...keyIfDefined("python", values.python) };
-    const arm = await armOf(values, resolve(values.out), place);
+    const arm = await armOf(values, resolve(values.out), targetPlace(values.for, values.python));
     console.log(`arm ${arm.name}: ${arm.harness}, for ${values.for}, under ${arm.tree ?? ""}`);
   } else if (verb === "provision" && values.tree !== undefined && values.for !== undefined) {
-    if (values.python !== undefined && !/^3\.\d+$/u.test(values.python)) {
-      throw new Error("--python takes a minor, as 3.12");
-    }
-    const place = { ...placeOf(values.for), ...keyIfDefined("python", values.python) };
-    console.log(await provisionTree({ tree: values.tree, place, expectedHarness: values.harness }));
+    console.log(
+      await provisionTree({
+        tree: values.tree,
+        place: targetPlace(values.for, values.python),
+        expectedHarness: values.harness,
+      }),
+    );
   } else {
     throw new Error("usage: score.ts score|table|spread|tree|provision ...");
   }

@@ -14,6 +14,7 @@ import {
   isContainedRegularFile,
 } from "#src/meta/path-containment.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
+import { usesExternalWebSearch } from "#src/agent/backends/models.ts";
 import type { Bench } from "./host-config.ts";
 
 export type SolverTier = "bareSolver" | "baseStarter" | "builtSolver";
@@ -26,6 +27,7 @@ export interface ConditionLock {
   readonly runtime: string;
   readonly solver?: string | undefined;
   readonly effort?: string | undefined;
+  readonly externalWebSearch?: true | undefined;
   readonly judgeEffort: string;
   readonly cap?: number | undefined;
   readonly maxUsd?: number | undefined;
@@ -186,18 +188,24 @@ export function conditionOf(raw: JsonObject): string {
     (effort === "" || effort === DEFAULT_BENCH_SOLVER.effort);
   const tag = isDefaultPi ? "" : `${solver}${effort === "" ? "" : `@${effort}`}`;
   const base = tag === "" ? runtime : `${runtime} (${tag})`;
+  const ext = raw.externalWebSearch === true ? "+web" : "";
   const je = isString(raw.judgeEffort) && raw.judgeEffort !== DEFAULT_JUDGE_EFFORT ? raw.judgeEffort : "";
-  return je === "" ? base : `${base}, judged at ${je}`;
+  return je === "" ? `${base}${ext}` : `${base}${ext}, judged at ${je}`;
 }
 
 export function expectedBenchCondition(events: readonly LogEvent[], judgeEffort?: string): string {
-  const solver = openingOf(events)?.solver ?? null;
-  const raw: JsonObject = {
+  const opening = openingOf(events);
+  const solver = opening?.solver ?? null;
+  const externalWebSearch =
+    opening?.externalWebSearch === true &&
+    solver !== null &&
+    usesExternalWebSearch(solver.model.split("/")[0] ?? "");
+  return conditionOf({
     runtime: "pi-durable",
     ...(solver === null ? {} : { solver: solver.model, effort: solver.effort }),
+    ...(externalWebSearch ? { externalWebSearch: true } : {}),
     ...(judgeEffort === undefined ? {} : { judgeEffort }),
-  };
-  return conditionOf(raw);
+  });
 }
 
 export function benchEligibilityOf(events: readonly LogEvent[], minPromo: number) {
@@ -468,6 +476,7 @@ export function readConditionLock(
       runtime: raw.runtime,
       solver: isString(raw.solver) ? raw.solver : undefined,
       effort: isString(raw.effort) ? raw.effort : undefined,
+      externalWebSearch: raw.externalWebSearch === true ? true : undefined,
       judgeEffort: raw.judgeEffort,
       cap: isNumber(raw.cap) ? raw.cap : undefined,
       maxUsd: isNumber(raw.maxUsd) ? raw.maxUsd : undefined,
@@ -496,6 +505,7 @@ export function writeConditionLock(store: string, arm: string, next: ConditionLo
         "runtime",
         "solver",
         "effort",
+        "externalWebSearch",
         "judgeEffort",
         "cap",
         "exportDigest",

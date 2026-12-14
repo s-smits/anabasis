@@ -440,6 +440,7 @@ async function composeBuilder(input: {
     campMod.resolveCheckpoint(campaign, "--reference", campMod.PROMOTED),
   ]);
   const opening = led === null ? null : termsMod.opened(log, led, "scripted");
+  const externalWebSearch = (opening ?? openingOf(events))?.externalWebSearch;
   const model = campMod.modelNamed(
     asString(parsed.builder) ?? opening?.seats.builder?.model ?? "claude/claude-opus-5-5",
   );
@@ -460,7 +461,8 @@ async function composeBuilder(input: {
     contract: campaign.contract,
     resources: campaign.resources,
     model,
-    models: campaign.builder,
+    models: campaign.seat,
+    ...(externalWebSearch === true ? { externalWebSearch: true as const } : {}),
     // SAFETY: effort flag matches pi's thinking levels in the target worktree.
     effort: (isString(parsed["builder-effort"])
       ? parsed["builder-effort"]

@@ -19,27 +19,17 @@ import { Type } from "typebox";
 import { openrouter } from "#src/agent/backends/models.ts";
 import { read } from "#src/kernel/log.ts";
 import { unanswered } from "#src/kernel/solve.ts";
-import {
-  existsSync,
-  lstatSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "#src/meta/filesystem.ts";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "#src/meta/bundle-layout.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { basename, join, resolve } from "#src/meta/path.ts";
-import { containsPath } from "#src/meta/path-containment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { codingTools, directCodingTools, selectedCodingTools } from "#src/tools/coding.ts";
+import { tavilySearchTools } from "#src/tools/web-search.ts";
 import { BEFORE_SUBMIT, ending, text, tool } from "#src/tools/answer.ts";
 import {
   type CommandSandbox,
@@ -56,6 +46,7 @@ import { docsEnvironmentLine, listedPrograms, NUDGE, promptEnvelope } from "#src
 import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
+import { assertDisjointFromDenyRoots, assertExactHarnessEntries } from "./bundle.ts";
 import { shellQuote, toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { LIMITS, modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";
 
@@ -80,6 +71,8 @@ const OPTIONS = {
   logs: { type: "string" },
   sandbox: { type: "boolean" },
   deny: { type: "string", multiple: true },
+  "deny-domain": { type: "string", multiple: true },
+  "external-web-search": { type: "boolean" },
   "dry-run": { type: "boolean" },
 } as const;
 
@@ -101,17 +94,24 @@ interface Asked {
   readonly logs: string;
   readonly sandbox: boolean;
   readonly denyRoots: readonly string[];
+  readonly denyDomains: readonly string[];
+  readonly externalWebSearch: boolean;
   readonly dryRun: boolean;
 }
 
+type StringOption = Exclude<
+  keyof typeof OPTIONS,
+  "dry-run" | "sandbox" | "deny" | "deny-domain" | "external-web-search"
+>;
+
 function asked(args: readonly string[]): Asked {
   const { values } = parseArgs({ args: [...args], options: OPTIONS });
-  const need = (name: Exclude<keyof typeof OPTIONS, "dry-run" | "sandbox" | "deny">) => {
+  const need = (name: StringOption) => {
     const value = values[name];
     if (value === undefined || value === "") throw new Error(`pi-solve needs --${name}`);
     return value;
   };
-  const count = (name: Exclude<keyof typeof OPTIONS, "dry-run" | "sandbox" | "deny">) => {
+  const count = (name: StringOption) => {
     const value = Number(need(name));
     if (!Number.isInteger(value) || value <= 0) throw new Error(`--${name} is a whole number above 0`);
     return value;
@@ -136,6 +136,8 @@ function asked(args: readonly string[]): Asked {
     logs: need("logs"),
     sandbox: values.sandbox === true,
     denyRoots: (values.deny ?? []).filter((entry) => entry !== "").map((entry) => resolve(entry)),
+    denyDomains: (values["deny-domain"] ?? []).map((entry) => entry.trim()).filter((entry) => entry !== ""),
+    externalWebSearch: values["external-web-search"] === true,
     dryRun: values["dry-run"] === true,
   };
 }
@@ -203,60 +205,15 @@ export function keyless(names: readonly string[]): Record<string, undefined> {
 
 async function solve(ask: Asked) {
   const cwd = runtimeProcess.cwd();
-  const baseEnv = "solver" in ask.route ? keyless(Object.keys(runtimeProcess.env)) : {};
+  const baseEnv = keyless(Object.keys(runtimeProcess.env));
   const clock: SolveClock = { started: null, seconds: ask.wallSeconds };
-  const hStat = lstatSync(ask.harness, { throwIfNoEntry: false });
-  if (hStat === undefined || hStat.isSymbolicLink() || !hStat.isDirectory()) {
-    return { ending: "broken-harness", reason: `${ask.harness}: harness directory is missing or a symlink` };
+  try {
+    assertExactHarnessEntries(ask.harness);
+    assertDisjointFromDenyRoots(realpathSync(ask.harness), ask.denyRoots, ask.harness);
+  } catch (error) {
+    return { ending: "broken-harness", reason: errorMessage(error) };
   }
   const realHarness = realpathSync(ask.harness);
-  const agentDirName = AGENT_DIR.replace(/\/$/u, "");
-  const allowedAgentFiles = new Set([GUIDE_FILE, basename(TOOLS_SPEC_FILE)]);
-  for (const entry of readdirSync(ask.harness, { withFileTypes: true })) {
-    if (entry.name !== agentDirName && entry.name !== TOOL_TREE_DIR) {
-      return {
-        ending: "broken-harness",
-        reason: `${ask.harness}: unexpected entry '${entry.name}' outside registered harness snapshot`,
-      };
-    }
-    if (entry.name === agentDirName) {
-      if (entry.isSymbolicLink() || !entry.isDirectory()) {
-        return { ending: "broken-harness", reason: `${ask.harness}/${agentDirName}: must be a directory` };
-      }
-      for (const child of readdirSync(join(ask.harness, agentDirName), { withFileTypes: true })) {
-        const full = join(ask.harness, agentDirName, child.name);
-        if (
-          !allowedAgentFiles.has(child.name) ||
-          child.isSymbolicLink() ||
-          !child.isFile() ||
-          !containsPath(realpathSync(full), realHarness)
-        ) {
-          return {
-            ending: "broken-harness",
-            reason: `${full}: unexpected or invalid entry outside registered harness snapshot`,
-          };
-        }
-      }
-    }
-  }
-  const rawToolchain = join(ask.harness, TOOL_TREE_DIR);
-  const tcStat = lstatSync(rawToolchain, { throwIfNoEntry: false });
-  if (
-    tcStat !== undefined &&
-    (tcStat.isSymbolicLink() ||
-      !tcStat.isDirectory() ||
-      !containsPath(realpathSync(rawToolchain), realHarness))
-  ) {
-    return { ending: "broken-harness", reason: `${rawToolchain}: .toolchain must be a contained directory` };
-  }
-  for (const denied of ask.denyRoots) {
-    if (denied !== "" && existsSync(denied) && containsPath(realpathSync(denied), realHarness)) {
-      return {
-        ending: "broken-harness",
-        reason: `${ask.harness}: harness directory contains protected deny root ${denied}`,
-      };
-    }
-  }
   const harness = await openHarness(ask.harness).catch((error: unknown) => errorMessage(error));
   if (isString(harness)) return { ending: "broken-harness", reason: harness };
   // The harness's programs first on PATH, as a campaign solve has them.
@@ -287,6 +244,7 @@ async function solve(ask: Asked) {
     environment: `- Commands run in the task workspace with your working directory as cwd.${programLine}${docsLine === null ? "" : `\n- ${docsLine}`}`,
   });
   const { route } = ask;
+  const named = "solver" in route ? route.solver : route.model;
   const served: Served =
     "solver" in route
       ? {
@@ -294,6 +252,7 @@ async function solve(ask: Asked) {
           models: (home, shutdown, seatCwd) => seatBackends(sweepOptions(home, undefined, shutdown, seatCwd)),
         }
       : throughProxy(route);
+  const searchTools = tavilySearchTools(served.model.provider, ask.externalWebSearch, ask.denyDomains);
   const sandboxPolicy = {
     repoRoot: REPO_ROOT,
     otherTrees: ask.denyRoots,
@@ -328,7 +287,7 @@ async function solve(ask: Asked) {
       } else {
         found = resolved(prefix, visiblePrograms);
       }
-      const tools = [...selected, "submit"];
+      const tools = [...selected, ...searchTools.map((entry) => entry.name), "submit"];
       const proxy =
         "solver" in route
           ? null
@@ -336,7 +295,6 @@ async function solve(ask: Asked) {
               async (response) => ({ status: response.status, body: await response.text() }),
               (error: unknown) => ({ status: null, body: errorMessage(error) }),
             );
-      const named = "solver" in route ? route.solver : route.model;
       return {
         ending: "dry-run",
         harness: harness.digest,
@@ -385,7 +343,7 @@ async function solve(ask: Asked) {
               return null;
             }
           };
-    defined = [...codingTools(sandbox, selected), submitTool(said, runHook)];
+    defined = [...codingTools(sandbox, selected), ...searchTools, submitTool(said, runHook)];
   } else {
     const directEnv = new NodeExecutionEnv({
       cwd,
@@ -436,7 +394,7 @@ async function solve(ask: Asked) {
             if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
             return res === null || !res.ok ? null : BEFORE_SUBMIT.format(res.value.exitCode, out);
           };
-    defined = [...directCodingTools(selected, prefix), submitTool(said, runHook)];
+    defined = [...directCodingTools(selected, prefix), ...searchTools, submitTool(said, runHook)];
   }
   const turns: AssistantMessage[] = [];
   const started = performance.now();
@@ -513,7 +471,6 @@ async function solve(ask: Asked) {
     await env.cleanup?.(BACKGROUND_CONTEXT).catch(() => undefined);
     cleanupSandbox();
   }
-  const named = "solver" in route ? route.solver : route.model;
   const trajectory = trajectoryOf(read(log), "solve", "pi-solve", {
     name: "anabasis",
     version: harness.digest,
@@ -540,22 +497,23 @@ async function solve(ask: Asked) {
   };
 }
 
+const probePrograms = (programs: readonly string[]): string[] =>
+  programs.map((name) => `command -v ${shellQuote(name)} || echo ${shellQuote(`missing: ${name}`)}`);
+
 function resolved(prefix: string | undefined, programs: readonly string[]): string {
-  const each = programs.map(
-    (name) => `command -v ${shellQuote(name)} || echo ${shellQuote(`missing: ${name}`)}`,
-  );
   return decodeOutput(
-    runSync(["bash", "-c", [...(prefix === undefined ? [] : [prefix]), ...each].join("; ")]).stdout,
+    runSync([
+      "bash",
+      "-c",
+      [...(prefix === undefined ? [] : [prefix]), ...probePrograms(programs)].join("; "),
+    ]).stdout,
   );
 }
 
 async function resolvedSandboxed(sandbox: CommandSandbox, programs: readonly string[]): Promise<string> {
   if (programs.length === 0) return "";
-  const each = programs.map(
-    (name) => `command -v ${shellQuote(name)} || echo ${shellQuote(`missing: ${name}`)}`,
-  );
   let out = "";
-  const { exitCode } = await runSandboxed(sandbox, each.join("; "), {
+  const { exitCode } = await runSandboxed(sandbox, probePrograms(programs).join("; "), {
     timeout: 30,
     onData: (chunk, stream) => {
       if (stream !== "stderr") out += chunk.toString("utf8");

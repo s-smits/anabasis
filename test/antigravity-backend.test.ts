@@ -21,7 +21,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { capturedExecPath } from "../src/meta/process.ts";
+import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-agy-test-"));
 
@@ -65,14 +65,21 @@ describe("the Antigravity CLI backend", () => {
   it("classifies agy usage --json auth states across ready, unauthenticated, invalid, and missing", async () => {
     const readyCli = makeFakeAgy(
       "auth-ready",
-      `console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } }));`,
+      `if (process.env.TAVILY_API_KEY !== undefined) process.exit(9); console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } }));`,
     );
     const unauthCli = makeFakeAgy(
       "auth-unauth",
       `console.error("Authentication required: please sign in"); process.exit(1);`,
     );
     const invalidCli = makeFakeAgy("auth-invalid", `console.log("not-json"); process.exit(2);`);
-    expect(antigravityAuthStatus(readyCli)).toBe("ready");
+    const prevTavily = runtimeProcess.env.TAVILY_API_KEY;
+    runtimeProcess.env.TAVILY_API_KEY = "tvly-probe-secret";
+    try {
+      expect(antigravityAuthStatus(readyCli)).toBe("ready");
+    } finally {
+      if (prevTavily === undefined) delete runtimeProcess.env.TAVILY_API_KEY;
+      else runtimeProcess.env.TAVILY_API_KEY = prevTavily;
+    }
     expect(antigravityAuthStatus(unauthCli)).toBe("unauthenticated");
     expect(antigravityAuthStatus(invalidCli)).toBe("invalid");
     expect(antigravityAuthStatus(join(root, "does-not-exist"))).toBe("missing");
@@ -344,8 +351,8 @@ writeFileSync(
     expect(settings?.allowNonWorkspaceAccess).toBe(false);
     expect(permissions?.allow).toEqual(["mcp(anabasis/*)"]);
     expect(permissions?.deny).toContain("write_file(*)");
-    expect(permissions?.deny).toContain("read_url(*)");
-    expect(permissions?.deny).toContain("download_url(*)");
+    expect(permissions?.deny).not.toContain("read_url(*)");
+    expect(permissions?.deny).not.toContain("download_url(*)");
     const isolatedHome = asString(captured?.home) ?? "";
     expect(isolatedHome).toContain("ana-agy-home-");
     expect(existsSync(isolatedHome)).toBe(false);
@@ -371,6 +378,36 @@ writeFileSync(
 
     expect(existsSync(join(workDir, ".agents", "agents"))).toBe(false);
     expect(readFileSync(join(workDir, ".agents", "mcp_config.json"), "utf8")).toBe(existingMcp);
+
+    const noWeb = modelsFor({ executable: fakeAgy, webSearch: false });
+    const noWebModel = noWeb.getModel("antigravity", "gemini-4-neon");
+    if (noWebModel === undefined) throw new Error("missing antigravity/gemini-4-neon");
+    await runAgent({
+      id: "seat-no-web",
+      models: () => noWeb,
+      model: noWebModel,
+      effort: "medium",
+      system: "Audit.",
+      opening: "First prompt",
+      cwd: workDir,
+      turns: [],
+      tools: [
+        fromHome(workDir, {
+          name: "submit",
+          description: "Submit answer",
+          parameters: Type.Object({ answer: Type.String() }),
+          execute: async () => ({ output: [{ type: "text", text: "ok" }] }),
+        }),
+      ],
+      stops: [],
+    });
+    const noWebArgs = asRecord(JSON.parse(readFileSync(recordPath, "utf8")))?.args;
+    const noWebList = Array.isArray(noWebArgs) ? noWebArgs.filter(isString) : [];
+    const noWebSettings = asRecord(JSON.parse(noWebList[noWebList.indexOf("--settings") + 1] ?? "{}"));
+    const noWebDeny = asRecord(noWebSettings?.permissions)?.deny;
+    expect(noWebDeny).toContain("read_url(*)");
+    expect(noWebDeny).toContain("execute_url(*)");
+    expect(noWebDeny).toContain("download_url(*)");
   });
 
   it("preserves result.usage when a terminating domain tool flips over() before the result frame", async () => {

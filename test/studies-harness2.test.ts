@@ -381,6 +381,9 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     ]);
     expect(argv).not.toContain("--model-turns");
     expect(argv).toContain("--sandbox");
+    expect(argv).toContain("--deny-domain");
+    expect(argv).toContain("huggingface.co");
+    expect(argv).toContain("hf.co");
     expect(readFileSync(flag("--instruction"), "utf8")).toBe("The task.");
     expect(agent.seen(traj)).toStrictEqual({ turns: 0, subtype: "None", tools: 0, costUsd: null });
     expect(existsSync(logs)).toBe(false);
@@ -727,15 +730,23 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       cpSync(join(made.states, made.child), join(dir, "harness"), { recursive: true });
       return dir;
     };
-    const dryRun = (tag: string, treeDir: string) => {
+    const dryRun = (
+      tag: string,
+      treeDir: string,
+      solve?: { readonly solver: string; readonly effort: string; readonly externalWebSearch?: boolean },
+      extraEnv?: Record<string, string | undefined>,
+    ) => {
       const traj = join(root, `pi-${tag}-${String(runtimeProcess.pid)}.jsonl`);
-      const argv = piAgent(pilot).argv({ prompt: "Solve task.", treeDir, workspace: root, traj });
-      expect(runSync([...argv, "--dry-run"], { cwd: root }).exitCode).toBe(0);
+      const argv = piAgent(pilot, solve).argv({ prompt: "Solve task.", treeDir, workspace: root, traj });
+      expect(
+        runSync([...argv, "--dry-run"], { cwd: root, env: { ...runtimeProcess.env, ...extraEnv } }).exitCode,
+      ).toBe(0);
       const logs = argv[argv.indexOf("--logs") + 1] ?? "";
       return {
         argv,
         result: parseJsonAs<{
           ending: string;
+          crash?: string;
           sandboxed: boolean;
           network: boolean;
           tools: string[];
@@ -789,6 +800,36 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(bare.prompt).not.toContain("<project_context>");
       expect(bare.prompt).not.toContain("never write unrequested files named only in the guide");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
+      const codexDefault = dryRun(
+        "codex-default-off",
+        bareTree,
+        { solver: "openai-codex/gpt-6.3-astra", effort: "high" },
+        { TAVILY_API_KEY: "test-tavily-token" },
+      ).result;
+      expect(codexDefault.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
+      const codexWithSearch = dryRun(
+        "codex-tavily",
+        bareTree,
+        { solver: "openai-codex/gpt-6.3-astra", effort: "high", externalWebSearch: true },
+        { TAVILY_API_KEY: "test-tavily-token" },
+      ).result;
+      expect(codexWithSearch.tools).toStrictEqual(["read", "bash", "edit", "write", "web_search", "submit"]);
+      const codexMissingKey = dryRun(
+        "codex-no-tavily",
+        bareTree,
+        { solver: "openai-codex/gpt-6.3-astra", effort: "high", externalWebSearch: true },
+        { TAVILY_API_KEY: "" },
+      ).result;
+      expect(codexMissingKey.ending).toBe("crash");
+      expect(codexMissingKey.crash).toContain("TAVILY_API_KEY");
+      const claudeWithFlag = dryRun(
+        "claude-ext-flag",
+        bareTree,
+        { solver: "claude/claude-opus-5-5", effort: "high", externalWebSearch: true },
+        { TAVILY_API_KEY: "" },
+      ).result;
+      expect(claudeWithFlag.ending).toBe("dry-run");
+      expect(claudeWithFlag.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
     } finally {
       if (prevWrap === undefined) delete runtimeProcess.env.ANA_SOLVER_WRAP;
       else runtimeProcess.env.ANA_SOLVER_WRAP = prevWrap;

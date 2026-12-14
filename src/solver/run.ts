@@ -21,6 +21,7 @@ import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
 import { BEFORE_SUBMIT, type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
 import { codingTools, selectedCodingTools } from "../tools/coding.ts";
+import { tavilySearchTools } from "../tools/web-search.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { networkReach, runSandboxed, sandboxBase, solveDirs, usedSeconds } from "../tools/command.ts";
 import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.ts";
@@ -44,6 +45,7 @@ export interface SolveRequest {
   readonly verify: Verifier;
   readonly log: string;
   readonly repoRoot: string;
+  readonly externalWebSearch?: boolean | undefined;
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
   readonly comparison?: string;
@@ -185,9 +187,10 @@ export async function waitOut(
 }
 
 export async function solve(request: SolveRequest, wait?: (ms: number) => Promise<void>): Promise<Ending> {
+  const searchTools = tavilySearchTools(request.model.provider, request.externalWebSearch);
   for (let attempt = 1, reruns = 0; ; attempt++) {
     const attemptId = `${request.id}-${String(attempt)}`;
-    const ending = await attemptSolve(request, attemptId);
+    const ending = await attemptSolve(request, attemptId, searchTools);
     const solveSide = ending.outcome === "non-result" && !checkCouldNotRun(ending);
     if (!solveSide) return ending;
     if (
@@ -210,7 +213,11 @@ export async function solve(request: SolveRequest, wait?: (ms: number) => Promis
   }
 }
 
-async function attemptSolve(request: SolveRequest, id: string): Promise<Ending> {
+async function attemptSolve(
+  request: SolveRequest,
+  id: string,
+  searchTools: readonly AgentTool[],
+): Promise<Ending> {
   const { log, model } = request;
   const started = performance.now();
   append(log, "solve.started", {
@@ -224,7 +231,7 @@ async function attemptSolve(request: SolveRequest, id: string): Promise<Ending> 
     cores: availableParallelism(),
     ...keyIfDefined("comparison", request.comparison),
   });
-  const run = await executeSolve(request, id);
+  const run = await executeSolve(request, id, searchTools);
   const [ending] = await Promise.all([judge(request, id, run), run.released]);
   append(request.log, "solve.finished", {
     solve: id,
@@ -254,6 +261,7 @@ const brokenHarness = (error: unknown): never => {
 async function executeSolve(
   request: SolveRequest,
   id: string,
+  searchTools: readonly AgentTool[],
 ): Promise<SolveRun & { readonly spent: AgentRun["spent"]; readonly released: Promise<void> }> {
   const { limits } = request;
   const dirs = solveDirs(id);
@@ -284,7 +292,7 @@ async function executeSolve(
     const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
     const commandSandbox: CommandSandbox = { base, dirs, toolTree: harness.toolTree, limits, clock };
     const defined = await Promise.resolve()
-      .then(() => solverTools(request, harness, commandSandbox, desk))
+      .then(() => solverTools(request, harness, commandSandbox, desk, searchTools))
       .catch(brokenHarness);
     network = await networkReach(commandSandbox, {
       ...keyIfDefined("comparison", request.comparison),
@@ -464,6 +472,7 @@ function solverTools(
   harness: Harness,
   sandbox: CommandSandbox,
   desk: Desk,
+  searchTools: readonly AgentTool[],
 ): AgentTool[] {
   const hook = beforeSubmitRunner(beforeSubmitHook(harness.toolTree), sandbox);
   const digests = seededDigests(
@@ -473,6 +482,7 @@ function solverTools(
   );
   return [
     ...codingTools(sandbox, selectedCodingTools(harness.presets)),
+    ...searchTools,
     submitTool(desk, request.contract, digests, hook),
   ];
 }

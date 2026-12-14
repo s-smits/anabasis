@@ -275,6 +275,7 @@ function parsed(own: readonly string[]) {
       host: { type: "string" },
       placed: { type: "boolean", default: false },
       ablation: { type: "boolean", default: false },
+      "external-web-search": { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
     },
   });
@@ -485,6 +486,7 @@ async function startPlanned({ pack, host, login }: Planned, start: Start): Promi
     ...(start.effort === undefined ? [] : ["--effort", start.effort]),
     ...(login === undefined ? [] : ["--login", login]),
     ...(start.ablation ? ["--ablation"] : []),
+    ...(start["external-web-search"] ? ["--external-web-search"] : []),
     "--yes",
     "--",
     ...start.more,
@@ -520,6 +522,7 @@ async function startFresh(pack: string, login: string | undefined, start: Start)
     "--handover",
     harnessesOf(here, name),
     ...(start.ablation ? ["--ablation"] : []),
+    ...(start["external-web-search"] ? ["--external-web-search"] : []),
     ...start.seated,
     ...start.more,
   ];

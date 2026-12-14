@@ -13,6 +13,7 @@ import {
   completedBenchPairs,
   conditionOf,
   defaultBenchLabel,
+  expectedBenchCondition,
   heldAs,
   type Plan,
   probed,
@@ -133,7 +134,18 @@ describe("runs bench", () => {
       conditionOf({}),
       conditionOf({ runtime: "pi", solver: "opus", effort: "high" }),
       conditionOf({ judgeEffort: "low" }),
-    ]).toEqual(["claude-code", "pi (opus@high)", "claude-code, judged at low"]);
+      conditionOf({
+        runtime: "pi-durable",
+        solver: "openrouter/qwen/qwen3-coder",
+        effort: "high",
+        externalWebSearch: true,
+      }),
+    ]).toEqual([
+      "claude-code",
+      "pi (opus@high)",
+      "claude-code, judged at low",
+      "pi-durable (openrouter/qwen/qwen3-coder@high)+web",
+    ]);
     const low = text(planOf({ judged: " --judge-effort low" }));
     expect(low.map((step) => (step.match(/--judge-effort low/gu) ?? []).length)).toEqual([
       0, 0, 0, 0, 0, 1, 1, 2,
@@ -379,6 +391,28 @@ describe("runs bench", () => {
         judgeEffort: "medium",
       }),
     ).toThrow(/condition lock mismatch/u);
+    expect(() =>
+      writeConditionLock(storeDir, "open-arm", {
+        arm: "open-arm",
+        harness: DIGEST,
+        mode: "pi",
+        runtime: "pi-durable",
+        externalWebSearch: true,
+        judgeEffort: "medium",
+      }),
+    ).toThrow(/condition lock mismatch on 'externalWebSearch'/u);
+    expect(
+      expectedBenchCondition([
+        {
+          at: "2026-12-14T00:00:00Z",
+          kind: "campaign.opened",
+          data: {
+            solver: { model: "openrouter/qwen/qwen3-coder", effort: "high" },
+            externalWebSearch: true,
+          },
+        },
+      ]),
+    ).toBe("pi-durable (openrouter/qwen/qwen3-coder@high)+web");
     expect(probeStore(storeDir).blindSides).toEqual({ x111111r1: "c1" });
     const log = join(storeDir, "camp.jsonl");
     const [s0, h1, h2] = ["0".repeat(64), "1".repeat(64), "2".repeat(64)];

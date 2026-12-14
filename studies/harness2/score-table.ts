@@ -9,6 +9,7 @@ import {
   conditionOf,
   criteriaOfDetails,
   formatCriteria,
+  hasOneBefore,
   isTerminalSolverOutcome,
   JOBBENCH_FAIR_TASKS,
   JOBBENCH_TASKS,
@@ -16,8 +17,6 @@ import {
   solverTierOf,
   withheldConfirmationFor,
 } from "#tools/runs/bench-store.ts";
-
-export const hasOneBefore = (task: string): boolean => !task.endsWith("/task1");
 
 export function fair(tasks: readonly string[]): string[] {
   const canonical = new Set(JOBBENCH_TASKS);
@@ -47,17 +46,19 @@ export const readJson = (path: string): JsonValue =>
 export const text = (value: JsonValue | undefined): string =>
   isString(value) ? value : value === undefined ? "" : capturedJsonStringify(value);
 
-function recordsOf(out: string, shown: readonly string[] | undefined): JsonObject[] {
-  const blind = readBlindRegistry(out);
-  if (shown !== undefined) {
-    if (new Set(shown).size !== shown.length) throw new Error("--name lists the same arm more than once");
-    for (const arm of shown) {
-      const withheld = withheldConfirmationFor(blind, arm);
-      if (withheld !== null) {
-        throw new Error(`${arm} is withheld while confirmation ${withheld} remains blinded`);
-      }
+function assertUnblindedArms(shown: readonly string[], blind: ReturnType<typeof readBlindRegistry>): void {
+  if (new Set(shown).size !== shown.length) throw new Error("--name lists the same arm more than once");
+  for (const arm of shown) {
+    const withheld = withheldConfirmationFor(blind, arm);
+    if (withheld !== null) {
+      throw new Error(`${arm} is withheld while confirmation ${withheld} remains blinded`);
     }
   }
+}
+
+function recordsOf(out: string, shown: readonly string[] | undefined): JsonObject[] {
+  const blind = readBlindRegistry(out);
+  if (shown !== undefined) assertUnblindedArms(shown, blind);
   const root = join(out, "judged");
   if (!isContainedRealDir(out, root)) return [];
   const arms = (
@@ -112,15 +113,8 @@ const armTag = (arm: string, held: readonly JsonObject[]): string => {
 };
 
 export function spread(out: string, shown: readonly string[]): void {
-  if (new Set(shown).size !== shown.length) throw new Error("--name lists the same arm more than once");
+  assertUnblindedArms(shown, readBlindRegistry(out));
   const store = recordsOf(out, undefined);
-  const blind = readBlindRegistry(out);
-  for (const arm of shown) {
-    const withheld = withheldConfirmationFor(blind, arm);
-    if (withheld !== null) {
-      throw new Error(`${arm} is withheld while confirmation ${withheld} remains blinded`);
-    }
-  }
   const byKey = indexRecords(store);
   const rowOf = (label: string, task: string) => byKey.get(`${label}\0${task}`);
   const held = [...new Set(store.map((record) => text(record.task)))].toSorted();

@@ -17,12 +17,8 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { basename, dirname, join } from "../meta/path.ts";
-import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { hasText } from "../meta/text.ts";
-import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
-import { servedByClaude } from "../agent/backends/claude.ts";
-import { webSearchTool } from "../tools/web-search.ts";
+import { tavilySearchTools } from "../tools/web-search.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
 import { networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
 import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
@@ -109,6 +105,7 @@ export interface BuildRequest {
   readonly models: (home: string, shutdown: AbortSignal, cwd?: string, seat?: string) => Models;
   readonly log: string;
   readonly repoRoot: string;
+  readonly externalWebSearch?: boolean | undefined;
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
   readonly resumeWith?: string | undefined;
@@ -256,6 +253,7 @@ export async function session(
   env?: ExecutionEnv,
 ): Promise<Built> {
   const { log, limits, model } = request;
+  const searchTools = tavilySearchTools(model.provider, request.externalWebSearch);
   const began = performance.now();
   const parent = await openHarness(request.parent);
   const before = read(log, TRACE_KINDS);
@@ -293,7 +291,7 @@ export async function session(
   const [halt, end] = [new AbortController(), new AbortController()];
   const reference = { dir: request.reference, harness: await openHarness(request.reference) };
   const bench = makeBench(request, parent.digest, reference, dirs.home, { clock, halt, end });
-  return await converse(bench, { host: dirs.host, clock, end }, walled, env);
+  return await converse(bench, { host: dirs.host, clock, end }, (b) => [...walled(b), ...searchTools], env);
 }
 
 export function writeOpening(home: string, content: string): void {
@@ -368,14 +366,8 @@ function builderTools(
   baseTools: readonly AgentTool[],
   campaign: CampaignHooks | undefined,
 ): AgentTool[] {
-  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
   return [
     ...baseTools,
-    ...(!servedByClaude(bench.request.model.provider) &&
-    !servedByAntigravity(bench.request.model.provider) &&
-    hasText(tavilyKey)
-      ? [webSearchTool(tavilyKey)]
-      : []),
     practiceTool(bench),
     traceTool(bench),
     finishTool(bench, campaign?.unmeasured),
@@ -410,7 +402,14 @@ export async function building(request: BuildRequest) {
     toolTree: join(dirs.home, HOME_TOOL_TREE),
     limits: request.limits,
   };
-  const tools = builderTools(bench, sandboxedTools(bench, sandbox, "uv"), campaign);
+  const tools = builderTools(
+    bench,
+    [
+      ...sandboxedTools(bench, sandbox, "uv"),
+      ...tavilySearchTools(request.model.provider, request.externalWebSearch),
+    ],
+    campaign,
+  );
   return {
     system: systemPrompt(bench.modePrompts, request.contract.objective),
     opening: request.resumeWith ?? joinSections(first, campaign?.hook()),

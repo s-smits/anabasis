@@ -141,7 +141,6 @@ export function stripBytecodeDirs(dir: string): boolean {
   return changed;
 }
 
-export const toolchainTreeDigest = (dir: string): string => hashJsonValue(treeContent(dir));
 export const harnessExportDigest = (dir: string): string => hashJsonValue(treeContent(dir));
 
 export function sourceNamed(from: string, harness: string | undefined): "base" | "starter" | Source {

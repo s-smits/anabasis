@@ -20,6 +20,7 @@ export interface Opening {
   readonly seats: Readonly<Record<(typeof AGENT_ROLES)[number], AgentConfig | null>>;
   readonly attended: boolean;
   readonly judged: boolean;
+  readonly externalWebSearch?: true | undefined;
   readonly prompt: string | null;
   readonly seedDir?: string | undefined;
   readonly solver: AgentConfig | null;
@@ -99,6 +100,7 @@ export function openingOf(events: readonly LogEvent[]): Opening | null {
     },
     attended: data.attended === true,
     judged: data.judged === true,
+    ...(data.externalWebSearch === true ? { externalWebSearch: true } : {}),
     prompt: asString(data.prompt),
     ...(isString(data.seedDir) ? { seedDir: data.seedDir } : {}),
     solver: agentConfig(asRecord(data.solver)),

@@ -598,7 +598,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
 
   it("pins campaign-terms opened, idleOf, sharedOf, examinerRun, comparisonOf, and turnOf boundaries", () => {
     const dir = mkdtempSync(join(tmpdir(), "ana-terms-test-"));
-    const vals = (extra: Record<string, string>) => ({
+    const vals = (extra: Record<string, string | boolean>) => ({
       loaded: false,
       ablation: false,
       "dry-run": false,
@@ -616,6 +616,9 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
         "scripted",
       );
       expect(first.budget).toBeNull();
+      expect(first.externalWebSearch).toBeUndefined();
+      expect(opened(log, vals({ "external-web-search": true }), "scripted").externalWebSearch).toBe(true);
+      expect(opened(log, vals({}), "scripted").externalWebSearch).toBe(true);
       expect(opened(log, vals({ budget: "20" }), "scripted").budget).toEqual({ dollars: 20, reserve: 3 });
       expect(opened(log, vals({ "solver-effort": "high" }), "scripted").solver?.effort).toBe("low");
       append(log, "exam.drafted", { session: "d-1", draft: { scope: "s" } });
@@ -630,6 +633,9 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
         level: 0.05,
       });
       expect(() => opened(log, vals({ level: "0.1" }), "scripted")).toThrow("began at level 0.05");
+      expect(() => opened(log, vals({ "external-web-search": false }), "scripted")).toThrow(
+        "changing it mid-campaign breaks comparability",
+      );
       expect(
         idleOf([
           ev(MOVED, { move: "build", session: "b-0" }),

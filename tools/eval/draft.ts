@@ -33,7 +33,6 @@ import { hashJsonValue } from "#src/meta/stable-json.ts";
 import {
   type AskedSetting,
   campaignLog,
-  examinerSession,
   FORK_OPTIONS,
   hostSession,
   modelNamed,
@@ -397,8 +396,9 @@ function liveCalibrator(input: {
   readonly log: string;
   readonly solver: { readonly model: string; readonly effort: string; readonly window?: number };
   readonly limits: Limits;
+  readonly externalWebSearch: true | undefined;
 }): DraftCalibrator {
-  const { name, session, log, solver, limits } = input;
+  const { name, session, log, solver, limits, externalWebSearch } = input;
   let seq = 0;
   return async (seen, signal) => {
     const base = await starter({ states: join(dirname(log), "states") });
@@ -410,6 +410,7 @@ function liveCalibrator(input: {
       contract: seen.contract,
       verifierTools: seen.checker.tools,
       limits: calLimits,
+      externalWebSearch,
     });
     const [trees, resources, model] = [
       worktreesOf(REPO),
@@ -441,6 +442,7 @@ function liveCalibrator(input: {
         verify: seen.verify,
         log,
         repoRoot: REPO,
+        ...keyIfDefined("externalWebSearch", externalWebSearch),
         otherTrees: trees,
         ...keyIfDefined("kill", signal),
       });
@@ -569,11 +571,12 @@ function calibratorFor(given: {
   readonly log: string;
   readonly solver: { readonly model: string; readonly effort: string; readonly window?: number } | undefined;
   readonly limits: Limits;
+  readonly externalWebSearch: true | undefined;
 }): DraftCalibrator | null {
-  const { calibrate, live, name, id, log, solver, limits } = given;
+  const { calibrate, live, name, id, log, solver, limits, externalWebSearch } = given;
   if (calibrate !== undefined) return calibrate === null ? null : cachedCalibrator(calibrate);
   if (!live || solver === undefined) return null;
-  return cachedCalibrator(liveCalibrator({ name, session: id, log, solver, limits }));
+  return cachedCalibrator(liveCalibrator({ name, session: id, log, solver, limits, externalWebSearch }));
 }
 
 export async function runDraft(input: {
@@ -615,7 +618,7 @@ export async function runDraft(input: {
           model: modelNamed(reviewerModel),
           // SAFETY: `effort` is a pi thinking level validated by the backend on call.
           effort: (input.reviewer?.effort ?? recordedReviewer?.effort ?? "high") as ThinkingLevel,
-          models: examinerSession,
+          models: hostSession({ webSearch: false, cacheTtl: "1h" }),
         };
   const setting = input.setting ?? settingAsked({}, recordedSetting(events));
   const { wallSeconds, modelTurns } = setting.named.limits;
@@ -628,6 +631,7 @@ export async function runDraft(input: {
     log,
     solver: setting.named.solver ?? opening?.solver ?? undefined,
     limits: setting.named.limits,
+    externalWebSearch: opening?.externalWebSearch,
   });
   const recovered = await recoverStandingDraft({ log, events, prompt, jobs, auditor, reader: auditReader });
   if (recovered !== null) return recovered;
@@ -670,12 +674,12 @@ export async function runDraft(input: {
       effort: examiner.effort as ThinkingLevel,
       limits: { wallSeconds: minutes * 60, turns, puts: tries },
       models: hostSession({
-        webSearch: false,
         cacheTtl: "1h",
         persistDir: join(dirname(log), CLAUDE_SESSIONS_DIR),
         ...forked?.seat,
       }),
       log,
+      ...keyIfDefined("externalWebSearch", opening?.externalWebSearch),
       ...keyIfDefined("resumeWith", forked?.resumeWith),
     },
     {

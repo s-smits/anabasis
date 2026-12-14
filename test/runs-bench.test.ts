@@ -140,11 +140,22 @@ describe("runs bench", () => {
         effort: "high",
         externalWebSearch: true,
       }),
+      conditionOf({
+        runtime: "pi-durable",
+        judgeModel: "claude/claude-haiku-4-5",
+      }),
+      conditionOf({
+        runtime: "pi-durable",
+        judgeModel: "claude/claude-haiku-4-5",
+        judgeEffort: "low",
+      }),
     ]).toEqual([
       "claude-code",
       "pi (opus@high)",
       "claude-code, judged at low",
       "pi-durable (openrouter/qwen/qwen3-coder@high)+web",
+      "pi-durable, judged by claude/claude-haiku-4-5",
+      "pi-durable, judged by claude/claude-haiku-4-5@low",
     ]);
     const low = text(planOf({ judged: " --judge-effort low" }));
     expect(low.map((step) => (step.match(/--judge-effort low/gu) ?? []).length)).toEqual([

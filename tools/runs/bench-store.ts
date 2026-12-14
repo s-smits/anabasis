@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import {
   asNumber,
@@ -26,14 +26,14 @@ import {
   criteriaFromRubrics,
   criteriaOfDetails,
   DEFAULT_JUDGE_EFFORT,
+  DEFAULT_JUDGE_MODEL,
   DEFAULT_PAIR_CAP_USD,
   expectedBenchCondition,
+  findJudgeDetailsIn,
   formatCriteria,
-  hasFailedReasonPrefix,
   hasOneBefore,
   isBaselineArmName,
   isCut,
-  isFailedReasonText,
   isNativeRuntime,
   isScoredBenchOutcome,
   isTerminalSolverOutcome,
@@ -74,10 +74,8 @@ export {
   DEFAULT_PAIR_CAP_USD,
   expectedBenchCondition,
   formatCriteria,
-  hasFailedReasonPrefix,
   hasOneBefore,
   isCut,
-  isFailedReasonText,
   isNativeRuntime,
   isScoredBenchOutcome,
   isTerminalSolverOutcome,
@@ -224,15 +222,9 @@ function baselineProvenanceOk(rec: BenchRecord, hasLock: boolean, leadHarness?: 
 }
 
 function verifyJudgeMeta(store: string, rec: { task: string; label: string; raw: JsonObject }): string[] {
-  const metaFile = join(
-    store,
-    "dataset",
-    rec.task,
-    "eval_result",
-    `eval_${rec.label}`,
-    `${JUDGE_DETAILS_FILE}.meta.json`,
-  );
-  if (lstatSync(metaFile, { throwIfNoEntry: false }) === undefined) return [];
+  const evalDir = join(store, "dataset", rec.task, "eval_result", `eval_${rec.label}`);
+  const metaFile = findJudgeDetailsIn(evalDir, ".meta.json");
+  if (metaFile === null) return [];
   const meta = readJsonRecordContained(store, metaFile);
   if (meta === null) return ["corrupt judge provenance metadata"];
   const faults: string[] = [];
@@ -240,6 +232,9 @@ function verifyJudgeMeta(store: string, rec: { task: string; label: string; raw:
     if (meta[key] !== undefined && meta[key] !== rec.raw[key]) {
       faults.push(`judge meta ${key} mismatch`);
     }
+  }
+  if (meta.judgeModel !== undefined && meta.judgeModel !== (rec.raw.judgeModel ?? DEFAULT_JUDGE_MODEL)) {
+    faults.push("judge meta judgeModel mismatch");
   }
   if (meta.judgeEffort !== undefined && meta.judgeEffort !== (rec.raw.judgeEffort ?? DEFAULT_JUDGE_EFFORT)) {
     faults.push("judge meta judgeEffort mismatch");
@@ -614,7 +609,8 @@ export function selectQualifiedPair(
         const matchesRuntime =
           p.runtime === contract.expectedRuntime ||
           (contract.allowCustomJudgeEffort === true &&
-            p.runtime.startsWith(`${contract.expectedRuntime}, judged at `));
+            (p.runtime.startsWith(`${contract.expectedRuntime}, judged at `) ||
+              p.runtime.startsWith(`${contract.expectedRuntime}, judged by `)));
         if (!matchesRuntime) return false;
       }
       if (contract.baselineTier !== undefined && p.baselineTier !== contract.baselineTier) return false;

@@ -28,6 +28,7 @@ export interface ConditionLock {
   readonly solver?: string | undefined;
   readonly effort?: string | undefined;
   readonly externalWebSearch?: true | undefined;
+  readonly judgeModel?: string | undefined;
   readonly judgeEffort: string;
   readonly cap?: number | undefined;
   readonly maxUsd?: number | undefined;
@@ -58,9 +59,27 @@ export const BASELINE_PREFIXES = ["base-", "starter-"] as const;
 export const CANONICAL_HARNESS_DIGEST = /^[0-9a-f]{64}$/u;
 export const NATIVE_RUNTIME = /^pi-durable(?:$| \(|, )/u;
 const DEFAULT_BENCH_SOLVER = { model: "claude/claude-opus-5-5", effort: "high" } as const;
+export const DEFAULT_JUDGE_MODEL = "claude/claude-opus-5-5";
 export const DEFAULT_JUDGE_EFFORT = "medium";
 export const DEFAULT_PAIR_CAP_USD = 250;
 export const JUDGE_DETAILS_FILE = "claude-opus-5-5_judge.json";
+
+export function judgeDetailsFileFor(model: string = DEFAULT_JUDGE_MODEL): string {
+  if (model === DEFAULT_JUDGE_MODEL) return JUDGE_DETAILS_FILE;
+  const leaf = model.split("/").at(-1) ?? model;
+  return `${leaf.replaceAll(/[^A-Za-z0-9_-]+/gu, "-")}_judge.json`;
+}
+
+export function findJudgeDetailsIn(dir: string, suffix: "" | ".meta.json" = ""): string | null {
+  const preferred = join(dir, `${JUDGE_DETAILS_FILE}${suffix}`);
+  if (lstatSync(preferred, { throwIfNoEntry: false }) !== undefined) return preferred;
+  if (!isContainedRealDir(dirname(dir), dir)) return null;
+  const end = `_judge.json${suffix}`;
+  const found = readdirSync(dir)
+    .filter((entry) => entry.endsWith(end))
+    .toSorted()[0];
+  return found === undefined ? null : join(dir, found);
+}
 export const CONDITION_LOCK_FILE = ".condition.json";
 export const SYNCED_PROGRAMS_ONLY_MARKER = ".synced-programs-only";
 export { BARE_HARNESS_DIGEST } from "#src/harness/open.ts";
@@ -189,11 +208,18 @@ export function conditionOf(raw: JsonObject): string {
   const tag = isDefaultPi ? "" : `${solver}${effort === "" ? "" : `@${effort}`}`;
   const base = tag === "" ? runtime : `${runtime} (${tag})`;
   const ext = raw.externalWebSearch === true ? "+web" : "";
+  const jm = isString(raw.judgeModel) && raw.judgeModel !== DEFAULT_JUDGE_MODEL ? raw.judgeModel : "";
   const je = isString(raw.judgeEffort) && raw.judgeEffort !== DEFAULT_JUDGE_EFFORT ? raw.judgeEffort : "";
-  return je === "" ? `${base}${ext}` : `${base}${ext}, judged at ${je}`;
+  const judgeSuffix =
+    jm !== "" ? `, judged by ${jm}${je === "" ? "" : `@${je}`}` : je === "" ? "" : `, judged at ${je}`;
+  return `${base}${ext}${judgeSuffix}`;
 }
 
-export function expectedBenchCondition(events: readonly LogEvent[], judgeEffort?: string): string {
+export function expectedBenchCondition(
+  events: readonly LogEvent[],
+  judgeEffort?: string,
+  judgeModel?: string,
+): string {
   const opening = openingOf(events);
   const solver = opening?.solver ?? null;
   const externalWebSearch =
@@ -204,6 +230,7 @@ export function expectedBenchCondition(events: readonly LogEvent[], judgeEffort?
     runtime: "pi-durable",
     ...(solver === null ? {} : { solver: solver.model, effort: solver.effort }),
     ...(externalWebSearch ? { externalWebSearch: true } : {}),
+    ...(judgeModel === undefined ? {} : { judgeModel }),
     ...(judgeEffort === undefined ? {} : { judgeEffort }),
   });
 }
@@ -277,8 +304,10 @@ export function criteriaOfDetails(
   label: string,
 ): readonly [number | null, number | null] {
   if (label === "") return [null, null];
-  const file = join(datasetDir, task, "eval_result", `eval_${label}`, JUDGE_DETAILS_FILE);
-  return criteriaFromRubrics(readJsonRecordContained(datasetDir, file)?.rubrics);
+  const file = findJudgeDetailsIn(join(datasetDir, task, "eval_result", `eval_${label}`));
+  return file === null
+    ? [null, null]
+    : criteriaFromRubrics(readJsonRecordContained(datasetDir, file)?.rubrics);
 }
 
 export function formatCriteria(
@@ -477,6 +506,7 @@ export function readConditionLock(
       solver: isString(raw.solver) ? raw.solver : undefined,
       effort: isString(raw.effort) ? raw.effort : undefined,
       externalWebSearch: raw.externalWebSearch === true ? true : undefined,
+      judgeModel: isString(raw.judgeModel) ? raw.judgeModel : undefined,
       judgeEffort: raw.judgeEffort,
       cap: isNumber(raw.cap) ? raw.cap : undefined,
       maxUsd: isNumber(raw.maxUsd) ? raw.maxUsd : undefined,
@@ -506,6 +536,7 @@ export function writeConditionLock(store: string, arm: string, next: ConditionLo
         "solver",
         "effort",
         "externalWebSearch",
+        "judgeModel",
         "judgeEffort",
         "cap",
         "exportDigest",

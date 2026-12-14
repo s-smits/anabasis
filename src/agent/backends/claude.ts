@@ -9,6 +9,7 @@ import {
   envApiKeyAuth,
   getCurrentSystemPrompt,
   getCurrentTools,
+  type Message,
   type Model,
   type Provider,
   type SimpleStreamOptions,
@@ -200,6 +201,73 @@ function streamClaude(
   return out;
 }
 
+type ClaudeImageMedia = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+const CLAUDE_IMAGE_MIMES: ReadonlyMap<string, ClaudeImageMedia> = new Map([
+  ["image/jpeg", "image/jpeg"],
+  ["image/png", "image/png"],
+  ["image/gif", "image/gif"],
+  ["image/webp", "image/webp"],
+]);
+
+function userContentOf(messages: readonly Message[]): Parameters<typeof userMessage>[0] | null {
+  const users = messages.filter(
+    (message): message is Extract<Message, { role: "user" }> => message.role === "user",
+  );
+  if (users.length === 0) return null;
+  const hasImage = users.some(
+    (message) => !isString(message.content) && message.content.some((part) => part.type === "image"),
+  );
+  if (!hasImage) {
+    return users
+      .map((message) =>
+        isString(message.content)
+          ? message.content
+          : message.content
+              .map((part) => {
+                if (part.type !== "text")
+                  throw new Error("the Claude backend opens a query on text or image parts");
+                return part.text;
+              })
+              .join("\n\n"),
+      )
+      .join("\n\n");
+  }
+  const blocks: (
+    | { readonly type: "text"; readonly text: string }
+    | {
+        readonly type: "image";
+        readonly source: {
+          readonly type: "base64";
+          readonly media_type: ClaudeImageMedia;
+          readonly data: string;
+        };
+      }
+  )[] = [];
+  for (const message of users) {
+    if (isString(message.content)) {
+      blocks.push({ type: "text", text: message.content });
+      continue;
+    }
+    for (const part of message.content) {
+      if (part.type === "text") {
+        blocks.push({ type: "text", text: part.text });
+      } else if (part.type === "image") {
+        const mediaType = CLAUDE_IMAGE_MIMES.get(part.mimeType);
+        if (mediaType === undefined || part.data === "") {
+          throw new Error("the Claude backend needs a non-empty jpeg, png, gif, or webp image");
+        }
+        blocks.push({
+          type: "image",
+          source: { type: "base64", media_type: mediaType, data: part.data },
+        });
+      } else {
+        throw new Error("the Claude backend opens a query on text or image parts");
+      }
+    }
+  }
+  return blocks;
+}
+
 async function runTurn(
   claude: ClaudeOptions,
   model: Model<Api>,
@@ -212,20 +280,7 @@ async function runTurn(
   if (options.signal?.aborted === true) throw new Error(`session ${key} was aborted before its turn`);
   if (claude.shutdown?.aborted === true) throw new Error(`session ${key} was shut down before its turn`);
   const { results, stopIdx } = extractAllToolResults(context.messages.map((message) => ({ ...message })));
-  const steers = context.messages.slice(stopIdx + 1).flatMap((message) =>
-    message.role === "user"
-      ? [
-          isString(message.content)
-            ? message.content
-            : message.content
-                .map((part) => {
-                  if (part.type !== "text") throw new Error("the Claude backend opens a query on text alone");
-                  return part.text;
-                })
-                .join("\n\n"),
-        ]
-      : [],
-  );
+  const steer = userContentOf(context.messages.slice(stopIdx + 1));
   let session = sessions.get(key);
   if (session?.reading === true) {
     throw new Error(`session ${key} already has a turn in flight: concurrent seats need distinct sessionIds`);
@@ -236,20 +291,18 @@ async function runTurn(
     if (!session && context.messages.some((message) => message.role === "assistant")) {
       throw new Error(`no live Claude Code query in session ${key} holds this conversation`);
     }
-    if (steers.length === 0) throw new Error("the transcript has no user message to open the query with");
+    if (steer === null) throw new Error("the transcript has no user message to open the query with");
     session ??= open(claude, model, context, options, key);
   }
   session.reading = true;
   try {
-    if (steers.length > 0) {
+    if (steer !== null) {
       const stop =
         options.signal === undefined
           ? session.abort.signal
           : AbortSignal.any([options.signal, session.abort.signal]);
       if (stop.aborted) throw new Error("the Claude Code request was interrupted");
-      const pushed = session.prompt.push(
-        userMessage(steers.join("\n\n"), results.length > 0 ? "next" : undefined),
-      );
+      const pushed = session.prompt.push(userMessage(steer, results.length > 0 ? "next" : undefined));
       pushed.catch(() => undefined);
       let onStop: (() => void) | undefined;
       try {
@@ -317,7 +370,7 @@ function open(
       systemPrompt: own,
       tools: claude.webSearch === false ? [] : CLI_TOOLS,
       skills: [],
-      mcpServers: { [SERVER]: createToolServer(SERVER, tools) },
+      ...keysIf(tools.length > 0, () => ({ mcpServers: { [SERVER]: createToolServer(SERVER, tools) } })),
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       strictMcpConfig: true,

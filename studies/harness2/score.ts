@@ -1,15 +1,13 @@
-/**
- * Native pi-durable JobBench arm runner, judge wrapper, tree exporter/provisioner, and table reader.
- * Verbs: `score`, `table`, `spread`, `tree`, `provision`.
- */
+import type { Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import { read } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
-import { sha256, sha256OfFile } from "#src/meta/digest.ts";
+import { sha256, sha256OfFile, treeContent } from "#src/meta/digest.ts";
 import {
+  appendFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -36,12 +34,14 @@ import {
 } from "#src/meta/path-containment.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { usesExternalWebSearch } from "#src/agent/backends/models.ts";
 import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
 import {
   type ConditionLock,
   conditionOf,
+  criteriaFromRubrics,
   isTerminalSolverOutcome,
   JOBBENCH_TASKS,
   parseRolloutLog,
@@ -68,6 +68,17 @@ import {
 import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
 import {
+  DEFAULT_JUDGE_EFFORT,
+  DEFAULT_JUDGE_MODEL,
+  type extractDeliverables,
+  JUDGE_EFFORTS,
+  judgeDeliverables,
+  judgeDetailsFileFor,
+  judgeHashOf,
+  parseJudgeEffort,
+  validateJudgeModel,
+} from "./judge.ts";
+import {
   envOf,
   MAX_CHARS_PER_FILE,
   ownInstaller,
@@ -79,8 +90,6 @@ import {
 } from "./runner.ts";
 import { field, readJson, spread, table, tasksOf, text } from "./score-table.ts";
 
-const JUDGE = { model: "claude/claude-opus-5-5", effort: "medium" } as const;
-const JUDGE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const PI = "pi:";
 const OUTPUT = "model_output";
 const DENY_SEARCH_DOMAINS = ["huggingface.co", "hf.co"] as const;
@@ -113,13 +122,18 @@ export interface ScoreControl {
   readonly blindSecrets?: readonly string[];
   readonly budgetArms?: readonly string[];
   readonly budgetTasks?: readonly string[];
+  readonly judgeModels?: Models;
+  readonly extract?: typeof extractDeliverables;
 }
 
 interface Judging {
-  readonly effort: string;
+  readonly model: string;
+  readonly effort: ThinkingLevel;
   readonly rubrics: string | undefined;
   readonly cap: number | undefined;
   readonly judgeHash: string;
+  readonly models: Models | undefined;
+  readonly extract: typeof extractDeliverables | undefined;
 }
 
 interface PiSolve {
@@ -134,6 +148,7 @@ interface SpendTracker {
   readonly spent: () => number;
   readonly remaining: () => number | undefined;
   readonly hasUnknownCost: () => boolean;
+  readonly setInFlightJudgeUsd: (usd: number) => void;
 }
 
 interface ScoreContext {
@@ -159,6 +174,7 @@ const OPTIONS = {
   tasks: { type: "string" },
   out: { type: "string" },
   jb: { type: "string" },
+  "judge-model": { type: "string" },
   "judge-effort": { type: "string" },
   solver: { type: "string" },
   effort: { type: "string" },
@@ -508,36 +524,50 @@ function snapshotRubric(
 
 const FAILED_JUDGE_SPEND_FILE = ".failed-judge-usd.jsonl";
 
-function failedJudgeUsd(out: string, arm: string): number {
+function failedJudgeSpend(out: string, arm: string): { readonly total: number; readonly unknown: boolean } {
   const file = join(out, "judged", arm, FAILED_JUDGE_SPEND_FILE);
-  if (!existsSync(file)) return 0;
+  if (!existsSync(file)) return { total: 0, unknown: false };
   let total = 0;
+  let unknown = false;
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (line.trim() === "") continue;
     try {
       const row = capturedJsonParse(line);
       const usd = field(row, "usd");
-      if (isNumber(usd) && Number.isFinite(usd) && usd > 0) total += usd;
+      if (usd === null) unknown = true;
+      else if (isNumber(usd) && Number.isFinite(usd) && usd > 0) total += usd;
+      else if (usd !== 0) unknown = true;
     } catch {
-      continue;
+      unknown = true;
     }
   }
-  return total;
+  return { total, unknown };
 }
 
-function runtimeFields(solve: PiSolve | undefined, effort: string): JsonObject {
+function recordFailedJudgeUsd(judged: string, task: string, usd: number, unknownCost: boolean): void {
+  const validUsd = Number.isFinite(usd) && usd > 0;
+  if (!validUsd && !unknownCost) return;
+  mkdirSync(judged, { recursive: true });
+  appendFileSync(
+    join(judged, FAILED_JUDGE_SPEND_FILE),
+    `${capturedJsonStringify({ task, usd: unknownCost ? null : usd })}\n`,
+  );
+}
+
+function runtimeFields(solve: PiSolve | undefined, judgeModel: string, effort: string): JsonObject {
   return {
     ...keysIf(solve !== undefined, () => ({
       runtime: "pi-durable",
       ...(solve?.custom === true ? { solver: solve.solver, effort: solve.effort } : {}),
       ...(solve?.externalWebSearch === true ? { externalWebSearch: true } : {}),
     })),
-    ...keysIf(effort !== JUDGE.effort, () => ({ judgeEffort: effort })),
+    ...keysIf(judgeModel !== DEFAULT_JUDGE_MODEL, () => ({ judgeModel })),
+    ...keysIf(effort !== DEFAULT_JUDGE_EFFORT, () => ({ judgeEffort: effort })),
   };
 }
 
 async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
-  const { jb, store, judged, arm, solve, how, needles } = ctx;
+  const { jb, store, judged, arm, solve, how, needles, spend } = ctx;
   const label = arm.label(task);
   const output = join(store, task, OUTPUT, label);
   const sourceRubrics = how.rubrics ?? join(jb, "dataset", "main", task, "RUBRICS.json");
@@ -563,7 +593,7 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
     rubricHash: rubric.hash,
     judgeHash: how.judgeHash,
     ...keyIfDefined("cap", how.cap),
-    ...runtimeFields(solve, how.effort),
+    ...runtimeFields(solve, how.model, how.effort),
   };
   const writeRecord = (record: JsonObject, line: string): void => {
     mkdirSync(judged, { recursive: true });
@@ -594,8 +624,65 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
     );
     return;
   }
-  console.log(`${task}: not judged (native judge pending)`);
-  runtimeProcess.exitCode = 1;
+  const detailsPath = join(store, task, "eval_result", `eval_${label}`, judgeDetailsFileFor(how.model));
+  const got = await judgeDeliverables({
+    jb,
+    outputDir: output,
+    rubricsFile: rubric.path,
+    detailsPath,
+    evaluatedModel: label,
+    judgeModel: how.model,
+    effort: how.effort,
+    cap: how.cap,
+    spend,
+    models: how.models,
+    extract: how.extract,
+  });
+  if ("error" in got) {
+    recordFailedJudgeUsd(judged, task, got.spentUsd, got.unknownCost);
+    console.log(ctx.blinded ? `${task}: not judged ([blinded])` : `${task}: not judged (${got.error})`);
+    runtimeProcess.exitCode = 1;
+    return;
+  }
+  const outputHash = existsSync(output) ? hashJsonValue(treeContent(output)) : sha256("empty");
+  const [criteriaPassed, criteriaTotal] = criteriaFromRubrics(got.details.rubrics);
+  const judgeMeta = {
+    rubricHash: rubric.hash,
+    judgeHash: how.judgeHash,
+    outputHash,
+    judgeModel: how.model,
+    judgeEffort: how.effort,
+    cap: how.cap ?? null,
+    peeked,
+    cut: got.cut.map((item) => ({ ...item })),
+    usage: { ...got.usage },
+  };
+  replaceFile(`${got.detailsPath}.meta.json`, `${capturedJsonStringify(judgeMeta, null, 2)}\n`);
+  const points = got.details.total_score ?? null;
+  const total = got.details.max_score ?? null;
+  const totalIn = got.usage.input + got.usage.cacheRead + got.usage.cacheWrite;
+  const cacheNote = totalIn > 0 ? `, cache ${((100 * got.usage.cacheRead) / totalIn).toFixed(0)}%` : "";
+  const judgeUsdNote = got.usd === null ? "" : `, $${got.usd.toFixed(4)} judged`;
+  writeRecord(
+    {
+      ...common,
+      delivered: hasOutput,
+      ...keyIfDefined(
+        "terminalOutcome",
+        isTerminalSolverOutcome(log.lastResult) ? log.lastResult : undefined,
+      ),
+      points,
+      total,
+      passed: got.details.passed_count ?? null,
+      rubrics: got.details.total_count ?? null,
+      ...keyIfNotNull("criteriaPassed", criteriaPassed),
+      ...keyIfNotNull("criteriaTotal", criteriaTotal),
+      judgeUsd: got.usd,
+      cut: got.cut.map((item) => ({ ...item })),
+      outputHash,
+    },
+    `${task}: ${text(points)}/${text(total)}, $${log.usd.toFixed(4)} solved${judgeUsdNote}${cacheNote}`,
+  );
 }
 
 function makeSpendTracker(options: {
@@ -608,14 +695,17 @@ function makeSpendTracker(options: {
   readonly maxUsd: number | undefined;
 }): SpendTracker {
   const { out, store, armName, peer, extraArms, tasks, maxUsd } = options;
+  let inFlightJudgeUsd = 0;
   const arms = [...new Set([armName, ...(peer === undefined ? [] : [peer]), ...(extraArms ?? [])])];
   const snapshot = () => {
     const judgedRecords = readJudgedStore(out, { includeBlinded: true }).filter((r) => arms.includes(r.arm));
     const judgedSet = new Set(judgedRecords.map((r) => `${r.arm}\0${r.task}`));
-    let total = judgedRecords.reduce((sum, r) => sum + r.solveUsd + r.judgeUsd, 0);
+    let total = judgedRecords.reduce((sum, r) => sum + r.solveUsd + r.judgeUsd, 0) + inFlightJudgeUsd;
     let unknown = judgedRecords.some((r) => !r.solveUsdKnown || !r.judgeUsdKnown);
     for (const a of arms) {
-      total += failedJudgeUsd(out, a);
+      const failed = failedJudgeSpend(out, a);
+      total += failed.total;
+      if (failed.unknown) unknown = true;
       for (const t of tasks) {
         if (judgedSet.has(`${a}\0${t}`)) continue;
         const log = parseRolloutLog(store, t, `${a}__${keyOf(t)}`);
@@ -630,10 +720,13 @@ function makeSpendTracker(options: {
     spent: () => snapshot().total,
     remaining: () => (maxUsd === undefined ? undefined : maxUsd - snapshot().total),
     hasUnknownCost: () => snapshot().unknown,
+    setInFlightJudgeUsd: (usd) => {
+      inFlightJudgeUsd = usd;
+    },
   };
 }
 
-function validatedScoreFlags(values: Values) {
+function validatedScoreFlags(values: Values, judgeModels?: Models) {
   if (values.out === undefined || values.jb === undefined) {
     throw new Error("score needs --arm, --name, --out and --jb");
   }
@@ -644,10 +737,9 @@ function validatedScoreFlags(values: Values) {
   if (cap !== undefined && !(values.arm ?? "").startsWith("again:")) {
     throw new Error("--cap judges only an again: arm, so no official record is made under another cut");
   }
-  const effort = values["judge-effort"] ?? JUDGE.effort;
-  if (!JUDGE_EFFORTS.has(effort)) {
-    throw new Error(`--judge-effort takes one of ${[...JUDGE_EFFORTS].join(", ")}`);
-  }
+  const judgeModel = values["judge-model"] ?? DEFAULT_JUDGE_MODEL;
+  validateJudgeModel(judgeModel, judgeModels);
+  const effort = parseJudgeEffort(values["judge-effort"]);
   const pi = (values.arm ?? "").startsWith(PI);
   if ((values.solver !== undefined || values.effort !== undefined) && !pi) {
     throw new Error("--solver and --effort apply only to native pi: arms");
@@ -657,7 +749,7 @@ function validatedScoreFlags(values: Values) {
   }
   if (values.solver !== undefined) modelNamed(values.solver);
   if (values.effort !== undefined && !JUDGE_EFFORTS.has(values.effort)) {
-    throw new Error(`--effort takes one of ${[...JUDGE_EFFORTS].join(", ")}`);
+    throw new Error(`--effort takes one of ${[...JUDGE_EFFORTS.keys()].join(", ")}`);
   }
   const maxUsd = values["max-usd"] === undefined ? undefined : Number(values["max-usd"]);
   if (maxUsd !== undefined && (!Number.isFinite(maxUsd) || maxUsd <= 0)) {
@@ -668,6 +760,7 @@ function validatedScoreFlags(values: Values) {
     jb: resolve(values.jb),
     out: resolve(values.out),
     cap,
+    judgeModel,
     effort,
     pi,
     maxUsd,
@@ -745,7 +838,10 @@ function piSolveOf(values: Values, config: RunnerConfig, pi: boolean): PiSolve |
 
 export async function score(values: Values, control: ScoreControl = {}): Promise<void> {
   const run = async (): Promise<void> => {
-    const { jb, out, cap, effort, pi, maxUsd, peer } = validatedScoreFlags(values);
+    const { jb, out, cap, judgeModel, effort, pi, maxUsd, peer } = validatedScoreFlags(
+      values,
+      control.judgeModels,
+    );
     if (values.name !== undefined && control.allowBlindSide !== true) {
       const withheld = withheldConfirmationFor(readBlindRegistry(out), values.name);
       if (withheld !== null) {
@@ -780,8 +876,8 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       if (own !== null && !blinded) console.log(`  tree ${basename(arm.tree)}: ${own}`);
     }
     const judged = assertContainedNoSymlink(out, join(out, "judged", arm.name));
-    const judgeHash = sha256OfFile(join(jb, "eval", "judge.py"));
-    const runtime = conditionOf(runtimeFields(solve, effort));
+    const judgeHash = judgeHashOf(jb);
+    const runtime = conditionOf(runtimeFields(solve, judgeModel, effort));
     const rubrics: Record<string, string> = {};
     for (const task of tasks) {
       rubrics[task] = sha256OfFile(values.rubrics ?? join(jb, "dataset", "main", task, "RUBRICS.json"));
@@ -795,6 +891,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       solver: solve?.solver,
       effort: solve?.effort,
       ...(solve?.externalWebSearch === true ? { externalWebSearch: true as const } : {}),
+      ...(judgeModel !== DEFAULT_JUDGE_MODEL ? { judgeModel } : {}),
       judgeEffort: effort,
       cap,
       maxUsd,
@@ -817,7 +914,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       console.log(blinded ? "  pi-solve: preflight ok [blinded]" : drySummary);
     }
     console.log(
-      `  judge: ${JUDGE.model} at ${effort}, native cached, each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters${maxUsd === undefined ? "" : `, cap $${String(maxUsd)}`}`,
+      `  judge: ${judgeModel} at ${effort}, native cached (5m), each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters${maxUsd === undefined ? "" : `, cap $${String(maxUsd)}`}`,
     );
     for (const task of tasks) {
       console.log(
@@ -847,10 +944,13 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       "workbuddy",
     ];
     const how: Judging = {
+      model: judgeModel,
       effort,
       rubrics: values.rubrics,
       cap,
       judgeHash,
+      models: control.judgeModels,
+      extract: control.extract,
     };
     const spend = makeSpendTracker({
       out,

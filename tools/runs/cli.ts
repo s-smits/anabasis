@@ -173,7 +173,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     bench: v(
       (a) => import("./bench.ts").then((m) => m.bench(a)),
       "roll a run's reference beside a bare solver on its outside benchmark, or score each finished read",
-      "bun run runs bench <run> [--bench <name>] [--as <label>] [--harness <kept>] [--baseline base|starter] [--judge-effort <level>] [--login N] [--max-usd <usd>] [--wait] [--yes]",
+      "bun run runs bench <run> [--bench <name>] [--as <label>] [--harness <kept>] [--baseline base|starter] [--judge-model <provider/model>] [--judge-effort <level>] [--login N] [--max-usd <usd>] [--wait] [--yes]",
       "bun run runs bench [--bench <name>] [--store <dir>] [--host <name>]",
     ),
   },

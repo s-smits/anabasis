@@ -528,6 +528,7 @@ async function planOf(
     baseline?: string;
     bench?: string;
     harness?: string;
+    "judge-model"?: string;
     "judge-effort"?: string;
     login?: string;
     "max-usd"?: string;
@@ -626,7 +627,10 @@ async function planOf(
     wait: values.wait,
     baseline,
     maxUsd,
-    judged: values["judge-effort"] === undefined ? "" : ` --judge-effort ${quoted(values["judge-effort"])}`,
+    judged: [
+      ...(values["judge-model"] === undefined ? [] : [` --judge-model ${quoted(values["judge-model"])}`]),
+      ...(values["judge-effort"] === undefined ? [] : [` --judge-effort ${quoted(values["judge-effort"])}`]),
+    ].join(""),
     ...(solveFlags === "" ? {} : { solveFlags }),
   };
 }
@@ -642,6 +646,7 @@ export async function bench(args: readonly string[]): Promise<void> {
       host: { type: "string" },
       store: { type: "string" },
       harness: { type: "string" },
+      "judge-model": { type: "string" },
       "judge-effort": { type: "string" },
       login: { type: "string" },
       "max-usd": { type: "string" },

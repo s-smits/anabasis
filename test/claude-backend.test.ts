@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { createModels, normalizeContext } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage, Message, Model, ThinkingLevel } from "@earendil-works/pi-ai";
+import { createModels, normalizeContext } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
   CLAUDE_COMPACTED,
@@ -529,9 +529,13 @@ describe.concurrent("Claude pre-turn guards, interrupts, and quiet timeouts", ()
       };
       expect((await box.turn([OPENING, prior])).errorMessage).toContain("no live Claude Code query");
       expect((await box.turn([])).errorMessage).toContain("no user message to open the query with");
-      const image = { type: "image", data: "", mimeType: "image/png" } as const;
-      expect((await box.turn([{ role: "user", content: [image], timestamp: 0 }])).errorMessage).toContain(
-        "opens a query on text alone",
+      const emptyImage = { type: "image", data: "", mimeType: "image/png" } as const;
+      expect(
+        (await box.turn([{ role: "user", content: [emptyImage], timestamp: 0 }])).errorMessage,
+      ).toContain("non-empty jpeg, png, gif, or webp image");
+      const badMime = { type: "image", data: "AAAA", mimeType: "image/bmp" } as const;
+      expect((await box.turn([{ role: "user", content: [badMime], timestamp: 0 }])).errorMessage).toContain(
+        "non-empty jpeg, png, gif, or webp image",
       );
       expect(
         (
@@ -554,6 +558,32 @@ describe.concurrent("Claude pre-turn guards, interrupts, and quiet timeouts", ()
       expect(box.launches()).toBe(0);
     } finally {
       box.shutdown.abort();
+    }
+
+    const vision = sandbox({ compaction: "off", webSearch: false });
+    vision.replay(TEXT);
+    try {
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const reply = await vision.turn([
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Inspect this figure." },
+            { type: "image", data: pngBase64, mimeType: "image/png" },
+          ],
+          timestamp: 0,
+        },
+      ]);
+      expect(reply.stopReason).toBe("stop");
+      const sent = vision.launched().stdin.find((frame) => frame.type === "user");
+      const content = asRecord(sent?.message)?.content;
+      expect(content).toEqual([
+        { type: "text", text: "Inspect this figure." },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: pngBase64 } },
+      ]);
+    } finally {
+      vision.shutdown.abort();
     }
 
     const silent = sandbox(

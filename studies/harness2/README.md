@@ -315,10 +315,11 @@ paper's control: the base harness run `k` times with the same selector choosing 
 
 ## Running it
 
-Native `pi-durable` JobBench evaluations run through five modules in this directory plus the canonical store owner in `tools/runs/bench-store.ts` and `tools/runs/bench.ts`:
+Native `pi-durable` JobBench evaluations run through six modules in this directory plus the canonical store owner in `tools/runs/bench-store.ts` and `tools/runs/bench.ts`:
 
-- `runner.ts`: isolated rollout loop (`inGroup`, `rollout`) separating provider refusals from solver attempts, plus `eval/judge.py` file-length cut extraction (`cutOf`) and environment helpers.
-- `score.ts`: runs native `pi:*` (`pi:base`, `pi:starter`, `pi:<campaign>[@harness]`, `pi:tree:<dir>`) and `again:<side>` rejudgements under `studies/shared/pi-solve.ts --sandbox --deny`, enforces `--max-usd` via a loopback HTTP budget forwarder in front of `--api-base`, commits condition locks and judge provenance (`rubricHash`, `judgeHash`, `outputHash`, `cut`, `peeked`), and exposes `tree` and `provision` verbs for cross-OS Linux `x86_64` verification.
+- `runner.ts`: isolated rollout loop (`inGroup`, `rollout`) separating provider refusals from solver attempts, plus environment and installer helpers.
+- `judge.ts`: native Harness²-protocol rubric judge wired directly into Anabasis backends (`backends`, `prepareImage`, `sessionMeter`, `claudeLedger`), extracting deliverables and `cut` in one pass via `eval/judge.py`'s `convert_file_to_text`, placing static file contents in `systemPrompt` with 5-minute prompt caching (`cacheTtl: "5m"`, priming rubric 0 before fanning out remaining rubrics), enforcing `--max-usd` per rubric, and supporting `--judge-model` and `--judge-effort`.
+- `score.ts`: runs native `pi:*` (`pi:base`, `pi:starter`, `pi:<campaign>[@harness]`, `pi:tree:<dir>`) and `again:<side>` rejudgements under `studies/shared/pi-solve.ts --sandbox --deny`, commits condition locks and judge provenance (`rubricHash`, `judgeHash`, `outputHash`, `cut`, `peeked`, cache usage), and exposes `tree` and `provision` verbs for cross-OS Linux `x86_64` verification.
 - `score-table.ts`: renders `table` and `spread` summaries while withholding blinded confirmation sides.
 - `compare.ts`: pre-registers blinded confirmation terms (`terms.sha256`, `sealed-professions.json`), executes randomized task/side blocks, gates `--unblind` on completion, and runs rubric rejudging and agreement checks.
 - `levels.ts`: compares task, rubric, criterion, and shell-tool distributions across two arms (omitting shell/tool counts while blinded).

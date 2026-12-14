@@ -2,7 +2,7 @@
 import { minUnanimousTasks } from "#src/kernel/compare.ts";
 import { sizeLines } from "#src/kernel/size.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
-import { sha256, sha256OfFile } from "#src/meta/digest.ts";
+import { sha256 } from "#src/meta/digest.ts";
 import {
   cpSync,
   existsSync,
@@ -35,6 +35,7 @@ import {
   withheldConfirmationFor,
 } from "#tools/runs/bench-store.ts";
 import { HARNESS_DIR, harnessExportDigest } from "../shared/bundle.ts";
+import { DEFAULT_JUDGE_EFFORT, DEFAULT_JUDGE_MODEL, judgeHashOf } from "./judge.ts";
 import { armOf, bothWays, type Graded, levelLines, partOf } from "./levels.ts";
 import { capOf, keyOf, score, type Values } from "./score.ts";
 import { tasksOf } from "./score-table.ts";
@@ -63,6 +64,7 @@ const OPTIONS = {
   solver: { type: "string" },
   effort: { type: "string" },
   "external-web-search": { type: "boolean" },
+  "judge-model": { type: "string" },
   "judge-effort": { type: "string" },
   unblind: { type: "boolean" },
   unseal: { type: "boolean" },
@@ -721,6 +723,7 @@ const paidWith = (values: Options): Pick<Values, "out" | "jb" | "yes"> & Partial
   ...keyIfDefined("solver", isString(values.solver) ? values.solver : undefined),
   ...keyIfDefined("effort", isString(values.effort) ? values.effort : undefined),
   ...keyIfDefined("external-web-search", values["external-web-search"] === true ? true : undefined),
+  ...keyIfDefined("judge-model", isString(values["judge-model"]) ? values["judge-model"] : undefined),
   ...keyIfDefined("judge-effort", isString(values["judge-effort"]) ? values["judge-effort"] : undefined),
 });
 
@@ -774,6 +777,9 @@ async function rejudge(values: Options): Promise<void> {
   const out = resolve(named(values, "out"));
   const jb = resolve(named(values, "jb"));
   const blind = readBlindRegistry(out);
+  const currentHash = judgeHashOf(jb);
+  let lockedModel: string | undefined;
+  let lockedEffort: string | undefined;
   for (const label of labels) {
     const withheld = withheldConfirmationFor(blind, label);
     if (withheld !== null) {
@@ -782,14 +788,30 @@ async function rejudge(values: Options): Promise<void> {
       );
     }
     const lock = readConditionLock(out, label);
-    const judgePy = join(jb, "eval", "judge.py");
-    if (lock.lock?.judgeHash !== undefined && existsSync(judgePy)) {
-      const currentHash = sha256OfFile(judgePy);
-      if (currentHash !== lock.lock.judgeHash) {
+    if (lock.lock?.judgeHash !== undefined && currentHash !== lock.lock.judgeHash) {
+      throw new Error(
+        `${label}: judge digest (${currentHash.slice(0, 8)}) disagrees with locked ${lock.lock.judgeHash.slice(0, 8)}`,
+      );
+    }
+    if (lock.lock !== null) {
+      const armModel = lock.lock.judgeModel ?? DEFAULT_JUDGE_MODEL;
+      const armEffort = lock.lock.judgeEffort ?? DEFAULT_JUDGE_EFFORT;
+      if (isString(values["judge-model"]) && values["judge-model"] !== armModel) {
+        throw new Error(`${label}: --judge-model ${values["judge-model"]} disagrees with locked ${armModel}`);
+      }
+      if (isString(values["judge-effort"]) && values["judge-effort"] !== armEffort) {
         throw new Error(
-          `${label}: eval/judge.py digest (${currentHash.slice(0, 8)}) disagrees with locked ${lock.lock.judgeHash.slice(0, 8)}`,
+          `${label}: --judge-effort ${values["judge-effort"]} disagrees with locked ${armEffort}`,
         );
       }
+      if (lockedModel !== undefined && lockedModel !== armModel) {
+        throw new Error(`${label}: locked judgeModel ${armModel} disagrees with ${lockedModel}`);
+      }
+      if (lockedEffort !== undefined && lockedEffort !== armEffort) {
+        throw new Error(`${label}: locked judgeEffort ${armEffort} disagrees with ${lockedEffort}`);
+      }
+      lockedModel = armModel;
+      lockedEffort = armEffort;
     }
   }
   const times = whole(named(values, "times"), "times");
@@ -807,7 +829,15 @@ async function rejudge(values: Options): Promise<void> {
     `${String(jobs.length)} judgements of ${String(tasks.length)} tasks${split === null ? "" : `, on ${String([...split.values()].flat().length)} split rubrics`}`,
   );
   if (values.yes !== true) throw new Error("judging again is paid; --yes is the operator's word");
-  const base = paidWith(values);
+  const base = {
+    ...paidWith(values),
+    ...(lockedModel !== undefined && values["judge-model"] === undefined
+      ? { "judge-model": lockedModel }
+      : {}),
+    ...(lockedEffort !== undefined && values["judge-effort"] === undefined
+      ? { "judge-effort": lockedEffort }
+      : {}),
+  };
   const cap = capName(values);
   const hasCap = isString(values["max-usd"]) && values["max-usd"] !== "";
   const control = {

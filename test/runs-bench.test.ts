@@ -5,17 +5,28 @@ import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import {
+  BARE_HARNESS_DIGEST,
   bench,
+  benchEligibilityOf,
   completedBenchPairs,
   conditionOf,
   defaultBenchLabel,
   heldAs,
   type Plan,
   probed,
+  probeStore,
+  readJudgedStoreSnapshot,
   settingsOf,
   stepsOf,
   walk,
 } from "../tools/runs/bench.ts";
+import {
+  parseRolloutLog,
+  SYNCED_PROGRAMS_ONLY_MARKER,
+  verifyLocalExport,
+  writeConditionLock,
+} from "../tools/runs/bench-contract.ts";
+import { append, read } from "../src/kernel/log.ts";
 
 const scratch: string[] = [];
 const HOSTS = JSON.stringify([
@@ -94,24 +105,28 @@ describe("runs bench", () => {
       "export ref-a1 for linux-x64 on builder",
       "carry ref-a1 into the store on bench",
       "clear the export's stage",
+      "verify ref-a1 tree on bench",
       "dry run of ref-a1",
       "dry run of base-ref-a1",
       "roll ref-a1, then base-ref-a1, on login 2",
     ]);
     expect(steps.map((step) => step.includes("--yes"))).toEqual([
-      ...Array.from({ length: 6 }, () => false),
+      ...Array.from({ length: 7 }, () => false),
       true,
     ]);
     expect(steps[1]).toContain("you@builder");
     expect(steps[1]).toContain(String.raw`--arm '\''pi:stats-fresh-opus-builder'\''`);
     expect(steps[1]).toContain(String.raw`--for '\''linux-x64'\'' --python '\''3.12'\''`);
-    expect(steps[4]).toContain(String.raw`--arm '\''pi:stats-fresh-opus-builder'\''`);
-    expect(steps[5]).toContain(String.raw`--arm '\''pi:base'\''`);
-    expect(steps[6]).toContain("you@bench");
-    expect(steps[6]).toContain(`pi:${RUN}`);
-    expect(steps[6]).toContain("pi:base");
-    expect(steps[6]).toContain("--yes && ");
-    expect(steps[6]).not.toContain("--yes; ");
+    expect(steps[4]).toContain("studies/harness2/score.ts provision");
+    expect(steps[5]).toContain(String.raw`--arm '\''pi:stats-fresh-opus-builder'\''`);
+    expect(steps[5]).toContain("--max-usd");
+    expect(steps[5]).toContain("--peer");
+    expect(steps[6]).toContain(String.raw`--arm '\''pi:base'\''`);
+    expect(steps[7]).toContain("you@bench");
+    expect(steps[7]).toContain(`pi:${RUN}`);
+    expect(steps[7]).toContain("pi:base");
+    expect(steps[7]).toContain("--yes && ");
+    expect(steps[7]).not.toContain("--yes; ");
     expect([
       conditionOf({}),
       conditionOf({ runtime: "pi", solver: "opus", effort: "high" }),
@@ -119,7 +134,7 @@ describe("runs bench", () => {
     ]).toEqual(["claude-code", "pi (opus@high)", "claude-code, judged at low"]);
     const low = text(planOf({ judged: " --judge-effort low" }));
     expect(low.map((step) => (step.match(/--judge-effort low/gu) ?? []).length)).toEqual([
-      0, 0, 0, 0, 1, 1, 2,
+      0, 0, 0, 0, 0, 1, 1, 2,
     ]);
     const codex = text(planOf({ solveFlags: " --solver 'openai-codex/gpt-6.2-sol' --effort 'xhigh'" }));
     expect(
@@ -127,14 +142,14 @@ describe("runs bench", () => {
         (step) =>
           (step.match(/--solver [^ ]*openai-codex\/gpt-6\.2-sol[^ ]* --effort [^ ]*xhigh/gu) ?? []).length,
       ),
-    ).toEqual([0, 0, 0, 0, 1, 1, 2]);
+    ).toEqual([0, 0, 0, 0, 0, 1, 1, 2]);
     expect(steps.every((step) => !step.includes("--solver"))).toBe(true);
   });
 
   test("native pi supports starter fallback and refuses unknown baseline names", async () => {
     const starterSteps = text(planOf({ label: "pi-ref-a1", baseline: "starter" }));
-    expect(starterSteps[5]).toContain(String.raw`--arm '\''pi:starter'\''`);
-    expect(starterSteps[6]).toContain("starter-pi-ref-a1");
+    expect(starterSteps[6]).toContain(String.raw`--arm '\''pi:starter'\''`);
+    expect(starterSteps[7]).toContain("starter-pi-ref-a1");
 
     await expect(bench([RUN, "--baseline", "other"])).rejects.toThrow(/--baseline takes base or starter/u);
   });
@@ -142,8 +157,8 @@ describe("runs bench", () => {
   test("a read that waits looks again while an arm holds the machine, and one that does not refuses", () => {
     const [waits] = text(planOf({ wait: true }));
     const [refuses] = text(planOf());
-    expect(waits).toMatch(/until .*status \| head -n 1 \| grep -qx idle; do sleep 300; done/u);
-    expect(waits).not.toContain("exit 1");
+    expect(waits).toContain("while out=");
+    expect(waits).toContain("do sleep 300; done");
     expect(refuses).toContain("exit 1");
     expect(said(planOf({ wait: true })).slice(1)).toEqual(said(planOf()).slice(1));
   });
@@ -156,7 +171,7 @@ describe("runs bench", () => {
       return Promise.resolve(words.includes("--dry-run") ? 1 : 0);
     });
     await expect(failing).rejects.toThrow("dry run of ref-a1: exit 1; none of the 2 steps after it ran");
-    expect(ran).toHaveLength(5);
+    expect(ran).toHaveLength(6);
     expect(ran.some((words) => words.includes("--yes"))).toBe(false);
   });
 
@@ -165,32 +180,50 @@ describe("runs bench", () => {
     scratch.push(store);
     const put = (arm: string, task: string, runtime?: string, judgeEffort?: string) => {
       mkdirSync(join(store, "judged", arm), { recursive: true });
+      const isBase = arm.startsWith("base-");
+      const isStarter = arm.startsWith("starter-");
+      const key = task.replace("/", "__");
       writeFileSync(
-        join(store, "judged", arm, `${task}.json`),
-        `${JSON.stringify({ task, runtime, judgeEffort })}\n`,
+        join(store, "judged", arm, `${key}.json`),
+        `${JSON.stringify({
+          arm,
+          task,
+          label: `${arm}__${key}`,
+          harness: isBase || isStarter ? BARE_HARNESS_DIGEST : DIGEST,
+          points: 8,
+          total: 10,
+          solveUsd: 1,
+          judgeUsd: 1,
+          cut: [],
+          peeked: [],
+          delivered: true,
+          build: { of: isBase ? "base" : isStarter ? "starter" : "jobstat-run", usd: 0 },
+          runtime,
+          judgeEffort,
+        })}\n`,
       );
     };
-    put("ref-a1", "t1");
-    put("starter-ref-a1", "t1");
-    put("starter-ref-a1", "t2");
-    put("pi-a2", "t1", "pi-durable");
-    put("base-pi-a2", "t1", "pi-durable");
-    put("pi-mixed", "t1", "pi-durable");
-    put("starter-pi-mixed", "t1", "claude-code");
-    put("pi-self-mixed", "t1", "pi-durable");
-    put("pi-self-mixed", "t2", "claude-code");
-    put("base-pi-self-mixed", "t1", "pi-durable");
-    put("base-pi-self-mixed", "t2", "pi-durable");
-    put("pi-low", "t1", "pi-durable", "low");
-    put("base-pi-low", "t1", "pi-durable");
+    put("ref-a1", "g/task1");
+    put("starter-ref-a1", "g/task1");
+    put("starter-ref-a1", "g/task2");
+    put("pi-a2", "g/task1", "pi-durable");
+    put("base-pi-a2", "g/task1", "pi-durable");
+    put("pi-mixed", "g/task1", "pi-durable");
+    put("starter-pi-mixed", "g/task1", "claude-code");
+    put("pi-self-mixed", "g/task1", "pi-durable");
+    put("pi-self-mixed", "g/task2", "claude-code");
+    put("base-pi-self-mixed", "g/task1", "pi-durable");
+    put("base-pi-self-mixed", "g/task2", "pi-durable");
+    put("pi-low", "g/task1", "pi-durable", "low");
+    put("base-pi-low", "g/task1", "pi-durable");
     expect(completedBenchPairs(store)).toEqual([{ label: "pi-a2", baseline: "base-pi-a2" }]);
-    put("base-pi-low", "t1", "pi-durable", "low");
+    put("base-pi-low", "g/task1", "pi-durable", "low");
     expect(completedBenchPairs(store)).toEqual([
       { label: "pi-a2", baseline: "base-pi-a2" },
       { label: "pi-low", baseline: "base-pi-low" },
     ]);
     rmSync(join(store, "judged", "pi-low"), { recursive: true, force: true });
-    put("ref-a1", "t2");
+    put("ref-a1", "g/task2");
     expect(completedBenchPairs(store)).toEqual([
       { label: "pi-a2", baseline: "base-pi-a2" },
       { label: "ref-a1", baseline: "starter-ref-a1" },
@@ -198,10 +231,10 @@ describe("runs bench", () => {
     mkdirSync(join(store, "scored"), { recursive: true });
     writeFileSync(join(store, "scored", "pi-a2.txt"), "all 1\n  pi-a2 score 10/10\n");
     expect(completedBenchPairs(store)).toEqual([{ label: "ref-a1", baseline: "starter-ref-a1" }]);
-    put("pi-a2", "t2", "pi-durable");
-    put("base-pi-a2", "t2", "pi-durable");
+    put("pi-a2", "g/task2", "pi-durable");
+    put("base-pi-a2", "g/task2", "pi-durable");
     mkdirSync(join(store, "judged", "corrupt-arm"), { recursive: true });
-    writeFileSync(join(store, "judged", "corrupt-arm", "t1.json"), "{not-json");
+    writeFileSync(join(store, "judged", "corrupt-arm", "g__task1.json"), "{not-json");
     expect(completedBenchPairs(store)).toEqual([
       { label: "pi-a2", baseline: "base-pi-a2" },
       { label: "ref-a1", baseline: "starter-ref-a1" },
@@ -210,7 +243,23 @@ describe("runs bench", () => {
     scratch.push(elsewhere);
     for (const arm of ["ref-b1", "starter-ref-b1"]) {
       mkdirSync(join(elsewhere, "judged", arm), { recursive: true });
-      writeFileSync(join(elsewhere, "judged", arm, "t1.json"), `${JSON.stringify({ task: "t1" })}\n`);
+      writeFileSync(
+        join(elsewhere, "judged", arm, "g__task1.json"),
+        `${JSON.stringify({
+          arm,
+          task: "g/task1",
+          label: `${arm}__g__task1`,
+          harness: arm.startsWith("starter-") ? BARE_HARNESS_DIGEST : DIGEST,
+          points: 8,
+          total: 10,
+          solveUsd: 1,
+          judgeUsd: 1,
+          cut: [],
+          peeked: [],
+          delivered: true,
+          build: { of: arm.startsWith("starter-") ? "starter" : "jobstat-run", usd: 0 },
+        })}\n`,
+      );
     }
     const local = (name: string, at: string) => ({ ...STATS, name, host: "here", store: at });
     const given = runtimeProcess.env.EVAL_RUNNER;
@@ -227,10 +276,110 @@ describe("runs bench", () => {
     await expect(bench(["--bench", "no-such-bench"])).rejects.toThrow("no benchmark no-such-bench");
   });
 
-  test("heldAs deduplicates native pi trees, reports legacy claude reads, and refuses legacy label reuse", () => {
+  test("heldAs deduplicates native pi trees, probes via bench-store.ts, and enforces blinding, scientific spend, cut binding, and retained eligibility", () => {
     expect(probed({ sitting: "bin/sitting.sh", store: "bench/store" })).toContain(
-      `grep -EH '"(harness|mode|programsOf)"'`,
+      "tools/runs/bench-store.ts probe",
     );
+    const storeDir = mkdtempSync(join(tmpdir(), "ana-bench-hardening-"));
+    scratch.push(storeDir);
+    mkdirSync(join(storeDir, ".harness2-logs"), { recursive: true });
+    writeFileSync(
+      join(storeDir, ".harness2-logs", "hevo_g_task1_lbl_20261214_120000.log"),
+      "[12:00:01] attempt 1: rc=0 result=success turns=1 tools=1 cost_usd=1.25e-2\n[12:00:02] output -> /tmp/out\n",
+    );
+    expect(parseRolloutLog(storeDir, "g/task1", "lbl")).toMatchObject({
+      usd: 0.0125,
+      costValid: true,
+      ran: true,
+    });
+    writeFileSync(
+      join(storeDir, ".harness2-logs", "hevo_g_task1_bad_20261214_120000.log"),
+      "[12:00:01] attempt 1: rc=0 result=success turns=1 tools=1 cost_usd=-0.5\n[12:00:02] output -> /tmp/out\n",
+    );
+    expect(parseRolloutLog(storeDir, "g/task1", "bad").costValid).toBe(false);
+    mkdirSync(join(storeDir, "comparisons", "c1"), { recursive: true });
+    writeFileSync(
+      join(storeDir, "comparisons", "c1", "terms.json"),
+      JSON.stringify({ id: "c1", confirm: true, sides: ["x111111r1"], tasks: ["g/task1"] }),
+    );
+    for (const side of ["x111111r1", "x111111r1-c300000-j1"]) {
+      mkdirSync(join(storeDir, "judged", side), { recursive: true });
+      writeFileSync(
+        join(storeDir, "judged", side, "g__task1.json"),
+        JSON.stringify({
+          arm: side,
+          task: "g/task1",
+          label: `${side}__g__task1`,
+          points: 9,
+          total: 10,
+          cut: [],
+          peeked: [],
+          delivered: true,
+        }),
+      );
+    }
+    const snap = readJudgedStoreSnapshot(storeDir);
+    expect(snap.records).toHaveLength(0);
+    expect(snap.withheldArms).toEqual(["x111111r1", "x111111r1-c300000-j1"]);
+    mkdirSync(join(storeDir, "judged", "open-arm"), { recursive: true });
+    mkdirSync(join(storeDir, "dataset", "g", "task1", "eval_result", "eval_open-arm__g__task1"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(
+        storeDir,
+        "dataset",
+        "g",
+        "task1",
+        "eval_result",
+        "eval_open-arm__g__task1",
+        "claude-opus-5-5_judge.json.meta.json",
+      ),
+      JSON.stringify({ cut: [{ file: "big.csv", chars: 250_000 }], peeked: [] }),
+    );
+    writeFileSync(
+      join(storeDir, "judged", "open-arm", "g__task1.json"),
+      JSON.stringify({
+        arm: "open-arm",
+        task: "g/task1",
+        label: "open-arm__g__task1",
+        harness: DIGEST,
+        points: 8,
+        total: 10,
+        cut: [],
+        peeked: [],
+        delivered: true,
+        solveUsd: 1,
+        judgeUsd: 1,
+      }),
+    );
+    const snap2 = readJudgedStoreSnapshot(storeDir);
+    expect(snap2.byArm.get("open-arm")?.[0]?.provenanceFaults).toContain("judge meta cut mismatch");
+    writeConditionLock(storeDir, "open-arm", {
+      arm: "open-arm",
+      harness: DIGEST,
+      mode: "pi",
+      runtime: "pi-durable",
+      judgeEffort: "medium",
+    });
+    expect(() =>
+      writeConditionLock(storeDir, "open-arm", {
+        arm: "open-arm",
+        harness: "b".repeat(64),
+        mode: "pi",
+        runtime: "pi-durable",
+        judgeEffort: "medium",
+      }),
+    ).toThrow(/condition lock mismatch/u);
+    expect(probeStore(storeDir).blindSides).toEqual({ x111111r1: "c1" });
+    const log = join(storeDir, "camp.jsonl");
+    const [s0, h1, h2] = ["0".repeat(64), "1".repeat(64), "2".repeat(64)];
+    append(log, "campaign.opened", { starter: s0 });
+    append(log, "harness.promoted", { harness: h1, from: s0 });
+    append(log, "harness.promoted", { harness: h2, from: h1 });
+    append(log, "harness.reverted", { harness: h1, from: h2 });
+    const events = read(log);
+    expect(benchEligibilityOf(events, 2)).toMatchObject({ retained: [h1], eligible: false });
     const store = new Map([
       ["aaaaaaaa", DIGEST],
       ["pi-aaaaaaaa", DIGEST],
@@ -298,5 +447,77 @@ describe("runs bench", () => {
         programsOf: progMap,
       }),
     ).toEqual({ again: [], held: "c".repeat(64), legacy: [] });
+  });
+
+  test("handles synced partial exports, tabled completion re-read guard, archived log.jsonl build.of, and refusal-after-no-answer logs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bench-opus-regressions-"));
+    scratch.push(dir);
+    const armTree = join(dir, "trees", "pi-cand");
+    mkdirSync(join(armTree, "harness", ".toolchain", "bin"), { recursive: true });
+    writeFileSync(
+      join(armTree, "export.json"),
+      JSON.stringify({ harness: DIGEST, mode: "pi", exportDigest: "d".repeat(64) }),
+    );
+    expect(verifyLocalExport(dir, "pi-cand", DIGEST, "d".repeat(64)).ok).toBe(false);
+    writeFileSync(join(dir, "trees", SYNCED_PROGRAMS_ONLY_MARKER), "1\n");
+    expect(verifyLocalExport(dir, "pi-cand", DIGEST, "d".repeat(64))).toEqual({ ok: true, reason: null });
+    expect(verifyLocalExport(dir, "pi-cand", DIGEST, "e".repeat(64)).ok).toBe(false);
+
+    const logDir = join(dir, "dataset", ".harness2-logs");
+    mkdirSync(logDir, { recursive: true });
+    writeFileSync(
+      join(logDir, "hevo_task1_arm__stat__task1_20261214_120000.log"),
+      [
+        "[12:00:01] attempt 1: rc=0 result=no-answer turns=2 tools=1 cost_usd=1.0000",
+        "[12:00:02] attempt 2: rc=1 result=refused turns=0 tools=0 cost_usd=0.0000",
+        "[12:00:03] NO OUTPUT for stat/task1 (arm__stat__task1)",
+      ].join("\n"),
+    );
+    expect(parseRolloutLog(join(dir, "dataset"), "stat/task1", "arm__stat__task1").ran).toBe(false);
+
+    const baseTree = join(dir, "trees", "base-pi-cand");
+    mkdirSync(join(baseTree, "harness", ".toolchain", "bin"), { recursive: true });
+    writeFileSync(
+      join(baseTree, "export.json"),
+      JSON.stringify({ harness: BARE_HARNESS_DIGEST, mode: "pi", exportDigest: "f".repeat(64) }),
+    );
+    const writeJudged = (arm: string, harness: string, ofValue: string) => {
+      mkdirSync(join(dir, "judged", arm), { recursive: true });
+      writeFileSync(
+        join(dir, "judged", arm, "stat__task1.json"),
+        JSON.stringify({
+          arm,
+          harness,
+          task: "stat/task1",
+          label: `${arm}__stat__task1`,
+          delivered: true,
+          points: 10,
+          total: 20,
+          solveUsd: 1,
+          judgeUsd: 0.5,
+          cut: [],
+          peeked: [],
+          runtime: "pi-durable",
+          build: { of: ofValue, usd: 0 },
+        }),
+      );
+      writeConditionLock(dir, arm, {
+        arm,
+        harness,
+        mode: "pi",
+        runtime: "pi-durable",
+        judgeEffort: "medium",
+        exportDigest: arm === "pi-cand" ? "d".repeat(64) : "f".repeat(64),
+      });
+    };
+    writeJudged("pi-cand", DIGEST, "/archive/jobstat-archived-run/log.jsonl");
+    writeJudged("base-pi-cand", BARE_HARNESS_DIGEST, "base");
+    const snap = readJudgedStoreSnapshot(dir);
+    expect(snap.records.find((r) => r.arm === "pi-cand")?.campaign).toBe("jobstat-archived-run");
+    expect(completedBenchPairs(dir)).toEqual([{ label: "pi-cand", baseline: "base-pi-cand" }]);
+    mkdirSync(join(dir, "scored"), { recursive: true });
+    writeFileSync(join(dir, "scored", "pi-cand.txt"), "all 1 tasks\n");
+    expect(completedBenchPairs(dir)).toEqual([]);
+    expect(probeStore(dir).completedPairs).toEqual([{ label: "pi-cand", baseline: "base-pi-cand" }]);
   });
 });

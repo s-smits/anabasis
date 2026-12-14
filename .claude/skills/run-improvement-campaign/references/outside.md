@@ -6,14 +6,14 @@ For OS-port, runtime-parity, and workspace-coupling diagnosis, see [eval-regress
 
 ## Trigger and ledger
 
-At least one live slot stays on `jobstat` (unless its domain circuit breaker or unresolved prompt drift is active). Whenever a `jobstat` run rests or ends with `>= 1` retained promotion, run one native `pi-durable` `runs bench <run>` read per digest against `bareSolver` (`--arm pi:base`, never a second hand-started wrapper sitting):
+At least one live slot stays on `jobstat` (unless its domain circuit breaker or unresolved prompt drift is active). Whenever a `jobstat` run settles at a pause or terminal ending with `>= 2` retained promotions (JobBench's default `minPromo`; other benchmarks default to `1` unless configured), run one native `pi-durable` `runs bench <run>` read per digest against `bareSolver` (`--arm pi:base`, matching the campaign's solver model/effort and bounded by `--max-usd 250` — a pre-dispatch and inter-turn admission ceiling with hard judge-call caps; an already-dispatched final solver turn bills on completion before halting further admission — never a second hand-started wrapper sitting):
 
 ```sh
-bun run runs bench <campaign> [--as <label>] [--harness <digest>] [--login N] [--wait] --yes
+bun run runs bench <campaign> [--as <label>] [--harness <digest>] [--login N] [--max-usd 250] [--wait] --yes
 bun run runs pause <campaign> --after reported --eval --yes
 ```
 
-Zero-promotion runs need no external read and no ceremonial `outside-reads.md` row. For promoted runs, `wri regressions --log <run>` exits `1` (`ablation-needed`) until `data/bench/jobbench/scored/` holds the paired read, and `wri synthesis` holds until it lands so `{evalRegressions}` renders live counts. Record scored reads (or deliberate `skipped` / `owed` exceptions) in `outside-reads.md`:
+Runs below `minPromo` need no external read and no ceremonial `outside-reads.md` row. For eligible promoted runs, `wri regressions --log <run>` exits `1` (`ablation-needed`) until the store holds a complete 8-task native `pi-durable` vs `bareSolver` paired read under the campaign's solver condition; `wri synthesis` renders the current `{evalRegressions}` status into `synthesis-prompt.md` so operators wait for the read (or log `skipped`/`owed`) before finalising synthesis. Record scored reads (or deliberate `skipped` / `owed` exceptions) in `outside-reads.md`:
 
 ```text
 | run | digest | step: tally, measure | starter read: confirmed, written-after | fair five: built, base | first task & outside pair | scored, skipped or owed |

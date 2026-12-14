@@ -2,10 +2,12 @@ import { programsOf } from "#src/harness/programs.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { testOf } from "#src/kernel/compare.ts";
 import { sha256 } from "#src/meta/digest.ts";
-import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
+import { isContainedRegularFile } from "#src/meta/path-containment.ts";
+import { CONDITION_LOCK_FILE, isTerminalSolverOutcome } from "../../tools/runs/bench-store.ts";
 import { HARNESS_DIR } from "../shared/bundle.ts";
 
 const TOOLCHAIN_PATHS = [join(HARNESS_DIR, TOOL_TREE_DIR), "scripts/toolchain"] as const;
@@ -59,6 +61,7 @@ interface Asked {
   readonly b: Arm;
   readonly salt: string | null;
   readonly unseal: boolean;
+  readonly blind?: boolean;
 }
 
 function numberAt(record: JsonObject, key: string): number {
@@ -162,11 +165,14 @@ function foldersIn(folder: string): string[] {
     .toSorted();
 }
 
-export function armOf(dataset: string, arm: string, treeOverride?: string): Map<string, Graded> {
+export function armOf(dataset: string, arm: string, treeOverride?: string | null): Map<string, Graded> {
   const graded = new Map<string, Graded>();
-  const tree = treeOverride ?? join(dirname(dataset), "trees", arm);
+  if (!existsSync(dataset)) return graded;
+  const tree = treeOverride === null ? null : (treeOverride ?? join(dirname(dataset), "trees", arm));
   const programs =
-    statSync(tree, { throwIfNoEntry: false })?.isDirectory() === true && readdirSync(tree).length > 0
+    tree !== null &&
+    statSync(tree, { throwIfNoEntry: false })?.isDirectory() === true &&
+    readdirSync(tree).length > 0
       ? new Set(
           TOOLCHAIN_PATHS.flatMap((rel) => programsOf(join(tree, rel)))
             .filter(({ name }) => !/^(?:python|pip)[\d.]*$/u.test(name))
@@ -176,13 +182,43 @@ export function armOf(dataset: string, arm: string, treeOverride?: string): Map<
   for (const group of foldersIn(dataset)) {
     for (const task of foldersIn(join(dataset, group))) {
       const folder = join(dataset, group, task, "eval_result", `eval_${arm}__${group}__${task}`);
-      if (!existsSync(folder)) continue;
+      if (!existsSync(folder) || lstatSync(folder).isSymbolicLink()) continue;
       const records = readdirSync(folder).filter((name) => name.endsWith(SUFFIX));
       if (records.length > 1) throw new Error(`${group}/${task} holds ${String(records.length)} gradings`);
       const [record] = records;
-      const trajectories = join(dataset, group, task, "model_traj", `${arm}__${group}__${task}`);
       if (record === undefined) continue;
-      graded.set(`${group}/${task}`, gradedIn(join(folder, record), trajectories, programs));
+      const full = join(folder, record);
+      if (!isContainedRegularFile(folder, full)) {
+        throw new Error(`${group}/${task} holds a symlinked or non-regular grading`);
+      }
+      const trajectories = join(dataset, group, task, "model_traj", `${arm}__${group}__${task}`);
+      graded.set(`${group}/${task}`, gradedIn(full, trajectories, programs));
+    }
+  }
+  const judgedDir = join(dirname(dataset), "judged", arm);
+  if (existsSync(judgedDir) && !lstatSync(judgedDir).isSymbolicLink()) {
+    for (const file of readdirSync(judgedDir)
+      .filter((name) => name.endsWith(".json") && name !== CONDITION_LOCK_FILE)
+      .toSorted()) {
+      const full = join(judgedDir, file);
+      if (!isContainedRegularFile(judgedDir, full)) continue;
+      const record = asRecord(capturedJsonParse(readFileSync(full, "utf8")));
+      if (record === null) continue;
+      const { task, delivered, terminalOutcome, points, total } = record;
+      if (
+        !isString(task) ||
+        graded.has(task) ||
+        delivered !== false ||
+        !isTerminalSolverOutcome(terminalOutcome) ||
+        points !== 0 ||
+        !isNumber(total) ||
+        total <= 0
+      ) {
+        continue;
+      }
+      const [group = "", taskName = ""] = task.split("/");
+      const trajectories = join(dataset, group, taskName, "model_traj", `${arm}__${group}__${taskName}`);
+      graded.set(task, { points: 0, most: total, rubrics: [], shell: shellIn(trajectories, programs) });
     }
   }
   return graded;
@@ -255,10 +291,20 @@ function splitLines(label: { a: string; b: string }, tasks: readonly string[], a
   ];
 }
 
-function blockLines(label: { a: string; b: string }, tasks: readonly string[], a: Arm, b: Arm): string[] {
+function blockLines(
+  label: { a: string; b: string },
+  tasks: readonly string[],
+  a: Arm,
+  b: Arm,
+  blind = false,
+): string[] {
   const pairs = tasks.flatMap((task) => {
     const [one, other] = [a.get(task), b.get(task)];
-    return one === undefined || other === undefined ? [] : [{ task, one, other }];
+    if (one === undefined || other === undefined) return [];
+    if (one.most !== other.most) {
+      throw new Error(`${task}: disagreeing task maxima (${String(one.most)} v ${String(other.most)})`);
+    }
+    return [{ task, one, other }];
   });
   const sum = (read: (pair: (typeof pairs)[number]) => number) =>
     pairs.reduce((total, pair) => total + read(pair), 0);
@@ -273,7 +319,11 @@ function blockLines(label: { a: string; b: string }, tasks: readonly string[], a
     `criteria: ${String(sum(({ one }) => passedAll(one)))} v ${String(sum(({ other }) => passedAll(other)))} of ${String(sum(({ one }) => criteriaAll(one)))}`,
     `rubrics one criterion short of scoring: ${String(sum(({ one }) => oneShort(one)))} v ${String(sum(({ other }) => oneShort(other)))}`,
     `rubrics scored in part: ${String(sum(({ one }) => partial(one)))} v ${String(sum(({ other }) => partial(other)))}`,
-    `shell commands and the harness's programs, by folder or name: ${shellOf(pairs.map(({ one }) => one))} v ${shellOf(pairs.map(({ other }) => other))}`,
+    ...(blind
+      ? []
+      : [
+          `shell commands and the harness's programs, by folder or name: ${shellOf(pairs.map(({ one }) => one))} v ${shellOf(pairs.map(({ other }) => other))}`,
+        ]),
     bothWays(
       "points",
       label,
@@ -288,20 +338,20 @@ function blockLines(label: { a: string; b: string }, tasks: readonly string[], a
   ];
 }
 
-export function levelLines({ label, a, b, salt, unseal }: Asked): string[] {
+export function levelLines({ label, a, b, salt, unseal, blind = false }: Asked): string[] {
   const both = [...a.keys()].filter((task) => b.has(task)).toSorted();
   const short = [...new Set([...a.keys(), ...b.keys()])].filter((task) => !both.includes(task)).toSorted();
   const head = [
     `graded on both: ${String(both.length)}; ${label.a} ${String(a.size)}, ${label.b} ${String(b.size)}; left out as short on one side: ${short.join(", ") || "none"}`,
   ];
-  if (salt === null) return [...head, ...blockLines(label, both, a, b)];
+  if (salt === null) return [...head, ...blockLines(label, both, a, b, blind)];
   const { open, sealed } = sealOf(both, salt);
   return [
     ...head,
     `sealed by ${salt}: ${sealed.join(", ") || "none"}`,
     "",
     "open half",
-    ...blockLines(label, open, a, b),
-    ...(unseal ? ["", "sealed half, read once, not pooled", ...blockLines(label, sealed, a, b)] : []),
+    ...blockLines(label, open, a, b, blind),
+    ...(unseal ? ["", "sealed half, read once, not pooled", ...blockLines(label, sealed, a, b, blind)] : []),
   ];
 }

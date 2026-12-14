@@ -2,24 +2,40 @@
 import { minUnanimousTasks } from "#src/kernel/compare.ts";
 import { sizeLines } from "#src/kernel/size.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
-import { sha256 } from "#src/meta/digest.ts";
+import { sha256, sha256OfFile } from "#src/meta/digest.ts";
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
+  replaceFile,
+  withFileLock,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { join, resolve } from "#src/meta/path.ts";
+import { dirname, join, resolve } from "#src/meta/path.ts";
+import {
+  assertContainedNoSymlink,
+  isContainedRealDir,
+  isContainedRegularFile,
+} from "#src/meta/path-containment.ts";
+import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { HARNESS_DIR } from "../shared/bundle.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
+import {
+  JOBBENCH_TASKS,
+  readBlindRegistry,
+  readConditionLock,
+  redactBlindText,
+  withheldConfirmationFor,
+} from "#tools/runs/bench-store.ts";
+import { HARNESS_DIR, harnessExportDigest } from "../shared/bundle.ts";
 import { armOf, bothWays, type Graded, levelLines, partOf } from "./levels.ts";
-import { capOf, keyOf, PILOT_TASKS, score, type Values } from "./score.ts";
+import { capOf, keyOf, score, type Values } from "./score.ts";
 import { hasOneBefore, tasksOf } from "./score-table.ts";
 
 const OPTIONS = {
@@ -42,6 +58,10 @@ const OPTIONS = {
   times: { type: "string" },
   split: { type: "boolean" },
   cap: { type: "string" },
+  "max-usd": { type: "string" },
+  solver: { type: "string" },
+  effort: { type: "string" },
+  "judge-effort": { type: "string" },
   unblind: { type: "boolean" },
   unseal: { type: "boolean" },
   from: { type: "string" },
@@ -97,7 +117,10 @@ const inHashOrder = <T>(items: readonly T[], keyed: (item: T) => string): T[] =>
     .map(({ item }) => item);
 const professionOf = (task: string): string => task.split("/")[0] ?? "";
 const armTag = (side: string): string => side.replace(/r\d+$/u, "");
-const folderOf = (out: string, id: string): string => join(out, "comparisons", id);
+const folderOf = (out: string, id: string): string => {
+  if (!isSafePathSegment(id)) throw new Error(`invalid comparison id '${id}'`);
+  return assertContainedNoSymlink(out, join(out, "comparisons", id));
+};
 const owes = (arm: string | undefined, task: string): boolean => arm !== "heldout" || hasOneBefore(task);
 
 export function benchmarkTasks(jb: string): string[] {
@@ -156,9 +179,16 @@ export function blocksOf(terms: Pick<Terms, "tasks" | "sides" | "salt">): { task
 
 function perRollout(out: string): { usd: number; records: number } | null {
   const root = join(out, "judged");
-  const paid = (existsSync(root) ? readdirSync(root) : [])
-    .flatMap((arm) => readdirSync(join(root, arm)).map((name) => join(root, arm, name)))
+  if (!isContainedRealDir(out, root)) return null;
+  const paid = readdirSync(root, { withFileTypes: true })
+    .filter((e) => !e.isSymbolicLink() && e.isDirectory())
+    .flatMap((arm) =>
+      readdirSync(join(root, arm.name))
+        .filter((f) => f.endsWith(".json") && f !== ".condition.json")
+        .map((name) => join(root, arm.name, name)),
+    )
     .flatMap((file) => {
+      if (!isContainedRegularFile(root, file)) return [];
       const record = capturedJsonParse(readFileSync(file, "utf8"));
       return isRecord(record) && isNumber(record.solveUsd) && record.solveUsd > 0 && isNumber(record.judgeUsd)
         ? [record.solveUsd + record.judgeUsd]
@@ -170,7 +200,10 @@ function perRollout(out: string): { usd: number; records: number } | null {
 
 function readSealed(out: string): string[] {
   const file = join(out, SEALED_FILE);
-  if (!existsSync(file)) return [];
+  if (lstatSync(file, { throwIfNoEntry: false }) === undefined) return [];
+  if (!isContainedRegularFile(out, file)) {
+    throw new Error(`${file} must be a regular file inside ${out}`);
+  }
   const parsed = capturedJsonParse(readFileSync(file, "utf8"));
   if (!Array.isArray(parsed) || !parsed.every(isString)) {
     throw new Error(`${file} must hold a JSON array of sealed profession names`);
@@ -179,12 +212,12 @@ function readSealed(out: string): string[] {
 }
 
 function recordSealed(out: string, professions: readonly string[]): void {
-  const merged = [...new Set([...readSealed(out), ...professions])].toSorted();
-  mkdirSync(out, { recursive: true });
-  const target = join(out, SEALED_FILE);
-  const part = `${target}.part-${String(runtimeProcess.pid)}-${String(Date.now())}`;
-  writeFileSync(part, `${capturedJsonStringify(merged, null, 2)}\n`);
-  renameSync(part, target);
+  const target = assertContainedNoSymlink(out, join(out, SEALED_FILE));
+  withFileLock(join(out, ".sealed.lock"), () => {
+    const merged = [...new Set([...readSealed(out), ...professions])].toSorted();
+    mkdirSync(out, { recursive: true });
+    replaceFile(target, `${capturedJsonStringify(merged, null, 2)}\n`);
+  });
 }
 
 export function fixTerms(planned: Planned): string[] {
@@ -248,8 +281,10 @@ export function fixTerms(planned: Planned): string[] {
   };
   if (sealedProfessions !== undefined) recordSealed(out, sealedProfessions);
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, "terms.json"), `${capturedJsonStringify(terms, null, 2)}\n`);
-  writeFileSync(join(folder, "key.json"), `${capturedJsonStringify(Object.fromEntries(key), null, 2)}\n`);
+  const termsBody = `${capturedJsonStringify(terms, null, 2)}\n`;
+  replaceFile(join(folder, "terms.json"), termsBody);
+  replaceFile(join(folder, "terms.sha256"), `${sha256(termsBody)}\n`);
+  replaceFile(join(folder, "key.json"), `${capturedJsonStringify(Object.fromEntries(key), null, 2)}\n`);
   const rollouts = sides.flatMap((side) => tasks.filter((task) => owes(key.get(armTag(side)), task))).length;
   const rate = perRollout(out);
   const powerLine = arms.length >= 2 ? (sizeLines(tasks.length, LEVEL)[0] ?? null) : null;
@@ -264,9 +299,19 @@ export function fixTerms(planned: Planned): string[] {
 }
 
 function termsIn(out: string, id: string): Terms {
-  const file = join(folderOf(out, id), "terms.json");
-  if (!existsSync(file)) throw new Error(`${file} is missing: run plan first`);
-  const held = capturedJsonParse(readFileSync(file, "utf8"));
+  const folder = folderOf(out, id);
+  const file = join(folder, "terms.json");
+  if (!isContainedRegularFile(folder, file))
+    throw new Error(`${file} is missing or symlinked: run plan first`);
+  const rawBytes = readFileSync(file);
+  const hashFile = join(folder, "terms.sha256");
+  if (
+    lstatSync(hashFile, { throwIfNoEntry: false }) !== undefined &&
+    (!isContainedRegularFile(folder, hashFile) || readFileSync(hashFile, "utf8").trim() !== sha256(rawBytes))
+  ) {
+    throw new Error(`${file}: terms.sha256 mismatch (terms modified after pre-registration)`);
+  }
+  const held = capturedJsonParse(rawBytes.toString("utf8"));
   if (!isRecord(held)) throw new Error(`${file} holds no terms`);
   const text = (key: string): string => {
     const value = held[key];
@@ -275,8 +320,8 @@ function termsIn(out: string, id: string): Terms {
   };
   const list = (key: string): string[] => {
     const value = held[key];
-    if (!Array.isArray(value)) throw new Error(`${file} has no ${key}`);
-    return value.filter(isString);
+    if (!Array.isArray(value) || !value.every(isString)) throw new Error(`${file} has invalid ${key}`);
+    return [...value];
   };
   const { level } = held;
   if (!isNumber(level)) throw new Error(`${file} has no level`);
@@ -294,18 +339,20 @@ function termsIn(out: string, id: string): Terms {
     ...keyIfDefined("confirm", held.confirm === true ? true : undefined),
     ...keyIfDefined(
       "sealedProfessions",
-      Array.isArray(held.sealedProfessions) ? held.sealedProfessions.filter(isString) : undefined,
+      Array.isArray(held.sealedProfessions) && held.sealedProfessions.every(isString)
+        ? [...held.sealedProfessions]
+        : undefined,
     ),
   };
 }
 
 function armsIn(out: string, id: string): Map<string, string> {
-  const key = capturedJsonParse(readFileSync(join(folderOf(out, id), "key.json"), "utf8"));
-  return new Map(
-    Object.entries(isRecord(key) ? key : {}).flatMap(([tag, arm]) =>
-      isString(arm) ? [[tag, arm] as const] : [],
-    ),
-  );
+  const folder = folderOf(out, id);
+  const keyFile = join(folder, "key.json");
+  if (!isContainedRegularFile(folder, keyFile)) throw new Error(`${keyFile} is missing or symlinked`);
+  const key = capturedJsonParse(readFileSync(keyFile, "utf8"));
+  if (!isRecord(key)) throw new Error(`${keyFile} holds no key map`);
+  return new Map(Object.entries(key).flatMap(([tag, arm]) => (isString(arm) ? [[tag, arm] as const] : [])));
 }
 
 function pooled(sidesA: readonly Map<string, Graded>[], sidesB: readonly Map<string, Graded>[]) {
@@ -341,67 +388,22 @@ function gainNote(
   return `; mean delta (${label.a} - ${label.b}) ${meanDelta.toFixed(2)} pts/task${check}`;
 }
 
-export function readLines(out: string, id: string, { unblind }: { readonly unblind: boolean }): string[] {
-  const terms = termsIn(out, id);
-  const arms = armsIn(out, id);
-  const named = (tag: string): string => (unblind ? (arms.get(tag) ?? tag) : tag);
-  const dataset = join(out, "dataset");
-  const graded = new Map(
-    terms.sides.map((side) => [side, armOf(dataset, side, treePathOf(arms.get(armTag(side))))]),
-  );
-  const tags = [...new Set(terms.sides.map(armTag))].toSorted();
-  const of = (tag: string) => terms.sides.filter((side) => armTag(side) === tag);
-  const grades = (sides: readonly string[]) => sides.flatMap((side) => graded.get(side) ?? []);
-  const missing = terms.sides.flatMap((side) =>
-    terms.tasks
-      .filter((task) => owes(arms.get(armTag(side)), task) && graded.get(side)?.has(task) !== true)
-      .map((task) => `${side} ${task}`),
-  );
-  const lines = [
-    `comparison ${id}: primary ${terms.primary} at ${String(terms.level)}, ${String(terms.tasks.length)} tasks${terms.minGain === undefined ? "" : `, minGain ${String(terms.minGain)} pts/task`}${terms.baseline === undefined ? "" : `, baseline ${terms.baseline}`}, prediction: ${terms.prediction}`,
-    `not graded yet: ${missing.join(", ") || "none"}`,
-  ];
-  for (const [index, rawA] of tags.entries()) {
-    for (const rawB of tags.slice(index + 1)) {
-      const swap =
-        unblind &&
-        terms.baseline !== undefined &&
-        arms.get(rawA) === terms.baseline &&
-        arms.get(rawB) !== terms.baseline;
-      const [tagA, tagB] = swap ? [rawB, rawA] : [rawA, rawB];
-      const label = { a: named(tagA), b: named(tagB) };
-      const diffs = pooled(grades(of(tagA)), grades(of(tagB)));
-      const note = gainNote(
-        diffs,
-        label,
-        terms.minGain,
-        unblind && terms.baseline !== undefined && arms.get(tagB) === terms.baseline ? "signed" : "magnitude",
-      );
-      lines.push("", `primary, each task's mean over its sides: ${bothWays(MEASURE, label, diffs)}${note}`);
-    }
-  }
-  for (const tag of tags) {
-    const [first, second] = of(tag);
-    if (first === undefined || second === undefined) continue;
-    const differences = pooled(grades([first]), grades([second]));
-    lines.push(
-      "",
-      `A/A ${named(tag)}, one arm's two sides, where no gain can be: ${bothWays(MEASURE, { a: first, b: second }, differences)}`,
-      ...levelLines({
-        label: { a: first, b: second },
-        a: graded.get(first) ?? new Map(),
-        b: graded.get(second) ?? new Map(),
-        salt: null,
-        unseal: false,
-      }),
-    );
-  }
+function crossSideLines(options: {
+  readonly tags: readonly string[];
+  readonly of: (tag: string) => readonly string[];
+  readonly named: (tag: string) => string;
+  readonly graded: ReadonlyMap<string, Map<string, Graded>>;
+  readonly blind: boolean;
+}): string[] {
+  const { tags, of, named, graded, blind } = options;
+  const out: string[] = [];
   for (const [index, tagA] of tags.entries()) {
     for (const tagB of tags.slice(index + 1)) {
+      const sidesB = of(tagB);
       for (const [at, sideA] of of(tagA).entries()) {
-        const sideB = of(tagB)[at];
+        const sideB = sidesB[at];
         if (sideB === undefined) continue;
-        lines.push(
+        out.push(
           "",
           ...levelLines({
             label: { a: `${named(tagA)} ${sideA}`, b: `${named(tagB)} ${sideB}` },
@@ -409,12 +411,96 @@ export function readLines(out: string, id: string, { unblind }: { readonly unbli
             b: graded.get(sideB) ?? new Map(),
             salt: null,
             unseal: false,
+            blind,
           }),
         );
       }
     }
   }
-  return lines;
+  return out;
+}
+
+export function readLines(out: string, id: string, { unblind }: { readonly unblind: boolean }): string[] {
+  const terms = termsIn(out, id);
+  const arms = armsIn(out, id);
+  const blind = terms.confirm === true && !unblind;
+  const secrets = blind ? [...arms.values()] : [];
+  try {
+    const named = (tag: string): string => (unblind ? (arms.get(tag) ?? tag) : tag);
+    const dataset = join(out, "dataset");
+    const graded = new Map(
+      terms.sides.map((side) => [
+        side,
+        armOf(dataset, side, blind ? null : treePathOf(arms.get(armTag(side)))),
+      ]),
+    );
+    const tags = [...new Set(terms.sides.map(armTag))].toSorted();
+    const of = (tag: string) => terms.sides.filter((side) => armTag(side) === tag);
+    const grades = (sides: readonly string[]) => sides.flatMap((side) => graded.get(side) ?? []);
+    const missing = terms.sides.flatMap((side) =>
+      terms.tasks
+        .filter((task) => owes(arms.get(armTag(side)), task) && graded.get(side)?.has(task) !== true)
+        .map((task) => `${side} ${task}`),
+    );
+    if (terms.confirm === true && unblind) {
+      if (missing.length > 0) {
+        throw new Error(
+          `cannot --unblind confirmation ${id} while ${String(missing.length)} rollout(s) remain ungraded (${missing.slice(0, 4).join(", ")})`,
+        );
+      }
+      const marker = join(folderOf(out, id), "unblinded.json");
+      if (!existsSync(marker)) {
+        replaceFile(marker, `${capturedJsonStringify({ id, at: new Date().toISOString() }, null, 2)}\n`);
+      }
+    }
+    const lines = [
+      `comparison ${id}: primary ${terms.primary} at ${String(terms.level)}, ${String(terms.tasks.length)} tasks${terms.minGain === undefined ? "" : `, minGain ${String(terms.minGain)} pts/task`}${terms.baseline === undefined ? "" : `, baseline ${terms.baseline}`}, prediction: ${terms.prediction}`,
+      `not graded yet: ${missing.join(", ") || "none"}`,
+    ];
+    for (const [index, rawA] of tags.entries()) {
+      for (const rawB of tags.slice(index + 1)) {
+        const swap =
+          unblind &&
+          terms.baseline !== undefined &&
+          arms.get(rawA) === terms.baseline &&
+          arms.get(rawB) !== terms.baseline;
+        const [tagA, tagB] = swap ? [rawB, rawA] : [rawA, rawB];
+        const label = { a: named(tagA), b: named(tagB) };
+        const diffs = pooled(grades(of(tagA)), grades(of(tagB)));
+        const note = gainNote(
+          diffs,
+          label,
+          terms.minGain,
+          unblind && terms.baseline !== undefined && arms.get(tagB) === terms.baseline
+            ? "signed"
+            : "magnitude",
+        );
+        lines.push("", `primary, each task's mean over its sides: ${bothWays(MEASURE, label, diffs)}${note}`);
+      }
+    }
+    for (const tag of tags) {
+      const [first, second] = of(tag);
+      if (first === undefined || second === undefined) continue;
+      const differences = pooled(grades([first]), grades([second]));
+      lines.push(
+        "",
+        `A/A ${named(tag)}, one arm's two sides, where no gain can be: ${bothWays(MEASURE, { a: first, b: second }, differences)}`,
+        ...levelLines({
+          label: { a: first, b: second },
+          a: graded.get(first) ?? new Map(),
+          b: graded.get(second) ?? new Map(),
+          salt: null,
+          unseal: false,
+          blind,
+        }),
+      );
+    }
+    lines.push(...crossSideLines({ tags, of, named, graded, blind }));
+    return lines;
+  } catch (error) {
+    if (secrets.length > 0) throw new Error(redactBlindText(errorMessage(error), secrets), { cause: error });
+    throw error;
+  }
 }
 
 export function splitRubrics(dataset: string, a: string, b: string): Map<string, number[]> {
@@ -437,7 +523,7 @@ const capName = (values: Options): string | undefined => {
 const againOf = (label: string, time: number, cap: string | undefined): string =>
   cap === undefined ? `${label}-j${String(time)}` : `${label}-c${cap}-j${String(time)}`;
 const indexFile = (out: string, name: string, task: string): string =>
-  join(out, "rejudged", name, `${keyOf(task)}.json`);
+  assertContainedNoSymlink(out, join(out, "rejudged", name, `${keyOf(task)}.json`));
 
 export function prepareAgain(place: {
   out: string;
@@ -451,8 +537,14 @@ export function prepareAgain(place: {
   const { out, jb, label, time, task, indexes, cap } = place;
   const dataset = join(out, "dataset");
   const name = againOf(label, time, cap);
-  const from = join(dataset, task, "model_output", `${label}__${keyOf(task)}`);
-  const to = join(dataset, task, "model_output", `${name}__${keyOf(task)}`);
+  const from = assertContainedNoSymlink(
+    dataset,
+    join(dataset, task, "model_output", `${label}__${keyOf(task)}`),
+  );
+  const to = assertContainedNoSymlink(
+    dataset,
+    join(dataset, task, "model_output", `${name}__${keyOf(task)}`),
+  );
   if (!existsSync(from)) throw new Error(`${from} is missing: there is no deliverable to judge again`);
   if (!existsSync(to)) cpSync(from, to, { recursive: true });
   const source = capturedJsonParse(readFileSync(join(jb, "dataset", "main", task, "RUBRICS.json"), "utf8"));
@@ -460,7 +552,7 @@ export function prepareAgain(place: {
   const chosen = indexes ?? rubrics.map((_, index) => index);
   const file = indexFile(out, name, task);
   mkdirSync(join(out, "rejudged", name), { recursive: true });
-  writeFileSync(
+  replaceFile(
     file,
     `${capturedJsonStringify({ rubrics: chosen.map((index) => rubrics[index] ?? null), indexes: chosen })}\n`,
   );
@@ -473,6 +565,13 @@ export function agreeLines(
   times: number,
   cap?: string,
 ): string[] {
+  const blind = readBlindRegistry(out);
+  for (const label of labels) {
+    const withheld = withheldConfirmationFor(blind, label);
+    if (withheld !== null) {
+      throw new Error(`${label} is withheld while confirmation ${withheld} remains blinded`);
+    }
+  }
   const dataset = join(out, "dataset");
   const judged = (label: string, time: number): Map<string, Map<number, number>> => {
     const name = againOf(label, time, cap);
@@ -503,9 +602,7 @@ export function agreeLines(
       const other = firsts[1].get(task)?.rubrics.find((each) => each.index === rubric.index)?.score;
       const againA = rounds.map(([one]) => one.get(task)?.get(rubric.index));
       const againB = rounds.map(([, two]) => two.get(task)?.get(rubric.index));
-      if (other === undefined || againA.includes(undefined) || againB.includes(undefined)) {
-        continue;
-      }
+      if (other === undefined || againA.includes(undefined) || againB.includes(undefined)) continue;
       const [readsA, readsB] = [
         [rubric.score, ...againA],
         [other, ...againB],
@@ -539,27 +636,33 @@ export function deriveTree(from: string, guide: string, into: string): void {
   if (targetGuide === null) {
     throw new Error(`${from} holds no ${piAgent} or CLAUDE.md, so it is no tree`);
   }
-  const text = readFileSync(guide);
+  const guideBytes = readFileSync(guide);
   cpSync(from, into, { recursive: true });
-  writeFileSync(join(into, targetGuide), text);
+  writeFileSync(join(into, targetGuide), guideBytes);
   const exportedMeta = join(into, "export.json");
   if (existsSync(exportedMeta)) {
     const parsed = capturedJsonParse(readFileSync(exportedMeta, "utf8"));
     if (isRecord(parsed)) {
-      const { harness: derivedFrom, ...rest } = parsed;
-      writeFileSync(
+      const { harness: derivedFrom, exportDigest: _stale, ...rest } = parsed;
+      const hDir = join(into, HARNESS_DIR);
+      const nextDigest = existsSync(hDir) ? harnessExportDigest(hDir) : undefined;
+      replaceFile(
         exportedMeta,
         `${capturedJsonStringify(
-          { ...rest, ...keyIfDefined("derivedFrom", isString(derivedFrom) ? derivedFrom : undefined) },
+          {
+            ...rest,
+            ...keyIfDefined("derivedFrom", isString(derivedFrom) ? derivedFrom : undefined),
+            ...keyIfDefined("exportDigest", nextDigest),
+          },
           null,
           2,
         )}\n`,
       );
     }
   }
-  writeFileSync(
+  replaceFile(
     join(into, "derived.json"),
-    `${capturedJsonStringify({ from, guide: sha256(text) }, null, 2)}\n`,
+    `${capturedJsonStringify({ from, guide: sha256(guideBytes) }, null, 2)}\n`,
   );
 }
 
@@ -573,21 +676,28 @@ const whole = (value: string, key: string): number => {
   if (!Number.isInteger(parsed) || parsed < 1) throw new Error(`--${key} takes a whole number from 1`);
   return parsed;
 };
-const paidWith = (values: Options): Pick<Values, "out" | "jb" | "api-base" | "yes"> & Partial<Values> => {
-  const judgeLog = values["judge-log"];
-  return {
-    out: resolve(named(values, "out")),
-    jb: resolve(named(values, "jb")),
-    "api-base": named(values, "api-base"),
-    yes: true,
-    ...keyIfDefined("judge-log", isString(judgeLog) ? judgeLog : undefined),
-  };
-};
+const paidWith = (values: Options): Pick<Values, "out" | "jb" | "api-base" | "yes"> & Partial<Values> => ({
+  out: resolve(named(values, "out")),
+  jb: resolve(named(values, "jb")),
+  "api-base": named(values, "api-base"),
+  yes: true,
+  ...keyIfDefined("judge-log", isString(values["judge-log"]) ? values["judge-log"] : undefined),
+  ...keyIfDefined("max-usd", isString(values["max-usd"]) ? values["max-usd"] : undefined),
+  ...keyIfDefined("solver", isString(values.solver) ? values.solver : undefined),
+  ...keyIfDefined("effort", isString(values.effort) ? values.effort : undefined),
+  ...keyIfDefined("judge-effort", isString(values["judge-effort"]) ? values["judge-effort"] : undefined),
+});
 
 async function runTerms(values: Options): Promise<void> {
   const out = resolve(named(values, "out"));
   const terms = termsIn(out, named(values, "id"));
   const arms = armsIn(out, terms.id);
+  const control = {
+    allowBlindSide: true,
+    blindSecrets: terms.confirm === true ? [...arms.values()] : [],
+    budgetArms: terms.sides,
+    budgetTasks: terms.tasks,
+  };
   const armFor = (side: string): string => {
     const arm = arms.get(armTag(side));
     if (arm === undefined) throw new Error(`${side} has no arm in the key`);
@@ -596,23 +706,29 @@ async function runTerms(values: Options): Promise<void> {
   const base = paidWith(values);
   for (const side of terms.sides) {
     const tasks = terms.tasks.filter((task) => owes(armFor(side), task)).join(",");
-    await score({ ...base, arm: armFor(side), name: side, tasks, "dry-run": true });
+    await score({ ...base, arm: armFor(side), name: side, tasks, "dry-run": true }, control);
   }
   if (values["dry-run"] === true) return;
   if (values.yes !== true) {
     throw new Error("a comparison starts paid rollouts and judgements; --yes is the operator's word");
   }
-  const workers = isString(values["at-once"]) ? whole(values["at-once"], "at-once") : AT_ONCE;
+  const hasCap = isString(values["max-usd"]) && values["max-usd"] !== "";
+  const workers = hasCap ? 1 : isString(values["at-once"]) ? whole(values["at-once"], "at-once") : AT_ONCE;
   const blocks = blocksOf(terms).filter(({ task, side }) => owes(armFor(side), task));
   const queue = [...blocks];
   const worker = async (): Promise<void> => {
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      await score({ ...base, arm: armFor(next.side), name: next.side, tasks: next.task, "solve-only": true });
+      if (hasCap && runtimeProcess.exitCode !== undefined && runtimeProcess.exitCode !== 0) break;
+      await score(
+        { ...base, arm: armFor(next.side), name: next.side, tasks: next.task, "solve-only": true },
+        control,
+      );
     }
   };
   await Promise.all(Array.from({ length: workers }, worker));
   for (const { task, side } of blocks) {
-    await score({ ...base, arm: armFor(side), name: side, tasks: task });
+    if (hasCap && runtimeProcess.exitCode !== undefined && runtimeProcess.exitCode !== 0) break;
+    await score({ ...base, arm: armFor(side), name: side, tasks: task }, control);
   }
 }
 
@@ -620,13 +736,33 @@ async function rejudge(values: Options): Promise<void> {
   const labels = values.of;
   if (!Array.isArray(labels) || labels.length === 0) throw new Error("name --of");
   const out = resolve(named(values, "out"));
+  const jb = resolve(named(values, "jb"));
+  const blind = readBlindRegistry(out);
+  for (const label of labels) {
+    const withheld = withheldConfirmationFor(blind, label);
+    if (withheld !== null) {
+      throw new Error(
+        `${label} belongs to blinded confirmation ${withheld}; refusing rejudge before unblind`,
+      );
+    }
+    const lock = readConditionLock(out, label);
+    const judgePy = join(jb, "eval", "judge.py");
+    if (lock.lock?.judgeHash !== undefined && existsSync(judgePy)) {
+      const currentHash = sha256OfFile(judgePy);
+      if (currentHash !== lock.lock.judgeHash) {
+        throw new Error(
+          `${label}: eval/judge.py digest (${currentHash.slice(0, 8)}) disagrees with locked ${lock.lock.judgeHash.slice(0, 8)}`,
+        );
+      }
+    }
+  }
   const times = whole(named(values, "times"), "times");
   const salt = named(values, "salt");
   const [first = "", second = ""] = labels;
   const split = values.split === true ? splitRubrics(join(out, "dataset"), first, second) : null;
   const tasks =
     split === null
-      ? tasksOf(isString(values.tasks) ? values.tasks : undefined, PILOT_TASKS)
+      ? tasksOf(isString(values.tasks) ? values.tasks : undefined, JOBBENCH_TASKS)
       : [...split.keys()];
   const jobs = labels.flatMap((label) =>
     tasks.flatMap((task) => Array.from({ length: times }, (_, index) => ({ label, task, time: index + 1 }))),
@@ -643,7 +779,7 @@ async function rejudge(values: Options): Promise<void> {
   )) {
     const rubrics = prepareAgain({
       out,
-      jb: resolve(named(values, "jb")),
+      jb,
       label,
       time,
       task,
@@ -680,7 +816,7 @@ function planOf(values: Options): string[] {
     baseline !== undefined && !normalized.includes(baseline) ? [...normalized, baseline] : [...normalized];
   const out = resolve(named(values, "out"));
   const salt = named(values, "salt");
-  const burnedGiven = tasksOf(isString(values.burned) ? values.burned : undefined, PILOT_TASKS);
+  const burnedGiven = tasksOf(isString(values.burned) ? values.burned : undefined, JOBBENCH_TASKS);
   const sealed = confirm ? readSealed(out).map((profession) => `${profession}/task1`) : [];
   const burned = [...burnedGiven, ...sealed];
   const all = benchmarkTasks(resolve(named(values, "jb")));
@@ -741,6 +877,13 @@ async function main(args: readonly string[]): Promise<void> {
     const [a, b] = values.of ?? [];
     if (a === undefined || b === undefined) throw new Error("levels reads two arms, each named by --of");
     const dataset = resolve(named(values, "dataset"));
+    const blind = readBlindRegistry(dirname(dataset));
+    for (const label of [a, b]) {
+      const withheld = withheldConfirmationFor(blind, label);
+      if (withheld !== null) {
+        throw new Error(`${label} is withheld while confirmation ${withheld} remains blinded`);
+      }
+    }
     const { salt = null, unseal = false } = values;
     if (salt === null && unseal) throw new Error("--unseal reads beside --salt");
     const graded = { a: armOf(dataset, a), b: armOf(dataset, b) };

@@ -8,8 +8,21 @@ import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { median } from "#src/meta/tally.ts";
-import { formatCriteria, hasOneBefore, isCut, pairedArmsOf, readJudgedStore } from "../runs/bench.ts";
-import type { BenchRecord, PairedBenchArm, SolverTier } from "../runs/bench.ts";
+import {
+  armFaults,
+  type BenchRecord,
+  formatCriteria,
+  hasOneBefore,
+  isCut,
+  JOBBENCH_CANONICAL_MAX,
+  JOBBENCH_TASKS,
+  pairedArmsOf,
+  type PairedBenchArm,
+  pairInstrumentFaults,
+  readJudgedStoreSnapshot,
+  type SolverTier,
+  type StoreSnapshot,
+} from "../runs/bench-store.ts";
 import { indexOf } from "./folds.ts";
 import type { DomainReadiness } from "./trajectory.ts";
 
@@ -194,13 +207,19 @@ function cohortVerdict(
   return `within ${label}`;
 }
 
-function buildRuntimeCohort(
-  runtime: string,
-  baselineTier: SolverTier,
-  pairs: readonly PairedBenchArm[],
-  targetArm: string | null,
-): RuntimeCohort {
-  const fullTaskCount = Math.max(0, ...pairs.map((p) => p.sharedTasks.length));
+function buildRuntimeCohort(options: {
+  readonly store: string | null;
+  readonly snap: StoreSnapshot | null;
+  readonly runtime: string;
+  readonly baselineTier: SolverTier;
+  readonly pairs: readonly PairedBenchArm[];
+  readonly targetArm: string | null;
+  readonly isJobBench: boolean;
+}): RuntimeCohort {
+  const { store, snap, runtime, baselineTier, pairs, targetArm, isJobBench } = options;
+  const fullTaskCount = isJobBench
+    ? JOBBENCH_TASKS.length
+    : Math.max(0, ...pairs.map((p) => p.sharedTasks.length));
   const full = pairs.filter((p) => p.sharedTasks.length === fullTaskCount);
   const [firstFull, ...restFull] = full;
   let common = firstFull === undefined ? [] : [...firstFull.sharedTasks];
@@ -216,6 +235,23 @@ function buildRuntimeCohort(
     const [builtTotal, baselineTotal] = [sumBy(p.built, "points"), sumBy(p.baseline, "points")];
     const [uB, uBase] = [p.built.filter((r) => fair.has(r.task)), p.baseline.filter((r) => fair.has(r.task))];
     const [uncutBuilt, uncutBaseline] = [sumBy(uB, "points"), sumBy(uBase, "points")];
+    const ownFaults =
+      store !== null && snap !== null
+        ? [
+            ...armFaults(store, p.arm, snap.byArm.get(p.arm) ?? [], snap, {
+              role: "built",
+              requiredTasks: isJobBench ? JOBBENCH_TASKS : undefined,
+              canonicalTotals: isJobBench ? JOBBENCH_CANONICAL_MAX : undefined,
+            }),
+            ...armFaults(store, p.baselineArm, snap.byArm.get(p.baselineArm) ?? [], snap, {
+              role: "baseline",
+              requiredTasks: isJobBench ? JOBBENCH_TASKS : undefined,
+              canonicalTotals: isJobBench ? JOBBENCH_CANONICAL_MAX : undefined,
+              leadHarness: p.harness,
+            }),
+            ...pairInstrumentFaults(p.built, p.baseline),
+          ]
+        : [];
     return {
       arm: p.arm,
       harness: p.harness,
@@ -227,6 +263,7 @@ function buildRuntimeCohort(
         ...(p.droppedBaselineTasks.length > 0
           ? [`${String(p.droppedBaselineTasks.length)} undelivered-baseline dropped`]
           : []),
+        ...ownFaults,
       ],
       builtTotal,
       baselineTotal,
@@ -384,36 +421,43 @@ function externalTools(store: string, arm: string, tasks: readonly string[], too
   return { counts, byTask, trajCount };
 }
 
+function cohortsFor(readiness: DomainReadiness): RuntimeCohort[] {
+  const snap = readiness.store === null ? null : readJudgedStoreSnapshot(readiness.store);
+  const sameRt = pairedArmsOf(snap?.records ?? []).filter((p) => p.runtime === p.baselineRuntime);
+  const grouped = Map.groupBy(sameRt, ({ runtime, baselineTier }) => `${runtime}\0${baselineTier}`);
+  const isJobBench = readiness.inferredBench === "jobbench";
+  const targetKey =
+    readiness.pairedArm === null
+      ? null
+      : `${readiness.pairedArm.runtime}\0${readiness.pairedArm.baselineTier}`;
+  return [...grouped.keys()]
+    .toSorted((a, b) => (a === targetKey ? -1 : b === targetKey ? 1 : a.localeCompare(b)))
+    .map((key) => {
+      const g = grouped.get(key) ?? [];
+      return buildRuntimeCohort({
+        store: readiness.store,
+        snap,
+        runtime: g[0]?.runtime ?? "",
+        baselineTier: g[0]?.baselineTier ?? "baseStarter",
+        pairs: g,
+        targetArm: key === targetKey ? (readiness.pairedArm?.arm ?? null) : null,
+        isJobBench,
+      });
+    });
+}
+
 export function analyzeRegressions(
   readiness: DomainReadiness,
   events: readonly LogEvent[],
   campaignDir = dirname(readiness.log),
 ): RegressionReport {
-  const all = readiness.store === null ? [] : readJudgedStore(readiness.store);
-  const sameRt = pairedArmsOf(all).filter((p) => p.runtime === p.baselineRuntime);
-  const grouped = Map.groupBy(sameRt, ({ runtime, baselineTier }) => `${runtime}\0${baselineTier}`);
-  const targetKey =
-    readiness.pairedArm === null
-      ? null
-      : `${readiness.pairedArm.runtime}\0${readiness.pairedArm.baselineTier}`;
-  const cohorts = [...grouped.keys()]
-    .toSorted((a, b) => (a === targetKey ? -1 : b === targetKey ? 1 : a.localeCompare(b)))
-    .map((key) => {
-      const g = grouped.get(key) ?? [];
-      return buildRuntimeCohort(
-        g[0]?.runtime ?? "",
-        g[0]?.baselineTier ?? "baseStarter",
-        g,
-        key === targetKey ? (readiness.pairedArm?.arm ?? null) : null,
-      );
-    });
+  const cohorts = cohortsFor(readiness);
   if (!readiness.evalsActive) return emptyReport(readiness, cohorts, "below-min-promo");
-  if (readiness.pairedArm === null || readiness.store === null) {
+  if (readiness.qualifiedPair === null || readiness.store === null) {
     return emptyReport(readiness, cohorts, readiness.ablationNeeded ? "ablation-needed" : "no-bench");
   }
-  const { arm, baselineArm, harness } = readiness.pairedArm;
-  const pair = pairedArmsOf(all).find((p) => p.arm === arm && p.baselineArm === baselineArm);
-  if (pair === undefined) return emptyReport(readiness, cohorts, "no-bench");
+  const pair = readiness.qualifiedPair;
+  const { arm, baselineArm, harness } = pair;
   const { store } = readiness;
   const stateDir = join(campaignDir, "states", harness);
   const binDir = [

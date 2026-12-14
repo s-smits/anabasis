@@ -17,7 +17,8 @@ import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { CODE_TREES } from "#tools/campaign/campaign.ts";
-import { envRunsFile } from "#tools/runs/host-config.ts";
+import { benchMinPromo } from "#tools/runs/bench-store.ts";
+import { benchesForRoot, envRunsFile } from "#tools/runs/host-config.ts";
 import { lastLaunch, stillRunning } from "#tools/runs/receipt.ts";
 import {
   campaignOriginKey,
@@ -202,15 +203,11 @@ function runGates(where: Where, run: string, group: readonly string[] = []): Gat
 }
 
 function outsideGate({ root, dir, promotionsOf }: Where, run: string): Gate[] {
-  if (!run.startsWith("jobstat") || promotionsOf(run) === 0) return [];
-  const owed = `${run} has no row in ${OUTSIDE}: evaluate its newest promoted reference on JobBench via runs bench (run-improvement-campaign/references/outside.md) and record scored, skipped (no promotion), or owed`;
-  return [
-    {
-      step: "outside",
-      keys: [`outside:${run}`, "outside"],
-      owed: () => (outsideOf(root, dir).has(run) ? null : [owed]),
-    },
-  ];
+  const min = benchMinPromo(benchesForRoot(root).find((b) => b.name === "jobbench") ?? { name: "jobbench" });
+  if (!run.startsWith("jobstat") || (promotionsOf(run) ?? min) < min) return [];
+  const msg = `${run} has no row in ${OUTSIDE}: evaluate its newest retained promoted reference on JobBench via runs bench (run-improvement-campaign/references/outside.md) and record scored, skipped (below threshold), or owed`;
+  const owed = () => (outsideOf(root, dir).has(run) ? null : [msg]);
+  return [{ step: "outside", keys: [`outside:${run}`, "outside"], owed }];
 }
 
 function unvetted({ root, dir }: Where, runs: readonly string[]): string[] | null {

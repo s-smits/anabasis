@@ -166,7 +166,9 @@ function prefixOf(tree: string, path: string): string | null {
 function venvOf(prefix: string): string | null {
   const cfg = join(prefix, "pyvenv.cfg");
   if (!existsSync(cfg)) return null;
-  return /^version(?:_info)?\s*=\s*(\d+(?:\.\d+)+)/mu.exec(readFileSync(cfg, "utf8"))?.[1] ?? null;
+  return (
+    /^version(?:_info)?\s*=\s*(\d+\.\d+(?:\.\d+)?)(?![0-9])/mu.exec(readFileSync(cfg, "utf8"))?.[1] ?? null
+  );
 }
 
 function libraryOf(prefix: string): string | null {

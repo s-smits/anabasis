@@ -11,7 +11,22 @@ import { asString, isBoolean, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
-import { type BenchRecord, isCut, pairedArmsOf, readJudgedStore, uniformRuntime } from "#tools/runs/bench.ts";
+import {
+  armFaults,
+  type BenchRecord,
+  isCut,
+  isNativeRuntime,
+  JOBBENCH_CANONICAL_MAX,
+  JOBBENCH_FAIR_TASKS,
+  JOBBENCH_FIRST_TASK,
+  JOBBENCH_OUTSIDE_PAIR,
+  JOBBENCH_TASKS,
+  pairedArmsOf,
+  pairInstrumentFaults,
+  readJudgedStoreSnapshot,
+  type StoreSnapshot,
+  uniformRuntime,
+} from "#tools/runs/bench-store.ts";
 import { parseReceiptTimestamp, receipts } from "#tools/runs/receipt.ts";
 import { campaignOriginKey, domainOf, HERE } from "#tools/runs/registry.ts";
 import { inspectRunIntegrity } from "#tools/runtime/release-proof.ts";
@@ -20,25 +35,7 @@ import { investigationEntries, REPORTS, SYNTHESIS, VETTING } from "#tools/wri/in
 import { baselineBand, tallyPaired } from "#tools/wri/regressions.ts";
 
 const FAMILIES = ["claude", "openai-codex"] as const;
-const NATIVE_RUNTIME = /^pi-durable(?:$| \(|, )/u;
 const HEX_SHA = /^[0-9a-f]{7,40}$/iu;
-const HEX_DIGEST = /^[0-9a-f]{8,64}$/iu;
-
-const JOBBENCH_CANONICAL = [
-  ["biostatisticians/task2", 58],
-  ["statisticians/task2", 66],
-  ["statisticians/task3", 54],
-  ["social_science_research_assistants/task2", 68],
-  ["social_science_research_assistants/task3", 50],
-  ["statisticians/task1", 116],
-  ["supply_chain_managers/task2", 40],
-  ["sociology_teachers_postsecondary/task2", 66],
-] as const;
-const JOBBENCH_FAIR_FIVE = JOBBENCH_CANONICAL.slice(0, 5).map(([task]) => task);
-const JOBBENCH_FIRST_TASK = [JOBBENCH_CANONICAL[5][0]] as const;
-const JOBBENCH_OUTSIDE_PAIR = JOBBENCH_CANONICAL.slice(6).map(([task]) => task);
-const JOBBENCH_ALL_EIGHT = JOBBENCH_CANONICAL.map(([task]) => task);
-const CANONICAL_MAX = new Map<string, number>(JOBBENCH_CANONICAL);
 
 export interface PartScore {
   readonly built: number;
@@ -341,39 +338,17 @@ function partitionSum(
   return { built: bSum, base: aSum, max };
 }
 
-function canonicalEightFaults(records: readonly BenchRecord[], role: string): string[] {
-  const unique = new Set(records.map((r) => r.task));
-  const extra = [...unique].filter((t) => !CANONICAL_MAX.has(t));
-  const missing = JOBBENCH_ALL_EIGHT.filter((t) => !unique.has(t));
-  const wrongScale = records.filter((r) => {
-    const want = CANONICAL_MAX.get(r.task);
-    return want !== undefined && r.total !== want;
-  });
-  return [
-    ...(records.length !== unique.size ? [`${role} duplicate tasks`] : []),
-    ...(extra.length > 0 ? [`${role} +${String(extra.length)} extra task(s)`] : []),
-    ...(missing.length > 0
-      ? [`${role} incomplete ${String(JOBBENCH_ALL_EIGHT.length - missing.length)}/8`]
-      : []),
-    ...(wrongScale.length > 0 ? [`${role} non-canonical task maxima`] : []),
-    ...(records.some((r) => !Number.isFinite(r.points) || r.points < 0 || r.points > r.total)
-      ? [`${role} out-of-range points`]
-      : []),
-    ...(records.some((r) => !r.cutKnown) ? [`${role} missing cut field`] : []),
-    ...(records.some((r) => !r.deliveredKnown) ? [`${role} missing delivered flag`] : []),
-    ...(records.some((r) => r.deliveredKnown && !r.delivered) ? [`${role} undelivered`] : []),
-    ...(records.some((r) => !r.peekedKnown) ? [`${role} missing peeked field`] : []),
-    ...(records.some((r) => r.peekedCount > 0) ? [`${role} PEEKED`] : []),
-  ];
-}
-
-function bareStatsOf(byArm: ReadonlyMap<string, readonly BenchRecord[]>, runtime: string) {
+function bareStatsOf(store: string, snap: StoreSnapshot, runtime: string) {
   const totals: number[] = [];
   const excludedBare: string[] = [];
-  for (const [arm, own] of [...byArm.entries()].toSorted(([a], [b]) => compareCodeUnits(a, b))) {
+  for (const [arm, own] of [...snap.byArm.entries()].toSorted(([a], [b]) => compareCodeUnits(a, b))) {
     if (!own.every((r) => r.tier === "bareSolver")) continue;
     if (uniformRuntime(own) !== runtime) continue;
-    const faults = canonicalEightFaults(own, "bareSolver");
+    const faults = armFaults(store, arm, own, snap, {
+      role: "bareSolver",
+      requiredTasks: JOBBENCH_TASKS,
+      canonicalTotals: JOBBENCH_CANONICAL_MAX,
+    });
     if (faults.length > 0) {
       excludedBare.push(`${arm} (${faults.join(", ")})`);
       continue;
@@ -393,14 +368,14 @@ function bareStatsOf(byArm: ReadonlyMap<string, readonly BenchRecord[]>, runtime
 }
 
 export function jobBenchOverview(store: string) {
-  const records = readJudgedStore(store);
-  const byArm = Map.groupBy(records, ({ arm }) => arm);
+  const snap = readJudgedStoreSnapshot(store);
+  const { records, byArm } = snap;
   const pairs = pairedArmsOf(records);
   const mixedArms = [...byArm.entries()]
     .filter(([, own]) => own.some((r) => r.tier === "builtSolver") && uniformRuntime(own) === null)
     .map(([arm]) => `${arm} (mixed runtime/judge)`);
   const isNativeBare = (p: (typeof pairs)[number]) =>
-    NATIVE_RUNTIME.test(p.runtime) && p.runtime === p.baselineRuntime && p.baselineTier === "bareSolver";
+    isNativeRuntime(p.runtime) && p.runtime === p.baselineRuntime && p.baselineTier === "bareSolver";
   const nativePairs = pairs.filter(isNativeBare);
   const otherPairs = pairs
     .filter((p) => !isNativeBare(p))
@@ -413,6 +388,10 @@ export function jobBenchOverview(store: string) {
             : `non-native ${p.runtime}`;
       return `${p.arm} (${reason})`;
     });
+  const blindNotes = [
+    ...snap.blind.corrupt.map((c) => `corrupt blind store (${c})`),
+    ...snap.withheldArms.map((a) => `${a} (blind confirmation withheld)`),
+  ];
   const strata = [...Map.groupBy(nativePairs, ({ runtime }) => runtime).entries()]
     .toSorted(([a], [b]) => compareCodeUnits(a, b))
     .map(([runtime, stratum]) => {
@@ -421,18 +400,25 @@ export function jobBenchOverview(store: string) {
       for (const p of stratum) {
         const ownBuilt = byArm.get(p.arm) ?? [];
         const ownBase = byArm.get(p.baselineArm) ?? [];
-        const badDigest = ownBuilt.some((r) => !HEX_DIGEST.test(r.harness));
-        const digests = new Set(ownBuilt.map((r) => r.harness));
         const faults = [
-          ...canonicalEightFaults(ownBuilt, "built"),
-          ...canonicalEightFaults(ownBase, "baseline"),
+          ...armFaults(store, p.arm, ownBuilt, snap, {
+            role: "built",
+            requiredTasks: JOBBENCH_TASKS,
+            canonicalTotals: JOBBENCH_CANONICAL_MAX,
+          }),
+          ...armFaults(store, p.baselineArm, ownBase, snap, {
+            role: "baseline",
+            requiredTasks: JOBBENCH_TASKS,
+            canonicalTotals: JOBBENCH_CANONICAL_MAX,
+            leadHarness: p.harness,
+          }),
+          ...pairInstrumentFaults(p.built, p.baseline),
           ...(p.droppedBaselineTasks.length > 0 ? [`${String(p.droppedBaselineTasks.length)} dropped`] : []),
-          ...(badDigest || digests.size !== 1 ? ["invalid/mixed/missing harness digest"] : []),
         ];
         if (faults.length > 0) excluded.push(`${p.arm} (${faults.join(", ")})`);
         else clean.push(p);
       }
-      const uncutTasks = JOBBENCH_FAIR_FIVE.filter(
+      const uncutTasks = JOBBENCH_FAIR_TASKS.filter(
         (task) =>
           clean.length > 0 &&
           clean.every((p) => ![...p.built, ...p.baseline].some((r) => r.task === task && isCut(r))),
@@ -442,8 +428,8 @@ export function jobBenchOverview(store: string) {
         return {
           arm: p.arm,
           harness: p.harness.slice(0, 8),
-          all: partitionSum(p.built, p.baseline, JOBBENCH_ALL_EIGHT),
-          fair: partitionSum(p.built, p.baseline, JOBBENCH_FAIR_FIVE),
+          all: partitionSum(p.built, p.baseline, JOBBENCH_TASKS),
+          fair: partitionSum(p.built, p.baseline, JOBBENCH_FAIR_TASKS),
           uncut: partitionSum(p.built, p.baseline, uncutTasks),
           first: partitionSum(p.built, p.baseline, JOBBENCH_FIRST_TASK),
           outside: partitionSum(p.built, p.baseline, JOBBENCH_OUTSIDE_PAIR),
@@ -452,10 +438,10 @@ export function jobBenchOverview(store: string) {
           pairUsd: [...p.built, ...p.baseline].reduce((s, r) => s + r.solveUsd + r.judgeUsd, 0),
         };
       });
-      const bare = bareStatsOf(byArm, runtime);
+      const bare = bareStatsOf(store, snap, runtime);
       return { runtime, ...bare, uncutTasks, rows, excluded: [...excluded, ...bare.excludedBare] };
     });
-  return { strata, excluded: [...mixedArms, ...otherPairs] };
+  return { strata, excluded: [...blindNotes, ...mixedArms, ...otherPairs] };
 }
 
 function validateBufferCanary(name: string, path: string, headSha: string) {

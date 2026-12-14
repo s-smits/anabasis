@@ -12,7 +12,9 @@ import {
   sidesOf,
   splitRubrics,
 } from "../studies/harness2/compare.ts";
-import { MAX_CHARS_PER_FILE } from "../studies/harness2/jobbench.ts";
+import { MAX_CHARS_PER_FILE } from "../studies/harness2/runner.ts";
+import { RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
+import { BARE_HARNESS_DIGEST } from "../tools/runs/bench-store.ts";
 import {
   existsSync,
   mkdirSync,
@@ -482,33 +484,44 @@ writeFileSync(flag("--details-file"), JSON.stringify({ total_score: sum, max_sco
     `#!/bin/sh\nexec '${capturedExecPath}' '${join(place, "judge.mjs")}' "$@"\n`,
   );
   writeFileSync(
-    join(place, "claude.mjs"),
-    `import { appendFileSync, writeFileSync } from "node:fs";
+    join(place, "pi-wrap.mjs"),
+    `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
-const ws = args[args.indexOf("--add-dir") + 1];
-appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ solve: ws }) + "\\n");
-writeFileSync(join(ws, "output", "report.md"), "# Stand-in report\\n");
-for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), model: "stand-in" }, { type: "assistant", message: { content: [{ type: "text", text: "done" }] } }, { type: "result", subtype: "success", num_turns: 1, total_cost_usd: 0.5 }]) console.log(JSON.stringify(event));
+const logs = args[args.indexOf("--logs") + 1];
+mkdirSync(logs, { recursive: true });
+if (args.includes("--dry-run")) {
+  writeFileSync(join(logs, ${JSON.stringify(RESULT_FILE)}), JSON.stringify({ ending: "dry-run", tools: "read,bash,edit,write", found: "" }));
+  process.exit(0);
+}
+appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ solve: process.cwd() }) + "\\n");
+mkdirSync(join(process.cwd(), "output"), { recursive: true });
+writeFileSync(join(process.cwd(), "output", "report.md"), "# Stand-in report\\n");
+writeFileSync(join(logs, ${JSON.stringify(TRACE_FILE)}), "");
+writeFileSync(join(logs, ${JSON.stringify(RESULT_FILE)}), JSON.stringify({ ending: "finished", turns: 1, reportedCost: 0.5 }));
 `,
   );
   writeFileSync(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec '${capturedExecPath}' '${join(place, "claude.mjs")}' "$@"\n`,
+    join(bin, "pi-wrap"),
+    `#!/bin/sh\nexec '${capturedExecPath}' '${join(place, "pi-wrap.mjs")}' "$@"\n`,
   );
-  chmodSync(join(bin, "claude"), 0o755);
+  chmodSync(join(bin, "pi-wrap"), 0o755);
   chmodSync(join(jb, ".venv", "bin", "python"), 0o755);
-  const tree = join(place, "tree");
-  mkdirSync(tree, { recursive: true });
-  writeFileSync(join(tree, "CLAUDE.md"), "# A guide\n");
   const env = {
     ...runtimeProcess.env,
-    PATH: `${bin}:/usr/bin:/bin`,
+    PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`,
     HOME: join(place, "home"),
     TMPDIR: join(place, "tmp"),
   };
+  const wrapEnv = {
+    ...env,
+    ANA_SOLVER_WRAP: join(bin, "pi-wrap"),
+    ANA_PI_SOLVE_UNSANDBOXED: "1",
+  };
   const compare = (...args: string[]) =>
     runSync([capturedExecPath, COMPARE, ...args], { env, timeout: 120_000 });
+  const compareWrapped = (...args: string[]) =>
+    runSync([capturedExecPath, COMPARE, ...args], { env: wrapEnv, timeout: 120_000 });
   const common = ["--out", out, "--id", "c1", "--jb", jb, "--api-base", "http://127.0.0.1:9/v1"];
   const planned = compare(
     "plan",
@@ -519,7 +532,7 @@ for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), mode
     "--jb",
     jb,
     "--arm",
-    `tree:${tree}`,
+    "pi:base",
     "--repeats",
     "2",
     "--salt",
@@ -531,9 +544,9 @@ for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), mode
     "--burned",
     "",
   );
-  const refused = compare("run", ...common);
+  const refused = compareWrapped("run", ...common);
   const before = existsSync(seen);
-  const ran = compare("run", ...common, "--yes");
+  const ran = compareWrapped("run", ...common, "--yes");
   const rows = readFileSync(seen, "utf8")
     .split("\n")
     .filter((line) => line !== "")
@@ -562,7 +575,7 @@ for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), mode
   });
 
   it("judges a deliverable again without a further rollout", () => {
-    const { sides } = sidesOf([`tree:${tree}`], 2, "s4lt");
+    const { sides } = sidesOf(["pi:base"], 2, "s4lt");
     const [one = "", other = ""] = sides;
     const shared = [
       "--out",
@@ -614,13 +627,13 @@ for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), mode
         ]),
         { env, timeout: 120_000 },
       );
-    const wrongArm = official("400000", `tree:${tree}`);
+    const wrongArm = official("400000", "pi:base");
     expect(wrongArm.exitCode).not.toBe(0);
     expect(decodeOutput(wrongArm.stderr)).toContain("--cap judges only an again: arm");
     expect(official("200000", "again:any").exitCode).not.toBe(0);
     expect(readFileSync(seen, "utf8")).toBe(seenBefore);
     expect(existsSync(capped)).toBe(false);
-    const { sides } = sidesOf([`tree:${tree}`], 2, "s4lt");
+    const { sides } = sidesOf(["pi:base"], 2, "s4lt");
     const [one = "", other = ""] = sides;
     const shared = [
       "--out",
@@ -776,7 +789,12 @@ for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), mode
     );
     expect(decodeOutput(dryPi.stderr)).toBe("");
     expect(dryPi.exitCode).toBe(0);
-    expect(decodeOutput(dryPi.stdout)).toContain("on pi-durable, inside the harness itself");
+    const dryPiOut = decodeOutput(dryPi.stdout);
+    expect(dryPiOut).toContain("on pi-durable, inside the harness itself");
+    expect(dryPiOut).toContain("preflight ok [blinded]");
+    expect(dryPiOut).not.toContain(BARE_HARNESS_DIGEST);
+    expect(dryPiOut).not.toContain("installed programs");
+    expect(dryPiOut).not.toContain(candTree);
 
     const secondPlan = compare(
       "plan",
@@ -835,4 +853,65 @@ for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), mode
     expect(origDigest).not.toBe("");
     expect(decodeOutput(derivedDry.stdout)).not.toContain(origDigest);
   }, 120_000);
+
+  it("enforces terms.sha256 tamper checks, hides shell lines while blinded, gates --unblind on completion, and withholds blind sides from agreeLines", () => {
+    const blindOut = join(root, "blind-wall");
+    const tasks = ["p1/task1", "p1/task2", "p2/task1", "p2/task2", "p3/task1", "p3/task2"];
+    fixTerms({
+      out: blindOut,
+      id: "conf1",
+      arms: ["pi:base", "pi:cand"],
+      repeats: 2,
+      salt: "blind-salt",
+      prediction: "cand beats base",
+      tasks,
+      burned: [],
+      baseline: "pi:base",
+      minGain: 2,
+      confirm: true,
+    });
+    const termsPath = join(blindOut, "comparisons", "conf1", "terms.json");
+    const parsed = capturedJsonParse(readFileSync(termsPath, "utf8"));
+    const sides = isRecord(parsed) && Array.isArray(parsed.sides) ? parsed.sides.filter(isString) : [];
+    expect(sides).toHaveLength(4);
+    expect(() => readLines(blindOut, "conf1", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
+    const firstSide = sides[0] ?? "";
+    const secondSide = sides[2] ?? "";
+    expect(() => agreeLines(blindOut, [firstSide, secondSide], 1)).toThrow(
+      /withheld while confirmation conf1/u,
+    );
+    expect(() => agreeLines(blindOut, [`${firstSide}-c300000-j1`, secondSide], 1)).toThrow(
+      /withheld while confirmation conf1/u,
+    );
+    for (const side of sides) {
+      for (const task of tasks) {
+        if (side === secondSide && task === tasks[0]) {
+          mkdirSync(join(blindOut, "judged", side), { recursive: true });
+          writeFileSync(
+            join(blindOut, "judged", side, `${task.replace("/", "__")}.json`),
+            json({
+              arm: side,
+              task,
+              label: `${side}__${task.replace("/", "__")}`,
+              delivered: false,
+              terminalOutcome: "no-answer",
+              points: 0,
+              total: 10,
+            }),
+          );
+          continue;
+        }
+        grade(blindOut, side, task, [[10, side === firstSide ? 10 : 5]]);
+      }
+    }
+    const blindLines = readLines(blindOut, "conf1", { unblind: false }).join("\n");
+    expect(blindLines).toContain("not graded yet: none");
+    expect(blindLines).not.toContain("shell commands and the harness's programs");
+    const unblinded = readLines(blindOut, "conf1", { unblind: true }).join("\n");
+    expect(unblinded).toContain("pi:cand");
+    expect(existsSync(join(blindOut, "comparisons", "conf1", "unblinded.json"))).toBe(true);
+    const originalTerms = readFileSync(termsPath, "utf8");
+    writeFileSync(termsPath, `${originalTerms} `);
+    expect(() => readLines(blindOut, "conf1", { unblind: false })).toThrow(/terms\.sha256 mismatch/u);
+  });
 });

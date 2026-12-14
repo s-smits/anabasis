@@ -505,6 +505,13 @@ async function synthesis(): Promise<number> {
   return 0;
 }
 
+function runCheckVerb(): number {
+  needed("log");
+  const list = resolvedLogs.map((l) => readinessOf(nameOf(l), l));
+  console.log(list.map(formatDomainCheck).join("\n\n"));
+  return Number(list.some((r) => r.ablationNeeded));
+}
+
 async function main(): Promise<number> {
   const [verb] = positionals;
   if (values.help === true) {
@@ -512,16 +519,12 @@ async function main(): Promise<number> {
     return 0;
   }
   const handlers: Record<string, () => Promise<number> | number> = {
-    check: () => {
-      needed("log");
-      console.log(resolvedLogs.map((l) => formatDomainCheck(readinessOf(nameOf(l), l))).join("\n\n"));
-      return 0;
-    },
+    check: runCheckVerb,
     regressions: () => {
       needed("log");
       const reports = resolvedLogs.map((l) => analyzeRegressions(readinessOf(nameOf(l), l), read(l)));
       console.log(reports.map(formatRegressionReport).join("\n\n"));
-      return reports.some(({ status }) => status === "ablation-needed") ? 1 : 0;
+      return Number(reports.some((r) => r.status === "ablation-needed" || r.readiness.ablationNeeded));
     },
     read: () => {
       const log = oneLog();

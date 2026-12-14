@@ -2,7 +2,7 @@ import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOL_TREE_DIR, TOOLS_SPEC_FILE } from 
 import { entryContent, stampOf, statEntries, type treeContent } from "../meta/digest.ts";
 import { existsSync, lstatSync, realpathSync, statSync } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isRecord, isString } from "../meta/json-shape.ts";
+import { asRecord, isRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { join, resolve } from "../meta/path.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
@@ -23,13 +23,31 @@ const DEFAULT_SPEC = { presets: [...CODING_TOOLS], tools: [] };
 const RACY_MS = 2000;
 const TREES = new Map<string, { stamp: string; content: ReturnType<typeof treeContent> }>();
 
-export async function openHarness(dir: string): Promise<Harness> {
+interface HarnessSnapshot {
+  readonly spec: JsonValue;
+  readonly guide: string | null;
+  readonly tree:
+    | readonly { readonly path: string; readonly mode: number; readonly content: string | null }[]
+    | null;
+}
+
+function harnessDigestFromSnapshot(snapshot: HarnessSnapshot): string {
+  return hashJsonValue({
+    module: NO_TOOLS_MODULE,
+    spec: snapshot.spec,
+    guide: snapshot.guide,
+    tree: snapshot.tree,
+  });
+}
+
+export const BARE_HARNESS_DIGEST = harnessDigestFromSnapshot({
+  spec: DEFAULT_SPEC,
+  guide: null,
+  tree: null,
+});
+
+async function readHarnessSnapshot(dir: string): Promise<HarnessSnapshot> {
   const root = realpathSync(dir);
-  const hasAgent = statSync(join(dir, AGENT_DIR), { throwIfNoEntry: false })?.isDirectory() === true;
-  const hasTree = lstatSync(join(dir, TOOL_TREE_DIR), { throwIfNoEntry: false }) !== undefined;
-  if (!hasAgent && !hasTree) {
-    throw new Error(`${dir} holds neither ${AGENT_DIR} nor ${TOOL_TREE_DIR}`);
-  }
   const guideName = `${AGENT_DIR}${GUIDE_FILE}`;
   for (const name of [guideName, TOOLS_SPEC_FILE]) {
     const file = join(dir, name);
@@ -41,7 +59,19 @@ export async function openHarness(dir: string): Promise<Harness> {
   const guide = existsSync(guideFile) ? await Bun.file(guideFile).text() : null;
   const specFile = join(dir, TOOLS_SPEC_FILE);
   const spec = existsSync(specFile) ? capturedJsonParse(await Bun.file(specFile).text()) : DEFAULT_SPEC;
-  const fields = asRecord(spec);
+  const toolchain = resolve(dir, TOOL_TREE_DIR);
+  const tree = existsSync(toolchain) ? keptTreeContent(toolchain) : null;
+  return { spec, guide, tree };
+}
+
+export async function openHarness(dir: string): Promise<Harness> {
+  const hasAgent = statSync(join(dir, AGENT_DIR), { throwIfNoEntry: false })?.isDirectory() === true;
+  const hasTree = lstatSync(join(dir, TOOL_TREE_DIR), { throwIfNoEntry: false }) !== undefined;
+  if (!hasAgent && !hasTree) {
+    throw new Error(`${dir} holds neither ${AGENT_DIR} nor ${TOOL_TREE_DIR}`);
+  }
+  const snapshot = await readHarnessSnapshot(dir);
+  const fields = asRecord(snapshot.spec);
   const presets = Array.isArray(fields?.presets) && fields.presets.every(isString) ? fields.presets : null;
   const declared = Array.isArray(fields?.tools) ? fields.tools : null;
   if (presets === null || declared === null) {
@@ -55,15 +85,13 @@ export async function openHarness(dir: string): Promise<Harness> {
       `${TOOLS_SPEC_FILE} declares ${plural(names.length, "tool")} (${names.join(", ")}): a harness gives its solver programs under ${TOOL_TREE_DIR}/bin and a guide, and its tools list stays empty`,
     );
   }
-  const toolchain = resolve(dir, TOOL_TREE_DIR);
-  const toolTree = existsSync(toolchain) ? toolchain : null;
-  const tree = toolTree === null ? null : keptTreeContent(toolTree);
-  const read = portableGuide(guide ?? "");
+  const toolTree = snapshot.tree === null ? null : resolve(dir, TOOL_TREE_DIR);
+  const read = portableGuide(snapshot.guide ?? "");
   return {
     guide: read.trim() === "" ? null : read,
     presets,
     toolTree,
-    digest: hashJsonValue({ module: NO_TOOLS_MODULE, spec, guide, tree }),
+    digest: harnessDigestFromSnapshot(snapshot),
   };
 }
 

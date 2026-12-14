@@ -79,8 +79,34 @@ function syntheticLog(promotions: readonly string[]): LogEvent[] {
     },
   ];
   let prev = STARTER;
-  for (const harness of promotions) {
-    events.push({ at: AT, kind: "harness.promoted", data: { harness, from: prev, rests: [] } });
+  for (const [idx, harness] of promotions.entries()) {
+    events.push(
+      { at: AT, kind: "harness.promoted", data: { harness, from: prev, rests: [] } },
+      {
+        at: AT,
+        kind: "comparison.started",
+        data: {
+          session: `c-sr-${String(idx + 1)}`,
+          old: harness,
+          fresh: STARTER,
+          starter: STARTER,
+          tasks: ["t-1"],
+        },
+      },
+      {
+        at: AT,
+        kind: "comparison.reported",
+        data: {
+          session: `c-sr-${String(idx + 1)}`,
+          old: harness,
+          fresh: STARTER,
+          starter: STARTER,
+          reading: "no-step",
+          scored: { differences: Array.from({ length: 8 }, () => -1000) },
+          level: 0.02,
+        },
+      },
+    );
     prev = harness;
   }
   return events;
@@ -491,7 +517,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       log: join(campaignDir, "log.jsonl"),
       events,
       repo: root,
-      benches: [{ name: "jobbench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
+      benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
       extensionsRoot: join(root, ".wri", "domains"),
     });
     const report = analyzeRegressions(ready, events, campaignDir);
@@ -599,7 +625,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       events,
       repo: root,
       armName: "cc-new",
-      benches: [{ name: "jobbench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
+      benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
       extensionsRoot: join(root, ".wri", "domains"),
     });
     const report = analyzeRegressions(ready, events, campaignDir);
@@ -625,8 +651,18 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     });
     expect(analyzeRegressions(belowMin, syntheticLog([]), campaignDir).status).toBe("below-min-promo");
 
-    const noBench = domainReadinessOf({
+    const inferredJobbench = domainReadinessOf({
       campaign: "jobstat-anabasis-v9-fresh-opus",
+      log: join(campaignDir, "log.jsonl"),
+      events,
+      repo: root,
+      benches: [],
+      extensionsRoot: join(root, ".wri", "domains"),
+    });
+    expect(analyzeRegressions(inferredJobbench, events, campaignDir).status).toBe("ablation-needed");
+
+    const noBench = domainReadinessOf({
+      campaign: "buffer-anabasis-v9-fresh-opus",
       log: join(campaignDir, "log.jsonl"),
       events,
       repo: root,

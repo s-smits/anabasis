@@ -315,50 +315,15 @@ paper's control: the base harness run `k` times with the same selector choosing 
 
 ## Running it
 
-`run.ts` is the one entry point; its head comment lists the verbs and their flags. Everything the
-benchmark brings stays in the ignored `studies/external/`:
+Native `pi-durable` JobBench evaluations run through five modules in this directory plus the canonical store owner in `tools/runs/bench-store.ts` and `tools/runs/bench.ts`:
 
-- `harness2/` is Harness² at its pin. `run.ts setup` installs it in its own venv and runs its own
-  setup steps for WorkBuddy-Bench (`clone`, `patch` and `overlays`, `harness2/install.py`), which
-  leave WorkBuddy-Bench at Harness²'s pin in `harness2/dependencies/workbuddy-bench/`, with
-  Harness²'s patch applied. That pin runs Harbor 0.18.0.
-- The study then adds what `wb/README.md` lists, writes its route to the solver, and installs
-  WorkBuddy-Bench's own environment.
-- `harness2-work/` holds each arm's mount (`run.ts bundle`, `bundleArm`), the free checks, and the
-  job folders of every scored run.
+- `runner.ts`: isolated rollout loop (`inGroup`, `rollout`) separating provider refusals from solver attempts, plus `eval/judge.py` file-length cut extraction (`cutOf`) and environment helpers.
+- `score.ts`: runs native `pi:*` (`pi:base`, `pi:starter`, `pi:<campaign>[@harness]`, `pi:tree:<dir>`) and `again:<side>` rejudgements under `studies/shared/pi-solve.ts --sandbox --deny`, enforces `--max-usd` via a loopback HTTP budget forwarder in front of `--api-base`, commits condition locks and judge provenance (`rubricHash`, `judgeHash`, `outputHash`, `cut`, `peeked`), and exposes `tree` and `provision` verbs for cross-OS Linux `x86_64` verification.
+- `score-table.ts`: renders `table` and `spread` summaries while withholding blinded confirmation sides.
+- `compare.ts`: pre-registers blinded confirmation terms (`terms.sha256`, `sealed-professions.json`), executes randomized task/side blocks, gates `--unblind` on completion, and runs rubric rejudging and agreement checks.
+- `levels.ts`: compares task, rubric, criterion, and shell-tool distributions across two arms (omitting shell/tool counts while blinded).
 
-An arm is a frozen harness, the starter or one a campaign kept, bundled once with the container
-solver compiled for the container (`../shared/bundle.ts`). A campaign's arm is named by the
-campaign alone: `run.ts bundle --arm D --from <campaign>` finds its log on any host (`logAcross`),
-takes the reference at its typed ending, or the kept harness `--harness` names (`resolveCheckpoint`,
-`tools/campaign/campaign.ts`), copies it as the campaign's handover does (`copyHarness`), and refuses a
-copy that does not open as the digest the log names. The mount's record keeps the digest, the
-campaign, its ending and whether the harness's epoch was confirmed against the starter. WorkBuddy's runner starts every trial in a
-fresh container. In it, the study's Harbor agent (`../shared/harbor/pi_agent.py`) runs the solver
-(`../shared/pi-solve.ts`), which answers with pi's coding tools inside the harness. The solver
-reaches the model through the job's own proxy on the host, as Harness²'s OpenCode arm does, so
-the provider's key never enters a container. It leaves its trace, its ATIF trajectory and its
-result in the trial's `agent/` folder. Docker must run on the host, and a scored run takes hours,
-so it runs on a runner with room, never under a live campaign.
-
-`run.ts score` records each run in the tracked `studies/runs/harness2/<run>/<arm>/`: the terms
-(commit, pins, arm, solver, limits, streams, tasks), the job it ran, and every trial with its
-score, ending, bill, turns, calls and seconds. The scores are read by Harness²'s own reader in
-its venv (`trials.py`), and the spend from the solver's own trace by the kernel's readers
-(`../shared/scores.ts`). `run.ts read` sets two arms beside each other, or one arm's streams split
-in two, the A/A, as "Metric and statistics" says.
-
-A first pilot on JobBench's statistics tasks, every arm scored under `claude -p`, has its own
-protocol in `jobbench-pilot.md`; Harness²'s own JobBench text, from which the pilot's shared
-domain text was tuned, is kept verbatim in `jobbench-prompt-original.md`. Harness²'s own k=1 path on JobBench, Claude Code as executor and
-improver, is ported to TypeScript in `h2/`, run by `bun studies/harness2/jobbench.ts sweep`, so a
-sweep of ours can be set beside the pilot's Python one; its head comment lists what differs.
-`bun studies/harness2/score.ts score` scores any arm the pilot scored, an Anabasis kept harness
-included, on that same rollout and JobBench's own `judge.py`, one record a task, and `score.ts
-table` prints the pilot's arms table from the records; its head comment names what is tuned.
-`bun studies/harness2/compare.ts` runs a whole comparison through that scorer on terms fixed before
-the first rollout (tasks, neutral sides, an A/A, one primary measure), judges existing deliverables
-again without a rollout, and reads the result with `levels.ts`; its head comment gives each verb.
+Historical pilot protocols remain in `jobbench-pilot.md` and `jobbench-prompt-original.md`. Legacy WorkBuddy-Bench Harbor adapters and the TypeScript port of Harness²'s standalone `claude -p` sweep loop were retired once Anabasis standardized on native `pi-durable` JobBench reads.
 
 ## Predictions
 

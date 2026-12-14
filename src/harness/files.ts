@@ -293,18 +293,20 @@ export function harnessPortabilitySummary(info: ReturnType<typeof readHarnessFil
 export function stripHostOnly(
   harnessDir: string,
   answerKeys: readonly string[] = [],
-): { readonly removed: readonly string[] } {
+): { readonly removed: readonly string[]; readonly guideStripped: boolean } {
   const removed: string[] = [];
+  let guideStripped = false;
   const guideFile = join(harnessDir, GUIDE_PATH);
   if (existsSync(guideFile)) {
     const guide = readFileSync(guideFile, "utf8");
     const kept = portableGuide(guide);
     if (kept.length < guide.length) {
+      guideStripped = true;
       writeFileSync(guideFile, kept.trim() === "" ? "" : `${kept.trimEnd()}\n`);
     }
   }
   const tree = join(harnessDir, TOOL_TREE_DIR);
-  if (!existsSync(tree)) return { removed };
+  if (!existsSync(tree)) return { removed, guideStripped };
   const root = realpathSync(tree);
   const info = readHarnessFiles(harnessDir, answerKeys, []);
   const campaignFiles = new Set([...info.campaignRefFiles, ...info.coupledBins]);
@@ -341,8 +343,13 @@ export function stripHostOnly(
   }
   const hostDir = join(root, TOOL_HOST_DIR);
   if (existsSync(hostDir)) {
-    for (const entry of readdirSync(hostDir, { withFileTypes: true })) {
-      removed.push(`${TOOL_HOST_DIR}/${entry.name}`);
+    const entries = readdirSync(hostDir, { withFileTypes: true });
+    if (entries.length === 0) {
+      removed.push(TOOL_HOST_DIR);
+    } else {
+      for (const entry of entries) {
+        removed.push(`${TOOL_HOST_DIR}/${entry.name}`);
+      }
     }
     rmSync(hostDir, { recursive: true });
   }
@@ -367,7 +374,7 @@ export function stripHostOnly(
       }
     }
   }
-  return { removed: removed.toSorted() };
+  return { removed: removed.toSorted(), guideStripped };
 }
 
 function stringsIn(value: JsonValue | undefined): string[] {

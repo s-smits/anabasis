@@ -1,33 +1,47 @@
 import { copyHarness, writeProgramsControl } from "#src/builder/store.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/examiner/draft.ts";
+import { formatKeys, PROGRAMS_OF } from "#src/harness/files.ts";
+import { BARE_HARNESS_DIGEST, openHarness } from "#src/harness/open.ts";
+import { placeOf } from "#src/harness/place.ts";
+import { writeBare, writeStarter } from "#src/harness/starter.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endingOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
-import { existsSync, lstatSync, mkdirSync, renameSync, writeFileSync } from "#src/meta/filesystem.ts";
-import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
-import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "#src/meta/bundle-layout.ts";
+import { treeContent } from "#src/meta/digest.ts";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+} from "#src/meta/filesystem.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { tmpdir } from "#src/meta/os.ts";
-import { basename, dirname, join, relative } from "#src/meta/path.ts";
-import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
-import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
-import { formatKeys, PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/open.ts";
-import { foreignPrograms, placeOf } from "#src/harness/place.ts";
-import { writeBare, writeStarter } from "#src/harness/starter.ts";
-import { toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { tmpdir } from "#src/meta/os.ts";
+import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
+import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
+import { solveIsolationPolicy } from "#src/sandbox/base.ts";
+import {
+  commandIsolationPolicy,
+  isolatedArgv,
+  toolTreeEnv,
+  toolTreeSearchDirs,
+} from "#src/sandbox/isolation.ts";
 import { PROMOTED, resolveCheckpoint } from "#tools/campaign/campaign.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { packageFolders } from "./foreign-python.ts";
 
-export const SOLVER_FILE = "pi-solve";
 export const HARNESS_DIR = "harness";
-export const MOUNT_RECORD = "mount.json";
+const REPO_ROOT = resolve(import.meta.dir, "..", "..");
+const ALLOWED_HARNESS_TOP = new Set([AGENT_DIR.replace(/\/$/u, ""), TOOL_TREE_DIR]);
+const ALLOWED_AGENT_FILES = new Set([GUIDE_FILE, basename(TOOLS_SPEC_FILE)]);
 
-const TARGET = "bun-linux-x64-baseline";
-
-const SOLVER = join(import.meta.dir, "pi-solve.ts");
 const IMPORTS = `import importlib, pkgutil, sys
 names = sorted({m.name for m in pkgutil.iter_modules(sys.argv[1:]) if not m.name.startswith("_")})
 bad = []
@@ -52,6 +66,83 @@ interface Source {
   readonly campaign: string;
   readonly harness?: string;
 }
+
+export function assertContainedToolchain(harnessDir: string): void {
+  const hStat = lstatSync(harnessDir, { throwIfNoEntry: false });
+  if (hStat === undefined || hStat.isSymbolicLink() || !hStat.isDirectory()) {
+    throw new Error(`${harnessDir}: harness directory is missing or a symlink`);
+  }
+  const toolchain = join(harnessDir, TOOL_TREE_DIR);
+  const tStat = lstatSync(toolchain, { throwIfNoEntry: false });
+  if (tStat === undefined) return;
+  if (tStat.isSymbolicLink() || !tStat.isDirectory()) {
+    throw new Error(`${toolchain}: .toolchain must be a real directory inside ${harnessDir}`);
+  }
+  if (!containsPath(realpathSync(toolchain), realpathSync(harnessDir))) {
+    throw new Error(`${toolchain}: .toolchain resolves outside ${harnessDir}`);
+  }
+}
+
+export function assertExactHarnessEntries(harnessDir: string): void {
+  assertContainedToolchain(harnessDir);
+  const root = realpathSync(harnessDir);
+  const agentName = AGENT_DIR.replace(/\/$/u, "");
+  for (const entry of readdirSync(harnessDir, { withFileTypes: true })) {
+    if (!ALLOWED_HARNESS_TOP.has(entry.name)) {
+      throw new Error(
+        `${harnessDir}: unexpected entry '${entry.name}' outside registered harness snapshot (${[...ALLOWED_HARNESS_TOP].join(", ")})`,
+      );
+    }
+    if (entry.name === agentName) {
+      if (entry.isSymbolicLink() || !entry.isDirectory()) {
+        throw new Error(`${harnessDir}/${entry.name}: must be a real directory`);
+      }
+      const agentDir = join(harnessDir, entry.name);
+      for (const child of readdirSync(agentDir, { withFileTypes: true })) {
+        const full = join(agentDir, child.name);
+        if (
+          !ALLOWED_AGENT_FILES.has(child.name) ||
+          child.isSymbolicLink() ||
+          !child.isFile() ||
+          !containsPath(realpathSync(full), root)
+        ) {
+          throw new Error(`${full}: unexpected or invalid entry outside registered harness snapshot`);
+        }
+      }
+    }
+  }
+}
+
+export function assertDisjointFromDenyRoots(
+  realPath: string,
+  denyRoots: readonly string[],
+  label: string,
+): void {
+  for (const denied of denyRoots) {
+    if (denied !== "" && existsSync(denied) && containsPath(realpathSync(denied), realPath)) {
+      throw new Error(`${label}: resolves over protected deny root ${denied}`);
+    }
+  }
+}
+
+export function stripBytecodeDirs(dir: string): boolean {
+  const rootStat = lstatSync(dir, { throwIfNoEntry: false });
+  if (rootStat === undefined || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return false;
+  let changed = false;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.name === "__pycache__" || entry.name === ".DS_Store") {
+      rmSync(full, { recursive: true, force: true });
+      changed = true;
+    } else if (!entry.isSymbolicLink() && entry.isDirectory() && stripBytecodeDirs(full)) {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export const toolchainTreeDigest = (dir: string): string => hashJsonValue(treeContent(dir));
+export const harnessExportDigest = (dir: string): string => hashJsonValue(treeContent(dir));
 
 export function sourceNamed(from: string, harness: string | undefined): "base" | "starter" | Source {
   if (from !== "starter" && from !== "base") {
@@ -84,11 +175,12 @@ export async function placeHarness(dir: string, source: "base" | "starter" | Sou
   const campaign = basename(dirname(log));
   const resolvesToStarter =
     target === "starter" ||
+    target === BARE_HARNESS_DIGEST ||
     (target === PROMOTED && promoted(events) === null) ||
     (target === "latest" && latestBuilt(events) === null);
   if (resolvesToStarter) {
     if (ablation) {
-      throw new Error(`starter installed no program, so the control for its programs is the starter itself`);
+      throw new Error("starter installed no program, so the control for its programs is the starter itself");
     }
     writeStarter(dir);
     return { campaign, ending, confirmed: null };
@@ -117,68 +209,77 @@ export async function answerKeysOfSource(source: "base" | "starter" | Source): P
   return format === null ? [] : [...new Set(formatKeys(format))];
 }
 
-export async function bundleArm(
-  into: string,
-  source: "base" | "starter" | Source,
-): Promise<{ digest: string; origin: Origin }> {
-  if (existsSync(into)) throw new Error(`${into} is there already; an arm's mount is made once`);
-  const part = `${into}.part-${String(process.pid)}-${String(Date.now())}`;
-  mkdirSync(part, { recursive: true });
-  const origin = await placeHarness(join(part, HARNESS_DIR), source);
-  const keptDigest = (await openHarness(join(part, HARNESS_DIR))).digest;
-  const answerKeys = await answerKeysOfSource(source);
-  const { removed } = stripHostOnly(join(part, HARNESS_DIR), answerKeys);
-  await foreignPrograms(join(part, HARNESS_DIR, TOOL_TREE_DIR));
-  await openHarness(join(part, HARNESS_DIR));
-  runTextSyncOrThrow([
-    capturedExecPath,
-    "build",
-    "--compile",
-    `--target=${TARGET}`,
-    SOLVER,
-    "--outfile",
-    join(part, SOLVER_FILE),
-  ]);
-  const record = {
-    harness: keptDigest,
-    ...origin,
-    target: TARGET,
-    ...keyIfDefined("stripped", removed.length > 0 ? removed : undefined),
-  };
-  writeFileSync(join(part, MOUNT_RECORD), `${capturedJsonStringify(record, null, 2)}\n`);
-  renameSync(part, into);
-  return { digest: keptDigest, origin };
-}
-
-export async function ownPython(tree: string, env: Readonly<Record<string, string>>): Promise<string | null> {
-  const toolchain = join(tree, HARNESS_DIR, TOOL_TREE_DIR);
+export async function ownPython(
+  tree: string,
+  env: Readonly<Record<string, string>>,
+  denyRoots: readonly string[] = [],
+): Promise<string | null> {
+  const harnessDir = join(tree, HARNESS_DIR);
+  if (existsSync(harnessDir)) assertContainedToolchain(harnessDir);
+  const toolchain = join(harnessDir, TOOL_TREE_DIR);
   const dirs = toolTreeSearchDirs(toolchain);
   const python = dirs
     .map((dir) => join(dir, "python3"))
     .find((path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined);
   if (python === undefined) return null;
+  const realToolchain = realpathSync(toolchain);
+  assertDisjointFromDenyRoots(realToolchain, denyRoots, toolchain);
   const envScript = toolTreeEnv(toolchain);
-  const run = (words: readonly string[]) => {
-    const argv =
-      envScript === undefined
-        ? [python, "-c", ...words]
-        : ["/bin/bash", "-c", 'exec "$1" -c "${@:2}"', "_", python, ...words];
-    const ran = runSync(argv, {
-      cwd: tmpdir(),
-      env: { ...env, PATH: [...dirs, env.PATH ?? ""].join(":"), ...keyIfDefined("BASH_ENV", envScript) },
-      timeout: 300_000,
+  const base = solveIsolationPolicy({
+    repoRoot: REPO_ROOT,
+    otherTrees: denyRoots,
+    network: false,
+    readAllowRoots: [realToolchain],
+  });
+  if ("unsupported" in base) {
+    throw new Error(`cannot verify harness python3 without OS isolation: ${base.unsupported}`);
+  }
+  const scratch = mkdtempSync(join(tmpdir(), "ana-own-python-"));
+  try {
+    const [home, temp, staged] = ["home", "temp", "staged"].map((sub) => join(scratch, sub));
+    for (const dir of [home, temp, staged]) {
+      if (dir !== undefined) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
+    const workDir = temp ?? scratch;
+    const policy = commandIsolationPolicy(base, {
+      root: workDir,
+      home: home ?? scratch,
+      temp: workDir,
+      staged: staged ?? scratch,
+      toolTree: toolchain,
     });
-    return {
-      out: decodeOutput(ran.stdout),
-      why: `exit ${String(ran.exitCode)}: ${decodeOutput(ran.stderr).trim().split("\n").at(-1) ?? ""}`,
-      ok: ran.exitCode === 0,
+    const profileFile = join(scratch, "profile.sb");
+    const safePath = [...dirs, policy.environment.PATH ?? env.PATH ?? ""].filter((p) => p !== "").join(":");
+    const safeEnv = {
+      ...policy.environment,
+      PYTHONDONTWRITEBYTECODE: "1",
+      PATH: safePath,
+      ...keyIfDefined("BASH_ENV", envScript),
     };
-  };
-  const started = run(["pass"]);
-  if (!started.ok) throw new Error(`${relative(tree, python)} cannot start here (${started.why})`);
-  const sites = (await packageFolders(toolchain)).map(({ site }) => join(toolchain, site));
-  const counted = run([IMPORTS, ...sites]);
-  const [, version, ok, of, ...bad] = /^IMPORTS .*$/mu.exec(counted.out)?.[0].split(" ") ?? [];
-  if (of === undefined) return `its python3 starts, and the count of its modules ended (${counted.why})`;
-  return `its python3 is ${String(version)} and imports ${String(ok)} of ${of} of its modules${bad.length === 0 ? "" : `, not ${bad.join(", ")}`}`;
+    const run = (words: readonly string[]) => {
+      const inner =
+        envScript === undefined
+          ? [python, "-c", ...words]
+          : ["/bin/bash", "-c", 'exec "$1" -c "${@:2}"', "_", python, ...words];
+      const ran = runSync(isolatedArgv(policy, profileFile, inner), {
+        cwd: workDir,
+        env: safeEnv,
+        timeout: 300_000,
+      });
+      return {
+        out: decodeOutput(ran.stdout),
+        why: `exit ${String(ran.exitCode)}: ${decodeOutput(ran.stderr).trim().split("\n").at(-1) ?? ""}`,
+        ok: ran.exitCode === 0,
+      };
+    };
+    const started = run(["pass"]);
+    if (!started.ok) throw new Error(`${relative(tree, python)} cannot start here (${started.why})`);
+    const sites = (await packageFolders(toolchain)).map(({ site }) => join(toolchain, site));
+    const counted = run([IMPORTS, ...sites]);
+    const [, version, ok, of, ...bad] = /^IMPORTS .*$/mu.exec(counted.out)?.[0].split(" ") ?? [];
+    if (of === undefined) return `its python3 starts, and the count of its modules ended (${counted.why})`;
+    return `its python3 is ${String(version)} and imports ${String(ok)} of ${of} of its modules${bad.length === 0 ? "" : `, not ${bad.join(", ")}`}`;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }

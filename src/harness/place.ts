@@ -68,8 +68,7 @@ export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path
         foreign.push({ path, why: `${TOOL_TREE_ENV} must be a regular file` });
       }
     } else if (stat.isFile()) {
-      const why =
-        path === TOOL_TREE_ENV ? foreignEnv(full, place) : foreignHead(readHeadSync(full, 128), place);
+      const why = path === TOOL_TREE_ENV ? foreignEnv(full, place) : foreignHead(readBinaryHead(full), place);
       if (why !== null) foreign.push({ path, why });
     }
   }
@@ -114,10 +113,55 @@ function foreignEnv(full: string, place: Place): string | null {
   return unguarded ? "references a macOS host path" : null;
 }
 
+const MACHO_X86_64 = 0x01_00_00_07;
+const MACHO_ARM64 = 0x01_00_00_0c;
+const MAX_FAT_ARCHS = 32;
+
+function readBinaryHead(full: string): Buffer {
+  const head = readHeadSync(full, 128);
+  if (head.length < 8) return head;
+  const magic = head.readUInt32BE(0);
+  if (magic !== 0xca_fe_ba_be && magic !== 0xca_fe_ba_bf) return head;
+  const count = head.readUInt32BE(4);
+  if (count === 0 || count > MAX_FAT_ARCHS) return head;
+  const stride = magic === 0xca_fe_ba_bf ? 32 : 20;
+  const needed = 8 + count * stride;
+  return needed > head.length ? readHeadSync(full, needed) : head;
+}
+
+function machoFault(head: Buffer, magic: number, place: Place): string | null {
+  if (magic === 0xca_fe_ba_be || magic === 0xca_fe_ba_bf) {
+    if (head.length < 8) return null;
+    const count = head.readUInt32BE(4);
+    const stride = magic === 0xca_fe_ba_bf ? 32 : 20;
+    if (count === 0 || count > MAX_FAT_ARCHS) return null;
+    if (head.length < 8 + count * stride) return null;
+    if (!place.mac) return "a Mach-O binary";
+    const wantCpu = place.machine === AARCH64 ? MACHO_ARM64 : MACHO_X86_64;
+    for (let i = 0; i < count; i += 1) {
+      if (head.readUInt32BE(8 + i * stride) === wantCpu) return null;
+    }
+    return "a Mach-O binary for another architecture";
+  }
+  if (!place.mac) return "a Mach-O binary";
+  const wantCpu = place.machine === AARCH64 ? MACHO_ARM64 : MACHO_X86_64;
+  if (magic === 0xcf_fa_ed_fe || magic === 0xfe_ed_fa_cf) {
+    if (head.length < 8) return "a Mach-O binary for another architecture";
+    const cpu = magic === 0xcf_fa_ed_fe ? head.readUInt32LE(4) : head.readUInt32BE(4);
+    return cpu === wantCpu ? null : "a Mach-O binary for another architecture";
+  }
+  if (magic === 0xce_fa_ed_fe || magic === 0xfe_ed_fa_ce) {
+    return "a Mach-O binary for another architecture";
+  }
+  return null;
+}
+
 export function foreignHead(head: Buffer, place: Place = CONTAINER): string | null {
   const magic = head.length >= 4 ? head.readUInt32BE(0) : 0;
-  if ([0xfe_ed_fa_ce, 0xfe_ed_fa_cf, 0xce_fa_ed_fe, 0xcf_fa_ed_fe, 0xca_fe_ba_be].includes(magic)) {
-    return place.mac ? null : "a Mach-O binary";
+  if (
+    [0xfe_ed_fa_ce, 0xfe_ed_fa_cf, 0xce_fa_ed_fe, 0xcf_fa_ed_fe, 0xca_fe_ba_be, 0xca_fe_ba_bf].includes(magic)
+  ) {
+    return machoFault(head, magic, place);
   }
   if (magic === 0x7f_45_4c_46 && head.length >= 20) {
     const machine = head.readUInt16LE(18);

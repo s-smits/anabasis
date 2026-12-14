@@ -3,7 +3,7 @@ import { lastReports, referenceOf } from "../kernel/reports.ts";
 import { TRACE_ROLES, traceKind, unfinished } from "../kernel/trace.ts";
 import { asNumber, isNumber, isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, starterAction, starterIn } from "./climb.ts";
+import { epochsOf, retainedPromotedDigests, starterAction, starterIn } from "./climb.ts";
 
 export const PAUSE = "pause";
 export const ABLATION_AFTER = "ablation";
@@ -81,10 +81,7 @@ export function ablationPause(events: readonly LogEvent[]): string | null {
   );
   if (already || pendingAfterReport(events).length > 0) return null;
   const compared = lastReports(events).length;
-  const promoted = Math.max(
-    0,
-    eventsOf(events, "harness.promoted").length - eventsOf(events, "harness.reverted").length,
-  );
+  const promoted = retainedPromotedDigests(events).length;
   if (promoted >= ABLATION.promotions) {
     return `--ablation (${plural(promoted, "promotion")} in ${plural(compared, "comparison")})`;
   }

@@ -83,6 +83,7 @@ export function toolTreeSearchDirs(toolTree: string): string[] {
           (entry) =>
             entry.isDirectory() &&
             entry.name !== "node_modules" &&
+            entry.name !== "__pycache__" &&
             !(depth === 0 && entry.name === TOOL_HOST_DIR),
         )
         .map((entry) => join(dir, entry.name));

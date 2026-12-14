@@ -142,15 +142,18 @@ describe("the no-quote wall", () => {
     put(join(store, "judged", "pi-hd", "soc__t1.json"), {
       arm: "pi-hd",
       task: "soc/t1",
+      label: "pi-hd__soc__t1",
       harness: "hd",
       runtime: "pi-durable",
       points: 20,
       total: 50,
       cut: [],
+      build: { of: "buffer-a", usd: 0 },
     });
     put(join(store, "judged", "base-pi-hd", "soc__t1.json"), {
       arm: "base-pi-hd",
       task: "soc/t1",
+      label: "base-pi-hd__soc__t1",
       harness: "",
       runtime: "pi-durable",
       points: 45,
@@ -158,6 +161,10 @@ describe("the no-quote wall", () => {
       cut: [],
       build: { of: "base", usd: 0 },
     });
+    put(join(store, "trees", "pi-hd", "export.json"), { harness: "hd", mode: "pi", campaign: "buffer-a" });
+    put(join(store, "trees", "pi-hd.build.json"), { of: "buffer-a", usd: 0 });
+    put(join(store, "trees", "base-pi-hd", "export.json"), { harness: "", mode: "pi", campaign: null });
+    put(join(store, "trees", "base-pi-hd.build.json"), { of: "base", usd: 0 });
     put(join(store, "dataset", "soc", "t1", "eval_result", "eval_pi-hd__soc__t1", "judge_judge.json"), {
       rubrics: [{ index: 0, weight: 10, result: { passed: false, criteria_passed: 1, criteria_count: 3 } }],
     });
@@ -172,7 +179,27 @@ describe("the no-quote wall", () => {
     writeFileSync(join(campDir, "states", "hd", ".toolchain", "bin", "helper-tool"), "#!/bin/sh\n");
 
     const [first, second] = SECRETS.map((secret) => {
-      const events = wriCampaign(secret);
+      const events = [
+        ...wriCampaign(secret),
+        {
+          at: "2026-01-01T00:05:00Z",
+          kind: "comparison.started" as const,
+          data: { session: "c-starter", old: "hd", fresh: "hbase", starter: "hbase", tasks: ["t1"] },
+        },
+        {
+          at: "2026-01-01T00:06:00Z",
+          kind: "comparison.reported" as const,
+          data: {
+            session: "c-starter",
+            old: "hd",
+            fresh: "hbase",
+            starter: "hbase",
+            reading: "no-step",
+            scored: { differences: Array.from({ length: 8 }, () => -1000) },
+            level: 0.02,
+          },
+        },
+      ];
       const ready = domainReadinessOf({
         campaign: "buffer-a",
         log: join(campDir, "log.jsonl"),

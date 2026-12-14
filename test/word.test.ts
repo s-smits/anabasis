@@ -221,6 +221,16 @@ describe("an operator's word", () => {
       "--ablation (4 comparisons, 1 promotion)",
     );
 
+    const resetToStarter = [
+      event("campaign.opened", { starter: "s" }),
+      ...comp(1, "step", "s", "h1"),
+      event("harness.promoted", { harness: "h1", from: "s" }, 1600),
+      ...comp(2, "no-step", "h1", "s", confirmed),
+      ...comp(3, "step", "h1", "s"),
+      event("harness.promoted", { harness: "s", from: "h1" }, 3600),
+    ];
+    expect(ablationPause(resetToStarter)).toBeNull();
+
     const pausedWord = word(
       { word: PAUSE, why: "--ablation (4 comparisons, 0 promotions)", after: ABLATION_AFTER },
       5000,

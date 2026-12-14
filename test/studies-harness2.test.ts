@@ -691,9 +691,13 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       const logs = argv[argv.indexOf("--logs") + 1] ?? "";
       return {
         argv,
-        result: parseJsonAs<{ ending: string; tools: string[]; prompt: string }>(
-          readFileSync(join(logs, RESULT_FILE), "utf8"),
-        ),
+        result: parseJsonAs<{
+          ending: string;
+          sandboxed: boolean;
+          network: boolean;
+          tools: string[];
+          prompt: string;
+        }>(readFileSync(join(logs, RESULT_FILE), "utf8")),
       };
     };
     const cleanTree = await stageCampaign(
@@ -715,6 +719,8 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(staged).not.toBe(join(cleanTree, "harness"));
       expect(existsSync(join(staged, "agent", "BUILT_AGENTS.md"))).toBe(true);
       expect(result.ending).toBe("dry-run");
+      expect(result.sandboxed).toBe(true);
+      expect(result.network).toBe(true);
       expect(result.tools).toStrictEqual(["bash", "submit"]);
       for (const piece of [
         "<addendum>",

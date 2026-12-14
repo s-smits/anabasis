@@ -298,7 +298,6 @@ async function solve(ask: Asked) {
     repoRoot: REPO_ROOT,
     otherTrees: ask.denyRoots,
     readAllowRoots: [realHarness],
-    network: false,
   };
   const opaqueSandboxRoot = ask.sandbox ? mkdtempSync(join(tmpdir(), "ana-sb-")) : null;
   const cleanupSandbox = (): void => {
@@ -317,9 +316,11 @@ async function solve(ask: Asked) {
   if (ask.dryRun) {
     try {
       let found: string;
+      let network = true;
       if (ask.sandbox) {
         const dirs = sandboxDirs();
         const base = await sandboxBase(dirs, sandboxPolicy, "pi-solve");
+        network = base.network;
         found = await resolvedSandboxed(
           { base, dirs, toolTree: harness.toolTree, limits: LIMITS, clock },
           visiblePrograms,
@@ -342,6 +343,7 @@ async function solve(ask: Asked) {
         model: named,
         effort: ask.effort,
         sandboxed: ask.sandbox,
+        network,
         tools,
         prompt,
         found,

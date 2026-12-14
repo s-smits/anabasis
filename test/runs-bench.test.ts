@@ -1,8 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { treeContent } from "../src/meta/digest.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { hashJsonValue } from "../src/meta/stable-json.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import {
   BARE_HARNESS_DIGEST,
@@ -144,6 +146,12 @@ describe("runs bench", () => {
       ),
     ).toEqual([0, 0, 0, 0, 0, 1, 1, 2]);
     expect(steps.every((step) => !step.includes("--solver"))).toBe(true);
+    const withTasks = text(planOf({ tasks: ["g/task1", "g/task2"] }));
+    expect(withTasks[5]).toContain("ANA_TASKS=");
+    expect(withTasks[5]).toContain("g/task1,g/task2");
+    expect(withTasks[5]).not.toContain("--tasks");
+    expect(withTasks[6]).toContain("ANA_TASKS=");
+    expect(withTasks[6]).not.toContain("--tasks");
   });
 
   test("native pi supports starter fallback and refuses unknown baseline names", async () => {
@@ -474,6 +482,23 @@ describe("runs bench", () => {
       ].join("\n"),
     );
     expect(parseRolloutLog(join(dir, "dataset"), "stat/task1", "arm__stat__task1").ran).toBe(false);
+    writeFileSync(
+      join(logDir, "hevo_stat_task1_killed__stat__task1_20261214_120500.log"),
+      "[12:05:00] run stat/task1 (killed__stat__task1) attempt 1 -> /tmp/traj.jsonl\n",
+    );
+    expect(parseRolloutLog(join(dir, "dataset"), "stat/task1", "killed__stat__task1").costValid).toBe(false);
+
+    const extTree = join(dir, "external-tree");
+    mkdirSync(join(extTree, "harness", "agent"), { recursive: true });
+    writeFileSync(join(extTree, "harness", "agent", "tools-spec.json"), '{"presets":["bash"],"tools":[]}\n');
+    const extDigest = hashJsonValue(treeContent(join(extTree, "harness")));
+    writeFileSync(
+      join(extTree, "export.json"),
+      JSON.stringify({ harness: DIGEST, mode: "pi", exportDigest: extDigest }),
+    );
+    expect(verifyLocalExport(dir, "ext-arm", DIGEST, extDigest).ok).toBe(false);
+    expect(verifyLocalExport(dir, "ext-arm", DIGEST, extDigest, extTree)).toEqual({ ok: true, reason: null });
+    expect(verifyLocalExport(dir, "ext-arm", DIGEST, "e".repeat(64), extTree).ok).toBe(false);
 
     const baseTree = join(dir, "trees", "base-pi-cand");
     mkdirSync(join(baseTree, "harness", ".toolchain", "bin"), { recursive: true });
@@ -519,5 +544,16 @@ describe("runs bench", () => {
     writeFileSync(join(dir, "scored", "pi-cand.txt"), "all 1 tasks\n");
     expect(completedBenchPairs(dir)).toEqual([]);
     expect(probeStore(dir).completedPairs).toEqual([{ label: "pi-cand", baseline: "base-pi-cand" }]);
+
+    const evalDir = join(dir, "dataset", "stat", "task1", "eval_result", "eval_pi-cand__stat__task1");
+    mkdirSync(evalDir, { recursive: true });
+    writeFileSync(
+      join(evalDir, "claude-opus-5-5_judge.json.meta.json"),
+      JSON.stringify({ judgeEffort: "low", rubricHash: "a".repeat(64) }),
+    );
+    const tamperedSnap = readJudgedStoreSnapshot(dir);
+    const tamperedFaults = tamperedSnap.records.find((r) => r.arm === "pi-cand")?.provenanceFaults ?? [];
+    expect(tamperedFaults).toContain("judge meta judgeEffort mismatch");
+    expect(tamperedFaults).toContain("judge meta rubricHash mismatch");
   });
 });

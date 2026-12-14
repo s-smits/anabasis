@@ -25,6 +25,7 @@ import {
   conditionOf,
   criteriaFromRubrics,
   criteriaOfDetails,
+  DEFAULT_JUDGE_EFFORT,
   DEFAULT_PAIR_CAP_USD,
   expectedBenchCondition,
   formatCriteria,
@@ -235,10 +236,13 @@ function verifyJudgeMeta(store: string, rec: { task: string; label: string; raw:
   const meta = readJsonRecordContained(store, metaFile);
   if (meta === null) return ["corrupt judge provenance metadata"];
   const faults: string[] = [];
-  for (const key of ["rubricHash", "judgeHash", "outputHash", "judgeEffort"] as const) {
-    if (meta[key] !== undefined && rec.raw[key] !== undefined && meta[key] !== rec.raw[key]) {
+  for (const key of ["rubricHash", "judgeHash", "outputHash"] as const) {
+    if (meta[key] !== undefined && meta[key] !== rec.raw[key]) {
       faults.push(`judge meta ${key} mismatch`);
     }
+  }
+  if (meta.judgeEffort !== undefined && meta.judgeEffort !== (rec.raw.judgeEffort ?? DEFAULT_JUDGE_EFFORT)) {
+    faults.push("judge meta judgeEffort mismatch");
   }
   if ("cut" in meta && hashJsonValue(meta.cut ?? null) !== hashJsonValue(rec.raw.cut ?? null)) {
     faults.push("judge meta cut mismatch");
@@ -275,12 +279,8 @@ function lockFaultsFor(
   return [
     ...(lk.harness !== rec.harness ? ["lock harness mismatch"] : []),
     ...(lk.runtime !== rec.runtime ? ["lock runtime mismatch"] : []),
-    ...(lk.judgeHash !== undefined && rec.judgeHash !== null && lk.judgeHash !== rec.judgeHash
-      ? ["lock judgeHash mismatch"]
-      : []),
-    ...(lk.rubrics?.[rec.task] !== undefined &&
-    rec.rubricHash !== null &&
-    lk.rubrics[rec.task] !== rec.rubricHash
+    ...(lk.judgeHash !== undefined && lk.judgeHash !== rec.judgeHash ? ["lock judgeHash mismatch"] : []),
+    ...(lk.rubrics?.[rec.task] !== undefined && lk.rubrics[rec.task] !== rec.rubricHash
       ? ["lock rubricHash mismatch"]
       : []),
   ];
@@ -540,7 +540,13 @@ export function armFaults(
     } else if (strict && !baselineProvenanceOk(first, lockState.lock !== null, leadHarness)) {
       faults.push(`${role} invalid baseline provenance`);
     }
-    const exp = verifyLocalExport(store, arm, first.harness, lockState.lock?.exportDigest);
+    const exp = verifyLocalExport(
+      store,
+      arm,
+      first.harness,
+      lockState.lock?.exportDigest,
+      lockState.lock?.tree,
+    );
     if (!exp.ok) faults.push(`${role} export (${exp.reason ?? "invalid"})`);
   }
   return faults;

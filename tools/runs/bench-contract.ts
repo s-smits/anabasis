@@ -6,7 +6,7 @@ import { sha256, treeContent } from "#src/meta/digest.ts";
 import { lstatSync, readdirSync, readFileSync, replaceFile, withFileLock } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
-import { join } from "#src/meta/path.ts";
+import { dirname, join } from "#src/meta/path.ts";
 import {
   assertContainedNoSymlink,
   hasEscapingSymlinkInTree,
@@ -31,6 +31,7 @@ export interface ConditionLock {
   readonly maxUsd?: number | undefined;
   readonly peer?: string | undefined;
   readonly exportDigest?: string | undefined;
+  readonly tree?: string | undefined;
   readonly judgeHash?: string | undefined;
   readonly rubrics?: Readonly<Record<string, string>> | undefined;
 }
@@ -55,7 +56,7 @@ export const BASELINE_PREFIXES = ["base-", "starter-"] as const;
 export const CANONICAL_HARNESS_DIGEST = /^[0-9a-f]{64}$/u;
 export const NATIVE_RUNTIME = /^pi-durable(?:$| \(|, )/u;
 const DEFAULT_BENCH_SOLVER = { model: "claude/claude-opus-5-5", effort: "high" } as const;
-const DEFAULT_JUDGE_EFFORT = "medium";
+export const DEFAULT_JUDGE_EFFORT = "medium";
 export const DEFAULT_PAIR_CAP_USD = 250;
 export const JUDGE_DETAILS_FILE = "claude-opus-5-5_judge.json";
 export const CONDITION_LOCK_FILE = ".condition.json";
@@ -85,6 +86,7 @@ const SEALED_FILE = "sealed-professions.json";
 const BLIND_DERIVATIVE_RE = /^(.+?)(?:-c\d+)?-j\d+$/u;
 const TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/task\d+$/u;
 const FLOAT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/u;
+const DISPATCH_LINE_RE = /^\[[\d:]+\] run .+ attempt \d+ -> /gmu;
 const ATTEMPT_LINE_RE =
   /^\[(\d\d):(\d\d):(\d\d)\] attempt \d+: rc=-?\d+ result=(\S*) turns=\d+ tools=\d+ cost_usd=(\S+)/gmu;
 const FAILED_REASON_PREFIXES = [
@@ -303,6 +305,8 @@ export function parseRolloutLog(store: string, task: string, label: string): Rol
       else usd += val;
       parsed.push({ clock: match.slice(1, 4).map(Number), result: match[4] ?? "" });
     }
+    const dispatches = [...text.matchAll(DISPATCH_LINE_RE)].length;
+    if (dispatches > parsed.length) costValid = false;
     lastAttempts = parsed;
     lastText = text;
   }
@@ -469,6 +473,7 @@ export function readConditionLock(
       maxUsd: isNumber(raw.maxUsd) ? raw.maxUsd : undefined,
       peer: isString(raw.peer) ? raw.peer : undefined,
       exportDigest: isString(raw.exportDigest) ? raw.exportDigest : undefined,
+      tree: isString(raw.tree) ? raw.tree : undefined,
       judgeHash: isString(raw.judgeHash) ? raw.judgeHash : undefined,
       rubrics,
     },
@@ -494,6 +499,7 @@ export function writeConditionLock(store: string, arm: string, next: ConditionLo
         "judgeEffort",
         "cap",
         "exportDigest",
+        "tree",
         "judgeHash",
       ];
       const mismatch = fields.find((k) => prev[k] !== next[k]);
@@ -527,14 +533,20 @@ export function verifyLocalExport(
   arm: string,
   expectedHarness: string,
   expectedExportDigest?: string,
+  lockedTree?: string,
 ): { readonly ok: boolean; readonly reason: string | null } {
-  const treeDir = join(store, "trees", arm);
+  const defaultTree = join(store, "trees", arm);
+  const usingLocked =
+    lstatSync(defaultTree, { throwIfNoEntry: false }) === undefined && lockedTree !== undefined;
+  const treeDir = usingLocked ? lockedTree : defaultTree;
   if (lstatSync(treeDir, { throwIfNoEntry: false }) === undefined) {
     return expectedExportDigest === undefined
       ? { ok: true, reason: null }
       : { ok: false, reason: "missing local tree for locked exportDigest" };
   }
-  if (!isContainedRealDir(store, treeDir)) return { ok: false, reason: "tree dir is symlink/escaping" };
+  if (!isContainedRealDir(usingLocked ? dirname(treeDir) : store, treeDir)) {
+    return { ok: false, reason: "tree dir is symlink/escaping" };
+  }
   if (hasEscapingSymlinkInTree(treeDir))
     return { ok: false, reason: "escaping symlink inside exported tree" };
   const meta = readJsonRecordContained(treeDir, join(treeDir, "export.json"));
@@ -556,6 +568,7 @@ export function verifyLocalExport(
   if (wantDigest !== undefined) {
     const treesDir = join(store, "trees");
     const isSyncedPartial =
+      !usingLocked &&
       isContainedRegularFile(treesDir, join(treesDir, SYNCED_PROGRAMS_ONLY_MARKER)) &&
       !isContainedRealDir(treeDir, join(harnessDir, "agent"));
     if (!isSyncedPartial) {

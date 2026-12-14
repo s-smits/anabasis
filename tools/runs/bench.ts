@@ -1,7 +1,9 @@
+import { namesOf } from "#src/campaign/names.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { UNAME_PLACES } from "#src/harness/place.ts";
-import { effectiveEndedOf } from "#src/kernel/reports.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { effectiveEndedOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { existsSync, mkdirSync, replaceFile } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
@@ -205,10 +207,10 @@ export function stepsOf(plan: Plan): Step[] {
   const exec = runnerExec(runner, plan.runnerTree, plan.runnerBun);
   const solveFlags = plan.solveFlags ?? "";
   const capFlags = ` --max-usd ${quoted(String(plan.maxUsd ?? DEFAULT_PAIR_CAP_USD))}`;
-  const taskFlags =
-    plan.tasks === undefined || plan.tasks.length === 0 ? "" : ` --tasks ${quoted(plan.tasks.join(","))}`;
-  const reference = `${sitting} run ${quoted(login)} ${quoted(label)} --arm ${quoted(`pi:${run}`)} --harness ${quoted(plan.harness)}${solveFlags}${plan.judged}${capFlags}${taskFlags} --peer ${quoted(baselineLabel)}`;
-  const bare = `${sitting} run ${quoted(login)} ${quoted(baselineLabel)} --arm ${quoted(`pi:${baseline}`)}${solveFlags}${plan.judged}${capFlags}${taskFlags} --peer ${quoted(label)}`;
+  const taskEnv =
+    plan.tasks === undefined || plan.tasks.length === 0 ? "" : `ANA_TASKS=${quoted(plan.tasks.join(","))} `;
+  const reference = `${taskEnv}${sitting} run ${quoted(login)} ${quoted(label)} --arm ${quoted(`pi:${run}`)} --harness ${quoted(plan.harness)}${solveFlags}${plan.judged}${capFlags} --peer ${quoted(baselineLabel)}`;
+  const bare = `${taskEnv}${sitting} run ${quoted(login)} ${quoted(baselineLabel)} --arm ${quoted(`pi:${baseline}`)}${solveFlags}${plan.judged}${capFlags} --peer ${quoted(label)}`;
   const idle = `out=$(${sitting} status) && [ "$(printf '%s\\n' "$out" | head -n 1)" = idle ]`;
   const waitIdle = `while out=$(${sitting} status) || exit $?; [ "$(printf '%s\\n' "$out" | head -n 1)" != idle ]; do sleep 300; done`;
   const rolled = `${plan.store}/${quoted(`rolled-${label}.log`)}`;
@@ -473,6 +475,15 @@ async function readCampaignForBench(run: string): Promise<Run> {
   }
 }
 
+function resolveBenchHarness(events: readonly LogEvent[], raw: string): string {
+  const ablation = raw.startsWith(PROGRAMS_OF);
+  const target = ablation ? raw.slice(PROGRAMS_OF.length) : raw;
+  const built = target === "latest" ? latestBuilt(events) : target === "promoted" ? promoted(events) : null;
+  const lettered = [...namesOf(events)].flatMap(([digest, letter]) => (letter === target ? [digest] : []));
+  const resolved = built ?? (lettered.length === 1 ? (lettered[0] ?? target) : target);
+  return ablation ? `${PROGRAMS_OF}${resolved}` : resolved;
+}
+
 export const defaultBenchLabel = (harness: string): string =>
   isFullHarness(harness) ? `pi-${shortOf(harness).replace(PROGRAMS_OF, "programs-")}` : "";
 
@@ -548,8 +559,11 @@ async function planOf(
       );
     }
   }
-  const harness = values.harness ?? eligibility.retained.at(-1) ?? null;
-  if (harness === null) throw new Error(`${run} has no retained promotion: there is nothing to read outside`);
+  const rawHarness = values.harness ?? eligibility.retained.at(-1) ?? null;
+  if (rawHarness === null) {
+    throw new Error(`${run} has no retained promotion: there is nothing to read outside`);
+  }
+  const harness = resolveBenchHarness(events, rawHarness);
   const solver = openingOf(events)?.solver ?? null;
   const nonClaudeSolver = solver !== null && !solver.model.startsWith("claude/");
   const solveFlags =

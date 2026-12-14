@@ -521,6 +521,49 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       proxy.stop();
       upstream.stop(true).catch(() => undefined);
     }
+
+    let burstCalls = 0;
+    const slowUpstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        burstCalls += 1;
+        await Bun.sleep(15);
+        const body = req.url.includes("nocost") ? { ok: true } : { ok: true, usage: { total_cost_usd: 1 } };
+        return Response.json(body);
+      },
+    });
+    let burstSpent = 0;
+    const burstProxy = startJudgeBudgetProxy(`http://127.0.0.1:${String(slowUpstream.port)}`, {
+      remaining: () => 0.5 - burstSpent,
+      onSpend: (usd) => {
+        burstSpent += usd;
+      },
+    });
+    const noCostProxy = startJudgeBudgetProxy(`http://127.0.0.1:${String(slowUpstream.port)}`, {
+      remaining: () => 10,
+      onSpend: () => undefined,
+    });
+    try {
+      const burst = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          fetch(`${burstProxy.url}/v1/messages`, { method: "POST", body: "{}" }),
+        ),
+      );
+      expect(burst.filter((r) => r.status === 200)).toHaveLength(1);
+      expect(burst.filter((r) => r.status === 402)).toHaveLength(7);
+      expect(burstCalls).toBe(1);
+      const u1 = await fetch(`${noCostProxy.url}/v1/messages?nocost=1`, { method: "POST", body: "{}" });
+      expect(u1.status).toBe(200);
+      expect(noCostProxy.unknownCost()).toBe(true);
+      const u2 = await fetch(`${noCostProxy.url}/v1/messages?nocost=1`, { method: "POST", body: "{}" });
+      expect(u2.status).toBe(402);
+      expect(noCostProxy.capped()).toBe(true);
+    } finally {
+      burstProxy.stop();
+      noCostProxy.stop();
+      slowUpstream.stop(true).catch(() => undefined);
+    }
     const provOut = join(root, "prov-out");
     const scoreScript = join(import.meta.dir, "..", "studies", "harness2", "score.ts");
     const built = runSync([

@@ -852,6 +852,25 @@ writeFileSync(join(logs, ${JSON.stringify(RESULT_FILE)}), JSON.stringify({ endin
     const origDigest = isRecord(origExport) && isString(origExport.harness) ? origExport.harness : "";
     expect(origDigest).not.toBe("");
     expect(decodeOutput(derivedDry.stdout)).not.toContain(origDigest);
+
+    writeFileSync(join(candTree, "harness", "agent", "BUILT_AGENTS.md"), "# tampered\n");
+    const tamperedRun = compare(
+      "run",
+      "--out",
+      piOut,
+      "--id",
+      "pi-c1",
+      "--jb",
+      piJb,
+      "--api-base",
+      "http://127.0.0.1:9/v1",
+      "--dry-run",
+    );
+    expect(tamperedRun.exitCode).not.toBe(0);
+    const tamperedErr = decodeOutput(tamperedRun.stderr);
+    expect(tamperedErr).toContain("exportDigest mismatch");
+    expect(tamperedErr).not.toContain(candTree);
+    expect(tamperedErr).not.toContain("/cand");
   }, 120_000);
 
   it("enforces terms.sha256 tamper checks, hides shell lines while blinded, gates --unblind on completion, and withholds blind sides from agreeLines", () => {

@@ -17,7 +17,7 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
+import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import {
   assertContainedNoSymlink,
   isContainedRealDir,
@@ -420,11 +420,47 @@ function crossSideLines(options: {
   return out;
 }
 
+function treeSecretTokens(resolved: string): string[] {
+  const meta = join(resolved, "export.json");
+  if (!existsSync(meta)) return [];
+  try {
+    const parsed = capturedJsonParse(readFileSync(meta, "utf8"));
+    if (!isRecord(parsed)) return [];
+    const tokens: string[] = [];
+    for (const key of ["harness", "portableHarness", "campaign"] as const) {
+      const value = parsed[key];
+      if (!isString(value) || value.length < 3) continue;
+      tokens.push(value);
+      if (value.length >= 8) tokens.push(value.slice(0, 8));
+    }
+    return tokens;
+  } catch {
+    return [];
+  }
+}
+
+function secretsOfArms(arms: Iterable<string>): string[] {
+  const out = new Set<string>();
+  const add = (value: string): void => {
+    if (value.length >= 3) out.add(value);
+  };
+  for (const arm of arms) {
+    add(arm);
+    add(arm.replace(/^(?:pi:tree:|pi:|tree:|again:)/u, ""));
+    const tree = treePathOf(arm);
+    if (tree === undefined) continue;
+    const resolved = resolve(tree);
+    for (const token of [tree, resolved, basename(resolved), ...treeSecretTokens(resolved)]) add(token);
+  }
+  return [...out];
+}
+
 export function readLines(out: string, id: string, { unblind }: { readonly unblind: boolean }): string[] {
   const terms = termsIn(out, id);
   const arms = armsIn(out, id);
   const blind = terms.confirm === true && !unblind;
-  const secrets = blind ? [...arms.values()] : [];
+  const secrets = blind ? secretsOfArms(arms.values()) : [];
+  let blindFailure: string;
   try {
     const named = (tag: string): string => (unblind ? (arms.get(tag) ?? tag) : tag);
     const dataset = join(out, "dataset");
@@ -498,9 +534,10 @@ export function readLines(out: string, id: string, { unblind }: { readonly unbli
     lines.push(...crossSideLines({ tags, of, named, graded, blind }));
     return lines;
   } catch (error) {
-    if (secrets.length > 0) throw new Error(redactBlindText(errorMessage(error), secrets), { cause: error });
-    throw error;
+    if (secrets.length > 0) blindFailure = redactBlindText(errorMessage(error), secrets);
+    else throw error;
   }
+  throw new Error(blindFailure);
 }
 
 export function splitRubrics(dataset: string, a: string, b: string): Map<string, number[]> {
@@ -694,7 +731,7 @@ async function runTerms(values: Options): Promise<void> {
   const arms = armsIn(out, terms.id);
   const control = {
     allowBlindSide: true,
-    blindSecrets: terms.confirm === true ? [...arms.values()] : [],
+    blindSecrets: terms.confirm === true ? secretsOfArms(arms.values()) : [],
     budgetArms: terms.sides,
     budgetTasks: terms.tasks,
   };
@@ -773,10 +810,16 @@ async function rejudge(values: Options): Promise<void> {
   if (values.yes !== true) throw new Error("judging again is paid; --yes is the operator's word");
   const base = paidWith(values);
   const cap = capName(values);
+  const hasCap = isString(values["max-usd"]) && values["max-usd"] !== "";
+  const control = {
+    budgetArms: [...new Set(jobs.map((job) => againOf(job.label, job.time, cap)))],
+    budgetTasks: tasks,
+  };
   for (const { label, task, time } of inHashOrder(
     jobs,
     (job) => `${salt}\n${job.label}\n${job.task}\n${String(job.time)}`,
   )) {
+    if (hasCap && runtimeProcess.exitCode !== undefined && runtimeProcess.exitCode !== 0) break;
     const rubrics = prepareAgain({
       out,
       jb,
@@ -786,14 +829,17 @@ async function rejudge(values: Options): Promise<void> {
       indexes: split?.get(task) ?? null,
       ...keyIfDefined("cap", cap),
     });
-    await score({
-      ...base,
-      arm: `again:${label}`,
-      name: againOf(label, time, cap),
-      tasks: task,
-      rubrics,
-      ...keyIfDefined("cap", cap),
-    });
+    await score(
+      {
+        ...base,
+        arm: `again:${label}`,
+        name: againOf(label, time, cap),
+        tasks: task,
+        rubrics,
+        ...keyIfDefined("cap", cap),
+      },
+      control,
+    );
   }
 }
 

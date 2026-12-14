@@ -46,6 +46,7 @@ import {
   JOBBENCH_TASKS,
   parseRolloutLog,
   readBlindRegistry,
+  readConditionLock,
   readJudgedStore,
   redactBlindText,
   validateArmName,
@@ -573,7 +574,11 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
   const sourceRubrics = how.rubrics ?? join(jb, "dataset", "main", task, "RUBRICS.json");
   const rubric = snapshotRubric(judged, task, sourceRubrics);
   const log = parseRolloutLog(store, task, label);
-  const traj = join(store, task, "model_traj", label);
+  const ownTraj = join(store, task, "model_traj", label);
+  const traj =
+    !existsSync(ownTraj) && arm.harness.startsWith("again:")
+      ? join(store, task, "model_traj", `${arm.harness.slice("again:".length)}__${keyOf(task)}`)
+      : ownTraj;
   const traces = existsSync(traj)
     ? readdirSync(traj).map((name) => readFileSync(join(traj, name), "utf8").toLowerCase())
     : [];
@@ -836,6 +841,21 @@ function piSolveOf(values: Values, config: RunnerConfig, pi: boolean): PiSolve |
   };
 }
 
+function inheritedPiSolve(out: string, harness: string, config: RunnerConfig): PiSolve | undefined {
+  if (!harness.startsWith("again:")) return undefined;
+  const lock = readConditionLock(out, harness.slice("again:".length)).lock;
+  if (lock?.mode !== "pi") return undefined;
+  const defaultSolver = `claude/${config.model}`;
+  const solver = lock.solver ?? defaultSolver;
+  const effort = lock.effort ?? config.effort;
+  return {
+    solver,
+    effort,
+    custom: solver !== defaultSolver || effort !== config.effort,
+    externalWebSearch: lock.externalWebSearch === true,
+  };
+}
+
 export async function score(values: Values, control: ScoreControl = {}): Promise<void> {
   const run = async (): Promise<void> => {
     const { jb, out, cap, judgeModel, effort, pi, maxUsd, peer } = validatedScoreFlags(
@@ -851,9 +871,9 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       }
     }
     const [store, config] = [join(out, "dataset"), pilotConfig(jb)];
-    const solve = piSolveOf(values, config, pi);
     const denyRoots = [out, jb];
     const arm = await armOf(values, out);
+    const solve = piSolveOf(values, config, pi) ?? inheritedPiSolve(out, arm.harness, config);
     const tasks = tasksOf(values.tasks, JOBBENCH_TASKS);
     const python = join(jb, ".venv", "bin", "python");
     for (const need of [python, join(jb, "eval", "judge.py")]) {
@@ -886,7 +906,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       arm: arm.name,
       harness: arm.harness,
       portableHarness: arm.portableHarness,
-      mode: pi ? "pi" : "claude",
+      mode: solve !== undefined ? "pi" : "claude",
       runtime,
       solver: solve?.solver,
       effort: solve?.effort,
@@ -961,7 +981,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       tasks: [...new Set([...tasks, ...(control.budgetTasks ?? [])])],
       maxUsd,
     });
-    const agent = solve === undefined ? undefined : piAgent(config, solve, denyRoots);
+    const agent = !pi || solve === undefined ? undefined : piAgent(config, solve, denyRoots);
     const ctx: ScoreContext = {
       jb,
       store,

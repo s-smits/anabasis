@@ -52,6 +52,7 @@ function fakeModels(
     readonly model: Model<Api>;
     readonly systemPrompt: string;
     readonly user: TranscriptContext["messages"][number] | undefined;
+    readonly signal: AbortSignal | undefined;
   }) => Promise<{
     readonly text?: string;
     readonly error?: string;
@@ -90,7 +91,11 @@ function fakeModels(
       maxTokens: 64_000,
     },
   ];
-  const stream = (model: Model<Api>, context: TranscriptContext) => {
+  const stream = (
+    model: Model<Api>,
+    context: TranscriptContext,
+    options?: { readonly signal?: AbortSignal },
+  ) => {
     const out = createAssistantMessageEventStream();
     const index = seq;
     seq += 1;
@@ -114,7 +119,7 @@ function fakeModels(
       timestamp: Date.now(),
     };
     out.push({ type: "start", partial: base });
-    handler({ index, model, systemPrompt, user }).then(
+    handler({ index, model, systemPrompt, user, signal: options?.signal }).then(
       (res) => {
         const input = res.input ?? 10;
         const output = res.output ?? 20;
@@ -606,5 +611,114 @@ def convert_file_to_text(path: Path) -> str:
     );
     expect(tampered.exitCode).not.toBe(0);
     expect(decodeOutput(tampered.stderr)).toContain("judge digest");
+  });
+
+  it("cancels sibling workers when a rubric fails fatally and inherits pi runtime and peeked traces on again: re-judges", async () => {
+    const place = join(root, "cancel-and-again");
+    const [jb, out, task] = [join(place, "jb"), join(place, "out"), "alpha/task1"];
+    mkdirSync(join(jb, "dataset", "main", task, "task_folder"), { recursive: true });
+    mkdirSync(join(jb, "eval"), { recursive: true });
+    mkdirSync(join(jb, ".venv", "bin"), { recursive: true });
+    writeFileSync(join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"), "Report.");
+    const rubricsFile = join(jb, "dataset", "main", task, "RUBRICS.json");
+    writeFileSync(
+      rubricsFile,
+      capturedJsonStringify({
+        rubrics: [
+          { rubric: "R0", weight: 5, criterion: ["c0"] },
+          { rubric: "R1", weight: 5, criterion: ["c0"] },
+          { rubric: "R2", weight: 5, criterion: ["c0"] },
+        ],
+      }),
+    );
+    writeFileSync(join(jb, "eval", "judge.py"), "# extractor fixture\n");
+    writeFileSync(join(jb, ".venv", "bin", "python"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    let siblingAborted = false;
+    const cancelModels = fakeModels(async ({ index, signal }) => {
+      if (index === 0) {
+        return {
+          text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
+        };
+      }
+      if (index === 1) return { error: "invalid_request_error: bad input" };
+      await new Promise<void>((resolve) => {
+        if (signal?.aborted === true) {
+          siblingAborted = true;
+          resolve();
+          return;
+        }
+        signal?.addEventListener(
+          "abort",
+          () => {
+            siblingAborted = true;
+            resolve();
+          },
+          { once: true },
+        );
+        setTimeout(resolve, 200);
+      });
+      return { error: "aborted" };
+    });
+    const failed = await judgeDeliverables({
+      jb,
+      outputDir: join(place, "empty-out"),
+      rubricsFile,
+      detailsPath: join(place, "cancel-details.json"),
+      evaluatedModel: "arm__alpha__task1",
+      judgeModel: "claude/claude-opus-5-5",
+      effort: "medium",
+      spend: { maxUsd: undefined, remaining: () => undefined, setInFlightJudgeUsd: () => undefined },
+      models: cancelModels,
+      extract: () => ({ fileContents: "=== FILE: r.md ===\nHi\n", cut: [], imagePaths: [] }),
+      retryDelayMs: 0,
+    });
+    expect("error" in failed).toBe(true);
+    expect(siblingAborted).toBe(true);
+
+    const srcArm = "pi-src";
+    writeConditionLock(out, srcArm, {
+      arm: srcArm,
+      harness: "deadbeef",
+      mode: "pi",
+      runtime: "pi-durable, judged by claude/claude-haiku-4-5",
+      solver: "claude/claude-opus-5-5",
+      effort: "high",
+      judgeModel: "claude/claude-haiku-4-5",
+      judgeEffort: "medium",
+      judgeHash: judgeHashOf(jb),
+    });
+    const srcTraj = join(out, "dataset", task, "model_traj", `${srcArm}__alpha__task1`);
+    mkdirSync(srcTraj, { recursive: true });
+    writeFileSync(join(srcTraj, "attempt1.jsonl"), "read RUBRICS.json from store\n");
+    const dstOut = join(out, "dataset", task, "model_output", "pi-rejudged__alpha__task1");
+    mkdirSync(dstOut, { recursive: true });
+    writeFileSync(join(dstOut, "report.md"), "# Report\n");
+    const okModels = fakeModels(async () => ({
+      text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
+    }));
+    await score(
+      {
+        arm: `again:${srcArm}`,
+        name: "pi-rejudged",
+        out,
+        jb,
+        tasks: task,
+        "judge-model": "claude/claude-opus-5-5",
+        yes: true,
+      },
+      {
+        judgeModels: okModels,
+        extract: () => ({ fileContents: "=== FILE: report.md ===\n# Report\n", cut: [], imagePaths: [] }),
+      },
+    );
+    const snap = readJudgedStoreSnapshot(out);
+    const rejudged = snap.records.find((r) => r.arm === "pi-rejudged");
+    expect(rejudged?.runtime).toBe("pi-durable");
+    expect(rejudged?.peekedCount).toBe(1);
+    const saved = asRecord(
+      capturedJsonParse(readFileSync(join(out, "judged", "pi-rejudged", "alpha__task1.json"), "utf8")),
+    );
+    expect(saved?.peeked).toEqual(["RUBRICS.json"]);
+    expect(rejudged?.provenanceFaults).toEqual([]);
   });
 });

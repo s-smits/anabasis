@@ -207,9 +207,13 @@ export async function probeSandbox(
 ): Promise<string | null> {
   let folder: string | null = null;
   try {
-    folder = mkdtempSync(join(resolve(repoRoot), ".ana-sandbox-probe-"));
-    const canary = join(folder, "canary.txt");
-    writeFileSync(canary, `${SANDBOX_PROBE_MARK}\n`, { mode: 0o600 });
+    const manifest = join(resolve(repoRoot), "package.json");
+    let canary = manifest;
+    if (!existsSync(manifest)) {
+      folder = mkdtempSync(join(resolve(repoRoot), ".ana-sandbox-probe-"));
+      canary = join(folder, "canary.txt");
+      writeFileSync(canary, `${SANDBOX_PROBE_MARK}\n`, { mode: 0o600 });
+    }
     const theirs = sibling === undefined ? null : join(resolve(sibling), "package.json");
     const reads = [{ name: "repository canary", path: canary }];
     if (theirs !== null && existsSync(theirs)) {

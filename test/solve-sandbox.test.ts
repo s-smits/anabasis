@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -308,6 +309,17 @@ describe("the wall's probe", () => {
       expect(readdirSync(wall.dirs.staged)).toEqual([]);
       expect(readdirSync(wall.dirs.temp)).toEqual([]);
     });
+
+    const readonlyRepo = workRepo();
+    writeFileSync(join(readonlyRepo, "package.json"), '{\n  "name": "readonly-repo"\n}\n');
+    chmodSync(readonlyRepo, 0o555);
+    try {
+      await inSeat(readonlyRepo, [], async (wall) => {
+        expect(await probeSandbox(wall, readonlyRepo)).toBeNull();
+      });
+    } finally {
+      chmodSync(readonlyRepo, 0o755);
+    }
   }, 60_000);
 });
 

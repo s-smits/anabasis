@@ -55,6 +55,7 @@ function fakeModels(
   }) => Promise<{
     readonly text?: string;
     readonly error?: string;
+    readonly stopReason?: "stop" | "length";
     readonly input?: number;
     readonly output?: number;
     readonly cacheRead?: number;
@@ -133,9 +134,10 @@ function fakeModels(
           base.errorMessage = res.error;
           out.push({ type: "error", reason: "error", error: base });
         } else {
+          const reason = res.stopReason ?? "stop";
           base.content = [{ type: "text", text: res.text ?? "" }];
-          base.stopReason = "stop";
-          out.push({ type: "done", reason: "stop", message: base });
+          base.stopReason = reason;
+          out.push({ type: "done", reason, message: base });
         }
         out.end();
       },
@@ -248,6 +250,18 @@ def convert_file_to_text(path: Path) -> str:
     );
     expect(positional.result.passed).toBe(false);
     expect(positional.result.criteria_passed).toBe(1);
+    const mammothEscapes = parseVerdict(
+      '{"criteria_results":[{"index":0,"evidence":"Country typos fixed \\(4\\): Untied States\\. Preserved \\\\(already escaped\\\\) and \\"quoted\\"\\nline","reasoning":"ok","passed":true},{"index":1,"evidence":"\\u123 invalid unicode","reasoning":"ok","passed":true}],"overall_reasoning":"met","rubric_passed":true}',
+      spec,
+    );
+    expect(mammothEscapes.result.passed).toBe(true);
+    expect(mammothEscapes.result.criteria_results[0]?.evidence).toBe(
+      'Country typos fixed \\(4\\): Untied States\\. Preserved \\(already escaped\\) and "quoted"\nline',
+    );
+    expect(mammothEscapes.result.criteria_results[1]?.evidence).toBe("\\u123 invalid unicode");
+    expect(() =>
+      parseVerdict(`{"criteria_results":[{"index":0,"evidence":"${"x".repeat(400)}`, spec),
+    ).toThrow(/Could not extract JSON from judge response \(.*\): .*\.\.\..*/u);
     expect(rubricNeedsVision({ rubric: "Verify scatter plot clarity", criteria: [] })).toBe(true);
     expect(rubricNeedsVision({ rubric: "Verify table totals", criteria: ["Check p-value"] })).toBe(false);
     expect(() => validateJudgeModel("antigravity/gemini-4-neon")).toThrow(/antigravity does not serve/u);
@@ -292,6 +306,9 @@ def convert_file_to_text(path: Path) -> str:
         ? 0
         : (user?.content ?? []).filter((p) => p.type === "image").length;
       const tag = /R\d/u.exec(text)?.[0] ?? `call-${String(index)}`;
+      expect(text.indexOf('"evidence"')).toBeLessThan(text.indexOf('"passed"'));
+      expect(text.indexOf('"reasoning"')).toBeLessThan(text.indexOf('"passed"'));
+      expect(text.indexOf('"overall_reasoning"')).toBeLessThan(text.indexOf('"rubric_passed"'));
       imageCounts.set(tag, imgs);
       events.push(`start:${tag}`);
       await Bun.sleep(index === 0 ? 25 : 5);
@@ -388,8 +405,10 @@ def convert_file_to_text(path: Path) -> str:
       await Bun.sleep(10);
       inFlight -= 1;
       if (index === 0) return { error: "503 transient upstream error", input: 50_000, output: 0 };
+      if (index === 1)
+        return { text: '{"criteria_results":[', stopReason: "length", input: 10_000, output: 100 };
       return {
-        text: '{"criteria_results":[{"index":0,"passed":true,"reasoning":"ok","evidence":"e"}],"rubric_passed":true,"overall_reasoning":"ok"}',
+        text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
         input: 150_000,
         output: 0,
       };
@@ -417,8 +436,8 @@ def convert_file_to_text(path: Path) -> str:
     if (!("error" in capped)) throw new Error("expected cap failure");
     expect(capped.error).toContain("budget cap ($0.7) reached during judging");
     expect(maxInFlight).toBe(1);
-    expect(calls).toBe(2);
-    expect(capped.spentUsd).toBeCloseTo(0.8, 6);
+    expect(calls).toBe(3);
+    expect(capped.spentUsd).toBeCloseTo(0.842, 6);
     expect(existsSync(detailsPath)).toBe(false);
   });
 

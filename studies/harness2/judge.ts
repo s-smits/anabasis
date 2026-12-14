@@ -348,16 +348,18 @@ function buildUserContent(
     "Return your judgment as a JSON object with EXACTLY this structure (no markdown, no extra text):",
     "{",
     '  "criteria_results": [',
-    '    {"index": 0, "passed": true/false, "reasoning": "...", "evidence": "..."}',
+    '    {"index": 0, "evidence": "...", "reasoning": "...", "passed": true/false}',
     "  ],",
-    '  "rubric_passed": true/false,',
-    '  "overall_reasoning": "Summary of why the rubric passed or failed"',
+    '  "overall_reasoning": "Summary of why the rubric passed or failed",',
+    '  "rubric_passed": true/false',
     "}",
     "",
     "IMPORTANT:",
     `- criteria_results array must have exactly ${String(rubric.criteria.length)} items (one for each criterion)`,
+    "- State evidence and reasoning before setting passed, and make passed match your reasoning",
     "- rubric_passed should be true ONLY if ALL criteria passed",
-    `- Include specific evidence from the output files${visionUsed ? " and the attached images" : ""}`,
+    `- Include concise, specific evidence from the output files${visionUsed ? " and the attached images" : ""}`,
+    "- Escape any backslashes or double quotes inside JSON strings so the output parses as strict JSON",
   ].join("\n");
   if (!visionUsed) return prompt;
   return [
@@ -373,6 +375,14 @@ function buildUserContent(
   ];
 }
 
+const JSON_ESCAPE_RE = /\\(["\\/bfnrt]|u[0-9a-fA-F]{4})|\\/gu;
+
+function escapeStrayBackslashes(text: string): string {
+  return text.replace(JSON_ESCAPE_RE, (match, valid: string | undefined) =>
+    valid === undefined ? "\\\\" : match,
+  );
+}
+
 function extractJsonObject(raw: string): JsonObject {
   const trimmed = raw.trim();
   const candidates: string[] = [trimmed];
@@ -381,15 +391,20 @@ function extractJsonObject(raw: string): JsonObject {
   const first = trimmed.indexOf("{");
   const last = trimmed.lastIndexOf("}");
   if (first !== -1 && last > first) candidates.push(trimmed.slice(first, last + 1));
+  let parseError = "";
   for (const candidate of candidates) {
-    try {
-      const parsed = asRecord(capturedJsonParse(candidate));
-      if (parsed !== null) return parsed;
-    } catch {
-      continue;
+    for (const attempt of [candidate, escapeStrayBackslashes(candidate)]) {
+      try {
+        const parsed = asRecord(capturedJsonParse(attempt));
+        if (parsed !== null) return parsed;
+      } catch (error) {
+        if (attempt === candidate) parseError = errorMessage(error);
+      }
     }
   }
-  throw new Error(`Could not extract JSON from judge response: ${trimmed.slice(0, 300)}`);
+  const excerpt = trimmed.length <= 320 ? trimmed : `${trimmed.slice(0, 200)} ... ${trimmed.slice(-120)}`;
+  const cause = parseError === "" ? "" : ` (${parseError})`;
+  throw new Error(`Could not extract JSON from judge response${cause}: ${excerpt}`);
 }
 
 export function parseVerdict(raw: string, rubric: RubricSpec): RubricVerdict {
@@ -607,6 +622,9 @@ async function askOnce(options: {
         isRetryableAssistantError(reply) || isRetryableJudgeFailure(msg, reply.stopReason),
         costKnown,
       );
+    }
+    if (reply.stopReason === "length") {
+      throw new RubricAskError("judge response truncated at token limit", usd, usage, true, costKnown);
     }
     const text = reply.content
       .filter((part): part is TextContent => part.type === "text")

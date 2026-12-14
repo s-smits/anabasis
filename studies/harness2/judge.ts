@@ -48,6 +48,7 @@ export const JUDGE_EFFORTS: ReadonlyMap<string, ThinkingLevel> = new Map(
 
 const MAX_VISION_IMAGES = 8;
 const MAX_RETRIES = 3;
+const MAX_ATTEMPTS = MAX_RETRIES + 1;
 const TIMEOUT_PER_RUBRIC_MS = 240_000;
 const UNCAPPED_CONCURRENCY = 4;
 const RETRY_BASE_MS = 1000;
@@ -121,6 +122,8 @@ export type JudgeRun = {
   readonly detailsPath: string;
   readonly cut: readonly CutFile[];
   readonly usage: JudgeUsageTotals;
+  readonly retries: number;
+  readonly maxAttempts: number;
 };
 export type JudgeSpendControl = {
   readonly maxUsd: number | undefined;
@@ -641,9 +644,19 @@ interface GradeState {
   readonly verdicts: RubricVerdict[];
   readonly totals: { -readonly [K in keyof JudgeUsageTotals]: number };
   readonly cancel: AbortController;
+  retries: number;
+  maxAttempts: number;
   totalUsd: number;
   unknownCost: boolean;
   failure: string | null;
+}
+
+function withRetryHint(
+  userContent: string | (TextContent | ImageContent)[],
+  hint: string,
+): string | (TextContent | ImageContent)[] {
+  const note = `\n\nPrevious response failed validation (${hint}). Return strict valid JSON matching the exact schema.`;
+  return isString(userContent) ? `${userContent}${note}` : [...userContent, { type: "text", text: note }];
 }
 
 function failGrade(state: GradeState, message: string): void {
@@ -666,10 +679,11 @@ function recordAskUsage(state: GradeState, usd: number, usage: JudgeUsageTotals,
 
 async function gradeRubric(rubric: RubricSpec, state: GradeState): Promise<void> {
   if (state.failure !== null) return;
-  const userContent = buildUserContent(rubric, rubricNeedsVision(rubric) ? state.preparedImages : []);
+  const baseContent = buildUserContent(rubric, rubricNeedsVision(rubric) ? state.preparedImages : []);
   let lastError = "unknown judge error";
+  let retryHint: string | null = null;
   let attempts = 0;
-  for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     if (state.failure !== null) return;
     const left = state.spend.remaining();
     if (left !== undefined && left <= 0) {
@@ -678,27 +692,37 @@ async function gradeRubric(rubric: RubricSpec, state: GradeState): Promise<void>
     }
     attempts += 1;
     try {
-      const res = await askOnce(state, userContent);
+      const res = await askOnce(
+        state,
+        retryHint === null ? baseContent : withRetryHint(baseContent, retryHint),
+      );
       recordAskUsage(state, res.usd, res.usage, res.costKnown);
       if (state.failure !== null) return;
       state.verdicts.push(parseVerdict(res.text, rubric));
+      state.retries += attempts - 1;
+      state.maxAttempts = Math.max(state.maxAttempts, attempts);
       return;
     } catch (error) {
       if (error instanceof RubricAskError) {
         recordAskUsage(state, error.usd, error.usage, error.costKnown);
         if (state.failure !== null) return;
+        retryHint = null;
+      } else {
+        retryHint = errorMessage(error);
       }
       lastError = errorMessage(error);
       if (error instanceof RubricAskError && !error.retryable) break;
-      if (attempt + 1 < MAX_RETRIES && state.retryDelayMs > 0) {
+      if (attempt + 1 < MAX_ATTEMPTS && state.retryDelayMs > 0) {
         await Bun.sleep(state.retryDelayMs * (attempt + 1));
       }
     }
   }
-  failGrade(
-    state,
-    `rubric ${String(rubric.index)} failed after ${String(attempts)} attempt${attempts === 1 ? "" : "s"}: ${lastError}`,
-  );
+  const retriesUsed = Math.max(0, attempts - 1);
+  const heading =
+    retriesUsed >= MAX_RETRIES
+      ? `ERROR: COULD NOT JUDGE AFTER ${String(MAX_RETRIES)} RETRIES`
+      : "ERROR: COULD NOT JUDGE";
+  failGrade(state, `${heading} (rubric ${String(rubric.index)}: ${lastError})`);
 }
 
 export async function judgeDeliverables(
@@ -709,23 +733,28 @@ export async function judgeDeliverables(
   const rubrics = loadRubrics(options.rubricsFile);
   const spendFile = `${options.detailsPath}.spend.json`;
   const extract = options.extract ?? extractDeliverables;
+  const finished = (run: Omit<JudgeRun, "detailsPath">): JudgeRun => ({
+    ...run,
+    detailsPath: options.detailsPath,
+  });
   const existing = existingValidDetails(options.detailsPath, rubrics.length);
   if (existing !== null) {
     const cut = rubrics.length === 0 ? [] : extract(options.jb, options.outputDir, cap).cut;
-    return {
+    return finished({
       details: existing,
       usd: readSavedUsd(spendFile),
-      detailsPath: options.detailsPath,
       cut,
       usage: ZERO_USAGE,
-    };
+      retries: 0,
+      maxAttempts: 1,
+    });
   }
   if (rubrics.length === 0) {
     const details = buildDetailsReport(options.evaluatedModel, options.judgeModel, []);
     mkdirSync(dirname(options.detailsPath), { recursive: true });
     replaceFile(options.detailsPath, `${capturedJsonStringify(details, null, 2)}\n`);
     replaceFile(spendFile, `${capturedJsonStringify({ usd: 0 })}\n`);
-    return { details, usd: 0, detailsPath: options.detailsPath, cut: [], usage: ZERO_USAGE };
+    return finished({ details, usd: 0, cut: [], usage: ZERO_USAGE, retries: 0, maxAttempts: 1 });
   }
   const before = options.spend.remaining();
   if (before !== undefined && before <= 0) {
@@ -754,6 +783,8 @@ export async function judgeDeliverables(
     verdicts: [],
     totals: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 },
     cancel: new AbortController(),
+    retries: 0,
+    maxAttempts: 1,
     totalUsd: 0,
     unknownCost: false,
     failure: null,
@@ -793,13 +824,14 @@ export async function judgeDeliverables(
     mkdirSync(dirname(options.detailsPath), { recursive: true });
     replaceFile(options.detailsPath, `${capturedJsonStringify(details, null, 2)}\n`);
     replaceFile(spendFile, `${capturedJsonStringify({ usd: state.unknownCost ? null : state.totalUsd })}\n`);
-    return {
+    return finished({
       details,
       usd: state.unknownCost ? null : state.totalUsd,
-      detailsPath: options.detailsPath,
       cut: extracted.cut,
       usage: { ...state.totals },
-    };
+      retries: state.retries,
+      maxAttempts: state.maxAttempts,
+    });
   } finally {
     options.spend.setInFlightJudgeUsd(0);
     await releaseRoot(home);

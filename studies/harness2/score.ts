@@ -576,7 +576,7 @@ function runtimeFields(solve: PiSolve | undefined, judgeModel: string, effort: s
   };
 }
 
-async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
+async function judgeTask(task: string, ctx: ScoreContext): Promise<string | null> {
   const { jb, store, judged, arm, solve, how, needles, spend } = ctx;
   const label = arm.label(task);
   const output = join(store, task, OUTPUT, label);
@@ -636,7 +636,7 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
       },
       `${task}: 0/${String(total)} (${log.lastResult}, no deliverable), $${log.usd.toFixed(4)} solved`,
     );
-    return;
+    return null;
   }
   const detailsPath = join(store, task, "eval_result", `eval_${label}`, judgeDetailsFileFor(how.model));
   const got = await judgeDeliverables({
@@ -654,9 +654,10 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
   });
   if ("error" in got) {
     recordFailedJudgeUsd(judged, task, got.spentUsd, got.unknownCost);
+    const note = got.error.startsWith("ERROR:") ? got.error : `ERROR: COULD NOT JUDGE (${got.error})`;
     console.log(ctx.blinded ? `${task}: not judged ([blinded])` : `${task}: not judged (${got.error})`);
     runtimeProcess.exitCode = 1;
-    return;
+    return ctx.blinded ? `ERROR: COULD NOT JUDGE (${task})` : `${task}: ${note}`;
   }
   const outputHash = existsSync(output) ? hashJsonValue(treeContent(output)) : sha256("empty");
   const [criteriaPassed, criteriaTotal] = criteriaFromRubrics(got.details.rubrics);
@@ -670,6 +671,7 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
     peeked,
     cut: got.cut.map((item) => ({ ...item })),
     usage: { ...got.usage },
+    ...(got.retries > 0 ? { retries: got.retries, maxAttempts: got.maxAttempts } : {}),
   };
   replaceFile(`${got.detailsPath}.meta.json`, `${capturedJsonStringify(judgeMeta, null, 2)}\n`);
   const points = got.details.total_score ?? null;
@@ -697,6 +699,10 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
     },
     `${task}: ${text(points)}/${text(total)}, $${log.usd.toFixed(4)} solved${judgeUsdNote}${cacheNote}`,
   );
+  if (got.maxAttempts > 1) {
+    return `WARNING: ${task} judged after ${String(got.maxAttempts)} tries (${String(got.retries)} ${got.retries === 1 ? "retry" : "retries"})`;
+  }
+  return null;
 }
 
 function makeSpendTracker(options: {
@@ -785,6 +791,7 @@ function validatedScoreFlags(values: Values, judgeModels?: Models) {
 async function runScoreTasks(tasks: readonly string[], ctx: ScoreContext): Promise<void> {
   const { jb, store, judged, arm, spend, config, agent } = ctx;
   const attemptBudget = Number(config.budgetUsd);
+  const probes: string[] = [];
   for (const task of tasks.filter((one) => !existsSync(join(judged, `${keyOf(one)}.json`)))) {
     if (spend.maxUsd !== undefined && spend.hasUnknownCost()) {
       console.log(`${task}: unknown solver cost under --max-usd ($${String(spend.maxUsd)}); stopping`);
@@ -832,8 +839,12 @@ async function runScoreTasks(tasks: readonly string[], ctx: ScoreContext): Promi
       runtimeProcess.exitCode = 1;
       continue;
     }
-    if (!ctx.solveOnly) await judgeTask(task, ctx);
+    if (!ctx.solveOnly) {
+      const probe = await judgeTask(task, ctx);
+      if (probe !== null) probes.push(probe);
+    }
   }
+  for (const line of probes) console.log(line);
 }
 
 function piSolveOf(

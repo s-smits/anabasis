@@ -733,4 +733,76 @@ def convert_file_to_text(path: Path) -> str:
     expect(saved?.peeked).toEqual(["RUBRICS.json"]);
     expect(rejudged?.provenanceFaults).toEqual([]);
   });
+
+  it("retries up to 3 times with validation feedback, warns on >1 try, and reports ERROR: COULD NOT JUDGE AFTER 3 RETRIES when exhausted", async () => {
+    const place = join(root, "retry-probe");
+    const [jb, out, task] = [join(place, "jb"), join(place, "out"), "alpha/task1"];
+    mkdirSync(join(jb, "dataset", "main", task, "task_folder"), { recursive: true });
+    mkdirSync(join(jb, "eval"), { recursive: true });
+    mkdirSync(join(jb, ".venv", "bin"), { recursive: true });
+    writeFileSync(join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"), "Report.");
+    const rubricsFile = join(jb, "dataset", "main", task, "RUBRICS.json");
+    writeFileSync(
+      rubricsFile,
+      capturedJsonStringify({ rubrics: [{ rubric: "R0", weight: 10, criterion: ["c0"] }] }),
+    );
+    writeFileSync(join(jb, "eval", "judge.py"), "# extractor fixture\n");
+    writeFileSync(join(jb, ".venv", "bin", "python"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const dstOut = join(out, "dataset", task, "model_output", "warn-arm__alpha__task1");
+    mkdirSync(dstOut, { recursive: true });
+    writeFileSync(join(dstOut, "report.md"), "# Report\n");
+
+    const seenSystems: string[] = [];
+    const seenUsers: string[] = [];
+    const warnModels = fakeModels(async ({ index, systemPrompt, user }) => {
+      seenSystems.push(systemPrompt);
+      seenUsers.push(isString(user?.content) ? user.content : "");
+      if (index === 0) return { text: '{"criteria_results":[]}' };
+      return {
+        text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
+      };
+    });
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    };
+    try {
+      await score(
+        { arm: "again:prev", name: "warn-arm", out, jb, tasks: task, yes: true },
+        {
+          judgeModels: warnModels,
+          extract: () => ({ fileContents: "=== FILE: report.md ===\n# Report\n", cut: [], imagePaths: [] }),
+        },
+      );
+    } finally {
+      console.log = origLog;
+    }
+    expect(new Set(seenSystems).size).toBe(1);
+    expect(seenUsers[1]).toContain("Previous response failed validation");
+    expect(logs.at(-1)).toContain("WARNING: alpha/task1 judged after 2 tries (1 retry)");
+
+    let exhaustedCalls = 0;
+    const failModels = fakeModels(async () => {
+      exhaustedCalls += 1;
+      return { text: "not valid json" };
+    });
+    const exhausted = await judgeDeliverables({
+      jb,
+      outputDir: dstOut,
+      rubricsFile,
+      detailsPath: join(place, "exhausted-details.json"),
+      evaluatedModel: "fail-arm__alpha__task1",
+      judgeModel: "claude/claude-opus-5-5",
+      effort: "medium",
+      spend: { maxUsd: undefined, remaining: () => undefined, setInFlightJudgeUsd: () => undefined },
+      models: failModels,
+      extract: () => ({ fileContents: "=== FILE: report.md ===\nHi\n", cut: [], imagePaths: [] }),
+      retryDelayMs: 0,
+    });
+    expect(exhaustedCalls).toBe(4);
+    expect("error" in exhausted).toBe(true);
+    if (!("error" in exhausted)) throw new Error("expected exhausted error");
+    expect(exhausted.error).toContain("ERROR: COULD NOT JUDGE AFTER 3 RETRIES");
+  });
 });

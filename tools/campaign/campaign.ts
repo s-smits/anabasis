@@ -263,7 +263,7 @@ export function codeOf(tree: string): { runtime: { bun: string }; host: string }
 
 let here: ReturnType<typeof codeOf> | undefined;
 
-function recordedUnder(given: {
+export function recordedUnder(given: {
   readonly contract: Contract;
   readonly verifierTools: string;
   readonly limits: Limits;

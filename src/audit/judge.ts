@@ -349,7 +349,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
       );
       const sign = choice === null ? null : (VOTE.get(choice) ?? 0) * (aIsFirst ? 1 : -1);
       settled.push({ status: "fulfilled", value: { voteId, sign, meter } });
-      if (sign === null) break;
+      if (sign === null || (settled.length === 1 && sign === 0)) break;
     } catch (error) {
       settled.push({ status: "rejected", reason: error });
       break;
@@ -365,6 +365,17 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
     reportedCost,
   };
   const signs = passes.flatMap((pass) => (pass.sign === null ? [] : [pass.sign]));
+  if (settled.length === 1 && signs.length === 1 && signs[0] === 0) {
+    append(given.log, PAIRED, {
+      ...record,
+      judge: 0,
+      holistic: 0,
+      criteria: { [HOLISTIC]: 0 },
+      disagreed: [],
+      swap: "skipped",
+    });
+    return;
+  }
   if (signs.length < jobs.length) {
     append(given.log, PAIRED, { ...record, judge: null, holistic: null });
     const failed =

@@ -101,20 +101,31 @@ describe("the pairwise judge", () => {
     expect(pair).toMatchObject({ judge: 0, holistic: 0, disagreed: ["holistic"] });
   });
 
-  it("counts a holistic tie in both orders as agreement and a half-swap as disagreement", async () => {
-    const { pair } = await judged(() => allSame("neither"));
+  it("short-circuits call 2 when call 1 votes neither (swap: skipped) and runs call 2 on decisive votes", async () => {
+    const { pair, sent } = await judged(() => allSame("neither"));
+    expect(sent).toHaveLength(1);
     expect(pair).toMatchObject({
       judge: 0,
       holistic: 0,
       criteria: { holistic: 0 },
       disagreed: [],
+      swap: "skipped",
     });
-    const half: Said = (shown) => allSame(answerA(shown).includes(STRONG) ? "A" : "neither");
-    expect((await judged(half)).pair).toMatchObject({
+    expect(Array.isArray(pair?.readers) ? pair.readers : []).toHaveLength(1);
+    let voteTurn = 0;
+    const half: Said = (shown) => {
+      voteTurn += 1;
+      if (voteTurn === 1) return allSame(answerA(shown).includes(STRONG) ? "A" : "B");
+      return allSame("neither");
+    };
+    const halfRes = await judged(half);
+    expect(halfRes.sent).toHaveLength(2);
+    expect(halfRes.pair).toMatchObject({
       judge: 0.5,
       holistic: 0.5,
       disagreed: ["holistic"],
     });
+    expect(halfRes.pair?.swap).toBeUndefined();
   });
 
   it("shows an answer of up to 96,000 bytes whole and cuts one byte more", async () => {
@@ -462,9 +473,9 @@ describe("the pairwise judge", () => {
         singleSaw.push(shown.includes('"type":"image"'));
         return fauxAssistantMessage(
           fauxToolCall("record_vote", {
-            vis: "neither",
+            vis: "A",
             vis_reason: "one img",
-            holistic: "neither",
+            holistic: "A",
             holistic_reason: "one img",
           }),
           { stopReason: "toolUse" },

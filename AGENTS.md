@@ -39,7 +39,7 @@ Name target factor and empirical count (`docs/plan.md`):
 
 ### Trade-offs to keep in view
 
-- **Grounding & generality**: ground exams/harnesses in OSS engines and multi-file datasets over toy checks. Unified Rubric (`Contract.objective.items`) serves verifiable (`buffer`, `truss`, `esp32`, `recode`, `seating`), mixed (`kernel`, `jobstat`) and open-ended domains (`$0` offline checks; Examiner picks `code`, `judge` or mixed).
+- **Grounding & generality**: ground exams/harnesses in OSS engines and multi-file datasets over toy checks. Unified Rubric (`Contract.objective.items`) serves verifiable (`buffer`, `truss`, `esp32`, `recode`, `seating`, `kernel`, `jobstat`) and pure-prose open-ended domains (`$0` offline checks; Examiner picks `code` or `judge`, never mixing them).
 - **Validity, headroom & holistic balance**: binary `valid` separates constrained domains and floors open-ended ones; headroom lives in `[0, 1]` code items and swapped holistic judging with `judge` focus (§2.3). Keep `remainingCodeHeadroom` empirical (no `1.0` default) without damping `informative` or saturation.
 - **Confirmation & blind transfer**: promotions beat predecessor and `baseStarter` on `written-after` tasks and lift native-`pi` transfer over `bareSolver` (`runs bench`, `--baseline base`) blind to benchmarks; claim gain only after both reads (`starter-reads.ts`). Owed starter reads run next (`needsStarterCheck`). Keep queries natural and check cross-OS portability.
 
@@ -98,7 +98,7 @@ Logs hold hidden exam values—keep out of prompts, PRs and transcripts; copied 
 
 ## 7. How a comparison is read
 
-Comparisons pre-register terms, solve both arms afresh on tasks written since the active promotion (newest epoch first, with optional two-stage `screened` early-stop) and pair rollouts. **Outcomes** (`solve.ts`): pass = valid; failure = `solver-fail`, limit expiry, `no-answer`, `broken-harness`, `malformed`; excluded = unruled, `check-defect`, `unclear`; non-result (retried, excluded) = `provider`, `sandbox-crash`, `killed`, `moved-files`, `check`, `verifier`. **Scoring** (`pointsOf`, unweighted): validity first, then unified objective (`[0, 1]` code items, plus unanimous swapped `holistic` judging via `JUDGE_STEP` when `hasJudge`, breaking exact code ties on mixed rubrics); cost never enters scores. Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields `step`, `no-step`, `not-scored`, `check-defects` or `no-change`. `nextAction` (`scheduler.ts`) picks actions; 6 comparisons with room, or reverts, without a step trigger `stopRule`.
+Comparisons pre-register terms, solve both arms afresh on tasks written since the active promotion (newest epoch first, with optional two-stage `screened` early-stop) and pair rollouts. **Outcomes** (`solve.ts`): pass = valid; failure = `solver-fail`, limit expiry, `no-answer`, `broken-harness`, `malformed`; excluded = unruled, `check-defect`, `unclear`; non-result (retried, excluded) = `provider`, `sandbox-crash`, `killed`, `moved-files`, `check`, `verifier`. **Scoring** (`pointsOf`, unweighted): validity first, then unified objective (deterministic `[0, 1]` code items, or unanimous swapped `holistic` judging via `JUDGE_STEP` on pure-judge rubrics); cost never enters scores. Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields `step`, `no-step`, `not-scored`, `check-defects` or `no-change`. `nextAction` (`scheduler.ts`) picks actions; 6 comparisons with room, or reverts, without a step trigger `stopRule`.
 
 ## 8. Rules
 

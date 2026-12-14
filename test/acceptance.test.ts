@@ -536,7 +536,7 @@ describe("what the probes find each input does (probeReading)", () => {
       }
       if (world.hidden === "non-result" && k !== id) return { kind: "non-result", reason: "wall timeout" };
       if (world.judge === "judged") return { kind: "pass" };
-      const objective = id / 10 + (world.hidden === "objective" && k === id ? 0.3 : 0);
+      const objective = 0.6 + id / 10 + (world.hidden === "objective" && k === id ? 0.1 : 0);
       return world.judge === "mixed"
         ? { kind: "pass", objective, scores: { acc: objective } }
         : { kind: "pass", objective };
@@ -670,18 +670,23 @@ describe("flat and binary rubric items", () => {
     const rows: readonly [readonly [number, number], string[]][] = [
       [[0.2, 0.9], ["note flat flat-item"]],
       [
+        [0.32, 0.5],
+        ["note ceiling accuracy", "note flat flat-item"],
+      ],
+      [
         [0.01, 0.99],
         ["note binary accuracy", "note flat flat-item"],
       ],
       [
         [0, 0.01],
-        ["fault hidden", "note binary accuracy", "note flat flat-item"],
+        ["fault hidden", "note binary accuracy", "note ceiling accuracy", "note flat flat-item"],
       ],
     ];
     for (const [span, kinds] of rows) {
       expect([span, kindsOf(await rubricRead(hiddens, span))]).toEqual([span, kinds]);
     }
     expect(kindsOf(await rubricRead([null, null, null], [0.2, 0.9]))).toEqual([
+      "note ceiling accuracy",
       "note unprobed accuracy",
       "note unprobed flat-item",
     ]);
@@ -902,8 +907,8 @@ describe("flat and binary rubric items", () => {
       "ex-003": { spec: { ph: 0.9, cost: 0.95, stuck: 0.7 }, base: { ph: 0.5, cost: 0.3, stuck: 0.7 } },
     });
     expect(nearFlat.faults).toEqual([]);
-    expect(kindsOf(nearFlat)).toEqual(["note flat stuck"]);
-    expect(nearFlat.notes[0]).toContain("max 0.00999");
+    expect(kindsOf(nearFlat)).toEqual(["note ceiling stuck", "note flat stuck"]);
+    expect(nearFlat.notes.join("\n")).toContain("max 0.00999");
 
     const lowerObj = { quantity: "mass in kg", direction: "lower" as const };
     const lowerRead = (baseMass: number) =>

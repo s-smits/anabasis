@@ -44,10 +44,13 @@ export function pauseKindsOf(after: string): readonly EventKind[] {
 export const pauseCountOf = (events: readonly LogEvent[], kinds: readonly EventKind[]): number =>
   kinds.reduce((sum, kind) => sum + eventsOf(events, kind).length, 0);
 
+const starterOf = (events: readonly LogEvent[], reports: ReturnType<typeof lastReports>): string | null =>
+  starterIn(events) ?? reports.map(({ data }) => data.starter).find(isString) ?? null;
+
 export function pendingAfterReport(events: readonly LogEvent[]): string[] {
   const reports = lastReports(events);
   const reference = referenceOf(events);
-  const starter = starterIn(events) ?? reports.map(({ data }) => data.starter).find(isString) ?? null;
+  const starter = starterOf(events, reports);
   const last = epochsOf(events).at(-1);
   const since = last?.from ?? 0;
   const pending = [];
@@ -80,12 +83,15 @@ export function ablationPause(events: readonly LogEvent[]): string | null {
     ({ kind, data }) => kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER,
   );
   if (already || pendingAfterReport(events).length > 0) return null;
-  const compared = lastReports(events).length;
+  const reports = lastReports(events);
+  const starter = starterOf(events, reports);
+  const candidates = reports.filter(({ data }) => starter === null || data.fresh !== starter).length;
+  const compared = reports.length;
   const promoted = retainedPromotedDigests(events).length;
   if (promoted >= ABLATION.promotions) {
     return `--ablation (${plural(promoted, "promotion")} in ${plural(compared, "comparison")})`;
   }
-  if (compared >= ABLATION.comparisons) {
+  if (candidates >= ABLATION.comparisons) {
     return `--ablation (${plural(compared, "comparison")}, ${plural(promoted, "promotion")})`;
   }
   return null;

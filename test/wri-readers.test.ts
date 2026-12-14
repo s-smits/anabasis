@@ -2490,6 +2490,28 @@ describe("the hours between two events", () => {
     ];
     expect(scoreRows(logEvents).join("\n")).toContain("cross-arm longer-wins 1/1 (100.0%)");
     expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge bias (1 referee.pair votes):");
+    const withSkipped: LogEvent[] = [
+      ...logEvents,
+      {
+        at: t1,
+        kind: "referee.pair",
+        data: {
+          comparison: "g-1",
+          task: "t-skip",
+          solve: "s-new-1",
+          old: "s-old-1",
+          judge: 0,
+          holistic: 0,
+          criteria: { holistic: 0 },
+          disagreed: [],
+          swap: "skipped",
+          billed: 0.1,
+        },
+      },
+    ];
+    const skippedPairText = pairRows(withSkipped).join("\n");
+    expect(skippedPairText).toContain("== g-1 judge: 2/2 pairs (0 null), swap disagreements 0/1 votes");
+    expect(skippedPairText).toContain("full-pair 1/1 (100.0%), swap-skipped 1/2");
     const aim = aimRows(logEvents).join("\n");
     expect(aim).toContain(
       "first-comparison saturation (reference valid on all solves, no code headroom): 1/1 (100.0%); by writer: x-1 1/1",

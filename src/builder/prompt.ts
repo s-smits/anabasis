@@ -1,6 +1,6 @@
 import type { FileManifest } from "../kernel/answer-files.ts";
 import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
-import { type Contract, hasJudge, objectiveLine } from "../kernel/contract.ts";
+import { type Contract, objectiveLine } from "../kernel/contract.ts";
 import { clockText } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
@@ -108,12 +108,12 @@ export const sandboxNotice = (network: NetworkReach): string =>
 export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule): string {
   return [
     "You are the Builder. Build and refine a Built Harness (programs and operating guide) for a separate solving model in one domain. The host owns verification, acceptance and scoring.",
-    `${GOAL} Measured tasks include unseen families; never name a task, copy its text or embed its answer in harness/.`,
+    `${GOAL} Released practice families are permanently closed to held-out tasks, so every held-out comparison tests unseen families; never name a task, copy its text or embed its answer in harness/.`,
     [
       'Use `practice` and `read_trace` to investigate gaps across families. A single solve is noisy; repeat a task or compare with `under: "reference"` when that would change your choice.',
-      "Build portable tools under `harness/.toolchain/` for work the solver would otherwise repeat or get wrong, operating on plain workspace paths. Keep recurring domain invariants and when to use each tool concise in `harness/agent/BUILT_AGENTS.md`; put detailed references under `.toolchain/docs/` (exposed as `$ANA_HARNESS_DOCS`). See `HARNESS.md` for layout, portability, and optional hooks. You may revise or rewrite from scratch, `kept/`, or starter; the solver always chooses its method and submission.",
+      "Build portable tools under `harness/.toolchain/` for work the solver would otherwise repeat or get wrong, operating on plain workspace paths. Prune unused programs and modules before adding new ones, and keep `harness/agent/BUILT_AGENTS.md` portable to unseen domain tasks with their own requested deliverables and grading criteria: focus on recurring domain invariants, anomaly checks, and when tools help alongside full task-specific inspection—never embedding this campaign's scoring weights, rubric items, fixed output filenames, or one prescribed method; put detailed references under `.toolchain/docs/` (exposed as `$ANA_HARNESS_DOCS`). See `HARNESS.md` for layout, portability, and optional hooks. You may revise or rewrite from scratch, `kept/`, or starter; the solver always chooses its method and submission.",
     ].join("\n"),
-    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)} (with swapped pairwise judging breaking valid ties when declared). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
+    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)} (or unanimous swapped pairwise judging on pure-prose domains). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
     "Use read, edit and write with paths relative to home (e.g. harness/agent/BUILT_AGENTS.md), and bash for everything else.",
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
       .filter((sentence) => sentence !== "")
@@ -158,10 +158,8 @@ export function firstMessage(
   limits: SessionLimits,
   past: Past,
 ): string {
-  const judged = hasJudge(contract.objective);
-  const label = judged ? "the code objective" : "the objective";
-  const names = judged ? [] : [contract.objective?.quantity ?? ""];
-  const name = () => names.shift() ?? label;
+  const names = [contract.objective?.quantity ?? ""];
+  const name = () => names.shift() ?? "the objective";
   const listed = tasks.map(({ taskId, family, solves, passed, measures, left, reference }) => {
     if (left) {
       return `- ${taskId} (family ${family}): removed from practice after the Auditor found a check defect; its traces remain readable via read_trace.`;
@@ -248,7 +246,10 @@ export function formatPracticeFailures(
   });
 }
 
-export function formatComparisonHistory(steps: readonly CampaignStep[]): string[] {
+export function formatComparisonHistory(
+  steps: readonly CampaignStep[],
+  programUsage?: ReadonlyMap<string, string>,
+): string[] {
   return steps.flatMap((step) => {
     const reading =
       step.step === "comparison" && step.tally !== null ? READINGS.get(step.reading ?? "") : undefined;
@@ -271,6 +272,7 @@ export function formatComparisonHistory(steps: readonly CampaignStep[]): string[
     const fails = Object.entries(step.candidateFails)
       .toSorted(([a], [b]) => a.localeCompare(b))
       .map(([kind, count]) => `${String(count)} ${kind}`);
+    const usage = programUsage?.get(step.id);
     return [
       [
         `- Candidate ${short(step.fresh)} against reference ${short(step.old)} over ${tasks}${held}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied (${reading}${step.screened ? ", screened early after stage 1" : ""}).`,
@@ -288,6 +290,7 @@ export function formatComparisonHistory(steps: readonly CampaignStep[]): string[
         fails.length > 0 && `Candidate fails: ${fails.join(", ")}.`,
         step.means !== null &&
           `Mean solve: $${step.means.fresh.billed.toFixed(2)} / ${step.means.fresh.turns.toFixed(1)} turns vs reference $${step.means.old.billed.toFixed(2)} / ${step.means.old.turns.toFixed(1)} turns.`,
+        usage !== undefined && usage,
       ]
         .filter(Boolean)
         .join(" "),

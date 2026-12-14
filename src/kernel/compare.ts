@@ -95,6 +95,15 @@ export function judgeIn(data: JsonObject): JudgeWeights | undefined {
   };
 }
 
+type PairSwapStatus = "skipped" | "disagreed" | "consistent";
+
+export function pairSwapStatus(data: JsonObject, item?: string): PairSwapStatus {
+  if (data.swap === "skipped") return "skipped";
+  const disagreed = Array.isArray(data.disagreed) ? data.disagreed.filter(isString) : [];
+  const hit = item === undefined ? disagreed.length > 0 : disagreed.includes(item);
+  return hit ? "disagreed" : "consistent";
+}
+
 function votesIn(events: readonly LogEvent[], comparison: string, upTo: number) {
   const votes = new Map<string, { readonly judge: number; readonly holistic: number }>();
   for (const { event } of eventsOf(events, "referee.pair", upTo)) {
@@ -182,6 +191,12 @@ export function signTestP(differences: readonly number[]): number {
 
 export function wilcoxonP(differences: readonly number[]): number {
   return signFlipP(signedRanks(differences));
+}
+
+export function isScreenLosing(differences: readonly number[], method: StepTest = "wilcoxon"): boolean {
+  const untied = differences.filter((one) => one !== 0);
+  if (untied.length < 2) return false;
+  return sumOf(method === "sign" ? untied.map(Math.sign) : signedRanks(differences)) < 0;
 }
 
 export function isSignificant(

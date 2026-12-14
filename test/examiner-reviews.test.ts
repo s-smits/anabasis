@@ -562,6 +562,27 @@ describe("Examiner review projection (read_reviews)", () => {
       "Reported reviews in reviews.json (newest first): 8 pairs (1 swap-disagreed, 1 holistic-opposed).\nReleased practice families (permanently closed to new held-out tasks): fixture.",
     );
     expect(reviewInventoryLine([])).toBeNull();
+
+    const skippedLog = makeLog();
+    skippedLog.hold("t-skip");
+    skippedLog.solve("s-old-skip", "t-skip", HARNESS_OLD, "c-skip", true);
+    skippedLog.solve("s-new-skip", "t-skip", HARNESS_FRESH, "c-skip", true);
+    skippedLog.add("referee.pair", {
+      comparison: "c-skip",
+      task: "t-skip",
+      solve: "s-new-skip",
+      old: "s-old-skip",
+      judge: 0,
+      holistic: 0,
+      criteria: { holistic: 0 },
+      disagreed: [],
+      swap: "skipped",
+    });
+    skippedLog.report("c-skip", HARNESS_OLD, HARNESS_FRESH, ["v-t-skip"]);
+    const skippedReviews = reviewsOf(skippedLog.events);
+    expect(skippedReviews[0]?.text).toContain("holistic: tie, swap-skipped");
+    expect(skippedReviews[0]?.outcomes).toContain("swap-skipped");
+    expect(reviewInventoryLine(skippedLog.events)).toContain("1 swap-skipped");
   });
 
   it("reports newest-first order, check-defects stops, and invariant review inventory", () => {

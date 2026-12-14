@@ -1,6 +1,6 @@
 import { formatTally } from "#skills/main/print.ts";
 import { climbReportData } from "#src/campaign/climb.ts";
-import { callPrograms } from "#src/kernel/call-programs.ts";
+import { summarizeSolvePrograms } from "#src/kernel/call-programs.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
@@ -406,19 +406,37 @@ function externalTools(store: string, arm: string, tasks: readonly string[], too
     if (toolNames.length === 0) {
       continue;
     }
-    const inv = new Set(
-      readFileSync(join(tDir, latest), "utf8")
-        .split("\n")
-        .flatMap(commandsInLine)
-        .flatMap((cmd) => callPrograms({ tool: "bash", args: { command: cmd } }).programs),
-    );
-    const used = toolNames.filter((t) => inv.has(t));
+    const cmds = readFileSync(join(tDir, latest), "utf8")
+      .split("\n")
+      .flatMap(commandsInLine)
+      .map((command) => ({ tool: "bash", args: { command }, isError: false }));
+    const used = summarizeSolvePrograms(cmds, toolNames)
+      .filter((row) => row.substantiveCalls > 0)
+      .map((row) => row.name);
     byTask.set(task, used);
     for (const t of used) {
       counts.set(t, (counts.get(t) ?? 0) + 1);
     }
   }
   return { counts, byTask, trajCount };
+}
+
+function insideTools(
+  traces: ReturnType<typeof indexOf>["traces"],
+  solveIds: ReadonlySet<string>,
+  toolNames: readonly string[],
+): Map<string, number> {
+  const grouped = Map.groupBy(
+    traces.flatMap((c) => (c.seat === "solve" && c.part === "call" && solveIds.has(c.id) ? [c] : [])),
+    (c) => c.id,
+  );
+  const counts = new Map<string, number>();
+  for (const calls of grouped.values()) {
+    for (const row of summarizeSolvePrograms(calls, toolNames)) {
+      if (row.substantiveCalls > 0) counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
+    }
+  }
+  return counts;
 }
 
 function cohortsFor(readiness: DomainReadiness): RuntimeCohort[] {
@@ -473,12 +491,9 @@ export function analyzeRegressions(
           .toSorted();
   const guide = join(stateDir, AGENT_DIR, GUIDE_FILE);
   const guideBytes = existsSync(guide) ? statSync(guide).size : null;
-  const solves = indexOf(events).solves.filter((s) => s.harness === harness);
-  const insideCounts = new Map<string, number>();
-  for (const s of solves) {
-    const inv = new Set(s.programs);
-    for (const t of toolNames) if (inv.has(t)) insideCounts.set(t, (insideCounts.get(t) ?? 0) + 1);
-  }
+  const indexed = indexOf(events);
+  const solves = indexed.solves.filter((s) => s.harness === harness);
+  const insideCounts = insideTools(indexed.traces, new Set(solves.map((s) => s.id)), toolNames);
   const { counts: outsideCounts, byTask, trajCount } = externalTools(store, arm, pair.sharedTasks, toolNames);
   const tasks: TaskDelta[] = pair.built
     .flatMap((b, i) => {

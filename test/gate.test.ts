@@ -17,7 +17,7 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { runCaptured } from "../src/meta/subprocess.ts";
 import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
-import { checkReleaseProofs } from "../tools/runtime/release-proof.ts";
+import { checkReleaseProofs, inspectRunIntegrity } from "../tools/runtime/release-proof.ts";
 import { testsNear } from "../tools/runtime/gate.ts";
 import { compared, fixedIn, judgingLeft, NO_LABELS, UNSETTLED } from "../src/campaign/comparison.ts";
 import { settleReading } from "../src/campaign/settle.ts";
@@ -648,7 +648,7 @@ interface ProofRunOpts {
   readonly fabricatedBrokenStop?: boolean;
   readonly overwrittenWithStopped?: "final" | "intermediate";
   readonly malformedDefects?: boolean;
-  readonly omittedMixedAA?: "zero" | "partial4" | "missingCandidate4" | "complete4" | "missingDecl";
+  readonly omittedJudgeAA?: "zero" | "partial4" | "missingCandidate4" | "complete4" | "missingDecl" | "mixed";
   readonly settledStarter?: boolean;
   readonly emptyCheckerRows?: boolean;
   readonly checkerFaults?: boolean;
@@ -677,7 +677,9 @@ function appendDraftAndChecker(
   revEffort: string,
 ): void {
   const validDigest = checkerDigest({ contract: "c-hash", checks: "k-hash", tools: "t-hash" });
-  const hasMixedJudge = opts.omittedMixedAA !== undefined;
+  const hasPureJudge = opts.omittedJudgeAA !== undefined && opts.omittedJudgeAA !== "mixed";
+  const hasMixedJudge = opts.omittedJudgeAA === "mixed";
+  const hasJudgedExam = hasPureJudge || hasMixedJudge;
   const checkerReadData = {
     contract: opts.mismatchedCheckerRead === true ? "other-c" : "c-hash",
     checks: "k-hash",
@@ -696,12 +698,8 @@ function appendDraftAndChecker(
                     ? "pack"
                     : "author",
             },
-            ...(hasMixedJudge
-              ? [
-                  { id: "objective", instrument: "author" },
-                  { id: "j1", instrument: "judge" },
-                ]
-              : []),
+            ...(hasMixedJudge ? [{ id: "objective", instrument: "author" }] : []),
+            ...(hasJudgedExam ? [{ id: "j1", instrument: "judge" }] : []),
             ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
             ...(opts.unadmittedJudge === true
               ? [{ id: "j1", instrument: "judge" }]
@@ -710,8 +708,8 @@ function appendDraftAndChecker(
                 : []),
             ...(opts.extraCheckerRow === true ? [{ id: "c-extra", instrument: "author" }] : []),
           ],
-    admitted: hasMixedJudge ? ["c0", "objective", "j1"] : ["c0"],
-    admittedJudge: hasMixedJudge ? ["j1"] : [],
+    admitted: hasMixedJudge ? ["c0", "objective", "j1"] : hasPureJudge ? ["c0", "j1"] : ["c0"],
+    admittedJudge: hasJudgedExam ? ["j1"] : [],
   };
   if (opts.readBeforeDraft === true) emit("checker.read", checkerReadData);
   if (opts.missingDraft !== true) {
@@ -734,7 +732,7 @@ function appendDraftAndChecker(
         ],
         ...(opts.malformedObjectiveItems === true
           ? { objective: { quantity: "q", direction: "higher", scale: "unit", items: [null] } }
-          : opts.unadmittedJudge === true || opts.misclassifiedJudge === true
+          : opts.unadmittedJudge === true || opts.misclassifiedJudge === true || hasPureJudge
             ? {
                 objective: {
                   quantity: "quality",
@@ -768,7 +766,7 @@ function appendDraftAndChecker(
     checks: "k-hash",
     ...(opts.missingFrozenTools === true ? {} : { tools: "t-hash" }),
     ...(opts.frozenFaults === true ? { faults: 1 } : {}),
-    admitted: hasMixedJudge ? ["c0", "objective", "j1"] : ["c0"],
+    admitted: checkerReadData.admitted,
   });
   if (opts.postFreezeRecheck === "same") {
     emit("checker.read", checkerReadData);
@@ -1083,10 +1081,14 @@ describe("dual-family release proof advisory", () => {
     const emitComparison = (spec: FixtureComparison & { readonly reportExtra?: JsonObject }) => {
       const { pending, report } = startComparison(spec);
       for (const ev of pending) pushEvent(ev);
-      if (opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl") {
+      if (
+        opts.omittedJudgeAA !== undefined &&
+        opts.omittedJudgeAA !== "missingDecl" &&
+        opts.omittedJudgeAA !== "mixed"
+      ) {
         const fixed = fixedIn(recorded, report.session);
         if (fixed !== null) {
-          for (const { first, second: other } of judgingLeft(recorded, fixed, "all")) {
+          for (const { first, second: other } of judgingLeft(recorded, fixed)) {
             emit("referee.pair", {
               comparison: report.session,
               solve: first,
@@ -1142,8 +1144,10 @@ describe("dual-family release proof advisory", () => {
         reportExtra: promoReportExtraOf(opts, promoTasks),
         startExtra: {
           ...(opts.execJudgeModel === undefined
-            ? opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl"
-              ? { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }
+            ? opts.omittedJudgeAA !== undefined &&
+              opts.omittedJudgeAA !== "missingDecl" &&
+              opts.omittedJudgeAA !== "mixed"
+              ? { judge: { weights: { code: 0, judge: 1, step: 0.15 }, reviewer: model } }
               : {}
             : { judge: { reviewer: opts.execJudgeModel } }),
           ...(opts.screenedStepOnly === true ? { screen: 6 } : {}),
@@ -1175,8 +1179,10 @@ describe("dual-family release proof advisory", () => {
           tasks.map((version) => [version, opts.selectionOnly === true ? "PP PP" : "PP FF"]),
         ),
         startExtra:
-          opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl"
-            ? { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }
+          opts.omittedJudgeAA !== undefined &&
+          opts.omittedJudgeAA !== "missingDecl" &&
+          opts.omittedJudgeAA !== "mixed"
+            ? { judge: { weights: { code: 0, judge: 1, step: 0.15 }, reviewer: model } }
             : {},
       });
       prev = next;
@@ -1388,9 +1394,9 @@ describe("dual-family release proof advisory", () => {
         });
       }
     };
-    const emitMixedAaTail = () => {
-      if (opts.omittedMixedAA === undefined) return;
-      const four = opts.omittedMixedAA !== "zero" && opts.omittedMixedAA !== "missingDecl";
+    const emitJudgeAaTail = () => {
+      if (opts.omittedJudgeAA === undefined || opts.omittedJudgeAA === "mixed") return;
+      const four = opts.omittedJudgeAA !== "zero" && opts.omittedJudgeAA !== "missingDecl";
       const mTasks = Array.from({ length: four ? 8 : 6 }, (_, i) => `mix-${String(i)}`);
       emitTasks(mTasks, "x-mix");
       const { pending, report } = startComparison({
@@ -1399,23 +1405,23 @@ describe("dual-family release proof advisory", () => {
         tasks: mTasks,
         solves: four ? 4 : 2,
         outcomes: Object.fromEntries(mTasks.map((v) => [v, four ? "PPPP PPPP" : "PP PP"])),
-        startExtra: {
-          objective: { direction: "higher", scale: "unit" },
-          ...(opts.omittedMixedAA === "missingDecl"
+        startExtra:
+          opts.omittedJudgeAA === "missingDecl"
             ? {}
-            : { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }),
-        },
+            : { judge: { weights: { code: 0, judge: 1, step: 0.15 }, reviewer: model } },
       });
       for (const ev of pending) pushEvent(ev);
       if (four) {
         const fixed = fixedIn(recorded, report.session);
-        if (fixed === null) throw new Error("missing mixed comparison terms");
+        if (fixed === null) throw new Error("missing judged comparison terms");
+        const allLeft = judgingLeft(recorded, fixed);
+        expect(allLeft).toHaveLength(48);
+        const mirroredPairs = allLeft.slice(32);
+        expect(mirroredPairs).toHaveLength(16);
         const mirroredOnly =
-          opts.omittedMixedAA === "partial4" || opts.omittedMixedAA === "missingCandidate4";
-        const left = judgingLeft(recorded, fixed, mirroredOnly ? "mirrored" : "all");
-        expect(left).toHaveLength(mirroredOnly ? 16 : 48);
-        const partial = opts.omittedMixedAA === "partial4";
-        const cast = partial ? left.slice(0, -1) : left;
+          opts.omittedJudgeAA === "partial4" || opts.omittedJudgeAA === "missingCandidate4";
+        const partial = opts.omittedJudgeAA === "partial4";
+        const cast = mirroredOnly ? (partial ? mirroredPairs.slice(0, -1) : mirroredPairs) : allLeft;
         for (const { first, second: other } of cast) {
           emit("referee.pair", {
             comparison: "g-mix",
@@ -1427,12 +1433,12 @@ describe("dual-family release proof advisory", () => {
             effort: eff[2] ?? "medium",
           });
         }
-        expect(judgingLeft(recorded, fixed, mirroredOnly ? "mirrored" : "all")).toHaveLength(partial ? 1 : 0);
+        expect(judgingLeft(recorded, fixed)).toHaveLength(mirroredOnly ? (partial ? 33 : 32) : 0);
       }
       pushEvent(scoredReport(report));
     };
     emitExtraTail();
-    emitMixedAaTail();
+    emitJudgeAaTail();
     emitDefectAndStaleTail();
     if (opts.repromoteA !== undefined) {
       const digestA = "2".repeat(64);
@@ -2036,24 +2042,29 @@ describe("dual-family release proof advisory", () => {
           /preregistered invalid task versions or test terms/u,
         ],
         [
-          "omitted-mixed-aa",
-          { family: "claude", confirmed: 2, omittedMixedAA: "zero" },
+          "omitted-judge-aa",
+          { family: "claude", confirmed: 2, omittedJudgeAA: "zero" },
           /omitted mirrored A\/A judging/u,
         ],
         [
           "partial-4solve-aa",
-          { family: "claude", confirmed: 2, omittedMixedAA: "partial4" },
+          { family: "claude", confirmed: 2, omittedJudgeAA: "partial4" },
           /omitted mirrored A\/A judging/u,
         ],
         [
           "missing-candidate-4solve-judge",
-          { family: "claude", confirmed: 2, omittedMixedAA: "missingCandidate4" },
+          { family: "claude", confirmed: 2, omittedJudgeAA: "missingCandidate4" },
           /omitted 32 required judge votes/u,
         ],
         [
           "missing-judge-declaration",
-          { family: "claude", confirmed: 2, omittedMixedAA: "missingDecl" },
+          { family: "claude", confirmed: 2, omittedJudgeAA: "missingDecl" },
           /preregistered judge terms disagree with the frozen exam/u,
+        ],
+        [
+          "retired-mixed-code-and-judge",
+          { family: "claude", confirmed: 2, omittedJudgeAA: "mixed" },
+          /exam mixes code and judge items/u,
         ],
         [
           "invalid-measured-timestamp",
@@ -2090,11 +2101,22 @@ describe("dual-family release proof advisory", () => {
         family: "claude",
         confirmed: 2,
         domain: "truss",
-        omittedMixedAA: "complete4",
+        omittedJudgeAA: "complete4",
       });
-      expect(checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [complete4Ok, codexTwo] }).met).toBe(
-        true,
-      );
+      const complete4Res = checkReleaseProofs({
+        tag: "v0.16.0",
+        headSha: HEAD,
+        proofs: [complete4Ok, codexTwo],
+      });
+      expect(complete4Res.notes).toEqual([]);
+      expect(complete4Res.met).toBe(true);
+      const mixedDir = writeProofRun(join(root, "mixed-direct-integrity"), {
+        family: "claude",
+        confirmed: 2,
+        omittedJudgeAA: "mixed",
+      });
+      const mixedChecked = inspectRunIntegrity(mixedDir, HEAD);
+      expect("reason" in mixedChecked && mixedChecked.reason).toMatch(/exam mixes code and judge items/u);
       const cappedOk = writeProofRun(join(root, "capped-after-two"), {
         family: "claude",
         confirmed: 2,

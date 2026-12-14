@@ -3,7 +3,7 @@ import {
   type DecidingFactor,
   differenceOf,
   informative,
-  isSignificant,
+  JUDGE_STEP,
   judgedPairs,
   judgeIn,
   type JudgeWeights,
@@ -21,11 +21,11 @@ import {
   type StepTest,
   type Tally,
   testOf,
-  TIE_BREAK_STEP,
   UNMEASURED,
   unsolved,
   wholePoints,
 } from "../kernel/compare.ts";
+import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
 import { settingId } from "../kernel/condition.ts";
 import { failWrongPasses, familiesOf, wrongPasses } from "../kernel/history.ts";
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
@@ -391,35 +391,14 @@ function mirroredPairs(events: readonly LogEvent[], fixed: ComparisonSpec, pairs
   ).pairs;
 }
 
-function tieBreakCanDecide(pairs: readonly Paired[], fixed: ComparisonSpec): boolean {
-  const cap = Math.max(1, Math.round((fixed.judge?.step ?? TIE_BREAK_STEP) * 1000));
-  if (fixed.test !== "sign" && cap > 2) return true;
-  const settled: number[] = [];
-  let pending = 0;
-  for (const pair of pairs) {
-    if (needsTieBreak(pair) && pair.solves !== undefined && pair.judged !== undefined) {
-      if (pair.judged.votes.length > 0) return true;
-      pending += 1;
-    } else {
-      settled.push(differenceOf(pair));
-    }
+export function judgeWeightsFor(objective: Objective | undefined): JudgeWeights | undefined {
+  if (!hasJudge(objective)) return undefined;
+  if (codeObjective(objective) !== undefined) {
+    throw new Error(
+      'mixed code and kind: "judge" rubrics are retired: declare deterministic code items or one pure-prose judge item',
+    );
   }
-  if (pending === 0) return false;
-  const maxStep = fixed.test === "sign" ? 1 : cap;
-  const reachable = (wantStep: boolean) => {
-    const stepSign = wantStep ? 1 : -1;
-    const maxTwo = maxStep >= 2 ? pending : 0;
-    for (let n2 = 0; n2 <= maxTwo; n2 += 1) {
-      for (let n1 = 0; n1 <= pending - n2; n1 += 1) {
-        const trial = [...settled];
-        for (let i = 0; i < n2; i += 1) trial.push(stepSign * 2);
-        for (let i = 0; i < n1; i += 1) trial.push(stepSign);
-        if (isSignificant(trial, fixed.level, fixed.test) === wantStep) return true;
-      }
-    }
-    return false;
-  };
-  return reachable(true) && reachable(false);
+  return { code: 0, judge: 1, step: JUDGE_STEP };
 }
 
 export function executedTasks(start: JsonObject | undefined, report?: JsonObject): string[] {
@@ -445,24 +424,11 @@ function missingVotes(comparisonId: string, pair: Paired) {
   );
 }
 
-export function judgingLeft(
-  all: readonly LogEvent[],
-  fixed: ComparisonSpec,
-  scope: "all" | "mirrored" = "all",
-) {
+export function judgingLeft(all: readonly LogEvent[], fixed: ComparisonSpec) {
   if (fixed.judge === undefined) return [];
   const events = asReported(all, fixed.id);
-  const { pairs, aside, short } = coverageOf(events, fixed, NO_LABELS);
-  const starterRead = fixed.fresh === fixed.starter && fixed.old !== fixed.starter;
-  const keepAll =
-    fixed.judge.tieBreak !== true ||
-    starterRead ||
-    short.length > 0 ||
-    aside.length > 0 ||
-    rejections(events, fixed, NO_LABELS).length > 0;
-  const candidate = scope === "mirrored" ? [] : keepAll || tieBreakCanDecide(pairs, fixed) ? pairs : [];
-  const asked = [...candidate, ...mirroredPairs(events, fixed, pairs)];
-  return asked.flatMap((pair) => missingVotes(fixed.id, pair));
+  const { pairs } = coverageOf(events, fixed, NO_LABELS);
+  return [...pairs, ...mirroredPairs(events, fixed, pairs)].flatMap((pair) => missingVotes(fixed.id, pair));
 }
 
 export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels) {

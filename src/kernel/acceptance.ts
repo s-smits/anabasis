@@ -7,7 +7,7 @@
 //   Rule 4  Task-swap binding (`probeReading` -> `[unbound:<taskId>]`)
 //   Rule 5  Hidden-value sensitivity (`probeReading` -> `[hidden]`)
 //   Rule 6  Deliverable binding & integrity (`probeReading` -> `[files]`, `deliverableControlNotes` -> `[deliverable:*]`)
-//   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[baseline-item:*]`, `[binary:*]`, `[unprobed:*]`)
+//   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[baseline-item:*]`, `[binary:*]`, `[ceiling:*]`, `[unprobed:*]`)
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
 import { Pointer } from "typebox/value";
@@ -213,13 +213,23 @@ function doNothingAnswer(
 }
 
 const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
+const SPECIALIST_CEILING = 0.8;
 const firstVerdict = ({ verdicts: [first] }: ControlAnswerRun) => first;
+
+function ceilingNotes(id: string, acceptScores: readonly number[]): readonly Finding[] {
+  const maxAccept = acceptScores.length === 0 ? null : Math.max(...acceptScores);
+  return when(maxAccept !== null && maxAccept < SPECIALIST_CEILING, {
+    key: `ceiling:${id}`,
+    text: `Code rubric item ${id} peaked at ${String(maxAccept)} across specialist accept controls (< ${String(SPECIALIST_CEILING)} on [0, 1]). Verify that nonlinear scaling (such as 1/(1+r)) or irreducible single-draw noise is not compressing reachable headroom.`,
+  });
+}
 
 function itemSensitivityNotes(
   id: string,
   seen: readonly number[],
   drops: readonly number[],
   hasPairs: boolean,
+  acceptScores: readonly number[],
 ): Finding[] {
   const observedSpan =
     seen.length < 2 ? null : objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
@@ -265,6 +275,7 @@ function itemSensitivityNotes(
       key: `binary:${id}`,
       text: `Code rubric item ${id} stayed within ${FLOOR} of 0 or 1 across ${String(seen.length)} probes. Fix: use smooth partial credit on [0, 1] instead of a binary cliff.`,
     }),
+    ...ceilingNotes(id, acceptScores),
   ];
 }
 
@@ -273,7 +284,7 @@ type Gain = (run: ControlAnswerRun, verdict: VerifyResult) => number;
 
 // Acceptance Rule 7: enforce aggregate baseline separation (allowing per-item trade-offs) and flag
 // code rubric items that stay flat, never favour specialist across paired controls, collapse to 0/1 cliffs,
-// or go unprobed.
+// cap specialist controls below SPECIALIST_CEILING, or go unprobed.
 function rubricSensitivity(
   brief: Brief,
   accepted: readonly ControlAnswerRun[],
@@ -295,17 +306,22 @@ function rubricSensitivity(
   });
   const items = coded.items ?? [];
   if (items.length === 0 || accepted.length === 0) return { faults, notes: [] };
-  if (pairs.length === 0 && !verdicts.some(({ kind }) => kind === "pass")) {
-    return {
-      faults,
-      notes: items.map(({ id }) => ({
-        key: `unprobed:${id}`,
-        text: `No perturbation probe passed validity to test whether code rubric item ${id} varies across valid answers. Supply a baseline control or probe realistic within-tolerance variations before freezing.`,
-      })),
-    };
-  }
+  const unprobed = pairs.length === 0 && !verdicts.some(({ kind }) => kind === "pass");
   const pool = [...accepted.map(firstVerdict), ...baselines.map(firstVerdict), ...verdicts];
   const notes = items.flatMap(({ id }) => {
+    const acceptScores = accepted.flatMap((run) => {
+      const value = scoresOf(firstVerdict(run))?.[id];
+      return value === undefined ? [] : [value];
+    });
+    if (unprobed) {
+      return [
+        {
+          key: `unprobed:${id}`,
+          text: `No perturbation probe passed validity to test whether code rubric item ${id} varies across valid answers. Supply a baseline control or probe realistic within-tolerance variations before freezing.`,
+        },
+        ...ceilingNotes(id, acceptScores),
+      ];
+    }
     const seen = pool.flatMap((verdict) => {
       const value = scoresOf(verdict)?.[id];
       return value === undefined ? [] : [value];
@@ -314,7 +330,7 @@ function rubricSensitivity(
       const [s, b] = [scoresOf(firstVerdict(specialist))?.[id], scoresOf(firstVerdict(base))?.[id]];
       return s === undefined || b === undefined ? [] : [objectiveScoreDelta(UNIT_HIGHER, s, b)];
     });
-    return itemSensitivityNotes(id, seen, drops, pairs.length > 0);
+    return itemSensitivityNotes(id, seen, drops, pairs.length > 0, acceptScores);
   });
   return { faults, notes };
 }
@@ -534,12 +550,12 @@ async function probeReading(
     ],
     notes: [
       ...hiddenFaultNotes,
-      // Rule 7: code rubric sensitivity (flat / baseline-item / binary / unprobed).
+      // Rule 7: code rubric sensitivity (flat / baseline-item / binary / ceiling / unprobed).
       ...rubric.notes,
       // Rule 5: hidden-swap blindness (advisory on judged exams).
       ...when(judged && hiddenBlind, {
         key: "hidden",
-        text: "Swapping hidden values did not move offline checks or code objective; verify hidden values are actually used by judged criteria.",
+        text: "Swapping hidden values did not move offline checks; verify hidden values are actually used by judged criteria.",
       }),
     ],
   };

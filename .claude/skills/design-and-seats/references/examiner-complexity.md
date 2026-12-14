@@ -10,7 +10,7 @@ Use `bun run wri reader aim <run>` and `bun .claude/skills/comparison-reading/sc
 
 | Responsibility | Owner |
 | --- | --- |
-| Reach scale, worked examples, three difficulty mechanisms | `src/examiner/difficulty.ts` (`GRADES`, `FIELDS`, `SOLVER`; `DIFFICULTY_SCALE`, `REACH`) |
+| Reach scale & three difficulty mechanisms | `src/examiner/difficulty.ts` (`GRADES`, `SOLVER`; `DIFFICULTY_SCALE`) |
 | Exam difficulty bounds & rule framing | `src/examiner/draft.ts` |
 | Writing tasks above reference grade | `src/examiner/prompt.ts` ("How hard") |
 

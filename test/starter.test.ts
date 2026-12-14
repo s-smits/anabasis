@@ -63,6 +63,8 @@ describe("the Starter and its worked harness", () => {
     expect(starter.toolTree).toBeNull();
     expect(starter.guide).toBeNull();
     expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${EXAMPLE.guide.trimEnd()}\n\`\`\``);
+    expect(HARNESS_ACCOUNT).toContain("without assuming flat `./` layout");
+    expect(HARNESS_ACCOUNT).not.toMatch(/task_folder|TASK_INSTRUCTIONS|JobBench/u);
     const bare = join(dir, "bare");
     writeBare(bare);
     expect((await openHarness(bare)).digest).toBe(starter.digest);

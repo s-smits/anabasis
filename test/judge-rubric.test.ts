@@ -43,7 +43,7 @@ describe("the unified rubric", () => {
     expect(objectiveLine(unit([judge("j")]), "exam")).toContain(LINE);
   });
 
-  it("allows pure code, pure judge, and mixed code-plus-tiebreak-judge rubrics while bounding judge items to 1", () => {
+  it("allows pure code, pure judge, and legacy archived mixed rubrics in rubricFaults while bounding judge items to 1", () => {
     const valid: [readonly RubricItem[], boolean, readonly string[] | null][] = [
       [[code("a")], false, ["a"]],
       [[code("a"), code("b")], false, ["a", "b"]],

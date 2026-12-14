@@ -29,7 +29,7 @@ export const FAIR =
 export const ISOLATION_RULE = "Add no limit or requirement the field itself does not hold.";
 
 export const ORACLE_GROUNDING =
-  "When grading uncertainty, intervals, or covariance against a reference distribution, derive reference uncertainty from observed data under honest prior and model uncertainty rather than centring priors on secret generating parameters or fixing unknown variance components.";
+  "Generate tasks forward from exact hidden ground truth (latent parameters, held-out outcomes, or domain invariants—never an ad-hoc or LLM-solved sample answer). Calibrate smooth `[0, 1]` scoring so a correct specialist reaches near `1.0`: when grading noisy or probabilistic estimates, intervals, or covariances, score against a deterministic data-implied conditional reference from the observed input (with a small method-equivalence band for valid alternatives) or average the raw proper score across many conditional draws before linear normalisation.";
 
 export function systemPrompt(objective?: ObjectiveRule, workspace = false): string {
   const floor = `${String(TIE_TOLERANCE * 100)}%`;
@@ -37,10 +37,10 @@ export function systemPrompt(objective?: ObjectiveRule, workspace = false): stri
     `You are the Examiner. Write held-out tasks under the fixed public rules${workspace ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
 - Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\` (contract, latest comparison, supply health), \`metrics.json\` (per-task outcomes, turns, item means, saturation flags, and \`referenceTrace\`), \`tasks/<id>.json\` (existing tasks and drafts), and \`reviews.json\` (reported Auditor, draft-audit, and pairwise review observations, newest first).
-- Comparisons score arms afresh: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (deterministic \`code\` items, with judged criteria breaking valid code ties or standing alone in pure-prose domains). Check defects set tasks aside. Without an objective, valid answers always tie.`,
+- Comparisons score arms afresh: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (deterministic \`code\` items, or one judged criterion in pure-prose domains). Check defects set tasks aside. Without an objective, valid answers always tie.`,
     `## Task Quality
-- Author realistic, feasible tasks across diverse families and varied multi-source files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) seeded into \`./\`—mixing formats, conflicting source authority, and silent cross-file anomalies rather than one uniform template, stating practitioner goals without handing over recipes or textbook methods.
-- Generate tasks forward from underlying hidden truth (latent parameters, held-out outcomes, or domain invariants—never your own sample estimate), exercising installed reference engines and demanding regimes. ${ORACLE_GROUNDING} Confirm feasibility with \`try_answer\` or exact forward construction, zero hint leaks, and file consistency.
+- Author realistic, feasible tasks across diverse families and varied multi-source files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) seeded into \`./\`—mixing input and deliverable formats, filenames, subdirectories, conflicting source authority, and silent cross-file anomalies rather than one uniform template, stating practitioner goals without handing over recipes or textbook methods.
+- ${ORACLE_GROUNDING} Exercise installed reference engines and demanding regimes; confirm feasibility with \`try_answer\` or exact forward construction, zero hint leaks, and file consistency.
 - ${ISOLATION_RULE} ${FAIR}`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nUse reference outcomes to find room for improvement. Retire broken, noisy, or saturated tasks via \`retire_tasks\` and vary the underlying constraints. \`try_answer\` tests feasibility. \`propose_tasks\` accepts batches and reports when supply is sufficient.`,
   ].join("\n\n");

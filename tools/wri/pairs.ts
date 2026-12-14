@@ -8,6 +8,7 @@ import {
   type ObjectiveRule,
   objectiveScoreDelta,
   type Paired,
+  pairSwapStatus,
   pointsOf,
   scoresIn,
   spreadApart,
@@ -285,6 +286,7 @@ function judgeBiasIndex(events: readonly LogEvent[]) {
             score: (d.judge + d.holistic) / 2,
             criteria: asRecord(d.criteria) ?? {},
             disagreed: Array.isArray(d.disagreed) ? d.disagreed.length : 0,
+            swap: pairSwapStatus(d),
           },
         ]
       : [],
@@ -314,15 +316,16 @@ function judgeBiasLines(
     { longer: 0, decided: 0, gapLonger: 0, gapDecided: 0 },
     { longer: 0, decided: 0, gapLonger: 0, gapDecided: 0 },
   ];
-  let [agreedCrit, totalCrit, fullAgree, unanPairs] = [0, 0, 0, 0];
+  let [agreedCrit, totalCrit, fullAgree, swappedPairs, unanPairs] = [0, 0, 0, 0, 0];
   for (const d of pairs) {
     const [s1, s2] = [solveById.get(d.solve), solveById.get(d.old)];
     const target = s1 !== undefined && s2 !== undefined && s1.harness === s2.harness ? aa : cross;
     const keys = Object.keys(d.criteria);
-    totalCrit += keys.length;
-    agreedCrit += Math.max(0, keys.length - d.disagreed);
-    if (d.disagreed === 0) {
-      fullAgree += 1;
+    if (d.swap !== "skipped") {
+      swappedPairs += 1;
+      totalCrit += keys.length;
+      agreedCrit += Math.max(0, keys.length - d.disagreed);
+      if (d.swap === "consistent") fullAgree += 1;
     }
     const signs = keys.map((k) => Math.sign(Number(d.criteria[k] ?? 0))).filter((s) => s !== 0);
     if (signs.length > 0 && new Set(signs).size === 1) {
@@ -344,9 +347,11 @@ function judgeBiasLines(
       }
     }
   }
+  const skipped = pairs.length - swappedPairs;
+  const skippedPart = skipped === 0 ? "" : `, swap-skipped ${String(skipped)}/${String(pairs.length)}`;
   return [
     `${session === undefined ? "" : `== ${session} `}judge bias (${String(pairs.length)} referee.pair votes): A/A longer-wins ${biasPct(aa.longer, aa.decided)} (>10% gap ${biasPct(aa.gapLonger, aa.gapDecided)}); cross-arm longer-wins ${biasPct(cross.longer, cross.decided)} (>10% gap ${biasPct(cross.gapLonger, cross.gapDecided)})`,
-    `  swap agreement: criteria ${biasPct(agreedCrit, totalCrit)}, full-pair ${biasPct(fullAgree, pairs.length)}, unanimous criteria ${biasPct(unanPairs, pairs.length)}`,
+    `  swap agreement: criteria ${biasPct(agreedCrit, totalCrit)}, full-pair ${biasPct(fullAgree, swappedPairs)}${skippedPart}, unanimous criteria ${biasPct(unanPairs, pairs.length)}`,
   ];
 }
 
@@ -362,8 +367,9 @@ function judgeSummaryOf(
     return [];
   }
   const done = pairs.filter((d) => isNumber(d.judge) && isNumber(d.holistic));
-  const votes = done.reduce((s, d) => s + Object.keys(asRecord(d.criteria) ?? {}).length, 0);
-  const disagreed = done.reduce((s, d) => s + (Array.isArray(d.disagreed) ? d.disagreed.length : 0), 0);
+  const swapped = done.filter((d) => pairSwapStatus(d) !== "skipped");
+  const votes = swapped.reduce((s, d) => s + Object.keys(asRecord(d.criteria) ?? {}).length, 0);
+  const disagreed = swapped.reduce((s, d) => s + (Array.isArray(d.disagreed) ? d.disagreed.length : 0), 0);
   const billed = [...pairs, ...briefs].reduce((s, d) => s + (isNumber(d.billed) ? d.billed : 0), 0);
   const extracts = pairs.map((d) => asRecord(d.extracts)).filter((e) => e !== null);
   const extSum = (k: string) => extracts.reduce((s, e) => s + (isNumber(e[k]) ? e[k] : 0), 0);

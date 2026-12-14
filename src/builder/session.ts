@@ -11,6 +11,7 @@ import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
 import { ownedBy } from "../kernel/trace.ts";
 import { ended as endedSolves, practiceRan, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
+import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { existsSync, mkdirSync, renameSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asString, isString } from "../meta/json-shape.ts";
@@ -37,6 +38,7 @@ import { claimRoot } from "../sandbox/sandbox-root.ts";
 import { budgetLeft, openingOf } from "../campaign/opening.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
+  comparisonProgramUsage,
   copyHarness,
   dropUnlinked,
   harnessNow,
@@ -310,6 +312,21 @@ export function openingFor(bench: Bench): string {
     began !== undefined && recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
       ? " The reference harness has changed since this conversation began."
       : "";
+  const comparedSteps = campaign.steps.flatMap((step) =>
+    step.step === "comparison" && step.tally !== null ? [step] : [],
+  );
+  const withCalls = comparedSteps.some(({ fresh }) => existsSync(join(request.states, fresh, TOOL_TREE_DIR)))
+    ? read(request.log, (kind) => kind.endsWith(".turn") || (kind.endsWith(".call") && kind !== "solve.call"))
+    : null;
+  const comparisonUsage =
+    withCalls === null
+      ? undefined
+      : new Map(
+          comparedSteps.flatMap(({ id, fresh }) => {
+            const line = comparisonProgramUsage(withCalls, id, fresh, request.states);
+            return line === null ? [] : [[id, line] as const];
+          }),
+        );
   return firstMessage(
     request.contract,
     listedPractice(
@@ -331,7 +348,7 @@ export function openingFor(bench: Bench): string {
         campaign.fails,
         new Map(bench.tasks.map(({ version, task }) => [version, task.taskId])),
       ),
-      comparisons: formatComparisonHistory(campaign.steps),
+      comparisons: formatComparisonHistory(campaign.steps, comparisonUsage),
       memory: builderMemoryBlock(
         request.memory,
         eventsOf(prior, BUILD_STARTED).flatMap(({ event: { data } }) =>

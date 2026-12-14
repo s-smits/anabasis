@@ -769,6 +769,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "<addendum>",
         "<project_context>",
         "Keep general method.",
+        "never write unrequested files named only in the guide",
         "<cwd>",
         "<environment>",
       ]) {
@@ -786,6 +787,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(bare.prompt).toContain("<addendum>");
       expect(bare.prompt).not.toContain("<tools>");
       expect(bare.prompt).not.toContain("<project_context>");
+      expect(bare.prompt).not.toContain("never write unrequested files named only in the guide");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
     } finally {
       if (prevWrap === undefined) delete runtimeProcess.env.ANA_SOLVER_WRAP;

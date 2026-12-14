@@ -1,10 +1,10 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
-import { callPrograms } from "../kernel/call-programs.ts";
+import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { limitsIn } from "../kernel/condition.ts";
-import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
+import { codeObjective, type Contract } from "../kernel/contract.ts";
 import {
   callList,
   callText,
@@ -193,13 +193,17 @@ function callsText(events: readonly LogEvent[], solve: string, programs: readonl
   const { calls } = traceOf(events, "solve", solve);
   if (calls.length === 0) return "";
   const failed = calls.flatMap(({ isError }, at) => (isError ? [at + 1] : []));
-  const ran = calls.map((call) => ({ ...callPrograms(call), isError: call.isError }));
-  const used = programs.flatMap((name) => {
-    const by = ran.filter((call) => call.programs.includes(name));
-    if (by.length === 0) return [];
-    const broke = by.filter(({ isError }) => isError).length;
-    return [`${name} ${String(by.length)}${broke === 0 ? "" : ` (${String(broke)} failed)`}`];
-  });
+  const used = summarizeSolvePrograms(calls, programs).flatMap(
+    ({ name, substantiveCalls, helpCalls, failedCalls, ambiguousFailedCalls }) => {
+      if (substantiveCalls === 0 && helpCalls === 0) return [];
+      const count = substantiveCalls > 0 ? String(substantiveCalls) : `${String(helpCalls)} help-only`;
+      const notes = [
+        ...(failedCalls > 0 ? [`${String(failedCalls)} failed`] : []),
+        ...(ambiguousFailedCalls > 0 ? [`${String(ambiguousFailedCalls)} multi-cmd failed`] : []),
+      ];
+      return [`${name} ${count}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`];
+    },
+  );
   const shown =
     programs.length === 0
       ? ""
@@ -485,10 +489,8 @@ function formatPracticeResults(
     [under === "reference" ? candidateDigest : null, "harness/ as last practised"],
     [bench.parent, "the harness you started from"],
   ] as const;
-  const judged = hasJudge(request.contract.objective);
-  const label = judged ? "the code objective" : "the objective";
-  const names = judged ? [] : [`${label} (${request.contract.objective?.quantity ?? ""})`];
-  const name = () => names.shift() ?? label;
+  const names = [`the objective (${request.contract.objective?.quantity ?? ""})`];
+  const name = () => names.shift() ?? "the objective";
   const againstFor = againstOf(events, request.contract);
   const stands = effectiveRulings(events);
   const solves = new Map(solvesIn(events).map((s) => [s.id, s]));

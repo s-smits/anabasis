@@ -37,7 +37,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { asNumber, asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -54,7 +54,7 @@ import {
   sweepResources,
 } from "../tools/campaign/exam.ts";
 import { ungated } from "../tools/campaign/prepare.ts";
-import { draftCommand } from "../tools/eval/draft.ts";
+import { draftCommand, runDraft } from "../tools/eval/draft.ts";
 import {
   call,
   draftArgs,
@@ -241,18 +241,6 @@ describe("draft shape and session gate", () => {
       [{ ...MEASURED, evaluator: SOUND.evaluator }, "does not export `objective`"],
       [withTools(["../sh"]), "invalid verifier tool"],
       [{ ...MEASURED, objectiveTools: ["a/b"] }, "invalid verifier tool"],
-      [{ ...MEASURED, baseline: [] }, "baseline controls on 0 distinct examples, and at least 3 are needed"],
-      [
-        { ...MEASURED, baseline: (MEASURED.baseline ?? []).slice(0, 2) },
-        "baseline controls on 2 distinct examples, and at least 3 are needed",
-      ],
-      [
-        {
-          ...MEASURED,
-          baseline: [0, 0, 0].map((task) => ({ task, answer: { answer: "00012" } })),
-        },
-        "baseline controls on 1 distinct example, and at least 3 are needed",
-      ],
       [
         { ...SOUND, accept: [...SOUND.accept, { task: 0, answer: { answer: "12" } }] },
         "example 0 has 2 accept controls, and each example takes exactly one",
@@ -262,16 +250,7 @@ describe("draft shape and session gate", () => {
       expect(faults).toHaveLength(1);
       expect(faults[0]).toContain(fact);
     }
-    expect(
-      draftFaults({
-        ...MEASURED,
-        baseline: [
-          { task: 0, answer: { answer: "00012" } },
-          { task: 1, answer: { answer: "00018" } },
-          { task: 99, answer: { answer: "00024" } },
-        ],
-      }).some((fault) => fault.includes("baseline controls on 2 distinct examples")),
-    ).toBe(true);
+    expect(draftFaults({ ...MEASURED, baseline: [] })).toEqual([]);
 
     const [firstTask, ...restTasks] = SOUND.tasks;
     if (firstTask === undefined) throw new Error("missing first example task");
@@ -905,33 +884,33 @@ describe.concurrent("staging and offline reading", () => {
       ...SOUND,
       objective: { ...rubricObjective, items: [judgeItem] },
     };
-    for (const d of [mixedDraft, judgedOnly]) {
-      expect(draftFaults(d)).toEqual([]);
-      expect(draftFaults(d, "code-only")[0]).toContain("first-party judging reviewer");
-    }
+    expect(draftFaults(mixedDraft)).toEqual([
+      'objective.items cannot mix code and kind: "judge" items; use code items alone or one judge item',
+    ]);
+    expect(draftFaults(judgedOnly)).toEqual([]);
+    expect(draftFaults(judgedOnly, "code-only")[0]).toContain("first-party judging reviewer");
     const codeLog = join(root, "same-family-judge", "log.jsonl");
     mkdirSync(dirname(codeLog), { recursive: true });
     let readings = 0;
-    const codeDesk = drafting(
-      {
-        id: "d-1",
-        log: codeLog,
-        prompt: "A fixture.",
-        budget: { modelTurns: 10, minutes: 5, solves: 2 },
-        lane: "code-only",
-        limits: { wallSeconds: 60, turns: 10, puts: 2 },
-        reading: async () => {
-          readings += 1;
-          return { faults: [], notes: [] };
-        },
+    const deskBase = {
+      id: "d-1",
+      log: codeLog,
+      prompt: "A fixture.",
+      budget: { modelTurns: 10, minutes: 5, solves: 2 },
+      limits: { wallSeconds: 60, turns: 10, puts: 2 },
+      reading: async () => {
+        readings += 1;
+        return { faults: [], notes: [] };
       },
-      async (action) => await action(),
-    );
+    };
+    const codeDesk = drafting({ ...deskBase, lane: "code-only" }, async (action) => await action());
+    const judgedDesk = drafting({ ...deskBase, lane: "judged" }, async (action) => await action());
     expect(codeDesk.system).toContain("no judging reviewer");
     expect(codeDesk.system).not.toContain("pairwise judging");
     expect(() => invoke(toolOf(codeDesk, "draft_exam"), "call-judge", draftArgs(judgedOnly))).toThrow(
       'expected "code"',
     );
+    expect(() => invoke(toolOf(judgedDesk, "draft_exam"), "call-mixed", draftArgs(mixedDraft))).toThrow();
     for (const objective of [{ items: rubricObjective.items }, { direction: "higher" }]) {
       const reply = await invoke(toolOf(codeDesk, "draft_exam"), "call-part", {
         ...draftArgs(rubricDraft),
@@ -2034,5 +2013,258 @@ describe.concurrent("campaign draft lifecycle", () => {
     expect(read(despiteLog).findLast(({ kind }) => kind === "contract.frozen")?.data.despite).toBe(
       "operator waiver",
     );
+  });
+
+  it("gates saturated code objectives via cached baseStarter headroom calibration before Draft Audit", async () => {
+    const unitDraft: Draft = {
+      ...SOUND,
+      objective: {
+        quantity: "score",
+        direction: "higher",
+        scale: "unit",
+        items: [{ id: "acc", weight: 1 }],
+      },
+      tasks: [0, 1, 2, 3].map((i) => ({
+        family: `fam-${String(i % 3)}`,
+        publicInput: { base: i + 2 },
+        hidden: { expected: (i + 2) * 6 },
+      })),
+      accept: [0, 1, 2, 3].map((i) => ({ task: i, answer: { answer: String((i + 2) * 6) } })),
+      evaluator: [
+        'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
+        "export const scores = { acc: (req) => (req.artifact.answer === String(req.hidden.expected) ? 0.99 : 0.7) };",
+      ].join("\n"),
+    };
+    const softerEval: Draft = {
+      ...unitDraft,
+      evaluator: [
+        'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
+        "export const scores = { acc: (req) => (req.artifact.answer === String(req.hidden.expected) ? 0.99 : 0.72) };",
+      ].join("\n"),
+    };
+    const satName = `${STEM}-headroom-sat`;
+    opened(satName, false, REVIEWER);
+    let [calCalls, auditCalls] = [0, 0];
+    const pickedFamilies: string[][] = [];
+    const seenNotes: string[][] = [];
+    const satSession: Session<"draft"> = async (request) => {
+      const first = await request.reading(unitDraft, undefined);
+      expect(first.faults[0]).toContain("Unaided baseStarter already matched or saturated");
+      expect(first.faults[0]).toContain("3/3 calibrated draft tasks");
+      expect(auditCalls).toBe(0);
+      const second = await request.reading(softerEval, undefined);
+      expect(second.faults).toEqual([]);
+      expect(calCalls).toBe(1);
+      expect(auditCalls).toBe(1);
+      expect(seenNotes[0]?.some((n) => n.includes("3/3 open"))).toBe(true);
+      return { ended: "stands", puts: 2, held: [], refused: [] };
+    };
+    await runDraft({
+      name: satName,
+      id: "d-1",
+      examiner: { model: SOLVER, effort: "high" },
+      reviewer: REVIEWER,
+      session: satSession,
+      audit: async (_reader, target) => {
+        auditCalls += 1;
+        seenNotes.push([...target.notes]);
+        return SOUND_AUDIT;
+      },
+      calibrate: async (seen) => {
+        calCalls += 1;
+        pickedFamilies.push(seen.tasks.map(({ family }) => family));
+        return seen.tasks.map((task) => ({
+          taskId: task.taskId,
+          outcome: "pass" as const,
+          verdict: { kind: "pass" as const, objective: 0.99, scores: { acc: 0.99 } },
+          answer: { answer: `0${String(asNumber(asRecord(task.hidden)?.expected) ?? 0)}` },
+        }));
+      },
+    });
+    expect(pickedFamilies).toEqual([["fam-0", "fam-1", "fam-2"]]);
+
+    const capName = `${STEM}-headroom-cap-and-modes`;
+    opened(capName, false, REVIEWER);
+    let capAudits = 0;
+    const capSession: Session<"draft"> = async (request) => {
+      const r1 = await request.reading(unitDraft, undefined);
+      const r2 = await request.reading(unitDraft, undefined);
+      const r3 = await request.reading(unitDraft, undefined);
+      expect(r1.faults[0]).toContain("Unaided baseStarter");
+      expect(r2.faults[0]).toContain("Unaided baseStarter");
+      expect(r3.faults).toEqual([]);
+      expect(r3.notes.some((n) => n.includes("after 2 redrafts"))).toBe(true);
+      expect(capAudits).toBe(1);
+      return { ended: "stands", puts: 3, held: [], refused: [] };
+    };
+    await runDraft({
+      name: capName,
+      id: "d-1",
+      examiner: { model: SOLVER, effort: "high" },
+      reviewer: REVIEWER,
+      session: capSession,
+      audit: async () => {
+        capAudits += 1;
+        return SOUND_AUDIT;
+      },
+      calibrate: async (seen) =>
+        seen.tasks.map((task) => ({
+          taskId: task.taskId,
+          outcome: "pass" as const,
+          verdict: { kind: "pass" as const, objective: 0.98, scores: { acc: 0.98 } },
+        })),
+    });
+
+    const openName = `${STEM}-headroom-truss-and-nonresult`;
+    opened(openName, false, REVIEWER);
+    const openSession: Session<"draft"> = async (request) => {
+      const trussLike = await request.reading(
+        {
+          ...unitDraft,
+          evaluator: [
+            'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
+            "export const scores = { acc: (req) => (req.artifact.answer === String(req.hidden.expected) ? 0.51 : 0.2) };",
+          ].join("\n"),
+        },
+        undefined,
+      );
+      expect(trussLike.faults).toEqual([]);
+      expect(trussLike.notes.some((n) => n.includes("2/3 open"))).toBe(true);
+      return { ended: "stands", puts: 1, held: [], refused: [] };
+    };
+    await runDraft({
+      name: openName,
+      id: "d-1",
+      examiner: { model: SOLVER, effort: "high" },
+      reviewer: REVIEWER,
+      session: openSession,
+      audit: async () => SOUND_AUDIT,
+      calibrate: async (seen) => [
+        {
+          taskId: seen.tasks[0]?.taskId ?? "ex-001",
+          outcome: "pass",
+          verdict: { kind: "pass", objective: 0.72, scores: { acc: 0.72 } },
+        },
+        {
+          taskId: seen.tasks[1]?.taskId ?? "ex-002",
+          outcome: "fail",
+          verdict: { kind: "fail", blocking: ["check-product"] },
+        },
+        {
+          taskId: seen.tasks[2]?.taskId ?? "ex-003",
+          outcome: "pass",
+          verdict: { kind: "pass", objective: 0.98, scores: { acc: 0.98 } },
+        },
+      ],
+    });
+
+    const edgeName = `${STEM}-headroom-edges`;
+    opened(edgeName, false, REVIEWER);
+    let edgeCalls = 0;
+    let edgeAudits = 0;
+    const edgeSession: Session<"draft"> = async (request) => {
+      const controller = new AbortController();
+      controller.abort();
+      const aborted = await request.reading(unitDraft, undefined, controller.signal);
+      expect(aborted.faults[0]).toContain("aborted");
+      expect(edgeAudits).toBe(0);
+
+      const faulty = await request.reading(unitDraft, undefined);
+      expect(faulty.faults[0]).toContain("check check-product threw");
+      expect(edgeAudits).toBe(0);
+
+      const skipped = await request.reading(unitDraft, undefined);
+      expect(skipped.faults).toEqual([]);
+      expect(skipped.notes.some((n) => n.includes("Fewer than 2 baseStarter calibration solves"))).toBe(true);
+
+      const accept90 = {
+        ...unitDraft,
+        evaluator: [
+          'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
+          "export const scores = { acc: (req) => (req.artifact.answer === String(req.hidden.expected) ? 0.9 : 0.95) };",
+        ].join("\n"),
+      };
+      const monoSat = await request.reading(accept90, undefined);
+      expect(monoSat.faults[0]).toContain("Unaided baseStarter already matched or saturated");
+      expect(monoSat.faults[0]).toContain("2/3 calibrated draft tasks");
+
+      const stillMalformed = await request.reading(
+        {
+          ...accept90,
+          evaluator: [
+            'export const checks = { "check-product": (req) => req.artifact.answer === undefined || Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
+            "export const scores = { acc: (req) => (req.artifact.answer === String(req.hidden.expected) ? 0.9 : 0.95) };",
+          ].join("\n"),
+        },
+        undefined,
+      );
+      expect(stillMalformed.faults[0]).toContain("2/3 calibrated draft tasks");
+      expect(stillMalformed.faults[0]).toContain("failed validity (fail)");
+      expect(edgeCalls).toBe(3);
+
+      const changedAssertion = {
+        ...accept90,
+        checks: accept90.checks.map((c) => ({ ...c, assertion: "answer must equal base * 6 exactly" })),
+      };
+      const invalidated = await request.reading(changedAssertion, undefined);
+      expect(invalidated.faults).toEqual([]);
+      expect(invalidated.notes.some((n) => n.includes("3/3 open"))).toBe(true);
+      expect(edgeCalls).toBe(4);
+      return { ended: "stands", puts: 6, held: [], refused: [] };
+    };
+    await runDraft({
+      name: edgeName,
+      id: "d-1",
+      examiner: { model: SOLVER, effort: "high" },
+      reviewer: REVIEWER,
+      session: edgeSession,
+      audit: async () => {
+        edgeAudits += 1;
+        return SOUND_AUDIT;
+      },
+      calibrate: async (seen) => {
+        edgeCalls += 1;
+        if (edgeCalls === 1) {
+          return seen.tasks.map((task) => ({
+            taskId: task.taskId,
+            outcome: "non-result" as const,
+            verdict: { kind: "faulty" as const, check: "check-product", reason: "boom" },
+          }));
+        }
+        if (edgeCalls === 2) {
+          return seen.tasks.map((task) => ({
+            taskId: task.taskId,
+            outcome: "non-result" as const,
+            verdict: null,
+          }));
+        }
+        if (edgeCalls === 3) {
+          return [
+            {
+              taskId: seen.tasks[0]?.taskId ?? "ex-001",
+              outcome: "pass",
+              verdict: { kind: "pass", objective: 0.95, scores: { acc: 0.95 } },
+            },
+            {
+              taskId: seen.tasks[1]?.taskId ?? "ex-002",
+              outcome: "pass",
+              verdict: { kind: "pass", objective: 0.92, scores: { acc: 0.92 } },
+            },
+            {
+              taskId: seen.tasks[2]?.taskId ?? "ex-003",
+              outcome: "fail",
+              verdict: null,
+              answer: { wrong: 1 },
+            },
+          ];
+        }
+        return seen.tasks.map((task) => ({
+          taskId: task.taskId,
+          outcome: "fail" as const,
+          verdict: null,
+          answer: { wrong: 1 },
+        }));
+      },
+    });
   });
 });

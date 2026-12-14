@@ -1,3 +1,4 @@
+import { pairSwapStatus } from "../kernel/compare.ts";
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { lastReports } from "../kernel/reports.ts";
 import { effectiveRulings, ranUnder, solvesIn } from "../kernel/solves.ts";
@@ -63,18 +64,18 @@ function pairReview(data: JsonObject, kind: "mirror" | "cross"): Review {
   const [judge, holistic] = [data.judge, data.holistic];
   const complete = isNumber(judge) && isNumber(holistic);
   const criteria = asRecord(data.criteria) ?? {};
-  const disagreed = new Set(strings(data.disagreed));
   const voted = strings(data.readers).flatMap((id) => {
     const parts = id.split(":");
     return parts.length < 3 ? [] : [parts.at(-2) ?? ""];
   });
   const opposed: string[] = [];
+  const swapStatus = pairSwapStatus(data);
   const lines = [...new Set([...Object.keys(criteria), ...voted])].map((item) => {
     const score = criteria[item];
     const vs = item === HOLISTIC ? null : relation(score, holistic);
     if (vs === "opposed") opposed.push(item);
     const gap = score === 0 ? "tie" : isNumber(score) ? `gap=${fmt(score)}` : "incomplete";
-    const swap = disagreed.has(item) ? "swap-disagreed" : "swap-consistent";
+    const swap = `swap-${pairSwapStatus(data, item)}`;
     return `  - ${item}: ${gap}, ${swap}${vs === null ? "" : `, holistic=${vs}`}`;
   });
   const status = complete
@@ -85,7 +86,8 @@ function pairReview(data: JsonObject, kind: "mirror" | "cross"): Review {
     outcomes: [
       complete ? "complete" : "incomplete",
       kind,
-      ...(disagreed.size > 0 ? ["disagreed"] : []),
+      ...(swapStatus === "disagreed" ? ["disagreed"] : []),
+      ...(swapStatus === "skipped" ? ["swap-skipped"] : []),
       ...(opposed.length > 0 ? ["holistic-oppose"] : []),
     ],
     text: [
@@ -202,6 +204,7 @@ const INVENTORY = [
     "pair",
     [
       ["disagreed", "swap-disagreed"],
+      ["swap-skipped", "swap-skipped"],
       ["holistic-oppose", "holistic-opposed"],
     ],
   ],

@@ -10,7 +10,13 @@ import { Type } from "typebox";
 import { crashedRun } from "../src/campaign/state.ts";
 import { build, building, layPractice, openingFor, session, writeOpening } from "../src/builder/session.ts";
 import type { BuildRequest, PracticeTask } from "../src/builder/session.ts";
-import { exactPracticeSummary, HOME_TOOL_TREE, practiceRecords, snapshot } from "../src/builder/store.ts";
+import {
+  comparisonProgramUsage,
+  exactPracticeSummary,
+  HOME_TOOL_TREE,
+  practiceRecords,
+  snapshot,
+} from "../src/builder/store.ts";
 import { type Bench, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
@@ -1548,18 +1554,15 @@ describe.concurrent("a Builder session", () => {
     expect(await told([["v3", 7]])).toBe(none);
   });
 
-  it("labels practice bands as the code objective without quantity on judged contracts while keeping judge criteria hidden", async () => {
+  it("hides judge criteria on pure-judge contracts and discloses permanent practice-family closure", async () => {
     const criterion = "Check executive narrative clarity and methodological soundness thoroughly.";
     const judgedContract = {
       ...CONTRACT,
       objective: {
-        quantity: "holistic quality and accuracy",
+        quantity: "holistic quality",
         direction: "higher" as const,
         scale: "unit" as const,
-        items: [
-          { id: "accuracy", weight: 0.5, kind: "code" as const },
-          { id: "narrative", weight: 0.5, kind: "judge" as const, criterion },
-        ],
+        items: [{ id: "narrative", weight: 1, kind: "judge" as const, criterion }],
       },
     };
     const s = await setup(
@@ -1570,12 +1573,11 @@ describe.concurrent("a Builder session", () => {
       judgedContract,
     );
     const { log } = s.request;
-    append(log, "verdict", { solve: "s-1", answer: { answer: "1" }, kind: "pass", objective: 0.6 });
+    append(log, "verdict", { solve: "s-1", answer: { answer: "1" }, kind: "pass" });
     append(log, FEASIBLE, {
       version: "v1",
       session: "x-1",
       answer: { answer: "1" },
-      objective: { quantity: "holistic quality and accuracy", direction: "higher", measure: 0.9 },
     });
     await session(
       {
@@ -1584,7 +1586,7 @@ describe.concurrent("a Builder session", () => {
           const solve = "s-judged-1";
           const condition = recordCondition(log, s.condition(task.version, harness));
           append(log, SOLVE_STARTED, { solve, condition, task: "t-1" });
-          append(log, "verdict", { solve, answer: { answer: "1" }, kind: "pass", objective: 0.7 });
+          append(log, "verdict", { solve, answer: { answer: "1" }, kind: "pass" });
           append(log, SOLVE_FINISHED, { solve, ending: { outcome: "pass" } });
           return { solve, ending: { outcome: "pass" } };
         },
@@ -1594,14 +1596,9 @@ describe.concurrent("a Builder session", () => {
     );
     const calls = s.of(BUILD_CALL);
     const opening = calls.find(({ tool: name }) => name === READ_FILE)?.text;
-    const practised = calls.find(({ tool: name }) => name === "practice")?.text;
-    expect(opening).toContain(", the code objective against the author's answer: 10 to 50% worse.");
-    expect(opening).not.toContain("holistic quality and accuracy against the author's answer");
-    expect(practised).toContain(
-      "Measured the code objective against the author's answer on record: 10 to 50% worse.",
-    );
-    expect(practised).not.toContain("the code objective (holistic quality and accuracy)");
+    expect(opening).toContain("narrative (1, judged by a model)");
     expect(s.sent.join("\n")).not.toContain(criterion);
+    expect(s.sent.join("\n")).toContain("Released practice families are permanently closed");
   });
 
   it("is not given the correctness model a v1 state carries, whose exam holds hidden values", async () => {
@@ -2237,18 +2234,21 @@ describe.concurrent("what crosses to the Builder", () => {
 
 describe.concurrent("what a practice solve used", () => {
   it("is its time of its limit, the model's turns, the tokens it read and wrote, its failed calls and the calls that ran each program, and nothing the log does not hold", async () => {
-    const s = await setup([call("practice", { tasks: ["t-1", "t-2", "t-1"] }), finish], [], true);
+    const s = await setup([call("practice", { tasks: ["t-1", "t-2", "t-1", "t-2"] }), finish], [], true);
     const limits = { ...LIMITS, wallSeconds: 480 };
     const traced: readonly (readonly (readonly [string, string, boolean])[])[] = [
       [
         ["bash", "hello --fit data.csv", false],
         ["bash", "cd work && ./.toolchain/bin/hello", true],
+        ["bash", "hello --bad", true],
+        ["bash", "hello --help", true],
         ["bash", "python3 fit.py", true],
         ["bash", "echo helloworld say-hello", false],
         ["read", "", false],
       ],
       [["bash", "ls", false]],
       [],
+      [["bash", "hello --help", false]],
     ];
     const used = [
       {
@@ -2261,11 +2261,13 @@ describe.concurrent("what a practice solve used", () => {
       },
       { started: { limits }, finished: { turns: 14, seconds: 222.4 } },
       { started: {}, finished: { turns: 3, seconds: 60 } },
+      { started: {}, finished: { turns: 1, seconds: 10 } },
     ];
     let n = 0;
     await session(
       {
         ...s.request,
+        limits: { ...s.request.limits, practiceSolves: 4 },
         practise: async (task, _dir, harness) => {
           const { started, finished } = used[n] ?? { started: {}, finished: {} };
           const calls = traced[n] ?? [];
@@ -2287,7 +2289,7 @@ describe.concurrent("what a practice solve used", () => {
     const line = (said: string) => JSON.stringify(`${said}\n`).slice(1, -1);
     expect(s.sent[1]).toContain(
       line(
-        "t-1: pass. Solve s-used-1. It took 0:04 of 8:00 and 2 model turns of 10, and read 8394 tokens and wrote 131. It made 5 tool calls; failed: 2, 3. Harness programs run: hello 2 (1 failed).",
+        "t-1: pass. Solve s-used-1. It took 0:04 of 8:00 and 2 model turns of 10, and read 8394 tokens and wrote 131. It made 7 tool calls; failed: 2, 3, 4, 5. Harness programs run: hello 3 (1 failed, 1 multi-cmd failed).",
       ),
     );
     expect(s.sent[1]).toContain(
@@ -2296,6 +2298,11 @@ describe.concurrent("what a practice solve used", () => {
       ),
     );
     expect(s.sent[1]).toContain(line("t-1: pass. Solve s-used-3."));
+    expect(s.sent[1]).toContain(
+      line(
+        "t-2: pass. Solve s-used-4. It made 1 tool call; failed: none. Harness programs run: hello 1 help-only.",
+      ),
+    );
     expect(s.sent[1]).not.toContain("unused)");
   });
 
@@ -2556,8 +2563,9 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
           [2, "bash", { command: "run" }, true, ""],
           [3, "read", { path: "docs/used-guide.md" }, false, ""],
           [4, "edit", { edits: [{ newText: "import editmod" }] }, false, ""],
-          [5, "bash", { command: "run" }, true, ""],
-          [6, "submit", {}, false, "Submit paused by harness before_submit hook (check 1 of 2):\nmissing"],
+          [5, "bash", { command: "cd work && run" }, true, ""],
+          [6, "bash", { command: "hello --help" }, true, ""],
+          [7, "submit", {}, false, "Submit paused by harness before_submit hook (check 1 of 2):\nmissing"],
         ] as const) {
           append(s.request.log, "solve.call", {
             solve: ran.solve,
@@ -2604,7 +2612,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       .filter(({ tool: name }) => name === "check_harness");
     expect(practisedCheck?.text).toContain("Hooks: before_submit (1/1 nudged in practice).\n");
     expect(practisedCheck?.text).toContain(
-      "Practice use: run 1/1 (2 failed calls). No direct call observed: hello 0/1.\n",
+      "Practice use: run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1. No direct call observed: none.\n",
     );
     expect(checked?.text).toContain("Hooks: before_submit (no practice on this version).\n");
     expect(checked?.text).toContain("Docs: unused-guide.md, used-guide.md.\n");
@@ -3173,5 +3181,72 @@ describe("harness file checks and practice task mentions", () => {
     expect(exactPracticeSummary(faultyLog, "cand-h", "ref-h", new Set(["v-fault"]))).toContain(
       "0 replicated pairs vs reference",
     );
+
+    const compStates = mkdtempSync(join(tmpdir(), "ana-comp-prog-"));
+    try {
+      const binDir = join(compStates, "cand-h", TOOL_TREE_DIR, "bin");
+      mkdirSync(binDir, { recursive: true });
+      for (const name of ["pyrun", "extra-est", "did-est"]) {
+        writeFileSync(join(binDir, name), "#!/bin/sh\necho ok\n");
+        chmodSync(join(binDir, name), 0o755);
+      }
+      const compLog = [
+        ...condEvents,
+        {
+          at,
+          kind: "solve.started" as const,
+          data: { solve: "c-1", condition: candId, task: "t-1", comparison: "g-1" },
+        },
+        {
+          at,
+          kind: "solve.call" as const,
+          data: {
+            solve: "c-1",
+            tool: "bash",
+            args: { command: "pyrun a.py && python3 b.py" },
+            isError: true,
+          },
+        },
+        {
+          at,
+          kind: "solve.call" as const,
+          data: { solve: "c-1", tool: "bash", args: { command: "extra-est --help" }, isError: false },
+        },
+        { at, kind: "solve.finished" as const, data: { solve: "c-1", ending: { outcome: "pass" } } },
+        {
+          at,
+          kind: "solve.started" as const,
+          data: { solve: "c-retry", condition: candId, task: "t-2", comparison: "g-1" },
+        },
+        {
+          at,
+          kind: "solve.finished" as const,
+          data: { solve: "c-retry", ending: { outcome: "non-result", kind: "provider" } },
+        },
+        {
+          at,
+          kind: "solve.started" as const,
+          data: { solve: "c-open", condition: candId, task: "t-3", comparison: "g-1" },
+        },
+      ];
+      const expectedLine =
+        "Programs run: pyrun 1/1 (1 multi-cmd failed call). Help-only: extra-est 1/1. No direct call observed: did-est 0/1.";
+      expect(comparisonProgramUsage(compLog, "g-1", "cand-h", compStates)).toBe(expectedLine);
+      expect(comparisonProgramUsage(compLog, "g-2", "cand-h", compStates)).toBeNull();
+      expect(comparisonProgramUsage(compLog, "g-1", "no-tools-h", compStates)).toBeNull();
+      const perturbed = compLog.map((event) =>
+        event.kind === "solve.started"
+          ? { ...event, data: { ...event.data, task: "secret-held-999" } }
+          : event.kind === "solve.call" && event.data.solve === "c-1" && event.data.isError === true
+            ? {
+                ...event,
+                data: { ...event.data, args: { command: "pyrun secret_x.py && python3 hidden.py" } },
+              }
+            : event,
+      );
+      expect(comparisonProgramUsage(perturbed, "g-1", "cand-h", compStates)).toBe(expectedLine);
+    } finally {
+      rmSync(compStates, { recursive: true, force: true });
+    }
   });
 });

@@ -109,7 +109,7 @@ Next, inspect harness diffs (`harness-versions.ts --diff <d>`) before reading ou
 - 4: constraints that interact, or the field's own engine used with care;
 - 5: specialist work: a method a generalist would not choose, or a tolerance that punishes approximation;
 - 6: work a specialist gets wrong on a first pass;
-- 7: the field's edge, where no published method fits whole.
+- 7: tightly coupled specialist work combining interacting constraints, cross-source alignment, formal diagnostics, and domain engines where reusable tooling wins consistently.
 
 Check whether Builder installed and wrapped real domain OSS engines and reusable workspace tools under `.toolchain/` (rather than campaign-coupled scripts or guide bloat), and answer both toolset questions from `calls.txt`'s `toolset:` summary plus sampled solver traces (`grab-traces.ts`):
 - **Proper toolset use:** separate observed invocation, successful enclosing-call evidence (`ok`), `error-only` programs, `help-flag-only` probes, `unobserved` programs, practice-vs-held-out retention, `before_submit` nudges (noting 0 nudges never proves an idle hook), confirmed `.toolchain/docs/` reads vs bash references, and whether concise `BUILT_AGENTS.md` steers solvers accurately; always inspect implicated traces before diagnosing a broken CLI from compound-call errors.

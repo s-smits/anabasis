@@ -1,6 +1,5 @@
 import { createTwoFilesPatch } from "diff";
-import { type Static, Type } from "typebox";
-import { Compile } from "typebox/compile";
+import { Type } from "typebox";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -24,7 +23,6 @@ import {
   formatScores,
 } from "../kernel/verify.ts";
 import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
-import { sha256 } from "../meta/digest.ts";
 import {
   copyFileSync,
   existsSync,
@@ -39,7 +37,6 @@ import {
 import { jsonPathTokens, resolveJsonPath } from "../meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
@@ -57,21 +54,8 @@ export type ProbeSnapshot = {
   readonly files: readonly { readonly path: string; readonly bytes: number; readonly sha256: string }[];
 };
 
-const PROBE_EXPECT = Type.Union(
-  [Type.Literal("compliant"), Type.Literal("violation"), Type.Literal("degraded")],
-  {
-    description:
-      'Declared pre-verification intent: "compliant" (valid alternative expected to pass), "violation" (breaks a published rule; expected to fail), or "degraded" (valid inferior answer expected to pass with a worse objective score).',
-  },
-);
-const CHECK_PROBE_EXPECT = Compile(PROBE_EXPECT);
-type ProbeExpect = Static<typeof PROBE_EXPECT>;
-const isProbeExpect = (value: unknown): value is ProbeExpect => CHECK_PROBE_EXPECT.Check(value);
-
 export type ProbeRow = {
   readonly id: number;
-  readonly expect?: ProbeExpect;
-  readonly candidateDigest?: string;
   readonly changes: readonly { readonly path: string; readonly value: string | null }[];
   readonly texts: readonly {
     readonly path: string;
@@ -129,17 +113,6 @@ export const inFile = (path: string, file: string): boolean =>
   path === `${FILE}${file}` || path.startsWith(`${FILE}${file}/`);
 export const taskContentDigest = (task: Task): string =>
   hashJsonValue({ family: task.family, publicInput: task.publicInput, hidden: task.hidden });
-
-export const probeCandidateDigest = (
-  answer: JsonValue,
-  files: readonly Pick<AnswerFile, "path" | "base64">[],
-): string =>
-  hashJsonValue({
-    answer,
-    files: [...files]
-      .toSorted((a, b) => compareCodeUnits(a.path, b.path))
-      .map(({ path, base64 }) => [path, sha256(Buffer.from(base64, "base64"))]),
-  });
 
 export function reaches(path: string, declared: readonly string[]): boolean {
   if (path.startsWith(FILE)) {
@@ -204,7 +177,7 @@ function formatTextChange({ path, was, now }: ProbeRow["texts"][number]): string
 function rowText(row: ProbeRow): string {
   const withText = new Set(row.texts.map(({ path }) => path));
   const lines = [
-    `probe ${String(row.id)}${row.expect === undefined ? "" : ` (${row.expect})`}:`,
+    `probe ${String(row.id)}:`,
     ...row.changes
       .filter(({ path }) => !withText.has(path))
       .map(({ path, value }) =>
@@ -509,7 +482,6 @@ export function verifyDirTool(given: {
       ? Type.Object(shared)
       : Type.Object({
           task: Type.String({ description: `Case id (${targets.map(({ slot }) => slot).join(", ")}).` }),
-          expect: PROBE_EXPECT,
           ...shared,
         }),
     execute: async (args, _api, context) => {
@@ -519,11 +491,6 @@ export function verifyDirTool(given: {
       const target = bySlot.get(slot);
       if (target === undefined) {
         throw new Error(`unknown task ${slot}; choose one of ${[...bySlot.keys()].join(", ")}`);
-      }
-      const rawExpect = "expect" in args ? args.expect : undefined;
-      const expect = singleSlot ? undefined : isProbeExpect(rawExpect) ? rawExpect : null;
-      if (expect === null) {
-        throw new Error('verify_dir requires expect: "compliant", "violation", or "degraded"');
       }
       const { dir, custom, answer, files, changes, texts } = readProbeSlot({
         cwd,
@@ -561,8 +528,6 @@ export function verifyDirTool(given: {
       const after = await verify(target.task, answer, context.abortSignal, files);
       const row: ProbeRow = {
         id: used() + 1,
-        ...keyIfDefined("expect", expect),
-        ...keyIfDefined("candidateDigest", singleSlot ? undefined : probeCandidateDigest(answer, files)),
         changes,
         texts,
         original: before,
@@ -694,11 +659,6 @@ export async function replayProbeRow(given: {
   const [before, after] = [await original(), await verify(task, mutatedAnswer, undefined, mutatedFiles)];
   return {
     id: 1,
-    ...keyIfDefined("expect", row.expect),
-    ...keyIfDefined(
-      "candidateDigest",
-      row.candidateDigest === undefined ? undefined : probeCandidateDigest(mutatedAnswer, mutatedFiles),
-    ),
     changes: row.changes,
     texts: row.texts,
     original: before,

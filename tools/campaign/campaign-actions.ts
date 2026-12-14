@@ -1,7 +1,13 @@
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
 import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
-import { exactPracticeSummary, harnessNow, seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
+import {
+  comparisonProgramUsage,
+  exactPracticeSummary,
+  harnessNow,
+  seedSavedHarnesses,
+  snapshot,
+} from "#src/builder/store.ts";
 import { type Bench, endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
@@ -512,29 +518,31 @@ async function settleCompare(
       examNote = await startBackgroundExaminer(context, bench, signal);
     }
   }
-  const startedData = eventsOf(events, "comparison.started").findLast(
+  const started = eventsOf(events, "comparison.started").findLast(
     ({ event }) => event.data.session === session,
   )?.event.data;
-  const comparedDigest = asString(startedData?.fresh);
-  const comparedRef = asString(startedData?.old);
+  const [comparedDigest, comparedRef] = [asString(started?.fresh), asString(started?.old)];
+  const highErr =
+    isHighToolErrorRate(armErrors.reference.errors, armErrors.reference.calls) ||
+    isHighToolErrorRate(armErrors.candidate.errors, armErrors.candidate.calls);
   return [
-    ...(comparedDigest === null
-      ? []
-      : [
-          `Compared harness ${short(comparedDigest)} (${exactPracticeSummary(events, comparedDigest, comparedRef, bench.faulty)}).`,
-        ]),
-    ...(tallied ? [] : ["The comparison has no tally yet."]),
-    ...(starterRead === undefined ? [] : [`Starter split (aggregate): ${cohortSplitSummary(starterRead)}.`]),
-    ...(isHighToolErrorRate(armErrors.reference.errors, armErrors.reference.calls) ||
-    isHighToolErrorRate(armErrors.candidate.errors, armErrors.candidate.calls)
-      ? [
-          `Solver tool-call errors (aggregate): reference ${fmtArm(armErrors.reference)}, candidate ${fmtArm(armErrors.candidate)}.`,
-        ]
-      : []),
-    ...(note === "" ? [] : [note]),
+    comparedDigest === null
+      ? null
+      : `Compared harness ${short(comparedDigest)} (${exactPracticeSummary(events, comparedDigest, comparedRef, bench.faulty)}).`,
+    tallied ? null : "The comparison has no tally yet.",
+    starterRead === undefined ? null : `Starter split (aggregate): ${cohortSplitSummary(starterRead)}.`,
+    comparedDigest === null
+      ? null
+      : comparisonProgramUsage(events, session, comparedDigest, context.campaign.states),
+    highErr
+      ? `Solver tool-call errors (aggregate): reference ${fmtArm(armErrors.reference)}, candidate ${fmtArm(armErrors.candidate)}.`
+      : null,
+    note || null,
     ...promoted,
-    ...(examNote === null ? [] : [examNote]),
-  ].join("\n");
+    examNote,
+  ]
+    .filter(isString)
+    .join("\n");
 }
 
 async function runCompare(

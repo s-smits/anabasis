@@ -1,11 +1,19 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { callPrograms } from "../kernel/call-programs.ts";
+import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
-import { type LogEvent, read } from "../kernel/log.ts";
-import { effectiveRulings, ended, isExcludedRejection, passed, practiceRan } from "../kernel/solves.ts";
+import { eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import {
+  effectiveRulings,
+  ended,
+  isExcludedRejection,
+  passed,
+  practiceRan,
+  ranUnder,
+  solvesIn,
+} from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { traceOf } from "../kernel/trace.ts";
+import { type Call, traced, traceOf } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import { CORRECTNESS_MODEL_DIR, TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import {
@@ -26,8 +34,8 @@ import {
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
+import { isString } from "../meta/json-shape.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
-import { countBy } from "../meta/tally.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../harness/files.ts";
@@ -307,35 +315,81 @@ function programUsageLine(
   events: readonly LogEvent[],
   solves: readonly string[],
   programs: readonly string[],
+  label = "Practice use",
 ): string[] {
   if (programs.length === 0) return [];
-  if (solves.length === 0) return ["Practice use: no practice on this version."];
-  const runs = solves.map((id) => {
-    const { calls } = traceOf(events, "solve", id);
-    return {
-      called: new Set(calls.flatMap((call) => callPrograms(call).programs)),
-      failed: countBy(
-        calls.flatMap((call) => (call.isError ? [...new Set(callPrograms(call).programs)] : [])),
-        (prog) => prog,
-      ),
-    };
-  });
+  if (solves.length === 0) {
+    return label === "Practice use" ? ["Practice use: no practice on this version."] : [];
+  }
+  const names = [...new Set(programs)];
+  const wanted = new Set(solves);
+  const callsBySolve = new Map<string, Call[]>();
+  for (const { index, event } of eventsOf(events, "solve.call")) {
+    const id = event.data.solve;
+    if (!isString(id) || !wanted.has(id)) continue;
+    const found = traced(event, index);
+    if (found?.part !== "call") continue;
+    const list = callsBySolve.get(id) ?? [];
+    list.push(found);
+    callsBySolve.set(id, list);
+  }
+  const runs = solves.map((id) => summarizeSolvePrograms(callsBySolve.get(id) ?? [], names));
   const total = runs.length;
-  const tallies = programs.map((name) => ({
-    name,
-    used: runs.filter(({ called }) => called.has(name)).length,
-    failed: runs.reduce((sum, { failed }) => sum + (failed[name] ?? 0), 0),
-  }));
-  const format = (group: readonly (typeof tallies)[number][]) =>
+  const tallies = names.map((name, at) => {
+    let [used, helpOnly, failed, ambiguous] = [0, 0, 0, 0];
+    for (const run of runs) {
+      const row = run[at];
+      if (row === undefined) continue;
+      if (row.substantiveCalls > 0) used += 1;
+      else if (row.helpCalls > 0) helpOnly += 1;
+      failed += row.failedCalls;
+      ambiguous += row.ambiguousFailedCalls;
+    }
+    return { name, used, helpOnly, failed, ambiguous };
+  });
+  const format = (
+    group: readonly (typeof tallies)[number][],
+    count: (row: (typeof tallies)[number]) => number,
+  ) =>
     group
-      .map(
-        ({ name, used, failed }) =>
-          `${name} ${String(used)}/${String(total)}${failed === 0 ? "" : ` (${plural(failed, "failed call")})`}`,
-      )
+      .map((row) => {
+        const parts = [
+          ...(row.failed > 0 ? [plural(row.failed, "failed call")] : []),
+          ...(row.ambiguous > 0 ? [plural(row.ambiguous, "multi-cmd failed call")] : []),
+        ];
+        return `${row.name} ${String(count(row))}/${String(total)}${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
+      })
       .join(", ") || "none";
   const used = tallies.filter((each) => each.used > 0);
-  const unobserved = tallies.filter((each) => each.used === 0);
-  return [`Practice use: ${format(used)}. No direct call observed: ${format(unobserved)}.`];
+  const helpOnly = tallies.filter((each) => each.used === 0 && each.helpOnly > 0);
+  const unobserved = tallies.filter((each) => each.used === 0 && each.helpOnly === 0);
+  const helpPart = helpOnly.length === 0 ? "" : ` Help-only: ${format(helpOnly, (row) => row.helpOnly)}.`;
+  return [
+    `${label}: ${format(used, (row) => row.used)}.${helpPart} No direct call observed: ${format(unobserved, (row) => row.used)}.`,
+  ];
+}
+
+export function comparisonProgramUsage(
+  events: readonly LogEvent[],
+  session: string,
+  harness: string,
+  states: string,
+): string | null {
+  const tree = join(states, harness, TOOL_TREE_DIR);
+  if (!existsSync(tree)) return null;
+  const programs = installedPrograms(tree);
+  if (programs.length === 0) return null;
+  const solves = ranUnder(events, solvesIn(events))
+    .filter(
+      (solve) =>
+        solve.start.comparison === session &&
+        solve.end !== null &&
+        solve.under.harness === harness &&
+        solve.under.side === "test" &&
+        passed(solve) !== null,
+    )
+    .map(({ id }) => id);
+  return programUsageLine(events, solves, programs, "Programs run")[0] ?? null;
 }
 
 function namedTaskIds(

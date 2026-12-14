@@ -2,7 +2,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
-import { predicted, type Report } from "#src/campaign/comparison.ts";
+import { judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
 import type { AgentConfig } from "#src/campaign/opening.ts";
 import { starterTarget } from "#src/campaign/climb.ts";
 import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
@@ -11,15 +11,12 @@ import { type BuildRequest, type Practised, sessionOnce } from "#src/builder/ses
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
-  JUDGE_STEP,
-  type JudgeWeights,
   type ObjectiveRule,
   scoresIn,
   type StepTest,
   stepTestIn,
   testedSet,
   testOf,
-  TIE_BREAK_STEP,
 } from "#src/kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
 import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
@@ -114,7 +111,7 @@ const trimmed = (flag: string | undefined): string | undefined => {
 };
 
 function objectiveNamed(campaign: Pick<Campaign, "checks">): ObjectiveRule | undefined {
-  const { objective } = readBrief(campaign.checks);
+  const objective = codeObjective(readBrief(campaign.checks).objective);
   return objective === undefined
     ? undefined
     : { direction: objective.direction, ...keyIfDefined("scale", objective.scale) };
@@ -559,11 +556,8 @@ function judgingOf(
   reviewers: Reviewers,
   packageOf: (version: string) => TaskPackage,
 ): Judging | undefined {
-  if (!hasJudge(contract.objective)) return undefined;
-  const weights: JudgeWeights =
-    codeObjective(contract.objective) === undefined
-      ? { code: 0, judge: 1, step: JUDGE_STEP }
-      : { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true };
+  const weights = judgeWeightsFor(contract.objective);
+  if (weights === undefined) return undefined;
   return {
     weights,
     reviewer: reviewers.reviewer,

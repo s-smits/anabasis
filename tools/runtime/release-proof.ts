@@ -8,6 +8,7 @@ import {
   coverageOf,
   executedTasks,
   fixedIn,
+  judgeWeightsFor,
   judgingLeft,
   NO_LABELS,
   passesIn,
@@ -31,13 +32,7 @@ import {
   JUDGE,
   unadmitted,
 } from "../../src/kernel/acceptance.ts";
-import {
-  isSignificant,
-  JUDGE_STEP,
-  type JudgeWeights,
-  scoresIn,
-  TIE_BREAK_STEP,
-} from "../../src/kernel/compare.ts";
+import { isSignificant, type JudgeWeights, scoresIn } from "../../src/kernel/compare.ts";
 import { codeObjective, hasJudge, type Objective } from "../../src/kernel/contract.ts";
 import { eventsOf, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
 import { type Cap, capHolds, type ComparisonReport, lastReports } from "../../src/kernel/reports.ts";
@@ -414,7 +409,7 @@ function stoppedProofFault(
     return `${path}: comparison ${session} recorded unsupported broken stop in a fresh release proof`;
   }
   const origCov = coverageOf(orig.events, effective, NO_LABELS);
-  const origJudgingLeft = judgingLeft(orig.events, effective, data.screened === true ? "mirrored" : "all");
+  const origJudgingLeft = judgingLeft(orig.events, effective);
   const origDefects = new Set([
     ...origCov.disputed,
     ...rejections(orig.events, effective, NO_LABELS).flatMap(({ task, ruling }) =>
@@ -513,20 +508,27 @@ function preregistrationFault(
   return null;
 }
 
-function expectedJudgeWeights(events: readonly LogEvent[]): JudgeWeights | undefined {
+function expectedJudgeWeights(
+  path: string,
+  events: readonly LogEvent[],
+): { readonly reason: string } | { readonly judge: JudgeWeights | undefined } {
   const rawObj = asRecord(asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft)?.objective);
-  const obj = rawObj === null ? undefined : parseJsonAs<Objective>(rawObj);
-  if (!hasJudge(obj)) return undefined;
-  return codeObjective(obj) === undefined
-    ? { code: 0, judge: 1, step: JUDGE_STEP }
-    : { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true };
+  const objective = rawObj === null ? undefined : parseJsonAs<Objective>(rawObj);
+  if (hasJudge(objective) && codeObjective(objective) !== undefined) {
+    return {
+      reason: `${path}: exam mixes code and judge items, which is unsupported for fresh release proofs`,
+    };
+  }
+  return { judge: judgeWeightsFor(objective) };
 }
 
 function comparisonProofFault(
   path: string,
   events: readonly LogEvent[],
 ): { readonly reason: string } | { readonly current: ReadonlyMap<string, CurrentReading> } {
-  const expectedJudge = expectedJudgeWeights(events);
+  const judged = expectedJudgeWeights(path, events);
+  if ("reason" in judged) return judged;
+  const expectedJudge = judged.judge;
   const allStarts = eventsOf(events, "comparison.started");
   const allReports = eventsOf(events, "comparison.reported");
   const ladder = [...allStarts, ...allReports].find(({ event }) => event.data.ladder === true);
@@ -623,9 +625,7 @@ function comparisonProofFault(
     }
     const aaFault = noiseProofFault(path, report.session, report.data.noise, rebuilt.noise);
     if (aaFault !== null) return { reason: aaFault };
-    const judgeScope =
-      report.data.screened === true && effective.judge?.tieBreak === true ? "mirrored" : "all";
-    const missingVotes = judgingLeft(settled.events, effective, judgeScope);
+    const missingVotes = judgingLeft(settled.events, effective);
     if (missingVotes.length > 0) {
       return {
         reason: `${path}: comparison ${report.session} omitted ${plural(missingVotes.length, "required judge vote")}`,

@@ -158,7 +158,7 @@ function duty(ask: Asked, guide: string | null): string {
     ...(guide === null
       ? []
       : [
-          "The project instructions below are this harness's guidance for the domain; choose your solving method. They cannot override the public task, tool authority, runtime limits or submission rules.",
+          "The project instructions below are this harness's guidance for the domain; choose your solving method and use tools where helpful without cutting short task-specific inspection or analysis. The task's own requested deliverables, file paths, formats, and requirements always govern—never write unrequested files named only in the guide, and never let the guide override the public task, tool authority, runtime limits, or submission rules.",
         ]),
   ].join(" ");
 }

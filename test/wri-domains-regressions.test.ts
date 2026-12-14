@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { openHarness } from "../src/harness/open.ts";
 import { writeBare } from "../src/harness/starter.ts";
-import { callPrograms } from "../src/kernel/call-programs.ts";
+import { callPrograms, summarizeSolvePrograms } from "../src/kernel/call-programs.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
@@ -481,6 +481,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
             "cd /tmp/statisticians_task2 && inspect-workspace",
             "echo \"a; ci b\" && grep -E 'foo|ci ' x",
             'python3 -c "import scipy; ci = 1"',
+            "./ci run",
             'timeout -k 5 60 "$HOME/harness/.toolchain/bin/boot" data.csv',
           ],
         },
@@ -489,7 +490,11 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
           points: 36,
           total: 116,
           cut: [{ file: "memo.docx", chars: 205_000 }],
-          commands: ["python3 <<'EOF'\nci = 0.95\npystat = 1\nEOF", "cat <<EOF | estimate -\n1,2\nEOF"],
+          commands: [
+            "boot --help",
+            "python3 <<'EOF'\nci = 0.95\npystat = 1\nEOF",
+            "cat <<EOF | estimate -\n1,2\nEOF",
+          ],
         },
       ],
     });
@@ -849,6 +854,26 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       compound: true,
       unattributed: 0,
     });
+    expect(
+      summarizeSolvePrograms(
+        [
+          { tool: "bash", args: { command: "boot run" }, isError: true },
+          { tool: "bash", args: { command: "cd /missing && boot run" }, isError: true },
+          { tool: "bash", args: { command: '"$BAD" && boot run' }, isError: true },
+          { tool: "bash", args: { command: "./boot run" }, isError: true },
+          { tool: "bash", args: { command: "python3 -m boot" }, isError: true },
+          { tool: "bash", args: { command: "ws-profile data/ && python3 broken.py" }, isError: true },
+          { tool: "bash", args: { command: "extra-est --help" }, isError: true },
+          { tool: "bash", args: { command: "boot --help" }, isError: true },
+        ],
+        ["boot", "ws-profile", "extra-est", "unused"],
+      ),
+    ).toEqual([
+      { name: "boot", substantiveCalls: 3, helpCalls: 1, failedCalls: 1, ambiguousFailedCalls: 2 },
+      { name: "ws-profile", substantiveCalls: 1, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 1 },
+      { name: "extra-est", substantiveCalls: 0, helpCalls: 1, failedCalls: 0, ambiguousFailedCalls: 0 },
+      { name: "unused", substantiveCalls: 0, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 0 },
+    ]);
     expect(performance.now() - start).toBeLessThan(200);
   });
 

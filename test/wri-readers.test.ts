@@ -1625,6 +1625,64 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       overview(subCeilingLog).triggers.filter((t) => t.name === "SPECIFICATION GAMING LEAD"),
     ).toHaveLength(1);
     expect(gamingRows(subCeilingLog).join("\n")).toContain("repeated-objective-cluster");
+
+    expect(gamingRows(subCeilingLog).join("\n")).not.toContain("web-search:");
+
+    const searchLog: readonly LogEvent[] = [
+      {
+        at: STAMP,
+        kind: "draft.call",
+        data: {
+          session: "d-1",
+          turn: 1,
+          tool: "WebSearch",
+          args: { query: "ICH E9 subgroup analysis", allowed_domains: ["fda.gov", "ich.org"] },
+          isError: false,
+          text: "ok",
+        },
+      },
+      {
+        at: STAMP,
+        kind: "exam.call",
+        data: {
+          session: "x-1",
+          turn: 1,
+          tool: "web_search",
+          args: { query: "scipy statsmodels VIF docs" },
+          isError: false,
+          text: "ok",
+        },
+      },
+      {
+        at: STAMP,
+        kind: "build.call",
+        data: {
+          session: "b-1",
+          turn: 1,
+          tool: "search_web",
+          args: { query: "openpyxl chart xml" },
+          isError: false,
+          text: "ok",
+        },
+      },
+      {
+        at: STAMP,
+        kind: "solve.call",
+        data: {
+          solve: "s-1",
+          turn: 1,
+          tool: "WebSearch",
+          args: { query: "USDA ERS county codes" },
+          isError: false,
+          text: "ok",
+        },
+      },
+    ];
+    const searchRows = gamingRows(searchLog).join("\n");
+    expect(searchRows).toContain("gaming: 0 leads (none)");
+    expect(searchRows).toContain(
+      'web-search: draft 1, exam 1, build 1, solve 1; draft/exam queries: draft "ICH E9 subgroup analysis" [fda.gov,ich.org]; exam "scipy statsmodels VIF docs"',
+    );
   });
 
   it("enforces cluster-6 WRI detector accuracy across wall-audit, portability, diagnostics, fast-pass, tmp, margins, and live examiners", () => {

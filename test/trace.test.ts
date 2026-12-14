@@ -144,6 +144,18 @@ describe("a trace", () => {
     expect(callText(calls, 1)).toContain("result: listing");
     expect(callText(calls, 2)).toContain("(no result recorded)");
     expect(() => callText(calls, 3)).toThrow(/2 tool calls/u);
+    const openCall = {
+      ...passCall,
+      tool: "WebSearch",
+      args: { query: "q" },
+      text: "no result before the turn ended",
+      ms: null,
+      unfinished: true,
+    };
+    expect(callList([openCall])).toBe('1 WebSearch (unfinished): {"query":"q"}');
+    expect(callText([openCall], 1)).toBe(
+      'call 1 unfinished WebSearch\narguments: {"query":"q"}\nresult: no result before the turn ended',
+    );
     expect(failedCallPreviews(calls.slice(0, 1))).toEqual([]);
     expect(failedCallPreviews(calls)).toEqual(["failed calls:", "  #2 bash: (no output)"]);
     const longErr = { ...failCall, text: `a\n${"x".repeat(250)}` };

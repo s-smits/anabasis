@@ -24,7 +24,13 @@ import {
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { servedByAntigravity } from "./backends/antigravity-auth.ts";
 import { antigravityOptionsOf, runAntigravitySeat } from "./backends/antigravity.ts";
-import { CLAUDE_COMPACTED, claudeLedger, claudeSpendNow, servedByClaude } from "./backends/claude.ts";
+import {
+  CLAUDE_COMPACTED,
+  CLAUDE_NATIVE_TOOL,
+  claudeLedger,
+  claudeSpendNow,
+  servedByClaude,
+} from "./backends/claude.ts";
 import { retryPolicy } from "./backends/models.ts";
 import { compactionPolicy, compactionTrace } from "./backends/compaction.ts";
 import { append } from "../kernel/log.ts";
@@ -32,8 +38,8 @@ import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
 import { sessionIdField, traceKind, type TraceRole } from "../kernel/trace.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { Cancellation } from "../kernel/solve.ts";
-import { isString, type JsonObject } from "../meta/json-shape.ts";
-import { keysIf } from "../meta/optional-key.ts";
+import { asNumber, asRecord, isString, type JsonObject } from "../meta/json-shape.ts";
+import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hostScratch } from "../sandbox/policy.ts";
 import { releaseRoot } from "../sandbox/sandbox-root.ts";
@@ -145,6 +151,22 @@ export function traceSink(log: string, of: TraceRole, id: string | (() => string
         text: traceText(content),
         ...keysIf(retried.length > 0, () => ({ retried: [...retried] })),
       });
+      for (const { type, details } of diagnostics ?? []) {
+        if (type !== CLAUDE_NATIVE_TOOL) continue;
+        const row = asRecord(details);
+        if (row === null || !isString(row.tool)) continue;
+        append(log, traceKind(of, "call"), {
+          ...named(),
+          ...keyIfDefined("toolCallId", isString(row.toolCallId) ? row.toolCallId : undefined),
+          turn: turn(),
+          tool: row.tool,
+          args: asRecord(row.args) ?? {},
+          isError: row.isError === true,
+          text: boundText(isString(row.text) ? row.text : "", TRACE_TEXT_BYTES).text,
+          ms: asNumber(row.ms),
+          ...keyIfDefined("unfinished", row.unfinished === true ? true : undefined),
+        });
+      }
     },
   };
 }

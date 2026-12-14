@@ -192,7 +192,9 @@ function usedText(solves: ReadonlyMap<string, ReturnType<typeof solvesIn>[number
 function callsText(events: readonly LogEvent[], solve: string, programs: readonly string[]): string {
   const { calls } = traceOf(events, "solve", solve);
   if (calls.length === 0) return "";
-  const failed = calls.flatMap(({ isError }, at) => (isError ? [at + 1] : []));
+  const failed = calls.flatMap(({ tool: name, isError }, at) =>
+    isError ? [`#${String(at + 1)} ${name}`] : [],
+  );
   const used = summarizeSolvePrograms(calls, programs).flatMap(
     ({ name, substantiveCalls, helpCalls, failedCalls, ambiguousFailedCalls }) => {
       if (substantiveCalls === 0 && helpCalls === 0) return [];

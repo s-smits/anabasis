@@ -2245,6 +2245,7 @@ describe.concurrent("what a practice solve used", () => {
         ["bash", "python3 fit.py", true],
         ["bash", "echo helloworld say-hello", false],
         ["read", "", false],
+        ["WebSearch", "", true],
       ],
       [["bash", "ls", false]],
       [],
@@ -2289,7 +2290,7 @@ describe.concurrent("what a practice solve used", () => {
     const line = (said: string) => JSON.stringify(`${said}\n`).slice(1, -1);
     expect(s.sent[1]).toContain(
       line(
-        "t-1: pass. Solve s-used-1. It took 0:04 of 8:00 and 2 model turns of 10, and read 8394 tokens and wrote 131. It made 7 tool calls; failed: 2, 3, 4, 5. Harness programs run: hello 3 (1 failed, 1 multi-cmd failed).",
+        "t-1: pass. Solve s-used-1. It took 0:04 of 8:00 and 2 model turns of 10, and read 8394 tokens and wrote 131. It made 8 tool calls; failed: #2 bash, #3 bash, #4 bash, #5 bash, #8 WebSearch. Harness programs run: hello 3 (1 failed, 1 multi-cmd failed).",
       ),
     );
     expect(s.sent[1]).toContain(

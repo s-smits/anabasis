@@ -1,5 +1,5 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import type { EffortLevel, Query, SDKAssistantMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel, Query, SDKAssistantMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   type Api,
   type AssistantMessage,
@@ -25,8 +25,9 @@ import { createToolServer } from "../../../vendor/pi-claude-bridge/mcp-server.ts
 import { makePromptStream, userMessage } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
 import type { PromptStream } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
 import { updateUsage } from "../../../vendor/pi-claude-bridge/usage.ts";
+import { boundText } from "../../meta/bounded-text.ts";
 import { existsSync, mkdirSync } from "../../meta/filesystem.ts";
-import { asRecord, isString } from "../../meta/json-shape.ts";
+import { asRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { runtimeProcess, warn } from "../../meta/process.ts";
@@ -63,6 +64,8 @@ const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
 const QUIET_MS = 30 * 60_000;
+const NATIVE_RESULT_BYTES = 64 * 1024;
+const UNFINISHED_NATIVE = "no result before the turn ended";
 const EFFORTS: Readonly<Partial<Record<ThinkingLevel, EffortLevel>>> = {
   minimal: "low",
   low: "low",
@@ -70,6 +73,12 @@ const EFFORTS: Readonly<Partial<Record<ThinkingLevel, EffortLevel>>> = {
   high: "high",
   xhigh: "max",
 };
+
+interface PendingNativeTool {
+  readonly tool: string;
+  readonly args: JsonObject;
+  readonly at: number;
+}
 
 interface Session {
   readonly query: Query;
@@ -105,6 +114,7 @@ const sessions = new Map<string, Session>();
 const reads = new Map<string, Promise<BackendSpend | null>>();
 
 export const CLAUDE_COMPACTED = "claude-code-compaction";
+export const CLAUDE_NATIVE_TOOL = "claude-code-native-tool";
 
 type ClaudeCompaction = { readonly window: number } | "off";
 
@@ -494,50 +504,57 @@ async function readMessages(
 ): Promise<TurnEnd> {
   let apiStop: string | null = null;
   let limited = "";
-  for (;;) {
-    const next = await nextMessage(key, session);
-    if (next.done === true) throw new Error("Claude Code ended the query without a result");
-    const message = next.value;
-    if ("session_id" in message && isString(message.session_id)) session.sdkSessionId = message.session_id;
-    if (message.type === "assistant" && message.parent_tool_use_id === null) take(message, model, turn);
-    else if (message.type === "system" && message.subtype === "compact_boundary") {
-      const { pre_tokens: tokensBefore, duration_ms: ms } = message.compact_metadata;
-      const details = { tokensBefore, seconds: ms === undefined ? null : ms / 1000 };
-      turn.diagnostics = [
-        ...(turn.diagnostics ?? []),
-        { type: CLAUDE_COMPACTED, timestamp: Date.now(), details },
-      ];
-    } else if (message.type === "stream_event" && message.event.type === "message_delta") {
-      apiStop = message.event.delta.stop_reason;
-      updateUsage(turn, message.event.usage, model);
-    } else if (
-      message.type === "stream_event" &&
-      message.event.type === "message_stop" &&
-      apiStop === "tool_use"
-    ) {
-      if (request.signal?.aborted !== true && turn.content.some((block) => block.type === "toolCall")) {
-        return "toolUse";
+  const pending = new Map<string, PendingNativeTool>();
+  try {
+    for (;;) {
+      const next = await nextMessage(key, session);
+      if (next.done === true) throw new Error("Claude Code ended the query without a result");
+      const message = next.value;
+      if ("session_id" in message && isString(message.session_id)) session.sdkSessionId = message.session_id;
+      if (message.type === "assistant" && message.parent_tool_use_id === null) {
+        take(message, model, turn, pending);
+      } else if (message.type === "user" && message.parent_tool_use_id === null) {
+        takeNativeResults(message, pending, turn);
+      } else if (message.type === "system" && message.subtype === "compact_boundary") {
+        const { pre_tokens: tokensBefore, duration_ms: ms } = message.compact_metadata;
+        pushDiagnostic(turn, CLAUDE_COMPACTED, {
+          tokensBefore,
+          seconds: ms === undefined ? null : ms / 1000,
+        });
+      } else if (message.type === "stream_event" && message.event.type === "message_delta") {
+        apiStop = message.event.delta.stop_reason;
+        updateUsage(turn, message.event.usage, model);
+      } else if (
+        message.type === "stream_event" &&
+        message.event.type === "message_stop" &&
+        apiStop === "tool_use"
+      ) {
+        if (request.signal?.aborted !== true && turn.content.some((block) => block.type === "toolCall")) {
+          return "toolUse";
+        }
+        request.spent.push(turn.usage);
+        turn.usage = emptyUsage();
+      } else if (message.type === "rate_limit_event") {
+        const { status, resetsAt } = message.rate_limit_info;
+        if (status === "rejected" && resetsAt !== undefined) {
+          limited = ` (limit reached|${String(resetsAt)})`;
+        }
+      } else if (message.type === "result") {
+        reads.set(key, Promise.resolve(claudeSpend(session.provider, message)));
+        if (request.signal?.aborted === true) throw new Error("the Claude Code request was interrupted");
+        const end = apiStop === null ? undefined : FINAL_STOPS.get(apiStop);
+        if (message.subtype === "success" && !message.is_error && end !== undefined) return end;
+        if (sessions.get(key) !== session) throw new Error("the host closed the query");
+        close(key, session);
+        if (message.subtype !== "success") {
+          throw new Error(`Claude Code: ${message.subtype}: ${message.errors.join("; ")}${limited}`);
+        }
+        if (message.is_error) throw new Error(`Claude Code: ${message.result}${limited}`);
+        throw new Error(`Claude Code: the model stopped on ${apiStop ?? "no stop reason"}`);
       }
-      request.spent.push(turn.usage);
-      turn.usage = emptyUsage();
-    } else if (message.type === "rate_limit_event") {
-      const { status, resetsAt } = message.rate_limit_info;
-      if (status === "rejected" && resetsAt !== undefined) {
-        limited = ` (limit reached|${String(resetsAt)})`;
-      }
-    } else if (message.type === "result") {
-      reads.set(key, Promise.resolve(claudeSpend(session.provider, message)));
-      if (request.signal?.aborted === true) throw new Error("the Claude Code request was interrupted");
-      const end = apiStop === null ? undefined : FINAL_STOPS.get(apiStop);
-      if (message.subtype === "success" && !message.is_error && end !== undefined) return end;
-      if (sessions.get(key) !== session) throw new Error("the host closed the query");
-      close(key, session);
-      if (message.subtype !== "success") {
-        throw new Error(`Claude Code: ${message.subtype}: ${message.errors.join("; ")}${limited}`);
-      }
-      if (message.is_error) throw new Error(`Claude Code: ${message.result}${limited}`);
-      throw new Error(`Claude Code: the model stopped on ${apiStop ?? "no stop reason"}`);
     }
+  } finally {
+    flushNative(pending, turn);
   }
 }
 
@@ -564,7 +581,59 @@ function addUsage(into: Usage, usage: Usage): void {
   if (usage.reasoning !== undefined) into.reasoning = (into.reasoning ?? 0) + usage.reasoning;
 }
 
-function take(message: SDKAssistantMessage, model: Model<Api>, turn: AssistantMessage): void {
+function pushDiagnostic(turn: AssistantMessage, type: string, details: JsonObject): void {
+  turn.diagnostics = [...(turn.diagnostics ?? []), { type, timestamp: Date.now(), details }];
+}
+
+function takeNativeResults(
+  message: SDKUserMessage,
+  pending: Map<string, PendingNativeTool>,
+  turn: AssistantMessage,
+): void {
+  const { content } = message.message;
+  if (!Array.isArray(content)) return;
+  for (const block of content) {
+    if (block.type !== "tool_result") continue;
+    const started = pending.get(block.tool_use_id);
+    if (started === undefined) continue;
+    pending.delete(block.tool_use_id);
+    const raw = isString(block.content)
+      ? block.content
+      : Array.isArray(block.content)
+        ? block.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+        : "";
+    pushDiagnostic(turn, CLAUDE_NATIVE_TOOL, {
+      toolCallId: block.tool_use_id,
+      tool: started.tool,
+      args: started.args,
+      isError: block.is_error === true,
+      text: boundText(raw, NATIVE_RESULT_BYTES).text,
+      ms: performance.now() - started.at,
+    });
+  }
+}
+
+function flushNative(pending: Map<string, PendingNativeTool>, turn: AssistantMessage): void {
+  for (const [id, started] of pending) {
+    pushDiagnostic(turn, CLAUDE_NATIVE_TOOL, {
+      toolCallId: id,
+      tool: started.tool,
+      args: started.args,
+      isError: false,
+      text: UNFINISHED_NATIVE,
+      ms: null,
+      unfinished: true,
+    });
+  }
+  pending.clear();
+}
+
+function take(
+  message: SDKAssistantMessage,
+  model: Model<Api>,
+  turn: AssistantMessage,
+  pending: Map<string, PendingNativeTool>,
+): void {
   if (message.message.model === "<synthetic>") return;
   turn.responseModel = message.message.model;
   for (const block of message.message.content) {
@@ -579,6 +648,12 @@ function take(message: SDKAssistantMessage, model: Model<Api>, turn: AssistantMe
         id: block.id,
         name: block.name.slice(TOOL_PREFIX.length),
         arguments: args,
+      });
+    } else if (block.type === "tool_use") {
+      pending.set(block.id, {
+        tool: block.name,
+        args: asRecord(block.input) ?? {},
+        at: performance.now(),
       });
     }
   }

@@ -233,7 +233,7 @@ export type Turn = Pick<TracedTurn, "index" | "text" | "stopReason" | "error" | 
   readonly turn: number;
 };
 
-export type ToolCall = Pick<TracedCall, "index" | "tool" | "args" | "isError" | "ms"> & {
+export type ToolCall = Pick<TracedCall, "index" | "tool" | "args" | "isError" | "unfinished" | "ms"> & {
   readonly seq: number;
   readonly turn: number;
   readonly result: string | null;

@@ -92,6 +92,7 @@ import {
 import { field, readJson, spread, table, tasksOf, text } from "./score-table.ts";
 
 const PI = "pi:";
+const AGAIN = "again:";
 const OUTPUT = "model_output";
 const DENY_SEARCH_DOMAINS = ["huggingface.co", "hf.co"] as const;
 const PI_SOLVE = join(import.meta.dir, "..", "shared", "pi-solve.ts");
@@ -107,6 +108,7 @@ type Build = {
 interface Arm {
   readonly name: string;
   readonly harness: string;
+  readonly againOf?: string | undefined;
   readonly portableHarness?: string | undefined;
   readonly exportDigest?: string | undefined;
   readonly tree: string | null;
@@ -476,8 +478,15 @@ async function exportedTreeArm(name: string, dir: string, place: ReturnType<type
 async function armOf(values: Values, out: string, place = HERE): Promise<Arm> {
   const { arm = "", name = "" } = values;
   validateArmName(name);
-  if (arm.startsWith("again:")) {
-    return { name, harness: arm, tree: null, label: (task) => `${name}__${keyOf(task)}`, build: null };
+  if (arm.startsWith(AGAIN)) {
+    return {
+      name,
+      harness: arm,
+      againOf: arm.slice(AGAIN.length),
+      tree: null,
+      label: (task) => `${name}__${keyOf(task)}`,
+      build: null,
+    };
   }
   if (arm === "") throw new Error("name --arm");
   if (!arm.startsWith(PI)) {
@@ -576,8 +585,8 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
   const log = parseRolloutLog(store, task, label);
   const ownTraj = join(store, task, "model_traj", label);
   const traj =
-    !existsSync(ownTraj) && arm.harness.startsWith("again:")
-      ? join(store, task, "model_traj", `${arm.harness.slice("again:".length)}__${keyOf(task)}`)
+    !existsSync(ownTraj) && arm.againOf !== undefined
+      ? join(store, task, "model_traj", `${arm.againOf}__${keyOf(task)}`)
       : ownTraj;
   const traces = existsSync(traj)
     ? readdirSync(traj).map((name) => readFileSync(join(traj, name), "utf8").toLowerCase())
@@ -739,7 +748,7 @@ function validatedScoreFlags(values: Values, judgeModels?: Models) {
     throw new Error("--for and --python are the tree verb's; a rollout runs on this machine");
   }
   const cap = capOf(values.cap);
-  if (cap !== undefined && !(values.arm ?? "").startsWith("again:")) {
+  if (cap !== undefined && !(values.arm ?? "").startsWith(AGAIN)) {
     throw new Error("--cap judges only an again: arm, so no official record is made under another cut");
   }
   const judgeModel = values["judge-model"] ?? DEFAULT_JUDGE_MODEL;
@@ -827,32 +836,26 @@ async function runScoreTasks(tasks: readonly string[], ctx: ScoreContext): Promi
   }
 }
 
-function piSolveOf(values: Values, config: RunnerConfig, pi: boolean): PiSolve | undefined {
-  if (!pi) return undefined;
+function piSolveOf(
+  source:
+    | {
+        readonly solver?: string | undefined;
+        readonly effort?: string | undefined;
+        readonly externalWebSearch?: boolean | undefined;
+      }
+    | undefined,
+  config: RunnerConfig,
+): PiSolve | undefined {
+  if (source === undefined) return undefined;
   const defaultSolver = `claude/${config.model}`;
-  const solver = values.solver ?? defaultSolver;
-  const effort = values.effort ?? config.effort;
-  const provider = values.solver === undefined ? "claude" : modelNamed(values.solver).provider;
+  const solver = source.solver ?? defaultSolver;
+  const effort = source.effort ?? config.effort;
+  const provider = source.solver === undefined ? "claude" : modelNamed(source.solver).provider;
   return {
     solver,
     effort,
     custom: solver !== defaultSolver || effort !== config.effort,
-    externalWebSearch: values["external-web-search"] === true && usesExternalWebSearch(provider),
-  };
-}
-
-function inheritedPiSolve(out: string, harness: string, config: RunnerConfig): PiSolve | undefined {
-  if (!harness.startsWith("again:")) return undefined;
-  const lock = readConditionLock(out, harness.slice("again:".length)).lock;
-  if (lock?.mode !== "pi") return undefined;
-  const defaultSolver = `claude/${config.model}`;
-  const solver = lock.solver ?? defaultSolver;
-  const effort = lock.effort ?? config.effort;
-  return {
-    solver,
-    effort,
-    custom: solver !== defaultSolver || effort !== config.effort,
-    externalWebSearch: lock.externalWebSearch === true,
+    externalWebSearch: source.externalWebSearch === true && usesExternalWebSearch(provider),
   };
 }
 
@@ -873,7 +876,15 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
     const [store, config] = [join(out, "dataset"), pilotConfig(jb)];
     const denyRoots = [out, jb];
     const arm = await armOf(values, out);
-    const solve = piSolveOf(values, config, pi) ?? inheritedPiSolve(out, arm.harness, config);
+    const prevLock = arm.againOf === undefined ? null : readConditionLock(out, arm.againOf).lock;
+    const solve = piSolveOf(
+      pi
+        ? { solver: values.solver, effort: values.effort, externalWebSearch: values["external-web-search"] }
+        : prevLock?.mode === "pi"
+          ? prevLock
+          : undefined,
+      config,
+    );
     const tasks = tasksOf(values.tasks, JOBBENCH_TASKS);
     const python = join(jb, ".venv", "bin", "python");
     for (const need of [python, join(jb, "eval", "judge.py")]) {

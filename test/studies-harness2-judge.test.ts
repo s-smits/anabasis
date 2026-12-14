@@ -255,6 +255,18 @@ def convert_file_to_text(path: Path) -> str:
     );
     expect(positional.result.passed).toBe(false);
     expect(positional.result.criteria_passed).toBe(1);
+    const partialIndex = parseVerdict(
+      '{"criteria_results":[{"index":0,"evidence":"e0","reasoning":"a","passed":true},{"evidence":"e1","reasoning":"b","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
+      spec,
+    );
+    expect(partialIndex.result.passed).toBe(true);
+    expect(partialIndex.result.criteria_passed).toBe(2);
+    expect(() =>
+      parseVerdict(
+        '{"criteria_results":[{"index":1,"passed":true},{"passed":true}],"rubric_passed":true}',
+        spec,
+      ),
+    ).toThrow(/invalid or duplicate criterion index/u);
     const mammothEscapes = parseVerdict(
       '{"criteria_results":[{"index":0,"evidence":"Country typos fixed \\(4\\): Untied States\\. Preserved \\\\(already escaped\\\\) and \\"quoted\\"\\nline","reasoning":"ok","passed":true},{"index":1,"evidence":"\\u123 invalid unicode","reasoning":"ok","passed":true}],"overall_reasoning":"met","rubric_passed":true}',
       spec,

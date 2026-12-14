@@ -327,7 +327,8 @@ ${criteriaText}
 Return your judgment as a JSON object with EXACTLY this structure (no markdown, no extra text):
 {
   "criteria_results": [
-    {"index": 0, "evidence": "...", "reasoning": "...", "passed": true/false}
+    {"index": 0, "evidence": "...", "reasoning": "...", "passed": true/false},
+    {"index": 1, "evidence": "...", "reasoning": "...", "passed": true/false}
   ],
   "overall_reasoning": "Summary of why the rubric passed or failed",
   "rubric_passed": true/false
@@ -399,20 +400,19 @@ export function parseVerdict(raw: string, rubric: RubricSpec): RubricVerdict {
     if (row === null) throw new Error(`judge JSON criteria_results[${String(pos)}] is not an object`);
     return row;
   });
-  const hasExplicit = rows.some((row) => row.index !== undefined);
   const byIndex = new Map<number, JsonObject>();
-  if (hasExplicit) {
-    for (const [pos, row] of rows.entries()) {
-      if (!isNumber(row.index) || !Number.isInteger(row.index)) {
-        throw new Error(`judge JSON criteria_results[${String(pos)}] missing integer index`);
-      }
-      if (row.index < 0 || row.index >= rubric.criteria.length || byIndex.has(row.index)) {
-        throw new Error(`judge JSON has invalid or duplicate criterion index ${String(row.index)}`);
-      }
-      byIndex.set(row.index, row);
+  for (const [pos, row] of rows.entries()) {
+    const idx = row.index === undefined ? pos : row.index;
+    if (
+      !isNumber(idx) ||
+      !Number.isInteger(idx) ||
+      idx < 0 ||
+      idx >= rubric.criteria.length ||
+      byIndex.has(idx)
+    ) {
+      throw new Error(`judge JSON has invalid or duplicate criterion index ${capturedJsonStringify(idx)}`);
     }
-  } else {
-    for (const [pos, row] of rows.entries()) byIndex.set(pos, row);
+    byIndex.set(idx, row);
   }
   const results: CriterionVerdict[] = rubric.criteria.map((criterion, idx) => {
     const row = byIndex.get(idx) ?? null;
@@ -531,17 +531,10 @@ function isRetryableJudgeFailure(message: string, stopReason: string): boolean {
   );
 }
 
-async function askOnce(options: {
-  readonly model: Model<Api>;
-  readonly effort: ThinkingLevel;
-  readonly systemPrompt: string;
-  readonly userContent: string | (TextContent | ImageContent)[];
-  readonly home: string;
-  readonly cacheKey: string;
-  readonly timeoutMs: number;
-  readonly cancel: AbortSignal;
-  readonly injectedModels: Models | undefined;
-}): Promise<{
+async function askOnce(
+  state: GradeState,
+  userContent: string | (TextContent | ImageContent)[],
+): Promise<{
   readonly text: string;
   readonly usd: number;
   readonly usage: JudgeUsageTotals;
@@ -549,48 +542,45 @@ async function askOnce(options: {
 }> {
   const shutdown = new AbortController();
   const timeout = new AbortController();
-  const signal = AbortSignal.any([timeout.signal, options.cancel]);
+  const signal = AbortSignal.any([timeout.signal, state.cancel.signal]);
   let hardKill: ReturnType<typeof setTimeout> | undefined;
-  const onCancel = () => {
+  const onAbort = () => {
     hardKill ??= setTimeout(() => shutdown.abort(), 2000);
     hardKill.unref();
   };
-  options.cancel.addEventListener("abort", onCancel, { once: true });
-  const timer = setTimeout(() => {
-    timeout.abort(new Error("judge rubric timed out"));
-    onCancel();
-  }, options.timeoutMs);
-  const claude = servedByClaude(options.model.provider);
-  const sessionId = claude ? `jb-judge-${crypto.randomUUID()}` : options.cacheKey;
+  signal.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(() => timeout.abort(new Error("judge rubric timed out")), state.timeoutMs);
+  const claude = servedByClaude(state.model.provider);
+  const sessionId = claude ? `jb-judge-${crypto.randomUUID()}` : state.cacheKey;
   const models =
-    options.injectedModels ??
-    makeJudgeModels(join(options.home, sessionId), options.home, options.timeoutMs, shutdown.signal);
+    state.injectedModels ??
+    makeJudgeModels(join(state.home, sessionId), state.home, state.timeoutMs, shutdown.signal);
   try {
     const stream = models.streamSimple(
-      options.model,
+      state.model,
       normalizeContext({
-        systemPrompt: options.systemPrompt,
-        messages: [{ role: "user", content: options.userContent, timestamp: Date.now() }],
+        systemPrompt: state.systemPrompt,
+        messages: [{ role: "user", content: userContent, timestamp: Date.now() }],
       }),
       {
-        reasoning: options.effort,
+        reasoning: state.effort,
         sessionId,
         cacheRetention: "short",
         signal,
       },
     );
-    const meter = sessionMeter(options.model);
+    const meter = sessionMeter(state.model);
     meter.catalogue(models);
     const reply = await stream.result();
     shutdown.abort();
-    const ledger = options.injectedModels === undefined && claude ? await claudeLedger(sessionId) : null;
+    const ledger = state.injectedModels === undefined && claude ? await claudeLedger(sessionId) : null;
     const spent = meter.spent([reply], ledger);
     const rawUsd = spent.reportedCost ?? spent.billed;
     const costKnown =
       Number.isFinite(rawUsd) &&
       rawUsd >= 0 &&
       !(
-        options.injectedModels === undefined &&
+        state.injectedModels === undefined &&
         claude &&
         ledger === null &&
         (reply.stopReason === "error" || reply.stopReason === "aborted")
@@ -618,7 +608,7 @@ async function askOnce(options: {
     if (text === "") throw new RubricAskError("judge returned empty text", usd, usage, true, costKnown);
     return { text, usd, usage, costKnown };
   } finally {
-    options.cancel.removeEventListener("abort", onCancel);
+    signal.removeEventListener("abort", onAbort);
     clearTimeout(timer);
     if (hardKill !== undefined) clearTimeout(hardKill);
     if (!shutdown.signal.aborted) shutdown.abort();
@@ -688,17 +678,7 @@ async function gradeRubric(rubric: RubricSpec, state: GradeState): Promise<void>
     }
     attempts += 1;
     try {
-      const res = await askOnce({
-        model: state.model,
-        effort: state.effort,
-        systemPrompt: state.systemPrompt,
-        userContent,
-        home: state.home,
-        cacheKey: state.cacheKey,
-        timeoutMs: state.timeoutMs,
-        cancel: state.cancel.signal,
-        injectedModels: state.injectedModels,
-      });
+      const res = await askOnce(state, userContent);
       recordAskUsage(state, res.usd, res.usage, res.costKnown);
       if (state.failure !== null) return;
       state.verdicts.push(parseVerdict(res.text, rubric));

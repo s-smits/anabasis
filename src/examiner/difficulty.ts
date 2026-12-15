@@ -10,7 +10,7 @@ export const GRADES = [
 ] as const;
 
 const SOLVER =
-  "Grades calibrate against a strong solver with a shell, standard libraries, and generous turns. Clean inputs, stated formulas, recipes, or small enumerations sit at grade 2 or below. Push tasks from task 1 to defeat ad-hoc scripting—requiring specialist methodology, coupled constraints, conflicting sources, undocumented unit/schema shifts, hidden interactions, or assumption violations—while proving solvability via exact forward construction. Target reproducible structural difficulty where a stronger harness beats an unaided solver consistently, not ambiguity or random variance.";
+  "Grades calibrate against a strong solver with a shell, standard libraries, and generous turns. Clean single-source inputs, stated formulas, recipes, or small enumerations sit at grade 2 or below. Push tasks from task 1 to defeat ad-hoc scripting via dependent multi-stage pipelines across multi-document workspaces and reference annexes—where early extraction, cross-source alignment, or invariant errors cascade into downstream deliverables—while proving solvability by exact forward construction. Target repeatable, harness-controllable difficulty where reusable verification and domain tooling beat an unaided solver consistently, not hidden guesswork or single-draw noise.";
 
 const SCALE = `Reach is how hard a task is for a strong current model working in the field:\n${GRADES.map((grade) => `- ${grade}`).join("\n")}`;
 

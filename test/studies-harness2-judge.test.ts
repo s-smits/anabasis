@@ -280,6 +280,10 @@ def convert_file_to_text(path: Path) -> str:
       parseVerdict(`{"criteria_results":[{"index":0,"evidence":"${"x".repeat(400)}`, spec),
     ).toThrow(/Could not extract JSON from judge response \(.*\): .*\.\.\..*/u);
     expect(rubricNeedsVision({ rubric: "Verify scatter plot clarity", criteria: [] })).toBe(true);
+    expect(rubricNeedsVision({ rubric: "Check forest plot and bar graph", criteria: [] })).toBe(true);
+    expect(rubricNeedsVision({ rubric: "Random forest out-of-bag error", criteria: [] })).toBe(false);
+    expect(rubricNeedsVision({ rubric: "Chart of accounts reconciled", criteria: [] })).toBe(false);
+    expect(rubricNeedsVision({ rubric: "Dependency graph is acyclic", criteria: [] })).toBe(false);
     expect(rubricNeedsVision({ rubric: "Verify table totals", criteria: ["Check p-value"] })).toBe(false);
     expect(() => validateJudgeModel("antigravity/gemini-4-neon")).toThrow(/antigravity does not serve/u);
     expect(judgeDetailsFileFor("claude/claude-opus-5-5")).toBe("claude-opus-5-5_judge.json");
@@ -804,5 +808,77 @@ def convert_file_to_text(path: Path) -> str:
     expect("error" in exhausted).toBe(true);
     if (!("error" in exhausted)) throw new Error("expected exhausted error");
     expect(exhausted.error).toContain("ERROR: COULD NOT JUDGE AFTER 3 RETRIES");
+
+    const cacheDir = join(place, "cache-invalidation");
+    const cacheOut = join(cacheDir, "out");
+    const cacheRubrics = join(cacheDir, "RUBRICS.json");
+    const cacheDetails = join(cacheDir, "eval", "claude-opus-5-5_judge.json");
+    mkdirSync(cacheOut, { recursive: true });
+    writeFileSync(join(cacheOut, "report.md"), "v1\n");
+    writeFileSync(
+      cacheRubrics,
+      capturedJsonStringify({ rubrics: [{ rubric: "R0", weight: 5, criterion: ["c0"] }] }),
+    );
+    let cacheCalls = 0;
+    const countModels = fakeModels(async () => {
+      cacheCalls += 1;
+      return {
+        text: '{"criteria_results":[{"index":0,"evidence":"e","reasoning":"ok","passed":true}],"overall_reasoning":"ok","rubric_passed":true}',
+      };
+    });
+    const baseOpts = {
+      jb,
+      outputDir: cacheOut,
+      rubricsFile: cacheRubrics,
+      detailsPath: cacheDetails,
+      evaluatedModel: "cache-arm__alpha__task1",
+      judgeModel: "claude/claude-opus-5-5",
+      effort: "medium" as const,
+      spend: { maxUsd: undefined, remaining: () => undefined, setInFlightJudgeUsd: () => undefined },
+      models: countModels,
+      extract: () => ({ fileContents: "=== FILE: report.md ===\nHi\n", cut: [], imagePaths: [] }),
+      retryDelayMs: 0,
+    };
+    await judgeDeliverables(baseOpts);
+    await judgeDeliverables(baseOpts);
+    expect(cacheCalls).toBe(1);
+    writeFileSync(join(cacheOut, "report.md"), "v2\n");
+    await judgeDeliverables(baseOpts);
+    expect(cacheCalls).toBe(2);
+    writeFileSync(join(jb, "eval", "judge.py"), "# updated extractor\n");
+    await judgeDeliverables(baseOpts);
+    expect(cacheCalls).toBe(3);
+  });
+
+  it("reuses answerImages for embedded Office PNGs and splits multi-sheet xlsx budgets across sheets", () => {
+    const jb = join(root, "xlsx-fair-jb");
+    const outDir = join(root, "xlsx-fair-out");
+    mkdirSync(join(jb, "eval"), { recursive: true });
+    mkdirSync(outDir, { recursive: true });
+    const s1 = `=== Sheet: Raw ===\n---\n${"a".repeat(250)}\n`;
+    const s2 = `=== Sheet: Totals ===\nFINAL_SUMMARY_42\n`;
+    writeFileSync(
+      join(jb, "eval", "judge.py"),
+      `from pathlib import Path\ndef convert_file_to_text(path: Path) -> str:\n    return ${JSON.stringify(s1 + s2)}\n`,
+    );
+    const pngTmp = join(root, "tmp_chart.png");
+    writeFileSync(pngTmp, PNG_1X1);
+    writeFileSync(join(outDir, "fig#1.png"), PNG_1X1);
+    runSync(
+      [
+        "python3",
+        "-c",
+        "import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as zf:\n    zf.writestr('xl/media/chart1.png', open(sys.argv[2], 'rb').read())",
+        join(outDir, "analysis.xlsx"),
+        pngTmp,
+      ],
+      { timeout: 10_000 },
+    );
+    const got = extractDeliverables(jb, outDir, 180);
+    expect(got.fileContents).toContain("=== Sheet: Raw ===");
+    expect(got.fileContents).toContain("FINAL_SUMMARY_42");
+    expect(got.imagePaths).toHaveLength(2);
+    expect(got.imagePaths[0]).toEndWith("fig#1.png");
+    expect(got.imagePaths[1]).toContain("analysis.xlsx#xl/media/chart1.png");
   });
 });

@@ -63,7 +63,7 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 - **Builder** (`src/builder/`): edits `harness/`, runs practice, inspects traces, freezes candidates; sees only §1's five items, `MEMORY.md`, and `kept/`.
 - **Solver** (`src/solver/`): `.toolchain/`, `read`, `bash`, `edit`, `write`, `submit` (plain-workspace `INSTRUCTION.md` + optional `before_submit`, or legacy `answer_format`), bounded by OS wall and `$ANA_SOLVE_CPUS`.
 - **Verifier** (`src/kernel/verify.ts`, `src/kernel/check-child.ts`): offline Bun TS / Python checks and code objectives; `{ pass, detail }` stays exam-side (`accept.ts`, Auditor, Examiner `try_answer`).
-- **Auditor** (`src/audit/`): rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with probes; casts swapped `referee.pair` on pure-judge rubrics (exam side only).
+- **Auditor** (`src/audit/`): rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with probes; casts swapped `referee.pair` on pure-judge and code-tied mixed rubrics (exam side only).
 
 A content-addressed **harness** (`.toolchain/`, optional `agent/BUILT_AGENTS.md`, `agent/tools-spec.json`) has two states: **`baseStarter`** === **`bareSolver`** (`src/harness/starter.ts`; + `HARNESS.md` = **Starter Pack**) and **`builtSolver`**.
 
@@ -85,7 +85,7 @@ One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; h
 
 ## 7. How a comparison is read
 
-Pre-registered comparisons solve both arms afresh on post-promotion epoch tasks with rank-aligned two-stage `screened` early-stop (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then code objective (`[0, 1]` items or scalar) or unanimous swapped pure-judge (`±1`, call 2 skipped on call-1 `neither`). Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields the reading beside an embedded A/A control; stalled rounds with headroom or reverts trigger `stopRule`.
+Pre-registered comparisons solve both arms afresh on post-promotion epoch tasks with rank-aligned two-stage `screened` early-stop (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then code objective (`[0, 1]` items or scalar, breaking code ties via unanimous swapped `tieBreak` judge at `±1..2`) or unanimous swapped pure-judge (`±1000`; call 2 skipped on call-1 `neither`). Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields the reading beside an embedded A/A control; stalled rounds with headroom or reverts trigger `stopRule`.
 
 ## 8. Rules
 
@@ -124,7 +124,7 @@ Live runs spend budget and require explicit operator approval per named run nami
 
 ## 11. Working in the repository
 
-Use pinned Bun (`package.json`), keep `.githooks` on, run `bun run test -- <paths>` while iterating and `bun run gate` at top (`repository-practice`); `ci.yml` runs once per landing. **Never touch:** `.ana/` (except `.ana/wri/`), `data/runs/`, packs, checks, kept harnesses, `.env*`, credentials, deps, shell profiles, or SSH (`vendor/` needs verbatim provenance + documented edits). Keep operator infra (hosts, accounts, jobs, home paths, full run names) out of tracked files, commits, and PRs.
+Use pinned Bun (`package.json`), keep `.githooks` on, run `bun run test -- <paths>` while iterating and `bun run gate` at top (`repository-practice`); `ci.yml` runs once per landing. Move towards the next phase or stacked PR while waiting on verifications and reviews—it is worth the trade-off, as there are most likely only minor fixes needed. **Never touch:** `.ana/` (except `.ana/wri/`), `data/runs/`, packs, checks, kept harnesses, `.env*`, credentials, deps, shell profiles, or SSH (`vendor/` needs verbatim provenance + documented edits). Keep operator infra (hosts, accounts, jobs, home paths, full run names) out of tracked files, commits, and PRs.
 
 Follow `stack-pr`: one worktree/PR, no `git stash`, every commit passes checks, stack via `land -- <top> --sanitize` (`--from` and merge/tag wait on operator), never edit another session's PR/worktree/run, push `--force-with-lease`, label category + `I0`–`I3` (no title prefixes). Releases consolidate at top (`consolidate-stack`), pair pre-tag canaries (`anti-regression`) with advisory dual-family proofs (patch `≥ 1`/family, minor `≥ 2`/family + reported factor moving past inter-run spread, major `≥ 6` across `≥ 2` domains), and land via `land --merge --tag vX.Y.Z`. Upgrades delete superseded code and migrate renames in the same PR.
 

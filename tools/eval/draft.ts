@@ -100,6 +100,7 @@ function supersededBy(later: ReturnType<typeof persistedDraftDefects>["prior"]) 
       probed.add(`${row.task}:${row.taskDigest}`);
     }
     for (const finding of entry.findings) {
+      if (finding.probe === undefined) continue;
       const row = byId.get(finding.probe);
       if (row === undefined || row.task !== finding.task || row.taskDigest === undefined) continue;
       if (conclusive(row) || (finding.kind === "check-defect" && throwsIn(row) === finding.check)) {
@@ -351,7 +352,15 @@ function cachedCalibrator(runOne: DraftCalibrator): DraftCalibrator {
     const picked = pickCalibrationTasks(seen.tasks);
     const pub = publicContractHash(seen.contract);
     const resourcesHash = hashJsonValue(sweepResources(readPack(seen.bundle, seen.checks).brief));
-    const keyOf = (task: Task) => hashJsonValue([pub, resourcesHash, task.family, task.publicInput]);
+    const keyOf = (task: Task) =>
+      hashJsonValue([
+        pub,
+        seen.checker.tools ?? null,
+        resourcesHash,
+        task.taskId,
+        task.family,
+        task.publicInput,
+      ]);
     const verifyFormed = formedOnly(seen.contract, seen.verify);
     const hits = new Map<string, CalibrationResult>();
     const missing = picked.filter((task) => !cache.has(keyOf(task)));
@@ -529,8 +538,8 @@ function headroomGate(calibrator: DraftCalibrator | null) {
     if (faultyChecks.length > 0) return { faults: faultyChecks, notes: [] };
     if (rows.length < 2) {
       return {
-        faults: [],
-        notes: ["[headroom] Fewer than 2 baseStarter calibration solves decided; skipping saturation gate."],
+        faults: ["[headroom] Fewer than 2 baseStarter calibration solves decided; retry draft submission."],
+        notes: [],
       };
     }
     const satCount = rows.filter((row) => row.saturated).length;

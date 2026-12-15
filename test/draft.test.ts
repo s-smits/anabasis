@@ -2190,8 +2190,8 @@ describe.concurrent("campaign draft lifecycle", () => {
       expect(edgeAudits).toBe(0);
 
       const skipped = await request.reading(unitDraft, undefined);
-      expect(skipped.faults).toEqual([]);
-      expect(skipped.notes.some((n) => n.includes("Fewer than 2 baseStarter calibration solves"))).toBe(true);
+      expect(skipped.faults[0]).toContain("Fewer than 2 baseStarter calibration solves");
+      expect(edgeAudits).toBe(0);
 
       const accept90 = {
         ...unitDraft,

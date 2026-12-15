@@ -12,7 +12,12 @@ import {
   VERDICT_BAR,
 } from "../src/audit/agreement.ts";
 import { type AuditorConfig, auditRejection } from "../src/audit/auditor.ts";
-import { persistedDraftDefects, replayDraftProbes, reviewDraft } from "../src/audit/draft-audit.ts";
+import {
+  formatDraftFinding,
+  persistedDraftDefects,
+  replayDraftProbes,
+  reviewDraft,
+} from "../src/audit/draft-audit.ts";
 import type { DraftAuditCase } from "../src/audit/draft-audit.ts";
 import { inAuditWorkspace, reaches, replayProbeRow, verifyDirTool } from "../src/audit/probe.ts";
 import type { DraftProbeRow, ProbeRow } from "../src/audit/probe.ts";
@@ -1397,6 +1402,67 @@ describe("adversarial draft audit", () => {
       }),
     );
     expect(scalarPromptSeat.sent[0]).toContain("of the larger absolute measure (higher values are worse)");
+
+    const mixedContract: Contract = {
+      ...CONTRACT,
+      objective: {
+        quantity: "score",
+        direction: "higher",
+        scale: "unit",
+        items: [
+          { id: "acc", weight: 1 },
+          { id: "memo", weight: 1, kind: "judge", criterion: "Assess decision consequence." },
+        ],
+      },
+    };
+    const covSeat = setup([
+      reviewCall({
+        verdict: "defects",
+        findings: [{ kind: "coverage-defect", task: "t-1", probe: 1, reason: "has probe" }],
+        summary: "bad1",
+      }),
+      reviewCall({
+        verdict: "defects",
+        findings: [{ kind: "coverage-defect", task: "t-999", reason: "unknown task" }],
+        summary: "bad2",
+      }),
+      reviewCall({
+        verdict: "defects",
+        findings: [{ kind: "coverage-defect", task: "t-1", item: "acc", reason: "code item" }],
+        summary: "bad3",
+      }),
+      reviewCall({
+        verdict: "defects",
+        findings: [{ kind: "vacuous-pass", task: "t-1", rule: "R1", reason: "missing probe" }],
+        summary: "bad4",
+      }),
+      reviewCall({
+        verdict: "defects",
+        findings: [
+          { kind: "coverage-defect", task: "t-1", reason: "annex obligation unchecked" },
+          { kind: "coverage-defect", task: "t-1", item: "memo", reason: "grades heading count" },
+        ],
+        summary: "coverage holes",
+      }),
+    ]);
+    const covRes = await reviewDraft(covSeat.reader, covSeat.draftCase({ contract: mixedContract }));
+    expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 2]);
+    expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(4);
+    expect(covRes.findings.map(formatDraftFinding)).toEqual([
+      "independent check audit (coverage-defect on t-1): annex obligation unchecked",
+      "independent check audit (coverage-defect on t-1, item memo): grades heading count",
+    ]);
+    const covReplay = await replayDraftProbes(covRes, {
+      contract: mixedContract,
+      verify,
+      tasks: [{ ...TASK, publicInput: { load: 99 } }],
+      controls: [CONTROL],
+    });
+    expect([
+      covReplay.stillBroken.length,
+      covReplay.verifiedFixed.length,
+      covReplay.unverified.length,
+    ]).toEqual([0, 0, 2]);
   });
 
   it("rebases snapshot probes (JSON, files, and plain workspaces), rejects invalid replay shapes, and folds audit history exhaustively", async () => {

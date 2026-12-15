@@ -1,3 +1,4 @@
+import { existsSync } from "../../src/meta/filesystem.ts";
 import { repoRoot } from "../../src/meta/git.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { runSync } from "../../src/meta/subprocess.ts";
@@ -81,7 +82,7 @@ export const CATEGORIES = new Set([
   "docs",
 ]);
 const USAGE =
-  'usage: bun run land -- [<pull request> | latest] [--auto] [--watch] [--sanitize [--from <pull request>] | --merge [--alone] [--tag vX.Y.Z [--proof <run-or-log>]... [--waive-proof "<why>"]]] [--jobs N]';
+  "usage: bun run land -- [<pull request> | latest] [--auto] [--watch] [--sanitize [--from <pull request>] | --merge [--alone] [--tag vX.Y.Z [--proof <run-or-log>]... [--waive-proof <reason>]]] [--jobs N]";
 const TAG = /^v\d+\.\d+\.\d+$/u;
 
 const say = (line: string): void => console.log(`land: ${line}`);
@@ -365,20 +366,28 @@ function recipe(root: string, landing: Landing, commit: string): void {
   console.error(`land: the commits below ${at} keep their ids and their passes. Land again.`);
 }
 
-function enforceReleaseProofs(mode: Mode, headSha: string): void {
+function checkProofPaths(mode: Mode): void {
+  if (mode.kind !== "merging" || mode.tag === null) return;
+  const missing = mode.proofs.filter((path) => !existsSync(path));
+  if (missing.length > 0) {
+    throw new Refusal(`--proof path does not exist: ${missing.join(", ")}.`);
+  }
+}
+
+function reportReleaseProofs(mode: Mode, headSha: string): void {
   if (mode.kind !== "merging" || mode.tag === null) return;
   const checked = checkReleaseProofs({
     tag: mode.tag,
     headSha,
     proofs: mode.proofs,
-    waive: mode.waiveProof,
+    waiveProof: mode.waiveProof,
   });
-  if (!checked.ok) {
+  for (const line of checked.lines) say(line);
+  if (checked.blocking) {
     throw new Refusal(
-      `release proof gate for ${mode.tag} failed: ${checked.reasons.join("; ")}. Pass --proof <run-dir> for both Claude and Codex fresh runs at ${short(headSha)}, or explicit operator --waive-proof "<why>".`,
+      `${mode.tag} requires the 4-cell single-campaign release proof bar (pass --proof for each cell, or --waive-proof <reason>).`,
     );
   }
-  for (const line of checked.lines) say(line);
 }
 
 async function proveLanding(
@@ -483,11 +492,11 @@ async function landTo(root: string, target: number, mode: Mode, board: Board): P
         `Put ${numbers(read.pulls)} on that chain's top, land that chain first, or name --alone to merge it anyway.`,
     );
   }
-  enforceReleaseProofs(mode, read.top.headRefOid);
+  checkProofPaths(mode);
   const landing = restack(root, target, read, mode);
   checkChain(root, landing);
   const { top } = landing;
-  if (top.headRefOid !== read.top.headRefOid) enforceReleaseProofs(mode, top.headRefOid);
+  reportReleaseProofs(mode, top.headRefOid);
   linkStacks(root, landing, mode);
   if (mode.kind === "merging") startCi(root, top, say);
   if (!(await proveLanding(root, target, landing, mode, board))) return 1;
@@ -565,13 +574,15 @@ async function main(argv: readonly string[]): Promise<number> {
   const jobs = values.jobs === undefined ? undefined : Number(values.jobs);
   const from = values.from === undefined ? null : Number(values.from);
   const proofs = values.proof ?? [];
-  const waiveProof = values["waive-proof"] ?? null;
+  const waiveProof = values["waive-proof"] === undefined ? null : values["waive-proof"].trim();
   if (
     (named !== null && (!Number.isInteger(named) || named <= 0)) ||
     positionals.length > 1 ||
     (jobs !== undefined && (!Number.isInteger(jobs) || jobs <= 0)) ||
     (values.tag !== undefined && (!values.merge || !TAG.test(values.tag))) ||
-    ((proofs.length > 0 || waiveProof !== null) && values.tag === undefined) ||
+    (proofs.length > 0 && values.tag === undefined) ||
+    proofs.some((path) => path.trim() === "") ||
+    (waiveProof !== null && (values.tag === undefined || waiveProof === "")) ||
     (from !== null && (values.merge || !values.sanitize || !Number.isInteger(from) || from <= 0))
   ) {
     console.error(USAGE);

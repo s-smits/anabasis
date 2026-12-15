@@ -17,7 +17,7 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { runCaptured } from "../src/meta/subprocess.ts";
 import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
-import { checkReleaseProofs } from "../tools/runtime/release-proof.ts";
+import { checkReleaseProofs, inspectRunIntegrity } from "../tools/runtime/release-proof.ts";
 import { testsNear } from "../tools/runtime/gate.ts";
 import { compared, fixedIn, judgingLeft, NO_LABELS, UNSETTLED } from "../src/campaign/comparison.ts";
 import { settleReading } from "../src/campaign/settle.ts";
@@ -583,13 +583,19 @@ describe("the tests a change is near", () => {
 });
 
 interface ProofRunOpts {
-  readonly family: "claude" | "openai-codex";
+  readonly family: "claude" | "openai-codex" | "antigravity" | "openrouter" | "faux";
   readonly modelOverride?: string;
+  readonly openingDrift?: boolean;
+  readonly execSolveMissing?: boolean;
   readonly execSeatModel?: string;
   readonly execSeatEffort?: string;
   readonly execRefereeEffort?: string;
   readonly execFindingEffort?: string;
   readonly execJudgeModel?: string;
+  readonly execJudgeMissing?: boolean;
+  readonly execSolveModel?: string;
+  readonly execSolveEffort?: string;
+  readonly malformedObjectiveItems?: boolean;
   readonly commit?: string;
   readonly dirty?: boolean;
   readonly seeded?: boolean;
@@ -634,7 +640,8 @@ interface ProofRunOpts {
   readonly defectStopTail?: "below-allowance" | "settled-valid";
   readonly staleWrittenAfter?: boolean;
   readonly fakeStage1Screen?: boolean;
-  readonly genuineStage1Screen?: boolean;
+  readonly genuineStage1Screen?: boolean | "signed-rank";
+  readonly mismatchedObjective?: boolean;
   readonly unclearForgedStop?: "capped" | "check-defects";
   readonly laterDisputeOverlap?: "no-step" | "promo";
   readonly cappedTail?: boolean;
@@ -642,13 +649,14 @@ interface ProofRunOpts {
   readonly fabricatedBrokenStop?: boolean;
   readonly overwrittenWithStopped?: "final" | "intermediate";
   readonly malformedDefects?: boolean;
-  readonly omittedMixedAA?: "zero" | "partial4" | "missingCandidate4" | "complete4" | "missingDecl";
+  readonly omittedJudgeAA?: "zero" | "partial4" | "missingCandidate4" | "complete4" | "missingDecl" | "mixed";
   readonly settledStarter?: boolean;
   readonly emptyCheckerRows?: boolean;
   readonly checkerFaults?: boolean;
   readonly missingDraft?: boolean;
   readonly omittedDeclaredCheck?: boolean;
   readonly lateFreeze?: boolean;
+  readonly preFreezeCalibrate?: boolean;
   readonly mismatchedConditionContract?: boolean;
   readonly repromoteA?: "override" | "supported";
   readonly frozenFaults?: boolean;
@@ -671,7 +679,11 @@ function appendDraftAndChecker(
   revEffort: string,
 ): void {
   const validDigest = checkerDigest({ contract: "c-hash", checks: "k-hash", tools: "t-hash" });
-  const hasMixedJudge = opts.omittedMixedAA !== undefined;
+  const hasPureJudge = opts.omittedJudgeAA !== undefined && opts.omittedJudgeAA !== "mixed";
+  const hasMixedJudge = opts.omittedJudgeAA === "mixed";
+  const hasCodeObj =
+    hasMixedJudge || opts.genuineStage1Screen === "signed-rank" || opts.mismatchedObjective === true;
+  const hasJudgedExam = hasPureJudge || hasMixedJudge;
   const checkerReadData = {
     contract: opts.mismatchedCheckerRead === true ? "other-c" : "c-hash",
     checks: "k-hash",
@@ -690,12 +702,8 @@ function appendDraftAndChecker(
                     ? "pack"
                     : "author",
             },
-            ...(hasMixedJudge
-              ? [
-                  { id: "objective", instrument: "author" },
-                  { id: "j1", instrument: "judge" },
-                ]
-              : []),
+            ...(hasCodeObj ? [{ id: "objective", instrument: "author" }] : []),
+            ...(hasJudgedExam ? [{ id: "j1", instrument: "judge" }] : []),
             ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
             ...(opts.unadmittedJudge === true
               ? [{ id: "j1", instrument: "judge" }]
@@ -704,8 +712,14 @@ function appendDraftAndChecker(
                 : []),
             ...(opts.extraCheckerRow === true ? [{ id: "c-extra", instrument: "author" }] : []),
           ],
-    admitted: hasMixedJudge ? ["c0", "objective", "j1"] : ["c0"],
-    admittedJudge: hasMixedJudge ? ["j1"] : [],
+    admitted: hasMixedJudge
+      ? ["c0", "objective", "j1"]
+      : hasCodeObj
+        ? ["c0", "objective"]
+        : hasPureJudge
+          ? ["c0", "j1"]
+          : ["c0"],
+    admittedJudge: hasJudgedExam ? ["j1"] : [],
   };
   if (opts.readBeforeDraft === true) emit("checker.read", checkerReadData);
   if (opts.missingDraft !== true) {
@@ -726,29 +740,77 @@ function appendDraftAndChecker(
           ...(opts.omittedDeclaredCheck === true ? [{ id: "c-missing" }] : []),
           ...(opts.unadmittedCheck === true ? [{ id: "c1" }] : []),
         ],
-        ...(opts.unadmittedJudge === true || opts.misclassifiedJudge === true
-          ? {
-              objective: {
-                quantity: "quality",
-                direction: "higher",
-                scale: "unit",
-                items: [{ id: "j1", kind: "judge", weight: 1, criterion: "clear" }],
-              },
-            }
-          : hasMixedJudge
+        ...(opts.malformedObjectiveItems === true
+          ? { objective: { quantity: "q", direction: "higher", scale: "unit", items: [null] } }
+          : opts.unadmittedJudge === true || opts.misclassifiedJudge === true || hasPureJudge
             ? {
                 objective: {
                   quantity: "quality",
                   direction: "higher",
                   scale: "unit",
-                  items: [
-                    { id: "c-score", kind: "code", weight: 0.5 },
-                    { id: "j1", kind: "judge", weight: 0.5, criterion: "clear" },
-                  ],
+                  items: [{ id: "j1", kind: "judge", weight: 1, criterion: "clear" }],
                 },
               }
-            : {}),
+            : hasMixedJudge
+              ? {
+                  objective: {
+                    quantity: "quality",
+                    direction: "higher",
+                    scale: "unit",
+                    items: [
+                      { id: "c-score", kind: "code", weight: 0.5 },
+                      { id: "j1", kind: "judge", weight: 0.5, criterion: "clear" },
+                    ],
+                  },
+                }
+              : opts.genuineStage1Screen === "signed-rank" || opts.mismatchedObjective === true
+                ? {
+                    objective: {
+                      quantity: "score",
+                      direction: "higher",
+                      scale: "unit",
+                    },
+                  }
+                : {}),
       },
+    });
+  }
+  if (opts.preFreezeCalibrate === true) {
+    const solverEffort = opts.efforts?.[3] ?? "medium";
+    const calCond: Condition = {
+      contract: "pre-freeze-draft-contract",
+      harness: "0".repeat(64),
+      task: "ex-001",
+      model,
+      effort: solverEffort,
+      prices: { [model]: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+      runtime: { bun: "1.0" },
+      compaction: "off",
+      solverTools: "s-tools",
+      verifierTools: "pre-freeze-draft-tools",
+      sandbox: "seatbelt",
+      limits: {
+        wallSeconds: 60,
+        turns: 20,
+        shellDefaultSeconds: 10,
+        shellMaxSeconds: 30,
+        concurrency: 2,
+      },
+      host: "darwin-arm64",
+      side: "calibrate",
+    };
+    const calId = conditionId(calCond);
+    emit("condition.recorded", {
+      id: calId,
+      condition: parseJsonAs<JsonObject>(JSON.stringify(calCond)),
+    });
+    emit("solve.started", {
+      solve: "cal-s-1",
+      comparison: "d-1",
+      condition: calId,
+      task: "ex-001",
+      model,
+      effort: solverEffort,
     });
   }
   if (opts.unfrozen === true || opts.lateFreeze === true) return;
@@ -760,7 +822,7 @@ function appendDraftAndChecker(
     checks: "k-hash",
     ...(opts.missingFrozenTools === true ? {} : { tools: "t-hash" }),
     ...(opts.frozenFaults === true ? { faults: 1 } : {}),
-    admitted: hasMixedJudge ? ["c0", "objective", "j1"] : ["c0"],
+    admitted: checkerReadData.admitted,
   });
   if (opts.postFreezeRecheck === "same") {
     emit("checker.read", checkerReadData);
@@ -850,11 +912,75 @@ function promoPlanOf(
   return { tasks, outcomes };
 }
 
-describe("dual-family release proof gate", () => {
+describe("dual-family release proof advisory", () => {
   const HEAD = "a".repeat(40);
   const OTHER = "b".repeat(40);
   const STARTER = "1".repeat(64);
   const AT = "2026-12-09T00:00:00.000Z";
+
+  const DEFAULT_MODELS: Readonly<Record<ProofRunOpts["family"], string>> = {
+    claude: "claude/claude-opus-5-5",
+    "openai-codex": "openai-codex/gpt-6.3-astra",
+    antigravity: "antigravity/gemini-4-neon",
+    openrouter: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    faux: "faux/sim-model",
+  };
+
+  function emitOpeningAndSeats(
+    emit: (kind: EventKind, data: JsonObject) => void,
+    opts: ProofRunOpts,
+    model: string,
+    eff: readonly [string, string, string, string],
+  ): void {
+    const revModel = opts.mixedReviewer === true ? "claude/claude-opus-5-5" : model;
+    const open = (builderEffort: string) =>
+      emit("campaign.opened", {
+        project: opts.project ?? opts.domain ?? "buffer",
+        prompt: opts.domain ?? "buffer",
+        seats: {
+          builder: { model, effort: builderEffort },
+          examiner: { model, effort: eff[1] },
+          reviewer: { model: revModel, effort: eff[2] },
+        },
+        solver: { model, effort: eff[3] },
+      });
+    if (opts.openingDrift === true) open("low");
+    open(eff[0]);
+    appendDraftAndChecker(emit, opts, model, eff[2]);
+    if (opts.execSeatModel !== undefined || opts.execSeatEffort !== undefined) {
+      emit("build.started", {
+        session: "b-1",
+        model: opts.execSeatModel ?? model,
+        effort: opts.execSeatEffort ?? eff[0],
+      });
+    }
+    if (opts.execRefereeEffort !== undefined) {
+      emit("referee.pair", { session: "g-1a", model, effort: opts.execRefereeEffort });
+    }
+    if (opts.execFindingEffort !== undefined) {
+      emit("referee.finding", {
+        solve: "s-1",
+        reader: "r-1",
+        model,
+        effort: opts.execFindingEffort,
+      });
+    }
+    emit("referee.finding", { solve: "s-shortcut", ruling: "solver-fail" });
+    if (opts.execSolveModel !== undefined || opts.execSolveEffort !== undefined) {
+      emit("solve.started", {
+        solve: "s-drift",
+        condition: "c-drift",
+        model: opts.execSolveModel ?? model,
+        effort: opts.execSolveEffort ?? eff[3],
+      });
+    }
+    if (opts.execJudgeMissing === true) {
+      emit("comparison.started", {
+        session: "g-missing-rev",
+        judge: { weights: { code: 1, judge: 1, step: 0.01 } },
+      });
+    }
+  }
 
   function writeProofRun(dir: string, opts: ProofRunOpts): string {
     mkdirSync(dir, { recursive: true });
@@ -875,41 +1001,9 @@ describe("dual-family release proof gate", () => {
       recorded.push(ev);
       lines.push(JSON.stringify(ev));
     };
-    const model =
-      opts.modelOverride ??
-      (opts.family === "claude" ? "claude/claude-opus-5-5" : "openai-codex/gpt-6.2-sol");
-    const eff = opts.efforts ?? ["high", "high", "medium", "medium"];
-    const revModel = opts.mixedReviewer === true ? "claude/claude-opus-5-5" : model;
-    emit("campaign.opened", {
-      project: opts.project ?? opts.domain ?? "buffer",
-      prompt: opts.domain ?? "buffer",
-      seats: {
-        builder: { model, effort: eff[0] ?? "high" },
-        examiner: { model, effort: eff[1] ?? "high" },
-        reviewer: { model: revModel, effort: eff[2] ?? "medium" },
-      },
-      solver: { model, effort: eff[3] ?? "medium" },
-    });
-    appendDraftAndChecker(emit, opts, model, eff[2] ?? "medium");
-    if (opts.execSeatModel !== undefined || opts.execSeatEffort !== undefined) {
-      emit("build.started", {
-        session: "b-1",
-        model: opts.execSeatModel ?? model,
-        effort: opts.execSeatEffort ?? eff[0] ?? "high",
-      });
-    }
-    if (opts.execRefereeEffort !== undefined) {
-      emit("referee.pair", { session: "g-1a", model, effort: opts.execRefereeEffort });
-    }
-    if (opts.execFindingEffort !== undefined) {
-      emit("referee.finding", {
-        solve: "s-1",
-        reader: "r-1",
-        model,
-        effort: opts.execFindingEffort,
-      });
-    }
-    emit("referee.finding", { solve: "s-shortcut", ruling: "solver-fail" });
+    const model = opts.modelOverride ?? DEFAULT_MODELS[opts.family];
+    const eff = opts.efforts ?? (["high", "high", "medium", "medium"] as const);
+    emitOpeningAndSeats(emit, opts, model, eff);
     const promoOutcomes = (versions: readonly string[], aaFalse: boolean) =>
       Object.fromEntries(versions.map((v, i) => [v, aaFalse ? (i % 2 === 0 ? "FP PP" : "PF PP") : "PF PP"]));
     const idMap = new Map<string, string>();
@@ -935,7 +1029,11 @@ describe("dual-family release proof gate", () => {
         }
       }
       if (e.kind === "solve.started" && isString(e.data.condition)) {
-        emit(e.kind, { ...e.data, condition: idMap.get(e.data.condition) ?? e.data.condition });
+        emit(e.kind, {
+          ...e.data,
+          condition: idMap.get(e.data.condition) ?? e.data.condition,
+          ...(opts.execSolveMissing === true ? {} : { model, effort: eff[3] }),
+        });
         return;
       }
       if (e.kind === "solve.finished") {
@@ -1032,6 +1130,14 @@ describe("dual-family release proof gate", () => {
           aside,
           scored: { differences: scored.differences },
           noise: noise === null ? null : { differences: noise.differences, judging: noise.judging },
+          ...(fixed.objective === undefined
+            ? {}
+            : {
+                objective: {
+                  direction: fixed.objective.direction,
+                  ...(fixed.objective.scale === undefined ? {} : { scale: fixed.objective.scale }),
+                },
+              }),
           ...extra,
         },
       };
@@ -1039,7 +1145,11 @@ describe("dual-family release proof gate", () => {
     const emitComparison = (spec: FixtureComparison & { readonly reportExtra?: JsonObject }) => {
       const { pending, report } = startComparison(spec);
       for (const ev of pending) pushEvent(ev);
-      if (opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl") {
+      if (
+        opts.omittedJudgeAA !== undefined &&
+        opts.omittedJudgeAA !== "missingDecl" &&
+        opts.omittedJudgeAA !== "mixed"
+      ) {
         const fixed = fixedIn(recorded, report.session);
         if (fixed !== null) {
           for (const { first, second: other } of judgingLeft(recorded, fixed)) {
@@ -1097,9 +1207,16 @@ describe("dual-family release proof gate", () => {
         ...(p === 1 ? { lateStart: opts.lateStart, dupStart: opts.dupStart } : {}),
         reportExtra: promoReportExtraOf(opts, promoTasks),
         startExtra: {
+          ...(opts.genuineStage1Screen === "signed-rank"
+            ? { objective: { direction: "higher", scale: "unit" } }
+            : opts.mismatchedObjective === true
+              ? { objective: { direction: "lower", scale: "unit" } }
+              : {}),
           ...(opts.execJudgeModel === undefined
-            ? opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl"
-              ? { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }
+            ? opts.omittedJudgeAA !== undefined &&
+              opts.omittedJudgeAA !== "missingDecl" &&
+              opts.omittedJudgeAA !== "mixed"
+              ? { judge: { weights: { code: 0, judge: 1, step: 0.15 }, reviewer: model } }
               : {}
             : { judge: { reviewer: opts.execJudgeModel } }),
           ...(opts.screenedStepOnly === true ? { screen: 6 } : {}),
@@ -1130,10 +1247,16 @@ describe("dual-family release proof gate", () => {
         outcomes: Object.fromEntries(
           tasks.map((version) => [version, opts.selectionOnly === true ? "PP PP" : "PP FF"]),
         ),
-        startExtra:
-          opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl"
-            ? { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }
-            : {},
+        startExtra: {
+          ...(opts.genuineStage1Screen === "signed-rank"
+            ? { objective: { direction: "higher", scale: "unit" } }
+            : {}),
+          ...(opts.omittedJudgeAA !== undefined &&
+          opts.omittedJudgeAA !== "missingDecl" &&
+          opts.omittedJudgeAA !== "mixed"
+            ? { judge: { weights: { code: 0, judge: 1, step: 0.15 }, reviewer: model } }
+            : {}),
+        },
       });
       prev = next;
     }
@@ -1193,34 +1316,78 @@ describe("dual-family release proof gate", () => {
         });
         if (opts.supersededLadder === true) pushEvent(scoredReport(report));
       }
-      if (opts.fakeStage1Screen === true || opts.genuineStage1Screen === true) {
+      if (opts.fakeStage1Screen === true || opts.genuineStage1Screen !== undefined) {
         const sTasks = Array.from({ length: 16 }, (_, i) => `scr-${String(i)}`);
         emitTasks(sTasks, "x-scr");
         const firstEight = sTasks.slice(0, 8);
         const restEight = sTasks.slice(8);
-        const outcomes =
-          opts.fakeStage1Screen === true
-            ? {
-                ...Object.fromEntries(firstEight.map((v) => [v, "PP PP"])),
-                ...promoOutcomes(restEight, true),
-              }
-            : Object.fromEntries(firstEight.map((v, i) => [v, i < 2 ? "PP FF" : "PP PP"]));
-        emitComparison({
-          session: "g-scr",
-          pair: [prev, "7".repeat(64)],
-          tasks: sTasks,
-          outcomes,
-          startExtra: { screen: 8 },
-          reportExtra: {
-            screened: true,
-            reading: "no-step",
-            versions: firstEight,
-            scored: {
-              differences: firstEight.map((_, i) => (opts.fakeStage1Screen !== true && i < 2 ? -1000 : 0)),
+        const signedRankVec = [28, -8, 427, -167, -20, -61, -24, -102] as const;
+        if (opts.genuineStage1Screen === "signed-rank") {
+          const { pending, report } = startComparison({
+            session: "g-scr",
+            pair: [prev, "7".repeat(64)],
+            tasks: sTasks,
+            outcomes: Object.fromEntries(firstEight.map((v) => [v, "PP PP"])),
+            startExtra: { screen: 8, objective: { direction: "higher", scale: "unit" } },
+          });
+          const seenFresh = new Map<string, number>();
+          const emitVerdictFor = (solveId: string) => {
+            const ran = ranUnder(recorded).find((s) => s.id === solveId);
+            if (ran === undefined) return;
+            const diff = signedRankVec[firstEight.indexOf(ran.under.task)] ?? 0;
+            const isFresh = ran.under.harness !== prev;
+            const slot = (seenFresh.get(ran.under.task) ?? 0) + (isFresh ? 1 : 0);
+            if (isFresh) seenFresh.set(ran.under.task, slot);
+            const delta = !isFresh ? 0 : Math.abs(diff) < 10 ? (slot === 1 ? 2 * diff : 0) : diff;
+            emit("verdict", {
+              solve: solveId,
+              task: ran.under.task,
+              kind: "pass",
+              objective: 0.5 + delta / 1000,
+            });
+          };
+          for (const ev of pending) {
+            if (ev.kind === "solve.finished" && isString(ev.data.solve)) emitVerdictFor(ev.data.solve);
+            pushEvent(ev);
+          }
+          pushEvent({
+            at: AT,
+            kind: "comparison.reported",
+            data: {
+              ...report,
+              objective: { direction: "higher", scale: "unit" },
+              screened: true,
+              reading: "no-step",
+              versions: firstEight,
+              scored: { differences: [...signedRankVec] },
+              noise: { differences: firstEight.map(() => 0), judging: "none" },
             },
-            noise: { differences: firstEight.map(() => 0), judging: "none" },
-          },
-        });
+          });
+        } else {
+          const outcomes =
+            opts.fakeStage1Screen === true
+              ? {
+                  ...Object.fromEntries(firstEight.map((v) => [v, "PP PP"])),
+                  ...promoOutcomes(restEight, true),
+                }
+              : Object.fromEntries(firstEight.map((v, i) => [v, i < 2 ? "PP FF" : "PP PP"]));
+          emitComparison({
+            session: "g-scr",
+            pair: [prev, "7".repeat(64)],
+            tasks: sTasks,
+            outcomes,
+            startExtra: { screen: 8 },
+            reportExtra: {
+              screened: true,
+              reading: "no-step",
+              versions: firstEight,
+              scored: {
+                differences: firstEight.map((_, i) => (opts.fakeStage1Screen !== true && i < 2 ? -1000 : 0)),
+              },
+              noise: { differences: firstEight.map(() => 0), judging: "none" },
+            },
+          });
+        }
       }
       if (opts.unclearForgedStop !== undefined) {
         const uTasks = Array.from({ length: 9 }, (_, i) => `unc-${String(i)}`);
@@ -1344,9 +1511,9 @@ describe("dual-family release proof gate", () => {
         });
       }
     };
-    const emitMixedAaTail = () => {
-      if (opts.omittedMixedAA === undefined) return;
-      const four = opts.omittedMixedAA !== "zero" && opts.omittedMixedAA !== "missingDecl";
+    const emitJudgeAaTail = () => {
+      if (opts.omittedJudgeAA === undefined || opts.omittedJudgeAA === "mixed") return;
+      const four = opts.omittedJudgeAA !== "zero" && opts.omittedJudgeAA !== "missingDecl";
       const mTasks = Array.from({ length: four ? 8 : 6 }, (_, i) => `mix-${String(i)}`);
       emitTasks(mTasks, "x-mix");
       const { pending, report } = startComparison({
@@ -1355,24 +1522,23 @@ describe("dual-family release proof gate", () => {
         tasks: mTasks,
         solves: four ? 4 : 2,
         outcomes: Object.fromEntries(mTasks.map((v) => [v, four ? "PPPP PPPP" : "PP PP"])),
-        startExtra: {
-          objective: { direction: "higher", scale: "unit" },
-          ...(opts.omittedMixedAA === "missingDecl"
+        startExtra:
+          opts.omittedJudgeAA === "missingDecl"
             ? {}
-            : { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }),
-        },
+            : { judge: { weights: { code: 0, judge: 1, step: 0.15 }, reviewer: model } },
       });
       for (const ev of pending) pushEvent(ev);
       if (four) {
         const fixed = fixedIn(recorded, report.session);
-        if (fixed === null) throw new Error("missing mixed comparison terms");
-        const mirroredOnly =
-          opts.omittedMixedAA === "partial4" || opts.omittedMixedAA === "missingCandidate4";
+        if (fixed === null) throw new Error("missing judged comparison terms");
         const allLeft = judgingLeft(recorded, fixed);
-        const left = mirroredOnly ? allLeft.slice(32) : allLeft;
-        expect(left).toHaveLength(mirroredOnly ? 16 : 48);
-        const partial = opts.omittedMixedAA === "partial4";
-        const cast = partial ? left.slice(0, -1) : left;
+        expect(allLeft).toHaveLength(48);
+        const mirroredPairs = allLeft.slice(32);
+        expect(mirroredPairs).toHaveLength(16);
+        const mirroredOnly =
+          opts.omittedJudgeAA === "partial4" || opts.omittedJudgeAA === "missingCandidate4";
+        const partial = opts.omittedJudgeAA === "partial4";
+        const cast = mirroredOnly ? (partial ? mirroredPairs.slice(0, -1) : mirroredPairs) : allLeft;
         for (const { first, second: other } of cast) {
           emit("referee.pair", {
             comparison: "g-mix",
@@ -1384,14 +1550,12 @@ describe("dual-family release proof gate", () => {
             effort: eff[2] ?? "medium",
           });
         }
-        expect(judgingLeft(recorded, fixed)).toHaveLength(
-          mirroredOnly ? (partial ? 33 : 32) : partial ? 1 : 0,
-        );
+        expect(judgingLeft(recorded, fixed)).toHaveLength(mirroredOnly ? (partial ? 33 : 32) : 0);
       }
       pushEvent(scoredReport(report));
     };
     emitExtraTail();
-    emitMixedAaTail();
+    emitJudgeAaTail();
     emitDefectAndStaleTail();
     if (opts.repromoteA !== undefined) {
       const digestA = "2".repeat(64);
@@ -1498,7 +1662,7 @@ describe("dual-family release proof gate", () => {
     return dir;
   }
 
-  it("requires fresh clean Claude and Codex proofs at top commit, scales by semver tier, and honours explicit waivers", () => {
+  it("advises on fresh clean proofs at top commit, scales by semver tier, preserves partial verified evidence, and validates recorded seats", () => {
     const root = mkdtempSync(join(tmpdir(), "ana-release-proof-"));
     try {
       const claudeOne = writeProofRun(join(root, "claude-one"), {
@@ -1508,6 +1672,19 @@ describe("dual-family release proof gate", () => {
       });
       const codexOne = writeProofRun(join(root, "codex-one"), {
         family: "openai-codex",
+        confirmed: 1,
+        domain: "buffer",
+      });
+      const codexSolOne = writeProofRun(join(root, "codex-sol-one"), {
+        family: "openai-codex",
+        modelOverride: "openai-codex/gpt-6.2-sol",
+        efforts: ["xhigh", "xhigh", "high", "high"],
+        confirmed: 1,
+        domain: "buffer",
+      });
+      const agyOne = writeProofRun(join(root, "agy-one"), {
+        family: "antigravity",
+        efforts: ["medium", "medium", "medium", "medium"],
         confirmed: 1,
         domain: "buffer",
       });
@@ -1522,29 +1699,79 @@ describe("dual-family release proof gate", () => {
         domain: "truss",
       });
 
-      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: null }).ok).toBe(false);
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [codexOne], waive: null }),
-      ).toMatchObject({
-        ok: false,
-        reasons: [expect.stringContaining("missing fresh claude proof")],
+      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [] })).toMatchObject({
+        met: false,
+        blocking: false,
+      });
+      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [codexOne] })).toMatchObject({
+        met: false,
+        blocking: false,
+        verified: [expect.stringContaining("openai-codex/gpt-6.3-astra high/high/medium/medium")],
+        notes: [expect.stringContaining("missing fresh claude proof")],
       });
       const patchOk = checkReleaseProofs({
         tag: "v0.15.1",
         headSha: HEAD,
         proofs: [claudeOne, codexOne],
-        waive: null,
       });
-      expect(patchOk.ok).toBe(true);
-      expect(patchOk.lines.join("\n")).toContain("claude/claude-opus-5-5 hhmm");
-      expect(patchOk.lines.join("\n")).toContain("openai-codex/gpt-6.2-sol hhmm");
+      expect(patchOk.met).toBe(true);
+      expect(patchOk.lines.join("\n")).toContain("claude/claude-opus-5-5 high/high/medium/medium");
+      expect(patchOk.lines.join("\n")).toContain("openai-codex/gpt-6.3-astra high/high/medium/medium");
 
+      const nestedModelOk = writeProofRun(join(root, "openrouter-nested"), {
+        family: "openrouter",
+        confirmed: 1,
+        domain: "buffer",
+      });
+      const altModelsOk = checkReleaseProofs({
+        tag: "v0.15.1",
+        headSha: HEAD,
+        proofs: [claudeOne, codexSolOne, agyOne, nestedModelOk],
+      });
+      expect(altModelsOk.met).toBe(true);
+      expect(altModelsOk.verified.join("\n")).toContain("openai-codex/gpt-6.2-sol xhigh/xhigh/high/high");
+      expect(altModelsOk.verified.join("\n")).toContain(
+        "antigravity/gemini-4-neon medium/medium/medium/medium",
+      );
+      expect(altModelsOk.verified.join("\n")).toContain("openrouter/deepseek/deepseek-v4.1-flash-1017");
+
+      expect(checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeOne, codexOne] }).met).toBe(
+        false,
+      );
+      const claudeTwoEarlier = writeProofRun(join(root, "claude-two-earlier"), {
+        family: "claude",
+        confirmed: 1,
+        project: "truss",
+        domain: "truss",
+      });
       expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeOne, codexOne], waive: null }).ok,
-      ).toBe(false);
-      expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeTwo, codexTwo], waive: null }).ok,
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeTwoEarlier, claudeTwo, codexTwo] })
+          .met,
       ).toBe(true);
+      expect(
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeTwo, claudeTwoEarlier, codexTwo] })
+          .met,
+      ).toBe(true);
+      const claudeOverturned = writeProofRun(join(root, "claude-overturned-copy"), {
+        family: "claude",
+        confirmed: 1,
+        domain: "buffer",
+        overturnedRests: true,
+      });
+      for (const pair of [
+        [claudeOne, claudeOverturned],
+        [claudeOverturned, claudeOne],
+      ]) {
+        expect(
+          checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [...pair, codexOne] }),
+        ).toMatchObject({
+          met: false,
+          notes: [expect.stringContaining("claude proof reached 0/1 confirmed promotions")],
+        });
+      }
+      expect(checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeTwo, codexTwo] }).met).toBe(
+        true,
+      );
 
       const claudeSixA = writeProofRun(join(root, "claude-six-a"), {
         family: "claude",
@@ -1576,40 +1803,219 @@ describe("dual-family release proof gate", () => {
         project: "truss-run-a",
         domain: "truss",
       });
+      const claudeThreeBuffer = writeProofRun(join(root, "claude-three-buffer"), {
+        family: "claude",
+        confirmed: 3,
+        project: "buffer-run-3",
+        domain: "buffer",
+      });
+      const claudeThreeTruss = writeProofRun(join(root, "claude-three-truss"), {
+        family: "claude",
+        confirmed: 3,
+        project: "truss-run-3",
+        domain: "truss",
+      });
+      const codexThreeBuffer = writeProofRun(join(root, "codex-three-buffer"), {
+        family: "openai-codex",
+        confirmed: 3,
+        project: "buffer-run-c3",
+        domain: "buffer",
+      });
+      const codexThreeTruss = writeProofRun(join(root, "codex-three-truss"), {
+        family: "openai-codex",
+        confirmed: 3,
+        project: "truss-run-c3",
+        domain: "truss",
+      });
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeThreeBuffer, claudeThreeTruss, codexThreeBuffer, codexThreeTruss],
+        }).met,
+      ).toBe(true);
+      const claudeTwoBufA = writeProofRun(join(root, "claude-two-buf-a"), {
+        family: "claude",
+        confirmed: 2,
+        project: "buffer-run-2a",
+        domain: "buffer",
+      });
+      const claudeTwoBufB = writeProofRun(join(root, "claude-two-buf-b"), {
+        family: "claude",
+        confirmed: 2,
+        project: "buffer-run-2b",
+        domain: "buffer-rev2",
+      });
+      const claudeTwoTruss = writeProofRun(join(root, "claude-two-truss"), {
+        family: "claude",
+        confirmed: 2,
+        project: "truss-run-2",
+        domain: "truss",
+      });
+      const codexTwoBuf = writeProofRun(join(root, "codex-two-buf"), {
+        family: "openai-codex",
+        confirmed: 2,
+        project: "buffer-run-c2",
+        domain: "buffer",
+      });
+      const codexTwoTruss = writeProofRun(join(root, "codex-two-truss"), {
+        family: "openai-codex",
+        confirmed: 2,
+        project: "truss-run-c2",
+        domain: "truss",
+      });
+      const claudeOneTruss = writeProofRun(join(root, "claude-one-truss"), {
+        family: "claude",
+        confirmed: 1,
+        project: "truss-run-1",
+        domain: "truss",
+      });
+      expect(checkReleaseProofs({ tag: "v1.0.0", headSha: HEAD, proofs: [] })).toMatchObject({
+        met: false,
+        blocking: true,
+        waived: false,
+      });
+      const waivedV1 = checkReleaseProofs({
+        tag: "v1.0.0",
+        headSha: HEAD,
+        proofs: [],
+        waiveProof: "operator approved dry run",
+      });
+      expect(waivedV1).toMatchObject({ met: false, blocking: false, waived: true });
+      expect(waivedV1.lines.join("\n")).toContain("waived via --waive-proof (operator approved dry run)");
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeOne, claudeOneTruss, codexTwoBuf, codexTwoTruss],
+        }),
+      ).toMatchObject({
+        met: false,
+        blocking: true,
+        notes: [expect.stringContaining("reached at most 1/2 confirmed promotions in a single campaign")],
+      });
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeTwoBufA, claudeOneTruss, codexTwoBuf, codexTwoTruss],
+        }),
+      ).toMatchObject({
+        met: false,
+        blocking: true,
+        notes: [
+          expect.stringContaining(
+            "claude proofs cover 1 domain with >= 2 confirmed promotions in a single campaign; v1.0.0 requires >= 2",
+          ),
+        ],
+      });
+      const fourCellOk = checkReleaseProofs({
+        tag: "v1.0.0",
+        headSha: HEAD,
+        proofs: [claudeTwoBufA, claudeTwoTruss, codexTwoBuf, codexTwoTruss],
+      });
+      expect(fourCellOk).toMatchObject({ met: true, blocking: false, waived: false });
+      expect(fourCellOk.lines.join("\n")).toContain("4-cell single-campaign bar met");
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeTwoBufA, claudeTwoBufB, claudeTwoTruss, codexThreeBuffer, codexThreeTruss],
+        }),
+      ).toMatchObject({ met: true, blocking: false });
+      const claudeSixBufRev2 = writeProofRun(join(root, "claude-six-buf-rev2"), {
+        family: "claude",
+        confirmed: 6,
+        project: "buffer-run-rev2",
+        domain: "buffer prompt revision 2",
+      });
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeSixA, claudeSixBufRev2, codexSixA, codexSixB],
+        }),
+      ).toMatchObject({
+        met: false,
+        blocking: true,
+        notes: [
+          expect.stringContaining(
+            "claude proofs cover 1 domain with >= 2 confirmed promotions in a single campaign; v1.0.0 requires >= 2",
+          ),
+        ],
+      });
       expect(
         checkReleaseProofs({
           tag: "v1.0.0",
           headSha: HEAD,
           proofs: [claudeSixA, claudeSixB, codexSixA, codexSixB],
-          waive: null,
         }),
       ).toMatchObject({
-        ok: false,
-        reasons: [expect.stringContaining("claude proofs cover 1 domain; v1.0.0 requires >= 2")],
+        met: false,
+        blocking: true,
+        notes: [
+          expect.stringContaining(
+            "claude proofs cover 1 domain with >= 2 confirmed promotions in a single campaign; v1.0.0 requires >= 2",
+          ),
+        ],
       });
       expect(
         checkReleaseProofs({
           tag: "v1.0.0",
           headSha: HEAD,
           proofs: [claudeSixA, claudeSixTruss, codexSixA, codexSixB],
-          waive: null,
-        }).ok,
-      ).toBe(true);
+        }),
+      ).toMatchObject({ met: true, blocking: false });
+      const codexTwoKernel = writeProofRun(join(root, "codex-two-kernel"), {
+        family: "openai-codex",
+        confirmed: 2,
+        project: "kernel-run-c2",
+        domain: "kernel",
+      });
+      const codexTwoSeating = writeProofRun(join(root, "codex-two-seating"), {
+        family: "openai-codex",
+        confirmed: 2,
+        project: "seating-run-c2",
+        domain: "seating",
+      });
+      expect(
+        checkReleaseProofs({
+          tag: "v1.0.0",
+          headSha: HEAD,
+          proofs: [claudeTwoBufA, claudeTwoTruss, codexTwoKernel, codexTwoSeating],
+        }),
+      ).toMatchObject({
+        met: false,
+        blocking: true,
+        notes: [expect.stringContaining("proofs share 0 domains across claude + openai-codex")],
+      });
+      const claudeCalibrated = writeProofRun(join(root, "claude-calibrated"), {
+        family: "claude",
+        confirmed: 1,
+        preFreezeCalibrate: true,
+      });
+      expect(
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [claudeCalibrated, codexOne] }),
+      ).toMatchObject({ met: true, notes: [] });
 
       const hostile: readonly [string, Parameters<typeof writeProofRun>[1], RegExp][] = [
         ["seeded", { family: "claude", seeded: true }, /seeded run/u],
         ["dirty", { family: "claude", dirty: true }, /uncommitted changes/u],
         ["wrong-sha", { family: "claude", commit: OTHER }, /not stack top/u],
         ["mixed", { family: "openai-codex", mixedReviewer: true }, /mixed model providers/u],
+        ["faux-provider", { family: "faux" }, /synthetic faux provider/u],
+        ["bad-model-id", { family: "claude", modelOverride: "no-slash-model" }, /invalid seat model/u],
+        ["blank-model-id", { family: "claude", modelOverride: "claude/ " }, /invalid seat model/u],
+        ["double-slash-model", { family: "claude", modelOverride: "claude//" }, /invalid seat model/u],
+        ["opening-drift", { family: "claude", openingDrift: true }, /drifted across campaign\.opened/u],
+        ["exec-solve-model", { family: "claude", execSolveModel: "faux/fake" }, /executed solve\.started/u],
+        ["exec-solve-effort", { family: "claude", execSolveEffort: "low" }, /executed solve\.started/u],
+        ["exec-solve-missing", { family: "claude", execSolveMissing: true }, /executed solve\.started/u],
+        ["missing-judge-rev", { family: "claude", execJudgeMissing: true }, /comparison judge ran \?/u],
         [
-          "wrong-model",
-          { family: "openai-codex", modelOverride: "openai-codex/gpt-6.2-astra" },
-          /does not match policy/u,
-        ],
-        [
-          "wrong-model-63",
-          { family: "openai-codex", modelOverride: "openai-codex/gpt-6.3-astra" },
-          /does not match policy/u,
+          "malformed-objective-items",
+          { family: "claude", malformedObjectiveItems: true },
+          /malformed proof data/u,
         ],
         [
           "exec-seat",
@@ -1648,17 +2054,17 @@ describe("dual-family release proof gate", () => {
         [
           "exec-seat-effort",
           { family: "claude", execSeatEffort: "medium" },
-          /executed build\.started on .*\/medium, expected policy .*\/high/u,
+          /executed build\.started on .*\/medium, expected recorded .*\/high/u,
         ],
         [
           "exec-referee-effort",
           { family: "claude", execRefereeEffort: "high" },
-          /executed referee\.pair on .*\/high, expected policy .*\/medium/u,
+          /executed referee\.pair on .*\/high, expected recorded .*\/medium/u,
         ],
         [
           "exec-finding-effort",
           { family: "claude", execFindingEffort: "high" },
-          /executed referee\.finding on .*\/high, expected policy .*\/medium/u,
+          /executed referee\.finding on .*\/high, expected recorded .*\/medium/u,
         ],
         [
           "missing-frozen-tools",
@@ -1694,14 +2100,9 @@ describe("dual-family release proof gate", () => {
         ],
         ["zero-draft-audit", { family: "claude", zeroDraftAudit: true }, /no independent audit/u],
         [
-          "wrong-effort",
-          { family: "claude", efforts: ["xhigh", "xhigh", "high", "high"] },
-          /seat efforts are xhigh\/xhigh\/high\/high, expected policy high\/high\/medium\/medium/u,
-        ],
-        [
           "bogus-effort",
           { family: "claude", efforts: ["huge", "high", "medium", "medium"] },
-          /seat efforts are huge\/high\/medium\/medium, expected policy high\/high\/medium\/medium/u,
+          /unrecognised seat effort "huge"/u,
         ],
         [
           "misclassified-check",
@@ -1867,24 +2268,34 @@ describe("dual-family release proof gate", () => {
           /preregistered invalid task versions or test terms/u,
         ],
         [
-          "omitted-mixed-aa",
-          { family: "claude", confirmed: 2, omittedMixedAA: "zero" },
+          "omitted-judge-aa",
+          { family: "claude", confirmed: 2, omittedJudgeAA: "zero" },
           /omitted mirrored A\/A judging/u,
         ],
         [
           "partial-4solve-aa",
-          { family: "claude", confirmed: 2, omittedMixedAA: "partial4" },
+          { family: "claude", confirmed: 2, omittedJudgeAA: "partial4" },
           /omitted mirrored A\/A judging/u,
         ],
         [
           "missing-candidate-4solve-judge",
-          { family: "claude", confirmed: 2, omittedMixedAA: "missingCandidate4" },
+          { family: "claude", confirmed: 2, omittedJudgeAA: "missingCandidate4" },
           /omitted 32 required judge votes/u,
         ],
         [
           "missing-judge-declaration",
-          { family: "claude", confirmed: 2, omittedMixedAA: "missingDecl" },
+          { family: "claude", confirmed: 2, omittedJudgeAA: "missingDecl" },
           /preregistered judge terms disagree with the frozen exam/u,
+        ],
+        [
+          "mixed-missing-judge-declaration",
+          { family: "claude", confirmed: 2, omittedJudgeAA: "mixed" },
+          /preregistered judge terms disagree with the frozen exam/u,
+        ],
+        [
+          "mismatched-preregistered-objective",
+          { family: "claude", confirmed: 1, mismatchedObjective: true },
+          /preregistered objective terms disagree with the frozen exam/u,
         ],
         [
           "invalid-measured-timestamp",
@@ -1921,30 +2332,42 @@ describe("dual-family release proof gate", () => {
         family: "claude",
         confirmed: 2,
         domain: "truss",
-        omittedMixedAA: "complete4",
+        omittedJudgeAA: "complete4",
       });
-      expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [complete4Ok, codexTwo], waive: null })
-          .ok,
-      ).toBe(true);
+      const complete4Res = checkReleaseProofs({
+        tag: "v0.16.0",
+        headSha: HEAD,
+        proofs: [complete4Ok, codexTwo],
+      });
+      expect(complete4Res.notes).toEqual([]);
+      expect(complete4Res.met).toBe(true);
+      const mixedDir = writeProofRun(join(root, "mixed-direct-integrity"), {
+        family: "claude",
+        confirmed: 2,
+        omittedJudgeAA: "mixed",
+      });
+      const mixedChecked = inspectRunIntegrity(mixedDir, HEAD);
+      expect("reason" in mixedChecked && mixedChecked.reason).toMatch(
+        /preregistered judge terms disagree with the frozen exam/u,
+      );
       const cappedOk = writeProofRun(join(root, "capped-after-two"), {
         family: "claude",
         confirmed: 2,
         domain: "truss",
         cappedTail: true,
       });
-      expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [cappedOk, codexTwo], waive: null }).ok,
-      ).toBe(true);
+      expect(checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [cappedOk, codexTwo] }).met).toBe(
+        true,
+      );
       const settledOk = writeProofRun(join(root, "settled-starter"), {
         family: "claude",
         confirmed: 1,
         domain: "buffer",
         settledStarter: true,
       });
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [settledOk, codexOne], waive: null }).ok,
-      ).toBe(true);
+      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [settledOk, codexOne] }).met).toBe(
+        true,
+      );
       const genuineScreenOk = writeProofRun(join(root, "genuine-stage1-screen"), {
         family: "claude",
         confirmed: 1,
@@ -1952,12 +2375,16 @@ describe("dual-family release proof gate", () => {
         genuineStage1Screen: true,
       });
       expect(
-        checkReleaseProofs({
-          tag: "v0.15.1",
-          headSha: HEAD,
-          proofs: [genuineScreenOk, codexOne],
-          waive: null,
-        }).ok,
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [genuineScreenOk, codexOne] }).met,
+      ).toBe(true);
+      const signedRankScreenOk = writeProofRun(join(root, "signed-rank-stage1-screen"), {
+        family: "claude",
+        confirmed: 1,
+        domain: "buffer",
+        genuineStage1Screen: "signed-rank",
+      });
+      expect(
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [signedRankScreenOk, codexOne] }).met,
       ).toBe(true);
       const laterDisputeOk = writeProofRun(join(root, "later-dispute-no-step"), {
         family: "claude",
@@ -1966,13 +2393,8 @@ describe("dual-family release proof gate", () => {
         laterDisputeOverlap: "no-step",
       });
       expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [laterDisputeOk, codexTwo],
-          waive: null,
-        }),
-      ).toMatchObject({ ok: true, reasons: [] });
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [laterDisputeOk, codexTwo] }),
+      ).toMatchObject({ met: true, notes: [] });
       const settledDefectStopOk = writeProofRun(join(root, "settled-defect-stop"), {
         family: "claude",
         confirmed: 2,
@@ -1980,13 +2402,8 @@ describe("dual-family release proof gate", () => {
         defectStopTail: "settled-valid",
       });
       expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [settledDefectStopOk, codexTwo],
-          waive: null,
-        }),
-      ).toMatchObject({ ok: true, reasons: [] });
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [settledDefectStopOk, codexTwo] }),
+      ).toMatchObject({ met: true, notes: [] });
       const postFreezeSame = writeProofRun(join(root, "post-freeze-same"), {
         family: "claude",
         confirmed: 1,
@@ -1994,8 +2411,7 @@ describe("dual-family release proof gate", () => {
         postFreezeRecheck: "same",
       });
       expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [postFreezeSame, codexOne], waive: null })
-          .ok,
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [postFreezeSame, codexOne] }).met,
       ).toBe(true);
       const priorNoStepOk = writeProofRun(join(root, "prior-no-step-ok"), {
         family: "claude",
@@ -2004,8 +2420,7 @@ describe("dual-family release proof gate", () => {
         priorNoStepBeforeStep: true,
       });
       expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [priorNoStepOk, codexOne], waive: null })
-          .ok,
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [priorNoStepOk, codexOne] }).met,
       ).toBe(true);
       const repromoOverride = writeProofRun(join(root, "repromo-override"), {
         family: "claude",
@@ -2014,15 +2429,10 @@ describe("dual-family release proof gate", () => {
         repromoteA: "override",
       });
       expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [repromoOverride, codexTwo],
-          waive: null,
-        }),
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [repromoOverride, codexTwo] }),
       ).toMatchObject({
-        ok: false,
-        reasons: [expect.stringContaining("claude proof reached 1/2 confirmed promotions")],
+        met: false,
+        notes: [expect.stringContaining("claude proof reached 1/2 confirmed promotions")],
       });
       const repromoSupported = writeProofRun(join(root, "repromo-supported"), {
         family: "claude",
@@ -2031,12 +2441,7 @@ describe("dual-family release proof gate", () => {
         repromoteA: "supported",
       });
       expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [repromoSupported, codexTwo],
-          waive: null,
-        }).ok,
+        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [repromoSupported, codexTwo] }).met,
       ).toBe(true);
       for (const [name, opts, pattern] of hostile) {
         const bad = writeProofRun(join(root, name), opts);
@@ -2044,19 +2449,11 @@ describe("dual-family release proof gate", () => {
           tag: "v0.15.1",
           headSha: HEAD,
           proofs: [bad, codexOne],
-          waive: null,
         });
-        expect(res.ok).toBe(false);
-        expect(res.reasons.join("\n")).toMatch(pattern);
+        expect(res.met).toBe(false);
+        expect(res.verified.length).toBeGreaterThanOrEqual(1);
+        expect(res.notes.join("\n")).toMatch(pattern);
       }
-
-      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: "   " }).ok).toBe(false);
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: "operator emergency patch" }),
-      ).toMatchObject({
-        ok: true,
-        lines: ["release proof gate waived for v0.15.1: operator emergency patch"],
-      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

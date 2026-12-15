@@ -1,17 +1,17 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { campaignName, canonicalPath, type Found, rawLocalLogs } from "#skills/main/logs.ts";
+import { campaignName, canonicalPath, type Found, isInsideRoot, rawLocalLogs } from "#skills/main/logs.ts";
 import { formatTally, MISSING, printed } from "#skills/main/print.ts";
 import { type Run as CampaignRun, loadRuns, runFromEvents } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
 import { releaseRows } from "#skills/promotion-tuner/scripts/table.ts";
 import { domainAlerts } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { openingOf } from "#src/campaign/opening.ts";
-import { read } from "#src/kernel/log.ts";
+import { LOG_FILE, read } from "#src/kernel/log.ts";
 import { DAY_MS } from "#src/meta/clock.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
-import { dirname, join } from "#src/meta/path.ts";
+import { dirname, join, resolve } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import {
@@ -49,7 +49,7 @@ const USAGE = `usage:
     [--log <campaign|path>]... [--baseline <campaign|path>]
     [--domain <domain>]... [--since <YYYY-MM-DD>] [--last <n>]
     [--runs <dir>] [--wri <dir>] [--bench <dir>]
-    [--head <sha>] [--tag <vX.Y.Z>] [--proof <campaign|path>]... [--waive-proof <reason>]`;
+    [--head <sha>] [--tag <vX.Y.Z>] [--proof <campaign|path>]...`;
 
 const OPTIONS = {
   log: "list",
@@ -63,7 +63,6 @@ const OPTIONS = {
   head: "text",
   tag: "text",
   proof: "list",
-  "waive-proof": "text",
 } as const;
 
 interface ExcludedPinned {
@@ -86,6 +85,7 @@ interface SnapshotInput {
   readonly benchStore: string | null;
   readonly benchNote: string;
   readonly targetLogs: readonly string[];
+  readonly selectedCanaryLogs: readonly string[];
   readonly baselineLog: string | null;
   readonly domains: readonly string[];
   readonly last: number;
@@ -93,7 +93,6 @@ interface SnapshotInput {
   readonly headSha: string | null;
   readonly tag: string | null;
   readonly proofLogs: readonly string[];
-  readonly waiveProof: string | null;
 }
 
 const signed = (v: number): string => (v > 0 ? `+${String(v)}` : String(v));
@@ -459,24 +458,26 @@ function attentionSection(input: SnapshotInput, syntheses: ReturnType<typeof rec
         tag: input.tag,
         headSha: input.headSha,
         proofs: input.proofLogs,
-        waive: input.waiveProof,
       });
       items.push(
-        ...(checked.ok
-          ? checked.lines.map((l) => l.trim())
-          : checked.reasons.map((r) => `release-proof · ${r}`)),
+        ...(checked.met
+          ? checked.lines.map((line) => line.trim())
+          : [
+              ...checked.verified.map((summary) => `ok · release-proof · ${summary}`),
+              ...checked.notes.map((note) => `release-proof · ${note}`),
+            ]),
       );
     }
     const deduped = [
       ...new Map(
         [
-          ...input.proofLogs.map((path) => ({ name: campaignName(path), path: canonicalPath(path) })),
-          ...input.targetLogs.map((path) => ({ name: campaignName(path), path: canonicalPath(path) })),
+          ...input.proofLogs.map((path) => ({ name: campaignName(path), path })),
+          ...input.selectedCanaryLogs.map((path) => ({ name: campaignName(path), path })),
           ...input.rawCandidates.map((run) => ({ name: run.name, path: run.path })),
         ].map((c) => [c.path, c]),
       ).values(),
     ];
-    const canary = bufferCanaryStatus(input.headSha, deduped, input.targetLogs);
+    const canary = bufferCanaryStatus(input.headSha, deduped, input.selectedCanaryLogs);
     items.push(...canary.selectedLines, ...canary.lines.map(({ line }) => line));
     for (const reason of canary.rejected) items.push(`canary-rejected · ${reason}`);
   }
@@ -529,13 +530,12 @@ function loadPinnedRun(path: string, repo: string): CampaignRun {
 }
 
 function validateNonEmpty(args: CommandArgs) {
-  const [rawHead, rawTag, rawTargets, rawBaseline, rawProofs, waiveProof, rawSince, domains] = [
+  const [rawHead, rawTag, rawTargets, rawBaseline, rawProofs, rawSince, domains] = [
     args.value("head"),
     args.value("tag"),
     args.list("log"),
     args.value("baseline"),
     args.list("proof"),
-    args.value("waive-proof"),
     args.value("since"),
     args.list("domain"),
   ];
@@ -543,16 +543,15 @@ function validateNonEmpty(args: CommandArgs) {
   if (rawHead !== null && isBlank(rawHead)) args.die("--head must not be empty");
   if (rawTag !== null && isBlank(rawTag)) args.die("--tag must not be empty");
   if (rawBaseline !== null && isBlank(rawBaseline)) args.die("--baseline must not be empty");
-  if (waiveProof !== null && isBlank(waiveProof)) args.die("--waive-proof must not be empty");
   if (rawSince !== null && isBlank(rawSince)) args.die("--since must not be empty");
   if (rawTargets.some(isBlank)) args.die("--log must not be empty");
   if (rawProofs.some(isBlank)) args.die("--proof must not be empty");
   if (domains.some(isBlank)) args.die("--domain must not be empty");
   if (rawBaseline !== null && rawTargets.length === 0) args.die("--baseline requires at least one --log");
-  if ((rawProofs.length > 0 || waiveProof !== null) && rawTag === null) {
-    args.die("--proof and --waive-proof require --head <sha> and --tag <vX.Y.Z>");
+  if (rawProofs.length > 0 && rawTag === null) {
+    args.die("--proof requires --head <sha> and --tag <vX.Y.Z>");
   }
-  return { rawHead, rawTag, rawTargets, rawBaseline, rawProofs, waiveProof, rawSince, domains };
+  return { rawHead, rawTag, rawTargets, rawBaseline, rawProofs, rawSince, domains };
 }
 
 function dedupeTargetsByOrigin(paths: readonly string[]): string[] {
@@ -596,13 +595,24 @@ function dedupeRunsByOrigin(runs: readonly CampaignRun[]): {
   return { kept: [...winners.values()].map(({ run }) => run), dropped: dropped.toSorted(compareCodeUnits) };
 }
 
+function resolveProofPath(entry: string, candidates: readonly Found[], runsDir: string | null): string {
+  if (!existsSync(entry)) return resolveLocalLog(entry, candidates, runsDir);
+  const direct = resolve(existsSync(join(entry, LOG_FILE)) ? join(entry, LOG_FILE) : entry);
+  if (
+    runsDir !== null &&
+    (!isInsideRoot(canonicalPath(direct), runsDir) || !isInsideRoot(canonicalPath(dirname(direct)), runsDir))
+  ) {
+    throw new Error(`"${entry}" lies outside --runs root ${runsDir}`);
+  }
+  return direct;
+}
+
 async function main(args: CommandArgs): Promise<number> {
   const [now, repo] = [Date.now(), runtimeProcess.cwd()];
   const mainRoot = mainTree(repo);
   const last = args.int("last") ?? DEFAULT_LAST;
   if (last < 1) return args.die("--last takes a whole number from 1");
-  const { rawHead, rawTag, rawTargets, rawBaseline, rawProofs, waiveProof, rawSince, domains } =
-    validateNonEmpty(args);
+  const { rawHead, rawTag, rawTargets, rawBaseline, rawProofs, rawSince, domains } = validateNonEmpty(args);
   const headSha = rawHead === null ? null : resolveHeadSha(repo, rawHead);
   if (rawHead !== null && headSha === null) {
     return args.die(`--head "${rawHead}" did not resolve to a valid commit SHA`);
@@ -621,8 +631,11 @@ async function main(args: CommandArgs): Promise<number> {
     ...new Set(rawTargets.map((entry) => resolveLocalLog(entry, rawCandidates, runsDir))),
   ];
   const targetLogs = dedupeTargetsByOrigin(resolvedTargets);
+  const selectedCanaryLogs = [
+    ...new Set(rawTargets.map((entry) => resolveProofPath(entry, rawCandidates, runsDir))),
+  ];
   const baselineLog = rawBaseline === null ? null : resolveLocalLog(rawBaseline, rawCandidates, runsDir);
-  const proofLogs = [...new Set(rawProofs.map((entry) => resolveLocalLog(entry, rawCandidates, runsDir)))];
+  const proofLogs = [...new Set(rawProofs.map((entry) => resolveProofPath(entry, rawCandidates, runsDir)))];
 
   const full = await loadRuns({ home: runsDir, since: "", repo, localOnly: true }, "unpriced");
   const { kept: uniqueRuns, dropped: dedupedCopies } = dedupeRunsByOrigin(full.runs);
@@ -697,6 +710,7 @@ async function main(args: CommandArgs): Promise<number> {
       benchStore,
       benchNote,
       targetLogs,
+      selectedCanaryLogs,
       baselineLog,
       domains,
       last,
@@ -704,7 +718,6 @@ async function main(args: CommandArgs): Promise<number> {
       headSha,
       tag: rawTag,
       proofLogs,
-      waiveProof,
     }),
   );
   return 0;

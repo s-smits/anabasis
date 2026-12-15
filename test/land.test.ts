@@ -899,24 +899,61 @@ describe.concurrent("bun run land", () => {
     expect(logLines(ghLog).filter((line) => line.startsWith("pr edit"))).toEqual(["pr edit 15 --base main"]);
   });
 
-  it("cuts the release at the merge it made with --tag, enforces dual-family proof unless waived, and refuses a tag origin holds before gating", async () => {
+  it("keeps 0.x release proofs advisory, blocks major >= 1 without met proofs unless --waive-proof is passed, refuses missing --proof paths, and refuses a tag origin holds before gating", async () => {
     const { dir, origin, git, runLand, ghLog, writes } = await provedSandbox();
-    const refused = await runLand(["12", "--merge", "--tag", "v9.9.9"]);
-    expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain("release proof gate for v9.9.9 failed");
+    const missingProof = await runLand([
+      "12",
+      "--merge",
+      "--tag",
+      "v0.9.9",
+      "--proof",
+      join(dir, "no-such-run"),
+    ]);
+    expect(missingProof.status).toBe(1);
+    expect(missingProof.stderr).toContain("--proof path does not exist:");
     expect(writes()).toEqual([]);
 
-    const result = await runLand(["12", "--merge", "--tag", "v9.9.9", "--waive-proof", "fixture test"], {
+    expect((await runLand(["12", "--merge", "--tag", "v1.0.0", "--waive-proof", "   "])).status).toBe(2);
+    expect((await runLand(["12", "--merge", "--waive-proof", "no tag"])).status).toBe(2);
+    expect(writes()).toEqual([]);
+
+    const blockedMajor = await runLand(["12", "--merge", "--tag", "v1.0.0"]);
+    expect(blockedMajor.status).toBe(1);
+    expect(blockedMajor.stdout).toContain(
+      "release proof gate for v1.0.0: 4-cell single-campaign bar not met",
+    );
+    expect(blockedMajor.stderr).toContain("v1.0.0 requires the 4-cell single-campaign release proof bar");
+    expect(writes()).toEqual([]);
+
+    const advisory = await runLand(["12", "--merge", "--tag", "v0.9.9"], {
       ANA_FAKE_STACK: "7 11,12,14",
       ANA_FAKE_STACK_END: "merged",
       ANA_FAKE_STACK_UUID: "u1",
       ANA_FAKE_STACK_SHA: upper,
     });
-    expect(result.status).toBe(0);
+    expect(advisory.status).toBe(0);
+    expect(advisory.stdout).toContain("release proof advisory for v0.9.9: recommended bar not met");
+    expect(advisory.stdout).toContain("missing fresh claude proof");
     const calls = logLines(ghLog);
     const cut = calls.findIndex((line) => line.startsWith("release create"));
-    expect(calls[cut]).toBe(`release create v9.9.9 --target ${upper} --title v9.9.9 --generate-notes`);
+    expect(calls[cut]).toBe(`release create v0.9.9 --target ${upper} --title v0.9.9 --generate-notes`);
     expect(cut).toBeGreaterThan(calls.findIndex((line) => line.startsWith(askedStack)));
+
+    writeFileSync(ghLog, "");
+    const waivedMajor = await runLand(
+      ["12", "--merge", "--tag", "v1.0.0", "--waive-proof", "operator approved"],
+      {
+        ANA_FAKE_STACK: "7 11,12,14",
+        ANA_FAKE_STACK_END: "merged",
+        ANA_FAKE_STACK_UUID: "u1",
+        ANA_FAKE_STACK_SHA: upper,
+      },
+    );
+    expect(waivedMajor.status).toBe(0);
+    expect(waivedMajor.stdout).toContain("waived via --waive-proof (operator approved)");
+    expect(logLines(ghLog)).toContain(
+      `release create v1.0.0 --target ${upper} --title v1.0.0 --generate-notes`,
+    );
 
     execTextSync("git", ["-C", origin, "tag", "v9.9.8", upper]);
     writeFileSync(ghLog, "");

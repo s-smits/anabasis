@@ -145,7 +145,10 @@ function Readings({ detail, reading }: { detail: ComparisonDetail; reading: Camp
   const { bar } = detail;
   const facts = [
     ["Tally", bar.tally === null ? "none" : tallyText(bar.tally)],
-    ["Wilcoxon test", bar.p === null ? "not run" : `${pText(bar.p)} at alpha = ${String(bar.level)}`],
+    [
+      bar.test === "sign" ? "Sign test" : "Wilcoxon test",
+      bar.p === null ? "not run" : `${pText(bar.p)} at alpha = ${String(bar.level)}`,
+    ],
     ...(bar.carried === null
       ? []
       : ([
@@ -178,7 +181,12 @@ function Readings({ detail, reading }: { detail: ComparisonDetail; reading: Camp
     ["Rulings", rulingsText(bar)],
     ...(bar.noise === null
       ? []
-      : ([["Reference A/A control", `${tallyText(bar.noise.tally)} · ${pText(bar.noise.p)}`]] as const)),
+      : ([
+          [
+            "Reference A/A control",
+            `${tallyText(bar.noise.tally)} · ${pText(bar.noise.p)}${bar.noise.judging === "omitted" ? " (code-only; judge omitted)" : ""}`,
+          ],
+        ] as const)),
   ] as const;
   const { terms } = detail;
   const termFacts = [

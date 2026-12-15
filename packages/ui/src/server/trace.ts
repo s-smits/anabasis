@@ -120,13 +120,14 @@ function traced(log: Log, role: TraceRole, id: string): { turns: Turn[]; calls: 
       error,
       billed,
     })),
-    calls: calls.map(({ index, turn, tool, args, isError, text, ms }, at) => ({
+    calls: calls.map(({ index, turn, tool, args, isError, unfinished, text, ms }, at) => ({
       index,
       seq: at + 1,
       turn: turn ?? 0,
       tool,
       args,
       isError,
+      unfinished,
       result: text === "" ? null : text.slice(0, RESULT_CHARS),
       truncated: text.length > RESULT_CHARS,
       ms,

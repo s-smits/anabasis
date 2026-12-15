@@ -3,12 +3,7 @@ import { campaignName } from "#skills/main/logs.ts";
 import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
 import { executedTasks } from "#src/campaign/comparison.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import {
-  isReferenceSaturated,
-  objectiveScoreDelta,
-  type Paired,
-  TIE_TOLERANCE,
-} from "#src/kernel/compare.ts";
+import { isReferenceSaturated, type Paired, TIE_TOLERANCE } from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { firstComparisonSaturation, lastReports, poolOf } from "#src/kernel/reports.ts";
@@ -32,6 +27,7 @@ import {
   strings,
   tally,
 } from "./folds.ts";
+import { authorGapOf, formatGapCell } from "./pairs.ts";
 import { testedOf } from "./promotion.ts";
 
 export const VALUE_BYTES = 1500;
@@ -330,7 +326,9 @@ interface MeasuredRow {
   invalid: number;
   againstBest: number;
   atBest: number;
-  readonly ratios: number[];
+  withinFloor: number;
+  readonly scales: Set<"unit" | "ratio">;
+  readonly values: number[];
 }
 
 function tickMeasured(row: MeasuredRow, pair: Paired, side: "old" | "fresh", best: number | null): void {
@@ -351,14 +349,11 @@ function tickMeasured(row: MeasuredRow, pair: Paired, side: "old" | "fresh", bes
       continue;
     }
     row.againstBest += 1;
-    if (objectiveScoreDelta(rule, best, m) < TIE_TOLERANCE) {
-      row.atBest += 1;
-    }
-    if (rule.scale === "unit") {
-      row.ratios.push(1 - objectiveScoreDelta(rule, best, m));
-    } else if (best > 0 && m >= 0) {
-      row.ratios.push(m / best);
-    }
+    const gap = authorGapOf(rule, best, m);
+    if (gap.atBest) row.atBest += 1;
+    if (gap.withinFloor) row.withinFloor += 1;
+    row.scales.add(gap.scale);
+    if (gap.value !== null) row.values.push(gap.value);
   }
 }
 
@@ -396,7 +391,9 @@ function aimMeasuredAndSaturation(
           invalid: 0,
           againstBest: 0,
           atBest: 0,
-          ratios: [],
+          withinFloor: 0,
+          scales: new Set(),
+          values: [],
         };
         rows.set(key, row);
         row.comps.add(session);
@@ -409,12 +406,13 @@ function aimMeasuredAndSaturation(
     rows.size === 0
       ? ["no comparison tallied a task under an objective"]
       : [
-          "writer, harness: tasks, valid solves (invalid), at the author's best within the floor of the valid measures on tasks with a best on record, median measure over best, comparisons",
+          "writer, harness: tasks, valid solves (invalid), >=best and within floor of the valid measures on tasks with a best on record, median vs best (+ better for unit; <=1x better for ratio), comparisons",
           ...[...rows.values()]
             .toSorted((a, b) => rank(a.writer) - rank(b.writer))
             .map((r) => {
-              const ratio = median(r.ratios);
-              return `${r.writer}, ${r.harness}: ${String(r.tasks.size)} tasks, ${String(r.valid)} valid (${String(r.invalid)}), at best ${String(r.atBest)} of ${String(r.againstBest)}, median over best ${ratio === null ? "none" : ratio.toFixed(2)}, in ${[...r.comps].join(" ")}`;
+              const scale = r.scales.size === 1 ? ([...r.scales][0] ?? null) : null;
+              const med = formatGapCell({ scale, value: scale === null ? null : median(r.values) });
+              return `${r.writer}, ${r.harness}: ${String(r.tasks.size)} tasks, ${String(r.valid)} valid (${String(r.invalid)}), >=best ${String(r.atBest)}/${String(r.againstBest)}, within ${String(TIE_TOLERANCE)} ${String(r.withinFloor)}/${String(r.againstBest)}, median vs best ${med === "-" ? "none" : med}, in ${[...r.comps].join(" ")}`;
             }),
         ];
   if (reported.length === 0) {

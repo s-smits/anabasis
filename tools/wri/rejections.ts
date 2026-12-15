@@ -224,16 +224,15 @@ function probeLines(events: readonly LogEvent[], wanted: string): string[] {
 }
 
 export function programOnDisk(log: string): OnDisk {
-  let checks: string;
   try {
-    checks = stagedExamOf(log)?.checks ?? join(dirname(log), "checks");
+    const checks = stagedExamOf(log)?.checks ?? join(dirname(log), "checks");
+    if (!existsSync(join(checks, CHECK_BRIEF))) {
+      return { where: `${checks} (not on disk)`, version: null, brief: null };
+    }
+    return { where: checks, version: hashJsonValue(checkProgramVersion(checks)), brief: readBrief(checks) };
   } catch (error) {
     return { where: errorMessage(error), version: null, brief: null };
   }
-  if (!existsSync(join(checks, CHECK_BRIEF))) {
-    return { where: `${checks} (not on disk)`, version: null, brief: null };
-  }
-  return { where: checks, version: hashJsonValue(checkProgramVersion(checks)), brief: readBrief(checks) };
 }
 
 export function checkRows(events: readonly LogEvent[], disk: OnDisk): string[] {

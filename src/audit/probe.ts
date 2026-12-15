@@ -1,19 +1,14 @@
-import { createTwoFilesPatch } from "diff";
-import { Type } from "typebox";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { createTwoFilesPatch } from "diff";
+import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import {
-  type AnswerFile,
-  capturedFiles,
-  DELIVERABLES,
-  fileRowBytes,
-  keepAnswerFiles,
-  readAnswerFiles,
-} from "../kernel/answer-files.ts";
+import { installedPrograms } from "../harness/programs.ts";
+import { type AnswerFile, capturedFiles, DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
+import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import {
   blockingOf,
   checkProgramFiles,
@@ -22,7 +17,6 @@ import {
   formatFailureDetails,
   formatScores,
 } from "../kernel/verify.ts";
-import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import {
   copyFileSync,
   existsSync,
@@ -41,18 +35,12 @@ import { dirname, join, resolve } from "../meta/path.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
-import { installedPrograms } from "../harness/programs.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
 import { text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS, codingTools, directCodingTools } from "../tools/coding.ts";
-import { inExamSandbox, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
+import { inExamSandbox, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-
-export type ProbeSnapshot = {
-  readonly answer: JsonValue;
-  readonly files: readonly { readonly path: string; readonly bytes: number; readonly sha256: string }[];
-};
 
 export type ProbeRow = {
   readonly id: number;
@@ -70,7 +58,6 @@ export type ProbeRow = {
 export type DraftProbeRow = ProbeRow & {
   readonly task: string;
   readonly taskDigest?: string;
-  readonly snapshot?: ProbeSnapshot;
 };
 
 interface SlotContent {
@@ -126,6 +113,37 @@ export function reaches(path: string, declared: readonly string[]): boolean {
       return tokens !== null && probed.length >= tokens.length && tokens.every((t, i) => t === probed[i]);
     })
   );
+}
+
+function patchJsonPath(
+  current: JsonValue,
+  tokens: readonly string[],
+  value: JsonValue | undefined,
+  path: string,
+): JsonValue {
+  const [head, ...rest] = tokens;
+  if (head === undefined) {
+    if (value === undefined) throw new Error(`${path} missing in snapshot`);
+    return structuredClone(value);
+  }
+  if (head.startsWith("[")) {
+    const index = Number(head.slice(1, -1));
+    if (!Array.isArray(current) || index >= current.length) {
+      throw new Error(`${path} array slot missing in current answer`);
+    }
+    return current.with(index, patchJsonPath(current[index] ?? null, rest, value, path));
+  }
+  const key = head.slice(1);
+  const record = asRecord(current);
+  if (record === null) throw new Error(`${path} parent is not an object in current answer`);
+  if (rest.length === 0) {
+    if (value === undefined) {
+      const { [key]: _removed, ...kept } = record;
+      return kept;
+    }
+    return { ...record, [key]: structuredClone(value) };
+  }
+  return { ...record, [key]: patchJsonPath(record[key] ?? null, rest, value, path) };
 }
 
 export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
@@ -214,11 +232,13 @@ function writeSlot(dir: string, slot: SlotContent, workspace: boolean, withExtra
     writeFileSync(dest, Buffer.from(file.base64, "base64"));
     if (extractDir !== null && file.text === undefined) {
       const ext = extract(file);
-      mkdirSync(extractDir, { recursive: true });
-      writeFileSync(
-        join(extractDir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
-        [...headOf(ext), ext.text].join("\n"),
-      );
+      if (ext.kind !== "binary" || ext.fault !== null) {
+        mkdirSync(extractDir, { recursive: true });
+        writeFileSync(
+          join(extractDir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
+          [...headOf(ext), ext.text].join("\n"),
+        );
+      }
     }
   }
 }
@@ -310,6 +330,7 @@ function stageTargets(
   const workspace = isWorkspaceContract(contract);
   const caseDir = join(cwd, "case");
   mkdirSync(join(caseDir, "checks"), { recursive: true });
+  mkdirSync(join(cwd, "probes"), { recursive: true });
   for (const rel of checkProgramFiles(checks)) {
     const dest = join(caseDir, "checks", rel);
     mkdirSync(dirname(dest), { recursive: true });
@@ -379,9 +400,13 @@ function diffFiles(before: readonly AnswerFile[], after: readonly AnswerFile[]) 
     if (was?.base64 === now?.base64) continue;
     const key = `${FILE}${path}`;
     changes.push({ path: key, value: now === undefined ? "null" : "<file>" });
-    const textOf = (file: AnswerFile | undefined) =>
-      file === undefined ? null : sizeOf(file.text ?? extract(file).text);
-    texts.push({ path: key, was: textOf(was), now: textOf(now) });
+    if ((was === undefined || was.text !== undefined) && (now === undefined || now.text !== undefined)) {
+      texts.push({
+        path: key,
+        was: was?.text === undefined ? null : sizeOf(was.text),
+        now: now?.text === undefined ? null : sizeOf(now.text),
+      });
+    }
   }
   return { changes, texts };
 }
@@ -445,25 +470,32 @@ export function verifyDirTool(given: {
   readonly singleSlot: boolean;
   readonly workspace?: boolean;
   readonly budget?: number;
-  readonly log?: string;
-  readonly onRow: (task: Task, row: ProbeRow, snapshot?: ProbeSnapshot) => void;
+  readonly onRow: (task: Task, row: ProbeRow) => void;
   readonly used: () => number;
 }): AgentTool {
-  const {
-    cwd,
-    verify,
-    targets,
-    singleSlot,
-    workspace = false,
-    budget = PROBE_BUDGET,
-    log,
-    onRow,
-    used,
-  } = given;
+  const { cwd, verify, targets, singleSlot, workspace = false, budget = PROBE_BUDGET, onRow, used } = given;
   const bySlot = new Map(targets.map((target) => [target.slot, target]));
   const originals = new Map<string, Promise<VerifyResult>>();
   const slotPath = singleSlot ? "work/" : "work/<task>/";
   const soleSlot = targets[0]?.slot ?? "";
+  let nextId = 0;
+  let inFlight = 0;
+  const originalOf = async (
+    slot: string,
+    target: AuditCaseTarget,
+    signal: AbortSignal | undefined,
+  ): Promise<VerifyResult> => {
+    try {
+      const pending = originals.get(slot) ?? verify(target.task, target.answer, signal, target.files);
+      originals.set(slot, pending);
+      const verdict = await pending;
+      if (!decides(verdict)) originals.delete(slot);
+      return verdict;
+    } catch (error) {
+      originals.delete(slot);
+      throw error;
+    }
+  };
   const shared = {
     dir: Type.Optional(
       Type.String({
@@ -485,7 +517,7 @@ export function verifyDirTool(given: {
           ...shared,
         }),
     execute: async (args, _api, context) => {
-      if (used() >= budget) throw new Error(`at most ${String(budget)} probes per review`);
+      if (used() + inFlight >= budget) throw new Error(`at most ${String(budget)} probes per review`);
       const rawTask = "task" in args ? args.task : undefined;
       const slot = singleSlot ? soleSlot : isString(rawTask) ? rawTask : "";
       const target = bySlot.get(slot);
@@ -499,23 +531,13 @@ export function verifyDirTool(given: {
         rawDir: args.dir,
         workspace,
       });
-      let before: VerifyResult;
-      try {
-        const pending =
-          originals.get(slot) ?? verify(target.task, target.answer, context.abortSignal, target.files);
-        originals.set(slot, pending);
-        before = await pending;
-        if (!decides(before)) originals.delete(slot);
-      } catch (error) {
-        originals.delete(slot);
-        throw error;
-      }
+      const head = singleSlot ? [] : [`task ${slot}`];
       const budgetNote = () => {
         const left = budget - used();
         return `  probe ${String(used())} of ${String(budget)}: ${left === 0 ? "none left" : `${plural(left, "probe")} left`}`;
       };
-      const head = singleSlot ? [] : [`task ${slot}`];
       if (changes.length === 0) {
+        const before = await originalOf(slot, target, context.abortSignal);
         return text(
           [
             ...head,
@@ -525,146 +547,35 @@ export function verifyDirTool(given: {
           ].join("\n"),
         );
       }
-      const after = await verify(target.task, answer, context.abortSignal, files);
-      const row: ProbeRow = {
-        id: used() + 1,
-        changes,
-        texts,
-        original: before,
-        changed: after,
-        moved: movedChecks(before, after),
-      };
-      onRow(target.task, row, log === undefined ? undefined : { answer, files: keepAnswerFiles(log, files) });
-      const kept = custom || args.keep === true;
-      if (!kept) {
-        rmSync(dir, { recursive: true, force: true });
-        writeSlot(dir, target, workspace, false);
+      if (used() === 0 && inFlight === 0) nextId = 0;
+      inFlight += 1;
+      nextId += 1;
+      const id = nextId;
+      try {
+        const before = await originalOf(slot, target, context.abortSignal);
+        const after = await verify(target.task, answer, context.abortSignal, files);
+        const row: ProbeRow = {
+          id,
+          changes,
+          texts,
+          original: before,
+          changed: after,
+          moved: movedChecks(before, after),
+        };
+        onRow(target.task, row);
+        const kept = custom || args.keep === true;
+        if (!kept) {
+          rmSync(dir, { recursive: true, force: true });
+          writeSlot(dir, target, workspace, false);
+        }
+        return text(
+          [...head, rowText(row), budgetNote(), ...(kept ? [] : ["  work/ reset to original"])].join("\n"),
+        );
+      } finally {
+        inFlight -= 1;
       }
-      return text(
-        [...head, rowText(row), budgetNote(), ...(kept ? [] : ["  work/ reset to original"])].join("\n"),
-      );
     },
   });
-}
-
-function patchJsonPath(
-  current: JsonValue,
-  tokens: readonly string[],
-  value: JsonValue | undefined,
-  path: string,
-): JsonValue {
-  const [head, ...rest] = tokens;
-  if (head === undefined) {
-    if (value === undefined) throw new Error(`${path} missing in snapshot`);
-    return structuredClone(value);
-  }
-  if (head.startsWith("[")) {
-    const index = Number(head.slice(1, -1));
-    if (!Array.isArray(current) || index >= current.length) {
-      throw new Error(`${path} array slot missing in current answer`);
-    }
-    return current.with(index, patchJsonPath(current[index] ?? null, rest, value, path));
-  }
-  const key = head.slice(1);
-  const record = asRecord(current);
-  if (record === null) throw new Error(`${path} parent is not an object in current answer`);
-  if (rest.length === 0) {
-    if (value === undefined) {
-      const { [key]: _removed, ...kept } = record;
-      return kept;
-    }
-    return { ...record, [key]: structuredClone(value) };
-  }
-  return { ...record, [key]: patchJsonPath(record[key] ?? null, rest, value, path) };
-}
-
-function rebaseFiles(
-  fileChanges: readonly ProbeRow["changes"][number][],
-  files: readonly AnswerFile[],
-  snap: ProbeSnapshot,
-  log: string | undefined,
-): readonly AnswerFile[] {
-  const needed = new Set(
-    fileChanges.flatMap(({ path, value }) => (isRemoved(value) ? [] : [path.slice(FILE.length)])),
-  );
-  const snapByPath = new Map<string, AnswerFile>();
-  if (needed.size > 0) {
-    if (log === undefined) throw new Error("snapshot file replay requires log path");
-    for (const file of readAnswerFiles(
-      log,
-      snap.files.filter(({ path }) => needed.has(path)),
-    )) {
-      snapByPath.set(file.path, file);
-    }
-  }
-  const byPath = new Map(files.map((f) => [f.path, f]));
-  for (const { path, value } of fileChanges) {
-    const rel = path.slice(FILE.length);
-    if (isRemoved(value)) {
-      byPath.delete(rel);
-      continue;
-    }
-    const replacement = snapByPath.get(rel);
-    if (replacement === undefined) throw new Error(`${path} missing in probe snapshot`);
-    byPath.set(rel, replacement);
-  }
-  return [...byPath.values()];
-}
-
-export async function replayProbeRow(given: {
-  readonly row: DraftProbeRow;
-  readonly verify: Verifier;
-  readonly task: Task;
-  readonly answer: JsonValue;
-  readonly files: readonly AnswerFile[];
-  readonly workspace?: boolean;
-  readonly original: () => Promise<VerifyResult>;
-  readonly log?: string;
-}): Promise<ProbeRow> {
-  const { row, verify, task, answer, files, workspace, original, log } = given;
-  if (row.changes.length === 0) throw new Error("probe row has no recorded changes");
-  const snapshot = row.snapshot;
-  const fileChanges = row.changes.filter(({ path }) => path.startsWith(FILE));
-  if (snapshot === undefined && fileChanges.length > 0) {
-    throw new Error("legacy file probe without snapshot cannot be replayed");
-  }
-  let mutatedAnswer: JsonValue = answer;
-  for (const { path, value } of row.changes) {
-    if (path.startsWith(FILE)) continue;
-    if (snapshot === undefined) {
-      if (value === null) throw new Error("legacy text-edit probe without snapshot cannot be replayed");
-      mutatedAnswer = withReplacedField(mutatedAnswer, path, capturedJsonParse(value));
-      continue;
-    }
-    const tokens = jsonPathTokens(path);
-    if (tokens === null) throw new Error(`${path} is not a valid JSON path`);
-    const resolved = resolveJsonPath(snapshot.answer, path);
-    mutatedAnswer = patchJsonPath(mutatedAnswer, tokens, resolved.found ? resolved.value : undefined, path);
-  }
-  let mutatedFiles: readonly AnswerFile[] = files;
-  if (snapshot !== undefined) {
-    if (fileChanges.length > 0) {
-      mutatedFiles = rebaseFiles(fileChanges, files, snapshot, log);
-      if (workspace === true) {
-        mutatedAnswer = workspaceAnswer(mutatedFiles, mutatedAnswer);
-      }
-    }
-    if (
-      hashJsonValue(mutatedAnswer) === hashJsonValue(answer) &&
-      diffFiles(files, mutatedFiles).changes.length === 0
-    ) {
-      throw new Error("rebased probe leaves the current control unchanged");
-    }
-  }
-  const [before, after] = [await original(), await verify(task, mutatedAnswer, undefined, mutatedFiles)];
-  return {
-    id: 1,
-    changes: row.changes,
-    texts: row.texts,
-    original: before,
-    changed: after,
-    moved: movedChecks(before, after),
-  };
 }
 
 export async function inAuditWorkspace<T>(

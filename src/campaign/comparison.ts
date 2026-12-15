@@ -3,7 +3,7 @@ import {
   type DecidingFactor,
   differenceOf,
   informative,
-  isSignificant,
+  JUDGE_STEP,
   judgedPairs,
   judgeIn,
   type JudgeWeights,
@@ -26,6 +26,7 @@ import {
   unsolved,
   wholePoints,
 } from "../kernel/compare.ts";
+import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
 import { settingId } from "../kernel/condition.ts";
 import { failWrongPasses, familiesOf, wrongPasses } from "../kernel/history.ts";
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
@@ -217,10 +218,9 @@ function referenceInformativeCount(
     ({ under }) => under.task,
   );
   const verdicts = fixed.objective === undefined ? null : verdictsOf(events);
+  const tieBreak = fixed.judge?.tieBreak === true;
   const pairByTask =
-    fixed.judge !== undefined && fixed.objective === undefined
-      ? new Map(pairs.map((pair) => [pair.task, pair]))
-      : null;
+    !tieBreak && fixed.judge !== undefined ? new Map(pairs.map((pair) => [pair.task, pair])) : null;
   let count = 0;
   for (const task of live) {
     if (ownAside.has(task)) continue;
@@ -235,11 +235,17 @@ function referenceInformativeCount(
             return checker?.kind === "pass" ? (checker.objective ?? null) : null;
           });
     const existing = pairByTask?.get(task);
+    const judged =
+      tieBreak && fixed.judge !== undefined
+        ? { weights: fixed.judge, votes: [] }
+        : fixed.objective === undefined
+          ? existing?.judged
+          : undefined;
     const pair: Paired = {
       task,
       old: oldValid,
       fresh: existing?.fresh ?? [],
-      ...(existing?.judged === undefined ? {} : { judged: existing.judged }),
+      ...(judged === undefined ? {} : { judged }),
       ...(fixed.objective === undefined || oldMeasures === null
         ? {}
         : { objective: { ...fixed.objective, old: oldMeasures, fresh: [] } }),
@@ -380,46 +386,35 @@ export function coverageOf(all: readonly LogEvent[], fixed: ComparisonSpec, labe
   };
 }
 
-function mirroredPairs(events: readonly LogEvent[], fixed: ComparisonSpec, pairs: readonly Paired[]) {
-  if (fixed.solves % 2 !== 0) return [];
-  const spec = { ...pairScope(fixed), harness: fixed.old };
-  return splitMirroredAA(
-    events,
-    pairs.map(({ task }) => task),
-    spec,
-    fixed.solves / 2,
-  ).pairs;
+function scoredPairs(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) {
+  const events = asReported(all, fixed.id);
+  const coverage = coverageOf(events, fixed, labels);
+  const states = taskStates(all);
+  const scorable = (task: string) => states.get(task) !== "disputed";
+  const first = coverage.pairs.filter(({ task }) => scorable(task));
+  const open = new Set(coverage.aside);
+  const pairs = first.filter(({ task }) => !open.has(task));
+  const kept = new Set(pairs.map(({ task }) => task));
+  const firstVersions = eventsOf(events, REPORTED).find(({ event }) => event.data.session === fixed.id)?.event
+    .data.versions;
+  const prior = Array.isArray(firstVersions) ? firstVersions.filter(isString) : [];
+  const halves =
+    fixed.solves % 2 !== 0
+      ? []
+      : splitMirroredAA(
+          events,
+          [...new Set([...prior, ...kept])],
+          { ...pairScope(fixed), harness: fixed.old },
+          fixed.solves / 2,
+        ).pairs.filter(({ task }) => kept.has(task));
+  return { events, coverage, scorable, first, pairs, halves };
 }
 
-function tieBreakCanDecide(pairs: readonly Paired[], fixed: ComparisonSpec): boolean {
-  const cap = Math.max(1, Math.round((fixed.judge?.step ?? TIE_BREAK_STEP) * 1000));
-  if (fixed.test !== "sign" && cap > 2) return true;
-  const settled: number[] = [];
-  let pending = 0;
-  for (const pair of pairs) {
-    if (needsTieBreak(pair) && pair.solves !== undefined && pair.judged !== undefined) {
-      if (pair.judged.votes.length > 0) return true;
-      pending += 1;
-    } else {
-      settled.push(differenceOf(pair));
-    }
-  }
-  if (pending === 0) return false;
-  const maxStep = fixed.test === "sign" ? 1 : cap;
-  const reachable = (wantStep: boolean) => {
-    const stepSign = wantStep ? 1 : -1;
-    const maxTwo = maxStep >= 2 ? pending : 0;
-    for (let n2 = 0; n2 <= maxTwo; n2 += 1) {
-      for (let n1 = 0; n1 <= pending - n2; n1 += 1) {
-        const trial = [...settled];
-        for (let i = 0; i < n2; i += 1) trial.push(stepSign * 2);
-        for (let i = 0; i < n1; i += 1) trial.push(stepSign);
-        if (isSignificant(trial, fixed.level, fixed.test) === wantStep) return true;
-      }
-    }
-    return false;
-  };
-  return reachable(true) && reachable(false);
+export function judgeWeightsFor(objective: Objective | undefined): JudgeWeights | undefined {
+  if (!hasJudge(objective)) return undefined;
+  return codeObjective(objective) === undefined
+    ? { code: 0, judge: 1, step: JUDGE_STEP }
+    : { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true };
 }
 
 export function executedTasks(start: JsonObject | undefined, report?: JsonObject): string[] {
@@ -433,9 +428,14 @@ export function screenedReading(reading: Reading, screened: boolean): Reading {
   return screened && reading === "step" ? "not-scored" : reading;
 }
 
+const validTied = ({ fresh, old }: Paired) => {
+  const fv = fresh.filter(Boolean).length;
+  return fv > 0 && fv * old.length === old.filter(Boolean).length * fresh.length;
+};
+
 function missingVotes(comparisonId: string, pair: Paired) {
   const { task, fresh, old, solves, judged } = pair;
-  if (solves === undefined || judged === undefined) return [];
+  if (solves === undefined || judged === undefined || !validTied(pair)) return [];
   if (judged.weights.tieBreak === true && !needsTieBreak(pair)) return [];
   const cast = new Set(judged.votes.map((vote) => `${String(vote.fresh)}:${String(vote.old)}`));
   return judgedPairs(`${comparisonId}:${task}`, solves, { fresh, old }).flatMap(([f, o]) =>
@@ -445,39 +445,18 @@ function missingVotes(comparisonId: string, pair: Paired) {
   );
 }
 
-export function judgingLeft(
-  all: readonly LogEvent[],
-  fixed: ComparisonSpec,
-  scope: "all" | "mirrored" = "all",
-) {
+export function judgingLeft(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) {
   if (fixed.judge === undefined) return [];
-  const events = asReported(all, fixed.id);
-  const { pairs, aside, short } = coverageOf(events, fixed, NO_LABELS);
-  const starterRead = fixed.fresh === fixed.starter && fixed.old !== fixed.starter;
-  const keepAll =
-    fixed.judge.tieBreak !== true ||
-    starterRead ||
-    short.length > 0 ||
-    aside.length > 0 ||
-    rejections(events, fixed, NO_LABELS).length > 0;
-  const candidate = scope === "mirrored" ? [] : keepAll || tieBreakCanDecide(pairs, fixed) ? pairs : [];
-  const asked = [...candidate, ...mirroredPairs(events, fixed, pairs)];
-  return asked.flatMap((pair) => missingVotes(fixed.id, pair));
+  const { pairs, halves } = scoredPairs(all, fixed, labels);
+  return [...pairs, ...halves].flatMap((pair) => missingVotes(fixed.id, pair));
 }
 
 export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels) {
-  const events = asReported(all, fixed.id);
-  const coverage = coverageOf(events, fixed, labels);
-  const states = taskStates(all);
-  const scorable = (task: string) => states.get(task) !== "disputed";
-  const first = coverage.pairs.filter(({ task }) => scorable(task));
-  const open = new Set(coverage.aside);
-  const kept = (pairs: readonly Paired[]) => pairs.filter(({ task }) => !open.has(task));
-  const pairs = kept(first);
+  const { events, coverage, scorable, first, pairs, halves } = scoredPairs(all, fixed, labels);
   const aside = coverage.aside.filter(scorable);
   const tested = scored(pairs, fixed.test);
   const sets = setsOf(all, fixed, pairs, aside, tested);
-  const mirroredOf = (halves: readonly Paired[]) => {
+  const mirroredOf = () => {
     const aa = scored(halves, fixed.test);
     const omitted =
       fixed.judge !== undefined && halves.some((pair) => missingVotes(fixed.id, pair).length > 0);
@@ -493,7 +472,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
             : ("measured" as const),
     };
   };
-  const mirrored = fixed.solves % 2 === 0 ? mirroredOf(kept(mirroredPairs(events, fixed, pairs))) : null;
+  const mirrored = fixed.solves % 2 === 0 ? mirroredOf() : null;
   const stepped = tested.p <= fixed.level;
   const reading: Reading = pairs.length === 0 ? "not-scored" : stepped ? "step" : "no-step";
   const solves = pairs.length === 0 ? [] : solvesIn(events);

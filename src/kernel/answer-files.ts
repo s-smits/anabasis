@@ -100,6 +100,12 @@ export function manifestOf(value: JsonValue | undefined): FileManifest[] {
   return manifest;
 }
 
+function checkCaptureBounds(count: number, totalBytes: number): void {
+  if (count > DELIVERABLES.count || totalBytes > DELIVERABLES.bytes) {
+    throw new Error("answer files exceed the capture's bounds");
+  }
+}
+
 export function capturedFiles(value: JsonValue | undefined): AnswerFile[] {
   if (!Array.isArray(value)) throw new Error("invalid answer file capture");
   let total = 0;
@@ -112,9 +118,7 @@ export function capturedFiles(value: JsonValue | undefined): AnswerFile[] {
     total += bytes.length;
     return filed(row.path, bytes);
   });
-  if (files.length > DELIVERABLES.count || total > DELIVERABLES.bytes) {
-    throw new Error("answer files exceed the capture's bounds");
-  }
+  checkCaptureBounds(files.length, total);
   if (!safePaths(files.map((file) => file.path))) throw new Error("invalid answer file path");
   return files;
 }
@@ -141,12 +145,16 @@ export function textFiles(rows: readonly ControlFile[]): AnswerFile[] {
   if (![rows.map(({ path }) => path), ...archived].every(safePaths)) {
     throw new Error("invalid answer file path");
   }
+  let total = 0;
   const filed = filing();
-  return rows.map((row) => {
+  const files = rows.map((row) => {
     const bytes = fileRowBytes(row);
     if (bytes === null) throw new Error("invalid file base64");
+    total += bytes.length;
     return filed(row.path, bytes);
   });
+  checkCaptureBounds(files.length, total);
+  return files;
 }
 
 const storeOf = (log: string) => join(dirname(log), "states", DELIVERABLES.folder);

@@ -5,6 +5,7 @@ import {
   draw,
   informative,
   isReferenceSaturated,
+  isScreenLosing,
   isSignificant,
   isSignificantTwoSided,
   minDetectableWinRate,
@@ -182,6 +183,12 @@ describe("the sign-flip p", () => {
     expect(signFlipP(outlier)).toBeGreaterThan(0.5);
     expect(signFlipP([1, 1, 1, 1, 1])).toBeCloseTo(1 / 32, 12);
     expect(wilcoxonP([1, 1, 2, 3, 4, 5])).toBeCloseTo(1 / 64, 12);
+    expect(isScreenLosing([-500])).toBe(false);
+    expect(isScreenLosing([50, 50, 50, 50, 50, 50, 50, -500])).toBe(false);
+    expect(isScreenLosing([-500, 338, 16, 63, 153, -143, 18, 0])).toBe(false);
+    expect(isScreenLosing([28, -8, 427, -167, -20, -61, -24, -102])).toBe(true);
+    expect(isScreenLosing([1000, -1, -1], "sign")).toBe(true);
+    expect(isScreenLosing([1000, -1, -1], "wilcoxon")).toBe(false);
   });
 });
 
@@ -537,6 +544,12 @@ describe("how much better one measure is than another", () => {
       expect(objectiveScoreDelta({ direction }, 0, 1e-9)).toBe(direction === "lower" ? 1 : -1);
       expect(objectiveScoreDelta({ direction }, 1e-12, 0)).toBe(direction === "higher" ? 1 : -1);
     }
+    expect(objectiveScoreDelta({ direction: "lower" }, 1.5, 1.485)).toBe(-0.01);
+    expect(objectiveScoreDelta({ direction: "lower" }, 10, 9.9)).toBe(-0.01);
+    expect(objectiveScoreDelta({ direction: "lower" }, -9.9, -10)).toBe(-0.01);
+    expect(objectiveScoreDelta({ direction: "higher" }, 1.485, 1.5)).toBe(-0.01);
+    expect(objectiveScoreDelta({ direction: "higher" }, 1.486, 1.5)).toBeGreaterThan(-0.01);
+    expect(objectiveScoreDelta({ direction: "higher", scale: "unit" }, 0.5099999997, 0.5)).toBe(0.01);
   });
 });
 

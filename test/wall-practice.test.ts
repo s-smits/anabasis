@@ -769,6 +769,56 @@ describe("what practice tells the Builder", () => {
     expect(afterDispute.valid.informative.old).toBe(5);
     expect(headroomStatus({ level: 0.02, valid: requireJsonValue(beforeDispute.valid) })).toBe("saturated");
     expect(headroomStatus({ level: 0.02, valid: requireJsonValue(afterDispute.valid) })).toBe("saturated");
+
+    const tieTasks = tasks.slice(0, 6);
+    const tieEvents: LogEvent[] = [
+      event("campaign.opened", { starter: REFERENCE }),
+      ...tieTasks.flatMap(heldOut),
+      event("comparison.started", {
+        session: "g-tie",
+        old: REFERENCE,
+        fresh: OTHER,
+        starter: REFERENCE,
+        setting: SETTING,
+        solves: 1,
+        level: 0.02,
+        tasks: tieTasks,
+        objective: { direction: "higher", scale: "unit" },
+        judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true } },
+      }),
+      ...tieTasks.flatMap((task, idx) => {
+        const refEvents = solved("g-tie", task, REFERENCE, "P", [1]);
+        const refId = `s-${String(solves)}`;
+        const freshEvents = solved("g-tie", task, OTHER, "P", [1]);
+        const freshId = `s-${String(solves)}`;
+        const v = idx < 3 ? 1 : -1;
+        return [
+          ...refEvents,
+          ...freshEvents,
+          event("referee.pair", { comparison: "g-tie", solve: freshId, old: refId, judge: v, holistic: v }),
+        ];
+      }),
+    ];
+    const tieReport = compared(
+      tieEvents,
+      {
+        id: "g-tie",
+        old: REFERENCE,
+        fresh: OTHER,
+        starter: REFERENCE,
+        setting: SETTING,
+        solves: 1,
+        level: 0.02,
+        tasks: tieTasks,
+        objective: { direction: "higher", scale: "unit" },
+        judge: { code: 1, judge: 1, step: 0.002, tieBreak: true },
+        test: "wilcoxon",
+      },
+      NO_LABELS,
+    );
+    expect(tieReport.reading).toBe("no-step");
+    expect(tieReport.valid.informative).toEqual({ old: 6, fresh: 6 });
+    expect(headroomStatus({ level: 0.02, valid: requireJsonValue(tieReport.valid) })).toBe("open");
   });
 
   it.each(["check", "sandbox-crash", "provider"] as const)(

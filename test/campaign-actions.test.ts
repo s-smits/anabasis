@@ -396,7 +396,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     const cond = condition("t-1", STARTER);
     const cid = conditionId(cond);
     const events: LogEvent[] = [
-      ev("exam.drafted", { session: "d-1", draft: { evaluator: "return req.files.length > 0;" } }),
+      ev("exam.drafted", { session: "d-1", draft: { domain: "fixture" } }),
       ...manyHeld("t", 2),
       ev("task.state", { version: "t-1", state: "released" }),
       ev("condition.recorded", { id: cid, condition: requireJsonValue(cond) }),
@@ -407,6 +407,40 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     const status = formatCampaignStatus({ events, plan: PLAN }, undefined, AT);
     expect(status).toContain("Scorable frontier pool is thin (1 task)");
     expect(status).toContain("Deliverables: drafted exam expects files, but 0 of 1 practice verdict");
+    const jsonSchemaBase = events.map((entry) =>
+      entry.kind === "exam.drafted"
+        ? ev("exam.drafted", {
+            session: "d-1",
+            draft: {
+              domain: "fixture",
+              answerFormat: { type: "object" },
+              evaluator: "return true;",
+              accept: [{ task: 0, answer: {} }],
+              reject: [{ task: 0, answer: {}, check: "c1" }],
+            },
+          })
+        : entry,
+    );
+    const jsonSchemaPerturbed = events.map((entry) =>
+      entry.kind === "exam.drafted"
+        ? ev("exam.drafted", {
+            session: "d-1",
+            draft: {
+              domain: "fixture",
+              answerFormat: { type: "object" },
+              evaluator: "// workspace\nreturn req.files.length > 0;",
+              accept: [{ task: 0, answer: {}, files: [{ path: "out.csv", text: "a\n" }] }],
+              reject: [{ task: 0, answer: {}, files: [{ path: "bad.csv", text: "b\n" }], check: "c1" }],
+            },
+          })
+        : entry,
+    );
+    expect(formatCampaignStatus({ events: jsonSchemaPerturbed, plan: PLAN }, undefined, AT)).toBe(
+      formatCampaignStatus({ events: jsonSchemaBase, plan: PLAN }, undefined, AT),
+    );
+    expect(formatCampaignStatus({ events: jsonSchemaPerturbed, plan: PLAN }, undefined, AT)).not.toContain(
+      "Deliverables:",
+    );
     expect(formatCampaignStatus({ events: events.slice(0, 5), plan: PLAN }, undefined, AT)).not.toContain(
       "Deliverables:",
     );
@@ -564,7 +598,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
 
   it("pins campaign-terms opened, idleOf, sharedOf, examinerRun, comparisonOf, and turnOf boundaries", () => {
     const dir = mkdtempSync(join(tmpdir(), "ana-terms-test-"));
-    const vals = (extra: Record<string, string>) => ({
+    const vals = (extra: Record<string, string | boolean>) => ({
       loaded: false,
       ablation: false,
       "dry-run": false,
@@ -582,6 +616,9 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
         "scripted",
       );
       expect(first.budget).toBeNull();
+      expect(first.externalWebSearch).toBeUndefined();
+      expect(opened(log, vals({ "external-web-search": true }), "scripted").externalWebSearch).toBe(true);
+      expect(opened(log, vals({}), "scripted").externalWebSearch).toBe(true);
       expect(opened(log, vals({ budget: "20" }), "scripted").budget).toEqual({ dollars: 20, reserve: 3 });
       expect(opened(log, vals({ "solver-effort": "high" }), "scripted").solver?.effort).toBe("low");
       append(log, "exam.drafted", { session: "d-1", draft: { scope: "s" } });
@@ -596,6 +633,9 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
         level: 0.05,
       });
       expect(() => opened(log, vals({ level: "0.1" }), "scripted")).toThrow("began at level 0.05");
+      expect(() => opened(log, vals({ "external-web-search": false }), "scripted")).toThrow(
+        "changing it mid-campaign breaks comparability",
+      );
       expect(
         idleOf([
           ev(MOVED, { move: "build", session: "b-0" }),

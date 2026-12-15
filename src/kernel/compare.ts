@@ -95,6 +95,15 @@ export function judgeIn(data: JsonObject): JudgeWeights | undefined {
   };
 }
 
+type PairSwapStatus = "skipped" | "disagreed" | "consistent";
+
+export function pairSwapStatus(data: JsonObject, item?: string): PairSwapStatus {
+  if (data.swap === "skipped") return "skipped";
+  const disagreed = Array.isArray(data.disagreed) ? data.disagreed.filter(isString) : [];
+  const hit = item === undefined ? disagreed.length > 0 : disagreed.includes(item);
+  return hit ? "disagreed" : "consistent";
+}
+
 function votesIn(events: readonly LogEvent[], comparison: string, upTo: number) {
   const votes = new Map<string, { readonly judge: number; readonly holistic: number }>();
   for (const { event } of eventsOf(events, "referee.pair", upTo)) {
@@ -182,6 +191,12 @@ export function signTestP(differences: readonly number[]): number {
 
 export function wilcoxonP(differences: readonly number[]): number {
   return signFlipP(signedRanks(differences));
+}
+
+export function isScreenLosing(differences: readonly number[], method: StepTest = "wilcoxon"): boolean {
+  const untied = differences.filter((one) => one !== 0);
+  if (untied.length < 2) return false;
+  return sumOf(method === "sign" ? untied.map(Math.sign) : signedRanks(differences)) < 0;
 }
 
 export function isSignificant(
@@ -320,7 +335,9 @@ export function informative(
 ): boolean {
   const valid = validCount(pair[side]);
   if (valid === 0) return knownValidAnswers.has(pair.task);
-  if (valid < pair[side].length || needsJudgeVotes(pair)) return true;
+  if (valid < pair[side].length || needsJudgeVotes(pair) || pair.judged?.weights.tieBreak === true) {
+    return true;
+  }
   const rule = pair.objective;
   if (rule === undefined) return false;
   const best = bests.get(pair.task);
@@ -372,12 +389,12 @@ export function objectiveScoreDelta(
 ): number {
   if (!isNumber(one) || !isNumber(other)) return 0;
   const delta = rule.direction === "lower" ? other - one : one - other;
-  if (rule.scale === "unit") {
-    const snapped = (Math.sign(delta) * Math.round(Math.abs(delta) * 1e9)) / 1e9;
-    return snapped === 0 ? 0 : snapped;
-  }
   const larger = Math.max(Math.abs(one), Math.abs(other));
-  return larger < ZERO_FLOOR ? 0 : Math.max(-1, Math.min(1, delta / larger));
+  const raw =
+    rule.scale === "unit" ? delta : larger < ZERO_FLOOR ? 0 : Math.max(-1, Math.min(1, delta / larger));
+  const scale = rule.scale === "unit" ? 1e9 : 1e12;
+  const snapped = (Math.sign(raw) * Math.round(Math.abs(raw) * scale)) / scale;
+  return snapped === 0 ? 0 : snapped;
 }
 
 function orderFreeSum(gains: readonly number[]): number {
@@ -422,10 +439,18 @@ function judgedGainTotal(
   );
 }
 
+const roundedCodePoints = (pair: Paired): number =>
+  wholePoints(codeGainTotal(pair) * (POINTS_SCALE / (pair.fresh.length * pair.old.length)));
+
 export function needsTieBreak(pair: Paired): boolean {
   if (pair.judged?.weights.tieBreak !== true) return false;
-  const freshValid = validCount(pair.fresh);
-  return freshValid > 0 && freshValid === validCount(pair.old) && isZeroGain(codeGainTotal(pair));
+  const [freshValid, oldValid] = [validCount(pair.fresh), validCount(pair.old)];
+  return (
+    freshValid > 0 &&
+    pair.old.length > 0 &&
+    freshValid * pair.old.length === oldValid * pair.fresh.length &&
+    roundedCodePoints(pair) === 0
+  );
 }
 
 export function judgedGain(weights: JudgeWeights, code: number, vote?: Vote): number {
@@ -464,7 +489,7 @@ function scoreComponents(pair: Paired) {
   if (validity !== 0) return { validity, objective: 0, judged: null };
   const { weights, votes = [] } = pair.judged ?? {};
   const tieBreak = weights?.tieBreak === true;
-  if (weights !== undefined && votes.length > 0 && (!tieBreak || isZeroGain(codeGainTotal(pair)))) {
+  if (weights !== undefined && votes.length > 0 && (!tieBreak || roundedCodePoints(pair) === 0)) {
     const scale = (freshValid * oldValid * each) / votes.length;
     const raw = judgedGainTotal(pair, weights, votes) * scale;
     const objective = tieBreak ? Math.sign(raw) * Math.max(1, Math.abs(raw)) : raw;

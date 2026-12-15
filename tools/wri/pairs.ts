@@ -5,8 +5,10 @@ import {
   decidedBy,
   differenceOf,
   isSignificant,
+  type ObjectiveRule,
   objectiveScoreDelta,
   type Paired,
+  pairSwapStatus,
   pointsOf,
   scoresIn,
   spreadApart,
@@ -36,9 +38,18 @@ import { median } from "#src/meta/tally.ts";
 import { indexOf, strings } from "./folds.ts";
 import { formatPValue, formatTestSummary, spareOf, testedOf } from "./promotion.ts";
 
+interface AuthorGap {
+  readonly scale: "unit" | "ratio";
+  readonly value: number | null;
+  readonly atBest: boolean;
+  readonly withinFloor: boolean;
+}
+
 export interface SideGap {
-  readonly ratio: number | null;
+  readonly scale: "unit" | "ratio" | null;
+  readonly value: number | null;
   readonly atBest: number;
+  readonly withinFloor: number;
   readonly read: number;
   readonly unread: number;
 }
@@ -67,7 +78,7 @@ const NOT_RECORDED = "not recorded";
 const APART = ["aside", "short", "disputed", "flagged", "withdrawn"] as const;
 const KINDS: readonly TieKind[] = ["exact-repeat", "within-room", "both-valid", "both-invalid", "cancelling"];
 const HEAD =
-  "comparison\tread\tpart\ttask\twriter\tfamily\told\tnew\tdiff\tcarried\taa_stored\taa_rebuilt\tnew_self\tflips\trepeat\tspread\tx_best\tbilled\ttie";
+  "comparison\tread\tpart\ttask\twriter\tfamily\told\tnew\tdiff\tcarried\taa_stored\taa_rebuilt\tnew_self\tflips\trepeat\tspread\tvs_best\tbilled\ttie";
 const NONE = "-";
 const PASS = "pass";
 const SCORE_LEVEL = 0.02;
@@ -193,39 +204,74 @@ function storedOf(data: JsonObject): Map<string, number> {
     : new Map<string, number>();
 }
 
+export function authorGapOf(rule: ObjectiveRule, best: number, measure: number): AuthorGap {
+  const delta = objectiveScoreDelta(rule, measure, best);
+  const scale = rule.scale === "unit" ? "unit" : "ratio";
+  const value =
+    scale === "unit"
+      ? delta
+      : best > 0 && measure > 0
+        ? rule.direction === "lower"
+          ? measure / best
+          : best / measure
+        : null;
+  return { scale, value, atBest: delta >= 0, withinFloor: delta > -TIE_TOLERANCE };
+}
+
+export function formatGapCell({ scale, value }: Pick<SideGap, "scale" | "value">): string {
+  if (value === null || scale === null) return NONE;
+  if (scale === "ratio") return `${value.toFixed(2)}x`;
+  if (value === 0) return "0.00";
+  const mag = Math.abs(value);
+  const sign = value > 0 ? "+" : "-";
+  if (mag < 0.0005) return `${sign}<0.001`;
+  if (mag < 0.005) return `${sign}${mag.toFixed(3)}`;
+  return `${sign}${mag.toFixed(2)}`;
+}
+
+export function formatSideGap(gap: SideGap): string {
+  const left = gap.unread === 0 ? "" : `, ${String(gap.unread)} unread`;
+  if (gap.read === 0) return `nothing read${left}`;
+  const head =
+    gap.scale === "unit" && gap.value !== null
+      ? `${formatGapCell(gap)} vs best (+ better)`
+      : gap.scale === "ratio" && gap.value !== null
+        ? `${formatGapCell(gap)} best (<=1 better)`
+        : "no median gap";
+  return `${head}, >=best ${String(gap.atBest)}/${String(gap.read)}, within ${String(TIE_TOLERANCE)} of best ${String(gap.withinFloor)}/${String(gap.read)}${left}`;
+}
+
 export function sideGap(
   pairs: readonly Paired[],
   side: "old" | "fresh",
   bests: ReadonlyMap<string, number>,
 ): SideGap {
-  const ratios: number[] = [];
-  let unread = 0;
+  const scales = new Set<"unit" | "ratio">();
+  const unitValues: number[] = [];
+  const ratioValues: number[] = [];
+  let [atBest, withinFloor, read, unread] = [0, 0, 0, 0];
   for (const { task, objective } of pairs) {
-    const measures = objective?.[side].filter((m) => m !== null) ?? [];
-    if (measures.length === 0) {
+    const measures = objective?.[side].filter(isNumber) ?? [];
+    if (measures.length === 0 || objective === undefined) continue;
+    const best = bests.get(task);
+    const medMeasure = median(measures);
+    if (best === undefined || medMeasure === null) {
+      unread += 1;
       continue;
     }
-    const best = bests.get(task);
-    let entry: number | null = null;
-    if (best !== undefined && objective?.scale === "unit") {
-      entry = median(measures.map((m) => 1 + objectiveScoreDelta(objective, best, m)));
-    } else if (best !== undefined && best > 0) {
-      entry = median(
-        measures.filter((m) => m > 0).map((m) => (objective?.direction === "lower" ? m / best : best / m)),
-      );
-    }
-    if (entry === null) {
-      unread += 1;
-    } else {
-      ratios.push(entry);
+    const gap = authorGapOf(objective, best, medMeasure);
+    read += 1;
+    if (gap.atBest) atBest += 1;
+    if (gap.withinFloor) withinFloor += 1;
+    scales.add(gap.scale);
+    if (gap.value !== null) {
+      if (gap.scale === "unit") unitValues.push(gap.value);
+      else ratioValues.push(gap.value);
     }
   }
-  return {
-    ratio: median(ratios),
-    atBest: ratios.filter((r) => r <= 1 + TIE_TOLERANCE).length,
-    read: ratios.length,
-    unread,
-  };
+  const scale = scales.size === 1 ? ([...scales][0] ?? null) : null;
+  const value = scale === "unit" ? median(unitValues) : scale === "ratio" ? median(ratioValues) : null;
+  return { scale, value, atBest, withinFloor, read, unread };
 }
 
 function judgeBiasIndex(events: readonly LogEvent[]) {
@@ -240,6 +286,7 @@ function judgeBiasIndex(events: readonly LogEvent[]) {
             score: (d.judge + d.holistic) / 2,
             criteria: asRecord(d.criteria) ?? {},
             disagreed: Array.isArray(d.disagreed) ? d.disagreed.length : 0,
+            swap: pairSwapStatus(d),
           },
         ]
       : [],
@@ -269,15 +316,16 @@ function judgeBiasLines(
     { longer: 0, decided: 0, gapLonger: 0, gapDecided: 0 },
     { longer: 0, decided: 0, gapLonger: 0, gapDecided: 0 },
   ];
-  let [agreedCrit, totalCrit, fullAgree, unanPairs] = [0, 0, 0, 0];
+  let [agreedCrit, totalCrit, fullAgree, swappedPairs, unanPairs] = [0, 0, 0, 0, 0];
   for (const d of pairs) {
     const [s1, s2] = [solveById.get(d.solve), solveById.get(d.old)];
     const target = s1 !== undefined && s2 !== undefined && s1.harness === s2.harness ? aa : cross;
     const keys = Object.keys(d.criteria);
-    totalCrit += keys.length;
-    agreedCrit += Math.max(0, keys.length - d.disagreed);
-    if (d.disagreed === 0) {
-      fullAgree += 1;
+    if (d.swap !== "skipped") {
+      swappedPairs += 1;
+      totalCrit += keys.length;
+      agreedCrit += Math.max(0, keys.length - d.disagreed);
+      if (d.swap === "consistent") fullAgree += 1;
     }
     const signs = keys.map((k) => Math.sign(Number(d.criteria[k] ?? 0))).filter((s) => s !== 0);
     if (signs.length > 0 && new Set(signs).size === 1) {
@@ -299,9 +347,11 @@ function judgeBiasLines(
       }
     }
   }
+  const skipped = pairs.length - swappedPairs;
+  const skippedPart = skipped === 0 ? "" : `, swap-skipped ${String(skipped)}/${String(pairs.length)}`;
   return [
     `${session === undefined ? "" : `== ${session} `}judge bias (${String(pairs.length)} referee.pair votes): A/A longer-wins ${biasPct(aa.longer, aa.decided)} (>10% gap ${biasPct(aa.gapLonger, aa.gapDecided)}); cross-arm longer-wins ${biasPct(cross.longer, cross.decided)} (>10% gap ${biasPct(cross.gapLonger, cross.gapDecided)})`,
-    `  swap agreement: criteria ${biasPct(agreedCrit, totalCrit)}, full-pair ${biasPct(fullAgree, pairs.length)}, unanimous criteria ${biasPct(unanPairs, pairs.length)}`,
+    `  swap agreement: criteria ${biasPct(agreedCrit, totalCrit)}, full-pair ${biasPct(fullAgree, swappedPairs)}${skippedPart}, unanimous criteria ${biasPct(unanPairs, pairs.length)}`,
   ];
 }
 
@@ -317,8 +367,9 @@ function judgeSummaryOf(
     return [];
   }
   const done = pairs.filter((d) => isNumber(d.judge) && isNumber(d.holistic));
-  const votes = done.reduce((s, d) => s + Object.keys(asRecord(d.criteria) ?? {}).length, 0);
-  const disagreed = done.reduce((s, d) => s + (Array.isArray(d.disagreed) ? d.disagreed.length : 0), 0);
+  const swapped = done.filter((d) => pairSwapStatus(d) !== "skipped");
+  const votes = swapped.reduce((s, d) => s + Object.keys(asRecord(d.criteria) ?? {}).length, 0);
+  const disagreed = swapped.reduce((s, d) => s + (Array.isArray(d.disagreed) ? d.disagreed.length : 0), 0);
   const billed = [...pairs, ...briefs].reduce((s, d) => s + (isNumber(d.billed) ? d.billed : 0), 0);
   const extracts = pairs.map((d) => asRecord(d.extracts)).filter((e) => e !== null);
   const extSum = (k: string) => extracts.reduce((s, e) => s + (isNumber(e[k]) ? e[k] : 0), 0);
@@ -397,6 +448,11 @@ function pairSummaryLines(
           return `${String(t.wins)}-${String(t.losses)}-${String(t.ties)} p ${t.p.toFixed(4)}`;
         })()}`;
   const retained = pairs.filter(({ task }) => ctx.retained.has(task)).length;
+  const authorLine = pairs.some(({ objective }) => objective !== undefined)
+    ? [
+        `== ${ctx.session} vs author best: old ${formatSideGap(sideGap(pairs, "old", ctx.bests))}; new ${formatSideGap(sideGap(pairs, "fresh", ctx.bests))}`,
+      ]
+    : [];
   return [
     ...(ctx.noiseOmitted
       ? [
@@ -407,6 +463,7 @@ function pairSummaryLines(
         ]),
     groupLine("writer"),
     groupLine("family"),
+    ...authorLine,
     `== ${ctx.session} grain, naming no family: ${grain === null ? "no family tallies" : `the largest family holds ${String(grain.largest)} of ${String(grain.of)} tallied frontier tasks`}; ${rest.length > 0 && largest > others ? `one task's diff (${String(largest)} in size) exceeds the other ${String(rest.length)} together (${String(others)})` : "no task's diff exceeds the others together"}`,
     [
       `== ${ctx.session} ${ctx.read} ${isString(report.reading) ? report.reading : "unread"}: tallied ${String(pairs.length)} (frontier ${String(pairs.length - retained)}, retained ${String(retained)})${untallied}`,
@@ -509,7 +566,7 @@ function comparisonRows(
         `${flipped(p.old) ? "1" : "0"}/${flipped(p.fresh) ? "1" : "0"}`,
         `${repeatOf(p, "old")}/${repeatOf(p, "fresh")}`,
         measureSpread(p),
-        `${sideGap([p], "old", ctx.bests).ratio?.toFixed(2) ?? NONE}/${sideGap([p], "fresh", ctx.bests).ratio?.toFixed(2) ?? NONE}`,
+        `${formatGapCell(sideGap([p], "old", ctx.bests))}/${formatGapCell(sideGap([p], "fresh", ctx.bests))}`,
         billedOf([...(p.used?.old ?? []), ...(p.used?.fresh ?? [])].map(({ billed }) => billed)),
         tieKind(p) ?? NONE,
       ].join("\t");

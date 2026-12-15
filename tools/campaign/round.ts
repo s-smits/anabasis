@@ -2,8 +2,8 @@ import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
-import { predicted, type Report } from "#src/campaign/comparison.ts";
-import type { AgentConfig } from "#src/campaign/opening.ts";
+import { judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
+import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { starterTarget } from "#src/campaign/climb.ts";
 import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
 import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
@@ -11,15 +11,12 @@ import { type BuildRequest, type Practised, sessionOnce } from "#src/builder/ses
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
-  JUDGE_STEP,
-  type JudgeWeights,
   type ObjectiveRule,
   scoresIn,
   type StepTest,
   stepTestIn,
   testedSet,
   testOf,
-  TIE_BREAK_STEP,
 } from "#src/kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
 import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
@@ -114,7 +111,7 @@ const trimmed = (flag: string | undefined): string | undefined => {
 };
 
 function objectiveNamed(campaign: Pick<Campaign, "checks">): ObjectiveRule | undefined {
-  const { objective } = readBrief(campaign.checks);
+  const objective = codeObjective(readBrief(campaign.checks).objective);
   return objective === undefined
     ? undefined
     : { direction: objective.direction, ...keyIfDefined("scale", objective.scale) };
@@ -281,7 +278,8 @@ export async function runCheckpoint(input: {
       builds: false,
       cap: cap ?? null,
       pastStop: trimmed(input.pastStop),
-      judged: request.judge !== undefined,
+      judged:
+        request.judge === undefined ? false : request.judge.weights.tieBreak === true ? "tie-break" : true,
     },
     seats: seats.paid ? "paid" : "scripted",
     own: () => {
@@ -363,6 +361,7 @@ export async function runSession(input: {
     solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
     log: campaign.log,
     repoRoot: campaign.repo,
+    ...keyIfDefined("externalWebSearch", openingOf(events)?.externalWebSearch),
     otherTrees: campaign.trees,
     practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
     auditor:
@@ -377,7 +376,7 @@ export async function runSession(input: {
       ? baseRequest
       : {
           ...baseRequest,
-          models: hostSession({ webSearch: true, cacheTtl: "1h", ...forked.seat }),
+          models: hostSession({ cacheTtl: "1h", ...forked.seat }),
           resumeWith: forked.resumeWith,
         };
   for (const note of admitSession(campaign.log, {
@@ -499,7 +498,7 @@ export function solved(
   { builder }: Parameters<Seated>[1],
 ): ReturnType<Seated> {
   return {
-    builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.builder },
+    builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.seat },
     solve: (task, harness, kill, comparison) =>
       campaign.solveOnce(task, harness, campaign.test, kill, comparison),
     setting: campaign.setting(campaign.test),
@@ -559,11 +558,8 @@ function judgingOf(
   reviewers: Reviewers,
   packageOf: (version: string) => TaskPackage,
 ): Judging | undefined {
-  if (!hasJudge(contract.objective)) return undefined;
-  const weights: JudgeWeights =
-    codeObjective(contract.objective) === undefined
-      ? { code: 0, judge: 1, step: JUDGE_STEP }
-      : { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true };
+  const weights = judgeWeightsFor(contract.objective);
+  if (weights === undefined) return undefined;
   return {
     weights,
     reviewer: reviewers.reviewer,

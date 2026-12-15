@@ -8,8 +8,12 @@ import {
   decidedBy,
   differenceOf,
   informative,
+  isReferenceSaturated,
   JUDGE_STEP,
+  judgedGain,
+  judgedPairs,
   judgeIn,
+  type JudgeWeights,
   needsTieBreak,
   type Paired,
   pointsOf,
@@ -39,11 +43,14 @@ describe("the unified rubric", () => {
       objectiveLine(unit([code("a"), judge("j", criterion)])),
     );
     expect(new Set(lines).size).toBe(1);
-    expect(lines[0]).toContain("j (1, judged by a model)");
+    expect(lines[0]).toContain("j (judged by a model on code ties)");
     expect(objectiveLine(unit([judge("j")]), "exam")).toContain(LINE);
+    expect(objectiveLine(unit([code("a"), judge("j")]), "exam")).toContain(
+      `j (judged by a model on code ties on: ${LINE})`,
+    );
   });
 
-  it("allows pure code, pure judge, and mixed code-plus-tiebreak-judge rubrics while bounding judge items to 1", () => {
+  it("allows pure code, pure judge, and legacy archived mixed rubrics in rubricFaults while bounding judge items to 1", () => {
     const valid: [readonly RubricItem[], boolean, readonly string[] | null][] = [
       [[code("a")], false, ["a"]],
       [[code("a"), code("b")], false, ["a", "b"]],
@@ -261,7 +268,7 @@ describe("referee.pair extract telemetry", () => {
         const expected = Math.abs(v) >= 1 ? Math.sign(v) * TIE_BREAK_STEP * 1000 : 0;
         expect(pf).toBeCloseTo(expected, 9);
         expect(decidedBy(forward)).toBe(expected === 0 ? null : "judge");
-        expect(informative(forward, "old", new Set(["t-1"]))).toBe(false);
+        expect(informative(forward, "old", new Set(["t-1"]))).toBe(true);
       }
     }
     const multiCodeWin: Paired = {
@@ -342,5 +349,274 @@ describe("referee.pair extract telemetry", () => {
     expect(differenceOf(fourSolveSingleValid)).toBe(1);
     expect(differenceOf(fourSolveFlipped)).toBe(-1);
     expect(decidedBy(fourSolveSingleValid)).toBe("judge");
+
+    const cancelRows: readonly [readonly [number, number], boolean, number][] = [
+      [[0.5, 0.5], true, 2],
+      [[0.5001, 0.5001], true, 2],
+      [[0.501, 0.501], false, 1],
+      [[0.502, 0.502], false, 2],
+      [[0.503, 0.503], false, 3],
+    ];
+    for (const [freshScores, eligible, expectedDiff] of cancelRows) {
+      const cancelPair: Paired = {
+        task: "t-cancel",
+        old: [true, true],
+        fresh: [true, true],
+        objective: { direction: "higher", scale: "unit", old: [0.3, 0.7], fresh: freshScores },
+        judged: {
+          weights,
+          votes: [
+            { fresh: 0, old: 0, judge: 1, holistic: 1 },
+            { fresh: 1, old: 1, judge: 1, holistic: 1 },
+          ],
+        },
+      };
+      expect(needsTieBreak(cancelPair)).toBe(eligible);
+      expect(differenceOf(cancelPair)).toBe(expectedDiff);
+    }
+
+    const states: readonly (number | null)[] = [null, 0.3, 0.5, 0.505, 0.7];
+    const armPairs = states.flatMap((s0) => states.map((s1) => [s0, s1] as const));
+    const voteOptions: readonly (-1 | 0 | 1)[] = [-1, 0, 1];
+    let checkedPairs = 0;
+    for (const [o0, o1] of armPairs) {
+      for (const [f0, f1] of armPairs) {
+        const oldValid = [o0 !== null, o1 !== null];
+        const freshValid = [f0 !== null, f1 !== null];
+        const validPairs = Math.min(oldValid.filter(Boolean).length, freshValid.filter(Boolean).length);
+        const voteSets =
+          validPairs === 0
+            ? [[]]
+            : validPairs === 1
+              ? voteOptions.map((v0) => [v0])
+              : voteOptions.flatMap((v0) => voteOptions.map((v1) => [v0, v1]));
+        for (const vs of voteSets) {
+          checkedPairs += 1;
+          const oValidIdx = oldValid.flatMap((ok, idx) => (ok ? [idx] : []));
+          const fValidIdx = freshValid.flatMap((ok, idx) => (ok ? [idx] : []));
+          const forward: Paired = {
+            task: "t-recip",
+            old: oldValid,
+            fresh: freshValid,
+            objective: { direction: "higher", scale: "unit", old: [o0, o1], fresh: [f0, f1] },
+            judged: {
+              weights,
+              votes: vs.map((v, idx) => ({
+                fresh: fValidIdx[idx] ?? 0,
+                old: oValidIdx[idx] ?? 0,
+                judge: v,
+                holistic: v,
+              })),
+            },
+          };
+          const reverse: Paired = {
+            task: "t-recip",
+            old: freshValid,
+            fresh: oldValid,
+            objective: { direction: "higher", scale: "unit", old: [f0, f1], fresh: [o0, o1] },
+            judged: {
+              weights,
+              votes: vs.map((v, idx) => ({
+                fresh: oValidIdx[idx] ?? 0,
+                old: fValidIdx[idx] ?? 0,
+                judge: -v,
+                holistic: -v,
+              })),
+            },
+          };
+          expect(differenceOf(forward) + differenceOf(reverse)).toBe(0);
+        }
+      }
+    }
+    expect(checkedPairs).toBeGreaterThanOrEqual(913);
+  });
+
+  it("satisfies bounded/odd/monotone judgedGain, order-invariant valid pairing, GAP_FLOOR, judgeIn, and candidate-independent tieBreak headroom", () => {
+    type Vote = NonNullable<Paired["judged"]>["votes"][number];
+    const vote = (judgeScore: number, holistic: number): Vote => ({
+      fresh: 0,
+      old: 0,
+      judge: judgeScore,
+      holistic,
+    });
+    const mirrored = [-1, -0.5, 0, 0.5, 1];
+    const codeDeltas = [-1, -0.2, -0.05, 0, 0.05, 0.2, 1];
+    const weightsList: JudgeWeights[] = [
+      { code: 0, judge: 1 },
+      { code: 1, judge: 1 },
+      { code: 3, judge: 1 },
+      { code: 1, judge: 4 },
+    ];
+    const cases = weightsList.flatMap((weights) =>
+      (weights.code === 0 ? [0] : codeDeltas).flatMap((codeVal) =>
+        mirrored.flatMap((j) => mirrored.map((h) => ({ weights, codeVal, j, h }))),
+      ),
+    );
+    const up = (value: number) => Math.min(1, value + 0.5);
+    for (const { weights, codeVal, j, h } of cases) {
+      const gain = judgedGain(weights, codeVal, vote(j, h));
+      expect(Math.abs(gain)).toBeLessThanOrEqual(1);
+      expect(judgedGain(weights, -codeVal, vote(-j, -h))).toBeCloseTo(-gain, 12);
+      expect(judgedGain(weights, codeVal, vote(up(j), h))).toBeGreaterThanOrEqual(gain);
+      expect(judgedGain(weights, codeVal, vote(j, up(h)))).toBeGreaterThanOrEqual(gain);
+      expect(weights.code === 0 ? gain + 1 : judgedGain(weights, codeVal + 0.01, vote(j, h))).toBeGreaterThan(
+        gain,
+      );
+    }
+    expect(cases).toHaveLength(25 + 3 * 7 * 25);
+
+    const single = 0.5 / 4;
+    expect(judgedGain({ code: 1, judge: 1 }, 0, vote(single, 0))).toBeCloseTo((JUDGE_STEP * single) / 4, 12);
+    expect([
+      judgedGain({ code: 0, judge: 1 }, 0, vote(single, 0)),
+      judgedGain({ code: 0, judge: 1 }, 0, vote(0.5, 0.5)),
+      judgedGain({ code: 0, judge: 1 }, 0, vote(1, 1)),
+      judgedGain({ code: 0, judge: 1 }, 0, vote(-1, -1)),
+    ]).toEqual([0, 0, 1, -1]);
+    expect(judgedGain({ code: 1, judge: 1 }, 0.25, vote(0, 0))).toBeCloseTo(0.25 / 2, 12);
+
+    const ids = (side: string, count: number) =>
+      Array.from({ length: count }, (_, at) => `${side}${String(at)}`);
+    for (let mask = 0; mask < 1 << 6; mask += 1) {
+      const fresh = [0, 1, 2].map((bit) => (mask & (1 << bit)) !== 0);
+      const old = [3, 4, 5].map((bit) => (mask & (1 << bit)) !== 0);
+      const solves = { fresh: ids("f", 3), old: ids("o", 3) };
+      const pairs = judgedPairs("c-1:t-1", solves, { fresh, old });
+      expect(pairs).toHaveLength(Math.min(fresh.filter(Boolean).length, old.filter(Boolean).length));
+      expect(new Set(pairs.map(([f]) => f)).size).toBe(pairs.length);
+      expect(new Set(pairs.map(([, o]) => o)).size).toBe(pairs.length);
+      expect(pairs.every(([f, o]) => fresh[f] === true && old[o] === true)).toBe(true);
+      const named = (list: [number, number][], given: typeof solves) =>
+        list.map(([f, o]) => `${given.fresh[f] ?? ""}/${given.old[o] ?? ""}`).toSorted();
+      const flipped = { fresh: solves.fresh.toReversed(), old: solves.old.toReversed() };
+      expect(
+        named(judgedPairs("c-1:t-1", flipped, { fresh: fresh.toReversed(), old: old.toReversed() }), flipped),
+      ).toEqual(named(pairs, solves));
+    }
+
+    const equalPartial: Paired = {
+      task: "t-1",
+      fresh: [true, true, false],
+      old: [true, true, false],
+      objective: { direction: "higher", scale: "unit", fresh: [0.6, 0.5, null], old: [0.4, 0.4, null] },
+    };
+    expect(pointsOf({ ...equalPartial, judged: { weights: { code: 1, judge: 1 }, votes: [] } })).toEqual(
+      pointsOf(equalPartial),
+    );
+    const votes = [{ fresh: 1, old: 0, judge: 1, holistic: 0.5 }];
+    const judged = pointsOf({ ...equalPartial, judged: { weights: { code: 1, judge: 1 }, votes } });
+    expect(judged.validity).toBe(0);
+    expect(judged.objective).toBeCloseTo(
+      judgedGain({ code: 1, judge: 1 }, 0.1, votes[0] ?? vote(0, 0)) * 4 * (1000 / 9),
+      9,
+    );
+    expect(
+      pointsOf({
+        task: "t-1u",
+        fresh: [true, true],
+        old: [true, false],
+        objective: { direction: "higher", scale: "unit", fresh: [0.6, 0.5], old: [0.4, null] },
+        judged: { weights: { code: 1, judge: 1 }, votes },
+      }),
+    ).toEqual({ validity: 500, objective: 0 });
+
+    const tied: Paired = {
+      task: "t-2",
+      fresh: [true],
+      old: [true],
+      objective: { direction: "higher", scale: "unit", fresh: [0.505], old: [0.5] },
+    };
+    for (const weights of [...weightsList, { code: 9, judge: 1 }]) {
+      const scoredAt = (vs: Vote[]) => pointsOf({ ...tied, judged: { weights, votes: vs } }).objective;
+      expect([scoredAt([vote(single, 0)]), scoredAt([vote(0, 0)])]).toEqual([0, 0]);
+      const big = judgedGain(weights, 0, vote(1, 1));
+      expect(scoredAt([vote(1, 1)])).toBeCloseTo(big >= 0.01 ? big * 1000 : 0, 9);
+    }
+    expect([
+      judgeIn({ judge: { weights: { code: 1 } } }),
+      judgeIn({ judge: { weights: { judge: 1 } } }),
+      judgeIn({ judge: { weights: { code: 1, judge: 2, step: "bad" } } }),
+      judgeIn({ judge: { weights: { code: 1, judge: 2, step: 0.4 } } }),
+    ]).toEqual([undefined, undefined, { code: 1, judge: 2 }, { code: 1, judge: 2, step: 0.4 }]);
+
+    const pureProse: Paired = { task: "t-prose", fresh: [true], old: [true] };
+    const proseCases: readonly [Vote[], boolean, boolean][] = [
+      [[vote(0, 0)], false, false],
+      [[], true, false],
+      [[vote(0.5, 0)], false, false],
+      [[vote(0, -1)], false, false],
+      [[vote(1, 1)], true, false],
+      [[vote(1, 1), vote(-1, -1)], false, true],
+    ];
+    for (const [vs, open, two] of proseCases) {
+      const p: Paired = {
+        ...pureProse,
+        ...(two ? { fresh: [true, true], old: [true, true] } : {}),
+        judged: { weights: { code: 0, judge: 1 }, votes: vs },
+      };
+      expect(informative(p, "old", new Set())).toBe(open);
+    }
+
+    const saturatedCode: Paired = {
+      task: "t-code",
+      fresh: [true],
+      old: [true],
+      objective: { direction: "higher", scale: "unit", fresh: [0.8], old: [0.8] },
+      judged: { weights: { code: 1, judge: 1 }, votes: [vote(1, 1)] },
+    };
+    expect([
+      informative(saturatedCode, "old", new Set(), new Map([["t-code", 0.8]])),
+      needsTieBreak(saturatedCode),
+    ]).toEqual([false, false]);
+
+    const tb: JudgeWeights = { code: 1, judge: 1, tieBreak: true };
+    const tbPair = (
+      fresh: boolean[],
+      old: boolean[],
+      f: (number | null)[],
+      o: (number | null)[],
+      vs: Vote[] = [],
+    ): Paired => ({
+      task: "t-tb",
+      fresh,
+      old,
+      objective: { direction: "higher", scale: "unit", fresh: f, old: o },
+      judged: { weights: tb, votes: vs },
+    });
+    expect([
+      needsTieBreak(tbPair([false], [false], [null], [null])),
+      needsTieBreak(tbPair([true], [false], [0.8], [null])),
+      needsTieBreak(tbPair([true, true], [true, false], [0.8, 0.8], [0.8, null])),
+      needsTieBreak(tbPair([true], [true], [0.8], [0.5])),
+      needsTieBreak(tbPair([true], [true], [0.8], [0.8])),
+      judgedGain(tb, 0.2, vote(-1, -1)),
+      judgedGain(tb, 0, vote(-1, -1)),
+    ]).toEqual([false, false, false, false, true, 0.2, -TIE_BREAK_STEP]);
+    for (const vs of [[], [vote(0, 0)], [vote(1, 1)]]) {
+      expect(
+        informative(tbPair([true], [true], [0.8], [0.8], vs), "old", new Set(), new Map([["t-tb", 0.8]])),
+      ).toBe(true);
+    }
+    expect([
+      isReferenceSaturated(tbPair([true], [true], [0.8], [0.8], []), 0.8),
+      isReferenceSaturated(tbPair([true], [true], [0.8], [0.8], [vote(1, 1)]), 0.8),
+    ]).toEqual([true, true]);
+    const residual = tbPair([true, true], [true, true], [0.3, 0.7001], [0.5, 0.5], [vote(1, 1)]);
+    expect([needsTieBreak(residual), differenceOf(residual), decidedBy(residual)]).toEqual([
+      true,
+      2,
+      "judge",
+    ]);
+    const regressed = tbPair([true], [true], [0.7], [1], []);
+    expect([
+      needsTieBreak(regressed),
+      informative(regressed, "old", new Set(), new Map([["t-tb", 1]])),
+      isReferenceSaturated(regressed, 1),
+    ]).toEqual([false, true, true]);
+    const openMulti = tbPair([true, true], [true, true], [0.9, 0.9], [0.8, 0.9], []);
+    expect([
+      informative(openMulti, "old", new Set(), new Map([["t-tb", 0.7]])),
+      isReferenceSaturated(openMulti, 0.7),
+    ]).toEqual([true, false]);
   });
 });

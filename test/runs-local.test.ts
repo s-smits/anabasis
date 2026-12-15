@@ -1,8 +1,10 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { antigravityOptionsOf } from "../src/agent/backends/antigravity.ts";
 import { backends, retryPolicy } from "../src/agent/backends/models.ts";
 import { freezePrices } from "../src/kernel/meter.ts";
+import { sweepOptions } from "../tools/campaign/campaign.ts";
 import {
   chmodSync,
   mkdirSync,
@@ -16,7 +18,7 @@ import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "../src
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
-import { webSearchTool } from "../src/tools/web-search.ts";
+import { tavilySearchTools, webSearchTool } from "../src/tools/web-search.ts";
 
 const REPO = join(import.meta.dir, "..");
 const CLI = join(REPO, "tools/runs/cli.ts");
@@ -422,7 +424,7 @@ describe("runs local CLI exposure and behaviour", () => {
       else runtimeProcess.env.ANA_LOCAL = previous;
     }
 
-    const search = webSearchTool("test-tavily-token", `${baseUrl}/tavily`);
+    const search = webSearchTool("test-tavily-token", `${baseUrl}/tavily`, ["huggingface.co", "hf.co"]);
     const stubApi = { retainedOutput: () => ({ text: "", truncated: false }) };
     // SAFETY: webSearchTool reads no ToolExecutionApi fields beyond tool()'s retainedOutput fallback.
     const result = await search.execute(
@@ -433,5 +435,42 @@ describe("runs local CLI exposure and behaviour", () => {
     const out = result.output?.map((part) => (part.type === "text" ? part.text : "")).join("") ?? "";
     expect(out).toContain("Lock-Free Ring Buffer");
     expect(out).toContain("https://example.org/ring-buffer");
+    expect(result.isError).toBeUndefined();
+    expect(calls.at(-1)?.body?.exclude_domains).toEqual(["huggingface.co", "hf.co"]);
+
+    const badSearch = webSearchTool("wrong-token", `${baseUrl}/tavily`);
+    // SAFETY: webSearchTool reads no ToolExecutionApi fields beyond tool()'s retainedOutput fallback.
+    const failed = await badSearch.execute(
+      { query: "ring buffer" },
+      stubApi as unknown as ToolExecutionApi,
+      BACKGROUND_CONTEXT,
+    );
+    expect(failed.isError).toBe(true);
+    expect(sweepOptions().antigravity?.webSearch).toBeUndefined();
+    expect(antigravityOptionsOf(backends(sweepOptions())).webSearch).toBeUndefined();
+    expect(
+      antigravityOptionsOf(backends({ claude: sweepOptions().claude, antigravity: { webSearch: false } }))
+        .webSearch,
+    ).toBe(false);
+
+    const prevTavily = runtimeProcess.env.TAVILY_API_KEY;
+    try {
+      runtimeProcess.env.TAVILY_API_KEY = "test-tavily-token";
+      expect(tavilySearchTools("openai-codex")).toEqual([]);
+      expect(tavilySearchTools("openrouter")).toEqual([]);
+      expect(tavilySearchTools("openai-codex", true).map((t) => t.name)).toEqual(["web_search"]);
+      expect(tavilySearchTools("openrouter", true).map((t) => t.name)).toEqual(["web_search"]);
+      expect(tavilySearchTools("google", true).map((t) => t.name)).toEqual(["web_search"]);
+      expect(tavilySearchTools("claude", true)).toEqual([]);
+      expect(tavilySearchTools("antigravity", true)).toEqual([]);
+      delete runtimeProcess.env.TAVILY_API_KEY;
+      expect(tavilySearchTools("openai-codex")).toEqual([]);
+      expect(tavilySearchTools("claude", true)).toEqual([]);
+      expect(tavilySearchTools("antigravity", true)).toEqual([]);
+      expect(() => tavilySearchTools("openai-codex", true)).toThrow(/TAVILY_API_KEY/u);
+    } finally {
+      if (prevTavily === undefined) delete runtimeProcess.env.TAVILY_API_KEY;
+      else runtimeProcess.env.TAVILY_API_KEY = prevTavily;
+    }
   });
 });

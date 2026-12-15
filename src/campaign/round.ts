@@ -1,4 +1,4 @@
-import type { JudgeWeights, ObjectiveRule, StepTest } from "../kernel/compare.ts";
+import { isScreenLosing, type JudgeWeights, type ObjectiveRule, type StepTest } from "../kernel/compare.ts";
 import { familiesOf } from "../kernel/history.ts";
 import { append, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
 import { type Cap, capHolds, lastReports, poolOf, publicDraw } from "../kernel/reports.ts";
@@ -392,7 +392,6 @@ async function judgeAll(
     readonly open: (laneSize: number) => boolean;
     readonly going: () => boolean;
   },
-  scope: "all" | "mirrored" = "all",
 ): Promise<void> {
   const { judge, log, id, concurrency } = request;
   if (judge === undefined) return;
@@ -414,7 +413,7 @@ async function judgeAll(
     }
   };
   const active = (laneSize: number) => open(laneSize) && fatal === null && silent < SILENT;
-  const left = judgingLeft(read(log), fixed, scope);
+  const left = judgingLeft(read(log), fixed);
   for (let at = 0; at < left.length; at += width) {
     const lane = left.slice(at, at + width);
     if (!active(lane.length)) break;
@@ -424,7 +423,7 @@ async function judgeAll(
       ),
     );
   }
-  const still = going() ? judgingLeft(read(log), fixed, scope) : [];
+  const still = going() ? judgingLeft(read(log), fixed) : [];
   if (still.length > 0) {
     throw new Error(
       `the judge gave no vote on ${plural(still.length, "pair")}, so the comparison stops before its report: run it again and it goes on from its log (${faults.at(-1) ?? "no fault recorded"})`,
@@ -532,14 +531,13 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     capped ||= going() && capReached(read(log), id, cap, Math.max(0, laneSize - 1), JUDGED_TASK_DOLLARS);
     return going();
   };
-  const judgeLeft = (stageFixed: ComparisonSpec = fixed, scope: "all" | "mirrored" = "all") =>
-    judgeAll(request, stageFixed, { kill, faults, open: openJudge, going }, scope);
+  const judgeLeft = (stageFixed: ComparisonSpec = fixed) =>
+    judgeAll(request, stageFixed, { kill, faults, open: openJudge, going });
   const killed = () => {
     if (kill.aborted) throw new Error("the comparison was killed; run it again and it goes on from its log");
   };
   const solveAll = async (
     tasks: readonly string[],
-    screening = false,
     drainTasks: readonly string[] = tasks,
   ): Promise<boolean> => {
     const stageFixed: ComparisonSpec = { ...fixed, tasks };
@@ -548,16 +546,11 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     killed();
     quiet.tail();
     await ruleLeft(stageFixed);
-    if (!screening || fixed.judge?.tieBreak !== true) await judgeLeft(stageFixed);
+    await judgeLeft(stageFixed);
     killed();
     return going();
   };
-  const judgeMirrored = async (stageFixed: ComparisonSpec): Promise<boolean> => {
-    await judgeLeft(stageFixed, "mirrored");
-    killed();
-    return going();
-  };
-  return { solveAll, ruleLeft, judgeMirrored, faults, capped: () => capped };
+  return { solveAll, ruleLeft, faults, capped: () => capped };
 }
 
 function begin(request: CheckpointRequest): ComparisonSpec {
@@ -677,39 +670,17 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   const skipStage1 =
     screenTasks !== null &&
     (runScreen || screenTasks.every((task) => !heldTasks.has(task) || startedTasks.has(task)));
-  if (runScreen && (await work.solveAll(screenTasks, true))) {
+  if (runScreen && (await work.solveAll(screenTasks))) {
     const stage1Fixed = { ...fixed, tasks: screenTasks };
     const stage1Events = read(log);
     const stage1 = compared(stage1Events, stage1Fixed, NO_LABELS);
     const { scored } = stage1;
-    if (
-      scored !== null &&
-      scored.wins + scored.losses >= 2 &&
-      scored.differences.reduce((total, one) => total + one, 0) < 0
-    ) {
-      if (fixed.judge?.tieBreak === true && !(await work.judgeMirrored(stage1Fixed))) {
-        const stoppedEvents = read(log);
-        return finish(
-          screenTasks,
-          stoppedEvents,
-          stopped(stoppedEvents, stage1Fixed, work.capped() ? "not-scored" : "check-defects"),
-          true,
-        );
-      }
-      const finalEvents = fixed.judge?.tieBreak === true ? read(log) : stage1Events;
-      const finalStage1 =
-        fixed.judge?.tieBreak === true ? compared(finalEvents, stage1Fixed, NO_LABELS) : stage1;
-      return finish(
-        screenTasks,
-        finalEvents,
-        { ...finalStage1, reading: "no-step", settled: UNSETTLED },
-        true,
-      );
+    if (scored !== null && isScreenLosing(scored.differences, fixed.test)) {
+      return finish(screenTasks, stage1Events, { ...stage1, reading: "no-step", settled: UNSETTLED }, true);
     }
   }
   const went = await work.solveAll(
     fixed.tasks,
-    false,
     skipStage1 && screen !== undefined ? fixed.tasks.slice(screen) : fixed.tasks,
   );
   const events = read(log);

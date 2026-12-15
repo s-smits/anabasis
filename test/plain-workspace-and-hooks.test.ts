@@ -116,7 +116,11 @@ const WORKSPACE_DRAFT: Draft = {
     { task: 1, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "20.0\n" }] },
     { task: 2, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "30.0\n" }] },
   ],
-  baseline: [{ task: 0, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "14.0\n" }] }],
+  baseline: [
+    { task: 0, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "14.0\n" }] },
+    { task: 1, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "24.0\n" }] },
+    { task: 2, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "34.0\n" }] },
+  ],
   reject: [
     {
       task: 0,
@@ -695,20 +699,21 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         starter: { dir: counterDir, digest: "old" },
         tasks: cTasks,
         solves: 2,
-        level: 0.02,
-        defects: 3,
+        level: 0.05,
+        defects: 4,
         concurrency: 2,
         setting,
         screen: SCREEN_TASKS,
         objective: { direction: "higher", scale: "unit" },
         solve: async (version, harness, comparison) => {
           seq += 1;
-          const sid = `cs-${String(seq)}`;
+          const isLossTask = version === "k-6" || version === "k-7" || version === "k-8";
+          const isLossFresh =
+            isLossTask && harness.digest === "cand" && !lossRejIds.some((id) => id.endsWith(`-${version}`));
+          const sid = isLossFresh ? `cs-${String(seq)}-${version}` : `cs-${String(seq)}`;
+          if (isLossFresh) lossRejIds.push(sid);
           const cid = cCond(version, harness.digest);
           append(cLog, "solve.started", { solve: sid, condition: cid, task: version, comparison });
-          const isLossTask = version === "k-8";
-          const isLossFresh = isLossTask && harness.digest === "cand" && seq % 2 === 0;
-          if (isLossFresh) lossRejIds.push(sid);
           const ending = isLossFresh
             ? ({ outcome: "fail", kind: "rejected" } as const)
             : ({ outcome: "pass" } as const);
@@ -741,7 +746,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         new Map(),
       );
       expect(settledCounter.reading).toBe("not-scored");
-      expect(settledCounter.scored?.p).toBeLessThanOrEqual(0.02);
+      expect(settledCounter.scored?.p).toBeLessThanOrEqual(0.05);
       const afterSettle = read(cLog);
       expect(stopRule(afterSettle).sinceStep).toBe(0);
       append(cLog, "build.finished", {
@@ -758,7 +763,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         wanted: {
           target: 12,
           solves: 2,
-          level: 0.02,
+          level: 0.05,
           builds: false,
           cap: { dollars: 100, reserve: 1 },
         },
@@ -908,6 +913,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           hidden,
         })),
         accept_controls: WORKSPACE_DRAFT.accept.map(({ task, files }) => ({ task, files })),
+        baseline_controls: (WORKSPACE_DRAFT.baseline ?? []).map(({ task, files }) => ({ task, files })),
         reject_controls: WORKSPACE_DRAFT.reject.map(({ task, check, files }) => ({ task, check, files })),
       };
       await expect(put.execute(validArgs, DUMMY_API, BACKGROUND_CONTEXT)).rejects.toThrow(

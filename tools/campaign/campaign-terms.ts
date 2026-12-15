@@ -152,10 +152,16 @@ export function gated(
   };
 }
 
-export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
+export async function waitCrashed(
+  log: string,
+  host: Host = HOST,
+  scope?: { readonly exam?: string },
+): Promise<void> {
   const events = read(log, CALL_KINDS);
   const { count, crash } = crashedRun(events);
-  if ((await waitOut(log, crash, host.sleep)) || crash === null || !NETWORK.test(crash)) return;
+  if ((await waitOut(log, crash, host.sleep, new Date(), scope)) || crash === null || !NETWORK.test(crash)) {
+    return;
+  }
   if (count === 0 || count >= CRASHES_IN_A_ROW) return;
   const ended = events.findLastIndex(
     ({ kind }) => kind === "exam.finished" || kind === "build.finished" || kind === "draft.finished",
@@ -165,7 +171,7 @@ export async function waitCrashed(log: string, host: Host = HOST): Promise<void>
   console.log(
     `the network failed the last session: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,
   );
-  append(log, WAITED, { for: "network", ms });
+  append(log, WAITED, { for: "network", ms, ...keyIfDefined("exam", scope?.exam) });
   await waiting(ms, undefined, host.sleep);
 }
 
@@ -285,6 +291,10 @@ const FLAG_SPECS = {
     { type: "boolean" } as const,
     "the operator in the loop: freezing, admitting and promoting wait for the operator's word; kept until --no-hitl",
   ],
+  "external-web-search": [
+    { type: "boolean" } as const,
+    "Tavily web_search for non-Claude/Antigravity seats (needs TAVILY_API_KEY); kept once set",
+  ],
   "past-stop": [COMPARISON_OPTIONS["past-stop"], "the operator's reason to go on past the stop rule, logged"],
   "fork-from": [
     FORK_OPTIONS["fork-from"],
@@ -398,6 +408,7 @@ function openingRecord(opening: Opening): JsonObject {
     ),
     ...keyIfDefined("attended", opening.attended || undefined),
     ...keyIfDefined("judged", opening.judged || undefined),
+    ...keyIfDefined("externalWebSearch", opening.externalWebSearch),
     ...keyIfDefined("prompt", opening.prompt ?? undefined),
     ...keyIfDefined("seedDir", opening.seedDir),
     ...keyIfDefined("solver", opening.solver === null ? undefined : { ...opening.solver }),
@@ -458,6 +469,16 @@ export function opened(
     );
   }
   const attended = values.hitl ?? was?.attended ?? false;
+  const externalWebSearch = values["external-web-search"] ?? was?.externalWebSearch ?? false;
+  if (
+    was !== null &&
+    externalWebSearch !== (was.externalWebSearch === true) &&
+    events.some(({ kind }) => kind === STARTED || kind === "solve.started")
+  ) {
+    throw new Error(
+      `--${externalWebSearch ? "" : "no-"}external-web-search: solves already began; changing it mid-campaign breaks comparability`,
+    );
+  }
   const judged = !attended && resolvedSeats.reviewer !== null && knownReviewer(resolvedSeats.reviewer.model);
   const rawSeed = values["seed-dir"] ?? was?.seedDir;
   const seedDir = rawSeed === undefined ? undefined : resolve(rawSeed);
@@ -471,6 +492,7 @@ export function opened(
     seats: resolvedSeats,
     attended,
     judged,
+    ...(externalWebSearch ? { externalWebSearch: true as const } : {}),
     prompt,
     ...keyIfDefined("seedDir", seedDir),
     solver,

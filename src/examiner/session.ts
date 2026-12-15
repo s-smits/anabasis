@@ -17,6 +17,7 @@ import { join } from "../meta/path.ts";
 import { hasText, plural } from "../meta/text.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
+import { tavilySearchTools } from "../tools/web-search.ts";
 import { drafting } from "./draft.ts";
 import { type ExaminerRuntime, type ExaminerSandbox, examinerShell, inExaminerSandbox } from "./shell.ts";
 import { writing } from "./write.ts";
@@ -34,6 +35,7 @@ interface SessionBase {
   };
   readonly models: (home: string, shutdown: AbortSignal, cwd?: string, seat?: string) => Models;
   readonly log: string;
+  readonly externalWebSearch?: boolean | undefined;
   readonly kill?: AbortSignal;
   readonly opened?: () => void;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
@@ -65,6 +67,7 @@ interface Mode {
   readonly kind: "exam" | "draft";
   readonly system: string;
   readonly opening: string;
+  readonly compacted?: () => string;
   readonly started: JsonObject;
   readonly tools: readonly AgentTool[];
   readonly enters: string;
@@ -131,6 +134,7 @@ async function examining(
   request: SessionBase,
   modeOf: (stop: AbortSignal, within: Clock["within"]) => Mode,
   runtime: ExaminerRuntime | undefined,
+  searchTools: readonly AgentTool[],
 ): Promise<Examined> {
   let began = runtime?.began ?? performance.now();
   const spent = new AbortController();
@@ -242,7 +246,9 @@ async function examining(
       const minutes = `${String(Math.floor(clock.seconds() / 60))} of ${plural(Math.round(current.limits.wallSeconds / 60), "minute")}`;
       const putsLeft = Math.max(0, current.limits.puts - mode.result().puts);
       const putsUnit = mode.kind === "draft" ? "draft" : "proposal";
-      const opening = compacted ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.opening}` : "";
+      const opening = compacted
+        ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.compacted?.() ?? mode.opening}`
+        : "";
       compacted = false;
       return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${opening}`;
     };
@@ -264,7 +270,9 @@ async function examining(
       if (mode.done() === "supplied") queueRest("supplied");
     };
     const tools = [
-      ...[...mode.tools, ...shell].map((each) => guardAsk(endingWith(each, used), stopReason, onDone)),
+      ...[...mode.tools, ...shell, ...searchTools].map((each) =>
+        guardAsk(endingWith(each, used), stopReason, onDone),
+      ),
       guardAsk(finishTool(mode, finish, queueRest), stopReason),
     ];
     let running = 0;
@@ -355,6 +363,7 @@ export async function examine(request: ExamRequest, sandbox?: ExaminerSandbox): 
   if (examinerSessions(read(request.log, TRACE_KINDS)).has(request.id)) {
     throw new Error(`session ${request.id} is in the log already; a session's id names one session`);
   }
+  const searchTools = tavilySearchTools(request.model.provider, request.externalWebSearch);
   const runSession = async (runtime?: ExaminerRuntime) =>
     examining(
       request,
@@ -363,6 +372,7 @@ export async function examine(request: ExamRequest, sandbox?: ExaminerSandbox): 
           ? drafting(request, within, runtime?.shell.dirs.home)
           : writing(request, runtime, { stop, within, home: runtime?.shell.dirs.home }),
       runtime,
+      searchTools,
     );
   if (sandbox === undefined) return await runSession();
   const scoped = request.mode === "draft" ? { ...sandbox, engines: undefined } : sandbox;

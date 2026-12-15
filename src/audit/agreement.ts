@@ -1,9 +1,9 @@
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { labelsIn, normalizeRuling } from "../kernel/solves.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import type { Ruling } from "./auditor.ts";
 
 export const RULINGS = ["solver-fail", "check-defect", "unclear"] as const;
+export type Ruling = (typeof RULINGS)[number];
 export const PASS_LABELS = ["sound", "wrong", "unclear"] as const;
 export type PassLabel = (typeof PASS_LABELS)[number];
 
@@ -68,18 +68,16 @@ export function agreement(events: readonly LogEvent[], labels: ReadonlyMap<strin
   }
   const labelledCount = (kind: Ruling) => RULINGS.reduce((sum, ruling) => sum + table[kind][ruling], 0);
   const ruled = (kind: Ruling) => RULINGS.reduce((sum, label) => sum + table[label][kind], 0);
-  const share = (label: Ruling) => {
-    const total = labelledCount(label);
-    return total === 0 ? null : (total - table[label]["solver-fail"]) / total;
-  };
+  const defectTotal = labelledCount("check-defect");
+  const solverTotal = labelledCount("solver-fail");
   const total = RULINGS.reduce((sum, kind) => sum + labelledCount(kind), 0);
   const alike = RULINGS.reduce((sum, kind) => sum + table[kind][kind], 0) / total;
   const chance = RULINGS.reduce((sum, kind) => sum + labelledCount(kind) * ruled(kind), 0) / total ** 2;
   return {
     table,
     unruled,
-    caught: share("check-defect"),
-    voided: share("solver-fail"),
+    caught: defectTotal === 0 ? null : table["check-defect"]["check-defect"] / defectTotal,
+    voided: solverTotal === 0 ? null : (solverTotal - table["solver-fail"]["solver-fail"]) / solverTotal,
     unclearEarned: ruled("unclear") === 0 ? null : table["solver-fail"].unclear / ruled("unclear"),
     // SAFETY: built from RULINGS, so every Ruling key is present.
     specific: Object.fromEntries(

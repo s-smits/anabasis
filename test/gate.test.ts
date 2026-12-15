@@ -1042,7 +1042,7 @@ describe("dual-family release proof gate", () => {
       if (opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl") {
         const fixed = fixedIn(recorded, report.session);
         if (fixed !== null) {
-          for (const { first, second: other } of judgingLeft(recorded, fixed, "all")) {
+          for (const { first, second: other } of judgingLeft(recorded, fixed)) {
             emit("referee.pair", {
               comparison: report.session,
               solve: first,
@@ -1368,7 +1368,8 @@ describe("dual-family release proof gate", () => {
         if (fixed === null) throw new Error("missing mixed comparison terms");
         const mirroredOnly =
           opts.omittedMixedAA === "partial4" || opts.omittedMixedAA === "missingCandidate4";
-        const left = judgingLeft(recorded, fixed, mirroredOnly ? "mirrored" : "all");
+        const allLeft = judgingLeft(recorded, fixed);
+        const left = mirroredOnly ? allLeft.slice(32) : allLeft;
         expect(left).toHaveLength(mirroredOnly ? 16 : 48);
         const partial = opts.omittedMixedAA === "partial4";
         const cast = partial ? left.slice(0, -1) : left;
@@ -1383,7 +1384,9 @@ describe("dual-family release proof gate", () => {
             effort: eff[2] ?? "medium",
           });
         }
-        expect(judgingLeft(recorded, fixed, mirroredOnly ? "mirrored" : "all")).toHaveLength(partial ? 1 : 0);
+        expect(judgingLeft(recorded, fixed)).toHaveLength(
+          mirroredOnly ? (partial ? 33 : 32) : partial ? 1 : 0,
+        );
       }
       pushEvent(scoredReport(report));
     };

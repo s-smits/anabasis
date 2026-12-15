@@ -3,6 +3,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "
 import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { type AgentTool, runAgent } from "../src/agent/session.ts";
+import { examine } from "../src/examiner/session.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { read } from "../src/kernel/log.ts";
 import { Cancellation, type Ending, SILENT_SECONDS } from "../src/kernel/solve.ts";
@@ -822,4 +823,36 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     expect(await solve(request, noWait)).toMatchObject({ outcome: "non-result", kind: "killed" });
     expect(seenSignal).toBe(halt.signal);
   }, 120_000);
+});
+
+describe("external web search preflight", () => {
+  it("throws before solve.started when --external-web-search lacks TAVILY_API_KEY instead of scoring broken-harness", async () => {
+    const { request, events } = setup([], { externalWebSearch: true });
+    const prev = runtimeProcess.env.TAVILY_API_KEY;
+    delete runtimeProcess.env.TAVILY_API_KEY;
+    try {
+      await expect(solve(request, noWait)).rejects.toThrow(/TAVILY_API_KEY/u);
+      expect(events()).toEqual([]);
+      await expect(
+        examine({
+          id: "d-ext",
+          mode: "draft",
+          prompt: "Draft a task.",
+          lane: "code-only",
+          budget: { modelTurns: 10, minutes: 5, solves: 1 },
+          reading: async () => ({ faults: [], notes: [] }),
+          model: request.model,
+          effort: "medium",
+          limits: { wallSeconds: 60, turns: 5, puts: 1 },
+          models: request.models,
+          log: request.log,
+          externalWebSearch: true,
+        }),
+      ).rejects.toThrow(/TAVILY_API_KEY/u);
+      expect(events()).toEqual([]);
+    } finally {
+      if (prev === undefined) delete runtimeProcess.env.TAVILY_API_KEY;
+      else runtimeProcess.env.TAVILY_API_KEY = prev;
+    }
+  });
 });

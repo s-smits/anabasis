@@ -2,7 +2,13 @@ import { refuseNamingHome } from "#src/builder/store.ts";
 import { checkRuleIds, type Draft, draftOf, isPythonEvaluator } from "#src/examiner/draft.ts";
 import { type Control, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
 import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
-import { type Contract, contractHash, type Objective, objectiveLine } from "#src/kernel/contract.ts";
+import {
+  codeObjective,
+  type Contract,
+  contractHash,
+  type Objective,
+  objectiveLine,
+} from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { TaskPackage } from "#src/kernel/task.ts";
 import {
@@ -10,6 +16,7 @@ import {
   CHECK_PROGRAM_CONTRACT,
   checkProgramVersion,
   HOST_TOOLS_FILE,
+  objectiveOf,
   openVerifier,
   readBrief,
   resolveVerifierTool,
@@ -43,7 +50,7 @@ import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
-import { publicResource, type PublicResource } from "#src/tools/answer.ts";
+import { type PublicResource, publicResource } from "#src/tools/answer.ts";
 
 interface Staged {
   readonly bundle: string;
@@ -313,10 +320,34 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   ] as const) {
     writeFileSync(join(model, file), `${capturedJsonStringify(value, null, 2)}\n`);
   }
-  const evaluatorName = isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE;
-  writeFileSync(join(model, evaluatorName), draft.evaluator);
+  writeFileSync(join(model, isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE), draft.evaluator);
   checkProgram(bundle, checks);
   return { bundle, checks };
+}
+
+export function unitBaselineInteriorFaults(
+  contract: Contract,
+  tasks: readonly Task[],
+  runs: Awaited<ReturnType<typeof readChecker>>["runs"],
+): string[] {
+  const coded = codeObjective(contract.objective);
+  if (coded?.scale !== "unit" || coded.direction !== "higher") return [];
+  const isInterior = (val: number | null | undefined): boolean =>
+    val !== null && val !== undefined && val > 0.05 && val < 0.95;
+  const baseByTask = Map.groupBy(
+    runs.filter((run) => run.baseline === true && run.verdicts[0].kind === "pass"),
+    ({ taskId }) => taskId,
+  );
+  return tasks.flatMap(({ taskId }) => {
+    const candidates = baseByTask.get(taskId) ?? [];
+    if (candidates.length === 0) return [];
+    const ok = candidates.some(({ verdicts: [first] }) => isInterior(objectiveOf(first)));
+    return ok
+      ? []
+      : [
+          `[baseline-interior:${taskId}] Baseline control for ${taskId} scored outside the (0.05, 0.95) interior (${String(objectiveOf(candidates[0]?.verdicts[0]))}); supply a partial-credit baseline scoring between 0.05 and 0.95 and replace tight cutoffs with smooth linear spans.`,
+        ];
+  });
 }
 
 export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
@@ -353,7 +384,8 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
       afterChecks !== checker.checks || afterTools !== checker.tools
         ? ["exam instrument (contract, checks, or verifier tools) changed during checker read"]
         : [];
-    const faults: readonly string[] = [...reading.faults, ...drift];
+    const interior = unitBaselineInteriorFaults(contract, pack.tasks, reading.runs);
+    const faults: readonly string[] = [...reading.faults, ...interior, ...drift];
     return {
       faults,
       read: {

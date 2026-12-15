@@ -1,11 +1,14 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { createAssistantMessageEventStream, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { FauxResponseStep } from "@earendil-works/pi-ai";
+import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { type Ask, examine } from "../src/examiner/session.ts";
 import { EXAMINER_HOMES, examinerDirs, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
+import { DELIVERABLES } from "../src/kernel/answer-files.ts";
+import { conditionId } from "../src/kernel/condition.ts";
 import { writtenTasks } from "../src/kernel/history.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { billedAll } from "../src/kernel/meter.ts";
@@ -16,14 +19,20 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
+import { requireJsonValue } from "../src/meta/stable-json.ts";
 import {
   bash,
   call,
@@ -47,9 +56,6 @@ import {
   withFirstTurnCompaction,
 } from "./helpers/examiner-seat.ts";
 import { containing, present } from "./helpers/matchers.ts";
-import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { conditionId } from "../src/kernel/condition.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
 
 const CALLED = "exam.call";
 const TASK_ADMISSION = "task.gate";
@@ -464,7 +470,7 @@ function admissionSaid(text: JsonValue | undefined): (string | number | null)[][
     if (said === null) {
       return line === "" ||
         line.endsWith("put to the gate in this session.") ||
-        line.startsWith("Target not yet met;") ||
+        line.startsWith("Target not yet met.") ||
         line.startsWith("Draft limit reached ")
         ? []
         : [["", "", null]];
@@ -638,7 +644,7 @@ describe("a session that writes tasks", () => {
 
     const partial = seat("write", [propose(2), finish]);
     await examine({ ...partial.request, wanted: 5 });
-    expect(JSON.stringify(partial.of(CALLED)[0])).toContain("Target not yet met;");
+    expect(JSON.stringify(partial.of(CALLED)[0])).toContain("Target not yet met.");
     expect(JSON.stringify(partial.of(CALLED)[0])).not.toContain("of 5");
 
     const capped = seat("write", [propose(2), finish]);
@@ -1292,7 +1298,9 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(existsSync(join(keep, "tasks", "pending.json"))).toBe(true);
     const homeTexts = withHome.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
     expect(homeTexts[0]).toContain(cue);
-    expect(homeTexts[0]).toContain("## Frozen Contract");
+    expect(homeTexts[0]).toContain("Ask x-compact: 0 held out, 0 of 4 drafts put to the gate.");
+    expect(homeTexts[0]).toContain("opening.md, reviews.json, metrics.json, and tasks/<id>.json");
+    expect(homeTexts[0]).not.toContain("## Frozen Contract");
     expect(homeTexts[1]).toContain("held out.");
     expect(readFileSync(join(keep, "opening.md"), "utf8")).toContain("## Frozen Contract");
   });
@@ -1433,5 +1441,218 @@ describe("one Examiner conversation across the host's asks", () => {
       ["x-1", "supplied", null],
       ["x-2", "supplied", null],
     ]);
+  });
+
+  it("resolves from_file arguments safely, blocks planted workspace deliverables, and enforces requireWitness retry-safe admission", async () => {
+    const spelled = (base: number) => {
+      const { family, public_input, hidden } = instance(base);
+      return { family, public_input, hidden };
+    };
+    const [home, outside] = [
+      realpathSync(mkdtempSync(join(tmpdir(), "ana-from-file-"))),
+      realpathSync(mkdtempSync(join(tmpdir(), "ana-from-file-out-"))),
+    ];
+    try {
+      const answer = { answer: "49", unit: "N" };
+      const large = {
+        ...spelled(7),
+        public_input: { base: 7, rows: Array.from({ length: 1000 }, (_, n) => n * 1.5) },
+      };
+      const files = [{ path: "out/report.md", text: "x".repeat(60_000) }];
+      const rawBin = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
+      writeFileSync(join(home, "task.json"), JSON.stringify(large));
+      writeFileSync(join(home, "files.json"), JSON.stringify(files));
+      writeFileSync(
+        join(home, "misshapen.json"),
+        JSON.stringify([{ name: "out/report.md", body: "y".repeat(60_000) }]),
+      );
+      writeFileSync(join(home, "chart.png"), rawBin);
+      writeFileSync(join(home, "data.csv"), "a,b\n1,2\n");
+      writeFileSync(join(home, "design.json"), '{"joints":[[0,0,0]]}');
+      writeFileSync(join(home, "literal.json"), '{"from_file":"loop.json"}');
+      writeFileSync(
+        join(home, "public.json"),
+        JSON.stringify({
+          files: [
+            { path: "data.csv", text: { from_file: "data.csv" } },
+            { path: "design.json", text: { from_file: "design.json" } },
+            { path: "literal.json", text: { from_file: "literal.json" } },
+            { path: "chart.png", base64: { from_file: "chart.png" } },
+          ],
+        }),
+      );
+      writeFileSync(join(home, "loop.json"), JSON.stringify({ from_file: "loop.json" }));
+      writeFileSync(join(home, "broken.json"), "{ not json");
+      mkdirSync(join(home, "folder.json"));
+      writeFileSync(join(home, "large.json"), `"${"x".repeat(DELIVERABLES.bytes)}"`);
+      writeFileSync(join(home, "dataset.json"), `"${"x".repeat(5_000_000)}"`);
+      writeFileSync(join(outside, "task.json"), JSON.stringify(large));
+      symlinkSync(join(outside, "task.json"), join(home, "linked.json"));
+
+      const trying = (at: string | null = home) =>
+        toolOf(
+          writing(
+            { ...seat("write", []).request, verify: async () => ({ kind: "pass" as const }) },
+            undefined,
+            { home: at ?? undefined },
+          ),
+          "try_answer",
+        );
+      const prepared = (args: JsonObject, at: string | null = home) => trying(at).prepareArguments?.(args);
+      const tool = trying();
+      const check = (args: JsonObject): void => {
+        validateToolArguments(tool, { type: "toolCall", id: "", name: tool.name, arguments: args });
+      };
+
+      const byFile = { ...large, answer, files: { from_file: "files.json" } };
+      expect(() => check(byFile)).toThrow("files");
+      const filled = prepared(byFile);
+      expect(filled).toMatchObject({ files });
+      // SAFETY: prepared arguments of a JSON-object tool call.
+      expect(() => check(filled as JsonObject)).not.toThrow();
+      expect(
+        prepared({ ...large, answer, files: [{ path: "chart.png", base64: { from_file: "chart.png" } }] }),
+      ).toMatchObject({
+        files: [{ path: "chart.png", base64: rawBin.toString("base64") }],
+      });
+      expect(prepared({ ...large, public_input: { from_file: "public.json" }, answer })).toMatchObject({
+        public_input: {
+          files: [
+            { path: "data.csv", text: "a,b\n1,2\n" },
+            { path: "design.json", text: '{"joints":[[0,0,0]]}' },
+            { path: "literal.json", text: '{"from_file":"loop.json"}' },
+            { path: "chart.png", base64: rawBin.toString("base64") },
+          ],
+        },
+      });
+      expect(() =>
+        prepared({
+          ...large,
+          answer,
+          files: [{ path: "design.json", text: { from_file: { text: "design.json" } } }],
+        }),
+      ).toThrow("from_file must be a relative path string");
+      expect(prepared({ ...large, answer: { from_file: "task.json", extra: 1 } })).toMatchObject({
+        answer: { from_file: "task.json", extra: 1 },
+      });
+      expect(() => prepared({ ...large, answer: { from_file: "loop.json" } })).toThrow("4 files deep");
+      expect(() => prepared({ ...large, answer: { from_file: "dataset.json" } })).not.toThrow();
+      let refusal = "";
+      try {
+        prepared({ ...large, answer, files: { from_file: "misshapen.json" } });
+      } catch (error) {
+        refusal = String(error);
+      }
+      expect([refusal.includes("files.0.path"), refusal.includes("yyyy"), refusal.length < 2000]).toEqual([
+        true,
+        false,
+        true,
+      ]);
+      for (const [path, why] of [
+        ["../outside.json", "outside your home"],
+        [join(outside, "task.json"), "outside your home"],
+        ["linked.json", "links outside your home"],
+        ["absent.json", "no such file"],
+        ["folder.json", "not a regular file"],
+        ["large.json", `over the ${String(DELIVERABLES.bytes)}-byte limit`],
+        ["broken.json", "not valid JSON"],
+      ] as const) {
+        expect(() => prepared({ ...large, answer: { from_file: path } })).toThrow(why);
+      }
+      expect(() => prepared({ ...large, answer: { from_file: "task.json" } }, null)).toThrow("no home");
+      expect([
+        trying().description.includes("from_file"),
+        trying(null).description.includes("from_file"),
+      ]).toEqual([true, false]);
+    } finally {
+      for (const dir of [home, outside]) rmSync(dir, { recursive: true, force: true });
+    }
+
+    const s = seat("write", []);
+    const { answerFormat: _ws, ...wsContract } = s.request.contract;
+    const mode = writing(
+      { ...s.request, contract: wsContract, verify: async () => ({ kind: "pass" as const }) },
+      undefined,
+    );
+    const shortText = "short-ok";
+    const longText = "planted-solution-payload-".repeat(4);
+    const longBin = Buffer.alloc(72, 0xab).toString("base64");
+    await invoke(toolOf(mode, "try_answer"), "t1", {
+      ...spelled(11),
+      files: [
+        { path: "small.txt", text: shortText },
+        { path: "full.txt", text: longText },
+        { path: "blob.bin", base64: longBin },
+      ],
+    });
+    const reply = JSON.stringify(
+      await invoke(toolOf(mode, PROPOSE), "p1", {
+        tasks: [
+          { ...spelled(12), public_input: { base: 12, hint: shortText } },
+          { ...spelled(13), public_input: { base: 13, leak: longText } },
+          { ...spelled(14), hidden: { leak: longBin } },
+        ],
+      }),
+    );
+    expect([
+      reply.includes("-001: held out."),
+      reply.includes("-002: refused: it carries, whole, an answer that passed try_answer"),
+      reply.includes("-003: refused: it carries, whole, an answer that passed try_answer"),
+    ]).toEqual([true, true, true]);
+
+    let [verifyCalls, transient] = [0, true];
+    const strictSeat = seat("write", []);
+    const witnessed = writing(
+      {
+        ...strictSeat.request,
+        contract: wsContract,
+        requireWitness: true,
+        verify: async (task) => {
+          verifyCalls += 1;
+          if (task.taskId.endsWith("-001") && transient) {
+            transient = false;
+            return { kind: "non-result" as const, reason: "busy" };
+          }
+          return task.taskId.endsWith("-002")
+            ? { kind: "fail" as const, blocking: ["check-product"] }
+            : { kind: "pass" as const };
+        },
+      },
+      undefined,
+    );
+    const [wTry, wPropose] = [toolOf(witnessed, "try_answer"), toolOf(witnessed, PROPOSE)];
+    expect(JSON.stringify(await invoke(wPropose, "p-raw", { tasks: [spelled(20)] }))).toContain(
+      "Run a passing try_answer on this task before calling propose_tasks.",
+    );
+    expect(witnessed.counted().proposed).toBe(0);
+
+    const taskOk = { family: "fixture", public_input: { base: 22 }, hidden: { target: 1.4 } };
+    const sampleFiles = [{ path: "summary.csv", text: "model,est\nprimary,1.42\n" }];
+    await invoke(wTry, "t-ok", { ...taskOk, files: sampleFiles });
+    const dupBatch = JSON.stringify(await invoke(wPropose, "p-dup-retry", { tasks: [taskOk, taskOk] }));
+    expect([
+      dupBatch.includes("verifier unavailable (busy); retry propose_tasks"),
+      dupBatch.includes("An instance proposed before was not taken again."),
+      strictSeat.of(PROPOSED).length,
+      witnessed.counted().proposed,
+    ]).toEqual([true, true, 0, 1]);
+
+    const retried = JSON.stringify(await invoke(wPropose, "p-retry-ok", { tasks: [taskOk] }));
+    expect([
+      retried.includes(`${strictSeat.request.id}-001: held out.`),
+      witnessed.counted().proposed,
+      strictSeat.of(PROPOSED).length,
+      strictSeat.of("task.feasible").length,
+    ]).toEqual([true, 1, 1, 1]);
+
+    const taskBad = { family: "fixture", public_input: { base: 23 }, hidden: { target: 2 } };
+    await invoke(wTry, "t-bad", { ...taskBad, files: sampleFiles });
+    const failedFinal = JSON.stringify(await invoke(wPropose, "p-bad", { tasks: [taskBad] }));
+    expect([
+      failedFinal.includes(`${strictSeat.request.id}-002: refused: author witness failed`),
+      witnessed.counted().held.length,
+      witnessed.counted().refused.length,
+      verifyCalls >= 5,
+    ]).toEqual([true, 1, 1, true]);
   });
 });

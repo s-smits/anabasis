@@ -4,7 +4,12 @@ import { THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { antigravityExecutable } from "#src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, servedByClaude, SWEEP_COMPACT_WINDOW } from "#src/agent/backends/claude.ts";
 import { CLAUDE_SESSIONS_DIR, type ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
-import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
+import {
+  type BackendOptions,
+  backends,
+  compactionMode,
+  usesExternalWebSearch,
+} from "#src/agent/backends/models.ts";
 import { type AuditorConfig, auditRejection } from "#src/audit/auditor.ts";
 import { judgePair, type PairRequest } from "#src/audit/judge.ts";
 import { practised, type Practised } from "#src/builder/session.ts";
@@ -112,7 +117,6 @@ export function sweepOptions(
     },
     antigravity: {
       executable: antigravityExecutable(),
-      webSearch: false,
     },
   };
 }
@@ -263,12 +267,13 @@ export function codeOf(tree: string): { runtime: { bun: string }; host: string }
 
 let here: ReturnType<typeof codeOf> | undefined;
 
-function recordedUnder(given: {
+export function recordedUnder(given: {
   readonly contract: Contract;
   readonly verifierTools: string;
   readonly limits: Limits;
+  readonly externalWebSearch: true | undefined;
 }) {
-  const { contract, verifierTools, limits } = given;
+  const { contract, verifierTools, limits, externalWebSearch } = given;
   here ??= codeOf(REPO);
   const { runtime, host } = here;
   const settingOf = (by: Solver): Setting => ({
@@ -283,6 +288,7 @@ function recordedUnder(given: {
     limits,
     host,
     side: by.side,
+    ...(externalWebSearch === true && usesExternalWebSearch(by.model.provider) ? { externalWebSearch } : {}),
   });
   return {
     conditionOf: (task: TaskPackage, harness: Kept, by: Solver): Condition => ({
@@ -340,7 +346,13 @@ export async function openCampaign(args: CampaignArgs) {
   const moved = departure(events, checker);
   if (moved !== null) throw new Error(`${log}: ${moved}`);
   const limits = args.limits ?? LIMITS;
-  const { conditionOf, setting } = recordedUnder({ contract, verifierTools: checker.tools, limits });
+  const externalWebSearch = openingOf(events)?.externalWebSearch;
+  const { conditionOf, setting } = recordedUnder({
+    contract,
+    verifierTools: checker.tools,
+    limits,
+    externalWebSearch,
+  });
   const pack = (task: Task): TaskPackage => packageOf(checks, task);
   const packages = (): Map<string, TaskPackage> =>
     new Map(
@@ -392,6 +404,7 @@ export async function openCampaign(args: CampaignArgs) {
         verify,
         log: written,
         repoRoot: REPO,
+        ...keyIfDefined("externalWebSearch", externalWebSearch),
         otherTrees: trees,
         ...keyIfDefined("kill", kill),
         ...keyIfDefined("comparison", comparison),
@@ -417,8 +430,7 @@ export async function openCampaign(args: CampaignArgs) {
       effort,
       models: hostSession({ webSearch: false, cacheTtl: "5m" }),
     }),
-    builder: hostSession({ webSearch: true, cacheTtl: "1h", persistDir }),
-    examiner: hostSession({ webSearch: false, cacheTtl: "1h", persistDir }),
+    seat: hostSession({ cacheTtl: "1h", persistDir }),
   };
 }
 
@@ -484,16 +496,17 @@ export async function resolveCheckpoint(
 }
 
 export function hostSession(seat: {
-  readonly webSearch: boolean;
+  readonly webSearch?: false;
   readonly cacheTtl: "5m" | "1h";
   readonly persistDir?: string | undefined;
   readonly fork?: ClaudeFork | undefined;
 }) {
-  return (home: string, shutdown: AbortSignal, cwd?: string, id?: string) =>
-    seatBackends({
+  return (home: string, shutdown: AbortSignal, cwd?: string, id?: string) => {
+    const base = sweepOptions(home, undefined, shutdown, cwd);
+    return seatBackends({
       claude: {
-        ...sweepOptions(home, undefined, shutdown, cwd).claude,
-        webSearch: seat.webSearch,
+        ...base.claude,
+        ...keyIfDefined("webSearch", seat.webSearch),
         cacheTtl: seat.cacheTtl,
         ...keyIfDefined(
           "persist",
@@ -502,13 +515,12 @@ export function hostSession(seat: {
         ...keyIfDefined("fork", seat.fork),
       },
       antigravity: {
-        executable: antigravityExecutable(),
-        webSearch: seat.webSearch,
+        ...base.antigravity,
+        ...keyIfDefined("webSearch", seat.webSearch),
       },
     });
+  };
 }
-
-export const examinerSession = hostSession({ webSearch: false, cacheTtl: "1h" });
 
 export function stayAwake(): void {
   if (runtimeProcess.platform === "darwin") {

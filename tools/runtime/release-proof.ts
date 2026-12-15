@@ -412,7 +412,7 @@ function stoppedProofFault(
     return `${path}: comparison ${session} recorded unsupported broken stop in a fresh release proof`;
   }
   const origCov = coverageOf(orig.events, effective, NO_LABELS);
-  const origJudgingLeft = judgingLeft(orig.events, effective, data.screened === true ? "mirrored" : "all");
+  const origJudgingLeft = judgingLeft(orig.events, effective);
   const origDefects = new Set([
     ...origCov.disputed,
     ...rejections(orig.events, effective, NO_LABELS).flatMap(({ task, ruling }) =>
@@ -621,9 +621,7 @@ function comparisonProofFault(
     }
     const aaFault = noiseProofFault(path, report.session, report.data.noise, rebuilt.noise);
     if (aaFault !== null) return { reason: aaFault };
-    const judgeScope =
-      report.data.screened === true && effective.judge?.tieBreak === true ? "mirrored" : "all";
-    const missingVotes = judgingLeft(settled.events, effective, judgeScope);
+    const missingVotes = judgingLeft(settled.events, effective);
     if (missingVotes.length > 0) {
       return {
         reason: `${path}: comparison ${report.session} omitted ${plural(missingVotes.length, "required judge vote")}`,

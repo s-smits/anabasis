@@ -51,6 +51,7 @@ export async function runExamine(input: {
   readonly turns?: number;
   readonly fork?: Parameters<typeof seatFork>[3] | undefined;
   readonly session?: Session<"write"> | undefined;
+  readonly requireWitness?: boolean | undefined;
   readonly kill?: AbortSignal | undefined;
 }): Promise<void> {
   const {
@@ -63,10 +64,13 @@ export async function runExamine(input: {
     minutes = Number(EXAMINE_OPTIONS.minutes.default),
     turns = Number(EXAMINE_OPTIONS.turns.default),
     session = examine,
+    requireWitness = input.session === undefined,
     kill,
   } = input;
   if (kill?.aborted === true) throw new Error(`session ${id} was stopped before it began`);
-  const before = taskStates(read(campaign.log));
+  const beforeEvents = read(campaign.log);
+  const opening = openingOf(beforeEvents);
+  const before = taskStates(beforeEvents);
   const model = modelNamed(examiner.model);
   const forked = input.fork === undefined ? null : seatFork(campaign.log, "exam", model, input.fork);
   stayAwake();
@@ -75,6 +79,7 @@ export async function runExamine(input: {
       id,
       mode: "write",
       verify: campaign.verify,
+      requireWitness,
       budget: {
         modelTurns: setting.named.limits.modelTurns ?? null,
         minutes: setting.named.limits.wallSeconds / 60,
@@ -95,11 +100,9 @@ export async function runExamine(input: {
       effort: examiner.effort as ThinkingLevel,
       limits: { wallSeconds: minutes * 60, turns, puts: proposals },
       wanted: tasks,
-      models:
-        forked === null
-          ? campaign.examiner
-          : hostSession({ webSearch: false, cacheTtl: "1h", ...forked.seat }),
+      models: forked === null ? campaign.seat : hostSession({ cacheTtl: "1h", ...forked.seat }),
       log: campaign.log,
+      ...keyIfDefined("externalWebSearch", opening?.externalWebSearch),
       ...keyIfDefined("resumeWith", forked?.resumeWith),
       ...keyIfDefined("kill", kill),
     },
@@ -108,7 +111,7 @@ export async function runExamine(input: {
       otherTrees: campaign.trees,
       engines: { checks: campaign.checks, tools: join(campaign.bundle, ".toolchain") },
       keep: join(dirname(campaign.log), "examiner-home"),
-      ...keyIfDefined("seedDir", openingOf(read(campaign.log))?.seedDir),
+      ...keyIfDefined("seedDir", opening?.seedDir),
     },
   );
   const sets = taskSets(read(campaign.log));
@@ -147,7 +150,7 @@ export async function examineCommand(
     minutes: Number(values.minutes),
     turns: Number(values.turns),
     fork: values,
-    session,
+    ...(session === examine ? {} : { session }),
     kill,
   });
 }

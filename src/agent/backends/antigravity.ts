@@ -37,7 +37,7 @@ import { capturedJsonStringify } from "../../meta/json-runtime.ts";
 import { asNumber, asRecord, asString, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { join } from "../../meta/path.ts";
-import { capturedSpawn, runtimeProcess } from "../../meta/process.ts";
+import { capturedSpawn } from "../../meta/process.ts";
 import { errorMessage } from "../../meta/runtime-values.ts";
 import { decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
@@ -47,11 +47,12 @@ import {
   ANTIGRAVITY_PROVIDER,
   antigravityAuthStatus,
   antigravityDepletedResetUnix,
+  antigravityEnv,
   antigravityExecutable,
   parseJsonObject,
   stageAntigravityHome,
 } from "./antigravity-auth.ts";
-import { resetOf } from "./claude.ts";
+import { resetOf } from "../../kernel/solve.ts";
 
 const API = "antigravity-cli";
 const SERVER = "anabasis";
@@ -257,15 +258,17 @@ async function executeDomainTool(
     }),
   };
   try {
+    const prepared =
+      tool.prepareArguments === undefined ? args : (asRecord(tool.prepareArguments(args)) ?? args);
     const validated = asRecord(
       validateToolArguments(
         { name: tool.name, description: tool.description, parameters: tool.parameters },
-        call,
+        { ...call, arguments: prepared },
       ),
     );
     // SAFETY: Anabasis host domain tools read only `env`, `callId`, `output`, `retainedOutput`, `diagnostic`, and `agent`.
     const result = await tool.execute(
-      validated ?? args,
+      validated ?? prepared,
       api as ToolExecutionApi,
       withAbortSignal(run.shutdown, BACKGROUND_CONTEXT),
     );
@@ -429,7 +432,7 @@ function spawnAntigravity(
     ...(names.has("bash") ? [] : ["command(*)"]),
     ...(hasWrite ? [] : ["write_file(*)"]),
     ...(names.has("read") ? [] : ["read_file(*)"]),
-    ...(options.webSearch === true ? [] : ["read_url(*)", "execute_url(*)", "download_url(*)"]),
+    ...(options.webSearch === false ? ["read_url(*)", "execute_url(*)", "download_url(*)"] : []),
   ];
   const settings = capturedJsonStringify({
     ...keysIf(hasWrite, () => ({ agentMode: "accept-edits" })),
@@ -444,17 +447,15 @@ function spawnAntigravity(
       ...keysIf(deny.length > 0, () => ({ deny })),
     },
   });
-  const env = Object.fromEntries(
-    Object.entries({
-      ...runtimeProcess.env,
-      ...(isolatedHome === null ? {} : { HOME: isolatedHome }),
-      ...options.env,
-    }).filter((entry): entry is [string, string] => entry[1] !== undefined),
-  );
-  if (seat.toolTree !== undefined && seat.toolTree !== null) {
-    const bins = toolTreeSearchDirs(seat.toolTree);
+  const env = antigravityEnv({
+    ...(isolatedHome === null ? {} : { HOME: isolatedHome }),
+    ...options.env,
+  });
+  const toolTree = seat.toolTree ?? null;
+  if (toolTree !== null) {
+    const bins = toolTreeSearchDirs(toolTree);
     if (bins.length > 0) env.PATH = [...bins, ...(hasText(env.PATH) ? [env.PATH] : [])].join(":");
-    const envScript = toolTreeEnv(seat.toolTree);
+    const envScript = toolTreeEnv(toolTree);
     if (envScript !== undefined) env.BASH_ENV = envScript;
   }
   return capturedSpawn(
@@ -472,7 +473,7 @@ function spawnAntigravity(
       "--disable-slash-commands",
       "--settings",
       settings,
-      ...(seat.toolTree !== undefined && seat.toolTree !== null ? ["--add-dir", seat.toolTree] : []),
+      ...(toolTree !== null ? ["--add-dir", toolTree] : []),
     ],
     { cwd: run.workDir, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: true },
   );

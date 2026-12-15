@@ -1,13 +1,18 @@
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { resetOf } from "../agent/backends/claude.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { append, read } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
-import { Cancellation, checkCouldNotRun, nonRetryableProvider, unanswered } from "../kernel/solve.ts";
+import {
+  Cancellation,
+  checkCouldNotRun,
+  nonRetryableProvider,
+  resetOf,
+  unanswered,
+} from "../kernel/solve.ts";
 import type { Ending } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/clock.ts";

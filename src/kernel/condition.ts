@@ -33,6 +33,7 @@ export interface Condition {
   readonly limits: Limits;
   readonly host: string;
   readonly side: "test" | "strong" | "calibrate";
+  readonly externalWebSearch?: true | undefined;
 }
 
 export type Setting = Omit<Condition, "task" | "harness" | "solverTools">;
@@ -69,7 +70,7 @@ export function settingId(setting: Setting): string {
   const cached = SETTING_OF.get(setting);
   if (cached !== undefined) return cached;
   const { contract, model, effort, prices, runtime, compaction } = setting;
-  const { verifierTools, sandbox, limits, host, side } = setting;
+  const { verifierTools, sandbox, limits, host, side, externalWebSearch } = setting;
   const id = hashJsonValue({
     contract,
     model,
@@ -82,6 +83,7 @@ export function settingId(setting: Setting): string {
     limits,
     host,
     side,
+    ...keyIfDefined("externalWebSearch", externalWebSearch),
   });
   SETTING_OF.set(setting, id);
   return id;

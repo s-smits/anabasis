@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { resetOf } from "../src/agent/backends/claude.ts";
+import { resetOf } from "../src/kernel/solve.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
 import { append, type LogEvent, read } from "../src/kernel/log.ts";

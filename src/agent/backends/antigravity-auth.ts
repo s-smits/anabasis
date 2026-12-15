@@ -36,12 +36,27 @@ export function parseJsonObject(text: string): JsonObject | null {
   }
 }
 
+export function antigravityEnv(
+  overrides?: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries({
+      ...runtimeProcess.env,
+      TAVILY_API_KEY: undefined,
+      ...overrides,
+    }).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  );
+}
+
 function readAntigravityUsage(executable: string | null): {
   readonly state: AntigravityAuthState;
   readonly groups: readonly JsonObject[];
 } {
   if (executable === null) return { state: "missing", groups: [] };
-  const result = runSync([executable, "usage", "--json"], { timeout: USAGE_TIMEOUT_MS });
+  const result = runSync([executable, "usage", "--json"], {
+    env: antigravityEnv(),
+    timeout: USAGE_TIMEOUT_MS,
+  });
   const stdout = decodeOutput(result.stdout).trim();
   const stderr = decodeOutput(result.stderr).trim();
   if (result.exitCode === null && /not found|ENOENT|cannot find/iu.test(stderr)) {

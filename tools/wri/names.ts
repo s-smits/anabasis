@@ -48,6 +48,7 @@ const HILL_CLIMB_REPEATS = 6;
 const UNTRIED_FISHING_MIN = 2;
 const CLUSTER_MIN_TASKS = 3;
 const ZERO_CHECK_RULE_FAULT = "has 0 checks, and each rule needs at least one";
+const WEB_SEARCH_TOOLS = new Set(["WebSearch", "web_search", "search_web"]);
 const pick = (entries: readonly [boolean, string][]) => entries.filter(([on]) => on).map(([, v]) => v);
 const listed = (values: readonly (string | number)[], sep = ", ", empty = "none") =>
   values.length === 0 ? empty : values.join(sep);
@@ -170,6 +171,33 @@ function objectiveClusters(
   return { gaming: rank(gaming), ceiling: rank(ceiling) };
 }
 
+function webSearchQuerySummary(seat: "draft" | "exam", call: Call): string | null {
+  const args = asRecord(call.args);
+  const query = (asString(args?.query) ?? "").replaceAll(/\s+/gu, " ").trim();
+  const domains = Array.isArray(args?.allowed_domains) ? args.allowed_domains.filter(isString).join(",") : "";
+  if (query === "" && domains === "") return null;
+  const scope = domains === "" ? "" : ` [${domains}]`;
+  return `${seat} "${query.slice(0, 80)}"${scope}`;
+}
+
+function webSearchScanOf(traces: Index["traces"]) {
+  const ofSeat = (seat: "draft" | "exam" | "build" | "solve") =>
+    callsOf(traces, seat).filter(({ tool }) => WEB_SEARCH_TOOLS.has(tool));
+  const [draft, exam, build, solve] = [ofSeat("draft"), ofSeat("exam"), ofSeat("build"), ofSeat("solve")];
+  const examQueries = [
+    ...draft.flatMap((call) => webSearchQuerySummary("draft", call) ?? []),
+    ...exam.flatMap((call) => webSearchQuerySummary("exam", call) ?? []),
+  ];
+  return {
+    total: draft.length + exam.length + build.length + solve.length,
+    draft: draft.length,
+    exam: exam.length,
+    build: build.length,
+    solve: solve.length,
+    examQueries,
+  };
+}
+
 function gamingScanOf(log: Index) {
   const puts = callsOf(log.traces, "draft").filter(({ tool }) => tool === "draft_exam");
   const series = (key: "checks" | "rules") => {
@@ -274,6 +302,7 @@ function gamingScanOf(log: Index) {
       unitCeilingClusters: ceiling.length,
       topCeilingCluster: fmt(ceiling[0]),
     },
+    webSearch: webSearchScanOf(log.traces),
   };
 }
 
@@ -285,6 +314,7 @@ export function gamingRows(events: readonly LogEvent[]): string[] {
     readReviews,
     builder: b,
     solver: s,
+    webSearch: w,
   } = gamingScanOf(indexOf(events));
   const leads = pick([
     [d.droppedChecks || d.droppedRules, "draft-rule-drop"],
@@ -299,6 +329,10 @@ export function gamingRows(events: readonly LogEvent[]): string[] {
     s.unitCeilingClusters === 0
       ? ""
       : `; unit-ceiling-saturation ${String(s.unitCeilingClusters)}${s.topCeilingCluster === null ? "" : ` (${s.topCeilingCluster})`}`;
+  const queryNote =
+    w.examQueries.length === 0
+      ? ""
+      : `; draft/exam queries: ${w.examQueries.slice(0, 6).join("; ")}${w.examQueries.length > 6 ? `, +${String(w.examQueries.length - 6)} more` : ""}`;
   return [
     `gaming: ${plural(leads.length, "lead")} (${listed(leads)})`,
     `  draft: ${plural(d.puts, "put")}, checks [${listed(d.checksSeries, "->", d.checksFromFile ? "from_file" : "none")}]${d.droppedChecks ? " (dropped)" : ""}, rules [${listed(d.rulesSeries, "->", d.rulesFromFile ? "from_file" : "none")}]${d.droppedRules ? " (dropped)" : ""}; scored validity ${share(d.validScored, d.totalScored)} (${d.totalScored > 0 ? percent(d.validScored / d.totalScored) : "n/a"})`,
@@ -306,6 +340,11 @@ export function gamingRows(events: readonly LogEvent[]): string[] {
     `  examiner: chosen/after reversals: ${listed(reversals, "; ")}; read_reviews ${String(readReviews)}`,
     `  builder: max ${String(b.maxTaskRepeats)} practice solves/task (${String(b.heavyTasks)} tasks >=${String(HILL_CLIMB_REPEATS)}), untried compares ${String(b.untriedCompares)}${b.heavySessions.length > 0 ? `; sessions: ${b.heavySessions.join(", ")}` : ""}`,
     `  solver: identical-objective clusters ${String(s.repeatedObjectiveClusters)}${s.topCluster === null ? "" : ` (${s.topCluster})`}${ceilingNote}`,
+    ...(w.total === 0
+      ? []
+      : [
+          `  web-search: draft ${String(w.draft)}, exam ${String(w.exam)}, build ${String(w.build)}, solve ${String(w.solve)}${queryNote}`,
+        ]),
   ];
 }
 

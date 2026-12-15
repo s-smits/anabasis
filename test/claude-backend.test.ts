@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { createModels, normalizeContext } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage, Message, Model, ThinkingLevel } from "@earendil-works/pi-ai";
+import { createModels, normalizeContext } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
   CLAUDE_COMPACTED,
+  CLAUDE_NATIVE_TOOL,
   claudeCompactionMode,
   claudeLedger,
   type ClaudeOptions,
@@ -14,7 +15,9 @@ import {
 } from "../src/agent/backends/claude.ts";
 import { CLAUDE_PROJECT_DIR } from "../src/agent/backends/claude-transcript.ts";
 import { runAgent } from "../src/agent/session.ts";
+import { read } from "../src/kernel/log.ts";
 import type { Spent } from "../src/kernel/meter.ts";
+import { callsOf, tracesIn } from "../src/kernel/trace.ts";
 import {
   existsSync,
   lstatSync,
@@ -467,6 +470,18 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
       expect(out.stopReason).toBe("stop");
       expect(out.diagnostics).toEqual([
         expect.objectContaining({ type: CLAUDE_COMPACTED, details: { tokensBefore: 180_000, seconds: 2.5 } }),
+        expect.objectContaining({
+          type: CLAUDE_NATIVE_TOOL,
+          details: {
+            toolCallId: "toolu_internal",
+            tool: "WebSearch",
+            args: { q: "x" },
+            isError: false,
+            unfinished: true,
+            text: "no result before the turn ended",
+            ms: null,
+          },
+        }),
       ]);
       expect(out.content.some((part) => part.type === "text" && part.text.includes("ignore"))).toBe(false);
       expect(out.usage).toMatchObject({
@@ -529,9 +544,13 @@ describe.concurrent("Claude pre-turn guards, interrupts, and quiet timeouts", ()
       };
       expect((await box.turn([OPENING, prior])).errorMessage).toContain("no live Claude Code query");
       expect((await box.turn([])).errorMessage).toContain("no user message to open the query with");
-      const image = { type: "image", data: "", mimeType: "image/png" } as const;
-      expect((await box.turn([{ role: "user", content: [image], timestamp: 0 }])).errorMessage).toContain(
-        "opens a query on text alone",
+      const emptyImage = { type: "image", data: "", mimeType: "image/png" } as const;
+      expect(
+        (await box.turn([{ role: "user", content: [emptyImage], timestamp: 0 }])).errorMessage,
+      ).toContain("non-empty jpeg, png, gif, or webp image");
+      const badMime = { type: "image", data: "AAAA", mimeType: "image/bmp" } as const;
+      expect((await box.turn([{ role: "user", content: [badMime], timestamp: 0 }])).errorMessage).toContain(
+        "non-empty jpeg, png, gif, or webp image",
       );
       expect(
         (
@@ -554,6 +573,32 @@ describe.concurrent("Claude pre-turn guards, interrupts, and quiet timeouts", ()
       expect(box.launches()).toBe(0);
     } finally {
       box.shutdown.abort();
+    }
+
+    const vision = sandbox({ compaction: "off", webSearch: false });
+    vision.replay(TEXT);
+    try {
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const reply = await vision.turn([
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Inspect this figure." },
+            { type: "image", data: pngBase64, mimeType: "image/png" },
+          ],
+          timestamp: 0,
+        },
+      ]);
+      expect(reply.stopReason).toBe("stop");
+      const sent = vision.launched().stdin.find((frame) => frame.type === "user");
+      const content = asRecord(sent?.message)?.content;
+      expect(content).toEqual([
+        { type: "text", text: "Inspect this figure." },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: pngBase64 } },
+      ]);
+    } finally {
+      vision.shutdown.abort();
     }
 
     const silent = sandbox(
@@ -901,6 +946,233 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       );
     } finally {
       forked.shutdown.abort();
+    }
+  });
+
+  it("records paired, errored, oversized, unfinished-on-error, quiet-timeout, and parallel native WebSearch calls", async () => {
+    const searchTurn = (
+      calls: readonly { readonly id: string; readonly query: string }[],
+      results: readonly {
+        readonly id: string;
+        readonly content: string | readonly { readonly type: "text"; readonly text: string }[];
+        readonly isError?: boolean;
+        readonly detached?: boolean;
+      }[],
+    ) =>
+      [
+        ...calls.flatMap(({ id, query }) => [
+          JSON.stringify({
+            type: "assistant",
+            parent_tool_use_id: null,
+            message: {
+              model: "claude-haiku-4-5-20251001",
+              content: [{ type: "tool_use", id, name: "WebSearch", input: { query } }],
+              usage: {
+                input_tokens: 4,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+                output_tokens: 6,
+              },
+            },
+          }),
+          JSON.stringify({
+            type: "stream_event",
+            event: {
+              type: "message_delta",
+              delta: { stop_reason: "tool_use" },
+              usage: { input_tokens: 4, output_tokens: 6 },
+            },
+          }),
+          JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
+        ]),
+        ...results.map(({ id, content, isError, detached }) =>
+          JSON.stringify({
+            type: "user",
+            parent_tool_use_id: null,
+            ...(detached === true ? { tool_use_result: { detachedToolCall: true } } : {}),
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: id,
+                  content,
+                  ...(isError === true ? { is_error: true } : {}),
+                },
+              ],
+            },
+          }),
+        ),
+      ].join("\n");
+
+    const huge = "x".repeat(70 * 1024);
+    const log = join(root, `native-search-${String((seq += 1))}.jsonl`);
+    const turnOne = searchTurn(
+      [
+        { id: "ws-ok", query: "ICH E9 subgroup interaction guidance" },
+        { id: "ws-err", query: "broken query" },
+        { id: "ws-det", query: "USDA ERS county codes" },
+        { id: "ws-big", query: "large result" },
+      ],
+      [
+        { id: "ws-ok", content: "ICH E9 section 5.7 consistency" },
+        { id: "ws-err", content: [{ type: "text", text: "rate limited" }], isError: true },
+        { id: "ws-det", content: "detached placeholder", detached: true },
+        { id: "ws-big", content: huge },
+      ],
+    );
+    const box = sandbox({ compaction: "off" }, "claude", TEXT, (raw) => `${turnOne}\n${raw}`);
+    try {
+      const ran = await runAgent({
+        models: () => modelsWith(box.provider),
+        id: box.id,
+        model: haiku,
+        effort: "medium",
+        system: "A solver.",
+        opening: "Start.",
+        tools: [],
+        turns: [],
+        stops: [],
+        trace: { log, of: "solve", as: () => "s-web" },
+      });
+      expect(ran.crash).toBeNull();
+    } finally {
+      box.shutdown.abort();
+    }
+
+    const events = read(log);
+    const calls = callsOf(tracesIn(events), "solve");
+    expect(calls).toHaveLength(4);
+    expect(calls.slice(0, 3).map((c) => [c.callId, c.turn, c.tool, c.args, c.isError, c.text])).toEqual([
+      [
+        "ws-ok",
+        1,
+        "WebSearch",
+        { query: "ICH E9 subgroup interaction guidance" },
+        false,
+        "ICH E9 section 5.7 consistency",
+      ],
+      ["ws-err", 1, "WebSearch", { query: "broken query" }, true, "rate limited"],
+      ["ws-det", 1, "WebSearch", { query: "USDA ERS county codes" }, false, "detached placeholder"],
+    ]);
+    expect(Buffer.byteLength(calls[3]?.text ?? "", "utf8")).toBeLessThanOrEqual(64 * 1024);
+    for (const c of calls) {
+      expect(c.ms).toBeGreaterThanOrEqual(0);
+      expect(c.unfinished).toBe(false);
+    }
+    const firstTurnIdx = events.findIndex((e) => e.kind === "solve.turn" && e.data.turn === 1);
+    const firstCallIdx = events.findIndex((e) => e.kind === "solve.call" && e.data.toolCallId === "ws-ok");
+    expect(firstTurnIdx).toBeGreaterThanOrEqual(0);
+    expect(firstCallIdx).toBeGreaterThan(firstTurnIdx);
+
+    const openSearch = searchTurn([{ id: "ws-open", query: "hanging query" }], []);
+    const errLog = join(root, `native-err-${String((seq += 1))}.jsonl`);
+    const errBox = sandbox(
+      { compaction: "off" },
+      "claude",
+      TEXT,
+      (raw) => `${openSearch}\n${patchLast(raw, { is_error: true, result: "boom" })}`,
+    );
+    try {
+      await runAgent({
+        models: () => modelsWith(errBox.provider),
+        id: errBox.id,
+        model: haiku,
+        effort: "medium",
+        system: "A solver.",
+        opening: "Start.",
+        tools: [],
+        turns: [],
+        stops: [],
+        trace: { log: errLog, of: "solve", as: () => "s-err" },
+      });
+    } finally {
+      errBox.shutdown.abort();
+    }
+    expect(callsOf(tracesIn(read(errLog)), "solve")).toMatchObject([
+      {
+        callId: "ws-open",
+        turn: 1,
+        tool: "WebSearch",
+        args: { query: "hanging query" },
+        isError: false,
+        unfinished: true,
+        text: "no result before the turn ended",
+        ms: null,
+      },
+    ]);
+
+    const quietLog = join(root, `native-quiet-${String((seq += 1))}.jsonl`);
+    const quietBox = sandbox({ compaction: "off", quiet: 120 }, "claude", TEXT, () => `${openSearch}\n`);
+    try {
+      await runAgent({
+        models: () => modelsWith(quietBox.provider),
+        id: quietBox.id,
+        model: haiku,
+        effort: "medium",
+        system: "A solver.",
+        opening: "Start.",
+        tools: [],
+        turns: [],
+        stops: [],
+        trace: { log: quietLog, of: "solve", as: () => "s-quiet" },
+      });
+    } finally {
+      quietBox.shutdown.abort();
+    }
+    expect(callsOf(tracesIn(read(quietLog)), "solve")).toMatchObject([
+      {
+        callId: "ws-open",
+        turn: 1,
+        tool: "WebSearch",
+        args: { query: "hanging query" },
+        isError: false,
+        unfinished: true,
+        text: "no result before the turn ended",
+        ms: null,
+      },
+    ]);
+
+    const mixedTurnOne = [
+      JSON.stringify({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          model: "claude-haiku-4-5-20251001",
+          content: [
+            { type: "tool_use", id: "ws-par", name: "WebSearch", input: { query: "parallel search" } },
+            { type: "tool_use", id: "mcp-par", name: "mcp__custom-tools__read", input: { path: "a.txt" } },
+          ],
+          usage: { input_tokens: 4, output_tokens: 6 },
+        },
+      }),
+      JSON.stringify({
+        type: "stream_event",
+        event: {
+          type: "message_delta",
+          delta: { stop_reason: "tool_use" },
+          usage: { input_tokens: 4, output_tokens: 6 },
+        },
+      }),
+      JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
+    ].join("\n");
+    const mixed = sandbox({ compaction: "off" }, "claude", TEXT, () => `${mixedTurnOne}\n`);
+    try {
+      const t1 = await mixed.turn([OPENING]);
+      expect(t1.stopReason).toBe("toolUse");
+      expect(t1.diagnostics).toHaveLength(1);
+      expect(t1.diagnostics?.[0]?.type).toBe(CLAUDE_NATIVE_TOOL);
+      expect(t1.diagnostics?.[0]?.details).toEqual({
+        toolCallId: "ws-par",
+        tool: "WebSearch",
+        args: { query: "parallel search" },
+        isError: false,
+        unfinished: true,
+        text: "no result before the turn ended",
+        ms: null,
+      });
+    } finally {
+      mixed.shutdown.abort();
     }
   });
 });

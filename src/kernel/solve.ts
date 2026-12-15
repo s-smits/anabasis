@@ -148,6 +148,10 @@ export function isBareProviderLimit(text: string): boolean {
   return BARE_LIMIT.test(text) && !nonRetryableProvider(text);
 }
 
+export function waitableProviderReason(text: string, now: Date): boolean {
+  return resetOf(text, now) !== null || isBareProviderLimit(text);
+}
+
 export function unanswered(stopped: {
   readonly wallEnded: boolean;
   readonly silentSeconds: number;

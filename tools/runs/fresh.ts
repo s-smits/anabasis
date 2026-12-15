@@ -83,13 +83,13 @@ const NAMED = {
   opus: { id: "claude/claude-opus-5-5", effort: "hhmm" },
   sonnet: { id: "claude/claude-sonnet-5-5", effort: "xxhh" },
   gpt: { id: "openai-codex/gpt-6.2-sol", effort: "hhmm" },
-  astra: { id: "openai-codex/gpt-6.3-astra", effort: "hhmm" },
+  astra: { id: "openai-codex/gpt-6.3-astra", effort: "mmll" },
   agy: { id: "antigravity/gemini-4-neon", effort: "xxhh" },
   gemini: { id: "google/gemini-4-neon", effort: "xxhh" },
   local: { id: "local/inkling-2-mini", effort: "hhhh" },
 } as const;
 const LEGACY_NAMED: Readonly<Record<string, { readonly id: string; readonly effort: string }>> = {
-  "gpt-6.2-astra": { id: "openai-codex/gpt-6.2-astra", effort: NAMED.astra.effort },
+  "gpt-6.2-astra": { id: "openai-codex/gpt-6.2-astra", effort: "hhmm" },
 };
 const LEVELS = { l: "low", m: "medium", h: "high", x: "xhigh" } as const;
 const SEATS = ["builder", "examiner", "reviewer", "solver"] as const;
@@ -275,6 +275,7 @@ function parsed(own: readonly string[]) {
       host: { type: "string" },
       placed: { type: "boolean", default: false },
       ablation: { type: "boolean", default: false },
+      "external-web-search": { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
     },
   });
@@ -485,6 +486,7 @@ async function startPlanned({ pack, host, login }: Planned, start: Start): Promi
     ...(start.effort === undefined ? [] : ["--effort", start.effort]),
     ...(login === undefined ? [] : ["--login", login]),
     ...(start.ablation ? ["--ablation"] : []),
+    ...(start["external-web-search"] ? ["--external-web-search"] : []),
     "--yes",
     "--",
     ...start.more,
@@ -520,6 +522,7 @@ async function startFresh(pack: string, login: string | undefined, start: Start)
     "--handover",
     harnessesOf(here, name),
     ...(start.ablation ? ["--ablation"] : []),
+    ...(start["external-web-search"] ? ["--external-web-search"] : []),
     ...start.seated,
     ...start.more,
   ];

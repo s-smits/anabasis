@@ -12,7 +12,13 @@ import { spreadApart, upperBound } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
-import { type ComparisonReport, endedOf, lastReports, pairsReported, promoted } from "#src/kernel/reports.ts";
+import {
+  type ComparisonReport,
+  effectiveEndedOf,
+  lastReports,
+  pairsReported,
+  promoted,
+} from "#src/kernel/reports.ts";
 import { billedAll, billedBetween, billedParts, costLine, spendOf } from "#src/kernel/meter.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -200,7 +206,7 @@ function comparisonRow(step: Compared, called: Called): string {
 function closingReport(name: string, events: readonly LogEvent[], handed: string, asked?: string): string {
   const { steps, supply } = campaignOf(events);
   const comparisons = steps.filter((step): step is Compared => step.step === "comparison");
-  const ended = endedOf(events);
+  const ended = effectiveEndedOf(events);
   const opening = openingOf(events);
   const setting = recordedSetting(events);
   const reference = promoted(events);

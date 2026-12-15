@@ -113,9 +113,9 @@ describe("the login a run moves to", () => {
         ),
       );
     const env = { ANA_LOGIN_RUNS: "2" };
-    const on = { env, now: NOW };
+    const on = { read: readAll, env, now: NOW };
     const logins = async (counted: { live: typeof live; unasked: string[] }) =>
-      (await roomFor(["2", "3"], new Set(), counted, readAll, on)).logins;
+      (await roomFor(["2", "3"], new Set(), counted, on)).logins;
     expect(await logins({ live, unasked: [] })).toEqual(["3"]);
     expect(await logins({ live: live.slice(1), unasked: [] })).toEqual(["2", "3"]);
     expect(await logins({ live: [], unasked: ["m1"] })).toEqual([]);
@@ -150,9 +150,51 @@ describe("a keeper's looks, scripted", () => {
   const MINUTE = 60_000;
   const WAIT_MS = Number(WAIT_HOURS) * HOUR;
 
+  const baseHands = (
+    state: {
+      events: LogEvent[];
+      open: boolean;
+      otherKeeper: boolean;
+      readings: Reading[];
+      live: { name: string; login: string; host: string; unwritten?: true }[];
+      unasked: string[];
+      asked: number;
+      refusal: string;
+      acted: string[];
+      said: string[];
+    },
+    flags: readonly string[] = [`--builder=${OPUS}`],
+    login: string | null = "2",
+  ): Parameters<typeof keeperOf>[3] => ({
+    events: () => state.events,
+    stands: (events, now) => stateOf(events, { writing: state.open, kept: state.otherKeeper }, now),
+    launched: () => 0,
+    last: () => ({ at: null, pid: null, login: login ?? undefined, flags }),
+    writers: () => null,
+    fleet: () => Promise.resolve({ live: state.live, unasked: state.unasked }),
+    read: (wanted) => {
+      state.asked += wanted.length > 0 ? 1 : 0;
+      return Promise.resolve(state.readings.filter((one) => wanted.includes(one.login)));
+    },
+    checkStart: () => (state.refusal === "" ? Promise.resolve() : Promise.reject(new Error(state.refusal))),
+    stop: () => {
+      state.acted.push("stop");
+      return Promise.resolve();
+    },
+    start: (to) => {
+      state.acted.push(`start ${to ?? "none"}`);
+      return Promise.resolve("running" as const);
+    },
+    say: (line) => {
+      state.said.push(line);
+    },
+    clock: () => null,
+    env: { ANA_LOGIN_RUNS: "2" },
+  });
+
   function scripted(flags: readonly string[] = [`--builder=${OPUS}`], login: string | null = "2") {
     const none: string[] = [];
-    const nobody: { name: string; login: string; host: string }[] = [];
+    const nobody: { name: string; login: string; host: string; unwritten?: true }[] = [];
     const log: LogEvent[] = [waited(40)];
     const state = {
       events: log,
@@ -167,31 +209,202 @@ describe("a keeper's looks, scripted", () => {
       acted: [...none],
       said: [...none],
     };
-    const look = keeperOf("sample", async () => state.pool, WAIT_MS, {
-      events: () => state.events,
-      stands: (events, now) => stateOf(events, { writing: state.open, kept: state.otherKeeper }, now),
-      last: () => ({ login: login ?? undefined, flags }),
-      fleet: () => Promise.resolve({ live: state.live, unasked: state.unasked }),
-      read: (wanted) => {
-        state.asked += wanted.length > 0 ? 1 : 0;
-        return Promise.resolve(state.readings.filter((one) => wanted.includes(one.login)));
-      },
-      checkStart: () => (state.refusal === "" ? Promise.resolve() : Promise.reject(new Error(state.refusal))),
-      stop: () => {
-        state.acted.push("stop");
-        return Promise.resolve();
-      },
-      start: (to) => {
-        state.acted.push(`start ${to ?? "none"}`);
-        return Promise.resolve("running" as const);
-      },
-      say: (line) => {
-        state.said.push(line);
-      },
-      env: { ANA_LOGIN_RUNS: "2" },
-    });
+    const look = keeperOf("sample", async () => state.pool, WAIT_MS, baseHands(state, flags, login));
     return { state, look };
   }
+
+  it("revalidates the turn before stopping or restarting when the log changes mid-check", async () => {
+    const pausedMidCheck = scripted();
+    let injected = false;
+    const look = keeperOf("sample", async () => pausedMidCheck.state.pool, WAIT_MS, {
+      ...baseHands(pausedMidCheck.state),
+      checkStart: () => {
+        if (!injected) {
+          injected = true;
+          pausedMidCheck.state.events = [
+            ...pausedMidCheck.state.events,
+            event("campaign.word", { word: "pause", why: "runs pause" }),
+          ];
+        }
+        return Promise.resolve();
+      },
+    });
+    expect(await look(NOW)).toBe(false);
+    expect(pausedMidCheck.state.acted).toEqual([]);
+    pausedMidCheck.state.open = false;
+    expect(await look(NOW)).toBe(true);
+    expect(pausedMidCheck.state.acted).toEqual([]);
+    expect(pausedMidCheck.state.said.at(-1)).toContain("paused (runs pause): kept no longer");
+
+    const pausedDuringStop = scripted();
+    const stopLook = keeperOf("sample", async () => pausedDuringStop.state.pool, WAIT_MS, {
+      ...baseHands(pausedDuringStop.state),
+      stop: () => {
+        pausedDuringStop.state.acted.push("stop");
+        pausedDuringStop.state.open = false;
+        pausedDuringStop.state.events = [
+          ...pausedDuringStop.state.events,
+          event("campaign.word", { word: "pause", why: "runs pause" }),
+        ];
+        return Promise.resolve();
+      },
+    });
+    expect(await stopLook(NOW)).toBe(true);
+    expect(pausedDuringStop.state.acted).toEqual(["stop"]);
+    expect(pausedDuringStop.state.said.at(-1)).toContain("paused (runs pause): kept no longer");
+
+    let clockNow = NOW;
+    const clockExpired = scripted();
+    clockExpired.state.events = [
+      event("campaign.waited", { for: "provider", until: new Date(NOW + WAIT_MS + 1).toISOString() }),
+    ];
+    const clockLook = keeperOf("sample", async () => clockExpired.state.pool, WAIT_MS, {
+      ...baseHands(clockExpired.state),
+      stands: (events, now) => stateOf(events, { writing: true, kept: false }, now),
+      checkStart: () => {
+        clockNow = NOW + 10;
+        return Promise.resolve();
+      },
+      say: () => {},
+      clock: () => clockNow,
+    });
+    expect(await clockLook(NOW)).toBe(false);
+    expect(clockExpired.state.acted).toEqual([]);
+
+    const envPause = scripted();
+    const envPauseLook = keeperOf("sample", async () => envPause.state.pool, WAIT_MS, {
+      ...baseHands(envPause.state),
+      stands: (events, now) => stateOf(events, { writing: envPause.state.open, kept: true }, now),
+      last: () => ({ at: "2026-12-13T00:00:00Z", pid: null, login: "2", flags: [`--builder=${OPUS}`] }),
+      stop: () => {
+        envPause.state.acted.push("stop");
+        envPause.state.open = false;
+        envPause.state.events = [
+          ...envPause.state.events,
+          event("campaign.word", { word: "pause", why: "runs pause" }),
+          event("campaign.ended", { ending: "environment" }),
+        ];
+        return Promise.resolve();
+      },
+    });
+    expect(await envPauseLook(NOW)).toBe(true);
+    expect(envPause.state.acted).toEqual(["stop"]);
+    expect(envPause.state.said.at(-1)).toContain("paused (runs pause): kept no longer");
+
+    const replaced = scripted();
+    let launchMeta = { at: "2026-12-13T00:00:00Z", pid: null, login: "2", flags: [`--builder=${OPUS}`] };
+    const replacedLook = keeperOf("sample", async () => replaced.state.pool, WAIT_MS, {
+      ...baseHands(replaced.state),
+      stands: (events, now) => stateOf(events, { writing: true, kept: false }, now),
+      last: () => launchMeta,
+      checkStart: () => {
+        launchMeta = { at: "2026-12-13T00:01:00Z", pid: null, login: "3", flags: [`--builder=${OPUS}`] };
+        replaced.state.events = [waited(4)];
+        return Promise.resolve();
+      },
+      say: () => {},
+    });
+    expect(await replacedLook(NOW)).toBe(false);
+    expect(replaced.state.acted).toEqual([]);
+
+    const pidBound = scripted();
+    const stoppedPids: (readonly number[] | null)[] = [];
+    const seenExpectedLaunch: (string | null)[] = [];
+    const pidLook = keeperOf("sample", async () => pidBound.state.pool, WAIT_MS, {
+      ...baseHands(pidBound.state),
+      stands: (events, now) => stateOf(events, { writing: pidBound.state.open, kept: true }, now),
+      last: () => ({ at: "2026-12-13T00:00:00Z", pid: 4242, login: "2", flags: [`--builder=${OPUS}`] }),
+      writers: () => [4242],
+      stop: (pids) => {
+        stoppedPids.push(pids);
+        pidBound.state.open = false;
+        return Promise.resolve();
+      },
+      start: (to, guard) => {
+        seenExpectedLaunch.push(guard.expectedLaunchAt);
+        pidBound.state.acted.push(`start ${to ?? "none"}`);
+        return Promise.resolve("running" as const);
+      },
+      say: () => {},
+    });
+    expect(await pidLook(NOW)).toBe(false);
+    expect(stoppedPids).toEqual([[4242]]);
+    expect(seenExpectedLaunch).toEqual(["2026-12-13T00:00:00Z"]);
+    expect(pidBound.state.acted).toEqual(["start 3"]);
+
+    const wrongPid = scripted();
+    const wrongPidLook = keeperOf("sample", async () => wrongPid.state.pool, WAIT_MS, {
+      ...baseHands(wrongPid.state),
+      stands: (events, now) => stateOf(events, { writing: wrongPid.state.open, kept: true }, now),
+      last: () => ({ at: "2026-12-13T00:00:00Z", pid: 4242, login: "2", flags: [`--builder=${OPUS}`] }),
+      writers: () => [9999],
+      say: () => {},
+    });
+    expect(await wrongPidLook(NOW)).toBe(false);
+    expect(wrongPid.state.acted).toEqual([]);
+
+    const missingPid = scripted();
+    const missingPidLook = keeperOf("sample", async () => missingPid.state.pool, WAIT_MS, {
+      ...baseHands(missingPid.state),
+      stands: (events, now) => stateOf(events, { writing: missingPid.state.open, kept: true }, now),
+      last: () => ({ at: "2026-12-13T00:00:00Z", pid: null, login: "2", flags: [`--builder=${OPUS}`] }),
+      writers: () => [4242],
+      say: () => {},
+    });
+    expect(await missingPidLook(NOW)).toBe(false);
+    expect(missingPid.state.acted).toEqual([]);
+
+    const drainingPause = scripted();
+    drainingPause.state.events = [
+      { at: "2026-12-12T22:50:00Z", kind: "comparison.started", data: { comparison: "g-1" } },
+      {
+        at: "2026-12-12T23:00:00Z",
+        kind: "campaign.word",
+        data: { word: "pause", after: "compacted", base: 0, why: "runs pause" },
+      },
+      { at: "2026-12-12T23:05:00Z", kind: "solve.compacted", data: { solve: "s-1" } },
+      {
+        at: "2026-12-12T23:10:00Z",
+        kind: "campaign.waited",
+        data: { for: "provider", solve: "s-1", until: "2026-12-13T04:00:00Z" },
+      },
+    ];
+    const drainingState = stateOf(drainingPause.state.events, { writing: true, kept: true }, NOW);
+    expect(drainingState).toEqual({
+      kind: "waiting",
+      kept: true,
+      wait: { for: "provider", until: Date.parse("2026-12-13T04:00:00Z") },
+      draining: true,
+    });
+    expect(turnOf(drainingState, NOW, WAIT_MS)).toBe("watch");
+    const drainingLook = keeperOf("sample", async () => drainingPause.state.pool, WAIT_MS, {
+      ...baseHands(drainingPause.state),
+      stands: (events, now) => stateOf(events, { writing: drainingPause.state.open, kept: true }, now),
+      last: () => ({ at: "2026-12-12T22:45:00Z", pid: 4242, login: "2", flags: [`--builder=${OPUS}`] }),
+      writers: () => [4242],
+      say: () => {},
+    });
+    expect(await drainingLook(NOW)).toBe(false);
+    expect(drainingPause.state.acted).toEqual([]);
+
+    const trailedRefusal = scripted();
+    trailedRefusal.state.open = false;
+    trailedRefusal.state.events = [
+      {
+        at: "2026-12-13T00:00:00Z",
+        kind: "build.turn",
+        data: { session: "b-1", error: "authentication required" },
+      },
+      {
+        at: "2026-12-13T00:01:00Z",
+        kind: "campaign.ended",
+        data: { ending: "environment", why: "authentication required" },
+      },
+      { at: "2026-12-13T00:02:00Z", kind: "campaign.word", data: { word: "budget", dollars: 500 } },
+    ];
+    expect(await trailedRefusal.look(NOW)).toBe(false);
+    expect(trailedRefusal.state.acted).toEqual(["start 3"]);
+  });
 
   it("keeps the writer alive when the restart is refused and retries once it can start", async () => {
     const { state, look } = scripted();
@@ -379,6 +592,197 @@ describe("a keeper's looks, scripted", () => {
       acted: ["start 3"],
     });
   });
+
+  it("retains pending move across a failed restart and non-stop control words instead of resurrecting an expired ordinary pause", async () => {
+    const expiredPause = [
+      {
+        at: new Date(NOW - 5 * HOUR).toISOString(),
+        kind: "campaign.word" as const,
+        data: { word: "pause", why: "earlier" },
+      },
+      {
+        at: new Date(NOW - 5 * HOUR + 5 * 60_000).toISOString(),
+        kind: "campaign.waited" as const,
+        data: { for: "provider", until: new Date(NOW + 2 * HOUR).toISOString() },
+      },
+    ];
+    let alive = true;
+    let launchAt = NOW - 6 * HOUR;
+    let startPhase = 0;
+    const events: LogEvent[] = [...expiredPause];
+    const started: (string | undefined)[] = [];
+    const said: string[] = [];
+    const look = keeperOf("retry-move", async () => ["2", "3"], 30 * 60_000, {
+      env: { ANA_LOGINS: "2,3" },
+      events: () => events,
+      stands: (ev, now, afterMove) =>
+        stateOf(
+          ev,
+          { writing: alive, kept: true, ...(afterMove ? { afterMove: true } : {}) },
+          now,
+          0,
+          launchAt,
+        ),
+      launched: () => 0,
+      last: () => ({
+        login: "2",
+        flags: [`--builder=${OPUS}`],
+        at: new Date(launchAt).toISOString(),
+        pid: 4242,
+      }),
+      writers: () => (alive ? [4242] : []),
+      fleet: async () => ({ live: [], unasked: [] }),
+      read: async () => [read("3", 10)],
+      checkStart: async () => undefined,
+      stop: async () => {
+        alive = false;
+      },
+      start: async (login) => {
+        startPhase += 1;
+        if (startPhase === 1) throw new Error("transient launch failure");
+        if (startPhase === 2) return "gone";
+        started.push(login);
+        launchAt = NOW + 120_000;
+        alive = true;
+        return "writing";
+      },
+      say: (line) => {
+        said.push(line);
+      },
+      clock: () => null,
+    });
+    expect(await look(NOW)).toBe(false);
+    expect(alive).toBe(false);
+    expect(started).toEqual([]);
+    events.push(
+      {
+        at: new Date(NOW + 20_000).toISOString(),
+        kind: "campaign.word",
+        data: { word: "budget", dollars: 600 },
+      },
+      {
+        at: new Date(NOW + 30_000).toISOString(),
+        kind: "campaign.word",
+        data: { word: "tasks", why: "more" },
+      },
+    );
+    expect(await look(NOW + 60_000)).toBe(false);
+    expect(started).toEqual([]);
+    expect(await look(NOW + 120_000)).toBe(false);
+    expect(started).toEqual(["3"]);
+    expect(alive).toBe(true);
+    expect(said.join("\n")).not.toContain("kept no longer");
+  });
+
+  it("keeps watching without rotating Claude logins when only a non-Claude seat is waiting", async () => {
+    const mixedOpening = event("campaign.opened", {
+      seats: {
+        builder: { model: OPUS, effort: "high" },
+        examiner: { model: OPUS, effort: "high" },
+        reviewer: { model: OPUS, effort: "medium" },
+      },
+      solver: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
+    });
+    const solverWaitOnly = scripted([`--builder=${OPUS}`, "--solver=openai-codex/gpt-6.2-sol"]);
+    solverWaitOnly.state.events = [
+      mixedOpening,
+      event("comparison.started", { comparison: "g-1" }),
+      event("solve.started", { solve: "s-a-1", comparison: "g-1", model: "openai-codex/gpt-6.2-sol" }),
+      event("solve.started", { solve: "s-b-1", comparison: "g-1", model: "openai-codex/gpt-6.2-sol" }),
+      event("solve.finished", {
+        solve: "s-a-1",
+        ending: { outcome: "non-result", kind: "provider" },
+      }),
+      event("campaign.waited", {
+        for: "provider",
+        solve: "s-a-1",
+        until: new Date(NOW + 2 * HOUR).toISOString(),
+      }),
+      event("solve.turn", { solve: "s-b-1", turn: 1, stopReason: "stop" }),
+      event("solve.finished", { solve: "s-b-1" }),
+    ];
+    expect(await solverWaitOnly.look(NOW)).toBe(false);
+    expect(solverWaitOnly.state.acted).toEqual([]);
+    expect(solverWaitOnly.state.said).toEqual([]);
+    solverWaitOnly.state.events = [
+      ...solverWaitOnly.state.events,
+      event("campaign.waited", {
+        for: "provider",
+        referee: "r-1",
+        until: new Date(NOW + 90 * MINUTE).toISOString(),
+      }),
+    ];
+    expect(await solverWaitOnly.look(NOW)).toBe(false);
+    expect(solverWaitOnly.state.acted).toEqual(["stop", "start 3"]);
+
+    const nonClaudeBuilderCrash = scripted([
+      "--builder=openai-codex/gpt-6.2-sol",
+      `--examiner=${OPUS}`,
+      `--reviewer=${OPUS}`,
+      `--solver=${OPUS}`,
+    ]);
+    nonClaudeBuilderCrash.state.events = [
+      event("campaign.opened", {
+        seats: {
+          builder: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
+          examiner: { model: OPUS, effort: "high" },
+          reviewer: { model: OPUS, effort: "medium" },
+        },
+        solver: { model: OPUS, effort: "medium" },
+      }),
+      event("build.started", { session: "b-1" }),
+      event("build.finished", { session: "b-1", ended: "crashed", crash: "rate limit" }),
+      event("campaign.waited", { for: "provider", until: new Date(NOW + 2 * HOUR).toISOString() }),
+    ];
+    expect(await nonClaudeBuilderCrash.look(NOW)).toBe(false);
+    expect(nonClaudeBuilderCrash.state.acted).toEqual([]);
+
+    const nonClaudeDraftWait = scripted([
+      `--builder=${OPUS}`,
+      "--examiner=openai-codex/gpt-6.2-sol",
+      `--reviewer=${OPUS}`,
+      `--solver=${OPUS}`,
+    ]);
+    nonClaudeDraftWait.state.events = [
+      event("campaign.opened", {
+        seats: {
+          builder: { model: OPUS, effort: "high" },
+          examiner: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
+          reviewer: { model: OPUS, effort: "medium" },
+        },
+        solver: { model: OPUS, effort: "medium" },
+      }),
+      event("draft.started", { session: "d-1" }),
+      event("campaign.waited", { for: "provider", until: new Date(NOW + 2 * HOUR).toISOString() }),
+    ];
+    expect(await nonClaudeDraftWait.look(NOW)).toBe(false);
+    expect(nonClaudeDraftWait.state.acted).toEqual([]);
+
+    const netAndClaudeProvider = scripted([`--builder=${OPUS}`, `--solver=${OPUS}`]);
+    netAndClaudeProvider.state.events = [
+      event("campaign.opened", {
+        seats: {
+          builder: { model: OPUS, effort: "high" },
+          examiner: { model: OPUS, effort: "high" },
+          reviewer: { model: OPUS, effort: "medium" },
+        },
+        solver: { model: OPUS, effort: "medium" },
+      }),
+      event("comparison.started", { comparison: "g-1" }),
+      event("campaign.waited", {
+        for: "network",
+        solve: "s-a-1",
+        until: new Date(NOW + 3 * HOUR).toISOString(),
+      }),
+      event("campaign.waited", {
+        for: "provider",
+        solve: "s-b-1",
+        until: new Date(NOW + 2 * HOUR).toISOString(),
+      }),
+    ];
+    expect(await netAndClaudeProvider.look(NOW)).toBe(false);
+    expect(netAndClaudeProvider.state.acted).toEqual(["stop", "start 3"]);
+  });
 });
 
 describe.concurrent("going on with a live run after a pause", () => {
@@ -453,6 +857,38 @@ if (stat !== "" && !stat.startsWith("Z")) console.log(${JSON.stringify(row)});
     expect(after).toContain('"kind":"campaign.word"');
     expect(alive).toBe(false);
   }, 60_000);
+
+  it("reports gone when a spawned child writes its own launch receipt and exits early", async () => {
+    const made = fakeHosts();
+    fixtures.push(made.root);
+    const folder = join(made.main, ".ana", "d2", "early");
+    mkdirSync(folder, { recursive: true });
+    mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
+    writeFileSync(join(made.main, "package.json"), '{ "name": "fixture" }\n');
+    const log = join(folder, "log.jsonl");
+    writeFileSync(log, `${JSON.stringify(event("campaign.opened", { pack: "buffer" }))}\n`);
+    writeFileSync(
+      join(made.main, "tools", "campaign", "harness-builder.ts"),
+      `import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+if (!process.argv.includes("--dry-run")) {
+  writeFileSync(
+    join(${JSON.stringify(folder)}, "launch-run-1.json"),
+    JSON.stringify({ at: new Date().toISOString(), pid: process.pid, flags: [], envFile: null, commit: "abc", dirty: false, load: 0, cores: 1 }) + "\\n",
+  );
+  process.exit(1);
+}
+`,
+    );
+    const result = await made.runAsync(
+      `import { start } from "REPOSITORY/tools/runs/manage.ts";
+const run = { name: "early", host: "here", tree: ${JSON.stringify(made.main)}, path: ${JSON.stringify(log)} };
+const got = await start(run, ["--project", "p"], { login: undefined, at: undefined, guard: { expectedLaunchAt: null, afterMove: false } });
+console.log("STARTED=" + got);`,
+    );
+    expect(result.code).toBe(1);
+    expect(result.out).toContain("STARTED=gone");
+  }, 30_000);
 });
 
 describe("the login a run goes on with", () => {

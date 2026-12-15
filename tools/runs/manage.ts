@@ -6,14 +6,13 @@ import {
   pauseCountOf,
   pauseKindsOf,
   pausePointReached,
-  pauseSince,
   pauseWaitMs,
   pendingAfterReport,
 } from "#src/campaign/signal.ts";
 import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
 import { lastHost } from "#src/kernel/condition.ts";
 import { append, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
-import { endedData, endingOf, lastReports } from "#src/kernel/reports.ts";
+import { endedData, lastReports } from "#src/kernel/reports.ts";
 import { examinerSessions } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { unfinished } from "#src/kernel/trace.ts";
@@ -48,7 +47,17 @@ import { solveDirs, type SolveDirs } from "#src/tools/command.ts";
 import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
 import { rawLocalForRoot } from "./host-config.ts";
 import { allowedLogins, type Env, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
-import { GOES_ON, lastLaunch, launchedIn, launchRun, payerOf, receipts, runState } from "./receipt.ts";
+import {
+  activePauseSince,
+  effectiveEndedOf,
+  GOES_ON,
+  lastLaunch,
+  launchedIn,
+  launchRun,
+  payerOf,
+  receipts,
+  runState,
+} from "./receipt.ts";
 import {
   BUILDER,
   campaignOf,
@@ -88,6 +97,11 @@ const SEED_SESSION_STARTS = new Set<unknown>(["build.started", "exam.started", "
 const SEED_CUT_BEFORE = new Set<unknown>([...SEED_SESSION_STARTS, "comparison.started"]);
 const SEED_HOME_ENDS = new Set<unknown>(["exam.finished", "draft.finished"]);
 
+export interface StartGuard {
+  readonly expectedLaunchAt: string | null;
+  readonly afterMove: boolean;
+}
+
 interface SeedCut {
   readonly before?: string | undefined;
   readonly events?: string | undefined;
@@ -104,19 +118,23 @@ export function family(table: string, pid: number): number[] {
   return found;
 }
 
-export function unreleasedSandboxes(run: Pick<Run, "path" | "seed">): (SolveDirs & { build?: string })[] {
+export function unreleasedSandboxes(
+  run: Pick<Run, "path" | "seed">,
+): (SolveDirs & { readonly build: string | null })[] {
   const events = logEvents(run.path).slice(run.seed === true ? seedCut(dirname(run.path)) : 0);
-  const seats = unfinished(events).flatMap(({ of, id }) => {
+  const seats = unfinished(events).flatMap<SolveDirs & { readonly build: string | null }>(({ of, id }) => {
     if (!isString(id)) return [];
     return of === "solve"
-      ? [solveDirs(id)]
+      ? [{ ...solveDirs(id), build: null }]
       : of === "build"
         ? [{ ...sessionDirs(run.path, id), build: id }]
         : [];
   });
   return [
     ...seats,
-    ...[...examinerSessions(events)].filter(isString).map((id) => examinerDirs(run.path, id)),
+    ...[...examinerSessions(events)]
+      .filter(isString)
+      .map((id) => ({ ...examinerDirs(run.path, id), build: null })),
   ];
 }
 
@@ -145,9 +163,11 @@ async function endWriters(
   run: Run,
   running: readonly Running[],
   yes: boolean,
+  onlyPids: readonly number[] | null = null,
 ): Promise<{ readonly count: number; readonly controller: boolean }> {
   const table = runTextSyncOrThrow(["ps", "-axo", "pid=,ppid="]);
-  const found = writers(run, running);
+  const allowed = onlyPids === null ? null : new Set(onlyPids);
+  const found = writers(run, running).filter(({ pid }) => allowed === null || allowed.has(pid));
   let controller = false;
   for (const { pid, args } of found) {
     console.log(
@@ -162,12 +182,12 @@ async function endWriters(
   return { count: found.length, controller };
 }
 
-export function recordStop(run: Run): boolean {
+export function recordStop(run: Run, now = Date.now()): boolean {
   const events = logEvents(run.path);
   if (
     events.length === 0 ||
-    endingOf(events) !== null ||
-    pauseSince(events, launchedIn(run, events)) !== undefined
+    effectiveEndedOf(events) !== null ||
+    activePauseSince(events, launchedIn(run, events), now, true) !== null
   ) {
     return false;
   }
@@ -191,7 +211,7 @@ export async function release(
   let kept = 0;
   for (const { root, build } of left) {
     try {
-      if (build !== undefined) keepCutNotes(run.path, build);
+      if (build !== null) keepCutNotes(run.path, build);
       await releaseRoot(root);
     } catch (error) {
       kept += 1;
@@ -202,7 +222,13 @@ export async function release(
   return left.length;
 }
 
-export async function stop(args: readonly string[], { record = false } = {}): Promise<void> {
+export async function stop(
+  args: readonly string[],
+  {
+    record = false,
+    pids = null,
+  }: { readonly record?: boolean; readonly pids?: readonly number[] | null } = {},
+): Promise<void> {
   const { values, positionals: names } = parseArgs({
     args: [...args],
     allowPositionals: true,
@@ -212,20 +238,22 @@ export async function stop(args: readonly string[], { record = false } = {}): Pr
   const named = names.map((name) => runNamed(name));
   const running = processes();
   let acted = 0;
-  for (const run of named) {
-    for (const pid of keepers(run.name, running)) {
-      acted += 1;
-      if (values.yes) {
-        await terminateAndReapProcessGroupId(pid);
-        console.log(`  its keeper, pid ${String(pid)}, ended`);
-      } else {
-        console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
+  if (pids === null) {
+    for (const run of named) {
+      for (const pid of keepers(run.name, running)) {
+        acted += 1;
+        if (values.yes) {
+          await terminateAndReapProcessGroupId(pid);
+          console.log(`  its keeper, pid ${String(pid)}, ended`);
+        } else {
+          console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
+        }
       }
     }
   }
   const stoppedControllers = new Set<string>();
   for (const run of named) {
-    const ended = await endWriters(run, running, values.yes);
+    const ended = await endWriters(run, running, values.yes, pids);
     acted += ended.count;
     if (record && values.yes && ended.controller) stoppedControllers.add(run.name);
   }
@@ -280,7 +308,12 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
   ];
 }
 
-async function pauseAt(run: Run, after: string, by: string, ready?: () => Promise<boolean>): Promise<void> {
+async function pauseAt(
+  run: Run,
+  after: string,
+  by: string,
+  ready: (() => Promise<boolean>) | null = null,
+): Promise<void> {
   const kinds = pauseKindsOf(after);
   const waiting = waiters(run.name);
   if (waiting.length > 0) {
@@ -299,7 +332,7 @@ async function pauseAt(run: Run, after: string, by: string, ready?: () => Promis
       ? `${run.name}: starting no further solve, and letting its open ones finish, ${String(allowed / 60_000)} minutes at most`
       : `${run.name}: waiting for ${kinds.join(", ")} past ${String(base)}, with nothing but the Builder's conversation open${after === "reported" ? " and no promotion left unread against the starter" : ""}`,
   );
-  const preArm = after === "next" || ready === undefined;
+  const preArm = after === "next" || ready === null;
   let armedFor = "";
   const armLive = () => {
     const pids = writers(run, processes()).map(({ pid }) => pid);
@@ -322,7 +355,7 @@ async function pauseAt(run: Run, after: string, by: string, ready?: () => Promis
     const rests = () => heldBy(logEvents(run.path), after, base).length === 0;
     if ((after === "next" && Date.now() > patience) || (grown !== size && rests())) {
       if (after === "next") return stop([run.name, "--yes"]);
-      if (ready !== undefined && !(await ready())) return;
+      if (ready !== null && !(await ready())) return;
       const stillRests = rests();
       if (stillRests && armedFor === "" && pausePointReached(logEvents(run.path), after, base)) {
         append(run.path, "campaign.word", word);
@@ -357,7 +390,7 @@ function runEnv(login: string | undefined) {
 export async function checkStart(
   run: Run,
   flags: readonly string[],
-  { login, at }: { login: string | undefined; at?: string | undefined },
+  { login, at }: { readonly login: string | undefined; readonly at: string | undefined },
 ): Promise<void> {
   const { commit, target } = await startable(run, flags, {
     login,
@@ -367,16 +400,35 @@ export async function checkStart(
   if (target === commit) dryRun(run, flags, runEnv(login), commit);
 }
 
+function launchSuperseded(run: Run, guard: StartGuard | null, ownPid: number | null = null): boolean {
+  if (guard === null) return false;
+  if (writers(run, processes()).length > 0) return true;
+  const receipt = lastLaunch(run.path);
+  if ((receipt?.at ?? null) !== guard.expectedLaunchAt && (ownPid === null || receipt?.pid !== ownPid)) {
+    return true;
+  }
+  const latest = logEvents(run.path);
+  return activePauseSince(latest, launchedIn(run, latest), Date.now(), guard.afterMove) !== null;
+}
+
 export async function start(
   run: Run,
   flags: readonly string[],
-  login: string | undefined,
-  at: string | undefined,
+  {
+    login,
+    at,
+    guard,
+  }: {
+    readonly login: string | undefined;
+    readonly at: string | undefined;
+    readonly guard: StartGuard | null;
+  },
 ): Promise<Started> {
   const env = runEnv(login);
   if (writers(run, processes()).length > 0) return "writing";
   const stands = `${run.name} is not running ${keepers(run.name).length > 0 ? "and its keeper goes on" : "and has no keeper"}; nothing was started`;
   const { commit, target } = await startable(run, flags, { login, at, stands });
+  if (launchSuperseded(run, guard)) return "writing";
   const open = target === commit ? [] : openComparisons(logEvents(run.path));
   if (open.length > 0) {
     throw new Error(
@@ -385,10 +437,23 @@ export async function start(
   }
   installAt(run.tree, target);
   const command = dryRun(run, flags, env, target);
+  if (launchSuperseded(run, guard)) return "writing";
   mkdirSync(dirname(run.path), { recursive: true });
-  const { pid, err } = launchRun(["nice", "-n", "19", ...command], run.path, { cwd: run.tree, env });
+  const childEnv =
+    guard === null
+      ? env
+      : {
+          ...env,
+          ANA_EXPECTED_LAUNCH: guard.expectedLaunchAt ?? "",
+          ...(guard.afterMove ? { ANA_AFTER_MOVE: "1" } : {}),
+        };
+  const { pid, err } = launchRun(["nice", "-n", "19", ...command], run.path, {
+    cwd: run.tree,
+    env: childEnv,
+  });
   await Bun.sleep(3000);
   const alive = processGroupExists(pid);
+  if (!alive && launchSuperseded(run, guard, pid)) return "writing";
   console.log(
     `${run.name} in ${run.tree} at ${target.slice(0, 9)}: pid ${String(pid)}, ${alive ? "running" : "gone"}; ${err}`,
   );
@@ -448,7 +513,7 @@ async function launchRunKeeper(
   flags: readonly string[],
   { login, at }: { login: string | undefined; at: string | undefined },
 ): Promise<void> {
-  const started = await start(run, flags, login, at);
+  const started = await start(run, flags, { login, at, guard: null });
   if (started === "writing") throw new Error(`${run.name} is already being written in ${run.tree}`);
   if (started === "running" && keepsItself(runtimeProcess.env, login)) {
     leaveKeeper(run, undefined, WAIT_HOURS);

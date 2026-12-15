@@ -24,7 +24,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `loadwatch [--once \| -s [-w 1m\|5m\|15m] \| --json]` | One-shot fleet load per core for host placement | `load.ts` |
 | `pulse [<part>...] [--every 290] [--state <f>] [--no-readers]`, `alerts [--state <f>]` | Incremental event/reader deltas; one-line cron alerts | `pulse.ts`, `alerts.ts` |
 | `view <name>`, `source <name> [--holds <c>]...` | State + `decide` recommendation; launch commits & ancestry | `view.ts`, `receipt.ts` |
-| `bench [<run>] [--bench <n>] [--host <h>] [--store <d>] [--as <l>] [--harness <k>] [--login N] [--wait] [--yes]` | Export promoted reference and queue external benchmark read | `bench.ts` |
+| `bench [<run>] [--bench <n>] [--host <h>] [--store <d>] [--as <l>] [--harness <k>] [--login N] [--max-usd <n>] [--wait] [--yes]` | Export promoted reference and queue external benchmark read | `bench.ts` |
 | `sync [--yes \| --check] [--force]`, `fetch [<name>] [--from <h>]`, `retire [--days 1] [--yes]` | Align `ANA_TOOLS`/`ANA_PYTHON`; sync peer logs/stores; archive/clean | `sync.ts`, `move.ts`, `retire.ts` |
 | `replay`, `seed`, `rehearse` | Replay, seed & rehearse ([system-path-simulation](../system-path-simulation/SKILL.md)) | `view.ts`, `manage.ts`, `rehearse.ts` |
 
@@ -34,7 +34,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 bun --env-file=<file> run runs fresh <pack> [--ablation] [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
 ```
 
-`fresh` reads `<pack>-prompt.txt` from `ANA_PROMPTS`, defaults to Opus in every seat (`--effort hhmm` Opus/`gpt`, `xxhh` Sonnet/`agy`/`gemini`, `hhhh` else), `\$800` budget, and `20`-turn / `30`-min solve limits (`LIMITS`, `tools/campaign/campaign.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
+`fresh` reads `<pack>-prompt.txt` from `ANA_PROMPTS`, defaults to Opus in every seat (`--effort hhmm` Opus/`gpt`, `mmll` `astra`, `xxhh` Sonnet/`agy`/`gemini`, `hhhh` else), `\$800` budget, and `20`-turn / `30`-min solve limits (`LIMITS`, `tools/campaign/campaign.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
 - **Seats:** `--model a,b,c,d` names Builder, Examiner, Auditor, solver in order. Seat strictly the backend the operator named.
 - **Placement & env:** check `runs loadwatch --once` before `fresh`, `continue`, or `move`; launch sequentially. Pass `--env-file=<file>` (+ `--env-file=.env.runs` for `ANA_LOGINS`, `ANA_LOGIN_RUNS`, `ANA_LOGIN_SUBS`, `ANA_HOSTS`, `ANA_KEEP`); never print or copy env files.
 - **Provenance:** after launch, tag `git tag -f run/<first-9-sha> <commit> && git push origin run/<first-9-sha>`.

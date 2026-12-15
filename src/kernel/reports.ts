@@ -127,7 +127,16 @@ export function endedOf(events: readonly LogEvent[]) {
   return { ending: last.data.ending, why: isString(last.data.why) ? last.data.why : "" };
 }
 
-export const endingOf = (events: readonly LogEvent[]): string | null => endedOf(events)?.ending ?? null;
+export function effectiveEndedOf(events: readonly LogEvent[]) {
+  const direct = endedOf(events);
+  if (direct !== null) return direct;
+  const last = events.findLast(({ kind }) => kind !== "campaign.word");
+  if (last?.kind !== "campaign.ended" || !isString(last.data.ending)) return null;
+  return { ending: last.data.ending, why: isString(last.data.why) ? last.data.why : "" };
+}
+
+export const endingOf = (events: readonly LogEvent[]): string | null =>
+  effectiveEndedOf(events)?.ending ?? null;
 
 export function endedData(
   events: readonly LogEvent[],
@@ -209,7 +218,16 @@ export function pairsReported(
   };
   if (aaOnly || halved) {
     const harness = sides === "fresh" ? fresh : old;
-    return splitMirroredAA(source, versions, { ...shared, harness }, halved ? solves / 2 : solves).pairs;
+    const first = eventsOf(events, REPORTED).find(({ event }) => event.data.session === session)?.event.data
+      .versions;
+    const prior = !aaOnly && Array.isArray(first) ? first.filter(isString) : [];
+    const kept = new Set(versions);
+    return splitMirroredAA(
+      source,
+      [...new Set([...prior, ...versions])],
+      { ...shared, harness },
+      halved ? solves / 2 : solves,
+    ).pairs.filter(({ task }) => kept.has(task));
   }
   return pairArms(source, versions, { ...shared, old, fresh }, solves).pairs;
 }

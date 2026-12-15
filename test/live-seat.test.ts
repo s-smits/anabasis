@@ -283,7 +283,7 @@ describe("live-seat draft visibility", () => {
       "--examiner",
       "openai-codex/gpt-6.3-astra",
       "--examiner-effort",
-      "high",
+      "medium",
     ]);
     expect(seats("gpt-6.3-astra", "medium", ["tools/eval/examine.ts", "--session", "x-1"])).toEqual([
       "--examiner",

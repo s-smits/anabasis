@@ -3,6 +3,7 @@ import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.t
 import { campaignName } from "#skills/main/logs.ts";
 import { isAblationPaused } from "#src/campaign/signal.ts";
 import { type EventKind, isKind, type LogEvent } from "#src/kernel/log.ts";
+import { effectiveEndedOf } from "#src/kernel/reports.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { PROMOTED, REPORTED, TRIGGER_AT } from "#tools/runs/summary.ts";
@@ -42,7 +43,7 @@ function untilLine(name: string, events: readonly LogEvent[], wait: Wait, now: n
   const ablationPaused = isAblationPaused(events);
   const why = [
     bound !== null && count >= bound.count ? `${String(bound.count)} ${bound.kind}` : null,
-    events.at(-1)?.kind === "campaign.ended" ? "an ending before any bound" : null,
+    effectiveEndedOf(events) !== null ? "an ending before any bound" : null,
     ablationPaused ? "an ablation pause before any bound" : null,
     hours !== null && since !== null && since >= hours
       ? `${String(hours)} raw hours with no bound reached`

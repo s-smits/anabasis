@@ -1,5 +1,4 @@
 path	label	source	kind	reason
-tools/runs/pulse.ts	1 -> 2	const from = before?.lines ?? (log.at(-1)?.kind === ENDED ? log.length - 1 : log.length);	presentation	freshFrom only sets which already-written events the first look at an ended run prints in said; seen.lines is log.length either way, so no later look or decision reads it
 tools/runtime/router/run.ts	20000 -> 20001	const LEAST_CHUNK_MS = 20_000;	equivalent	one millisecond on the chunk floor never changes chunking at test-timing granularity
 src/builder/tools.ts	delete if	if (note === "") return result;	presentation	an empty text block only adds a trailing newline to the tool result the provider receives, since text-only results are joined with newlines (pi-ai convertContentBlocks)
 tools/campaign/campaign.ts	false -> true	export const examinerSession = hostSession({ webSearch: false, cacheTtl: "1h" });	unit-only	host session options reach only a live Claude reviewer backend, which no test starts (no model-seated runs)

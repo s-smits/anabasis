@@ -217,9 +217,34 @@ describe("an operator's word", () => {
       event("harness.reverted", { harness: "h1", from: "h2" }, 3900),
     ];
     expect(ablationPause(oneNetAfterRevert)).toBeNull();
-    expect(ablationPause([...oneNetAfterRevert, ...comp(4, "no-step", "h1", "h3")])).toBe(
-      "--ablation (4 comparisons, 1 promotion)",
+    const afterRevertWith3Candidates = [...oneNetAfterRevert, ...comp(4, "no-step", "h1", "h3")];
+    expect(ablationPause(afterRevertWith3Candidates)).toBeNull();
+    expect(ablationPause([...afterRevertWith3Candidates, ...comp(5, "no-step", "h1", "h4")])).toBe(
+      "--ablation (5 comparisons, 1 promotion)",
     );
+
+    const onePromoPlusTwoMisses = [
+      event("campaign.opened", {}),
+      ...comp(1, "no-step", "s", "h1"),
+      ...comp(2, "no-step", "s", "h2"),
+      ...comp(3, "step", "s", "h3"),
+      event("harness.promoted", { harness: "h3" }, 3600),
+      ...comp(4, "no-step", "h3", "s", confirmed),
+    ];
+    expect(ablationPause(onePromoPlusTwoMisses)).toBeNull();
+    expect(ablationPause([...onePromoPlusTwoMisses, ...comp(5, "no-step", "h3", "h4")])).toBe(
+      "--ablation (5 comparisons, 1 promotion)",
+    );
+
+    const resetToStarter = [
+      event("campaign.opened", { starter: "s" }),
+      ...comp(1, "step", "s", "h1"),
+      event("harness.promoted", { harness: "h1", from: "s" }, 1600),
+      ...comp(2, "no-step", "h1", "s", confirmed),
+      ...comp(3, "step", "h1", "s"),
+      event("harness.promoted", { harness: "s", from: "h1" }, 3600),
+    ];
+    expect(ablationPause(resetToStarter)).toBeNull();
 
     const pausedWord = word(
       { word: PAUSE, why: "--ablation (4 comparisons, 0 promotions)", after: ABLATION_AFTER },

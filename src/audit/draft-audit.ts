@@ -125,8 +125,8 @@ function systemPromptOf(workspace: boolean, revision: boolean, objective: Contra
     "Probe partial or corrupted answers under `probes/` via `verify_dir` (cite `probe` on executable findings; omit `probe` on `coverage-defect`):",
     "- `check-defect`: a realistic, compliant solver output is refused or makes a check throw (cite `check`; no synthetic parser attacks).",
     "- `vacuous-pass`: a partial/shortcut answer breaks a published rule in `case/contract.json` (cite `rule`) or omits required deliverables and passes (skip prose styling or shortcuts sharply penalised by the objective).",
-    `- \`objective-defect\`: corrupting required fields, dropping stages, or gaming intervals stays within ${threshold} of or beats original (cite \`item\` on multi-item rubrics; inspect \`[ceiling:*]\` and \`[unchecked-file:*]\` notes, distinguishing systematic flaws from single-draw noise).`,
-    "- `coverage-defect`: a material public obligation has no check, code item, or judged criterion covering it, or a judged criterion grades length/headings/formatting proxies (cite `task`, optional judged `item`; omit `probe`).",
+    `- \`objective-defect\`: corrupting required fields, dropping stages, or gaming intervals stays within ${threshold} of or beats original (cite \`item\` on multi-item rubrics; inspect \`[ceiling:*]\`, \`[unchecked-file:*]\`, and \`[unchecked-values:*]\` notes, distinguishing systematic flaws from single-draw noise).`,
+    "- `coverage-defect`: a material public obligation or deliverable table/stage has no per-task check/hidden checkpoint, code item, or judged criterion covering it, or a judged criterion grades length/headings/formatting proxies (cite `task`, optional judged `item`; omit `probe`).",
     `- \`sound\`: ready to run. File \`defects\` only for real false rejections or material coverage/scoring holes; never demand code checks parse prose. Budget: ${String(turns)} turns, ${String(probes)} probes, ${String(seconds / 60)} min. End via \`record_draft_review\`.`,
   ].join("\n");
 }

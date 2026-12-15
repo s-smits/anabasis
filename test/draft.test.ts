@@ -845,6 +845,7 @@ describe.concurrent("staging and offline reading", () => {
       baseline: [2, 3, 4].map((base, task) => ({ task, answer: { answer: `0${String(base * 6)}` } })),
     };
     expect(draftFaults(rubricDraft)).toEqual([]);
+    expect(draftFaults({ ...rubricDraft, baseline: [] })[0]).toContain("supplies no baseline_controls entry");
     for (const [bad, fact] of [
       [{ ...rubricDraft, evaluator: SOUND.evaluator }, "export `scores`"],
       [
@@ -2033,11 +2034,16 @@ describe.concurrent("campaign draft lifecycle", () => {
         hidden: { expected: (i + 2) * 6 },
       })),
       accept: [0, 1, 2, 3].map((i) => ({ task: i, answer: { answer: String((i + 2) * 6) } })),
+      baseline: [{ task: 0, answer: { answer: "0012" } }],
       evaluator: [
         'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
         "export const scores = { acc: (req) => (req.artifact.answer === String(req.hidden.expected) ? 0.99 : 0.7) };",
       ].join("\n"),
     };
+    const { baseline: _omitted, ...withoutBaseline } = unitDraft;
+    expect(draftFaults(withoutBaseline).some((f) => f.includes("supplies no baseline_controls entry"))).toBe(
+      true,
+    );
     const softerEval: Draft = {
       ...unitDraft,
       evaluator: [
@@ -2197,7 +2203,7 @@ describe.concurrent("campaign draft lifecycle", () => {
         ...unitDraft,
         evaluator: [
           'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
-          "export const scores = { acc: (req) => (req.artifact.answer === String(req.hidden.expected) ? 0.9 : 0.95) };",
+          'export const scores = { acc: (req) => (req.artifact.answer === "0012" ? 0.5 : req.artifact.answer === String(req.hidden.expected) ? 0.9 : 0.95) };',
         ].join("\n"),
       };
       const monoSat = await request.reading(accept90, undefined);
@@ -2209,7 +2215,7 @@ describe.concurrent("campaign draft lifecycle", () => {
           ...accept90,
           evaluator: [
             'export const checks = { "check-product": (req) => req.artifact.answer === undefined || Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
-            "export const scores = { acc: (req) => (req.artifact.answer === String(req.hidden.expected) ? 0.9 : 0.95) };",
+            'export const scores = { acc: (req) => (req.artifact.answer === "0012" ? 0.5 : req.artifact.answer === String(req.hidden.expected) ? 0.9 : 0.95) };',
           ].join("\n"),
         },
         undefined,

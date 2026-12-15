@@ -196,5 +196,40 @@ describe("a value given from a file in the Examiner's home", () => {
     expect(reply).toContain("-001: held out.");
     expect(reply).toContain("-002: refused: it carries, whole, an answer that passed try_answer");
     expect(reply).toContain("-003: refused: it carries, whole, an answer that passed try_answer");
+
+    const partialMode = writing(
+      {
+        ...s.request,
+        contract: wsContract,
+        verify: async (_task, _answer, _signal, files) => {
+          const cohort = files?.find((f) => f.path === "cohort.csv")?.text ?? "";
+          const summary = files?.find((f) => f.path === "summary.csv")?.text ?? "";
+          const ok =
+            cohort.startsWith("id,arm,sbp\n") &&
+            cohort.includes("P1,active,") &&
+            summary.includes("primary,1.42,");
+          return ok ? { kind: "pass" as const } : { kind: "fail" as const, blocking: ["check-product"] };
+        },
+      },
+      undefined,
+    );
+    const partialTry = await invoke(toolOf(partialMode, "try_answer"), "t-cov", {
+      ...spelled(15),
+      files: [
+        { path: "cohort.csv", text: "id,arm,sbp\nP1,active,142.5\n" },
+        { path: "summary.csv", text: "model,estimate,p_val\nprimary,1.42,0.012\n" },
+        { path: "extra.csv", text: "k,v\na,b\n" },
+      ],
+    });
+    const tryText = JSON.stringify(partialTry);
+    expect(tryText).toContain("files [extra.csv]");
+    expect(tryText).toContain("values [cohort.csv, summary.csv]");
+
+    const soleIgnored = await invoke(toolOf(mode, "try_answer"), "t-sole", {
+      ...spelled(16),
+      files: [{ path: "report.md", text: "Findings, by region\n42 patients\n" }],
+    });
+    expect(JSON.stringify(soleIgnored)).toContain("files [report.md]");
+    expect(JSON.stringify(soleIgnored)).not.toContain("values [report.md]");
   });
 });

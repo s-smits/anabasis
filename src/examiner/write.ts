@@ -3,8 +3,11 @@ import { Type } from "typebox";
 import { fixedIn } from "../campaign/comparison.ts";
 import { openingOf } from "../campaign/opening.ts";
 import { comparisonsOf } from "../campaign/state.ts";
+import { blindDeliverables, deliverableProbes } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
+import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { deliverableAnomalies } from "../kernel/extract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { activePromotionAt, lastReports, poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
 import { EXAMINE_BATCH } from "../kernel/size.ts";
@@ -207,10 +210,7 @@ async function admitDraft(desk: Desk, instance: Task, signal: AbortSignal): Prom
 }
 
 const supplied = (desk: Desk): boolean => desk.held.length >= desk.request.wanted + desk.replaced;
-
-function spent(desk: Desk): boolean {
-  return desk.proposed >= desk.request.limits.puts;
-}
+const spent = (desk: Desk): boolean => desk.proposed >= desk.request.limits.puts;
 
 function proposeTool(desk: Desk): AgentTool {
   const taken = (instance: Omit<Task, "taskId">, stop: AbortSignal): string | Task => {
@@ -347,6 +347,8 @@ function retireTool(desk: Desk): AgentTool {
 }
 
 const PLANTED_TEXT_MIN_BYTES = 64;
+const MAX_TRY_PROBES = 12;
+const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
 function isBetterMeasure(
   direction: "lower" | "higher" | undefined,
@@ -377,13 +379,10 @@ function recordPassedTry(given: {
     desk.planted.add(hashJsonValue(answer));
   } else {
     for (const file of files ?? []) {
-      if (file.text !== undefined) {
-        if (Buffer.byteLength(file.text) >= PLANTED_TEXT_MIN_BYTES) {
-          desk.planted.add(hashJsonValue(file.text));
-        }
-      } else if (Buffer.from(file.base64, "base64").length >= PLANTED_TEXT_MIN_BYTES) {
-        desk.planted.add(hashJsonValue(file.base64));
-      }
+      const payload = file.text ?? file.base64;
+      const bytes =
+        file.text !== undefined ? Buffer.byteLength(file.text) : Buffer.from(file.base64, "base64").length;
+      if (bytes >= PLANTED_TEXT_MIN_BYTES) desk.planted.add(hashJsonValue(payload));
     }
   }
   const version = taskVersion(desk.request.pack(instance));
@@ -453,8 +452,46 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
           context.abortSignal === undefined ? desk.stop : AbortSignal.any([desk.stop, context.abortSignal]);
         const verdict = await desk.within(() => verify(instance, answer, verifySignal, files));
         desk.checked.set(content, instance);
+        let coverageNote = "";
         if (verdict.kind === "pass") {
           recordPassedTry({ desk, events, instance, content, verdict, answer, files });
+          if (refused === null && (files?.length ?? 0) > 0 && !verifySignal.aborted) {
+            const notes = await desk.within(async () => {
+              const anomalies = (files ?? []).flatMap((f) => {
+                const issues = deliverableAnomalies(f);
+                return issues.length === 0 ? [] : [`${f.path} (${issues.join(", ")})`];
+              });
+              const probes = deliverableProbes(
+                files ?? [],
+                isWorkspaceContract(contract),
+                answer,
+                true,
+              ).slice(0, MAX_TRY_PROBES);
+              const probed =
+                probes.length === 0
+                  ? []
+                  : await pooled(probes, 4, async (p) => ({
+                      unchecked: p.unchecked,
+                      verdict: verifySignal.aborted
+                        ? ({ kind: "non-result", reason: "aborted" } as const)
+                        : await verify(instance, p.answer ?? answer, verifySignal, p.files),
+                    }));
+              const blind = blindDeliverables(contract.objective, verdict, probed);
+              const parts = [
+                ...(blind.files.length === 0 ? [] : [`files [${blind.files.join(", ")}]`]),
+                ...(blind.values.length === 0 ? [] : [`values [${blind.values.join(", ")}]`]),
+              ];
+              return [
+                ...(anomalies.length === 0 ? [] : [`Deliverable anomalies: ${anomalies.join("; ")}.`]),
+                ...(parts.length === 0
+                  ? []
+                  : [
+                      `Unchecked by evaluator (passed within ${FLOOR} when omitted or perturbed): ${parts.join("; ")}. Add per-task hidden checkpoints for computable outputs, or confirm judged criteria cover them.`,
+                    ]),
+              ];
+            });
+            if (notes.length > 0) coverageNote = `\n${notes.join("\n")}`;
+          }
         }
         const { objective } = measureOf(contract, verdict);
         const itemScores = formatScores(scoresOf(verdict) ?? {}, (id, value) => `${id}=${measured(value)}`);
@@ -462,7 +499,9 @@ function tryTool(desk: Desk, verify: Verifier): AgentTool {
           isRecord(objective) && isNumber(objective.measure)
             ? ` By the objective it measures ${measured(objective.measure)}${itemScores === "" ? "" : ` (${itemScores})`}.`
             : "";
-        return text(`${admission}${tried(verdict)}${measure}\nInstance reference: ${content}.`);
+        return text(
+          `${admission}${tried(verdict)}${measure}${coverageNote}\nInstance reference: ${content}.`,
+        );
       },
     }),
   );

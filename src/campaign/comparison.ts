@@ -218,10 +218,7 @@ function referenceInformativeCount(
     ({ under }) => under.task,
   );
   const verdicts = fixed.objective === undefined ? null : verdictsOf(events);
-  const pairByTask =
-    fixed.judge !== undefined && fixed.objective === undefined
-      ? new Map(pairs.map((pair) => [pair.task, pair]))
-      : null;
+  const pairByTask = fixed.judge !== undefined ? new Map(pairs.map((pair) => [pair.task, pair])) : null;
   let count = 0;
   for (const task of live) {
     if (ownAside.has(task)) continue;
@@ -236,14 +233,15 @@ function referenceInformativeCount(
             return checker?.kind === "pass" ? (checker.objective ?? null) : null;
           });
     const existing = pairByTask?.get(task);
+    const keepJudge = existing !== undefined && (fixed.objective === undefined || needsTieBreak(existing));
     const pair: Paired = {
       task,
       old: oldValid,
-      fresh: existing?.fresh ?? [],
-      ...(existing?.judged === undefined ? {} : { judged: existing.judged }),
+      fresh: keepJudge ? existing.fresh : [],
+      ...(keepJudge && existing.judged !== undefined ? { judged: existing.judged } : {}),
       ...(fixed.objective === undefined || oldMeasures === null
         ? {}
-        : { objective: { ...fixed.objective, old: oldMeasures, fresh: [] } }),
+        : { objective: { ...fixed.objective, old: oldMeasures, fresh: keepJudge ? oldMeasures : [] } }),
     };
     if (informative(pair, "old", pool.referenceFeasible, pool.bests)) count += 1;
   }

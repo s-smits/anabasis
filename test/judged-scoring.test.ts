@@ -198,12 +198,20 @@ describe("judged points", () => {
     ).toBe(false);
     expect(
       informative(
-        tbPair([true], [true], [0.8], [0.8], [vote(1, 1)]),
+        tbPair([true], [true], [0.8], [0.8], [vote(0, 0)]),
         "old",
         new Set(),
         new Map([["t-tb", 0.8]]),
       ),
     ).toBe(false);
+    expect(
+      informative(
+        tbPair([true], [true], [0.8], [0.8], [vote(1, 1)]),
+        "old",
+        new Set(),
+        new Map([["t-tb", 0.8]]),
+      ),
+    ).toBe(true);
     expect(isReferenceSaturated(tbPair([true], [true], [0.8], [0.8], []), 0.8)).toBe(true);
     expect(isReferenceSaturated(tbPair([true], [true], [0.8], [0.8], [vote(1, 1)]), 0.8)).toBe(true);
     expect(

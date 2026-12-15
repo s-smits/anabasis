@@ -336,6 +336,13 @@ export function informative(
   const valid = validCount(pair[side]);
   if (valid === 0) return knownValidAnswers.has(pair.task);
   if (valid < pair[side].length || needsJudgeVotes(pair)) return true;
+  if (
+    needsTieBreak(pair) &&
+    pair.judged !== undefined &&
+    !isZeroGain(judgedGainTotal(pair, pair.judged.weights, pair.judged.votes))
+  ) {
+    return true;
+  }
   const rule = pair.objective;
   if (rule === undefined) return false;
   const best = bests.get(pair.task);

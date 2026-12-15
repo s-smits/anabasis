@@ -1661,5 +1661,64 @@ describe("seeded property invariants", () => {
       ],
     });
     expect(bothChecked.notes.some((note) => note.startsWith("[unchecked-file:"))).toBe(false);
+
+    const cohortCsv: AnswerFile = {
+      path: "analysis/cohort.csv",
+      text: "id,val,flag\n101,42.5,yes\n102,38.0,no\n",
+      base64: Buffer.from("id,val,flag\n101,42.5,yes\n102,38.0,no\n").toString("base64"),
+    };
+    const summaryCsv: AnswerFile = {
+      path: "summary.csv",
+      text: "model,estimate,notes\nprimary,1.42,clean fit\n",
+      base64: Buffer.from("model,estimate,notes\nprimary,1.42,clean fit\n").toString("base64"),
+    };
+    const memoMd: AnswerFile = {
+      path: "report.md",
+      text: "Findings, by region\nWe observed 42 patients across 3 sites.\n",
+      base64: Buffer.from("Findings, by region\nWe observed 42 patients across 3 sites.\n").toString(
+        "base64",
+      ),
+    };
+    const schemaOnlyCohort = await readChecker({
+      brief: wsBrief,
+      contract: wsContract,
+      verify: async (_task, _answer, _signal, files) => {
+        const cohort = files?.find((f) => f.path === "analysis/cohort.csv")?.text ?? "";
+        const summary = files?.find((f) => f.path === "summary.csv")?.text ?? "";
+        const memo = files?.find((f) => f.path === "report.md")?.text ?? "";
+        const cohortOk =
+          cohort.startsWith("id,val,flag\n101,") && cohort.includes(",yes\n102,") && cohort.endsWith(",no\n");
+        const summaryOk = summary.startsWith("model,estimate,notes\nprimary,1.42,");
+        return cohortOk && summaryOk && memo.length > 0
+          ? { kind: "pass" }
+          : { kind: "fail", blocking: ["ok"] };
+      },
+      tasks: wsTasks.slice(0, 2),
+      found: () => true,
+      width: 2,
+      controls: [
+        {
+          taskId: "f1-1",
+          answer: { files: ["analysis/cohort.csv", "report.md", "summary.csv"] },
+          files: [cohortCsv, summaryCsv, memoMd],
+          refusedBy: null,
+        },
+        {
+          taskId: "f2-1",
+          answer: { files: ["analysis/cohort.csv", "report.md", "summary.csv"] },
+          files: [cohortCsv, summaryCsv, memoMd],
+          refusedBy: null,
+        },
+        { taskId: "f1-1", answer: { files: [] }, files: [], refusedBy: "ok" },
+      ],
+    });
+    expect(schemaOnlyCohort.notes.some((n) => n.startsWith("[unchecked-file:"))).toBe(false);
+    expect(schemaOnlyCohort.notes).toContainEqual(
+      matching(/^\[unchecked-values:f1-1:analysis\/cohort\.csv\] Perturbing data values/u),
+    );
+    expect(schemaOnlyCohort.notes.some((n) => n.startsWith("[unchecked-values:f1-1:summary.csv]"))).toBe(
+      false,
+    );
+    expect(schemaOnlyCohort.notes.some((n) => n.startsWith("[unchecked-values:f1-1:report.md]"))).toBe(false);
   });
 });

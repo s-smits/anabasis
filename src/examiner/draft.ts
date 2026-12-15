@@ -109,24 +109,19 @@ const TASK_FIELDS = {
   public_input: Type.Unknown(),
   hidden: Type.Unknown({ description: "Null when the task has none." }),
 };
+const TOOLS_DESCRIPTION =
+  "Host or `.toolchain/` binaries invoked on `PATH`, via `runtime.tools.run`, or `Bun.spawnSync`.";
 const CHECK_ITEM_SCHEMA = Type.Object({
   id: Type.String({ pattern: "^check-[a-z0-9-]+$" }),
   rule: Type.String({ description: "Primary rule id enforced." }),
   rules: Type.Optional(
-    Type.Array(Type.String({ minLength: 1 }), {
-      description: "Additional rule ids enforced by this check.",
-    }),
+    Type.Array(Type.String({ minLength: 1 }), { description: "Extra rule ids enforced." }),
   ),
   assertion: Type.String({
     minLength: 1,
     description: "Property verified, in a sentence a solver may read.",
   }),
-  tools: Type.Optional(
-    Type.Array(Type.String({ minLength: 1 }), {
-      description:
-        "Host or `.toolchain/` binaries invoked on `PATH` (e.g. Python `subprocess`), via `runtime.tools.run`, or `Bun.spawnSync`.",
-    }),
-  ),
+  tools: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { description: TOOLS_DESCRIPTION })),
 });
 const EVALUATOR_SCHEMA = Type.Union([
   Type.String({ minLength: 1, description: "Evaluator source (Python or TypeScript)." }),
@@ -169,12 +164,7 @@ const OBJECTIVE_FIELDS = {
   direction: Type.Optional(
     Type.Union([Type.Literal("lower"), Type.Literal("higher")], { description: "Better direction." }),
   ),
-  tools: Type.Optional(
-    Type.Array(Type.String({ minLength: 1 }), {
-      description:
-        "Host or `.toolchain/` binaries `objective`/`scores` invokes on `PATH` (e.g. Python `subprocess`), via `runtime.tools.run`, or `Bun.spawnSync`.",
-    }),
-  ),
+  tools: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { description: TOOLS_DESCRIPTION })),
 };
 const DRAFT_COMMON = {
   domain: Type.String({ minLength: 1, description: "Domain name." }),
@@ -201,7 +191,7 @@ const DRAFT_COMMON = {
   answer_format: Type.Optional(
     Type.Unknown({
       description:
-        "Optional JSON Schema of type object for `answer.json`. Omit for plain workspace mode (recommended: solvers write real files directly in `$HOME` without `answer.json`).",
+        "Optional `answer.json` object schema; omit for plain workspace mode (solvers write files in `./` without `answer.json`).",
     }),
   ),
   evaluator_language: Type.Optional(
@@ -215,7 +205,7 @@ const DRAFT_COMMON = {
   baseline_controls: Type.Optional(
     Type.Array(Type.Object(CONTROL), {
       description:
-        "Optional valid naive/baseline answers (same task index as an example) that pass checks while scoring below the accept control.",
+        "Valid naive/partial answers (required when objective declares code items; same task index as an example) passing checks below accept_controls.",
     }),
   ),
   reject_controls: Type.Array(
@@ -253,24 +243,23 @@ const systemPromptOf = (lane: RubricLane): string =>
     "You are the Examiner. Draft the campaign's exam from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
     `## Workspace & Contract
 - ${TASK}
-- Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` alongside real input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`{"from_file": "<relative path>"}\`). Solvers work in \`./\` and call \`submit\`—avoid campaign-only JSON wrapper schemas unless the domain genuinely requires a single JSON payload. Let each task family declare domain-natural deliverable filenames, subdirectories, and formats in \`INSTRUCTION.md\` (with expected paths/targets in \`hidden\`) rather than locking every task into one artificial campaign-wide output filename template.
-- Reserve binary \`checks\` and \`code\` rubric items for **computable truth**: real OSS engines (compilers, simulators, solvers), unit tests, physical/conservation laws, and numerical checks on machine-readable outputs (CSV/TSV/SQLite/JSON/reopened evaluated spreadsheets). Parse deliverables via standard libraries (\`openpyxl\`, \`csv\`, \`sqlite3\`, \`pandas\`, domain engines), locating tables by header/name and tolerating valid formatting, styled blank cells, rounding, SQLite WAL, and extra helper files unless forbidden. Never regex-parse or Markdown-AST-grade prose reports (\`report.md\`, headings, styling, word counts) as a surrogate judge; state required outcomes in the public task, shared professional defaults in \`conventions\`, and task-specific reference facts in \`hidden\`.
-- Cite standards without restating their procedures. Draft a broad \`scope\` covering every regime without listing planted faults or recipes. ${ISOLATION_RULE} ${FAIR}`,
+- Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<relative path>"}\`). Solvers work in \`./\` and call \`submit\`; keep \`rules\` open across the domain's native deliverable formats (multi-sheet \`.xlsx\` workbooks, \`.sqlite\`, \`.ipynb\`, \`.csv\`, figures, and \`.docx\`/\`.pdf\`/\`.md\` documents) rather than narrowing the frozen contract to CSV-only or one campaign-wide filename template.
+- Reserve binary \`checks\` and \`code\` rubric items for **computable truth**: real OSS engines, unit tests, conservation laws, formula evaluation, and numerical checks on machine-readable outputs (evaluated \`.xlsx\` workbooks via stdlib \`zipfile\`/\`xml\`, \`.sqlite\` via \`sqlite3\`, \`.ipynb\`/\`.json\`, CSV/TSV, image/PDF headers), while the Judge reads extracted sheets, documents, \`view_image\` figures, and \`hidden\` references. Structure \`evaluator.py\` as a **frozen interpreter over per-task \`request["hidden"]\` checkpoints** so each task grades all of its own required deliverables, stage tables, fields, invariants, and smooth tolerances rather than 1–2 global fields. Locate tables by header/name, tolerate benign formatting/rounding/SQLite WAL/helper files, and never regex-grade prose (\`report.md\`, headings, word counts); keep required outcomes in the public task, shared defaults in \`conventions\`, and task-specific verification facts in \`hidden\`.
+- Cite standards without restating procedures. Draft a broad \`scope\` without listing planted faults or recipes. ${ISOLATION_RULE} ${FAIR}`,
     `## Validity vs. Smooth Objective
-- Comparisons score held-out tasks afresh: validity first, then deterministic objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives); where a judged criterion accompanies \`code\` items it resolves remaining ties, and qualitative-only objectives use the Judge directly. Final ties leave the test.
-- Keep public \`rules\` and binary \`checks\` on pass/fail structural and domain-invariant validity (put ranking, optimisation, graded accuracy, method fidelity, and diagnostics in \`objective\` / smooth \`[0, 1]\` \`code\` rubric items, never in \`rules\` or tight binary cutoffs that saturate smooth items at \`1.0\`).
-- Calibrate smooth \`code\` items so naive/default pipelines land well below ceiling while specialist methods climb cleanly. For probabilistic objectives, preserve the scoring rule's incentives through normalisation and aggregation; verify that plausible miscalibration loses across independently generated samples. Honour any operator-stated formula and penalise degenerate or hedged answers without vacuous \`1.0\` on empty hidden lists.
-- ${ORACLE_GROUNDING} Map averaged or expected excess proper losses linearly (clipped affine, never clipping per-draw before averaging, wrapping a single-draw proper loss in \`1 / (1 + r)\` or \`exp(-c * r)\`, or adding wide flat-top tolerance deadbands that clamp distinct approximations to \`1.0\`), and verify in \`bash\` that distinct valid specialist methods stay near \`1.0\` while naive or miscalibrated answers drop cleanly. Never solve a task with a stronger model.
+- Comparisons score held-out tasks afresh: validity first, then deterministic objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives); any accompanying judged criterion resolves remaining ties, and qualitative-only objectives use the Judge directly.
+- Keep public \`rules\` and binary \`checks\` on pass/fail structural validity; put graded accuracy, method fidelity, ranking, and diagnostics in smooth \`[0, 1]\` \`code\` items without tight binary cutoffs.
+- Calibrate smooth \`code\` items so naive pipelines land well below ceiling while specialist methods climb cleanly; preserve proper-scoring incentives, honour operator formulas, and penalise degenerate or hedged answers without vacuous \`1.0\` on empty hidden lists.
+- ${ORACLE_GROUNDING} Map averaged excess losses linearly (clipped affine—never per-draw clipping, \`1 / (1 + r)\`, \`exp(-c * r)\`, or wide flat-top tolerance deadbands that clamp distinct approximations to \`1.0\`). Never solve a task with a stronger model.
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program (Offline Sandbox)
-- Prefer native **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`). Define \`CHECKS = {id: fn(request, runtime)}\` or \`def check(check_id, request, runtime)\` returning \`bool\` or \`{"pass": bool, "detail": str}\`, plus \`SCORES = {id: fn(request, runtime)}\` or \`def score(item_id, request, runtime)\` returning a float in \`[0, 1]\` (or \`def objective(request, runtime)\` for a scalar objective). TypeScript (\`evaluator_language: "typescript"\`) remains supported.
-- Canonical \`request\` layout: \`request["dir"]\` is always a read-only directory containing \`input.json\`, \`answer.json\`, \`hidden.json\`, raw input bytes under \`workspace/<path>\` (from \`public_input.files\`), and raw submitted deliverable bytes under \`deliverables/<path>\` (in both plain-workspace and \`answer_format\` modes). Resolve each expected deliverable at its exact path under \`deliverables/<path>\` first (falling back to nested copies only when the contract permits arbitrary subdirectories, never letting scratch or backup copies shadow root deliverables). \`request["files"]\` (when present) is always a list of \`{"path": str, "base64": str, "bytes": int, ...}\` (with \`"text": str\` for UTF-8 files).
-- Install real OSS domain engines into relocatable \`.toolchain/bin/<engine>\` (via prebuilt wheels/\`uv\`/binaries using \`$(dirname "$0")\`, never hardcoded home paths) instead of hand-rolling approximate solvers or parsers; invoke them on \`PATH\` (e.g. via Python \`subprocess\`) or via \`runtime.tools.run\` and declare every executable in \`check.tools\` / \`objective.tools\`.
-- Keep the evaluator lean, deterministic, and well under ${String(PER_CHECK_MS / 60_000)} min. Throw on computation errors; use small float epsilon (\`1e-9\`) and verify properties rather than matching one fixed answer. Test against realistic alternative valid outputs and naive baselines in \`bash\` before calling \`draft_exam\`.`,
+- Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`) defining \`CHECKS\`/\`check\` (\`bool\` or \`{"pass": bool, "detail": str}\`) and \`SCORES\`/\`score\` in \`[0, 1]\` (or \`objective\` for scalar); TypeScript remains supported.
+- \`request["dir"]\` is read-only with \`input.json\`, \`answer.json\`, \`hidden.json\`, \`workspace/<path>\`, and \`deliverables/<path>\` (\`request["files"]\` holds \`{"path", "base64", "bytes", "text"?}\`). Resolve deliverables at \`deliverables/<path>\` first so nested scratch files never shadow root outputs.
+- Install OSS domain engines into relocatable \`.toolchain/bin/<engine>\` (\`$(dirname "$0")\`), invoke on \`PATH\` or via \`runtime.tools.run\`, and declare them in \`check.tools\` / \`objective.tools\`. Keep execution deterministic under ${String(PER_CHECK_MS / 60_000)} min (\`1e-9\` float epsilon) and test specialist vs naive baselines in \`bash\` before \`draft_exam\`.`,
     `## Examples, Controls & Acceptance
-- Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, and >= 1 \`reject_controls\` entry per check catching subtle domain flaws (optional \`baseline_controls\` are also verified if supplied).
-- Acceptance rules verified by \`draft_exam\`: determinism and expected verdicts; check/objective/tool coverage; empty-workspace rejection; task-swap binding; hidden-value sensitivity; deliverable integrity; smooth rubric response; and—on code objectives—unaided \`baseStarter\` headroom calibration on up to 3 example tasks (returning score-only feedback if \`baseStarter\` already matches or saturates most examples) before Draft Auditor review. \`draft_exam\` returns actionable faults (which block freezing) and notes (forwarded to the Draft Auditor).`,
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, >= 1 valid lower-scoring \`baseline_controls\` entry whenever \`objective\` declares \`code\` items, and >= 1 \`reject_controls\` entry per check.
+- \`draft_exam\` verifies determinism, check/objective/tool coverage, empty-workspace rejection, task-swap & hidden sensitivity, sampled deliverable/value perturbations, smooth rubric separation, and \`baseStarter\` headroom calibration before Draft Auditor review. \`draft_exam\` returns actionable faults (which block freezing) and notes (forwarded to the Draft Auditor).`,
   ].join("\n\n");
 
 const NAMING = [
@@ -354,6 +343,11 @@ function controlFaults(draft: Draft): string[] {
         ? []
         : [`a reject control names ${check}, and the draft holds no such check`],
     ),
+    ...((codeObjective(draft.objective)?.items?.length ?? 0) > 0 && (draft.baseline?.length ?? 0) === 0
+      ? [
+          "the draft declares code rubric items and supplies no baseline_controls entry: supply at least one valid naive or partial answer that passes checks and scores below accept_controls",
+        ]
+      : []),
   ];
 }
 

@@ -56,20 +56,25 @@ const cost = (data: JsonObject) =>
 
 export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)): string {
   const settled = asRecord(data.settled);
+  const scored = asRecord(data.scored);
+  const tally =
+    scored !== null && isNumber(scored.wins) && isNumber(scored.losses) && isNumber(scored.ties)
+      ? ` ${String(scored.wins)}-${String(scored.losses)}-${String(scored.ties)}`
+      : "";
   const aside = sized(data.aside);
   const level = isNumber(data.level) ? data.level : 0.02;
   let head: string;
   if (settled !== null) {
-    head = `◆ manually adjudicated as ${word(data.reading)}: ${word(settled.labelled)} labelled, ${word(settled.defects)} check defects`;
+    head = `◆ manually adjudicated as ${word(data.reading)}${tally}: ${word(settled.labelled)} labelled, ${word(settled.defects)} check defects`;
   } else if (data.capped === true) {
-    head = `⚠ reported ${word(data.reading)}: budget cap cut ${asRecord(data.scored) === null ? "comparison short" : "starter solves short (test retained)"}`;
+    head = `⚠ reported ${word(data.reading)}${tally}: budget cap cut ${scored === null ? "comparison short" : "starter solves short (test retained)"}`;
   } else if (aside > 0) {
     const counted = asRecord(data.counted);
     const flips =
       data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level, method);
-    head = `⚠ reported ${word(data.reading)} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
+    head = `⚠ reported ${word(data.reading)}${tally} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
   } else {
-    head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}`;
+    head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}${tally}`;
   }
   const informative = asRecord(asRecord(data.valid)?.informative)?.old;
   const floor = comparisonFloor(level);
@@ -103,6 +108,29 @@ function startLine(data: JsonObject): string {
   return `${minSignificantTallies(tasks, data.level).length === 0 ? "⚠" : "·"} ${terms.join(", ")}: ${sizeLines(tasks, data.level)[0] ?? ""}`;
 }
 
+function draftCallLine(data: JsonObject): string | null {
+  if (
+    data.tool !== "draft_exam" ||
+    !isString(data.text) ||
+    !data.text.startsWith("The draft does not stand.")
+  ) {
+    return null;
+  }
+  const session = word(data.session);
+  const headroom =
+    /\[headroom\] Unaided baseStarter already matched or saturated accept controls on (\d+\/\d+)/u.exec(
+      data.text,
+    );
+  if (headroom !== null) {
+    return `⚠ draft ${session} headroom blocked (${headroom[1] ?? "?"} saturated)`;
+  }
+  const first = data.text
+    .split("\n")
+    .find((line) => line.startsWith("- "))
+    ?.slice(2);
+  return `⚠ draft ${session} refused: ${short(first ?? data.text)}`;
+}
+
 export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => string | null>> = {
   "exam.drafted": (d) => {
     const draft = asRecord(d.draft);
@@ -117,6 +145,7 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   "contract.frozen": (d) =>
     `${isNumber(d.faults) && d.faults > 0 ? `⚠ contract frozen despite ${plural(d.faults, "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,
   "draft.started": (d) => `· draft ${word(d.session)} started on ${word(d.model)}`,
+  "draft.call": draftCallLine,
   "draft.finished": (d) => `◆ draft ${word(d.session)} ended (${word(d.ended)})${cost(d)}`,
   "build.started": (d) => `· build ${word(d.session)} started on ${word(d.model)}`,
   "exam.started": (d) => `· exam ${word(d.session)} started on ${word(d.model)}`,
@@ -132,6 +161,8 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   },
   "harness.version": (d) =>
     `· harness ${word(d.version).slice(0, DIGEST_CHARS)}${short(d.note) === "" ? "" : `: ${short(d.note)}`}`,
+  "harness.reverted": (d) =>
+    `⚠ harness reverted to ${word(d.harness).slice(0, DIGEST_CHARS)} (from ${word(d.from).slice(0, DIGEST_CHARS)})`,
   "solve.finished": (d) => {
     const ending = asRecord(d.ending);
     return ending?.outcome === "non-result" && ending.cancelledBy !== "admission"
@@ -148,8 +179,10 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
     d.ruling === "check-defect" || d.ruling === "unclear"
       ? `⚠ Referee ruled ${word(d.ruling)} on ${word(d.task)}: ${short(d.reason)}`
       : `· Referee on ${word(d.task)}: ${short(d.reason)}`,
+  "referee.refused": (d) => `⚠ Referee refused on ${word(d.task)}: ${short(d.reason)}`,
   "referee.draft": (d) =>
     `${d.verdict === "sound" ? "◆" : "⚠"} Referee audited draft ${word(d.session)} (${word(d.verdict)}): ${short(d.summary)}`,
+  "referee.draft.refused": (d) => `⚠ Referee draft audit refused on ${word(d.session)}: ${short(d.reason)}`,
   "comparison.started": startLine,
   [REPORTED]: reportLine,
 };

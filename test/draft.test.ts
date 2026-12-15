@@ -2083,19 +2083,29 @@ describe.concurrent("campaign draft lifecycle", () => {
     });
     expect(pickedFamilies).toEqual([["fam-0", "fam-1", "fam-2"]]);
 
-    const capName = `${STEM}-headroom-cap-and-modes`;
+    const capName = `${STEM}-headroom-fail-closed`;
     opened(capName, false, REVIEWER);
-    let capAudits = 0;
+    let [capCal, capAudits] = [0, 0];
     const capSession: Session<"draft"> = async (request) => {
       const r1 = await request.reading(unitDraft, undefined);
       const r2 = await request.reading(unitDraft, undefined);
       const r3 = await request.reading(unitDraft, undefined);
       expect(r1.faults[0]).toContain("Unaided baseStarter");
       expect(r2.faults[0]).toContain("Unaided baseStarter");
-      expect(r3.faults).toEqual([]);
-      expect(r3.notes.some((n) => n.includes("after 2 redrafts"))).toBe(true);
+      expect(r3.faults[0]).toContain("Unaided baseStarter");
+      expect(r3.faults[0]).toContain("flat-top tolerance deadbands");
+      expect(capAudits).toBe(0);
+      const r4 = await request.reading(
+        {
+          ...unitDraft,
+          checks: unitDraft.checks.map((c) => ({ ...c, assertion: "answer equals base * 6" })),
+        },
+        undefined,
+      );
+      expect(r4.faults).toEqual([]);
+      expect(r4.notes.some((n) => n.includes("3/3 open"))).toBe(true);
       expect(capAudits).toBe(1);
-      return { ended: "stands", puts: 3, held: [], refused: [] };
+      return { ended: "stands", puts: 4, held: [], refused: [] };
     };
     await runDraft({
       name: capName,
@@ -2107,12 +2117,15 @@ describe.concurrent("campaign draft lifecycle", () => {
         capAudits += 1;
         return SOUND_AUDIT;
       },
-      calibrate: async (seen) =>
-        seen.tasks.map((task) => ({
+      calibrate: async (seen) => {
+        capCal += 1;
+        const score = capCal === 1 ? 0.98 : 0.72;
+        return seen.tasks.map((task) => ({
           taskId: task.taskId,
           outcome: "pass" as const,
-          verdict: { kind: "pass" as const, objective: 0.98, scores: { acc: 0.98 } },
-        })),
+          verdict: { kind: "pass" as const, objective: score, scores: { acc: score } },
+        }));
+      },
     });
 
     const openName = `${STEM}-headroom-truss-and-nonresult`;

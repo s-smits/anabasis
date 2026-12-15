@@ -67,7 +67,6 @@ const MAX_AUDITS = 3;
 const CALIBRATE_TASKS = 3;
 const CALIBRATE_WALL_SECONDS = 900;
 const HEADROOM_GAP = 0.03;
-const MAX_HEADROOM_RETRIES = 2;
 
 const OPTIONS = {
   name: { type: "string" },
@@ -472,7 +471,6 @@ function formatCalibrationItems(base: VerifyResult, accept: VerifyResult): strin
 }
 
 function headroomGate(calibrator: DraftCalibrator | null) {
-  let retries = 0;
   return async (
     seen: DraftSeen,
     signal?: AbortSignal,
@@ -538,20 +536,11 @@ function headroomGate(calibrator: DraftCalibrator | null) {
     const satCount = rows.filter((row) => row.saturated).length;
     const summary = rows.map((row) => `  - ${row.line}`).join("\n");
     if (satCount > rows.length / 2) {
-      if (retries < MAX_HEADROOM_RETRIES) {
-        retries += 1;
-        return {
-          faults: [
-            `[headroom] Unaided baseStarter already matched or saturated accept controls on ${String(satCount)}/${String(rows.length)} calibrated draft tasks (threshold ${String(HEADROOM_GAP * 100)}% gap or >= ${String(1 - HEADROOM_GAP)} on [0, 1]):\n${summary}\nFix: deepen structural task difficulty or scoring discrimination so unaided baseStarter leaves real headroom (keep checks on genuine validity, not brittle format traps).`,
-          ],
-          notes: [],
-        };
-      }
       return {
-        faults: [],
-        notes: [
-          `[headroom] Saturated on ${String(satCount)}/${String(rows.length)} calibrated tasks after ${String(retries)} redrafts (proceeding to audit):\n${summary}`,
+        faults: [
+          `[headroom] Unaided baseStarter already matched or saturated accept controls on ${String(satCount)}/${String(rows.length)} calibrated draft tasks (threshold ${String(HEADROOM_GAP * 100)}% gap or >= ${String(1 - HEADROOM_GAP)} on [0, 1]):\n${summary}\nFix: deepen structural task difficulty and remove flat-top tolerance deadbands or coarse scoring plateaus so unaided baseStarter lands clearly below 1.0 and leaves real headroom (keep checks on genuine validity, not brittle format traps).`,
         ],
+        notes: [],
       };
     }
     return {

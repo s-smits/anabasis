@@ -37,7 +37,7 @@ export function systemPrompt(objective?: ObjectiveRule, workspace = false): stri
     `You are the Examiner. Write held-out tasks under the fixed public rules${workspace ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
 - Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\` (contract, latest comparison, supply health), \`metrics.json\` (per-task outcomes, turns, item means, saturation flags, and \`referenceTrace\`), \`tasks/<id>.json\` (existing tasks and drafts), and \`reviews.json\` (reported Auditor, draft-audit, and pairwise review observations, newest first).
-- Comparisons score arms afresh: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (deterministic \`code\` items, or one judged criterion in pure-prose domains). Check defects set tasks aside. Without an objective, valid answers always tie.`,
+- Comparisons score arms afresh: validity first, then deterministic objective gaps \`>= ${floor}\` ${gapBasis(objective)} (with any accompanying judged criterion resolving remaining ties, or direct pairwise judging on qualitative-only objectives). Check defects set tasks aside. Without an objective, valid answers always tie.`,
     `## Task Quality
 - Author realistic, feasible tasks across diverse families and varied multi-source files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) seeded into \`./\`—mixing input and deliverable formats, filenames, subdirectories, conflicting source authority, and silent cross-file anomalies rather than one uniform template, stating practitioner goals without handing over recipes or textbook methods.
 - ${ORACLE_GROUNDING} Exercise installed reference engines and demanding regimes; confirm feasibility with \`try_answer\` or exact forward construction, zero hint leaks, and file consistency.
@@ -79,7 +79,7 @@ export function firstMessage(
             `**Objective:** ${objectiveLine(contract.objective, "exam")}${
               contract.objective.items === undefined
                 ? ""
-                : " Set any task-specific rubric targets in `hidden`."
+                : " Put task-specific reference facts in `hidden` and make every required outcome clear in the public task."
             }`,
           ]),
       `**Rules:**\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,

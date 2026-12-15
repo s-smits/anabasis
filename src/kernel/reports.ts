@@ -218,7 +218,16 @@ export function pairsReported(
   };
   if (aaOnly || halved) {
     const harness = sides === "fresh" ? fresh : old;
-    return splitMirroredAA(source, versions, { ...shared, harness }, halved ? solves / 2 : solves).pairs;
+    const first = eventsOf(events, REPORTED).find(({ event }) => event.data.session === session)?.event.data
+      .versions;
+    const prior = !aaOnly && Array.isArray(first) ? first.filter(isString) : [];
+    const kept = new Set(versions);
+    return splitMirroredAA(
+      source,
+      [...new Set([...prior, ...versions])],
+      { ...shared, harness },
+      halved ? solves / 2 : solves,
+    ).pairs.filter(({ task }) => kept.has(task));
   }
   return pairArms(source, versions, { ...shared, old, fresh }, solves).pairs;
 }

@@ -333,7 +333,7 @@ function hasFile(answered: Pick<LoggedVerdict, "files">, rows: readonly ProbeRow
       ({ path, entries }) =>
         field === `${FILE}${path}` ||
         (entries?.some((entry) => field === `${FILE}${path}/${entry.path}`) ?? false),
-    ) || rows.some((row) => row.texts.some(({ path, was }) => path === field && was === null))
+    ) || rows.some((row) => row.changes.some(({ path, value }) => path === field && value !== "null"))
   );
 }
 

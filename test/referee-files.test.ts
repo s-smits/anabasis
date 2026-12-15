@@ -62,9 +62,10 @@ let readings = 0;
 
 const verify: Verifier = async (task, answer, _signal, files = []) => {
   const text = (path: string) => files.find((file) => file.path === path)?.text;
+  const has = (path: string) => files.some((file) => file.path === path);
   const blocking = [
     ...(text("data.csv")?.includes(BAD) === true ? ["rows"] : []),
-    ...(asRecord(task.publicInput)?.summary !== false && text("summary.md") === undefined ? ["summary"] : []),
+    ...(asRecord(task.publicInput)?.summary !== false && !has("summary.md") ? ["summary"] : []),
     ...(JSON.stringify(answer).includes('"span":12') ? ["span"] : []),
   ];
   return blocking.length === 0 ? { kind: "pass" } : { kind: "fail", blocking };
@@ -294,6 +295,7 @@ describe("audit workspace staging and verify_dir file probes", () => {
     ]);
     const files: AnswerFile[] = textFiles([
       { path: "analysis.xlsx", base64: origZip.toString("base64") },
+      { path: "chart.png", base64: binary.toString("base64") },
       { path: "notes.txt", base64: Buffer.from("plain\n").toString("base64") },
     ]);
     let seenZip: Buffer | null = null;
@@ -309,6 +311,7 @@ describe("audit workspace staging and verify_dir file probes", () => {
     readings += 1;
     const log = join(scratch, `binary-replay-${String(readings)}.jsonl`);
     const recorded: { row: ProbeRow; snapshot?: ProbeSnapshot }[] = [];
+    let firstOut = "";
     await inAuditWorkspace(
       {
         id: "zip-test",
@@ -319,6 +322,7 @@ describe("audit workspace staging and verify_dir file probes", () => {
       },
       async (ws) => {
         expect(existsSync(join(ws.cwd, "case/original/analysis.xlsx.extracted.txt"))).toBe(true);
+        expect(existsSync(join(ws.cwd, "case/original/chart.png.extracted.txt"))).toBe(false);
         expect(existsSync(join(ws.cwd, "case/original/notes.txt.extracted.txt"))).toBe(false);
         const tool = verifyDirTool({
           cwd: ws.cwd,
@@ -334,18 +338,59 @@ describe("audit workspace staging and verify_dir file probes", () => {
         writeFileSync(join(ws.cwd, "work/deliverables/analysis.xlsx"), editedZip);
         // SAFETY: verify_dir uses only `context.abortSignal`, no execution API method.
         const unusedApi = undefined as never;
-        await tool.execute({ keep: true }, unusedApi, BACKGROUND_CONTEXT);
+        const ranFirst = await tool.execute({ keep: true }, unusedApi, BACKGROUND_CONTEXT);
+        firstOut = JSON.stringify(ranFirst);
         expect(readFileSync(join(ws.cwd, "work/deliverables/analysis.xlsx")).equals(editedZip)).toBe(true);
 
         rmSync(join(ws.cwd, "work/deliverables/notes.txt"));
         await tool.execute({}, unusedApi, BACKGROUND_CONTEXT);
         expect(readFileSync(join(ws.cwd, "work/deliverables/analysis.xlsx")).equals(origZip)).toBe(true);
         expect(existsSync(join(ws.cwd, "work/deliverables/notes.txt"))).toBe(true);
+
+        writeFileSync(join(ws.cwd, "work/deliverables/added.png"), binary);
+        await tool.execute({}, unusedApi, BACKGROUND_CONTEXT);
+
+        writeFileSync(join(ws.cwd, "work/deliverables/notes.txt"), binary);
+        const mixedOut = JSON.stringify(await tool.execute({}, unusedApi, BACKGROUND_CONTEXT));
+        expect(mixedOut).toContain("file:notes.txt changed");
+        expect(mixedOut).not.toContain("removed");
+      },
+    );
+    const wsContract: Contract = {
+      conventions: CONTRACT.conventions,
+      rules: CONTRACT.rules,
+      scope: CONTRACT.scope,
+    };
+    await inAuditWorkspace(
+      {
+        id: "png-only-test",
+        checks,
+        contract: wsContract,
+        targets: [
+          {
+            slot: TASK.taskId,
+            task: TASK,
+            answer: { files: ["chart.png"] },
+            files: [{ path: "chart.png", base64: binary.toString("base64") }],
+          },
+        ],
+        singleSlot: true,
+      },
+      async (ws) => {
+        expect(existsSync(join(ws.cwd, "case/original-extracted"))).toBe(true);
+        expect(existsSync(join(ws.cwd, "case/original-extracted/chart.png.extracted.txt"))).toBe(false);
       },
     );
     const first = recorded[0];
     if (first === undefined) throw new Error("expected first probe row");
     expect(first.row.changed).toEqual({ kind: "fail", blocking: ["check-xlsx"] });
+    expect(first.row.texts).toEqual([]);
+    expect(firstOut).toContain("file:analysis.xlsx changed");
+    expect(firstOut).not.toContain("lines,");
+    expect(recorded[2]?.row).toMatchObject({
+      changes: [{ path: "file:added.png", value: "<file>" }],
+      texts: [],
+    });
     expect(recorded[1]?.row.texts).toContainEqual({
       path: "file:notes.txt",
       was: { lines: 1, bytes: 6 },

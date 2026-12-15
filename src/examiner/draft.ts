@@ -141,20 +141,19 @@ const RUBRIC_ITEM_JUDGE = Type.Object({
   id: Type.String({ pattern: "^[a-z][a-z0-9-]*$" }),
   weight: Type.Number({ exclusiveMinimum: 0 }),
   kind: Type.Literal("judge"),
-  criterion: Type.String({ minLength: 1 }),
+  criterion: Type.String({
+    minLength: 1,
+    description:
+      "Name a difference that matters to the intended user and the evidence that makes it credible across task families.",
+  }),
 });
 const rubricItemsSchema = (lane: RubricLane) =>
   lane === "judged"
-    ? Type.Union(
-        [
-          Type.Array(RUBRIC_ITEM_CODE, { minItems: 1 }),
-          Type.Array(RUBRIC_ITEM_JUDGE, { minItems: 1, maxItems: 1 }),
-        ],
-        {
-          description:
-            'Weighted `[0, 1]` rubric items (`quantity` + `direction: "higher"` required): either deterministic `code` items mapped to `scores[id]`, or one pure-prose `kind: "judge"` focus item (20-220 char `criterion`, never id `"holistic"`). Never mix `code` and `judge` items.',
-        },
-      )
+    ? Type.Array(Type.Union([RUBRIC_ITEM_CODE, RUBRIC_ITEM_JUDGE]), {
+        minItems: 1,
+        description:
+          'Use deterministic `code` items mapped to `scores[id]`, one `kind: "judge"` item, or both when the requested work needs each. The private, single-line `criterion` describes a consequential distinction in the delivered work (20-220 characters; reserve `holistic` and `objective` for the host).',
+      })
     : Type.Array(RUBRIC_ITEM_CODE, {
         minItems: 1,
         description:
@@ -245,7 +244,7 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
 const LANE_CHOICE =
-  'Scoring lane: honour any operator-specified objective; otherwise use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), a single scalar `objective` when one natural measure governs, or one `kind: "judge"` focus item (20-220 char `criterion`, never id `"holistic"`) strictly in pure-prose domains with no computable `code` items (never mix `code` and `judge` items).';
+  'Scoring lane: honour the requested objective. Use smooth `[0, 1]` `code` items for computable quality, or a scalar `objective` for one natural measure. Where the commission requires consequential professional judgement, write one private `kind: "judge"` criterion—governing qualitative work alone or resolving ties alongside `code` items—describing what makes the result more useful and what evidence establishes that difference while allowing sound alternatives.';
 const LANE_CODE =
   'Scoring lane: this campaign has no judging reviewer—honour any operator-specified objective; otherwise use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
@@ -255,10 +254,10 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Workspace & Contract
 - ${TASK}
 - Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` alongside real input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`{"from_file": "<relative path>"}\`). Solvers work in \`./\` and call \`submit\`—avoid campaign-only JSON wrapper schemas unless the domain genuinely requires a single JSON payload. Let each task family declare domain-natural deliverable filenames, subdirectories, and formats in \`INSTRUCTION.md\` (with expected paths/targets in \`hidden\`) rather than locking every task into one artificial campaign-wide output filename template.
-- Reserve binary \`checks\` and \`code\` rubric items for **computable truth**: real OSS engines (compilers, simulators, solvers), unit tests, physical/conservation laws, and numerical checks on machine-readable outputs (CSV/TSV/SQLite/JSON/reopened evaluated spreadsheets). Parse deliverables via standard libraries (\`openpyxl\`, \`csv\`, \`sqlite3\`, \`pandas\`, domain engines), locating tables by header/name and tolerating valid formatting, styled blank cells, rounding, SQLite WAL, and extra helper files unless forbidden. Never regex-parse or Markdown-AST-grade prose reports (\`report.md\`, headings, styling, word counts) as a surrogate judge; leave qualitative clarity to \`conventions\`.
+- Reserve binary \`checks\` and \`code\` rubric items for **computable truth**: real OSS engines (compilers, simulators, solvers), unit tests, physical/conservation laws, and numerical checks on machine-readable outputs (CSV/TSV/SQLite/JSON/reopened evaluated spreadsheets). Parse deliverables via standard libraries (\`openpyxl\`, \`csv\`, \`sqlite3\`, \`pandas\`, domain engines), locating tables by header/name and tolerating valid formatting, styled blank cells, rounding, SQLite WAL, and extra helper files unless forbidden. Never regex-parse or Markdown-AST-grade prose reports (\`report.md\`, headings, styling, word counts) as a surrogate judge; state required outcomes in the public task, shared professional defaults in \`conventions\`, and task-specific reference facts in \`hidden\`.
 - Cite standards without restating their procedures. Draft a broad \`scope\` covering every regime without listing planted faults or recipes. ${ISOLATION_RULE} ${FAIR}`,
     `## Validity vs. Smooth Objective
-- Comparisons score held-out tasks afresh: validity first, then objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives). Ties leave the test.
+- Comparisons score held-out tasks afresh: validity first, then deterministic objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives); where a judged criterion accompanies \`code\` items it resolves remaining ties, and qualitative-only objectives use the Judge directly. Final ties leave the test.
 - Keep public \`rules\` and binary \`checks\` on pass/fail structural and domain-invariant validity (put ranking, optimisation, graded accuracy, method fidelity, and diagnostics in \`objective\` / smooth \`[0, 1]\` \`code\` rubric items, never in \`rules\` or tight binary cutoffs that saturate smooth items at \`1.0\`).
 - Calibrate smooth \`code\` items so naive/default pipelines land well below ceiling while specialist methods climb cleanly. For probabilistic objectives, preserve the scoring rule's incentives through normalisation and aggregation; verify that plausible miscalibration loses across independently generated samples. Honour any operator-stated formula and penalise degenerate or hedged answers without vacuous \`1.0\` on empty hidden lists.
 - ${ORACLE_GROUNDING} Map averaged or expected excess proper losses linearly (clipped affine, never clipping per-draw before averaging, wrapping a single-draw proper loss in \`1 / (1 + r)\` or \`exp(-c * r)\`, or adding wide flat-top tolerance deadbands that clamp distinct approximations to \`1.0\`), and verify in \`bash\` that distinct valid specialist methods stay near \`1.0\` while naive or miscalibrated answers drop cleanly. Never solve a task with a stronger model.
@@ -432,9 +431,6 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
   return [
     ...evaluatorFaults(draft),
     ...rubricFaults(draft.objective, checkIds),
-    ...(hasJudge(draft.objective) && codeObjective(draft.objective) !== undefined
-      ? ['objective.items cannot mix code and kind: "judge" items; use code items alone or one judge item']
-      : []),
     ...(lane === "code-only" && hasJudge(draft.objective)
       ? [
           'kind: "judge" rubric items require a first-party judging reviewer; this campaign seats none, so express every objective item as a deterministic code item in scores',

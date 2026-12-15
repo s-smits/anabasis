@@ -29,10 +29,11 @@ export interface CompareRequest {
   readonly builds: boolean;
   readonly cap: Cap | null;
   readonly pastStop?: string | undefined;
-  readonly judged?: boolean;
+  readonly judged?: boolean | "tie-break";
 }
 
 export const JUDGED_TASK_DOLLARS = 1.5;
+const TIE_BREAK_JUDGE_SHARE = 0.75;
 
 type CompareLimits = Pick<CompareRequest, "target" | "level" | "solves" | "cap" | "pastStop" | "judged">;
 
@@ -107,7 +108,8 @@ export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop
 function sizeOf(supply: Supply, wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged">) {
   const scored = Math.min(wanted.target, supply.held);
   const floor = comparisonFloor(wanted.level);
-  const judging = wanted.judged === true ? JUDGED_TASK_DOLLARS * scored * Math.max(1, wanted.solves / 2) : 0;
+  const judgeShare = wanted.judged === true ? 1 : wanted.judged === "tie-break" ? TIE_BREAK_JUDGE_SHARE : 0;
+  const judging = judgeShare * JUDGED_TASK_DOLLARS * scored * Math.max(1, wanted.solves / 2);
   return { scored, floor, test: 2 * scored * wanted.solves, judging };
 }
 

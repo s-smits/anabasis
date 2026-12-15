@@ -39,8 +39,11 @@ describe("the unified rubric", () => {
       objectiveLine(unit([code("a"), judge("j", criterion)])),
     );
     expect(new Set(lines).size).toBe(1);
-    expect(lines[0]).toContain("j (1, judged by a model)");
+    expect(lines[0]).toContain("j (judged by a model on code ties)");
     expect(objectiveLine(unit([judge("j")]), "exam")).toContain(LINE);
+    expect(objectiveLine(unit([code("a"), judge("j")]), "exam")).toContain(
+      `j (judged by a model on code ties on: ${LINE})`,
+    );
   });
 
   it("allows pure code, pure judge, and legacy archived mixed rubrics in rubricFaults while bounding judge items to 1", () => {
@@ -342,5 +345,85 @@ describe("referee.pair extract telemetry", () => {
     expect(differenceOf(fourSolveSingleValid)).toBe(1);
     expect(differenceOf(fourSolveFlipped)).toBe(-1);
     expect(decidedBy(fourSolveSingleValid)).toBe("judge");
+
+    const cancelRows: readonly [readonly [number, number], boolean, number][] = [
+      [[0.5, 0.5], true, 2],
+      [[0.5001, 0.5001], false, 0],
+      [[0.501, 0.501], false, 1],
+      [[0.502, 0.502], false, 2],
+      [[0.503, 0.503], false, 3],
+    ];
+    for (const [freshScores, eligible, expectedDiff] of cancelRows) {
+      const cancelPair: Paired = {
+        task: "t-cancel",
+        old: [true, true],
+        fresh: [true, true],
+        objective: { direction: "higher", scale: "unit", old: [0.3, 0.7], fresh: freshScores },
+        judged: {
+          weights,
+          votes: [
+            { fresh: 0, old: 0, judge: 1, holistic: 1 },
+            { fresh: 1, old: 1, judge: 1, holistic: 1 },
+          ],
+        },
+      };
+      expect(needsTieBreak(cancelPair)).toBe(eligible);
+      expect(differenceOf(cancelPair)).toBe(expectedDiff);
+    }
+
+    const states: readonly (number | null)[] = [null, 0.3, 0.5, 0.505, 0.7];
+    const armPairs = states.flatMap((s0) => states.map((s1) => [s0, s1] as const));
+    const voteOptions: readonly (-1 | 0 | 1)[] = [-1, 0, 1];
+    let checkedPairs = 0;
+    for (const [o0, o1] of armPairs) {
+      for (const [f0, f1] of armPairs) {
+        const oldValid = [o0 !== null, o1 !== null];
+        const freshValid = [f0 !== null, f1 !== null];
+        const validPairs = Math.min(oldValid.filter(Boolean).length, freshValid.filter(Boolean).length);
+        const voteSets =
+          validPairs === 0
+            ? [[]]
+            : validPairs === 1
+              ? voteOptions.map((v0) => [v0])
+              : voteOptions.flatMap((v0) => voteOptions.map((v1) => [v0, v1]));
+        for (const vs of voteSets) {
+          checkedPairs += 1;
+          const oValidIdx = oldValid.flatMap((ok, idx) => (ok ? [idx] : []));
+          const fValidIdx = freshValid.flatMap((ok, idx) => (ok ? [idx] : []));
+          const forward: Paired = {
+            task: "t-recip",
+            old: oldValid,
+            fresh: freshValid,
+            objective: { direction: "higher", scale: "unit", old: [o0, o1], fresh: [f0, f1] },
+            judged: {
+              weights,
+              votes: vs.map((v, idx) => ({
+                fresh: fValidIdx[idx] ?? 0,
+                old: oValidIdx[idx] ?? 0,
+                judge: v,
+                holistic: v,
+              })),
+            },
+          };
+          const reverse: Paired = {
+            task: "t-recip",
+            old: freshValid,
+            fresh: oldValid,
+            objective: { direction: "higher", scale: "unit", old: [f0, f1], fresh: [o0, o1] },
+            judged: {
+              weights,
+              votes: vs.map((v, idx) => ({
+                fresh: oValidIdx[idx] ?? 0,
+                old: fValidIdx[idx] ?? 0,
+                judge: -v,
+                holistic: -v,
+              })),
+            },
+          };
+          expect(differenceOf(forward) + differenceOf(reverse)).toBe(0);
+        }
+      }
+    }
+    expect(checkedPairs).toBeGreaterThanOrEqual(913);
   });
 });

@@ -640,7 +640,8 @@ interface ProofRunOpts {
   readonly defectStopTail?: "below-allowance" | "settled-valid";
   readonly staleWrittenAfter?: boolean;
   readonly fakeStage1Screen?: boolean;
-  readonly genuineStage1Screen?: boolean;
+  readonly genuineStage1Screen?: boolean | "signed-rank";
+  readonly mismatchedObjective?: boolean;
   readonly unclearForgedStop?: "capped" | "check-defects";
   readonly laterDisputeOverlap?: "no-step" | "promo";
   readonly cappedTail?: boolean;
@@ -679,6 +680,8 @@ function appendDraftAndChecker(
   const validDigest = checkerDigest({ contract: "c-hash", checks: "k-hash", tools: "t-hash" });
   const hasPureJudge = opts.omittedJudgeAA !== undefined && opts.omittedJudgeAA !== "mixed";
   const hasMixedJudge = opts.omittedJudgeAA === "mixed";
+  const hasCodeObj =
+    hasMixedJudge || opts.genuineStage1Screen === "signed-rank" || opts.mismatchedObjective === true;
   const hasJudgedExam = hasPureJudge || hasMixedJudge;
   const checkerReadData = {
     contract: opts.mismatchedCheckerRead === true ? "other-c" : "c-hash",
@@ -698,7 +701,7 @@ function appendDraftAndChecker(
                     ? "pack"
                     : "author",
             },
-            ...(hasMixedJudge ? [{ id: "objective", instrument: "author" }] : []),
+            ...(hasCodeObj ? [{ id: "objective", instrument: "author" }] : []),
             ...(hasJudgedExam ? [{ id: "j1", instrument: "judge" }] : []),
             ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
             ...(opts.unadmittedJudge === true
@@ -708,7 +711,13 @@ function appendDraftAndChecker(
                 : []),
             ...(opts.extraCheckerRow === true ? [{ id: "c-extra", instrument: "author" }] : []),
           ],
-    admitted: hasMixedJudge ? ["c0", "objective", "j1"] : hasPureJudge ? ["c0", "j1"] : ["c0"],
+    admitted: hasMixedJudge
+      ? ["c0", "objective", "j1"]
+      : hasCodeObj
+        ? ["c0", "objective"]
+        : hasPureJudge
+          ? ["c0", "j1"]
+          : ["c0"],
     admittedJudge: hasJudgedExam ? ["j1"] : [],
   };
   if (opts.readBeforeDraft === true) emit("checker.read", checkerReadData);
@@ -753,7 +762,15 @@ function appendDraftAndChecker(
                     ],
                   },
                 }
-              : {}),
+              : opts.genuineStage1Screen === "signed-rank" || opts.mismatchedObjective === true
+                ? {
+                    objective: {
+                      quantity: "score",
+                      direction: "higher",
+                      scale: "unit",
+                    },
+                  }
+                : {}),
       },
     });
   }
@@ -1074,6 +1091,14 @@ describe("dual-family release proof advisory", () => {
           aside,
           scored: { differences: scored.differences },
           noise: noise === null ? null : { differences: noise.differences, judging: noise.judging },
+          ...(fixed.objective === undefined
+            ? {}
+            : {
+                objective: {
+                  direction: fixed.objective.direction,
+                  ...(fixed.objective.scale === undefined ? {} : { scale: fixed.objective.scale }),
+                },
+              }),
           ...extra,
         },
       };
@@ -1143,6 +1168,11 @@ describe("dual-family release proof advisory", () => {
         ...(p === 1 ? { lateStart: opts.lateStart, dupStart: opts.dupStart } : {}),
         reportExtra: promoReportExtraOf(opts, promoTasks),
         startExtra: {
+          ...(opts.genuineStage1Screen === "signed-rank"
+            ? { objective: { direction: "higher", scale: "unit" } }
+            : opts.mismatchedObjective === true
+              ? { objective: { direction: "lower", scale: "unit" } }
+              : {}),
           ...(opts.execJudgeModel === undefined
             ? opts.omittedJudgeAA !== undefined &&
               opts.omittedJudgeAA !== "missingDecl" &&
@@ -1178,12 +1208,16 @@ describe("dual-family release proof advisory", () => {
         outcomes: Object.fromEntries(
           tasks.map((version) => [version, opts.selectionOnly === true ? "PP PP" : "PP FF"]),
         ),
-        startExtra:
-          opts.omittedJudgeAA !== undefined &&
+        startExtra: {
+          ...(opts.genuineStage1Screen === "signed-rank"
+            ? { objective: { direction: "higher", scale: "unit" } }
+            : {}),
+          ...(opts.omittedJudgeAA !== undefined &&
           opts.omittedJudgeAA !== "missingDecl" &&
           opts.omittedJudgeAA !== "mixed"
             ? { judge: { weights: { code: 0, judge: 1, step: 0.15 }, reviewer: model } }
-            : {},
+            : {}),
+        },
       });
       prev = next;
     }
@@ -1243,34 +1277,78 @@ describe("dual-family release proof advisory", () => {
         });
         if (opts.supersededLadder === true) pushEvent(scoredReport(report));
       }
-      if (opts.fakeStage1Screen === true || opts.genuineStage1Screen === true) {
+      if (opts.fakeStage1Screen === true || opts.genuineStage1Screen !== undefined) {
         const sTasks = Array.from({ length: 16 }, (_, i) => `scr-${String(i)}`);
         emitTasks(sTasks, "x-scr");
         const firstEight = sTasks.slice(0, 8);
         const restEight = sTasks.slice(8);
-        const outcomes =
-          opts.fakeStage1Screen === true
-            ? {
-                ...Object.fromEntries(firstEight.map((v) => [v, "PP PP"])),
-                ...promoOutcomes(restEight, true),
-              }
-            : Object.fromEntries(firstEight.map((v, i) => [v, i < 2 ? "PP FF" : "PP PP"]));
-        emitComparison({
-          session: "g-scr",
-          pair: [prev, "7".repeat(64)],
-          tasks: sTasks,
-          outcomes,
-          startExtra: { screen: 8 },
-          reportExtra: {
-            screened: true,
-            reading: "no-step",
-            versions: firstEight,
-            scored: {
-              differences: firstEight.map((_, i) => (opts.fakeStage1Screen !== true && i < 2 ? -1000 : 0)),
+        const signedRankVec = [28, -8, 427, -167, -20, -61, -24, -102] as const;
+        if (opts.genuineStage1Screen === "signed-rank") {
+          const { pending, report } = startComparison({
+            session: "g-scr",
+            pair: [prev, "7".repeat(64)],
+            tasks: sTasks,
+            outcomes: Object.fromEntries(firstEight.map((v) => [v, "PP PP"])),
+            startExtra: { screen: 8, objective: { direction: "higher", scale: "unit" } },
+          });
+          const seenFresh = new Map<string, number>();
+          const emitVerdictFor = (solveId: string) => {
+            const ran = ranUnder(recorded).find((s) => s.id === solveId);
+            if (ran === undefined) return;
+            const diff = signedRankVec[firstEight.indexOf(ran.under.task)] ?? 0;
+            const isFresh = ran.under.harness !== prev;
+            const slot = (seenFresh.get(ran.under.task) ?? 0) + (isFresh ? 1 : 0);
+            if (isFresh) seenFresh.set(ran.under.task, slot);
+            const delta = !isFresh ? 0 : Math.abs(diff) < 10 ? (slot === 1 ? 2 * diff : 0) : diff;
+            emit("verdict", {
+              solve: solveId,
+              task: ran.under.task,
+              kind: "pass",
+              objective: 0.5 + delta / 1000,
+            });
+          };
+          for (const ev of pending) {
+            if (ev.kind === "solve.finished" && isString(ev.data.solve)) emitVerdictFor(ev.data.solve);
+            pushEvent(ev);
+          }
+          pushEvent({
+            at: AT,
+            kind: "comparison.reported",
+            data: {
+              ...report,
+              objective: { direction: "higher", scale: "unit" },
+              screened: true,
+              reading: "no-step",
+              versions: firstEight,
+              scored: { differences: [...signedRankVec] },
+              noise: { differences: firstEight.map(() => 0), judging: "none" },
             },
-            noise: { differences: firstEight.map(() => 0), judging: "none" },
-          },
-        });
+          });
+        } else {
+          const outcomes =
+            opts.fakeStage1Screen === true
+              ? {
+                  ...Object.fromEntries(firstEight.map((v) => [v, "PP PP"])),
+                  ...promoOutcomes(restEight, true),
+                }
+              : Object.fromEntries(firstEight.map((v, i) => [v, i < 2 ? "PP FF" : "PP PP"]));
+          emitComparison({
+            session: "g-scr",
+            pair: [prev, "7".repeat(64)],
+            tasks: sTasks,
+            outcomes,
+            startExtra: { screen: 8 },
+            reportExtra: {
+              screened: true,
+              reading: "no-step",
+              versions: firstEight,
+              scored: {
+                differences: firstEight.map((_, i) => (opts.fakeStage1Screen !== true && i < 2 ? -1000 : 0)),
+              },
+              noise: { differences: firstEight.map(() => 0), judging: "none" },
+            },
+          });
+        }
       }
       if (opts.unclearForgedStop !== undefined) {
         const uTasks = Array.from({ length: 9 }, (_, i) => `unc-${String(i)}`);
@@ -2062,9 +2140,14 @@ describe("dual-family release proof advisory", () => {
           /preregistered judge terms disagree with the frozen exam/u,
         ],
         [
-          "retired-mixed-code-and-judge",
+          "mixed-missing-judge-declaration",
           { family: "claude", confirmed: 2, omittedJudgeAA: "mixed" },
-          /exam mixes code and judge items/u,
+          /preregistered judge terms disagree with the frozen exam/u,
+        ],
+        [
+          "mismatched-preregistered-objective",
+          { family: "claude", confirmed: 1, mismatchedObjective: true },
+          /preregistered objective terms disagree with the frozen exam/u,
         ],
         [
           "invalid-measured-timestamp",
@@ -2116,7 +2199,9 @@ describe("dual-family release proof advisory", () => {
         omittedJudgeAA: "mixed",
       });
       const mixedChecked = inspectRunIntegrity(mixedDir, HEAD);
-      expect("reason" in mixedChecked && mixedChecked.reason).toMatch(/exam mixes code and judge items/u);
+      expect("reason" in mixedChecked && mixedChecked.reason).toMatch(
+        /preregistered judge terms disagree with the frozen exam/u,
+      );
       const cappedOk = writeProofRun(join(root, "capped-after-two"), {
         family: "claude",
         confirmed: 2,
@@ -2143,6 +2228,15 @@ describe("dual-family release proof advisory", () => {
       });
       expect(
         checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [genuineScreenOk, codexOne] }).met,
+      ).toBe(true);
+      const signedRankScreenOk = writeProofRun(join(root, "signed-rank-stage1-screen"), {
+        family: "claude",
+        confirmed: 1,
+        domain: "buffer",
+        genuineStage1Screen: "signed-rank",
+      });
+      expect(
+        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [signedRankScreenOk, codexOne] }).met,
       ).toBe(true);
       const laterDisputeOk = writeProofRun(join(root, "later-dispute-no-step"), {
         family: "claude",

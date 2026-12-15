@@ -1,7 +1,6 @@
 import io, json, posixpath, re, sys, xml.etree.ElementTree as ET, zipfile
 
 ERRORS = {"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!"}
-CELL_REF = re.compile(r"(?<![A-Za-z0-9_])\$?[A-Z]{1,3}\$?\d+(?![A-Za-z0-9_(])|[A-Za-z_][\w.]*!")
 UNDECLARED_NS = re.compile(r"</?([A-Za-z_][\w.-]*):")
 MAX_MEMBER_BYTES = 16 * 1024 * 1024
 MAX_DB_CELL_CHARS = 2000
@@ -9,7 +8,7 @@ MAX_SQLITE_LENGTH = 16 * 1024 * 1024
 tag = lambda el: el.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1]
 num = lambda path: int(m.group(1)) if (m := re.search(r"(\d+)\.xml$", path)) else 0
 text_of = lambda el, name: "".join(n.text or "" for n in el.iter() if tag(n) == name)
-cap_text = lambda value, limit: value if len(value) <= limit else value[:limit] + "\n[truncated]"
+cap_text = lambda value, limit: value if len(value) <= limit else value[:max(0, limit - 12)] + "\n[truncated]"
 
 def read_member(zf, path):
     if zf.getinfo(path).file_size > MAX_MEMBER_BYTES:
@@ -48,7 +47,20 @@ def docx(zf):
                         lines.append("\t".join(cells))
     return {"text": "\n".join(lines), "formulas": None}
 
-def xlsx(zf, max_cells, max_empty):
+def clean_cell(val):
+    return val.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("\t", " ")
+
+def fair_cap(parts, budget):
+    left = max(0, budget - 2 * max(0, len(parts) - 1))
+    sizes = sorted(len(p) for p in parts)
+    for idx, size in enumerate(sizes):
+        share = left // (len(sizes) - idx)
+        if size > share:
+            return share
+        left -= size
+    return budget
+
+def xlsx(zf, max_cells, max_empty, max_chars):
     all_names = zf.namelist()
     name_set = set(all_names)
     shared = []
@@ -69,7 +81,7 @@ def xlsx(zf, max_cells, max_empty):
     for path in sorted((p for p in all_names if p not in seen and re.match(r"^xl/worksheets/sheet\d+\.xml$", p)), key=num):
         label = path[len("xl/worksheets/"):] if path.startswith("xl/worksheets/") else path
         ordered.append((path, label))
-    counts = {"cachedEvaluated": 0, "uncachedFormula": 0, "formulaError": 0, "zeroRefFormulaCount": 0}
+    counts = {"uncachedFormula": 0, "formulaError": 0}
     out = []
     for path, title in ordered:
         cells = empty = 0
@@ -88,23 +100,26 @@ def xlsx(zf, max_cells, max_empty):
                 f = next((n for n in c if tag(n) == "f"), None)
                 v = next((n for n in c if tag(n) == "v"), None)
                 vtxt = None if v is None else (v.text or "")
-                shown = shared[int(vtxt)] if ctype == "s" and vtxt and vtxt.isascii() and vtxt.isdigit() and int(vtxt) < len(shared) else text_of(c, "t") if ctype == "inlineStr" else (vtxt or "")
+                shown = clean_cell(
+                    shared[int(vtxt)] if ctype == "s" and vtxt and vtxt.isascii() and vtxt.isdigit() and int(vtxt) < len(shared) else text_of(c, "t") if ctype == "inlineStr" else (vtxt or "")
+                )
                 if f is not None:
-                    ftxt = f.text or ""
+                    ftxt = clean_cell(f.text or "")
+                    uncached = v is None or (vtxt == "" and ctype not in ("str", "inlineStr", "s"))
                     if ctype == "e" or shown in ERRORS:
                         counts["formulaError"] += 1
-                    elif v is None:
+                    elif uncached:
                         counts["uncachedFormula"] += 1
-                    else:
-                        counts["cachedEvaluated"] += 1
-                    if ftxt and not CELL_REF.search(ftxt):
-                        counts["zeroRefFormulaCount"] += 1
-                    vals.append(f"={ftxt}" if v is None else shown)
+                    vals.append(f"={ftxt}" if uncached else shown)
                 else:
                     vals.append(shown)
             empty = empty + 1 if all(x == "" for x in vals) else 0
-            rows.append("\t".join(vals))
-        out.append(f"## {title}\n" + "\n".join(rows))
+            row_line = "\t".join(vals)
+            rows.append(f" {row_line}" if row_line.startswith("## ") else row_line)
+        out.append(f"## {clean_cell(title)}\n" + "\n".join(rows))
+    if sum(len(s) for s in out) + 2 * max(0, len(out) - 1) > max_chars and len(out) > 1:
+        share = fair_cap(out, max_chars)
+        out = [cap_text(s, share) for s in out]
     return {"text": "\n\n".join(out), "formulas": counts}
 
 def db(raw, max_chars):
@@ -126,15 +141,16 @@ def db(raw, max_chars):
         total = 0
         for tbl in tables:
             q = tbl.replace('"', '""')
+            clean_tbl = clean_cell(tbl)
             cols = [r[1] for r in con.execute(f'PRAGMA table_info("{q}")')]
             if not cols:
-                header = f"## {tbl}"
+                header = f"## {clean_tbl}"
                 total += len(header)
                 blocks.append(header)
                 if total > max_chars:
                     break
                 continue
-            header = f"## {tbl}\n" + "\t".join(cols)
+            header = f"## {clean_tbl}\n" + "\t".join(clean_cell(c) for c in cols)
             total += len(header)
             if total > max_chars:
                 blocks.append(header)
@@ -151,12 +167,12 @@ def db(raw, max_chars):
                 )
             rows = []
             for r in con.execute(f'SELECT {", ".join(exprs)} FROM "{q}" LIMIT 50'):
-                line = "\t".join("" if v is None else str(v) for v in r)
+                line = "\t".join("" if v is None else clean_cell(str(v)) for v in r)
                 total += len(line)
                 if total > max_chars:
                     rows.append("[truncated]")
                     break
-                rows.append(line)
+                rows.append(f" {line}" if line.startswith("## ") else line)
             blocks.append(header + ("\n" + "\n".join(rows) if rows else ""))
             if total > max_chars:
                 break
@@ -171,7 +187,7 @@ if mode == "sqlite":
 else:
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         if mode == "xlsx":
-            res = xlsx(zf, max_cells, max_empty)
+            res = xlsx(zf, max_cells, max_empty, max_chars)
         elif mode == "docx":
             res = docx(zf)
         else:

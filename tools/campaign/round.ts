@@ -278,7 +278,8 @@ export async function runCheckpoint(input: {
       builds: false,
       cap: cap ?? null,
       pastStop: trimmed(input.pastStop),
-      judged: request.judge !== undefined,
+      judged:
+        request.judge === undefined ? false : request.judge.weights.tieBreak === true ? "tie-break" : true,
     },
     seats: seats.paid ? "paid" : "scripted",
     own: () => {

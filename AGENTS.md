@@ -40,7 +40,7 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 
 ### Trade-offs to keep in view
 
-- **Grounding & lane purity:** Ground exams and harnesses in OSS engines and multi-file datasets. Unified Rubric uses pure lanes: deterministic code (`[0, 1]` items or scalar objective) or pure `judge` for open-ended prose—never mix `code` and `judge` on new exams, and never fake prose grading with regex parsers.
+- **Grounding & lane choice:** Ground exams and harnesses in OSS engines and multi-file datasets. Unified Rubric supports deterministic `code` (`[0, 1]` items or scalar objective), pure `judge` for open-ended prose, or `code` plus one conditional `tieBreak` `judge` item resolving code ties when consequential qualitative work accompanies computable checks—never fake prose grading with regex parsers.
 - **Validity, headroom & holistic balance:** Binary `valid` separates constrained domains and floors open-ended ones; keep `[0, 1]` scales proper and affine on averaged losses so specialists approach ceiling while `baseStarter` leaves headroom (never wrap single-draw losses in ceiling-capping curves), and keep headroom diagnostics empirical without damping.
 - **Unseen transfer over proxies:** Claim gain only after unseen `written-after` confirmation (`starter-reads.ts`) and blind native-`pi` benchmarks vs `bareSolver` (`runs bench`), across macOS and Linux.
 

@@ -213,12 +213,14 @@ function writeSlot(dir: string, slot: SlotContent, workspace: boolean, withExtra
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, Buffer.from(file.base64, "base64"));
     if (extractDir !== null && file.text === undefined) {
-      const ext = extract(file);
       mkdirSync(extractDir, { recursive: true });
-      writeFileSync(
-        join(extractDir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
-        [...headOf(ext), ext.text].join("\n"),
-      );
+      const ext = extract(file);
+      if (ext.kind !== "binary" || ext.fault !== null) {
+        writeFileSync(
+          join(extractDir, `${file.path.replaceAll("/", "__")}.extracted.txt`),
+          [...headOf(ext), ext.text].join("\n"),
+        );
+      }
     }
   }
 }
@@ -379,9 +381,13 @@ function diffFiles(before: readonly AnswerFile[], after: readonly AnswerFile[]) 
     if (was?.base64 === now?.base64) continue;
     const key = `${FILE}${path}`;
     changes.push({ path: key, value: now === undefined ? "null" : "<file>" });
-    const textOf = (file: AnswerFile | undefined) =>
-      file === undefined ? null : sizeOf(file.text ?? extract(file).text);
-    texts.push({ path: key, was: textOf(was), now: textOf(now) });
+    if ((was === undefined || was.text !== undefined) && (now === undefined || now.text !== undefined)) {
+      texts.push({
+        path: key,
+        was: was?.text === undefined ? null : sizeOf(was.text),
+        now: now?.text === undefined ? null : sizeOf(now.text),
+      });
+    }
   }
   return { changes, texts };
 }

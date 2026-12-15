@@ -1589,13 +1589,19 @@ describe("seeded property invariants", () => {
         },
       ],
     };
-    const wsVerify: Verifier = async (_task, _answer, _signal, files) =>
-      (files?.length ?? 0) > 0 ? { kind: "pass" } : { kind: "fail", blocking: ["ok"] };
-    const uniform = await reading({
+    const wsVerify: Verifier = async (_task, answer, _signal, files) => {
+      const names = new Set((files ?? []).map(({ path }) => path));
+      const listed = asRecord(answer)?.files;
+      const okManifest = !Array.isArray(listed) || listed.every((p) => isString(p) && names.has(p));
+      return names.size > 0 && okManifest ? { kind: "pass" } : { kind: "fail", blocking: ["ok"] };
+    };
+    const uncheckedMultiFile = await readChecker({
       brief: wsBrief,
       contract: wsContract,
       verify: wsVerify,
       tasks: wsTasks,
+      found: () => true,
+      width: 2,
       controls: [
         {
           taskId: "f1-1",
@@ -1611,85 +1617,49 @@ describe("seeded property invariants", () => {
         },
         {
           taskId: "f3-1",
+          answer: { files: ["a.csv"] },
+          files: [deliverable("a.csv")],
+          refusedBy: null,
+        },
+        { taskId: "f1-1", answer: { files: [] }, files: [], refusedBy: "ok" },
+      ],
+    });
+    expect(uncheckedMultiFile.notes).toContainEqual(
+      matching(/^\[unchecked-file:f1-1:a\.csv\] Removing deliverable a\.csv/u),
+    );
+    expect(uncheckedMultiFile.notes).toContainEqual(
+      matching(/^\[unchecked-file:f1-1:b\.csv\] Removing deliverable b\.csv/u),
+    );
+    expect(uncheckedMultiFile.notes.some((note) => note.startsWith("[unchecked-file:f3-1:"))).toBe(false);
+
+    const bothChecked = await readChecker({
+      brief: wsBrief,
+      contract: wsContract,
+      verify: async (_task, _answer, _signal, files) => {
+        const names = new Set((files ?? []).map(({ path }) => path));
+        return names.has("a.csv") && names.has("b.csv")
+          ? { kind: "pass" }
+          : { kind: "fail", blocking: ["ok"] };
+      },
+      tasks: wsTasks.slice(0, 2),
+      found: () => true,
+      width: 2,
+      controls: [
+        {
+          taskId: "f1-1",
           answer: { files: ["a.csv", "b.csv"] },
           files: [deliverable("a.csv"), deliverable("b.csv")],
           refusedBy: null,
         },
         {
-          taskId: "f1-1",
-          answer: { files: ["baseline.csv"] },
-          files: [deliverable("baseline.csv")],
-          refusedBy: null,
-          baseline: true,
-        },
-        { taskId: "f1-1", answer: { files: [] }, files: [], refusedBy: "ok" },
-      ],
-    });
-    expect(uniform.notes).toContainEqual(
-      matching(/^\[uniform-deliverables\] All 3 example families.*a\.csv, b\.csv/u),
-    );
-
-    const blankFamily = await reading({
-      brief: wsBrief,
-      contract: wsContract,
-      verify: wsVerify,
-      tasks: [...wsTasks.slice(0, 2), { taskId: "f3-1", family: "", publicInput: null, hidden: null }],
-      controls: [
-        { taskId: "f1-1", answer: { files: ["a.csv"] }, files: [deliverable("a.csv")], refusedBy: null },
-        { taskId: "f2-1", answer: { files: ["a.csv"] }, files: [deliverable("a.csv")], refusedBy: null },
-        { taskId: "f3-1", answer: { files: ["a.csv"] }, files: [deliverable("a.csv")], refusedBy: null },
-        { taskId: "f1-1", answer: { files: [] }, files: [], refusedBy: "ok" },
-      ],
-    });
-    expect(blankFamily.notes.some((note) => note.startsWith("[uniform-deliverables]"))).toBe(false);
-
-    const varied = await reading({
-      brief: wsBrief,
-      contract: wsContract,
-      verify: wsVerify,
-      tasks: wsTasks,
-      controls: [
-        { taskId: "f1-1", answer: { files: ["a.csv"] }, files: [deliverable("a.csv")], refusedBy: null },
-        {
           taskId: "f2-1",
-          answer: { files: ["out/b.xlsx"] },
-          files: [deliverable("out/b.xlsx")],
+          answer: { files: ["a.csv", "b.csv"] },
+          files: [deliverable("a.csv"), deliverable("b.csv")],
           refusedBy: null,
         },
-        { taskId: "f3-1", answer: { files: ["c.json"] }, files: [deliverable("c.json")], refusedBy: null },
         { taskId: "f1-1", answer: { files: [] }, files: [], refusedBy: "ok" },
       ],
     });
-    expect(varied.notes.some((note) => note.startsWith("[uniform-deliverables]"))).toBe(false);
-
-    const twoFamilies = await reading({
-      brief: wsBrief,
-      contract: wsContract,
-      verify: wsVerify,
-      tasks: wsTasks.slice(0, 2),
-      controls: [
-        { taskId: "f1-1", answer: { files: ["a.csv"] }, files: [deliverable("a.csv")], refusedBy: null },
-        { taskId: "f2-1", answer: { files: ["a.csv"] }, files: [deliverable("a.csv")], refusedBy: null },
-        { taskId: "f1-1", answer: { files: [] }, files: [], refusedBy: "ok" },
-      ],
-    });
-    expect(twoFamilies.notes.some((note) => note.startsWith("[uniform-deliverables]"))).toBe(false);
-
-    const legacyJson = await reading({
-      brief: wsBrief,
-      contract: HEAVY,
-      verify: async (_task, answer, _signal, files) =>
-        asRecord(answer)?.mass === 5 && (files?.length ?? 0) > 0
-          ? { kind: "pass" }
-          : { kind: "fail", blocking: ["ok"] },
-      tasks: wsTasks,
-      controls: [
-        { taskId: "f1-1", answer: { mass: 5 }, files: [deliverable("a.csv")], refusedBy: null },
-        { taskId: "f2-1", answer: { mass: 5 }, files: [deliverable("a.csv")], refusedBy: null },
-        { taskId: "f3-1", answer: { mass: 5 }, files: [deliverable("a.csv")], refusedBy: null },
-        { taskId: "f1-1", answer: { mass: 50 }, files: [], refusedBy: "ok" },
-      ],
-    });
-    expect(legacyJson.notes.some((note) => note.startsWith("[uniform-deliverables]"))).toBe(false);
+    expect(bothChecked.notes.some((note) => note.startsWith("[unchecked-file:"))).toBe(false);
   });
 });

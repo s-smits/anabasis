@@ -884,9 +884,8 @@ describe.concurrent("staging and offline reading", () => {
       ...SOUND,
       objective: { ...rubricObjective, items: [judgeItem] },
     };
-    expect(draftFaults(mixedDraft)).toEqual([
-      'objective.items cannot mix code and kind: "judge" items; use code items alone or one judge item',
-    ]);
+    expect(draftFaults(mixedDraft)).toEqual([]);
+    expect(draftFaults(mixedDraft, "code-only")[0]).toContain("first-party judging reviewer");
     expect(draftFaults(judgedOnly)).toEqual([]);
     expect(draftFaults(judgedOnly, "code-only")[0]).toContain("first-party judging reviewer");
     const codeLog = join(root, "same-family-judge", "log.jsonl");
@@ -910,7 +909,9 @@ describe.concurrent("staging and offline reading", () => {
     expect(() => invoke(toolOf(codeDesk, "draft_exam"), "call-judge", draftArgs(judgedOnly))).toThrow(
       'expected "code"',
     );
-    expect(() => invoke(toolOf(judgedDesk, "draft_exam"), "call-mixed", draftArgs(mixedDraft))).toThrow();
+    expect(() => invoke(toolOf(codeDesk, "draft_exam"), "call-mixed-code", draftArgs(mixedDraft))).toThrow(
+      'expected "code"',
+    );
     for (const objective of [{ items: rubricObjective.items }, { direction: "higher" }]) {
       const reply = await invoke(toolOf(codeDesk, "draft_exam"), "call-part", {
         ...draftArgs(rubricDraft),
@@ -919,6 +920,8 @@ describe.concurrent("staging and offline reading", () => {
       expect(JSON.stringify(reply)).toContain("this draft gives part of one");
     }
     expect(readings).toBe(0);
+    await invoke(toolOf(judgedDesk, "draft_exam"), "call-mixed", draftArgs(mixedDraft));
+    expect(readings).toBe(1);
     expect(codeDesk.counted()).toEqual({ tries: 0, stands: false });
 
     expect(readPack(stageExam(join(root, "rubric-stage"), rubricDraft).bundle).brief.objective).toEqual(

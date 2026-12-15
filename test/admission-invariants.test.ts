@@ -158,6 +158,15 @@ describe("admission invariants", () => {
     expect(shortJudgedNotes.some((n) => n.includes("0 solves guaranteed beside ~$9.00 for judging"))).toBe(
       true,
     );
+    const tieBreakJudgedNotes = admitComparison(baseLog, {
+      id: "g-short-tb",
+      wanted: { ...WANTED, judged: "tie-break", builds: true, cap: { dollars: 1, reserve: 1 } },
+      seats: "paid",
+      own: () => {},
+    });
+    expect(tieBreakJudgedNotes.some((n) => n.includes("0 solves guaranteed beside ~$6.75 for judging"))).toBe(
+      true,
+    );
     expect(shortJudgedNotes.some((n) => n.includes("no task is released"))).toBe(true);
 
     const oneShortNotes = admitComparison(baseLog, {

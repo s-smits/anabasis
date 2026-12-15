@@ -32,8 +32,14 @@ import {
   JUDGE,
   unadmitted,
 } from "../../src/kernel/acceptance.ts";
-import { isSignificant, type JudgeWeights, scoresIn } from "../../src/kernel/compare.ts";
-import { codeObjective, hasJudge, type Objective } from "../../src/kernel/contract.ts";
+import {
+  isScreenLosing,
+  isSignificant,
+  type ObjectiveRule,
+  objectiveRuleIn,
+  scoresIn,
+} from "../../src/kernel/compare.ts";
+import { codeObjective, type Objective } from "../../src/kernel/contract.ts";
 import { eventsOf, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
 import { type Cap, capHolds, type ComparisonReport, lastReports } from "../../src/kernel/reports.ts";
 import { ranUnder } from "../../src/kernel/solves.ts";
@@ -380,7 +386,7 @@ function screenProofFault(
     { ...fixed, tasks: screenTasks },
     NO_LABELS,
   ).scored;
-  if (stage1.wins + stage1.losses < 2 || stage1.differences.reduce((total, one) => total + one, 0) >= 0) {
+  if (!isScreenLosing(stage1.differences, fixed.test)) {
     return `${path}: comparison ${report.session} claimed Stage 1 screening without a negative Stage 1 decision`;
   }
   return null;
@@ -502,41 +508,42 @@ function preregistrationFault(
     return `${path}: comparison ${report.session} preregistered invalid task versions or test terms`;
   }
   const terms = ["level", "old", "fresh", "setting", "solves"] as const;
-  if (terms.some((key) => report.data[key] !== fixed[key])) {
+  if (
+    terms.some((key) => report.data[key] !== fixed[key]) ||
+    ((fixed.objective !== undefined || report.data.objective !== undefined) &&
+      !sameJsonValue(objectiveRuleIn(report.data) ?? null, fixed.objective ?? null))
+  ) {
     return `${path}: comparison ${report.session} report terms disagree with preregistered comparison.started`;
   }
   return null;
 }
 
-function expectedJudgeWeights(
-  path: string,
-  events: readonly LogEvent[],
-): { readonly reason: string } | { readonly judge: JudgeWeights | undefined } {
+function expectedMeasurement(events: readonly LogEvent[]) {
   const rawObj = asRecord(asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft)?.objective);
-  const objective = rawObj === null ? undefined : parseJsonAs<Objective>(rawObj);
-  if (hasJudge(objective) && codeObjective(objective) !== undefined) {
-    return {
-      reason: `${path}: exam mixes code and judge items, which is unsupported for fresh release proofs`,
-    };
-  }
-  return { judge: judgeWeightsFor(objective) };
+  const parsed = rawObj === null ? undefined : parseJsonAs<Objective>(rawObj);
+  const code = codeObjective(parsed);
+  const objective: ObjectiveRule | undefined =
+    code === undefined
+      ? undefined
+      : { direction: code.direction, ...(code.scale === "unit" ? { scale: "unit" } : {}) };
+  return { objective, judge: judgeWeightsFor(parsed) };
 }
 
 function comparisonProofFault(
   path: string,
   events: readonly LogEvent[],
 ): { readonly reason: string } | { readonly current: ReadonlyMap<string, CurrentReading> } {
-  const judged = expectedJudgeWeights(path, events);
-  if ("reason" in judged) return judged;
-  const expectedJudge = judged.judge;
+  const fail = (session: string, why: string) => ({ reason: `${path}: comparison ${session} ${why}` });
+  const expected = expectedMeasurement(events);
   const allStarts = eventsOf(events, "comparison.started");
   const allReports = eventsOf(events, "comparison.reported");
   const ladder = [...allStarts, ...allReports].find(({ event }) => event.data.ladder === true);
   if (ladder !== undefined) {
     const what = ladder.event.kind === "comparison.started" ? "start" : "report";
-    return {
-      reason: `${path}: comparison ${asString(ladder.event.data.session) ?? "?"} recorded legacy ladder ${what} in a fresh release proof`,
-    };
+    return fail(
+      asString(ladder.event.data.session) ?? "?",
+      `recorded legacy ladder ${what} in a fresh release proof`,
+    );
   }
   const startsBySession = Map.groupBy(allStarts, ({ event }) => asString(event.data.session) ?? "");
   const firstActivity = new Map<string, number>();
@@ -555,7 +562,7 @@ function comparisonProofFault(
       (orig.scored === null) !== (event.data.scored === null) ||
       (orig.capped === true) !== (event.data.capped === true)
     ) {
-      return { reason: `${path}: comparison ${session} altered scored or capped status across reports` };
+      return fail(session, "altered scored or capped status across reports");
     }
     lastReportIndex.set(session, index);
   }
@@ -566,26 +573,23 @@ function comparisonProofFault(
     const atReport = events.slice(0, (lastReportIndex.get(report.session) ?? report.index) + 1);
     const fixed = fixedIn(atReport, report.session);
     if (starts.length !== 1 || startEntry === undefined || fixed === null) {
-      return {
-        reason: `${path}: comparison ${report.session} is missing unique preregistered comparison.started terms`,
-      };
+      return fail(report.session, "is missing unique preregistered comparison.started terms");
     }
     const start = startEntry.event.data;
     const earliest = firstActivity.get(report.session);
     if (startEntry.index >= report.index || (earliest !== undefined && earliest <= startEntry.index)) {
-      return {
-        reason: `${path}: comparison ${report.session} ran solves or judging before comparison.started`,
-      };
+      return fail(report.session, "ran solves or judging before comparison.started");
     }
     const cap = capFrom(start.cap);
     const fault =
       preregistrationFault(path, report, start, fixed, cap) ??
       screenProofFault(path, report, atReport, fixed);
     if (fault !== null) return { reason: fault };
-    if (!sameJsonValue(fixed.judge ?? null, expectedJudge ?? null)) {
-      return {
-        reason: `${path}: comparison ${report.session} preregistered judge terms disagree with the frozen exam`,
-      };
+    if (!sameJsonValue(fixed.judge ?? null, expected.judge ?? null)) {
+      return fail(report.session, "preregistered judge terms disagree with the frozen exam");
+    }
+    if (!sameJsonValue(fixed.objective ?? null, expected.objective ?? null)) {
+      return fail(report.session, "preregistered objective terms disagree with the frozen exam");
     }
     const effective = { ...fixed, tasks: executedTasks(start, report.data) };
     const settled = settledInput(path, atReport, report);
@@ -604,14 +608,13 @@ function comparisonProofFault(
     const rebuilt = compared(settled.events, effective, settled.labels);
     const expectedReading = screenedReading(rebuilt.reading, report.data.screened === true);
     if (!sameList(report.data.versions, rebuilt.versions)) {
-      return {
-        reason: `${path}: comparison ${report.session} recorded task versions that disagree with eligible solves`,
-      };
+      return fail(report.session, "recorded task versions that disagree with eligible solves");
     }
     if (report.data.reading !== expectedReading) {
-      return {
-        reason: `${path}: comparison ${report.session} recorded reading "${asString(report.data.reading) ?? "unknown"}" instead of "${expectedReading}"`,
-      };
+      return fail(
+        report.session,
+        `recorded reading "${asString(report.data.reading) ?? "unknown"}" instead of "${expectedReading}"`,
+      );
     }
     const scoredRec = asRecord(report.data.scored);
     if (
@@ -619,17 +622,13 @@ function comparisonProofFault(
       !sameList(scoredRec.differences, rebuilt.scored.differences) ||
       (scoredRec.unbilled !== undefined && !sameList(scoredRec.unbilled, rebuilt.scored.differences))
     ) {
-      return {
-        reason: `${path}: comparison ${report.session} recorded scored differences that disagree with eligible solves`,
-      };
+      return fail(report.session, "recorded scored differences that disagree with eligible solves");
     }
     const aaFault = noiseProofFault(path, report.session, report.data.noise, rebuilt.noise);
     if (aaFault !== null) return { reason: aaFault };
-    const missingVotes = judgingLeft(settled.events, effective);
+    const missingVotes = judgingLeft(settled.events, effective, settled.labels);
     if (missingVotes.length > 0) {
-      return {
-        reason: `${path}: comparison ${report.session} omitted ${plural(missingVotes.length, "required judge vote")}`,
-      };
+      return fail(report.session, `omitted ${plural(missingVotes.length, "required judge vote")}`);
     }
     const nowFailed = wrongAsFailed(events, settled.rawLabels, settled.passes);
     const now = compared(nowFailed.events, effective, nowFailed.labels);

@@ -149,7 +149,7 @@ describe("the pairwise judge", () => {
         first: "s-long",
         second: "s-weak",
       });
-      expect(at.sent.some((shown) => shown.includes("omitted]"))).toBe(cut);
+      expect(at.sent.some((shown) => shown.includes("[…truncated…]"))).toBe(cut);
     }
   });
 
@@ -283,6 +283,89 @@ describe("the pairwise judge", () => {
       second: "s-weak",
     });
     expect(codeOnly.sent.some((shown) => shown.includes("Domain focus:"))).toBe(false);
+    expect(codeOnly.sent.some((shown) => shown.includes("Automated checks cover part of this task."))).toBe(
+      false,
+    );
+
+    const mixed = seated(onSubstance);
+    await judgePair(mixed.reader, {
+      log: mixed.log,
+      comparison: "g-mixed-focus",
+      task: TASK,
+      contract: {
+        ...CONTRACT,
+        objective: {
+          quantity: "score",
+          direction: "higher",
+          scale: "unit",
+          items: [
+            { id: "acc", weight: 1, kind: "code" },
+            {
+              id: "memo",
+              weight: 1,
+              kind: "judge",
+              criterion: "Supports the decision with reconciled sources.",
+            },
+          ],
+        },
+      },
+      first: "s-strong",
+      second: "s-weak",
+    });
+    expect(
+      mixed.sent.every(
+        (shown) =>
+          shown.includes("Automated checks cover part of this task.") &&
+          shown.includes("Domain focus: Supports the decision with reconciled sources.") &&
+          shown.includes("Private reference data. Use it to check claims.") &&
+          !shown.includes("bytes extracted") &&
+          !shown.includes("prose to numeric"),
+      ),
+    ).toBe(true);
+
+    const eightSheets = Array.from({ length: 8 }, (_sheet, idx) => {
+      const sheetNo = String(idx + 1);
+      const rows = Array.from(
+        { length: idx === 0 ? 2500 : 120 },
+        (_row, r) => `row_${String(r)}\t${sheetNo}00`,
+      ).join("\n");
+      return `## Sheet_${sheetNo}\ncol_a\tcol_b\n${rows}\nSHEET_${sheetNo}_MARKER\tend`;
+    }).join("\n\n");
+    const sheetAt = seated(onSubstance);
+    const wbFiles = keepAnswerFiles(sheetAt.log, textFiles([{ path: "workbook.xlsx", text: eightSheets }]));
+    append(sheetAt.log, "verdict", {
+      solve: "s-wb-a",
+      task: TASK.taskId,
+      kind: "pass",
+      answer: {},
+      files: wbFiles.map((file) => ({ ...file })),
+    });
+    append(sheetAt.log, "verdict", {
+      solve: "s-wb-b",
+      task: TASK.taskId,
+      kind: "pass",
+      answer: {},
+    });
+    await judgePair(sheetAt.reader, {
+      log: sheetAt.log,
+      comparison: "g-eight-sheets",
+      task: TASK,
+      contract: CONTRACT,
+      first: "s-wb-a",
+      second: "s-wb-b",
+      extractFile: (file) => ({
+        path: file.path,
+        kind: "sheet",
+        text: eightSheets,
+        formulas: null,
+        fault: null,
+      }),
+    });
+    const wbPrompt = sheetAt.sent[0] ?? "";
+    for (let idx = 1; idx <= 8; idx += 1) {
+      expect(wbPrompt).toContain(`## Sheet_${String(idx)}`);
+      expect(wbPrompt).toContain(`SHEET_${String(idx)}_MARKER`);
+    }
   });
 
   it("uses distinct session ids per vote, anchors to operator prompt/rules, and preserves middle deliverable files", async () => {
@@ -650,6 +733,7 @@ describe("the pairwise judge", () => {
       textFiles([
         { path: "sheet.bin", text: over },
         { path: "store.bin", text: over },
+        { path: "big-prose.md", text: "p".repeat(100_000) },
       ]),
     );
     append(boundAt.log, "verdict", {
@@ -680,12 +764,60 @@ describe("the pairwise judge", () => {
             ? { path: file.path, kind: "database", text: over, formulas: null, fault: null }
             : extract(file),
     });
-    expect(boundAt.sent[0]).toContain("[…1 bytes omitted…]");
+    expect(boundAt.sent[0]).toContain("[…truncated…]");
+    expect(boundAt.sent[0]).not.toContain("bytes omitted");
     expect(boundAt.sent[0]).toContain("PROSE-MID");
     expect(read(boundAt.log).findLast(({ kind }) => kind === "referee.pair")?.data.extracts).toMatchObject({
-      files: 5,
-      truncated: 3,
+      files: 6,
+      truncated: 4,
     });
+
+    const manyTables = Array.from(
+      { length: 750 },
+      (_, i) => `## tbl_${String(i)}\ncol\nval_${String(i).padStart(16, "0")}`,
+    ).join("\n\n");
+    const csvRows = ["item,val", ...Array.from({ length: 3500 }, () => "regular,1"), "TOTAL,3500"].join("\n");
+    const multiAt = seated(onSubstance);
+    const multiFirst = keepAnswerFiles(
+      multiAt.log,
+      textFiles([
+        { path: "a.csv", text: csvRows },
+        { path: "b.csv", text: csvRows },
+        { path: "c.csv", text: csvRows },
+        { path: "d.csv", text: csvRows },
+      ]),
+    );
+    const multiSecond = keepAnswerFiles(multiAt.log, textFiles([{ path: "many.db", text: "placeholder" }]));
+    append(multiAt.log, "verdict", {
+      solve: "s-multi-csv",
+      task: TASK.taskId,
+      kind: "pass",
+      answer: {},
+      files: multiFirst.map((file) => ({ ...file })),
+    });
+    append(multiAt.log, "verdict", {
+      solve: "s-many-db",
+      task: TASK.taskId,
+      kind: "pass",
+      answer: {},
+      files: multiSecond.map((file) => ({ ...file })),
+    });
+    await judgePair(multiAt.reader, {
+      log: multiAt.log,
+      comparison: "g-multi",
+      task: TASK,
+      contract: CONTRACT,
+      first: "s-multi-csv",
+      second: "s-many-db",
+      extractFile: (file) =>
+        file.path === "many.db"
+          ? { path: file.path, kind: "database", text: manyTables, formulas: null, fault: null }
+          : extract(file),
+    });
+    expect(multiAt.sent[0]?.match(/TOTAL,3500/gu)?.length).toBe(4);
+    expect((multiAt.sent[0]?.match(/## tbl_\d+/gu) ?? []).length).toBeGreaterThan(200);
+    expect(multiAt.sent[0]).toContain("## tbl_0");
+    expect(multiAt.sent[0]).toContain("## tbl_749");
 
     const aborted = new AbortController();
     aborted.abort();

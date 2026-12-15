@@ -1993,7 +1993,7 @@ describe("a judged comparison", () => {
     expect(resumed.reading).toBe("step");
   });
 
-  it("centralizes pure-judge weights, rejects mixed rubrics, and preserves historical tieBreak log folds", async () => {
+  it("centralizes pure-judge and conditional tieBreak weights and preserves historical tieBreak log folds", async () => {
     expect(judgeWeightsFor(undefined)).toBeUndefined();
     expect(
       judgeWeightsFor({
@@ -2011,7 +2011,7 @@ describe("a judged comparison", () => {
         items: [{ id: "clarity", weight: 1, kind: "judge", criterion: "Explain each choice clearly." }],
       }),
     ).toEqual({ code: 0, judge: 1, step: 0.15 });
-    expect(() =>
+    expect(
       judgeWeightsFor({
         quantity: "mixed",
         direction: "higher",
@@ -2021,7 +2021,7 @@ describe("a judged comparison", () => {
           { id: "clarity", weight: 0.5, kind: "judge", criterion: "Explain each choice clearly." },
         ],
       }),
-    ).toThrow(/mixed code and kind: "judge" rubrics are retired/u);
+    ).toEqual({ code: 1, judge: 1, step: 0.002, tieBreak: true });
 
     const hist = await setup([], (_version, side) => ({
       ending: PASS,

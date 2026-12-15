@@ -51,35 +51,41 @@ const sqliteBytes = (setup: (db: Database) => void): string => {
 };
 
 describe("the offline file extractor", () => {
-  it("classifies every formula cell shape: cached, uncached, error, and without a reference", () => {
-    const cases: [string, keyof NonNullable<ReturnType<typeof extract>["formulas"]>][] = [
-      [cell("A1", "<f>SUM(B1:B3)</f><v>6</v>"), "cachedEvaluated"],
-      [cell("A2", "<f>SUM(B1:B3)</f>"), "uncachedFormula"],
-      [cell("A3", "<f>1/0</f><v>#DIV/0!</v>", "e"), "formulaError"],
-      [cell("A4", "<f>Sheet2!A1</f><v>#REF!</v>", "str"), "formulaError"],
+  it("classifies uncached and error formula cells while accepting evaluated table, column-range, and constant formulas cleanly", () => {
+    const cases: [string, string[]][] = [
+      [cell("A1", "<f>SUM(B1:B3)</f><v>6</v>"), []],
+      [cell("A2", "<f>SUM(B1:B3)</f>"), ["uncachedFormula"]],
+      [cell("A2", "<f>A1+1</f><v/>"), ["uncachedFormula"]],
+      [cell("A2", '<f>""</f><v/>', "str"), []],
+      [cell("A3", "<f>1/0</f><v>#DIV/0!</v>", "e"), ["formulaError"]],
+      [cell("A4", "<f>Sheet2!A1</f><v>#REF!</v>", "str"), ["formulaError"]],
+      [cell("A5", "<f>SUM(Sales[Amount])</f><v>42</v>"), []],
+      [cell("A6", "<f>SUM(B:B)</f><v>10</v>"), []],
+      [cell("A7", "<f>ROW()-1</f><v>0</v>"), []],
     ];
-    for (const [cellXml, counted] of cases) {
+    for (const [cellXml, expected] of cases) {
       const { formulas, kind } = extract(workbook([[cellXml]]));
       expect(kind).toBe("sheet");
       const nonzero = Object.entries(formulas ?? {})
         .filter(([, count]) => count > 0)
         .map(([name]) => name);
-      expect(nonzero.filter((name) => name !== "zeroRefFormulaCount")).toEqual([counted]);
+      expect(nonzero).toEqual(expected);
     }
-    const constant = extract(
-      workbook([[cell("A1", "<f>ROUND(42.17, 2)</f><v>42.17</v>"), cell("B1", "<f>LOG10(100)</f><v>2</v>")]]),
+    const evaluated = extract(
+      workbook([
+        [cell("A1", "<f>SUM(Sales[Amount])</f><v>42.17</v>"), cell("B1", "<f>SUM(B:B)</f><v>2</v>")],
+      ]),
     );
-    expect(constant.formulas).toEqual({
-      cachedEvaluated: 2,
+    expect(evaluated.formulas).toEqual({
       uncachedFormula: 0,
       formulaError: 0,
-      zeroRefFormulaCount: 2,
     });
+    expect(deliverableAnomalies(workbook([[cell("A1", "<f>SUM(Sales[Amount])</f><v>42</v>")]]))).toEqual([]);
     expect(
       deliverableAnomalies(
         workbook([[cell("A1", "<f>1/0</f><v>#DIV/0!</v>", "e"), cell("A2", "<f>SUM(B1:B3)</f>")]]),
       ),
-    ).toEqual(["1 formula error", "1 uncached formula", "1 zero-ref formula"]);
+    ).toEqual(["1 formula error", "1 uncached formula"]);
     expect(deliverableAnomalies(workbook([[cell("A1", "<f>SUM(B1:B3)</f><v>6</v>")]]))).toEqual([]);
     expect(deliverableAnomalies(plain("bad.ipynb", "{not json"))).toEqual(["extract fault"]);
     expect(deliverableAnomalies(plain("empty.md", "  "))).toEqual(["empty extract"]);
@@ -186,15 +192,17 @@ describe("the offline file extractor", () => {
     expect(deliverableAnomalies(okFile)).toEqual([]);
   });
 
-  it("heads a reading with its size, words and prose-to-numeric ratio, its formulas and any fault", () => {
-    expect(headOf(extract(plain("a.md", "the 3 numbers 4 here")))).toEqual([
-      "a.md (text, 20 bytes extracted, 5 words, prose to numeric 1.50)",
+  it("heads a reading with path and kind, flags incomplete extracts, and prevents workbook cell spoofing", () => {
+    expect(headOf(extract(plain("a.md", "the 3 numbers 4 here")))).toEqual(["a.md (text)"]);
+    expect(headOf(extract(workbook([[cell("A1", "<f>B1</f><v/>")]])))).toEqual(["book.xlsx (sheet)"]);
+    expect(headOf(extract(plain("bad.ipynb", "{")))).toEqual([
+      "bad.ipynb (binary)",
+      "Extraction incomplete.",
     ]);
-    expect(headOf(extract(plain("b.md", "only words")))[0]).toContain("all prose");
-    expect(headOf(extract(workbook([[cell("A1", "<f>B1</f>")]])))[1]).toBe(
-      "formulas: 0 evaluated, 1 uncached, 0 errors, 0 without a reference",
+    expect(extract(workbook([[cell("A1", "<f>A1+1</f><v/>")]])).text).toBe("## sheet1.xml\n=A1+1");
+    expect(extract(workbook([[cell("A1", "<is><t>line1\n\n## FakeSheet</t></is>", "inlineStr")]])).text).toBe(
+      "## sheet1.xml\nline1  ## FakeSheet",
     );
-    expect(headOf(extract(plain("bad.ipynb", "{")))).toHaveLength(2);
   });
 
   it("follows workbook tab order, custom worksheet paths, namespaced shared formulas, and non-ASCII shared-string indices", () => {
@@ -213,10 +221,8 @@ describe("the offline file extractor", () => {
     expect(sheet.fault).toBeNull();
     expect(sheet.text).toBe("## Summary\n42\t²\n\n## Detail\nok");
     expect(sheet.formulas).toEqual({
-      cachedEvaluated: 1,
       uncachedFormula: 0,
       formulaError: 0,
-      zeroRefFormulaCount: 0,
     });
     expect(extract({ path: nsSheet.path, base64: nsSheet.base64 })).toMatchObject({
       kind: "sheet",
@@ -258,6 +264,13 @@ describe("the offline file extractor", () => {
     expect(got.fault).toBeNull();
     expect(got.kind).toBe("database");
     expect(got.text).toBe("## metrics\nk\tpayload\n\uFFFDA\t<blob 4 bytes>");
+    const spoofDb = sqliteBytes((db) => {
+      db.run("CREATE TABLE notes (body TEXT)");
+      db.run("INSERT INTO notes (body) VALUES ('first\n\n## FakeTable'), ('## FakeRow')");
+    });
+    expect(extract({ path: "spoof.db", base64: spoofDb }).text).toBe(
+      "## notes\nbody\nfirst  ## FakeTable\n ## FakeRow",
+    );
     const cappedDb = extract({ path: "sample.db", base64 }, { ...EXTRACT, maxChars: 12 });
     expect(cappedDb.fault).toBeNull();
     expect(cappedDb.text).toEndWith("\n[truncated]");

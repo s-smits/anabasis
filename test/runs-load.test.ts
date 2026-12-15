@@ -4,7 +4,7 @@ import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber } from "#src/meta/json-shape.ts";
 import { availableParallelism, systemType } from "#src/meta/os.ts";
 import { ownName } from "../tools/runs/host-config.ts";
-import { loadwatch, minuteLoads } from "../tools/runs/load.ts";
+import { frameOf, loadwatch, minuteLoads, readingOf } from "../tools/runs/load.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 
 const fixtures: string[] = [];
@@ -44,6 +44,43 @@ test("minuteLoads reads local load and classifies unreachable hosts as silent wi
   expect(mixed.silent).toEqual(["dead-host"]);
 });
 
+test("readingOf parses the live block and frameOf draws every host state", () => {
+  expect(readingOf("8\n2.00 1.00 0.50\n25\nDarwin\n")).toEqual({
+    cores: 8,
+    loads: [2, 1, 0.5],
+    system: "Darwin",
+    busy: 75,
+  });
+  expect(readingOf("8\n2.00 1.00 0.50\n-5\nDarwin")?.busy).toBe(100);
+  for (const bad of [
+    "8\n2 1 0.5\n\nDarwin",
+    "8\n2 1 0.5\nx\nLinux",
+    "0\n2 1 0.5\n10\nLinux",
+    "8\n2 1\n10\nLinux",
+  ]) {
+    expect(readingOf(bad)).toBeNull();
+  }
+  const plain = (lines: readonly string[]) => Bun.stripANSI(lines.join("\n"));
+  const frame = plain(
+    frameOf(
+      [
+        { label: "busy", state: { cores: 4, loads: [6, 2, 1], system: "Linux", busy: 95 } },
+        { label: "waiting", state: "connecting" },
+        { label: "gone", state: "unreachable" },
+      ],
+      5,
+      new Date(2026, 0, 1, 12, 34, 56),
+    ),
+  );
+  expect(frame).toContain("12:34:56  (refresh 5s, ctrl-c quits)");
+  expect(frame).toContain("busy                 4 cores");
+  expect(frame).toMatch(/cpu now {2}█{38}·{2} {2}95%/u);
+  expect(frame).toContain("100%  (6.00) +2 waiting");
+  expect(frame).toContain(" 50%  (2.00)");
+  expect(frame).toContain("waiting              connecting…");
+  expect(frame).toContain("gone                 UNREACHABLE");
+});
+
 test("loadwatch prints one-shot placement, short window, JSON output, and rejects invalid arguments", async () => {
   const made = fakeHosts();
   fixtures.push(made.root);
@@ -75,6 +112,12 @@ test("loadwatch prints one-shot placement, short window, JSON output, and reject
   await expect(loadwatch(["-w", "2h"])).rejects.toThrow("-w takes");
   await expect(loadwatch(["5"])).rejects.toThrow("no positional arguments");
   await expect(loadwatch(["--history"])).rejects.toThrow();
+  await expect(loadwatch(["--live", "0"])).rejects.toThrow("positive number of seconds");
+  await expect(loadwatch(["--live", "x"])).rejects.toThrow("positive number of seconds");
+  await expect(loadwatch(["--live", "2", "3"])).rejects.toThrow("only a refresh interval");
+  for (const extra of ["--json", "-s", "--once"]) {
+    await expect(loadwatch(["--live", extra])).rejects.toThrow("only a refresh interval");
+  }
 
   const orig = Bun.env.ANA_HOSTS;
   Bun.env.ANA_HOSTS = "[]";

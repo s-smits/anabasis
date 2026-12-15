@@ -1,6 +1,6 @@
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { availableParallelism, loadavg, systemType } from "#src/meta/os.ts";
-import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
+import { capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { killProcessGroup } from "#src/meta/subprocess.ts";
 import { type Host, hostsOf, ownName, shellOn } from "./host-config.ts";
 import { Misused } from "./registry.ts";
@@ -10,9 +10,17 @@ interface Sample {
   readonly loads: readonly [number, number, number];
   readonly system: string;
 }
+interface Reading extends Sample {
+  readonly busy: number;
+}
+export type LiveState = Reading | "connecting" | "unreachable";
+type Verdict = "skip" | "more" | "done";
 
 const WINDOWS = { "1m": 0, "5m": 1, "15m": 2 } as const;
-const SILENT_MS = 20_000;
+const [SILENT_MS, RETRY_MS, TICK_MS, BAR] = [20_000, 3000, 200, 40];
+const ESC = "\u001B";
+const [RESET, DIM, BOLD, GREEN, YELLOW, RED] = [0, 2, 1, 32, 33, 31].map((c) => `${ESC}[${String(c)}m`);
+const LOAD_ROWS = ["cpu now ", "load 1m ", "load 5m ", "load 15m"] as const;
 const ONCE = String.raw`
 if [ -r /proc/loadavg ]; then
   read -r a b c _ < /proc/loadavg
@@ -22,7 +30,30 @@ else
   printf '%s\n%s\n0\n%s\n---\n' "$("$sc" -n hw.ncpu 2>/dev/null || true)" "$("$sc" -n vm.loadavg 2>/dev/null | tr -d '{}' || true)" "$(uname -s)"
 fi
 `;
+const liveScript = (seconds: number): string =>
+  String.raw`
+if [ -r /proc/stat ]; then
+  n=$(nproc); s=$(uname -s)
+  snap() { read -r _ u ni s0 id io irq sirq st _ < /proc/stat; T=$((u+ni+s0+id+io+irq+sirq+st)); I=$((id+io)); }
+  snap; pT=$T; pI=$I; sleep 0.3
+  while :; do
+    snap; dt=$((T-pT)); di=$((I-pI)); pT=$T; pI=$I; [ "$dt" -gt 0 ] || dt=1
+    read -r a b c _ < /proc/loadavg
+    printf '%s\n%s %s %s\n%s\n%s\n---\n' "$n" "$a" "$b" "$c" "$((100*di/dt))" "$s"
+    sleep @I@
+  done
+else
+  sc=$(command -v sysctl || echo /usr/sbin/sysctl); io=$(command -v iostat || echo /usr/sbin/iostat)
+  n=$("$sc" -n hw.ncpu); s=$(uname -s)
+  emit='$1 ~ /^[0-9]+$/ && ++k > 1 { print n; print $4 " " $5 " " $6; print $3; print s; print "---"; fflush() }'
+  "$io" -n0 -w 1 -c 2 | awk -v n="$n" -v s="$s" "$emit"
+  "$io" -n0 -w @W@ | awk -v n="$n" -v s="$s" "$emit"
+fi
+`
+    .replaceAll("@I@", String(Math.max(seconds, 0.5)))
+    .replaceAll("@W@", String(Math.max(1, Math.round(seconds))));
 
+const children = new Set<Bun.Subprocess>();
 const isWindow = (window: string): window is keyof typeof WINDOWS => Object.hasOwn(WINDOWS, window);
 const queuedOf = (load: number, cores: number): string =>
   load - cores < 0.5 ? "" : ` +${(load - cores).toFixed(0)} waiting`;
@@ -43,36 +74,60 @@ function sampleOf(cores: number, loads: readonly number[], system: string): Samp
     : null;
 }
 
-async function sampleOne(host: Host | undefined, waitMs: number): Promise<Sample | null> {
-  if (waitMs <= 0) return null;
-  if (host === undefined) return sampleOf(availableParallelism(), loadavg(), systemType());
-  const child = capturedSpawn(shellOn(host, ONCE), {
+function blockSample([cores, loads = "", , system = ""]: readonly string[]): Sample | null {
+  return sampleOf(Number(cores), loads.trim().split(/\s+/u).map(Number), system);
+}
+
+export function readingOf(block: string): Reading | null {
+  const lines = block.trim().split("\n");
+  const sample = blockSample(lines);
+  const idleText = lines[2] ?? "";
+  const idle = idleText.trim() === "" ? Number.NaN : Number(idleText);
+  return sample === null || !Number.isFinite(idle)
+    ? null
+    : { ...sample, busy: Math.max(0, Math.min(100, 100 - idle)) };
+}
+
+async function follow(argv: readonly string[], waitMs: number, take: (block: string) => Verdict) {
+  const child = capturedSpawn([...argv], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",
     detached: true,
   });
+  children.add(child);
   const [reader, decoder] = [child.stdout.getReader(), new TextDecoder()];
-  const deadline = Date.now() + waitMs;
-  let buffer = "";
+  let [buffer, deadline] = ["", Date.now() + waitMs];
   try {
     for (;;) {
       const left = deadline - Date.now();
-      if (left <= 0) return null;
+      if (left <= 0) return;
       const read = await Promise.race([reader.read(), lapse(left)]);
-      if (read === null || read.done) return null;
+      if (read === null || read.done) return;
       buffer += decoder.decode(read.value, { stream: true });
       const blocks = buffer.split("---\n");
       buffer = blocks.pop() ?? "";
       for (const block of blocks) {
-        const [cores, loads = "", , system = ""] = block.trim().split("\n");
-        const reading = sampleOf(Number(cores), loads.trim().split(/\s+/u).map(Number), system);
-        if (reading !== null) return reading;
+        const verdict = take(block);
+        if (verdict === "done") return;
+        if (verdict === "more") deadline = Date.now() + waitMs;
       }
     }
   } finally {
+    children.delete(child);
     killProcessGroup(child, "SIGKILL");
   }
+}
+
+async function sampleOne(host: Host | undefined, waitMs: number): Promise<Sample | null> {
+  if (waitMs <= 0) return null;
+  if (host === undefined) return sampleOf(availableParallelism(), loadavg(), systemType());
+  let found: Sample | null = null;
+  await follow(shellOn(host, ONCE), waitMs, (block) => {
+    found = blockSample(block.trim().split("\n"));
+    return found === null ? "skip" : "done";
+  });
+  return found;
 }
 
 async function sampleHosts(hosts: readonly (Host | undefined)[], waitMs: number) {
@@ -98,17 +153,117 @@ export async function minuteLoads(hosts: readonly (Host | undefined)[], waitMs: 
   };
 }
 
+function bar(value: number, most: number): string {
+  const share = most > 0 ? value / most : 0;
+  const [filled, percent] = [Math.min(BAR, Math.floor(share * BAR)), Math.min(100, Math.floor(share * 100))];
+  const colour = percent >= 90 ? RED : percent >= 60 ? YELLOW : GREEN;
+  return `${colour}${"█".repeat(filled)}${DIM}${"·".repeat(BAR - filled)}${RESET} ${String(percent).padStart(3)}%`;
+}
+
+function hostLines(label: string, state: LiveState): string[] {
+  const head = `${BOLD}${label.padEnd(20)}${RESET}`;
+  if (state === "connecting" || state === "unreachable") {
+    return [
+      `${head} ${state === "unreachable" ? `${RED}UNREACHABLE${RESET}` : `${DIM}connecting…${RESET}`}`,
+      ...LOAD_ROWS.map((row) => `  ${DIM}${row} ${"·".repeat(BAR)}     –${RESET}`),
+    ];
+  }
+  return [
+    `${head} ${DIM}${String(state.cores)} cores${RESET}`,
+    `  ${DIM}${LOAD_ROWS[0]}${RESET} ${bar(state.busy, 100)}`,
+    ...state.loads.map(
+      (load, at) =>
+        `  ${DIM}${LOAD_ROWS[at + 1] ?? ""}${RESET} ${bar(load, state.cores)}  ${DIM}(${load.toFixed(2)})${RESET}${RED}${queuedOf(load, state.cores)}${RESET}`,
+    ),
+  ];
+}
+
+export const frameOf = (
+  rows: readonly { readonly label: string; readonly state: LiveState }[],
+  seconds: number,
+  now = new Date(),
+): string[] => [
+  `${BOLD}ana load watch${RESET}  ${DIM}${now.toTimeString().slice(0, 8)}  (refresh ${String(seconds)}s, ctrl-c quits)${RESET}`,
+  ...rows.flatMap(({ label, state }) => ["", ...hostLines(label, state)]),
+  "",
+  `${DIM}cpu: % busy now; load: the load average against the cores, capped at 100%; +N waiting: the queue beyond them${RESET}`,
+];
+
+function paint(lines: readonly string[], before: readonly string[]): void {
+  const changed = lines.flatMap((line, row) =>
+    before[row] === line ? [] : [`${ESC}[${String(row + 1)};1H${line}${ESC}[K`],
+  );
+  const out = [
+    ...(before.length === 0 ? [`${ESC}[H${ESC}[2J`] : []),
+    ...changed,
+    ...(before.length > lines.length ? [`${ESC}[${String(lines.length + 1)};1H${ESC}[J`] : []),
+  ];
+  if (out.length > 0) runtimeProcess.stdout.write(`${ESC}[?2026h${out.join("")}${ESC}[?2026l`);
+}
+
+async function runLive(seconds: number): Promise<never> {
+  const rows: { label: string; argv: readonly string[]; state: LiveState }[] = [undefined, ...hostsOf()].map(
+    (host) => ({
+      label: host?.name ?? ownName(),
+      argv: shellOn(host, liveScript(seconds)),
+      state: "connecting",
+    }),
+  );
+  for (const row of rows) {
+    (async () => {
+      for (;;) {
+        await follow(row.argv, seconds * 1000 + SILENT_MS, (block) => {
+          const reading = readingOf(block);
+          if (reading !== null) row.state = reading;
+          return reading === null ? "skip" : "more";
+        });
+        row.state = "unreachable";
+        await Bun.sleep(RETRY_MS);
+      }
+    })().catch(() => undefined);
+  }
+  const quit = (): never => {
+    for (const child of children) killProcessGroup(child, "SIGKILL");
+    runtimeProcess.stdout.write(`${ESC}[?25h${ESC}[?1049l`);
+    return runtimeProcess.exit(0);
+  };
+  runtimeProcess.on("SIGINT", quit);
+  runtimeProcess.on("SIGTERM", quit);
+  let before: string[] = [];
+  runtimeProcess.on("SIGWINCH", () => {
+    before = [];
+  });
+  runtimeProcess.stdout.write(`${ESC}[?1049h${ESC}[?25l`);
+  for (;;) {
+    const lines = frameOf(rows, seconds);
+    paint(lines, before);
+    before = lines;
+    await Bun.sleep(TICK_MS);
+  }
+}
+
 export async function loadwatch(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
     options: {
+      live: { type: "boolean", default: false },
       once: { type: "boolean", default: false },
       short: { type: "boolean", short: "s", default: false },
       window: { type: "string", short: "w" },
       json: { type: "boolean", default: false },
     },
   });
+  if (values.live) {
+    if (values.once || values.short || values.json || values.window !== undefined || positionals.length > 1) {
+      throw new Misused("--live takes only a refresh interval in seconds");
+    }
+    const seconds = Number(positionals[0] ?? "5");
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      throw new Misused(`\`${positionals[0] ?? ""}\` is not a positive number of seconds`);
+    }
+    return await runLive(seconds);
+  }
   if (positionals.length > 0) {
     throw new Misused(`loadwatch takes no positional arguments, not \`${positionals[0] ?? ""}\``);
   }

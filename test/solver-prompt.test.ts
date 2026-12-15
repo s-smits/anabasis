@@ -24,9 +24,19 @@ const TOLD: SolvePromptContext = {
   limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 },
   resources: 4,
   files: 0,
-  programs: [],
   network: "uv",
 };
+
+const caps = (
+  over: Partial<NonNullable<SolvePromptContext["capabilities"]>> = {},
+): NonNullable<SolvePromptContext["capabilities"]> => ({
+  programs: [],
+  libraries: [],
+  envScript: false,
+  docs: [],
+  hook: false,
+  ...over,
+});
 
 function commandLimits(prompt: string): number[] {
   return (
@@ -63,11 +73,13 @@ describe("the solver's system prompt", () => {
     expect(prompt).not.toContain("instead of cat or sed");
   });
 
-  it("states the command limits and the installed programs as the host has them", () => {
+  it("states the command limits and progressively injects grouped harness capabilities without host paths", () => {
+    expect(systemPrompt(TOLD)).not.toContain("<harness_capabilities>");
+    expect(systemPrompt(TOLD)).not.toContain("installed capabilities");
     const prompt = systemPrompt({
       ...TOLD,
       limits: { shellDefaultSeconds: 30, shellMaxSeconds: 60 },
-      programs: ["pynite-python", "python3", "f2py"],
+      capabilities: caps({ programs: ["pynite-python", "python3", "f2py"] }),
     });
     expect(commandLimits(prompt)).toEqual([30, 60, 60]);
     for (const [wallSeconds, reserve] of [
@@ -77,13 +89,42 @@ describe("the solver's system prompt", () => {
     ] as const) {
       expect(commandLimits(systemPrompt({ ...TOLD, wallSeconds }))).toEqual([300, 900, reserve]);
     }
-    for (const program of ["pynite-python", "python3", "f2py"]) expect(prompt).toContain(program);
+    expect(prompt).toContain("<harness_capabilities>");
+    expect(prompt).toContain("## CLI programs (first on PATH)");
+    expect(prompt).toContain("`pynite-python`, `python3`, `f2py`");
+    expect(prompt).not.toContain("## Libraries and runtime environment");
+    expect(prompt).not.toContain("## Reference docs");
+    expect(prompt).not.toContain("## Pre-submit verification hook");
     const many = Array.from({ length: 21 }, (_, index) => `tool-${String(index + 1).padStart(2, "0")}`);
-    expect(systemPrompt({ ...TOLD, programs: many.slice(0, 20) })).not.toContain("more");
-    const listed = systemPrompt({ ...TOLD, programs: many });
+    expect(systemPrompt({ ...TOLD, capabilities: caps({ programs: many.slice(0, 20) }) })).not.toContain(
+      "more on PATH",
+    );
+    const listed = systemPrompt({ ...TOLD, capabilities: caps({ programs: many }) });
     expect(listed).toContain("tool-20");
-    expect(listed).toContain("1 more");
+    expect(listed).toContain("1 more on PATH");
     expect(listed).not.toContain("tool-21");
+
+    const libOnly = systemPrompt({
+      ...TOLD,
+      capabilities: caps({
+        envScript: true,
+        libraries: ["lib/anastat/survey.py", "R/fit.R"],
+      }),
+    });
+    expect(libOnly).toContain("## Libraries and runtime environment");
+    expect(libOnly).toContain("`$ANA_TOOLCHAIN/env.sh` is sourced automatically");
+    expect(libOnly).toContain("Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`):");
+    expect(libOnly).toContain("- `lib/anastat/`: `survey.py`");
+    expect(libOnly).toContain("- `R/`: `fit.R`");
+    expect(libOnly).not.toContain("## CLI programs");
+
+    const hookOnly = systemPrompt({
+      ...TOLD,
+      capabilities: caps({ hook: true }),
+    });
+    expect(hookOnly).toContain("## Pre-submit verification hook");
+    expect(hookOnly).toContain("`$ANA_TOOLCHAIN/hooks/before_submit`");
+    expect(hookOnly).not.toContain("## CLI programs");
   });
 });
 
@@ -252,18 +293,13 @@ describe("what a solve opens with", () => {
     expect(Buffer.byteLength(message, "utf8")).toBeLessThan(70 * 1024);
   });
 
-  it("lists installed .toolchain/docs/ paths in solver environment only when present", () => {
-    expect(systemPrompt(TOLD)).not.toContain("Reference docs this harness installed");
-    expect(
-      systemPrompt({ ...TOLD, docs: [{ name: "audit.md", path: "/kept/.toolchain/docs/audit.md" }] }),
-    ).not.toContain("Reference docs this harness installed");
+  it("lists installed .toolchain/docs/ in <harness_capabilities> only when present", () => {
+    expect(systemPrompt(TOLD)).not.toContain("## Reference docs");
     const withDocs = systemPrompt({
       ...TOLD,
-      docsDir: "/kept/.toolchain/docs",
-      docs: [{ name: "audit.md", path: "/kept/.toolchain/docs/audit.md" }],
+      capabilities: caps({ docs: ["audit.md"] }),
     });
-    expect(withDocs).toContain(
-      "Reference docs this harness installed under $ANA_HARNESS_DOCS (/kept/.toolchain/docs; open on demand with read or bash): audit.md.",
-    );
+    expect(withDocs).toContain("## Reference docs (`$ANA_HARNESS_DOCS`)");
+    expect(withDocs).toContain("Installed docs: `audit.md`.");
   });
 });

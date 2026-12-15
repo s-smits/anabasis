@@ -18,7 +18,7 @@ import { containsPath } from "../meta/path-containment.ts";
 import { dirname, join, relative } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { nonblankLines, plural } from "../meta/text.ts";
-import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
+import { toolTreeEnv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { isBinPath, isLibraryPath, ownFiles } from "./files.ts";
 import { pathsUnder } from "../meta/digest.ts";
 
@@ -37,10 +37,18 @@ interface Program {
   readonly account: string | null;
 }
 
-export interface HarnessDoc {
+interface HarnessDoc {
   readonly name: string;
   readonly path: string;
   readonly bytes: number;
+}
+
+export interface HarnessCapabilities {
+  readonly programs: readonly string[];
+  readonly libraries: readonly string[];
+  readonly envScript: boolean;
+  readonly docs: readonly string[];
+  readonly hook: boolean;
 }
 
 export interface HarnessInventory {
@@ -190,6 +198,19 @@ export function programsOf(toolTree: string | null): Program[] {
     }
     return { name, at, account };
   });
+}
+
+export function harnessCapabilities(stateDir: string, toolTree: string | null): HarnessCapabilities {
+  if (toolTree === null || !existsSync(toolTree)) {
+    return { programs: [], libraries: [], envScript: false, docs: [], hook: false };
+  }
+  return {
+    programs: installedPrograms(toolTree),
+    libraries: ownFiles(stateDir).paths.filter(isLibraryPath),
+    envScript: toolTreeEnv(toolTree) !== undefined,
+    docs: installedDocs(toolTree).map(({ name }) => name),
+    hook: beforeSubmitHook(toolTree) !== null,
+  };
 }
 
 function textLines(full: string): number {

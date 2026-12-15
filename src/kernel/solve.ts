@@ -68,6 +68,8 @@ const UNIT_MS = new Map([
   ["h", 3_600_000],
   ["d", 86_400_000],
 ]);
+const BARE_LIMIT =
+  /\b(?:usage limit has been reached|rate[\s_-]+limit(?:ed|[\s_-]+(?:exceeded|reached|error))|too many requests)\b/iu;
 
 function delayOf(text: string, now: Date): Date | null {
   const seconds = /\b(?:resets_in_seconds|retry-after)"?\s*[:=]\s*(\d+)/iu.exec(text)?.[1];
@@ -140,6 +142,10 @@ export function resetOf(text: string, now: Date): Date | null {
   } catch {
     return null;
   }
+}
+
+export function isBareProviderLimit(text: string): boolean {
+  return BARE_LIMIT.test(text) && !nonRetryableProvider(text);
 }
 
 export function unanswered(stopped: {

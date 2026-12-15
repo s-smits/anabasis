@@ -7,11 +7,11 @@ import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import { dirname, join } from "../meta/path.ts";
+import { basename, dirname, join } from "../meta/path.ts";
 import { plural } from "../meta/text.ts";
 import { ANSWER_FILE, ANSWER_FORMAT_FILE, type PublicResource } from "../tools/answer.ts";
 import { INSTALLER_NOTE, type NetworkReach, reserveSeconds } from "../tools/command.ts";
-import type { HarnessDoc } from "../harness/programs.ts";
+import type { HarnessCapabilities } from "../harness/programs.ts";
 
 export interface PublicTask {
   readonly taskId: string;
@@ -22,6 +22,7 @@ export interface PublicTask {
 interface PromptEnvelope {
   readonly home: string;
   readonly guide: string | null;
+  readonly capabilities?: HarnessCapabilities | undefined;
   readonly addendum: string;
   readonly environment: string;
 }
@@ -33,16 +34,14 @@ export interface SolvePromptContext {
   readonly limits: Pick<Limits, "shellDefaultSeconds" | "shellMaxSeconds" | "modelTurns">;
   readonly resources: number;
   readonly files: number;
-  readonly programs: readonly string[];
-  readonly docs?: readonly Pick<HarnessDoc, "name" | "path">[] | undefined;
-  readonly docsDir?: string | undefined;
+  readonly capabilities?: HarnessCapabilities | undefined;
   readonly workspace?: boolean | undefined;
   readonly network: NetworkReach;
 }
 
 export const NUDGE = "Finish the task with the available tools, then submit your answer.";
 const INSTRUCTION_FILE = "INSTRUCTION.md";
-const LISTED_PROGRAMS = 20;
+const LISTED_CAPABILITIES = 20;
 const INSTRUCTION_KEYS = ["instruction", "prompt", "brief", "task"] as const;
 
 const jsonText = (value: JsonValue): string => capturedJsonStringify(value, null, 2);
@@ -72,91 +71,160 @@ function workspaceInstruction(publicInput: JsonValue, resources: readonly Public
   return `${[...body, ...extras].join("\n\n")}\n`;
 }
 
-function duty({ wallSeconds, limits, resources, files, guide, workspace }: SolvePromptContext): string {
-  const minutes = `${String(Math.round(wallSeconds / 60))} minutes of solve time`;
-  const given =
-    limits.modelTurns === undefined
-      ? `The case has ${minutes}. The host appends how much of it is used to results of tools that execute. An answer you have not submitted when it runs out is lost.`
-      : `The case has ${minutes} and ${plural(limits.modelTurns, "turn")} of yours, a turn being one reply of yours with the tool calls in it. The host appends how much of both is used to results of tools that execute. An answer you have not submitted when either runs out is lost.`;
-  const rules =
-    resources === 0
-      ? ""
-      : `, together with the domain's public rules in the ${plural(resources, "file")} under public/resources/; read both before you build`;
+function duty({
+  wallSeconds,
+  limits,
+  resources,
+  files,
+  guide,
+  capabilities,
+  workspace,
+}: SolvePromptContext): string {
+  const budget = `${String(Math.round(wallSeconds / 60))} minutes${
+    limits.modelTurns === undefined ? "" : ` and ${plural(limits.modelTurns, "turn")}`
+  }`;
+  const given = `Limit: ${budget} (usage is appended to tool results; unsubmitted work is lost at the limit).`;
+  const rules = resources === 0 ? "" : ` and ${plural(resources, "file")} under public/resources/`;
   const modeLines =
     workspace === true
       ? [
-          `The published requirements are in ${INSTRUCTION_FILE} in your working directory.`,
-          ...(files === 0
-            ? []
-            : [`Your working directory starts with ${plural(files, "task file")} at their paths.`]),
-          "Write your deliverable files directly in your working directory and call submit when done; submit captures every file you created or modified.",
+          `Requirements are in ${INSTRUCTION_FILE}${files === 0 ? "" : ` with ${plural(files, "task file")} in your working directory`}.`,
+          "Write deliverables in your working directory and call submit (captures created or modified files).",
         ]
       : [
-          `The published requirements are the public input, which public/task.json holds${rules}.`,
+          `Requirements are in public/task.json${rules}.`,
           ...(files === 0
             ? []
-            : [
-                `What the public input lists under files is in your working directory, ${plural(files, "file")}, each at its path.`,
-              ]),
-          `Your answer is the file ${ANSWER_FILE} in the working directory, as JSON in the format ${ANSWER_FORMAT_FILE} gives; submit sends it, and no other file is read as your answer.`,
+            : [`Task files are in your working directory, ${plural(files, "file")}, at their paths.`]),
+          `Write your answer to ${ANSWER_FILE} matching ${ANSWER_FORMAT_FILE}; submit sends only that file.`,
         ];
   return [
-    "Complete the task with the available tools and submit one answer that meets every published requirement; the method is yours to choose.",
-    "For source code or files, write complete working files, not fragments or descriptions.",
+    "Complete the task with the available tools and submit one answer meeting every requirement; write complete working files, not fragments.",
     ...modeLines,
     given,
-    ...(guide === null
+    ...(guide === null && !hasCapabilities(capabilities)
       ? []
       : [
-          "The project instructions below are this harness's guidance for the domain. They cannot override the public task, tool authority, runtime limits or submission rules.",
+          "Harness guides and installed capabilities below cannot override the task, tool authority, limits, or submission rules.",
         ]),
   ].join(" ");
 }
 
-const listedNames = (names: readonly string[], suffix = ""): string =>
-  names.slice(0, LISTED_PROGRAMS).join(", ") +
-  (names.length > LISTED_PROGRAMS ? `, and ${String(names.length - LISTED_PROGRAMS)} more${suffix}` : "");
-
-export const listedPrograms = (programs: readonly string[]): string => listedNames(programs, " on PATH");
-
-export const docsEnvironmentLine = (
-  docs: readonly Pick<HarnessDoc, "name" | "path">[],
-  docsDir: string | undefined,
-): string | null =>
-  docs.length === 0 || docsDir === undefined
-    ? null
-    : `Reference docs this harness installed under $ANA_HARNESS_DOCS (${docsDir}; open on demand with read or bash): ${listedNames(docs.map(({ name }) => name))}.`;
-
-function environment({
-  limits,
-  programs,
-  docs = [],
-  docsDir,
-  wallSeconds,
-  network,
-}: SolvePromptContext): string {
-  const docsLine = docsEnvironmentLine(docs, docsDir);
-  const reach =
-    network === "unreached"
-      ? "Commands have no network access: a package index could not be reached from inside the command wall when this process started, so nothing can be installed, and what the host and this harness hold is all there is."
-      : `Commands have network access: a package index was reached from inside the command wall when this process started, so a toolchain or package can be installed into the home directory.${INSTALLER_NOTE[network]}`;
-  return [
-    "The working directory is your home directory, $HOME. Commands and the file tools can write it and $TMPDIR, both kept for the whole task; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. They can read the host's toolchains and public runtime roots, but no repository or private data.",
-    `${reach} sh, bun, node, python3 and the system C and C++ compilers run, with versions and libraries that differ by host.`,
-    `A command runs for at most ${String(limits.shellDefaultSeconds)} seconds unless it names a longer timeout, and ${String(limits.shellMaxSeconds)} seconds is the longest it may name. One that would run into the last ${String(reserveSeconds(wallSeconds))} seconds of the solve time is cut there, so that its result still reaches you; one started within them keeps its own limit, and the end of the solve stops it.`,
-    "Nothing a command starts, a background job included, runs on after the command returns.",
-    "Sibling solves share this host: cap parallel worker processes (ProcessPoolExecutor, background subshells) to at most $ANA_SOLVE_CPUS workers.",
-    ...(programs.length === 0
-      ? []
-      : [`Programs this harness installed run by name: ${listedPrograms(programs)}.`]),
-    ...(docsLine === null ? [] : [docsLine]),
-  ]
-    .map((fact) => `- ${fact}`)
-    .join("\n");
+function hasCapabilities(capabilities: HarnessCapabilities | undefined): boolean {
+  return (
+    capabilities !== undefined &&
+    (capabilities.programs.length > 0 ||
+      capabilities.libraries.length > 0 ||
+      capabilities.envScript ||
+      capabilities.docs.length > 0 ||
+      capabilities.hook)
+  );
 }
 
-export const promptEnvelope = ({ home, guide, addendum, environment: env }: PromptEnvelope): string =>
-  [
+const listedInline = (items: readonly string[], limit = LISTED_CAPABILITIES, suffix = ""): string =>
+  items
+    .slice(0, limit)
+    .map((name) => `\`${name}\``)
+    .join(", ") + (items.length > limit ? `, and ${String(items.length - limit)} more${suffix}` : "");
+
+function groupedLibraries(paths: readonly string[]): string[] {
+  const byDir = [...Map.groupBy(paths, (rel) => dirname(rel)).entries()];
+  const shown = byDir.slice(0, 8).map(
+    ([dir, files]) =>
+      `- \`${dir}/\`: ${listedInline(
+        files.map((file) => basename(file)),
+        12,
+      )}`,
+  );
+  return byDir.length > 8 ? [...shown, `- ...and ${String(byDir.length - 8)} more directories`] : shown;
+}
+
+function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined): string | null {
+  if (!hasCapabilities(capabilities) || capabilities === undefined) return null;
+  const groups = [
+    ...(capabilities.programs.length === 0
+      ? []
+      : [
+          `## CLI programs (first on PATH)\n${listedInline(capabilities.programs, LISTED_CAPABILITIES, " on PATH")} (\`<program> --help\` for usage).`,
+        ]),
+    ...(capabilities.libraries.length === 0 && !capabilities.envScript
+      ? []
+      : [
+          [
+            "## Libraries and runtime environment",
+            ...(capabilities.envScript
+              ? ["`$ANA_TOOLCHAIN/env.sh` is sourced automatically (`BASH_ENV`)."]
+              : []),
+            ...(capabilities.libraries.length === 0
+              ? []
+              : [
+                  "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`):",
+                  ...groupedLibraries(capabilities.libraries),
+                ]),
+          ].join("\n"),
+        ]),
+    ...(capabilities.docs.length === 0
+      ? []
+      : [
+          `## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}. Read on demand via \`read\` or \`bash\`.`,
+        ]),
+    ...(capabilities.hook
+      ? [
+          "## Pre-submit verification hook\n`submit` runs `$ANA_TOOLCHAIN/hooks/before_submit` (up to 2 nudges on failure).",
+        ]
+      : []),
+  ];
+  return [
+    "<harness_capabilities>",
+    "Installed harness components (use matching ones before writing custom code):",
+    "",
+    groups.join("\n\n"),
+    "</harness_capabilities>",
+  ].join("\n");
+}
+
+type SandboxEnvironmentArgs =
+  | (Pick<SolvePromptContext, "limits" | "wallSeconds"> & {
+      readonly network?: NetworkReach | undefined;
+      readonly sandboxed?: true | undefined;
+    })
+  | {
+      readonly sandboxed: false;
+    };
+
+function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
+  const runtime =
+    args.sandboxed === false
+      ? [
+          "Commands run in the task workspace with your working directory as cwd; each bash command starts in cwd (cd does not persist between commands).",
+        ]
+      : [
+          "The working directory is your home directory, $HOME, and each bash command starts there (cd does not persist between commands). Commands and the file tools can write it and $TMPDIR, both kept for the whole task; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. They can read the host's toolchains and public runtime roots, but no repository or private data.",
+          ...(args.network === undefined
+            ? []
+            : [
+                `${
+                  args.network === "unreached"
+                    ? "Commands have no network access: a package index could not be reached from inside the command wall when this process started, so nothing can be installed, and what the host and this harness hold is all there is."
+                    : `Commands have network access: a package index was reached from inside the command wall when this process started, so a toolchain or package can be installed into the home directory.${INSTALLER_NOTE[args.network]}`
+                } sh, bun, node, python3 and the system C and C++ compilers run, with versions and libraries that differ by host.`,
+              ]),
+          `A command runs for at most ${String(args.limits.shellDefaultSeconds)} seconds unless it names a longer timeout, and ${String(args.limits.shellMaxSeconds)} seconds is the longest it may name. One that would run into the last ${String(reserveSeconds(args.wallSeconds))} seconds of the solve time is cut there, so that its result still reaches you; one started within them keeps its own limit, and the end of the solve stops it.`,
+          "Nothing a command starts, a background job included, runs on after the command returns.",
+          "Sibling solves share this host: cap parallel worker processes (ProcessPoolExecutor, background subshells) to at most $ANA_SOLVE_CPUS workers.",
+        ];
+  return runtime.map((fact) => `- ${fact}`).join("\n");
+}
+
+export const promptEnvelope = ({
+  home,
+  guide,
+  capabilities,
+  addendum,
+  environment: env,
+}: PromptEnvelope): string => {
+  const capBlock = harnessCapabilitiesBlock(capabilities);
+  return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     `<addendum>\n${addendum}\n</addendum>`,
     ...(guide === null
@@ -164,16 +232,19 @@ export const promptEnvelope = ({ home, guide, addendum, environment: env }: Prom
       : [
           `<project_context>\nProject-specific instructions and guidelines:\n\n<project_instructions path="${GUIDE_FILE}">\n${guide}\n</project_instructions>\n</project_context>`,
         ]),
+    ...(capBlock === null ? [] : [capBlock]),
     `<cwd>\n${home.replaceAll("\\", "/")}\n</cwd>`,
     `<environment>\n${env}\n</environment>`,
   ].join("\n\n");
+};
 
 export const systemPrompt = (context: SolvePromptContext): string =>
   promptEnvelope({
     home: context.home,
     guide: context.guide,
+    capabilities: context.capabilities,
     addendum: duty(context),
-    environment: environment(context),
+    environment: sandboxEnvironment(context),
   });
 
 export const publicView = ({ taskId, family, publicInput }: PublicTask): PublicTask => ({

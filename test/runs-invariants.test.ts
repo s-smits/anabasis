@@ -254,7 +254,7 @@ describe("a run's name", () => {
 });
 
 describe("the machines a kept harness's programs run on", () => {
-  const MACH_O = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]);
+  const MACH_O = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 0x01]);
   const elf = (machine: number) => {
     const head = Buffer.alloc(20);
     head.writeUInt32BE(0x7f_45_4c_46, 0);
@@ -268,6 +268,7 @@ describe("the machines a kept harness's programs run on", () => {
     expect(places).toEqual(["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]);
     const rows: [string, Buffer, string | null][] = [
       ["darwin-arm64", MACH_O, null],
+      ["darwin-x64", MACH_O, "a Mach-O binary for another architecture"],
       ["linux-x64", MACH_O, "a Mach-O binary"],
       ["linux-arm64", MACH_O, "a Mach-O binary"],
       ["linux-x64", elf(62), null],

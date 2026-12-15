@@ -1,9 +1,12 @@
 import { Type } from "typebox";
+import { usesExternalWebSearch } from "../agent/backends/models.ts";
 import type { AgentTool } from "../agent/session.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString } from "../meta/json-shape.ts";
+import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
+import { hasText } from "../meta/text.ts";
 import { text, tool } from "./answer.ts";
 
 const TAVILY_URL = "https://api.tavily.com/search";
@@ -28,7 +31,11 @@ const PARAMETERS = Type.Object({
   ),
 });
 
-export function webSearchTool(apiKey: string, endpoint = TAVILY_URL): AgentTool {
+export function webSearchTool(
+  apiKey: string,
+  endpoint = TAVILY_URL,
+  excludeDomains: readonly string[] = [],
+): AgentTool {
   return tool({
     name: "web_search",
     description:
@@ -36,7 +43,7 @@ export function webSearchTool(apiKey: string, endpoint = TAVILY_URL): AgentTool 
     parameters: PARAMETERS,
     execute: async ({ query, max_results, search_depth, topic }, _api, context) => {
       const cleaned = query.trim();
-      if (cleaned === "") return text("web_search: query must be non-empty.");
+      if (cleaned === "") return { ...text("web_search: query must be non-empty."), isError: true };
       try {
         const signal =
           context.abortSignal === undefined
@@ -54,12 +61,16 @@ export function webSearchTool(apiKey: string, endpoint = TAVILY_URL): AgentTool 
             search_depth: search_depth ?? "basic",
             topic: topic ?? "general",
             include_answer: false,
+            ...(excludeDomains.length > 0 ? { exclude_domains: [...excludeDomains] } : {}),
           }),
           signal,
         });
         const body = await response.text();
         if (!response.ok) {
-          return text(`web_search failed (HTTP ${String(response.status)}): ${body.slice(0, 200)}`);
+          return {
+            ...text(`web_search failed (HTTP ${String(response.status)}): ${body.slice(0, 200)}`),
+            isError: true,
+          };
         }
         const parsed = asRecord(capturedJsonParse(body));
         const items = Array.isArray(parsed?.results) ? parsed.results : [];
@@ -76,8 +87,21 @@ export function webSearchTool(apiKey: string, endpoint = TAVILY_URL): AgentTool 
         });
         return text(boundText(formatted.join("\n\n"), MAX_RESULT_BYTES, "head").text);
       } catch (error) {
-        return text(`web_search error: ${errorMessage(error)}`);
+        return { ...text(`web_search error: ${errorMessage(error)}`), isError: true };
       }
     },
   });
+}
+
+export function tavilySearchTools(
+  provider: string,
+  enabled = false,
+  excludeDomains: readonly string[] = [],
+): AgentTool[] {
+  if (!enabled || !usesExternalWebSearch(provider)) return [];
+  const apiKey = runtimeProcess.env.TAVILY_API_KEY;
+  if (!hasText(apiKey)) {
+    throw new Error("--external-web-search requires TAVILY_API_KEY in the environment");
+  }
+  return [webSearchTool(apiKey, TAVILY_URL, excludeDomains)];
 }

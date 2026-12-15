@@ -334,6 +334,10 @@ export function openrouter(): Provider<"anthropic-messages" | "openai-completion
   };
 }
 
+export function usesExternalWebSearch(provider: string): boolean {
+  return !servedByClaude(provider) && !servedByAntigravity(provider);
+}
+
 export function compactionMode(
   model: Pick<Model<Api>, "provider" | "id" | "contextWindow">,
   options: BackendOptions,

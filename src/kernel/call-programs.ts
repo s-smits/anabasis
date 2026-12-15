@@ -307,3 +307,44 @@ export function callPrograms(call: { readonly tool: string; readonly args: JsonV
   const command = asRecord(call.args)?.command;
   return isString(command) ? programsIn(command) : { ...EMPTY_SEGMENT, unattributed: 1 };
 }
+
+interface SolveProgramSummary {
+  readonly name: string;
+  readonly substantiveCalls: number;
+  readonly helpCalls: number;
+  readonly failedCalls: number;
+  readonly ambiguousFailedCalls: number;
+}
+
+export function summarizeSolvePrograms(
+  calls: readonly { readonly tool: string; readonly args: JsonValue; readonly isError: boolean }[],
+  shipped: readonly string[],
+): SolveProgramSummary[] {
+  const counts = new Map(
+    shipped.map((name) => [
+      name,
+      { name, substantiveCalls: 0, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 0 },
+    ]),
+  );
+  for (const call of calls) {
+    const parsed = callPrograms(call);
+    const unique = new Set(parsed.programs);
+    const [helpOnly, unshipped] = [new Set(parsed.helpOnly), new Set(parsed.unshipped)];
+    const solo = !parsed.compound && parsed.unattributed === 0 && parsed.programs.length === 1;
+    for (const name of unique) {
+      if (unshipped.has(name)) continue;
+      const entry = counts.get(name);
+      if (entry === undefined) continue;
+      if (helpOnly.has(name)) {
+        entry.helpCalls += 1;
+        continue;
+      }
+      entry.substantiveCalls += 1;
+      if (call.isError) {
+        if (solo) entry.failedCalls += 1;
+        else entry.ambiguousFailedCalls += 1;
+      }
+    }
+  }
+  return [...counts.values()];
+}

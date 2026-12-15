@@ -15,6 +15,7 @@ import { join } from "../src/meta/path.ts";
 import {
   formatBytes,
   formatHarnessInventory,
+  harnessCapabilities,
   harnessInventory,
   installedDocs,
   installedPrograms,
@@ -212,5 +213,34 @@ describe("the programs a harness installed", () => {
     expect(latestHarnessInventory(statesDir, [], tied)?.digest).toBe(newer);
     expect(latestHarnessInventory(statesDir, [], null)?.digest).toBe(tied);
     expect(latestHarnessInventory(join(host, "no-states"))).toBeNull();
+  });
+
+  it("composes grouped capabilities purely from existing harness primitives with symlink containment", () => {
+    const [state, host] = [folder(), folder()];
+    const tree = join(state, ".toolchain");
+    program(join(host, "escape.py"), '"""secret outside tree"""\n', 0o644);
+    program(join(tree, "env.sh"), "# env setup\nexport FOO=1\n", 0o644);
+    program(join(tree, "bin", "svy-est"), '#!/usr/bin/env bash\nexec python3 -m anastat.survey "$@"\n');
+    program(join(tree, "lib", "anastat", "__init__.py"), "x = 1\n", 0o644);
+    program(join(tree, "lib", "anastat", "survey.py"), "y = 2\n", 0o644);
+    program(join(tree, "R", "fit.R"), "fit <- function(x) x\n", 0o644);
+    program(join(tree, "docs", "survey.md"), "# Survey notes\nBody.\n", 0o644);
+    program(join(tree, "hooks", "before_submit"), "#!/bin/sh\nexit 0\n");
+    symlinkSync(join(host, "escape.py"), join(tree, "lib", "escape.py"));
+
+    expect(harnessCapabilities(state, tree)).toEqual({
+      programs: ["svy-est"],
+      libraries: ["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"],
+      envScript: true,
+      docs: ["survey.md"],
+      hook: true,
+    });
+    expect(harnessCapabilities(state, null)).toEqual({
+      programs: [],
+      libraries: [],
+      envScript: false,
+      docs: [],
+      hook: false,
+    });
   });
 });

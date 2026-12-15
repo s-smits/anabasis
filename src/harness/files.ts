@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import { join, relative } from "../meta/path.ts";
+import { basename, join, relative } from "../meta/path.ts";
 import { hasWholeToken, nonblankLines } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { portableGuide } from "./starter.ts";
@@ -28,13 +28,50 @@ const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
 const HOST_PATH_RE = /(?:\/Users\/|\/home\/|\/opt\/homebrew\/|\/private\/tmp\/|\/var\/folders\/|\.ana\/)/gu;
 const HOST_SHEBANG_RE = /^#!\s*\/(?:Users|home|opt\/homebrew|Library)\//u;
 export const CAMPAIGN_FILE_RE =
-  /public\/(?:task\.json|files\/|resources\/)|\banswer-format\.json\b|\banswer\.json\b|\bpublicInput\b/gu;
+  /public\/(?:task\.json|files\/|resources\/)|\b(?:answer-format\.json|answer\.json|publicInput|INSTRUCTION\.md)\b/gu;
 export const PROGRAMS_OF = "programs-of:";
-const UNVENDORED_FETCH_RE =
-  /(?:^|[;&|]\s*|\n\s*)(?:uv\s+run\b[^\n#]*(?:--with(?:\s|=)|-w\s)|uv\s+tool\s+run\b|uvx\b|(?:python[\d.]*\s+-m\s+)?pip[\d.]*\s+install\b(?![^\n#]*--no-index\b))/u;
+const SHELL_SHEBANG_RE = /^#!\s*(?:\/usr\/bin\/env\s+(?:-\S+\s+)*)?(?:\/[^\s]*\/)?(?:a|ba|da|z|k)?sh\b/u;
+const SHELL_HEREDOC_RE = /<<-?\s*['"]?([A-Za-z0-9_.-]+)['"]?[^\n]*\n(?:[\s\S]*?\n)?\t*\1(?=\r?\n|$)/gu;
+const SHELL_NOISE_RE = /'[^'\n]*'|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|(?<=^|[\s;&|()])#[^\n]*/gu;
+const SHELL_PREFIX_RE =
+  /^(?:(?:then|else|elif|do|exec|command|!|env|[A-Za-z_]\w*=\S*|-(?:[uCS]|-unset|-chdir)\s+\S+|-\S+)\s+)*/u;
+const PIP_INSTALL_RE =
+  /^(?:(?:\S*\/)?uv\s+|(?:\S*\/)?python[\d.]*\s+-m\s+)?(?:\S*\/)?pip[\d.]*\s+install\b(?!.*\s--no-index\b)/u;
+const UV_RUN_VALUE_OPT_RE =
+  /^(?:-p|--python|-C|--directory|--project|--group|--extra|--only-group|--with-requirements|--with-editable|--index-url|--extra-index-url|--find-links|-f|--cache-dir|--env-file|-m|--module|--from|--resolution|--prerelease)$/u;
 
 export const isBinPath = (rel: string): boolean =>
   rel.startsWith("bin/") || rel.startsWith("shims/") || rel.startsWith("sbin/");
+
+const isShellSource = (path: string, text: string, executable: boolean): boolean =>
+  path.endsWith(".sh") ||
+  SHELL_SHEBANG_RE.test(text) ||
+  (executable && (isBinPath(path) || path === "hooks/before_submit") && !text.startsWith("#!"));
+
+function segmentFetches(raw: string): boolean {
+  const line = raw.trim().replace(SHELL_PREFIX_RE, "");
+  if (line === "") return false;
+  if (PIP_INSTALL_RE.test(line)) return true;
+  const [head = "", sub = "", ...rest] = line.split(/\s+/u);
+  const cmd = basename(head);
+  if (cmd === "uvx" || (cmd === "uv" && sub === "tool" && rest[0] === "run")) return true;
+  if (cmd !== "uv" || sub !== "run") return false;
+  for (let i = 0; i < rest.length; i += 1) {
+    const tok = rest[i] ?? "";
+    if (tok === "--with" || tok.startsWith("--with=") || tok === "-w") return true;
+    if (tok === "--" || !tok.startsWith("-")) return false;
+    if (UV_RUN_VALUE_OPT_RE.test(tok)) i += 1;
+  }
+  return false;
+}
+
+const hasUnvendoredFetch = (text: string): boolean =>
+  text
+    .replaceAll(SHELL_HEREDOC_RE, "")
+    .replaceAll(/\\\r?\n/gu, " ")
+    .replaceAll(SHELL_NOISE_RE, " ")
+    .split(/[;\n|&()`]+|\$\(/u)
+    .some(segmentFetches);
 
 export const isLibraryPath = (rel: string): boolean =>
   rel.includes("/") &&
@@ -243,8 +280,9 @@ export function readHarnessFiles(
     if (path !== "guide" && !hostOnly && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
     if (
       !hostOnly &&
-      (codeFile || path === "hooks/before_submit" || path === "env.sh") &&
-      UNVENDORED_FETCH_RE.test(text)
+      (codeFile || path === "hooks/before_submit" || path.endsWith(".sh")) &&
+      isShellSource(path, text, executable) &&
+      hasUnvendoredFetch(text)
     ) {
       unvendoredFetchers.push(path);
     }
@@ -259,7 +297,7 @@ export function readHarnessFiles(
   const kept = guideEntry === undefined ? "" : portableGuide(guideEntry.text);
   const keptHostRefMatches = kept.match(CAMPAIGN_FILE_RE) ?? [];
   const keptHostRefNames = [...new Set(keptHostRefMatches)].toSorted();
-  const keptFormatKeyNames = examKeys.filter((key) => hasWholeToken(kept, key)).toSorted();
+  const keptFormatKeyNames = specificKeys.filter((key) => hasWholeToken(kept, key)).toSorted();
   const keptRuleIdNames = ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted();
   return {
     written,
@@ -290,64 +328,117 @@ export function harnessPortabilitySummary(info: ReturnType<typeof readHarnessFil
   return { guide, toolFiles, toolLines, ratio, hazards, coupledBins: info.coupledBins };
 }
 
+const IMPORT_REF_RE =
+  /(?:(?:^|['";\n])\s*(?:from\s+([\w]+)(?:\.|\s+import\b)|import\s+([\w.,\s]+?)(?=[;#\n'"]|$))|\s-m\s+([\w]+)\b|(?:require\s*\(|from\s+)['"][^'"\n]*(?:^|\/)([\w-]+)(?:\.[a-z]+)?['"])/gu;
+
+function importedStems(text: string): Set<string> {
+  const stems = new Set<string>();
+  for (const [, fromMod, importList, pyMod, jsMod] of text.matchAll(IMPORT_REF_RE)) {
+    if (fromMod !== undefined) stems.add(fromMod);
+    if (pyMod !== undefined) stems.add(pyMod);
+    if (jsMod !== undefined) stems.add(jsMod);
+    if (importList !== undefined) {
+      for (const part of importList.split(",")) {
+        const mod = part.trim().split(/[\s.]/u, 1)[0];
+        if (mod !== undefined && mod !== "") stems.add(mod);
+      }
+    }
+  }
+  return stems;
+}
+
+function coupledModuleRefs(coupled: ReadonlySet<string>): {
+  readonly tokens: readonly string[];
+  readonly leafMods: readonly string[];
+} {
+  const tokens = new Set<string>();
+  const leafMods = new Set<string>();
+  for (const rel of coupled) {
+    if (isBinPath(rel)) {
+      tokens.add(rel);
+      continue;
+    }
+    if (!isLibraryPath(rel)) continue;
+    const fileName = rel.split("/").at(-1) ?? "";
+    const parts = rel.replace(/\.[^/.]+$/u, "").split("/");
+    const base = parts.at(-1) ?? "";
+    const isDunder = base === "__init__" || base === "__main__";
+    const pkgParts = isDunder ? parts.slice(0, -1) : parts;
+    const dotted = pkgParts.length >= 2 ? pkgParts.join(".") : "";
+    const tail = pkgParts.length >= 2 ? pkgParts.slice(-2).join(".") : "";
+    tokens.add(rel);
+    if (!isDunder && fileName !== "") tokens.add(fileName);
+    if (dotted !== "") tokens.add(dotted);
+    if (tail !== "") tokens.add(tail);
+    if (isDunder && pkgParts.length >= 2 && !/^(?:lib|src|python|helpers)$/u.test(pkgParts.at(-1) ?? "")) {
+      tokens.add(pkgParts.at(-1) ?? "");
+    }
+    if (
+      !isDunder &&
+      parts.length === 2 &&
+      /^(?:lib|src|python|helpers)$/u.test(parts[0] ?? "") &&
+      base.length >= MIN_KEY_LEN &&
+      !GENERIC_KEY_RE.test(base)
+    ) {
+      leafMods.add(base);
+    }
+  }
+  return { tokens: [...tokens], leafMods: [...leafMods] };
+}
+
+function coupledFiles(harnessDir: string, answerKeys: readonly string[]): Set<string> {
+  const info = readHarnessFiles(harnessDir, answerKeys, []);
+  const coupled = new Set([...info.campaignRefFiles, ...info.coupledBins]);
+  const candidates = info.written
+    .filter(({ path }) => isBinPath(path) || isLibraryPath(path) || path === "hooks/before_submit")
+    .map(({ path, text }) => ({ path, text, stems: importedStems(text) }));
+  for (let changed = true; changed; ) {
+    changed = false;
+    const { tokens, leafMods } = coupledModuleRefs(coupled);
+    for (const { path, text, stems } of candidates) {
+      if (coupled.has(path)) continue;
+      if (tokens.some((mod) => hasWholeToken(text, mod)) || leafMods.some((mod) => stems.has(mod))) {
+        coupled.add(path);
+        changed = true;
+      }
+    }
+  }
+  return coupled;
+}
+
 export function stripHostOnly(
   harnessDir: string,
   answerKeys: readonly string[] = [],
-): { readonly removed: readonly string[] } {
+): { readonly removed: readonly string[]; readonly guideStripped: boolean } {
   const removed: string[] = [];
+  let guideStripped = false;
   const guideFile = join(harnessDir, GUIDE_PATH);
   if (existsSync(guideFile)) {
     const guide = readFileSync(guideFile, "utf8");
     const kept = portableGuide(guide);
     if (kept.length < guide.length) {
+      guideStripped = true;
       writeFileSync(guideFile, kept.trim() === "" ? "" : `${kept.trimEnd()}\n`);
     }
   }
   const tree = join(harnessDir, TOOL_TREE_DIR);
-  if (!existsSync(tree)) return { removed };
+  if (!existsSync(tree)) return { removed, guideStripped };
   const root = realpathSync(tree);
-  const info = readHarnessFiles(harnessDir, answerKeys, []);
-  const campaignFiles = new Set([...info.campaignRefFiles, ...info.coupledBins]);
-  const coupledModules = [
-    ...new Set(
-      [...campaignFiles].flatMap((rel) => {
-        if (!isLibraryPath(rel)) return [];
-        const fileName = rel.split("/").at(-1) ?? "";
-        const parts = rel.replace(/\.[^/.]+$/u, "").split("/");
-        const base = parts.at(-1) ?? "";
-        const isDunder = base === "__init__" || base === "__main__";
-        const pkgParts = isDunder ? parts.slice(0, -1) : parts;
-        const dotted = pkgParts.length >= 2 ? pkgParts.join(".") : "";
-        const tail = pkgParts.length >= 2 ? pkgParts.slice(-2).join(".") : "";
-        const leafPkg =
-          isDunder && pkgParts.length >= 2 && !/^(?:lib|src|python|helpers)$/u.test(pkgParts.at(-1) ?? "")
-            ? (pkgParts.at(-1) ?? "")
-            : "";
-        return [
-          rel,
-          ...(isDunder || fileName === "" ? [] : [fileName]),
-          ...(dotted === "" ? [] : [dotted]),
-          ...(tail === "" || tail === dotted ? [] : [tail]),
-          ...(leafPkg === "" ? [] : [leafPkg]),
-        ];
-      }),
-    ),
-  ];
-  const callsCoupled = (text: string) => coupledModules.some((mod) => hasWholeToken(text, mod));
-  for (const { path, text } of info.written) {
-    if (isBinPath(path) && !campaignFiles.has(path) && callsCoupled(text)) {
-      campaignFiles.add(path);
-    }
-  }
+  const campaignFiles = coupledFiles(harnessDir, answerKeys);
   const hostDir = join(root, TOOL_HOST_DIR);
   if (existsSync(hostDir)) {
-    for (const entry of readdirSync(hostDir, { withFileTypes: true })) {
-      removed.push(`${TOOL_HOST_DIR}/${entry.name}`);
+    const entries = readdirSync(hostDir, { withFileTypes: true });
+    if (entries.length === 0) {
+      removed.push(TOOL_HOST_DIR);
+    } else {
+      for (const entry of entries) {
+        removed.push(`${TOOL_HOST_DIR}/${entry.name}`);
+      }
     }
     rmSync(hostDir, { recursive: true });
   }
   for (const rel of [...campaignFiles].toSorted()) {
-    if (!isLibraryPath(rel)) continue;
+    if (!isLibraryPath(rel) && rel !== "hooks/before_submit") continue;
     const full = join(root, rel);
     if (existsSync(full)) {
       rmSync(full);
@@ -358,16 +449,16 @@ export function stripHostOnly(
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       const rel = relative(root, full);
-      const isTarget = entry.isSymbolicLink()
+      const isCoupled = entry.isSymbolicLink()
         ? !existsSync(full) || campaignFiles.has(relative(root, realpathSync(full)))
         : entry.isFile() && campaignFiles.has(rel);
-      if (isTarget) {
+      if (isCoupled) {
         rmSync(full);
         removed.push(rel);
       }
     }
   }
-  return { removed: removed.toSorted() };
+  return { removed: removed.toSorted(), guideStripped };
 }
 
 function stringsIn(value: JsonValue | undefined): string[] {

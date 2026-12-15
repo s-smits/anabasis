@@ -1,11 +1,20 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { callPrograms } from "../kernel/call-programs.ts";
+import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
-import { type LogEvent, read } from "../kernel/log.ts";
-import { effectiveRulings, ended, isExcludedRejection, passed, practiceRan } from "../kernel/solves.ts";
+import { settingId } from "../kernel/condition.ts";
+import { eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import {
+  effectiveRulings,
+  ended,
+  isExcludedRejection,
+  passed,
+  practiceRan,
+  ranUnder,
+  solvesIn,
+} from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { traceOf } from "../kernel/trace.ts";
+import { type Call, traced, traceOf } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import { CORRECTNESS_MODEL_DIR, TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import {
@@ -25,12 +34,13 @@ import {
 } from "../meta/filesystem.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
+import { isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
+import { pooled } from "../meta/pool.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
-import { countBy } from "../meta/tally.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../harness/files.ts";
+import { formatKeys, isLibraryPath, readHarnessFiles, scanTaskLeaks } from "../harness/files.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
@@ -223,7 +233,7 @@ async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) => T | Pr
   }
 }
 
-function campaignTies(dir: string, files = readHarnessFiles(dir, [], [])): string[] {
+function campaignTies(dir: string, files: ReturnType<typeof readHarnessFiles>): string[] {
   const guideRefs = files.keptHostRefNames;
   return [
     ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
@@ -232,18 +242,25 @@ function campaignTies(dir: string, files = readHarnessFiles(dir, [], [])): strin
   ];
 }
 
-function refuseCampaignFiles(dir: string): void {
-  const coupled = campaignTies(dir);
+function refuseNonPortable(dir: string): void {
+  const files = readHarnessFiles(dir, [], []);
+  const coupled = campaignTies(dir, files);
   if (coupled.length > 0) {
     throw new Error(
       `harness/ ties ${coupled.join(", ")} to this campaign, which exported harnesses cannot follow: they meet workspaces without this campaign's task and answer files, so each program takes the files it reads as arguments and the guide names none of them`,
+    );
+  }
+  if (files.unvendoredFetchers.length > 0) {
+    const named = files.unvendoredFetchers.map((file) => `.toolchain/${file}`).join(", ");
+    throw new Error(
+      `harness/ runs unvendored package fetchers at solve time (${named}): vendor packages into .toolchain/ (for example via a relocatable .venv) instead of invoking uv run --with, uvx, or online pip install inside tool scripts`,
     );
   }
 }
 
 export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
   return await frozen(bench, ({ dir, harness }) => {
-    refuseCampaignFiles(dir);
+    refuseNonPortable(dir);
     const kept = join(dirname(dir), harness.digest);
     try {
       renameSync(dir, kept);
@@ -260,7 +277,7 @@ export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
 
 export async function harnessNow(bench: Freezing): Promise<string | Error> {
   return await frozen(bench, ({ dir, harness }) => {
-    refuseCampaignFiles(dir);
+    refuseNonPortable(dir);
     return harness.digest;
   }).catch(asError);
 }
@@ -283,10 +300,20 @@ export function practiceRecords(
 } {
   const stands = effectiveRulings(events);
   const records = new Map<string, Map<string, PracticeRecord>>();
+  const finished = ended(practiceRan(events));
+  const activeUnder =
+    focus === undefined
+      ? undefined
+      : (
+          finished.findLast(
+            (s) => s.under.harness === focus.digest || s.under.harness === focus.referenceDigest,
+          ) ?? finished.at(-1)
+        )?.under;
+  const activeSetting = activeUnder === undefined ? null : settingId(activeUnder);
   let excluded = 0;
-  for (const solve of ended(practiceRan(events))) {
+  for (const solve of finished) {
     const { harness, task } = solve.under;
-    if (focus !== undefined && harness !== focus.digest && harness !== focus.referenceDigest) continue;
+    if (activeSetting !== null && settingId(solve.under) !== activeSetting) continue;
     if (solve.ending?.outcome === "non-result") continue;
     const pass = passed(solve);
     if (isExcludedRejection(events, solve, stands) || pass === null) {
@@ -307,35 +334,81 @@ function programUsageLine(
   events: readonly LogEvent[],
   solves: readonly string[],
   programs: readonly string[],
+  label = "Practice use",
 ): string[] {
   if (programs.length === 0) return [];
-  if (solves.length === 0) return ["Practice use: no practice on this version."];
-  const runs = solves.map((id) => {
-    const { calls } = traceOf(events, "solve", id);
-    return {
-      called: new Set(calls.flatMap((call) => callPrograms(call).programs)),
-      failed: countBy(
-        calls.flatMap((call) => (call.isError ? [...new Set(callPrograms(call).programs)] : [])),
-        (prog) => prog,
-      ),
-    };
-  });
+  if (solves.length === 0) {
+    return label === "Practice use" ? ["Practice use: no practice on this version."] : [];
+  }
+  const names = [...new Set(programs)];
+  const wanted = new Set(solves);
+  const callsBySolve = new Map<string, Call[]>();
+  for (const { index, event } of eventsOf(events, "solve.call")) {
+    const id = event.data.solve;
+    if (!isString(id) || !wanted.has(id)) continue;
+    const found = traced(event, index);
+    if (found?.part !== "call") continue;
+    const list = callsBySolve.get(id) ?? [];
+    list.push(found);
+    callsBySolve.set(id, list);
+  }
+  const runs = solves.map((id) => summarizeSolvePrograms(callsBySolve.get(id) ?? [], names));
   const total = runs.length;
-  const tallies = programs.map((name) => ({
-    name,
-    used: runs.filter(({ called }) => called.has(name)).length,
-    failed: runs.reduce((sum, { failed }) => sum + (failed[name] ?? 0), 0),
-  }));
-  const format = (group: readonly (typeof tallies)[number][]) =>
+  const tallies = names.map((name, at) => {
+    let [used, helpOnly, failed, ambiguous] = [0, 0, 0, 0];
+    for (const run of runs) {
+      const row = run[at];
+      if (row === undefined) continue;
+      if (row.substantiveCalls > 0) used += 1;
+      else if (row.helpCalls > 0) helpOnly += 1;
+      failed += row.failedCalls;
+      ambiguous += row.ambiguousFailedCalls;
+    }
+    return { name, used, helpOnly, failed, ambiguous };
+  });
+  const format = (
+    group: readonly (typeof tallies)[number][],
+    count: (row: (typeof tallies)[number]) => number,
+  ) =>
     group
-      .map(
-        ({ name, used, failed }) =>
-          `${name} ${String(used)}/${String(total)}${failed === 0 ? "" : ` (${plural(failed, "failed call")})`}`,
-      )
+      .map((row) => {
+        const parts = [
+          ...(row.failed > 0 ? [plural(row.failed, "failed call")] : []),
+          ...(row.ambiguous > 0 ? [plural(row.ambiguous, "multi-cmd failed call")] : []),
+        ];
+        return `${row.name} ${String(count(row))}/${String(total)}${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
+      })
       .join(", ") || "none";
   const used = tallies.filter((each) => each.used > 0);
-  const unobserved = tallies.filter((each) => each.used === 0);
-  return [`Practice use: ${format(used)}. No direct call observed: ${format(unobserved)}.`];
+  const helpOnly = tallies.filter((each) => each.used === 0 && each.helpOnly > 0);
+  const unobserved = tallies.filter((each) => each.used === 0 && each.helpOnly === 0);
+  const helpPart = helpOnly.length === 0 ? "" : ` Help-only: ${format(helpOnly, (row) => row.helpOnly)}.`;
+  return [
+    `${label}: ${format(used, (row) => row.used)}.${helpPart} No direct call observed: ${format(unobserved, (row) => row.used)}.`,
+  ];
+}
+
+export function comparisonProgramUsage(
+  events: readonly LogEvent[],
+  session: string,
+  harness: string,
+  states: string,
+): string | null {
+  const tree = join(states, harness, TOOL_TREE_DIR);
+  if (!existsSync(tree)) return null;
+  const programs = installedPrograms(tree);
+  if (programs.length === 0) return null;
+  const solves = ranUnder(events, solvesIn(events))
+    .filter(
+      (solve) =>
+        solve.start.comparison === session &&
+        solve.end !== null &&
+        solve.under.harness === harness &&
+        solve.under.side === "test" &&
+        passed(solve) !== null,
+    )
+    .map(({ id }) => id);
+  return programUsageLine(events, solves, programs, "Programs run")[0] ?? null;
 }
 
 function namedTaskIds(
@@ -400,20 +473,34 @@ function practiceLeakNotes(
 
 function checkSummary(
   bench: Checkable,
-  harness: Harness,
-  dir: string,
-  runtime: { readonly env: string | null; readonly bins: readonly string[] },
+  checked: {
+    readonly harness: Harness;
+    readonly dir: string;
+    readonly env: string | null;
+    readonly bins: readonly string[];
+  },
 ): string {
+  const { harness, dir, env, bins } = checked;
   const programs = installedPrograms(harness.toolTree);
   const hook = beforeSubmitHook(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
-  const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], []);
+  const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
+  const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], ruleIds);
+  const libraries = info.written
+    .filter(({ path }) => isLibraryPath(path))
+    .map(({ path }) => path)
+    .toSorted();
+  const envScript = toolTreeEnv(harness.toolTree) !== undefined;
   const ties = campaignTies(dir, info);
+  const guideCoupling = [
+    info.keptRuleIdNames.length > 0 && `rule ids (${info.keptRuleIdNames.join(", ")})`,
+    info.keptFormatKeyNames.length > 0 && `answer keys (${info.keptFormatKeyNames.join(", ")})`,
+  ].filter(isString);
   const faults = [
-    ...(info.hostShebangs > 0 ? [plural(info.hostShebangs, "host-specific shebang")] : []),
-    ...(info.plainBins > 0 ? [`${plural(info.plainBins, "non-executable file")} in bin/ or hooks/`] : []),
-    ...(info.brokenLinks > 0 ? [plural(info.brokenLinks, "broken link")] : []),
-  ];
+    info.hostShebangs > 0 && plural(info.hostShebangs, "host-specific shebang"),
+    info.plainBins > 0 && `${plural(info.plainBins, "non-executable file")} in bin/ or hooks/`,
+    info.brokenLinks > 0 && plural(info.brokenLinks, "broken link"),
+  ].filter(isString);
   const mentions = namedTaskIds(info.written, bench.tasks);
   const leaks = practiceLeakNotes(info.written, bench.tasks);
   const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
@@ -421,56 +508,56 @@ function checkSummary(
     digest: harness.digest,
     referenceDigest: bench.reference.harness.digest,
   });
-  const exactSummary = exactPracticeSummary(
-    events,
-    harness.digest,
-    bench.reference.harness.digest,
-    bench.faulty,
+  const exactSummary = exactPracticeSummaryFrom(events, {
+    digest: harness.digest,
+    referenceDigest: bench.reference.harness.digest,
+    faulty: bench.faulty,
     practice,
-  );
+  });
   const exactSolves = [...practice.records.values()].flatMap(
     (byHarness) => byHarness.get(harness.digest)?.solves ?? [],
   );
   return [
     "The harness opens.",
     `Programs: ${programs.join(", ") || "none"}.`,
+    (libraries.length > 0 || envScript) &&
+      `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,
     ...hookLine(events, exactSolves, hook),
-    ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
+    docs.length > 0 && `Docs: ${docs.join(", ")}.`,
     ...programUsageLine(events, exactSolves, programs),
     harness.guide === null
       ? "Guide: none."
       : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(Buffer.byteLength(harness.guide, "utf8"))})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
-    ...(runtime.env === null ? [] : [runtime.env]),
-    ...(runtime.bins.length === 0 ? [] : [`Startup check (clean PYTHONPATH): ${runtime.bins.join("; ")}.`]),
+    env,
+    bins.length > 0 && `Startup check (clean PYTHONPATH): ${bins.join("; ")}.`,
     ...formatForeign(harness.toolTree),
-    ...(faults.length > 0 ? [`Tree faults: ${faults.join(", ")}.`] : []),
-    ...(info.unvendoredFetchers.length > 0
-      ? [
-          `Unvendored package fetchers (${info.unvendoredFetchers.join(", ")}): vendor packages into .toolchain/ instead of running uv run --with or pip install at solve time.`,
-        ]
-      : []),
-    ...(info.coupledBins.length > 0
-      ? [
-          `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
-        ]
-      : []),
-    ...(ties.length > 0
-      ? [`Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`]
-      : []),
-    ...(mentions.length > 0 ? [`Names a practice task id: ${mentions.join("; ")}.`] : []),
+    faults.length > 0 && `Tree faults: ${faults.join(", ")}.`,
+    info.unvendoredFetchers.length > 0 &&
+      `Practice and comparisons refuse unvendored package fetchers (${info.unvendoredFetchers.join(", ")}): vendor packages into .toolchain/ instead of running uv run --with, uvx, or online pip install at solve time.`,
+    guideCoupling.length > 0 &&
+      `Advisory (non-blocking): guide names campaign ${guideCoupling.join(" and ")}; keep BUILT_AGENTS.md portable to unseen domain tasks.`,
+    info.coupledBins.length > 0 &&
+      `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
+    ties.length > 0 && `Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`,
+    mentions.length > 0 && `Names a practice task id: ${mentions.join("; ")}.`,
     ...leaks,
     `Digest: ${harness.digest.slice(0, 8)} (${exactSummary}).`,
-  ].join("\n");
+  ]
+    .filter(isString)
+    .join("\n");
 }
 
-export function exactPracticeSummary(
+export function exactPracticeSummaryFrom(
   events: readonly LogEvent[],
-  digest: string,
-  referenceDigest: string | null = null,
-  faulty?: ReadonlySet<string>,
-  precomputed?: ReturnType<typeof practiceRecords>,
+  target: {
+    readonly digest: string;
+    readonly referenceDigest: string | null;
+    readonly faulty?: ReadonlySet<string> | undefined;
+    readonly practice: ReturnType<typeof practiceRecords>;
+  },
 ): string {
-  const { records, excluded } = precomputed ?? practiceRecords(events, { digest, referenceDigest });
+  const { digest, referenceDigest, faulty, practice } = target;
+  const { records, excluded } = practice;
   const states = taskStates(events);
   const compare = referenceDigest !== null && referenceDigest !== digest;
   let solves = 0;
@@ -499,6 +586,20 @@ export function exactPracticeSummary(
   return `${parts.join(", ")} on these exact bytes`;
 }
 
+export function exactPracticeSummary(
+  events: readonly LogEvent[],
+  digest: string,
+  referenceDigest: string | null = null,
+  faulty?: ReadonlySet<string>,
+): string {
+  return exactPracticeSummaryFrom(events, {
+    digest,
+    referenceDigest,
+    faulty,
+    practice: practiceRecords(events, { digest, referenceDigest }),
+  });
+}
+
 const BIN_SMOKE_ERR_RE =
   /(?:ModuleNotFoundError|ImportError|SyntaxError|syntax error|Cannot find (?:module|package)|command not found|bad interpreter|No solution found|Failed to (?:fetch|download))/u;
 const BIN_SMOKE_CAP = 12;
@@ -523,7 +624,7 @@ async function checkBinSmoke(
         .slice(0, BIN_SMOKE_CAP)
         .map((name) => ({
           label: `bin/${name}`,
-          cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && trap 'rm -rf "$d"' EXIT && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" ${shellQuote(`./harness/.toolchain/bin/${name}`)} --help </dev/null >/dev/null`,
+          cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && trap 'rm -rf "$d"' EXIT && env -u PYTHONPATH UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$d" ${shellQuote(`./harness/.toolchain/bin/${name}`)} --help </dev/null >/dev/null`,
           timeoutNote: "on --help",
         }))
     : [];
@@ -534,14 +635,13 @@ async function checkBinSmoke(
       : [
           {
             label: "hooks/before_submit",
-            cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$d" "$w"' EXIT && h="$PWD/harness/.toolchain/hooks/before_submit" && (cd "$w" && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" "$h") </dev/null >/dev/null`,
+            cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$d" "$w"' EXIT && h="$PWD/harness/.toolchain/hooks/before_submit" && (cd "$w" && env -u PYTHONPATH UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$d" "$h") </dev/null >/dev/null`,
             timeoutNote: "on empty workspace",
           },
         ]),
   ];
-  const issues: string[] = [];
-  for (const target of targets) {
-    if (aborted()) break;
+  const issues = await pooled(targets, 3, async (target): Promise<string | null> => {
+    if (aborted()) return null;
     const chunks: Buffer[] = [];
     try {
       const { exitCode } = await runSandboxed(sandbox, target.cmd, {
@@ -552,37 +652,34 @@ async function checkBinSmoke(
         envScript: false,
         ...keyIfDefined("signal", signal),
       });
-      if (exitCode === 0) continue;
+      if (exitCode === 0) return null;
       const out = Buffer.concat(chunks).toString("utf8");
       const line = out
         .split("\n")
         .map((each) => each.trim())
         .find((each) => BIN_SMOKE_ERR_RE.test(each));
-      if (line !== undefined) {
-        issues.push(`${target.label}: ${line.slice(0, 140)}`);
-      } else if (exitCode === 126 || exitCode === 127) {
+      if (line !== undefined) return `${target.label}: ${line.slice(0, 140)}`;
+      if (exitCode === 126 || exitCode === 127) {
         const last =
           out
             .split("\n")
             .findLast((each) => each.trim() !== "")
             ?.trim() ?? `exit ${String(exitCode)}`;
-        issues.push(`${target.label}: ${last.slice(0, 140)}`);
+        return `${target.label}: ${last.slice(0, 140)}`;
       }
+      return null;
     } catch (error) {
-      if (aborted()) break;
+      if (aborted()) return null;
       const msg = errorMessage(error);
       const timed = /^timeout:(\d+)$/u.exec(msg);
-      if (timed === null) {
-        issues.push(`${target.label}: ${msg.slice(0, 140)}`);
-      } else {
-        const secs = Number(timed[1]);
-        if (secs >= BIN_SMOKE_TIMEOUT) {
-          issues.push(`${target.label}: timed out after ${String(secs)}s ${target.timeoutNote}`);
-        }
-      }
+      if (timed === null) return `${target.label}: ${msg.slice(0, 140)}`;
+      const secs = Number(timed[1]);
+      return secs >= BIN_SMOKE_TIMEOUT
+        ? `${target.label}: timed out after ${String(secs)}s ${target.timeoutNote}`
+        : null;
     }
-  }
-  return issues;
+  });
+  return issues.filter((issue): issue is string => issue !== null);
 }
 
 async function checkEnvScript(
@@ -626,7 +723,7 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
       await frozen(bench, async ({ dir, harness }) => {
         const env = await checkEnvScript(sandbox, harness.toolTree, context.abortSignal);
         const bins = await checkBinSmoke(sandbox, bench.home, harness.toolTree, context.abortSignal);
-        return text(checkSummary(bench, harness, dir, { env, bins }));
+        return text(checkSummary(bench, { harness, dir, env, bins }));
       }),
   });
 }

@@ -294,7 +294,7 @@ describe("a harness's programs, checked against the container", () => {
     expect(foreignHead(elf(183), linux)).toBe("an ELF binary for machine 183");
     expect(foreignHead(elf(62), linux)).toBeNull();
     expect(foreignHead(Buffer.from("#!/Users/me/venv/bin/python3\n"), linux)).toBeNull();
-    expect(foreignHead(head(0xcf, 0xfa, 0xed, 0xfe), mac)).toBeNull();
+    expect(foreignHead(head(0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 0x01), mac)).toBeNull();
     expect(foreignHead(elf(183), mac)).toBe("an ELF binary for machine 183");
     expect(foreignHead(readFileSync(capturedExecPath).subarray(0, 128), HERE)).toBeNull();
   });

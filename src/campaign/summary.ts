@@ -1,3 +1,4 @@
+import { settingId } from "../kernel/condition.ts";
 import { pointsOf, scoresIn, testOf } from "../kernel/compare.ts";
 import type { DecidingFactor, Measures, Tally } from "../kernel/compare.ts";
 import { proposalsOf } from "../kernel/history.ts";
@@ -155,7 +156,10 @@ function standing(
   fail: Ran & { finished: number },
   taskSolves: readonly (Ran & { finished: number })[],
 ): PracticeStanding {
-  const since = taskSolves.filter((solve) => solve.finished > fail.finished);
+  const failSetting = settingId(fail.under);
+  const since = taskSolves.filter(
+    (solve) => solve.finished > fail.finished && settingId(solve.under) === failSetting,
+  );
   const last = since.findLast((solve) => solve.under.harness !== fail.under.harness)?.under.harness;
   if (last === undefined) return { standing: "open", under: null };
   const under = since.flatMap((solve) => (solve.under.harness === last ? [passed(solve)] : []));

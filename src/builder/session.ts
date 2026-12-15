@@ -11,17 +11,14 @@ import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
 import { ownedBy } from "../kernel/trace.ts";
 import { ended as endedSolves, practiceRan, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
+import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { existsSync, mkdirSync, renameSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { basename, dirname, join } from "../meta/path.ts";
-import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { hasText } from "../meta/text.ts";
-import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
-import { servedByClaude } from "../agent/backends/claude.ts";
-import { webSearchTool } from "../tools/web-search.ts";
+import { tavilySearchTools } from "../tools/web-search.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
 import { networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
 import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
@@ -37,6 +34,7 @@ import { claimRoot } from "../sandbox/sandbox-root.ts";
 import { budgetLeft, openingOf } from "../campaign/opening.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
+  comparisonProgramUsage,
   copyHarness,
   dropUnlinked,
   harnessNow,
@@ -107,6 +105,7 @@ export interface BuildRequest {
   readonly models: (home: string, shutdown: AbortSignal, cwd?: string, seat?: string) => Models;
   readonly log: string;
   readonly repoRoot: string;
+  readonly externalWebSearch?: boolean | undefined;
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
   readonly resumeWith?: string | undefined;
@@ -210,15 +209,16 @@ export function layPractice(home: string, tasks: readonly PracticeTask[]): void 
 
 function makeBench(
   request: BuildRequest,
-  parent: string,
-  reference: HarnessSnapshot,
-  home: string,
-  {
-    clock,
-    halt,
-    end,
-  }: { readonly clock: BuildClock; readonly halt: AbortController; readonly end: AbortController },
+  setup: {
+    readonly parent: string;
+    readonly reference: HarnessSnapshot;
+    readonly home: string;
+    readonly clock: BuildClock;
+    readonly halt: AbortController;
+    readonly end: AbortController;
+  },
 ): Bench {
+  const { parent, reference, home, clock, halt, end } = setup;
   return {
     request,
     modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
@@ -254,6 +254,7 @@ export async function session(
   env?: ExecutionEnv,
 ): Promise<Built> {
   const { log, limits, model } = request;
+  const searchTools = tavilySearchTools(model.provider, request.externalWebSearch);
   const began = performance.now();
   const parent = await openHarness(request.parent);
   const before = read(log, TRACE_KINDS);
@@ -290,8 +291,8 @@ export async function session(
   const clock = sessionClock(began, limits.wallSeconds);
   const [halt, end] = [new AbortController(), new AbortController()];
   const reference = { dir: request.reference, harness: await openHarness(request.reference) };
-  const bench = makeBench(request, parent.digest, reference, dirs.home, { clock, halt, end });
-  return await converse(bench, { host: dirs.host, clock, end }, walled, env);
+  const bench = makeBench(request, { parent: parent.digest, reference, home: dirs.home, clock, halt, end });
+  return await converse(bench, { host: dirs.host, clock, end }, (b) => [...walled(b), ...searchTools], env);
 }
 
 export function writeOpening(home: string, content: string): void {
@@ -310,6 +311,21 @@ export function openingFor(bench: Bench): string {
     began !== undefined && recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
       ? " The reference harness has changed since this conversation began."
       : "";
+  const comparedSteps = campaign.steps.flatMap((step) =>
+    step.step === "comparison" && step.tally !== null ? [step] : [],
+  );
+  const withCalls = comparedSteps.some(({ fresh }) => existsSync(join(request.states, fresh, TOOL_TREE_DIR)))
+    ? read(request.log, (kind) => kind.endsWith(".turn") || (kind.endsWith(".call") && kind !== "solve.call"))
+    : null;
+  const comparisonUsage =
+    withCalls === null
+      ? undefined
+      : new Map(
+          comparedSteps.flatMap(({ id, fresh }) => {
+            const line = comparisonProgramUsage(withCalls, id, fresh, request.states);
+            return line === null ? [] : [[id, line] as const];
+          }),
+        );
   return firstMessage(
     request.contract,
     listedPractice(
@@ -331,7 +347,7 @@ export function openingFor(bench: Bench): string {
         campaign.fails,
         new Map(bench.tasks.map(({ version, task }) => [version, task.taskId])),
       ),
-      comparisons: formatComparisonHistory(campaign.steps),
+      comparisons: formatComparisonHistory(campaign.steps, comparisonUsage),
       memory: builderMemoryBlock(
         request.memory,
         eventsOf(prior, BUILD_STARTED).flatMap(({ event: { data } }) =>
@@ -351,14 +367,8 @@ function builderTools(
   baseTools: readonly AgentTool[],
   campaign: CampaignHooks | undefined,
 ): AgentTool[] {
-  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
   return [
     ...baseTools,
-    ...(!servedByClaude(bench.request.model.provider) &&
-    !servedByAntigravity(bench.request.model.provider) &&
-    hasText(tavilyKey)
-      ? [webSearchTool(tavilyKey)]
-      : []),
     practiceTool(bench),
     traceTool(bench),
     finishTool(bench, campaign?.unmeasured),
@@ -371,7 +381,10 @@ export async function building(request: BuildRequest) {
     openHarness(request.parent),
     openHarness(request.reference),
   ]);
-  const bench = makeBench(request, parent.digest, { dir: request.reference, harness: reference }, "", {
+  const bench = makeBench(request, {
+    parent: parent.digest,
+    reference: { dir: request.reference, harness: reference },
+    home: "",
     clock: sessionClock(0, request.limits.wallSeconds),
     halt: new AbortController(),
     end: new AbortController(),
@@ -393,7 +406,14 @@ export async function building(request: BuildRequest) {
     toolTree: join(dirs.home, HOME_TOOL_TREE),
     limits: request.limits,
   };
-  const tools = builderTools(bench, sandboxedTools(bench, sandbox, "uv"), campaign);
+  const tools = builderTools(
+    bench,
+    [
+      ...sandboxedTools(bench, sandbox, "uv"),
+      ...tavilySearchTools(request.model.provider, request.externalWebSearch),
+    ],
+    campaign,
+  );
   return {
     system: systemPrompt(bench.modePrompts, request.contract.objective),
     opening: request.resumeWith ?? joinSections(first, campaign?.hook()),
@@ -477,6 +497,7 @@ async function converse(
     opening: request.resumeWith ?? fullOpening,
     tools,
     ...keyIfDefined("env", env),
+    toolTree: join(bench.home, HOME_TOOL_TREE),
     trace: { log, of: "build" },
     before: halted,
     turns,

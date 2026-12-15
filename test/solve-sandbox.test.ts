@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -197,9 +198,9 @@ describe("the solve isolation's policy", () => {
       writeFileSync(join(repoRoot, "ana_repo_mod.py"), "SAID = 'repo'\n");
       await inSeat(repoRoot, [], async (wall, run) => {
         const command =
-          "cd ~ && python3 -c 'import ana_tree_mod; print(ana_tree_mod.SAID)'; python3 -c 'import ana_repo_mod' 2>&1";
+          "cd ~ && printf \"%s\\n\" \"$ANA_TOOLCHAIN\" && python3 -c 'import ana_tree_mod; print(ana_tree_mod.SAID)'; python3 -c 'import ana_repo_mod' 2>&1";
         const output = await run(command, { ...wall, toolTree: tree });
-        expect(output).toStartWith("tree\n");
+        expect(output).toStartWith(`${tree}\ntree\n`);
         expect(output).toContain("No module named 'ana_repo_mod'");
       });
     },
@@ -289,6 +290,30 @@ describe("the solve isolation's policy", () => {
       expect(existsSync(join(wall.dirs.root, "escape.txt"))).toBe(false);
     });
   }, 60_000);
+
+  it("runs concurrent sandboxed commands on one CommandSandbox without racing host files or killing siblings", async () => {
+    await inSeat(workRepo(), [], async (wall, run) => {
+      const localBin = join(wall.dirs.home, "slow-local");
+      writeFileSync(localBin, '#!/bin/sh\nsleep 0.35\nprintf "local-ok:%s\\n" "$(basename "$HOME")"\n', {
+        mode: 0o755,
+      });
+      const outputs = await Promise.all([
+        run('sleep 0.05 && printf "slot-0:%s\\n" "$(basename "$HOME")"'),
+        run("./slow-local"),
+        run(
+          '( (sleep 0.45 && printf "orphan-ok\\n" > "$HOME/orphan.txt") & ) && sleep 0.55 && cat "$HOME/orphan.txt"',
+        ),
+        run('sleep 0.25 && printf "slot-3:%s\\n" "$(basename "$HOME")"'),
+      ]);
+      expect(outputs.map((text) => text.trim())).toEqual([
+        "slot-0:home",
+        "local-ok:home",
+        "orphan-ok",
+        "slot-3:home",
+      ]);
+      expect(readdirSync(wall.dirs.host)).toEqual([]);
+    });
+  }, 60_000);
 });
 
 describe("the wall's probe", () => {
@@ -308,6 +333,17 @@ describe("the wall's probe", () => {
       expect(readdirSync(wall.dirs.staged)).toEqual([]);
       expect(readdirSync(wall.dirs.temp)).toEqual([]);
     });
+
+    const readonlyRepo = workRepo();
+    writeFileSync(join(readonlyRepo, "package.json"), '{\n  "name": "readonly-repo"\n}\n');
+    chmodSync(readonlyRepo, 0o555);
+    try {
+      await inSeat(readonlyRepo, [], async (wall) => {
+        expect(await probeSandbox(wall, readonlyRepo)).toBeNull();
+      });
+    } finally {
+      chmodSync(readonlyRepo, 0o755);
+    }
   }, 60_000);
 });
 

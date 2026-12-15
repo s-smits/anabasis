@@ -1,5 +1,5 @@
 Read this reference before modifying what the Builder, solver, or Examiner can observe. It expands
-"Two sides and one wall" in `AGENTS.md` section 1; `scripts/seat-view.ts` identifies the wall tests
+"Two sides and the isolation boundary" in `AGENTS.md` section 1; `scripts/seat-view.ts` identifies the wall tests
 required by any diff.
 
 ## 1. What Anabasis does
@@ -15,7 +15,7 @@ practice solves (`pairedSummary`), because exact four-digit measures allowed a B
 task's hidden values and fit its harness to them. Two answers crafted to straddle a band boundary can
 still
 bracket a hidden value, at one solve each and only through a harness that names the task, which
-`AGENTS.md` section 2, item 3, forbids. Held-out tasks form the evaluation test set. If the Builder
+`AGENTS.md` section 2 (Builder's content ban) forbids. Held-out tasks form the evaluation test set. If the Builder
 could observe any detail of a held-out task, even which task its candidate won, it could overfit the
 test set and subsequent steps would measure memorisation rather than generalisation.
 

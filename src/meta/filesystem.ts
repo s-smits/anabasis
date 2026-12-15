@@ -4,12 +4,14 @@ import {
   constants,
   copyFileSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { dirname } from "./path.ts";
 import { runtimeProcess } from "./process.ts";
 
 export {
@@ -17,6 +19,7 @@ export {
   constants,
   copyFileSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readSync,
   renameSync,
@@ -33,7 +36,6 @@ export {
   fsyncSync,
   ftruncateSync,
   linkSync,
-  mkdirSync,
   mkdtempSync,
   opendirSync,
   readFileSync,
@@ -62,6 +64,17 @@ export function lockExclusiveSync(fd: number): void {
     flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
   }).symbols.flock;
   if (flock(fd, 2) !== 0) throw new Error(`cannot lock file descriptor ${String(fd)}`);
+}
+
+export function withFileLock<T>(lockPath: string, fn: () => T): T {
+  mkdirSync(dirname(lockPath), { recursive: true });
+  const fd = openSync(lockPath, "a");
+  try {
+    lockExclusiveSync(fd);
+    return fn();
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function cloneFile(source: string, destination: string): void {

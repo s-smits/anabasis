@@ -12,6 +12,7 @@ import {
 import { canonicalPath, rawLocalLogs } from "#skills/main/logs.ts";
 import { loadRuns, runFromEvents } from "#skills/main/runs.ts";
 import { domainAlerts } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
+import { BARE_HARNESS_DIGEST } from "#tools/runs/bench-store.ts";
 import { compared, fixedIn, NO_LABELS, UNSETTLED } from "#src/campaign/comparison.ts";
 import { ablationPause } from "#src/campaign/signal.ts";
 import { checkerDigest } from "#src/kernel/acceptance.ts";
@@ -675,12 +676,14 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
     ) => {
       const dir = join(store, "judged", arm);
       mkdirSync(dir, { recursive: true });
+      const isBase = arm.startsWith("base-");
+      const seenTasks = new Set<string>();
       for (const [idx, { task, total }] of tasks.entries()) {
         const rec: JsonObject = {
           arm,
           task,
           label: `${arm}__${task.replace("/", "__")}`,
-          harness: "11111111",
+          harness: isBase ? BARE_HARNESS_DIGEST : "a".repeat(64),
           runtime: "pi-durable",
           points: pointsByTask[task] ?? Math.floor(total / 2),
           total,
@@ -690,13 +693,13 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
           cut: [],
           peeked: [],
           delivered: true,
-          build: { of: arm.startsWith("base-") ? "base" : "jobstat-r1" },
+          build: { of: isBase ? "base" : "jobstat-r1", usd: 0 },
         };
         mutate?.(task, rec);
-        writeFileSync(
-          join(dir, `${task.replace("/", "__")}_${String(idx)}.json`),
-          capturedJsonStringify(rec),
-        );
+        const baseName = `${task.replace("/", "__")}.json`;
+        const fileName = seenTasks.has(task) ? `${task.replace("/", "__")}_${String(idx)}.json` : baseName;
+        seenTasks.add(task);
+        writeFileSync(join(dir, fileName), capturedJsonStringify(rec));
       }
     };
     const bareScores = [282, 286, 290, 294, 296, 298, 300, 302, 304, 306, 308, 290];
@@ -706,7 +709,7 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
       return base;
     };
     writeArm("pi-arm1", REAL_CANONICAL_TASKS, scaled(312), (task, rec) => {
-      rec.harness = "aaaa1111";
+      rec.harness = "a".repeat(64);
       if (task === "biostatisticians/task2") rec.cut = ["report.md"];
     });
     writeArm("base-pi-arm1", REAL_CANONICAL_TASKS, scaled(bareScores[0] ?? 282));
@@ -727,7 +730,7 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
       ["pi-peek", t2, { peeked: ["leak"] }],
       ["pi-nocut", t2, {}, "cut"],
       ["pi-baddigest", null, { harness: "not-a-hex" }],
-      ["pi-mixeddigest", t2, { harness: "bbbb2222" }],
+      ["pi-mixeddigest", t2, { harness: "b".repeat(64) }],
       ["pi-mixed-rt", "statisticians/task1", { judgeEffort: "low" }],
       ["pi-omit-deliv", t2, {}, "delivered"],
       ["pi-omit-peek", t2, {}, "peeked"],

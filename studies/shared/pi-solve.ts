@@ -1,49 +1,58 @@
 /**
- * One solve of a benchmark task by an Anabasis harness inside the benchmark's own container, which
- * grades the container's state after the agent exits: the study's counterpart of `play()`
- * (`src/solver/run.ts`), which is bound to a campaign's log, to Seatbelt or Bubblewrap and to a
- * claimed seat root, where here the container is the sandbox. It is the same loop over the same
- * parts with the command wall taken out: the harness's coding tools (`selectedCodingTools`) with
- * its `.toolchain` first on PATH; `broken-harness` for a harness that does not open; the study's
- * system prompt with the guide as project context; the solve wall, turn cap, nudge, compaction and
- * retries; the trace as `solve.*` events written by `runAgent` and read by `src/kernel/trace.ts`, plus
- * Harbor's ATIF trajectory (`trajectoryOf`). The model is reached through the benchmark's proxy on
- * the host (`harbor/pi_agent.py`), so the provider's key stays there, or with `--solver` through a
- * model of the campaign's own backends. `--dry-run` does everything but call the model and writes
- * the tools, system prompt, `command -v` of each program and the proxy's `/health` to the result,
- * so the check stage proves the path for free. A harness that declares tools of its own is not
- * refused, so a learned harness that writes any can be scored.
+ * One solve of a benchmark task by an Anabasis harness: the study's counterpart of `play()`
+ * (`src/solver/run.ts`). Supports two isolation modes:
+ * 1. Container execution (default): runs inside a benchmark container without an OS command
+ *    wall, reaching the model through `--solver` with `.toolchain` first on PATH.
+ * 2. Sandboxed native execution (`--sandbox` with optional `--deny <paths>`, used by JobBench
+ *    `score.ts`): enforces OS Seatbelt/Bubblewrap confinement (`sandboxCommand`), wraps coding tools
+ *    in the sandbox, and fails closed if sandboxing is unavailable.
+ * Both modes refuse non-empty custom harness `tools` declarations (`openHarness`), share
+ * `broken-harness` detection, the study's system prompt with the guide as project context, the solve
+ * wall, turn cap, nudge, compaction, retries, `solve.*` traces (`src/kernel/trace.ts`), Harbor ATIF
+ * trajectories (`trajectoryOf`), and `--dry-run` free preflight checks.
  */
-import type { Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import { openrouter } from "#src/agent/backends/models.ts";
 import { read } from "#src/kernel/log.ts";
 import { unanswered } from "#src/kernel/solve.ts";
-import { readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { tmpdir } from "#src/meta/os.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { join } from "#src/meta/path.ts";
+import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { directCodingTools, selectedCodingTools } from "#src/tools/coding.ts";
+import { codingTools, directCodingTools, selectedCodingTools } from "#src/tools/coding.ts";
+import { tavilySearchTools } from "#src/tools/web-search.ts";
 import { BEFORE_SUBMIT, ending, text, tool } from "#src/tools/answer.ts";
-import type { SolveClock } from "#src/tools/command.ts";
+import {
+  type CommandSandbox,
+  runSandboxed,
+  sandboxBase,
+  type SolveClock,
+  type SolveDirs,
+} from "#src/tools/command.ts";
+import { sandboxedEnv } from "#src/tools/env.ts";
 import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { beforeSubmitHook, harnessCapabilities } from "#src/harness/programs.ts";
-import { NUDGE, promptEnvelope } from "#src/solver/prompt.ts";
+import { hasCapabilities, NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
 import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
+import { assertDisjointFromDenyRoots, assertExactHarnessEntries } from "./bundle.ts";
 import { shellQuote, toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
-import { modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";
+import { LIMITS, modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";
 
 export const TRACE_FILE = "pi-log.jsonl";
 export const RESULT_FILE = "pi-result.json";
+const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const CREDENTIAL = /TOKEN|API_KEY|SECRET|PASSWORD/u;
 const CAMPAIGN_REF_RE = new RegExp(`\\binput\\.json\\b|${CAMPAIGN_FILE_RE.source}`, "u");
 
@@ -60,6 +69,10 @@ const OPTIONS = {
   "budget-usd": { type: "string" },
   prompts: { type: "string" },
   logs: { type: "string" },
+  sandbox: { type: "boolean" },
+  deny: { type: "string", multiple: true },
+  "deny-domain": { type: "string", multiple: true },
+  "external-web-search": { type: "boolean" },
   "dry-run": { type: "boolean" },
 } as const;
 
@@ -79,23 +92,34 @@ interface Asked {
   readonly budgetUsd: number | undefined;
   readonly prompts: number;
   readonly logs: string;
+  readonly sandbox: boolean;
+  readonly denyRoots: readonly string[];
+  readonly denyDomains: readonly string[];
+  readonly externalWebSearch: boolean;
   readonly dryRun: boolean;
 }
 
+type StringOption = Exclude<
+  keyof typeof OPTIONS,
+  "dry-run" | "sandbox" | "deny" | "deny-domain" | "external-web-search"
+>;
+
 function asked(args: readonly string[]): Asked {
   const { values } = parseArgs({ args: [...args], options: OPTIONS });
-  const need = (name: Exclude<keyof typeof OPTIONS, "dry-run">) => {
+  const need = (name: StringOption) => {
     const value = values[name];
     if (value === undefined || value === "") throw new Error(`pi-solve needs --${name}`);
     return value;
   };
-  const count = (name: Exclude<keyof typeof OPTIONS, "dry-run">) => {
+  const count = (name: StringOption) => {
     const value = Number(need(name));
     if (!Number.isInteger(value) || value <= 0) throw new Error(`--${name} is a whole number above 0`);
     return value;
   };
   const budget = Number(values["budget-usd"]);
-  if (values["budget-usd"] !== undefined && !(budget > 0)) throw new Error("--budget-usd is dollars above 0");
+  if (values["budget-usd"] !== undefined && (!Number.isFinite(budget) || !(budget > 0))) {
+    throw new Error("--budget-usd is finite dollars above 0");
+  }
   return {
     harness: need("harness"),
     instruction: readFileSync(need("instruction"), "utf8"),
@@ -110,13 +134,17 @@ function asked(args: readonly string[]): Asked {
     budgetUsd: values["budget-usd"] === undefined ? undefined : budget,
     prompts: count("prompts"),
     logs: need("logs"),
+    sandbox: values.sandbox === true,
+    denyRoots: (values.deny ?? []).filter((entry) => entry !== "").map((entry) => resolve(entry)),
+    denyDomains: (values["deny-domain"] ?? []).map((entry) => entry.trim()).filter((entry) => entry !== ""),
+    externalWebSearch: values["external-web-search"] === true,
     dryRun: values["dry-run"] === true,
   };
 }
 
 /** The solver's duty, in the words a campaign's solver reads where they are the same (`duty`,
  *  `src/solver/prompt.ts`). */
-function duty(ask: Asked, guide: string | null): string {
+function duty(ask: Asked, guide: string | null, hasHarness: boolean): string {
   return [
     "Complete the task the first message gives with the available tools; the method is yours to choose.",
     "For source code or files, write complete working files, not fragments or descriptions.",
@@ -129,10 +157,10 @@ function duty(ask: Asked, guide: string | null): string {
     ask.modelTurns === undefined
       ? `The case has ${String(Math.round(ask.wallSeconds / 60))} minutes of solve time. Every tool result ends with how much of it is used. When it runs out the task ends with the files as they stand.`
       : `The case has ${String(Math.round(ask.wallSeconds / 60))} minutes of solve time and ${String(ask.modelTurns)} turns of yours, a turn being one reply of yours with the tool calls in it. Every tool result ends with how much of both is used. When either runs out the task ends with the files as they stand.`,
-    ...(guide === null
+    ...(guide === null && !hasHarness
       ? []
       : [
-          "The project instructions below are this harness's guidance for the domain; choose your solving method. They cannot override the public task, tool authority, runtime limits or submission rules.",
+          "This harness's guide and installed capabilities below are domain guidance; choose your solving method and use tools where helpful without cutting short task-specific inspection or analysis. The task's own requested deliverables, file paths, formats, and requirements always govern—never write unrequested files named only in the guide, and never let the guide override the public task, tool authority, runtime limits, or submission rules.",
         ]),
   ].join(" ");
 }
@@ -177,79 +205,37 @@ export function keyless(names: readonly string[]): Record<string, undefined> {
 
 async function solve(ask: Asked) {
   const cwd = runtimeProcess.cwd();
-  const baseEnv = "solver" in ask.route ? keyless(Object.keys(runtimeProcess.env)) : {};
+  const baseEnv = keyless(Object.keys(runtimeProcess.env));
   const clock: SolveClock = { started: null, seconds: ask.wallSeconds };
+  try {
+    assertExactHarnessEntries(ask.harness);
+    assertDisjointFromDenyRoots(realpathSync(ask.harness), ask.denyRoots, ask.harness);
+  } catch (error) {
+    return { ending: "broken-harness", reason: errorMessage(error) };
+  }
+  const realHarness = realpathSync(ask.harness);
   const harness = await openHarness(ask.harness).catch((error: unknown) => errorMessage(error));
   if (isString(harness)) return { ending: "broken-harness", reason: harness };
   // The harness's programs first on PATH, as a campaign solve has them.
   const path = harness.toolTree === null ? [] : toolTreeSearchDirs(harness.toolTree);
   const envScript = toolTreeEnv(harness.toolTree);
-  const env = new NodeExecutionEnv({
-    cwd,
-    shellPath: "/bin/bash",
-    shellEnv: {
-      ...baseEnv,
-      MPLBACKEND: "Agg",
-      ...keyIfDefined("BASH_ENV", envScript),
-      ...keyIfDefined(
-        "ANA_HARNESS_DOCS",
-        harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
-      ),
-    },
-  });
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   const said = { submitted: false };
-  const hookPath = beforeSubmitHook(harness.toolTree);
-  const runHook =
-    hookPath === null
-      ? undefined
-      : async (context: Context): Promise<string | null> => {
-          const left =
-            clock.started === null
-              ? BEFORE_SUBMIT.seconds
-              : Math.max(
-                  1,
-                  Math.min(
-                    BEFORE_SUBMIT.seconds,
-                    Math.floor(clock.seconds - (performance.now() - clock.started) / 1000),
-                  ),
-                );
-          const cmd = prefix === undefined ? shellQuote(hookPath) : `${prefix}\n${shellQuote(hookPath)}`;
-          let out = "";
-          let res: Awaited<ReturnType<typeof env.exec>> | null = null;
-          try {
-            res = await env.exec(
-              cmd,
-              {
-                cwd,
-                timeout: left,
-                onOutput: (chunk) => {
-                  if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk;
-                },
-              },
-              context,
-            );
-          } catch (error) {
-            if (context.abortSignal?.aborted === true) throw error;
-          }
-          if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
-          return res === null || !res.ok ? null : BEFORE_SUBMIT.format(res.value.exitCode, out);
-        };
-  // In the order a campaign's solver is given them (`solverTools`, `src/solver/run.ts`).
-  const defined = [
-    ...directCodingTools(selectedCodingTools(harness.presets), prefix),
-    submitTool(said, runHook),
-  ];
   const capabilities = harnessCapabilities(ask.harness, harness.toolTree);
+  const hookPath = beforeSubmitHook(harness.toolTree);
+  const selected = selectedCodingTools(harness.presets);
   const visiblePrograms = capabilities.programs;
   const prompt = promptEnvelope({
     home: cwd,
     guide: harness.guide,
     capabilities,
-    addendum: duty(ask, harness.guide),
-    environment: "- Commands run in the task workspace with your working directory as cwd.",
+    addendum: duty(ask, harness.guide, hasCapabilities(capabilities)),
+    environment: sandboxEnvironment(
+      ask.sandbox ? { sandboxed: true, limits: LIMITS, wallSeconds: ask.wallSeconds } : { sandboxed: false },
+    ),
   });
   const { route } = ask;
+  const named = "solver" in route ? route.solver : route.model;
   const served: Served =
     "solver" in route
       ? {
@@ -257,23 +243,150 @@ async function solve(ask: Asked) {
           models: (home, shutdown, seatCwd) => seatBackends(sweepOptions(home, undefined, shutdown, seatCwd)),
         }
       : throughProxy(route);
-  if (ask.dryRun) {
-    const tools = defined.map(({ name }) => name);
-    const proxy =
-      "solver" in route
-        ? null
-        : await fetch(new URL("/health", route.baseUrl)).then(
-            async (response) => ({ status: response.status, body: await response.text() }),
-            (error: unknown) => ({ status: null, body: errorMessage(error) }),
-          );
+  const searchTools = tavilySearchTools(served.model.provider, ask.externalWebSearch, ask.denyDomains);
+  const sandboxPolicy = {
+    repoRoot: REPO_ROOT,
+    otherTrees: ask.denyRoots,
+    readAllowRoots: [realHarness],
+  };
+  const opaqueSandboxRoot = ask.sandbox ? mkdtempSync(join(tmpdir(), "ana-sb-")) : null;
+  const cleanupSandbox = (): void => {
+    if (opaqueSandboxRoot !== null) rmSync(opaqueSandboxRoot, { recursive: true, force: true });
+  };
+  const sandboxDirs = (): SolveDirs => {
+    const sandboxRoot = opaqueSandboxRoot ?? join(ask.logs, "sandbox");
     return {
-      ending: "dry-run",
-      harness: harness.digest,
-      tools,
-      prompt,
-      found: resolved(prefix, visiblePrograms),
-      proxy,
+      root: sandboxRoot,
+      home: cwd,
+      temp: join(sandboxRoot, "tmp"),
+      staged: join(sandboxRoot, "staged"),
+      host: join(sandboxRoot, "host"),
     };
+  };
+  if (ask.dryRun) {
+    try {
+      let found: string;
+      let network = true;
+      if (ask.sandbox) {
+        const dirs = sandboxDirs();
+        const base = await sandboxBase(dirs, sandboxPolicy, "pi-solve");
+        network = base.network;
+        found = await resolvedSandboxed(
+          { base, dirs, toolTree: harness.toolTree, limits: LIMITS, clock },
+          visiblePrograms,
+        );
+      } else {
+        found = resolved(prefix, visiblePrograms);
+      }
+      const tools = [...selected, ...searchTools.map((entry) => entry.name), "submit"];
+      const proxy =
+        "solver" in route
+          ? null
+          : await fetch(new URL("/health", route.baseUrl)).then(
+              async (response) => ({ status: response.status, body: await response.text() }),
+              (error: unknown) => ({ status: null, body: errorMessage(error) }),
+            );
+      return {
+        ending: "dry-run",
+        harness: harness.digest,
+        model: named,
+        effort: ask.effort,
+        sandboxed: ask.sandbox,
+        network,
+        tools,
+        prompt,
+        found,
+        proxy,
+      };
+    } finally {
+      cleanupSandbox();
+    }
+  }
+  let env: ExecutionEnv;
+  let defined: AgentTool[];
+  if (ask.sandbox) {
+    const dirs = sandboxDirs();
+    let base: Awaited<ReturnType<typeof sandboxBase>>;
+    try {
+      base = await sandboxBase(dirs, sandboxPolicy, "pi-solve");
+    } catch (error) {
+      cleanupSandbox();
+      throw error;
+    }
+    const sandbox: CommandSandbox = { base, dirs, toolTree: harness.toolTree, limits: LIMITS, clock };
+    env = sandboxedEnv(sandbox);
+    const runHook =
+      hookPath === null
+        ? undefined
+        : async (context: Context): Promise<string | null> => {
+            let out = "";
+            try {
+              const { exitCode } = await runSandboxed(sandbox, shellQuote(hookPath), {
+                timeout: BEFORE_SUBMIT.seconds,
+                signal: context.abortSignal,
+                onData: (chunk) => {
+                  if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk.toString("utf8");
+                },
+              });
+              return exitCode === null ? null : BEFORE_SUBMIT.format(exitCode, out);
+            } catch (error) {
+              if (context.abortSignal?.aborted === true) throw error;
+              return null;
+            }
+          };
+    defined = [...codingTools(sandbox, selected), ...searchTools, submitTool(said, runHook)];
+  } else {
+    const directEnv = new NodeExecutionEnv({
+      cwd,
+      shellPath: "/bin/bash",
+      shellEnv: {
+        ...baseEnv,
+        MPLBACKEND: "Agg",
+        ...keyIfDefined("BASH_ENV", envScript),
+        ...keyIfDefined("ANA_TOOLCHAIN", harness.toolTree ?? undefined),
+        ...keyIfDefined(
+          "ANA_HARNESS_DOCS",
+          harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
+        ),
+      },
+    });
+    env = directEnv;
+    const runHook =
+      hookPath === null
+        ? undefined
+        : async (context: Context): Promise<string | null> => {
+            const left =
+              clock.started === null
+                ? BEFORE_SUBMIT.seconds
+                : Math.max(
+                    1,
+                    Math.min(
+                      BEFORE_SUBMIT.seconds,
+                      Math.floor(clock.seconds - (performance.now() - clock.started) / 1000),
+                    ),
+                  );
+            const cmd = prefix === undefined ? shellQuote(hookPath) : `${prefix}\n${shellQuote(hookPath)}`;
+            let out = "";
+            let res: Awaited<ReturnType<typeof directEnv.exec>> | null = null;
+            try {
+              res = await directEnv.exec(
+                cmd,
+                {
+                  cwd,
+                  timeout: left,
+                  onOutput: (chunk) => {
+                    if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk;
+                  },
+                },
+                context,
+              );
+            } catch (error) {
+              if (context.abortSignal?.aborted === true) throw error;
+            }
+            if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
+            return res === null || !res.ok ? null : BEFORE_SUBMIT.format(res.value.exitCode, out);
+          };
+    defined = [...directCodingTools(selected, prefix), ...searchTools, submitTool(said, runHook)];
   }
   const turns: AssistantMessage[] = [];
   const started = performance.now();
@@ -284,38 +397,73 @@ async function solve(ask: Asked) {
   );
   const log = join(ask.logs, TRACE_FILE);
   let prompts = 1;
-  // The dollar bound, as Claude Code's `--max-budget-usd`, on the turns' own dollars at list price.
+  // Pre-dispatch and inter-turn dollar ceiling including compaction spend, stopping before work past bound.
   const budget = new AbortController();
   const bound = ask.budgetUsd ?? Infinity;
-  const { thrown: crash, spent } = await runAgent({
-    ...served,
-    cwd,
-    id: "pi-solve",
-    effort: ask.effort,
-    system: prompt,
-    opening: ask.instruction,
-    tools,
-    // The benchmark's container is this agent's sandbox; this adapter runs only inside that container.
-    env,
-    trace: { log, of: "solve" },
-    turns,
-    most: ask.modelTurns,
-    onTurn: () => {
-      deadline.onTurn();
-      if (turns.reduce((sum, turn) => sum + turn.usage.cost.total, 0) >= bound) budget.abort();
-    },
-    onTool: deadline.onTool,
-    over: () => said.submitted,
-    next: async () => {
-      if (said.submitted || prompts >= ask.prompts) return null;
-      prompts += 1;
-      return NUDGE;
-    },
-    stops: [deadline.signal, budget.signal],
-  });
-  deadline.stop();
-  // Harbor's viewer and `harbor analyze` read an agent's run from `agent/trajectory.json`.
-  const named = "solver" in route ? route.solver : route.model;
+  if (bound <= 0) budget.abort();
+  let readSpend: (() => Promise<Awaited<ReturnType<typeof runAgent>>["spent"]>) | undefined;
+  const checkBudget = async (): Promise<void> => {
+    if (budget.signal.aborted || !Number.isFinite(bound)) return;
+    const turnUsd = turns.reduce((sum, turn) => sum + turn.usage.cost.total, 0);
+    if (turnUsd >= bound) {
+      budget.abort();
+      return;
+    }
+    let live: Awaited<ReturnType<typeof runAgent>>["spent"] | null = null;
+    if (readSpend !== undefined) {
+      try {
+        live = await readSpend();
+      } catch {
+        budget.abort();
+        return;
+      }
+    }
+    const total = Math.max(turnUsd, live?.billed ?? 0, live?.reportedCost ?? 0);
+    if (total >= bound) budget.abort();
+  };
+  let crash: string | null = null;
+  let spent: Awaited<ReturnType<typeof runAgent>>["spent"];
+  try {
+    const ran = await runAgent({
+      ...served,
+      cwd,
+      id: "pi-solve",
+      effort: ask.effort,
+      system: prompt,
+      opening: ask.instruction,
+      tools,
+      env,
+      toolTree: harness.toolTree,
+      trace: { log, of: "solve" },
+      turns,
+      most: ask.modelTurns,
+      before: checkBudget,
+      spending: (readNow) => {
+        readSpend = readNow;
+      },
+      onTurn: () => {
+        deadline.onTurn();
+        checkBudget().catch(() => undefined);
+      },
+      onCompact: () => {
+        checkBudget().catch(() => undefined);
+      },
+      onTool: deadline.onTool,
+      over: () => said.submitted,
+      next: async () => {
+        if (said.submitted || prompts >= ask.prompts) return null;
+        prompts += 1;
+        return NUDGE;
+      },
+      stops: [deadline.signal, budget.signal],
+    });
+    crash = ran.thrown;
+    spent = ran.spent;
+  } finally {
+    deadline.stop();
+    await env.cleanup?.(BACKGROUND_CONTEXT).catch(() => undefined);
+    cleanupSandbox();
+  }
   const trajectory = trajectoryOf(read(log), "solve", "pi-solve", {
     name: "anabasis",
     version: harness.digest,
@@ -335,19 +483,37 @@ async function solve(ask: Asked) {
     harness: harness.digest,
     model: named,
     effort: ask.effort,
+    sandboxed: ask.sandbox,
     prompts,
     seconds: (performance.now() - started) / 1000,
     ...spent,
   };
 }
 
+const probePrograms = (programs: readonly string[]): string[] =>
+  programs.map((name) => `command -v ${shellQuote(name)} || echo ${shellQuote(`missing: ${name}`)}`);
+
 function resolved(prefix: string | undefined, programs: readonly string[]): string {
-  const each = programs.map(
-    (name) => `command -v ${shellQuote(name)} || echo ${shellQuote(`missing: ${name}`)}`,
-  );
   return decodeOutput(
-    runSync(["bash", "-c", [...(prefix === undefined ? [] : [prefix]), ...each].join("; ")]).stdout,
+    runSync([
+      "bash",
+      "-c",
+      [...(prefix === undefined ? [] : [prefix]), ...probePrograms(programs)].join("; "),
+    ]).stdout,
   );
+}
+
+async function resolvedSandboxed(sandbox: CommandSandbox, programs: readonly string[]): Promise<string> {
+  if (programs.length === 0) return "";
+  let out = "";
+  const { exitCode } = await runSandboxed(sandbox, probePrograms(programs).join("; "), {
+    timeout: 30,
+    onData: (chunk, stream) => {
+      if (stream !== "stderr") out += chunk.toString("utf8");
+    },
+  });
+  if (exitCode !== 0) throw new Error(`pi-solve --sandbox dry-run probe exited ${String(exitCode)}`);
+  return out;
 }
 
 function endingOf(run: {

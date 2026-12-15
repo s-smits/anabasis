@@ -1,31 +1,24 @@
-/**
- * External JobBench arm runner, judge wrapper, and arms/spread table reader. Verbs: `score --arm
- * --name --out --jb --api-base [--harness] [--tasks] [--judge-log] [--solve-only] [--rubrics]
- * [--cap] [--dry-run] --yes`, `table --out [--tasks] [--name]`, `spread --out --name <rollout,...>`
- * and `tree --arm --name --out --for <linux-x64> [--python] [--harness]`. Arms are `pi:base`,
- * `pi:starter`, `pi:<campaign>` (Anabasis native `pi-durable`), or `base`, `tree:<dir>`, `heldout`,
- * `again:<side>`, `sweep:base1`, `sweep:agg1` (Harness²). Rollouts run under the benchmark's PATH
- * and judge (`eval/judge.py`); records land in `<out>/judged/<name>/` with file-length cuts (`cut`)
- * and workspace escape needles (`peeked`).
- */
-import { stripHostOnly } from "#src/harness/files.ts";
+import type { Models, ThinkingLevel } from "@earendil-works/pi-ai";
+import { PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
-import { treeContent } from "#src/meta/digest.ts";
-import { billedAll } from "#src/kernel/meter.ts";
+import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import { read } from "#src/kernel/log.ts";
-import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
+import { billedAll } from "#src/kernel/meter.ts";
+import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
+import { sha256, sha256OfFile, treeContent } from "#src/meta/digest.ts";
 import {
   appendFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
+  replaceFile,
   rmSync,
-  statSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -33,130 +26,133 @@ import { isNumber, isRecord, isString, type JsonObject } from "#src/meta/json-sh
 import { keyIfDefined, keyIfNotNull, keysIf } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
+import {
+  assertContainedNoSymlink,
+  hasEscapingSymlinkInTree,
+  isContainedRealDir,
+  isContainedRegularFile,
+} from "#src/meta/path-containment.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
+import { usesExternalWebSearch } from "#src/agent/backends/models.ts";
 import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
-import { criteriaFromRubrics, JUDGE_DETAILS_FILE } from "#tools/runs/bench.ts";
+import {
+  type ConditionLock,
+  readBlindRegistry,
+  readConditionLock,
+  validateArmName,
+  withheldConfirmationFor,
+  writeConditionLock,
+} from "#tools/runs/bench-contract.ts";
+import {
+  conditionOf,
+  criteriaFromRubrics,
+  isTerminalSolverOutcome,
+  JOBBENCH_TASKS,
+  readJudgedStore,
+} from "#tools/runs/bench-store.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import {
   answerKeysOfSource,
+  assertExactHarnessEntries,
   HARNESS_DIR,
+  harnessExportDigest,
   HERE,
   ownPython,
   placeHarness,
   sourceNamed,
+  stripBytecodeDirs,
 } from "../shared/bundle.ts";
 import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
-import { type Agent, type Claude, inGroup, REFUSED } from "./h2/claude.ts";
-import { NAMESPACE } from "./h2/recursion.ts";
 import {
-  cutOf,
+  DEFAULT_JUDGE_EFFORT,
+  DEFAULT_JUDGE_MODEL,
+  type extractDeliverables,
+  JUDGE_EFFORTS,
+  judgeDeliverables,
+  judgeDetailsFileFor,
+  judgeHashOf,
+  parseJudgeEffort,
+  validateJudgeModel,
+} from "./judge.ts";
+import {
   envOf,
-  jobBench,
   MAX_CHARS_PER_FILE,
-  NO_INLINE_IMAGES,
   ownInstaller,
-  pilotClaude,
-  SCRUB,
-} from "./jobbench.ts";
-import { fair, field, readJson, spread, table, tasksOf, text } from "./score-table.ts";
+  parseRolloutLog,
+  pilotConfig,
+  REFUSED,
+  rollout,
+  type RolloutAgent,
+  type RunnerConfig,
+  validateTaskId,
+} from "./runner.ts";
+import { field, readJson, redactBlindText, spread, table, tasksOf, text } from "./score-table.ts";
 
-/** The judge as the pilot ran it (`h2l1.sh`, `judge-arm.sh`, `_run_judge`). */
-const JUDGE = { model: "anthropic/claude-opus-5-5", effort: "medium", timeoutS: 1800 } as const;
-const JUDGE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
-/**
- * judge.py loaded as a module, as `EXTRACT_DRIVER` loads it, reading images as `NO_INLINE_IMAGES`
- * does and with `MAX_CHARS_PER_FILE` set before `main()` runs; `extract_all_file_contents` reads
- * that global at each call.
- */
-const JUDGE_DRIVER = `import importlib.util, sys
-
-judge_py, cap = sys.argv[1], int(sys.argv[2])
-spec = importlib.util.spec_from_file_location("_jb_judge_wider", judge_py)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-${NO_INLINE_IMAGES}mod.MAX_CHARS_PER_FILE = cap
-sys.argv = [judge_py, *sys.argv[3:]]
-mod.main()
-`;
-/** `_JUDGE_FAILURE_PREFIXES`: a rubric whose reasoning opens so was never judged. */
-const FAILED = [
-  "opus judge failed",
-  "failed after",
-  "failed to get judge response",
-  "judge raised an exception:",
-];
-export const PILOT_TASKS = [
-  "biostatisticians/task1",
-  "biostatisticians/task2",
-  "statisticians/task1",
-  "statisticians/task2",
-  "statisticians/task3",
-  "social_science_research_assistants/task1",
-  "social_science_research_assistants/task2",
-  "social_science_research_assistants/task3",
-];
-const STAGES = ["base1", "inv1", "dom1", "agg1"];
 const PI = "pi:";
+const AGAIN = "again:";
 const OUTPUT = "model_output";
+const DENY_SEARCH_DOMAINS = ["huggingface.co", "hf.co"] as const;
 const PI_SOLVE = join(import.meta.dir, "..", "shared", "pi-solve.ts");
-/** A `pi-solve.ts` ending as Claude Code's log names it: a spent budget gets no second attempt, and
- *  a crash or provider failure is a non-result, rolled again (rule 7). */
 const PI_RESULT = new Map(
   Object.entries({ submitted: "success", budget: "error_max_budget_usd", crash: REFUSED, provider: REFUSED }),
 );
 
-/** `of` names what was built, so an arm counts each build once. */
-interface Build {
+type Build = {
   readonly of: string;
   readonly usd: number;
-}
+};
 
 interface Arm {
   readonly name: string;
   readonly harness: string;
-  readonly tree: (task: string) => string | null;
+  readonly againOf?: string | undefined;
+  readonly portableHarness?: string | undefined;
+  readonly exportDigest?: string | undefined;
+  readonly tree: string | null;
   readonly label: (task: string) => string;
-  readonly build: (task: string) => Build | null;
+  readonly build: Build | null;
 }
 
-export interface Values {
-  readonly arm?: string;
-  readonly name?: string;
-  readonly harness?: string;
-  readonly tasks?: string;
-  readonly out?: string;
-  readonly jb?: string;
-  readonly "api-base"?: string;
-  readonly "judge-log"?: string;
-  readonly "judge-effort"?: string;
-  readonly solver?: string;
-  readonly effort?: string;
-  readonly rubrics?: string;
-  readonly "solve-only"?: boolean;
-  readonly cap?: string;
-  readonly "dry-run"?: boolean;
-  readonly yes?: boolean;
-  readonly for?: string;
-  readonly python?: string;
+export type Values = Readonly<{
+  [K in keyof typeof OPTIONS]?: (typeof OPTIONS)[K]["type"] extends "boolean" ? boolean : string;
+}>;
+
+export interface ScoreControl {
+  readonly allowBlindSide?: boolean;
+  readonly blindSecrets?: readonly string[];
+  readonly budgetArms?: readonly string[];
+  readonly budgetTasks?: readonly string[];
+  readonly judgeModels?: Models;
+  readonly extract?: typeof extractDeliverables;
 }
 
 interface Judging {
-  readonly apiBase: string;
-  readonly effort: string;
-  readonly shimLog: string | undefined;
+  readonly model: string;
+  readonly effort: ThinkingLevel;
   readonly rubrics: string | undefined;
   readonly cap: number | undefined;
+  readonly judgeHash: string;
+  readonly models: Models | undefined;
+  readonly extract: typeof extractDeliverables | undefined;
 }
 
 interface PiSolve {
   readonly solver: string;
   readonly effort: string;
   readonly custom: boolean;
+  readonly externalWebSearch: boolean;
+}
+
+interface SpendTracker {
+  readonly maxUsd: number | undefined;
+  readonly spent: () => number;
+  readonly remaining: () => number | undefined;
+  readonly hasUnknownCost: () => boolean;
+  readonly setInFlightJudgeUsd: (usd: number) => void;
 }
 
 interface ScoreContext {
@@ -164,11 +160,15 @@ interface ScoreContext {
   readonly store: string;
   readonly judged: string;
   readonly arm: Arm;
-  readonly pi: boolean;
   readonly solve: PiSolve | undefined;
   readonly how: Judging;
   readonly needles: readonly string[];
   readonly solveOnly: boolean;
+  readonly blinded: boolean;
+  readonly blindSecrets: readonly string[];
+  readonly spend: SpendTracker;
+  readonly config: RunnerConfig;
+  readonly agent: RolloutAgent | undefined;
 }
 
 const OPTIONS = {
@@ -178,18 +178,21 @@ const OPTIONS = {
   tasks: { type: "string" },
   out: { type: "string" },
   jb: { type: "string" },
-  "api-base": { type: "string" },
-  "judge-log": { type: "string" },
+  "judge-model": { type: "string" },
   "judge-effort": { type: "string" },
   solver: { type: "string" },
   effort: { type: "string" },
+  "external-web-search": { type: "boolean" },
   rubrics: { type: "string" },
   "solve-only": { type: "boolean" },
   cap: { type: "string" },
+  "max-usd": { type: "string" },
+  peer: { type: "string" },
   "dry-run": { type: "boolean" },
   yes: { type: "boolean" },
   for: { type: "string" },
   python: { type: "string" },
+  tree: { type: "string" },
 } as const;
 
 export function capOf(cap: string | undefined): number | undefined {
@@ -205,59 +208,15 @@ export function capOf(cap: string | undefined): number | undefined {
 
 export const keyOf = (task: string): string => task.replace("/", "__");
 
-/**
- * The runner's own log of one label, as the pilot's `costs.py` and `walls.py` read it. `ran` is
- * false where no attempt of the newest log reached a result of the arm's own (`REFUSED`), or where
- * the log lacks the closing line of a rollout that threw or was killed: neither is a zero.
- */
-function rolloutLog(store: string, task: string, label: string) {
-  const dir = join(store, ".harness2-logs");
-  const prefix = `hevo_${task.replace("/", "_")}_${label}_`;
-  const logs = (existsSync(dir) ? readdirSync(dir) : [])
-    .filter((name) => name.startsWith(prefix) && /^\d{8}_\d{6}\.log$/u.test(name.slice(prefix.length)))
-    .toSorted();
-  const texts = logs.map((name) => readFileSync(join(dir, name), "utf8"));
-  const attempts = texts.map((log) =>
-    [
-      ...log.matchAll(
-        /\[(\d\d):(\d\d):(\d\d)\] attempt \d+: rc=-?\d+ result=(\S*) turns=\d+ tools=\d+ cost_usd=([\d.]+)/gu,
-      ),
-    ].map((match) => ({
-      clock: match.slice(1, 4).map(Number),
-      result: match[4] ?? "",
-      usd: Number(match[5]),
-    })),
-  );
-  const last = attempts.at(-1) ?? [];
-  const stamp = /(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)\.log$/u
-    .exec(logs.at(-1) ?? "")
-    ?.slice(1)
-    .map(Number);
-  const end = last.at(-1)?.clock;
-  let seconds: number | null = null;
-  if (stamp !== undefined && end !== undefined) {
-    const [year = 0, month = 1, day = 1, ...clock] = stamp;
-    const at = (hms: readonly number[]): number =>
-      new Date(year, month - 1, day, hms[0] ?? 0, hms[1] ?? 0, hms[2] ?? 0).getTime() / 1000;
-    seconds = (at(end) - at(clock) + 86_400) % 86_400;
-  }
-  return {
-    usd: attempts.flat().reduce((sum, attempt) => sum + attempt.usd, 0),
-    attempts: last.length,
-    ran:
-      /^\[[\d:]+\] (?:output -> |NO OUTPUT for )/mu.test(texts.at(-1) ?? "") &&
-      last.some((attempt) => attempt.result !== "None" && attempt.result !== REFUSED),
-    seconds,
-  };
-}
-
 const piLogs = (traj: string): string => join(tmpdir(), `pi-solve-logs-${basename(traj, ".jsonl")}`);
 
-/** `pi-solve.ts` inside the placed harness on the pilot's model, effort and dollars, its wall two
- *  minutes inside the hold; its trace is copied, as the store is another mount. */
-export function piAgent(claude: Claude, solve?: Pick<PiSolve, "solver" | "effort">): Agent {
+export function piAgent(
+  config: RunnerConfig,
+  solve?: Pick<PiSolve, "solver" | "effort"> & { readonly externalWebSearch?: boolean },
+  denyRoots: readonly string[] = [],
+): RolloutAgent {
   return {
-    argv: ({ prompt, treeDir, traj }) => {
+    argv: ({ prompt, treeDir, traj, budgetUsd }) => {
       const logs = piLogs(traj);
       rmSync(logs, { recursive: true, force: true });
       mkdirSync(logs, { recursive: true });
@@ -267,24 +226,38 @@ export function piAgent(claude: Claude, solve?: Pick<PiSolve, "solver" | "effort
       let harness = sourceHarness;
       if (existsSync(sourceHarness)) {
         cpSync(sourceHarness, stagedHarness, { recursive: true, verbatimSymlinks: true });
+        if (
+          lstatSync(join(stagedHarness, TOOL_TREE_DIR), { throwIfNoEntry: false })?.isSymbolicLink() !== true
+        ) {
+          stripHostOnly(stagedHarness);
+        }
         harness = stagedHarness;
       }
       const flags = {
         harness,
         instruction: join(logs, "instruction.md"),
-        solver: solve?.solver ?? `claude/${claude.model}`,
-        effort: solve?.effort ?? claude.effort,
-        "wall-minutes": String(Math.floor(claude.timeoutS / 60) - 2),
-        "budget-usd": claude.budgetUsd,
+        solver: solve?.solver ?? `claude/${config.model}`,
+        effort: solve?.effort ?? config.effort,
+        "wall-minutes": String(Math.floor(config.timeoutS / 60) - 2),
+        "budget-usd": budgetUsd ?? config.budgetUsd,
         prompts: String(LIMITS.turns),
         logs,
       };
       const wrap = runtimeProcess.env.ANA_SOLVER_WRAP;
+      const searchArgs = [
+        ...DENY_SEARCH_DOMAINS.flatMap((domain) => ["--deny-domain", domain]),
+        ...(solve?.externalWebSearch === true ? ["--external-web-search"] : []),
+      ];
+      const sandboxArgs =
+        runtimeProcess.env.ANA_PI_SOLVE_UNSANDBOXED === "1"
+          ? searchArgs
+          : ["--sandbox", ...denyRoots.flatMap((root) => ["--deny", root]), ...searchArgs];
       return [
         ...(wrap !== undefined && wrap !== "" ? [wrap] : []),
         capturedExecPath,
         PI_SOLVE,
         ...Object.entries(flags).flatMap(([name, value]) => [`--${name}`, value]),
+        ...sandboxArgs,
       ];
     },
     seen: (traj) => {
@@ -296,27 +269,38 @@ export function piAgent(claude: Claude, solve?: Pick<PiSolve, "solver" | "effort
       rmSync(logs, { recursive: true, force: true });
       const ending = text(field(result, "ending"));
       const [turns, reported, billed] = ["turns", "reportedCost", "billed"].map((key) => field(result, key));
+      const costUsd =
+        isNumber(reported) && Number.isFinite(reported) && reported >= 0
+          ? reported
+          : isNumber(billed) && Number.isFinite(billed) && billed >= 0
+            ? billed
+            : null;
       return {
         turns: isNumber(turns) ? turns : 0,
         subtype: ending === "" ? "None" : (PI_RESULT.get(ending) ?? ending),
         tools: calls,
-        costUsd: isNumber(reported) ? reported : isNumber(billed) ? billed : 0,
+        costUsd,
       };
     },
   };
 }
 
-function piDry(claude: Claude, tree: string, solve?: Pick<PiSolve, "solver" | "effort">): string {
+function piDry(
+  config: RunnerConfig,
+  tree: string,
+  solve: Pick<PiSolve, "solver" | "effort" | "externalWebSearch">,
+  denyRoots: readonly string[],
+): string {
   const scratch = mkdtempSync(join(tmpdir(), "pi-dry-"));
   const traj = join(scratch, `${basename(scratch)}.jsonl`);
   try {
-    const argv = piAgent(claude, solve).argv({
+    const argv = piAgent(config, solve, denyRoots).argv({
       prompt: "A dry run.",
       treeDir: tree,
-      workspace: tmpdir(),
+      workspace: scratch,
       traj,
     });
-    const ran = runSync([...argv, "--dry-run"], { cwd: tmpdir(), env: claude.env });
+    const ran = runSync([...argv, "--dry-run"], { cwd: scratch, env: config.env });
     const result = readJson(join(piLogs(traj), RESULT_FILE));
     if (field(result, "ending") !== "dry-run") {
       const stderr = decodeOutput(ran.stderr).trim();
@@ -359,47 +343,33 @@ function piDry(claude: Claude, tree: string, solve?: Pick<PiSolve, "solver" | "e
   }
 }
 
-/** What the sweep in `out` spent to build the harness of `task` before the `except` rollouts. */
-function sweepBuild(out: string, task: string, rollouts: readonly string[]): Build | null {
-  const summary = readJson(join(out, "adapt", NAMESPACE, keyOf(task), "summary.json"));
-  const sessions = field(summary, "modes", "agg", "ledger", "session_usd");
-  const selector = field(summary, "selections", "agg", "usd");
-  if (!isNumber(sessions)) return null;
-  const rolled = rollouts.reduce(
-    (sum, stage) =>
-      sum + rolloutLog(join(out, "dataset"), task, `${NAMESPACE}__${keyOf(task)}__${stage}`).usd,
-    0,
-  );
-  return { of: `sweep ${task}`, usd: sessions + (isNumber(selector) ? selector : 0) + rolled };
-}
-
-/** The task before `task` in its profession, whose final harness the held-out arm solves under. */
-function before(task: string): string {
-  const [profession = "", name = ""] = task.split("/");
-  const n = Number(/^task(\d+)$/u.exec(name)?.[1] ?? 0);
-  if (n < 2) throw new Error(`${task} has no task before it, so the held-out arm cannot score it`);
-  return `${profession}/task${n - 1}`;
-}
-
 async function exportPiTree(
   into: string,
   source: ReturnType<typeof sourceNamed>,
   place: ReturnType<typeof placeOf>,
 ): Promise<void> {
   const part = `${into}.part-${String(runtimeProcess.pid)}`;
-  const origin = await placeHarness(join(part, HARNESS_DIR), source);
+  const hDir = join(part, HARNESS_DIR);
+  const origin = await placeHarness(hDir, source);
   // Hash the kept harness before export stripping or cross-platform Python rebuilds mutate it.
-  const harnessDigest = (await openHarness(join(part, HARNESS_DIR))).digest;
-  const { removed } = stripHostOnly(join(part, HARNESS_DIR), await answerKeysOfSource(source));
-  const toolTree = join(part, HARNESS_DIR, TOOL_TREE_DIR);
+  const harnessDigest = (await openHarness(hDir)).digest;
+  const { removed } = stripHostOnly(hDir, await answerKeysOfSource(source));
+  const toolTree = join(hDir, TOOL_TREE_DIR);
   const hasTools = existsSync(toolTree);
   const rebuilt = hasTools ? await rebuildForeignPython(toolTree, place, uvPython(place)) : null;
-  const toolchainDigest = hasTools ? hashJsonValue(treeContent(toolTree)) : null;
+  stripBytecodeDirs(hDir);
+  if (hasTools) await foreignPrograms(toolTree, place);
+  assertExactHarnessEntries(hDir);
+  const portableHarness = (await openHarness(hDir)).digest;
+  const toolchainDigest = hasTools ? harnessExportDigest(toolTree) : null;
+  const exportDigest = harnessExportDigest(hDir);
   writeFileSync(
     join(part, "export.json"),
     `${capturedJsonStringify(
       {
         harness: harnessDigest,
+        portableHarness,
+        exportDigest,
         mode: "pi",
         ...origin,
         toolchain: hasTools ? join(HARNESS_DIR, TOOL_TREE_DIR) : null,
@@ -414,6 +384,54 @@ async function exportPiTree(
   renameSync(part, into);
 }
 
+export async function provisionTree(options: {
+  readonly tree: string;
+  readonly place: ReturnType<typeof placeOf>;
+  readonly expectedHarness?: string | undefined;
+  readonly env?: Readonly<Record<string, string>> | undefined;
+}): Promise<string> {
+  const into = resolve(options.tree);
+  if (!isContainedRealDir(dirname(into), into)) throw new Error(`${into}: tree must be a real directory`);
+  if (hasEscapingSymlinkInTree(into)) throw new Error(`${into}: escaping symlink inside exported tree`);
+  const metaPath = join(into, "export.json");
+  if (!isContainedRegularFile(into, metaPath)) throw new Error(`${into}: missing or symlinked export.json`);
+  const record = readJson(metaPath);
+  if (!isRecord(record) || record.mode !== "pi") throw new Error(`${into}: export.json mode is not 'pi'`);
+  const expected = options.expectedHarness;
+  if (expected !== undefined && expected !== "") {
+    if (expected.startsWith(PROGRAMS_OF)) {
+      const parent = expected.slice(PROGRAMS_OF.length);
+      if (record.programsOf !== parent) {
+        throw new Error(`${into}: export.json programsOf disagrees with ${expected.slice(0, 20)}`);
+      }
+      if (
+        lstatSync(join(into, HARNESS_DIR, AGENT_DIR, GUIDE_FILE), { throwIfNoEntry: false }) !== undefined
+      ) {
+        throw new Error(`${into}: programs-of control tree cannot carry ${GUIDE_FILE}`);
+      }
+    } else if (record.harness !== expected) {
+      throw new Error(`${into}: export.json harness disagrees with ${expected.slice(0, 8)}`);
+    }
+  }
+  const hDir = join(into, HARNESS_DIR);
+  assertExactHarnessEntries(hDir);
+  if (isString(record.exportDigest)) {
+    const actual = harnessExportDigest(hDir);
+    if (actual !== record.exportDigest) {
+      throw new Error(
+        `${into}: exportDigest mismatch (${actual.slice(0, 8)} vs ${record.exportDigest.slice(0, 8)})`,
+      );
+    }
+  }
+  const opened = await openHarness(hDir);
+  const toolchain = "toolchain" in record ? field(record, "toolchain") : join(HARNESS_DIR, TOOL_TREE_DIR);
+  if (isString(toolchain)) {
+    await foreignPrograms(assertContainedNoSymlink(into, join(into, toolchain)), options.place);
+  }
+  const py = await ownPython(into, options.env ?? envOf([]));
+  return `${basename(into)}: verified ${opened.digest.slice(0, 8)} for ${options.place.name}${py === null ? "" : ` (${py})`}`;
+}
+
 function splitPiArm(raw: string): readonly [string, string | undefined] {
   const at = raw.lastIndexOf("@");
   if (at === -1) return [raw, undefined];
@@ -424,16 +442,27 @@ function splitPiArm(raw: string): readonly [string, string | undefined] {
 async function exportedTreeArm(name: string, dir: string, place: ReturnType<typeof placeOf>): Promise<Arm> {
   if (dir.trim() === "") throw new Error("pi:tree: requires a directory path");
   const into = resolve(dir);
+  if (hasEscapingSymlinkInTree(into)) throw new Error(`${into}: escaping symlink inside tree`);
   const record = readJson(join(into, "export.json"));
   if (field(record, "mode") !== "pi") {
     throw new Error(
       `${into} is not a native pi tree (mode=${text(field(record, "mode")) || "claude"}); choose another --name`,
     );
   }
-  const digest = field(record, "harness") ?? (await openHarness(join(into, HARNESS_DIR))).digest;
+  const hDir = join(into, HARNESS_DIR);
+  assertExactHarnessEntries(hDir);
+  const opened = await openHarness(hDir);
+  const rawDigest = field(record, "exportDigest");
+  const exportDigest = isString(rawDigest) ? rawDigest : undefined;
+  if (exportDigest !== undefined && harnessExportDigest(hDir) !== exportDigest) {
+    throw new Error(`${into}: exportDigest mismatch; refusing modified exported harness`);
+  }
+  const digest = field(record, "harness") ?? opened.digest;
   const toolchain =
     isRecord(record) && "toolchain" in record ? field(record, "toolchain") : join(HARNESS_DIR, TOOL_TREE_DIR);
-  if (isString(toolchain)) await foreignPrograms(join(into, toolchain), place);
+  if (isString(toolchain)) {
+    await foreignPrograms(assertContainedNoSymlink(into, join(into, toolchain)), place);
+  }
   const priced = `${into}.build.json`;
   const build = (() => {
     if (!existsSync(priced)) return null;
@@ -444,86 +473,26 @@ async function exportedTreeArm(name: string, dir: string, place: ReturnType<type
   return {
     name,
     harness: isString(digest) ? digest : into,
-    tree: () => into,
-    build: () => build,
+    portableHarness: opened.digest,
+    exportDigest: exportDigest ?? harnessExportDigest(hDir),
+    tree: into,
+    build,
     label: (task) => `${name}__${keyOf(task)}`,
   };
 }
 
-async function exportedArm(
-  name: string,
-  from: string,
-  context: {
-    readonly harness: string | undefined;
-    readonly out: string;
-    readonly place: ReturnType<typeof placeOf>;
-  },
-): Promise<Arm> {
-  const { harness, out, place } = context;
-  const source = sourceNamed(from, harness);
-  const into = join(out, "trees", name);
-  if (!existsSync(into)) await exportPiTree(into, source, place);
-  const priced = `${into}.build.json`;
-  if (!existsSync(priced)) {
-    const usd = from === "starter" || from === "base" ? 0 : billedAll(read(await logAcross(from)));
-    writeFileSync(priced, `${capturedJsonStringify({ of: from, usd })}\n`);
-  }
-  return await exportedTreeArm(name, into, place);
-}
-
-async function armOf(values: Values, out: string, baseHarness: string, place = HERE): Promise<Arm> {
+async function armOf(values: Values, out: string, place = HERE): Promise<Arm> {
   const { arm = "", name = "" } = values;
-  if (name === "" || name.includes("__") || name.includes("/") || name.startsWith(NAMESPACE)) {
-    throw new Error(`--name '${name}' must be a plain label prefix, not '${NAMESPACE}'`);
-  }
-  const rolled = (harness: string, tree: (task: string) => string, build: Arm["build"]): Arm => ({
-    name,
-    harness,
-    tree,
-    build,
-    label: (task) => `${name}__${keyOf(task)}`,
-  });
-  if (arm === "sweep:base1" || arm === "sweep:agg1") {
-    const stage = arm.slice("sweep:".length);
+  validateArmName(name);
+  if (arm.startsWith(AGAIN)) {
     return {
       name,
       harness: arm,
-      tree: () => null,
-      label: (task) => `${NAMESPACE}__${keyOf(task)}__${stage}`,
-      build: (task) =>
-        stage === "base1" ? { of: "base", usd: 0 } : sweepBuild(out, task, STAGES.slice(0, 3)),
-    };
-  }
-  if (arm.startsWith("again:")) {
-    return {
-      name,
-      harness: arm,
-      tree: () => null,
+      againOf: arm.slice(AGAIN.length),
+      tree: null,
       label: (task) => `${name}__${keyOf(task)}`,
-      build: () => null,
+      build: null,
     };
-  }
-  if (arm === "heldout") {
-    return rolled(
-      "heldout",
-      (task) => join(out, "adapt", NAMESPACE, keyOf(before(task)), "harnesses", "agg1"),
-      (task) => sweepBuild(out, before(task), STAGES),
-    );
-  }
-  if (arm === "base") {
-    return rolled(
-      baseHarness,
-      () => baseHarness,
-      () => ({ of: "base", usd: 0 }),
-    );
-  }
-  if (arm.startsWith("tree:")) {
-    const dir = resolve(arm.slice("tree:".length));
-    return rolled(
-      dir,
-      () => dir,
-      () => null,
-    );
   }
   if (arm === "") throw new Error("name --arm");
   if (!arm.startsWith(PI)) {
@@ -532,313 +501,551 @@ async function armOf(values: Values, out: string, baseHarness: string, place = H
     );
   }
   const rest = arm.slice(PI.length);
-  if (rest.startsWith("tree:")) {
-    return await exportedTreeArm(name, rest.slice("tree:".length), place);
-  }
+  if (rest.startsWith("tree:")) return await exportedTreeArm(name, rest.slice("tree:".length), place);
   const [from, inlineHarness] = splitPiArm(rest);
-  return await exportedArm(name, from, {
-    harness: inlineHarness ?? values.harness,
-    out,
-    place,
-  });
+  const source = sourceNamed(from, inlineHarness ?? values.harness);
+  const into = assertContainedNoSymlink(out, join(out, "trees", name));
+  if (!existsSync(into)) await exportPiTree(into, source, place);
+  const priced = `${into}.build.json`;
+  if (!existsSync(priced)) {
+    const usd = from === "starter" || from === "base" ? 0 : billedAll(read(await logAcross(from)));
+    const ofName = basename(from) === "log.jsonl" ? basename(dirname(from)) : basename(from);
+    replaceFile(priced, `${capturedJsonStringify({ of: ofName, usd })}\n`);
+  }
+  return await exportedTreeArm(name, into, place);
 }
 
-function unjudged(got: JsonObject): string | null {
-  const rubrics = Array.isArray(got.rubrics) ? got.rubrics : Array.isArray(got.details) ? got.details : [];
-  if (isString(got.error) && got.error.trim() !== "" && rubrics.length === 0) {
-    return `judge error: ${got.error}`;
+function snapshotRubric(
+  judgedDir: string,
+  task: string,
+  sourcePath: string,
+): { readonly path: string; readonly hash: string } {
+  const dir = assertContainedNoSymlink(judgedDir, join(judgedDir, "rubrics"));
+  mkdirSync(dir, { recursive: true });
+  const snap = assertContainedNoSymlink(dir, join(dir, `${keyOf(task)}.json`));
+  const raw = readFileSync(sourcePath);
+  const hash = sha256(raw);
+  if (existsSync(snap)) {
+    const prevHash = sha256(readFileSync(snap));
+    if (prevHash !== hash) {
+      throw new Error(
+        `${task}: RUBRICS.json changed since snapshot (${prevHash.slice(0, 8)} vs ${hash.slice(0, 8)})`,
+      );
+    }
+    return { path: snap, hash };
   }
-  if (
-    ["overall_reasoning", "reasoning", "error"].some((key) =>
-      text(got[key]).toLowerCase().includes("judge failed"),
-    )
-  ) {
-    return "judge failed";
+  replaceFile(snap, raw.toString("utf8"));
+  return { path: snap, hash };
+}
+
+const FAILED_JUDGE_SPEND_FILE = ".failed-judge-usd.jsonl";
+
+function failedJudgeSpend(out: string, arm: string): { readonly total: number; readonly unknown: boolean } {
+  const file = join(out, "judged", arm, FAILED_JUDGE_SPEND_FILE);
+  if (!existsSync(file)) return { total: 0, unknown: false };
+  let total = 0;
+  let unknown = false;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      const row = capturedJsonParse(line);
+      const usd = field(row, "usd");
+      if (usd === null) unknown = true;
+      else if (isNumber(usd) && Number.isFinite(usd) && usd > 0) total += usd;
+      else if (usd !== 0) unknown = true;
+    } catch {
+      unknown = true;
+    }
   }
-  const reasons = rubrics.map(
-    (rubric) => field(rubric, "result", "overall_reasoning") ?? field(rubric, "overall_reasoning"),
+  return { total, unknown };
+}
+
+function recordFailedJudgeUsd(judged: string, task: string, usd: number, unknownCost: boolean): void {
+  const validUsd = Number.isFinite(usd) && usd > 0;
+  if (!validUsd && !unknownCost) return;
+  mkdirSync(judged, { recursive: true });
+  appendFileSync(
+    join(judged, FAILED_JUDGE_SPEND_FILE),
+    `${capturedJsonStringify({ task, usd: unknownCost ? null : usd })}\n`,
   );
-  if (reasons.some((reason) => FAILED.some((prefix) => text(reason).toLowerCase().startsWith(prefix)))) {
-    return "a rubric the judge never answered";
-  }
-  const count = got.total_count;
-  return isNumber(count) && count > 0 && rubrics.length < count
-    ? `partial: ${rubrics.length}/${count} rubrics`
-    : null;
 }
 
-function shimDollars(log: string, from: number, to: number): number {
-  let sum = 0;
-  for (const line of readFileSync(log, "utf8")
-    .split("\n")
-    .filter((each) => each.trim() !== "")) {
-    const row = capturedJsonParse(line);
-    const [at, usd] = [field(row, "t"), field(row, "usage", "total_cost_usd")];
-    if (isNumber(at) && at >= from && at <= to && isNumber(usd)) sum += usd;
-  }
-  return sum;
+function runtimeFields(solve: PiSolve | undefined, judgeModel: string, effort: string): JsonObject {
+  return {
+    ...keysIf(solve !== undefined, () => ({
+      runtime: "pi-durable",
+      ...(solve?.custom === true ? { solver: solve.solver, effort: solve.effort } : {}),
+      ...(solve?.externalWebSearch === true ? { externalWebSearch: true } : {}),
+    })),
+    ...keysIf(judgeModel !== DEFAULT_JUDGE_MODEL, () => ({ judgeModel })),
+    ...keysIf(effort !== DEFAULT_JUDGE_EFFORT, () => ({ judgeEffort: effort })),
+  };
 }
 
-/** judge.py on one rollout's output, unless its details are on record; why, where it judged nothing. */
-async function judge(
-  jb: string,
-  place: { store: string; task: string; label: string },
-  how: Judging,
-): Promise<{ details: JsonObject; usd: number | null } | string> {
-  const { apiBase, shimLog, cap } = how;
-  const rubrics = how.rubrics ?? join(jb, "dataset", "main", place.task, "RUBRICS.json");
-  const output = join(place.store, place.task, OUTPUT, place.label);
-  const details = join(place.store, place.task, "eval_result", `eval_${place.label}`, JUDGE_DETAILS_FILE);
-  const judgePy = join(jb, "eval", "judge.py");
-  let usd: number | null = null;
-  if (!existsSync(details) || statSync(details).size === 0) {
-    mkdirSync(dirname(details), { recursive: true });
-    mkdirSync(output, { recursive: true });
-    const from = Date.now() / 1000;
-    const flags = {
-      "output-dir": output,
-      "rubrics-file": rubrics,
-      "details-file": details,
-      "judge-model": JUDGE.model,
-      "api-base": apiBase,
-      "max-workers": "8",
-      "max-retries": "3",
-      "timeout-per-rubric": "240",
-      "evaluated-model": place.label,
-    };
-    const code = await inGroup(
-      [
-        join(jb, ".venv", "bin", "python"),
-        "-c",
-        JUDGE_DRIVER,
-        judgePy,
-        String(cap ?? MAX_CHARS_PER_FILE),
-        ...Object.entries(flags).flatMap(([k, v]) => [`--${k}`, v]),
-      ],
-      {
-        cwd: jb,
-        env: {
-          ...envOf(SCRUB),
-          JUDGE_API_KEY: runtimeProcess.env.JUDGE_API_KEY ?? "local-shim",
-          JUDGE_REASONING_EFFORT: how.effort,
-        },
-        stdout: `${details}.log`,
-        stderr: `${details}.stderr`,
-        timeoutS: JUDGE.timeoutS,
-      },
-    );
-    if (existsSync(`${details}.stderr`)) {
-      appendFileSync(`${details}.log`, readFileSync(`${details}.stderr`));
-      rmSync(`${details}.stderr`);
-    }
-    if (code !== 0) return `judge.py exited ${code}; see ${details}.log`;
-    usd = shimLog === undefined ? null : shimDollars(shimLog, from, Date.now() / 1000);
-  }
-  const got = readJson(details);
-  if (!isRecord(got)) return `${details} holds no judgement`;
-  const why = unjudged(got);
-  if (why === null) return { details: got, usd };
-  renameSync(details, `${details}.judge_failed`);
-  return why;
-}
-
-async function checkScoreInputs(
-  jb: string,
-  store: string,
-  input: {
-    readonly arm: Arm;
-    readonly tasks: readonly string[];
-    readonly pi: boolean;
-    readonly claude: Claude;
-  },
-): Promise<string> {
-  const { arm, tasks, pi, claude } = input;
-  const python = join(jb, ".venv", "bin", "python");
-  for (const need of [python, join(jb, "eval", "judge.py")]) {
-    if (!existsSync(need)) {
-      throw new Error(`${need} is missing: the judge runs as the pilot ran it or not at all`);
-    }
-  }
-  for (const task of tasks) {
-    const tree = arm.tree(task);
-    const needs = [
-      join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"),
-      join(jb, "dataset", "main", task, "RUBRICS.json"),
-      tree === null ? join(store, task, OUTPUT, arm.label(task)) : join(tree, pi ? HARNESS_DIR : "CLAUDE.md"),
-    ];
-    const missing = needs.find((need) => !existsSync(need));
-    if (missing !== undefined) throw new Error(`${task}: ${missing} is missing`);
-  }
-  for (const tree of pi ? new Set(tasks.flatMap((task) => arm.tree(task) ?? [])) : []) {
-    const own = await ownPython(tree, claude.env);
-    if (own !== null) console.log(`  tree ${basename(tree)}: ${own}`);
-  }
-  return python;
-}
-
-async function judgeTask(task: string, ctx: ScoreContext): Promise<void> {
-  const { jb, store, judged, arm, pi, how, needles } = ctx;
+async function judgeTask(task: string, ctx: ScoreContext): Promise<string | null> {
+  const { jb, store, judged, arm, solve, how, needles, spend } = ctx;
   const label = arm.label(task);
   const output = join(store, task, OUTPUT, label);
-  const got = await judge(jb, { store, task, label }, how);
-  if (isString(got)) {
-    console.log(`${task}: not judged (${got})`);
-    runtimeProcess.exitCode = 1;
-    return;
-  }
-  const traj = join(store, task, "model_traj", label);
+  const sourceRubrics = how.rubrics ?? join(jb, "dataset", "main", task, "RUBRICS.json");
+  const rubric = snapshotRubric(judged, task, sourceRubrics);
+  const log = parseRolloutLog(store, task, label);
+  const ownTraj = join(store, task, "model_traj", label);
+  const traj =
+    !existsSync(ownTraj) && arm.againOf !== undefined
+      ? join(store, task, "model_traj", `${arm.againOf}__${keyOf(task)}`)
+      : ownTraj;
   const traces = existsSync(traj)
     ? readdirSync(traj).map((name) => readFileSync(join(traj, name), "utf8").toLowerCase())
     : [];
-  const log = rolloutLog(store, task, label);
-  const [criteriaPassed, criteriaTotal] = criteriaFromRubrics(got.details.rubrics);
-  const record = {
+  const peeked = needles.filter((needle) => traces.some((trace) => trace.includes(needle.toLowerCase())));
+  const hasOutput = existsSync(output) && readdirSync(output).length > 0;
+  const common = {
     arm: arm.name,
     harness: arm.harness,
+    ...keyIfDefined("portableHarness", arm.portableHarness),
     task,
     label,
-    delivered: readdirSync(output).length > 0,
-    points: got.details.total_score ?? null,
-    total: got.details.max_score ?? null,
-    passed: got.details.passed_count ?? null,
-    rubrics: got.details.total_count ?? null,
-    ...keyIfNotNull("criteriaPassed", criteriaPassed),
-    ...keyIfNotNull("criteriaTotal", criteriaTotal),
-    solveUsd: log.usd,
-    judgeUsd: got.usd,
+    solveUsd: log.costValid ? log.usd : null,
     seconds: log.seconds,
     attempts: log.attempts,
-    build: arm.build(task),
-    peeked: needles.filter((needle) => traces.some((trace) => trace.includes(needle.toLowerCase()))),
-    cut: cutOf(jb, output, how.cap),
+    build: arm.build,
+    peeked,
+    rubricHash: rubric.hash,
+    judgeHash: how.judgeHash,
     ...keyIfDefined("cap", how.cap),
-    ...keysIf(pi, () => ({
-      runtime: "pi-durable",
-      ...(ctx.solve?.custom === true ? { solver: ctx.solve.solver, effort: ctx.solve.effort } : {}),
-    })),
-    ...keysIf(how.effort !== JUDGE.effort, () => ({ judgeEffort: how.effort })),
+    ...runtimeFields(solve, how.model, how.effort),
   };
-  mkdirSync(judged, { recursive: true });
-  writeFileSync(join(judged, `${keyOf(task)}.json`), `${capturedJsonStringify(record, null, 2)}\n`);
-  console.log(`${task}: ${text(record.points)}/${text(record.total)}, $${log.usd.toFixed(4)} solved`);
+  const writeRecord = (record: JsonObject, line: string): void => {
+    mkdirSync(judged, { recursive: true });
+    replaceFile(join(judged, `${keyOf(task)}.json`), `${capturedJsonStringify(record, null, 2)}\n`);
+    console.log(ctx.blinded ? `${task}: [blinded]` : line);
+  };
+  if (!hasOutput && isTerminalSolverOutcome(log.lastResult)) {
+    const rubricDoc = readJson(rubric.path);
+    const rubricsArr = isRecord(rubricDoc) && Array.isArray(rubricDoc.rubrics) ? rubricDoc.rubrics : [];
+    const total = rubricsArr.reduce<number>(
+      (sum, entry) => sum + (isRecord(entry) && isNumber(entry.weight) ? entry.weight : 0),
+      0,
+    );
+    writeRecord(
+      {
+        ...common,
+        delivered: false,
+        terminalOutcome: log.lastResult,
+        points: 0,
+        total,
+        passed: 0,
+        rubrics: rubricsArr.length,
+        judgeUsd: 0,
+        cut: [],
+        outputHash: sha256("empty"),
+      },
+      `${task}: 0/${String(total)} (${log.lastResult}, no deliverable), $${log.usd.toFixed(4)} solved`,
+    );
+    return null;
+  }
+  const detailsPath = join(store, task, "eval_result", `eval_${label}`, judgeDetailsFileFor(how.model));
+  const got = await judgeDeliverables({
+    jb,
+    outputDir: output,
+    rubricsFile: rubric.path,
+    detailsPath,
+    evaluatedModel: label,
+    judgeModel: how.model,
+    effort: how.effort,
+    cap: how.cap,
+    spend,
+    models: how.models,
+    extract: how.extract,
+  });
+  if ("error" in got) {
+    recordFailedJudgeUsd(judged, task, got.spentUsd, got.unknownCost);
+    const note = got.error.startsWith("ERROR:") ? got.error : `ERROR: COULD NOT JUDGE (${got.error})`;
+    console.log(ctx.blinded ? `${task}: not judged ([blinded])` : `${task}: not judged (${got.error})`);
+    runtimeProcess.exitCode = 1;
+    return ctx.blinded ? `ERROR: COULD NOT JUDGE (${task})` : `${task}: ${note}`;
+  }
+  const outputHash = existsSync(output) ? hashJsonValue(treeContent(output)) : sha256("empty");
+  const [criteriaPassed, criteriaTotal] = criteriaFromRubrics(got.details.rubrics);
+  const judgeMeta = {
+    rubricHash: rubric.hash,
+    judgeHash: how.judgeHash,
+    outputHash,
+    judgeModel: how.model,
+    judgeEffort: how.effort,
+    cap: how.cap ?? null,
+    peeked,
+    cut: got.cut.map((item) => ({ ...item })),
+    usage: { ...got.usage },
+    ...(got.retries > 0 ? { retries: got.retries, maxAttempts: got.maxAttempts } : {}),
+  };
+  replaceFile(`${got.detailsPath}.meta.json`, `${capturedJsonStringify(judgeMeta, null, 2)}\n`);
+  const points = got.details.total_score ?? null;
+  const total = got.details.max_score ?? null;
+  const totalIn = got.usage.input + got.usage.cacheRead + got.usage.cacheWrite;
+  const cacheNote = totalIn > 0 ? `, cache ${((100 * got.usage.cacheRead) / totalIn).toFixed(0)}%` : "";
+  const judgeUsdNote = got.usd === null ? "" : `, $${got.usd.toFixed(4)} judged`;
+  writeRecord(
+    {
+      ...common,
+      delivered: hasOutput,
+      ...keyIfDefined(
+        "terminalOutcome",
+        isTerminalSolverOutcome(log.lastResult) ? log.lastResult : undefined,
+      ),
+      points,
+      total,
+      passed: got.details.passed_count ?? null,
+      rubrics: got.details.total_count ?? null,
+      ...keyIfNotNull("criteriaPassed", criteriaPassed),
+      ...keyIfNotNull("criteriaTotal", criteriaTotal),
+      judgeUsd: got.usd,
+      cut: got.cut.map((item) => ({ ...item })),
+      outputHash,
+    },
+    `${task}: ${text(points)}/${text(total)}, $${log.usd.toFixed(4)} solved${judgeUsdNote}${cacheNote}`,
+  );
+  if (got.maxAttempts > 1) {
+    return `WARNING: ${task} judged after ${String(got.maxAttempts)} tries (${String(got.retries)} ${got.retries === 1 ? "retry" : "retries"})`;
+  }
+  return null;
 }
 
-async function runScoreLoop(
-  tasks: readonly string[],
-  bench: ReturnType<typeof jobBench>,
-  ctx: ScoreContext,
-): Promise<void> {
-  const { store, judged, arm } = ctx;
-  for (const task of tasks.filter((one) => !existsSync(join(judged, `${keyOf(one)}.json`)))) {
-    const [tree, label] = [arm.tree(task), arm.label(task)];
-    if (tree !== null && !rolloutLog(store, task, label).ran) {
-      try {
-        await bench.execute(task, tree, `${arm.name}/${task}`);
-      } catch (error) {
-        console.log(`${task}: ${errorMessage(error)}`);
+function makeSpendTracker(options: {
+  readonly out: string;
+  readonly store: string;
+  readonly armName: string;
+  readonly peer: string | undefined;
+  readonly extraArms: readonly string[] | undefined;
+  readonly tasks: readonly string[];
+  readonly maxUsd: number | undefined;
+}): SpendTracker {
+  const { out, store, armName, peer, extraArms, tasks, maxUsd } = options;
+  let inFlightJudgeUsd = 0;
+  const arms = [...new Set([armName, ...(peer === undefined ? [] : [peer]), ...(extraArms ?? [])])];
+  const snapshot = () => {
+    const judgedRecords = readJudgedStore(out, { includeBlinded: true }).filter((r) => arms.includes(r.arm));
+    const judgedSet = new Set(judgedRecords.map((r) => `${r.arm}\0${r.task}`));
+    let total = judgedRecords.reduce((sum, r) => sum + r.solveUsd + r.judgeUsd, 0) + inFlightJudgeUsd;
+    let unknown = judgedRecords.some((r) => !r.spendKnown);
+    for (const a of arms) {
+      const failed = failedJudgeSpend(out, a);
+      total += failed.total;
+      if (failed.unknown) unknown = true;
+      for (const t of tasks) {
+        if (judgedSet.has(`${a}\0${t}`)) continue;
+        const log = parseRolloutLog(store, t, `${a}__${keyOf(t)}`);
+        total += log.usd;
+        if (!log.costValid) unknown = true;
       }
     }
-    if (tree !== null && !rolloutLog(store, task, label).ran) {
-      console.log(`${task}: no rollout ended with a result, a non-result; scoring again rolls it again`);
-      runtimeProcess.exitCode = 1;
-      continue;
-    }
-    if (!ctx.solveOnly) await judgeTask(task, ctx);
-  }
+    return { total, unknown };
+  };
+  return {
+    maxUsd,
+    spent: () => snapshot().total,
+    remaining: () => (maxUsd === undefined ? undefined : maxUsd - snapshot().total),
+    hasUnknownCost: () => snapshot().unknown,
+    setInFlightJudgeUsd: (usd) => {
+      inFlightJudgeUsd = usd;
+    },
+  };
 }
 
-function validatedScoreFlags(values: Values) {
-  if (values.out === undefined || values["api-base"] === undefined || values.jb === undefined) {
-    throw new Error("score needs --arm, --name, --out, --jb and --api-base");
+function validatedScoreFlags(values: Values, judgeModels?: Models) {
+  if (values.out === undefined || values.jb === undefined) {
+    throw new Error("score needs --arm, --name, --out and --jb");
   }
   if (values.for !== undefined || values.python !== undefined) {
     throw new Error("--for and --python are the tree verb's; a rollout runs on this machine");
   }
   const cap = capOf(values.cap);
-  if (cap !== undefined && !(values.arm ?? "").startsWith("again:")) {
+  if (cap !== undefined && !(values.arm ?? "").startsWith(AGAIN)) {
     throw new Error("--cap judges only an again: arm, so no official record is made under another cut");
   }
-  const effort = values["judge-effort"] ?? JUDGE.effort;
-  if (!JUDGE_EFFORTS.has(effort)) {
-    throw new Error(`--judge-effort takes one of ${[...JUDGE_EFFORTS].join(", ")}`);
-  }
+  const judgeModel = values["judge-model"] ?? DEFAULT_JUDGE_MODEL;
+  validateJudgeModel(judgeModel, judgeModels);
+  const effort = parseJudgeEffort(values["judge-effort"]);
   const pi = (values.arm ?? "").startsWith(PI);
   if ((values.solver !== undefined || values.effort !== undefined) && !pi) {
     throw new Error("--solver and --effort apply only to native pi: arms");
   }
+  if (values["external-web-search"] === true && !pi) {
+    throw new Error("--external-web-search applies only to native pi: arms");
+  }
   if (values.solver !== undefined) modelNamed(values.solver);
   if (values.effort !== undefined && !JUDGE_EFFORTS.has(values.effort)) {
-    throw new Error(`--effort takes one of ${[...JUDGE_EFFORTS].join(", ")}`);
+    throw new Error(`--effort takes one of ${[...JUDGE_EFFORTS.keys()].join(", ")}`);
   }
+  const maxUsd = values["max-usd"] === undefined ? undefined : Number(values["max-usd"]);
+  if (maxUsd !== undefined && (!Number.isFinite(maxUsd) || maxUsd <= 0)) {
+    throw new Error("--max-usd takes a positive number of dollars");
+  }
+  if (values.peer !== undefined) validateArmName(values.peer);
   return {
     jb: resolve(values.jb),
     out: resolve(values.out),
-    apiBase: values["api-base"],
     cap,
+    judgeModel,
     effort,
     pi,
+    maxUsd,
+    peer: values.peer,
   };
 }
 
-export async function score(values: Values): Promise<void> {
-  const { jb, out, apiBase, cap, effort, pi } = validatedScoreFlags(values);
-  const [store, claude] = [join(out, "dataset"), pilotClaude(jb)];
-  const defaultSolver = `claude/${claude.model}`;
-  const solve: PiSolve | undefined = pi
-    ? {
-        solver: values.solver ?? defaultSolver,
-        effort: values.effort ?? claude.effort,
-        custom:
-          (values.solver ?? defaultSolver) !== defaultSolver ||
-          (values.effort ?? claude.effort) !== claude.effort,
+async function runScoreTasks(tasks: readonly string[], ctx: ScoreContext): Promise<void> {
+  const { jb, store, judged, arm, spend, config, agent } = ctx;
+  const attemptBudget = Number(config.budgetUsd);
+  const probes: string[] = [];
+  for (const task of tasks.filter((one) => !existsSync(join(judged, `${keyOf(one)}.json`)))) {
+    if (spend.maxUsd !== undefined && spend.hasUnknownCost()) {
+      console.log(`${task}: unknown solver cost under --max-usd ($${String(spend.maxUsd)}); stopping`);
+      runtimeProcess.exitCode = 1;
+      break;
+    }
+    const left = spend.remaining();
+    if (left !== undefined && left <= 0) {
+      console.log(
+        `${task}: budget cap ($${String(spend.maxUsd)}) reached ($${spend.spent().toFixed(2)} spent)`,
+      );
+      runtimeProcess.exitCode = 1;
+      break;
+    }
+    const label = arm.label(task);
+    if (arm.tree !== null && agent !== undefined && !parseRolloutLog(store, task, label).ran) {
+      if (left !== undefined && left < attemptBudget) {
+        console.log(
+          `${task}: budget cap ($${String(spend.maxUsd)}) leaves $${left.toFixed(2)} < $${config.budgetUsd} per-attempt budget; stopping`,
+        );
+        runtimeProcess.exitCode = 1;
+        break;
       }
-    : undefined;
-  const bench = jobBench(jb, store, claude, solve === undefined ? undefined : piAgent(claude, solve));
-  const arm = await armOf(values, out, bench.baseHarness);
-  const tasks = tasksOf(values.tasks, values.arm === "heldout" ? fair(PILOT_TASKS) : PILOT_TASKS);
-  const python = await checkScoreInputs(jb, store, { arm, tasks, pi, claude });
-  const judged = join(out, "judged", arm.name);
-  console.log(`arm ${arm.name}: ${arm.harness}, ${tasks.length} tasks into ${judged}`);
-  const solvedBy =
-    solve === undefined
-      ? `${claude.model} at ${claude.effort}`
-      : `${solve.solver} at ${solve.effort} on pi-durable, inside the harness itself`;
-  console.log(
-    `  solve: ${solvedBy}, $${claude.budgetUsd} and ${claude.timeoutS} s an attempt, 2 attempts, one rollout at a time`,
-  );
-  if (solve !== undefined) console.log(piDry(claude, arm.tree(tasks[0] ?? "") ?? "", solve));
-  console.log(
-    `  judge: ${JUDGE.model} at ${effort} through ${apiBase}, one at a time, each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters`,
-  );
-  for (const task of tasks) {
-    console.log(`  ${task}: ${arm.label(task)} under ${arm.tree(task) ?? "the sweep's rollout"}`);
+      try {
+        await rollout(
+          { jb, store, task, label, maxTaskBudgetUsd: left, stopOnUnknownCost: spend.maxUsd !== undefined },
+          arm.tree,
+          config,
+          agent,
+        );
+      } catch (error) {
+        const msg = ctx.blinded
+          ? redactBlindText(errorMessage(error), ctx.blindSecrets)
+          : errorMessage(error);
+        console.log(`${task}: ${msg}`);
+      }
+    }
+    if (spend.maxUsd !== undefined && spend.hasUnknownCost()) {
+      console.log(`${task}: unknown solver cost under --max-usd ($${String(spend.maxUsd)}); stopping`);
+      runtimeProcess.exitCode = 1;
+      break;
+    }
+    if (arm.tree !== null && !parseRolloutLog(store, task, label).ran) {
+      console.log(`${task}: no rollout ended with a result, a non-result; scoring again rolls it again`);
+      runtimeProcess.exitCode = 1;
+      continue;
+    }
+    if (!ctx.solveOnly) {
+      const probe = await judgeTask(task, ctx);
+      if (probe !== null) probes.push(probe);
+    }
   }
-  if (values["dry-run"] === true) return;
-  if (values.yes !== true) {
-    throw new Error(
-      "scoring starts paid claude sessions and judgements; --yes is the operator's word for it",
-    );
-  }
-  const installer = ownInstaller(python);
-  if (installer !== null) console.log(`  installer: ${installer}`);
-  const needles = [
-    store,
-    OUTPUT,
-    "model_traj",
-    "eval_result",
-    "RUBRICS.json",
-    join(jb, "dataset"),
-    join(jb, "eval"),
-    join(out, "judged"),
-    "huggingface.co",
-    "hf.co/",
-    "google-research/harness2",
-    "workbuddy",
-  ];
-  const how: Judging = { apiBase, effort, shimLog: values["judge-log"], rubrics: values.rubrics, cap };
-  const solveOnly = values["solve-only"] === true;
-  await runScoreLoop(tasks, bench, { jb, store, judged, arm, pi, solve, how, needles, solveOnly });
+  for (const line of probes) console.log(line);
 }
+
+function piSolveOf(
+  source:
+    | {
+        readonly solver?: string | undefined;
+        readonly effort?: string | undefined;
+        readonly externalWebSearch?: boolean | undefined;
+      }
+    | undefined,
+  config: RunnerConfig,
+): PiSolve | undefined {
+  if (source === undefined) return undefined;
+  const defaultSolver = `claude/${config.model}`;
+  const solver = source.solver ?? defaultSolver;
+  const effort = source.effort ?? config.effort;
+  const provider = source.solver === undefined ? "claude" : modelNamed(source.solver).provider;
+  return {
+    solver,
+    effort,
+    custom: solver !== defaultSolver || effort !== config.effort,
+    externalWebSearch: source.externalWebSearch === true && usesExternalWebSearch(provider),
+  };
+}
+
+export async function score(values: Values, control: ScoreControl = {}): Promise<void> {
+  const run = async (): Promise<void> => {
+    const { jb, out, cap, judgeModel, effort, pi, maxUsd, peer } = validatedScoreFlags(
+      values,
+      control.judgeModels,
+    );
+    if (values.name !== undefined && control.allowBlindSide !== true) {
+      const withheld = withheldConfirmationFor(readBlindRegistry(out), values.name);
+      if (withheld !== null) {
+        throw new Error(
+          `${values.name} belongs to blinded confirmation ${withheld}; run it only via compare.ts run --id ${withheld}`,
+        );
+      }
+    }
+    const [store, config] = [join(out, "dataset"), pilotConfig(jb)];
+    const denyRoots = [out, jb];
+    const arm = await armOf(values, out);
+    const prevLock = arm.againOf === undefined ? null : readConditionLock(out, arm.againOf).lock;
+    const solve = piSolveOf(
+      pi
+        ? { solver: values.solver, effort: values.effort, externalWebSearch: values["external-web-search"] }
+        : prevLock?.mode === "pi"
+          ? prevLock
+          : undefined,
+      config,
+    );
+    const tasks = tasksOf(values.tasks, JOBBENCH_TASKS);
+    const python = join(jb, ".venv", "bin", "python");
+    for (const need of [python, join(jb, "eval", "judge.py")]) {
+      if (!existsSync(need))
+        throw new Error(`${need} is missing: the judge runs as the pilot ran it or not at all`);
+    }
+    for (const task of tasks) {
+      validateTaskId(task);
+      const needs = [
+        join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"),
+        join(jb, "dataset", "main", task, "RUBRICS.json"),
+        arm.tree === null ? join(store, task, OUTPUT, arm.label(task)) : join(arm.tree, HARNESS_DIR),
+      ];
+      const missing = needs.find((need) => !existsSync(need));
+      if (missing !== undefined) throw new Error(`${task}: ${missing} is missing`);
+    }
+    const blinded = (control.blindSecrets?.length ?? 0) > 0;
+    if (arm.tree !== null) {
+      const own = await ownPython(arm.tree, config.env, denyRoots);
+      if (own !== null && !blinded) console.log(`  tree ${basename(arm.tree)}: ${own}`);
+    }
+    const judged = assertContainedNoSymlink(out, join(out, "judged", arm.name));
+    const judgeHash = judgeHashOf(jb);
+    const runtime = conditionOf(runtimeFields(solve, judgeModel, effort));
+    const rubrics: Record<string, string> = {};
+    for (const task of tasks) {
+      rubrics[task] = sha256OfFile(values.rubrics ?? join(jb, "dataset", "main", task, "RUBRICS.json"));
+    }
+    const lock: ConditionLock = {
+      arm: arm.name,
+      harness: arm.harness,
+      portableHarness: arm.portableHarness,
+      mode: solve !== undefined ? "pi" : "claude",
+      runtime,
+      solver: solve?.solver,
+      effort: solve?.effort,
+      ...(solve?.externalWebSearch === true ? { externalWebSearch: true as const } : {}),
+      ...(judgeModel !== DEFAULT_JUDGE_MODEL ? { judgeModel } : {}),
+      judgeEffort: effort,
+      cap,
+      maxUsd,
+      peer,
+      exportDigest: arm.exportDigest,
+      tree: arm.tree !== null && arm.tree !== join(out, "trees", arm.name) ? arm.tree : undefined,
+      judgeHash,
+      rubrics,
+    };
+    console.log(
+      blinded
+        ? `arm ${arm.name}: [blinded], ${String(tasks.length)} tasks into ${judged}`
+        : `arm ${arm.name}: ${arm.harness}, ${String(tasks.length)} tasks into ${judged}`,
+    );
+    if (solve !== undefined && arm.tree !== null) {
+      console.log(
+        `  solve: ${solve.solver} at ${solve.effort} on pi-durable, inside the harness itself, $${config.budgetUsd} and ${String(config.timeoutS)} s an attempt, 2 attempts`,
+      );
+      const drySummary = piDry(config, arm.tree, solve, denyRoots);
+      console.log(blinded ? "  pi-solve: preflight ok [blinded]" : drySummary);
+    }
+    console.log(
+      `  judge: ${judgeModel} at ${effort}, native cached (5m), each file cut at ${String(cap ?? MAX_CHARS_PER_FILE)} characters${maxUsd === undefined ? "" : `, cap $${String(maxUsd)}`}`,
+    );
+    for (const task of tasks) {
+      console.log(
+        `  ${task}: ${arm.label(task)} under ${blinded ? "[blinded]" : (arm.tree ?? "stored output")}`,
+      );
+    }
+    if (values["dry-run"] === true) return;
+    if (values.yes !== true) {
+      throw new Error("scoring starts paid sessions and judgements; --yes is the operator's word for it");
+    }
+    mkdirSync(judged, { recursive: true });
+    writeConditionLock(out, arm.name, lock);
+    const installer = ownInstaller(python);
+    if (installer !== null) console.log(`  installer: ${installer}`);
+    const needles = [
+      store,
+      OUTPUT,
+      "model_traj",
+      "eval_result",
+      "RUBRICS.json",
+      join(jb, "dataset"),
+      join(jb, "eval"),
+      join(out, "judged"),
+      "huggingface.co",
+      "hf.co/",
+      "google-research/harness2",
+      "workbuddy",
+    ];
+    const how: Judging = {
+      model: judgeModel,
+      effort,
+      rubrics: values.rubrics,
+      cap,
+      judgeHash,
+      models: control.judgeModels,
+      extract: control.extract,
+    };
+    const spend = makeSpendTracker({
+      out,
+      store,
+      armName: arm.name,
+      peer,
+      extraArms: control.budgetArms,
+      tasks: [...new Set([...tasks, ...(control.budgetTasks ?? [])])],
+      maxUsd,
+    });
+    const agent = !pi || solve === undefined ? undefined : piAgent(config, solve, denyRoots);
+    const ctx: ScoreContext = {
+      jb,
+      store,
+      judged,
+      arm,
+      solve,
+      how,
+      needles,
+      solveOnly: values["solve-only"] === true,
+      blinded,
+      blindSecrets: control.blindSecrets ?? [],
+      spend,
+      config,
+      agent,
+    };
+    await runScoreTasks(tasks, ctx);
+  };
+  let blindFailure: string | null = null;
+  try {
+    await run();
+  } catch (error) {
+    if (control.blindSecrets !== undefined && control.blindSecrets.length > 0) {
+      blindFailure = redactBlindText(errorMessage(error), control.blindSecrets);
+    } else {
+      throw error;
+    }
+  }
+  if (blindFailure !== null) throw new Error(blindFailure);
+}
+
+const targetPlace = (forTarget: string, python: string | undefined) => {
+  if (python !== undefined && !/^3\.\d+$/u.test(python)) {
+    throw new Error("--python takes a minor, as 3.12");
+  }
+  return { ...placeOf(forTarget), ...keyIfDefined("python", python) };
+};
 
 async function main(args: readonly string[]): Promise<void> {
   const [verb, ...rest] = args;
@@ -851,16 +1058,18 @@ async function main(args: readonly string[]): Promise<void> {
   } else if (verb === "spread" && values.out !== undefined && shown !== undefined) {
     spread(resolve(values.out), shown);
   } else if (verb === "tree" && values.out !== undefined && values.for !== undefined) {
-    if (values.python !== undefined && !/^3\.\d+$/u.test(values.python)) {
-      throw new Error("--python takes a minor, as 3.12");
-    }
-    const place = { ...placeOf(values.for), ...keyIfDefined("python", values.python) };
-    const arm = await armOf(values, resolve(values.out), "", place);
-    console.log(`arm ${arm.name}: ${arm.harness}, for ${values.for}, under ${arm.tree("")}`);
-  } else {
-    throw new Error(
-      "usage: score.ts score --arm <arm> --name <name> --out <dir> --jb <dir> --api-base <url> --yes | table --out <dir> [--tasks <list>] [--name <name,...>] | spread --out <dir> --name <rollout,...> | tree --arm <arm> --name <name> --out <dir> --for <linux-x64> [--python <3.12>]",
+    const arm = await armOf(values, resolve(values.out), targetPlace(values.for, values.python));
+    console.log(`arm ${arm.name}: ${arm.harness}, for ${values.for}, under ${arm.tree ?? ""}`);
+  } else if (verb === "provision" && values.tree !== undefined && values.for !== undefined) {
+    console.log(
+      await provisionTree({
+        tree: values.tree,
+        place: targetPlace(values.for, values.python),
+        expectedHarness: values.harness,
+      }),
     );
+  } else {
+    throw new Error("usage: score.ts score|table|spread|tree|provision ...");
   }
 }
 

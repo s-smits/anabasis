@@ -1,6 +1,6 @@
 import { formatTally } from "#skills/main/print.ts";
 import { climbReportData } from "#src/campaign/climb.ts";
-import { callPrograms } from "#src/kernel/call-programs.ts";
+import { summarizeSolvePrograms } from "#src/kernel/call-programs.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
@@ -8,8 +8,21 @@ import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { median } from "#src/meta/tally.ts";
-import { formatCriteria, hasOneBefore, isCut, pairedArmsOf, readJudgedStore } from "../runs/bench.ts";
-import type { BenchRecord, PairedBenchArm, SolverTier } from "../runs/bench.ts";
+import {
+  armFaults,
+  type BenchRecord,
+  formatCriteria,
+  hasOneBefore,
+  isCut,
+  JOBBENCH_CANONICAL_MAX,
+  JOBBENCH_TASKS,
+  pairedArmsOf,
+  type PairedBenchArm,
+  pairInstrumentFaults,
+  readJudgedStoreSnapshot,
+  type SolverTier,
+  type StoreSnapshot,
+} from "../runs/bench-store.ts";
 import { indexOf } from "./folds.ts";
 import type { DomainReadiness } from "./trajectory.ts";
 
@@ -194,13 +207,19 @@ function cohortVerdict(
   return `within ${label}`;
 }
 
-function buildRuntimeCohort(
-  runtime: string,
-  baselineTier: SolverTier,
-  pairs: readonly PairedBenchArm[],
-  targetArm: string | null,
-): RuntimeCohort {
-  const fullTaskCount = Math.max(0, ...pairs.map((p) => p.sharedTasks.length));
+function buildRuntimeCohort(options: {
+  readonly store: string | null;
+  readonly snap: StoreSnapshot | null;
+  readonly runtime: string;
+  readonly baselineTier: SolverTier;
+  readonly pairs: readonly PairedBenchArm[];
+  readonly targetArm: string | null;
+  readonly isJobBench: boolean;
+}): RuntimeCohort {
+  const { store, snap, runtime, baselineTier, pairs, targetArm, isJobBench } = options;
+  const fullTaskCount = isJobBench
+    ? JOBBENCH_TASKS.length
+    : Math.max(0, ...pairs.map((p) => p.sharedTasks.length));
   const full = pairs.filter((p) => p.sharedTasks.length === fullTaskCount);
   const [firstFull, ...restFull] = full;
   let common = firstFull === undefined ? [] : [...firstFull.sharedTasks];
@@ -216,6 +235,23 @@ function buildRuntimeCohort(
     const [builtTotal, baselineTotal] = [sumBy(p.built, "points"), sumBy(p.baseline, "points")];
     const [uB, uBase] = [p.built.filter((r) => fair.has(r.task)), p.baseline.filter((r) => fair.has(r.task))];
     const [uncutBuilt, uncutBaseline] = [sumBy(uB, "points"), sumBy(uBase, "points")];
+    const ownFaults =
+      store !== null && snap !== null
+        ? [
+            ...armFaults(store, p.arm, snap.byArm.get(p.arm) ?? [], snap, {
+              role: "built",
+              requiredTasks: isJobBench ? JOBBENCH_TASKS : undefined,
+              canonicalTotals: isJobBench ? JOBBENCH_CANONICAL_MAX : undefined,
+            }),
+            ...armFaults(store, p.baselineArm, snap.byArm.get(p.baselineArm) ?? [], snap, {
+              role: "baseline",
+              requiredTasks: isJobBench ? JOBBENCH_TASKS : undefined,
+              canonicalTotals: isJobBench ? JOBBENCH_CANONICAL_MAX : undefined,
+              leadHarness: p.harness,
+            }),
+            ...pairInstrumentFaults(p.built, p.baseline),
+          ]
+        : [];
     return {
       arm: p.arm,
       harness: p.harness,
@@ -227,6 +263,7 @@ function buildRuntimeCohort(
         ...(p.droppedBaselineTasks.length > 0
           ? [`${String(p.droppedBaselineTasks.length)} undelivered-baseline dropped`]
           : []),
+        ...ownFaults,
       ],
       builtTotal,
       baselineTotal,
@@ -369,13 +406,13 @@ function externalTools(store: string, arm: string, tasks: readonly string[], too
     if (toolNames.length === 0) {
       continue;
     }
-    const inv = new Set(
-      readFileSync(join(tDir, latest), "utf8")
-        .split("\n")
-        .flatMap(commandsInLine)
-        .flatMap((cmd) => callPrograms({ tool: "bash", args: { command: cmd } }).programs),
-    );
-    const used = toolNames.filter((t) => inv.has(t));
+    const cmds = readFileSync(join(tDir, latest), "utf8")
+      .split("\n")
+      .flatMap(commandsInLine)
+      .map((command) => ({ tool: "bash", args: { command }, isError: false }));
+    const used = summarizeSolvePrograms(cmds, toolNames)
+      .filter((row) => row.substantiveCalls > 0)
+      .map((row) => row.name);
     byTask.set(task, used);
     for (const t of used) {
       counts.set(t, (counts.get(t) ?? 0) + 1);
@@ -384,36 +421,61 @@ function externalTools(store: string, arm: string, tasks: readonly string[], too
   return { counts, byTask, trajCount };
 }
 
+function insideTools(
+  traces: ReturnType<typeof indexOf>["traces"],
+  solveIds: ReadonlySet<string>,
+  toolNames: readonly string[],
+): Map<string, number> {
+  const grouped = Map.groupBy(
+    traces.flatMap((c) => (c.seat === "solve" && c.part === "call" && solveIds.has(c.id) ? [c] : [])),
+    (c) => c.id,
+  );
+  const counts = new Map<string, number>();
+  for (const calls of grouped.values()) {
+    for (const row of summarizeSolvePrograms(calls, toolNames)) {
+      if (row.substantiveCalls > 0) counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function cohortsFor(readiness: DomainReadiness): RuntimeCohort[] {
+  const snap = readiness.store === null ? null : readJudgedStoreSnapshot(readiness.store);
+  const sameRt = pairedArmsOf(snap?.records ?? []).filter((p) => p.runtime === p.baselineRuntime);
+  const grouped = Map.groupBy(sameRt, ({ runtime, baselineTier }) => `${runtime}\0${baselineTier}`);
+  const isJobBench = readiness.inferredBench === "jobbench";
+  const targetKey =
+    readiness.pairedArm === null
+      ? null
+      : `${readiness.pairedArm.runtime}\0${readiness.pairedArm.baselineTier}`;
+  return [...grouped.keys()]
+    .toSorted((a, b) => (a === targetKey ? -1 : b === targetKey ? 1 : a.localeCompare(b)))
+    .map((key) => {
+      const g = grouped.get(key) ?? [];
+      return buildRuntimeCohort({
+        store: readiness.store,
+        snap,
+        runtime: g[0]?.runtime ?? "",
+        baselineTier: g[0]?.baselineTier ?? "baseStarter",
+        pairs: g,
+        targetArm: key === targetKey ? (readiness.pairedArm?.arm ?? null) : null,
+        isJobBench,
+      });
+    });
+}
+
 export function analyzeRegressions(
   readiness: DomainReadiness,
   events: readonly LogEvent[],
   campaignDir = dirname(readiness.log),
 ): RegressionReport {
-  const all = readiness.store === null ? [] : readJudgedStore(readiness.store);
-  const sameRt = pairedArmsOf(all).filter((p) => p.runtime === p.baselineRuntime);
-  const grouped = Map.groupBy(sameRt, ({ runtime, baselineTier }) => `${runtime}\0${baselineTier}`);
-  const targetKey =
-    readiness.pairedArm === null
-      ? null
-      : `${readiness.pairedArm.runtime}\0${readiness.pairedArm.baselineTier}`;
-  const cohorts = [...grouped.keys()]
-    .toSorted((a, b) => (a === targetKey ? -1 : b === targetKey ? 1 : a.localeCompare(b)))
-    .map((key) => {
-      const g = grouped.get(key) ?? [];
-      return buildRuntimeCohort(
-        g[0]?.runtime ?? "",
-        g[0]?.baselineTier ?? "baseStarter",
-        g,
-        key === targetKey ? (readiness.pairedArm?.arm ?? null) : null,
-      );
-    });
+  const cohorts = cohortsFor(readiness);
   if (!readiness.evalsActive) return emptyReport(readiness, cohorts, "below-min-promo");
-  if (readiness.pairedArm === null || readiness.store === null) {
+  if (readiness.qualifiedPair === null || readiness.store === null) {
     return emptyReport(readiness, cohorts, readiness.ablationNeeded ? "ablation-needed" : "no-bench");
   }
-  const { arm, baselineArm, harness } = readiness.pairedArm;
-  const pair = pairedArmsOf(all).find((p) => p.arm === arm && p.baselineArm === baselineArm);
-  if (pair === undefined) return emptyReport(readiness, cohorts, "no-bench");
+  const pair = readiness.qualifiedPair;
+  const { arm, baselineArm, harness } = pair;
   const { store } = readiness;
   const stateDir = join(campaignDir, "states", harness);
   const binDir = [
@@ -429,12 +491,9 @@ export function analyzeRegressions(
           .toSorted();
   const guide = join(stateDir, AGENT_DIR, GUIDE_FILE);
   const guideBytes = existsSync(guide) ? statSync(guide).size : null;
-  const solves = indexOf(events).solves.filter((s) => s.harness === harness);
-  const insideCounts = new Map<string, number>();
-  for (const s of solves) {
-    const inv = new Set(s.programs);
-    for (const t of toolNames) if (inv.has(t)) insideCounts.set(t, (insideCounts.get(t) ?? 0) + 1);
-  }
+  const indexed = indexOf(events);
+  const solves = indexed.solves.filter((s) => s.harness === harness);
+  const insideCounts = insideTools(indexed.traces, new Set(solves.map((s) => s.id)), toolNames);
   const { counts: outsideCounts, byTask, trajCount } = externalTools(store, arm, pair.sharedTasks, toolNames);
   const tasks: TaskDelta[] = pair.built
     .flatMap((b, i) => {

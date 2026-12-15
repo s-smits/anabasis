@@ -110,7 +110,7 @@ function duty({
   ].join(" ");
 }
 
-function hasCapabilities(capabilities: HarnessCapabilities | undefined): boolean {
+export function hasCapabilities(capabilities: HarnessCapabilities | undefined): boolean {
   return (
     capabilities !== undefined &&
     (capabilities.programs.length > 0 ||
@@ -192,7 +192,7 @@ type SandboxEnvironmentArgs =
       readonly sandboxed: false;
     };
 
-function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
+export function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
   const runtime =
     args.sandboxed === false
       ? [

@@ -4,7 +4,16 @@ import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
 import { LOG_FILE, read as readLog, truncatePartial } from "#src/kernel/log.ts";
-import { cloneFile, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "#src/meta/filesystem.ts";
+import {
+  cloneFile,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  replaceFile,
+  rmSync,
+} from "#src/meta/filesystem.ts";
 import { hold, release } from "#src/meta/holder.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asNumber, type JsonValue } from "#src/meta/json-shape.ts";
@@ -16,6 +25,7 @@ import { capturedSpawn, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
 import { scanText } from "../secrets/rules.ts";
+import { SYNCED_PROGRAMS_ONLY_MARKER } from "./bench-contract.ts";
 import {
   benchesOf,
   CARRIED,
@@ -73,6 +83,7 @@ interface Routes {
 
 const PROGRAMS_ONLY = [
   "--include=/trees/",
+  "--include=/trees/*.build.json",
   "--include=/trees/*/",
   "--include=/trees/*/export.json",
   "--include=/trees/*/scripts/",
@@ -399,6 +410,8 @@ export async function fetchBenches(): Promise<string[]> {
     mkdirSync(into, { recursive: true });
     try {
       await rsync(`${sideOf(host, store.replace(/^~\//u, ""))}/`, `${into}/`, ...EXCLUDED, ...PROGRAMS_ONLY);
+      const trees = join(into, "trees");
+      if (existsSync(trees)) replaceFile(join(trees, SYNCED_PROGRAMS_ONLY_MARKER), "1\n");
       copied.push(into);
     } catch (error) {
       warn(`${name} on ${host.name}: the benchmark score store was not copied: ${errorMessage(error)}`);

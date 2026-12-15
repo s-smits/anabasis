@@ -354,6 +354,14 @@ describe("what the Campaign pane reads off its comparisons", () => {
     expect(signals[1]).toMatchObject({ key: "g-2", net: 0, noiseUntied: 0, noiseBand: [0, 0], quiet: true });
     expect(signals[2]).toMatchObject({ key: "g-3", net: 3, noiseUntied: 10, noiseBand: [-10, 10] });
     expect(signals[3]).toMatchObject({ key: "g-4", net: 3, noiseUntied: null, noiseBand: null });
+    const omittedNoise = signalRows([
+      {
+        ...balancedNoiseBar,
+        id: "g-omitted",
+        noise: balancedNoiseBar.noise === null ? null : { ...balancedNoiseBar.noise, judging: "omitted" },
+      },
+    ]);
+    expect(omittedNoise[0]).toMatchObject({ key: "g-omitted", noiseUntied: null, noiseBand: null });
 
     for (let max = 0; max <= 50; max += 1) {
       const ticks = symmetricTicks(max);

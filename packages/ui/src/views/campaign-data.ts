@@ -145,7 +145,7 @@ export function signalRows(bars: readonly ComparisonBar[]): SignalRow[] {
       won: { validity: 0, code: 0, judge: 0 },
       lost: { validity: 0, code: 0, judge: 0 },
     };
-    const noise = bar.noise?.tally ?? null;
+    const noise = bar.noise?.judging === "omitted" ? null : (bar.noise?.tally ?? null);
     const noiseUntied = noise === null ? null : noise.wins + noise.losses;
     return [
       {

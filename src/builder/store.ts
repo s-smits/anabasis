@@ -2,6 +2,7 @@ import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
+import { settingId } from "../kernel/condition.ts";
 import { eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import {
   effectiveRulings,
@@ -299,10 +300,20 @@ export function practiceRecords(
 } {
   const stands = effectiveRulings(events);
   const records = new Map<string, Map<string, PracticeRecord>>();
+  const finished = ended(practiceRan(events));
+  const activeUnder =
+    focus === undefined
+      ? undefined
+      : (
+          finished.findLast(
+            (s) => s.under.harness === focus.digest || s.under.harness === focus.referenceDigest,
+          ) ?? finished.at(-1)
+        )?.under;
+  const activeSetting = activeUnder === undefined ? null : settingId(activeUnder);
   let excluded = 0;
-  for (const solve of ended(practiceRan(events))) {
+  for (const solve of finished) {
     const { harness, task } = solve.under;
-    if (focus !== undefined && harness !== focus.digest && harness !== focus.referenceDigest) continue;
+    if (activeSetting !== null && settingId(solve.under) !== activeSetting) continue;
     if (solve.ending?.outcome === "non-result") continue;
     const pass = passed(solve);
     if (isExcludedRejection(events, solve, stands) || pass === null) {
@@ -476,22 +487,16 @@ function checkSummary(
     .map(({ path }) => path)
     .toSorted();
   const envScript = toolTreeEnv(harness.toolTree) !== undefined;
-  const librariesLine =
-    libraries.length === 0 && !envScript
-      ? []
-      : [
-          `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,
-        ];
   const ties = campaignTies(dir, info);
   const guideCoupling = [
-    ...(info.keptRuleIdNames.length > 0 ? [`rule ids (${info.keptRuleIdNames.join(", ")})`] : []),
-    ...(info.keptFormatKeyNames.length > 0 ? [`answer keys (${info.keptFormatKeyNames.join(", ")})`] : []),
-  ];
+    info.keptRuleIdNames.length > 0 && `rule ids (${info.keptRuleIdNames.join(", ")})`,
+    info.keptFormatKeyNames.length > 0 && `answer keys (${info.keptFormatKeyNames.join(", ")})`,
+  ].filter(isString);
   const faults = [
-    ...(info.hostShebangs > 0 ? [plural(info.hostShebangs, "host-specific shebang")] : []),
-    ...(info.plainBins > 0 ? [`${plural(info.plainBins, "non-executable file")} in bin/ or hooks/`] : []),
-    ...(info.brokenLinks > 0 ? [plural(info.brokenLinks, "broken link")] : []),
-  ];
+    info.hostShebangs > 0 && plural(info.hostShebangs, "host-specific shebang"),
+    info.plainBins > 0 && `${plural(info.plainBins, "non-executable file")} in bin/ or hooks/`,
+    info.brokenLinks > 0 && plural(info.brokenLinks, "broken link"),
+  ].filter(isString);
   const mentions = namedTaskIds(info.written, bench.tasks);
   const leaks = practiceLeakNotes(info.written, bench.tasks);
   const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
@@ -512,39 +517,31 @@ function checkSummary(
   return [
     "The harness opens.",
     `Programs: ${programs.join(", ") || "none"}.`,
-    ...librariesLine,
+    (libraries.length > 0 || envScript) &&
+      `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,
     ...hookLine(events, exactSolves, hook),
-    ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
+    docs.length > 0 && `Docs: ${docs.join(", ")}.`,
     ...programUsageLine(events, exactSolves, programs),
     harness.guide === null
       ? "Guide: none."
       : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(Buffer.byteLength(harness.guide, "utf8"))})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
-    ...(runtime.env === null ? [] : [runtime.env]),
-    ...(runtime.bins.length === 0 ? [] : [`Startup check (clean PYTHONPATH): ${runtime.bins.join("; ")}.`]),
+    runtime.env,
+    runtime.bins.length > 0 && `Startup check (clean PYTHONPATH): ${runtime.bins.join("; ")}.`,
     ...formatForeign(harness.toolTree),
-    ...(faults.length > 0 ? [`Tree faults: ${faults.join(", ")}.`] : []),
-    ...(info.unvendoredFetchers.length > 0
-      ? [
-          `Practice and comparisons refuse unvendored package fetchers (${info.unvendoredFetchers.join(", ")}): vendor packages into .toolchain/ instead of running uv run --with, uvx, or online pip install at solve time.`,
-        ]
-      : []),
-    ...(guideCoupling.length > 0
-      ? [
-          `Advisory (non-blocking): guide names campaign ${guideCoupling.join(" and ")}; keep BUILT_AGENTS.md portable to unseen domain tasks.`,
-        ]
-      : []),
-    ...(info.coupledBins.length > 0
-      ? [
-          `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
-        ]
-      : []),
-    ...(ties.length > 0
-      ? [`Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`]
-      : []),
-    ...(mentions.length > 0 ? [`Names a practice task id: ${mentions.join("; ")}.`] : []),
+    faults.length > 0 && `Tree faults: ${faults.join(", ")}.`,
+    info.unvendoredFetchers.length > 0 &&
+      `Practice and comparisons refuse unvendored package fetchers (${info.unvendoredFetchers.join(", ")}): vendor packages into .toolchain/ instead of running uv run --with, uvx, or online pip install at solve time.`,
+    guideCoupling.length > 0 &&
+      `Advisory (non-blocking): guide names campaign ${guideCoupling.join(" and ")}; keep BUILT_AGENTS.md portable to unseen domain tasks.`,
+    info.coupledBins.length > 0 &&
+      `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
+    ties.length > 0 && `Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`,
+    mentions.length > 0 && `Names a practice task id: ${mentions.join("; ")}.`,
     ...leaks,
     `Digest: ${harness.digest.slice(0, 8)} (${exactSummary}).`,
-  ].join("\n");
+  ]
+    .filter(isString)
+    .join("\n");
 }
 
 export function exactPracticeSummary(

@@ -130,6 +130,24 @@ describe("what a comparison came to", () => {
       const reading = campaignReading(found, log, { row, tier: "default", issues: [] });
       expect([reading.counters.controls, reading.counters.controlSteps]).toEqual([3, steps]);
     }
+    const omittedLog = {
+      events: events.map((event) => {
+        const noise = asRecord(event.data.noise);
+        return event.kind === "comparison.reported" && noise !== null
+          ? {
+              ...event,
+              data: { ...event.data, noise: { ...noise, unbilled: [1, 1, 1, 1], judging: "omitted" } },
+            }
+          : event;
+      }),
+    };
+    const omittedRow = campaignRow(found, factsIn(omittedLog), { process: null, tier: "default" });
+    const omittedReading = campaignReading(found, omittedLog, {
+      row: omittedRow,
+      tier: "default",
+      issues: [],
+    });
+    expect([omittedReading.counters.controls, omittedReading.counters.controlSteps]).toEqual([0, 0]);
   });
 });
 
@@ -139,6 +157,9 @@ describe("the scores a comparison is read on", () => {
     const unbilled = [60, 60, 30, ...Array.from({ length: 13 }, () => 0)];
     const scored = { wins: 13, losses: 1, ties: 2, p: 0.001, differences, unbilled, unsolved: 0 };
     expect(steppedOf(scored)).toEqual({ tally: { wins: 3, losses: 0, ties: 13 }, p: 0.125 });
+    expect(steppedOf({ differences: [100, -1, -1, -1] }, "wilcoxon").p).toBeLessThan(
+      steppedOf({ differences: [100, -1, -1, -1] }, "sign").p,
+    );
     const { unbilled: _, ...before } = scored;
     expect(steppedOf(before).tally).toEqual({ wins: 13, losses: 1, ties: 2 });
   });

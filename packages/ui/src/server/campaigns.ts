@@ -158,6 +158,7 @@ function runwayIn(log: Log): Counters["runway"] {
 const coreIn = once((log) => {
   const campaign = campaignIn(log);
   const bars = barsIn(log);
+  const measuredControls = bars.filter(({ noise }) => noise !== null && noise.judging !== "omitted");
   const { sinceStep } = stopIn(log);
   return {
     prompt: openingIn(log)?.prompt ?? null,
@@ -178,9 +179,10 @@ const coreIn = once((log) => {
       withoutGain: sinceStep,
       patience: maxStalledRoundsOf(log.events),
       labels: { rejections: unsettledCount(log) },
-      controls: bars.filter((bar) => bar.noise !== null).length,
-      controlSteps: bars.filter(({ noise, level }) => noise !== null && isSignificant(noise.scores, level))
-        .length,
+      controls: measuredControls.length,
+      controlSteps: measuredControls.filter(
+        ({ noise, level, test }) => noise !== null && isSignificant(noise.scores, level, test),
+      ).length,
       risk: epochsIn(log).at(-1)?.falsePromotion ?? null,
       runway: runwayIn(log),
     },

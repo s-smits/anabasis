@@ -27,7 +27,7 @@ import {
 } from "../kernel/solves.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
 import { differenceOf, gapBasis, objectiveScoreDelta, testOf, TIE_TOLERANCE } from "../kernel/compare.ts";
-import type { ObjectiveRule, Paired } from "../kernel/compare.ts";
+import type { ObjectiveRule } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
 import { clockText, SECOND_MS } from "../meta/clock.ts";
@@ -116,8 +116,7 @@ function againstOf(events: readonly LogEvent[], contract: Contract): (version: s
   const codeItems = (rule.items ?? []).map(({ id }) => id);
   const { bests, bestScores } = poolOf(events);
   return (version) => {
-    const author = bests.get(version) ?? null;
-    const itemAuthors = bestScores.get(version) ?? null;
+    const [author, itemAuthors] = [bests.get(version) ?? null, bestScores.get(version) ?? null];
     return author === null && !(codeItems.length > 0 && rule.scale === "unit")
       ? null
       : { rule, author, itemAuthors, codeItems };
@@ -128,9 +127,7 @@ function endingText(ending: Ending): string {
   if (ending.outcome === "pass") return "pass";
   if (ending.outcome === "non-result") return `no result (${ending.kind})`;
   if (ending.outcome === "flagged") return "flagged (the solver judged the task malformed)";
-  return ending.kind === "broken-harness"
-    ? `fail (broken harness: ${ending.reason})`
-    : `fail (${ending.kind})`;
+  return `fail (${ending.kind === "broken-harness" ? `broken harness: ${ending.reason}` : ending.kind})`;
 }
 
 function itemBandsText(against: Against, scores: Readonly<Record<string, number>> | null): string {
@@ -159,9 +156,9 @@ function measuredText(
   const checker = verdicts.get(solve)?.checker;
   const measure = objectiveOf(checker);
   const overall =
-    against.author !== null && measure !== null
-      ? ` Measured ${name()} against the author's answer on record: ${bandOf(against.rule, against.author, measure)}.`
-      : "";
+    against.author === null || measure === null
+      ? ""
+      : ` Measured ${name()} against the author's answer on record: ${bandOf(against.rule, against.author, measure)}.`;
   return `${overall}${itemBandsText(against, scoresOf(checker))}`;
 }
 
@@ -209,9 +206,7 @@ function callsText(events: readonly LogEvent[], solve: string, programs: readonl
   const shown =
     programs.length === 0
       ? ""
-      : used.length === 0
-        ? ` Harness programs run: none of ${String(programs.length)}.`
-        : ` Harness programs run: ${used.join(", ")}.`;
+      : ` Harness programs run: ${used.length === 0 ? `none of ${String(programs.length)}` : used.join(", ")}.`;
   const errRate = isHighToolErrorRate(failed.length, calls.length)
     ? ` (${String(Math.round((100 * failed.length) / calls.length))}% error rate)`
     : "";
@@ -227,21 +222,20 @@ async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot,
     lines.push("The task's own check could not run on this answer: the task leaves this session's practice.");
   }
   if (rejected(ending) && request.auditor !== undefined) {
-    try {
-      const finding = await request.auditor(solve, task, kill);
-      if (finding.ruling === "check-defect") {
-        if (taskStates(read(request.log, TRACE_KINDS)).get(task.version) === "released") {
-          append(request.log, "task.state", {
-            version: task.version,
-            state: "disputed",
-            session: request.id,
-            solve,
-          });
-        }
-        lines.push("The task leaves practice.");
-      }
-    } catch (error) {
+    const finding = await request.auditor(solve, task, kill).catch((error: unknown) => {
       bench.faults.push(`${solve}: ${errorMessage(error)}`);
+      return null;
+    });
+    if (finding?.ruling === "check-defect") {
+      if (taskStates(read(request.log, TRACE_KINDS)).get(task.version) === "released") {
+        append(request.log, "task.state", {
+          version: task.version,
+          state: "disputed",
+          session: request.id,
+          solve,
+        });
+      }
+      lines.push("The task leaves practice.");
     }
   }
   return { task, solve, ending, lines };
@@ -252,23 +246,23 @@ export function practiceLeft({ request, spent }: Bench, events: readonly LogEven
   if (left !== null) return Math.max(0, Math.floor(left.dollars / left.reserve));
   const counted = request.limits.practiceSolves - spent;
   if (request.cap === undefined) return counted;
-  const afforded = Math.floor(
-    (request.cap.dollars - billedParts(events, request.id).session) / request.cap.reserve,
+  const sessionSpent = billedParts(events, request.id).session;
+  return Math.max(
+    0,
+    Math.min(counted, Math.floor((request.cap.dollars - sessionSpent) / request.cap.reserve)),
   );
-  return Math.max(0, Math.min(counted, afforded));
 }
 
 const measuresOf = (
   verdicts: ReturnType<typeof verdictsOf>,
   solves: readonly string[],
   against: Against | null,
-): string[] => {
-  if (against?.author === undefined || against.author === null) return [];
-  const { rule, author } = against;
-  return solves
-    .flatMap((id) => objectiveOf(verdicts.get(id)?.checker) ?? [])
-    .map((m) => bandOf(rule, author, m));
-};
+) =>
+  against?.author === undefined || against.author === null
+    ? []
+    : solves
+        .flatMap((id) => objectiveOf(verdicts.get(id)?.checker) ?? [])
+        .map((m) => bandOf(against.rule, against.author ?? 0, m));
 
 export function listedPractice(
   events: readonly LogEvent[],
@@ -284,7 +278,7 @@ export function listedPractice(
     const kept = records.get(version)?.get(parent) ?? EMPTY_RECORD;
     const against = againstFor(version);
     const measures = measuresOf(verdicts, kept.solves, against);
-    const ref = reference === parent ? null : (records.get(version)?.get(reference) ?? EMPTY_RECORD);
+    const ref = reference !== parent ? (records.get(version)?.get(reference) ?? EMPTY_RECORD) : EMPTY_RECORD;
     return {
       taskId: task.taskId,
       family: task.family,
@@ -294,7 +288,7 @@ export function listedPractice(
       ...keyIfDefined("measures", measures.length > 0 ? measures : undefined),
       ...keyIfDefined(
         "reference",
-        ref !== null && ref.solves.length > 0
+        ref.solves.length > 0
           ? {
               digest: reference,
               solves: [...ref.solves],
@@ -307,66 +301,61 @@ export function listedPractice(
   });
 }
 
-function practicePair(
-  task: string,
-  oldSolves: readonly string[],
-  freshSolves: readonly string[],
-  folded: Pick<FoldedPractice, "verdicts" | "solves">,
-  rule: ObjectiveRule | undefined,
-): Paired {
-  const passOf = (id: string) => folded.solves.get(id)?.ending?.outcome === "pass";
-  const measureOf = (id: string) => objectiveOf(folded.verdicts.get(id)?.checker);
-  return {
-    task,
-    old: oldSolves.map(passOf),
-    fresh: freshSolves.map(passOf),
-    ...keyIfDefined(
-      "objective",
-      rule === undefined
-        ? undefined
-        : { ...rule, old: oldSolves.map(measureOf), fresh: freshSolves.map(measureOf) },
-    ),
-  };
-}
+const dirOf = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? "tied" : gain > 0 ? "ahead" : "behind");
 
 function itemDeltaText(
   verdicts: ReturnType<typeof verdictsOf>,
-  oldSolves: readonly string[],
-  freshSolves: readonly string[],
+  pair: { readonly old: readonly string[]; readonly fresh: readonly string[]; readonly repeated: boolean },
   codeItems: readonly string[],
 ): string {
-  const meanFor = (solves: readonly string[], item: string) =>
-    mean(
-      solves.flatMap((id) => {
-        const scores = scoresOf(verdicts.get(id)?.checker);
-        const value = scores !== null && Object.hasOwn(scores, item) ? scores[item] : undefined;
-        return value === undefined ? [] : [value];
-      }),
-    );
+  const valsFor = (solves: readonly string[], item: string) =>
+    solves.flatMap((id) => {
+      const scores = scoresOf(verdicts.get(id)?.checker);
+      return scores !== null && Object.hasOwn(scores, item) && scores[item] !== undefined
+        ? [scores[item]]
+        : [];
+    });
+  let weak = false;
   const parts = codeItems.flatMap((item) => {
-    const [oldVal, freshVal] = [meanFor(oldSolves, item), meanFor(freshSolves, item)];
+    const [oldVals, freshVals] = [valsFor(pair.old, item), valsFor(pair.fresh, item)];
+    const [oldVal, freshVal] = [mean(oldVals), mean(freshVals)];
     if (oldVal === null || freshVal === null) return [];
-    const gain = objectiveScoreDelta(UNIT_RULE, freshVal, oldVal);
-    return [`${item} ${Math.abs(gain) < TIE_TOLERANCE ? "tied" : gain > 0 ? "ahead" : "behind"}`];
+    if (oldVals.length < 2 || freshVals.length < 2) weak = true;
+    return [`${item} ${dirOf(objectiveScoreDelta(UNIT_RULE, freshVal, oldVal))}`];
   });
-  return parts.length === 0 ? "" : ` Items vs reference: ${parts.join(", ")}.`;
+  if (parts.length === 0) return "";
+  const note = pair.repeated && weak ? " (under 2 valid observations per arm; weak evidence)" : "";
+  return ` Items vs reference${note}: ${parts.join(", ")}.`;
 }
 
 function pairedSummary(
-  bench: Pick<Bench, "tasks" | "reference" | "faulty">,
+  bench: Pick<Bench, "request" | "tasks" | "reference" | "faulty">,
+  events: readonly LogEvent[],
   folded: FoldedPractice,
-  states: ReadonlyMap<string, string>,
   opts: {
     readonly candidate: string | null;
-    readonly rule: ObjectiveRule | undefined;
-    readonly codeItems: readonly string[];
     readonly under: "harness" | "reference";
   },
-): { readonly lineFor: (version: string) => string; readonly summary: string } {
-  const { candidate, rule, codeItems, under } = opts;
+) {
+  const { candidate, under } = opts;
   const refDigest = bench.reference.harness.digest;
-  const empty = { lineFor: () => "", summary: "" };
-  if (candidate === null || candidate === refDigest) return empty;
+  if (candidate === null || candidate === refDigest) {
+    return { lineFor: (_version: string) => "", summary: "" };
+  }
+  const states = taskStates(events);
+  const rule = codeObjective(bench.request.contract.objective);
+  const codeItems = (rule?.items ?? []).map(({ id }) => id);
+  const passOf = (id: string) => folded.solves.get(id)?.ending?.outcome === "pass";
+  const measureOf = (id: string) => objectiveOf(folded.verdicts.get(id)?.checker);
+  const pairDiff = (task: string, old: readonly string[], fresh: readonly string[]) =>
+    differenceOf({
+      task,
+      old: old.map(passOf),
+      fresh: fresh.map(passOf),
+      ...(rule === undefined
+        ? {}
+        : { objective: { ...rule, old: old.map(measureOf), fresh: fresh.map(measureOf) } }),
+    });
   const diffs = new Map<
     string,
     { readonly diff: number; readonly repeated: boolean; readonly items: string }
@@ -375,18 +364,25 @@ function pairedSummary(
   for (const { version } of bench.tasks) {
     if (states.get(version) === "disputed" || bench.faulty.has(version)) continue;
     const byHarness = folded.records.get(version);
-    const oldSolves = byHarness?.get(refDigest)?.solves ?? [];
-    const freshSolves = byHarness?.get(candidate)?.solves ?? [];
+    const [oldSolves, freshSolves] = [
+      byHarness?.get(refDigest)?.solves ?? [],
+      byHarness?.get(candidate)?.solves ?? [],
+    ];
     if (oldSolves.length === 0 || freshSolves.length === 0) continue;
+    const repeated = oldSolves.length >= 2 && freshSolves.length >= 2;
     diffs.set(version, {
-      diff: differenceOf(practicePair(version, oldSolves, freshSolves, folded, rule)),
-      repeated: oldSolves.length >= 2 && freshSolves.length >= 2,
-      items: itemDeltaText(folded.verdicts, oldSolves, freshSolves, codeItems),
+      diff: pairDiff(version, oldSolves, freshSolves),
+      repeated,
+      items: itemDeltaText(folded.verdicts, { old: oldSolves, fresh: freshSolves, repeated }, codeItems),
     });
     if (oldSolves.length >= 2) {
-      const even = oldSolves.filter((_, at) => at % 2 === 0);
-      const odd = oldSolves.filter((_, at) => at % 2 === 1);
-      aaDiffs.push(differenceOf(practicePair(version, even, odd, folded, rule)));
+      aaDiffs.push(
+        pairDiff(
+          version,
+          oldSolves.filter((_, i) => i % 2 === 0),
+          oldSolves.filter((_, i) => i % 2 === 1),
+        ),
+      );
     }
   }
   const repeatedDiffs = [...diffs.values()].filter(({ repeated }) => repeated).map(({ diff }) => diff);
@@ -402,22 +398,18 @@ function pairedSummary(
       : `; reference against itself on ${plural(aaDiffs.length, "repeated task")}: ${formatTally(aaDiffs)}`;
   const excluded =
     singleCount === 0 ? "" : ` (${plural(singleCount, "task")} with under 2 solves per arm excluded)`;
-  const summary =
-    diffs.size === 0
-      ? ""
-      : repeatedDiffs.length === 0
-        ? `${prefix}: no repeated pairs yet (${plural(singleCount, "task")} with under 2 solves per arm excluded)${aa}.`
-        : `${prefix} across ${plural(repeatedDiffs.length, "repeated task")}: ${formatTally(repeatedDiffs)}${excluded}${aa}.`;
+  const head =
+    repeatedDiffs.length === 0
+      ? `${prefix}: no repeated pairs yet`
+      : `${prefix} across ${plural(repeatedDiffs.length, "repeated task")}: ${formatTally(repeatedDiffs)}`;
   return {
-    lineFor: (version) => {
+    lineFor: (version: string) => {
       const entry = diffs.get(version);
-      if (entry === undefined) return "";
-      const dir = entry.diff > 0 ? "ahead" : entry.diff < 0 ? "behind" : "tied";
-      return entry.repeated
-        ? `${prefix}: ${dir}.${entry.items}`
-        : `${prefix}: ${dir} (under 2 solves per arm; weak evidence).${entry.items}`;
+      return entry === undefined
+        ? ""
+        : `${prefix}: ${dirOf(entry.diff)}${entry.repeated ? "" : " (under 2 solves per arm; weak evidence)"}.${entry.items}`;
     },
-    summary,
+    summary: diffs.size === 0 ? "" : `${head}${excluded}${aa}.`,
   };
 }
 
@@ -425,8 +417,7 @@ function recordText(
   folded: FoldedPractice,
   version: string,
   roles: readonly (readonly [string | null, string])[],
-  against: Against | null,
-  name: () => string,
+  ctx: { readonly against: Against | null; readonly name: () => string },
 ) {
   const named = new Map<string, string[]>();
   for (const [digest, role] of roles) {
@@ -439,7 +430,7 @@ function recordText(
     .filter(([, kept]) => kept.solves.length > 0)
     .map(([[role, ...also], kept], index) => {
       const which = `${role ?? ""}${also.length > 0 ? `, which is also ${also.join(" and ")}` : ""}`;
-      const measured = measuredClause(name, measuresOf(folded.verdicts, kept.solves, against));
+      const measured = measuredClause(ctx.name, measuresOf(folded.verdicts, kept.solves, ctx.against));
       return `${index === 0 ? "Record under" : "Under"} ${which}: ${index === 0 ? "passed " : ""}${String(kept.passed)} of ${String(kept.solves.length)}${measured}.`;
     })
     .join(" ");
@@ -475,19 +466,23 @@ export const PRACTICE_FAULT =
 
 function formatPracticeResults(
   bench: Bench,
-  ran: HarnessSnapshot,
-  under: "harness" | "reference",
-  candidateDigest: string | null,
+  runCtx: {
+    readonly ran: HarnessSnapshot;
+    readonly under: "harness" | "reference";
+    readonly candidateDigest: string | null;
+  },
   flat: readonly Awaited<ReturnType<typeof practise>>[],
 ): string {
+  const { ran, under, candidateDigest } = runCtx;
   const { request } = bench;
   const events = read(
     request.log,
     (kind) => kind.endsWith(".turn") || (kind.endsWith(".call") && kind !== "solve.call"),
   );
+  const refDigest = bench.reference.harness.digest;
   const roles = [
     [under === "reference" ? null : ran.harness.digest, "this harness"],
-    [bench.reference.harness.digest, "the reference harness"],
+    [refDigest, "the reference harness"],
     [under === "reference" ? candidateDigest : null, "harness/ as last practised"],
     [bench.parent, "the harness you started from"],
   ] as const;
@@ -496,15 +491,15 @@ function formatPracticeResults(
   const againstFor = againstOf(events, request.contract);
   const stands = effectiveRulings(events);
   const solves = new Map(solvesIn(events).map((s) => [s.id, s]));
-  const folded = { records: practiceRecords(events).records, verdicts: verdictsOf(events), solves };
+  const focused = practiceRecords(events, {
+    digest: candidateDigest ?? ran.harness.digest,
+    referenceDigest: refDigest,
+  });
+  const folded = { records: focused.records, verdicts: verdictsOf(events), solves };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
-  const codeRule = codeObjective(request.contract.objective);
-  const codeItems = (codeRule?.items ?? []).map(({ id }) => id);
-  const { lineFor, summary } = pairedSummary(bench, folded, taskStates(events), {
+  const { lineFor, summary } = pairedSummary(bench, events, folded, {
     candidate: candidateDigest,
-    rule: codeRule,
-    codeItems,
     under,
   });
   const said = flat.map(({ task, solve, ending, lines }, at) => {
@@ -518,7 +513,7 @@ function formatPracticeResults(
     const record =
       last.get(task.version) === at
         ? [
-            recordText(folded, task.version, roles, against, name),
+            recordText(folded, task.version, roles, { against, name }),
             lineFor(task.version),
             replicateDivergence(
               (folded.records.get(task.version)?.get(ran.harness.digest)?.solves ?? []).flatMap((id) => {
@@ -540,7 +535,7 @@ function formatPracticeResults(
   const exactTag =
     candidateDigest === null
       ? ""
-      : `${under === "reference" ? "Last practised harness" : "Harness"} ${candidateDigest.slice(0, 8)}: ${exactPracticeSummary(events, candidateDigest, bench.reference.harness.digest, bench.faulty)}.\n`;
+      : `${under === "reference" ? "Last practised harness" : "Harness"} ${candidateDigest.slice(0, 8)}: ${exactPracticeSummary(events, candidateDigest, refDigest, bench.faulty, focused)}.\n`;
   return `${said.join("\n\n")}${summary === "" ? "" : `\n\n${summary}`}\n\n${exactTag}${
     after > 0
       ? shared
@@ -569,15 +564,13 @@ export function practiceTool(bench: Bench): AgentTool {
       const under = args.under ?? "harness";
       const queued = inFlight > 0;
       inFlight += 1;
-      let immediate: HarnessSnapshot | null = null;
-      if (!queued && under !== "reference") {
-        try {
-          immediate = await snapshot(bench);
-        } catch (error) {
-          inFlight -= 1;
-          throw error;
-        }
-      }
+      const immediate =
+        !queued && under !== "reference"
+          ? await snapshot(bench).catch((error: unknown) => {
+              inFlight -= 1;
+              throw asError(error);
+            })
+          : null;
       let steerOnFinish = false;
       const run = bench.practising
         .then(async () => {
@@ -627,10 +620,10 @@ export function practiceTool(bench: Bench): AgentTool {
             bench.halt.abort();
             if (results.length === 0)
               throw new Error("No practice solve could start: campaign budget exhausted.");
-            return `${formatPracticeResults(bench, ran, under, candidateDigest, results)}\n\nCampaign budget exhausted before ${plural(unstarted, "remaining practice solve")} could start.`;
+            return `${formatPracticeResults(bench, { ran, under, candidateDigest }, results)}\n\nCampaign budget exhausted before ${plural(unstarted, "remaining practice solve")} could start.`;
           }
           if (unstarted > 0) throw new Error("The session has ended.");
-          return formatPracticeResults(bench, ran, under, candidateDigest, results);
+          return formatPracticeResults(bench, { ran, under, candidateDigest }, results);
         })
         .finally(() => {
           inFlight -= 1;
@@ -640,10 +633,7 @@ export function practiceTool(bench: Bench): AgentTool {
         (error: unknown) =>
           steerOnFinish ? bench.steer(`Practice begun earlier failed: ${errorMessage(error)}`) : undefined,
       );
-      bench.practising = tail.then(
-        () => undefined,
-        () => undefined,
-      );
+      bench.practising = tail.catch(() => undefined).then(() => undefined);
       const seconds = request.practiceWaitSeconds ?? PRACTICE_WAIT_SECONDS;
       const cutoff = Promise.withResolvers<null>();
       const timer = setTimeout(() => cutoff.resolve(null), seconds * SECOND_MS);
@@ -680,11 +670,11 @@ async function readDeliveredFile(
   const exact = files.find((each) => each.path === path);
   const kept = exact ?? files.find((each) => path.startsWith(`${each.path}#`));
   if (kept === undefined) {
-    throw new Error(
+    const detail =
       files.length === 0
-        ? `${solve} delivered no files (submitted answer is shown in read_trace without file)`
-        : `${solve} delivered no file ${path} (delivered: ${files.map(({ path: name }) => name).join(", ")})`,
-    );
+        ? "submitted answer is shown in read_trace without file"
+        : `delivered: ${files.map((f) => f.path).join(", ")}`;
+    throw new Error(`${solve} delivered no ${files.length === 0 ? "files" : `file ${path}`} (${detail})`);
   }
   const [delivered = { path: kept.path, base64: "" }] = readAnswerFiles(bench.request.log, [kept]);
   const visuals = answerImages(delivered);
@@ -737,15 +727,18 @@ export function traceTool(bench: Bench): AgentTool {
           from: args.from ?? 0,
         });
       }
+      const outcome = isExcludedRejection(events, ran)
+        ? "rejection set aside"
+        : isString(ran.ending?.outcome)
+          ? `${ran.ending.outcome}${isString(ran.ending.kind) ? ` (${ran.ending.kind})` : ""}`
+          : "not recorded";
       return text(
         [
-          `ending: ${isExcludedRejection(events, ran) ? "rejection set aside" : isString(ran.ending?.outcome) ? `${ran.ending.outcome}${isString(ran.ending.kind) ? ` (${ran.ending.kind})` : ""}` : "not recorded"}`,
+          `ending: ${outcome}`,
           answer === undefined
             ? "no answer was submitted"
             : `submitted answer: ${capturedJsonStringify(answer)}`,
-          files.length === 0
-            ? "delivered files: none"
-            : `delivered files: ${formatDeliveredFiles(bench.request.log, files)}`,
+          `delivered files: ${files.length === 0 ? "none" : formatDeliveredFiles(bench.request.log, files)}`,
           `closing text: ${closingOf(turns) ?? "(none recorded)"}`,
           ...failedCallPreviews(calls),
           callList(calls),
@@ -757,10 +750,9 @@ export function traceTool(bench: Bench): AgentTool {
 
 function rememberShown(shown: Bench["shown"], key: "broken" | "unread", value: string): boolean {
   const seen = shown.get(key) ?? new Set<string>();
-  if (seen.has(value)) return false;
-  seen.add(value);
-  shown.set(key, seen);
-  return true;
+  const fresh = !seen.has(value);
+  shown.set(key, seen.add(value));
+  return fresh;
 }
 
 async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<string | null> {

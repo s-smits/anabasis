@@ -1477,6 +1477,50 @@ describe.concurrent("a Builder session", () => {
     for (const raw of ["0.995", "0.94", "0.35"]) {
       expect(ceilingReply).not.toContain(raw);
     }
+
+    const partialRepeated = await setup(
+      [
+        call("practice", { tasks: ["t-1", "t-1"], under: "reference" }),
+        call("write", { path: GUIDE_PATH, content: "Candidate.\n" }),
+        call("practice", { tasks: ["t-1", "t-1"] }),
+        finish,
+      ],
+      [],
+      false,
+      CHECK,
+      rubric,
+    );
+    let partialCalls = 0;
+    await session(
+      {
+        ...partialRepeated.request,
+        limits: { ...partialRepeated.request.limits, practiceSolves: 4 },
+        practise: async (task, dir, digest, kill) => {
+          const ran = await partialRepeated.request.practise(task, dir, digest, kill);
+          const at = partialCalls;
+          partialCalls += 1;
+          if (at !== 0) {
+            append(partialRepeated.request.log, "verdict", {
+              solve: ran.solve,
+              task: task.task.taskId,
+              kind: "pass",
+              objective: at === 1 ? 0.82 : 0.856,
+              scores: at === 1 ? refScores : scoresByTask,
+            });
+          }
+          return ran;
+        },
+      },
+      partialRepeated,
+      partialRepeated.walled,
+    );
+    const partialReply = partialRepeated
+      .of(BUILD_CALL)
+      .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []))
+      .at(-1);
+    expect(partialReply).toContain(
+      "Items vs reference (under 2 valid observations per arm; weak evidence): accuracy ahead, coverage tied, diagnostics behind.",
+    );
   });
 
   it("names each valid answer's band by the gain a comparison reads, at every band and either way", async () => {
@@ -3248,6 +3292,37 @@ describe("harness file checks and practice task mentions", () => {
     expect(exactPracticeSummary(faultyLog, "cand-h", "ref-h")).toContain("1 replicated pair vs reference");
     expect(exactPracticeSummary(faultyLog, "cand-h", "ref-h", new Set(["v-fault"]))).toContain(
       "0 replicated pairs vs reference",
+    );
+    const otherSettingRefId = recordCondition(skippedAfterFinish.request.log, {
+      ...refCond,
+      limits: { ...refCond.limits, wallSeconds: refCond.limits.wallSeconds + 60 },
+    });
+    const otherSettingEvents = read(skippedAfterFinish.request.log).filter(
+      ({ kind, data }) =>
+        kind === "condition.recorded" && (data.id === otherSettingRefId || data.id === candId),
+    );
+    const mixedSettingLog = [
+      ...otherSettingEvents,
+      ...mkSolve("r-1", otherSettingRefId),
+      ...mkSolve("r-2", otherSettingRefId),
+      ...mkSolve("k-1", candId),
+      ...mkSolve("k-2", candId),
+    ];
+    expect(exactPracticeSummary(mixedSettingLog, "cand-h", "ref-h")).toContain(
+      "0 replicated pairs vs reference",
+    );
+    const staleCandLog = [
+      ...condEvents,
+      ...otherSettingEvents,
+      ...mkSolve("k-old-1", candId),
+      ...mkSolve("k-old-2", candId),
+      ...mkSolve("r-old-1", refId),
+      ...mkSolve("r-old-2", refId),
+      ...mkSolve("r-new-1", otherSettingRefId),
+      ...mkSolve("r-new-2", otherSettingRefId),
+    ];
+    expect(exactPracticeSummary(staleCandLog, "cand-h", "ref-h")).toBe(
+      "0 practice solves on these exact bytes",
     );
 
     const compStates = mkdtempSync(join(tmpdir(), "ana-comp-prog-"));

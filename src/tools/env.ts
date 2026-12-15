@@ -227,13 +227,31 @@ class SandboxedEnv implements ExecutionEnv {
     this.id = `sandbox:${sandbox.base.policyHash}:${sandbox.dirs.root}`;
   }
 
+  private expandRoot(head: string): string | undefined {
+    const { dirs, toolTree } = this.sandbox;
+    switch (head) {
+      case "~":
+      case "$HOME":
+      case "${HOME}":
+        return dirs.home;
+      case "$TMPDIR":
+      case "${TMPDIR}":
+        return dirs.temp;
+      case "$ANA_TOOLCHAIN":
+      case "${ANA_TOOLCHAIN}":
+        return toolTree ?? undefined;
+      case "$ANA_HARNESS_DOCS":
+      case "${ANA_HARNESS_DOCS}":
+        return toolTree === null ? undefined : join(toolTree, "docs");
+      default:
+        return undefined;
+    }
+  }
+
   private path(path: string): string {
-    const expanded =
-      path === "~"
-        ? this.sandbox.dirs.home
-        : path.startsWith("~/")
-          ? join(this.sandbox.dirs.home, path.slice(2))
-          : path;
+    const slash = path.indexOf("/");
+    const root = this.expandRoot(slash === -1 ? path : path.slice(0, slash));
+    const expanded = root === undefined ? path : slash === -1 ? root : join(root, path.slice(slash + 1));
     return resolve(this.cwd, expanded);
   }
 

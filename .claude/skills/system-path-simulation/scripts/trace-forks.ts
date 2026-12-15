@@ -47,16 +47,27 @@ const errorHeadOf = (text: string): string => {
   const lines = text.split("\n").filter((line) => line.trim() !== "");
   return clip((lines.findLast((line) => ERROR_LINE.test(line)) ?? lines[0] ?? "").trim(), 90);
 };
-const noteHeadOf = (text: string): string =>
-  clip(
-    text
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line !== "" && !line.startsWith("["))
-      .slice(0, 2)
-      .join(" | "),
-    140,
-  );
+const ALERT_LINE =
+  /^(?:Practice and comparisons refuse|Tree faults:|Cross-OS|Startup check|Names a practice|Practice-task literals|Advisory|The draft|- \[)/u;
+const SIGNAL_LINE = /^(?:Libraries:|Hook:|Docs:|Practice use:|Digest:|Notes)/u;
+const FOOTER_LINE = /^\[(?:Solve time|elapsed|time|turn|budget)\b/iu;
+const noteHeadOf = (text: string): string => {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !FOOTER_LINE.test(line));
+  const alerts = lines.filter((line) => ALERT_LINE.test(line));
+  const rest = lines.filter((line) => !ALERT_LINE.test(line));
+  const head = alerts.length > 0 ? 1 : 2;
+  const picked = [
+    ...alerts,
+    ...rest.slice(0, head),
+    ...rest.slice(head).filter((line) => SIGNAL_LINE.test(line)),
+  ]
+    .slice(0, 5)
+    .map((line) => clip(line, 110));
+  return clip(picked.join(" | "), 360);
+};
 
 function transcriptLoader(folder: string) {
   const cache = new Map<string, { readonly path: string; readonly parsed: ParsedTranscript } | null>();
@@ -625,7 +636,7 @@ export async function runTraceVerb(
         ...row.tools.flatMap((c) =>
           c.isError && c.errorHead !== ""
             ? [`    err(${c.tool}): ${c.errorHead}`]
-            : row.thinking === "" && c.note !== ""
+            : c.note !== ""
               ? [`    -> ${c.tool}: ${c.note}`]
               : [],
         ),

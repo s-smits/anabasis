@@ -18,7 +18,7 @@ export const EXAMPLE = {
 
 ## Using harness tools and docs
 - Run \`${CHECKER} <rota.json> <limits.json>\` to check each person's assigned hours against their limit before submitting (it covers hours alone; check shift coverage separately).
-- Read relevant notes under \`$ANA_HARNESS_DOCS\` via bash before handling unfamiliar domain edge cases.
+- Read relevant notes under \`$ANA_HARNESS_DOCS\` (with \`read\` or \`bash\`) before handling unfamiliar domain edge cases.
 
 ## Domain invariants
 - Count hours by each shift's stated length in the task, not by its clock timestamps.
@@ -33,7 +33,7 @@ A solver is a coding agent (${CODING_TOOLS.join(", ")}, plus \`submit\` and any 
 1. **\`agent/BUILT_AGENTS.md\` (Operating Guide):** Optional guide loaded into \`<project_context>\` on every solve (cannot override the task, tools, limits, or submission). Structure it for adherence: concise workflow, clear one-line map of when to reach for each tool, library module, or doc, recurring domain invariants and traps, and verification before submitting. Keep it lean—do not duplicate full CLI flag tables.
 2. **\`.toolchain/bin/\` (CLI Programs; also nested \`bin\`/\`shims\`/\`sbin\`):** Placed first on \`PATH\` and surfaced under **CLI programs** once present. Support \`-h\`/\`--help\` with concise usage and examples, and take explicit workspace paths as arguments. Prefer portable scripts and vendored packages over host-compiled binaries so exported harnesses run on Linux too.
 3. **\`.toolchain/\` libraries (e.g. \`lib/\`, \`src/\`, or any language layout) + \`.toolchain/env.sh\`:** Own library files are surfaced by directory under **Libraries and runtime environment** with \`$ANA_TOOLCHAIN\` set automatically, and \`.toolchain/env.sh\` is sourced via \`BASH_ENV\` before every bash command (derive all paths relative to \`\${BASH_SOURCE%/*}\`, never hardcoded home paths). Vendor dependencies into \`.toolchain/\` (for example via a relocatable \`.venv\`) instead of invoking \`uv run --with\`, \`uvx\`, or online \`pip install\` at solve time.
-4. **\`.toolchain/docs/\` (On-Demand Reference Docs):** Surfaced under **Reference docs** with \`$ANA_HARNESS_DOCS\` set automatically (no \`env.sh\` needed). Use clear topic filenames so solvers open matching docs on demand via bash without bloating every turn.
+4. **\`.toolchain/docs/\` (On-Demand Reference Docs):** Surfaced under **Reference docs** with \`$ANA_HARNESS_DOCS\` set automatically (no \`env.sh\` needed). Use clear topic filenames so solvers open matching docs on demand (with \`read\` or \`bash\`) without bloating every turn.
 5. **\`.toolchain/hooks/before_submit\` (Pre-Submit Verification Hook):** Optional executable script (30s cap, up to 2 nudges; runs in both campaign and exported solves) surfaced under **Pre-submit verification hook** once present. Locate deliverables dynamically without assuming flat \`./\` layout or auditing input/scratch files as outputs; exit non-zero with concise stdout feedback only when required outputs or invariants are missing.
 
 ## Workspace layout & portability

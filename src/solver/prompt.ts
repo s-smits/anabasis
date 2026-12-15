@@ -163,12 +163,12 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
           [
             "## Libraries and runtime environment",
             ...(capabilities.envScript
-              ? ["`.toolchain/env.sh` is sourced automatically before every bash command (`BASH_ENV`)."]
+              ? ["`$ANA_TOOLCHAIN/env.sh` is sourced automatically before every bash command (`BASH_ENV`)."]
               : []),
             ...(capabilities.libraries.length === 0
               ? []
               : [
-                  "Reusable files under `$ANA_TOOLCHAIN`:",
+                  "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`):",
                   ...groupedLibraries(capabilities.libraries),
                   "Import or call matching modules in your scripts rather than rewriting them inline.",
                 ]),
@@ -177,11 +177,11 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
     ...(capabilities.docs.length === 0
       ? []
       : [
-          `## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}. Read matching docs on demand via bash (e.g. \`cat "$ANA_HARNESS_DOCS/<doc>"\`).`,
+          `## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}. Read matching docs on demand (e.g. \`read\` \`$ANA_HARNESS_DOCS/<doc>\` or \`cat "$ANA_HARNESS_DOCS/<doc>"\`).`,
         ]),
     ...(capabilities.hook
       ? [
-          "## Pre-submit verification hook\nCalling `submit` runs `.toolchain/hooks/before_submit` (pausing up to 2 times with feedback if checks fail).",
+          "## Pre-submit verification hook\nCalling `submit` runs `$ANA_TOOLCHAIN/hooks/before_submit` (pausing up to 2 times with feedback if checks fail).",
         ]
       : []),
   ];

@@ -767,7 +767,9 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(instructionDry.prompt).toContain("This task has no input.json, public/ folder, or answer.json");
       expect(instructionDry.prompt).toContain("<harness_capabilities>");
       expect(instructionDry.prompt).toContain("`audit`, `portable-tool`");
-      expect(instructionDry.prompt).toContain("Reusable files under `$ANA_TOOLCHAIN`:");
+      expect(instructionDry.prompt).toContain(
+        "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`):",
+      );
       expect(instructionDry.prompt).toContain("- `lib/`: `portable_stats.py`");
       expect(instructionDry.prompt).toContain("Installed docs: `methods.md`.");
       expect(instructionDry.prompt).not.toContain(stagedInstruction);

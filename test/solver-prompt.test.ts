@@ -112,8 +112,8 @@ describe("the solver's system prompt", () => {
       }),
     });
     expect(libOnly).toContain("## Libraries and runtime environment");
-    expect(libOnly).toContain("`.toolchain/env.sh` is sourced automatically");
-    expect(libOnly).toContain("Reusable files under `$ANA_TOOLCHAIN`:");
+    expect(libOnly).toContain("`$ANA_TOOLCHAIN/env.sh` is sourced automatically");
+    expect(libOnly).toContain("Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`):");
     expect(libOnly).toContain("- `lib/anastat/`: `survey.py`");
     expect(libOnly).toContain("- `R/`: `fit.R`");
     expect(libOnly).not.toContain("## CLI programs");
@@ -123,6 +123,7 @@ describe("the solver's system prompt", () => {
       capabilities: caps({ hook: true }),
     });
     expect(hookOnly).toContain("## Pre-submit verification hook");
+    expect(hookOnly).toContain("`$ANA_TOOLCHAIN/hooks/before_submit`");
     expect(hookOnly).not.toContain("## CLI programs");
   });
 });

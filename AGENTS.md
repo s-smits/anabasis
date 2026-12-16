@@ -42,7 +42,7 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 ### Trade-offs to keep in view
 
 - **Grounding & lane choice:** Ground exams and harnesses in OSS engines and multi-file datasets. Unified Rubric supports deterministic `code` (`[0, 1]` items or scalar objective), pure `judge` for open-ended prose, or `code` plus one conditional `tieBreak` `judge` item resolving code ties when consequential qualitative work accompanies computable checks—never fake prose grading with regex parsers.
-- **Validity, headroom & holistic balance:** Binary `valid` separates constrained domains and floors open-ended ones; keep `[0, 1]` scales proper and affine on averaged losses so specialists approach ceiling while `baseStarter` leaves headroom (never wrap single-draw losses in ceiling-capping curves); if a `[0, 1]` score or pass rate stays pinned near `1.0` (`> 0.95`)—or stuck near `0` (`< 0.05`) on both arms—assume it is saturated or uninformative rather than solved, and keep headroom diagnostics empirical without damping.
+- **Validity, headroom & holistic balance:** Binary `valid` separates constrained domains and floors open-ended ones; keep `[0, 1]` scales proper and affine on averaged losses so specialists approach ceiling while `baseStarter` leaves headroom (never wrap single-draw losses in ceiling-capping curves); when both arms stay pinned near `1.0` (`> 0.95`)—or stuck near `0` (`< 0.05`)—treat the measure as saturated or uninformative rather than solved, and keep headroom diagnostics empirical without damping.
 - **Unseen transfer over proxies:** Claim gain only after unseen `written-after` confirmation (`starter-reads.ts`) and blind native-`pi` benchmarks vs `bareSolver` (`runs bench`), across macOS and Linux.
 
 ### Two sides and the isolation boundary
@@ -55,7 +55,7 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 
 1. **Facts, not targets or rituals.** Frame prompts positively; never expose numeric pass-rate targets; generalise across families (`docs/model-families.md`) via effort; treat prompt edits as reversible experiments.
 2. **Rigid OS walls, unhobbled workspaces.** Prefer atomic home files and standard coding/shell tools over wrapper tools; hide only hidden values, credentials, and other seats' files (`src/tools/command.ts`). Builder's sole content ban is naming a task, copying its text, or embedding its answer.
-3. **Close gaming structurally.** Whole-family practice splits, `check_harness`, coarse bands (`TIE_TOLERANCE`), offline sandboxed verification + pre-freeze baseline/probe acceptance and `Draft Audit`, and blinded unanimous swapped AB/BA votes close gaming without nannies; judge length is prompted and capped (`fairCap`), unmeasured.
+3. **Close gaming structurally.** Whole-family practice splits, `check_harness`, coarse bands (`TIE_TOLERANCE`), offline sandboxed verification + pre-freeze baseline/probe acceptance and `Draft Audit`, and blinded unanimous swapped AB/BA votes close gaming without nannies; judge length is prompted (tracked report-only in WRI `pairs.ts`, never scored).
 
 ## 3. The agents
 
@@ -127,7 +127,7 @@ Live runs spend budget and require explicit operator approval per named run nami
 
 Use pinned Bun (`package.json`), keep `.githooks` on, run `bun run test -- <paths>` while iterating and `bun run gate` at top (`repository-practice`); `ci.yml` runs once per landing. Move towards the next phase or stacked PR while waiting on verifications and reviews—it is worth the trade-off, as there are most likely only minor fixes needed. **Never touch:** `.ana/` (except `.ana/wri/`), `data/runs/`, packs, checks, kept harnesses, `.env*`, credentials, deps, shell profiles, or SSH (`vendor/` needs verbatim provenance + documented edits). Keep operator infra (hosts, accounts, jobs, home paths, full run names) out of tracked files, commits, and PRs.
 
-Follow `stack-pr`: one worktree/PR, no `git stash`, every commit passes checks, stack via `land -- <top> --sanitize` (`--from` and merge/tag wait on operator), never edit another session's PR/worktree/run, push `--force-with-lease`, label category + `I0`–`I3` (no title prefixes). Releases consolidate at top (`consolidate-stack`), pair pre-tag canaries (`anti-regression`) with advisory dual-family proofs (patch `≥ 1`/family, minor `≥ 2`/family + reported factor moving past inter-run spread, major `≥ 6` across `≥ 2` domains), and land via `land --merge --tag vX.Y.Z`. Upgrades delete superseded code and migrate renames in the same PR.
+Follow `stack-pr`: one worktree/PR, no `git stash`, every commit passes checks, stack via `land -- <top> --sanitize` (`--from` and merge/tag wait on operator), never edit another session's PR/worktree/run, push `--force-with-lease`, label category + `I0`–`I3` (no title prefixes). Releases consolidate at top (`consolidate-stack`), pair pre-tag canaries (`anti-regression`) with dual-family proofs (`0.x` advisory: patch `≥ 1`/family, minor `≥ 2`/family + reported factor moving past inter-run spread; `major ≥ 1` blocking unless `≥ 2` confirmed promos in one campaign per cell across `{claude, openai-codex} × {≥ 2 domains}`, `0` reverts, `0` A/A steps, or `--waive-proof <reason>`), and land via `land --merge --tag vX.Y.Z`. Upgrades delete superseded code and migrate renames in the same PR.
 
 ## 12. Code that passes the first time
 

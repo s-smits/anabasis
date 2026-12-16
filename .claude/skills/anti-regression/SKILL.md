@@ -72,7 +72,7 @@ Never feed external task text, rubrics, scores, or benchmark-keyed repairs into 
 ## 5. Explicit exclusions
 
 - **No composite risk score**, weighted index, or traffic-light grade: inspect each factor (`supply`, `climb`, `written-after` holding, powered `A/A`, `economy`, external transfer) on its own scale with denominators and intervals.
-- **No silent veto or scoring change:** both `snapshot.ts` and `release-proof.ts` are advisory diagnostics (never blocking operator release judgement); `run-improvement-campaign` §4 owns Keep-or-Revert bars.
+- **No silent veto or scoring change:** `snapshot.ts` is read-only advisory, and `release-proof.ts` stays advisory on `0.x` tags while blocking `major >= 1` tags unless the `4`-cell bar passes or `--waive-proof <reason>` is passed; `run-improvement-campaign` §4 owns Keep-or-Revert bars.
 - **No cross-domain or cross-family pooling:** keep `buffer` and `jobstat`, and `claude` and `openai-codex` (and distinct solver settings), separate; a passing Claude `buffer` canary does not establish Codex non-regression.
 - **No absent-as-pass:** unmeasured audit accuracy, missing JobBench stores, unvetted WRIs, unresolved WRI logs, skipped/unreadable runs, and missing per-family Buffer canaries are printed explicitly.
 - **Public sanitisation:** never copy full campaign names, hostnames, login numbers, or local paths from local stdout into PR bodies, commits, or release notes (`AGENTS.md` §11).

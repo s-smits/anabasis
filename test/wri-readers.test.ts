@@ -2387,12 +2387,26 @@ describe("the hours between two events", () => {
     ];
     const measured = aimRows(opening).filter((entry) => entry.startsWith("the opening exam, "));
     expect(aimRows([])).toHaveLength(1);
-    const unscored = opening.map((event) =>
-      event.kind === COMPARISON_REPORTED
-        ? { ...event, data: { session, old, fresh, ...terms, scored: {} } }
-        : event,
-    );
-    expect(aimRows(unscored).some((entry) => entry.startsWith("the opening exam, "))).toBe(false);
+    const withoutScore = (scored: JsonObject | null) =>
+      aimRows(
+        opening.map((event) =>
+          event.kind === COMPARISON_REPORTED
+            ? { ...event, data: { session, old, fresh, ...terms, scored } }
+            : event,
+        ),
+      );
+    expect(withoutScore({}).some((entry) => entry.startsWith("the opening exam, "))).toBe(false);
+    const stopped = withoutScore(null).filter((entry) => entry.includes("0/0"));
+    expect(stopped).toHaveLength(2);
+    expect(stopped.join(" ")).not.toContain("%");
+    const writing = aimRows([
+      { at, kind: "harness.promoted", data: { harness: old } },
+      { at, kind: "exam.started", data: { session: "x-1" } },
+      { at, kind: "harness.promoted", data: { harness: fresh } },
+      { at, kind: "exam.finished", data: { session: "x-1" } },
+    ]).find((entry) => entry.startsWith("x-1:"));
+    expect(writing).toContain("reference aaaaaaaaa at its start, aaaaaaaab at its end");
+    expect(writing).toContain("promoted within: aaaaaaaab");
     expect(measured).toHaveLength(2);
     expect(measured.find((entry) => entry.includes("aaaaaaaaa:"))).toContain(
       "2 valid (0), >=best 2/2, within 0.01 2/2, median vs best +0.10",

@@ -22,6 +22,7 @@ import {
   FILE_WRITERS,
   type Index,
   indexOf,
+  percent,
   practiceOf,
   type Solve,
   strings,
@@ -314,8 +315,13 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
   ];
 }
 
-const labelOf = (digest: string, starter: string | null, width = 8) =>
-  `${digest.slice(0, width)}${digest === starter ? " starter" : ""}`;
+function harnessLabels(digests: Set<string>) {
+  const distinct = [...digests];
+  let width = 8;
+  while (new Set(distinct.map((digest) => digest.slice(0, width))).size < distinct.length) width += 1;
+  return (digest: string, starter: string | null) =>
+    `${digest.slice(0, width)}${digest === starter ? " starter" : ""}`;
+}
 
 interface MeasuredRow {
   readonly writer: string;
@@ -335,12 +341,10 @@ function aimMeasuredAndSaturation(
     readonly pairs: readonly Paired[];
   }[],
   order: readonly string[],
+  labelOf: ReturnType<typeof harnessLabels>,
 ): string[] {
   const [writers, bests] = [writersOf(log.events), poolOf(log.events).bests];
   const rows = new Map<string, MeasuredRow>();
-  const digests = [...new Set(reported.flatMap(({ data }) => [data.old, data.fresh].filter(isString)))];
-  let width = 8;
-  while (new Set(digests.map((digest) => digest.slice(0, width))).size < digests.length) width += 1;
   for (const { session, data, pairs } of reported) {
     const starter = asString(data.starter);
     for (const pair of pairs) {
@@ -356,7 +360,7 @@ function aimMeasuredAndSaturation(
         const key = capturedJsonStringify([writer, digest, digest === starter]);
         const row: MeasuredRow = rows.get(key) ?? {
           writer,
-          harness: labelOf(digest, starter, width),
+          harness: labelOf(digest, starter),
           tasks: new Set(),
           comps: new Set(),
           valid: 0,
@@ -430,7 +434,7 @@ function aimMeasuredAndSaturation(
       }
     }
   }
-  const pct = (n: number, d: number) => (d === 0 ? "0%" : `${((100 * n) / d).toFixed(1)}%`);
+  const pct = (n: number, d: number) => (d === 0 ? "n/a" : percent(n / d));
   const byWriter = [...saturation.byWriter]
     .toSorted(([a], [b]) => rank(a) - rank(b))
     .map(([w, { saturated: x, total }]) => `${w} ${String(x)}/${String(total)}`);
@@ -469,6 +473,14 @@ export function aimRows(events: readonly LogEvent[]): string[] {
     [...Map.groupBy(log.solves, ({ comparison }) => comparison ?? "")].map(([k, ss]) => [
       k,
       ss.map(({ condition }) => log.conditions.get(condition)?.harness ?? NOT_RECORDED),
+    ]),
+  );
+  const labelOf = harnessLabels(
+    new Set([
+      ...epochs.map(({ reference }) => reference),
+      ...promoted.map(({ value }) => value),
+      ...reported.flatMap(({ data }) => [data.old, data.fresh].filter(isString)),
+      ...[...triesBy.values()].flat(),
     ]),
   );
   const starter = reported.map(({ data }) => data.starter).find(isString) ?? null;
@@ -521,6 +533,7 @@ export function aimRows(events: readonly LogEvent[]): string[] {
       log,
       reported,
       starts.map(({ value }) => value),
+      labelOf,
     ),
   ];
 }

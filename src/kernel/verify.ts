@@ -55,8 +55,12 @@ interface BriefTruthCheck {
   execution: CheckExecution;
 }
 
+type SubmittedDir = "submitted" | "deliverables";
+const SUBMITTED_DIRS = new Set<string>(["submitted", "deliverables"]);
+
 export interface Brief {
   correctnessContract: string;
+  submittedDir?: SubmittedDir;
   truthChecks: BriefTruthCheck[];
   objective?: Objective;
   objectiveTools?: readonly string[];
@@ -133,6 +137,7 @@ interface VerifySandbox {
   readonly toolsDigest: string;
   readonly base: SolveIsolationPolicy | { readonly unsupported: string };
   readonly checkMs: number;
+  readonly submittedDir: SubmittedDir;
 }
 
 export const OBJECTIVE: BriefTruthCheck = {
@@ -387,6 +392,9 @@ export function checkProgramVersion(checks: string): Record<string, string> {
 
 function parseBrief(raw: string): Brief {
   const brief = parseJsonAs<Brief>(raw);
+  if (brief.submittedDir !== undefined && !SUBMITTED_DIRS.has(brief.submittedDir)) {
+    throw new Error(`unsupported submittedDir: ${capturedJsonStringify(brief.submittedDir)}`);
+  }
   if (brief.truthChecks.some((check) => check.id === OBJECTIVE.id)) {
     throw new Error(`a check is named ${OBJECTIVE.id}, which names the objective`);
   }
@@ -481,6 +489,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
       network: false,
     }),
     checkMs: given.checkMs ?? PER_CHECK_MS,
+    submittedDir: brief.submittedDir ?? "deliverables",
   };
   const verifyFn: Verifier = async (task, answer, signal, files) => {
     if (answer === undefined) return { kind: "fail", blocking: [] };
@@ -550,79 +559,74 @@ export async function decided(
 
 interface SharedFiles {
   readonly workspace: ReadonlyMap<string, string>;
-  readonly deliverables: ReadonlyMap<string, string>;
+  readonly submitted: ReadonlyMap<string, string>;
+  readonly submittedDir: SubmittedDir;
 }
 
-function linkInto(source: string, target: string): void {
-  mkdirSync(dirname(target), { recursive: true });
-  try {
-    linkSync(source, target);
-  } catch {
-    copyFileSync(source, target);
+function stageTree(root: string, entries: readonly (readonly [string, Buffer])[]): Map<string, string> {
+  const staged = new Map<string, string>();
+  for (const [rel, bytes] of entries) {
+    const target = resolve(root, rel);
+    if (!containsPath(target, root)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+    staged.set(rel, target);
   }
+  return staged;
 }
 
-function stageSharedFiles(evalRoot: string, request: EvaluationRequest): SharedFiles {
-  const workspace = new Map<string, string>();
-  const deliverables = new Map<string, string>();
-  const rawWorkspace = asRecord(request.publicTask.publicInput)?.files;
-  if (Array.isArray(rawWorkspace)) {
-    const wsRoot = join(evalRoot, "shared", "workspace");
-    for (const entry of rawWorkspace) {
-      const row = asRecord(entry);
-      if (row === null || !isString(row.path)) continue;
-      const bytes = fileRowBytes(row);
-      const target = resolve(wsRoot, row.path);
-      if (bytes === null || !containsPath(target, wsRoot)) continue;
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, bytes);
-      workspace.set(row.path, target);
+function linkTree(root: string, rels: readonly string[], sources: ReadonlyMap<string, string>): void {
+  if (sources.size === 0) return;
+  for (const rel of rels) {
+    const source = sources.get(rel);
+    const target = resolve(root, rel);
+    if (source === undefined || !containsPath(target, root)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    try {
+      linkSync(source, target);
+    } catch {
+      copyFileSync(source, target);
     }
   }
-  if (request.files !== undefined && request.files.length > 0) {
-    const delivRoot = join(evalRoot, "shared", "deliverables");
-    for (const file of request.files) {
-      const target = resolve(delivRoot, file.path);
-      if (!containsPath(target, delivRoot)) continue;
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, Buffer.from(file.base64, "base64"));
-      deliverables.set(file.path, target);
-    }
-  }
-  return { workspace, deliverables };
 }
 
-function stageEvalDir(dir: string, request: EvaluationRequest, shared: SharedFiles): string {
+function workspaceFileEntries(publicInput: JsonValue): (readonly [string, Buffer])[] {
+  const raw = asRecord(publicInput)?.files;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry): (readonly [string, Buffer])[] => {
+    const row = asRecord(entry);
+    const bytes = row !== null && isString(row.path) ? fileRowBytes(row) : null;
+    return row !== null && isString(row.path) && bytes !== null ? [[row.path, bytes]] : [];
+  });
+}
+
+function stageSharedFiles(evalRoot: string, req: EvaluationRequest, submittedDir: SubmittedDir): SharedFiles {
+  const sub = (req.files ?? []).map((f): readonly [string, Buffer] => [
+    f.path,
+    Buffer.from(f.base64, "base64"),
+  ]);
+  return {
+    workspace: stageTree(
+      join(evalRoot, "shared", "workspace"),
+      workspaceFileEntries(req.publicTask.publicInput),
+    ),
+    submitted: stageTree(join(evalRoot, "shared", submittedDir), sub),
+    submittedDir,
+  };
+}
+
+function stageEvalDir(dir: string, req: EvaluationRequest, shared: SharedFiles): string {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "input.json"), `${capturedJsonStringify(request.publicTask, null, 2)}\n`);
-  writeFileSync(join(dir, "answer.json"), `${capturedJsonStringify(request.artifact ?? null, null, 2)}\n`);
-  writeFileSync(join(dir, "hidden.json"), `${capturedJsonStringify(request.hidden ?? null, null, 2)}\n`);
-  const projectedFiles = asRecord(request.publicTask.publicInput)?.files;
-  if (Array.isArray(projectedFiles) && shared.workspace.size > 0) {
-    const wsDir = join(dir, "workspace");
-    let created = false;
-    for (const entry of projectedFiles) {
-      const row = asRecord(entry);
-      if (row === null || !isString(row.path) || fileRowBytes(row) === null) continue;
-      const source = shared.workspace.get(row.path);
-      const target = resolve(wsDir, row.path);
-      if (source === undefined || !containsPath(target, wsDir)) continue;
-      if (!created) {
-        mkdirSync(wsDir, { recursive: true });
-        created = true;
-      }
-      linkInto(source, target);
-    }
-  }
-  if (request.files !== undefined && request.files.length > 0) {
-    const delivDir = join(dir, "deliverables");
-    mkdirSync(delivDir, { recursive: true });
-    for (const file of request.files) {
-      const source = shared.deliverables.get(file.path);
-      const target = resolve(delivDir, file.path);
-      if (source !== undefined && containsPath(target, delivDir)) linkInto(source, target);
-    }
-  }
+  writeFileSync(join(dir, "input.json"), `${capturedJsonStringify(req.publicTask, null, 2)}\n`);
+  writeFileSync(join(dir, "answer.json"), `${capturedJsonStringify(req.artifact ?? null, null, 2)}\n`);
+  writeFileSync(join(dir, "hidden.json"), `${capturedJsonStringify(req.hidden ?? null, null, 2)}\n`);
+  const wsPaths = workspaceFileEntries(req.publicTask.publicInput).map(([rel]) => rel);
+  linkTree(join(dir, "workspace"), wsPaths, shared.workspace);
+  linkTree(
+    join(dir, shared.submittedDir),
+    (req.files ?? []).map(({ path }) => path),
+    shared.submitted,
+  );
   return dir;
 }
 
@@ -708,7 +712,7 @@ async function runCell(
       writeFileSync(join(copy, file), bytes);
     }
     const evalRoot = join(dirs.staged, "eval");
-    const shared = stageSharedFiles(evalRoot, request);
+    const shared = stageSharedFiles(evalRoot, request, sandbox.submittedDir);
     const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
     const programFile = sandbox.program.some(([file]) => file === EVALUATOR_PY_FILE)
       ? EVALUATOR_PY_FILE

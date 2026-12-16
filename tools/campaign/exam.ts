@@ -259,6 +259,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   const hidden = draft.tasks.some((task) => task.hidden !== null) ? "whole" : "none";
   const brief = {
     correctnessContract: CHECK_PROGRAM_CONTRACT,
+    ...keyIfDefined("submittedDir", draft.submittedDir),
     domain: draft.domain,
     scope: draft.scope,
     conventions: draft.conventions,

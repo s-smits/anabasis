@@ -40,6 +40,7 @@ export interface Draft {
   readonly rules: readonly DraftedRule[];
   readonly answerFormat?: JsonValue;
   readonly evaluatorLanguage?: "python" | "typescript";
+  readonly submittedDir?: "submitted";
   readonly checks: readonly {
     readonly id: string;
     readonly rule: string;
@@ -258,7 +259,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Check Program
 - Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`) defining \`CHECKS\`/\`def check(check_id, request, runtime)\` (\`bool\` or \`{"pass": bool, "detail": str}\`) and \`SCORES\`/\`def score(item_id, request, runtime)\` in \`[0, 1]\` (or \`def objective(request, runtime)\` for scalar); TypeScript (\`checks\`, \`scores\` / \`objective\`) remains supported.
 - Write one general interpreter over per-task \`request["hidden"]\` targets rather than hardcoding one narrow global intersection schema: let each task's \`hidden\` specify its own deliverable paths, worksheet/table names, key-aligned row filters, physical or mathematical invariants, and expected quantities across every computable workflow stage. Vary deliverable filenames, sheet/table names, or key-row anchors across families so another task's files fail \`checks\`. Score binding discrete decisions explicitly and scale continuous errors smoothly by domain consequence (never tight binary tolerance cliffs) so partial-credit \`baseline_controls\` land strictly inside \`(0.05, 0.95)\` on \`[0, 1]\` rubrics.
-- Resolve deliverables at \`deliverables/<path>\` inside read-only \`request["dir"]\` and install OSS engines or simulators into relocatable \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Each check runs independently (including on empty or missing-file workspaces) and must guard missing files to return \`{"pass": False, "detail": ...}\` cleanly rather than raising.`,
+- Resolve deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\` and install OSS engines or simulators into relocatable \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Each check runs independently (including on empty or missing-file workspaces) and must guard missing files to return \`{"pass": False, "detail": ...}\` cleanly rather than raising.`,
     `## Examples, Controls & Acceptance
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, at least one valid lower-scoring \`baseline_controls\` entry (scoring between \`0.05\` and \`0.95\` on \`[0, 1]\` rubrics) whenever a quantitative objective is declared, and >= 1 \`reject_controls\` entry per check.
 - \`draft_exam\` verifies determinism, check/objective/tool coverage, empty-workspace rejection, whole-file omission, duplicate-basename, task-swap, and hidden-swap probes, and smooth baseline separation before Draft Auditor review.`,
@@ -524,6 +525,7 @@ function draftedFrom(args: DraftArgs): Draft {
           (args.answer_format as JsonValue),
     ),
     ...keyIfDefined("evaluatorLanguage", args.evaluator_language),
+    submittedDir: "submitted",
     checks: args.checks.map(({ id, rule, rules, assertion, tools: checkTools }) => {
       const extra = (rules ?? []).filter((each) => each !== rule);
       return {
@@ -557,6 +559,8 @@ function draftedFrom(args: DraftArgs): Draft {
 }
 
 const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b|workspace\b/u;
+const SUBMITTED_CODE_RE =
+  /(?:["'}`]\s*\/\s*["']?submitted\b|(?:\bdir["']?\]|\.dir\b)\)?\s*(?:,|\/)\s*["']submitted["'/])/u;
 
 export function draftDeliverableInfo(events: readonly LogEvent[]): {
   readonly evaluatorUsesFiles: boolean;
@@ -575,7 +579,9 @@ export function draftDeliverableInfo(events: readonly LogEvent[]): {
     evaluatorUsesFiles:
       draft !== null &&
       ((isString(draft.domain) && draft.answerFormat === undefined) ||
-        (isString(draft.evaluator) && DELIVERABLE_CODE_RE.test(draft.evaluator))),
+        (isString(draft.evaluator) &&
+          (DELIVERABLE_CODE_RE.test(draft.evaluator) ||
+            (draft.submittedDir === "submitted" && SUBMITTED_CODE_RE.test(draft.evaluator))))),
     acceptWithFiles: countFiles(draft?.accept),
     rejectWithFiles: countFiles(draft?.reject),
   };

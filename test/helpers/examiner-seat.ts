@@ -68,6 +68,7 @@ export const SOUND: Draft = {
     { id: "R1", statement: "The answer is the base times six.", source: "A fixture: no field states it." },
   ],
   answerFormat: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
+  submittedDir: "submitted",
   checks: [{ id: "check-product", rule: "R1", assertion: "The answer is six times the base." }],
   evaluator: `export const checks = {\n  "check-product": (req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6),\n};\n`,
   tasks: BASES.map((base) => ({ family: "fixture", publicInput: { base }, hidden: null })),

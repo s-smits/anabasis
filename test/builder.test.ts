@@ -3049,7 +3049,9 @@ describe("harness file checks and practice task mentions", () => {
         ...s.request,
         limits: { ...LIMITS, practiceSolves: 5 },
         models: (home, shutdown) => {
-          shutdown.addEventListener("abort", () => fourth?.resolve(), { once: true });
+          shutdown.addEventListener("abort", () => {
+            setTimeout(() => fourth?.resolve(), 100);
+          });
           return s.request.models(home, shutdown);
         },
         practiceWaitSeconds: 0.02,

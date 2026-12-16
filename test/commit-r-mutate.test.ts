@@ -539,7 +539,10 @@ describe("the mutation oracle", () => {
     mkdirSync(join(cloneSrc, "packages/ui/node_modules/pkg"), { recursive: true });
     mkdirSync(join(cloneSrc, "docs/progress"), { recursive: true });
     mkdirSync(join(cloneSrc, "sub"), { recursive: true });
-    writeFileSync(join(cloneSrc, ".gitignore"), "packages/ui/node_modules/\n/docs/progress/\n");
+    writeFileSync(
+      join(cloneSrc, ".gitignore"),
+      "packages/ui/node_modules/\n/docs/progress/\n!.env\n!.env.local\n",
+    );
     writeFileSync(join(cloneSrc, "packages/ui/keep.ts"), "export const kept = (x: number) => x > 1;\n");
     writeFileSync(
       join(cloneSrc, "packages/ui/keep.test.ts"),
@@ -620,7 +623,7 @@ describe("the mutation oracle", () => {
     writeFileSync(join(`${shared}.clone-0`, "packages/ui/keep.test.ts"), 'throw new Error("stale");\n');
     const again = runScript(...localArgs);
     expect(again.exitCode).toBe(0);
-    expect(rowsOf(untilOut).every(({ killed }) => killed.t === true)).toBe(true);
+    expect(rowsOf(untilOut).map(({ killed }) => killed.t)).toEqual([true, true]);
 
     const spawnerTree = join(root, "spawner-route-tree");
     mkdirSync(join(spawnerTree, "src"), { recursive: true });

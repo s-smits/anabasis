@@ -13,7 +13,7 @@ import { waitOut } from "../src/solver/run.ts";
 import { gated, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
 import type { Campaign, Seats } from "../tools/campaign/round.ts";
 import { seat as examinerSeat, EXAMPLE, sweep } from "./helpers/examiner-seat.ts";
-import { anyOf, present } from "./helpers/matchers.ts";
+import { anyOf } from "./helpers/matchers.ts";
 
 const NOW = new Date("2026-10-12T12:09:00Z");
 const TASK: TaskPackage = { ...EXAMPLE, ruleIds: [], checks: "" };
@@ -431,29 +431,28 @@ describe("the seats behind the gate", () => {
 
 describe("the provider's named reset", () => {
   it("is read from a clock time in a named zone, from the host's, from a week's date, or from Unix seconds", () => {
-    for (const [message, reset] of [
+    const january = "weekly limit · resets Jan 4 at 8pm (Europe/Amsterdam)";
+    const october = "weekly limit · resets Oct 27 at 9pm (Europe/Amsterdam)";
+    for (const [message, reset, at] of [
       ["You've hit your limit · resets 3:50pm (Europe/Amsterdam)", "2026-10-12T13:50:00.000Z"],
       ["Session limit reached ∙ resets 1am (Europe/Amsterdam)", "2026-10-12T23:00:00.000Z"],
       ["Claude AI usage limit reached|1791811800", "2026-10-12T13:30:00.000Z"],
       ["weekly limit · resets Oct 15 at 9pm (Europe/Amsterdam)", "2026-10-15T19:00:00.000Z"],
-    ]) {
-      expect(resetOf(present(message), NOW)?.toISOString()).toBe(reset);
+      ["limit resets 12am (Europe/Amsterdam)", "2026-10-12T22:00:00.000Z"],
+      ["limit resets 12pm (Europe/Amsterdam)", "2026-10-13T10:00:00.000Z"],
+      ["limit resets 23:59 (Europe/Amsterdam)", "2026-10-12T21:59:00.000Z"],
+      [january, "2027-01-04T19:00:00.000Z", "2026-12-28T10:00:00Z"],
+      [january, "2027-01-04T19:00:00.000Z", "2027-01-04T19:00:30Z"],
+      [october, "2026-10-27T20:00:00.000Z", "2026-10-22T10:00:00Z"],
+    ] as const) {
+      expect(resetOf(message, at === undefined ? NOW : new Date(at))?.toISOString()).toBe(reset);
     }
     expect(resetOf("You've hit your limit · resets 15:50", NOW)).not.toBeNull();
-    const zoned = (message: string, at: string) => resetOf(message, new Date(at))?.toISOString();
-    expect(zoned("weekly limit · resets Jan 4 at 8pm (Europe/Amsterdam)", "2026-12-28T10:00:00Z")).toBe(
-      "2027-01-04T19:00:00.000Z",
-    );
-    expect(zoned("weekly limit · resets Jan 4 at 8pm (Europe/Amsterdam)", "2027-01-04T19:00:30Z")).toBe(
-      "2027-01-04T19:00:00.000Z",
-    );
-    expect(zoned("weekly limit · resets Oct 27 at 9pm (Europe/Amsterdam)", "2026-10-22T10:00:00Z")).toBe(
-      "2026-10-27T20:00:00.000Z",
-    );
     for (const message of [
       "You've hit your limit",
       "socket hang up",
       "limit · resets 3pm (Mars/Olympus)",
+      ...["24:00", "23:60", "Abc 3 at 4pm", "13pm", "0am"].map((clock) => `limit resets ${clock}`),
       "Rate limit reached. Please try again in 3 fortnights.",
       "Please try again in 20s.",
     ]) {

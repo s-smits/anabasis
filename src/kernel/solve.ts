@@ -107,9 +107,9 @@ export function resetOf(text: string, now: Date): Date | null {
     );
   if (clock === null) return null;
   const [, named, date, h = "", m = "0", half, zone] = clock;
-  const hour = half === undefined ? Number(h) : (Number(h) % 12) + (half.toLowerCase() === "pm" ? 12 : 0);
+  const hour = Number(h);
   const dated = named === undefined ? undefined : MONTHS.indexOf(named.toLowerCase());
-  if (dated === -1 || hour > 23 || Number(m) > 59) return null;
+  if (dated === -1 || Number(m) > 59 || (half === undefined ? hour > 23 : hour < 1 || hour > 12)) return null;
   try {
     const format = new Intl.DateTimeFormat("en-US", {
       ...keyIfDefined("timeZone", zone),
@@ -134,7 +134,7 @@ export function resetOf(text: string, now: Date): Date | null {
       wraps ? year + 1 : year,
       dated ?? month,
       dated === undefined ? day : Number(date),
-      hour,
+      half === undefined ? hour : (hour % 12) + (half.toLowerCase() === "pm" ? 12 : 0),
       Number(m),
     );
     const at = local - wall(local - offset).offset;

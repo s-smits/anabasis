@@ -1388,4 +1388,188 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it("splits code headroom and judge eligibility on mixed tie-break comparisons alone", () => {
+    const unitObjective = { quantity: "score", direction: "higher", scale: "unit" };
+    const tieBreakJudge = { code: 1, judge: 1, step: 0.05, tieBreak: true };
+    const setting = settingId(condition("any", "any"));
+    const addMixed = (
+      ids: readonly string[],
+      scores: readonly (readonly [readonly (boolean | number)[], readonly (boolean | number)[]])[],
+      opts: { reading?: string; differences?: readonly number[]; promoted?: boolean } = {},
+    ) => {
+      const log = logged();
+      log.hold(ids);
+      log.add("comparison.started", {
+        session: "g-1",
+        old: "h1",
+        fresh: "h2",
+        starter: "h1",
+        judge: { weights: tieBreakJudge },
+      });
+      for (const [at, id] of ids.entries()) {
+        const [oldScores, freshScores] = scores[at] ?? [[], []];
+        log.add("task.feasible", { version: `v-${id}`, objective: { measure: 1, direction: "higher" } });
+        log.solved("g-1", id, "h1", oldScores);
+        log.solved("g-1", id, "h2", freshScores);
+      }
+      log.add("comparison.reported", {
+        session: "g-1",
+        reading: opts.reading ?? "no-step",
+        old: "h1",
+        fresh: "h2",
+        starter: "h1",
+        solves: 2,
+        setting,
+        versions: ids.map((id) => `v-${id}`),
+        aside: [],
+        scored: { differences: [...(opts.differences ?? ids.map(() => 0))] },
+        valid: {
+          old: [0, 0, ids.length],
+          fresh: [0, 0, ids.length],
+          informative: { old: ids.length, fresh: ids.length },
+        },
+        objective: unitObjective,
+      });
+      if (opts.promoted === true) {
+        log.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "g-1" }] });
+      }
+      return taskHistory(log.events, ids.map(fixture));
+    };
+
+    const allSat = addMixed(
+      ["m-1", "m-2"],
+      [
+        [
+          [1, 1],
+          [1, 1],
+        ],
+        [
+          [1, 1],
+          [1, 1],
+        ],
+      ],
+    );
+    expect(allSat.latestComparison).toContain("Ref code headroom: 0/2 (judge eligible: 2/2).");
+    expect(allSat.latestComparison).not.toContain("Ref headroom:");
+
+    const postPromoCodeGap = addMixed(
+      ["m-gap"],
+      [
+        [
+          [0.7, 0.7],
+          [1, 1],
+        ],
+      ],
+      { reading: "step", differences: [300], promoted: true },
+    );
+    expect(postPromoCodeGap.latestComparison).toContain("Ref code headroom: 0/1 (judge eligible: 0/1).");
+    expect(postPromoCodeGap.latestComparison).not.toContain("Ref headroom:");
+
+    const partial = addMixed(
+      ["m-open", "m-sat"],
+      [
+        [
+          [0.8, 0.8],
+          [0.8, 0.8],
+        ],
+        [
+          [1, 1],
+          [1, 1],
+        ],
+      ],
+    );
+    expect(partial.latestComparison).toContain("Ref code headroom: 1/2 (judge eligible: 2/2).");
+
+    const allInvalid = addMixed(
+      ["m-fail"],
+      [
+        [
+          [false, false],
+          [false, false],
+        ],
+      ],
+    );
+    expect(allInvalid.latestComparison).toContain("Judge eligible: 0/1.");
+    expect(allInvalid.latestComparison).not.toContain("Ref code headroom:");
+    expect(allInvalid.latestComparison).not.toContain("Ref headroom:");
+
+    const mixedBoundaries = addMixed(
+      ["m-tol", "m-sub", "m-val", "m-inv"],
+      [
+        [
+          [0.99, 0.99],
+          [0.99, 0.99],
+        ],
+        [
+          [0.991, 0.991],
+          [0.991, 0.991],
+        ],
+        [
+          [0.8, false],
+          [0.8, 0.8],
+        ],
+        [
+          [false, false],
+          [false, false],
+        ],
+      ],
+    );
+    expect(mixedBoundaries.latestComparison).toContain("Ref code headroom: 2/3 (judge eligible: 2/4).");
+
+    const emptyScored = addMixed([], []);
+    expect(emptyScored.latestComparison).not.toContain("headroom:");
+    expect(emptyScored.latestComparison).not.toContain("Judge eligible:");
+
+    const pureLog = logged();
+    pureLog.hold(["c-1"]);
+    pureLog.add("task.feasible", { version: "v-c-1", objective: { measure: 1, direction: "higher" } });
+    pureLog.solved("g-1", "c-1", "h1", [1, 1]);
+    pureLog.solved("g-1", "c-1", "h2", [1, 1]);
+    pureLog.add("comparison.reported", {
+      session: "g-1",
+      reading: "no-step",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      solves: 2,
+      setting,
+      versions: ["v-c-1"],
+      aside: [],
+      scored: { differences: [0] },
+      valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 0, fresh: 0 } },
+      objective: unitObjective,
+    });
+    const pureTold = taskHistory(pureLog.events, [fixture("c-1")]);
+    expect(pureTold.latestComparison).not.toContain("Ref headroom:");
+    expect(pureTold.latestComparison).not.toContain("judge eligible");
+
+    const pureJudgeLog = logged();
+    pureJudgeLog.hold(["j-1"]);
+    pureJudgeLog.add("comparison.started", {
+      session: "g-1",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      judge: { weights: { code: 0, judge: 1, step: 1 } },
+    });
+    pureJudgeLog.solved("g-1", "j-1", "h1", [true, true]);
+    pureJudgeLog.solved("g-1", "j-1", "h2", [true, true]);
+    pureJudgeLog.add("comparison.reported", {
+      session: "g-1",
+      reading: "no-step",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      solves: 2,
+      setting,
+      versions: ["v-j-1"],
+      aside: [],
+      scored: { differences: [0] },
+      valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 1 } },
+    });
+    const pureJudgeTold = taskHistory(pureJudgeLog.events, [fixture("j-1")]);
+    expect(pureJudgeTold.latestComparison).not.toContain("Ref headroom:");
+    expect(pureJudgeTold.latestComparison).not.toContain("judge eligible");
+  });
 });

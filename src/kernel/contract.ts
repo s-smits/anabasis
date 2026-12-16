@@ -100,11 +100,11 @@ export function objectiveLine(
 ): string {
   const base = `Of two valid answers to one task, the one with the ${direction} ${quantity} is the better; a valid answer beats any invalid one, whatever its measure.`;
   if (items === undefined || items.length === 0) return base;
-  const mixed = items.some(({ kind }) => kind === "judge") && items.some(({ kind }) => kind !== "judge");
+  const hasCode = items.some(({ kind }) => kind !== "judge");
   const listed = items
     .map((item) =>
       item.kind === "judge"
-        ? `${item.id} (${mixed ? "judged by a model on code ties" : `${String(item.weight)}, judged by a model`}${reader === "exam" ? ` on: ${item.criterion}` : ""})`
+        ? `${item.id} (${hasCode ? "judged by a model on code ties" : `${String(item.weight)}, judged by a model`}${reader === "exam" ? ` on: ${item.criterion}` : ""})`
         : `${item.id} (${String(item.weight)})`,
     )
     .join(", ");

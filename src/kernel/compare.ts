@@ -442,15 +442,13 @@ function judgedGainTotal(
 const roundedCodePoints = (pair: Paired): number =>
   wholePoints(codeGainTotal(pair) * (POINTS_SCALE / (pair.fresh.length * pair.old.length)));
 
+export function validTied({ fresh, old }: Paired): boolean {
+  const freshValid = validCount(fresh) * old.length;
+  return freshValid > 0 && freshValid === validCount(old) * fresh.length;
+}
+
 export function needsTieBreak(pair: Paired): boolean {
-  if (pair.judged?.weights.tieBreak !== true) return false;
-  const [freshValid, oldValid] = [validCount(pair.fresh), validCount(pair.old)];
-  return (
-    freshValid > 0 &&
-    pair.old.length > 0 &&
-    freshValid * pair.old.length === oldValid * pair.fresh.length &&
-    roundedCodePoints(pair) === 0
-  );
+  return pair.judged?.weights.tieBreak === true && validTied(pair) && roundedCodePoints(pair) === 0;
 }
 
 export function judgedGain(weights: JudgeWeights, code: number, vote?: Vote): number {

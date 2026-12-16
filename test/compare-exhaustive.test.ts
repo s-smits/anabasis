@@ -183,7 +183,10 @@ describe("the sign-flip p", () => {
     expect(signFlipP(outlier)).toBeGreaterThan(0.5);
     expect(signFlipP([1, 1, 1, 1, 1])).toBeCloseTo(1 / 32, 12);
     expect(wilcoxonP([1, 1, 2, 3, 4, 5])).toBeCloseTo(1 / 64, 12);
-    expect(isScreenLosing([-500])).toBe(false);
+    for (const method of ["sign", "wilcoxon"] as const) {
+      expect(isScreenLosing([-500, 0], method)).toBe(false);
+      expect(isScreenLosing([-500, -1], method)).toBe(true);
+    }
     expect(isScreenLosing([50, 50, 50, 50, 50, 50, 50, -500])).toBe(false);
     expect(isScreenLosing([-500, 338, 16, 63, 153, -143, 18, 0])).toBe(false);
     expect(isScreenLosing([28, -8, 427, -167, -20, -61, -24, -102])).toBe(true);

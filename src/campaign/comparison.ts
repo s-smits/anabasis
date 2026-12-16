@@ -24,6 +24,7 @@ import {
   TIE_BREAK_STEP,
   UNMEASURED,
   unsolved,
+  validTied,
   wholePoints,
 } from "../kernel/compare.ts";
 import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
@@ -428,15 +429,11 @@ export function screenedReading(reading: Reading, screened: boolean): Reading {
   return screened && reading === "step" ? "not-scored" : reading;
 }
 
-const validTied = ({ fresh, old }: Paired) => {
-  const fv = fresh.filter(Boolean).length;
-  return fv > 0 && fv * old.length === old.filter(Boolean).length * fresh.length;
-};
-
 function missingVotes(comparisonId: string, pair: Paired) {
   const { task, fresh, old, solves, judged } = pair;
-  if (solves === undefined || judged === undefined || !validTied(pair)) return [];
-  if (judged.weights.tieBreak === true && !needsTieBreak(pair)) return [];
+  if (solves === undefined || judged === undefined) return [];
+  const tied = judged.weights.tieBreak === true ? needsTieBreak(pair) : validTied(pair);
+  if (!tied) return [];
   const cast = new Set(judged.votes.map((vote) => `${String(vote.fresh)}:${String(vote.old)}`));
   return judgedPairs(`${comparisonId}:${task}`, solves, { fresh, old }).flatMap(([f, o]) =>
     cast.has(`${String(f)}:${String(o)}`)

@@ -317,10 +317,9 @@ type Probe =
   | (BaseProbe & { readonly kind: "stripped" })
   | (BaseProbe & { readonly kind: "hidden"; readonly sameSchema: boolean })
   | (BaseProbe & { readonly kind: "single"; readonly omittedPath: string })
-  | (BaseProbe & { readonly kind: "duplicate"; readonly side: Side; readonly base: string })
-  | (BaseProbe & { readonly kind: "unrelated"; readonly side: Side; readonly base: string });
-type Probed<P extends Probe = Probe> = P & { readonly verdict: VerifyResult };
-type Gain = (run: ControlAnswerRun, verdict: VerifyResult) => number;
+  | (BaseProbe & { readonly kind: "duplicate"; readonly side: Side; readonly base: string });
+type Probed<P extends BaseProbe = Probe> = P & { readonly verdict: VerifyResult };
+type Unchanged = (probe: Probed<BaseProbe>) => boolean;
 
 const withDecoy = (files: readonly AnswerFile[], side: Side, dir: string, name: string): AnswerFile[] => {
   const decoy: AnswerFile = {
@@ -352,9 +351,9 @@ function singleFileOmissions(run: ControlAnswerRun, workspace: boolean): Probe[]
   });
 }
 
-async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], gain: Gain) {
+async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unchanged: Unchanged) {
   const { tasks, width } = given;
-  const runBatch = async <P extends Probe>(probes: readonly P[]): Promise<Probed<P>[]> =>
+  const runBatch = async <P extends BaseProbe>(probes: readonly P[]): Promise<Probed<P>[]> =>
     (
       await pooled(probes, width, async (probe) => ({
         ...probe,
@@ -412,36 +411,21 @@ async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], gai
     byKind("single"),
     byKind("duplicate"),
   ];
-  const tripped = duplicates.filter(
-    ({ run, verdict }) => verdict.kind !== "faulty" && Math.abs(gain(run, verdict)) >= TIE_TOLERANCE,
+  const tripped = duplicates.filter((probe) => probe.verdict.kind !== "faulty" && !unchanged(probe));
+  const unrelated = await runBatch(
+    tripped.flatMap((origin) =>
+      SIDES.map((side) => ({
+        origin,
+        run: origin.run,
+        task: origin.task,
+        files: withDecoy(origin.run.files ?? [], side, UNRELATED_DIR[side], `extra_0${extname(origin.base)}`),
+      })),
+    ),
   );
-  const unrelated =
-    tripped.length === 0
-      ? []
-      : await runBatch(
-          tripped.flatMap(({ run, side, base }) =>
-            SIDES.map((target) => ({
-              kind: "unrelated" as const,
-              run,
-              task: run.task,
-              files: withDecoy(run.files ?? [], target, UNRELATED_DIR[target], `extra_0${extname(base)}`),
-              side,
-              base,
-            })),
-          ),
-        );
   const seenDup = new Set<string>();
-  const duplicateFaults = tripped.flatMap(({ run, side, base }) => {
-    if (seenDup.has(run.taskId)) return [];
-    const toleratesExtra = unrelated.some(
-      (c) =>
-        c.run === run &&
-        c.side === side &&
-        c.base === base &&
-        c.verdict.kind === "pass" &&
-        Math.abs(gain(c.run, c.verdict)) < TIE_TOLERANCE,
-    );
-    if (!toleratesExtra) return [];
+  const duplicateFaults = unrelated.flatMap((probe) => {
+    const { run, side, base } = probe.origin;
+    if (seenDup.has(run.taskId) || !unchanged(probe)) return [];
     seenDup.add(run.taskId);
     return [
       `[duplicate-file:${run.taskId}] Accept control for ${run.taskId} failed or shifted by >= ${FLOOR} when an unrelated nested file with the same basename (${DECOY_DIR[side]}/${base}) was present. Fix: look up deliverables by exact canonical path rather than positional, suffix, or basename-map search.`,
@@ -464,16 +448,14 @@ async function probeReading(
   const accepted = passing.get(false) ?? [];
   const baselines = passing.get(true) ?? [];
   const judged = hasJudge(brief.objective);
-  const gain: Gain = (run, verdict) =>
-    verdict.kind === "pass"
-      ? objectiveScoreDelta(rule, objectiveOf(verdict), objectiveOf(firstVerdict(run)))
-      : Number.NEGATIVE_INFINITY;
-  const blind = (results: readonly Probed[]) =>
-    results.length > 0 && results.every(({ run, verdict }) => Math.abs(gain(run, verdict)) < TIE_TOLERANCE);
+  const unchanged: Unchanged = ({ run, verdict }) =>
+    verdict.kind === "pass" &&
+    Math.abs(objectiveScoreDelta(rule, objectiveOf(verdict), objectiveOf(firstVerdict(run)))) < TIE_TOLERANCE;
+  const blind = (results: readonly Probed[]) => results.length > 0 && results.every(unchanged);
   const { swaps, hidden, stripped, singleStripped, duplicates, duplicateFaults } = await runProbes(
     given,
     accepted,
-    gain,
+    unchanged,
   );
   const byRun = Map.groupBy(swaps, ({ run }) => run);
   const singleByRun = Map.groupBy(singleStripped, ({ run }) => run);
@@ -526,11 +508,7 @@ async function probeReading(
       ...hiddenFaultNotes,
       ...accepted.flatMap((run) =>
         [
-          ...new Set(
-            (singleByRun.get(run) ?? []).flatMap(({ omittedPath, verdict }) =>
-              verdict.kind === "pass" && Math.abs(gain(run, verdict)) < TIE_TOLERANCE ? [omittedPath] : [],
-            ),
-          ),
+          ...new Set((singleByRun.get(run) ?? []).filter(unchanged).map(({ omittedPath }) => omittedPath)),
         ].map(
           (path) =>
             `[unchecked-file:${run.taskId}:${path}] Removing deliverable ${path} from ${run.taskId} left checks passing within ${FLOOR} of its objective. Verify ${path} in checks/objective if computable, or confirm a judged criterion covers it.`,

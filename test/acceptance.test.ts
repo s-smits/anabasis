@@ -27,6 +27,7 @@ import {
 } from "../src/kernel/verify.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { sameJsonValue } from "../src/meta/stable-json.ts";
 import { matching } from "./helpers/matchers.ts";
 
 const BRIEF: Brief = {
@@ -1256,10 +1257,6 @@ describe("seeded property invariants and deliverable lookup probes", () => {
         validJsonFiles(files) &&
         (files ?? []).find((f) => f.path.split("/").at(-1) === "summary.csv")?.text === "k,v\n1,2\n",
     ];
-    for (const pred of badPredicates) {
-      const res = await readChecker({ ...base, verify: byPredicate(pred) });
-      expect(res.faults.some((f) => f.startsWith("[duplicate-file:ex-001]"))).toBe(true);
-    }
     const goodPredicates: readonly ((files: readonly AnswerFile[] | undefined) => boolean)[] = [
       (files) => files?.find((f) => f.path === "recipe.json")?.text === '{"ok":true}',
       (files) =>
@@ -1270,60 +1267,77 @@ describe("seeded property invariants and deliverable lookup probes", () => {
       (files) =>
         validJsonFiles(files) && files?.find((f) => f.path === "recipe.json")?.text === '{"ok":true}',
     ];
-    for (const pred of goodPredicates) {
-      const res = await readChecker({ ...base, verify: byPredicate(pred) });
-      expect(res.faults.some((f) => f.startsWith("[duplicate-file:"))).toBe(false);
+    const tagged = (lines: readonly string[], tag: string): readonly string[] =>
+      lines
+        .map(kindOf)
+        .filter((kind) => kind.startsWith(`${tag} `))
+        .toSorted();
+    const both = ["duplicate-file ex-001", "duplicate-file ex-002"];
+    for (const [predicates, expected] of [
+      [badPredicates, both],
+      [goodPredicates, []],
+    ] as const) {
+      for (const pred of predicates) {
+        const result = await readChecker({ ...base, verify: byPredicate(pred) });
+        expect(tagged(result.faults, "duplicate-file")).toEqual(expected);
+      }
+    }
+    for (const [duplicate, extra, expected] of [
+      [0.79, 0.80999, both],
+      [0.81, 0.79, []],
+      [0.79001, 0.8, []],
+    ] as const) {
+      const result = await readChecker({
+        ...base,
+        brief: { ...base.brief, objective: { ...base.brief.objective, scale: "unit" } },
+        verify: async (task, answer, _signal, files = []) => {
+          if (asRecord(answer)?.id !== idOf(task) || !files.some(({ path }) => path === file.path))
+            return { kind: "fail", blocking: ["ok"] };
+          const first = files.find(({ path }) => path.endsWith(file.path));
+          if (first !== undefined && first.path < file.path) return { kind: "pass", objective: duplicate };
+          return { kind: "pass", objective: files.some(({ path }) => path.includes("/")) ? extra : 0.8 };
+        },
+      });
+      expect(tagged(result.faults, "duplicate-file")).toEqual(expected);
     }
 
-    const wsTasks: Task[] = [
-      { taskId: "f1-1", family: "fam-a", publicInput: null, hidden: null },
-      { taskId: "f2-1", family: "fam-b", publicInput: null, hidden: null },
-      { taskId: "f3-1", family: "fam-c", publicInput: null, hidden: null },
-    ];
+    const wsTasks = makeTasks(3);
     const wsBrief: Brief = { correctnessContract: "check-program/v1", truthChecks: [OK_CHECK] };
-    const wsControls: Control[] = [
-      {
-        taskId: "f1-1",
-        answer: { files: ["a.csv", "b.csv", "c.csv"] },
-        files: [textFile("b.csv", "ok\n"), textFile("a.csv", "ok\n"), textFile("c.csv", "ok\n")],
-        refusedBy: null,
-      },
-      {
-        taskId: "f2-1",
-        answer: { files: ["a.csv", "b.csv"] },
-        files: [textFile("a.csv", "ok\n"), textFile("b.csv", "ok\n")],
-        refusedBy: null,
-      },
-      { taskId: "f3-1", answer: { files: ["a.csv"] }, files: [textFile("a.csv", "ok\n")], refusedBy: null },
-      { taskId: "f1-1", answer: { files: [] }, files: [], refusedBy: "ok" },
-    ];
-    const unchecked = await readChecker({
-      brief: wsBrief,
-      contract: emptyContract(),
-      tasks: wsTasks,
-      controls: wsControls,
-      found: () => true,
-      width: 2,
-      verify: async (_task, answer, _signal, files) => {
-        const names = new Set((files ?? []).map(({ path }) => path));
-        const listed = asRecord(answer)?.files;
-        const okManifest = !Array.isArray(listed) || listed.every((p) => isString(p) && names.has(p));
-        return names.size > 0 && okManifest ? { kind: "pass" } : { kind: "fail", blocking: ["ok"] };
-      },
+    const wsControls: Control[] = wsTasks.map(({ taskId }, index) => {
+      const paths = ["a.csv", "b.csv", "c.csv"].slice(0, 3 - index);
+      const files = paths.toReversed().map((path) => textFile(path, "ok\n"));
+      return { taskId, answer: { files: paths }, files, refusedBy: null };
     });
-    expect(unchecked.notes).toContainEqual(
-      matching(/^\[unchecked-file:f1-1:a\.csv\] Removing deliverable a\.csv/u),
-    );
-    expect(unchecked.notes).toContainEqual(
-      matching(/^\[unchecked-file:f1-1:b\.csv\] Removing deliverable b\.csv/u),
-    );
-    expect(unchecked.notes.some((note) => note.startsWith("[unchecked-file:f3-1:"))).toBe(false);
+    wsControls.push({ taskId: "ex-001", answer: { files: [] }, files: [], refusedBy: "ok" });
+    const omitted = ["ex-001:a.csv", "ex-001:b.csv", "ex-001:c.csv", "ex-002:a.csv", "ex-002:b.csv"];
+    for (const [contract, expected] of [
+      [emptyContract(), omitted],
+      [emptyContract({ type: "object" }), []],
+    ] as const) {
+      const unchecked = await readChecker({
+        brief: wsBrief,
+        contract,
+        tasks: wsTasks,
+        controls: wsControls,
+        found: () => true,
+        width: 2,
+        verify: async (_task, answer, _signal, files = []) => {
+          const paths = files.map(({ path }) => path).toSorted();
+          return paths.length > 0 && sameJsonValue(asRecord(answer)?.files, paths)
+            ? { kind: "pass" }
+            : { kind: "fail", blocking: ["ok"] };
+        },
+      });
+      expect(tagged(unchecked.notes, "unchecked-file")).toEqual(
+        expected.map((path) => `unchecked-file ${path}`),
+      );
+    }
 
     const bothChecked = await readChecker({
       brief: wsBrief,
       contract: emptyContract(),
       tasks: wsTasks.slice(0, 2),
-      controls: wsControls.filter(({ taskId }) => taskId !== "f3-1"),
+      controls: wsControls.filter(({ taskId }) => taskId !== "ex-003"),
       found: () => true,
       width: 2,
       verify: async (_task, _answer, _signal, files) => {
@@ -1333,8 +1347,6 @@ describe("seeded property invariants and deliverable lookup probes", () => {
           : { kind: "fail", blocking: ["ok"] };
       },
     });
-    expect(bothChecked.notes.filter((note) => note.startsWith("[unchecked-file:"))).toEqual([
-      matching(/^\[unchecked-file:f1-1:c\.csv\] Removing deliverable c\.csv/u),
-    ]);
+    expect(tagged(bothChecked.notes, "unchecked-file")).toEqual(["unchecked-file ex-001:c.csv"]);
   });
 });

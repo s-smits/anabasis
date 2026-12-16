@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect as bunExpect, describe, test } from "bun:test";
-import type { Browser, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { rmSync } from "../../../src/meta/filesystem.ts";
 import { dirname, join } from "../../../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../../../src/meta/process.ts";
@@ -20,13 +20,11 @@ import {
 import { answersOver, MARKERS } from "./fixture-campaign.ts";
 
 let served: Served;
-let browser: Browser;
 
 beforeAll(async () => {
-  [served, browser] = await Promise.all([serveFixture(), launchBrowser()]);
+  served = await serveFixture();
 });
 afterAll(async () => {
-  await browser.close();
   await served.stop();
 });
 
@@ -39,6 +37,7 @@ async function shown(page: Page, query: string): Promise<string> {
 test("in the default tier shows and receives nothing of the exam side on any pane, move, solve or task", async () => {
   const { fixture } = served;
   const { moves } = answersOver(fixture.root, "default").campaign(fixture.key);
+  await using browser = await launchBrowser();
   const opened = await openPage(browser, "about:blank");
   const { page } = opened;
   const read = await keepAnswers(page);
@@ -70,6 +69,7 @@ test("in the default tier shows and receives nothing of the exam side on any pan
 });
 
 test("fits every pane to a phone's width and breaks no WCAG 2.2 AA rule there", async () => {
+  await using browser = await launchBrowser();
   const opened = await openPage(browser, "about:blank", PHONE);
   const { page } = opened;
   for (const pane of PANES) {

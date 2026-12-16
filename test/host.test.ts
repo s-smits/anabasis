@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { resetOf } from "../src/kernel/solve.ts";
+import { resetOf, waitableProviderReason } from "../src/kernel/solve.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
 import { append, type LogEvent, read } from "../src/kernel/log.ts";
@@ -439,13 +439,18 @@ describe("the provider's named reset", () => {
       ["Claude AI usage limit reached|1791811800", "2026-10-12T13:30:00.000Z"],
       ["weekly limit · resets Oct 15 at 9pm (Europe/Amsterdam)", "2026-10-15T19:00:00.000Z"],
       ["limit resets 12am (Europe/Amsterdam)", "2026-10-12T22:00:00.000Z"],
-      ["limit resets 12pm (Europe/Amsterdam)", "2026-10-13T10:00:00.000Z"],
+      ["limit resets 12pm (Europe/Amsterdam)", "2026-10-13T10:00:00.000Z", "2026-10-12T10:00:00Z"],
       ["limit resets 23:59 (Europe/Amsterdam)", "2026-10-12T21:59:00.000Z"],
+      [january, "2026-01-04T19:00:00.000Z", "2026-07-04T10:00:00Z"],
+      [january, "2027-01-04T19:00:00.000Z", "2026-08-04T10:00:00Z"],
       [january, "2027-01-04T19:00:00.000Z", "2026-12-28T10:00:00Z"],
+      ["limit resets Nov 1 at 2:15am (America/New_York)", "2026-11-01T07:15:00.000Z"],
       [january, "2027-01-04T19:00:00.000Z", "2027-01-04T19:00:30Z"],
       [october, "2026-10-27T20:00:00.000Z", "2026-10-22T10:00:00Z"],
     ] as const) {
-      expect(resetOf(message, at === undefined ? NOW : new Date(at))?.toISOString()).toBe(reset);
+      const now = at === undefined ? NOW : new Date(at);
+      expect(resetOf(message, now)?.toISOString()).toBe(reset);
+      expect(waitableProviderReason(message, now)).toBe(true);
     }
     expect(resetOf("You've hit your limit · resets 15:50", NOW)).not.toBeNull();
     for (const message of [
@@ -505,21 +510,17 @@ describe("the provider's named reset", () => {
     ]);
     const bareLog = logIn("bare-limit");
     const bareHost = hostOf(() => 0);
-    expect(
-      await waitOut(bareLog, "exceeded the context usage limit of this model", bareHost.sleep, NOW),
-    ).toBe(false);
-    expect(await waitOut(bareLog, "Codex error: The usage limit has been reached", bareHost.sleep, NOW)).toBe(
-      true,
-    );
-    expect(await waitOut(bareLog, "rate_limit_error", bareHost.sleep, NOW)).toBe(true);
-    expect(await waitOut(bareLog, "too many requests", bareHost.sleep, NOW)).toBe(true);
-    expect(await waitOut(bareLog, "Codex error: The usage limit has been reached", bareHost.sleep, NOW)).toBe(
-      false,
-    );
+    const bare = "Codex error: The usage limit has been reached";
+    const context = "exceeded the context usage limit of this model";
+    expect(waitableProviderReason(context, NOW)).toBe(false);
+    expect(await waitOut(bareLog, context, bareHost.sleep, NOW)).toBe(false);
+    for (const reason of [bare, "rate_limit_error", "too many requests"]) {
+      expect(waitableProviderReason(reason, NOW)).toBe(true);
+      expect(await waitOut(bareLog, reason, bareHost.sleep, NOW)).toBe(true);
+    }
+    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
     append(bareLog, "campaign.ended", { ending: "environment", why: "limit" });
-    expect(await waitOut(bareLog, "Codex error: The usage limit has been reached", bareHost.sleep, NOW)).toBe(
-      true,
-    );
+    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(true);
     expect(bareHost.slept).toEqual([5 * 60_000, 10 * 60_000, 20 * 60_000, 5 * 60_000]);
   });
 

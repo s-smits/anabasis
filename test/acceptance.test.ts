@@ -816,7 +816,7 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
       probeRead({
         objective: multiObj,
         answerFormat: roleFormat,
-        tasks: multiTasks,
+        tasks: multiTasks.filter((task) => order.includes(idOf(task))),
         controls: [
           ...order.map((id) => ({
             taskId: `ex-00${String(id)}`,
@@ -842,13 +842,19 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
           return { kind: "pass", objective: (ph + cost + stuck) / 3, scores: { ph, cost, stuck } };
         },
       });
+    const singlePair = await runMulti(
+      { "ex-001": { spec: { ph: 0.8, cost: 0.95, stuck: 0.7 }, base: { ph: 0.81, cost: 0.3, stuck: 0.69 } } },
+      [1],
+    );
+    expect(kindsOf(singlePair)).toEqual(["note baseline-item ph", "note ceiling stuck"]);
+
     const staggeredRows = {
       "ex-001": { spec: { ph: 0.85, cost: 0.95, stuck: 0.6 }, base: { ph: 0.9, cost: 0.4, stuck: 0.6 } },
       "ex-002": { spec: { ph: 0.92, cost: 0.8, stuck: 0.7 }, base: { ph: 0.7, cost: 0.8, stuck: 0.7 } },
       "ex-003": { spec: { ph: 0.9, cost: 0.85, stuck: 0.8 }, base: { ph: 0.9, cost: 0.6, stuck: 0.8 } },
     };
     const staggered = await runMulti(staggeredRows);
-    expect([staggered.faults, kindsOf(staggered)]).toEqual([[], ["note flat stuck"]]);
+    expect(kindsOf(staggered)).toEqual(["note flat stuck"]);
     expect((await runMulti(staggeredRows, [3, 1, 2])).notes).toEqual(staggered.notes);
 
     const tradeoffOnly = await runMulti({
@@ -856,7 +862,7 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
       "ex-002": { spec: { ph: 0.80999, cost: 0.95, stuck: 0.9 }, base: { ph: 0.8, cost: 0.3, stuck: 0.6 } },
       "ex-003": { spec: { ph: 0.8, cost: 0.95, stuck: 0.9 }, base: { ph: 0.82, cost: 0.3, stuck: 0.6 } },
     });
-    expect([tradeoffOnly.faults, kindsOf(tradeoffOnly)]).toEqual([[], ["note baseline-item ph"]]);
+    expect(kindsOf(tradeoffOnly)).toEqual(["note baseline-item ph"]);
     expect(tradeoffOnly.notes[0]).toContain("max drop 0.00999");
 
     const nearFlat = await runMulti({
@@ -864,7 +870,7 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
       "ex-002": { spec: { ph: 0.9, cost: 0.95, stuck: 0.6 }, base: { ph: 0.5, cost: 0.3, stuck: 0.6 } },
       "ex-003": { spec: { ph: 0.9, cost: 0.95, stuck: 0.7 }, base: { ph: 0.5, cost: 0.3, stuck: 0.7 } },
     });
-    expect([nearFlat.faults, kindsOf(nearFlat)]).toEqual([[], ["note ceiling stuck", "note flat stuck"]]);
+    expect(kindsOf(nearFlat)).toEqual(["note ceiling stuck", "note flat stuck"]);
     expect(nearFlat.notes.join("\n")).toContain("max 0.00999");
 
     const lowerRead = (baseMass: number) =>

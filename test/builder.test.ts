@@ -48,7 +48,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { isFunction, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isFunction, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { keysIf } from "../src/meta/optional-key.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -841,7 +841,7 @@ describe.concurrent("a Builder session", () => {
       "Paired vs reference: behind (under 2 solves per arm; weak evidence).",
     );
     expect(firstCandPractice).toContain(
-      "Paired vs reference: no repeated pairs yet (2 tasks with under 2 solves per arm excluded); reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
+      "Paired vs reference: no repeated pairs yet; provisional across 2 tasks (unreplicated on at least one arm): 1 won, 1 lost, 0 tied; reference against itself on 2 repeated tasks: 1 won, 1 lost, 0 tied.",
     );
     expect(firstCandPractice).toMatch(
       /Harness [0-9a-f]{8}: 2 practice solves across 2 tasks, 0 replicated pairs vs reference on these exact bytes\./u,
@@ -2675,7 +2675,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       .filter(({ tool: name }) => name === "check_harness");
     expect(practisedCheck?.text).toContain("Hooks: before_submit (1/1 nudged in practice).\n");
     expect(practisedCheck?.text).toContain(
-      "Practice use: run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1. No direct call observed: none.\n",
+      "Practice use: run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1.\n",
     );
     expect(checked?.text).toContain(
       "Libraries: lib/clean_mod.py, lib/deadmod.py, lib/editmod.py, lib/helper.py, lib/usedmod.py.\n",
@@ -3086,19 +3086,26 @@ describe("harness file checks and practice task mentions", () => {
       .filter(({ tool: name }) => name !== "steer")
       .map(({ tool: name, text: shown }) => [name, isString(shown) ? shown : ""] as const);
     expect(
-      said.map(([name, shown]) => [name, shown.startsWith("Practice is still running after 0.02 s.")]),
+      said.map(([name, shown]) => [
+        name,
+        shown.startsWith("Practice is still running after 0.02 s.")
+          ? "wait"
+          : shown.startsWith("Practice queued behind an in-flight batch.")
+            ? "queued"
+            : "done",
+      ]),
     ).toEqual([
-      ["practice", false],
-      ["practice", true],
-      ["practice", true],
-      ["big", false],
-      ["practice", true],
-      ["practice", true],
-      ["finish", false],
+      ["practice", "done"],
+      ["practice", "wait"],
+      ["practice", "queued"],
+      ["big", "done"],
+      ["practice", "wait"],
+      ["practice", "wait"],
+      ["finish", "done"],
     ]);
     expect(said[0]?.[1]).toContain("t-1: pass.");
     expect(said[1]?.[1]).not.toContain("Queued behind an in-flight batch.");
-    expect(said[2]?.[1]).toContain("Queued behind an in-flight batch.");
+    expect(said[2]?.[1]).toContain("Practice queued behind an in-flight batch.");
     expect(s.sent[3]).toMatch(
       /Practice begun earlier has finished:\\nt-1: pass\.[^]*Practice begun earlier has finished:\\nt-2: pass\./u,
     );
@@ -3111,6 +3118,120 @@ describe("harness file checks and practice task mentions", () => {
     );
     expect(lastSolve).toBeLessThan(events.findLastIndex(({ kind }) => kind === BUILD_FINISHED));
     expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ practiceSolves: 5, crash: null });
+  });
+
+  it("returns queued practice in 0 ms, freezes bytes at submission without mutating bench.opened early, and separates provisional tallies", async () => {
+    const refGate = Promise.withResolvers<void>();
+    const s = await setup([
+      edit,
+      call("practice", { tasks: ["t-1"] }),
+      call("practice", { tasks: ["t-1"], under: "reference" }),
+      call("write_guide", { text: "queued-v2\n" }),
+      call("practice", { tasks: ["t-2"] }),
+      () => {
+        const out = call("write_guide", { text: "post-queue-v3\n" });
+        refGate.resolve();
+        return out;
+      },
+      call("drain", {}),
+      finish,
+    ]);
+    const contract = {
+      ...s.request.contract,
+      objective: { quantity: "score", direction: "higher" as const, scale: "unit" as const },
+    };
+    const { log } = s.request;
+    const addSolve = (solve: string, version: string, taskId: string, harness: string, score: number) => {
+      const cond = recordCondition(log, s.condition(version, harness));
+      append(log, SOLVE_STARTED, { solve, condition: cond, task: taskId });
+      append(log, "verdict", { solve, kind: "pass", answer: { answer: 6 }, objective: score });
+      append(log, SOLVE_FINISHED, { solve, ending: { outcome: "pass" } });
+    };
+    addSolve("s-ref-1a", "v1", "t-1", s.digest, 0.7);
+    addSolve("s-ref-1b", "v1", "t-1", s.digest, 0.7);
+    addSolve("s-ref-2a", "v2", "t-2", s.digest, 0.7);
+    const seen: { readonly taskId: string; readonly digest: string; readonly guide: string }[] = [];
+    let callNum = 0;
+    await session(
+      {
+        ...s.request,
+        contract,
+        limits: { ...LIMITS, practiceSolves: 6 },
+        practiceWaitSeconds: 0.5,
+        practise: async (task, dir, digest) => {
+          callNum += 1;
+          const guide = readFileSync(join(dir, "agent", "BUILT_AGENTS.md"), "utf8");
+          seen.push({ taskId: task.task.taskId, digest, guide });
+          if (callNum === 2) await refGate.promise;
+          const id = `s-q-${String(callNum)}`;
+          addSolve(id, task.version, task.task.taskId, digest, digest === s.digest ? 0.7 : 0.8);
+          return { solve: id, ending: { outcome: "pass" as const } };
+        },
+      },
+      s,
+      (bench) => [
+        ...s.walled(bench),
+        tool({
+          name: "write_guide",
+          description: "Overwrites the guide.",
+          parameters: Type.Object({ text: Type.String() }),
+          execute: async (args) => {
+            writeFileSync(join(s.home, "harness", "agent", "BUILT_AGENTS.md"), args.text);
+            return text("ok");
+          },
+        }),
+        tool({
+          name: "drain",
+          description: "Waits for queued practice.",
+          parameters: Type.Object({}),
+          execute: async () => {
+            await bench.practising;
+            return text("drained");
+          },
+        }),
+      ],
+    );
+    const practiceCalls = s.of(BUILD_CALL).filter(({ tool: name }) => name === "practice");
+    expect(practiceCalls[2]?.text).toContain("Practice queued behind an in-flight batch.");
+    expect(isNumber(practiceCalls[2]?.ms) && practiceCalls[2].ms < 200).toBe(true);
+    const steers = s
+      .of(BUILD_CALL)
+      .filter(({ tool: name }) => name === "steer")
+      .map(({ text: t }) => (isString(t) ? t : ""));
+    expect(steers[0]).toContain(`Last practised harness ${(seen[0]?.digest ?? "").slice(0, 8)}:`);
+    expect(seen[2]?.guide).toBe("queued-v2\n");
+    expect(seen[2]?.digest).not.toBe(seen[0]?.digest);
+
+    const mixed = await setup([edit, call("practice", { tasks: ["t-1", "t-1", "t-2"] }), finish]);
+    const mixedAdd = (solve: string, version: string, taskId: string, harness: string, score: number) => {
+      const cond = recordCondition(mixed.request.log, mixed.condition(version, harness));
+      append(mixed.request.log, SOLVE_STARTED, { solve, condition: cond, task: taskId });
+      append(mixed.request.log, "verdict", { solve, kind: "pass", answer: { answer: 6 }, objective: score });
+      append(mixed.request.log, SOLVE_FINISHED, { solve, ending: { outcome: "pass" } });
+    };
+    mixedAdd("m-ref-1a", "v1", "t-1", mixed.digest, 0.7);
+    mixedAdd("m-ref-1b", "v1", "t-1", mixed.digest, 0.7);
+    mixedAdd("m-ref-2a", "v2", "t-2", mixed.digest, 0.8);
+    let mId = 0;
+    await session(
+      {
+        ...mixed.request,
+        contract,
+        limits: { ...LIMITS, practiceSolves: 4 },
+        practise: async (task, _dir, digest) => {
+          mId += 1;
+          const id = `m-c-${String(mId)}`;
+          mixedAdd(id, task.version, task.task.taskId, digest, task.task.taskId === "t-1" ? 0.85 : 0.7);
+          return { solve: id, ending: { outcome: "pass" as const } };
+        },
+      },
+      mixed,
+      mixed.walled,
+    );
+    const mixedOut = mixed.of(BUILD_CALL).find(({ tool: name }) => name === "practice")?.text;
+    expect(mixedOut).toContain(
+      "Paired vs reference across 1 repeated task: 1 won, 0 lost, 0 tied; provisional across 1 task (unreplicated on at least one arm): 0 won, 1 lost, 0 tied;",
+    );
   });
 
   it("aborts background practice when the turn limit ends the session, and lets it finish after finish", async () => {

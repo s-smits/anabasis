@@ -258,7 +258,7 @@ function refuseNonPortable(dir: string): void {
   }
 }
 
-export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
+export async function snapshot(bench: Freezing, record = true): Promise<HarnessSnapshot> {
   return await frozen(bench, ({ dir, harness }) => {
     refuseNonPortable(dir);
     const kept = join(dirname(dir), harness.digest);
@@ -267,11 +267,12 @@ export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
     } catch (error) {
       if (!existsSync(kept)) throw error;
     }
-    bench.opened = {
+    const snap: HarnessSnapshot = {
       dir: kept,
       harness: { ...harness, toolTree: harness.toolTree === null ? null : join(kept, TOOL_TREE_DIR) },
     };
-    return bench.opened;
+    if (record) bench.opened = snap;
+    return snap;
   });
 }
 
@@ -383,9 +384,9 @@ function programUsageLine(
   const helpOnly = tallies.filter((each) => each.used === 0 && each.helpOnly > 0);
   const unobserved = tallies.filter((each) => each.used === 0 && each.helpOnly === 0);
   const helpPart = helpOnly.length === 0 ? "" : ` Help-only: ${format(helpOnly, (row) => row.helpOnly)}.`;
-  return [
-    `${label}: ${format(used, (row) => row.used)}.${helpPart} No direct call observed: ${format(unobserved, (row) => row.used)}.`,
-  ];
+  const unobservedPart =
+    unobserved.length === 0 ? "" : ` No direct call observed: ${format(unobserved, (row) => row.used)}.`;
+  return [`${label}: ${format(used, (row) => row.used)}.${helpPart}${unobservedPart}`];
 }
 
 export function comparisonProgramUsage(

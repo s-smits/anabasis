@@ -389,7 +389,7 @@ function pairedSummary(
     }
   }
   const repeatedDiffs = [...diffs.values()].filter(({ repeated }) => repeated).map(({ diff }) => diff);
-  const singleCount = diffs.size - repeatedDiffs.length;
+  const singleDiffs = [...diffs.values()].filter(({ repeated }) => !repeated).map(({ diff }) => diff);
   const prefix = under === "reference" ? "Harness/ as last practised vs reference" : "Paired vs reference";
   const formatTally = (values: readonly number[]) => {
     const { wins, losses, ties } = testOf(values);
@@ -399,8 +399,10 @@ function pairedSummary(
     aaDiffs.length === 0
       ? ""
       : `; reference against itself on ${plural(aaDiffs.length, "repeated task")}: ${formatTally(aaDiffs)}`;
-  const excluded =
-    singleCount === 0 ? "" : ` (${plural(singleCount, "task")} with under 2 solves per arm excluded)`;
+  const provisional =
+    singleDiffs.length === 0
+      ? ""
+      : `; provisional across ${plural(singleDiffs.length, "task")} (unreplicated on at least one arm): ${formatTally(singleDiffs)}`;
   const head =
     repeatedDiffs.length === 0
       ? `${prefix}: no repeated pairs yet`
@@ -412,7 +414,7 @@ function pairedSummary(
         ? ""
         : `${prefix}: ${dirOf(entry.diff)}${entry.repeated ? "" : " (under 2 solves per arm; weak evidence)"}.${entry.items}`;
     },
-    summary: diffs.size === 0 ? "" : `${head}${excluded}${aa}.`,
+    summary: diffs.size === 0 ? "" : `${head}${provisional}${aa}.`,
   };
 }
 
@@ -567,20 +569,17 @@ export function practiceTool(bench: Bench): AgentTool {
       const under = args.under ?? "harness";
       const queued = inFlight > 0;
       inFlight += 1;
-      const immediate =
-        !queued && under !== "reference"
-          ? await snapshot(bench).catch((error: unknown) => {
-              inFlight -= 1;
-              throw asError(error);
-            })
-          : null;
+      const prior = bench.practising;
+      const freezing = under === "reference" ? null : snapshot(bench, false);
       let steerOnFinish = false;
-      const run = bench.practising
+      const run = prior
         .then(async () => {
+          const frozen = freezing === null ? null : await freezing;
           if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
           if (bench.note !== null || bench.kill.aborted) throw new Error("The session has ended.");
           const chosen = choosePracticeTasks(bench, args.tasks);
-          const ran = under === "reference" ? bench.reference : (immediate ?? (await snapshot(bench)));
+          const ran = frozen ?? bench.reference;
+          if (frozen !== null) bench.opened = frozen;
           const candidateDigest =
             under === "reference" ? (bench.opened?.harness.digest ?? null) : ran.harness.digest;
           const failed = new AbortController();
@@ -637,15 +636,20 @@ export function practiceTool(bench: Bench): AgentTool {
           steerOnFinish ? bench.steer(`Practice begun earlier failed: ${errorMessage(error)}`) : undefined,
       );
       bench.practising = tail.catch(() => undefined).then(() => undefined);
+      if (freezing !== null) await freezing;
+      const keepWorking =
+        "Continue independent work now, or end your turn with plain text (without bash sleep) to wait until its results arrive.";
+      if (queued) {
+        steerOnFinish = true;
+        return text(`Practice queued behind an in-flight batch. ${keepWorking}`);
+      }
       const seconds = request.practiceWaitSeconds ?? PRACTICE_WAIT_SECONDS;
       const cutoff = Promise.withResolvers<null>();
       const timer = setTimeout(() => cutoff.resolve(null), seconds * SECOND_MS);
       const done = await Promise.race([run, cutoff.promise]).finally(() => clearTimeout(timer));
       if (done !== null) return text(done);
       steerOnFinish = true;
-      return text(
-        `Practice is still running after ${String(seconds)} s.${queued ? " Queued behind an in-flight batch." : ""} Continue independent work now, or end your turn with plain text (without bash sleep) to wait until its results arrive.`,
-      );
+      return text(`Practice is still running after ${String(seconds)} s. ${keepWorking}`);
     },
   });
 }

@@ -620,7 +620,7 @@ async function sharded(
             const seat = await slotAmong([queueOf(linux)], live);
             if (NO_VERDICT.has(await once(seat, onLinux))) live.delete(linux);
           } catch (error) {
-            if (!(error instanceof Refusal)) throw error;
+            if (!(error instanceof Refusal) || !NO_VERDICT.has(error.code)) throw error;
             if (error.code === EXIT.noVerdict) live.delete(linux);
             say(`${error.message}; the other chunks' verdicts stand`);
           }

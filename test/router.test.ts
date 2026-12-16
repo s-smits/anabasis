@@ -584,6 +584,32 @@ describe.concurrent("which host runs a task", () => {
         expect(unread.status, unread.stderr).toBe(0);
         expect(unread.stderr).toContain("all: no verdict from zbook on 2 files");
       })(),
+      (async () => {
+        const sb = setUp("idle", 0, "Linux");
+        const hosts = JSON.stringify([
+          { name: "zbook", ssh: "fake-linux", tree: "~/anabasis", bun: "~/.bun/bin/bun", checks: 1 },
+        ]);
+        const refused = await sb.run(["test"], {
+          ANA_CHECK_HOST: "all",
+          ANA_HOSTS: hosts,
+          ANA_RUNNER_MIN_FREE_GB: "invalid",
+          EVAL_RUNNER,
+        });
+        expect([
+          refused.status,
+          calls(sb.home).some((call) => call.args?.startsWith("run test") === true),
+          linuxRan(sb),
+        ]).toEqual([2, true, []]);
+        mkdirSync(join(sb.queueOf("fake-linux"), "slot-1", String(runtimeProcess.pid)), { recursive: true });
+        const busy = await sb.run(["test"], {
+          ANA_CHECK_HOST: "all",
+          ANA_HOSTS: hosts,
+          ANA_RUNNER_QUEUE_WAIT: "0",
+          EVAL_RUNNER,
+        });
+        expect(busy.status).toBe(0);
+        expect(busy.stderr).toContain("waited 0s for a slot on fake-linux; no task started");
+      })(),
       ...[
         ["an arm holds the lock: pid 1", 0, "Linux"],
         ["idle", 2.4, "Linux"],
@@ -1267,10 +1293,11 @@ describe.concurrent("the connections to a host", () => {
   });
 
   it("retries a dropped connection before the task, and starts nothing on a host that does not answer, reads no free space, or lacks room", async () => {
-    const refusals: [string | null, Record<string, string>, number][] = [
-      ["down", {}, 3],
-      ["garbled", {}, 1],
-      [null, { ANA_RUNNER_MIN_FREE_GB: "1000000" }, 1],
+    const refusals: [string | null, Record<string, string>, number, number][] = [
+      ["down", {}, 3, 69],
+      ["garbled", {}, 1, 69],
+      [null, { ANA_RUNNER_MIN_FREE_GB: "1000000" }, 1, 69],
+      [null, { ANA_RUNNER_MIN_FREE_GB: "invalid" }, 1, 2],
     ];
     await Promise.all([
       (async () => {
@@ -1281,14 +1308,14 @@ describe.concurrent("the connections to a host", () => {
         expect(sb.connections().filter((each) => each.how === "dropped")).toHaveLength(1);
         expect(readFileSync(join(sb.slot("fake-mac", 1), "retried"), "utf8")).toBe("after a dropped push");
       })(),
-      ...refusals.map(async ([state, extra, tries]) => {
+      ...refusals.map(async ([state, extra, tries, status]) => {
         const sb = makeCase();
         const edited = join(sb.slot("fake-mac", 1), "edited");
         mkdirSync(join(edited, ".."), { recursive: true });
         writeFileSync(edited, "untouched");
         if (state !== null) writeFileSync(join(sb.hostHome("fake-mac"), state), "");
         const refused = await sb.run(["test"], { ANA_CHECK_HOST: "m1", ...extra });
-        expect(refused.status, state ?? "room").toBe(69);
+        expect(refused.status, state ?? "room").toBe(status);
         expect(sb.connections(), state ?? "room").toHaveLength(tries);
         expect(readFileSync(edited, "utf8")).toBe("untouched");
         expect(calls(sb.hostHome("fake-mac"))).toEqual([]);

@@ -118,14 +118,11 @@ export function reaches(path: string, declared: readonly string[]): boolean {
 function patchJsonPath(
   current: JsonValue,
   tokens: readonly string[],
-  value: JsonValue | undefined,
+  value: JsonValue,
   path: string,
 ): JsonValue {
   const [head, ...rest] = tokens;
-  if (head === undefined) {
-    if (value === undefined) throw new Error(`${path} missing in snapshot`);
-    return structuredClone(value);
-  }
+  if (head === undefined) return structuredClone(value);
   if (head.startsWith("[")) {
     const index = Number(head.slice(1, -1));
     if (!Array.isArray(current) || index >= current.length) {
@@ -136,13 +133,7 @@ function patchJsonPath(
   const key = head.slice(1);
   const record = asRecord(current);
   if (record === null) throw new Error(`${path} parent is not an object in current answer`);
-  if (rest.length === 0) {
-    if (value === undefined) {
-      const { [key]: _removed, ...kept } = record;
-      return kept;
-    }
-    return { ...record, [key]: structuredClone(value) };
-  }
+  if (rest.length === 0) return { ...record, [key]: structuredClone(value) };
   return { ...record, [key]: patchJsonPath(record[key] ?? null, rest, value, path) };
 }
 

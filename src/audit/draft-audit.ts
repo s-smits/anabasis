@@ -89,12 +89,10 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
   let reset = -1;
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const { kind, data } = events[i] ?? { kind: "", data: {} };
+    const lastAudit =
+      kind === "exam.drafted" ? events.slice(0, i).findLast((e) => e.kind === "referee.draft") : undefined;
     const cleanDraft =
-      kind === "exam.drafted" &&
-      !(
-        events.slice(0, i).findLast((e) => e.kind === "referee.draft")?.data.verdict === "skipped" &&
-        isString(events.slice(0, i).findLast((e) => e.kind === "referee.draft")?.data.error)
-      );
+      kind === "exam.drafted" && !(lastAudit?.data.verdict === "skipped" && isString(lastAudit.data.error));
     if (kind === "contract.frozen" || (kind === "referee.draft" && data.verdict === "sound") || cleanDraft) {
       reset = i;
       break;

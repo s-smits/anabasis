@@ -22,7 +22,6 @@ import {
   FILE_WRITERS,
   type Index,
   indexOf,
-  percent,
   practiceOf,
   type Solve,
   strings,
@@ -434,7 +433,7 @@ function aimMeasuredAndSaturation(
       }
     }
   }
-  const pct = (n: number, d: number) => (d === 0 ? "n/a" : percent(n / d));
+  const pct = (n: number, d: number) => (d === 0 ? "n/a" : `${((100 * n) / d).toFixed(1)}%`);
   const byWriter = [...saturation.byWriter]
     .toSorted(([a], [b]) => rank(a) - rank(b))
     .map(([w, { saturated: x, total }]) => `${w} ${String(x)}/${String(total)}`);

@@ -8,6 +8,7 @@ import { starterTarget } from "#src/campaign/climb.ts";
 import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
 import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
 import { type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
+import { publicView } from "#src/solver/prompt.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
@@ -345,7 +346,7 @@ export async function runSession(input: {
     reference: reference.dir,
     states: campaign.states,
     memory: campaign.memory,
-    tasks: taskSets(events).released.map((version) => ({ version, task: packageOf(version) })),
+    tasks: taskSets(events).released.map((version) => ({ version, task: publicView(packageOf(version)) })),
     contract: campaign.contract,
     resources: campaign.resources,
     ...seats.builder,

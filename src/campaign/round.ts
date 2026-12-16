@@ -13,7 +13,7 @@ import { sameJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import type { PairRequest } from "../audit/judge.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
-import { JUDGED_TASK_DOLLARS, Refused } from "./admission.ts";
+import { judgePairCost, Refused } from "./admission.ts";
 import { tasksByEpoch } from "./climb.ts";
 import { BudgetExhausted, budgetLeft } from "./opening.ts";
 import {
@@ -360,9 +360,9 @@ function capReached(
   id: string,
   cap: Cap | undefined,
   running: number,
-  reserveCap?: number,
+  unitCost?: number,
 ): boolean {
-  const unit = (reserve: number) => (reserveCap === undefined ? reserve : Math.min(reserve, reserveCap));
+  const unit = (reserve: number) => unitCost ?? reserve;
   const overCap =
     cap !== undefined && billedFor(events, id) + (running + 1) * unit(cap.reserve) > cap.dollars;
   const left = budgetLeft(events);
@@ -379,7 +379,7 @@ export function capStopped(
   return (
     (shortCount > 0 && capReached(events, id, cap, 0)) ||
     (judgingLeftCount > 0 &&
-      capReached(events, id, cap, Math.min(1, judgingLeftCount - 1), JUDGED_TASK_DOLLARS))
+      capReached(events, id, cap, Math.min(1, judgingLeftCount - 1), judgePairCost(events)))
   );
 }
 
@@ -528,7 +528,8 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   };
   const ruleLeft = (stageFixed: ComparisonSpec = fixed) => ruleAll(request, stageFixed, { going, rule });
   const openJudge = (laneSize: number) => {
-    capped ||= going() && capReached(read(log), id, cap, Math.max(0, laneSize - 1), JUDGED_TASK_DOLLARS);
+    const now = read(log);
+    capped ||= going() && capReached(now, id, cap, Math.max(0, laneSize - 1), judgePairCost(now));
     return going();
   };
   const judgeLeft = (stageFixed: ComparisonSpec = fixed) =>

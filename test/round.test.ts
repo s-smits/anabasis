@@ -2021,7 +2021,7 @@ describe("a judged comparison", () => {
           { id: "clarity", weight: 0.5, kind: "judge", criterion: "Explain each choice clearly." },
         ],
       }),
-    ).toEqual({ code: 1, judge: 1, step: 0.002, tieBreak: true });
+    ).toEqual({ code: 1, judge: 1, step: 0.05, tieBreak: true });
 
     const hist = await setup([], (_version, side) => ({
       ending: PASS,

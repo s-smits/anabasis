@@ -11,8 +11,7 @@ import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { servedByAntigravity } from "#src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, claudeLedger, servedByClaude } from "#src/agent/backends/claude.ts";
 import { backends } from "#src/agent/backends/models.ts";
-import { fairCapLengths } from "#src/audit/judge.ts";
-import { answerImages } from "#src/kernel/extract.ts";
+import { answerImages, fairCapLengths } from "#src/kernel/extract.ts";
 import { sessionMeter } from "#src/kernel/meter.ts";
 import { sha256OfFile } from "#src/meta/digest.ts";
 import {
@@ -54,7 +53,6 @@ const TIMEOUT_PER_RUBRIC_MS = 240_000;
 const UNCAPPED_CONCURRENCY = 4;
 const RETRY_BASE_MS = 1000;
 const JUDGE_SOURCE = join(import.meta.dir, "judge.ts");
-const AUDIT_JUDGE_SOURCE = join(import.meta.dir, "..", "..", "src", "audit", "judge.ts");
 const EXTRACT_SOURCE = join(import.meta.dir, "..", "..", "src", "kernel", "extract.ts");
 const ZIP_SOURCE = join(import.meta.dir, "..", "..", "src", "meta", "zip.ts");
 const SQLITE_EXTS = new Set(["db", "sqlite", "sqlite3"]);
@@ -190,7 +188,6 @@ export function judgeHashOf(jb: string): string {
   const extractor = join(jb, "eval", "judge.py");
   return hashJsonValue({
     judge: sha256OfFile(JUDGE_SOURCE),
-    auditJudge: sha256OfFile(AUDIT_JUDGE_SOURCE),
     extract: sha256OfFile(EXTRACT_SOURCE),
     zip: sha256OfFile(ZIP_SOURCE),
     ...(existsSync(extractor) ? { extractor: sha256OfFile(extractor) } : {}),

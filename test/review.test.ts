@@ -1134,6 +1134,62 @@ describe("adversarial draft audit", () => {
       "at least one conclusive verify_dir probe",
     );
     expect(crossSession.sent[0]).not.toContain("case/changes.diff");
+
+    const pass2Advisory = setup([
+      writeAnswer({ span: 15, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
+      reviewCall({
+        verdict: "defects",
+        findings: [
+          { kind: "objective-defect", task: "t-1", probe: 1, reason: "minor threshold nitpick on pass 2" },
+        ],
+        summary: "minor pass-2 objective tweak",
+      }),
+    ]);
+    const advisoryRes = await reviewDraft(
+      pass2Advisory.reader,
+      pass2Advisory.draftCase({
+        pass: 2,
+        contract: objectiveContract,
+        verify: async () => ({ kind: "pass", objective: 10 }),
+      }),
+    );
+    expect([advisoryRes.verdict, advisoryRes.findings]).toEqual(["sound", []]);
+    const loggedAdv = read(pass2Advisory.log).findLast(({ kind }) => kind === "referee.draft")?.data;
+    expect(loggedAdv?.verdict).toBe("sound");
+    expect(Array.isArray(loggedAdv?.advisory) ? loggedAdv.advisory : []).toHaveLength(1);
+
+    const pass2Vacuous = setup([
+      writeAnswer({ span: 15, members: [{ area: 3 }] }, "t-1"),
+      verifyTask("t-1"),
+      reviewCall({
+        verdict: "defects",
+        findings: [{ kind: "vacuous-pass", task: "t-1", rule: "R1", probe: 1, reason: "still vacuous" }],
+        summary: "still vacuous",
+      }),
+    ]);
+    const vacuousRes = await reviewDraft(
+      pass2Vacuous.reader,
+      pass2Vacuous.draftCase({
+        pass: 2,
+        contract: objectiveContract,
+        verify: async () => ({ kind: "pass", objective: 10 }),
+      }),
+    );
+    expect([vacuousRes.verdict, vacuousRes.findings.length]).toEqual(["defects", 1]);
+
+    const pass2Unprobed = setup([
+      reviewCall({
+        verdict: "defects",
+        findings: [{ kind: "coverage-defect", task: "t-1", reason: "unprobed coverage note" }],
+        summary: "zero-probe coverage note on pass 2",
+      }),
+    ]);
+    const unprobedRes = await reviewDraft(
+      pass2Unprobed.reader,
+      pass2Unprobed.draftCase({ pass: 2, priorTargets: ["t-1"], contract: objectiveContract }),
+    );
+    expect([unprobedRes.verdict, unprobedRes.findings.length]).toEqual(["defects", 1]);
     expect(crossSession.sent[0]).toContain("case/t-1/original-extracted/");
     expect(crossSession.sent[1]).toContain("hello");
     expect(

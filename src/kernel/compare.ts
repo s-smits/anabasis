@@ -71,7 +71,8 @@ export const TIE_TOLERANCE = 0.01;
 const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;
 export const JUDGE_STEP = 0.15;
-export const TIE_BREAK_STEP = 0.002;
+export const TIE_BREAK_STEP = 0.05;
+const LEGACY_TIE_BREAK_STEP = 0.002;
 const BOUND_TAIL = 0.05;
 
 function sumOf(values: Iterable<number>): number {
@@ -87,10 +88,11 @@ const isZeroGain = (total: number): boolean => Math.abs(total) <= ZERO_FLOOR;
 export function judgeIn(data: JsonObject): JudgeWeights | undefined {
   const { code, judge, step, tieBreak } = asRecord(asRecord(data.judge)?.weights) ?? {};
   if (!isNumber(code) || !isNumber(judge)) return undefined;
+  const resolvedStep = isNumber(step) ? step : tieBreak === true ? LEGACY_TIE_BREAK_STEP : undefined;
   return {
     code,
     judge,
-    ...keyIfDefined("step", isNumber(step) ? step : undefined),
+    ...keyIfDefined("step", resolvedStep),
     ...keyIfDefined("tieBreak", tieBreak === true ? true : undefined),
   };
 }

@@ -23,7 +23,7 @@ import { runtimeProcess } from "../src/meta/process.ts";
 import { errorMessage } from "../src/meta/runtime-values.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { JUDGED_TASK_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
+import { JUDGE_PAIR_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
 import {
   codeOf,
   FOLLOWED,
@@ -584,12 +584,17 @@ describe("a campaign", () => {
 
 describe("the judged comparison's reserve", () => {
   it("adds its judging to the test's price, so a cap the solves alone fit refuses a judged comparison", () => {
-    for (const solves of [1, 2, 3, 4]) {
+    for (const [solves, pairsPerTask] of [
+      [1, 1],
+      [2, 3],
+      [3, 3],
+      [4, 6],
+    ] as const) {
       for (const held of [6, 12, 30]) {
         const supply = { held, awaiting: 0, released: 0, faults: 0, frozen: true, billed: 1 };
         const scored = Math.min(12, held);
         const solvesPrice = 2 * scored * solves;
-        const judging = JUDGED_TASK_DOLLARS * scored * Math.max(1, solves / 2);
+        const judging = pairsPerTask * JUDGE_PAIR_PRIOR_DOLLARS * scored;
         const short = (judged: boolean, dollars: number) =>
           refusals(
             { ...supply, stop: stopRule([]) },

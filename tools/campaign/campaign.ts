@@ -422,7 +422,7 @@ export async function openCampaign(args: CampaignArgs) {
           ),
         reviewer: priceKey(reader.model),
         pair: (task: TaskPackage, asked: PairRequest, kill: AbortSignal) =>
-          judgePair({ ...reader, kill }, { log: written, task, contract, prompt, ...asked }),
+          judgePair({ ...reader, kill }, { log: written, task, contract, prompt, sandbox, ...asked }),
       };
     },
     reader: (model: Model<Api>, effort: ThinkingLevel): AuditorConfig => ({

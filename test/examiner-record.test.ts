@@ -809,13 +809,13 @@ describe("a task the reference passed every attempt on", () => {
     expect(block(told, "Passed every")["t-beaten-author"]).not.toContain("saturated");
     expect(block(told, "Passed every")["t-split"]).toContain("saturated");
     expect(told.reviews).toContain("Saturated held (2): t-sat, t-split.");
-    expect(told.reviews).toContain("High-variance held (1): t-open.");
+    expect(told.reviews).toContain("High-variance held (1): t-split.");
     expect(told.reviews).not.toContain("t-quiet");
-    log.solved("g-2", "t-quiet", "h1", [0.5, 0.5], [6, 6]);
-    log.solved("g-2", "t-quiet", "h2", [0.7, 0.7], [6, 6]);
-    log.reported("g-2", ["h1", "h2"], ["t-quiet"], {
+    log.solved("g-2", "t-split", "h1", [0.799, 0.799], [6, 6]);
+    log.solved("g-2", "t-split", "h2", [0.799, 0.799], [6, 6]);
+    log.reported("g-2", ["h1", "h2"], ["t-split"], {
       objective: { direction: "higher", scale: "unit" },
-      noise: { differences: [20] },
+      noise: { differences: [0] },
     });
     const afterSecond = taskHistory(log.events, [
       fixture("t-sat"),
@@ -824,7 +824,7 @@ describe("a task the reference passed every attempt on", () => {
       fixture("t-quiet"),
       fixture("t-split"),
     ]);
-    expect(afterSecond.reviews).toContain("High-variance held (1): t-open.");
+    expect(afterSecond.reviews).not.toContain("High-variance held");
 
     const concLog = logged();
     for (let i = 1; i <= 6; i += 1) {

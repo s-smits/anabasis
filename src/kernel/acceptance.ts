@@ -261,13 +261,29 @@ function rubricSensitivity(
   const pairs = baselines.flatMap((base) =>
     (acceptsByTask.get(base.taskId) ?? []).map((specialist) => ({ specialist, base })),
   );
-  const faults = pairs.flatMap(({ specialist, base }) => {
-    const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
-    return when(
-      objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE,
-      `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: calibrate objective/scores so specialist work clearly beats baseline work.`,
-    );
-  });
+  const faults = [
+    ...pairs.flatMap(({ specialist, base }) => {
+      const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
+      return when(
+        objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE,
+        `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: calibrate objective/scores so specialist work clearly beats baseline work.`,
+      );
+    }),
+    ...(coded.scale === "unit" && coded.direction === "higher"
+      ? [...Map.groupBy(baselines, ({ taskId }) => taskId)].flatMap(([taskId, candidates]) => {
+          const [first] = candidates;
+          if (first === undefined) return [];
+          const ok = candidates.some((run) => {
+            const val = objectiveOf(firstVerdict(run));
+            return val !== null && val > 0.05 && val < 0.95;
+          });
+          return when(
+            !ok,
+            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored outside the (0.05, 0.95) interior (${String(objectiveOf(firstVerdict(first)))}); supply a partial-credit baseline scoring between 0.05 and 0.95 and replace tight cutoffs with smooth linear spans.`,
+          );
+        })
+      : []),
+  ];
   const items = coded.items ?? [];
   if (items.length === 0 || accepted.length === 0) return { faults, notes: [] };
   const unprobed = pairs.length === 0 && !verdicts.some(({ kind }) => kind === "pass");

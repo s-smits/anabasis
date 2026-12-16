@@ -188,7 +188,7 @@ const DRAFT_COMMON = {
     {
       minItems: 1,
       description:
-        "Pass/fail validity rules only (each rule needs >= 1 check; put ranking or optimisation goals in `objective` instead of `rules`).",
+        "Pass/fail validity rules only (put ranking or optimisation goals in `objective` instead of `rules`).",
     },
   ),
   answer_format: Type.Optional(
@@ -208,7 +208,7 @@ const DRAFT_COMMON = {
   baseline_controls: Type.Optional(
     Type.Array(Type.Object(CONTROL), {
       description:
-        "One valid naive or partial answer per example task (0..N-1, required on every quantitative objective) passing checks below accept_controls.",
+        "At least one valid naive or partial answer (required on every quantitative objective) passing checks below accept_controls.",
     }),
   ),
   reject_controls: Type.Array(
@@ -247,7 +247,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Workspace & Contract
 - ${TASK}
 - Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<relative path>"}\`). Solvers work in \`./\` and call \`submit\`; keep \`rules\` open across the domain's native deliverable formats (multi-sheet \`.xlsx\` workbooks, \`.sqlite\`, \`.ipynb\`, \`.csv\`, figures, and \`.docx\`/\`.pdf\`/\`.md\` documents) rather than narrowing the frozen contract to CSV-only or one fixed filename template.
-- Reserve binary \`checks\` and \`code\` rubric items for **computable truth** while the Judge reads extracted sheets, documents, \`view_image\` figures, and \`hidden\` references. Never regex-grade prose (\`report.md\`, headings, word counts); keep required outcomes in the public task, shared defaults in \`conventions\`, and task-specific verification facts in \`hidden\`.
+- Reserve binary \`checks\` and \`code\` rubric items for **computable truth** while the Judge reads extracted sheets, documents, figures, and \`hidden\` references. Never regex-grade prose (\`report.md\`, headings, word counts); keep required outcomes in the public task, shared defaults in \`conventions\`, and task-specific verification facts in \`hidden\`.
 - Cite standards without restating procedures. Draft a broad \`scope\` without listing planted faults or recipes. ${ISOLATION_RULE} ${FAIR}`,
     `## Validity vs. Smooth Objective
 - Comparisons score held-out tasks afresh: validity first, then deterministic objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives); any accompanying judged criterion resolves remaining ties, and qualitative-only objectives use the Judge directly.
@@ -257,11 +257,11 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`) defining \`CHECKS\`/\`def check(check_id, request, runtime)\` (\`bool\` or \`{"pass": bool, "detail": str}\`) and \`SCORES\`/\`def score(item_id, request, runtime)\` in \`[0, 1]\` (or \`def objective(request, runtime)\` for scalar); TypeScript (\`checks\`, \`scores\` / \`objective\`) remains supported.
-- Write one general interpreter over per-task \`request["hidden"]\` targets rather than hardcoding one narrow global intersection schema: let each task's \`hidden\` specify its own deliverable paths, worksheet/table names, key-aligned row filters, physical or mathematical invariants, and expected quantities across every computable workflow stage. Vary deliverable filenames, sheet/table names, or key-row anchors across families so another task's files fail \`checks\`, and score numeric targets continuously with wide clipped-affine spans (\`max(0.0, 1.0 - abs(x - target) / max(abs(target) * span, floor))\`, e.g. \`span = 0.50\`, never tight binary tolerance cliffs) so naive \`baseline_controls\` land smoothly inside \`(0.05, 0.95)\`.
+- Write one general interpreter over per-task \`request["hidden"]\` targets rather than hardcoding one narrow global intersection schema: let each task's \`hidden\` specify its own deliverable paths, worksheet/table names, key-aligned row filters, physical or mathematical invariants, and expected quantities across every computable workflow stage. Vary deliverable filenames, sheet/table names, or key-row anchors across families so another task's files fail \`checks\`. Score binding discrete decisions explicitly and scale continuous errors smoothly by domain consequence (never tight binary tolerance cliffs) so partial-credit \`baseline_controls\` land strictly inside \`(0.05, 0.95)\` on \`[0, 1]\` rubrics.
 - Resolve deliverables at \`deliverables/<path>\` inside read-only \`request["dir"]\` and install OSS engines or simulators into relocatable \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Each check runs independently (including on empty or missing-file workspaces) and must guard missing files to return \`{"pass": False, "detail": ...}\` cleanly rather than raising.`,
     `## Examples, Controls & Acceptance
-- Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, one valid lower-scoring \`baseline_controls\` entry per example (indices \`0..N-1\`, scoring between \`0.05\` and \`0.95\` on \`[0, 1]\` rubrics) whenever a quantitative objective is declared, and >= 1 \`reject_controls\` entry per check.
-- \`draft_exam\` verifies determinism, check/objective/tool coverage, empty-workspace rejection, whole-file omission, duplicate-basename, task-swap, and hidden-swap probes, smooth baseline separation, and \`baseStarter\` headroom calibration before Draft Auditor review.`,
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, at least one valid lower-scoring \`baseline_controls\` entry (scoring between \`0.05\` and \`0.95\` on \`[0, 1]\` rubrics) whenever a quantitative objective is declared, and >= 1 \`reject_controls\` entry per check.
+- \`draft_exam\` verifies determinism, check/objective/tool coverage, empty-workspace rejection, whole-file omission, duplicate-basename, task-swap, and hidden-swap probes, and smooth baseline separation before Draft Auditor review.`,
   ].join("\n\n");
 
 const NAMING = [
@@ -292,18 +292,10 @@ function unnamed(schema: JsonValue | undefined, answer: JsonValue, path: string)
 
 function baselineControlFaults(draft: Draft): string[] {
   if (codeObjective(draft.objective) === undefined) return [];
-  const entries = draft.baseline ?? [];
-  if (entries.length === 0) {
-    return [
-      "the draft declares a quantitative objective and supplies no baseline_controls entry: supply one valid naive or partial answer per example task (0 to N-1) that passes checks and scores below accept_controls",
-    ];
-  }
-  const covered = new Set(entries.map(({ task }) => task));
-  const missing = draft.tasks.flatMap((_, index) => (covered.has(index) ? [] : [String(index)]));
-  return missing.length === 0
+  return (draft.baseline ?? []).length > 0
     ? []
     : [
-        `every example task needs a valid baseline_controls entry when a quantitative objective is declared (missing example ${missing.join(", ")})`,
+        "the draft declares a quantitative objective and supplies no baseline_controls entry: supply at least one valid naive or partial answer that passes checks and scores below accept_controls",
       ];
 }
 
@@ -447,11 +439,6 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
         ]
       : []),
     ...(again === undefined ? [] : [`${again} is named twice: an id names one rule or one check`]),
-    ...draft.rules.flatMap(({ id }) =>
-      draft.checks.some((check) => checkRuleIds(check).includes(id))
-        ? []
-        : [`rule ${id} has 0 checks, and each rule needs at least one`],
-    ),
     ...draft.checks.flatMap((check) =>
       checkRuleIds(check).flatMap((rule) =>
         ruleIds.includes(rule)

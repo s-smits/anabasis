@@ -190,6 +190,7 @@ const IMAGE_EXT = {
   "image/jpeg": "jpg",
   "image/webp": "webp",
   "image/gif": "gif",
+  "image/bmp": "bmp",
 } as const;
 
 function joinedText(value: unknown): string {
@@ -210,8 +211,8 @@ function notebookImages(filePath: string, text: string): { readonly path: string
   });
   return outputs.flatMap(({ i, j, data }) =>
     Object.entries(IMAGE_EXT).flatMap(([mime, ext]) => {
-      const raw = joinedText(data?.[mime]).trim();
-      return raw === ""
+      const raw = joinedText(data?.[mime]).replaceAll(/\s+/gu, "");
+      return raw === "" || raw.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(raw)
         ? []
         : [
             {
@@ -271,4 +272,15 @@ export function headOf(extracted: Pick<Extracted, "path" | "kind" | "fault">): s
     `${extracted.path} (${extracted.kind})`,
     ...(extracted.fault === null ? [] : ["Extraction incomplete."]),
   ];
+}
+
+export function fairCapLengths(sizes: readonly number[], budget: number): number {
+  let left = Math.max(0, budget);
+  const sorted = [...sizes].toSorted((a, b) => a - b);
+  for (const [index, size] of sorted.entries()) {
+    const share = Math.floor(left / (sorted.length - index));
+    if (size > share) return share;
+    left -= size;
+  }
+  return budget;
 }

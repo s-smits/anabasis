@@ -6,6 +6,7 @@ import {
   pairSwapStatus,
   remainingCodeHeadroom,
   scoresIn,
+  spreadApart,
   unsolved,
 } from "../kernel/compare.ts";
 import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
@@ -47,6 +48,7 @@ interface TaskSolveStats {
   readonly measures: readonly number[];
   readonly itemMeans: Readonly<Record<string, number>>;
   readonly saturated: boolean;
+  readonly spread: boolean;
 }
 export interface HistoryView {
   readonly latestComparison: string | null;
@@ -70,9 +72,15 @@ const [PAIR, FINDING, DRAFT, HOLISTIC, UNK] = [
   "holistic",
   "unknown",
 ] as const;
-const [REASON_BYTES, HIGH_VARIANCE_MARGIN] = [600, 100] as const;
+const REASON_BYTES = 600;
 const SCORE_FAULT = /^score ([a-z][a-z0-9-]*) /u;
-const EMPTY_ANSWERED: TaskSolveStats = { turns: [], measures: [], itemMeans: {}, saturated: false };
+const EMPTY_ANSWERED: TaskSolveStats = {
+  turns: [],
+  measures: [],
+  itemMeans: {},
+  saturated: false,
+  spread: false,
+};
 const BLOCKS = {
   "reference-none": "Failed every attempt (reference)",
   "reference-partial": "Passed some attempts (reference)",
@@ -512,6 +520,7 @@ function buildContext(events: readonly LogEvent[]) {
         itemMeans: meanByItem(valid.flatMap((s) => Object.entries(scoresOf(verdicts.get(s)?.checker) ?? {}))),
         saturated:
           pair.objective !== undefined && isReferenceSaturated(pair, pool.bests.get(pair.task) ?? null, side),
+        spread: spreadApart(pair, side),
       });
     }
   }
@@ -637,21 +646,9 @@ function supplyHealthLines(
       ([w, { saturated, total, meanHeadroom, headroomCount }]) =>
         `${w} ${ratio(saturated, total)}${meanHeadroom === null ? "" : ` (headroom ${measured(meanHeadroom)}, ${ratio(headroomCount, total)})`}`,
     );
-  const latestMargin = new Map<string, number>();
-  if (reference !== null) {
-    for (const { data } of refReports) {
-      const margins = scoresIn(data.noise);
-      for (const [at, v] of strings(data.versions).entries()) {
-        if (margins[at] !== undefined) latestMargin.set(v, Math.abs(margins[at]));
-      }
-    }
-  }
-  const highVariance = [...latestMargin].flatMap(([v, margin]) => {
-    const id = heldIdByVersion.get(v);
-    return id !== undefined && pool.outcomes.get(v) === "reference-all" && margin >= HIGH_VARIANCE_MARGIN
-      ? [id]
-      : [];
-  });
+  const highVariance = [...heldIdByVersion].flatMap(([v, id]) =>
+    pool.outcomes.get(v) === "reference-all" && ctx.answered.get(v)?.spread === true ? [id] : [],
+  );
   const conc = familyConcentration(heldFamilies);
   return keep([
     byWriter.length > 0 && `First-compare saturation: ${byWriter.join(", ")}.`,

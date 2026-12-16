@@ -25,13 +25,7 @@ import { conditionId } from "../src/kernel/condition.ts";
 import { objectiveLine } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { countedSolves, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
-import {
-  HOST_TOOLS_FILE,
-  pinnedEngines,
-  readBrief,
-  verifierToolsDigest,
-  type VerifyResult,
-} from "../src/kernel/verify.ts";
+import { HOST_TOOLS_FILE, pinnedEngines, readBrief, verifierToolsDigest } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { sha256OfFile } from "../src/meta/digest.ts";
 import {
@@ -45,7 +39,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asNumber, asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -280,10 +274,6 @@ describe("draft shape and session gate", () => {
       ],
       [{ ...MEASURED, baseline: [] }, "supplies no baseline_controls entry"],
       [
-        { ...MEASURED, baseline: [0, 0, 0].map((task) => ({ task, answer: { answer: "00012" } })) },
-        "missing example 1, 2",
-      ],
-      [
         {
           ...PY_HIDDEN_DRAFT,
           accept: PY_HIDDEN_DRAFT.accept.map((c, i) => (i === 0 ? { ...c, answer: { extra: 1 } } : c)),
@@ -312,6 +302,7 @@ describe("draft shape and session gate", () => {
       [mixedDraft, "first-party judging reviewer", "code-only"],
     ];
     for (const [bad, needle, lane] of badCases) expect(draftFaults(bad, lane).join("\n")).toContain(needle);
+    expect(draftFaults({ ...MEASURED, baseline: [{ task: 0, answer: { answer: "00012" } }] })).toEqual([]);
 
     const settings: JsonObject = { channel: 0, clk_div_q8: 1000 };
     const pwmAs = (pwm: JsonObject): JsonObject => ({
@@ -740,7 +731,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       3,
       [
         [1, 0, [], false],
-        [2, 2, ["ex-001"], true],
+        [2, 2, ["ex-001", "ex-002"], true],
       ],
       true,
     ]);
@@ -811,7 +802,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       recoverySeen[0]?.[0]?.[0]?.includes("missing stage"),
       recoverySeen[0]?.[1],
       frozenChecker(read(campaignLog(limited))) !== null,
-    ]).toEqual([false, "stands", 0, true, [], true]);
+    ]).toEqual([false, "stands", 0, true, ["ex-001"], true]);
 
     const crashRecover = `${STEM}-audit-crash`;
     await expect(runAudited(crashRecover, "d-1", "1", putting(SOUND), () => skipped(LIMIT))).rejects.toThrow(
@@ -923,48 +914,12 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect([await tryFreeze(flat.target), frozenChecker(read(flat.tLog))]).toEqual([1, null]);
   });
 
-  it("gates saturated code objectives via cached baseStarter headroom calibration before Draft Audit", async () => {
-    const unitDraft: Draft = {
-      ...SOUND,
-      objective: { quantity: "score", direction: "higher", scale: "unit", items: [{ id: "acc", weight: 1 }] },
-      tasks: [0, 1, 2, 3].map((i) => ({
-        family: `fam-${String(i % 3)}`,
-        publicInput: { base: i + 2 },
-        hidden: { expected: (i + 2) * 6 },
-      })),
-      accept: [0, 1, 2, 3].map((i) => ({ task: i, answer: { answer: String((i + 2) * 6) } })),
-      baseline: [0, 1, 2, 3].map((i) => ({ task: i, answer: { answer: `00${String((i + 2) * 6)}` } })),
-      evaluator: [
-        'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
-        'export const scores = { acc: (req) => (req.artifact.answer.startsWith("00") ? 0.5 : req.artifact.answer === String(req.hidden.expected) ? 0.99 : 0.7) };',
-      ].join("\n"),
-    };
-    const softer: Draft = { ...unitDraft, evaluator: unitDraft.evaluator.replace("0.7)", "0.72)") };
-    const passRow = (taskId: string, score: number, exp?: number) => ({
-      taskId,
-      outcome: "pass" as const,
-      verdict: { kind: "pass" as const, objective: score, scores: { acc: score } } satisfies VerifyResult,
-      ...(exp === undefined ? {} : { answer: { answer: `0${String(exp)}` } }),
-    });
-    const badRow = (taskId: string) => ({
-      taskId,
-      outcome: "fail" as const,
-      verdict: null,
-      answer: { wrong: 1 },
-    });
-    const faultyRow = (taskId: string, reason: string, exp?: number) => ({
-      taskId,
-      outcome: "non-result" as const,
-      verdict: { kind: "faulty" as const, check: "check-product", reason },
-      ...(exp === undefined ? {} : { answer: { answer: `0${String(exp)}` } }),
-    });
-
-    const satName = `${STEM}-headroom-all`;
-    opened(satName, false, REVIEWER);
-    let [calCalls, auditCalls] = [0, 0];
-    const pickedFamilies: string[][] = [];
+  it("aborts draft evaluation cleanly before audit and preserves draft-example eligibility without live calibration", async () => {
+    const abortName = `${STEM}-abort-no-cal`;
+    opened(abortName, false, REVIEWER);
+    let auditCalls = 0;
     await runDraft({
-      name: satName,
+      name: abortName,
       id: "d-1",
       examiner: { model: SOLVER, effort: "high" },
       reviewer: REVIEWER,
@@ -973,214 +928,19 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         return SOUND_AUDIT;
       },
       session: async ({ reading }) => {
-        const f = [
-          (await reading(unitDraft, undefined, AbortSignal.abort())).faults[0],
-          (await reading(unitDraft, undefined)).faults[0],
-          (await reading(unitDraft, undefined)).faults[0],
-          (await reading(unitDraft, undefined)).faults[0],
-        ];
-        expect([
-          f[0]?.includes("aborted"),
-          f[1]?.includes("check check-product threw"),
-          f[2]?.includes("Fewer than 2 baseStarter"),
-          f[3]?.includes("3/3 calibrated draft tasks"),
-          auditCalls,
-        ]).toEqual([true, true, true, true, 0]);
-        expect([(await reading(softer, undefined)).faults, calCalls, auditCalls]).toEqual([[], 3, 1]);
-        const withAssertion = (d: Draft, assertion: string): Draft => ({
-          ...d,
-          checks: d.checks.map((c) => ({ ...c, assertion })),
-        });
-        const inv = await reading(withAssertion(softer, "exact base*6"), undefined);
-        expect([inv.faults, inv.notes.some((n) => n.includes("2/3 open")), calCalls]).toEqual([[], true, 4]);
-        const accept90: Draft = {
-          ...withAssertion(softer, "beats 0.90"),
-          evaluator: [
-            'export const checks = { "check-product": (req) => req.artifact.answer === undefined || Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
-            'export const scores = { acc: (req) => (req.artifact.answer?.startsWith("00") ? 0.5 : req.artifact.answer === String(req.hidden.expected) ? 0.9 : 0.95) };',
-          ].join("\n"),
-        };
-        const mono = await reading(accept90, undefined);
-        const cached = await reading(
-          { ...accept90, evaluator: `${accept90.evaluator}\nconst _r = 1;` },
-          undefined,
-        );
-        expect([
-          mono.faults[0]?.includes("2/3 calibrated draft tasks"),
-          mono.faults[0]?.includes("failed validity (fail)"),
-          cached.faults[0]?.includes("failed validity (fail)"),
-          calCalls,
-        ]).toEqual([true, true, true, 5]);
-        const faultyDraft: Draft = {
-          ...withAssertion(softer, "no-throw check"),
-          evaluator: [
-            'export const checks = { "check-product": (req) => { if (req.artifact.answer.startsWith("0") && !req.artifact.answer.startsWith("00")) throw new Error("leading zero"); return Number(req.artifact.answer) === req.publicTask.publicInput.base * 6; } };',
-            'export const scores = { acc: (req) => (req.artifact.answer.startsWith("00") ? 0.5 : req.artifact.answer === String(req.hidden.expected) ? 0.99 : 0.72) };',
-          ].join("\n"),
-        };
-        const threw = await reading(faultyDraft, undefined);
-        const fixed = await reading({ ...faultyDraft, evaluator: softer.evaluator }, undefined);
-        expect([
-          threw.faults[0]?.includes("check check-product threw"),
-          fixed.faults,
-          fixed.notes.some((n) => n.includes("3/3 open")),
-          calCalls,
-        ]).toEqual([true, [], true, 6]);
-        return { ended: "stands", puts: 10, held: [], refused: [] };
-      },
-      calibrate: async ({ tasks }) => {
-        calCalls += 1;
-        pickedFamilies.push(tasks.map(({ family }) => family));
-        const [a = "ex-001", b = "ex-002", c = "ex-003"] = tasks.map((t) => t.taskId);
-        const exp = (i: number) => asNumber(asRecord(tasks[i]?.hidden)?.expected) ?? 0;
-        if (calCalls === 1) return tasks.map(({ taskId }) => faultyRow(taskId, "boom"));
-        if (calCalls === 2)
-          return tasks.map(({ taskId }) => ({ taskId, outcome: "non-result" as const, verdict: null }));
-        if (calCalls === 3) return tasks.map((t, i) => passRow(t.taskId, 0.99, exp(i)));
-        if (calCalls === 4) return [passRow(a, 0.72), badRow(b), passRow(c, 0.98)];
-        if (calCalls === 5) return [passRow(a, 0.95, exp(0)), passRow(b, 0.92, exp(1)), badRow(c)];
-        return tasks.map((t, i) => faultyRow(t.taskId, "leading zero", exp(i)));
+        const aborted = await reading(MEASURED, undefined, AbortSignal.abort());
+        expect([aborted.faults[0]?.includes("aborted"), auditCalls]).toEqual([true, 0]);
+        const clean = await reading(MEASURED, undefined);
+        expect([clean.faults, auditCalls]).toEqual([[], 1]);
+        return { ended: "stands", puts: 2, held: [], refused: [] };
       },
     });
-    expect(pickedFamilies[0]).toEqual(["fam-0", "fam-1", "fam-2"]);
-
-    const mixedName = `${STEM}-headroom-mixed`;
-    opened(mixedName, false, REVIEWER);
-    const mixedDraft: Draft = {
-      ...unitDraft,
-      objective: {
-        quantity: "score and defensibility",
-        direction: "higher",
-        scale: "unit",
-        items: [
-          { id: "acc", weight: 1, kind: "code" },
-          {
-            id: "defensibility",
-            weight: 1,
-            kind: "judge",
-            criterion: "Which solution better documents assumptions, diagnostics, and traceable derivations?",
-          },
-        ],
-      },
-    };
-    let [mixedCal, mixedAudit] = [0, 0];
-    const auditNotesSeen: string[][] = [];
-    await runDraft({
-      name: mixedName,
-      id: "d-1",
-      examiner: { model: SOLVER, effort: "high" },
-      reviewer: REVIEWER,
-      audit: async (_reader, input) => {
-        mixedAudit += 1;
-        auditNotesSeen.push([...input.notes]);
-        if (mixedAudit === 2) {
-          return {
-            verdict: "defects",
-            findings: [
-              {
-                kind: "coverage-defect",
-                task: "ex-001",
-                reason: "judged criterion misses sensitivity checks",
-              },
-            ],
-            summary: "coverage gap",
-            probes: [],
-          };
-        }
-        return SOUND_AUDIT;
-      },
-      session: async ({ reading }) => {
-        const faulted = await reading(mixedDraft, undefined);
-        const undec = await reading(mixedDraft, undefined);
-        const satPass = await reading(mixedDraft, undefined);
-        const satCached = await reading(
-          { ...mixedDraft, evaluator: `${mixedDraft.evaluator}\nconst _same = 1;` },
-          undefined,
-        );
-        const twoOfThree = await reading(
-          {
-            ...mixedDraft,
-            checks: mixedDraft.checks.map((c) => ({ ...c, assertion: "mixed-2-of-3" })),
-          },
-          undefined,
-        );
-        const oneOfTwo = await reading(
-          {
-            ...mixedDraft,
-            checks: mixedDraft.checks.map((c) => ({ ...c, assertion: "mixed-1-of-2" })),
-          },
-          undefined,
-        );
-        const pureJudge = await reading(
-          {
-            ...mixedDraft,
-            baseline: [],
-            objective: {
-              quantity: "defensibility",
-              direction: "higher",
-              scale: "unit",
-              items: [
-                {
-                  id: "defensibility",
-                  weight: 1,
-                  kind: "judge",
-                  criterion:
-                    "Which solution better documents assumptions, diagnostics, and traceable derivations?",
-                },
-              ],
-            },
-            evaluator:
-              'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
-          },
-          undefined,
-        );
-        expect([
-          faulted.faults[0]?.includes("check check-product threw"),
-          undec.faults[0]?.includes("Fewer than 2 baseStarter"),
-          satPass.faults,
-          satPass.notes.some((n) => n.includes("3/3 calibrated tasks saturated on code")),
-          satCached.faults[0]?.includes("coverage-defect"),
-          satCached.notes.some((n) => n.includes("3/3 calibrated tasks saturated on code")),
-          auditNotesSeen[0]?.some((n) => n.includes("3/3 calibrated tasks saturated on code")),
-          auditNotesSeen[1]?.some((n) => n.includes("3/3 calibrated tasks saturated on code")),
-          twoOfThree.faults,
-          twoOfThree.notes.some((n) => n.includes("2/3 calibrated tasks saturated on code")),
-          oneOfTwo.faults,
-          oneOfTwo.notes.some((n) => n.includes("1/2 open")),
-          pureJudge.faults,
-          mixedCal,
-          mixedAudit,
-        ]).toEqual([true, true, [], true, true, true, true, true, [], true, [], true, [], 5, 5]);
-        return { ended: "stands", puts: 7, held: [], refused: [] };
-      },
-      calibrate: async ({ tasks }) => {
-        mixedCal += 1;
-        const exp = (i: number) => asNumber(asRecord(tasks[i]?.hidden)?.expected) ?? 0;
-        const exactPass = (taskId: string, expected: number) => ({
-          taskId,
-          outcome: "pass" as const,
-          verdict: { kind: "pass" as const, objective: 0.99, scores: { acc: 0.99 } } satisfies VerifyResult,
-          answer: { answer: String(expected) },
-        });
-        if (mixedCal === 1) return tasks.map(({ taskId }) => faultyRow(taskId, "boom"));
-        if (mixedCal === 2)
-          return tasks.map(({ taskId }) => ({ taskId, outcome: "non-result" as const, verdict: null }));
-        if (mixedCal === 3) return tasks.map((t, i) => exactPass(t.taskId, exp(i)));
-        if (mixedCal === 4) {
-          const [t0, t1, t2] = tasks;
-          return [
-            exactPass(t0?.taskId ?? "ex-001", exp(0)),
-            exactPass(t1?.taskId ?? "ex-002", exp(1)),
-            passRow(t2?.taskId ?? "ex-003", 0.72, exp(2)),
-          ];
-        }
-        const [t0, t1, t2] = tasks;
-        return [
-          exactPass(t0?.taskId ?? "ex-001", exp(0)),
-          passRow(t1?.taskId ?? "ex-002", 0.72, exp(1)),
-          { taskId: t2?.taskId ?? "ex-003", outcome: "non-result" as const, verdict: null },
-        ];
-      },
-    });
+    const log = campaignLog(abortName);
+    const events = read(log);
+    expect(
+      events.some(
+        ({ kind, data }) => kind === "condition.recorded" && asRecord(data.condition)?.side === "calibrate",
+      ),
+    ).toBe(false);
   });
 });

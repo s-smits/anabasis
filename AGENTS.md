@@ -54,7 +54,7 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 
 1. **Facts, not targets or rituals.** Frame prompts positively; never expose numeric pass-rate targets; generalise across families (`docs/model-families.md`) via effort; treat prompt edits as reversible experiments.
 2. **Rigid OS walls, unhobbled workspaces.** Prefer atomic home files and standard coding/shell tools over wrapper tools; hide only hidden values, credentials, and other seats' files (`src/tools/command.ts`). Builder's sole content ban is naming a task, copying its text, or embedding its answer.
-3. **Close gaming structurally.** Whole-family practice splits, `check_harness`, coarse bands (`TIE_TOLERANCE`), offline sandboxed verification + pre-freeze `baseStarter` headroom gating, and blinded unanimous swapped AB/BA votes close gaming without nannies; judge length is prompted and capped (`fairCap`), unmeasured.
+3. **Close gaming structurally.** Whole-family practice splits, `check_harness`, coarse bands (`TIE_TOLERANCE`), offline sandboxed verification + pre-freeze baseline/probe acceptance and `Draft Audit`, and blinded unanimous swapped AB/BA votes close gaming without nannies; judge length is prompted and capped (`fairCap`), unmeasured.
 
 ## 3. The agents
 
@@ -85,7 +85,7 @@ One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; h
 
 ## 7. How a comparison is read
 
-Pre-registered comparisons solve both arms afresh on post-promotion epoch tasks with rank-aligned two-stage `screened` early-stop (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then code objective (`[0, 1]` items or scalar, breaking code ties via unanimous swapped `tieBreak` judge at `±1..2`) or unanimous swapped pure-judge (`±1000`; call 2 skipped on call-1 `neither`). Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields the reading beside an embedded A/A control; stalled rounds with headroom or reverts trigger `stopRule`.
+Pre-registered comparisons solve both arms afresh on post-promotion epoch tasks with rank-aligned two-stage `screened` early-stop (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then code objective (`[0, 1]` items or scalar, breaking code ties via unanimous swapped `tieBreak` judge at `±TIE_BREAK_STEP` = `±50` max) or unanimous swapped pure-judge (`±1000`; call 2 skipped on call-1 `neither`). Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields the reading beside an embedded A/A control; stalled rounds with headroom or reverts trigger `stopRule`.
 
 ## 8. Rules
 

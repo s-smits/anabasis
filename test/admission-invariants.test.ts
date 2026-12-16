@@ -149,25 +149,25 @@ describe("admission invariants", () => {
     expect(exactNotes.some((n) => n.includes("only as retained tasks"))).toBe(false);
     expect(exactNotes.some((n) => n.includes("continuing past the patience stop rule"))).toBe(false);
 
-    const shortJudgedNotes = admitComparison(baseLog, {
-      id: "g-short",
-      wanted: { ...WANTED, judged: true, builds: true, cap: { dollars: 1, reserve: 1 } },
-      seats: "paid",
-      own: () => {},
-    });
-    expect(shortJudgedNotes.some((n) => n.includes("0 solves guaranteed beside ~$9.00 for judging"))).toBe(
-      true,
-    );
-    const tieBreakJudgedNotes = admitComparison(baseLog, {
-      id: "g-short-tb",
-      wanted: { ...WANTED, judged: "tie-break", builds: true, cap: { dollars: 1, reserve: 1 } },
-      seats: "paid",
-      own: () => {},
-    });
-    expect(tieBreakJudgedNotes.some((n) => n.includes("0 solves guaranteed beside ~$6.75 for judging"))).toBe(
-      true,
-    );
-    expect(shortJudgedNotes.some((n) => n.includes("no task is released"))).toBe(true);
+    const observedPairLog = writeLog("comp-obs-pair", [
+      ...baseEvents,
+      ev("referee.pair", { comparison: "g-0", solve: "s-1", old: "s-2", judge: 1, billed: 1.2 }),
+      ev("referee.pair", { comparison: "g-0", solve: "s-3", old: "s-4", judge: null, billed: 0 }),
+    ]);
+    for (const [logPath, id, judged, needle] of [
+      [baseLog, "g-short", true, "0 solves guaranteed beside ~$4.50 for judging"],
+      [baseLog, "g-short-tb", "tie-break", "0 solves guaranteed beside ~$4.50 for judging"],
+      [observedPairLog, "g-short-obs", "tie-break", "0 solves guaranteed beside ~$7.20 for judging"],
+    ] as const) {
+      const notes = admitComparison(logPath, {
+        id,
+        wanted: { ...WANTED, judged, builds: true, cap: { dollars: 1, reserve: 1 } },
+        seats: "paid",
+        own: () => {},
+      });
+      expect(notes.some((n) => n.includes(needle))).toBe(true);
+      expect(notes.some((n) => n.includes("no task is released"))).toBe(true);
+    }
 
     const oneShortNotes = admitComparison(baseLog, {
       id: "g-11",

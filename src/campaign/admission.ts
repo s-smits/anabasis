@@ -19,6 +19,7 @@ export interface Supply {
   readonly faults: number | null;
   readonly frozen: boolean;
   readonly billed: number | null;
+  readonly pairCost?: number | undefined;
   readonly stop: ReturnType<typeof stopRule>;
 }
 
@@ -32,8 +33,20 @@ export interface CompareRequest {
   readonly judged?: boolean | "tie-break";
 }
 
-export const JUDGED_TASK_DOLLARS = 1.5;
-const TIE_BREAK_JUDGE_SHARE = 0.75;
+export const JUDGE_PAIR_PRIOR_DOLLARS = 0.75;
+
+function maxJudgePairsPerTask(solves: number): number {
+  return solves + (solves % 2 === 0 ? solves / 2 : 0);
+}
+
+export function judgePairCost(events: readonly LogEvent[]): number {
+  const bills = eventsOf(events, "referee.pair").flatMap(({ event: { data } }) =>
+    isNumber(data.billed) && data.billed > 0 && isNumber(data.judge) ? [data.billed] : [],
+  );
+  return bills.length === 0
+    ? JUDGE_PAIR_PRIOR_DOLLARS
+    : bills.reduce((sum, bill) => sum + bill, 0) / bills.length;
+}
 
 type CompareLimits = Pick<CompareRequest, "target" | "level" | "solves" | "cap" | "pastStop" | "judged">;
 
@@ -77,6 +90,7 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
     billed: billedRate(ended(countedSolves(events))),
+    pairCost: judgePairCost(events),
     stop: stopRule(events),
   };
 }
@@ -108,8 +122,9 @@ export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop
 function sizeOf(supply: Supply, wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged">) {
   const scored = Math.min(wanted.target, supply.held);
   const floor = comparisonFloor(wanted.level);
-  const judgeShare = wanted.judged === true ? 1 : wanted.judged === "tie-break" ? TIE_BREAK_JUDGE_SHARE : 0;
-  const judging = judgeShare * JUDGED_TASK_DOLLARS * scored * Math.max(1, wanted.solves / 2);
+  const pairs =
+    wanted.judged === true || wanted.judged === "tie-break" ? maxJudgePairsPerTask(wanted.solves) : 0;
+  const judging = pairs * (supply.pairCost ?? JUDGE_PAIR_PRIOR_DOLLARS) * scored;
   return { scored, floor, test: 2 * scored * wanted.solves, judging };
 }
 

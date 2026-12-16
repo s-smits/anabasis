@@ -228,7 +228,7 @@ describe("referee.pair extract telemetry", () => {
       },
     );
     const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(pair?.extracts).toEqual({ files: 3, empty: 1, faults: 1, truncated: 1 });
+    expect(pair?.extracts).toEqual({ files: 3, empty: 0, faults: 1, truncated: 1 });
     expect(pair?.effort).toBe("low");
     expect(pair?.model).toBe(priceKey(faux.getModel()));
     expect(Number.isFinite(pair?.judge)).toBe(true);
@@ -292,15 +292,25 @@ describe("referee.pair extract telemetry", () => {
     expect(needsTieBreak(multiCodeTie)).toBe(true);
     expect(pointsOf(multiCodeTie).objective).toBeCloseTo(TIE_BREAK_STEP * 1000, 9);
     expect(decidedBy(multiCodeTie)).toBe("judge");
-    const smallestCodeWin: Paired = {
-      task: "t-smallest-code",
+    const smallCodeNoise: Paired = {
+      task: "t-small-code-noise",
       old: [true, true],
       fresh: [true, true],
-      objective: { direction: "higher", scale: "unit", old: [0.5, 0.5], fresh: [0.51, 0.5] },
+      objective: { direction: "higher", scale: "unit", old: [0.5, 0.5], fresh: [0.52, 0.52] },
       judged: { weights, votes: [] },
     };
+    const clearCodeWin: Paired = {
+      task: "t-clear-code-win",
+      old: [true, true],
+      fresh: [true, true],
+      objective: { direction: "higher", scale: "unit", old: [0.5, 0.5], fresh: [0.56, 0.56] },
+      judged: { weights, votes: [] },
+    };
+    expect(Math.abs(pointsOf(multiCodeTie).objective)).toBeGreaterThan(
+      Math.abs(pointsOf(smallCodeNoise).objective),
+    );
     expect(Math.abs(pointsOf(multiCodeTie).objective)).toBeLessThan(
-      Math.abs(pointsOf(smallestCodeWin).objective),
+      Math.abs(pointsOf(clearCodeWin).objective),
     );
 
     const floatResidueTie: Paired = {
@@ -346,13 +356,13 @@ describe("referee.pair extract telemetry", () => {
       judged: { weights, votes: [{ fresh: 0, old: 0, judge: -1, holistic: -1 }] },
     };
     expect(needsTieBreak(fourSolveSingleValid)).toBe(true);
-    expect(differenceOf(fourSolveSingleValid)).toBe(1);
-    expect(differenceOf(fourSolveFlipped)).toBe(-1);
+    expect(differenceOf(fourSolveSingleValid)).toBe(3);
+    expect(differenceOf(fourSolveFlipped)).toBe(-3);
     expect(decidedBy(fourSolveSingleValid)).toBe("judge");
 
     const cancelRows: readonly [readonly [number, number], boolean, number][] = [
-      [[0.5, 0.5], true, 2],
-      [[0.5001, 0.5001], true, 2],
+      [[0.5, 0.5], true, 50],
+      [[0.5001, 0.5001], true, 50],
       [[0.501, 0.501], false, 1],
       [[0.502, 0.502], false, 2],
       [[0.503, 0.503], false, 3],
@@ -604,7 +614,7 @@ describe("referee.pair extract telemetry", () => {
     const residual = tbPair([true, true], [true, true], [0.3, 0.7001], [0.5, 0.5], [vote(1, 1)]);
     expect([needsTieBreak(residual), differenceOf(residual), decidedBy(residual)]).toEqual([
       true,
-      2,
+      50,
       "judge",
     ]);
     const regressed = tbPair([true], [true], [0.7], [1], []);

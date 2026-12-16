@@ -20,7 +20,7 @@ import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { openCampaign, PACK_OPTIONS, packNamed } from "../campaign/campaign.ts";
-import { packControls, toolOnPath, unitBaselineInteriorFaults } from "../campaign/exam.ts";
+import { packControls, toolOnPath } from "../campaign/exam.ts";
 import { assertKnownReviewer, type Campaign } from "../campaign/round.ts";
 
 const OPTIONS = {
@@ -208,9 +208,7 @@ export async function runAccept(campaign: Campaign, opts: AcceptOpts): Promise<n
   if (strictFreeze && checkerDigest(afterChecker) !== before) {
     throw new Error("--freeze refused: exam instrument changed during checker read");
   }
-  const interior = opts.freeze === true ? unitBaselineInteriorFaults(contract, tasks, reading.runs) : [];
-  const checked = interior.length === 0 ? reading : { ...reading, faults: [...reading.faults, ...interior] };
-  const { faults, frozen } = keepReading(log, openedChecker, checked, {
+  const { faults, frozen } = keepReading(log, openedChecker, reading, {
     admitted,
     authored: opts.authored === true,
     judge: opts.judge === true,

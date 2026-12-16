@@ -65,7 +65,7 @@ function filing(): (path: string, bytes: Buffer) => AnswerFile {
   };
 }
 
-function safePaths(paths: readonly string[]): boolean {
+export function safePaths(paths: readonly string[]): boolean {
   return (
     new Set(paths).size === paths.length &&
     paths.every(

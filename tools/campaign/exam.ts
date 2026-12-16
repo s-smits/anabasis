@@ -2,13 +2,7 @@ import { refuseNamingHome } from "#src/builder/store.ts";
 import { checkRuleIds, type Draft, draftOf, isPythonEvaluator } from "#src/examiner/draft.ts";
 import { type Control, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
 import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
-import {
-  codeObjective,
-  type Contract,
-  contractHash,
-  type Objective,
-  objectiveLine,
-} from "#src/kernel/contract.ts";
+import { type Contract, contractHash, type Objective, objectiveLine } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { TaskPackage } from "#src/kernel/task.ts";
 import {
@@ -16,7 +10,6 @@ import {
   CHECK_PROGRAM_CONTRACT,
   checkProgramVersion,
   HOST_TOOLS_FILE,
-  objectiveOf,
   openVerifier,
   readBrief,
   resolveVerifierTool,
@@ -325,31 +318,6 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   return { bundle, checks };
 }
 
-export function unitBaselineInteriorFaults(
-  contract: Contract,
-  tasks: readonly Task[],
-  runs: Awaited<ReturnType<typeof readChecker>>["runs"],
-): string[] {
-  const coded = codeObjective(contract.objective);
-  if (coded?.scale !== "unit" || coded.direction !== "higher") return [];
-  const isInterior = (val: number | null | undefined): boolean =>
-    val !== null && val !== undefined && val > 0.05 && val < 0.95;
-  const baseByTask = Map.groupBy(
-    runs.filter((run) => run.baseline === true && run.verdicts[0].kind === "pass"),
-    ({ taskId }) => taskId,
-  );
-  return tasks.flatMap(({ taskId }) => {
-    const candidates = baseByTask.get(taskId) ?? [];
-    if (candidates.length === 0) return [];
-    const ok = candidates.some(({ verdicts: [first] }) => isInterior(objectiveOf(first)));
-    return ok
-      ? []
-      : [
-          `[baseline-interior:${taskId}] Baseline control for ${taskId} scored outside the (0.05, 0.95) interior (${String(objectiveOf(candidates[0]?.verdicts[0]))}); supply a partial-credit baseline scoring between 0.05 and 0.95 and replace tight cutoffs with smooth linear spans.`,
-        ];
-  });
-}
-
 export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
   try {
     const { bundle, checks } = stageExam(dir, draft, sourceHome);
@@ -384,8 +352,7 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
       afterChecks !== checker.checks || afterTools !== checker.tools
         ? ["exam instrument (contract, checks, or verifier tools) changed during checker read"]
         : [];
-    const interior = unitBaselineInteriorFaults(contract, pack.tasks, reading.runs);
-    const faults: readonly string[] = [...reading.faults, ...interior, ...drift];
+    const faults: readonly string[] = [...reading.faults, ...drift];
     return {
       faults,
       read: {

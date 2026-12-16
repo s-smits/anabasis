@@ -2,11 +2,13 @@ import { needsStarterCheck, starterIn, tasksByEpoch } from "../campaign/climb.ts
 import {
   decidedBy,
   isReferenceSaturated,
+  needsTieBreak,
   type Paired,
   pairSwapStatus,
   remainingCodeHeadroom,
   scoresIn,
   spreadApart,
+  TIE_TOLERANCE,
   unsolved,
 } from "../kernel/compare.ts";
 import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
@@ -371,7 +373,14 @@ function formatOutcomeLine(
   const med = median(pairs.flatMap((p) => answered.get(p.task)?.turns ?? []));
   const reads = pairs.flatMap((p) => remainingCodeHeadroom(p, side, pool.bests.get(p.task)) ?? []);
   const avg = mean(reads.map((r) => r.mean));
-  const headroom = mean(reads.flatMap((r) => (r.headroom === null ? [] : [r.headroom])));
+  const headrooms = reads.flatMap((r) => (r.headroom === null ? [] : [r.headroom]));
+  const headroom = mean(headrooms);
+  const hasTieBreak = pairs.some((p) => p.judged?.weights.tieBreak === true);
+  const headroomLine = hasTieBreak
+    ? headrooms.length > 0
+      ? `Ref code headroom: ${ratio(headrooms.filter((h) => h >= TIE_TOLERANCE).length, headrooms.length)} (judge eligible: ${ratio(pairs.filter(needsTieBreak).length, pairs.length)}).`
+      : `Judge eligible: ${ratio(pairs.filter(needsTieBreak).length, pairs.length)}.`
+    : isNumber(inf) && `Ref headroom: ${ratio(inf, pairs.length)}.`;
   const itemText = formatScores(
     meanByItem(pairs.flatMap((p) => Object.entries(answered.get(p.task)?.itemMeans ?? {}))),
     (id, val) => `${id}=${measured(val)}`,
@@ -391,7 +400,7 @@ function formatOutcomeLine(
     `Outcomes: ${String(b.beyond)} unsolved; validity ${String(b.validity)}, code ${String(b.code)}, judge ${String(b.judge)}; ${String(b.even)} tied, ${String(aside)} excluded.`,
     refTotal > 0 &&
       `Ref validity: ${ratio(refPassed, refTotal)} (${pct(refPassed, refTotal)}; ${ratio(refEvery, pairs.length)} all-pass).`,
-    isNumber(inf) && `Ref headroom: ${ratio(inf, pairs.length)}.`,
+    headroomLine,
     med !== null && `Ref median turns: ${measured(med)}${pace}.`,
     objParts.length > 0 && `${objParts.join("; ")}.`,
     report.data.reading === "check-defects" && "Stopped on check defects.",

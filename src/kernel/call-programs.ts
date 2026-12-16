@@ -153,9 +153,6 @@ function afterPrefixes(words: readonly Word[]): number {
   return -1;
 }
 
-const firstTarget = (words: readonly Word[], skip = "") =>
-  words.find(({ text }) => !text.startsWith("-") && text !== skip);
-
 interface SegmentResult {
   readonly programs: readonly string[];
   readonly helpOnly: readonly string[];
@@ -245,7 +242,7 @@ function segmentPrograms(all: readonly Word[]): SegmentResult | null {
       const nested = programsIn(body.text);
       return { ...nested, compound: nested.compound || nested.unattributed > 0 };
     }
-    const targetWord = firstTarget(rest);
+    const targetWord = rest.find(({ text }) => text !== "" && !text.startsWith("-"));
     const target = named(targetWord, program);
     const help = hasHelpFlag(rest);
     return seg([target], {

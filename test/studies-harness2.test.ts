@@ -503,9 +503,14 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(built.exitCode).toBe(0);
     const tree = join(provOut, "trees", "prov-ok");
     const place = placeOf(`${runtimeProcess.platform}-${runtimeProcess.arch}`);
+    const links = join(tree, "links");
+    mkdirSync(links);
+    symlinkSync("../export.json", join(links, "manifest"));
     expect(await provisionTree({ tree, place })).toContain("prov-ok: verified ");
     writeFileSync(join(tree, "harness", "agent", "BUILT_AGENTS.md"), "# tampered\n");
     await expect(provisionTree({ tree, place })).rejects.toThrow(/exportDigest mismatch/u);
+    symlinkSync("../../outside", join(links, "outside"));
+    await expect(provisionTree({ tree, place })).rejects.toThrow(/escaping symlink/u);
   });
 
   it("lists a campaign harness's tools and finds its program before any rollout, and starts none without the word", async () => {

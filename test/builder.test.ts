@@ -3026,7 +3026,6 @@ describe("harness file checks and practice task mentions", () => {
     expect(PRACTICE_WAIT_SECONDS).toBe(290);
     const gates = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
     const [first, second, third, fourth] = gates;
-    let settledBeforeFinish = false;
     const s = await setup([
       call("practice", { tasks: ["t-1"] }),
       call("practice", { tasks: ["t-1"] }),
@@ -3042,19 +3041,17 @@ describe("harness file checks and practice task mentions", () => {
         return fauxAssistantMessage("Waiting for practice.");
       },
       call("practice", { tasks: ["t-1"] }),
-      () => {
-        setTimeout(() => {
-          settledBeforeFinish = true;
-          fourth?.resolve();
-        }, 60);
-        return finish;
-      },
+      finish,
     ]);
     let calls = 0;
     const built = await session(
       {
         ...s.request,
         limits: { ...LIMITS, practiceSolves: 5 },
+        models: (home, shutdown) => {
+          shutdown.addEventListener("abort", () => fourth?.resolve(), { once: true });
+          return s.request.models(home, shutdown);
+        },
         practiceWaitSeconds: 0.02,
         practise: async (task, dir, digest, kill) => {
           calls += 1;
@@ -3105,11 +3102,12 @@ describe("harness file checks and practice task mentions", () => {
     );
     expect(s.sent[4]?.split("Practice begun earlier has finished").length).toBe(4);
     expect(built).toMatchObject({ ended: "finished" });
-    expect(settledBeforeFinish).toBe(true);
     const events = read(s.request.log);
-    expect(events.findLastIndex(({ kind }) => kind === SOLVE_FINISHED)).toBeLessThan(
-      events.findLastIndex(({ kind }) => kind === BUILD_FINISHED),
+    const lastSolve = events.findLastIndex(({ kind }) => kind === SOLVE_FINISHED);
+    expect(lastSolve).toBeGreaterThan(
+      events.findLastIndex(({ kind, data }) => kind === BUILD_CALL && data.tool === "finish"),
     );
+    expect(lastSolve).toBeLessThan(events.findLastIndex(({ kind }) => kind === BUILD_FINISHED));
     expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ practiceSolves: 5, crash: null });
   });
 

@@ -748,32 +748,19 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
 
   it("handles quoted paths with spaces, help-flag-only, interpreter provenance, command -v, compound commands, and long non-matching head tokens in callPrograms without backtracking", () => {
     const start = performance.now();
-    expect(
-      callPrograms({
-        tool: "bash",
-        args: { command: '"/Users/someone/Library/Application Support/tool" --version' },
-      }),
-    ).toEqual({
-      programs: [],
-      helpOnly: [],
-      interpreted: [],
-      unshipped: [],
-      compound: false,
-      unattributed: 1,
-    });
-    expect(
-      callPrograms({
-        tool: "bash",
-        args: { command: `${"results_by_configuration_name".repeat(4)}[0]=x` },
-      }),
-    ).toEqual({
-      programs: [],
-      helpOnly: [],
-      interpreted: [],
-      unshipped: [],
-      compound: false,
-      unattributed: 1,
-    });
+    for (const command of [
+      '"/Users/someone/Library/Application Support/tool" --version',
+      `${"results_by_configuration_name".repeat(4)}[0]=x`,
+    ]) {
+      expect(callPrograms({ tool: "bash", args: { command } })).toEqual({
+        programs: [],
+        helpOnly: [],
+        interpreted: [],
+        unshipped: [],
+        compound: false,
+        unattributed: 1,
+      });
+    }
     expect(
       callPrograms({
         tool: "bash",
@@ -831,13 +818,16 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(
       callPrograms({
         tool: "bash",
-        args: { command: "python3 scratch.py && python3 --help && python3 -m foo && cd /missing" },
+        args: {
+          command:
+            "python3 scratch.py && python3 --help && python3 -m foo && sh -e ./run.sh && bash .toolchain/bin/check",
+        },
       }),
     ).toEqual({
-      programs: ["scratch.py", "python3", "foo"],
+      programs: ["scratch.py", "python3", "foo", "run.sh", "check"],
       helpOnly: ["python3"],
-      interpreted: ["scratch.py", "python3"],
-      unshipped: ["scratch.py", "foo"],
+      interpreted: ["scratch.py", "python3", "./run.sh", ".toolchain/bin/check"],
+      unshipped: ["scratch.py", "foo", "run.sh"],
       compound: true,
       unattributed: 0,
     });

@@ -16,7 +16,8 @@ import { formatDraftFinding, persistedDraftDefects, reviewDraft } from "../src/a
 import type { DraftAuditCase } from "../src/audit/draft-audit.ts";
 import { inAuditWorkspace, reaches, verifyDirTool, withReplacedField } from "../src/audit/probe.ts";
 import type { DraftProbeRow, ProbeRow } from "../src/audit/probe.ts";
-import { type AnswerFile, keepAnswerFiles, shownFiles, textFiles } from "../src/kernel/answer-files.ts";
+import type { AnswerFile } from "../src/kernel/answer-files.ts";
+import { DELIVERABLES, keepAnswerFiles, shownFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
@@ -2310,10 +2311,11 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
   });
 
   it("enforces DELIVERABLES bounds in textFiles (H5) and serialises concurrent verify_dir probe slots", async () => {
-    const tooMany = Array.from({ length: 65 }, (_, i) => ({ path: `f${String(i)}.txt`, text: "x" }));
-    expect(() => textFiles(tooMany)).toThrow(/exceed the capture's bounds/u);
-    const tooBig = [{ path: "huge.txt", text: "a".repeat(16 * 1024 * 1024 + 2) }];
-    expect(() => textFiles(tooBig)).toThrow(/exceed the capture's bounds/u);
+    const small = Array.from({ length: DELIVERABLES.count - 1 }, (_, i) => ({ path: String(i), text: "x" }));
+    const full = { path: "large", text: "a".repeat(DELIVERABLES.bytes - small.length) };
+    expect(textFiles([...small, full])).toHaveLength(DELIVERABLES.count);
+    expect(() => textFiles([...small, { path: "a", text: "" }, { path: "b", text: "" }])).toThrow(/bounds/u);
+    expect(() => textFiles([...small, { ...full, text: `${full.text}x` }])).toThrow(/bounds/u);
 
     const tmp = mkdtempSync(join(tmpdir(), "probe-race-"));
     try {

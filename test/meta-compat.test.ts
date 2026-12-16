@@ -8,7 +8,15 @@ import { errorCode } from "../src/meta/runtime-values.ts";
 import { hashJsonValue, sameJsonValue, stableJson } from "../src/meta/stable-json.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/optional-key.ts";
 import { hasText, textOr } from "../src/meta/text.ts";
-import { interruptAndReapProcessGroup, killProcessGroup, runCaptured } from "../src/meta/subprocess.ts";
+import {
+  interruptAndReapProcessGroup,
+  killProcessGroup,
+  runCaptured,
+  runSync,
+  runTextOrThrow,
+  runTextSyncOrThrow,
+  zeroExitText,
+} from "../src/meta/subprocess.ts";
 import { isObject, type JsonValue } from "../src/meta/json-shape.ts";
 
 describe("path containment", () => {
@@ -134,6 +142,33 @@ describe("runCaptured", () => {
     rmSync(scratch, { recursive: true, force: true });
   });
 
+  it("preserves the host's interrupt handlers across overlapping and failed spawns", async () => {
+    const handlers = () =>
+      (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((signal) => runtimeProcess.listeners(signal));
+    const before = handlers();
+    const first = runCaptured(["/bin/echo", "one"]);
+    const active = handlers();
+    expect(active).not.toEqual(before);
+    const missing = runCaptured([join(scratch, "absent")]);
+    expect(handlers()).toEqual(active);
+    const second = runCaptured(["/bin/echo", "two"]);
+    expect(handlers()).toEqual(active);
+    const [one, two, failed] = await Promise.all([first, second, missing]);
+    expect([one.exitCode, two.exitCode]).toEqual([0, 0]);
+    expect(failed.exitCode).toBeNull();
+    expect(failed.stderr).not.toBe("");
+    expect(handlers()).toEqual(before);
+  });
+
+  it("keeps stdout only from successful commands across capture modes", async () => {
+    const cmd = (code: number) => ["/bin/sh", "-c", `echo answer; exit ${String(code)}`];
+    expect(zeroExitText(runSync(cmd(0)))).toBe("answer");
+    expect(zeroExitText(runSync(cmd(3)))).toBeNull();
+    expect(await runTextOrThrow(cmd(0))).toBe(runTextSyncOrThrow(cmd(0)));
+    expect(() => runTextSyncOrThrow(cmd(3))).toThrow();
+    await expect(runTextOrThrow(cmd(3))).rejects.toThrow();
+  });
+
   it("returns soon after its child exits while a grandchild still holds both pipes", async () => {
     const started = performance.now();
     const result = await runCaptured([
@@ -209,19 +244,22 @@ describe("runCaptured's process group", () => {
     }
   }, 20_000);
 
-  const host = (name: string, ownTerm: boolean) => {
+  const host = (name: string, mode: "default" | "handled" | "early") => {
     const pids = join(root, `${name}.pids`);
     const shell = join(root, `${name}.sh`);
     writeFileSync(
       shell,
-      `i=0; while [ $i -lt 8 ]; do /bin/sleep 30 & echo $! >> ${pids}; i=$((i+1)); done\necho $$ >> ${pids}\nexec /bin/sleep 30\n`,
+      mode === "early"
+        ? `echo $$ >> ${pids}\nkill -TERM "$1"\nexec /bin/sleep 30\n`
+        : `i=0; while [ $i -lt 8 ]; do /bin/sleep 30 & echo $! >> ${pids}; i=$((i+1)); done\necho $$ >> ${pids}\nexec /bin/sleep 30\n`,
     );
     const script = join(root, `${name}.ts`);
     const subprocess = join(import.meta.dir, "..", "src", "meta", "subprocess.ts");
-    const own = ownTerm ? `process.on("SIGTERM", () => setTimeout(() => process.exit(7), 100));\n` : "";
+    const own =
+      mode === "handled" ? `process.on("SIGTERM", () => setTimeout(() => process.exit(7), 100));\n` : "";
     writeFileSync(
       script,
-      `import { runCaptured } from ${JSON.stringify(subprocess)};\n${own}await runCaptured(["/bin/sh", ${JSON.stringify(shell)}]);\n`,
+      `import { runCaptured } from ${JSON.stringify(subprocess)};\n${own}await runCaptured(["/bin/sh", ${JSON.stringify(shell)}, String(process.pid)]);\n`,
     );
     return { script, pids: () => pidsOf(name) };
   };
@@ -232,16 +270,21 @@ describe("runCaptured's process group", () => {
 
   it("passes an interrupt on to the whole group, and dies of it unless its host handles the signal", async () => {
     const cases = [
-      ...(["SIGINT", "SIGTERM", "SIGHUP"] as const).map((signal) => ({ signal, ownTerm: false })),
-      { signal: "SIGTERM" as const, ownTerm: true },
-    ];
+      ["SIGINT", "default"],
+      ["SIGTERM", "default"],
+      ["SIGHUP", "default"],
+      ["SIGTERM", "handled"],
+      ["SIGTERM", "early"],
+    ] as const;
     const outcomes = await Promise.all(
-      cases.map(async ({ signal, ownTerm }, k) => {
-        const { script, pids } = host(`h${String(k)}`, ownTerm);
+      cases.map(async ([signal, mode], k) => {
+        const { script, pids } = host(`h${String(k)}`, mode);
         const parent = capturedSpawn([process.execPath, script], quiet);
         try {
-          for (let waited = 0; waited < 10_000 && pids().length < 9; waited += 20) await Bun.sleep(20);
-          parent.kill(signal);
+          if (mode !== "early") {
+            for (let waited = 0; waited < 10_000 && pids().length < 9; waited += 20) await Bun.sleep(20);
+            parent.kill(signal);
+          }
           await parent.exited;
           return {
             ended: parent.signalCode ?? parent.exitCode,
@@ -254,9 +297,27 @@ describe("runCaptured's process group", () => {
       }),
     );
     expect(outcomes).toEqual(
-      cases.map(({ signal, ownTerm }) => ({ ended: ownTerm ? 7 : signal, left: [], seen: 9 })),
+      cases.map(([signal, mode]) => ({
+        ended: mode === "handled" ? 7 : signal,
+        left: [],
+        seen: mode === "early" ? 1 : 9,
+      })),
     );
   }, 20_000);
+
+  it("finishes an abort even when the child ignores termination", async () => {
+    const controller = new AbortController();
+    const running = runCaptured(
+      ["/bin/sh", "-c", 'trap "" TERM; echo $$ > "$1"; exec /bin/sleep 3', "child", join(root, "abort.pids")],
+      { signal: controller.signal },
+    );
+    for (let n = 0; n < 200 && pidsOf("abort").length === 0; n++) await Bun.sleep(10);
+    controller.abort();
+    const result = await running;
+    expect(pidsOf("abort")).toHaveLength(1);
+    expect(result.signal).toBe("SIGKILL");
+    expect(pidsOf("abort").filter(processAnswers)).toEqual([]);
+  });
 
   it("killProcessGroup and interruptAndReapProcessGroup tear down detached process groups safely", async () => {
     const child = capturedSpawn(["/bin/sleep", "30"], { ...quiet, detached: true });

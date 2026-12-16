@@ -690,8 +690,13 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
       event(2.2, "referee.finding", { task: "t1", ruling: "check-defect", reason: "bad assert" }),
       event(2.3, "referee.finding", { task: "t2", ruling: "solver-fail", reason: "wrong output" }),
       event(2.4, "referee.draft", { session: "d-1", verdict: "defects", summary: "broken check" }),
-      event(2.42, "referee.refused", { task: "t3", reason: "missing probe" }),
-      event(2.44, "referee.draft.refused", { session: "d-1", reason: "timeout" }),
+      event(2.42, "referee.refused", { task: "t3", why: "missing probe" }),
+      event(2.44, "referee.draft.refused", {
+        session: "d-1",
+        why: "missing evidence",
+        reason: "proposed verdict",
+      }),
+      event(2.45, "referee.draft.refused", { session: "d-2", reason: "timeout" }),
       event(2.46, "harness.reverted", { harness: "starter", from: digest }),
       event(2.5, "task.gate", { version: "v1", outcome: "refused" }),
       event(2.6, "task.gate", { version: "v2", outcome: "refused" }),
@@ -719,7 +724,8 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     expect(joined).toContain("· Referee on t2: wrong output");
     expect(joined).toContain("⚠ Referee audited draft d-1 (defects): broken check");
     expect(joined).toContain("⚠ Referee refused on t3: missing probe");
-    expect(joined).toContain("⚠ Referee draft audit refused on d-1: timeout");
+    expect(joined).toContain("⚠ Referee draft audit refused on d-1: missing evidence");
+    expect(joined).toContain("⚠ Referee draft audit refused on d-2: timeout");
     expect(joined).toContain("⚠ harness reverted to starter (from abcdef01)");
     expect(joined).toContain("◆ harness abcdef01 footprint: 1 program, before_submit, 1 doc");
     expect(joined).not.toContain("deadbeef");

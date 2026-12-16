@@ -332,6 +332,7 @@ function refusal(
 }
 
 function rulingTool(given: {
+  readonly readerId: string;
   readonly fail: AuditCase;
   readonly refusing: ReadonlyMap<string, Refusing>;
   readonly answered: Pick<LoggedVerdict, "answer" | "files">;
@@ -354,6 +355,7 @@ function rulingTool(given: {
       const problem = refusal(refusing, answered, rows, normalized);
       if (problem !== null) {
         append(fail.log, "referee.refused", {
+          reader: given.readerId,
           solve: fail.solve,
           task: fail.task.taskId,
           asked: {
@@ -556,11 +558,12 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
     files: verdict.files,
     ...keyIfDefined("extras", acceptedExtra),
   };
+  const readerId = `reader-${crypto.randomUUID()}`;
   const meter =
     host === null
       ? await runWorkspaceAudit({
           workspace: {
-            id: `reader-${crypto.randomUUID()}`,
+            id: readerId,
             checks: fail.checks,
             contract: fail.contract,
             targets: [target],
@@ -578,7 +581,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
             rows.length = 0;
           },
           used: () => rows.length,
-          recordTool: rulingTool({ fail, refusing, answered: verdict, rows, found }),
+          recordTool: rulingTool({ readerId, fail, refusing, answered: verdict, rows, found }),
           session: {
             reader,
             system: SYSTEM_PROMPT,

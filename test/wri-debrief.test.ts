@@ -197,6 +197,13 @@ describe("WRI agent self-debrief", () => {
   it("reads production homes, enforces the Builder wall projection, groups persistent Examiner wakes, and isolates judge compactions", async () => {
     const dir = join(root, "full-dry");
     const log = makeFullLog(dir);
+    for (const [file, bytes] of [
+      ["opening.md", 7000],
+      ["metrics.json", 7000],
+      ["reviews.json", 5865],
+    ] as const) {
+      writeFileSync(join(dir, "examiner-home", file), "x".repeat(bytes));
+    }
     const { entries } = await runWriDebrief({
       campaigns: [{ name: "jobstat-full", log }],
       out: join(root, "wri-full-dry"),
@@ -211,6 +218,11 @@ describe("WRI agent self-debrief", () => {
 
     const exam = byRole.get("examiner");
     expect(exam?.session).toBe("x-1..x-2");
+    const home = exam?.prompt?.opening.split("## Session Milestones")[0] ?? "";
+    expect(home).toContain("examiner-home/metrics.json");
+    expect(
+      Buffer.byteLength(home.slice(home.indexOf("## Active Home Files Snapshot")).trimEnd()),
+    ).toBeLessThanOrEqual(20_000);
     expect(exam?.prompt?.opening).not.toContain("EXAM_WAKE_1_PRE_COMPACT");
     expect(exam?.prompt?.opening).toContain("EXAM_WAKE_2_POST_COMPACT");
 
@@ -238,7 +250,7 @@ describe("WRI agent self-debrief", () => {
     expect(rejection?.prompt?.opening).toContain("referee.refused");
   });
 
-  it("keeps the selected judge attempts and their newest turns inside the trace budget", async () => {
+  it("keeps the selected judge attempts and their newest trace blocks inside the trace budget", async () => {
     const log = join(root, "judges.jsonl");
     for (const [i, judge] of [1, -1, 1, 0, null, null].entries()) {
       const reader = `p${String(i)}`;
@@ -247,11 +259,15 @@ describe("WRI agent self-debrief", () => {
     }
     for (const [i, solve] of ["s", "s", "t", "u"].entries()) {
       const reader = `r${String(i)}`;
-      append(log, "referee.refused", { solve, why: `reason-${reader}` });
+      if (i === 1) append(log, "referee.refused", { solve, reader: "interrupted", why: "unrelated refusal" });
+      append(log, "referee.refused", { solve, ...(i === 1 ? { reader } : {}), why: `reason-${reader}` });
       append(log, "referee.turn", { reader, text: `audit-${reader}` });
+      if (i === 2) append(log, "referee.call", { reader, tool: "verify_dir", text: "latest-r2" });
       if (i === 3) {
-        for (let turn = 1; turn <= 25; turn += 1)
+        for (let turn = 1; turn <= 15; turn += 1) {
           append(log, "referee.turn", { reader, turn, text: "ø".repeat(1200) });
+          append(log, "referee.call", { reader, turn, tool: "verify_dir", text: "z".repeat(2200) });
+        }
         append(log, "referee.turn", { reader, error: `timeout ${"λ".repeat(40000)}` });
       }
       append(log, "referee.finding", { reader, solve, model: "provider/model" });
@@ -268,38 +284,51 @@ describe("WRI agent self-debrief", () => {
     const opening = audit?.prompt?.opening ?? "";
     expect(audit?.session).toBe("3/4 audits");
     expect(opening.match(/reason-r\d/gu)).toEqual(["reason-r1", "reason-r2", "reason-r3"]);
+    expect(opening).not.toContain("unrelated refusal");
     expect(opening).toContain("audit-r1");
-    expect(opening).toContain("audit-r2");
+    expect(opening).toContain("latest-r2");
     expect(opening).toContain("timeout");
     expect(Buffer.byteLength(opening.slice(opening.indexOf("### [")))).toBeLessThanOrEqual(60_000);
-    append(log, "referee.pair", { reader: "p6", judge: 1, disagreed: ["quality"] });
+    append(log, "referee.turn", { reader: "p6:ab", text: "vote-p6" });
+    append(log, "referee.pair", {
+      reader: "p6",
+      readers: ["p6:ab", "p6:ba"],
+      judge: 0.5,
+      disagreed: ["quality"],
+    });
     const override = await runWriDebrief({ ...input, modelOverride: " sol " });
-    expect(override.entries[0]?.prompt?.opening.match(/vote-p\d/gu)).toEqual(["vote-p1", "vote-p5"]);
+    expect(override.entries[0]?.prompt?.opening.match(/vote-p\d/gu)).toEqual([
+      "vote-p1",
+      "vote-p2",
+      "vote-p6",
+    ]);
     expect(new Set(override.entries.map(({ model }) => model))).toEqual(
       new Set(["openai-codex/gpt-6.2-sol"]),
     );
   });
 
   it("fills the trace byte budget exactly including paragraph breaks", async () => {
-    const log = join(root, "budget.jsonl");
-    const reader = "r";
-    const input = {
-      campaigns: [{ name: "budget", log }],
-      roles: parseDebriefRoles("pairwise-judge"),
-      out: root,
-      dryRun: true,
+    const traceBytes = async (sizes: readonly number[]) => {
+      const log = join(root, `budget-${String(sizes.length)}.jsonl`);
+      const readers = new Set<string>();
+      for (const [i, length] of sizes.entries()) {
+        const reader = i < 13 ? "r:ab" : "r:ba";
+        readers.add(reader);
+        append(log, "referee.turn", { reader, text: "x".repeat(length) });
+      }
+      append(log, "referee.pair", { readers: [...readers], judge: 1, model: "provider/model" });
+      const { entries } = await runWriDebrief({
+        campaigns: [{ name: "budget", log }],
+        roles: ["pairwise-judge"],
+        out: root,
+        dryRun: true,
+      });
+      const opening = entries[0]?.prompt?.opening ?? "";
+      return Buffer.byteLength(opening.slice(opening.indexOf("### [")));
     };
-    const trace = async () => {
-      const opening = (await runWriDebrief(input)).entries[0]?.prompt?.opening ?? "";
-      return opening.slice(opening.indexOf("### ["));
-    };
-    append(log, "referee.pair", { reader, judge: 1, model: "provider/model" });
-    append(log, "referee.turn", { reader, text: "x" });
-    const overhead = Buffer.byteLength(await trace()) - 1;
-    const blockBytes = 60_000 / 25;
-    for (let i = 0; i < 25; i += 1)
-      append(log, "referee.turn", { reader, text: "x".repeat(blockBytes - overhead - (i === 0 ? 0 : 2)) });
-    expect(Buffer.byteLength(await trace())).toBe(60_000);
+    const overhead = (await traceBytes([1])) - 1;
+    const size = 60_000 / 25 - overhead;
+    expect(await traceBytes([1, size, ...Array<number>(24).fill(size - 2)])).toBe(60_000);
   });
 
   it("writes debrief markdown and index without mutating logs, handles failed/empty replies, and feeds wri synthesis", async () => {

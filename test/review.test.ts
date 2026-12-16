@@ -757,6 +757,90 @@ describe("rejection adjudication and host shortcuts", () => {
       ),
     ).toMatchObject({ ruling: "solver-fail", field: "file:deliverables/report.txt", probes: [1] });
 
+    const wsContract: Contract = {
+      conventions: CONTRACT.conventions,
+      rules: CONTRACT.rules,
+      scope: CONTRACT.scope,
+    };
+    const wsFlat = setup(
+      [
+        callTool("edit", { path: "work/report.txt", oldText: "bad", newText: "good" }),
+        verifySingle(),
+        ruling({
+          ruling: "solver-fail",
+          rule: "R1",
+          field: "file:deliverables/report.txt",
+          reason: "Must not strip deliverables/ in workspace mode.",
+          probes: [1],
+        }),
+        ruling({
+          ruling: "solver-fail",
+          rule: "R1",
+          field: "file:report.txt",
+          reason: "Exact workspace path.",
+          probes: [1],
+        }),
+      ],
+      "files",
+    );
+    wsFlat.record("verdict", {
+      solve: "s-1",
+      task: TASK.taskId,
+      answer: { files: ["report.txt"] },
+      files: keepAnswerFiles(wsFlat.log, textFile).map((f) => ({ ...f })),
+      kind: "fail",
+      blocking: ["span"],
+    });
+    expect(
+      await auditRejection(
+        wsFlat.reader,
+        wsFlat.fail({
+          contract: wsContract,
+          verify: async (_t, _a, _sig, files) =>
+            files?.some((f) => f.path === "report.txt" && f.text === "good") === true
+              ? { kind: "pass" }
+              : { kind: "fail", blocking: ["span"] },
+        }),
+      ),
+    ).toMatchObject({ ruling: "solver-fail", field: "file:report.txt", probes: [1] });
+    expect(refusedIn(wsFlat.log)).toHaveLength(1);
+
+    const wsRelocate = setup(
+      [
+        callTool("write", { path: "probes/root/report.txt", content: "bad" }),
+        callTool("verify_dir", { dir: "probes/root" }),
+        ruling({
+          ruling: "check-defect",
+          check: "span",
+          reason: "Public brief asked for deliverables/report.txt while checker demanded root report.txt.",
+          probes: [1],
+        }),
+      ],
+      "files",
+    );
+    wsRelocate.record("verdict", {
+      solve: "s-1",
+      task: TASK.taskId,
+      answer: { files: ["deliverables/report.txt"] },
+      files: keepAnswerFiles(wsRelocate.log, [
+        { path: "deliverables/report.txt", base64: "YmFk", text: "bad" },
+      ]).map((f) => ({ ...f })),
+      kind: "fail",
+      blocking: ["span"],
+    });
+    expect(
+      await auditRejection(
+        wsRelocate.reader,
+        wsRelocate.fail({
+          contract: wsContract,
+          verify: async (_t, _a, _sig, files) =>
+            files?.some((f) => f.path === "report.txt") === true
+              ? { kind: "pass" }
+              : { kind: "fail", blocking: ["span"] },
+        }),
+      ),
+    ).toMatchObject({ ruling: "check-defect", check: "span", probes: [1] });
+
     if (osIsolationSupport().ok) {
       const book = storedZip([
         { path: "xl/sharedStrings.xml", text: "<t>bad</t>" },
@@ -1134,6 +1218,47 @@ describe("adversarial draft audit", () => {
       "at least one conclusive verify_dir probe",
     );
     expect(crossSession.sent[0]).not.toContain("case/changes.diff");
+
+    const wsPathDefect = setup([
+      callTool("write", { path: "probes/relocated/deliverables/Return.txt", content: "ok\n" }),
+      callTool("verify_dir", { task: "t-1", dir: "probes/relocated" }),
+      reviewCall({
+        verdict: "defects",
+        findings: [
+          {
+            kind: "check-defect",
+            task: "t-1",
+            check: "span",
+            probe: 1,
+            reason: "Public brief asks for deliverables/Return.txt while checker requires flat Return.txt.",
+          },
+        ],
+        summary: "checker rejects publicly requested deliverables/ path",
+      }),
+    ]);
+    const wsPathRes = await reviewDraft(
+      wsPathDefect.reader,
+      wsPathDefect.draftCase({
+        pass: 2,
+        contract: wsContract,
+        controls: [
+          {
+            taskId: "t-1",
+            answer: { files: ["Return.txt"] },
+            files: [{ path: "Return.txt", base64: Buffer.from("ok\n").toString("base64"), text: "ok\n" }],
+            refusedBy: null,
+          },
+        ],
+        verify: async (_t, _a, _sig, files) =>
+          files?.some((f) => f.path === "Return.txt") === true
+            ? { kind: "pass" }
+            : { kind: "fail", blocking: ["span"] },
+      }),
+    );
+    expect(wsPathRes.verdict).toBe("defects");
+    expect(wsPathRes.findings).toMatchObject([
+      { kind: "check-defect", task: "t-1", check: "span", probe: 1 },
+    ]);
 
     const pass2Advisory = setup([
       writeAnswer({ span: 15, members: [{ area: 3 }] }, "t-1"),

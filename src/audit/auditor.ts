@@ -265,9 +265,10 @@ function normalizeField(
   answered: Pick<LoggedVerdict, "answer" | "files">,
   rows: readonly ProbeRow[],
   raw: string,
+  workspace: boolean,
 ): string {
   if (raw.startsWith(FILE)) {
-    if (!raw.startsWith(DELIVERABLE_FILE) || hasFile(answered, rows, raw)) return raw;
+    if (workspace || !raw.startsWith(DELIVERABLE_FILE) || hasFile(answered, rows, raw)) return raw;
     const bare = `${FILE}${raw.slice(DELIVERABLE_FILE.length)}`;
     return hasFile(answered, rows, bare) ? bare : raw;
   }
@@ -302,7 +303,7 @@ function refusal(
   if (citing.length === 0) {
     return `a solver-fail ruling names the public rule the answer breaks, one a refusing check cites: ${[...new Set([...refusing.values()].flatMap(({ rules }) => rules))].join(", ") || "none cited"}; name one of these, the rule whose check refused the answer`;
   }
-  const field = normalizeField(answered, rows, args.field ?? "");
+  const field = args.field ?? "";
   const held = field.startsWith(FILE)
     ? hasFile(answered, rows, field)
     : resolveJsonPath(answered.answer, field).found;
@@ -344,7 +345,13 @@ function rulingTool(given: {
       "Record whether this fail counts, with the probes it rests on. The system prompt states the evidence each ruling needs.",
     parameters: RULING_PARAMETERS,
     execute: async (args) => {
-      const problem = refusal(refusing, answered, rows, args);
+      const workspace = isWorkspaceContract(fail.contract);
+      const field =
+        args.ruling === "solver-fail" && args.field !== undefined
+          ? normalizeField(answered, rows, args.field, workspace)
+          : undefined;
+      const normalized = field === undefined ? args : { ...args, field };
+      const problem = refusal(refusing, answered, rows, normalized);
       if (problem !== null) {
         append(fail.log, "referee.refused", {
           solve: fail.solve,
@@ -365,10 +372,7 @@ function rulingTool(given: {
         ruling: args.ruling,
         check: args.ruling === "check-defect" ? (args.check ?? null) : null,
         rule: args.ruling === "solver-fail" ? (args.rule ?? null) : null,
-        field:
-          args.ruling === "solver-fail" && args.field !== undefined
-            ? normalizeField(answered, rows, args.field)
-            : null,
+        field: field ?? null,
         reason: boundText(args.reason, REASON_DISPLAY_BYTES).shown,
         probes: [...new Set(args.probes)].toSorted((a, b) => a - b),
         ...keyIfDefined("environmentNotes", environmentNotesOf(args.environment_notes)),

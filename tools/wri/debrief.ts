@@ -139,37 +139,29 @@ function lastTurnModel(
   return found?.model ?? null;
 }
 
-function pairReadersOf(event: LogEvent): string[] {
-  const { readers, reader } = event.data;
-  if (Array.isArray(readers)) return readers.filter(isString).filter((id) => id !== "");
-  return isString(reader) && reader !== "" ? [reader] : [];
+function judgeReaders({ kind, data: { readers, reader } }: LogEvent): string[] {
+  const values = kind === "referee.pair" && Array.isArray(readers) ? readers : [reader];
+  return values.filter(isString).filter(Boolean);
 }
 
-function pickPairwiseEvents(events: readonly LogEvent[]): {
-  readonly picked: readonly LogEvent[];
-  readonly totalActive: number;
-} {
-  const pairs = eventsOf(events, "referee.pair")
-    .map(({ event }) => event)
-    .filter((event) => pairReadersOf(event).length > 0);
-  if (pairs.length <= MAX_JUDGE_SAMPLES) return { picked: pairs, totalActive: pairs.length };
-  const picked: LogEvent[] = [];
-  const take = (found: LogEvent | undefined) => {
-    if (found !== undefined && !picked.includes(found)) picked.push(found);
-  };
-  take(
-    pairs.findLast(({ data }) => {
-      const disagreed = Array.isArray(data.disagreed) && data.disagreed.length > 0;
-      return disagreed || data.swap === "skipped" || data.judge === 0;
-    }),
-  );
-  take(pairs.findLast(({ data }) => isNumber(data.judge) && data.judge > 0));
-  take(pairs.findLast(({ data }) => isNumber(data.judge) && data.judge < 0));
-  for (const pair of pairs.toReversed()) {
-    if (picked.length >= MAX_JUDGE_SAMPLES) break;
-    take(pair);
+function samplePairs(pairs: readonly LogEvent[]): readonly LogEvent[] {
+  const latest = pairs.toReversed();
+  const priority = [
+    latest.find(
+      ({ data }) =>
+        (Array.isArray(data.disagreed) && data.disagreed.length > 0) ||
+        data.swap === "skipped" ||
+        data.judge === 0,
+    ),
+    latest.find(({ data }) => isNumber(data.judge) && data.judge > 0),
+    latest.find(({ data }) => isNumber(data.judge) && data.judge < 0),
+  ];
+  const selected = new Set(priority.filter((pair) => pair !== undefined));
+  for (const pair of latest) {
+    if (selected.size >= MAX_JUDGE_SAMPLES) break;
+    selected.add(pair);
   }
-  return { picked, totalActive: pairs.length };
+  return pairs.filter((pair) => selected.has(pair));
 }
 
 function discoverSeatTarget(
@@ -264,58 +256,51 @@ function discoverJudgeTarget(
   traces: ReturnType<typeof tracesIn>,
   role: "draft-judge" | "pairwise-judge" | "rejection-judge",
 ): DiscoveredTarget | null {
-  const reviewerModel = openingOf(events)?.seats.reviewer?.model ?? null;
-  if (role === "draft-judge") {
-    const drafts = eventsOf(events, "referee.draft").map(({ event }) => event);
-    const lastSession = asString(drafts.at(-1)?.data.session);
-    const scoped = lastSession === null ? drafts : drafts.filter(({ data }) => data.session === lastSession);
-    const ids = new Set(scoped.flatMap(({ data }) => (isString(data.reader) ? [data.reader] : [])));
-    if (ids.size === 0) return null;
-    return {
-      role,
-      traceRole: "referee",
-      sessionLabel: `${lastSession ?? "draft"} (${String(ids.size)} ${ids.size === 1 ? "pass" : "passes"})`,
-      ids,
-      model: asString(scoped.at(-1)?.data.model) ?? reviewerModel ?? lastTurnModel(traces, "referee", ids),
-      homeFiles: [],
-      matchMilestone: ({ kind, data }) =>
-        (kind === "referee.draft" && ids.has(asString(data.reader) ?? "")) ||
-        (kind === "referee.draft.refused" &&
-          (lastSession === null || asString(data.session) === lastSession)),
-    };
+  const kind =
+    role === "draft-judge" ? "referee.draft" : role === "pairwise-judge" ? "referee.pair" : "referee.finding";
+  const all = eventsOf(events, kind).map(({ event }) => event);
+  const session = asString(all.at(-1)?.data.session);
+  const active = all.filter((event) => judgeReaders(event).length > 0);
+  const picked =
+    role === "draft-judge"
+      ? active.filter(({ data }) => session === null || data.session === session)
+      : role === "pairwise-judge"
+        ? samplePairs(active)
+        : active.slice(-MAX_JUDGE_SAMPLES);
+  const last = picked.at(-1);
+  if (last === undefined) return null;
+  const ids = new Set(picked.flatMap(judgeReaders));
+  const milestones = new Set(picked);
+  if (role === "rejection-judge") {
+    const sampled = new Set<string>();
+    for (const { event } of eventsOf(events, ["referee.refused", "referee.finding"]).toReversed()) {
+      const solve = asString(event.data.solve);
+      if (solve === null) continue;
+      if (event.kind === "referee.finding") {
+        if (milestones.has(event)) sampled.add(solve);
+        else sampled.delete(solve);
+      } else if (sampled.has(solve)) milestones.add(event);
+    }
   }
-  if (role === "pairwise-judge") {
-    const { picked, totalActive } = pickPairwiseEvents(events);
-    const ids = new Set(picked.flatMap(pairReadersOf));
-    if (ids.size === 0) return null;
-    return {
-      role,
-      traceRole: "referee",
-      sessionLabel: `${String(picked.length)}/${String(totalActive)} pairs`,
-      ids,
-      model: asString(picked.at(-1)?.data.model) ?? reviewerModel ?? lastTurnModel(traces, "referee", ids),
-      homeFiles: [],
-      matchMilestone: ({ kind, data }) =>
-        kind === "referee.pair" && pairReadersOf({ at: "", kind, data }).some((id) => ids.has(id)),
-    };
-  }
-  const findings = eventsOf(events, "referee.finding")
-    .map(({ event }) => event)
-    .filter(({ data }) => isString(data.reader) && data.reader !== "");
-  const sampled = findings.slice(-MAX_JUDGE_SAMPLES);
-  const ids = new Set(sampled.flatMap(({ data }) => (isString(data.reader) ? [data.reader] : [])));
-  if (ids.size === 0) return null;
-  const solves = new Set(sampled.flatMap(({ data }) => (isString(data.solve) ? [data.solve] : [])));
+  const sessionLabel =
+    role === "draft-judge"
+      ? `${session ?? "draft"} (${String(ids.size)} ${ids.size === 1 ? "pass" : "passes"})`
+      : `${String(picked.length)}/${String(active.length)} ${role === "pairwise-judge" ? "pairs" : "audits"}`;
   return {
     role,
     traceRole: "referee",
-    sessionLabel: `${String(sampled.length)}/${String(findings.length)} audits`,
+    sessionLabel,
     ids,
-    model: asString(sampled.at(-1)?.data.model) ?? reviewerModel ?? lastTurnModel(traces, "referee", ids),
+    model:
+      asString(last.data.model) ??
+      openingOf(events)?.seats.reviewer?.model ??
+      lastTurnModel(traces, "referee", ids),
     homeFiles: [],
-    matchMilestone: ({ kind, data }) =>
-      (kind === "referee.finding" && ids.has(asString(data.reader) ?? "")) ||
-      (kind === "referee.refused" && solves.has(asString(data.solve) ?? "")),
+    matchMilestone: (event) =>
+      milestones.has(event) ||
+      (role === "draft-judge" &&
+        event.kind === "referee.draft.refused" &&
+        (session === null || event.data.session === session)),
   };
 }
 
@@ -358,9 +343,10 @@ function homeSnapshotOf(campaignDir: string, target: DiscoveredTarget): string {
       safeReadContained(campaignDir, join(sub, rel));
     if (raw === null) continue;
     const block = `### \`${sub}/${rel}\`\n\`\`\`\n${boundText(raw, FILE_BYTES).shown}\n\`\`\``;
-    if (used + Buffer.byteLength(block) > HOME_BYTES && parts.length > 0) break;
+    const size = Buffer.byteLength(block) + (parts.length === 0 ? 0 : 2);
+    if (used + size > HOME_BYTES) break;
     parts.push(block);
-    used += Buffer.byteLength(block);
+    used += size;
   }
   return parts.length === 0 ? "" : `## Active Home Files Snapshot\n\n${parts.join("\n\n")}`;
 }
@@ -398,7 +384,7 @@ function formatTraceBlock(item: Turn | Call): string | null {
   if (item.part === "turn") {
     const body = item.text.trim();
     if (body === "" && item.error === null) return null;
-    const err = item.error === null ? "" : `\nError: ${item.error}`;
+    const err = item.error === null ? "" : `\nError: ${boundText(item.error, OUTPUT_BYTES).shown}`;
     return `### [${item.id} T${turnLabel}] Assistant\n${boundText(body, TURN_BYTES).shown}${err}`;
   }
   const err = item.isError ? " [ERROR]" : "";
@@ -431,23 +417,25 @@ function activeWindowOf(
     const cutoff = target.role === "examiner" ? (compactedAt ?? undefined) : compactById.get(item.id);
     if (cutoff !== undefined && item.index < cutoff) return [];
     const formatted = formatTraceBlock(item);
-    return formatted === null ? [] : [formatted];
+    return formatted === null ? [] : [{ id: item.id, text: formatted }];
   });
-  const kept: string[] = [];
+  const newest =
+    target.traceRole === "referee" ? new Map(blocks.map((block) => [block.id, block])).values() : [];
+  const kept = new Set<(typeof blocks)[number]>();
   let bytes = 0;
-  for (const block of blocks.toReversed()) {
-    const size = Buffer.byteLength(block);
-    if (bytes + size > WINDOW_BYTES && kept.length > 0) break;
-    kept.push(block);
+  for (const block of [...newest, ...blocks.toReversed()]) {
+    if (kept.has(block)) continue;
+    const size = Buffer.byteLength(block.text) + (kept.size === 0 ? 0 : 2);
+    if (bytes + size > WINDOW_BYTES) break;
+    kept.add(block);
     bytes += size;
   }
-  kept.reverse();
   return {
     compactedAt,
-    retainedBlocks: kept.length,
+    retainedBlocks: kept.size,
     totalBlocks: blocks.length,
     milestones: milestones.slice(-20),
-    blocks: kept,
+    blocks: blocks.filter((block) => kept.has(block)).map((block) => block.text),
   };
 }
 

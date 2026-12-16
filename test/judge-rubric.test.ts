@@ -44,7 +44,7 @@ describe("the unified rubric", () => {
     );
     expect(new Set(lines).size).toBe(1);
     expect(lines[0]).toContain("j (judged by a model on code ties)");
-    expect(objectiveLine(unit([judge("j")]), "exam")).toContain(LINE);
+    expect(objectiveLine(unit([judge("j")]), "exam")).toContain(`j (1, judged by a model on: ${LINE})`);
     expect(objectiveLine(unit([code("a"), judge("j")]), "exam")).toContain(
       `j (judged by a model on code ties on: ${LINE})`,
     );

@@ -18,6 +18,7 @@ import {
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
+import { CLAUDE_NATIVE_TOOL } from "../src/agent/backends/claude.ts";
 import { traceSink } from "../src/agent/session.ts";
 
 const home = mkdtempSync(join(tmpdir(), "ana-trace-"));
@@ -163,6 +164,27 @@ describe("a trace", () => {
     expect(many).toHaveLength(4);
     expect(many[1]).toBe(`  #2 bash: a ${"x".repeat(238)}`);
   });
+  it("records only native calls with a tool name in a mixed diagnostic stream", () => {
+    const log = join(home, "native.jsonl");
+    const sink = traceSink(log, "solve", "s-1", () => 2);
+    const native = { type: CLAUDE_NATIVE_TOOL, timestamp: 0 };
+    const details = { tool: "WebSearch", toolCallId: "c-1", args: { query: "tables" } };
+    sink.turn({
+      ...fauxAssistantMessage("done"),
+      diagnostics: [
+        { type: "provider-note", timestamp: 0, details: { tool: "Read" } },
+        native,
+        { ...native, details: { tool: 3 } },
+        { ...native, details },
+      ],
+    });
+    const events = read(log);
+    expect(events.map(({ kind }) => kind)).toEqual(["solve.turn", "solve.call"]);
+    expect(traceOf(events, "solve", "s-1").calls).toMatchObject([
+      { tool: details.tool, args: details.args, turn: 2 },
+    ]);
+  });
+
   it("reads and bills Referee traces until their finding ends the same reading", () => {
     const log = join(home, "referee.jsonl");
     const sink = traceSink(log, "referee", "r-1", () => 1);

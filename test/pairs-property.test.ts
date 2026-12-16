@@ -352,6 +352,16 @@ describe("the pairs a comparison reads from its log", () => {
     const [validReport] = lastReports(validLog);
     if (validReport === undefined) throw new Error("expected report");
     expect(pairsReported(validLog, validReport)).toHaveLength(1);
+    const amended = validLog.toSpliced(
+      -1,
+      0,
+      event("comparison.reported", { session: COMPARISON, scored: null }),
+    );
+    const [latest] = lastReports(amended);
+    if (latest === undefined) throw new Error("expected amended report");
+    for (const arm of ["old", "fresh"] as const) {
+      expect(pairsReported(amended, latest, arm)).toEqual(pairsReported(validLog, validReport, arm));
+    }
     for (const bad of [
       { ...validReport.data, scored: null },
       { ...validReport.data, old: 1 },

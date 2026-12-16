@@ -454,6 +454,15 @@ describe("runs bench", () => {
       if (source === "none") expect(benchEligibilityOf(read(log), 1).retained).toEqual([]);
       else expect(() => benchEligibilityOf(read(log), 1)).toThrow(/not in standing chain/u);
     }
+    const backtrack = join(storeDir, "backtrack.jsonl");
+    append(backtrack, "campaign.opened", { starter: "s" });
+    append(backtrack, "comparison.started", { starter: "s" });
+    append(backtrack, "harness.promoted", { harness: "h1", from: "s" });
+    append(backtrack, "harness.promoted", { harness: "h2", from: "h1" });
+    append(backtrack, "harness.reverted", { harness: "s", from: "h2" });
+    append(backtrack, "harness.promoted", { harness: "h3", from: "s" });
+    append(backtrack, "harness.reverted", { harness: "h1", from: "h3" });
+    expect(benchEligibilityOf(read(backtrack), 1).retained).toEqual(["h1"]);
     const store = new Map([
       ["aaaaaaaa", DIGEST],
       ["pi-aaaaaaaa", DIGEST],

@@ -487,15 +487,11 @@ describe("the provider's named reset", () => {
   it("is waited out to a minute past it and on record, however far on, from what a move threw", async () => {
     const log = logIn("reset");
     const host = hostOf(() => 0);
-    expect(
-      await waitOut(
-        log,
-        new Error("You've hit your limit · resets 3:50pm (Europe/Amsterdam)"),
-        host.sleep,
-        NOW,
-      ),
-    ).toBe(true);
-    expect(await waitOut(log, "Weekly limit reached|1792416600", host.sleep, NOW)).toBe(true);
+    const daily = new Error("You've hit your limit · resets 3:50pm (Europe/Amsterdam)");
+    expect(await waitOut(log, daily, host.sleep, NOW, { solve: "s1" })).toBe(true);
+    const weekly = "Weekly limit reached|1792416600";
+    expect(await waitOut(log, weekly, host.sleep, NOW, AbortSignal.abort())).toBe(false);
+    expect(await waitOut(log, weekly, host.sleep, NOW, { referee: "r1", exam: "e1" })).toBe(true);
     expect(await waitOut(log, "limit reached|1791811800", host.sleep, new Date("2026-10-12T14:00:00Z"))).toBe(
       false,
     );
@@ -505,8 +501,8 @@ describe("the provider's named reset", () => {
     const week = 7 * 86_400_000 + 81 * 60_000 + 60_000;
     expect(host.slept).toEqual([minutes, week]);
     expect(waits(log).map(({ data }) => data)).toEqual([
-      { for: "provider", until: "2026-10-12T13:50:00.000Z", ms: minutes },
-      { for: "provider", until: "2026-10-19T13:30:00.000Z", ms: week },
+      { for: "provider", until: "2026-10-12T13:50:00.000Z", ms: minutes, solve: "s1" },
+      { for: "provider", until: "2026-10-19T13:30:00.000Z", ms: week, referee: "r1", exam: "e1" },
     ]);
     const bareLog = logIn("bare-limit");
     const bareHost = hostOf(() => 0);

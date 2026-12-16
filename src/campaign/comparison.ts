@@ -43,6 +43,8 @@ import {
 } from "../kernel/solves.ts";
 import type { Solve } from "../kernel/solves.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
+import { objectiveOf } from "../kernel/verify.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
 import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
@@ -218,38 +220,35 @@ function referenceInformativeCount(
       .toSorted((a, b) => a.started - b.started),
     ({ under }) => under.task,
   );
-  const verdicts = fixed.objective === undefined ? null : verdictsOf(events);
-  const tieBreak = fixed.judge?.tieBreak === true;
-  const pairByTask =
-    !tieBreak && fixed.judge !== undefined ? new Map(pairs.map((pair) => [pair.task, pair])) : null;
+  const { objective, judge } = fixed;
+  const [ballots, verdicts] =
+    objective === undefined
+      ? [new Map(pairs.map((pair) => [pair.task, pair])), null]
+      : [null, verdictsOf(events)];
   let count = 0;
   for (const task of live) {
     if (ownAside.has(task)) continue;
     const list = (byTask.get(task) ?? []).slice(0, fixed.solves);
     if (list.length < fixed.solves) continue;
-    const oldValid = list.map((solve) => passed(solve) === true);
-    const oldMeasures =
-      fixed.objective === undefined
-        ? null
-        : list.map((solve) => {
-            const checker = passed(solve) === true ? verdicts?.get(solve.id)?.checker : null;
-            return checker?.kind === "pass" ? (checker.objective ?? null) : null;
-          });
-    const existing = pairByTask?.get(task);
-    const judged =
-      tieBreak && fixed.judge !== undefined
-        ? { weights: fixed.judge, votes: [] }
-        : fixed.objective === undefined
-          ? existing?.judged
-          : undefined;
+    const old = list.map((solve) => passed(solve) === true);
+    const ballot = ballots?.get(task);
     const pair: Paired = {
       task,
-      old: oldValid,
-      fresh: existing?.fresh ?? [],
-      ...(judged === undefined ? {} : { judged }),
-      ...(fixed.objective === undefined || oldMeasures === null
-        ? {}
-        : { objective: { ...fixed.objective, old: oldMeasures, fresh: [] } }),
+      old,
+      fresh: ballot?.fresh ?? [],
+      ...keyIfDefined("judged", judge?.tieBreak === true ? { weights: judge, votes: [] } : ballot?.judged),
+      ...keyIfDefined(
+        "objective",
+        objective === undefined
+          ? undefined
+          : {
+              ...objective,
+              old: list.map(({ id }, i) =>
+                old[i] === true ? objectiveOf(verdicts?.get(id)?.checker) : null,
+              ),
+              fresh: [],
+            },
+      ),
     };
     if (informative(pair, "old", pool.referenceFeasible, pool.bests)) count += 1;
   }

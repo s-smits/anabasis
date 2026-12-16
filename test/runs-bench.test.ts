@@ -427,14 +427,20 @@ describe("runs bench", () => {
       ]),
     ).toBe("pi-durable (openrouter/qwen/qwen3-coder@high)+web");
     expect(probeStore(storeDir).blindSides).toEqual({ x111111r1: "c1" });
-    const log = join(storeDir, "camp.jsonl");
-    const [s0, h1, h2] = ["0".repeat(64), "1".repeat(64), "2".repeat(64)];
-    append(log, "campaign.opened", { starter: s0 });
-    append(log, "harness.promoted", { harness: h1, from: s0 });
-    append(log, "harness.promoted", { harness: h2, from: h1 });
-    append(log, "harness.reverted", { harness: h1, from: h2 });
-    const events = read(log);
-    expect(benchEligibilityOf(events, 2)).toMatchObject({ retained: [h1], eligible: false });
+    for (const source of ["opening", "comparison", "promotion", "none"]) {
+      const log = join(storeDir, `${source}.jsonl`);
+      append(log, "campaign.opened", { starter: source === "opening" ? "s" : "" });
+      append(log, "comparison.started", source === "comparison" ? { starter: "s" } : {});
+      append(log, "harness.promoted", { harness: "h1", from: source === "promotion" ? "s" : "" });
+      append(log, "harness.promoted", { harness: "h2", from: "h1" });
+      append(log, "harness.reverted", { harness: "h1", from: "h2" });
+      expect(benchEligibilityOf(read(log), 2)).toMatchObject({ retained: ["h1"], eligible: false });
+      append(log, "harness.reverted", { harness: "s", from: "h1" });
+      expect(benchEligibilityOf(read(log), 1).retained).toEqual([]);
+      append(log, "harness.reverted", { harness: "unknown", from: "s" });
+      if (source === "none") expect(benchEligibilityOf(read(log), 1).retained).toEqual([]);
+      else expect(() => benchEligibilityOf(read(log), 1)).toThrow(/not in standing chain/u);
+    }
     const store = new Map([
       ["aaaaaaaa", DIGEST],
       ["pi-aaaaaaaa", DIGEST],

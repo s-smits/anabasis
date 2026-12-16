@@ -18,7 +18,7 @@ import {
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
-import { keysIf } from "../src/meta/optional-key.ts";
+import { keyIfDefined, keysIf } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
@@ -50,7 +50,7 @@ const heldOut = (version: string) => [
 
 let solves = 0;
 function solved(
-  session: string,
+  session: string | undefined,
   task: string,
   harness: string,
   outcome: string,
@@ -65,31 +65,7 @@ function solved(
       const solve = `s-${String(solves)}`;
       const passed = letter === "P";
       return [
-        event("solve.started", { solve, condition: id, comparison: session }),
-        event("solve.finished", {
-          solve,
-          ending: passed ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" },
-        }),
-        ...(passed
-          ? [event("verdict", { solve, kind: "pass", answer: {}, objective: measures[at] ?? 1 })]
-          : []),
-        ...(letter === "F" ? [event("referee.finding", { solve, ruling: "solver-fail" })] : []),
-      ];
-    }),
-  ];
-}
-
-function practiceSolved(task: string, harness: string, outcome: string, measures: readonly number[]) {
-  const condition = conditionOf(task, harness);
-  const id = conditionId(condition);
-  return [
-    event("condition.recorded", { id, condition: requireJsonValue(condition) }),
-    ...outcome.split("").flatMap((letter, at) => {
-      solves += 1;
-      const solve = `s-${String(solves)}`;
-      const passed = letter === "P";
-      return [
-        event("solve.started", { solve, condition: id }),
+        event("solve.started", { solve, condition: id, ...keyIfDefined("comparison", session) }),
         event("solve.finished", {
           solve,
           ending: passed ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" },
@@ -108,8 +84,8 @@ function logOf({ reference, other, measures, comparisons, extra }: Campaign): Lo
   return [
     ...heldOut("p0"),
     event("task.state", { version: "p0", state: "released" }),
-    ...practiceSolved("p0", REFERENCE, "PP", [1, 1]),
-    ...practiceSolved("p0", OTHER, "PP", [1, 1]),
+    ...solved(undefined, "p0", REFERENCE, "PP", [1, 1]),
+    ...solved(undefined, "p0", OTHER, "PP", [1, 1]),
     ...[...TASKS, ...extras].flatMap(heldOut),
     ...Array.from({ length: comparisons }, (_, at) => `b-${String(at + 1)}`).flatMap((session) => [
       ...TASKS.flatMap((task, at) => [
@@ -771,54 +747,66 @@ describe("what practice tells the Builder", () => {
     expect(headroomStatus({ level: 0.02, valid: requireJsonValue(afterDispute.valid) })).toBe("saturated");
 
     const tieTasks = tasks.slice(0, 6);
-    const tieEvents: LogEvent[] = [
-      event("campaign.opened", { starter: REFERENCE }),
-      ...tieTasks.flatMap(heldOut),
-      event("comparison.started", {
-        session: "g-tie",
-        old: REFERENCE,
-        fresh: OTHER,
-        starter: REFERENCE,
-        setting: SETTING,
-        solves: 1,
-        level: 0.02,
-        tasks: tieTasks,
-        objective: { direction: "higher", scale: "unit" },
-        judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true } },
-      }),
-      ...tieTasks.flatMap((task, idx) => {
-        const refEvents = solved("g-tie", task, REFERENCE, "P", [1]);
-        const refId = `s-${String(solves)}`;
-        const freshEvents = solved("g-tie", task, OTHER, "P", [1]);
-        const freshId = `s-${String(solves)}`;
-        const v = idx < 3 ? 1 : -1;
-        return [
-          ...refEvents,
-          ...freshEvents,
-          event("referee.pair", { comparison: "g-tie", solve: freshId, old: refId, judge: v, holistic: v }),
-        ];
-      }),
-    ];
-    const tieReport = compared(
-      tieEvents,
-      {
-        id: "g-tie",
-        old: REFERENCE,
-        fresh: OTHER,
-        starter: REFERENCE,
-        setting: SETTING,
-        solves: 1,
-        level: 0.02,
-        tasks: tieTasks,
-        objective: { direction: "higher", scale: "unit" },
-        judge: { code: 1, judge: 1, step: 0.002, tieBreak: true },
-        test: "wilcoxon",
-      },
-      NO_LABELS,
-    );
-    expect(tieReport.reading).toBe("no-step");
-    expect(tieReport.valid.informative).toEqual({ old: 6, fresh: 6 });
-    expect(headroomStatus({ level: 0.02, valid: requireJsonValue(tieReport.valid) })).toBe("open");
+    const common = {
+      old: REFERENCE,
+      fresh: OTHER,
+      starter: REFERENCE,
+      setting: SETTING,
+      solves: 1,
+      level: 0.02,
+      tasks: tieTasks,
+    };
+    const objective = { direction: "higher", scale: "unit" } as const;
+    const results = tieTasks.flatMap((task, idx) => {
+      const score = idx < 2 ? 0.5 : 1;
+      const ref = solved("g-tie", task, REFERENCE, "P", [score]);
+      const old = `s-${String(solves)}`;
+      const fresh = solved("g-tie", task, OTHER, "P", [score]);
+      const vote = (idx % 3) - 1;
+      return [
+        ...ref,
+        ...fresh,
+        event("referee.pair", {
+          comparison: "g-tie",
+          solve: `s-${String(solves)}`,
+          old,
+          judge: vote,
+          holistic: vote,
+        }),
+      ];
+    });
+    const withoutVotes = results.filter(({ kind }) => kind !== "referee.pair");
+    for (const [rule, judge, outcomes, room] of [
+      [objective, { code: 1, judge: 1, step: 0.002, tieBreak: true }, results, 6],
+      [undefined, { code: 0, judge: 1 }, results, 4],
+      [undefined, { code: 0, judge: 1 }, withoutVotes, 6],
+      [objective, undefined, withoutVotes, 2],
+    ] as const) {
+      const events = [
+        event("campaign.opened", { starter: REFERENCE }),
+        ...tieTasks.flatMap(heldOut),
+        ...tieTasks.map((version) =>
+          event("task.feasible", { version, objective: { direction: "higher", measure: 1 } }),
+        ),
+        event("comparison.started", {
+          session: "g-tie",
+          ...common,
+          ...keyIfDefined("objective", rule),
+          ...(judge === undefined ? {} : { judge: { weights: judge } }),
+        }),
+        ...outcomes,
+      ];
+      const report = compared(
+        events,
+        { id: "g-tie", ...common, objective: rule, judge, test: "wilcoxon" },
+        NO_LABELS,
+      );
+      expect(report.reading).toBe("no-step");
+      expect(report.valid.informative).toEqual({ old: room, fresh: room });
+      expect(headroomStatus({ level: common.level, valid: requireJsonValue(report.valid) })).toBe(
+        room === 6 ? "open" : "saturated",
+      );
+    }
   });
 
   it.each(["check", "sandbox-crash", "provider"] as const)(

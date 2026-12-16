@@ -156,10 +156,8 @@ export async function waitOut(
         readonly exam?: string;
       },
 ): Promise<boolean> {
-  const kill = scope instanceof AbortSignal ? scope : scope?.kill;
-  const solveId = scope instanceof AbortSignal ? undefined : scope?.solve;
-  const refereeId = scope instanceof AbortSignal ? undefined : scope?.referee;
-  const examId = scope instanceof AbortSignal ? undefined : scope?.exam;
+  const owner = scope instanceof AbortSignal ? { kill: scope } : scope;
+  const kill = owner?.kill;
   const text = errorMessage(cause);
   const reset = resetOf(text, now);
   const bare = reset === null && isBareProviderLimit(text);
@@ -178,9 +176,9 @@ export async function waitOut(
     until: until.toISOString(),
     ms,
     ...(bareMs === undefined ? {} : { estimated: true }),
-    ...keyIfDefined("solve", solveId),
-    ...keyIfDefined("referee", refereeId),
-    ...keyIfDefined("exam", examId),
+    ...keyIfDefined("solve", owner?.solve),
+    ...keyIfDefined("referee", owner?.referee),
+    ...keyIfDefined("exam", owner?.exam),
   });
   await waiting(ms, kill, wait);
   return true;

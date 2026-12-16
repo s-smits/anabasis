@@ -67,6 +67,9 @@ describe("an operator's word", () => {
     expect(paused(left, 0, held - 1, minutes)).toBe(true);
     expect(paused(left, 0, held, minutes)).toBe(false);
     expect(paused(left, 2, START, minutes)).toBe(false);
+    const unknown = [word({ word: PAUSE, after: "unknown", base: 0 })];
+    expect(paused(unknown, 0, START + PAUSE_STOP_WINDOW_MS - 1, minutes)).toBe(true);
+    expect(paused(unknown, 0, START + PAUSE_STOP_WINDOW_MS, minutes)).toBe(false);
     expect(paused([event("campaign.opened", {}), word({ word: "stop" })], 0, START, minutes)).toBe(false);
   });
 

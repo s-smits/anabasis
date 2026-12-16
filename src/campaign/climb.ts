@@ -484,14 +484,12 @@ export function climbReportData(events: readonly LogEvent[]) {
 }
 
 function starterDigestsOf(events: readonly LogEvent[]): Set<string> {
-  const known = new Set<string>();
-  const openedStarter = events.find(({ kind }) => kind === "campaign.opened")?.data.starter;
-  if (isString(openedStarter) && openedStarter !== "") known.add(openedStarter);
-  const comparedStarter = events.find(({ kind }) => kind === "comparison.started")?.data.starter;
-  if (isString(comparedStarter) && comparedStarter !== "") known.add(comparedStarter);
-  const firstFrom = events.find(({ kind }) => kind === "harness.promoted")?.data.from;
-  if (isString(firstFrom) && firstFrom !== "") known.add(firstFrom);
-  return known;
+  const sources = [
+    events.find(({ kind }) => kind === "campaign.opened")?.data.starter,
+    starterIn(events),
+    events.find(({ kind }) => kind === "harness.promoted")?.data.from,
+  ];
+  return new Set(sources.filter((value): value is string => isString(value) && value !== ""));
 }
 
 export function standingEpochs(

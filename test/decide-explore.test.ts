@@ -397,6 +397,9 @@ describe("the folds the table and the operator read", () => {
       for (const [last, expectedStrict, expectedEffective = expectedStrict] of [
         [[], prior],
         [[event("campaign.word", { word: "go" })], null, prior],
+        [[event("campaign.word", { word: "pause" }), event("campaign.word", { word: "go" })], null, prior],
+        [[event("campaign.ended", { ending: 1 })], null],
+        [[event("campaign.ended", { ending: "stop", why: false })], { ending: "stop", why: "" }],
         [[event("build.started", {})], null],
         [[ended()], null],
         [[ended(undefined, "spent")], null],

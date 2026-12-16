@@ -151,7 +151,7 @@ async function refreshCampaign(context: CampaignContext, bench: Bench): Promise<
     const task = packages.get(version);
     return task === undefined ? [] : [{ version, task: publicView(task) }];
   });
-  layPractice(bench.home, bench.tasks);
+  layPractice(bench.home, bench.tasks, { staged: bench.staged, contract: bench.request.contract });
   const { dir } = await resolveCheckpoint(campaign, "--reference", PROMOTED);
   bench.reference = { dir, harness: await openHarness(dir) };
   seedSavedHarnesses(bench.home, bench.request.states, events, bench.parent);

@@ -99,7 +99,7 @@ function tried(harness: string | Error, practice: "counted" | "uncounted"): stri
 }
 
 export const sandboxNotice = (network: NetworkReach): string =>
-  ` Runs in your home (harness/, practice/, opening.md, resources.json, HARNESS.md, kept/; only harness/ is frozen). ${
+  ` Runs in your home (harness/, read-only practice/ and contract.json, opening.md, resources.json, HARNESS.md, kept/; only harness/ is frozen). ${
     network === "unreached"
       ? "No network access."
       : `Network reachable for installs under harness/.toolchain.${INSTALLER_NOTE[network]}`

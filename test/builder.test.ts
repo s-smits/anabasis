@@ -2712,6 +2712,73 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(emptied?.text).not.toContain("Unused Python modules");
     expect(emptied?.text).not.toContain("Unused docs");
   }, 120_000);
+
+  it("stages practice/ and public contract.json under OS-read-only dirs.staged without judge criteria", async () => {
+    const secretCriterion = "SECRET_JUDGE_CRITERION_MUST_NOT_LEAK_TO_BUILDER";
+    const s = await setup(
+      [
+        call("bash", {
+          command: [
+            'cat "$HOME/contract.json"',
+            'echo "---SPLIT---"',
+            'cat "$HOME/practice/t-1.json"',
+            'echo "---SPLIT---"',
+            '(echo x > "$HOME/practice/t-1.json") 2>/dev/null && echo p-wrote || echo p-denied',
+            '(echo x > "$HOME/practice/evil.txt") 2>/dev/null && echo new-wrote || echo new-denied',
+            '(echo x > "$HOME/contract.json") 2>/dev/null && echo c-wrote || echo c-denied',
+          ].join("\n"),
+        }),
+        call(WRITE_FILE, { path: "practice/t-1.json", content: "tamper" }),
+        call(WRITE_FILE, { path: "contract.json", content: "tamper" }),
+        finish,
+      ],
+      [],
+      true,
+    );
+    await build({
+      ...s.request,
+      id: `b-ro-${String(runtimeProcess.pid)}-${s.scratch.slice(-6)}`,
+      contract: {
+        ...CONTRACT,
+        objective: {
+          quantity: "quality",
+          direction: "higher",
+          scale: "unit",
+          items: [
+            { id: "code", weight: 0.7, kind: "code" },
+            { id: "prose", weight: 0.3, kind: "judge", criterion: secretCriterion },
+          ],
+        },
+      },
+    });
+    const calls = s.of(BUILD_CALL);
+    const bashOut = isString(calls[0]?.text) ? calls[0].text : "";
+    const [contractJson = "", taskJson = "", writeChecks = ""] = bashOut.split("---SPLIT---");
+    expect(contractJson).toContain('"id": "prose"');
+    expect(contractJson).toContain('"kind": "judge"');
+    expect(contractJson).not.toContain(secretCriterion);
+    expect(taskJson).toContain('"taskId": "t-1"');
+    expect(writeChecks.trim().split("\n").slice(0, 3)).toEqual(["p-denied", "new-denied", "c-denied"]);
+    expect(calls[1]?.isError).toBe(true);
+    expect(calls[2]?.isError).toBe(true);
+
+    const scratch = mkdtempSync(join(tmpdir(), "ana-lay-ro-"));
+    scratches.push(scratch);
+    const [home, staged, outside] = [
+      join(scratch, "home"),
+      join(scratch, "staged"),
+      join(scratch, "outside"),
+    ];
+    for (const dir of [home, staged, outside]) mkdirSync(dir);
+    writeFileSync(join(outside, "keep.txt"), "SAFE");
+    symlinkSync(outside, join(home, "practice"));
+    layPractice(home, TASKS, { staged, contract: CONTRACT });
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("SAFE");
+    expect(readdirSync(join(home, "practice")).toSorted()).toEqual(["t-1.json", "t-2.json"]);
+    expect(readFileSync(join(home, "contract.json"), "utf8")).toContain('"scope":');
+    layPractice(home, TASKS.slice(0, 1), { staged, contract: CONTRACT });
+    expect(readdirSync(join(home, "practice"))).toEqual(["t-1.json"]);
+  }, 60_000);
 });
 
 describe("harness file checks and practice task mentions", () => {

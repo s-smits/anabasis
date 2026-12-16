@@ -123,17 +123,21 @@ export function contractHash(contract: Contract): string {
   return hashJsonValue(contract);
 }
 
-export function publicContractHash(contract: Contract): string {
-  validateContractIdentity(contract);
+export function publicContract(contract: Contract) {
   const items = contract.objective?.items?.map((item) =>
     item.kind === "judge" ? { id: item.id, kind: item.kind, weight: item.weight } : item,
   );
-  return hashJsonValue({
+  return {
     ...contract,
     ...(contract.objective === undefined
       ? {}
       : { objective: { ...contract.objective, ...(items === undefined ? {} : { items }) } }),
-  });
+  };
+}
+
+export function publicContractHash(contract: Contract): string {
+  validateContractIdentity(contract);
+  return hashJsonValue(publicContract(contract));
 }
 
 const COMPILED = new WeakMap<object, ReturnType<typeof Compile>>();

@@ -42,6 +42,7 @@ const FROM_FILE =
 export interface ExaminerSandbox extends ExaminerSandboxPolicy {
   readonly keep?: string | undefined;
   readonly seedDir?: string | undefined;
+  readonly publicDir?: string | undefined;
 }
 
 export interface ExaminerRuntime {
@@ -59,10 +60,14 @@ export async function examinerShell(shell: CommandSandbox | undefined, enters: s
   const network = await networkReach(shell);
   const engines = installedPrograms(shell.toolTree);
   const hasSeeds = existsSync(join(shell.dirs.home, "seeds"));
+  const hasPublic = existsSync(join(shell.dirs.home, "public"));
   const seedNote = hasSeeds
     ? " seeds/ holds read-only unlabeled public workspaces for domain realism (author original tasks; never copy tasks verbatim)."
     : "";
-  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer and propose_tasks (with an inline witness) run the checks on an answer.`}${seedNote} Nothing a command starts runs on after it returns. ${enters}.`;
+  const publicNote = hasPublic
+    ? " public/ holds a read-only projection of the public contract and released practice tasks."
+    : "";
+  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer and propose_tasks (with an inline witness) run the checks on an answer.`}${seedNote}${publicNote} Nothing a command starts runs on after it returns. ${enters}.`;
   return codingTools(shell, ["bash", "read", "write"]).map((each) =>
     each.name === "bash" ? { ...each, description: `${each.description}${sandboxNote}` } : each,
   );
@@ -77,26 +82,35 @@ export async function inExaminerSandbox<T>(
 ): Promise<T> {
   const began = performance.now();
   const dirs = examinerDirs(log, id);
-  const { keep, seedDir } = sandbox;
-  const resolvedSeeds = seedDir === undefined ? undefined : realpathSync(seedDir);
+  const { keep, seedDir, publicDir } = sandbox;
+  const readonlyLinks = [
+    ...(seedDir === undefined ? [] : ([["seeds", realpathSync(seedDir)]] as const)),
+    ...(publicDir === undefined ? [] : ([["public", realpathSync(publicDir)]] as const)),
+  ];
   const policy: ExaminerSandboxPolicy =
-    resolvedSeeds === undefined
+    readonlyLinks.length === 0
       ? sandbox
-      : { ...sandbox, readAllowRoots: [...(sandbox.readAllowRoots ?? []), resolvedSeeds] };
+      : {
+          ...sandbox,
+          readAllowRoots: [...(sandbox.readAllowRoots ?? []), ...readonlyLinks.map(([, target]) => target)],
+        };
   return inExamSandbox(
     { dirs, sandbox: policy, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
     async ({ shell, pinned }) => {
       const { home } = dirs;
       const carry = { recursive: true, verbatimSymlinks: true } as const;
       if (keep !== undefined && existsSync(keep)) cpSync(keep, home, carry);
-      const seedLink = join(home, "seeds");
-      if (resolvedSeeds !== undefined) {
-        rmSync(seedLink, { recursive: true, force: true });
-        symlinkSync(resolvedSeeds, seedLink);
-      }
+      const linkReadonly = () => {
+        for (const [name, target] of readonlyLinks) {
+          const link = join(home, name);
+          rmSync(link, { recursive: true, force: true });
+          symlinkSync(target, link);
+        }
+      };
+      linkReadonly();
       const kept = (sessionId: string) => {
         if (keep === undefined) return;
-        if (resolvedSeeds !== undefined) rmSync(seedLink, { force: true });
+        for (const [name] of readonlyLinks) rmSync(join(home, name), { recursive: true, force: true });
         rmSync(keep, { recursive: true, force: true });
         cpSync(home, keep, carry);
         try {
@@ -104,7 +118,7 @@ export async function inExaminerSandbox<T>(
         } catch (error) {
           warn(`examiner home snapshot skipped for ${sessionId}: ${errorMessage(error)}`);
         }
-        if (resolvedSeeds !== undefined) symlinkSync(resolvedSeeds, seedLink);
+        linkReadonly();
       };
       const result = await run({ shell, pinned, began, keep: kept });
       const ended = read(log, (kind) => kind !== "exam.finished" && kind !== "draft.finished").at(-1)?.data;
@@ -214,6 +228,7 @@ const SKIP_DIRS: ReadonlySet<string> = new Set([
   ".matplotlib",
   "Library",
   "seeds",
+  "public",
 ]);
 
 const isPrivateName = (name: string): boolean =>

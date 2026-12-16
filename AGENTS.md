@@ -54,7 +54,7 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 
 1. **Facts, not targets or rituals.** Frame prompts positively; never expose numeric pass-rate targets; generalise across families (`docs/model-families.md`) via effort; treat prompt edits as reversible experiments.
 2. **Rigid OS walls, unhobbled workspaces.** Prefer atomic home files and standard coding/shell tools over wrapper tools; hide only hidden values, credentials, and other seats' files (`src/tools/command.ts`). Builder's sole content ban is naming a task, copying its text, or embedding its answer.
-3. **Close gaming structurally.** Whole-family practice splits, `check_harness`, coarse bands (`TIE_TOLERANCE`), offline sandboxed verification + pre-freeze baseline/probe acceptance and `Draft Audit`, and blinded unanimous swapped AB/BA votes close gaming without nannies; judge length is prompted and capped (`fairCap`), unmeasured.
+3. **Close gaming structurally.** Whole-family practice splits, `check_harness`, coarse bands (`TIE_TOLERANCE`), offline sandboxed verification + pre-freeze baseline/probe acceptance and `Draft Audit`, and blinded unanimous swapped AB/BA votes close gaming without nannies; judge length is prompted, unmeasured.
 
 ## 3. The agents
 

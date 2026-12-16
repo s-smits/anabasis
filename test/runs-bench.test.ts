@@ -432,9 +432,21 @@ describe("runs bench", () => {
       append(log, "campaign.opened", { starter: source === "opening" ? "s" : "" });
       append(log, "comparison.started", source === "comparison" ? { starter: "s" } : {});
       append(log, "harness.promoted", { harness: "h1", from: source === "promotion" ? "s" : "" });
+      if (source === "comparison") {
+        append(log, "comparison.reported", {
+          session: "confirmation",
+          old: "h1",
+          fresh: "s",
+          reading: "no-step",
+          level: 0.02,
+          scored: { differences: [-1, -1, -1, -1, -1, -1] },
+        });
+      }
       append(log, "harness.promoted", { harness: "h2", from: "h1" });
       append(log, "harness.reverted", { harness: "h1", from: "h2" });
-      expect(benchEligibilityOf(read(log), 2)).toMatchObject({ retained: ["h1"], eligible: false });
+      const reverted = read(log);
+      expect(benchEligibilityOf(reverted, 1).eligible).toBe(source === "comparison");
+      expect(benchEligibilityOf(reverted, 2)).toMatchObject({ retained: ["h1"], eligible: false });
       append(log, "harness.reverted", { harness: "s", from: "h1" });
       expect(benchEligibilityOf(read(log), 1).retained).toEqual([]);
       append(log, "harness.reverted", { harness: "unknown", from: "s" });

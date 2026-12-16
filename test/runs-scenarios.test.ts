@@ -76,21 +76,31 @@ describe.concurrent("fleet workflows", () => {
         { CODEX_HOME: codexHome },
       );
     const planned = (out: string) => /would make (\S+) at/u.exec(out)?.[1];
-    const dryAblation = await fresh(false, ["--ablation"]);
-    expect(dryAblation.code).toBe(0);
-    expect(dryAblation.out).toContain("--ablation");
-    const tree = planned((await fresh(false)).out);
+    const dry = await fresh(false);
+    expect(dry.code).toBe(0);
+    const tree = planned(dry.out);
     expect(tree).toBeDefined();
+    expect(dry.out).not.toContain("--external-web-search");
+    const web = await fresh(false, ["--external-web-search"]);
+    expect(web.code).toBe(0);
+    expect(planned(web.out)).toBe(tree);
+    expect(web.out).toContain("--external-web-search");
+    expect(web.out).not.toContain("--ablation");
     const refused = await fresh(true);
     expect(refused.code).toBe(1);
     expect(existsSync(tree ?? "")).toBe(false);
-    expect(planned((await fresh(false)).out)).toBe(tree);
+    const retry = await fresh(false, ["--ablation"]);
+    expect(retry.code).toBe(0);
+    expect(planned(retry.out)).toBe(tree);
+    expect(retry.out).toContain("--ablation");
+    expect(retry.out).not.toContain("--external-web-search");
   });
 
   it("a batch sends its whole remote plan sequentially and stops on any failed launch exit", async () => {
     const made = fixture();
     const packs = ["sample", "domain"];
-    const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(${JSON.stringify([...packs, "--ablation", "--logins", LOGINS.join(","), "--yes"])}, ${READ});`;
+    const options = ["--ablation", "--external-web-search"];
+    const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(${JSON.stringify([...packs, ...options, "--logins", LOGINS.join(","), "--yes"])}, ${READ});`;
     const env = {
       ANA_LOGINS: LOGINS.join(","),
       ANA_LOGIN_RUNS: "1",
@@ -101,20 +111,21 @@ describe.concurrent("fleet workflows", () => {
     expect(result.out.indexOf("fresh batch plan")).toBeLessThan(
       result.out.indexOf("prepare a detached controller"),
     );
-    const remoteFresh = made
-      .recorded()
-      .filter((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true);
-    expect(remoteFresh).toHaveLength(2);
-    expect(remoteFresh.every((call) => call.args.at(-1)?.includes("--ablation") === true)).toBe(true);
+    const remoteFresh = () =>
+      made.recorded().flatMap(({ tool, args }) => {
+        const commandLine = args.at(-1);
+        return tool === "ssh" && commandLine?.includes("fresh") === true ? [commandLine] : [];
+      });
+    const commands = remoteFresh();
+    expect(commands).toHaveLength(2);
+    for (const line of commands) for (const option of options) expect(line).toContain(option);
     const failed = await made.runAsync(command, {
       ...env,
       FAKE_FLEET: JSON.stringify({ [made.host.ssh]: { freshExit: 7 } }),
     });
     expect(failed.code).toBe(1);
     expect(failed.err).toContain("remaining packs were not started");
-    expect(
-      made.recorded().filter((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true),
-    ).toHaveLength(3);
+    expect(remoteFresh()).toHaveLength(3);
   });
 
   it("a missing login anywhere in a batch prevents every launch after printing the whole plan", async () => {

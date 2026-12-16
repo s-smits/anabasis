@@ -464,6 +464,9 @@ async function announced(planned: readonly Planned[], yes: boolean): Promise<boo
   return yes;
 }
 
+const campaignOptions = (start: Start) =>
+  (["ablation", "external-web-search"] as const).flatMap((name) => (start[name] ? [`--${name}`] : []));
+
 async function startPlanned({ pack, host, login }: Planned, start: Start): Promise<void> {
   if (host === undefined) return await startFresh(pack, login, start);
   console.log(
@@ -485,8 +488,7 @@ async function startPlanned({ pack, host, login }: Planned, start: Start): Promi
     "--placed",
     ...(start.effort === undefined ? [] : ["--effort", start.effort]),
     ...(login === undefined ? [] : ["--login", login]),
-    ...(start.ablation ? ["--ablation"] : []),
-    ...(start["external-web-search"] ? ["--external-web-search"] : []),
+    ...campaignOptions(start),
     "--yes",
     "--",
     ...start.more,
@@ -521,8 +523,7 @@ async function startFresh(pack: string, login: string | undefined, start: Start)
     start.budget,
     "--handover",
     harnessesOf(here, name),
-    ...(start.ablation ? ["--ablation"] : []),
-    ...(start["external-web-search"] ? ["--external-web-search"] : []),
+    ...campaignOptions(start),
     ...start.seated,
     ...start.more,
   ];

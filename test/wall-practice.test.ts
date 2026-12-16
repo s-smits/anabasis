@@ -576,6 +576,15 @@ describe("what practice tells the Builder", () => {
 
   it("keeps no-step reference headroom invariant to which reference-failed task an unpromoted candidate solved", () => {
     const tasks = Array.from({ length: 10 }, (_, i) => `h-${String(i)}`);
+    const spec = {
+      old: REFERENCE,
+      fresh: OTHER,
+      starter: REFERENCE,
+      setting: SETTING,
+      solves: 2,
+      level: 0.02,
+      tasks,
+    };
     const build = (candidateWonIndex: number) => {
       const events: LogEvent[] = [
         event("campaign.opened", { starter: REFERENCE }),
@@ -583,13 +592,7 @@ describe("what practice tells the Builder", () => {
         ...tasks.slice(0, 5).map((version) => event("task.feasible", { version })),
         event("comparison.started", {
           session: "g-1",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
         }),
         ...tasks.flatMap((task, index) => [
           ...solved("g-1", task, REFERENCE, index >= 6 ? "PP" : "FF", []),
@@ -600,13 +603,7 @@ describe("what practice tells the Builder", () => {
         events,
         {
           id: "g-1",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
           objective: undefined,
         },
         NO_LABELS,
@@ -632,13 +629,7 @@ describe("what practice tells the Builder", () => {
         ...tasks.slice(0, 6).map((version) => event("task.feasible", { version })),
         event("comparison.started", {
           session: "g-aside",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
         }),
         ...tasks.flatMap((task, index) => {
           const ref = solved("g-aside", task, REFERENCE, index >= 7 ? "PP" : "FF", []);
@@ -667,13 +658,7 @@ describe("what practice tells the Builder", () => {
         events,
         {
           id: "g-aside",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
           objective: undefined,
         },
         NO_LABELS,
@@ -695,13 +680,7 @@ describe("what practice tells the Builder", () => {
         ...tasks.slice(0, 6).map((version) => event("task.feasible", { version })),
         event("comparison.started", {
           session: "g-settle",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
         }),
         ...tasks.flatMap((task, index) => [
           ...solved("g-settle", task, REFERENCE, index >= 7 ? "PP" : "FF", []),
@@ -725,13 +704,7 @@ describe("what practice tells the Builder", () => {
         events,
         {
           id: "g-settle",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
           objective: undefined,
         },
         NO_LABELS,
@@ -747,54 +720,48 @@ describe("what practice tells the Builder", () => {
     expect(headroomStatus({ level: 0.02, valid: requireJsonValue(afterDispute.valid) })).toBe("saturated");
 
     const tieTasks = tasks.slice(0, 6);
-    const common = {
-      old: REFERENCE,
-      fresh: OTHER,
-      starter: REFERENCE,
-      setting: SETTING,
-      solves: 1,
-      level: 0.02,
-      tasks: tieTasks,
-    };
+    const common = { ...spec, solves: 1, tasks: tieTasks };
     const objective = { direction: "higher", scale: "unit" } as const;
-    const results = tieTasks.flatMap((task, idx) => {
-      const score = idx < 2 ? 0.5 : 1;
-      const ref = solved("g-tie", task, REFERENCE, "P", [score]);
-      const old = `s-${String(solves)}`;
-      const fresh = solved("g-tie", task, OTHER, "P", [score]);
-      const vote = (idx % 3) - 1;
-      return [
-        ...ref,
-        ...fresh,
-        event("referee.pair", {
+    const judged = { code: 0, judge: 1 };
+    const mixed = { code: 1, judge: 1, step: 0.002, tieBreak: true } as const;
+    const outcomes = (votes: boolean, win: number) =>
+      tieTasks.flatMap((task, idx) => {
+        const ref = solved("g-tie", task, REFERENCE, "P", [0.5]);
+        const old = `s-${String(solves)}`;
+        const fresh = solved("g-tie", task, OTHER, "P", [idx === win ? 1 : 0.5]);
+        const solve = `s-${String(solves)}`;
+        const vote = (idx % 3) - 1;
+        const pair = event("referee.pair", {
           comparison: "g-tie",
-          solve: `s-${String(solves)}`,
+          solve,
           old,
           judge: vote,
           holistic: vote,
-        }),
-      ];
-    });
-    const withoutVotes = results.filter(({ kind }) => kind !== "referee.pair");
-    for (const [rule, judge, outcomes, room] of [
-      [objective, { code: 1, judge: 1, step: 0.002, tieBreak: true }, results, 6],
-      [undefined, { code: 0, judge: 1 }, results, 4],
-      [undefined, { code: 0, judge: 1 }, withoutVotes, 6],
-      [objective, undefined, withoutVotes, 2],
+        });
+        return votes ? [...ref, ...fresh, pair] : [...ref, ...fresh];
+      });
+    for (const [rule, judge, votes, win, oldRoom, freshRoom] of [
+      [objective, mixed, true, -1, 6, 6],
+      [undefined, judged, true, -1, 4, 4],
+      [undefined, judged, false, -1, 6, 6],
+      [objective, undefined, false, 0, 5, 4],
+      [objective, undefined, false, 5, 5, 5],
     ] as const) {
       const events = [
         event("campaign.opened", { starter: REFERENCE }),
         ...tieTasks.flatMap(heldOut),
-        ...tieTasks.map((version) =>
-          event("task.feasible", { version, objective: { direction: "higher", measure: 1 } }),
-        ),
+        ...tieTasks
+          .slice(0, 5)
+          .map((version) =>
+            event("task.feasible", { version, objective: { direction: "higher", measure: 1 } }),
+          ),
         event("comparison.started", {
           session: "g-tie",
           ...common,
           ...keyIfDefined("objective", rule),
           ...(judge === undefined ? {} : { judge: { weights: judge } }),
         }),
-        ...outcomes,
+        ...outcomes(votes, win),
       ];
       const report = compared(
         events,
@@ -802,9 +769,9 @@ describe("what practice tells the Builder", () => {
         NO_LABELS,
       );
       expect(report.reading).toBe("no-step");
-      expect(report.valid.informative).toEqual({ old: room, fresh: room });
+      expect(report.valid.informative).toEqual({ old: oldRoom, fresh: freshRoom });
       expect(headroomStatus({ level: common.level, valid: requireJsonValue(report.valid) })).toBe(
-        room === 6 ? "open" : "saturated",
+        oldRoom === 6 ? "open" : "saturated",
       );
     }
   });

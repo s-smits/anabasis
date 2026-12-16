@@ -484,6 +484,11 @@ async function chooseBenchLogin(
   return login;
 }
 
+const completedForBaseline = (
+  pairs: readonly { readonly label: string; readonly baseline: string }[],
+  baseline: string,
+): Set<string> => new Set(pairs.filter((p) => p.baseline.startsWith(`${baseline}-`)).map((p) => p.label));
+
 async function planOf(
   run: string,
   values: {
@@ -559,7 +564,7 @@ async function planOf(
     as: values.as,
     modes: new Map(Object.entries(probe.modes)),
     programsOf: new Map(Object.entries(probe.programsOf)),
-    completed: new Set(probe.completedPairs.map(({ label: one }) => one)),
+    completed: completedForBaseline(probe.completedPairs, baseline),
   });
   const shortHarness = shortOf(harness);
   if (again.length > 0) {

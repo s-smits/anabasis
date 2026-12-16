@@ -443,35 +443,47 @@ export const readJudgedStore = (
   options: { readonly includeBlinded?: boolean } = {},
 ): BenchRecord[] => [...readJudgedStoreSnapshot(store, options).records];
 
-export function pairedArmsOf(records: readonly BenchRecord[]): PairedBenchArm[] {
+const compareCandidatePairs = (a: PairedBenchArm, b: PairedBenchArm): number =>
+  Number(b.runtime === b.baselineRuntime) - Number(a.runtime === a.baselineRuntime) ||
+  b.sharedTasks.length - a.sharedTasks.length ||
+  Number(b.baselineTier === "bareSolver") - Number(a.baselineTier === "bareSolver") ||
+  compareCodeUnits(a.baselineArm, b.baselineArm);
+
+export function pairedArmsOf(
+  records: readonly BenchRecord[],
+  accept?: (pair: PairedBenchArm) => boolean,
+): PairedBenchArm[] {
   const byArm = Map.groupBy(records, ({ arm }) => arm);
   const pairs: PairedBenchArm[] = [];
-  for (const [arm, own] of [...byArm.entries()].toSorted(([a], [b]) => compareCodeUnits(a, b))) {
-    if (isBaselineArmName(arm) || own.some((rec) => rec.tier !== "builtSolver")) continue;
-    const ownRuntime = uniformRuntime(own);
+  for (const [arm, rawOwn] of [...byArm.entries()].toSorted(([a], [b]) => compareCodeUnits(a, b))) {
+    if (isBaselineArmName(arm) || rawOwn.some((rec) => rec.tier !== "builtSolver")) continue;
+    const ownRuntime = uniformRuntime(rawOwn);
     if (ownRuntime === null) continue;
-    const ownByTask = new Map(own.map((rec) => [rec.task, rec]));
-    const candidates: PairedBenchArm[] = [];
-    for (const baselineArm of BASELINE_PREFIXES.map((p) => `${p}${arm}`).filter((c) => byArm.has(c))) {
+    const own = rawOwn.toSorted((a, b) => compareCodeUnits(a.task, b.task));
+    let best: PairedBenchArm | undefined;
+    for (const baselineArm of BASELINE_PREFIXES.map((p) => `${p}${arm}`)) {
       const baselineAll = byArm.get(baselineArm);
       const baseRuntime = baselineAll === undefined ? null : uniformRuntime(baselineAll);
       if (baselineAll === undefined || baseRuntime === null) continue;
       const baselineByTask = new Map(baselineAll.map((rec) => [rec.task, rec]));
       const sharedTasks: string[] = [];
       const droppedBaselineTasks: string[] = [];
+      const built: BenchRecord[] = [];
+      const baseline: BenchRecord[] = [];
       for (const rec of own) {
         const b = baselineByTask.get(rec.task);
-        if (b !== undefined) (isScoredBenchOutcome(b) ? sharedTasks : droppedBaselineTasks).push(rec.task);
+        if (b === undefined) continue;
+        if (isScoredBenchOutcome(b)) {
+          sharedTasks.push(rec.task);
+          built.push(rec);
+          baseline.push(b);
+        } else {
+          droppedBaselineTasks.push(rec.task);
+        }
       }
-      sharedTasks.sort(compareCodeUnits);
-      droppedBaselineTasks.sort(compareCodeUnits);
-      const [built, baseline] = [
-        sharedTasks.flatMap((t) => ownByTask.get(t) ?? []),
-        sharedTasks.flatMap((t) => baselineByTask.get(t) ?? []),
-      ];
       const [lead, baseLead] = [built[0], baseline[0]];
       if (lead === undefined || baseLead === undefined) continue;
-      candidates.push({
+      const pair: PairedBenchArm = {
         arm,
         baselineArm,
         builtTier: lead.tier,
@@ -483,15 +495,11 @@ export function pairedArmsOf(records: readonly BenchRecord[]): PairedBenchArm[] 
         droppedBaselineTasks,
         built,
         baseline,
-      });
+      };
+      if (accept !== undefined && !accept(pair)) continue;
+      if (best === undefined || compareCandidatePairs(pair, best) < 0) best = pair;
     }
-    candidates.sort(
-      (a, b) =>
-        Number(b.runtime === b.baselineRuntime) - Number(a.runtime === a.baselineRuntime) ||
-        b.sharedTasks.length - a.sharedTasks.length ||
-        Number(b.baselineTier === "bareSolver") - Number(a.baselineTier === "bareSolver"),
-    );
-    if (candidates[0] !== undefined) pairs.push(candidates[0]);
+    if (best !== undefined) pairs.push(best);
   }
   return pairs;
 }
@@ -633,40 +641,38 @@ export function selectQualifiedPair(
   if (snap.blind.corrupt.length > 0) return null;
   const rankOf = new Map(promotedDigests.map((d, i) => [d, i]));
   return (
-    pairedArmsOf(snap.records)
-      .filter((p) => {
-        if (p.runtime !== p.baselineRuntime || p.droppedBaselineTasks.length > 0) return false;
-        if (contract.arm !== undefined && p.arm !== contract.arm) return false;
-        if (contract.harness !== undefined && p.harness !== contract.harness) return false;
-        if (contract.harness === undefined && promotedDigests.length > 0 && !rankOf.has(p.harness)) {
-          return false;
-        }
-        if (contract.requireNative === true && !isNativeRuntime(p.runtime)) return false;
-        if (contract.expectedRuntime !== undefined) {
-          const ok =
-            p.runtime === contract.expectedRuntime ||
-            (contract.allowCustomJudgeEffort === true &&
-              (p.runtime.startsWith(`${contract.expectedRuntime}, judged at `) ||
-                p.runtime.startsWith(`${contract.expectedRuntime}, judged by `)));
-          if (!ok) return false;
-        }
-        if (contract.baselineTier !== undefined && p.baselineTier !== contract.baselineTier) return false;
-        if (
-          contract.expectedCampaign !== undefined &&
-          p.built.some((r) => r.campaign !== null && r.campaign !== contract.expectedCampaign)
-        ) {
-          return false;
-        }
-        return !pairHasFaults(store, p, snap, contract);
-      })
-      .toSorted(
-        (a, b) =>
-          (rankOf.get(b.harness) ?? -1) - (rankOf.get(a.harness) ?? -1) ||
-          Number(isNativeRuntime(b.runtime)) - Number(isNativeRuntime(a.runtime)) ||
-          b.sharedTasks.length - a.sharedTasks.length ||
-          Number(b.baselineTier === "bareSolver") - Number(a.baselineTier === "bareSolver") ||
-          compareCodeUnits(a.arm, b.arm),
-      )[0] ?? null
+    pairedArmsOf(snap.records, (p) => {
+      if (p.runtime !== p.baselineRuntime || p.droppedBaselineTasks.length > 0) return false;
+      if (contract.arm !== undefined && p.arm !== contract.arm) return false;
+      if (contract.harness !== undefined && p.harness !== contract.harness) return false;
+      if (contract.harness === undefined && promotedDigests.length > 0 && !rankOf.has(p.harness)) {
+        return false;
+      }
+      if (contract.requireNative === true && !isNativeRuntime(p.runtime)) return false;
+      if (contract.expectedRuntime !== undefined) {
+        const ok =
+          p.runtime === contract.expectedRuntime ||
+          (contract.allowCustomJudgeEffort === true &&
+            (p.runtime.startsWith(`${contract.expectedRuntime}, judged at `) ||
+              p.runtime.startsWith(`${contract.expectedRuntime}, judged by `)));
+        if (!ok) return false;
+      }
+      if (contract.baselineTier !== undefined && p.baselineTier !== contract.baselineTier) return false;
+      if (
+        contract.expectedCampaign !== undefined &&
+        p.built.some((r) => r.campaign !== null && r.campaign !== contract.expectedCampaign)
+      ) {
+        return false;
+      }
+      return !pairHasFaults(store, p, snap, contract);
+    }).toSorted(
+      (a, b) =>
+        (rankOf.get(b.harness) ?? -1) - (rankOf.get(a.harness) ?? -1) ||
+        Number(isNativeRuntime(b.runtime)) - Number(isNativeRuntime(a.runtime)) ||
+        b.sharedTasks.length - a.sharedTasks.length ||
+        Number(b.baselineTier === "bareSolver") - Number(a.baselineTier === "bareSolver") ||
+        compareCodeUnits(a.arm, b.arm),
+    )[0] ?? null
   );
 }
 
@@ -686,24 +692,21 @@ export function completedBenchPairs(
     requiredTasks: benchName === undefined ? undefined : requiredBenchTasks(benchName),
     canonicalTotals: benchName === "jobbench" ? JOBBENCH_CANONICAL_MAX : undefined,
   };
-  return pairedArmsOf(snap.records)
-    .filter((p) => {
-      if (p.runtime !== p.baselineRuntime || p.droppedBaselineTasks.length > 0) return false;
-      if (
-        options.includeTabled !== true &&
-        scoredCovers(join(store, "scored", `${p.arm}.txt`), p.sharedTasks.length)
-      ) {
-        return false;
-      }
-      const [ownBuilt, ownBase] = [snap.byArm.get(p.arm) ?? [], snap.byArm.get(p.baselineArm) ?? []];
-      return (
-        ownBuilt.length === ownBase.length &&
-        ownBuilt.length === p.sharedTasks.length &&
-        !pairHasFaults(store, p, snap, opts)
-      );
-    })
-    .map((p) => ({ label: p.arm, baseline: p.baselineArm }))
-    .toSorted((a, b) => compareCodeUnits(a.label, b.label));
+  return pairedArmsOf(snap.records, (p) => {
+    if (p.runtime !== p.baselineRuntime || p.droppedBaselineTasks.length > 0) return false;
+    if (
+      options.includeTabled !== true &&
+      scoredCovers(join(store, "scored", `${p.arm}.txt`), p.sharedTasks.length)
+    ) {
+      return false;
+    }
+    const [ownBuilt, ownBase] = [snap.byArm.get(p.arm) ?? [], snap.byArm.get(p.baselineArm) ?? []];
+    return (
+      ownBuilt.length === ownBase.length &&
+      ownBuilt.length === p.sharedTasks.length &&
+      !pairHasFaults(store, p, snap, opts)
+    );
+  }).map((p) => ({ label: p.arm, baseline: p.baselineArm }));
 }
 
 export function probeStore(store: string, benchName?: string) {
@@ -731,11 +734,9 @@ export function probeStore(store: string, benchName?: string) {
       arms[entry.name] = meta.harness;
       modes[entry.name] = meta.mode === "pi" ? "pi" : "claude";
       if (isString(meta.programsOf)) programsOf[entry.name] = meta.programsOf;
-      if (isString(meta.exportDigest)) {
-        exportDigests[entry.name] = meta.exportDigest;
-        const checked = verifyLocalExport(store, entry.name, meta.harness);
-        if (!checked.ok) badExports.push(`${entry.name}: ${checked.reason ?? "exportDigest mismatch"}`);
-      }
+      if (isString(meta.exportDigest)) exportDigests[entry.name] = meta.exportDigest;
+      const checked = verifyLocalExport(store, entry.name, meta.harness);
+      if (!checked.ok) badExports.push(`${entry.name}: ${checked.reason ?? "exportDigest mismatch"}`);
     }
   }
   const blind = readBlindRegistry(store);

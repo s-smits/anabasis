@@ -646,6 +646,68 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       "regressed vs best (cc-old, gap -40 > 27) within baseStarter band 28.3–81.7",
     );
 
+    const fallbackStore = tempDir("bench-cohort-fallback-");
+    writeBenchArm({
+      store: fallbackStore,
+      arm: "pi-fb",
+      harness: PROMO_2,
+      runtime: "pi-durable",
+      tasks: [{ task: SOC_TASK, points: 58, total: 66 }],
+    });
+    writeBenchArm({
+      store: fallbackStore,
+      arm: "base-pi-fb",
+      harness: "",
+      runtime: "pi-durable",
+      buildOf: "base",
+      tasks: [{ task: SOC_TASK, points: 60, total: 66 }],
+    });
+    writeFileSync(
+      join(fallbackStore, "judged", "base-pi-fb", `${SOC_TASK.replace("/", "__")}.json`),
+      JSON.stringify({
+        arm: "base-pi-fb",
+        harness: "",
+        task: SOC_TASK,
+        label: `base-pi-fb__${SOC_TASK.replace("/", "__")}`,
+        delivered: true,
+        points: 60,
+        total: 66,
+        solveUsd: 1,
+        judgeUsd: 0.5,
+        cut: [],
+        peeked: ["hidden.json"],
+        runtime: "pi-durable",
+        build: { of: "base", usd: 0 },
+      }),
+    );
+    writeBenchArm({
+      store: fallbackStore,
+      arm: "starter-pi-fb",
+      harness: STARTER,
+      runtime: "pi-durable",
+      buildOf: "starter",
+      tasks: [{ task: SOC_TASK, points: 55, total: 66 }],
+    });
+    const fbReady = domainReadinessOf({
+      campaign: "jobstat-anabasis-v9-fresh-opus",
+      log: join(campaignDir, "log.jsonl"),
+      events,
+      repo: root,
+      benches: [
+        { name: "custombench", host: undefined, store: fallbackStore, sitting: "~/s.sh", packs: ["jobstat"] },
+      ],
+      extensionsRoot: join(root, ".wri", "domains"),
+    });
+    expect(fbReady.pairedArm?.baselineArm).toBe("starter-pi-fb");
+    const fbReport = analyzeRegressions(fbReady, events, campaignDir);
+    expect(fbReport.delta).toBe(3);
+    expect(fbReport.cohorts.map((cohort) => `${cohort.runtime}:${cohort.baselineTier}`)).toEqual([
+      "pi-durable:baseStarter",
+    ]);
+    expect(fbReport.cohorts[0]?.bestByDelta).toMatchObject({ arm: "pi-fb", delta: 3 });
+    expect(fbReport.cohorts[0]?.targetVerdict).not.toBeNull();
+    expect(formatRegressionReport(fbReport)).toContain("* pi-fb");
+
     const belowMin = domainReadinessOf({
       campaign: "jobstat-anabasis-v9-fresh-opus",
       log: join(campaignDir, "log.jsonl"),

@@ -441,7 +441,13 @@ function insideTools(
 
 function cohortsFor(readiness: DomainReadiness): RuntimeCohort[] {
   const snap = readiness.store === null ? null : readJudgedStoreSnapshot(readiness.store);
-  const sameRt = pairedArmsOf(snap?.records ?? []).filter((p) => p.runtime === p.baselineRuntime);
+  const target = readiness.pairedArm;
+  const sameRt = pairedArmsOf(
+    snap?.records ?? [],
+    (p) =>
+      p.runtime === p.baselineRuntime &&
+      (target === null || p.arm !== target.arm || p.baselineArm === target.baselineArm),
+  );
   const grouped = Map.groupBy(sameRt, ({ runtime, baselineTier }) => `${runtime}\0${baselineTier}`);
   const isJobBench = readiness.inferredBench === "jobbench";
   const targetKey =

@@ -16,7 +16,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
@@ -1422,45 +1422,46 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         },
       },
     ]).flat();
-    const clusterSolves: LogEvent[] = [0, 1, 2].flatMap((index) => {
-      const task = `v-c${String(index)}`;
-      const cond = conditionOf(task, "h-cand");
-      const cid = conditionId(cond);
-      return [
-        {
-          at: STAMP,
-          kind: CONDITION_RECORDED,
-          data: { id: cid, condition: requireJsonValue(cond) },
-        },
-        {
-          at: STAMP,
-          kind: "solve.started" as const,
-          data: { solve: `sc-${String(index)}`, condition: cid, comparison: "g-1", task, version: task },
-        },
-        {
-          at: STAMP,
-          kind: "solve.finished" as const,
-          data: {
-            solve: `sc-${String(index)}`,
-            ending: { outcome: "pass" },
-            seconds: 10,
-            billed: 0.2,
+    const clusterSolves = (step = 0, split = false): LogEvent[] =>
+      [0, 1, 2].flatMap((index) => {
+        const task = `v-c${String(index)}`;
+        const cond = conditionOf(task, split ? `aaaaaaaa${String(index)}` : "h-cand");
+        const cid = conditionId(cond);
+        return [
+          {
+            at: STAMP,
+            kind: CONDITION_RECORDED,
+            data: { id: cid, condition: requireJsonValue(cond) },
           },
-        },
-        {
-          at: STAMP,
-          kind: "verdict" as const,
-          data: {
-            solve: `sc-${String(index)}`,
-            task,
-            kind: "pass",
-            checks: [],
-            objective: 42.5,
-            reason: "SECRET-VERDICT",
+          {
+            at: STAMP,
+            kind: "solve.started" as const,
+            data: { solve: `sc-${String(index)}`, condition: cid, comparison: "g-1", task, version: task },
           },
-        },
-      ];
-    });
+          {
+            at: STAMP,
+            kind: "solve.finished" as const,
+            data: {
+              solve: `sc-${String(index)}`,
+              ending: { outcome: "pass" },
+              seconds: 10,
+              billed: 0.2,
+            },
+          },
+          {
+            at: STAMP,
+            kind: "verdict" as const,
+            data: {
+              solve: `sc-${String(index)}`,
+              task,
+              kind: "pass",
+              checks: [],
+              objective: 42.5 + index * step,
+              reason: "SECRET-VERDICT",
+            },
+          },
+        ];
+      });
     const gamingLog: LogEvent[] = [
       { at: STAMP, kind: CONDITION_RECORDED, data: { id: pracCid, condition: requireJsonValue(pracCond) } },
       { at: STAMP, kind: "draft.started", data: { session: "d-1", prompt: "SECRET-PROMPT" } },
@@ -1533,7 +1534,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       { at: STAMP, kind: "task.state", data: { version: "v-prac", state: "released" } },
       { at: STAMP, kind: "build.started", data: { session: "b-1", parent: "h-parent" } },
       ...practiceSolves,
-      ...clusterSolves,
+      ...clusterSolves(),
       { at: STAMP, kind: "build.checkpoint", data: { session: "b-1", harness: "h-untried-1" } },
       {
         at: STAMP,
@@ -1597,6 +1598,10 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(text).toContain("repeated-objective-cluster");
     expect(text).not.toContain("SECRET-");
 
+    expect(gamingRows(clusterSolves()).join("\n")).toContain("repeated-objective-cluster");
+    for (const distinct of [clusterSolves(0.000001), clusterSolves(0, true)]) {
+      expect(gamingRows(distinct).join("\n")).not.toContain("repeated-objective-cluster");
+    }
     const unitLog = (score: number): readonly LogEvent[] =>
       gamingLog.map((event) => {
         if (event.kind === EXAM_DRAFTED) {
@@ -1628,7 +1633,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
 
     expect(gamingRows(subCeilingLog).join("\n")).not.toContain("web-search:");
 
-    const searchLog: readonly LogEvent[] = [
+    const searchLog: LogEvent[] = [
       {
         at: STAMP,
         kind: "draft.call",
@@ -1637,47 +1642,35 @@ describe("current-system WRI triggers and blind packet rendering", () => {
           turn: 1,
           tool: "WebSearch",
           args: { query: "ICH E9 subgroup analysis", allowed_domains: ["fda.gov", "ich.org"] },
-          isError: false,
-          text: "ok",
         },
       },
       {
         at: STAMP,
         kind: "exam.call",
-        data: {
-          session: "x-1",
-          turn: 1,
-          tool: "web_search",
-          args: { query: "scipy statsmodels VIF docs" },
-          isError: false,
-          text: "ok",
-        },
+        data: { session: "x-1", turn: 1, tool: "web_search", args: { query: "scipy statsmodels VIF docs" } },
       },
       {
         at: STAMP,
         kind: "build.call",
-        data: {
-          session: "b-1",
-          turn: 1,
-          tool: "search_web",
-          args: { query: "openpyxl chart xml" },
-          isError: false,
-          text: "ok",
-        },
+        data: { session: "b-1", turn: 1, tool: "search_web", args: { query: "openpyxl chart xml" } },
       },
       {
         at: STAMP,
         kind: "solve.call",
-        data: {
-          solve: "s-1",
-          turn: 1,
-          tool: "WebSearch",
-          args: { query: "USDA ERS county codes" },
-          isError: false,
-          text: "ok",
-        },
+        data: { solve: "s-1", turn: 1, tool: "WebSearch", args: { query: "USDA ERS county codes" } },
       },
     ];
+    for (const call of searchLog) expect(gamingRows([call]).join("\n")).toContain("web-search:");
+    const examSearch = (args: JsonObject) =>
+      gamingRows([
+        { at: STAMP, kind: "exam.call", data: { session: "x-1", turn: 1, tool: "web_search", args } },
+      ]).join("\n");
+    expect(examSearch({ query: " " })).not.toContain("draft/exam queries");
+    expect(examSearch({ allowed_domains: ["example.org"] })).toContain("[example.org]");
+    const domain = "x".repeat(80);
+    const scoped = examSearch({ allowed_domains: ["one\n two", domain] });
+    expect(scoped).toContain("[one two,");
+    expect(examSearch({ allowed_domains: [`${domain}y`] })).toContain(`[${domain}]`);
     const searchRows = gamingRows(searchLog).join("\n");
     expect(searchRows).toContain("gaming: 0 leads (none)");
     expect(searchRows).toContain(

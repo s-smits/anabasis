@@ -848,7 +848,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       summarizeSolvePrograms(
         [
           { tool: "bash", args: { command: "boot run" }, isError: true },
-          { tool: "bash", args: { command: "cd /missing && boot run" }, isError: true },
+          { tool: "bash", args: { command: "cd /missing && ws-profile data/" }, isError: true },
           { tool: "bash", args: { command: '"$BAD" && boot run' }, isError: true },
           { tool: "bash", args: { command: "./boot run" }, isError: true },
           { tool: "bash", args: { command: "python3 -m boot" }, isError: true },
@@ -859,8 +859,8 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
         ["boot", "ws-profile", "extra-est", "unused"],
       ),
     ).toEqual([
-      { name: "boot", substantiveCalls: 3, helpCalls: 1, failedCalls: 1, ambiguousFailedCalls: 2 },
-      { name: "ws-profile", substantiveCalls: 1, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 1 },
+      { name: "boot", substantiveCalls: 2, helpCalls: 1, failedCalls: 1, ambiguousFailedCalls: 1 },
+      { name: "ws-profile", substantiveCalls: 2, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 2 },
       { name: "extra-est", substantiveCalls: 0, helpCalls: 1, failedCalls: 0, ambiguousFailedCalls: 0 },
       { name: "unused", substantiveCalls: 0, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 0 },
     ]);

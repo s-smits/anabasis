@@ -121,18 +121,17 @@ export function promoted(events: readonly LogEvent[]): string | null {
   return asString(harness);
 }
 
-export function endedOf(events: readonly LogEvent[]) {
-  const last = events.at(-1);
+function endingAt(last: LogEvent | undefined) {
   if (last?.kind !== "campaign.ended" || !isString(last.data.ending)) return null;
-  return { ending: last.data.ending, why: isString(last.data.why) ? last.data.why : "" };
+  return { ending: last.data.ending, why: asString(last.data.why) ?? "" };
+}
+
+export function endedOf(events: readonly LogEvent[]) {
+  return endingAt(events.at(-1));
 }
 
 export function effectiveEndedOf(events: readonly LogEvent[]) {
-  const direct = endedOf(events);
-  if (direct !== null) return direct;
-  const last = events.findLast(({ kind }) => kind !== "campaign.word");
-  if (last?.kind !== "campaign.ended" || !isString(last.data.ending)) return null;
-  return { ending: last.data.ending, why: isString(last.data.why) ? last.data.why : "" };
+  return endingAt(events.findLast(({ kind }) => kind !== "campaign.word"));
 }
 
 export const endingOf = (events: readonly LogEvent[]): string | null =>

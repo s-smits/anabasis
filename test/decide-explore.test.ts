@@ -390,31 +390,20 @@ describe("the folds the table and the operator read", () => {
   it("read a campaign's ending from its last event alone, with an empty reason where it names none", () => {
     const ended = (ending?: string, why?: string) =>
       event("campaign.ended", { ...keyIfDefined("ending", ending), ...keyIfDefined("why", why) });
-    const lasts = [
-      [],
-      [event("campaign.word", { word: "go" })],
-      [event("build.started", {})],
-      [ended()],
-      [ended(undefined, "spent")],
-      [ended("budget")],
-      [ended("budget", "spent")],
-    ];
-    for (const before of [[], [ended("stop", "asked")]]) {
-      for (const last of lasts) {
+    for (const [before, prior] of [
+      [[], null],
+      [[ended("stop", "asked")], { ending: "stop", why: "asked" }],
+    ] as const) {
+      for (const [last, expectedStrict, expectedEffective = expectedStrict] of [
+        [[], prior],
+        [[event("campaign.word", { word: "go" })], null, prior],
+        [[event("build.started", {})], null],
+        [[ended()], null],
+        [[ended(undefined, "spent")], null],
+        [[ended("budget")], { ending: "budget", why: "" }],
+        [[ended("budget", "spent")], { ending: "budget", why: "spent" }],
+      ] as const) {
         const log = [...before, ...last];
-        const tail = log.at(-1) ?? event("campaign.word", {});
-        const expectedStrict =
-          tail.kind === "campaign.ended" && isString(tail.data.ending)
-            ? { ending: tail.data.ending, why: isString(tail.data.why) ? tail.data.why : "" }
-            : null;
-        const effectiveTail = log.findLast(({ kind }) => kind !== "campaign.word");
-        const expectedEffective =
-          effectiveTail?.kind === "campaign.ended" && isString(effectiveTail.data.ending)
-            ? {
-                ending: effectiveTail.data.ending,
-                why: isString(effectiveTail.data.why) ? effectiveTail.data.why : "",
-              }
-            : null;
         expect(endedOf(log)).toEqual(expectedStrict);
         expect(effectiveEndedOf(log)).toEqual(expectedEffective);
         expect(endingOf(log)).toBe(expectedEffective?.ending ?? null);

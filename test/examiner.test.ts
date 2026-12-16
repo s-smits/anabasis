@@ -1089,6 +1089,179 @@ describe("a session that writes tasks", () => {
     expect(unchanged.ended).toBe("supplied");
     expect(unchanged.held).toHaveLength(1);
   });
+
+  it("verifies inline witnesses in propose_tasks under final taskId with parity, retry safety, and no target leak", async () => {
+    const legacy = seat("write", []);
+    const seenIds: string[] = [];
+    const legacyMode = writing(
+      {
+        ...legacy.request,
+        wanted: 5,
+        contract: { ...legacy.request.contract, objective: { quantity: "score", direction: "higher" } },
+        requireWitness: true,
+        verify: async (task, answer) => {
+          seenIds.push(task.taskId);
+          const v = await verify(task, answer);
+          return v.kind === "pass" ? { kind: "pass", objective: 0.85 } : v;
+        },
+      },
+      undefined,
+    );
+    const badAndGood = await invoke(toolOf(legacyMode, PROPOSE), "legacy-batch", {
+      tasks: [{ ...instance(7), answer: "not-an-object" }, { ...instance(7), answer: GOOD }, instance(8)],
+    });
+    const batchText = JSON.stringify(badAndGood.output);
+    expect([
+      batchText.includes("does not follow the answer format"),
+      batchText.includes(`${legacy.request.id}-001: held out.`),
+      batchText.includes("Run a passing try_answer on this task before calling propose_tasks."),
+      batchText.includes("1 held in this ask; 3 proposals remaining."),
+      batchText.includes("of 5"),
+    ]).toEqual([true, true, true, true, false]);
+    expect(seenIds).toEqual([`${legacy.request.id}-001`]);
+    expect(legacyMode.result().puts).toBe(1);
+    expect(legacyMode.result().held).toEqual([legacy.versionOf(`${legacy.request.id}-001`, 7)]);
+    expect(legacy.of(PROPOSED)).toEqual([
+      {
+        version: legacy.versionOf(`${legacy.request.id}-001`, 7),
+        taskId: `${legacy.request.id}-001`,
+        session: legacy.request.id,
+        task: {
+          taskId: `${legacy.request.id}-001`,
+          family: "fixture",
+          publicInput: { base: 7 },
+          hidden: { seed: 1 },
+        },
+      },
+    ]);
+    expect(legacy.of("task.feasible")).toMatchObject([
+      {
+        version: legacy.versionOf(`${legacy.request.id}-001`, 7),
+        answer: GOOD,
+        objective: { quantity: "score", direction: "higher", measure: 0.85 },
+      },
+    ]);
+
+    const wsHome = realpathSync(mkdtempSync(join(tmpdir(), "ana-inline-ws-")));
+    try {
+      writeFileSync(join(wsHome, "report.md"), "# inline witness report\n");
+      const ws = seat("write", []);
+      const { answerFormat: _ws, ...wsContract } = ws.request.contract;
+      let transient = true;
+      const wsMode = writing(
+        {
+          ...ws.request,
+          wanted: 4,
+          contract: wsContract,
+          requireWitness: true,
+          verify: async (task, _answer, _signal, files) => {
+            if (task.taskId.endsWith("-001") && transient) {
+              transient = false;
+              return { kind: "non-result", reason: "busy" };
+            }
+            if (task.taskId.endsWith("-002")) return { kind: "fail", blocking: ["check-product"] };
+            return files?.[0]?.text === "# inline witness report\n"
+              ? { kind: "pass" }
+              : { kind: "fail", blocking: ["check-product"] };
+          },
+        },
+        undefined,
+        { home: wsHome },
+      );
+      const wsPropose = toolOf(wsMode, PROPOSE);
+      const prepared = wsPropose.prepareArguments?.({
+        tasks: [
+          { ...instance(9), answer: GOOD },
+          { ...instance(9), files: [{ path: "../escape.md", text: "bad" }] },
+          { ...instance(9), files: [{ path: "report.md", text: { from_file: "report.md" } }] },
+          { ...instance(10), files: [{ path: "report.md", text: { from_file: "report.md" } }] },
+        ],
+      });
+      // SAFETY: prepared arguments for propose_tasks.
+      const firstRun = JSON.stringify((await invoke(wsPropose, "ws-1", prepared as JsonObject)).output);
+      expect([
+        firstRun.includes("Plain workspace exams submit files only"),
+        firstRun.includes("invalid answer file path"),
+        firstRun.includes(`${ws.request.id}-001: verifier unavailable (busy)`),
+        firstRun.includes(`${ws.request.id}-002: refused: author witness failed`),
+        wsMode.counted().proposed,
+      ]).toEqual([true, true, true, true, 2]);
+      const retried = JSON.stringify((await invoke(wsPropose, "ws-2", { tasks: [instance(9)] })).output);
+      expect([
+        retried.includes(`${ws.request.id}-001: held out.`),
+        wsMode.counted().proposed,
+        ws.of("task.feasible").length,
+      ]).toEqual([true, 2, 1]);
+    } finally {
+      rmSync(wsHome, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks planted inline witnesses across a batch in either order without poisoning from failed witnesses", async () => {
+    const planted = { answer: "42", unit: "N" };
+    const failing = { answer: "99", unit: "N" };
+    for (const reverse of [false, true]) {
+      const s = seat("write", []);
+      const mode = writing({ ...s.request, limits: { ...s.request.limits, puts: 10 }, verify }, undefined);
+      const clean = { family: "fixture", public_input: { base: 7 }, hidden: { seed: 1 }, answer: planted };
+      const leaker = { family: "fixture", public_input: { base: 8, leak: planted }, hidden: { seed: 1 } };
+      const selfPlanter = {
+        family: "fixture",
+        public_input: { base: 9 },
+        hidden: { seed: 1, leak: planted },
+        answer: planted,
+      };
+      const badWitness = {
+        family: "fixture",
+        public_input: { base: 10 },
+        hidden: { seed: 1 },
+        answer: failing,
+      };
+      const innocent = { family: "fixture", public_input: { base: 11, note: failing }, hidden: { seed: 1 } };
+      const tasks = reverse
+        ? [leaker, clean, selfPlanter, innocent, badWitness]
+        : [clean, leaker, selfPlanter, badWitness, innocent];
+      const out = await invoke(toolOf(mode, PROPOSE), "batch", { tasks });
+      const rows = admissionSaid(out.output?.[0]?.type === "text" ? out.output[0].text : undefined);
+      expect(rows.map(([, outcome]) => outcome)).toEqual(
+        reverse
+          ? ["refused", "held out", "refused", "held out", "refused"]
+          : ["held out", "refused", "refused", "refused", "held out"],
+      );
+      expect(mode.result().held).toHaveLength(2);
+    }
+
+    const ws = seat("write", []);
+    const { answerFormat: _ws, ...wsContract } = ws.request.contract;
+    const wsMode = writing(
+      { ...ws.request, contract: wsContract, verify: async () => ({ kind: "pass" as const }) },
+      undefined,
+    );
+    const shortText = "short-ok";
+    const longText = "inline-planted-workspace-payload-".repeat(3);
+    const wsReply = JSON.stringify(
+      await invoke(toolOf(wsMode, PROPOSE), "ws-planted", {
+        tasks: [
+          { family: "fixture", public_input: { base: 1, leak: longText }, hidden: null },
+          { family: "fixture", public_input: { base: 2, hint: shortText }, hidden: null },
+          {
+            family: "fixture",
+            public_input: { base: 3 },
+            hidden: null,
+            files: [
+              { path: "small.txt", text: shortText },
+              { path: "full.txt", text: longText },
+            ],
+          },
+        ],
+      }),
+    );
+    expect([
+      wsReply.includes("-001: refused: it carries, whole, an answer that passed try_answer"),
+      wsReply.includes("-002: held out."),
+      wsReply.includes("-003: held out."),
+    ]).toEqual([true, true, true]);
+  });
 });
 
 describe("one Examiner conversation across the host's asks", () => {

@@ -99,7 +99,8 @@ describe("opening a harness", () => {
     expect(treeOnly).toMatchObject({ guide: null, toolTree: join(dir, ".toolchain") });
     mkdirSync(join(dir, "agent"));
     expect(await openHarness(dir)).toEqual(treeOnly);
-    const digests = [treeOnly.digest];
+    writeHarness(dir, PLAIN);
+    const digests = [(await openHarness(dir)).digest];
     writeFileSync(join(bin, "tool"), "#!/bin/sh\necho two\n");
     digests.push((await openHarness(dir)).digest);
     chmodSync(join(bin, "tool"), 0o755);

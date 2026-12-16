@@ -260,8 +260,12 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
         for (const [alias, root] of [
           ["~", wall.dirs.home],
           ["$HOME", wall.dirs.home],
+          ["${HOME}", wall.dirs.home],
+          ["$TMPDIR", wall.dirs.temp],
           ["${TMPDIR}", wall.dirs.temp],
           ["$ANA_TOOLCHAIN", toolTree],
+          ["${ANA_TOOLCHAIN}", toolTree],
+          ["$ANA_HARNESS_DOCS", join(toolTree, "docs")],
           ["${ANA_HARNESS_DOCS}", join(toolTree, "docs")],
         ] as const) {
           expect(value(await env.absolutePath(alias, context))).toBe(root);

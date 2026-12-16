@@ -496,9 +496,14 @@ it("refuses settlement when wrongAsFailed re-pairs unjudged valid rollouts, and 
   }
   const beforeEvents = read(log);
   const fixed = present(fixedIn(beforeEvents, ID));
-  for (const pair of judgingLeft(beforeEvents, fixed)) {
+  const pending = judgingLeft(beforeEvents, fixed);
+  expect(pending).toHaveLength(22);
+  const cross = pending.filter(({ first }) => first.startsWith("fresh-"));
+  expect(cross).toHaveLength(14);
+  for (const pair of pending) {
     const isMirror = pair.first.startsWith("old-") && pair.second.startsWith("old-");
     const taskNo = Number(pair.first.split("-")[1]);
+    if (!isMirror) expect(taskNo).not.toBe(0);
     const sign = isMirror ? -1 : taskNo === 1 ? -1 : taskNo === 7 ? 0 : 1;
     append(log, "referee.pair", {
       comparison: ID,
@@ -528,15 +533,9 @@ it("refuses settlement when wrongAsFailed re-pairs unjudged valid rollouts, and 
   expect(initial.noise?.wins).toBe(0);
   expect(initial.noise?.losses).toBe(8);
 
-  const task1Votes = read(log).filter(
-    (ev) =>
-      ev.kind === "referee.pair" &&
-      ev.data.task === "t-1" &&
-      isString(ev.data.solve) &&
-      ev.data.solve.startsWith("fresh-1-"),
-  );
-  const wrongFresh = asString(task1Votes[0]?.data.solve) ?? "";
-  const wrongOld = asString(task1Votes[1]?.data.old) ?? "";
+  const task1Votes = cross.filter(({ task }) => task === "t-1");
+  const wrongFresh = present(task1Votes[0]).first;
+  const wrongOld = present(task1Votes[1]).second;
   const rejectedSolve = asString(read(log).find((ev) => ev.kind === "referee.finding")?.data.solve) ?? "";
   expect(() =>
     settleReading(

@@ -5,7 +5,7 @@ import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-sha
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hostname, tmpdir } from "#src/meta/os.ts";
 import { isAbsolute, join } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { isPrivateEnvPath, isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { sshOptions } from "#src/meta/ssh.ts";
@@ -410,16 +410,11 @@ export function snapshotTree(root: string, label = "snapshot"): string {
   try {
     const srcIndex = gitMaybe(root, "rev-parse", "--path-format=absolute", "--git-path", "index");
     if (srcIndex !== null && existsSync(srcIndex)) copyFileSync(srcIndex, index);
-    git(
-      "-c",
-      "advice.addEmbeddedRepo=false",
-      "add",
-      "-A",
-      "--",
-      ".",
-      ":(exclude,glob)**/.env",
-      ":(exclude,glob)**/.env.*",
-    );
+    const exclusions = [":(exclude,glob)**/.env", ":(exclude,glob)**/.env.*"];
+    git("-c", "advice.addEmbeddedRepo=false", "add", "-A", "--", ".", ...exclusions);
+    const refused = git("ls-files", "-z", "--format=./%(path)").split("\0").filter(isPrivateEnvPath);
+    if (refused.length > 0)
+      git("update-index", "--force-remove", "--", ...refused.map((path) => path.slice(2)));
     const tree = git("write-tree");
     if (head === null) return git(...identity, "commit-tree", tree, "-m", label);
     if (tree === gitText(root, "rev-parse", `${head}^{tree}`)) return head;

@@ -22,10 +22,10 @@ import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
 import { containsPath } from "#src/meta/path-containment.ts";
+import { isPrivateEnvPath } from "#src/meta/path-segment.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { PER_TEST_WALL_MS } from "#tools/runtime/test-suite.ts";
-import { refusedPath } from "#tools/secrets/scan.ts";
 import { cleanLocalTestEnv, type FileCoverage } from "./shared.ts";
 
 const BUN_TAIL_BAIL =
@@ -250,7 +250,7 @@ function copyTree(
   const prefix = `${realRoot}/`;
   const keep = (src: string): boolean => {
     const rel = src.startsWith(prefix) ? src.slice(prefix.length) : "";
-    if (refusedPath(rel) || ignored.has(rel) || ignored.has(`${rel}/`)) return false;
+    if (isPrivateEnvPath(rel) || ignored.has(rel) || ignored.has(`${rel}/`)) return false;
     const stat = lstatSync(src, { throwIfNoEntry: false });
     if (stat?.isSymbolicLink() === true) {
       try {

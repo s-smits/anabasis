@@ -584,12 +584,15 @@ describe("the mutation oracle", () => {
     const headSha = gitText(cloneSrc, "rev-parse", "HEAD");
     expect(snapshotTree(cloneSrc, "clean snapshot")).toBe(headSha);
     writeFileSync(join(cloneSrc, "packages/ui/extra.ts"), "export const extra = 2;\n");
+    gitText(cloneSrc, "add", ".env", "sub/.env");
     const dirtySnap = snapshotTree(cloneSrc, "dirty snapshot");
     expect(dirtySnap).not.toBe(headSha);
     expect(gitText(cloneSrc, "rev-parse", `${dirtySnap}^`)).toBe(baseSha);
     const dirtyFiles = gitText(cloneSrc, "ls-tree", "-r", "--name-only", dirtySnap).split("\n");
     expect(dirtyFiles).toContain("packages/ui/extra.ts");
     expect(dirtyFiles).not.toContain(".env");
+    expect(dirtyFiles).not.toContain("sub/.env");
+    expect(gitText(cloneSrc, "ls-files", "sub/.env")).toBe("sub/.env");
 
     const untilSuites = join(root, "until-suites.json");
     writeFileSync(untilSuites, JSON.stringify({ t: ["packages/ui/keep.test.ts"] }));

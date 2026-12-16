@@ -157,9 +157,8 @@ function keeperTurnOf(
   state: RunState,
   ctx: TurnContext,
 ): { readonly turn: Turn; readonly moveUntil: number | null } {
-  const turn = turnOf(state, ctx.now, ctx.waitMs);
-  if (turn !== "move" && !(state.kind === "waiting" && state.draining !== true)) {
-    return { turn, moveUntil: null };
+  if (state.kind !== "waiting" || state.draining === true) {
+    return { turn: turnOf(state, ctx.now, ctx.waitMs), moveUntil: null };
   }
   const moveUntil = claudeWaitUntil(ctx);
   return moveUntil === null ? { turn: "watch", moveUntil: null } : { turn: "move", moveUntil };

@@ -1,4 +1,5 @@
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { availableParallelism, loadavg, systemType } from "#src/meta/os.ts";
 import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
 import { killProcessGroup } from "#src/meta/subprocess.ts";
 import { type Host, hostsOf, ownName, shellOn } from "./host-config.ts";
@@ -30,10 +31,8 @@ const lapse = (ms: number): Promise<null> =>
     setTimeout(() => resolve(null), ms).unref();
   });
 
-function sampleOf(block: string): Sample | null {
-  const [coresText, loadsText = "", , system = ""] = block.trim().split("\n");
-  const [a, b, c, ...rest] = loadsText.trim().split(/\s+/u).map(Number);
-  const cores = Number(coresText);
+function sampleOf(cores: number, loads: readonly number[], system: string): Sample | null {
+  const [a, b, c, ...rest] = loads;
   return a !== undefined &&
     b !== undefined &&
     c !== undefined &&
@@ -45,6 +44,8 @@ function sampleOf(block: string): Sample | null {
 }
 
 async function sampleOne(host: Host | undefined, waitMs: number): Promise<Sample | null> {
+  if (waitMs <= 0) return null;
+  if (host === undefined) return sampleOf(availableParallelism(), loadavg(), systemType());
   const child = capturedSpawn(shellOn(host, ONCE), {
     stdin: "ignore",
     stdout: "pipe",
@@ -64,7 +65,8 @@ async function sampleOne(host: Host | undefined, waitMs: number): Promise<Sample
       const blocks = buffer.split("---\n");
       buffer = blocks.pop() ?? "";
       for (const block of blocks) {
-        const reading = sampleOf(block);
+        const [cores, loads = "", , system = ""] = block.trim().split("\n");
+        const reading = sampleOf(Number(cores), loads.trim().split(/\s+/u).map(Number), system);
         if (reading !== null) return reading;
       }
     }

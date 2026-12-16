@@ -398,7 +398,7 @@ async function waitFor(check: () => boolean, seconds = 20): Promise<void> {
 
 async function routedCase(args: readonly string[], cwd = templateSource) {
   const sb = makeCase();
-  const result = await sb.run(args, {}, cwd);
+  const result = await sb.run(args, { ANA_HOSTS: "[]" }, cwd);
   expect(result.status, result.stderr).toBe(0);
   return { queued: existsSync(join(sb.tmp, "ana-runner", "local")), pinned: sb.pinned, ...lastCall(sb.home) };
 }
@@ -773,7 +773,39 @@ describe.concurrent("which host runs a task", () => {
     ]);
   });
 
-  it("splits the test task under all over the places under half load, each file once, runs one with a name pattern whole, takes a named folder as its test files and refuses one with none, puts the chunk of a place that drops or cannot start a new program elsewhere, and passes over a place whose slots others hold", async () => {
+  it.each([0, 69])("shares the only free slot while its host gives a verdict (exit %i)", async (status) => {
+    const sb = makeCase({ copySource: true });
+    const files = ["test/a.test.ts", "test/b.test.ts", "test/c.test.ts"];
+    mkdirSync(join(sb.source, "test"), { recursive: true });
+    for (const file of files) writeFileSync(join(sb.source, file), "");
+    sb.loaded("fake-mac", 2, 0);
+    sb.loaded("fake-linux", 4, 0, "Linux");
+    writeFileSync(join(sb.source, "test/c.test.ts"), ["osIsolationSupport", "()"].join(""));
+    const hold = (place: string, slot: number): void => {
+      mkdirSync(join(sb.queueOf(place), `slot-${String(slot)}`, String(runtimeProcess.pid)), {
+        recursive: true,
+      });
+    };
+    hold("local", 1);
+    hold("fake-mac", 1);
+    hold("fake-mac", 2);
+    const remote = sb.hostHome("fake-linux");
+    writeFileSync(join(remote, "fail"), String(status));
+    const run = () => sb.run(["test"], { ANA_CHECK_HOST: "all", ANA_RUNNER_QUEUE_WAIT: "0" });
+    const result = await run();
+    expect(result.status, result.stderr).toBe(status === 0 ? 0 : 75);
+    hold("fake-linux", 1);
+    expect((await run()).status).toBe(75);
+    const sent = calls(remote)
+      .map(({ args }) => args ?? "")
+      .toSorted();
+    if (status === 0) expect(sent).toEqual([...files, "test/c.test.ts"].map((file) => `run test ${file}`));
+    else expect(sent).toHaveLength(1);
+    expect(calls(sb.hostHome("fake-mac"))).toEqual([]);
+    expect(calls(sb.home)).toEqual([]);
+  });
+
+  it("splits the test task under all over the places under half load, each file once, runs one with a name pattern whole, takes a named folder as its test files and refuses one with none, puts the chunk of a place that drops or cannot start a new program elsewhere", async () => {
     const FILES = ["a", "b", "c", "d", "e"].map((name) => `test/${name}.test.ts`);
     const ranAt = (at: string): string[] =>
       calls(at).flatMap((call) =>
@@ -818,21 +850,6 @@ describe.concurrent("which host runs a task", () => {
         expect(ranAt(sb.hostHome("fake-mac"))).toEqual([]);
         expect(heldIn(sb.queueOf("fake-mac"))).toEqual([]);
       }),
-      (async () => {
-        const sb = makeCase({ copySource: true });
-        mkdirSync(join(sb.source, "test"), { recursive: true });
-        for (const file of FILES) writeFileSync(join(sb.source, file), "");
-        sb.loaded("fake-mac", 2, 0);
-        sb.loaded("fake-linux", 4, 0);
-        const queue = sb.queueOf("fake-mac");
-        mkdirSync(queue, { recursive: true });
-        for (const slot of ["slot-1", "slot-2"]) symlinkSync(String(runtimeProcess.pid), join(queue, slot));
-        const result = await sb.run(["test"], { ANA_CHECK_HOST: "all", ANA_RUNNER_QUEUE_WAIT: "30" });
-        expect(result.status, result.stderr).toBe(0);
-        expect(result.stderr).not.toContain("no verdict");
-        expect(everywhere(sb)).toEqual(FILES);
-        expect(ranAt(sb.hostHome("fake-mac"))).toEqual([]);
-      })(),
       (async () => {
         const sb = makeCase({ copySource: true });
         const ui = ["packages/ui/test/a.test.ts", "packages/ui/test/deep/b.test.ts"];
@@ -1180,6 +1197,13 @@ describe.concurrent("what reaches the host", () => {
     }
     git(sb.source, "add", "-A");
     commit(sb.source, "third");
+    expect((await sb.run(["test"], { ANA_CHECK_HOST: "m1" })).status).toBe(0);
+    expect(git(target, "rev-parse", "HEAD")).toBe(git(sb.source, "rev-parse", "HEAD"));
+  });
+
+  it("reuses a clean checkout, translates paths and resends after an unstaged edit", async () => {
+    const sb = makeCase({ copySource: true });
+    const target = sb.slot("fake-mac", 1);
     expect((await sb.run(["test"], { ANA_CHECK_HOST: "m1" })).status).toBe(0);
     expect(git(target, "rev-parse", "HEAD")).toBe(git(sb.source, "rev-parse", "HEAD"));
 

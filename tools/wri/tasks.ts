@@ -13,7 +13,7 @@ import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
-import { countBy, median } from "#src/meta/tally.ts";
+import { countBy } from "#src/meta/tally.ts";
 import { hasWholeToken } from "#src/meta/text.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
@@ -27,7 +27,7 @@ import {
   strings,
   tally,
 } from "./folds.ts";
-import { authorGapOf, formatGapCell } from "./pairs.ts";
+import { type AuthorGap, authorGapOf, formatMedianGap, summarizeGaps } from "./pairs.ts";
 import { testedOf } from "./promotion.ts";
 
 export const VALUE_BYTES = 1500;
@@ -314,8 +314,8 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
   ];
 }
 
-const labelOf = (digest: string, starter: string | null) =>
-  `${digest === "starter" ? digest : digest.slice(0, 8)}${digest === starter ? " starter" : ""}`;
+const labelOf = (digest: string, starter: string | null, width = 8) =>
+  `${digest.slice(0, width)}${digest === starter ? " starter" : ""}`;
 
 interface MeasuredRow {
   readonly writer: string;
@@ -324,37 +324,7 @@ interface MeasuredRow {
   readonly comps: Set<string>;
   valid: number;
   invalid: number;
-  againstBest: number;
-  atBest: number;
-  withinFloor: number;
-  readonly scales: Set<"unit" | "ratio">;
-  readonly values: number[];
-}
-
-function tickMeasured(row: MeasuredRow, pair: Paired, side: "old" | "fresh", best: number | null): void {
-  const rule = pair.objective;
-  if (rule === undefined) {
-    return;
-  }
-  row.tasks.add(pair.task);
-  for (const ok of pair[side]) {
-    if (ok) {
-      row.valid += 1;
-    } else {
-      row.invalid += 1;
-    }
-  }
-  for (const m of rule[side]) {
-    if (m === null || best === null) {
-      continue;
-    }
-    row.againstBest += 1;
-    const gap = authorGapOf(rule, best, m);
-    if (gap.atBest) row.atBest += 1;
-    if (gap.withinFloor) row.withinFloor += 1;
-    row.scales.add(gap.scale);
-    if (gap.value !== null) row.values.push(gap.value);
-  }
+  readonly gaps: AuthorGap[];
 }
 
 function aimMeasuredAndSaturation(
@@ -368,6 +338,9 @@ function aimMeasuredAndSaturation(
 ): string[] {
   const [writers, bests] = [writersOf(log.events), poolOf(log.events).bests];
   const rows = new Map<string, MeasuredRow>();
+  const digests = [...new Set(reported.flatMap(({ data }) => [data.old, data.fresh].filter(isString)))];
+  let width = 8;
+  while (new Set(digests.map((digest) => digest.slice(0, width))).size < digests.length) width += 1;
   for (const { session, data, pairs } of reported) {
     const starter = asString(data.starter);
     for (const pair of pairs) {
@@ -380,24 +353,26 @@ function aimMeasuredAndSaturation(
         if (digest === null) {
           continue;
         }
-        const harness = labelOf(digest, starter);
-        const key = `${writer} ${harness}`;
-        const row = rows.get(key) ?? {
+        const key = capturedJsonStringify([writer, digest, digest === starter]);
+        const row: MeasuredRow = rows.get(key) ?? {
           writer,
-          harness,
+          harness: labelOf(digest, starter, width),
           tasks: new Set(),
           comps: new Set(),
           valid: 0,
           invalid: 0,
-          againstBest: 0,
-          atBest: 0,
-          withinFloor: 0,
-          scales: new Set(),
-          values: [],
+          gaps: [],
         };
         rows.set(key, row);
+        row.tasks.add(pair.task);
         row.comps.add(session);
-        tickMeasured(row, pair, side, best);
+        const valid = pair[side].filter(Boolean).length;
+        row.valid += valid;
+        row.invalid += pair[side].length - valid;
+        if (best === null) continue;
+        for (const measure of pair.objective[side].filter(isNumber)) {
+          row.gaps.push(authorGapOf(pair.objective, best, measure));
+        }
       }
     }
   }
@@ -410,9 +385,9 @@ function aimMeasuredAndSaturation(
           ...[...rows.values()]
             .toSorted((a, b) => rank(a.writer) - rank(b.writer))
             .map((r) => {
-              const scale = r.scales.size === 1 ? ([...r.scales][0] ?? null) : null;
-              const med = formatGapCell({ scale, value: scale === null ? null : median(r.values) });
-              return `${r.writer}, ${r.harness}: ${String(r.tasks.size)} tasks, ${String(r.valid)} valid (${String(r.invalid)}), >=best ${String(r.atBest)}/${String(r.againstBest)}, within ${String(TIE_TOLERANCE)} ${String(r.withinFloor)}/${String(r.againstBest)}, median vs best ${med === "-" ? "none" : med}, in ${[...r.comps].join(" ")}`;
+              const gap = summarizeGaps(r.gaps);
+              const med = formatMedianGap(gap);
+              return `${r.writer}, ${r.harness}: ${String(r.tasks.size)} tasks, ${String(r.valid)} valid (${String(r.invalid)}), >=best ${String(gap.atBest)}/${String(gap.read)}, within ${String(TIE_TOLERANCE)} ${String(gap.withinFloor)}/${String(gap.read)}, median vs best ${med === "-" ? "none" : med}, in ${[...r.comps].join(" ")}`;
             }),
         ];
   if (reported.length === 0) {
@@ -474,7 +449,7 @@ export function aimRows(events: readonly LogEvent[]): string[] {
       isString(data[field]) ? [{ index, value: data[field], data }] : [],
     );
   const starts = keyed("exam.started", "session");
-  if (starts.length === 0) {
+  if (starts.length === 0 && reported.length === 0) {
     return ["aim: the log holds no Examiner writing session"];
   }
   const [epochs, admitted, proposalsBy, calls] = [
@@ -539,7 +514,7 @@ export function aimRows(events: readonly LogEvent[]): string[] {
     ];
   });
   return [
-    "aim: each Examiner writing session as the log records it, then each side's measures on the tasks each session wrote, against the author's best on record, plus DOA and saturated-redraw waste; counts and digest prefixes only",
+    "aim: each Examiner writing session as the log records it, then each side's measures on the tasks each session wrote, against the author's best on record, plus first-comparison saturation and redraw costs; counts and digest prefixes only",
     ...(calls.length === 0 ? [`${NOT_RECORDED}: a field or call this log's code did not write`] : []),
     ...lines,
     ...aimMeasuredAndSaturation(

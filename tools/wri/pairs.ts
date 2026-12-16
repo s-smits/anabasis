@@ -38,7 +38,7 @@ import { median } from "#src/meta/tally.ts";
 import { indexOf, strings } from "./folds.ts";
 import { formatPValue, formatTestSummary, spareOf, testedOf } from "./promotion.ts";
 
-interface AuthorGap {
+export interface AuthorGap {
   readonly scale: "unit" | "ratio";
   readonly value: number | null;
   readonly atBest: boolean;
@@ -48,6 +48,7 @@ interface AuthorGap {
 export interface SideGap {
   readonly scale: "unit" | "ratio" | null;
   readonly value: number | null;
+  readonly medianCount: number;
   readonly atBest: number;
   readonly withinFloor: number;
   readonly read: number;
@@ -225,8 +226,15 @@ export function formatGapCell({ scale, value }: Pick<SideGap, "scale" | "value">
   const mag = Math.abs(value);
   const sign = value > 0 ? "+" : "-";
   if (mag < 0.0005) return `${sign}<0.001`;
-  if (mag < 0.005) return `${sign}${mag.toFixed(3)}`;
+  if (mag < TIE_TOLERANCE) return `${sign}${String(Number(mag.toFixed(10)))}`;
   return `${sign}${mag.toFixed(2)}`;
+}
+
+export function formatMedianGap(gap: SideGap): string {
+  const cell = formatGapCell(gap);
+  return gap.value !== null && gap.medianCount < gap.read
+    ? `${cell} (median from ${String(gap.medianCount)}/${String(gap.read)})`
+    : cell;
 }
 
 export function formatSideGap(gap: SideGap): string {
@@ -236,7 +244,7 @@ export function formatSideGap(gap: SideGap): string {
     gap.scale === "unit" && gap.value !== null
       ? `${formatGapCell(gap)} vs best (+ better)`
       : gap.scale === "ratio" && gap.value !== null
-        ? `${formatGapCell(gap)} best (<=1 better)`
+        ? `${formatMedianGap(gap)} best (<=1 better)`
         : "no median gap";
   return `${head}, >=best ${String(gap.atBest)}/${String(gap.read)}, within ${String(TIE_TOLERANCE)} of best ${String(gap.withinFloor)}/${String(gap.read)}${left}`;
 }
@@ -246,32 +254,32 @@ export function sideGap(
   side: "old" | "fresh",
   bests: ReadonlyMap<string, number>,
 ): SideGap {
-  const scales = new Set<"unit" | "ratio">();
-  const unitValues: number[] = [];
-  const ratioValues: number[] = [];
-  let [atBest, withinFloor, read, unread] = [0, 0, 0, 0];
+  const gaps: AuthorGap[] = [];
+  let unread = 0;
   for (const { task, objective } of pairs) {
-    const measures = objective?.[side].filter(isNumber) ?? [];
-    if (measures.length === 0 || objective === undefined) continue;
+    if (objective === undefined) continue;
+    const measure = median(objective[side].filter(isNumber));
+    if (measure === null) continue;
     const best = bests.get(task);
-    const medMeasure = median(measures);
-    if (best === undefined || medMeasure === null) {
-      unread += 1;
-      continue;
-    }
-    const gap = authorGapOf(objective, best, medMeasure);
-    read += 1;
-    if (gap.atBest) atBest += 1;
-    if (gap.withinFloor) withinFloor += 1;
-    scales.add(gap.scale);
-    if (gap.value !== null) {
-      if (gap.scale === "unit") unitValues.push(gap.value);
-      else ratioValues.push(gap.value);
-    }
+    if (best === undefined) unread += 1;
+    else gaps.push(authorGapOf(objective, best, measure));
   }
-  const scale = scales.size === 1 ? ([...scales][0] ?? null) : null;
-  const value = scale === "unit" ? median(unitValues) : scale === "ratio" ? median(ratioValues) : null;
-  return { scale, value, atBest, withinFloor, read, unread };
+  return summarizeGaps(gaps, unread);
+}
+
+export function summarizeGaps(gaps: readonly AuthorGap[], unread = 0): SideGap {
+  const first = gaps[0]?.scale ?? null;
+  const scale = gaps.every((gap) => gap.scale === first) ? first : null;
+  const values = scale === null ? [] : gaps.map((gap) => gap.value).filter(isNumber);
+  return {
+    scale,
+    value: median(values),
+    medianCount: values.length,
+    atBest: gaps.filter((gap) => gap.atBest).length,
+    withinFloor: gaps.filter((gap) => gap.withinFloor).length,
+    read: gaps.length,
+    unread,
+  };
 }
 
 function judgeBiasIndex(events: readonly LogEvent[]) {

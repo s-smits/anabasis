@@ -83,6 +83,7 @@ import {
 import {
   authorGapOf,
   formatGapCell,
+  formatMedianGap,
   formatSideGap,
   pairRows,
   scoreRows,
@@ -2045,13 +2046,18 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     const ratioFresh = sideGap(ratioPairs, "fresh", ratioBests);
     expect(ratioOld).toMatchObject({ scale: "ratio", read: 3, unread: 0, atBest: 1, withinFloor: 1 });
     expect(ratioOld.value).toBeCloseTo((1.1 + 1.25) / 2, 12);
+    expect(formatMedianGap(sideGap([rLower], "old", ratioBests))).toBe("1.10x");
     expect(formatGapCell(ratioOld)).toBe("1.18x");
     expect(formatSideGap(ratioOld)).toContain("<=1 better");
+    expect(formatSideGap(ratioOld)).toContain("median from 2/3");
     expect(ratioFresh).toMatchObject({ scale: "ratio", read: 3, unread: 0, atBest: 2, withinFloor: 2 });
     expect(ratioFresh.value).toBeCloseTo((0.9 + 0.8) / 2, 12);
     expect(formatGapCell(ratioFresh)).toBe("0.85x");
 
     const mixed = sideGap([uBetter, rLower], "old", new Map([...bests, ...ratioBests]));
+    expect(formatMedianGap(mixed)).toBe("-");
+    const invalid = { ...uEdge, old: [false], objective: { ...uEdge.objective, old: [null] } };
+    expect(sideGap([uBetter, invalid], "old", new Map())).toMatchObject({ read: 0, unread: 1 });
     expect(mixed).toMatchObject({ scale: null, value: null, read: 2, unread: 0, atBest: 1, withinFloor: 1 });
 
     expect(authorGapOf({ direction: "higher", scale: "unit" }, 0.7, 0.9)).toEqual({
@@ -2072,92 +2078,31 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       atBest: false,
       withinFloor: true,
     });
-    expect(
-      sideGap(
-        [
-          {
-            task: "u-med-edge",
-            old: [true, true],
-            fresh: [true, true],
-            objective: { direction: "higher", scale: "unit", old: [0.47, 0.51], fresh: [0.41, 0.57] },
-          },
-        ],
-        "old",
-        new Map([["u-med-edge", 0.5]]),
-      ),
-    ).toMatchObject({ scale: "unit", value: -0.01, atBest: 0, withinFloor: 0 });
-    expect(
-      sideGap(
-        [
-          {
-            task: "u-med-edge",
-            old: [true, true],
-            fresh: [true, true],
-            objective: { direction: "higher", scale: "unit", old: [0.47, 0.51], fresh: [0.41, 0.57] },
-          },
-        ],
-        "fresh",
-        new Map([["u-med-edge", 0.5]]),
-      ),
-    ).toMatchObject({ scale: "unit", value: -0.01, atBest: 0, withinFloor: 0 });
+    const edge = { ...uBetter, objective: { ...uBetter.objective, old: [0.47, 0.51], fresh: [0.41, 0.57] } };
+    for (const side of ["old", "fresh"] as const) {
+      const gap = sideGap([edge], side, new Map([[edge.task, 0.5]]));
+      expect(gap).toMatchObject({ scale: "unit", value: -0.01, atBest: 0, withinFloor: 0 });
+      expect(formatGapCell(gap)).toBe("-0.01");
+    }
+    expect(formatGapCell({ scale: "unit", value: -0.0099 })).toBe("-0.0099");
+    expect(formatGapCell(oldGap)).toBe("-0.005");
     expect(formatGapCell({ scale: "unit", value: -0.001 })).toBe("-0.001");
     expect(formatGapCell({ scale: "unit", value: 0.001 })).toBe("+0.001");
     expect(formatGapCell({ scale: "unit", value: -0.0001 })).toBe("-<0.001");
     expect(formatGapCell({ scale: "unit", value: 0 })).toBe("0.00");
-    const ratioConsistency = sideGap(
-      [
-        {
-          task: "r-med-consistent",
-          old: [true, true],
-          fresh: [true, true],
-          objective: { direction: "lower", old: [50, 180], fresh: [0, 160] },
-        },
-      ],
-      "old",
-      new Map([["r-med-consistent", 100]]),
-    );
-    expect(ratioConsistency).toMatchObject({ scale: "ratio", value: 1.15, atBest: 0, withinFloor: 0 });
-    const ratioZeroRollout = sideGap(
-      [
-        {
-          task: "r-med-consistent",
-          old: [true, true],
-          fresh: [true, true],
-          objective: { direction: "lower", old: [50, 180], fresh: [0, 160] },
-        },
-      ],
-      "fresh",
-      new Map([["r-med-consistent", 100]]),
-    );
-    expect(ratioZeroRollout).toMatchObject({ scale: "ratio", value: 0.8, atBest: 1, withinFloor: 1 });
-    const ratioHigherConsistency = sideGap(
-      [
-        {
-          task: "r-higher-consistent",
-          old: [true, true],
-          fresh: [true, true],
-          objective: { direction: "higher", old: [60, 200], fresh: [0, 150] },
-        },
-      ],
-      "old",
-      new Map([["r-higher-consistent", 100]]),
-    );
-    expect(ratioHigherConsistency).toMatchObject({ scale: "ratio", atBest: 1, withinFloor: 1 });
-    expect(ratioHigherConsistency.value).toBeCloseTo(100 / 130, 12);
-    const ratioHigherZero = sideGap(
-      [
-        {
-          task: "r-higher-consistent",
-          old: [true, true],
-          fresh: [true, true],
-          objective: { direction: "higher", old: [60, 200], fresh: [0, 150] },
-        },
-      ],
-      "fresh",
-      new Map([["r-higher-consistent", 100]]),
-    );
-    expect(ratioHigherZero).toMatchObject({ scale: "ratio", atBest: 0, withinFloor: 0 });
-    expect(ratioHigherZero.value).toBeCloseTo(100 / 75, 12);
+    const medianRatio = (direction: "lower" | "higher", old: number[], fresh: number[]) => {
+      const pair = { ...uBetter, objective: { direction, old, fresh } };
+      const best = new Map([[pair.task, 100]]);
+      return [sideGap([pair], "old", best), sideGap([pair], "fresh", best)] as const;
+    };
+    const [lower, lowerZero] = medianRatio("lower", [50, 180], [0, 160]);
+    expect(lower).toMatchObject({ scale: "ratio", value: 1.15, atBest: 0, withinFloor: 0 });
+    expect(lowerZero).toMatchObject({ scale: "ratio", value: 0.8, atBest: 1, withinFloor: 1 });
+    const [higher, higherZero] = medianRatio("higher", [60, 200], [0, 150]);
+    expect(higher).toMatchObject({ scale: "ratio", atBest: 1, withinFloor: 1 });
+    expect(higher.value).toBeCloseTo(100 / 130, 12);
+    expect(higherZero).toMatchObject({ scale: "ratio", atBest: 0, withinFloor: 0 });
+    expect(higherZero.value).toBeCloseTo(100 / 75, 12);
   });
 });
 
@@ -2404,6 +2349,59 @@ describe("the hours between two events", () => {
     expect(seats).toContain("referee.pair: 1 runs, 1 turns, 1 calls (0 err), 0 anomalies, $1.25");
   });
 
+  it("keeps each harness's valid measures against the author best separate across a shared prefix", () => {
+    const at = "2026-12-01T10:00:00.000Z";
+    const old = "a".repeat(64);
+    const fresh = `aaaaaaaa${"b".repeat(56)}`;
+    const session = "g-1";
+    const { events: solved, terms } = roundSolves(session, [old, fresh], { v: "PP PP" });
+    const measures = [1, 0.8, 0.795, 0.5];
+    const verdicts = solved
+      .filter(({ kind }) => kind === SOLVE_FINISHED)
+      .map(
+        ({ data }, i): LogEvent => ({
+          at,
+          kind: "verdict",
+          data: { solve: data.solve ?? null, task: "v", kind: "pass", objective: measures[i] ?? null },
+        }),
+      );
+    const opening: LogEvent[] = [
+      { at, kind: "task.proposed", data: { version: "v", taskId: "t" } },
+      { at, kind: "task.gate", data: { version: "v", gate: 1, outcome: "passed" } },
+      { at, kind: "task.feasible", data: { version: "v", objective: { measure: 0.8, direction: "higher" } } },
+      { at, kind: COMPARISON_STARTED, data: { session, old, fresh, tasks: ["v"] } },
+      ...solved,
+      ...verdicts,
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session,
+          old,
+          fresh,
+          ...terms,
+          scored: {},
+          objective: { direction: "higher", scale: "unit" },
+        },
+      },
+    ];
+    const measured = aimRows(opening).filter((entry) => entry.startsWith("the opening exam, "));
+    expect(aimRows([])).toHaveLength(1);
+    const unscored = opening.map((event) =>
+      event.kind === COMPARISON_REPORTED
+        ? { ...event, data: { session, old, fresh, ...terms, scored: {} } }
+        : event,
+    );
+    expect(aimRows(unscored).some((entry) => entry.startsWith("the opening exam, "))).toBe(false);
+    expect(measured).toHaveLength(2);
+    expect(measured.find((entry) => entry.includes("aaaaaaaaa:"))).toContain(
+      "2 valid (0), >=best 2/2, within 0.01 2/2, median vs best +0.10",
+    );
+    expect(measured.find((entry) => entry.includes("aaaaaaaab:"))).toContain(
+      "2 valid (0), >=best 0/2, within 0.01 1/2, median vs best -0.15",
+    );
+  });
+
   it("reports judge length/swap bias, DOA/saturated redraws, disjoint epoch hours, and valid arm economy", () => {
     const [t0, t1, t2] = ["2026-12-01T10:00:00.000Z", "2026-12-01T10:15:00.000Z", "2026-12-01T10:30:00.000Z"];
     const cOld = conditionOf("v-sat", "h-starter", { turns: 20 });
@@ -2564,6 +2562,9 @@ describe("the hours between two events", () => {
     expect(skippedPairText).toContain("== g-1 judge: 2/2 pairs (0 null), swap disagreements 0/1 votes");
     expect(skippedPairText).toContain("full-pair 1/1 (100.0%), swap-skipped 1/2");
     const aim = aimRows(logEvents).join("\n");
+    expect(aim).toContain(
+      "x-1, h-built: 1 tasks, 2 valid (0), >=best 0/0, within 0.01 0/0, median vs best none",
+    );
     expect(aim).toContain(
       "first-comparison saturation (reference valid on all solves, no code headroom): 1/1 (100.0%); by writer: x-1 1/1",
     );

@@ -19,7 +19,7 @@ import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { type AnswerFile, readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { objectiveScoreDelta } from "#src/kernel/compare.ts";
 import { type Limits, recordCondition } from "#src/kernel/condition.ts";
-import { codeObjective, publicContractHash } from "#src/kernel/contract.ts";
+import { codeObjective, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { verdictsOf } from "#src/kernel/solves.ts";
@@ -534,7 +534,8 @@ function headroomGate(calibrator: DraftCalibrator | null) {
     }
     const satCount = rows.filter((row) => row.saturated).length;
     const summary = rows.map((row) => `  - ${row.line}`).join("\n");
-    return satCount > rows.length / 2
+    const judged = hasJudge(seen.contract.objective);
+    return !judged && satCount > rows.length / 2
       ? {
           faults: [
             `[headroom] Unaided baseStarter already matched or saturated accept controls on ${String(satCount)}/${String(rows.length)} calibrated draft tasks (threshold ${String(HEADROOM_GAP * 100)}% gap or >= ${String(1 - HEADROOM_GAP)} on [0, 1]):\n${summary}\nFix: deepen structural task difficulty and remove flat-top tolerance deadbands or coarse scoring plateaus so unaided baseStarter lands clearly below 1.0 and leaves real headroom (keep checks on genuine validity, not brittle format traps). Unchanged (contract, public check assertions, taskId, family, publicInput) tasks reuse cached baseStarter solves at $0; edit only saturated tasks first.`,
@@ -544,7 +545,9 @@ function headroomGate(calibrator: DraftCalibrator | null) {
       : {
           faults: [],
           notes: [
-            `[headroom] baseStarter calibration (${String(rows.length - satCount)}/${String(rows.length)} open):\n${summary}`,
+            judged && satCount > rows.length / 2
+              ? `[headroom] ${String(satCount)}/${String(rows.length)} calibrated tasks saturated on code; the judged criterion resolves code ties (qualitative headroom remains unmeasured):\n${summary}`
+              : `[headroom] baseStarter calibration (${String(rows.length - satCount)}/${String(rows.length)} open):\n${summary}`,
           ],
         };
   };

@@ -1043,5 +1043,144 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       },
     });
     expect(pickedFamilies[0]).toEqual(["fam-0", "fam-1", "fam-2"]);
+
+    const mixedName = `${STEM}-headroom-mixed`;
+    opened(mixedName, false, REVIEWER);
+    const mixedDraft: Draft = {
+      ...unitDraft,
+      objective: {
+        quantity: "score and defensibility",
+        direction: "higher",
+        scale: "unit",
+        items: [
+          { id: "acc", weight: 1, kind: "code" },
+          {
+            id: "defensibility",
+            weight: 1,
+            kind: "judge",
+            criterion: "Which solution better documents assumptions, diagnostics, and traceable derivations?",
+          },
+        ],
+      },
+    };
+    let [mixedCal, mixedAudit] = [0, 0];
+    const auditNotesSeen: string[][] = [];
+    await runDraft({
+      name: mixedName,
+      id: "d-1",
+      examiner: { model: SOLVER, effort: "high" },
+      reviewer: REVIEWER,
+      audit: async (_reader, input) => {
+        mixedAudit += 1;
+        auditNotesSeen.push([...input.notes]);
+        if (mixedAudit === 2) {
+          return {
+            verdict: "defects",
+            findings: [
+              {
+                kind: "coverage-defect",
+                task: "ex-001",
+                reason: "judged criterion misses sensitivity checks",
+              },
+            ],
+            summary: "coverage gap",
+            probes: [],
+          };
+        }
+        return SOUND_AUDIT;
+      },
+      session: async ({ reading }) => {
+        const faulted = await reading(mixedDraft, undefined);
+        const undec = await reading(mixedDraft, undefined);
+        const satPass = await reading(mixedDraft, undefined);
+        const satCached = await reading(
+          { ...mixedDraft, evaluator: `${mixedDraft.evaluator}\nconst _same = 1;` },
+          undefined,
+        );
+        const twoOfThree = await reading(
+          {
+            ...mixedDraft,
+            checks: mixedDraft.checks.map((c) => ({ ...c, assertion: "mixed-2-of-3" })),
+          },
+          undefined,
+        );
+        const oneOfTwo = await reading(
+          {
+            ...mixedDraft,
+            checks: mixedDraft.checks.map((c) => ({ ...c, assertion: "mixed-1-of-2" })),
+          },
+          undefined,
+        );
+        const pureJudge = await reading(
+          {
+            ...mixedDraft,
+            baseline: [],
+            objective: {
+              quantity: "defensibility",
+              direction: "higher",
+              scale: "unit",
+              items: [
+                {
+                  id: "defensibility",
+                  weight: 1,
+                  kind: "judge",
+                  criterion:
+                    "Which solution better documents assumptions, diagnostics, and traceable derivations?",
+                },
+              ],
+            },
+            evaluator:
+              'export const checks = { "check-product": (req) => Number(req.artifact.answer) === req.publicTask.publicInput.base * 6 };',
+          },
+          undefined,
+        );
+        expect([
+          faulted.faults[0]?.includes("check check-product threw"),
+          undec.faults[0]?.includes("Fewer than 2 baseStarter"),
+          satPass.faults,
+          satPass.notes.some((n) => n.includes("3/3 calibrated tasks saturated on code")),
+          satCached.faults[0]?.includes("coverage-defect"),
+          satCached.notes.some((n) => n.includes("3/3 calibrated tasks saturated on code")),
+          auditNotesSeen[0]?.some((n) => n.includes("3/3 calibrated tasks saturated on code")),
+          auditNotesSeen[1]?.some((n) => n.includes("3/3 calibrated tasks saturated on code")),
+          twoOfThree.faults,
+          twoOfThree.notes.some((n) => n.includes("2/3 calibrated tasks saturated on code")),
+          oneOfTwo.faults,
+          oneOfTwo.notes.some((n) => n.includes("1/2 open")),
+          pureJudge.faults,
+          mixedCal,
+          mixedAudit,
+        ]).toEqual([true, true, [], true, true, true, true, true, [], true, [], true, [], 5, 5]);
+        return { ended: "stands", puts: 7, held: [], refused: [] };
+      },
+      calibrate: async ({ tasks }) => {
+        mixedCal += 1;
+        const exp = (i: number) => asNumber(asRecord(tasks[i]?.hidden)?.expected) ?? 0;
+        const exactPass = (taskId: string, expected: number) => ({
+          taskId,
+          outcome: "pass" as const,
+          verdict: { kind: "pass" as const, objective: 0.99, scores: { acc: 0.99 } } satisfies VerifyResult,
+          answer: { answer: String(expected) },
+        });
+        if (mixedCal === 1) return tasks.map(({ taskId }) => faultyRow(taskId, "boom"));
+        if (mixedCal === 2)
+          return tasks.map(({ taskId }) => ({ taskId, outcome: "non-result" as const, verdict: null }));
+        if (mixedCal === 3) return tasks.map((t, i) => exactPass(t.taskId, exp(i)));
+        if (mixedCal === 4) {
+          const [t0, t1, t2] = tasks;
+          return [
+            exactPass(t0?.taskId ?? "ex-001", exp(0)),
+            exactPass(t1?.taskId ?? "ex-002", exp(1)),
+            passRow(t2?.taskId ?? "ex-003", 0.72, exp(2)),
+          ];
+        }
+        const [t0, t1, t2] = tasks;
+        return [
+          exactPass(t0?.taskId ?? "ex-001", exp(0)),
+          passRow(t1?.taskId ?? "ex-002", 0.72, exp(1)),
+          { taskId: t2?.taskId ?? "ex-003", outcome: "non-result" as const, verdict: null },
+        ];
+      },
+    });
   });
 });

@@ -235,12 +235,14 @@ describe("the programs a harness installed", () => {
       docs: ["survey.md"],
       hook: true,
     });
-    expect(harnessCapabilities(state, null)).toEqual({
-      programs: [],
-      libraries: [],
-      envScript: false,
-      docs: [],
-      hook: false,
-    });
+    for (const absent of [null, join(state, "missing")]) {
+      expect(harnessCapabilities(state, absent)).toEqual({
+        programs: [],
+        libraries: [],
+        envScript: false,
+        docs: [],
+        hook: false,
+      });
+    }
   });
 });

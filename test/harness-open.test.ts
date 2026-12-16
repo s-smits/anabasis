@@ -88,12 +88,18 @@ describe("opening a harness", () => {
   });
 
   it("changes its digest with any file or mode in the tool tree, whatever its times say", async () => {
-    const dir = written("tree");
+    const dir = join(scratchRoot, "tree");
+    mkdirSync(dir);
+    await expect(openHarness(dir)).rejects.toThrow();
     const bin = join(dir, ".toolchain", "bin");
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "tool"), "#!/bin/sh\necho one\n");
     symlinkSync("..", join(bin, "loop"));
-    const digests = [(await openHarness(dir)).digest];
+    const treeOnly = await openHarness(dir);
+    expect(treeOnly).toMatchObject({ guide: null, toolTree: join(dir, ".toolchain") });
+    mkdirSync(join(dir, "agent"));
+    expect(await openHarness(dir)).toEqual(treeOnly);
+    const digests = [treeOnly.digest];
     writeFileSync(join(bin, "tool"), "#!/bin/sh\necho two\n");
     digests.push((await openHarness(dir)).digest);
     chmodSync(join(bin, "tool"), 0o755);

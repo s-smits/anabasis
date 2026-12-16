@@ -257,6 +257,15 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
 
       const env = sandboxedEnv({ ...wall, toolTree });
       try {
+        for (const [alias, root] of [
+          ["~", wall.dirs.home],
+          ["$HOME", wall.dirs.home],
+          ["${TMPDIR}", wall.dirs.temp],
+          ["$ANA_TOOLCHAIN", toolTree],
+          ["${ANA_HARNESS_DOCS}", join(toolTree, "docs")],
+        ] as const) {
+          expect(value(await env.absolutePath(alias, context))).toBe(root);
+        }
         expect(value(await env.readTextFile("$ANA_TOOLCHAIN/lib/mod.py", context))).toBe("LIB_OK\n");
         expect(value(await env.readTextFile("${ANA_TOOLCHAIN}/lib/mod.py", context))).toBe("LIB_OK\n");
         expect(value(await env.readTextFile("$ANA_HARNESS_DOCS/guide.md", context))).toBe("DOC_OK\n");

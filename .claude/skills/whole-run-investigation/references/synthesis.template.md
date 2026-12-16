@@ -31,6 +31,12 @@ Read every `ok` report including `## Checked`. List `omitted`, `missing`, or `in
 {evalRegressions}
 ```
 
+## Agent self-debriefs (friction leads: verify against logs)
+
+Read every `completed` self-debrief file listed below and cross-check its claims against raw logs and `HEAD` before carrying any lead forward; never quote protected task, answer, hidden, or trace text.
+
+{debriefs}
+
 ## Standing findings register
 
 {register}
@@ -50,4 +56,4 @@ Read every `ok` report including `## Checked`. List `omitted`, `missing`, or `in
 
 ## Hard rules
 
-Never quote protected content (tasks, answers, hidden values, check messages, prompts, traces, Auditor prose); separate observation from cause; recount every carried ratio; write only `{synthesis}`. Reply with the path and one summary line per finding row.
+Never quote protected content (tasks, answers, hidden values, check messages, prompts, traces, Auditor prose); treat agent self-debriefs strictly as friction leads verified against raw logs without quoting protected text; separate observation from cause; recount every carried ratio; write only `{synthesis}`. Reply with the path and one summary line per finding row.

@@ -32,7 +32,8 @@ Run via `bun run wri <verb>` (standalone; no `.env` credentials needed):
 | 3. Build lanes | `lanes --out <dir> [--lanes 1-6] [--agents N]` | Builds prompts for lanes `1`–`6` (plus any gitignored `/.wri/domains/<domain>/lanes.md` lanes `21`–`99`) and `launch.json` |
 | 4. Launch & record | Run `launch.json` (`wri-lane`) + `record --out <dir>` | Lanes write `lanes/NN-report.md` (guarded by `lane-guard.ts`) and check via `report --out <dir> --lanes <N>` |
 | 5. Collect | `collect --out <dir>` | Validates reports, computes `Q1`–`Q8` scorecard, flags conflicts, writes `reports.md` |
-| 6. Synthesise | `synthesis --out <dir>` | Renders `synthesis-prompt.md` (`{history}`, `{evalRegressions}` section 0b); synthesis writes `synthesis.md` |
+| 5b. Agent debrief (optional, paid) | `debrief --out <dir> [--roles all] [--model <m>] [--effort medium] [--question "..."] [--dry-run]` | Primary-only (requires operator approval on the named backend; `--dry-run` is `$0`): reconstructs each active agent's post-compaction context (`examiner-draft`, `examiner`, `builder`, plus any active `draft-judge`, `pairwise-judge`, `rejection-judge`, skipping inactive roles) and asks what blocked them and what to simplify (`0` log writes, writes `<dir>/debriefs/INDEX.md`) |
+| 6. Synthesise | `synthesis --out <dir>` | Renders `synthesis-prompt.md` (`{history}`, `{evalRegressions}` section 0b, `{debriefs}` friction leads); synthesis writes `synthesis.md` |
 
 Other verbs: `derive (--log <log>... | --all) [--verbose] [--force]`, `reader <name> --log <log>`, and `grade --log <log> (--solve <id> | --task <id> --answer <f> | --answers <dir>) [--set <path>=<json>]...`.
 
@@ -53,4 +54,5 @@ Recount confirmed synthesis claims directly against raw logs, `HEAD`, harnesses,
 | Turning vetted WRI findings into Keep-or-Revert + 1–2 compartment overhauls | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) (`wri2p2.ts`, `plan.md`) |
 | Checking unseen `after` starter splits or running a sealed external arm diagnosis | [comparison-reading](../comparison-reading/SKILL.md) + [comparison-review](../comparison-review/SKILL.md) |
 | Inspecting checkpoint diffs, harness portability, or Rule 3 walls found in Lane 5/6 | [design-and-seats](../design-and-seats/SKILL.md) (`harness-versions.ts --diff`, `seat-view.ts`) |
+| Single-seat simulation trace replay or custom-target debrief | [system-path-simulation](../system-path-simulation/SKILL.md) (`live-seat.ts debrief`) |
 | Packaging vetted WRI findings & traces for an external analyst | [oracle-handover](../oracle-handover/SKILL.md) (`document.ts` with `findings` directive) |

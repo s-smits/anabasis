@@ -14,7 +14,7 @@ export interface NativeStack {
   readonly pull_requests: readonly {
     readonly number: number;
     readonly state: string;
-    readonly head: { readonly ref: string };
+    readonly head: { readonly ref: string; readonly sha: string };
   }[];
 }
 
@@ -50,7 +50,9 @@ export function gh(root: string, args: readonly string[]): { ok: boolean; out: s
       out: decodeOutput(result.stdout).trim(),
       err: decodeOutput(result.stderr).trim(),
     };
-    if (answer.ok || tries === 3 || args.includes("PUT") || !/HTTP 50[234]/u.test(answer.err)) return answer;
+    const writing = args[0] === "stack" || (args[0] === "pr" && (args[1] === "edit" || args[1] === "close"));
+    if (answer.ok || tries === 3 || writing || args.includes("PUT") || !/HTTP 50[234]/u.test(answer.err))
+      return answer;
     Bun.sleepSync(tries * 1000);
   }
 }
@@ -203,19 +205,22 @@ export function firstStack(open: readonly Pull[]): Pull[] {
 export const latestTop = (open: readonly Pull[]): number =>
   Math.max(0, ...chains(open).stacks.map((line) => line.at(-1)?.number ?? 0));
 
-export const openPulls = (root: string): Pull[] =>
+export const OPEN_PULL_LIMIT = 200;
+export const readPulls = (read: (args: readonly string[]) => string): Pull[] =>
   parseJsonAs<Pull[]>(
-    ghOrThrow(root, [
+    read([
       "pr",
       "list",
       "--state",
       "open",
       "--limit",
-      "200",
+      String(OPEN_PULL_LIMIT),
       "--json",
       "number,headRefName,baseRefName,headRefOid,isDraft,labels",
     ]),
   );
+
+export const openPulls = (root: string): Pull[] => readPulls((args) => ghOrThrow(root, args));
 
 export const ranksOf = (pull: Pull): string[] =>
   pull.labels.map((label) => label.name).filter((name) => /^importance:I[0-3]$/u.test(name));
@@ -257,25 +262,6 @@ export function formatStackSummary(pulls: readonly Pull[], branch: string | null
       ? "nothing is stacked on it: its commits may still be folded"
       : `stacked on it: ${children.map((pull) => `#${String(pull.number)}`).join(", ")}. It takes new commits only`,
   ];
-}
-
-export function offMain(root: string, pulls: readonly Pull[], trunk: string): string[] {
-  const head = gitMaybe(root, "rev-parse", "--verify", "-q", trunkHead(trunk));
-  if (head === null) return [];
-  return chains(pulls).stacks.flatMap((line) => {
-    const [bottom, top] = [line[0], line.at(-1)];
-    if (bottom === undefined || top === undefined) return [];
-    const holds = gitMaybe(root, "merge-base", "--is-ancestor", head, bottom.headRefOid) !== null;
-    if (bottom.baseRefName === trunk && holds) return [];
-    const why =
-      bottom.baseRefName === trunk
-        ? `misses ${trunk} at ${head.slice(0, 7)}`
-        : `stands on ${bottom.baseRefName}`;
-    return [
-      `off ${trunk}: #${String(bottom.number)} ${why}; replay the stack with ` +
-        `bun .claude/skills/stack-pr/scripts/republish.ts --onto-main ${String(top.number)} --yes`,
-    ];
-  });
 }
 
 export function doubled(

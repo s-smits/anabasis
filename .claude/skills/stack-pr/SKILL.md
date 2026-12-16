@@ -14,7 +14,7 @@ git fetch origin --quiet
 bun .claude/skills/stack-pr/scripts/stack.ts [--branch <branch>]
 ```
 
-Re-run immediately before `git worktree add`, `gh pr create`, and any branch-rewriting push.
+Re-run immediately before `git worktree add`, `gh pr create`, and any branch-rewriting push. Compare the PR base chain with GitHub’s linked count and Git ancestry. A child missing its parent needs replay even when GitHub shows the expected base.
 
 ## 2. Place the change
 
@@ -42,7 +42,10 @@ Never branch inside a live-run worktree (`bun run runs pulse`) or use `git stash
 git push origin <sha>:refs/heads/<branch>
 git push --force-with-lease=refs/heads/<branch>:<old-sha> origin <sha>:refs/heads/<branch>
 gh pr create --draft --base <parent> --head <branch> --title "<title>" --body-file <file> --label importance:I<n> --label <category>
+bun .claude/skills/stack-pr/scripts/republish.ts --link <new-pr> --yes
 ```
+
+Once GitHub shows the new head, `--link` extends the existing native stack with just the missing PRs. It checks out no branch, edits no bases and pushes no commits. A complete stack needs no writes. A single PR can stand alone.
 
 Standard push runs `git diff --check` + secrets (`ANA_PUSH_VERIFY=1` adds `gate -- --static`); commits stay unproved until `bun run land -- <top> --sanitize` (`ANA_GATE_FRESH=1` bypasses tree-hash cache). Every PR opens as draft with one `importance:I0`–`I3` label and `>= 1` category (`CATEGORIES`, `tools/runtime/land.ts`).
 - **Title:** imperative `<= 10` words in canonical nouns (no colon, rationale, or prefix like `Ix:`, `stackN:`, `area(scope):`; keep operator titles verbatim).
@@ -51,10 +54,17 @@ Standard push runs `git diff --check` + secrets (`ANA_PUSH_VERIFY=1` adds `gate 
 
 ## 6. Restack, land & release notes
 
-Confirm GitHub shows the pushed head (`gh pr view <n> --json headRefOid`) before `--sanitize`. Before pushing reordered or amended heads, check `gh pr list --base <branch>` and retarget child PR bases on GitHub first so GitHub does not close dependent pull requests. When a parent moves, replay children via `git rebase --onto` or `bun run land -- <top> --sanitize`. When `stack.ts` prints `off main:`, replay onto `origin/main` on operator approval:
+Preview first. For a missing link use `--link`. For an approved replay use `--onto-main` with the top PR. Add `--append` once per separate chain to join, in bottom-to-top order. Each number names the top of a whole chain.
+
 ```sh
-bun .claude/skills/stack-pr/scripts/republish.ts --onto-main <top> [--yes]
+bun .claude/skills/stack-pr/scripts/republish.ts --link <top>
+bun .claude/skills/stack-pr/scripts/republish.ts --onto-main <top> [--append <other-top>] ...
+bun .claude/skills/stack-pr/scripts/republish.ts --resume [--yes]
 ```
+
+Add `--yes` to apply. Replay keeps unchanged heads, retargets changed bases before the atomic leased push, then links and checks the result on GitHub. Only one publisher runs per clone. If publication stops, inspect `--resume` in the same clone. It checks GitHub again before repeating a write. If the trunk or a branch has moved outside the plan, inspect the remote changes and replan. Resolve forks, overlapping rewritten history, conflicting commits and split or reordered native stacks explicitly before proceeding. Use [consolidate-stack](../consolidate-stack/SKILL.md) for reordering or absorbing PRs.
+
+Before a manual rewrite, check `gh pr list --base <branch>` and retarget dependants first so GitHub keeps them open. Confirm GitHub shows the pushed head before `--sanitize`.
 
 Merging, tagging, and skipping lower-stack proofs with `--from <pr>` require explicit operator approval:
 ```sh

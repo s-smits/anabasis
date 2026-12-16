@@ -177,6 +177,8 @@ const GIT_COMMIT = [
   "user.name=mutate",
   "-c",
   "commit.gpgsign=false",
+  "-c",
+  "maintenance.auto=false",
   "commit",
   "--no-verify",
   "-q",

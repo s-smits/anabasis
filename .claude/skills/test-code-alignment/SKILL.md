@@ -16,6 +16,7 @@ Two deterministic depths, sharing one delete-first workflow:
 
 ```sh
 # Depth 1: deterministic function reachability (test <-> code alignment)
+(cd <tree> && bun run ui:deps)
 bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> [paths...] [--config <file>] [--diff <base>] [--suites <file>]... [--suites-map] [--unentered] [--json] [--timeout s]
 bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> --orphan-tests [--json]
 bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> --reverse [--json] [--timeout s]
@@ -41,7 +42,7 @@ Always judge mutants via `mutate.ts run --only` (never hand-edit tokens or layer
 - **`spawn-only`:** file with `0` in-process function hits (`FNH === 0` or unimported) reachable within a spawned entrypoint's own directory subtree (from a spawning test or an entered same-directory production spawner via static + relative dynamic imports). Because closure never crosses directory subtrees, an untested `src/` file can never hide behind a spawned `tools/` CLI. Keep core logic in-process behind testable entry points where practical rather than growing `spawn-only` shells.
 - **`inline-arrow`:** single-line arrow/function expression (or block whose statements all sit on the signature line) inside an imported file where `FNH > 0` and no single capture reached `FNH === FNF` (Bun emits only file-level `FNF`/`FNH`, not per-function `FNDA`, so single-line callables cannot be upgraded by merging two partial captures). Listed under `inlineArrows` in `--json` for deterministic inspection.
 
-For whole-tree cross-OS sweeps, collect `--save-lcov` on macOS and Linux and pass repeatable `--lcov` flags so Darwin-only (Seatbelt) and Linux-only (Bubblewrap) functions resolve cleanly by deterministic set union (`reach-config.json` lists only pure-Bun UI suites without Chromium or `ui:deps`, so `--save-lcov` runs cleanly on both OSes).
+For whole-tree cross-OS sweeps, collect `--save-lcov` on macOS and Linux and pass repeatable `--lcov` flags so Darwin-only (Seatbelt) and Linux-only (Bubblewrap) functions resolve cleanly by deterministic set union. The view-model suite imports React. Run `bun run ui:deps` in both checkouts before capturing coverage. Chromium is unnecessary.
 
 ## Reverse reach and pruning
 

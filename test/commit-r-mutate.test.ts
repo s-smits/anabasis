@@ -593,7 +593,7 @@ describe("the mutation oracle", () => {
     const shared = join(root, "local-shared");
     const untilOut = join(root, "until-out.jsonl");
     const past = new Date(Date.now() - 1000).toISOString();
-    const stoppedUntil = runScript(
+    const localArgs = [
       "run",
       cloneSrc,
       "packages/ui/keep.ts",
@@ -602,32 +602,23 @@ describe("the mutation oracle", () => {
       "--suites",
       untilSuites,
       "--local",
-      "1",
-      "--until",
-      past,
+      "2",
       "--clones",
       shared,
-    );
+    ];
+    const stoppedUntil = runScript(...localArgs, "--until", past);
     expect(stoppedUntil.exitCode).not.toBe(0);
     expect(rowsOf(untilOut)).toEqual([]);
     expect(stoppedUntil.stderr.toString()).toContain(`mutants left unrun at ${past}; run again`);
-    expect(existsSync(join(`${shared}.clone-0`, "packages/ui/keep.ts"))).toBe(true);
-    expect(existsSync(join(`${shared}.clone-0`, "docs/progress"))).toBe(false);
-    expect(lstatSync(join(`${shared}.clone-0`, "packages/ui/node_modules")).isSymbolicLink()).toBe(true);
+    for (const clone of [`${shared}.clone-0`, `${shared}.clone-1`]) {
+      expect(existsSync(join(clone, "packages/ui/keep.ts"))).toBe(true);
+      expect(lstatSync(join(clone, "packages/ui/node_modules")).isSymbolicLink()).toBe(true);
+      for (const file of ["docs/progress", ".env", ".env.local", "sub/.env"]) {
+        expect(existsSync(join(clone, file))).toBe(false);
+      }
+    }
     writeFileSync(join(`${shared}.clone-0`, "packages/ui/keep.test.ts"), 'throw new Error("stale");\n');
-    const again = runScript(
-      "run",
-      cloneSrc,
-      "packages/ui/keep.ts",
-      "--out",
-      untilOut,
-      "--suites",
-      untilSuites,
-      "--local",
-      "1",
-      "--clones",
-      shared,
-    );
+    const again = runScript(...localArgs);
     expect(again.exitCode).toBe(0);
     expect(rowsOf(untilOut).every(({ killed }) => killed.t === true)).toBe(true);
 

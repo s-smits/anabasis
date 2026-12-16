@@ -25,6 +25,7 @@ import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { PER_TEST_WALL_MS } from "#tools/runtime/test-suite.ts";
+import { refusedPath } from "#tools/secrets/scan.ts";
 import { cleanLocalTestEnv, type FileCoverage } from "./shared.ts";
 
 const BUN_TAIL_BAIL =
@@ -249,7 +250,7 @@ function copyTree(
   const prefix = `${realRoot}/`;
   const keep = (src: string): boolean => {
     const rel = src.startsWith(prefix) ? src.slice(prefix.length) : "";
-    if (rel !== "" && (ignored.has(rel) || ignored.has(`${rel}/`))) return false;
+    if (refusedPath(rel) || ignored.has(rel) || ignored.has(`${rel}/`)) return false;
     const stat = lstatSync(src, { throwIfNoEntry: false });
     if (stat?.isSymbolicLink() === true) {
       try {

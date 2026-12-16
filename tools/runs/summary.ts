@@ -179,10 +179,11 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
     d.ruling === "check-defect" || d.ruling === "unclear"
       ? `⚠ Referee ruled ${word(d.ruling)} on ${word(d.task)}: ${short(d.reason)}`
       : `· Referee on ${word(d.task)}: ${short(d.reason)}`,
-  "referee.refused": (d) => `⚠ Referee refused on ${word(d.task)}: ${short(d.reason)}`,
+  "referee.refused": (d) => `⚠ Referee refused on ${word(d.task)}: ${short(d.why ?? d.reason)}`,
   "referee.draft": (d) =>
     `${d.verdict === "sound" ? "◆" : "⚠"} Referee audited draft ${word(d.session)} (${word(d.verdict)}): ${short(d.summary)}`,
-  "referee.draft.refused": (d) => `⚠ Referee draft audit refused on ${word(d.session)}: ${short(d.reason)}`,
+  "referee.draft.refused": (d) =>
+    `⚠ Referee draft audit refused on ${word(d.session)}: ${short(d.why ?? d.reason)}`,
   "comparison.started": startLine,
   [REPORTED]: reportLine,
 };

@@ -153,8 +153,8 @@ function samplePairs(pairs: readonly LogEvent[]): readonly LogEvent[] {
         data.swap === "skipped" ||
         data.judge === 0,
     ),
-    latest.find(({ data }) => isNumber(data.judge) && data.judge > 0),
-    latest.find(({ data }) => isNumber(data.judge) && data.judge < 0),
+    latest.find(({ data }) => isNumber(data.judge) && data.judge >= 1),
+    latest.find(({ data }) => isNumber(data.judge) && data.judge <= -1),
   ];
   const selected = new Set(priority.filter((pair) => pair !== undefined));
   for (const pair of latest) {
@@ -272,14 +272,12 @@ function discoverJudgeTarget(
   const ids = new Set(picked.flatMap(judgeReaders));
   const milestones = new Set(picked);
   if (role === "rejection-judge") {
-    const sampled = new Set<string>();
+    const nextFinding = new Map<string, boolean>();
     for (const { event } of eventsOf(events, ["referee.refused", "referee.finding"]).toReversed()) {
-      const solve = asString(event.data.solve);
-      if (solve === null) continue;
-      if (event.kind === "referee.finding") {
-        if (milestones.has(event)) sampled.add(solve);
-        else sampled.delete(solve);
-      } else if (sampled.has(solve)) milestones.add(event);
+      const { solve, reader } = event.data;
+      if (!isString(solve)) continue;
+      if (event.kind === "referee.finding") nextFinding.set(solve, milestones.has(event));
+      else if (isString(reader) ? ids.has(reader) : nextFinding.get(solve) === true) milestones.add(event);
     }
   }
   const sessionLabel =
@@ -333,8 +331,9 @@ function readArchivedHomeFile(campaignDir: string, session: string, rel: string)
 }
 
 function homeSnapshotOf(campaignDir: string, target: DiscoveredTarget): string {
+  const heading = "## Active Home Files Snapshot\n\n";
   const parts: string[] = [];
-  let used = 0;
+  let used = Buffer.byteLength(heading);
   for (const [sub, rel] of target.homeFiles) {
     const raw =
       (target.archiveSession === undefined
@@ -348,7 +347,7 @@ function homeSnapshotOf(campaignDir: string, target: DiscoveredTarget): string {
     parts.push(block);
     used += size;
   }
-  return parts.length === 0 ? "" : `## Active Home Files Snapshot\n\n${parts.join("\n\n")}`;
+  return parts.length === 0 ? "" : `${heading}${parts.join("\n\n")}`;
 }
 
 function projectMilestone(role: DebriefRole, event: LogEvent): string {

@@ -251,9 +251,9 @@ export function formatComparisonHistory(
   programUsage?: ReadonlyMap<string, string>,
 ): string[] {
   return steps.flatMap((step) => {
-    const reading =
-      step.step === "comparison" && step.tally !== null ? READINGS.get(step.reading ?? "") : undefined;
-    if (step.step !== "comparison" || step.tally === null || reading === undefined) return [];
+    if (step.step !== "comparison" || step.tally === null) return [];
+    const reading = READINGS.get(step.reading ?? "");
+    if (reading === undefined) return [];
     const { wins, losses, ties } = step.tally;
     const tasks = plural(wins + losses + ties, "task");
     const held =

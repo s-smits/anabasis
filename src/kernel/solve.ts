@@ -1,4 +1,5 @@
 import { type AssistantMessage, isContextOverflow } from "@earendil-works/pi-ai";
+import type { JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 
 type CancellationOrigin = "session-wall" | "campaign-budget" | "caller" | "invocation" | "admission";
@@ -39,8 +40,8 @@ export class Cancellation extends Error {
   }
 }
 
-export function checkCouldNotRun(ending: Ending): boolean {
-  return ending.outcome === "non-result" && ending.kind === "check";
+export function checkCouldNotRun(ending: JsonObject | null): boolean {
+  return ending?.outcome === "non-result" && ending.kind === "check";
 }
 
 function windowEnded(last: LastTurn): boolean {

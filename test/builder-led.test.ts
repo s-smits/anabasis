@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { short } from "../src/campaign/move.ts";
-import { pendingSignals } from "../src/campaign/signal.ts";
+import { isAblationPaused, pendingSignals } from "../src/campaign/signal.ts";
 import { examine } from "../src/examiner/session.ts";
 import { openHarness } from "../src/harness/open.ts";
 import { recordCondition } from "../src/kernel/condition.ts";
@@ -1229,6 +1229,16 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
       flags,
       ended,
     );
+    const name = `${STEM}-cap-one`;
+    expect(of(name, FINISHED)).toEqual([]);
+    const raised = ["--name", name, ...FLAGS, "--budget", "20", "--reserve", "0.01"];
+    const resumed = await harnessBuilder(raised, {
+      seated: builderScript(passing(), [["bash", { command: "cat harness/agent/BUILT_AGENTS.md" }], ...IDLE]),
+    });
+    expect(resumed).toMatchObject({ ending: "finished" });
+    expect(said(name, "bash").at(-1)).toContain("A live Builder change.");
+    expect(of(name, "build.started")).toHaveLength(1);
+    expect(of(name, FINISHED)).toMatchObject([{ ended: "finished", session: "b-1" }]);
     const moved = await everythingRead(
       `${STEM}-cap-two`,
       { "g-1": [1, 2, 3], "g-2": [2, 3, 4] },
@@ -1429,7 +1439,7 @@ describe.concurrent("a campaign's endings", () => {
         .filter(({ kind }) => kind === EXAMINED)
         .map(({ data }) => data.ended),
     ).toEqual(["crashed", "crashed", "crashed"]);
-    expect(of(halted, FINISHED).map(({ ended }) => ended)).toEqual(["stopped"]);
+    expect(of(halted, FINISHED)).toEqual([]);
     const events = logOf(halted);
     expect(
       crashedRun(
@@ -1800,6 +1810,7 @@ describe.concurrent("a campaign's endings", () => {
       .join("\n");
     expect(told).not.toMatch(/\bablation\b|\bpause\b/u);
 
+    expect(isAblationPaused(logOf(name))).toBe(true);
     let history = "";
     const resumed = await harnessBuilder([...baseFlags, "--moves", "4"], {
       seated: builderScript(tiedSeats, [
@@ -1814,6 +1825,7 @@ describe.concurrent("a campaign's endings", () => {
       examine: examWriter,
     });
     expect(resumed).toMatchObject({ move: "end", ending: "finished" });
+    expect(isAblationPaused(logOf(name))).toBe(false);
     expect(history).toContain("Ablation edit 1");
     expect(history).toContain("Ablation edit 4");
     expect(history).not.toContain("Ablation edit 5");

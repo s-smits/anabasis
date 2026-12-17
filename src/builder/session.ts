@@ -6,7 +6,7 @@ import { type Contract, publicContract } from "../kernel/contract.ts";
 import { append, CALL_KINDS, eventsOf, isReferenceChange, read, TRACE_KINDS } from "../kernel/log.ts";
 import type { LogEvent } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
-import type { Ending } from "../kernel/solve.ts";
+import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
 import { ownedBy } from "../kernel/trace.ts";
 import { ended as endedSolves, practiceRan, solvesIn } from "../kernel/solves.ts";
@@ -135,7 +135,6 @@ export interface BuildRequest {
   readonly campaign?: (bench: Bench) => {
     readonly tools: AgentTool[];
     readonly hook: (omitBudget?: boolean) => string;
-    readonly suspended?: () => boolean;
     readonly halts?: () => void;
     readonly closing?: () => Promise<void>;
     readonly start?: () => Promise<string>;
@@ -165,26 +164,31 @@ export async function practised(request: SolveRequest): Promise<Practised> {
   return { solve: last?.id ?? request.id, ending };
 }
 
-export async function keepPractised(log: string, id: string, states: string): Promise<void> {
-  const events = read(log, TRACE_KINDS);
+async function lastPractice(events: readonly LogEvent[], id: string, states: string) {
   const mine = events.filter(ownedBy(events, id));
+  const runs = practiceRan(mine);
   const earlierHarnesses = new Set(
     events.flatMap(({ kind, data }) =>
       kind === BUILD_STARTED ? [data.parent] : isReferenceChange(kind) ? [data.harness] : [],
     ),
   );
   const since = mine.findLastIndex(({ kind }) => kind === "build.checkpoint");
-  const harness = practiceRan(mine).findLast(
-    ({ started, under }) => started > since && !earlierHarnesses.has(under.harness),
-  )?.under.harness;
-  if (harness === undefined) return;
-  if (mine.some(({ kind, data }) => kind === "build.checkpoint" && data.harness === harness)) return;
-  try {
-    if ((await openHarness(join(states, harness))).digest !== harness) return;
-  } catch {
-    return;
-  }
-  append(log, "build.checkpoint", { session: id, harness });
+  const last = runs.findLast(({ under }) => !earlierHarnesses.has(under.harness));
+  if (last === undefined) return { runs, opened: null };
+  const digest = last.under.harness;
+  const dir = join(states, digest);
+  const harness = await openHarness(dir).catch(() => null);
+  const opened = harness?.digest === digest ? { dir, harness } : null;
+  const kept =
+    last.started <= since ||
+    mine.some(({ kind, data }) => kind === "build.checkpoint" && data.harness === digest);
+  return { runs, opened, kept };
+}
+
+export async function keepPractised(log: string, id: string, states: string): Promise<void> {
+  const { opened, kept } = await lastPractice(read(log, TRACE_KINDS), id, states);
+  if (opened !== null && !kept)
+    append(log, "build.checkpoint", { session: id, harness: opened.harness.digest });
 }
 
 export const MEMORY_FILE = "MEMORY.md";
@@ -392,10 +396,12 @@ export async function session(
       : { dir: store, offset: asNumber(last?.turn) ?? 0, elapsed: active.clock.seconds };
   if (last?.tool === "finish" && last.isError === false)
     active.bench.note = asString(asRecord(last.args)?.note);
-  if (prior !== undefined)
-    active.bench.spent = solvesIn(before.filter(ownedBy(before, request.id))).filter(
-      ({ start }) => start.comparison === undefined,
-    ).length;
+  if (prior !== undefined) {
+    const { runs, opened } = await lastPractice(before, request.id, request.states);
+    active.bench.opened = opened;
+    active.bench.spent = runs.length;
+    for (const { ending, under } of runs) if (checkCouldNotRun(ending)) active.bench.faulty.add(under.task);
+  }
   return await converse(active, dirs.host, persistence, (b) => [...walled(b), ...searchTools], env);
 }
 
@@ -624,14 +630,7 @@ async function converse(
   await bench.practising;
   clock.close();
   await campaign?.closing?.();
-  return await finishSession(
-    bench,
-    sat,
-    clock,
-    turns.length + offset,
-    persistence !== undefined &&
-      (campaign?.suspended?.() === true || !sat.cut || request.kill?.aborted === true),
-  );
+  return await finishSession(bench, sat, clock, turns.length + offset, persistence !== undefined);
 }
 
 async function finishSession(

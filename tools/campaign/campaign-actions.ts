@@ -670,11 +670,6 @@ export function campaignTools(
       waitForProvider: (reason) =>
         bench.within(() => waitOut(context.log, reason, context.seats.host?.sleep, new Date(), bench.kill)),
       hook: (omitBudget = false) => statusOf(context, bench, omitBudget),
-      suspended: () =>
-        context.failed !== null ||
-        context.used >= context.maxMoves ||
-        boundedPause(read(context.log), context.began) ||
-        actionTurn(context).decided.move === "promote",
       halts: () => {
         halted(context, bench);
       },

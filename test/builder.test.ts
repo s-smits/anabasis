@@ -1936,6 +1936,31 @@ describe.concurrent("a Builder session", () => {
     3000 * QUEUED_WALL_SECONDS,
   );
 
+  it("remembers a failed practice check and the last practised harness after a durable interruption", async () => {
+    const practice = call("practice", { tasks: ["t-2"] });
+    const s = await setup(
+      [
+        edit,
+        practice,
+        fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }),
+        practice,
+        finish,
+      ],
+      [{ outcome: "non-result", kind: "check", reason: "check failed" }],
+    );
+    const dirs = { ...s, store: join(s.scratch, "pi") };
+    await expect(session(s.request, dirs, s.walled)).rejects.toThrow("overloaded");
+    expect(s.ran).toHaveLength(1);
+    expect(s.of(BUILD_FINISHED)).toEqual([]);
+    await session(s.request, dirs, (bench) => {
+      expect(bench.opened?.harness.digest).toBe(s.ran[0]?.digest);
+      return s.walled(bench);
+    });
+    expect(s.ran).toHaveLength(1);
+    expect(s.of(BUILD_FINISHED)).toMatchObject([{ practiceSolves: 1, faultyChecks: ["v2"] }]);
+    expect(s.of(BUILD_CALL).at(-2)?.text).toContain("t-2 is no longer a practice task");
+  });
+
   it("takes a task out of practice when its own check could not run", async () => {
     const s = await setup(
       [call("practice", { tasks: ["t-2"] }), call("practice", { tasks: ["t-2"] }), finish],

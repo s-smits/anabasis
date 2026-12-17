@@ -102,6 +102,7 @@ const RESUMED_KINDS: ReadonlySet<EventKind> = new Set([
   "campaign.ended",
   "comparison.started",
   "build.started",
+  "build.turn",
   "exam.started",
   "draft.started",
   "solve.started",
@@ -113,7 +114,8 @@ export function isAblationPaused(events: readonly LogEvent[]): boolean {
   );
   if (ablationAt === -1) return false;
   const resumed = events.slice(ablationAt + 1).some(({ kind }) => RESUMED_KINDS.has(kind));
-  return !resumed && !unfinished(events).some(({ of }) => of === "build" || of === "exam");
+  const durable = events.find(({ kind }) => kind === "build.started")?.data.durable === true;
+  return !resumed && !unfinished(events).some(({ of }) => of === "exam" || (of === "build" && !durable));
 }
 
 function pauseReachedAt(

@@ -137,12 +137,7 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
       : codeObjective(draftedObjective) === undefined
         ? true
         : "tie-break");
-  const target = starterTarget(
-    events,
-    plan.wanted.level,
-    plan.wanted.target,
-    judged === true || judged === "tie-break",
-  );
+  const target = starterTarget(events, plan.wanted.level, plan.wanted.target, judged !== false);
   return {
     events,
     plan,

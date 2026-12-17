@@ -7,7 +7,7 @@ import { isAblationPaused } from "#src/campaign/signal.ts";
 import { eventsOf, LOG_FILE, read } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { existsSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { asString, isBoolean, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isBoolean, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
@@ -451,7 +451,7 @@ function validateBufferCanary(name: string, path: string, headSha: string) {
   if ("reason" in checked) {
     return { ok: false as const, reason: checked.reason.replace(`${path}: `, "") };
   }
-  const { events, opening, family, current, controls, reads } = checked;
+  const { events, opening, family, reports, controls, reads } = checked;
   if (opening.project === null || domainOf(opening.project) !== "buffer") {
     return {
       ok: false as const,
@@ -460,14 +460,18 @@ function validateBufferCanary(name: string, path: string, headSha: string) {
   }
   const settled = endingOf(events) !== null || isAblationPaused(events);
   if (!settled) return { ok: false as const, reason: "unsettled (no campaign.ended or ablation pause)" };
-  if (current.size === 0) return { ok: false as const, reason: "0 scored comparisons" };
+  const scored = reports.filter(({ data }) => {
+    const differences = asRecord(data.scored)?.differences;
+    return Array.isArray(differences) && differences.length > 0;
+  }).length;
+  if (scored === 0) return { ok: false as const, reason: "0 scored comparisons" };
   const after = summed(reads.map(({ cohorts }) => cohorts["post-promotion"].whole));
   const confirmed = reads.filter(({ confirmed: ok }) => ok).length;
   const powered = controls.filter((c) => c.able).length;
   return {
     ok: true as const,
     family,
-    summary: `${name} (${String(current.size)} comp, ${String(confirmed)}/${String(reads.length)} (${wilsonPct(confirmed, reads.length)}) confirmed, after ${formatTally(after)}, A/A ${zeroAaBound(powered)})`,
+    summary: `${name} (${String(scored)} comp, ${String(confirmed)}/${String(reads.length)} (${wilsonPct(confirmed, reads.length)}) confirmed, after ${formatTally(after)}, A/A ${zeroAaBound(powered)})`,
   };
 }
 

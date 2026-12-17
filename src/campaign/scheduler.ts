@@ -417,7 +417,7 @@ function unfinished({ all }: CampaignState): Move | null {
       };
 }
 
-export function isQualifyingStep(
+function isQualifyingStep(
   report: {
     readonly at: number;
     readonly fresh: string | null;

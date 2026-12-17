@@ -1,11 +1,5 @@
 import { testsBySession } from "#src/campaign/climb.ts";
-import {
-  isAblationPaused,
-  PAUSE,
-  pausePointReached,
-  pauseWaitMs,
-  reachedPausesSince,
-} from "#src/campaign/signal.ts";
+import { isAblationPaused, PAUSE, pausePointReached, reachedPausesSince } from "#src/campaign/signal.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
 import { type EventKind, eventsOf, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
@@ -26,9 +20,17 @@ import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
-import { LIMITS } from "../campaign/campaign.ts";
 import { hostsOf } from "./host-config.ts";
-import { lastLaunch, launchOf, lifeOf, runReason, runState, stateOf, unlaunchedSeed } from "./receipt.ts";
+import {
+  lastLaunch,
+  launchOf,
+  lifeOf,
+  pauseDrainWindowMs,
+  runReason,
+  runState,
+  stateOf,
+  unlaunchedSeed,
+} from "./receipt.ts";
 import type { Life, RunState } from "./receipt.ts";
 import {
   ARCHIVE,
@@ -126,9 +128,8 @@ function standing(run: Run, log: readonly LogEvent[]) {
   const runningCal = calSolves.filter(
     ({ finished, started }) => finished === null && started >= begun,
   ).length;
-  const ended = led
-    ? effectiveEndedOf(log) !== null
-    : effectiveEndedOf(log) !== null || (running === 0 && runningCal === 0 && count(work, end) > 0);
+  const ended =
+    effectiveEndedOf(log) !== null || (!led && running === 0 && runningCal === 0 && count(work, end) > 0);
   return { solves, calSolves, start, work, end, running, runningCal, begun, begunAt, ended };
 }
 type Standing = ReturnType<typeof standing>;
@@ -176,15 +177,10 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
 function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean, now: number): string | null {
   if (isAblationPaused(log)) return "ablation paused";
   if (!open) return null;
-  const minutesSetting = eventsOf(log, "campaign.setting").at(-1)?.event.data.minutes;
-  const wallSeconds =
-    (isNumber(minutesSetting) && minutesSetting > 0 ? minutesSetting : LIMITS.wallSeconds / 60) * 60;
+  const windowMs = pauseDrainWindowMs(log);
   const activeOrdinary = new Set(
     reachedPausesSince(log, begun)
-      .filter(
-        ({ bounded, immediate, reached }) =>
-          immediate !== true && !bounded && now - reached < pauseWaitMs(wallSeconds) + 60_000,
-      )
+      .filter(({ bounded, reached }) => !bounded && now - reached < windowMs)
       .map(({ event }) => event),
   );
   for (const { event, index } of eventsOf(log, "campaign.word").toReversed()) {

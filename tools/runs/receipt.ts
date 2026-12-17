@@ -342,22 +342,24 @@ const DEFAULT_WALL_SECONDS = 1800;
 
 const RESUMED_PHASE_KINDS = new Set(["build.started", "exam.started", "comparison.started", "draft.started"]);
 
+export function pauseDrainWindowMs(events: readonly LogEvent[]): number {
+  const minutes = eventsOf(events, "campaign.setting").at(-1)?.event.data.minutes;
+  const wallSeconds = isNumber(minutes) && minutes > 0 ? minutes * 60 : DEFAULT_WALL_SECONDS;
+  return pauseWaitMs(wallSeconds) + 60_000;
+}
+
 export function activePauseSince(
   events: readonly LogEvent[],
   launched: number,
   now: number,
   writing = false,
 ) {
-  const minutes = eventsOf(events, "campaign.setting").at(-1)?.event.data.minutes;
-  const wallSeconds = isNumber(minutes) && minutes > 0 ? minutes * 60 : DEFAULT_WALL_SECONDS;
-  const windowMs = pauseWaitMs(wallSeconds) + 60_000;
+  const windowMs = pauseDrainWindowMs(events);
   const hasStop = pendingSignals(events).some(({ kind }) => kind === "stop");
   for (const found of reachedPausesSince(events, launched)) {
     if (found.bounded) {
       if (hasStop) continue;
-      const resumed = events.some(
-        ({ kind }, index) => index >= launched && index > found.reachedIndex && RESUMED_PHASE_KINDS.has(kind),
-      );
+      const resumed = events.slice(found.reachedIndex + 1).some(({ kind }) => RESUMED_PHASE_KINDS.has(kind));
       if (!resumed) return found;
       continue;
     }
@@ -438,8 +440,7 @@ function readLaunchSnapshot(
   events: readonly LogEvent[],
 ): { readonly index: number; readonly at: number | undefined } {
   const kept = lastLaunch(log);
-  if (kept === undefined) return { index: 0, at: undefined };
-  const parsed = parseReceiptTimestamp(kept.at);
+  const parsed = kept === undefined ? null : parseReceiptTimestamp(kept.at);
   if (parsed === null) return { index: 0, at: undefined };
   const at = events.findIndex((event) => Date.parse(event.at) >= parsed);
   return { index: at === -1 ? events.length : at, at: parsed };

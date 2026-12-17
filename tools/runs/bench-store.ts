@@ -220,10 +220,10 @@ export const uniformRuntime = (records: readonly { readonly runtime: string }[])
 
 function sumPairs(
   pairs: readonly (readonly [number | null, number | null])[],
-): readonly [number | null, number | null] {
+): readonly [number, number] | null {
   let [passed, total] = [0, 0];
   for (const [p, t] of pairs) {
-    if (p === null || t === null) return [null, null];
+    if (p === null || t === null) return null;
     [passed, total] = [passed + p, total + t];
   }
   return [passed, total];
@@ -231,13 +231,15 @@ function sumPairs(
 
 export function criteriaFromRubrics(rubrics: unknown): readonly [number | null, number | null] {
   if (!Array.isArray(rubrics)) return [null, null];
-  return sumPairs(
-    rubrics.map((entry) => {
-      const r = asRecord(asRecord(entry)?.result);
-      return r !== null && isNumber(r.criteria_passed) && isNumber(r.criteria_count)
-        ? ([r.criteria_passed, r.criteria_count] as const)
-        : ([null, null] as const);
-    }),
+  return (
+    sumPairs(
+      rubrics.map((entry) => {
+        const r = asRecord(asRecord(entry)?.result);
+        return r !== null && isNumber(r.criteria_passed) && isNumber(r.criteria_count)
+          ? ([r.criteria_passed, r.criteria_count] as const)
+          : ([null, null] as const);
+      }),
+    ) ?? [null, null]
   );
 }
 
@@ -256,13 +258,13 @@ export function criteriaOfDetails(
 export function formatCriteria(
   records: readonly { readonly criteriaPassed: number | null; readonly criteriaTotal: number | null }[],
 ): string {
-  const [passed, total] = sumPairs(records.map((r) => [r.criteriaPassed, r.criteriaTotal] as const));
-  return passed === null || total === null ? "?/?" : `${String(passed)}/${String(total)}`;
+  const sum = sumPairs(records.map((r) => [r.criteriaPassed, r.criteriaTotal] as const));
+  return sum === null ? "?/?" : `${String(sum[0])}/${String(sum[1])}`;
 }
 
 function baselineProvenanceOk(rec: BenchRecord, hasLock: boolean, leadHarness?: string): boolean {
   const eff = rec.portableHarness ?? rec.harness;
-  if (leadHarness !== undefined && (rec.harness === leadHarness || eff === leadHarness)) return false;
+  if (leadHarness !== undefined && rec.harness === leadHarness) return false;
   if (rec.tier === "bareSolver") {
     if (rec.buildOf !== "base") return false;
     return isNativeRuntime(rec.runtime)
@@ -306,9 +308,7 @@ function verifyJudgeMeta(store: string, task: string, label: string, raw: JsonOb
 
 function campaignNameOf(rawOf: string | null): string | null {
   const trimmed = rawOf?.trim().replace(/\/+$/u, "") ?? "";
-  if (trimmed === "" || trimmed === "starter" || trimmed === "base" || trimmed.startsWith("sweep ")) {
-    return null;
-  }
+  if (trimmed.startsWith("sweep ")) return null;
   const rawLeaf = basename(trimmed);
   const leaf = rawLeaf === "log.jsonl" ? basename(dirname(trimmed)) : rawLeaf;
   return leaf === "" || leaf === "." || leaf === "starter" || leaf === "base" ? null : leaf;
@@ -446,7 +446,6 @@ export const readJudgedStore = (
 const compareCandidatePairs = (a: PairedBenchArm, b: PairedBenchArm): number =>
   Number(b.runtime === b.baselineRuntime) - Number(a.runtime === a.baselineRuntime) ||
   b.sharedTasks.length - a.sharedTasks.length ||
-  Number(b.baselineTier === "bareSolver") - Number(a.baselineTier === "bareSolver") ||
   compareCodeUnits(a.baselineArm, b.baselineArm);
 
 export function pairedArmsOf(
@@ -460,29 +459,26 @@ export function pairedArmsOf(
     const ownRuntime = uniformRuntime(rawOwn);
     if (ownRuntime === null) continue;
     const own = rawOwn.toSorted((a, b) => compareCodeUnits(a.task, b.task));
-    let best: PairedBenchArm | undefined;
+    const candidates: PairedBenchArm[] = [];
     for (const baselineArm of BASELINE_PREFIXES.map((p) => `${p}${arm}`)) {
       const baselineAll = byArm.get(baselineArm);
       const baseRuntime = baselineAll === undefined ? null : uniformRuntime(baselineAll);
       if (baselineAll === undefined || baseRuntime === null) continue;
       const baselineByTask = new Map(baselineAll.map((rec) => [rec.task, rec]));
-      const sharedTasks: string[] = [];
+      const shared: (readonly [BenchRecord, BenchRecord])[] = [];
       const droppedBaselineTasks: string[] = [];
-      const built: BenchRecord[] = [];
-      const baseline: BenchRecord[] = [];
       for (const rec of own) {
         const b = baselineByTask.get(rec.task);
         if (b === undefined) continue;
-        if (isScoredBenchOutcome(b)) {
-          sharedTasks.push(rec.task);
-          built.push(rec);
-          baseline.push(b);
-        } else {
-          droppedBaselineTasks.push(rec.task);
-        }
+        if (isScoredBenchOutcome(b)) shared.push([rec, b]);
+        else droppedBaselineTasks.push(rec.task);
       }
-      const [lead, baseLead] = [built[0], baseline[0]];
-      if (lead === undefined || baseLead === undefined) continue;
+      const first = shared[0];
+      if (first === undefined) continue;
+      const [lead, baseLead] = first;
+      const sharedTasks = shared.map(([rec]) => rec.task);
+      const built = shared.map(([rec]) => rec);
+      const baseline = shared.map(([, b]) => b);
       const pair: PairedBenchArm = {
         arm,
         baselineArm,
@@ -497,8 +493,9 @@ export function pairedArmsOf(
         baseline,
       };
       if (accept !== undefined && !accept(pair)) continue;
-      if (best === undefined || compareCandidatePairs(pair, best) < 0) best = pair;
+      candidates.push(pair);
     }
+    const best = candidates.toSorted(compareCandidatePairs)[0];
     if (best !== undefined) pairs.push(best);
   }
   return pairs;
@@ -592,7 +589,7 @@ export function pairInstrumentFaults(
       ...(b.judgeHash !== null && a.judgeHash !== null && b.judgeHash !== a.judgeHash
         ? [`judgeHash differs on ${b.task}`]
         : []),
-      ...((b.cap ?? null) !== (a.cap ?? null) ? [`cap differs on ${b.task}`] : []),
+      ...(b.cap !== a.cap ? [`cap differs on ${b.task}`] : []),
     ];
   });
 }
@@ -639,13 +636,16 @@ export function selectQualifiedPair(
 ): PairedBenchArm | null {
   const snap = readJudgedStoreSnapshot(store);
   if (snap.blind.corrupt.length > 0) return null;
-  const rankOf = new Map(promotedDigests.map((d, i) => [d, i]));
   return (
     pairedArmsOf(snap.records, (p) => {
-      if (p.runtime !== p.baselineRuntime || p.droppedBaselineTasks.length > 0) return false;
+      if (p.runtime !== p.baselineRuntime) return false;
       if (contract.arm !== undefined && p.arm !== contract.arm) return false;
       if (contract.harness !== undefined && p.harness !== contract.harness) return false;
-      if (contract.harness === undefined && promotedDigests.length > 0 && !rankOf.has(p.harness)) {
+      if (
+        contract.harness === undefined &&
+        promotedDigests.length > 0 &&
+        !promotedDigests.includes(p.harness)
+      ) {
         return false;
       }
       if (contract.requireNative === true && !isNativeRuntime(p.runtime)) return false;
@@ -667,7 +667,7 @@ export function selectQualifiedPair(
       return !pairHasFaults(store, p, snap, contract);
     }).toSorted(
       (a, b) =>
-        (rankOf.get(b.harness) ?? -1) - (rankOf.get(a.harness) ?? -1) ||
+        promotedDigests.lastIndexOf(b.harness) - promotedDigests.lastIndexOf(a.harness) ||
         Number(isNativeRuntime(b.runtime)) - Number(isNativeRuntime(a.runtime)) ||
         b.sharedTasks.length - a.sharedTasks.length ||
         Number(b.baselineTier === "bareSolver") - Number(a.baselineTier === "bareSolver") ||
@@ -693,7 +693,7 @@ export function completedBenchPairs(
     canonicalTotals: benchName === "jobbench" ? JOBBENCH_CANONICAL_MAX : undefined,
   };
   return pairedArmsOf(snap.records, (p) => {
-    if (p.runtime !== p.baselineRuntime || p.droppedBaselineTasks.length > 0) return false;
+    if (p.runtime !== p.baselineRuntime) return false;
     if (
       options.includeTabled !== true &&
       scoredCovers(join(store, "scored", `${p.arm}.txt`), p.sharedTasks.length)

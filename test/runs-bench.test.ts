@@ -1,6 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { treeContent } from "../src/meta/digest.ts";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
@@ -754,5 +761,32 @@ describe("runs bench", () => {
     );
     rmSync(join(progTree, "harness", "agent", "BUILT_AGENTS.md"));
     expect(probeStore(dir).badExports).toEqual([]);
+
+    const secondDigest = "b".repeat(64);
+    put("pi-repromo-b", "stat/task1", { ofValue: "jobstat-run", harness: secondDigest });
+    put("base-pi-repromo-b", "stat/task1", { ofValue: "base", harness: BARE_HARNESS_DIGEST });
+    expect(selectQualifiedPair(dir, [DIGEST, secondDigest, DIGEST])?.harness).toBe(DIGEST);
+    const outsideArm = join(dir, "outside-arm");
+    mkdirSync(outsideArm, { recursive: true });
+    writeFileSync(
+      join(outsideArm, "stat__task1.json"),
+      `${JSON.stringify({
+        arm: "pi-symlinked",
+        task: "stat/task1",
+        label: "pi-symlinked__stat__task1",
+        harness: DIGEST,
+        points: 8,
+        total: 10,
+        solveUsd: 1,
+        judgeUsd: 1,
+        cut: [],
+        peeked: [],
+        delivered: true,
+        runtime: "pi-durable",
+        build: { of: "jobstat-run", usd: 0 },
+      })}\n`,
+    );
+    symlinkSync(outsideArm, join(dir, "judged", "pi-symlinked"));
+    expect(readJudgedStoreSnapshot(dir).records.some((r) => r.arm === "pi-symlinked")).toBe(false);
   });
 });

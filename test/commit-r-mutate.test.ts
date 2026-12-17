@@ -240,7 +240,7 @@ describe("the mutation oracle", () => {
       JSON.stringify({
         p1: suiteFile(
           "p1",
-          'console.log("(fail) stdout decoy"); expect(Bun.env.EVAL_RUNNER).toBeUndefined(); expect(pick(3)).toBe(10);',
+          'console.log("(fail) stdout decoy"); expect(Bun.env.EVAL_RUNNER ?? Bun.env.CLAUDE_CODE_OAUTH_TOKEN3).toBeUndefined(); expect(Bun.env.CODEX_HOME).toBe(Bun.env.TMPDIR); expect(pick(3)).toBe(10);',
         ),
         p2: suiteFile("p2", "expect(pick(4)).toBe(10);"),
         t1: suiteFile("t1", 'console.log("error: stdout decoy"); expect(pick(5)).toBe(10);'),
@@ -265,7 +265,12 @@ describe("the mutation oracle", () => {
         "--stop-at-kill",
       ],
       {
-        env: { ...Bun.env, ANA_CHECK_HOST: "here", EVAL_RUNNER: "invalid-ambient" },
+        env: {
+          ...Bun.env,
+          ANA_CHECK_HOST: "here",
+          EVAL_RUNNER: "invalid-ambient",
+          CLAUDE_CODE_OAUTH_TOKEN3: "ambient",
+        },
         stdout: "pipe",
         stderr: "pipe",
       },

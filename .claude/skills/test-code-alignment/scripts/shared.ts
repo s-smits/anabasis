@@ -72,12 +72,17 @@ const SCRUB_ENV = new Set([
   "REPL_ID",
   "GITHUB_ACTIONS",
 ]);
+const LOGIN_ENV = /_(?:API_KEY|OAUTH_TOKEN\d*)$/u;
 
 export const cleanLocalTestEnv = (runTmp: string): Record<string, string> => ({
   ...Object.fromEntries(
-    Object.entries(Bun.env).flatMap(([k, v]) => (v !== undefined && !SCRUB_ENV.has(k) ? [[k, v]] : [])),
+    Object.entries(Bun.env).flatMap(([k, v]) =>
+      v !== undefined && !SCRUB_ENV.has(k) && !LOGIN_ENV.test(k) ? [[k, v]] : [],
+    ),
   ),
   TMPDIR: runTmp,
+  CODEX_HOME: runTmp,
+  ANA_ANTIGRAVITY_CLI: "/usr/bin/false",
   ANA_RUNNER_ACTIVE: "1",
   ANA_CHECK_HOST: "here",
 });

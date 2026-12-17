@@ -145,7 +145,7 @@ export async function sandboxBase(
     otherTrees,
     packRoots: policy.packRoots ?? [],
     readAllowRoots: policy.readAllowRoots ?? [],
-    ...(policy.network === undefined ? {} : { network: policy.network }),
+    ...keyIfDefined("network", policy.network),
   });
   if ("unsupported" in base) throw new Error(`this host cannot sandbox ${who}: ${base.unsupported}`);
   const tested =
@@ -291,12 +291,11 @@ export async function networkReach(
   return current.probe;
 }
 
-function killGroup(group: number): boolean {
+function killGroup(group: number): void {
   try {
     runtimeProcess.kill(-group, "SIGKILL");
-    return true;
   } catch {
-    return false;
+    // process group already exited
   }
 }
 

@@ -325,6 +325,9 @@ describe("the wall's probe", () => {
     await inSeat(repoRoot, [sibling, bare], async (wall) => {
       expect(await probeSandbox(wall, repoRoot, sibling)).toBeNull();
       expect(await probeSandbox(wall, repoRoot, bare)).toBeNull();
+      const exposed = mkdtempSync(join(wall.dirs.temp, "exposed-repo-"));
+      expect(await probeSandbox(wall, exposed)).toContain("repository canary: read");
+      rmSync(exposed, { recursive: true, force: true });
       const base = await sandboxBase(wall.dirs, { repoRoot, otherTrees: [sibling, bare] }, "a test");
       expect(base.policyHash).toBe(wall.base.policyHash);
       expect(readdirSync(sibling)).toEqual(["package.json"]);

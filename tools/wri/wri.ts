@@ -17,7 +17,7 @@ import { isCampaign, processes, readable, type Running, treeAt } from "../runs/r
 import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";
-import { debriefsSummaryOf, parseDebriefRoles, runWriDebrief } from "./debrief.ts";
+import { debriefsSummaryOf, INACTIVE, parseDebriefRoles, planDebriefs, runWriDebrief } from "./debrief.ts";
 import {
   derive,
   type Derived,
@@ -535,7 +535,7 @@ async function debrief(): Promise<number> {
   }
   refuseRunning(campaigns.map(({ log }) => log));
   const roles = parseDebriefRoles(values.roles);
-  const { entries, indexPath } = await runWriDebrief({
+  const input = {
     campaigns,
     out,
     roles,
@@ -543,13 +543,16 @@ async function debrief(): Promise<number> {
     effort: values.effort,
     login: values.login,
     question: values.question,
-    dryRun: values["dry-run"] === true,
-  });
+  };
+  const { entries, indexPath } =
+    values["dry-run"] === true
+      ? { entries: planDebriefs(input), indexPath: null }
+      : await runWriDebrief(input);
   for (const e of entries) {
     const detail =
       e.status === "skipped"
-        ? `skipped (${e.reason ?? "inactive"})`
-        : `${e.status} ${e.session ?? ""} [${e.model ?? "?"}] (${String(e.retainedBlocks)}/${String(e.totalBlocks)} blocks${e.compactedAt === null ? "" : `, compacted @${String(e.compactedAt)}`})${e.status === "completed" ? ` $${e.billed.toFixed(2)} -> ${e.outPath ?? ""}` : ""}`;
+        ? `skipped (${INACTIVE})`
+        : `${e.status} ${e.session} [${e.model}] (${String(e.retainedBlocks)}/${String(e.totalBlocks)} blocks${e.compactedAt === null ? "" : `, compacted @${String(e.compactedAt)}`}) $${e.billed.toFixed(2)} -> ${e.outPath}`;
     console.log(`${e.campaign} ${e.role}: ${detail}`);
   }
   if (indexPath !== null) console.log(`wrote ${indexPath}`);

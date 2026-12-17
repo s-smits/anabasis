@@ -1,26 +1,69 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { snapshotHome } from "../src/examiner/shell.ts";
-import { append, read } from "../src/kernel/log.ts";
+import { append } from "../src/kernel/log.ts";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { capturedExecPath } from "../src/meta/process.ts";
-import { runSync } from "../src/meta/subprocess.ts";
-import { debriefsSummaryOf, parseDebriefRoles, runWriDebrief } from "../tools/wri/debrief.ts";
+import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { runCaptured, runSync } from "../src/meta/subprocess.ts";
+import { containing } from "./helpers/matchers.ts";
+import { debriefsSummaryOf, parseDebriefRoles, planDebriefs } from "../tools/wri/debrief.ts";
 
 const root = mkdtempSync(join(tmpdir(), "wri-debrief-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const dryRunCli = (log: string, out: string) =>
-  runSync([capturedExecPath, "tools/wri/wri.ts", "debrief", "--log", log, "--out", out, "--dry-run"]);
+const AGY = join(root, "agy");
+writeFileSync(
+  AGY,
+  `#!${capturedExecPath}
+import { appendFileSync } from "node:fs";
+for await (const line of console) {
+  const opening = JSON.parse(line).message.content;
+  const role = /Role: .([a-z-]+)/.exec(opening)[1];
+  const tokens = Object.keys(process.env).filter((key) => key.startsWith("CLAUDE_CODE_OAUTH_TOKEN"));
+  appendFileSync(process.env.AGY_SEEN, JSON.stringify({ role, opening, tokens, args: process.argv }) + "\\n");
+  if (process.env.AGY_EDITS) appendFileSync(process.env.AGY_EDITS, "\\n");
+  const usage = { input_tokens: 1_000_000, output_tokens: 1000 };
+  const result = { "rejection-judge": { status: "SUCCESS", response: "", usage }, "draft-judge": { status: "ERROR", error: "provider overloaded" } };
+  console.log(JSON.stringify({ event: "result", result: result[role] ?? { status: "SUCCESS", response: "Lead from " + role, usage } }));
+  break;
+}
+`,
+);
+chmodSync(AGY, 0o755);
+
+async function debrief(args: readonly string[], env: Record<string, string> = {}) {
+  const seen = join(mkdtempSync(join(root, "seen-")), "calls.jsonl");
+  const ran = await runCaptured([capturedExecPath, "tools/wri/wri.ts", "debrief", ...args], {
+    env: {
+      PATH: runtimeProcess.env.PATH,
+      HOME: root,
+      TMPDIR: root,
+      CODEX_HOME: root,
+      ANA_ANTIGRAVITY_CLI: AGY,
+      AGY_SEEN: seen,
+      ...env,
+    },
+  });
+  const calls = existsSync(seen)
+    ? readFileSync(seen, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => parseJsonAs<{ role: string; opening: string; tokens: string[]; args: string[] }>(line))
+    : [];
+  return { code: ran.exitCode, out: ran.stdout, err: ran.stderr, calls };
+}
 
 function makeTurn0Log(dir: string): string {
   mkdirSync(join(dir, "examiner-home"), { recursive: true });
@@ -37,6 +80,7 @@ function makeTurn0Log(dir: string): string {
   append(log, "draft.started", { session: "d-1", model: "openai-codex/gpt-6.3-astra" });
   append(log, "draft.turn", { session: "d-1", turn: 1, text: "PRE_COMPACTION_DRAFT_TEXT" });
   append(log, "draft.compacted", { session: "d-1", tokensBefore: 120_000 });
+  append(log, "draft.turn", { session: "d-1", turn: 11, text: " " });
   append(log, "draft.turn", { session: "d-1", turn: 12, text: "POST_COMPACTION_DRAFT_TEXT" });
   append(log, "draft.compacted", { session: "d-1", error: "timeout" });
   append(log, "draft.call", {
@@ -74,6 +118,7 @@ function makeFullLog(dir: string): string {
   const draftStage = join(dir, ".draft-stage");
   mkdirSync(draftStage, { recursive: true });
   writeFileSync(join(draftStage, "evaluator.py"), "DRAFT_ARCHIVED_EVAL = True\n");
+  writeFileSync(join(draftStage, "opening.md"), "# Archived Opening\n");
   snapshotHome(draftStage, join(dir, "examiner-homes"), "d-1");
   rmSync(draftStage, { recursive: true, force: true });
   writeFileSync(join(dir, "examiner-home", "evaluator.py"), "POST_FREEZE_LIVE_EVAL = True\n");
@@ -86,14 +131,15 @@ function makeFullLog(dir: string): string {
   mkdirSync(join(dir, "states", digest2, "agent"), { recursive: true });
   writeFileSync(join(dir, "states", digest2, "agent", "BUILT_AGENTS.md"), "# Final Frozen Guide\n");
 
-  const wake = { conversation: "exam-conv-1", model: "claude/claude-opus-5-5" };
+  const wake = { conversation: "exam-conv-1", model: "antigravity/gemini-4-neon" };
+  append(log, "exam.started", { ...wake, session: "x-0", conversation: "exam-conv-0" });
   append(log, "exam.started", { ...wake, session: "x-1" });
   append(log, "exam.turn", { session: "x-1", turn: 1, text: "EXAM_WAKE_1_PRE_COMPACT" });
   append(log, "exam.started", { ...wake, session: "x-2" });
   append(log, "exam.compacted", { session: "x-2", tokensBefore: 90_000 });
   append(log, "exam.turn", { session: "x-2", turn: 2, text: "EXAM_WAKE_2_POST_COMPACT" });
 
-  append(log, "build.started", { session: "b-1", model: "claude/claude-opus-5-5" });
+  append(log, "build.started", { session: "b-1", model: "antigravity/gemini-4-neon" });
   append(log, "build.turn", { session: "b-1", turn: 1, text: "PRE_COMPACTION_BUILD" });
   append(log, "build.compacted", { session: "b-1", tokensBefore: 140_000 });
   append(log, "build.checkpoint", { session: "b-1", harness: digest1 });
@@ -104,7 +150,11 @@ function makeFullLog(dir: string): string {
     harness: digest2,
     reviewFaults: ["SECRET_REVIEW_FAULT_LEAK"],
   });
-  append(log, "campaign.ended", { ending: "finished", why: "SECRET_CAMPAIGN_END_WHY" });
+  append(log, "campaign.ended", {
+    ending: "finished",
+    why: "SECRET_CAMPAIGN_END_WHY",
+    reading: { task: "SECRET_HELDOUT_TASK_999" },
+  });
   append(log, "comparison.reported", {
     session: "g-1",
     reading: "step",
@@ -115,7 +165,7 @@ function makeFullLog(dir: string): string {
     review: { faults: ["SECRET_FAULT"] },
   });
 
-  const pair = { comparison: "g-1", model: "claude/claude-opus-5-5" };
+  const pair = { comparison: "g-1", model: "antigravity/gemini-4-neon" };
   append(log, "referee.pair", { ...pair, task: "x-1-000", reader: "", readers: [], judge: 0 });
   append(log, "referee.turn", { reader: "judge-1:ab", turn: 1, text: "JUDGE_1_PRE_COMPACT" });
   append(log, "referee.turn", { reader: "judge-2:ab", turn: 1, text: "JUDGE_2_PRE_COMPACT" });
@@ -134,29 +184,35 @@ function makeFullLog(dir: string): string {
   append(log, "referee.finding", {
     solve: "s-llm",
     reader: "reader-1",
-    model: "claude/claude-opus-5-5",
+    model: "antigravity/gemini-4-neon",
     ruling: "check-defect",
   });
   return log;
 }
 
+type Entry = ReturnType<typeof planDebriefs>[number];
+const activeOf = (entries: readonly Entry[]) => entries.filter((entry) => entry.status !== "skipped");
+const byRoleOf = (entries: readonly Entry[]) =>
+  new Map(activeOf(entries).map((entry) => [entry.role, entry] as const));
+
 describe("WRI agent self-debrief", () => {
-  it("parses role lists and aliases, and rejects unknown roles", () => {
-    expect(parseDebriefRoles(undefined)).toEqual([
-      "examiner-draft",
-      "examiner",
-      "builder",
-      "draft-judge",
-      "pairwise-judge",
-      "rejection-judge",
-    ]);
-    expect(parseDebriefRoles("examiners,builder,examiner")).toEqual([
-      "examiner-draft",
-      "examiner",
-      "builder",
-    ]);
-    expect(parseDebriefRoles("judges")).toEqual(["draft-judge", "pairwise-judge", "rejection-judge"]);
-    expect(() => parseDebriefRoles("solver")).toThrow(/unknown role solver/u);
+  it("refuses unusable roles, models, efforts and logins before any provider call", async () => {
+    const log = makeFullLog(join(root, "refused"));
+    const out = join(root, "wri-refused");
+    const refusals = [
+      [["--roles", "solver"], "unknown role solver"],
+      [["--model", "nope"], "--model takes opus"],
+      [["--model", "nowhere/x"], "no backend serves nowhere/x"],
+      [["--effort", "max"], "--effort max: expected low"],
+      [["--model", "opus", "--login", "9"], "CLAUDE_CODE_OAUTH_TOKEN9 is not set"],
+    ] as const;
+    const ran = await Promise.all(
+      refusals.map(async ([args]) => await debrief(["--log", log, "--out", out, ...args])),
+    );
+    for (const [i, [, why]] of refusals.entries()) {
+      expect(ran[i]).toMatchObject({ code: 2, calls: [], err: containing(why) });
+    }
+    expect(existsSync(out)).toBe(false);
   });
 
   it("reconstructs post-compaction active windows, ignores failed compactions, and skips symlinks and inactive roles", async () => {
@@ -167,31 +223,33 @@ describe("WRI agent self-debrief", () => {
     symlinkSync(outside, join(dir, "examiner-home", "contract.json"));
     const out = join(root, "wri-turn0");
 
-    const { entries, indexPath } = await runWriDebrief({
+    const entries = planDebriefs({
       campaigns: [{ name: "jobstat-turn0", log }],
       out,
       roles: parseDebriefRoles("all"),
-      dryRun: true,
     });
-    expect(indexPath).toBeNull();
-    const byRole = new Map(entries.map((entry) => [entry.role, entry]));
+    const byRole = byRoleOf(entries);
     const draft = byRole.get("examiner-draft");
     expect(draft?.status).toBe("dry-run");
-    expect(draft?.compactedAt).toBe(3);
+    expect(draft).toMatchObject({ compactedAt: 3, totalBlocks: 2 });
+    expect(draft?.prompt.opening).toContain("compaction at event 3");
+    expect(draft?.prompt.opening).toContain("`draft_exam` [ERROR]");
     expect(draft?.prompt?.system).toContain("WRI output wall:");
-    expect(draft?.prompt?.opening).toContain("POST_COMPACTION_DRAFT_TEXT");
-    expect(draft?.prompt?.opening).not.toContain("PRE_COMPACTION_DRAFT_TEXT");
-    expect(draft?.prompt?.opening).toContain("examiner-home/evaluator.py");
-    expect(draft?.prompt?.opening).not.toContain("TOP_SECRET_OUTSIDE_FILE");
-    expect(draft?.prompt?.opening).toContain("referee.draft.refused");
+    expect(draft?.prompt.opening).toContain("POST_COMPACTION_DRAFT_TEXT");
+    expect(draft?.prompt.opening).not.toContain("PRE_COMPACTION_DRAFT_TEXT");
+    expect(draft?.prompt.opening).toContain("examiner-home/evaluator.py");
+    expect(draft?.prompt.opening).not.toContain("TOP_SECRET_OUTSIDE_FILE");
+    expect(draft?.prompt.opening).toContain("referee.draft.refused");
     expect(byRole.get("draft-judge")?.status).toBe("dry-run");
-    expect(byRole.get("draft-judge")?.prompt?.opening).not.toContain("earlier-draft");
-    expect(byRole.get("draft-judge")?.prompt?.opening).toContain("referee.draft.refused");
-    expect(byRole.get("draft-judge")?.prompt?.opening).toContain("what is lacking about judging");
-    for (const inactive of ["examiner", "builder", "pairwise-judge", "rejection-judge"] as const) {
-      expect(byRole.get(inactive)?.status).toBe("skipped");
-      expect(byRole.get(inactive)?.reason).toBe("not active in log");
-    }
+    expect(byRole.get("draft-judge")?.prompt.opening).not.toContain("earlier-draft");
+    expect(byRole.get("draft-judge")?.prompt.opening).toContain("referee.draft.refused");
+    expect(byRole.get("draft-judge")?.prompt.opening).toContain("what is lacking about judging");
+    expect(entries.filter(({ status }) => status === "skipped").map(({ role }) => role)).toEqual([
+      "examiner",
+      "builder",
+      "pairwise-judge",
+      "rejection-judge",
+    ]);
   });
 
   it("reads production homes, enforces the Builder wall projection, groups persistent Examiner wakes, and isolates judge compactions", async () => {
@@ -204,29 +262,30 @@ describe("WRI agent self-debrief", () => {
     ] as const) {
       writeFileSync(join(dir, "examiner-home", file), "x".repeat(bytes));
     }
-    const { entries } = await runWriDebrief({
+    const input = {
       campaigns: [{ name: "jobstat-full", log }],
       out: join(root, "wri-full-dry"),
       roles: parseDebriefRoles("all"),
-      dryRun: true,
-    });
-    const byRole = new Map(entries.map((entry) => [entry.role, entry]));
+    };
+    const byRole = byRoleOf(planDebriefs(input));
+    rmSync(join(dir, "examiner-homes"), { recursive: true });
+    expect(byRoleOf(planDebriefs(input)).get("examiner-draft")?.prompt.opening).not.toContain("_EVAL");
 
-    const draftOpening = byRole.get("examiner-draft")?.prompt?.opening ?? "";
-    expect(draftOpening).toContain("DRAFT_ARCHIVED_EVAL");
+    const draftOpening = byRole.get("examiner-draft")?.prompt.opening ?? "";
+    expect(draftOpening).toMatch(/evaluator\.py`\n```\nDRAFT_ARCHIVED_EVAL/u);
     expect(draftOpening).not.toContain("POST_FREEZE_LIVE_EVAL");
 
     const exam = byRole.get("examiner");
     expect(exam?.session).toBe("x-1..x-2");
-    const home = exam?.prompt?.opening.split("## Session Milestones")[0] ?? "";
+    const home = exam?.prompt.opening.split("## Session Milestones")[0] ?? "";
     expect(home).toContain("examiner-home/metrics.json");
     expect(
       Buffer.byteLength(home.slice(home.indexOf("## Active Home Files Snapshot")).trimEnd()),
     ).toBeLessThanOrEqual(20_000);
-    expect(exam?.prompt?.opening).not.toContain("EXAM_WAKE_1_PRE_COMPACT");
-    expect(exam?.prompt?.opening).toContain("EXAM_WAKE_2_POST_COMPACT");
+    expect(exam?.prompt.opening).not.toContain("EXAM_WAKE_1_PRE_COMPACT");
+    expect(exam?.prompt.opening).toContain("EXAM_WAKE_2_POST_COMPACT");
 
-    const builderOpening = byRole.get("builder")?.prompt?.opening ?? "";
+    const builderOpening = byRole.get("builder")?.prompt.opening ?? "";
     expect(builderOpening).toContain("memory/b-1/MEMORY.md");
     expect(builderOpening).toContain("states/fedcba0987654321/agent/BUILT_AGENTS.md");
     expect(builderOpening).toContain("Final Frozen Guide");
@@ -241,21 +300,21 @@ describe("WRI agent self-debrief", () => {
 
     const pairwise = byRole.get("pairwise-judge");
     expect(pairwise?.session).toBe("2/2 pairs");
-    expect(pairwise?.prompt?.opening).toContain("JUDGE_1_PRE_COMPACT");
-    expect(pairwise?.prompt?.opening).toContain("JUDGE_2_POST_COMPACT");
-    expect(pairwise?.prompt?.opening).not.toContain("JUDGE_2_PRE_COMPACT");
+    expect(pairwise?.prompt.opening).toContain("JUDGE_1_PRE_COMPACT");
+    expect(pairwise?.prompt.opening).toContain("JUDGE_2_POST_COMPACT");
+    expect(pairwise?.prompt.opening).not.toContain("JUDGE_2_PRE_COMPACT");
 
     const rejection = byRole.get("rejection-judge");
     expect(rejection?.session).toBe("1/1 audits");
-    expect(rejection?.prompt?.opening).toContain("referee.refused");
+    expect(rejection?.prompt.opening).toContain("referee.refused");
   });
 
   it("keeps the selected judge attempts and their newest trace blocks inside the trace budget", async () => {
     const log = join(root, "judges.jsonl");
     for (const [i, judge] of [1, -1, 1, 0, null, null].entries()) {
       const reader = `p${String(i)}`;
-      append(log, "referee.turn", { reader, text: `vote-${reader}`, responseModel: "provider/model" });
-      append(log, "referee.pair", { reader, judge, disagreed: [] });
+      append(log, "referee.turn", { reader, text: `vote-${reader}` });
+      append(log, "referee.pair", { reader, judge, disagreed: [], model: "provider/model" });
     }
     for (const [i, solve] of ["s", "s", "t", "u"].entries()) {
       const reader = `r${String(i)}`;
@@ -275,13 +334,12 @@ describe("WRI agent self-debrief", () => {
     const input = {
       campaigns: [{ name: "judges", log }],
       out: root,
-      roles: parseDebriefRoles("pairwise-judge,rejection-judge"),
-      dryRun: true,
+      roles: parseDebriefRoles("examiner-draft,pairwise-judge,rejection-judge"),
     };
-    const [pair, audit] = (await runWriDebrief(input)).entries;
+    const [pair, audit] = activeOf(planDebriefs(input));
     expect(pair).toMatchObject({ session: "3/6 pairs", model: "provider/model" });
-    expect(pair?.prompt?.opening.match(/vote-p\d/gu)).toEqual(["vote-p1", "vote-p2", "vote-p3"]);
-    const opening = audit?.prompt?.opening ?? "";
+    expect(pair?.prompt.opening.match(/vote-p\d/gu)).toEqual(["vote-p1", "vote-p2", "vote-p3"]);
+    const opening = audit?.prompt.opening ?? "";
     expect(audit?.session).toBe("3/4 audits");
     expect(opening.match(/reason-r\d/gu)).toEqual(["reason-r1", "reason-r2", "reason-r3"]);
     expect(opening).not.toContain("unrelated refusal");
@@ -296,15 +354,11 @@ describe("WRI agent self-debrief", () => {
       judge: 0.5,
       disagreed: ["quality"],
     });
-    const override = await runWriDebrief({ ...input, modelOverride: " sol " });
-    expect(override.entries[0]?.prompt?.opening.match(/vote-p\d/gu)).toEqual([
-      "vote-p1",
-      "vote-p2",
-      "vote-p6",
-    ]);
-    expect(new Set(override.entries.map(({ model }) => model))).toEqual(
-      new Set(["openai-codex/gpt-6.2-sol"]),
-    );
+    const overridden = activeOf(planDebriefs({ ...input, modelOverride: "gpt" }));
+    expect(overridden[0]?.prompt.opening.match(/vote-p\d/gu)).toEqual(["vote-p1", "vote-p2", "vote-p6"]);
+    expect(new Set(overridden.map(({ model }) => model))).toEqual(new Set(["openai-codex/gpt-6.2-sol"]));
+    append(log, "build.started", { session: "b-1" });
+    expect(() => planDebriefs({ ...input, roles: ["builder"] })).toThrow("pass --model");
   });
 
   it("fills the trace byte budget exactly including paragraph breaks", async () => {
@@ -317,13 +371,12 @@ describe("WRI agent self-debrief", () => {
         append(log, "referee.turn", { reader, text: "x".repeat(length) });
       }
       append(log, "referee.pair", { readers: [...readers], judge: 1, model: "provider/model" });
-      const { entries } = await runWriDebrief({
+      const entries = planDebriefs({
         campaigns: [{ name: "budget", log }],
         roles: ["pairwise-judge"],
         out: root,
-        dryRun: true,
       });
-      const opening = entries[0]?.prompt?.opening ?? "";
+      const opening = activeOf(entries)[0]?.prompt.opening ?? "";
       return Buffer.byteLength(opening.slice(opening.indexOf("### [")));
     };
     const overhead = (await traceBytes([1])) - 1;
@@ -331,126 +384,113 @@ describe("WRI agent self-debrief", () => {
     expect(await traceBytes([1, size, ...Array<number>(24).fill(size - 2)])).toBe(60_000);
   });
 
-  it("writes debrief markdown and index without mutating logs, handles failed/empty replies, and feeds wri synthesis", async () => {
-    const dir = join(root, "full");
-    const log = makeFullLog(dir);
+  it("interviews each active role through the command, keeps earlier leads when a rerun fails, and feeds synthesis", async () => {
+    const log = makeFullLog(join(root, "full"));
+    const recorded = readFileSync(log, "utf8");
     const out = join(root, "wri-full");
-    const beforeCount = read(log).length;
-    const campaigns = [{ name: "jobstat-full", log }];
+    const started = runSync([capturedExecPath, "tools/wri/wri.ts", "start", "--log", log, "--out", out]);
+    expect(started.exitCode).toBe(0);
     expect(debriefsSummaryOf(out)).toContain("No agent self-debriefs recorded");
 
-    const { entries, indexPath } = await runWriDebrief({
-      campaigns,
-      out,
-      roles: parseDebriefRoles("all"),
-      question: "What was most blocking to you during this session?",
-      runModel: async (call) =>
-        call.opening.includes("Role: `rejection-judge`")
-          ? { text: "", billed: 0.01, crash: null }
-          : { text: "Mock self-debrief response.", billed: 0.12, crash: null },
-    });
-    expect(read(log).length).toBe(beforeCount);
-    const byRole = new Map(entries.map((entry) => [entry.role, entry]));
-    expect(byRole.get("builder")?.status).toBe("completed");
-    expect(byRole.get("rejection-judge")?.status).toBe("failed");
-    expect(byRole.get("rejection-judge")?.crash).toBe("empty reply");
-    expect(indexPath).not.toBeNull();
-    expect(existsSync(indexPath ?? "")).toBe(true);
-    const summary = debriefsSummaryOf(out);
-    expect(summary).toContain("| jobstat-full | builder | completed | b-1 |");
-    expect(summary).toContain("| jobstat-full | rejection-judge | failed | 1/1 audits |");
-    expect(readFileSync(join(out, "debriefs", "builder.md"), "utf8")).toContain(
-      "What was most blocking to you during this session?",
-    );
-
-    const priorBuilder = readFileSync(join(out, "debriefs", "builder.md"), "utf8");
-    await expect(
-      runWriDebrief({
-        campaigns,
+    const first = await debrief(
+      [
+        "--out",
         out,
-        roles: parseDebriefRoles("builder,examiner"),
-        runModel: async (call) => {
-          if (call.opening.includes("Role: `examiner`")) throw new Error("provider aborted");
-          return { text: "SHOULD_NOT_OVERWRITE_PARTIAL_RERUN", billed: 0.05, crash: null };
-        },
-      }),
-    ).rejects.toThrow(/provider aborted/u);
-    expect(readFileSync(join(out, "debriefs", "builder.md"), "utf8")).toBe(priorBuilder);
-
-    const mergedOut = join(root, "wri-concurrent");
-    await Promise.all(
-      ["builder", "examiner"].map((role) =>
-        runWriDebrief({
-          campaigns,
-          out: mergedOut,
-          roles: parseDebriefRoles(role),
-          runModel: async () => ({ text: `${role} lead.`, billed: 0.05, crash: null }),
-        }),
-      ),
+        "--model",
+        "agy",
+        "--effort",
+        "high",
+        "--login",
+        "9",
+        "--question",
+        " What blocked you? ",
+      ],
+      { CLAUDE_CODE_OAUTH_TOKEN: "plain", CLAUDE_CODE_OAUTH_TOKEN3: "numbered" },
     );
-    const mergedIndex = debriefsSummaryOf(mergedOut);
-    expect(mergedIndex).toContain("| jobstat-full | builder | completed |");
-    expect(mergedIndex).toContain("| jobstat-full | examiner | completed |");
+    expect(first.code).toBe(1);
+    expect(first.calls.map(({ role }) => role).toSorted()).toEqual([...parseDebriefRoles()].toSorted());
+    for (const { tokens, args, opening } of first.calls) {
+      expect(tokens).toEqual([]);
+      expect(args).toContain("gemini-4-neon-high");
+      expect(args.join(" ")).toContain("read_url(*)");
+      expect(opening).toContain("Operator question: What blocked you?\n");
+    }
+    expect(first.out).toContain("draft-judge: failed d-1 (1 pass) [antigravity/gemini-4-neon]");
+    expect(readFileSync(log, "utf8")).toBe(recorded);
+    const index = debriefsSummaryOf(out);
+    expect(index).toMatch(/\| full \| builder \| completed \| b-1 \| \S+ \| ev \d+ \| \d\/\d \| \$[1-9]/u);
+    expect(index).toContain("| full | rejection-judge | failed | 1/1 audits |");
+    const lead = join(out, "debriefs", "builder.md");
+    const builder = readFileSync(lead, "utf8");
+    expect(builder).toContain("- **Model:** antigravity/gemini-4-neon (high)");
+    expect(builder).toContain("- **Operator question:** What blocked you?\n");
+    expect(builder).toContain("\nLead from builder\n");
+    expect(readFileSync(join(out, "debriefs", "draft-judge.md"), "utf8")).toContain("provider overloaded");
+    expect(readFileSync(join(out, "debriefs", "rejection-judge.md"), "utf8")).toContain("empty reply");
 
-    const wriOut = join(root, "wri-synth");
-    const started = runSync([capturedExecPath, "tools/wri/wri.ts", "start", "--log", log, "--out", wriOut]);
-    expect(started.exitCode).toBe(0);
-    const foreignLog = makeTurn0Log(join(root, "foreign"));
-    const rejectedForeign = dryRunCli(foreignLog, wriOut);
-    expect(rejectedForeign.exitCode).not.toBe(0);
-    await runWriDebrief({
-      campaigns: [{ name: "full", log }],
-      out: wriOut,
-      roles: parseDebriefRoles("builder"),
-      runModel: async () => ({ text: "Synth debrief lead.", billed: 0.08, crash: null }),
+    const signedOut = await debrief(["--out", out, "--roles", "builder,examiner-draft"]);
+    expect(signedOut).toMatchObject({ code: 2, calls: [], err: containing("codex auth is missing") });
+    expect(readFileSync(lead, "utf8")).toBe(builder);
+    expect(debriefsSummaryOf(out)).toBe(index);
+
+    const reruns = await Promise.all(
+      ["builder", "examiner"].map(async (roles) => await debrief(["--out", out, "--roles", roles])),
+    );
+    expect(reruns.map(({ code }) => code)).toEqual([0, 0]);
+    expect(readFileSync(lead, "utf8")).toContain("- **Model:** antigravity/gemini-4-neon (medium)");
+    expect(debriefsSummaryOf(out).match(/^\| full \| [a-z-]+/gmu)).toEqual(
+      index.match(/^\| full \| [a-z-]+/gmu),
+    );
+
+    const foreign = await debrief(["--out", out, "--log", makeTurn0Log(join(root, "foreign")), "--dry-run"]);
+    expect(foreign).toMatchObject({
+      code: 2,
+      err: containing("is not part of the investigation"),
     });
-    const synth = runSync([capturedExecPath, "tools/wri/wri.ts", "synthesis", "--out", wriOut]);
+    const synth = runSync([capturedExecPath, "tools/wri/wri.ts", "synthesis", "--out", out]);
     expect(synth.exitCode).toBe(0);
-    const prompt = readFileSync(join(wriOut, "synthesis-prompt.md"), "utf8");
+    const prompt = readFileSync(join(out, "synthesis-prompt.md"), "utf8");
     expect(prompt).toContain("| full | builder | completed | b-1 |");
     expect(prompt).not.toContain("{debriefs}");
   });
 
-  it("fails closed on same-length log mutation or symlinked debriefs dir", async () => {
-    const dir = join(root, "mutate");
-    const log = makeTurn0Log(dir);
-    await expect(
-      runWriDebrief({
-        campaigns: [{ name: "mut", log }],
-        out: join(root, "wri-mut"),
-        roles: parseDebriefRoles("examiner-draft"),
-        runModel: async () => {
-          const original = readFileSync(log, "utf8");
-          writeFileSync(log, original.replace("POST_COMPACTION_DRAFT_TEXT", "POST_COMPACTION_MUTATED_TX"));
-          return { text: "oops", billed: 0, crash: null };
-        },
-      }),
-    ).rejects.toThrow(/mutated campaign log/u);
-
+  it("separates campaigns, reports inactive roles, and publishes nothing over an edited log or a symlinked folder", async () => {
+    const [full, turn0] = [makeFullLog(join(root, "both-full")), makeTurn0Log(join(root, "both-turn0"))];
+    const out = join(root, "wri-both");
     const badOut = join(root, "wri-symlink-out");
     const escapeTarget = join(root, "escape-target");
-    mkdirSync(badOut, { recursive: true });
-    mkdirSync(escapeTarget, { recursive: true });
+    mkdirSync(badOut);
+    mkdirSync(escapeTarget);
     symlinkSync(escapeTarget, join(badOut, "debriefs"));
-    await expect(
-      runWriDebrief({
-        campaigns: [{ name: "mut", log }],
-        out: badOut,
-        roles: parseDebriefRoles("examiner-draft"),
-        runModel: async () => ({ text: "ok", billed: 0, crash: null }),
+    const edited = makeFullLog(join(root, "edited"));
+    const [both, dry, mutated, escaped] = await Promise.all([
+      debrief(["--log", `${full},${turn0}`, "--out", out, "--roles", "builder"]),
+      debrief(["--log", turn0, "--out", join(root, "wri-dry"), "--dry-run"]),
+      debrief(["--log", edited, "--out", join(root, "wri-edited"), "--roles", "builder"], {
+        AGY_EDITS: edited,
       }),
-    ).rejects.toThrow(/symbolic link/u);
-  });
-
-  it("runs `wri.ts debrief --dry-run` via CLI cleanly", () => {
-    const dir = join(root, "cli");
-    const log = makeTurn0Log(dir);
-    const out = join(root, "wri-cli");
-    const ran = dryRunCli(log, out);
-    expect(ran.exitCode).toBe(0);
-    const stdout = new TextDecoder().decode(ran.stdout);
-    expect(stdout).toContain("examiner-draft: dry-run d-1");
-    expect(stdout).toContain("draft-judge: dry-run d-1 (1 pass)");
-    expect(stdout).toContain("builder: skipped (not active in log)");
+      debrief(["--log", full, "--out", badOut, "--roles", "builder"]),
+    ]);
+    expect(both).toMatchObject({
+      code: 0,
+      out: containing("builder: skipped (not active in log)"),
+    });
+    expect(readdirSync(join(out, "debriefs")).filter((name) => name.endsWith("builder.md"))).toEqual([
+      "both-full-builder.md",
+    ]);
+    expect(debriefsSummaryOf(out)).toContain("| both-turn0 | builder | skipped | - |");
+    expect(dry).toMatchObject({
+      code: 0,
+      calls: [],
+      out: containing("examiner-draft: dry-run d-1"),
+    });
+    expect(existsSync(join(root, "wri-dry"))).toBe(false);
+    expect(mutated).toMatchObject({
+      code: 2,
+      err: containing("debrief mutated a campaign log"),
+    });
+    expect(existsSync(join(root, "wri-edited"))).toBe(false);
+    expect(escaped).toMatchObject({ code: 2, err: containing("symbolic link") });
+    expect(readdirSync(escapeTarget)).toEqual([]);
   });
 });

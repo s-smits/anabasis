@@ -48,13 +48,16 @@ export function antigravityEnv(
   );
 }
 
-function readAntigravityUsage(executable: string | null): {
+function readAntigravityUsage(
+  executable: string | null,
+  env?: Parameters<typeof antigravityEnv>[0],
+): {
   readonly state: AntigravityAuthState;
   readonly groups: readonly JsonObject[];
 } {
   if (executable === null) return { state: "missing", groups: [] };
   const result = runSync([executable, "usage", "--json"], {
-    env: antigravityEnv(),
+    env: antigravityEnv(env),
     timeout: USAGE_TIMEOUT_MS,
   });
   const stdout = decodeOutput(result.stdout).trim();
@@ -82,8 +85,12 @@ export function antigravityAuthStatus(executable?: string | null): AntigravityAu
   return readAntigravityUsage(antigravityExecutable(executable)).state;
 }
 
-export function antigravityDepletedResetUnix(modelId: string, executable: string): number | null {
-  const read = readAntigravityUsage(executable);
+export function antigravityDepletedResetUnix(
+  modelId: string,
+  executable: string,
+  env?: Parameters<typeof antigravityEnv>[0],
+): number | null {
+  const read = readAntigravityUsage(executable, env);
   if (read.state !== "ready") return null;
   const pattern = antigravityVendor(modelId) === "anthropic" ? /claude|gpt/iu : /gemini/iu;
   const latest = read.groups

@@ -122,9 +122,13 @@ function modelSlug(model: Pick<Model<Api>, "id" | "thinkingLevelMap">, effort: T
   return `${model.id}-${level}`;
 }
 
-function annotateLimitReset(message: string, modelId: string, executable: string): string {
+function annotateLimitReset(
+  message: string,
+  { seat, options }: AntigravitySeatContext,
+  executable: string,
+): string {
   if (!/limit|quota|rate|429/iu.test(message) || resetOf(message, new Date()) !== null) return message;
-  const resetUnix = antigravityDepletedResetUnix(modelId, executable);
+  const resetUnix = antigravityDepletedResetUnix(seat.model.id, executable, options.env);
   return resetUnix === null ? message : `${message} (limit reached|${String(resetUnix)})`;
 }
 
@@ -589,7 +593,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
       turn.stopReason = run.stops.some((stop) => stop.aborted) ? "aborted" : "error";
       turn.errorMessage = annotateLimitReset(
         hasText(raw) ? raw : `Antigravity CLI ended with status ${status}`,
-        seat.model.id,
+        run,
         state.executable,
       );
     }
@@ -739,12 +743,12 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
       ) {
         const exit = code === 0 ? "before a result" : String(code);
         const detail = `Antigravity CLI exited ${exit}${hasText(stderr) ? `: ${stderr}` : ""}`;
-        thrown = annotateLimitReset(detail, seat.model.id, executable);
+        thrown = annotateLimitReset(detail, run, executable);
       }
     }
   } catch (error) {
     if (!run.stops.some((stop) => stop.aborted)) {
-      thrown ??= annotateLimitReset(errorMessage(error), seat.model.id, executable);
+      thrown ??= annotateLimitReset(errorMessage(error), run, executable);
     }
   } finally {
     run.shutdown.removeEventListener("abort", onShutdown);

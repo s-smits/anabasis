@@ -508,6 +508,7 @@ console.log(
       "seat-limit",
       `
 if (process.argv[2] === "usage") {
+  if (process.env.SEAT_LOGIN !== "kept") process.exit(1);
   console.log(
     JSON.stringify({
       status: "SUCCESS",
@@ -528,7 +529,7 @@ if (process.argv[2] === "usage") {
 console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: "Quota limit exceeded" } }));
 `,
     );
-    const models = modelsFor({ executable: fakeAgy });
+    const models = modelsFor({ executable: fakeAgy, env: { SEAT_LOGIN: "kept" } });
     const model = models.getModel("antigravity", "gemini-4-neon");
     if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
     const turns: AssistantMessage[] = [];

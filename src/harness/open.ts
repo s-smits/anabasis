@@ -2,7 +2,7 @@ import { type TSchema, Type } from "typebox";
 import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "../meta/bundle-layout.ts";
 import { entryContent, stampOf, statEntries, type treeContent } from "../meta/digest.ts";
 import { existsSync, lstatSync, realpathSync, statSync } from "../meta/filesystem.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isBoolean, isString, type JsonValue } from "../meta/json-shape.ts";
 import { join, resolve } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { CODING_TOOLS, type ProgramTool } from "../tools/coding.ts";
@@ -78,11 +78,21 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
     if (executableIn(tree, `bin/${name}`) === null)
       throw new Error(`${TOOLS_SPEC_FILE} needs an executable at ${TOOL_TREE_DIR}/bin/${name}`);
     const properties = Object.entries(fields).map(([field, kind]) => {
-      const schema = isString(kind) ? PARAMETER_TYPES.get(kind) : undefined;
+      const parameter = asRecord(kind);
+      const type = parameter?.type ?? kind;
+      const schema = isString(type) ? PARAMETER_TYPES.get(type) : undefined;
       if (!IDENTIFIER.test(field) || Object.hasOwn(Object.prototype, field) || schema === undefined) {
         throw new Error(`${TOOLS_SPEC_FILE} has an invalid parameter ${field} for ${name}`);
       }
-      return [field, schema] as const;
+      if (parameter === null) return [field, schema] as const;
+      const { description: help, optional = false } = parameter;
+      if (!isString(help) || help.trim() === "" || !isBoolean(optional)) {
+        throw new Error(
+          `${TOOLS_SPEC_FILE} has an invalid description or optional flag for ${name}.${field}`,
+        );
+      }
+      const described = { ...schema, description: help };
+      return [field, optional ? Type.Optional(described) : described] as const;
     });
     return {
       name,

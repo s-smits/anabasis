@@ -475,11 +475,63 @@ printf '%s' '{"answer":"42"}' > answer.json
     expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
     expect(sent[0]?.match(/Inspect batch \d+\./gu)).toHaveLength(tools.length);
     expect(sent[0]).not.toContain('"name":"bash"');
+    expect(sent[0]).not.toContain("ana-tool NAME");
     expect(sent[0]).not.toContain("## CLI programs");
     expect(sent.join("")).not.toContain(CANARY);
     const call = events().find(({ kind }) => kind === "solve.call");
     expect(call?.data).toMatchObject({ tool: "inspect_20", isError: false });
     expect(call?.data.text).toContain(JSON.stringify(args));
+  });
+
+  it.concurrent("maps CLI flags to the original native keys without running the tool for help", async () => {
+    const { sent, request, events } = setup([
+      fauxAssistantMessage(
+        fauxToolCall("bash", {
+          command: "ana-tool --help && ana-tool echo_args --help && test ! -f answer.json",
+        }),
+        toolUse,
+      ),
+      fauxAssistantMessage(
+        fauxToolCall("bash", {
+          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 false --files 'one two' '$(echo three)' --rate 1.5`,
+        }),
+        toolUse,
+      ),
+      fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+    ]);
+    writeHarness(request.harness, {
+      spec: {
+        presets: ["bash"],
+        tools: [
+          {
+            name: "echo_args",
+            description: "Show arguments.",
+            parameters: {
+              startDate: { type: "string", description: "First date. 100% literal." },
+              start_date: "string",
+              "start-date-2": "integer",
+              help: "boolean",
+              files: "string[]",
+              rate: "number",
+            },
+          },
+        ],
+      },
+      programs: {
+        echo_args: `#!/bin/sh
+printf '%s\\n' "$1"
+printf '%s' '{"answer":"42"}' > answer.json
+`,
+      },
+    });
+    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+    expect(sent[0]).toContain("ana-tool NAME --help");
+    const calls = events().filter(({ kind }) => kind === "solve.call");
+    expect(calls[0]?.data.isError).toBe(false);
+    expect(calls[0]?.data.text).toContain("First date. 100% literal.");
+    expect(calls[1]?.data.text).toContain(
+      '{"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 1.5}',
+    );
   });
 
   it.concurrent("passes on a written, submitted answer, its trace and meter read back from the log", async () => {

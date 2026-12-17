@@ -56,6 +56,8 @@ describe("opening a harness", () => {
       [tool, tool],
       [{ ...tool, description: " " }],
       [{ ...tool, parameters: { rota: "unknown" } }],
+      [{ ...tool, parameters: { rota: { type: "string", description: "" } } }],
+      [{ ...tool, parameters: { rota: { type: "string", description: "Path", optional: "true" } } }],
       [{ ...tool, parameters: { "bad field": "number" } }],
       ...["bash", "web_search", "submit", "missing", "../outside", "x$HOME"].map((name) => [
         { ...tool, name },

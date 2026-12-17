@@ -229,6 +229,7 @@ describe("the programs a harness installed", () => {
     symlinkSync(join(host, "escape.py"), join(tree, "lib", "escape.py"));
 
     expect(harnessCapabilities(state, tree)).toEqual({
+      toolCli: false,
       programs: ["svy-est"],
       libraries: ["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"],
       envScript: true,

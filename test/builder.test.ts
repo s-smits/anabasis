@@ -2492,6 +2492,8 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
+    expect(s.sent[0]).toContain("exhaustive coverage");
+    expect(s.sent[0]).toContain("independently check the result");
     expect(s.sent[0]).toContain("Add as many native tools as you find useful.");
     expect(s.sent[0]).toContain("`agent/tools-spec.json`");
   });
@@ -2538,6 +2540,15 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         }),
         call("read", { path: GUIDE_PATH }),
         call("bash", { command: "cat harness/agent/BUILT_AGENTS.md; ls harness/.toolchain/bin" }),
+        call(WRITE_FILE, {
+          path: "harness/agent/tools-spec.json",
+          content: JSON.stringify({
+            presets: ["bash"],
+            tools: [{ name: "greet", description: "Greet someone.", parameters: {} }],
+          }),
+        }),
+        call("check_harness", {}),
+        call("bash", { command: "ana-tool greet --help && ana-tool greet" }),
         edit,
         finish,
       ],
@@ -2573,6 +2584,9 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[10]).toContain("Successfully replaced 1 block(s)");
     expect(calls[11]).toContain("Always multiply before you record.");
     expect(calls[12]).toContain("greet");
+    expect(calls[14]).toContain("ana-tool");
+    expect(calls[15]).toContain("Greet someone.");
+    expect(calls[15]).toContain("installed-greeting");
     expect(responses.join("\n")).not.toContain(CHECK);
     expect(built).toMatchObject({ changed: true, ended: "finished" });
     expect(readFileSync(join(built.dir ?? "", "agent", "BUILT_AGENTS.md"), "utf8")).toBe(GUIDE);

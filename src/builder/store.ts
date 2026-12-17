@@ -55,7 +55,7 @@ import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
 import { beforeSubmitHook, formatBytes, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { BEFORE_SUBMIT, text, tool } from "../tools/answer.ts";
-import { CODING_TOOLS, selectedCodingTools } from "../tools/coding.ts";
+import { CODING_TOOLS, installToolCli, selectedCodingTools } from "../tools/coding.ts";
 import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
 import { short } from "../campaign/move.ts";
 import { namesOf } from "../campaign/names.ts";
@@ -532,7 +532,8 @@ function checkSummary(
   );
   return [
     "The harness opens.",
-    harness.tools.length > 0 && `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}.`,
+    harness.tools.length > 0 &&
+      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Test them with ana-tool <name> --help.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,
@@ -736,6 +737,8 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
     parameters: Type.Object({}),
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {
+        if (harness.tools.length > 0 || existsSync(join(sandbox.dirs.staged, "tool-cli")))
+          installToolCli(sandbox.dirs.staged, harness.tools);
         const env = await checkEnvScript(sandbox, harness.toolTree, context.abortSignal);
         const bins = await checkBinSmoke(sandbox, bench.home, harness, context.abortSignal);
         return text(checkSummary(bench, { harness, dir, env, bins }));

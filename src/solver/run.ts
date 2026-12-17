@@ -295,7 +295,11 @@ async function executeSolve(
     network = await networkReach(commandSandbox, {
       ...keyIfDefined("comparison", request.comparison),
     });
-    const capabilities = harnessCapabilities(request.harness, harness.toolTree);
+    const capabilities = harnessCapabilities(
+      request.harness,
+      harness.toolTree,
+      harness.tools.length > 0 && harness.presets.includes("bash"),
+    );
     const prompt = systemPrompt({
       home: dirs.home,
       guide: harness.guide,

@@ -15,8 +15,7 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { writeStarter } from "../src/harness/starter.ts";
-import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
+import { EXAMPLE, writeStarter } from "../src/harness/starter.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-harness-versions-test-")));
@@ -35,7 +34,7 @@ async function keep(write: (dir: string) => void, into = states): Promise<string
 }
 
 const starter = await keep(writeStarter);
-const child = await keep((dir) => writeHarness(dir, EXAMPLE_HARNESS));
+const child = await keep((dir) => writeHarness(dir, EXAMPLE));
 const misnamed = "0".repeat(64);
 cpSync(join(states, child), join(states, misnamed), { recursive: true });
 mkdirSync(join(states, "tree-x", "bin"), { recursive: true });

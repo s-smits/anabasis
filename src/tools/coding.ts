@@ -10,8 +10,11 @@ import type { BashToolInput, ImageProcessor } from "@earendil-works/pi-durable/t
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
+import { asRecord, type JsonObject } from "../meta/json-shape.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { mkdirSync, replaceFile, writeFileSync } from "../meta/filesystem.ts";
+import { join } from "../meta/path.ts";
+import CLI from "./ana-tool.py" with { type: "text" };
 import { shellQuote } from "../sandbox/isolation.ts";
 import { asError } from "../meta/runtime-values.ts";
 import { type CommandSandbox, heldSeconds } from "./command.ts";
@@ -74,11 +77,47 @@ function assembleCodingTools(
   return selectedTools;
 }
 
+function extractOptions({ name, description, parameters }: ProgramTool) {
+  const schema = asRecord(parameters);
+  const fields = Object.entries(asRecord(schema?.properties) ?? {});
+  const required = new Set(Array.isArray(schema?.required) ? schema.required : []);
+  const natural = fields.map(([property]) =>
+    property
+      .replaceAll(/[A-Z]/gu, (char) => `-${char.toLowerCase()}`)
+      .replaceAll("_", "-")
+      .replaceAll(/-{2,}/gu, "-")
+      .replaceAll(/^-|-$/gu, ""),
+  );
+  const claimed = new Set(natural);
+  const used = new Set(["help"]);
+  const options = fields.map(([property, field], i) => {
+    const base = natural[i] ?? property;
+    let cliName = base;
+    let suffix = 2;
+    while (used.has(cliName) || (cliName !== base && claimed.has(cliName))) {
+      cliName = `${base}-${String(suffix++)}`;
+    }
+    used.add(cliName);
+    const { type, description: help } = asRecord(field) ?? {};
+    return { property, cliName, required: required.has(property), type, description: help };
+  });
+  return { name, description, options };
+}
+
+export function installToolCli(staged: string, tools: readonly ProgramTool[]): string {
+  const bin = join(staged, "tool-cli");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });
+  replaceFile(join(bin, "tools.json"), capturedJsonStringify(tools.map(extractOptions)));
+  return bin;
+}
+
 export function codingTools(
   sandbox: CommandSandbox,
   selected: readonly CodingTool[],
   programs: readonly ProgramTool[] = [],
 ): AgentTool[] {
+  if (programs.length > 0 && selected.includes("bash")) installToolCli(sandbox.dirs.staged, programs);
   return assembleCodingTools(bashTool(sandbox), selected, programs);
 }
 

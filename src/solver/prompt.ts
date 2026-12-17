@@ -142,9 +142,13 @@ function groupedLibraries(paths: readonly string[]): string[] {
 function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined): string | null {
   if (!hasCapabilities(capabilities) || capabilities === undefined) return null;
   const groups = [
-    ...(capabilities.programs.length > 0
-      ? ["Harness executables are on PATH. You can also use them in scripts and pipelines."]
-      : []),
+    ...(capabilities.toolCli === true
+      ? [
+          "Use domain tools directly or from bash. `ana-tool --help` lists them. `ana-tool NAME --help` shows the flags. Use `ana-tool NAME --field value` in scripts and pipelines to batch work and return just the results you need.",
+        ]
+      : capabilities.programs.length > 0
+        ? ["Harness executables are on PATH. You can also use them in scripts and pipelines."]
+        : []),
     ...(capabilities.libraries.length === 0 && !capabilities.envScript
       ? []
       : [

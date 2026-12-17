@@ -28,10 +28,9 @@ import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { stripHostOnly } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { writeBare, writeStarter } from "../src/harness/starter.ts";
+import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { shellQuote, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
-import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 const HOST_ONLY = "## Validity and score";
@@ -46,7 +45,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 async function campaign(
   name: string,
   events: (log: string, starter: string, child: string) => void,
-  child: Parameters<typeof writeHarness>[1] = EXAMPLE_HARNESS,
+  child: Parameters<typeof writeHarness>[1] = EXAMPLE,
 ) {
   const dir = join(root, name);
   const states = join(dir, "states");
@@ -885,7 +884,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     const scoreScript = join(import.meta.dir, "..", "studies", "harness2", "score.ts");
     const out = join(root, "export-boundary-out");
     const hostSplit = await campaign("export-host-split", () => undefined, {
-      ...EXAMPLE_HARNESS,
+      ...EXAMPLE,
       guide: `# Operating Guide\n\nRun check-rota.\n\n${HOST_ONLY}\nRun check-task-rota.\n`,
       hostPrograms: { "check-task-rota": "#!/bin/sh\n# reads public/task.json\necho adapter\n" },
     });

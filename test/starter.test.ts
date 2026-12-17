@@ -20,7 +20,6 @@ import { readHarnessFiles } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/open.ts";
 import { EXAMPLE, HARNESS_ACCOUNT, portableGuide, writeBare, writeStarter } from "../src/harness/starter.ts";
 import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
-import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 const HOST_ONLY = "## Validity and score";
@@ -63,6 +62,9 @@ describe("the Starter and its worked harness", () => {
     expect(starter.toolTree).toBeNull();
     expect(starter.guide).toBeNull();
     expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${EXAMPLE.guide.trimEnd()}\n\`\`\``);
+    expect(HARNESS_ACCOUNT).toContain(EXAMPLE.programs["check-rota"]);
+    expect(HARNESS_ACCOUNT).toContain("ana-tool check-rota --help");
+    expect(HARNESS_ACCOUNT).toContain("chmod +x .toolchain/bin/check-rota");
     expect(HARNESS_ACCOUNT).toContain("without assuming flat `./` layout");
     expect(HARNESS_ACCOUNT).not.toMatch(/task_folder|TASK_INSTRUCTIONS|JobBench/u);
     const bare = join(dir, "bare");
@@ -89,7 +91,7 @@ describe("the Starter and its worked harness", () => {
       const example = join(root, "example");
       const dirs = solveDirs(`starter-${String(runtimeProcess.pid)}-${String(Date.now())}`);
       try {
-        writeHarness(example, EXAMPLE_HARNESS);
+        writeHarness(example, EXAMPLE);
         makeSolveDirs(dirs);
         mkdirSync(join(dirs.home, "public"), { recursive: true });
         for (const [file, value] of [
@@ -115,7 +117,16 @@ describe("the Starter and its worked harness", () => {
           ].join("\n\n");
         const [checker] = codingTools(wall, [], (await openHarness(example)).tools);
         if (checker?.name !== "check-rota") throw new Error("Missing the worked tool");
-        const run = async (rota: string) => {
+        expect(checker.parameters).toMatchObject({
+          required: ["rota", "limits"],
+          properties: {
+            violations: {
+              type: "boolean",
+              description: "Only show people over their limit. Defaults to false.",
+            },
+          },
+        });
+        const execute = async (tool: AgentTool, args: Record<string, string | boolean>) => {
           const chunks: string[] = [];
           const api: Pick<
             ToolExecutionApi,
@@ -131,22 +142,52 @@ describe("the Starter and its worked harness", () => {
             diagnostic: () => undefined,
           };
           // SAFETY: bash uses this API subset, with no document or task methods.
-          const result = await checker.execute(
-            { rota, limits: "limits.json" },
-            api as ToolExecutionApi,
-            BACKGROUND_CONTEXT,
-          );
+          const result = await tool.execute(args, api as ToolExecutionApi, BACKGROUND_CONTEXT);
           if (result.kind !== undefined) return result;
           return { ...result, output: result.output ?? [{ type: "text" as const, text: chunks.join("") }] };
         };
+        const [shell] = codingTools(wall, ["bash"], (await openHarness(example)).tools);
+        if (shell === undefined) throw new Error("Missing bash");
+        const cli = async (flag: string) =>
+          said(await execute(shell, { command: `ana-tool check-rota ${flag}` }));
+        const help = await cli("--help");
+        expect(help).toContain("--violations");
+        expect(help).toContain("Only show people over their limit.");
+        expect(JSON.parse(said(await execute(shell, { command: "check-rota --spec" })))).toEqual(
+          EXAMPLE.spec.tools[0],
+        );
+        const run = async (rota: string, extra = {}) =>
+          execute(checker, { rota, limits: "limits.json", ...extra });
         const within = "ann: 8 of 12 hours, ok\nbo: 6 of 8 hours, ok\n";
         expect(readHarnessFiles(example, [], []).campaignRefFiles).toEqual([]);
         expect(said(await run("rota.json"))).toContain(within);
         const over = await run("over.json");
         expect(said(over)).toContain("ann: 14 of 12 hours, over by 2\nbo: 6 of 8 hours, ok");
+        expect(said(await run("over.json", { violations: false }))).toBe(said(over));
+        const filtered = said(await run("over.json", { violations: true }));
+        expect(filtered).toContain("ann: 14 of 12 hours, over by 2");
+        expect(filtered).not.toContain("bo:");
+        const flags = "--rota over.json --limits limits.json";
+        expect(await cli(`${flags} --violations`)).toBe(filtered);
+        expect(await cli(`${flags} --violations false`)).toBe(said(over));
+        expect(await cli("--violations invalid")).toContain("expected true or false");
         expect(over.isError).toBe(true);
         expect(said(over)).toEndWith("Command exited with code 1");
         expect(said(await run("absent.json"))).toEndWith("Command exited with code 2");
+        writeFileSync(
+          join(dirs.home, "limits.json"),
+          JSON.stringify({
+            staff: [
+              { id: "ann", maxHours: 3.3 },
+              { id: "bo", maxHours: 8 },
+            ],
+            shifts: [
+              { id: "early", hours: 1.1 },
+              { id: "late", hours: 2.2 },
+            ],
+          }),
+        );
+        expect(said(await run("over.json"))).toContain("ann: 3.3 of 3.3 hours, ok");
       } finally {
         rmSync(dirs.root, { recursive: true, force: true });
         rmSync(dirs.host, { recursive: true, force: true });

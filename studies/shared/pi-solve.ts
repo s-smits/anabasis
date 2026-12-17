@@ -6,7 +6,7 @@
  * 2. Sandboxed native execution (`--sandbox` with optional `--deny <paths>`, used by JobBench
  *    `score.ts`): enforces OS Seatbelt/Bubblewrap confinement (`sandboxCommand`), wraps coding tools
  *    in the sandbox, and fails closed if sandboxing is unavailable.
- * Both modes refuse non-empty custom harness `tools` declarations (`openHarness`), share
+ * Both modes register the same native harness tools and share
  * `broken-harness` detection, the study's system prompt with the guide as project context, the solve
  * wall, turn cap, nudge, compaction, retries, `solve.*` traces (`src/kernel/trace.ts`), Harbor ATIF
  * trajectories (`trajectoryOf`), and `--dry-run` free preflight checks.
@@ -28,7 +28,7 @@ import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { codingTools, directCodingTools, selectedCodingTools } from "#src/tools/coding.ts";
+import { codingTools, directCodingTools, installToolCli, selectedCodingTools } from "#src/tools/coding.ts";
 import { tavilySearchTools } from "#src/tools/web-search.ts";
 import { BEFORE_SUBMIT, ending, text, tool } from "#src/tools/answer.ts";
 import {
@@ -219,9 +219,9 @@ async function solve(ask: Asked) {
   // The harness's programs first on PATH, as a campaign solve has them.
   const path = harness.toolTree === null ? [] : toolTreeSearchDirs(harness.toolTree);
   const envScript = toolTreeEnv(harness.toolTree);
-  const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   const said = { submitted: false };
-  const capabilities = harnessCapabilities(ask.harness, harness.toolTree);
+  const toolCli = harness.tools.length > 0 && harness.presets.includes("bash");
+  const capabilities = harnessCapabilities(ask.harness, harness.toolTree, toolCli);
   const hookPath = beforeSubmitHook(harness.toolTree);
   const selected = selectedCodingTools(harness.presets);
   const visiblePrograms = capabilities.programs;
@@ -249,7 +249,7 @@ async function solve(ask: Asked) {
     otherTrees: ask.denyRoots,
     readAllowRoots: [realHarness],
   };
-  const opaqueSandboxRoot = ask.sandbox ? mkdtempSync(join(tmpdir(), "ana-sb-")) : null;
+  const opaqueSandboxRoot = ask.sandbox || toolCli ? mkdtempSync(join(tmpdir(), "ana-sb-")) : null;
   const cleanupSandbox = (): void => {
     if (opaqueSandboxRoot !== null) rmSync(opaqueSandboxRoot, { recursive: true, force: true });
   };
@@ -263,6 +263,8 @@ async function solve(ask: Asked) {
       host: join(sandboxRoot, "host"),
     };
   };
+  if (!ask.sandbox && toolCli) path.unshift(installToolCli(sandboxDirs().staged, harness.tools));
+  const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   if (ask.dryRun) {
     try {
       let found: string;

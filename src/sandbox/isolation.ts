@@ -111,9 +111,11 @@ function commandSearchPath(
 }
 
 function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolationEnvironment {
+  const cli = join(dirs.staged, "tool-cli");
+  const path = commandSearchPath(dirs.toolTree ?? null);
   return {
     ...hostToolchainEnv(),
-    PATH: commandSearchPath(dirs.toolTree ?? null),
+    PATH: existsSync(cli) ? `${cli}:${path}` : path,
     HOME: dirs.home,
     TMPDIR: dirs.temp,
     TEMP: dirs.temp,

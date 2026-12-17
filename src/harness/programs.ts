@@ -44,6 +44,7 @@ interface HarnessDoc {
 }
 
 export interface HarnessCapabilities {
+  readonly toolCli?: boolean;
   readonly programs: readonly string[];
   readonly libraries: readonly string[];
   readonly envScript: boolean;
@@ -204,11 +205,16 @@ export function programsOf(toolTree: string | null): Program[] {
   });
 }
 
-export function harnessCapabilities(stateDir: string, toolTree: string | null): HarnessCapabilities {
+export function harnessCapabilities(
+  stateDir: string,
+  toolTree: string | null,
+  toolCli = false,
+): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
     return { programs: [], libraries: [], envScript: false, docs: [], hook: false };
   }
   return {
+    toolCli,
     programs: installedPrograms(toolTree),
     libraries: ownFiles(stateDir).paths.filter(isLibraryPath),
     envScript: toolTreeEnv(toolTree) !== undefined,

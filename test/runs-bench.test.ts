@@ -33,6 +33,7 @@ import {
   selectQualifiedPair,
 } from "../tools/runs/bench-store.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { fakeHosts } from "./helpers/fake-hosts.ts";
 
 const scratch: string[] = [];
 const HOSTS = JSON.stringify([
@@ -53,6 +54,36 @@ const benches = (...list: readonly Partial<typeof STATS>[]) => ({
   EVAL_RUNNER: JSON.stringify(list),
 });
 const ENV = benches(STATS);
+
+test("bench refuses unsettled work, blinded sides and corrupt exports before rollout", async () => {
+  const made = fakeHosts();
+  scratch.push(made.root);
+  const dir = join(made.main, ".ana", "d2", RUN);
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, "log.jsonl");
+  append(log, "campaign.opened", { starter: "s" });
+  append(log, "harness.promoted", { harness: DIGEST, from: "s" });
+  append(log, "comparison.reported", { session: "g-2", old: DIGEST, fresh: "new", reading: "step" });
+  for (const [probe, reason] of [
+    [null, "unsettled promotion work"],
+    [{ blindSides: { "base-candidate": "c1" } }, "base-candidate collides with blinded confirmation c1"],
+    [{ badExports: ["candidate: digest mismatch"] }, "corrupt export (candidate: digest mismatch)"],
+  ] as const) {
+    const flags = probe === null ? [] : ["--harness", DIGEST, "--as", "candidate"];
+    const result = await made.runScriptAsync("tools/runs/cli.ts", ["bench", RUN, ...flags], {
+      ...ENV,
+      FAKE_PREPARED: `Linux x86_64\nPython 3.12\n${JSON.stringify({ arms: {}, modes: {}, ...probe })}`,
+    });
+    expect(result.err).toContain(reason);
+    expect(result.code).toBe(1);
+  }
+  expect(
+    made
+      .recorded()
+      .filter(({ tool, args }) => tool === "ssh" && args.at(-1)?.includes("sitting.sh") === true)
+      .map(({ args }) => args.at(-1)?.includes("bench-store.ts probe")),
+  ).toEqual([true, true]);
+});
 
 const planOf = (over: Partial<Plan> = {}): Plan => ({
   run: RUN,

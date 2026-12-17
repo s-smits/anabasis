@@ -6,7 +6,7 @@ import type { LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { existsSync, mkdirSync, replaceFile } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
+import { asRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { assertContainedNoSymlink } from "#src/meta/path-containment.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
@@ -84,7 +84,7 @@ async function scoreDone(values: {
       : [{ store: values.store, benchName: values.bench }];
   for (const { store, benchName } of targets) {
     for (const { label, baseline } of completedBenchPairs(store, benchName)) {
-      const tasks = benchName === undefined ? undefined : requiredBenchTasks(benchName);
+      const tasks = requiredBenchTasks(benchName);
       const table = await runTextOrThrow([
         capturedExecPath,
         SCORE,
@@ -119,7 +119,7 @@ export function settingsOf(
   run: string,
   env: Env,
   named?: string,
-): Pick<Plan, "bench" | "runner" | "store" | "sitting" | "tasks"> {
+): Pick<Plan, "bench" | "runner" | "store" | "sitting" | "tasks"> & { readonly minPromo: number } {
   const benches = benchesFor(run, env, named);
   const [only] = benches;
   if (benches.length > 1) {
@@ -135,6 +135,7 @@ export function settingsOf(
     store: shellPath(only.store),
     sitting: shellPath(only.sitting),
     tasks: requiredBenchTasks(only.name),
+    minPromo: benchMinPromo(only),
   };
 }
 
@@ -242,17 +243,17 @@ function parseProbeOutput(raw: string): {
   if (payload === undefined)
     throw new Error(`benchmark probe returned no JSON payload: ${raw.slice(0, 200)}`);
   const parsed = asRecord(capturedJsonParse(payload));
-  if (parsed === null || !asRecord(parsed.arms) || !asRecord(parsed.modes)) {
+  const armsRec = asRecord(parsed?.arms);
+  const modesRec = asRecord(parsed?.modes);
+  if (parsed === null || armsRec === null || modesRec === null) {
     throw new Error("benchmark probe JSON is malformed");
   }
   const strMap = (val: unknown): Record<string, string> =>
     Object.fromEntries(
       Object.entries(asRecord(val) ?? {}).flatMap(([k, v]) => (isString(v) ? [[k, v] as const] : [])),
     );
-  const modeMap = (val: unknown): Record<string, "claude" | "pi"> =>
-    Object.fromEntries(
-      Object.entries(asRecord(val) ?? {}).map(([k, v]) => [k, v === "pi" ? "pi" : "claude"] as const),
-    );
+  const modeMap = (rec: JsonObject): Record<string, "claude" | "pi"> =>
+    Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, v === "pi" ? "pi" : "claude"] as const));
   const completedPairs = Array.isArray(parsed.completedPairs)
     ? parsed.completedPairs.flatMap((entry) => {
         const rec = asRecord(entry);
@@ -265,8 +266,8 @@ function parseProbeOutput(raw: string): {
     uname,
     python,
     probe: {
-      arms: strMap(parsed.arms),
-      modes: modeMap(parsed.modes),
+      arms: strMap(armsRec),
+      modes: modeMap(modesRec),
       programsOf: strMap(parsed.programsOf),
       exportDigests: strMap(parsed.exportDigests),
       badExports: Array.isArray(parsed.badExports) ? parsed.badExports.filter(isString) : [],
@@ -285,7 +286,7 @@ export async function walk(
     console.log(`── ${says}`);
     const code = await spawn(command);
     if (code !== 0) {
-      if (cleanup !== undefined) await spawn(cleanup).catch(() => 1);
+      if (cleanup !== undefined) await spawn(cleanup).catch(() => undefined);
       throw new Error(
         `${says}: exit ${String(code)}; none of the ${String(steps.length - at - 1)} steps after it ran`,
       );
@@ -390,7 +391,7 @@ async function exporterOf(
   run: string,
   record: Run,
   harness: string,
-  terminalEnding: string | null,
+  ended: boolean,
 ): Promise<Pick<Plan, "holder" | "tree" | "bun" | "exportSource">> {
   const here = new Set(runs().map(({ name }) => name));
   if (here.has(run)) return { holder: undefined, tree: runtimeProcess.cwd(), bun: "bun", exportSource: run };
@@ -401,7 +402,7 @@ async function exporterOf(
   try {
     holder = (await snapshots.holders([run], here)).get(run);
   } catch (error) {
-    if ((record.archived === HERE || terminalEnding !== null) && localStateExists(record.path)) {
+    if ((record.archived === HERE || ended) && localStateExists(record.path)) {
       return { holder: undefined, tree: runtimeProcess.cwd(), bun: "bun", exportSource: record.path };
     }
     throw error;
@@ -442,8 +443,10 @@ function resolveBenchHarness(events: readonly LogEvent[], raw: string): string {
   const ablation = raw.startsWith(PROGRAMS_OF);
   const target = ablation ? raw.slice(PROGRAMS_OF.length) : raw;
   const built = target === "latest" ? latestBuilt(events) : target === "promoted" ? promoted(events) : null;
-  const lettered = [...namesOf(events)].flatMap(([digest, letter]) => (letter === target ? [digest] : []));
-  const resolved = built ?? (lettered.length === 1 ? (lettered[0] ?? target) : target);
+  const [sole, extra] = [...namesOf(events)].flatMap(([digest, letter]) =>
+    letter === target ? [digest] : [],
+  );
+  const resolved = built ?? (sole !== undefined && extra === undefined ? sole : target);
   return ablation ? `${PROGRAMS_OF}${resolved}` : resolved;
 }
 
@@ -465,18 +468,15 @@ async function chooseBenchLogin(
   env: Env,
 ): Promise<string> {
   if (explicitLogin !== undefined) return explicitLogin;
-  const { logins, why } = nonClaudeSolver
-    ? await (async () => {
-        const { allowedLogins } = await import("./logins.ts");
-        return { logins: [allowedLogins(env)[0] ?? "codex"], why: "" };
-      })()
-    : await (async () => {
-        const [{ roomFor }, { allowedLogins, asGathered, liveEverywhere }] = await Promise.all([
-          import("./keep.ts"),
-          import("./logins.ts"),
-        ]);
-        return await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere()));
-      })();
+  if (nonClaudeSolver) {
+    const { allowedLogins } = await import("./logins.ts");
+    return allowedLogins(env)[0] ?? "codex";
+  }
+  const [{ roomFor }, { allowedLogins, asGathered, liveEverywhere }] = await Promise.all([
+    import("./keep.ts"),
+    import("./logins.ts"),
+  ]);
+  const { logins, why } = await roomFor(allowedLogins(env), new Set(), asGathered(await liveEverywhere()));
   const [login] = logins;
   if (login === undefined) {
     throw new Error(`no login has room${why === "" ? "" : ` (${why})`}; the read stays owed`);
@@ -507,14 +507,14 @@ async function planOf(
   if (baseline !== "base" && baseline !== "starter") throw new Misused("--baseline takes base or starter");
   const maxUsd = parseMaxUsd(values["max-usd"]);
   const { env } = runtimeProcess;
-  const settings = settingsOf(run, env, values.bench);
-  const onlyBench = benchesFor(run, env, values.bench)[0];
-  const minPromo = onlyBench === undefined ? 1 : benchMinPromo(onlyBench);
+  const { minPromo, ...settings } = settingsOf(run, env, values.bench);
   const record = await readCampaignForBench(run);
   const events = logEvents(record.path);
   const eligibility = benchEligibilityOf(events, minPromo);
-  if (values.harness === undefined) {
-    if (eligibility.retained.length === 0) {
+  let rawHarness = values.harness;
+  if (rawHarness === undefined) {
+    const latest = eligibility.retained.at(-1);
+    if (latest === undefined) {
       throw new Error(`${run} has no retained promotion: there is nothing to read outside`);
     }
     if (eligibility.pending.length > 0) {
@@ -527,10 +527,7 @@ async function planOf(
         `${run} has ${String(eligibility.retained.length)} retained promotion(s), below ${settings.bench}'s threshold of ${String(minPromo)} (pass --harness <digest> to override)`,
       );
     }
-  }
-  const rawHarness = values.harness ?? eligibility.retained.at(-1) ?? null;
-  if (rawHarness === null) {
-    throw new Error(`${run} has no retained promotion: there is nothing to read outside`);
+    rawHarness = latest;
   }
   const harness = resolveBenchHarness(events, rawHarness);
   const opening = openingOf(events);
@@ -577,10 +574,9 @@ async function planOf(
     );
   }
   const login = await chooseBenchLogin(nonClaudeSolver, values.login, env);
-  const terminalEnding = effectiveEndedOf(events)?.ending ?? null;
   const exporter =
     held === null
-      ? await exporterOf(run, record, harness, terminalEnding)
+      ? await exporterOf(run, record, harness, effectiveEndedOf(events) !== null)
       : { holder: undefined, tree: "", bun: "" };
   return {
     run,

@@ -149,7 +149,7 @@ export const isScoredBenchOutcome = (rec: {
 }): boolean => rec.delivered || isTerminalSolverOutcome(rec.terminalOutcome);
 export const benchMinPromo = (entry: Pick<Bench, "name" | "minPromo">): number =>
   entry.minPromo ?? (entry.name === "jobbench" ? JOBBENCH_MIN_PROMO : 1);
-export const requiredBenchTasks = (benchName: string): readonly string[] | undefined =>
+export const requiredBenchTasks = (benchName?: string): readonly string[] | undefined =>
   benchName === "jobbench" ? JOBBENCH_TASKS : undefined;
 const finiteNonNegative = (value: unknown): number | null =>
   isNumber(value) && Number.isFinite(value) && value >= 0 ? value : null;

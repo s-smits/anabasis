@@ -702,7 +702,7 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<string | null
     return ctx.blinded ? `ERROR: COULD NOT JUDGE (${task})` : `${task}: ${note}`;
   }
   const outputHash = existsSync(output) ? hashJsonValue(treeContent(output)) : sha256("empty");
-  const [criteriaPassed, criteriaTotal] = criteriaFromRubrics(got.details.rubrics);
+  const criteria = criteriaFromRubrics(got.details.rubrics);
   const judgeMeta = {
     rubricHash: rubric.hash,
     judgeHash: how.judgeHash,
@@ -733,8 +733,7 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<string | null
       total,
       passed: got.details.passed_count ?? null,
       rubrics: got.details.total_count ?? null,
-      ...keyIfNotNull("criteriaPassed", criteriaPassed),
-      ...keyIfNotNull("criteriaTotal", criteriaTotal),
+      ...(criteria === null ? {} : { criteriaPassed: criteria[0], criteriaTotal: criteria[1] }),
       judgeUsd: got.usd,
       cut: got.cut.map((item) => ({ ...item })),
       outputHash,

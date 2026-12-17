@@ -11,6 +11,7 @@ import {
 } from "#tools/runs/bench-contract.ts";
 import {
   conditionOf,
+  type CriteriaCount,
   criteriaOfDetails,
   formatCriteria,
   hasOneBefore,
@@ -204,8 +205,8 @@ export function table(out: string, named: string | undefined, shown: readonly st
   const tasks = tasksOf(named, [...new Set(records.map((record) => text(record.task)))].toSorted());
   const width = Math.max(10, ...arms.map((arm) => arm.length));
   const [uncut, dataset] = [uncutOf(tasks, records), join(out, "dataset")];
-  const detailTotals = new Map<string, readonly [number | null, number | null]>();
-  const rowCriteria = (row: JsonObject): readonly [number | null, number | null] => {
+  const detailTotals = new Map<string, CriteriaCount>();
+  const rowCriteria = (row: JsonObject): CriteriaCount => {
     if (isNumber(row.criteriaPassed) && isNumber(row.criteriaTotal)) {
       return [row.criteriaPassed, row.criteriaTotal];
     }
@@ -217,13 +218,7 @@ export function table(out: string, named: string | undefined, shown: readonly st
     detailTotals.set(key, totals);
     return totals;
   };
-  const criteria = (rows: readonly JsonObject[]): string =>
-    formatCriteria(
-      rows.map((row) => {
-        const [criteriaPassed, criteriaTotal] = rowCriteria(row);
-        return { criteriaPassed, criteriaTotal };
-      }),
-    );
+  const criteria = (rows: readonly JsonObject[]): string => formatCriteria(rows.map(rowCriteria));
   for (const [title, set] of [
     ["all", tasks],
     ["fair", fair(tasks)],

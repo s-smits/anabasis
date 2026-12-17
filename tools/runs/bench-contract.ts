@@ -71,7 +71,7 @@ const LOCK_EQUALITY_FIELDS: readonly (keyof ConditionLock)[] = [
   "judgeHash",
 ];
 
-export const isBaselineArmName = (arm: string): boolean => BASELINE_PREFIXES.some((p) => arm.startsWith(p));
+const isBaselineArmName = (arm: string): boolean => BASELINE_PREFIXES.some((p) => arm.startsWith(p));
 export const taskFile = (task: string): string => `${task.replace("/", "__")}.json`;
 
 export function validateArmName(
@@ -272,35 +272,32 @@ export function verifyLocalExport(
   expectedHarness: string,
   expectedExportDigest?: string,
   lockedTree?: string,
-): { readonly ok: boolean; readonly reason: string | null } {
-  const fail = (reason: string) => ({ ok: false, reason });
+): string | null {
   const defaultTree = join(store, "trees", arm);
   const usingLocked =
     lstatSync(defaultTree, { throwIfNoEntry: false }) === undefined && lockedTree !== undefined;
   const treeDir = usingLocked ? lockedTree : defaultTree;
   if (lstatSync(treeDir, { throwIfNoEntry: false }) === undefined) {
-    return expectedExportDigest === undefined
-      ? { ok: true, reason: null }
-      : fail("missing local tree for locked exportDigest");
+    return expectedExportDigest === undefined ? null : "missing local tree for locked exportDigest";
   }
   if (!isContainedRealDir(usingLocked ? dirname(treeDir) : store, treeDir)) {
-    return fail("tree dir is symlink/escaping");
+    return "tree dir is symlink/escaping";
   }
-  if (hasEscapingSymlinkInTree(treeDir)) return fail("escaping symlink inside exported tree");
+  if (hasEscapingSymlinkInTree(treeDir)) return "escaping symlink inside exported tree";
   const meta = readJsonRecordContained(treeDir, join(treeDir, "export.json"));
-  if (meta === null) return fail("missing or corrupt export.json");
+  if (meta === null) return "missing or corrupt export.json";
   if (expectedHarness !== "" && meta.harness !== expectedHarness) {
-    return fail(`export.json harness disagrees with ${expectedHarness.slice(0, 8)}`);
+    return `export.json harness disagrees with ${expectedHarness.slice(0, 8)}`;
   }
   const harnessDir = join(treeDir, "harness");
   if (
     isString(meta.programsOf) &&
     lstatSync(join(harnessDir, "agent", "BUILT_AGENTS.md"), { throwIfNoEntry: false }) !== undefined
   ) {
-    return fail("programs-of control tree cannot carry BUILT_AGENTS.md");
+    return "programs-of control tree cannot carry BUILT_AGENTS.md";
   }
   if (expectedExportDigest !== undefined && meta.exportDigest !== expectedExportDigest) {
-    return fail("export.json exportDigest disagrees with lock");
+    return "export.json exportDigest disagrees with lock";
   }
   const wantDigest = expectedExportDigest ?? (isString(meta.exportDigest) ? meta.exportDigest : undefined);
   const treesDir = join(store, "trees");
@@ -309,9 +306,9 @@ export function verifyLocalExport(
     isContainedRegularFile(treesDir, join(treesDir, SYNCED_PROGRAMS_ONLY_MARKER)) &&
     !isContainedRealDir(treeDir, join(harnessDir, "agent"));
   if (wantDigest !== undefined && !isSyncedPartial) {
-    if (!isContainedRealDir(treeDir, harnessDir)) return fail("missing harness/ for exportDigest");
+    if (!isContainedRealDir(treeDir, harnessDir)) return "missing harness/ for exportDigest";
     const actual = hashJsonValue(treeContent(harnessDir));
-    if (actual !== wantDigest) return fail(`exportDigest mismatch (${actual.slice(0, 8)})`);
+    if (actual !== wantDigest) return `exportDigest mismatch (${actual.slice(0, 8)})`;
   }
-  return { ok: true, reason: null };
+  return null;
 }

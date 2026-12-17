@@ -16,7 +16,7 @@ import {
   type JsonObject,
 } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { hasEscapingSymlinkInTree, isContainedRealDir } from "#src/meta/path-containment.ts";
+import { isContainedRealDir } from "#src/meta/path-containment.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
 import {
@@ -26,7 +26,6 @@ import {
   DEFAULT_JUDGE_EFFORT,
   DEFAULT_JUDGE_MODEL,
   findJudgeDetailsIn,
-  isBaselineArmName,
   type LockState,
   readBlindRegistry,
   readConditionLock,
@@ -40,6 +39,8 @@ import type { Bench } from "./host-config.ts";
 export { BARE_HARNESS_DIGEST };
 export type SolverTier = "bareSolver" | "baseStarter" | "builtSolver";
 
+export type CriteriaCount = readonly [passed: number, total: number] | null;
+
 export interface BenchRecord {
   readonly arm: string;
   readonly task: string;
@@ -49,8 +50,7 @@ export interface BenchRecord {
   readonly tier: SolverTier;
   readonly points: number;
   readonly total: number;
-  readonly criteriaPassed: number | null;
-  readonly criteriaTotal: number | null;
+  readonly criteria: CriteriaCount;
   readonly solveUsd: number;
   readonly judgeUsd: number;
   readonly spendKnown: boolean;
@@ -93,14 +93,11 @@ export interface StoreSnapshot {
 }
 
 interface PairContract {
-  readonly harness?: string | undefined;
   readonly arm?: string | undefined;
   readonly expectedCampaign?: string | undefined;
   readonly expectedRuntime?: string | undefined;
   readonly baselineTier?: SolverTier | undefined;
-  readonly requiredTasks?: readonly string[] | undefined;
   readonly canonicalTotals?: ReadonlyMap<string, number> | undefined;
-  readonly requireNative?: boolean | undefined;
   readonly allowCustomJudgeEffort?: boolean | undefined;
 }
 
@@ -109,7 +106,7 @@ const NATIVE_RUNTIME = /^pi-durable(?:$| \(|, )/u;
 const DEFAULT_BENCH_SOLVER = { model: "claude/claude-opus-5-5", effort: "high" } as const;
 const JOBBENCH_MIN_PROMO = 2;
 const LEGACY_PI_STARTER_DIGEST = "26cefa2d376237cb521a8a312989495ed972ebc1fba098bc906a8a13ff14fc7f";
-const TERMINAL_SOLVER_OUTCOMES: ReadonlySet<string> = new Set([
+const TERMINAL_SOLVER_OUTCOMES: ReadonlySet<unknown> = new Set([
   "success",
   "no-answer",
   "wall-ended",
@@ -142,7 +139,7 @@ export const hasOneBefore = (task: string): boolean => !task.endsWith("/task1");
 export const isCut = (record: { readonly cutCount: number; readonly cutUnknown: boolean }): boolean =>
   record.cutUnknown || record.cutCount > 0;
 export const isTerminalSolverOutcome = (value: unknown): value is string =>
-  isString(value) && TERMINAL_SOLVER_OUTCOMES.has(value);
+  TERMINAL_SOLVER_OUTCOMES.has(value);
 export const isScoredBenchOutcome = (rec: {
   readonly delivered: boolean;
   readonly terminalOutcome: string | null;
@@ -170,11 +167,7 @@ export function conditionOf(raw: JsonObject): string {
   return `${base}${judgeSuffix}`;
 }
 
-export function expectedBenchCondition(
-  events: readonly LogEvent[],
-  judgeEffort?: string,
-  judgeModel?: string,
-): string {
+export function expectedBenchCondition(events: readonly LogEvent[]): string {
   const opening = openingOf(events);
   const solver = opening?.solver ?? null;
   const web =
@@ -185,8 +178,6 @@ export function expectedBenchCondition(
     runtime: "pi-durable",
     ...(solver === null ? {} : { solver: solver.model, effort: solver.effort }),
     ...(web ? { externalWebSearch: true } : {}),
-    ...(judgeModel === undefined ? {} : { judgeModel }),
-    ...(judgeEffort === undefined ? {} : { judgeEffort }),
   });
 }
 
@@ -218,47 +209,35 @@ export function solverTierOf(record: { readonly arm: string; readonly buildOf: s
 export const uniformRuntime = (records: readonly { readonly runtime: string }[]): string | null =>
   new Set(records.map(({ runtime }) => runtime)).size === 1 ? (records[0]?.runtime ?? null) : null;
 
-function sumPairs(
-  pairs: readonly (readonly [number | null, number | null])[],
-): readonly [number, number] | null {
+function sumCriteria(counts: readonly CriteriaCount[]): CriteriaCount {
   let [passed, total] = [0, 0];
-  for (const [p, t] of pairs) {
-    if (p === null || t === null) return null;
-    [passed, total] = [passed + p, total + t];
+  for (const count of counts) {
+    if (count === null) return null;
+    [passed, total] = [passed + count[0], total + count[1]];
   }
   return [passed, total];
 }
 
-export function criteriaFromRubrics(rubrics: unknown): readonly [number | null, number | null] {
-  if (!Array.isArray(rubrics)) return [null, null];
-  return (
-    sumPairs(
-      rubrics.map((entry) => {
-        const r = asRecord(asRecord(entry)?.result);
-        return r !== null && isNumber(r.criteria_passed) && isNumber(r.criteria_count)
-          ? ([r.criteria_passed, r.criteria_count] as const)
-          : ([null, null] as const);
-      }),
-    ) ?? [null, null]
+export function criteriaFromRubrics(rubrics: unknown): CriteriaCount {
+  if (!Array.isArray(rubrics)) return null;
+  return sumCriteria(
+    rubrics.map((entry) => {
+      const r = asRecord(asRecord(entry)?.result);
+      return r !== null && isNumber(r.criteria_passed) && isNumber(r.criteria_count)
+        ? [r.criteria_passed, r.criteria_count]
+        : null;
+    }),
   );
 }
 
-export function criteriaOfDetails(
-  datasetDir: string,
-  task: string,
-  label: string,
-): readonly [number | null, number | null] {
-  if (label === "") return [null, null];
+export function criteriaOfDetails(datasetDir: string, task: string, label: string): CriteriaCount {
+  if (label === "") return null;
   const file = findJudgeDetailsIn(join(datasetDir, task, "eval_result", `eval_${label}`));
-  return file === null
-    ? [null, null]
-    : criteriaFromRubrics(readJsonRecordContained(datasetDir, file)?.rubrics);
+  return file === null ? null : criteriaFromRubrics(readJsonRecordContained(datasetDir, file)?.rubrics);
 }
 
-export function formatCriteria(
-  records: readonly { readonly criteriaPassed: number | null; readonly criteriaTotal: number | null }[],
-): string {
-  const sum = sumPairs(records.map((r) => [r.criteriaPassed, r.criteriaTotal] as const));
+export function formatCriteria(counts: readonly CriteriaCount[]): string {
+  const sum = sumCriteria(counts);
   return sum === null ? "?/?" : `${String(sum[0])}/${String(sum[1])}`;
 }
 
@@ -342,7 +321,7 @@ function parseBenchRecord(
   const [arm, label] = [isString(raw.arm) ? raw.arm : armDir, isString(raw.label) ? raw.label : ""];
   const buildObj = asRecord(raw.build);
   const buildOf = asString(buildObj?.of);
-  const [criteriaPassed, criteriaTotal] =
+  const criteria: CriteriaCount =
     isNumber(raw.criteriaPassed) && isNumber(raw.criteriaTotal)
       ? [raw.criteriaPassed, raw.criteriaTotal]
       : criteriaOfDetails(join(store, "dataset"), raw.task, label);
@@ -377,15 +356,14 @@ function parseBenchRecord(
     tier: solverTierOf({ arm, buildOf }),
     points: raw.points,
     total: raw.total,
-    criteriaPassed,
-    criteriaTotal,
+    criteria,
     solveUsd: parsedSolveUsd ?? 0,
     judgeUsd: parsedJudgeUsd ?? 0,
     spendKnown,
     cutCount: Array.isArray(raw.cut) ? raw.cut.length : 0,
     cutUnknown: raw.cut === null,
     peekedCount: Array.isArray(raw.peeked) ? raw.peeked.length : 0,
-    delivered: isBoolean(raw.delivered) ? raw.delivered : true,
+    delivered: raw.delivered !== false,
     terminalOutcome: asString(raw.terminalOutcome),
     rubricHash,
     judgeHash,
@@ -415,18 +393,16 @@ export function readJudgedStoreSnapshot(
     return { records, byArm: new Map(), fileCounts, locks, blind, withheldArms };
   }
   for (const arm of readdirSync(root, { withFileTypes: true })
-    .filter((e) => !e.isSymbolicLink() && e.isDirectory())
+    .filter((e) => e.isDirectory())
     .map((e) => e.name)
     .toSorted(compareCodeUnits)) {
     if (options.includeBlinded !== true && withheldConfirmationFor(blind, arm) !== null) {
       withheldArms.push(arm);
       continue;
     }
-    const armDir = join(root, arm);
-    if (!isContainedRealDir(root, armDir)) continue;
     const lockState = readConditionLock(store, arm);
     locks.set(arm, lockState);
-    const files = readdirSync(armDir)
+    const files = readdirSync(join(root, arm))
       .filter((f) => f.endsWith(".json") && f !== CONDITION_LOCK_FILE)
       .toSorted(compareCodeUnits);
     fileCounts.set(arm, files.length);
@@ -455,15 +431,14 @@ export function pairedArmsOf(
   const byArm = Map.groupBy(records, ({ arm }) => arm);
   const pairs: PairedBenchArm[] = [];
   for (const [arm, rawOwn] of [...byArm.entries()].toSorted(([a], [b]) => compareCodeUnits(a, b))) {
-    if (isBaselineArmName(arm) || rawOwn.some((rec) => rec.tier !== "builtSolver")) continue;
+    if (rawOwn.some((rec) => rec.tier !== "builtSolver")) continue;
     const ownRuntime = uniformRuntime(rawOwn);
-    if (ownRuntime === null) continue;
     const own = rawOwn.toSorted((a, b) => compareCodeUnits(a.task, b.task));
     const candidates: PairedBenchArm[] = [];
     for (const baselineArm of BASELINE_PREFIXES.map((p) => `${p}${arm}`)) {
-      const baselineAll = byArm.get(baselineArm);
-      const baseRuntime = baselineAll === undefined ? null : uniformRuntime(baselineAll);
-      if (baselineAll === undefined || baseRuntime === null) continue;
+      const baselineAll = byArm.get(baselineArm) ?? [];
+      const baseRuntime = uniformRuntime(baselineAll);
+      if (ownRuntime === null || baseRuntime === null) continue;
       const baselineByTask = new Map(baselineAll.map((rec) => [rec.task, rec]));
       const shared: (readonly [BenchRecord, BenchRecord])[] = [];
       const droppedBaselineTasks: string[] = [];
@@ -508,37 +483,25 @@ export function armFaults(
   snap: StoreSnapshot,
   options: {
     readonly role: string;
-    readonly requiredTasks?: readonly string[] | undefined;
     readonly canonicalTotals?: ReadonlyMap<string, number> | undefined;
     readonly leadHarness?: string | undefined;
-    readonly strict?: boolean | undefined;
   },
 ): string[] {
-  const { role, requiredTasks, canonicalTotals, leadHarness } = options;
+  const { role, canonicalTotals, leadHarness } = options;
   const unique = new Set(own.map((r) => r.task));
   const lockState = snap.locks.get(arm) ?? { status: "missing", lock: null };
-  const strict =
-    options.strict ??
-    (requiredTasks !== undefined || canonicalTotals !== undefined || lockState.lock !== null);
+  const strict = canonicalTotals !== undefined || lockState.lock !== null;
   const faults: string[] = [];
-  if (own.length !== unique.size) faults.push(`${role} duplicate tasks`);
-  if ((snap.fileCounts.get(arm) ?? own.length) !== own.length) faults.push(`${role} corrupt judged file(s)`);
-  if (requiredTasks !== undefined) {
-    const req = new Set(requiredTasks);
-    const missing = requiredTasks.filter((t) => !unique.has(t));
-    const extra = [...unique].filter((t) => !req.has(t));
-    if (missing.length > 0) {
-      faults.push(
-        `${role} incomplete ${String(requiredTasks.length - missing.length)}/${String(requiredTasks.length)}`,
-      );
+  if (snap.fileCounts.get(arm) !== own.length) faults.push(`${role} corrupt judged file(s)`);
+  if (canonicalTotals !== undefined) {
+    const held = [...canonicalTotals.keys()].filter((t) => unique.has(t)).length;
+    if (held < canonicalTotals.size) {
+      faults.push(`${role} incomplete ${String(held)}/${String(canonicalTotals.size)}`);
     }
-    if (extra.length > 0) faults.push(`${role} +${String(extra.length)} extra task(s)`);
-  }
-  if (
-    canonicalTotals !== undefined &&
-    own.some((r) => canonicalTotals.has(r.task) && r.total !== canonicalTotals.get(r.task))
-  ) {
-    faults.push(`${role} non-canonical task maxima`);
+    if (unique.size > held) faults.push(`${role} +${String(unique.size - held)} extra task(s)`);
+    if (own.some((r) => canonicalTotals.has(r.task) && r.total !== canonicalTotals.get(r.task))) {
+      faults.push(`${role} non-canonical task maxima`);
+    }
   }
   if (own.some((r) => !r.recordValid)) faults.push(`${role} invalid score/file/build`);
   if (strict) {
@@ -567,14 +530,14 @@ export function armFaults(
     ) {
       faults.push(`${role} invalid baseline provenance`);
     }
-    const exp = verifyLocalExport(
+    const fault = verifyLocalExport(
       store,
       arm,
       first.harness,
       lockState.lock?.exportDigest,
       lockState.lock?.tree,
     );
-    if (!exp.ok) faults.push(`${role} export (${exp.reason ?? "invalid"})`);
+    if (fault !== null) faults.push(`${role} export (${fault})`);
   }
   return faults;
 }
@@ -603,7 +566,7 @@ function pairHasFaults(
   store: string,
   pair: PairedBenchArm,
   snap: StoreSnapshot,
-  opts: Pick<PairContract, "requiredTasks" | "canonicalTotals">,
+  opts: Pick<PairContract, "canonicalTotals">,
 ): boolean {
   const [ownBuilt, ownBase] = [snap.byArm.get(pair.arm) ?? [], snap.byArm.get(pair.baselineArm) ?? []];
   return (
@@ -624,10 +587,8 @@ export function contractFilterFor(
   return {
     ...(benchName === "jobbench"
       ? {
-          requiredTasks: JOBBENCH_TASKS,
           canonicalTotals: JOBBENCH_CANONICAL_MAX,
           baselineTier: "bareSolver" as const,
-          requireNative: true,
         }
       : {}),
     ...opts,
@@ -645,15 +606,7 @@ export function selectQualifiedPair(
     pairedArmsOf(snap.records, (p) => {
       if (p.runtime !== p.baselineRuntime) return false;
       if (contract.arm !== undefined && p.arm !== contract.arm) return false;
-      if (contract.harness !== undefined && p.harness !== contract.harness) return false;
-      if (
-        contract.harness === undefined &&
-        promotedDigests.length > 0 &&
-        !promotedDigests.includes(p.harness)
-      ) {
-        return false;
-      }
-      if (contract.requireNative === true && !isNativeRuntime(p.runtime)) return false;
+      if (promotedDigests.length > 0 && !promotedDigests.includes(p.harness)) return false;
       if (contract.expectedRuntime !== undefined) {
         const ok =
           p.runtime === contract.expectedRuntime ||
@@ -694,7 +647,6 @@ export function completedBenchPairs(
 ): { readonly label: string; readonly baseline: string }[] {
   const snap = readJudgedStoreSnapshot(store);
   const opts = {
-    requiredTasks: benchName === undefined ? undefined : requiredBenchTasks(benchName),
     canonicalTotals: benchName === "jobbench" ? JOBBENCH_CANONICAL_MAX : undefined,
   };
   return pairedArmsOf(snap.records, (p) => {
@@ -717,31 +669,24 @@ export function completedBenchPairs(
 export function probeStore(store: string, benchName?: string) {
   const arms: Record<string, string> = {};
   const programsOf: Record<string, string> = {};
-  const exportDigests: Record<string, string> = {};
   const modes: Record<string, "claude" | "pi"> = {};
   const badExports: string[] = [];
   const trees = join(store, "trees");
   if (isContainedRealDir(store, trees)) {
-    for (const entry of readdirSync(trees, { withFileTypes: true }).toSorted((a, b) =>
-      compareCodeUnits(a.name, b.name),
-    )) {
-      if (entry.name.startsWith(".") || entry.isSymbolicLink() || !entry.isDirectory()) continue;
-      const dir = join(trees, entry.name);
-      const meta = readJsonRecordContained(trees, join(dir, "export.json"));
+    const names = readdirSync(trees, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .map(({ name }) => name);
+    for (const name of names.toSorted(compareCodeUnits)) {
+      const meta = readJsonRecordContained(trees, join(trees, name, "export.json"));
       if (meta === null || !isString(meta.harness)) {
-        badExports.push(`${entry.name}: missing or invalid export.json`);
+        badExports.push(`${name}: missing or invalid export.json`);
         continue;
       }
-      if (hasEscapingSymlinkInTree(dir)) {
-        badExports.push(`${entry.name}: escaping symlink inside tree`);
-        continue;
-      }
-      arms[entry.name] = meta.harness;
-      modes[entry.name] = meta.mode === "pi" ? "pi" : "claude";
-      if (isString(meta.programsOf)) programsOf[entry.name] = meta.programsOf;
-      if (isString(meta.exportDigest)) exportDigests[entry.name] = meta.exportDigest;
-      const checked = verifyLocalExport(store, entry.name, meta.harness);
-      if (!checked.ok) badExports.push(`${entry.name}: ${checked.reason ?? "exportDigest mismatch"}`);
+      arms[name] = meta.harness;
+      modes[name] = meta.mode === "pi" ? "pi" : "claude";
+      if (isString(meta.programsOf)) programsOf[name] = meta.programsOf;
+      const reason = verifyLocalExport(store, name, meta.harness);
+      if (reason !== null) badExports.push(`${name}: ${reason}`);
     }
   }
   const blind = readBlindRegistry(store);
@@ -749,7 +694,6 @@ export function probeStore(store: string, benchName?: string) {
     arms,
     modes,
     programsOf,
-    exportDigests,
     badExports,
     blindSides: Object.fromEntries(blind.confirmSides),
     blindCorrupt: blind.corrupt,

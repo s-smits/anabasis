@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { treeContent } from "../src/meta/digest.ts";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,7 +14,7 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { runtimeProcess } from "../src/meta/process.ts";
+import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { hashJsonValue } from "../src/meta/stable-json.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { parseRolloutLog } from "../studies/harness2/runner.ts";
@@ -326,6 +327,8 @@ describe("runs bench", () => {
       judgeModel: "claude/claude-opus-5-5",
       judgeEffort: "medium",
     };
+    const pair = ["pi-a2", "base-pi-a2"];
+    for (const arm of pair) put(arm, "g/task2", "pi-durable", { ...defaults, ...instrument });
     for (const change of [
       { solver: "other" },
       { effort: "low" },
@@ -333,20 +336,29 @@ describe("runs bench", () => {
       { judgeEffort: "low" },
       { rubricHash: "c".repeat(64) },
       { judgeHash: "d".repeat(64) },
+      { arm: "pi-a2" },
+      { points: "1" },
+      { points: 0, total: 0 },
+      { build: { of: "another-build" } },
     ]) {
       put("base-pi-a2", "g/task1", "pi-durable", { ...defaults, ...instrument, ...change });
       await bench(["--store", store]);
       expect(existsSync(join(store, "scored", "pi-a2.txt"))).toBe(false);
       expect(selectQualifiedPair(store, [DIGEST], { arm: "pi-a2" })).toBeNull();
     }
+    for (const arm of pair) rmSync(join(store, "judged", arm, "g__task2.json"));
     put("base-pi-a2", "g/task1", "pi-durable", { ...defaults, ...instrument });
     expect(selectQualifiedPair(store, [DIGEST], { arm: "pi-a2" })?.baselineArm).toBe("base-pi-a2");
+    expect(selectQualifiedPair(store, ["0".repeat(64)], { arm: "pi-a2" })).toBeNull();
+    mkdirSync(join(store, "trees", "pi-a2"), { recursive: true });
+    expect(selectQualifiedPair(store, [DIGEST], { arm: "pi-a2" })).toBeNull();
+    rmSync(join(store, "trees"), { recursive: true });
     put("pi-mixed", "g/task1", "pi-durable");
     put("starter-pi-mixed", "g/task1", "claude-code");
     put("pi-self-mixed", "g/task1", "pi-durable");
     put("pi-self-mixed", "g/task2", "claude-code");
     put("base-pi-self-mixed", "g/task1", "pi-durable");
-    put("base-pi-self-mixed", "g/task2", "pi-durable");
+    put("base-pi-self-mixed", "g/task2", "claude-code");
     put("pi-low", "g/task1", "pi-durable", { judgeEffort: "low" });
     put("base-pi-low", "g/task1", "pi-durable");
     expect(completedBenchPairs(store)).toEqual([{ label: "pi-a2", baseline: "base-pi-a2" }]);
@@ -615,10 +627,10 @@ describe("runs bench", () => {
       join(armTree, "export.json"),
       JSON.stringify({ harness: DIGEST, mode: "pi", exportDigest: "d".repeat(64) }),
     );
-    expect(verifyLocalExport(dir, "pi-cand", DIGEST, "d".repeat(64)).ok).toBe(false);
+    expect(verifyLocalExport(dir, "pi-cand", DIGEST, "d".repeat(64))).not.toBeNull();
     writeFileSync(join(dir, "trees", SYNCED_PROGRAMS_ONLY_MARKER), "1\n");
-    expect(verifyLocalExport(dir, "pi-cand", DIGEST, "d".repeat(64))).toEqual({ ok: true, reason: null });
-    expect(verifyLocalExport(dir, "pi-cand", DIGEST, "e".repeat(64)).ok).toBe(false);
+    expect(verifyLocalExport(dir, "pi-cand", DIGEST, "d".repeat(64))).toBeNull();
+    expect(verifyLocalExport(dir, "pi-cand", DIGEST, "e".repeat(64))).not.toBeNull();
 
     const logDir = join(dir, "dataset", ".harness2-logs");
     mkdirSync(logDir, { recursive: true });
@@ -645,9 +657,9 @@ describe("runs bench", () => {
       join(extTree, "export.json"),
       JSON.stringify({ harness: DIGEST, mode: "pi", exportDigest: extDigest }),
     );
-    expect(verifyLocalExport(dir, "ext-arm", DIGEST, extDigest).ok).toBe(false);
-    expect(verifyLocalExport(dir, "ext-arm", DIGEST, extDigest, extTree)).toEqual({ ok: true, reason: null });
-    expect(verifyLocalExport(dir, "ext-arm", DIGEST, "e".repeat(64), extTree).ok).toBe(false);
+    expect(verifyLocalExport(dir, "ext-arm", DIGEST, extDigest)).not.toBeNull();
+    expect(verifyLocalExport(dir, "ext-arm", DIGEST, extDigest, extTree)).toBeNull();
+    expect(verifyLocalExport(dir, "ext-arm", DIGEST, "e".repeat(64), extTree)).not.toBeNull();
 
     const baseTree = join(dir, "trees", "base-pi-cand");
     mkdirSync(join(baseTree, "harness", ".toolchain", "bin"), { recursive: true });
@@ -803,16 +815,21 @@ async function checkBenchPreview(dir: string) {
     made
       .recorded()
       .filter(({ tool, args }) => tool === "ssh" && args.at(-1)?.includes("sitting.sh") === true);
-  const preview = (entry: typeof STATS & { minPromo?: number }, ...flags: string[]) =>
+  const sitting = join(made.root, "sitting.sh");
+  writeFileSync(sitting, "#!/bin/sh\necho Python 3.12\n");
+  chmodSync(sitting, 0o755);
+  const repo = join(import.meta.dir, "..");
+  const preview = (entry: Partial<typeof STATS> & { minPromo?: number }, ...flags: string[]) =>
     made.runScriptAsync("tools/runs/cli.ts", ["bench", RUN, ...flags], {
-      ...benches(entry),
-      FAKE_PREPARED: `Linux x86_64\nPython 3.12\n${JSON.stringify(probeStore(dir, entry.name))}`,
+      ANA_HOSTS: JSON.stringify([{ name: "bench", ssh: "you@bench", tree: repo, bun: capturedExecPath }]),
+      EVAL_RUNNER: JSON.stringify([{ ...STATS, store: dir, sitting, ...entry }]),
+      FAKE_EXECUTE: "1",
     });
   append(log, "campaign.opened", { starter: "s" });
   append(log, "comparison.started", { starter: "s" });
   append(log, "harness.promoted", { harness: DIGEST, from: "s" });
   append(log, "comparison.reported", { session: "g-2", old: DIGEST, fresh: "new", reading: "step" });
-  expect(await preview(STATS)).toMatchObject({
+  expect(await preview({})).toMatchObject({
     code: 1,
     err: containing("unsettled promotion work"),
   });
@@ -823,7 +840,7 @@ async function checkBenchPreview(dir: string) {
     join(blind, "terms.json"),
     JSON.stringify({ confirm: true, sides: ["base-candidate"], tasks: ["stat/task1"] }),
   );
-  expect(await preview(STATS, "--harness", DIGEST, "--as", "candidate")).toMatchObject({
+  expect(await preview({}, "--harness", DIGEST, "--as", "candidate")).toMatchObject({
     code: 1,
     err: containing("base-candidate collides with blinded confirmation c1"),
   });
@@ -835,14 +852,37 @@ async function checkBenchPreview(dir: string) {
     JSON.stringify({ harness: "a".repeat(64), mode: "pi", programsOf: DIGEST }),
   );
   writeFileSync(join(progTree, "harness", "agent", "BUILT_AGENTS.md"), "# forbidden\n");
-  expect(await preview(STATS, "--harness", DIGEST, "--as", "pi-prog-nodigest")).toMatchObject({
+  expect(await preview({}, "--harness", DIGEST, "--as", "pi-prog-nodigest")).toMatchObject({
     code: 1,
     err: containing(
       "corrupt export (pi-prog-nodigest: programs-of control tree cannot carry BUILT_AGENTS.md)",
     ),
   });
   rmSync(join(progTree, "harness", "agent", "BUILT_AGENTS.md"));
-  expect(probeStore(dir).badExports).toEqual([]);
+  const refused = join(dir, "trees", "pi-refused");
+  mkdirSync(refused);
+  for (const [exported, reason] of [
+    ["{", "missing or invalid export.json"],
+    ['{"mode":"pi"}', "missing or invalid export.json"],
+    [JSON.stringify({ harness: DIGEST, mode: "pi" }), "escaping symlink inside exported tree"],
+  ] as const) {
+    writeFileSync(join(refused, "export.json"), exported);
+    if (reason.startsWith("escaping")) symlinkSync(made.root, join(refused, "outside"));
+    expect(await preview({}, "--harness", DIGEST, "--as", "pi-refused")).toMatchObject({
+      code: 1,
+      err: containing(`corrupt export (pi-refused: ${reason})`),
+    });
+  }
+  rmSync(refused, { recursive: true });
+  mkdirSync(join(dir, "trees", ".part-being-exported"));
+  expect(made.runScript("tools/runs/bench-store.ts", ["probe", dir])).toMatchObject({
+    code: 0,
+    out: containing(`"programsOf":{"pi-prog-nodigest":"${DIGEST}"},"badExports":[]`),
+  });
+  expect(made.runScript("tools/runs/bench-store.ts", ["probe"])).toMatchObject({
+    code: 1,
+    err: containing("usage: bench-store.ts probe"),
+  });
   append(log, "comparison.reported", {
     session: "confirmation",
     old: DIGEST,
@@ -855,32 +895,28 @@ async function checkBenchPreview(dir: string) {
   append(log, "harness.reverted", { harness: "s", from: "h2" });
   append(log, "harness.promoted", { harness: "h3", from: "s" });
   append(log, "harness.reverted", { harness: DIGEST, from: "h3" });
-  expect(await preview({ ...STATS, name: "jobbench" })).toMatchObject({
+  const contacted = sittingCalls().length;
+  expect(await preview({ name: "jobbench" })).toMatchObject({
     code: 1,
     err: containing("jobbench's threshold of 2"),
   });
-  expect(await preview({ ...STATS, minPromo: 2 })).toMatchObject({
+  expect(await preview({ minPromo: 2 })).toMatchObject({
     code: 1,
     err: containing("1 retained promotion"),
   });
+  expect(sittingCalls()).toHaveLength(contacted);
   for (const arm of ["pi-aaaaaaaa", "pi-q2"]) {
     const tree = join(dir, "trees", arm);
     mkdirSync(tree);
     writeFileSync(join(tree, "export.json"), JSON.stringify({ harness: DIGEST, mode: "pi" }));
   }
-  const base = await preview(STATS);
+  const base = await preview({});
   expect(base.code).toBe(0);
   expect(base.out).toContain("pi-q2");
+  expect(sittingCalls().at(-1)?.args.at(-1)).toContain(STATS.name);
   expect(base.out).not.toContain("pi-aaaaaaaa");
-  expect(await preview(STATS, "--baseline", "starter")).toMatchObject({
+  expect(await preview({}, "--baseline", "starter")).toMatchObject({
     code: 0,
     out: containing("pi-aaaaaaaa"),
   });
-  expect(sittingCalls()).toHaveLength(4);
-  for (const { args } of sittingCalls()) {
-    const command = args.at(-1);
-    expect(command).toContain("bench-store.ts probe");
-    expect(command).toContain(STATS.store);
-    expect(command).toContain(STATS.name);
-  }
 }

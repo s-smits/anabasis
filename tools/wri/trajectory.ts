@@ -16,7 +16,6 @@ import {
   benchMinPromo,
   contractFilterFor,
   expectedBenchCondition,
-  isNativeRuntime,
   JOBBENCH_CANONICAL_MAX,
   pairedArmsOf,
   type PairedBenchArm,
@@ -226,49 +225,6 @@ function readCustomLanes(dir: string, seen: Set<number>): Lane[] {
   return parsed;
 }
 
-export function findPairedArm(
-  store: string,
-  promotedDigests: readonly string[],
-  explicitArm?: string,
-): PairedArm | null {
-  const digestRank = new Map(promotedDigests.map((d, i) => [d, i]));
-  const matches = pairedArmsOf(readJudgedStore(store)).flatMap((p) => {
-    const rank = digestRank.get(p.harness);
-    if (
-      p.runtime !== p.baselineRuntime ||
-      (explicitArm === undefined ? rank === undefined : p.arm !== explicitArm)
-    ) {
-      return [];
-    }
-    return [
-      {
-        arm: p.arm,
-        baselineArm: p.baselineArm,
-        builtTier: p.builtTier,
-        baselineTier: p.baselineTier,
-        harness: p.harness,
-        runtime: p.runtime,
-        tasks: p.sharedTasks.length,
-        rank: rank ?? -1,
-      },
-    ];
-  });
-  matches.sort(
-    (a, b) =>
-      b.rank - a.rank ||
-      Number(isNativeRuntime(b.runtime)) - Number(isNativeRuntime(a.runtime)) ||
-      b.tasks - a.tasks ||
-      Number(b.baselineTier === "bareSolver") - Number(a.baselineTier === "bareSolver") ||
-      a.arm.localeCompare(b.arm),
-  );
-  const [best] = matches;
-  if (best === undefined) {
-    return null;
-  }
-  const { rank: _rank, ...paired } = best;
-  return paired;
-}
-
 function toPairedSummary(pair: PairedBenchArm | null): PairedArm | null {
   return pair === null
     ? null
@@ -351,7 +307,11 @@ export function domainReadinessOf(options: ReadinessOptions): DomainReadiness {
   const pairedArm = toPairedSummary(qualifiedPair);
   const explicitMatch =
     store !== null && options.armName !== undefined
-      ? findPairedArm(store, promotedDigests, options.armName)
+      ? toPairedSummary(
+          pairedArmsOf(readJudgedStore(store)).find(
+            (p) => p.arm === options.armName && p.runtime === p.baselineRuntime,
+          ) ?? null,
+        )
       : null;
   const diagnosticArm = explicitMatch !== null && explicitMatch.arm !== pairedArm?.arm ? explicitMatch : null;
   const ablationNeeded =

@@ -795,7 +795,7 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
 
     const overview = jobBenchOverview(store);
     const [stratum] = overview.strata;
-    expect(stratum?.rows).toHaveLength(1);
+    expect(stratum?.rows).toMatchObject([{ arm: "pi-arm1", pairUsd: 8 * 2 * (1.5 + 10) }]);
     expect(stratum?.rows[0]?.all).toEqual({ built: 312, base: 282, max: 518 });
     expect(stratum?.rows[0]?.fair).toEqual({ built: 175, base: 175, max: 296 });
     expect(stratum?.rows[0]?.uncut).toEqual({ built: 140, base: 140, max: 238 });

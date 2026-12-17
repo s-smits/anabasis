@@ -269,7 +269,6 @@ function parseProbeOutput(raw: string): {
       arms: strMap(armsRec),
       modes: modeMap(modesRec),
       programsOf: strMap(parsed.programsOf),
-      exportDigests: strMap(parsed.exportDigests),
       badExports: Array.isArray(parsed.badExports) ? parsed.badExports.filter(isString) : [],
       blindSides: strMap(parsed.blindSides),
       blindCorrupt: Array.isArray(parsed.blindCorrupt) ? parsed.blindCorrupt.filter(isString) : [],

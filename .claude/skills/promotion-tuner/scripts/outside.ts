@@ -4,6 +4,7 @@ import { existsSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
 import {
   armFaults,
+  type CriteriaCount,
   formatCriteria,
   isCut,
   isScoredBenchOutcome,
@@ -20,8 +21,7 @@ export interface Score {
   readonly tier: SolverTier;
   readonly points: number;
   readonly total: number;
-  readonly criteriaPassed: number | null;
-  readonly criteriaTotal: number | null;
+  readonly criteria: CriteriaCount;
   readonly solveUsd: number;
   readonly delivered: boolean;
   readonly scored?: boolean;
@@ -67,8 +67,7 @@ export function scoresOf(store: string, only: readonly string[] | null = null): 
     tier: record.tier,
     points: record.points,
     total: record.total,
-    criteriaPassed: record.criteriaPassed,
-    criteriaTotal: record.criteriaTotal,
+    criteria: record.criteria,
     solveUsd: record.solveUsd,
     delivered: record.delivered,
     scored: isScoredBenchOutcome(record),
@@ -151,7 +150,7 @@ export function outsideLines(scores: readonly Score[], runs: readonly Run[], for
     if (promotion !== undefined && read.verdict !== null) {
       joined.push({ confirmed: promotion.confirmed, verdict: read.verdict });
     }
-    const criteria = formatCriteria(own);
+    const criteria = formatCriteria(own.map((score) => score.criteria));
     const solveUsd = own.reduce((sum, score) => sum + score.solveUsd, 0).toFixed(2);
     const spread = read.rollouts === 1 && read.tier !== null ? `, one ${read.tier} rollout` : "";
     return [

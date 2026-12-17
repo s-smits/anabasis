@@ -346,7 +346,6 @@ function bareStatsOf(store: string, snap: StoreSnapshot, runtime: string) {
     if (uniformRuntime(own) !== runtime) continue;
     const faults = armFaults(store, arm, own, snap, {
       role: "bareSolver",
-      requiredTasks: JOBBENCH_TASKS,
       canonicalTotals: JOBBENCH_CANONICAL_MAX,
     });
     if (faults.length > 0) {
@@ -403,12 +402,10 @@ export function jobBenchOverview(store: string) {
         const faults = [
           ...armFaults(store, p.arm, ownBuilt, snap, {
             role: "built",
-            requiredTasks: JOBBENCH_TASKS,
             canonicalTotals: JOBBENCH_CANONICAL_MAX,
           }),
           ...armFaults(store, p.baselineArm, ownBase, snap, {
             role: "baseline",
-            requiredTasks: JOBBENCH_TASKS,
             canonicalTotals: JOBBENCH_CANONICAL_MAX,
             leadHarness: p.harness,
           }),

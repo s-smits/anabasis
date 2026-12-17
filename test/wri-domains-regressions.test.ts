@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { openHarness } from "../src/harness/open.ts";
+import { BARE_HARNESS_DIGEST, openHarness } from "../src/harness/open.ts";
 import { writeBare } from "../src/harness/starter.ts";
 import { callPrograms, summarizeSolvePrograms } from "../src/kernel/call-programs.ts";
 import { conditionId } from "../src/kernel/condition.ts";
@@ -12,13 +12,13 @@ import { join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { BEFORE_SUBMIT } from "../src/tools/answer.ts";
 import { placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
+import { JOBBENCH_CANONICAL_MAX } from "../tools/runs/bench-store.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { degradationLines } from "../tools/runs/alerts.ts";
 import { callRows } from "../tools/wri/climb.ts";
 import {
   DEFAULT_MIN_PROMO,
   domainReadinessOf,
-  findPairedArm,
   formatDomainCheck,
   packMatches,
 } from "../tools/wri/trajectory.ts";
@@ -139,10 +139,10 @@ function writeBenchArm(spec: {
     const slug = item.task.replace("/", "__");
     writeJson(join(store, "judged", arm, `${slug}.json`), {
       arm,
+      label: `${arm}__${slug}`,
       task: item.task,
       harness,
       runtime,
-      ...spec.condition,
       points: item.points,
       total: item.total,
       solveUsd: 1.25,
@@ -150,6 +150,8 @@ function writeBenchArm(spec: {
       seconds: 120,
       delivered: true,
       cut: item.cut ?? [],
+      peeked: [],
+      ...spec.condition,
       ...keyIfDefined("build", buildOf === undefined ? undefined : { of: buildOf, usd: 0 }),
     });
     const [group = "", name = ""] = item.task.split("/");
@@ -187,6 +189,8 @@ function writeBenchArm(spec: {
     }
   }
 }
+
+const taskOf = (n: number) => ({ task: `stats/t${String(n)}`, points: 30, total: 50 });
 
 afterAll(() => {
   for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
@@ -328,21 +332,6 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
     const taskOne = "stats/t1";
     writeBenchArm({
       store,
-      arm: "cc-p2",
-      harness: PROMO_2,
-      runtime: "claude-code",
-      tasks: [{ task: taskOne, points: 32, total: 50 }],
-    });
-    writeBenchArm({
-      store,
-      arm: "starter-cc-p2",
-      harness: STARTER,
-      runtime: "claude-code",
-      buildOf: "starter",
-      tasks: [{ task: taskOne, points: 35, total: 50 }],
-    });
-    writeBenchArm({
-      store,
       arm: "pi-p2",
       harness: PROMO_2,
       runtime: "pi-durable",
@@ -355,15 +344,6 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
       runtime: "pi-durable",
       buildOf: "base",
       tasks: [{ task: taskOne, points: 31, total: 50 }],
-    });
-
-    expect(findPairedArm(store, [PROMO_1, PROMO_2])).toMatchObject({
-      arm: "pi-p2",
-      baselineArm: "base-pi-p2",
-      builtTier: "builtSolver",
-      baselineTier: "bareSolver",
-      harness: PROMO_2,
-      runtime: "pi-durable",
     });
 
     const readiness = (model: string, externalWebSearch: boolean, armName?: string) =>
@@ -417,6 +397,8 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
       ["pi-p2-full", "pi-durable", baseline.slice(0, 1), 2],
       ["pi-p2-cross", "claude-code", baseline, 1],
     ] as const) {
+      const check = () =>
+        domainReadinessOf({ ...options, events: syntheticLog([PROMO_1, PROMO_2]), armName: arm });
       writeBenchArm({
         store,
         arm,
@@ -425,7 +407,7 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
         tasks: built.slice(0, Math.max(tasks.length, shared)),
       });
       writeBenchArm({ store, arm: `base-${arm}`, harness: "", runtime, buildOf: "base", tasks });
-      if (runtime === "claude-code") expect(findPairedArm(store, [PROMO_1, PROMO_2], arm)).toBeNull();
+      if (runtime === "claude-code") expect(check().diagnosticArm).toBeNull();
       writeBenchArm({
         store,
         arm: `starter-${arm}`,
@@ -434,52 +416,96 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
         buildOf: "starter",
         tasks: baseline.slice(0, shared),
       });
-      const report = domainReadinessOf({
-        ...options,
-        events: syntheticLog([PROMO_1, PROMO_2]),
-        armName: arm,
-      });
+      const report = check();
       expect(report).toMatchObject({ pairedArm: null, ablationNeeded: true });
       expect(formatDomainCheck(report)).toContain(
         `diagnostic external arm (non-qualifying): ${arm} (builtSolver) vs starter-${arm} (baseStarter, pi-durable, harness cccccccc, ${String(shared)} tasks)`,
       );
     }
 
-    expect(findPairedArm(store, [PROMO_1, PROMO_2])).toMatchObject({
-      arm: "pi-p2-full",
-      baselineArm: "starter-pi-p2-full",
-      tasks: 2,
-    });
-
+    for (const arm of ["pi-crashed", "base-pi-crashed"]) {
+      writeBenchArm({
+        store,
+        arm,
+        harness: arm === "pi-crashed" ? PROMO_2 : "",
+        runtime: "pi-durable",
+        buildOf: arm === "pi-crashed" ? "jobstat-run" : "base",
+        condition: { delivered: arm === "pi-crashed" },
+        tasks: built,
+      });
+    }
+    for (const [runtime, bare, tasks, paired] of [
+      ["pi-durable", BARE_HARNESS_DIGEST, 7, undefined],
+      ["claude-code", "", 8, undefined],
+      ["pi-durable", BARE_HARNESS_DIGEST, 8, "pi-jobbench"],
+    ] as const) {
+      for (const arm of ["pi-jobbench", "base-pi-jobbench"]) {
+        writeBenchArm({
+          store,
+          arm,
+          harness: arm === "pi-jobbench" ? PROMO_2 : bare,
+          runtime,
+          buildOf: arm === "pi-jobbench" ? options.campaign : "base",
+          tasks: [...JOBBENCH_CANONICAL_MAX]
+            .slice(0, tasks)
+            .map(([task, total]) => ({ task, points: 1, total })),
+        });
+      }
+      expect(
+        domainReadinessOf({ ...options, events: syntheticLog([PROMO_1, PROMO_2]), armName: "pi-jobbench" })
+          .pairedArm?.arm,
+      ).toBe(paired);
+    }
+    rmSync(join(store, "judged", "pi-jobbench"), { recursive: true });
     const model = "claude/claude-opus-5-5";
-    expect(readiness(model, false).pairedArm?.arm).toBe("pi-p2-full");
+    expect(readiness(model, false, "pi-crashed")).toMatchObject({
+      diagnosticArm: null,
+      pairedArm: { arm: "pi-p2-full", baselineArm: "starter-pi-p2-full", tasks: 2 },
+    });
     expect(readiness(model, false, "pi-p2").pairedArm?.arm).toBe("pi-p2");
     writeJson(join(store, "comparisons", "partial", "terms.json"), { confirm: true });
     expect(readiness(model, false)).toMatchObject({ pairedArm: null, ablationNeeded: true });
+  });
 
-    const crashStore = join(root, "bench-crash");
-    writeBenchArm({
-      store: crashStore,
-      arm: "pi-crashed",
-      harness: PROMO_2,
-      runtime: "pi-durable",
-      tasks: [{ task: taskOne, points: 40, total: 50 }],
-    });
-    mkdirSync(join(crashStore, "judged", "base-pi-crashed"), { recursive: true });
-    writeFileSync(
-      join(crashStore, "judged", "base-pi-crashed", "stats__t1.json"),
-      `${JSON.stringify({
-        arm: "base-pi-crashed",
-        task: taskOne,
-        harness: "",
-        runtime: "pi-durable",
-        delivered: false,
-        points: 0,
-        total: 50,
-        build: { of: "base", usd: 0 },
-      })}\n`,
-    );
-    expect(findPairedArm(crashStore, [PROMO_2])).toBeNull();
+  it("ranks complete arms term by term, and takes an unpromoted one only once a person waives the promotions", () => {
+    const root = tempDir("wri-rank-");
+    const store = join(root, "bench");
+    const check = (promotions: readonly string[], waiver: { minPromo?: number; withEvals?: boolean } = {}) =>
+      formatDomainCheck(
+        domainReadinessOf({
+          campaign: "stats-fresh-opus",
+          log: join(root, "stats-fresh-opus", "log.jsonl"),
+          repo: root,
+          benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["stats"] }],
+          extensionsRoot: join(root, ".wri", "domains"),
+          events: syntheticLog(promotions),
+          ...waiver,
+        }),
+      );
+    for (const [arm, harness, runtime, tier, tasks] of [
+      ["a-wide-bare", PROMO_1, "claude-code", "base", 3],
+      ["d-native", PROMO_1, "pi-durable", "starter", 1],
+      ["e-bare", PROMO_1, "pi-durable", "base", 1],
+      ["c-named", PROMO_1, "pi-durable", "base", 1],
+      ["f-wider", PROMO_1, "pi-durable", "starter", 2],
+      ["g-newest", PROMO_2, "claude-code", "starter", 1],
+    ] as const) {
+      const shared = { store, runtime, tasks: [1, 2, 3].slice(0, tasks).map(taskOf) };
+      writeBenchArm({ ...shared, arm, harness });
+      writeBenchArm({
+        ...shared,
+        arm: `${tier}-${arm}`,
+        harness: tier === "starter" ? STARTER : "",
+        buildOf: tier,
+      });
+      expect(check([PROMO_1, PROMO_2])).toContain(
+        `paired external arm: ${arm} (builtSolver) vs ${tier}-${arm} `,
+      );
+    }
+    expect(check([])).toContain("paired external arm: none found");
+    for (const waiver of [{ minPromo: 0 }, { withEvals: true }]) {
+      expect(check([], waiver)).toContain("paired external arm: f-wider ");
+    }
   });
 });
 

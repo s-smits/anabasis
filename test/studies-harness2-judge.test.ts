@@ -552,8 +552,7 @@ def convert_file_to_text(path: Path) -> str:
     expect(rec).toBeDefined();
     expect(rec?.points).toBe(10);
     expect(rec?.total).toBe(10);
-    expect(rec?.criteriaPassed).toBe(2);
-    expect(rec?.criteriaTotal).toBe(2);
+    expect(rec?.criteria).toEqual([2, 2]);
     expect(rec?.judgeUsd).toBeCloseTo(0.000845, 6);
     expect(rec?.runtime).toBe("claude-code, judged by claude/claude-haiku-4-5@low");
     expect(rec?.provenanceFaults).toEqual([]);

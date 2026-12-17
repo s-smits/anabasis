@@ -58,6 +58,7 @@ const LIFE = new Set([
   "local",
 ]);
 const PRIMARY = new Set(["start", "lanes", "collect", "record", "debrief", "synthesis", "derive", "index"]);
+const JS_RUNNERS = new Set(["bun", "npm", "pnpm", "yarn", "node"]);
 const GIT =
   /^(?:commit|push|pull|checkout|switch|reset|rebase|merge|cherry-pick|revert|am|apply|add|rm|mv|restore|clean|stash|worktree)$/u;
 const CAMPAIGN_PATH =
@@ -416,7 +417,7 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
       return why;
     }
   }
-  if (tool === "bun" || tool === "npm" || tool === "pnpm" || tool === "yarn" || tool === "node") {
+  if (JS_RUNNERS.has(tool)) {
     if (plain.some((w) => CAMPAIGN.has(basename(w)))) {
       return "a campaign command";
     }
@@ -424,7 +425,7 @@ function commandRefusal(words: readonly string[], scope: Scope): string | null {
     if (runs !== -1 && plain.slice(runs + 1).some((w) => LIFE.has(w))) {
       return "a run's life";
     }
-    const wri = plain.findIndex((w) => w === "wri" || basename(w) === "wri" || basename(w) === "wri.ts");
+    const wri = plain.findIndex((w) => basename(w) === "wri" || basename(w) === "wri.ts");
     if (wri !== -1 && plain.slice(wri + 1).some((w) => PRIMARY.has(w))) {
       return "the primary's step";
     }

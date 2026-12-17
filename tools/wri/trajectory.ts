@@ -308,13 +308,11 @@ export function domainReadinessOf(options: ReadinessOptions): DomainReadiness {
     options.storeOverride ?? mergedConfig.store ?? (bench === null ? null : recordsHere(bench));
   const store =
     rawStore === null ? null : isAbsolute(rawStore) ? rawStore : resolve(dirname(extRoot), rawStore);
-  const hasStore = store !== null && existsSync(store);
   const inferredBench =
     bench !== null
       ? bench.name
-      : domain === "jobstat" ||
-          packMatches(pack, "jobstat") ||
-          (hasStore && readJudgedStore(store).some((rec) => JOBBENCH_CANONICAL_MAX.has(rec.task)))
+      : packMatches(pack, "jobstat") ||
+          (store !== null && readJudgedStore(store).some((rec) => JOBBENCH_CANONICAL_MAX.has(rec.task)))
         ? "jobbench"
         : undefined;
   const minPromo =
@@ -341,7 +339,7 @@ export function domainReadinessOf(options: ReadinessOptions): DomainReadiness {
     eligibility.pending.length === 0 &&
     (eligibility.eligible || options.withEvals === true || minPromo === 0);
   const qualifiedPair =
-    hasStore && canScore
+    store !== null && canScore
       ? ((options.armName !== undefined
           ? selectQualifiedPair(store, promotedDigests, {
               ...contract,
@@ -352,7 +350,9 @@ export function domainReadinessOf(options: ReadinessOptions): DomainReadiness {
       : null;
   const pairedArm = toPairedSummary(qualifiedPair);
   const explicitMatch =
-    hasStore && options.armName !== undefined ? findPairedArm(store, promotedDigests, options.armName) : null;
+    store !== null && options.armName !== undefined
+      ? findPairedArm(store, promotedDigests, options.armName)
+      : null;
   const diagnosticArm = explicitMatch !== null && explicitMatch.arm !== pairedArm?.arm ? explicitMatch : null;
   const ablationNeeded =
     (bench !== null || inferredBench !== undefined) && eligibility.eligible && qualifiedPair === null;

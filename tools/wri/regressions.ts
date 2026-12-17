@@ -208,8 +208,8 @@ function cohortVerdict(
 }
 
 function buildRuntimeCohort(options: {
-  readonly store: string | null;
-  readonly snap: StoreSnapshot | null;
+  readonly store: string;
+  readonly snap: StoreSnapshot;
   readonly runtime: string;
   readonly baselineTier: SolverTier;
   readonly pairs: readonly PairedBenchArm[];
@@ -219,7 +219,7 @@ function buildRuntimeCohort(options: {
   const { store, snap, runtime, baselineTier, pairs, targetArm, isJobBench } = options;
   const fullTaskCount = isJobBench
     ? JOBBENCH_TASKS.length
-    : Math.max(0, ...pairs.map((p) => p.sharedTasks.length));
+    : Math.max(...pairs.map((p) => p.sharedTasks.length));
   const full = pairs.filter((p) => p.sharedTasks.length === fullTaskCount);
   const [firstFull, ...restFull] = full;
   let common = firstFull === undefined ? [] : [...firstFull.sharedTasks];
@@ -235,23 +235,20 @@ function buildRuntimeCohort(options: {
     const [builtTotal, baselineTotal] = [sumBy(p.built, "points"), sumBy(p.baseline, "points")];
     const [uB, uBase] = [p.built.filter((r) => fair.has(r.task)), p.baseline.filter((r) => fair.has(r.task))];
     const [uncutBuilt, uncutBaseline] = [sumBy(uB, "points"), sumBy(uBase, "points")];
-    const ownFaults =
-      store !== null && snap !== null
-        ? [
-            ...armFaults(store, p.arm, snap.byArm.get(p.arm) ?? [], snap, {
-              role: "built",
-              requiredTasks: isJobBench ? JOBBENCH_TASKS : undefined,
-              canonicalTotals: isJobBench ? JOBBENCH_CANONICAL_MAX : undefined,
-            }),
-            ...armFaults(store, p.baselineArm, snap.byArm.get(p.baselineArm) ?? [], snap, {
-              role: "baseline",
-              requiredTasks: isJobBench ? JOBBENCH_TASKS : undefined,
-              canonicalTotals: isJobBench ? JOBBENCH_CANONICAL_MAX : undefined,
-              leadHarness: p.harness,
-            }),
-            ...pairInstrumentFaults(p.built, p.baseline),
-          ]
-        : [];
+    const ownFaults = [
+      ...armFaults(store, p.arm, snap.byArm.get(p.arm) ?? [], snap, {
+        role: "built",
+        requiredTasks: isJobBench ? JOBBENCH_TASKS : undefined,
+        canonicalTotals: isJobBench ? JOBBENCH_CANONICAL_MAX : undefined,
+      }),
+      ...armFaults(store, p.baselineArm, snap.byArm.get(p.baselineArm) ?? [], snap, {
+        role: "baseline",
+        requiredTasks: isJobBench ? JOBBENCH_TASKS : undefined,
+        canonicalTotals: isJobBench ? JOBBENCH_CANONICAL_MAX : undefined,
+        leadHarness: p.harness,
+      }),
+      ...pairInstrumentFaults(p.built, p.baseline),
+    ];
     return {
       arm: p.arm,
       harness: p.harness,
@@ -440,10 +437,12 @@ function insideTools(
 }
 
 function cohortsFor(readiness: DomainReadiness): RuntimeCohort[] {
-  const snap = readiness.store === null ? null : readJudgedStoreSnapshot(readiness.store);
+  const { store } = readiness;
+  if (store === null) return [];
+  const snap = readJudgedStoreSnapshot(store);
   const target = readiness.pairedArm;
   const sameRt = pairedArmsOf(
-    snap?.records ?? [],
+    snap.records,
     (p) =>
       p.runtime === p.baselineRuntime &&
       (target === null || p.arm !== target.arm || p.baselineArm === target.baselineArm),
@@ -459,7 +458,7 @@ function cohortsFor(readiness: DomainReadiness): RuntimeCohort[] {
     .map((key) => {
       const g = grouped.get(key) ?? [];
       return buildRuntimeCohort({
-        store: readiness.store,
+        store,
         snap,
         runtime: g[0]?.runtime ?? "",
         baselineTier: g[0]?.baselineTier ?? "baseStarter",

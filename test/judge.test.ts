@@ -201,11 +201,12 @@ describe("the pairwise judge", () => {
   it("anchors prompt, rules, private reference, focus modes, bounds, and compact deliverable manifests", async () => {
     const { sent, pair, log } = await judged(onSubstance);
     expect(sent).toHaveLength(2);
-    expect(sent.filter((shown) => shown.includes(CANARY))).toHaveLength(2);
-    expect(sent.filter((shown) => shown.includes("Overall, which answer"))).toHaveLength(2);
-    expect(sent.filter((shown) => shown.includes("Domain focus:"))).toHaveLength(2);
     expect(new Set(sent.flatMap((shown) => shown.match(/=== [0-9a-f-]{36} ===/gu) ?? []))).toHaveLength(1);
     for (const shown of sent) {
+      expect(shown).toContain(CANARY);
+      expect(shown).toContain("Domain focus:");
+      expect(shown).toContain("what the recipient would lose");
+      expect(shown).toContain("most consequential difference");
       expect(shown.indexOf("Criteria to judge:")).toBeGreaterThan(shown.indexOf("Answer B:"));
     }
     expect(pair?.billed).toBeGreaterThan(0);
@@ -322,6 +323,7 @@ describe("the pairwise judge", () => {
     for (const shown of crowded.sent) {
       for (let i = 0; i < 5; i += 1) expect(shown).toContain(`- f${String(i)}.txt — case/`);
       expect(shown).toContain("-answer.json)");
+      for (const slot of ["A", "B"]) expect(shown).toContain(`case/${slot}-embedded/`);
       expect(shown).not.toContain("bytes omitted");
       expect(shown.includes("family-".repeat(60))).toBe(false);
     }

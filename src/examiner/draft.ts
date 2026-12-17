@@ -136,22 +136,24 @@ const RUBRIC_ITEM_CODE = Type.Object({
   weight: Type.Number({ exclusiveMinimum: 0 }),
   kind: Type.Optional(Type.Literal("code")),
 });
-const RUBRIC_ITEM_JUDGE = Type.Object({
-  id: Type.String({ pattern: "^[a-z][a-z0-9-]*$" }),
-  weight: Type.Number({ exclusiveMinimum: 0 }),
-  kind: Type.Literal("judge"),
-  criterion: Type.String({
-    minLength: 1,
-    description:
-      "Name a difference that matters to the intended user and the evidence that makes it credible across task families.",
-  }),
-});
+const RUBRIC_ITEM_JUDGE = Type.Object(
+  {
+    id: Type.String({ pattern: "^[a-z][a-z0-9-]*$" }),
+    kind: Type.Literal("judge"),
+    criterion: Type.String({
+      minLength: 1,
+      description:
+        "Name a difference that matters to the intended user and the evidence that makes it credible across task families.",
+    }),
+  },
+  { additionalProperties: false },
+);
 const rubricItemsSchema = (lane: RubricLane) =>
   lane === "judged"
     ? Type.Array(Type.Union([RUBRIC_ITEM_CODE, RUBRIC_ITEM_JUDGE]), {
         minItems: 1,
         description:
-          'Use deterministic `code` items mapped to `scores[id]`, one `kind: "judge"` item, or both when the requested work needs each. The private, single-line `criterion` describes a consequential distinction in the delivered work (20-220 characters; reserve `holistic` and `objective` for the host).',
+          'Weight only `code` items mapped to `scores[id]`. One unweighted `kind: "judge"` item can stand alone or break code ties. Its private, single-line `criterion` describes a consequential difference in the work (20-220 characters). Reserve `holistic` and `objective` for the host.',
       })
     : Type.Array(RUBRIC_ITEM_CODE, {
         minItems: 1,
@@ -209,7 +211,7 @@ const DRAFT_COMMON = {
   baseline_controls: Type.Optional(
     Type.Array(Type.Object(CONTROL), {
       description:
-        "At least one valid naive or partial answer (required on every quantitative objective) passing checks below accept_controls.",
+        "For quantitative objectives, supply a valid answer with a plausible mistake that changes a consequential decision and worsens the overall result.",
     }),
   ),
   reject_controls: Type.Array(
@@ -238,7 +240,7 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
 const LANE_CHOICE =
-  'Scoring lane: honour the requested objective. Use smooth `[0, 1]` `code` items for computable quality, or a scalar `objective` for one natural measure. Where the commission requires consequential professional judgement, write one private `kind: "judge"` criterion (governing qualitative work alone or resolving ties alongside `code` items) describing what makes the result more useful and what evidence establishes that difference while allowing sound alternatives.';
+  "Honour the requested objective. Use a scalar `objective` for one natural measure. Combine `code` and `judge` when a material computed gap should settle the comparison and professional judgement distinguishes otherwise comparable work. Where quality depends on judgement throughout, use `judge` alone. Name the evidence that changes what the recipient can conclude or do.";
 const LANE_CODE =
   'Scoring lane: this campaign has no judging reviewer; honour any operator-specified objective, otherwise use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
@@ -252,16 +254,19 @@ const systemPromptOf = (lane: RubricLane): string =>
 - Cite standards without restating procedures. Draft a broad \`scope\` without listing planted faults or recipes. ${ISOLATION_RULE} ${FAIR}`,
     `## Validity vs. Smooth Objective
 - Comparisons score held-out tasks afresh: validity first, then deterministic objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives); any accompanying judged criterion resolves remaining ties, and qualitative-only objectives use the Judge directly.
+- When choosing rubric items and code weights, imagine three answers to the same task. One is thorough and correct. Another is polished but makes a consequential methodological error. A concise, unconventional third answer meets every requirement as well as the first. Would the two sound answers earn comparable credit and both clearly beat the flawed one? Weigh errors by their consequences for the recipient.
 - Keep public \`rules\` and binary \`checks\` on pass/fail structural validity; put graded accuracy, method fidelity, ranking, and diagnostics in smooth \`[0, 1]\` \`code\` items without tight binary cutoffs.
 - ${ORACLE_GROUNDING} Map averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or wide flat-top deadbands that clamp distinct approximations to \`1.0\`). Never solve a task with a stronger model.
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`) defining \`CHECKS\`/\`def check(check_id, request, runtime)\` (\`bool\` or \`{"pass": bool, "detail": str}\`) and \`SCORES\`/\`def score(item_id, request, runtime)\` in \`[0, 1]\` (or \`def objective(request, runtime)\` for scalar); TypeScript (\`checks\`, \`scores\` / \`objective\`) remains supported.
-- Write one general interpreter over per-task \`request["hidden"]\` targets rather than hardcoding one narrow global intersection schema: let each task's \`hidden\` specify its own deliverable paths, worksheet/table names, key-aligned row filters, physical or mathematical invariants, and expected quantities across every computable workflow stage. Vary deliverable filenames, sheet/table names, or key-row anchors across families so another task's files fail \`checks\`. Score binding discrete decisions explicitly and scale continuous errors smoothly by domain consequence (never tight binary tolerance cliffs) so partial-credit \`baseline_controls\` land strictly inside \`(0.05, 0.95)\` on \`[0, 1]\` rubrics.
+- Use one interpreter for per-task \`hidden\` targets covering every computable stage. Vary paths, sheets, tables and key rows across families so swapped files fail. Require exact labels or closed sets only where they matter and are publicly specified. Credit equivalent work.
+- Score binding decisions explicitly and scale continuous errors smoothly by consequence. Count an error once even when it carries through several outputs.
 - Resolve deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\` and install OSS engines or simulators into relocatable \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Each check runs independently (including on empty or missing-file workspaces) and must guard missing files to return \`{"pass": False, "detail": ...}\` cleanly rather than raising.`,
     `## Examples, Controls & Acceptance
-- Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, at least one valid lower-scoring \`baseline_controls\` entry (scoring between \`0.05\` and \`0.95\` on \`[0, 1]\` rubrics) whenever a quantitative objective is declared, and >= 1 \`reject_controls\` entry per check.
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example and >= 1 \`reject_controls\` entry per check.
+- For quantitative objectives, make a plausible wrong decision the first \`baseline_controls\` entry. Carry the mistake through the dependent work. Check that the answer stays valid and loses on the total beyond the tie band against the same example's accepted answer. On higher-is-better unit scales include a baseline strictly inside \`(0.05, 0.95)\` for each example with baselines.
 - \`draft_exam\` verifies determinism, check/objective/tool coverage, empty-workspace rejection, whole-file omission, duplicate-basename, task-swap, and hidden-swap probes, and smooth baseline separation before Draft Auditor review.`,
   ].join("\n\n");
 
@@ -296,7 +301,7 @@ function baselineControlFaults(draft: Draft): string[] {
   return (draft.baseline ?? []).length > 0
     ? []
     : [
-        "the draft declares a quantitative objective and supplies no baseline_controls entry: supply at least one valid naive or partial answer that passes checks and scores below accept_controls",
+        "the draft declares a quantitative objective and supplies no baseline_controls entry: supply a plausible mistake that passes checks and scores worse than the corresponding accept control",
       ];
 }
 
@@ -491,7 +496,7 @@ function draftedFrom(args: DraftArgs): Draft {
       ? undefined
       : [...items].map((item) =>
           item.kind === "judge"
-            ? { id: item.id, weight: item.weight, kind: item.kind, criterion: item.criterion }
+            ? { id: item.id, kind: item.kind, criterion: item.criterion }
             : { id: item.id, weight: item.weight, ...keyIfDefined("kind", item.kind) },
         );
   const objective: Objective | undefined =

@@ -1648,7 +1648,7 @@ describe.concurrent("a Builder session", () => {
     );
     const calls = s.of(BUILD_CALL);
     const opening = calls.find(({ tool: name }) => name === READ_FILE)?.text;
-    expect(opening).toContain("narrative (1, judged by a model)");
+    expect(opening).toContain("narrative (judged by a model)");
     expect(s.sent.join("\n")).not.toContain(criterion);
     expect(s.sent.join("\n")).toContain("Released practice families are permanently closed");
   });

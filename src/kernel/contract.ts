@@ -1,6 +1,7 @@
 import type { TSchema } from "typebox";
 import { Compile } from "typebox/compile";
 import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 
@@ -13,7 +14,7 @@ interface Rule {
 
 export type RubricItem =
   | { readonly id: string; readonly weight: number; readonly kind?: "code" }
-  | { readonly id: string; readonly weight: number; readonly kind: "judge"; readonly criterion: string };
+  | { readonly id: string; readonly weight?: number; readonly kind: "judge"; readonly criterion: string };
 
 export interface Objective {
   readonly quantity: string;
@@ -77,7 +78,10 @@ export function rubricFaults(objective: Objective | undefined, checkIds: readonl
     if (seen.has(item.id)) faults.push(`objective.items names ${item.id} twice`);
     if (checkIds.includes(item.id)) faults.push(`objective.items.${item.id} shares its id with a check`);
     seen.add(item.id);
-    if (!isNumber(item.weight) || !Number.isFinite(item.weight) || item.weight <= 0) {
+    if (
+      (item.kind !== "judge" || item.weight !== undefined) &&
+      (!isNumber(item.weight) || !Number.isFinite(item.weight) || item.weight <= 0)
+    ) {
       faults.push(`objective.items.${item.id} requires a positive finite weight`);
     }
     const kind: unknown = item.kind;
@@ -104,11 +108,13 @@ export function objectiveLine(
   const listed = items
     .map((item) =>
       item.kind === "judge"
-        ? `${item.id} (${hasCode ? "judged by a model on code ties" : `${String(item.weight)}, judged by a model`}${reader === "exam" ? ` on: ${item.criterion}` : ""})`
+        ? `${item.id} (judged by a model${hasCode ? " on code ties" : ""}${reader === "exam" ? `: ${item.criterion}` : ""})`
         : `${item.id} (${String(item.weight)})`,
     )
     .join(", ");
-  return `${base} Weighted rubric on [0, 1]: ${listed}.`;
+  return hasCode
+    ? `${base} Code scores on [0, 1] use the weights shown. ${listed}.`
+    : `A valid answer beats any invalid one. Compare valid answers on ${quantity} using ${listed}.`;
 }
 
 function validateContractIdentity(contract: Contract): void {
@@ -125,7 +131,7 @@ export function contractHash(contract: Contract): string {
 
 export function publicContract(contract: Contract) {
   const items = contract.objective?.items?.map((item) =>
-    item.kind === "judge" ? { id: item.id, kind: item.kind, weight: item.weight } : item,
+    item.kind === "judge" ? { id: item.id, kind: item.kind, ...keyIfDefined("weight", item.weight) } : item,
   );
   return {
     ...contract,

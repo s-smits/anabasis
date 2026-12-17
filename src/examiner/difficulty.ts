@@ -9,13 +9,8 @@ export const GRADES = [
   "7: tightly coupled specialist work combining interacting constraints, cross-source alignment, formal diagnostics, and domain engines where reusable tooling wins consistently.",
 ] as const;
 
-const SOLVER =
-  "Grades calibrate against a strong solver with a shell, standard libraries, and generous turns. Clean single-source inputs, stated formulas, recipes, or small enumerations sit at grade 2 or below. Push tasks from task 1 to defeat ad-hoc scripting via dependent multi-stage pipelines across multi-document workspaces and reference annexes—where early extraction, cross-source alignment, or invariant errors cascade into downstream deliverables—while proving solvability by exact forward construction. Target repeatable, harness-controllable difficulty where reusable verification and domain tooling beat an unaided solver consistently, not hidden guesswork or single-draw noise.";
+export const DIFFICULTY_SCALE = `Reach is how hard a task is for a strong current model working in the field:\n${GRADES.map((grade) => `- ${grade}`).join("\n")}
 
-const SCALE = `Reach is how hard a task is for a strong current model working in the field:\n${GRADES.map((grade) => `- ${grade}`).join("\n")}`;
+Assume a strong generalist with a shell, standard libraries and generous turns. A stated formula on clean inputs rarely exceeds grade 2. Prefer linked decisions across sources where specialist methods and reusable checks catch an early mistake that changes the final result.
 
-export const DIFFICULTY_SCALE = [
-  SCALE,
-  SOLVER,
-  "Before writing, identify what in this domain separates a naive first-pass script from careful specialist work.",
-].join("\n\n");
+Choose a decision that matters to the recipient. What in the supplied evidence rules out the strongest plausible alternative? If several readings are defensible, publish any necessary convention, accept equivalent outcomes or assess how the conclusion depends on the assumptions. A private choice by the generator cannot settle the question.`;

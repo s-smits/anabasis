@@ -788,12 +788,10 @@ const undecided = (value: unknown) => {
   return null;
 };
 
-function weightedRubric(
-  raw: JsonValue | undefined,
-  items: readonly RubricItem[],
-): { readonly value: number; readonly scores: Readonly<Record<string, number>> } | null {
+function weightedRubric(raw: JsonValue | undefined, items: readonly RubricItem[]) {
   const rec = asRecord(raw);
   if (rec === null || Object.keys(rec).length !== items.length) return null;
+  if (!items.every((item) => item.kind !== "judge")) return null;
   const maxWeight = Math.max(...items.map(({ weight }) => weight));
   if (!Number.isFinite(maxWeight) || maxWeight <= 0) return null;
   const scores: Record<string, number> = {};

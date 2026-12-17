@@ -40,9 +40,9 @@ export function systemPrompt(objective?: ObjectiveRule, workspace = false): stri
 - Comparisons score arms afresh: validity first, then deterministic objective gaps \`>= ${floor}\` ${gapBasis(objective)} (with any accompanying judged criterion resolving remaining ties, or direct pairwise judging on qualitative-only objectives). Check defects set tasks aside. Without an objective, valid answers always tie.`,
     `## Task Quality
 - Author realistic, feasible tasks across diverse families and multi-source \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`, varying input and deliverable formats, filenames, conflicting source authority, and silent cross-file anomalies without handing over recipes.
-- ${ORACLE_GROUNDING} Exercise installed reference engines, populate \`hidden\` verification targets covering every computable deliverable stage and numeric field, verify every new task via an inline witness in \`propose_tasks\` (or \`try_answer\` for dry runs), and confirm zero hint leaks.
+- ${ORACLE_GROUNDING} Exercise installed reference engines, populate \`hidden\` verification targets covering every computable deliverable stage and numeric field, and check for leaked hints.
 - ${ISOLATION_RULE} ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nUse reference outcomes to find room for improvement. Retire broken, noisy, or saturated tasks via \`retire_tasks\` and vary the underlying constraints. \`try_answer\` dry-runs checks without admitting; \`propose_tasks\` accepts an inline witness (\`answer\`/\`files\`) or prior \`try_answer\` witness and reports when supply is sufficient.`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhen the reference scores consistently well, check which decisions the scores distinguish. Vary which constraint determines the answer within the frozen rules. If unsure whether the code distinguishes a plausible mistake, test it with \`try_answer\` on a new instance before admission. After such a probe, supply the correct witness inline (\`answer\`/\`files\`) in \`propose_tasks\`. Otherwise a prior passing witness also works. Retire broken, noisy or saturated tasks via \`retire_tasks\`.`,
   ].join("\n\n");
 }
 

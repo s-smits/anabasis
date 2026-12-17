@@ -1,6 +1,15 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import { codeObjective, CRITERION, hasJudge, objectiveLine, rubricFaults } from "../src/kernel/contract.ts";
+import {
+  codeObjective,
+  contractHash,
+  CRITERION,
+  hasJudge,
+  objectiveLine,
+  publicContract,
+  publicContractHash,
+  rubricFaults,
+} from "../src/kernel/contract.ts";
 import type { Contract, Objective, RubricItem } from "../src/kernel/contract.ts";
 import { authoredFaults, JUDGE } from "../src/kernel/acceptance.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
@@ -35,7 +44,7 @@ const unit = (items: readonly RubricItem[]): Objective => ({
   items,
 });
 const code = (id: string): RubricItem => ({ id, weight: 1 });
-const judge = (id: string, criterion = LINE): RubricItem => ({ id, weight: 1, kind: "judge", criterion });
+const judge = (id: string, criterion = LINE): RubricItem => ({ id, kind: "judge", criterion });
 
 describe("the unified rubric", () => {
   it("names a judged criterion's text to the Examiner alone, whatever the text says", () => {
@@ -44,10 +53,25 @@ describe("the unified rubric", () => {
     );
     expect(new Set(lines).size).toBe(1);
     expect(lines[0]).toContain("j (judged by a model on code ties)");
-    expect(objectiveLine(unit([judge("j")]), "exam")).toContain(`j (1, judged by a model on: ${LINE})`);
+    const pure = unit([judge("j")]);
+    expect(objectiveLine(pure)).not.toMatch(/weight|code ties/iu);
+    expect(objectiveLine(pure, "exam")).toContain(`j (judged by a model: ${LINE})`);
     expect(objectiveLine(unit([code("a"), judge("j")]), "exam")).toContain(
-      `j (judged by a model on code ties on: ${LINE})`,
+      `j (judged by a model on code ties: ${LINE})`,
     );
+  });
+
+  it("keeps historical contract and draw hashes while new Judge items expose only their id and kind", () => {
+    const item = { id: "j", kind: "judge" as const, criterion: LINE };
+    const current = { scope: "", rules: [], conventions: "", objective: unit([code("a"), item]) };
+    const archived = { ...current, objective: unit([code("a"), { ...item, weight: 34 }]) };
+    expect(contractHash(archived)).toBe("a78899a4fc9324c1972225785ecbc4f84e85dfbc99ee71ba99ec62e6b7621be7");
+    expect(publicContractHash(archived)).toBe(
+      "b57e7626a9494ec151566762e84edfeb0f56cb374b9154b7efbea59a39f2ece9",
+    );
+    expect(publicContract(current).objective?.items).toStrictEqual([code("a"), { id: "j", kind: "judge" }]);
+    expect(objectiveLine(archived.objective)).toBe(objectiveLine(current.objective));
+    expect(rubricFaults(archived.objective)).toEqual([]);
   });
 
   it("allows pure code, pure judge, and legacy archived mixed rubrics in rubricFaults while bounding judge items to 1", () => {

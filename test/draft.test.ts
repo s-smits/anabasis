@@ -228,13 +228,13 @@ const callTexts = (log: string): string[] =>
     .map(({ data }) => (isString(data.text) ? data.text : ""));
 
 describe("draft shape and session gate", () => {
+  const judgeItem = {
+    id: "clarity",
+    kind: "judge" as const,
+    criterion: "Explain each step with concrete evidence.",
+  };
+
   it("enforces schema, baseline, Python/TS export, lane, and unnamed-field invariants", () => {
-    const judgeItem = {
-      id: "clarity",
-      weight: 1,
-      kind: "judge" as const,
-      criterion: "Explain each step with concrete evidence.",
-    };
     const mixedDraft: Draft = {
       ...RUBRIC_DRAFT,
       objective: { ...RUBRIC_OBJECTIVE, items: [...RUBRIC_OBJECTIVE.items, judgeItem] },
@@ -326,6 +326,27 @@ describe("draft shape and session gate", () => {
         reject: [{ task: 0, answer: { answer: "13", pwm: settings }, check: "check-product" }],
       }),
     ]).toEqual([true, [], [], []]);
+  });
+
+  it("accepts weightless judgements and requires weights only on code in new drafts", async () => {
+    for (const code of [[], RUBRIC_OBJECTIVE.items]) {
+      const s = seat("draft", []);
+      const mode = drafting({ ...s.request, reading: async () => ({ faults: [], notes: [] }) }, async (act) =>
+        act(),
+      );
+      const put = toolOf(mode);
+      const draft = {
+        ...(code.length === 0 ? SOUND : RUBRIC_DRAFT),
+        objective: { ...RUBRIC_OBJECTIVE, items: [...code, judgeItem] },
+      };
+      const args = draftArgs(draft);
+      const prepare = (items: JsonValue[]) =>
+        put.prepareArguments?.({ ...args, objective: { ...draft.objective, items } });
+      expect(() => prepare([...code, { ...judgeItem, weight: 34 }])).toThrow();
+      expect(() => prepare([{ id: "accuracy" }, judgeItem])).toThrow();
+      await invoke(put, "put", args);
+      expect(draftOf(read(s.log))?.objective).toStrictEqual(draft.objective);
+    }
   });
 
   it("charges 0 tries on unformed faults, resolves from_file, isolates walled homes, and checks the Examiner ladder", async () => {
@@ -448,7 +469,7 @@ describe.concurrent("staging and offline verifier cell reading", () => {
           ...OBJECTIVE,
           items: [
             { id: "a", weight: 1 },
-            { id: "j", weight: 1, kind: "judge", criterion },
+            { id: "j", kind: "judge", criterion },
           ],
         },
       });
@@ -607,7 +628,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       objective: {
         quantity: "clarity",
         direction: "higher",
-        items: [{ id: "clarity", weight: 1, kind: "judge", criterion: "Explain each step plainly." }],
+        items: [{ id: "clarity", kind: "judge", criterion: "Explain each step plainly." }],
       },
     };
     await draftCommand(

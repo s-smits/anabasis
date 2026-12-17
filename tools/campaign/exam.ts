@@ -161,7 +161,7 @@ export function sweepResources(brief: PackBrief): PublicResource[] {
                 "items",
                 brief.objective.items?.map(({ id, weight, kind }) => ({
                   id,
-                  weight,
+                  ...keyIfDefined("weight", weight),
                   ...keyIfDefined("kind", kind),
                 })),
               ),

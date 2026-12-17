@@ -242,7 +242,7 @@ async function startBackgroundExaminer(
       await first.work;
       for (;;) {
         halted(context, bench);
-        await waitCrashed(context.log, context.seats.host, { exam: lastSession });
+        await waitCrashed(context.log, context.seats.host);
         if (context.failed !== null || bench.halt.signal.aborted || context.used >= context.maxMoves) break;
         const current = actionTurn(context);
         const nowHeld = taskSets(current.turn.events).held;
@@ -633,7 +633,7 @@ async function runCompare(
         await waitCrashed(context.log, host);
         return text(await settleCompare(context, bench, built.session, named.note, signal));
       } catch (error) {
-        if (await waitOut(context.log, error, host?.sleep)) {
+        if (await waitOut(context.log, error, host?.sleep, new Date(), { build: bench.request.id })) {
           return text(
             "The provider's limit ended the compare action, and the host has waited it out: call compare again.",
           );
@@ -677,7 +677,12 @@ export function campaignTools(
           : "",
       tools: [compare],
       waitForProvider: (reason) =>
-        bench.within(() => waitOut(context.log, reason, context.seats.host?.sleep, new Date(), bench.kill)),
+        bench.within(() =>
+          waitOut(context.log, reason, context.seats.host?.sleep, new Date(), {
+            ...keyIfDefined("kill", bench.kill),
+            build: bench.request.id,
+          }),
+        ),
       hook: (omitBudget = false) => statusOf(context, bench, omitBudget),
       halts: () => {
         halted(context, bench);

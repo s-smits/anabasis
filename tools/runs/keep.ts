@@ -137,15 +137,13 @@ function claudeWaitUntil({ events, flags, launched, now, waitMs }: TurnContext):
   const asked = requestedModels(events);
   const models = seatModels(events, flags);
   const isClaudeOwner = ({ role, id }: WaitOwner): boolean => {
-    const model = (id === null ? undefined : asked.get(id)) ?? models[role];
+    const model = asked.get(id) ?? models[role];
     return model === undefined || model.startsWith("claude/");
   };
   const waits = standingWaits(events.slice(launched))
     .filter(
-      ({ wait, owners }) =>
-        wait.for === "provider" &&
-        wait.until - now > waitMs &&
-        (owners.length === 0 || owners.some(isClaudeOwner)),
+      ({ wait, owner }) =>
+        wait.for === "provider" && wait.until - now > waitMs && owner !== null && isClaudeOwner(owner),
     )
     .map(({ wait }) => wait.until);
   return waits.length === 0 ? null : Math.max(...waits);

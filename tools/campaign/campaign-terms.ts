@@ -15,7 +15,7 @@ import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, type Plan } from "#src/campaign/state.ts";
+import { comparisonsOf, crashedRun, type Plan, sessionEnded } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
@@ -32,13 +32,13 @@ import {
 } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { dirname, resolve } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
-import { waiting, waitOut } from "#src/solver/run.ts";
+import { waiting, type WaitingSeat, waitOut } from "#src/solver/run.ts";
 import type { DraftAuditor } from "../eval/draft.ts";
 import { openCampaign, PACK_OPTIONS, packNamed, projectOf, SETTING_OPTIONS } from "./campaign.ts";
 import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
@@ -145,14 +145,17 @@ export function gated(
   };
 }
 
-export async function waitCrashed(
-  log: string,
-  host: Host = HOST,
-  scope?: { readonly exam?: string },
-): Promise<void> {
+export function crashedSeat(events: readonly LogEvent[]): WaitingSeat {
+  const last = events.findLast((event) => sessionEnded(event) && event.data.ended === "crashed");
+  const session = asString(last?.data.session);
+  return session === null ? {} : { [last?.kind === "build.finished" ? "build" : "exam"]: session };
+}
+
+export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
   const events = read(log, CALL_KINDS);
+  const seat = crashedSeat(events);
   const { count, crash } = crashedRun(events);
-  if ((await waitOut(log, crash, host.sleep, new Date(), scope)) || crash === null || !NETWORK.test(crash)) {
+  if ((await waitOut(log, crash, host.sleep, new Date(), seat)) || crash === null || !NETWORK.test(crash)) {
     return;
   }
   if (count === 0 || count >= CRASHES_IN_A_ROW) return;
@@ -164,7 +167,7 @@ export async function waitCrashed(
   console.log(
     `the network failed the last session: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,
   );
-  append(log, WAITED, { for: "network", ms, ...keyIfDefined("exam", scope?.exam) });
+  append(log, WAITED, { for: "network", ms, ...seat });
   await waiting(ms, undefined, host.sleep);
 }
 

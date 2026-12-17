@@ -152,22 +152,15 @@ function consecutiveBareWaits(log: string): number {
   return count;
 }
 
+export type WaitingSeat = Partial<Readonly<Record<"solve" | "referee" | "exam" | "build", string>>>;
+
 export async function waitOut(
   log: string,
   cause: unknown,
   wait?: (ms: number) => Promise<void>,
   now = new Date(),
-  scope?:
-    | AbortSignal
-    | {
-        readonly kill?: AbortSignal;
-        readonly solve?: string;
-        readonly referee?: string;
-        readonly exam?: string;
-      },
+  { kill, ...owner }: WaitingSeat & { readonly kill?: AbortSignal } = {},
 ): Promise<boolean> {
-  const owner = scope instanceof AbortSignal ? { kill: scope } : scope;
-  const kill = owner?.kill;
   const text = errorMessage(cause);
   const reset = resetOf(text, now);
   const bare = reset === null && isBareProviderLimit(text);
@@ -186,9 +179,7 @@ export async function waitOut(
     until: until.toISOString(),
     ms,
     ...(bareMs === undefined ? {} : { estimated: true }),
-    ...keyIfDefined("solve", owner?.solve),
-    ...keyIfDefined("referee", owner?.referee),
-    ...keyIfDefined("exam", owner?.exam),
+    ...owner,
   });
   await waiting(ms, kill, wait);
   return true;

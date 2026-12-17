@@ -1,7 +1,6 @@
 import { backends } from "#src/agent/backends/models.ts";
 import { needsStarterCheck } from "#src/campaign/climb.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
-import { sessionEnded } from "#src/campaign/state.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/move.ts";
 import { AGENT_ROLES, type Opening, openingOf } from "#src/campaign/opening.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
@@ -55,6 +54,7 @@ import {
   awaitsOperator,
   checkAblationPause,
   comparisonOf,
+  crashedSeat,
   examinerRun,
   flagsHelp,
   flagsOf,
@@ -83,10 +83,9 @@ type Made = Extract<
 >;
 
 async function goesOn(log: string, from: number, error: Error, host: Seats["host"]): Promise<boolean> {
-  if (await waitOut(log, error, host?.sleep)) return true;
-  const crashed = read(log)
-    .slice(from)
-    .some((event) => sessionEnded(event) && event.data.ended === "crashed");
+  const seat = crashedSeat(read(log).slice(from));
+  if (await waitOut(log, error, host?.sleep, new Date(), seat)) return true;
+  const crashed = Object.keys(seat).length > 0;
   if (crashed) await waitCrashed(log, host);
   return crashed;
 }
@@ -273,7 +272,7 @@ async function converse(
     if (
       failed === undefined &&
       context.failed === null &&
-      (await waitOut(log, asError(error), seats.host?.sleep))
+      (await waitOut(log, asError(error), seats.host?.sleep, new Date(), { build: session }))
     ) {
       return null;
     }

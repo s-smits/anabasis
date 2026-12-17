@@ -888,8 +888,8 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     expect(tries).toBe(4);
     expect(of(name, "campaign.waited")).toMatchObject([
       { for: "provider" },
-      { for: "network", ms: 60_000 },
-      { for: "network", ms: 300_000 },
+      { for: "network", ms: 60_000, build: "b-1" },
+      { for: "network", ms: 300_000, build: "b-2" },
     ]);
     expect(sleeps.slice(1)).toEqual([60_000, 300_000, host.waitMs]);
     expect(

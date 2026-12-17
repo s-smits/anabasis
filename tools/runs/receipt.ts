@@ -402,10 +402,9 @@ export function stateOf(
     return ending === null ? { kind: "stopped" } : { kind: "ended", ending };
   }
   const launchEvents = events.slice(launched);
-  const standing = standingWait(launchEvents);
-  const wait = standing?.wait ?? null;
+  const wait = standingWait(launchEvents);
   const drainingPause = reached?.bounded === true && reached.immediate !== true;
-  const waitDuringBoundedPause = drainingPause && standing !== null;
+  const waitDuringBoundedPause = drainingPause && wait !== null;
   if ((reached === null || waitDuringBoundedPause) && wait !== null && wait.until > now) {
     return {
       kind: "waiting",

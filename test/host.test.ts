@@ -501,7 +501,7 @@ describe("the provider's named reset", () => {
     const daily = new Error("You've hit your limit · resets 3:50pm (Europe/Amsterdam)");
     expect(await waitOut(log, daily, host.sleep, NOW, { solve: "s1" })).toBe(true);
     const weekly = "Weekly limit reached|1792416600";
-    expect(await waitOut(log, weekly, host.sleep, NOW, AbortSignal.abort())).toBe(false);
+    expect(await waitOut(log, weekly, host.sleep, NOW, { kill: AbortSignal.abort() })).toBe(false);
     const owners = [{ referee: "r1" }, { exam: "e1" }];
     for (const owner of owners) expect(await waitOut(log, weekly, host.sleep, NOW, owner)).toBe(true);
     expect(await waitOut(log, "limit reached|1791811800", host.sleep, new Date("2026-10-12T14:00:00Z"))).toBe(
@@ -579,6 +579,7 @@ describe("the provider's named reset", () => {
     expect(crashedRun(read(log))).toEqual({ count: 1, crash: reset });
     await waitCrashed(log, host);
     expect(host.slept).toHaveLength(1);
+    expect(waits(log).map(({ data }) => data.exam)).toEqual(["d-1"]);
     expect(crashedRun(read(log)).count).toBe(0);
     append(log, "draft.finished", { session: "d-2", tries: 1, ended: "crashed", crash: "exited 1" });
     expect(crashedRun(read(log)).count).toBe(0);

@@ -78,10 +78,11 @@ describe("where a run stands, in one fold every reader shares", () => {
     data,
   });
   const writing = { writing: true, kept: false };
-  const provider = (minutesAgo: number, untilIn: number) =>
+  const provider = (minutesAgo: number, untilIn: number, seat?: JsonObject) =>
     event(minutesAgo, "campaign.waited", {
       for: "provider",
-      until: new Date(NOW + untilIn * MINUTE).toISOString(),
+      ms: (minutesAgo + untilIn) * MINUTE,
+      ...(seat ?? { build: "b-1" }),
     });
 
   it("reads a writer before its log, and the log only once nothing writes", () => {
@@ -147,15 +148,8 @@ describe("where a run stands, in one fold every reader shares", () => {
     );
   });
 
-  it("bounds a wait that names no end, scopes quiet to the current launch, and ignores superseded future waits", () => {
-    const unbounded = event(70, "campaign.waited", { for: "provider" });
+  it("scopes quiet to the current launch and ends a wait once its seat goes on", () => {
     const pauseWord = event(1, "campaign.word", { word: "pause", after: "reported", base: 1 });
-    expect(stateOf([unbounded], writing, NOW)).toEqual({ kind: "live", kept: false });
-    expect(stateOf([unbounded], writing, NOW + 30 * MINUTE)).toEqual({
-      kind: "quiet",
-      kept: false,
-      since: NOW - 10 * MINUTE,
-    });
     expect(stateOf([event(25, "build.started")], writing, NOW)).toEqual({
       kind: "quiet",
       kept: false,
@@ -199,17 +193,6 @@ describe("where a run stands, in one fold every reader shares", () => {
       since: NOW - 25 * MINUTE,
     });
     expect(stateOf([provider(60, -5), event(30, "build.started")], writing, NOW)).toEqual({
-      kind: "quiet",
-      kept: false,
-      since: NOW - 30 * MINUTE,
-    });
-    expect(
-      stateOf(
-        [provider(60, 90), event(40, "campaign.waited", { for: "network", ms: 10 * MINUTE }), pauseWord],
-        writing,
-        NOW,
-      ),
-    ).toEqual({
       kind: "quiet",
       kept: false,
       since: NOW - 30 * MINUTE,
@@ -320,7 +303,7 @@ describe("where a run stands, in one fold every reader shares", () => {
       }),
       event(62, "solve.started", { solve: "s-b-2" }),
       event(61, "solve.finished", { solve: "s-a-1", ending: { outcome: "non-result", kind: "provider" } }),
-      provider(60, 90),
+      provider(60, 90, { solve: "s-a-1" }),
       event(59, "solve.turn", { solve: "s-b-2", stopReason: "toolUse" }),
       event(59, "solve.finished", {
         solve: "s-b-2",
@@ -343,17 +326,9 @@ describe("where a run stands, in one fold every reader shares", () => {
       event(65, "solve.started", { solve: "s-a-1" }),
       event(64, "solve.started", { solve: "s-b-1" }),
       event(61, "solve.finished", { solve: "s-a-1", ending: { outcome: "non-result", kind: "provider" } }),
-      event(60, "campaign.waited", {
-        for: "provider",
-        solve: "s-a-1",
-        until: new Date(NOW + 180 * MINUTE).toISOString(),
-      }),
+      provider(60, 180, { solve: "s-a-1" }),
       event(59, "solve.finished", { solve: "s-b-1", ending: { outcome: "non-result", kind: "provider" } }),
-      event(58, "campaign.waited", {
-        for: "provider",
-        solve: "s-b-1",
-        until: new Date(NOW + 30 * MINUTE).toISOString(),
-      }),
+      provider(58, 30, { solve: "s-b-1" }),
       event(20, "solve.compacted", { solve: "s-b-1" }),
       event(15, "referee.turn", { reader: "r-b-1", turn: 1, stopReason: "stop" }),
       event(14, "referee.finding", { solve: "s-b-1", verdict: "solver-fail" }),
@@ -371,17 +346,9 @@ describe("where a run stands, in one fold every reader shares", () => {
     ).toBe("live");
     const resumedRefereeWait = [
       event(65, "comparison.started", { comparison: "g-1" }),
-      event(60, "campaign.waited", {
-        for: "provider",
-        referee: "r-a-1",
-        until: new Date(NOW + 120 * MINUTE).toISOString(),
-      }),
+      provider(60, 120, { referee: "r-a-1" }),
       event(55, "referee.turn", { reader: "r-b-1", turn: 1, stopReason: "stop" }),
-      event(54, "campaign.waited", {
-        for: "provider",
-        solve: "s-c-1",
-        until: new Date(NOW + 15 * MINUTE).toISOString(),
-      }),
+      provider(54, 15, { solve: "s-c-1" }),
     ];
     expect(stateOf(resumedRefereeWait, writing, NOW)).toEqual({
       kind: "waiting",
@@ -404,11 +371,7 @@ describe("where a run stands, in one fold every reader shares", () => {
       event(68, "exam.started", { session: "e-1" }),
       event(65, "solve.started", { solve: "s-p-1" }),
       event(61, "solve.finished", { solve: "s-p-1", ending: { outcome: "non-result", kind: "provider" } }),
-      event(60, "campaign.waited", {
-        for: "provider",
-        solve: "s-p-1",
-        until: new Date(NOW + 120 * MINUTE).toISOString(),
-      }),
+      provider(60, 120, { solve: "s-p-1" }),
       event(40, "campaign.move", { move: "examine", code: "led", why: "background top-up" }),
       event(25, "exam.finished", { session: "e-1" }),
       event(20, "campaign.move", { move: "prepare", code: "practice", why: "release practice owed" }),
@@ -427,158 +390,10 @@ describe("where a run stands, in one fold every reader shares", () => {
       stateOf([...practiceWithBackgroundExam, event(10, "build.finished", { session: "b-1" })], writing, NOW)
         .kind,
     ).toBe("live");
-    expect(
-      stateOf(
-        [
-          event(68, "exam.started", { session: "e-2" }),
-          event(65, "solve.started", { solve: "s-e-1" }),
-          event(61, "solve.finished", {
-            solve: "s-e-1",
-            ending: { outcome: "non-result", kind: "provider" },
-          }),
-          event(60, "campaign.waited", {
-            for: "provider",
-            solve: "s-e-1",
-            until: new Date(NOW + 120 * MINUTE).toISOString(),
-          }),
-          event(5, "exam.finished", { session: "e-2" }),
-        ],
-        writing,
-        NOW,
-      ).kind,
-    ).toBe("live");
-    const ownerlessAuditorWait = [
-      event(65, "comparison.started", { comparison: "g-1" }),
-      event(60, "campaign.waited", {
-        for: "provider",
-        until: new Date(NOW + 90 * MINUTE).toISOString(),
-      }),
-      event(55, "campaign.waited", {
-        for: "provider",
-        solve: "s-b-1",
-        until: new Date(NOW + 5 * MINUTE).toISOString(),
-      }),
-    ];
-    expect(stateOf(ownerlessAuditorWait, writing, NOW)).toEqual({
-      kind: "waiting",
-      kept: false,
-      wait: { for: "provider", until: NOW + 90 * MINUTE },
-    });
-    const historicalOverlapping = [
-      event(70, "solve.started", { solve: "s-a-1" }),
-      event(69, "solve.started", { solve: "s-b-1" }),
-      event(65, "solve.finished", { solve: "s-a-1", ending: { outcome: "non-result", kind: "provider" } }),
-      provider(64, 5),
-      event(63, "solve.finished", { solve: "s-b-1", ending: { outcome: "non-result", kind: "provider" } }),
-      provider(62, 90),
-      event(60, "campaign.word", { word: "budget", dollars: 500 }),
-      event(10, "solve.started", { solve: "s-a-2" }),
-    ];
-    expect(stateOf(historicalOverlapping, writing, NOW)).toEqual({
-      kind: "waiting",
-      kept: false,
-      wait: { for: "provider", until: NOW + 90 * MINUTE },
-    });
-    expect(
-      stateOf([...historicalOverlapping, event(5, "solve.started", { solve: "s-b-2" })], writing, NOW).kind,
-    ).toBe("live");
-    const historicalUnlabelledPracticeWithExam = [
-      event(70, "build.started", { session: "b-1" }),
-      event(68, "exam.started", { session: "e-1" }),
-      event(65, "solve.started", { solve: "s-p-1" }),
-      event(61, "solve.finished", { solve: "s-p-1", ending: { outcome: "non-result", kind: "provider" } }),
-      provider(60, 120),
-      event(40, "exam.finished", { session: "e-1" }),
-      event(15, "campaign.word", { word: "budget", dollars: 500 }),
-    ];
-    expect(stateOf(historicalUnlabelledPracticeWithExam, writing, NOW)).toEqual({
-      kind: "waiting",
-      kept: false,
-      wait: { for: "provider", until: NOW + 120 * MINUTE },
-    });
-    expect(
-      stateOf(
-        [...historicalUnlabelledPracticeWithExam, event(12, "solve.started", { solve: "s-p-2" })],
-        writing,
-        NOW,
-      ).kind,
-    ).toBe("live");
-    const historicalTransientBeforeWait = [
-      event(70, "solve.started", { solve: "s-a-1" }),
-      event(69, "solve.started", { solve: "s-b-1" }),
-      event(65, "solve.finished", {
-        solve: "s-a-1",
-        ending: { outcome: "non-result", kind: "provider", reason: "transient socket reset" },
-      }),
-      event(63, "solve.finished", {
-        solve: "s-b-1",
-        ending: { outcome: "non-result", kind: "provider", reason: "rate limit exceeded" },
-      }),
-      provider(62, 90),
-      event(60, "campaign.word", { word: "budget", dollars: 500 }),
-      event(10, "solve.started", { solve: "s-a-2" }),
-    ];
-    expect(stateOf(historicalTransientBeforeWait, writing, NOW)).toEqual({
-      kind: "waiting",
-      kept: false,
-      wait: { for: "provider", until: NOW + 90 * MINUTE },
-    });
-    expect(
-      stateOf([...historicalTransientBeforeWait, event(5, "solve.started", { solve: "s-b-2" })], writing, NOW)
-        .kind,
-    ).toBe("live");
-    const historicalAmbiguousTwoSolves = [
-      event(70, "solve.started", { solve: "s-a-1" }),
-      event(69, "solve.started", { solve: "s-b-1" }),
-      event(65, "solve.finished", { solve: "s-a-1", ending: { outcome: "non-result", kind: "provider" } }),
-      event(63, "solve.finished", { solve: "s-b-1", ending: { outcome: "non-result", kind: "provider" } }),
-      provider(62, 90),
-      event(10, "solve.started", { solve: "s-a-2" }),
-    ];
-    expect(stateOf(historicalAmbiguousTwoSolves, writing, NOW)).toEqual({
-      kind: "waiting",
-      kept: false,
-      wait: { for: "provider", until: NOW + 90 * MINUTE },
-    });
-    expect(
-      stateOf([...historicalAmbiguousTwoSolves, event(5, "solve.started", { solve: "s-b-2" })], writing, NOW)
-        .kind,
-    ).toBe("live");
-    const twoAnonymousAuditorWaits = [
-      event(65, "comparison.started", { comparison: "g-1" }),
-      provider(60, 90),
-      provider(55, 5),
-    ];
-    expect(stateOf(twoAnonymousAuditorWaits, writing, NOW)).toEqual({
-      kind: "waiting",
-      kept: false,
-      wait: { for: "provider", until: NOW + 90 * MINUTE },
-    });
-    const backgroundExamWait = [
-      event(70, "build.started", { session: "b-1" }),
-      event(68, "campaign.move", { move: "examine", code: "led", why: "background top-up" }),
-      event(67, "exam.started", { session: "e-1" }),
-      event(66, "exam.finished", { session: "e-1" }),
-      provider(65, 90),
-      event(64, "campaign.word", { word: "tasks", count: 10 }),
-      event(10, "build.turn", { session: "b-1", stopReason: "toolUse" }),
-    ];
-    expect(stateOf(backgroundExamWait, writing, NOW)).toEqual({
-      kind: "waiting",
-      kept: false,
-      wait: { for: "provider", until: NOW + 90 * MINUTE },
-    });
-    expect(
-      stateOf([...backgroundExamWait, event(5, "exam.started", { session: "e-2" })], writing, NOW).kind,
-    ).toBe("live");
     const explicitExamWait = [
       event(70, "build.started", { session: "b-1" }),
       event(67, "exam.started", { session: "e-1" }),
-      event(65, "campaign.waited", {
-        for: "provider",
-        exam: "e-1",
-        until: new Date(NOW + 90 * MINUTE).toISOString(),
-      }),
+      provider(65, 90, { exam: "e-1" }),
       event(10, "build.turn", { session: "b-1", stopReason: "toolUse" }),
     ];
     expect(stateOf(explicitExamWait, writing, NOW)).toEqual({
@@ -639,30 +454,12 @@ describe("where a run stands, in one fold every reader shares", () => {
     const maskedRun = copy("masked-ablation-stop", null);
     writeFileSync(maskedRun.path, `${maskedAblation.map((e) => JSON.stringify(e)).join("\n")}\n`);
     expect(recordStop(maskedRun, NOW)).toBe(false);
-    const pairVoteWait = [
-      event(65, "comparison.started", { comparison: "g-1" }),
-      event(60, "campaign.waited", {
-        for: "provider",
-        referee: "judge-1:ab",
-        until: new Date(NOW + 120 * MINUTE).toISOString(),
-      }),
-      event(10, "referee.pair", {
-        comparison: "g-1",
-        reader: "judge-1",
-        readers: ["judge-1:ab", "judge-1:ba"],
-      }),
-    ];
-    expect(stateOf(pairVoteWait, writing, NOW).kind).toBe("live");
     const postBoundedPauseWait = [
       event(70, "comparison.started", { comparison: "g-1" }),
       event(60, "campaign.word", { word: "pause", after: "compacted", base: 0, why: "runs pause" }),
       event(55, "solve.compacted", { solve: "s-1" }),
       event(50, "solve.finished", { solve: "s-1", ending: { outcome: "non-result", kind: "provider" } }),
-      event(49, "campaign.waited", {
-        for: "provider",
-        solve: "s-1",
-        until: new Date(NOW + 120 * MINUTE).toISOString(),
-      }),
+      provider(49, 120, { solve: "s-1" }),
     ];
     expect(stateOf(postBoundedPauseWait, writing, NOW)).toEqual({
       kind: "waiting",
@@ -681,27 +478,15 @@ describe("where a run stands, in one fold every reader shares", () => {
         solve: "s-old-1",
         ending: { outcome: "non-result", kind: "provider" },
       }),
-      event(62, "campaign.waited", {
-        for: "provider",
-        solve: "s-old-1",
-        until: new Date(NOW + 180 * MINUTE).toISOString(),
-      }),
-      event(61, "campaign.waited", {
-        for: "provider",
-        referee: "judge-old",
-        until: new Date(NOW + 200 * MINUTE).toISOString(),
-      }),
+      provider(62, 180, { solve: "s-old-1" }),
+      provider(61, 200, { referee: "judge-old" }),
       event(60, "campaign.word", { word: "pause", after: "compacted", base: 0, why: "runs pause" }),
       event(55, "solve.compacted", { solve: "s-new-1" }),
       event(50, "solve.finished", {
         solve: "s-new-1",
         ending: { outcome: "non-result", kind: "provider" },
       }),
-      event(49, "campaign.waited", {
-        for: "provider",
-        solve: "s-new-1",
-        until: new Date(NOW + 120 * MINUTE).toISOString(),
-      }),
+      provider(49, 120, { solve: "s-new-1" }),
     ];
     expect(stateOf(concurrentOlderAndPostPauseWait, writing, NOW)).toEqual({
       kind: "waiting",
@@ -733,11 +518,7 @@ describe("where a run stands, in one fold every reader shares", () => {
         solve: "s-a-1",
         ending: { outcome: "non-result", kind: "provider" },
       }),
-      event(66, "campaign.waited", {
-        for: "provider",
-        solve: "s-a-1",
-        until: new Date(NOW + 120 * MINUTE).toISOString(),
-      }),
+      provider(66, 120, { solve: "s-a-1" }),
       event(65, "campaign.word", { word: "pause", after: "compacted", base: 0, why: "runs pause" }),
       event(64, "solve.compacted", { solve: "s-b-1" }),
       event(63, "solve.finished", { solve: "s-b-1" }),
@@ -748,39 +529,8 @@ describe("where a run stands, in one fold every reader shares", () => {
       wait: { for: "provider", until: NOW + 120 * MINUTE },
       draining: true,
     });
-    const twoAnonymousDuringBackgroundExam = [
-      event(70, "comparison.started", { comparison: "g-1" }),
-      event(69, "solve.started", { solve: "s-a-1", comparison: "g-1" }),
-      event(68, "solve.started", { solve: "s-b-1", comparison: "g-1" }),
-      event(67, "exam.started", { session: "e-1" }),
-      event(65, "solve.finished", { solve: "s-a-1", ending: { outcome: "non-result", kind: "provider" } }),
-      event(64, "solve.finished", { solve: "s-b-1", ending: { outcome: "non-result", kind: "provider" } }),
-      provider(63, 5),
-      provider(62, 120),
-      event(40, "exam.finished", { session: "e-1" }),
-    ];
-    expect(stateOf(twoAnonymousDuringBackgroundExam, writing, NOW)).toEqual({
-      kind: "waiting",
-      kept: false,
-      wait: { for: "provider", until: NOW + 120 * MINUTE },
-    });
-    expect(
-      stateOf(
-        [
-          ...twoAnonymousDuringBackgroundExam,
-          event(10, "solve.started", { solve: "s-a-2", comparison: "g-1" }),
-          event(5, "solve.started", { solve: "s-b-2", comparison: "g-1" }),
-        ],
-        writing,
-        NOW,
-      ).kind,
-    ).toBe("live");
     const bufferedResetWait = [
-      event(61, "campaign.waited", {
-        for: "provider",
-        until: new Date(NOW - 30_000).toISOString(),
-        ms: 61 * MINUTE + 30_000,
-      }),
+      event(61, "campaign.waited", { for: "provider", ms: 61 * MINUTE + 30_000, build: "b-1" }),
     ];
     expect(stateOf(bufferedResetWait, writing, NOW)).toEqual({
       kind: "waiting",
@@ -795,11 +545,7 @@ describe("where a run stands, in one fold every reader shares", () => {
         solve: "s-same-1",
         ending: { outcome: "non-result", kind: "provider" },
       }),
-      event(55, "campaign.waited", {
-        for: "provider",
-        solve: "s-same-1",
-        until: new Date(NOW + 120 * MINUTE).toISOString(),
-      }),
+      provider(55, 120, { solve: "s-same-1" }),
     ];
     expect(stateOf(sameMsPostPauseWait, writing, NOW)).toEqual({
       kind: "waiting",
@@ -812,11 +558,7 @@ describe("where a run stands, in one fold every reader shares", () => {
         [
           event(60, "campaign.word", { word: "pause", after: "examined", base: 0, why: "runs pause" }),
           event(55, "exam.finished", { session: "e-1" }),
-          event(55, "campaign.waited", {
-            for: "provider",
-            exam: "e-1",
-            until: new Date(NOW + 120 * MINUTE).toISOString(),
-          }),
+          provider(55, 120, { exam: "e-1" }),
         ],
         writing,
         NOW,
@@ -866,11 +608,7 @@ describe("where a run stands, in one fold every reader shares", () => {
 
     const examLoadEvents: LogEvent[] = [
       event(20, "exam.finished", { session: "e-1" }),
-      event(15, "campaign.waited", {
-        for: "provider",
-        exam: "e-1",
-        until: new Date(NOW + 90 * MINUTE).toISOString(),
-      }),
+      provider(15, 90, { exam: "e-1" }),
       event(10, "campaign.waited", { load: 9.2, cores: 8, ms: 5000 }),
     ];
     expect(stateOf(examLoadEvents, writing, NOW)).toEqual({
@@ -973,16 +711,9 @@ describe("where a run stands, in one fold every reader shares", () => {
 
     const serialThenLoadAndExam: LogEvent[] = [
       event(30, "build.started", { session: "b-1" }),
-      event(25, "campaign.waited", {
-        for: "provider",
-        until: new Date(NOW + 90 * MINUTE).toISOString(),
-      }),
+      provider(25, 90),
       event(20, "campaign.waited", { load: 9.2, cores: 8, ms: 5000 }),
-      event(15, "campaign.waited", {
-        for: "provider",
-        exam: "e-1",
-        until: new Date(NOW + 5 * MINUTE).toISOString(),
-      }),
+      provider(15, 5, { exam: "e-1" }),
     ];
     expect(stateOf(serialThenLoadAndExam, writing, NOW)).toEqual({
       kind: "waiting",

@@ -9,6 +9,7 @@ import { keeperOf, nextLogin, roomFor, type Turn, turnOf } from "../tools/runs/k
 import { stateOf } from "../tools/runs/receipt.ts";
 import { billsLogin, fiveHourWith, type Reading } from "../tools/runs/logins.ts";
 import { WAIT_HOURS } from "../tools/runs/manage.ts";
+import { standingWaits } from "../tools/runs/wait-fold.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 
 const NOW = Date.parse("2026-10-15T12:00:00.000Z");
@@ -26,10 +27,47 @@ const event = (kind: EventKind, data: JsonObject): LogEvent => ({
   kind,
   data,
 });
-const waited = (hours: number, reason = "provider") =>
-  event("campaign.waited", { for: reason, until: new Date(NOW + hours * HOUR).toISOString() });
+const waited = (hours: number, reason = "provider", seat?: JsonObject) =>
+  event("campaign.waited", {
+    for: reason,
+    until: new Date(NOW + hours * HOUR).toISOString(),
+    ms: hours * HOUR,
+    ...(seat ?? { exam: "x-1" }),
+  });
 
 describe("the turn a keeper takes", () => {
+  it("reports a wait until the seat that waits goes on, whatever the others do", () => {
+    const owners: JsonObject[] = [
+      { solve: "g-a-1" },
+      { referee: "r-1" },
+      { exam: "x-1" },
+      { build: "b-1" },
+      {},
+    ];
+    const waits = owners.map((seat, i) => waited(i + 1, "provider", seat));
+    const after = (next: LogEvent) =>
+      standingWaits([...waits, next]).map(({ wait }) => (wait.until - NOW) / HOUR);
+    for (const [next, left] of [
+      [event("campaign.word", { word: "tasks" }), [1, 2, 3, 4, 5]],
+      [event("exam.call", { session: "x-1" }), [1, 2, 3, 4, 5]],
+      [event("exam.turn", { session: "x-1", stopReason: "error" }), [1, 2, 3, 4, 5]],
+      [event("campaign.waited", { task: "t-1", ms: HOUR }), [1, 2, 3, 4, 5]],
+      [event("solve.turn", { solve: "g-a-1" }), [1, 2, 3, 4]],
+      [event("solve.started", { solve: "g-b-2" }), [1, 2, 3, 4]],
+      [event("solve.started", { solve: "g-a-2" }), [2, 3, 4]],
+      [event("referee.turn", { reader: "r-2" }), [1, 2, 3, 4]],
+      [event("referee.turn", { reader: "r-1" }), [1, 3, 4]],
+      [event("exam.started", { session: "x-2" }), [1, 2, 4]],
+      [event("draft.started", { session: "d-2" }), [1, 2, 4]],
+      [event("build.turn", { session: "b-1" }), [1, 2, 3]],
+      [event("comparison.reported", { comparison: "g" }), [3, 4]],
+      [event("build.finished", { session: "b-1" }), [3]],
+      [event(ENDED, { ending: "budget" }), []],
+    ] as const) {
+      expect([next.kind, after(next)]).toEqual([next.kind, [...left]]);
+    }
+  });
+
   it("moves only a live provider wait past its bound and continues only interrupted runs", () => {
     const turn = (events: readonly LogEvent[], writing: boolean, launched = 0) =>
       turnOf(stateOf(events, { writing, kept: false }, NOW, launched), NOW, HOUR);
@@ -37,7 +75,11 @@ describe("the turn a keeper takes", () => {
       [[waited(2)], "open", "move"],
       [[waited(1)], "open", "watch"],
       [[waited(5, "load")], "open", "watch"],
-      [[waited(5), event("build.started", { session: "b-1" })], "open", "watch"],
+      [
+        [waited(5, "provider", { build: "b-1" }), event("build.started", { session: "b-1" })],
+        "open",
+        "watch",
+      ],
       [
         [waited(2), event("exam.call", { session: "x-1" }), event("exam.turn", { stopReason: "error" })],
         "open",
@@ -293,9 +335,7 @@ describe("a keeper's looks, scripted", () => {
 
     let clockNow = NOW;
     const clockExpired = scripted();
-    clockExpired.state.events = [
-      event("campaign.waited", { for: "provider", until: new Date(NOW + WAIT_MS + 1).toISOString() }),
-    ];
+    clockExpired.state.events = [waited((WAIT_MS + 1) / HOUR)];
     const clockLook = keeperOf("sample", async () => clockExpired.state.pool, WAIT_MS, {
       ...baseHands(clockExpired.state),
       stands: (events, now) => stateOf(events, { writing: true, kept: false }, now),
@@ -404,7 +444,7 @@ describe("a keeper's looks, scripted", () => {
       {
         at: "2026-12-12T23:10:00Z",
         kind: "campaign.waited",
-        data: { for: "provider", solve: "s-1", until: "2026-12-13T04:00:00Z" },
+        data: { for: "provider", solve: "s-1", until: "2026-12-13T04:00:00Z", ms: 4 * HOUR + 50 * MINUTE },
       },
     ];
     const drainingState = stateOf(drainingPause.state.events, { writing: true, kept: true }, NOW);
@@ -641,7 +681,12 @@ describe("a keeper's looks, scripted", () => {
       {
         at: new Date(NOW - 5 * HOUR + 5 * 60_000).toISOString(),
         kind: "campaign.waited" as const,
-        data: { for: "provider", until: new Date(NOW + 2 * HOUR).toISOString() },
+        data: {
+          for: "provider",
+          until: new Date(NOW + 2 * HOUR).toISOString(),
+          ms: 7 * HOUR - 5 * MINUTE,
+          exam: "x-1",
+        },
       },
     ];
     let alive = true;
@@ -712,7 +757,7 @@ describe("a keeper's looks, scripted", () => {
     expect(said.join("\n")).not.toContain("kept no longer");
   });
 
-  it("keeps watching without rotating Claude logins when only a non-Claude seat is waiting", async () => {
+  it("keeps watching without rotating Claude logins when only a non-Claude or unnamed seat is waiting", async () => {
     const mixedOpening = event("campaign.opened", {
       seats: {
         builder: { model: OPUS, effort: "high" },
@@ -731,11 +776,7 @@ describe("a keeper's looks, scripted", () => {
         solve: "s-a-1",
         ending: { outcome: "non-result", kind: "provider" },
       }),
-      event("campaign.waited", {
-        for: "provider",
-        solve: "s-a-1",
-        until: new Date(NOW + 2 * HOUR).toISOString(),
-      }),
+      waited(2, "provider", { solve: "s-a-1" }),
       event("solve.turn", { solve: "s-b-1", turn: 1, stopReason: "stop" }),
       event("solve.finished", { solve: "s-b-1" }),
     ];
@@ -744,36 +785,10 @@ describe("a keeper's looks, scripted", () => {
     expect(solverWaitOnly.state.said).toEqual([]);
     solverWaitOnly.state.events = [
       ...solverWaitOnly.state.events,
-      event("campaign.waited", {
-        for: "provider",
-        referee: "r-1",
-        until: new Date(NOW + 90 * MINUTE).toISOString(),
-      }),
+      waited(1.5, "provider", { referee: "r-1" }),
     ];
     expect(await solverWaitOnly.look(NOW)).toBe(false);
     expect(solverWaitOnly.state.acted).toEqual(["stop", "start 3"]);
-
-    const nonClaudeBuilderCrash = scripted([
-      "--builder=openai-codex/gpt-6.2-sol",
-      `--examiner=${OPUS}`,
-      `--reviewer=${OPUS}`,
-      `--solver=${OPUS}`,
-    ]);
-    nonClaudeBuilderCrash.state.events = [
-      event("campaign.opened", {
-        seats: {
-          builder: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
-          examiner: { model: OPUS, effort: "high" },
-          reviewer: { model: OPUS, effort: "medium" },
-        },
-        solver: { model: OPUS, effort: "medium" },
-      }),
-      event("build.started", { session: "b-1" }),
-      event("build.finished", { session: "b-1", ended: "crashed", crash: "rate limit" }),
-      event("campaign.waited", { for: "provider", until: new Date(NOW + 2 * HOUR).toISOString() }),
-    ];
-    expect(await nonClaudeBuilderCrash.look(NOW)).toBe(false);
-    expect(nonClaudeBuilderCrash.state.acted).toEqual([]);
 
     const nonClaudeDraftWait = scripted([
       `--builder=${OPUS}`,
@@ -791,10 +806,16 @@ describe("a keeper's looks, scripted", () => {
         solver: { model: OPUS, effort: "medium" },
       }),
       event("draft.started", { session: "d-1" }),
-      event("campaign.waited", { for: "provider", until: new Date(NOW + 2 * HOUR).toISOString() }),
+      event("draft.finished", { session: "d-1", ended: "crashed", crash: "rate limit" }),
+      waited(2, "provider", { exam: "d-1" }),
     ];
     expect(await nonClaudeDraftWait.look(NOW)).toBe(false);
     expect(nonClaudeDraftWait.state.acted).toEqual([]);
+
+    const unnamed = scripted([`--builder=${OPUS}`, `--solver=${OPUS}`]);
+    unnamed.state.events = [waited(2, "provider", {})];
+    expect(await unnamed.look(NOW)).toBe(false);
+    expect(unnamed.state.acted).toEqual([]);
 
     const netAndClaudeProvider = scripted([`--builder=${OPUS}`, `--solver=${OPUS}`]);
     netAndClaudeProvider.state.events = [
@@ -807,16 +828,8 @@ describe("a keeper's looks, scripted", () => {
         solver: { model: OPUS, effort: "medium" },
       }),
       event("comparison.started", { comparison: "g-1" }),
-      event("campaign.waited", {
-        for: "network",
-        solve: "s-a-1",
-        until: new Date(NOW + 3 * HOUR).toISOString(),
-      }),
-      event("campaign.waited", {
-        for: "provider",
-        solve: "s-b-1",
-        until: new Date(NOW + 2 * HOUR).toISOString(),
-      }),
+      waited(3, "network", { solve: "s-a-1" }),
+      waited(2, "provider", { solve: "s-b-1" }),
     ];
     expect(await netAndClaudeProvider.look(NOW)).toBe(false);
     expect(netAndClaudeProvider.state.acted).toEqual(["stop", "start 3"]);

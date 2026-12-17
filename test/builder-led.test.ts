@@ -1360,7 +1360,8 @@ describe.concurrent("a campaign's endings", () => {
     });
     expect(ending).toMatchObject({ ending: "finished" });
     expect(slept).toHaveLength(1);
-    expect(of(name, "campaign.waited")).toMatchObject([{ for: "provider" }]);
+    const [started] = of(name, "build.started");
+    expect(of(name, "campaign.waited")).toMatchObject([{ for: "provider", build: started?.session }]);
     expect(of(name, "build.started")).toHaveLength(1);
     expect(said(name, "bash")).toHaveLength(1);
     expect(transcript).toContain("A live Builder change.");

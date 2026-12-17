@@ -458,6 +458,9 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     const name = `${STEM}-beside`;
     const log = join(REPO, ".ana", "d2", name, LOG_FILE);
     const practised = Promise.withResolvers<void>();
+    const hint = "Check that joins preserve the intended unit of analysis.";
+    let received = "";
+    let replyRejected = false;
     const seats: Seats = {
       seated: builderScript(winning(), [
         [
@@ -477,7 +480,21 @@ describe.concurrent("live Builder and Examiner coordination", () => {
             return ["bash", { command: 'cat "$HOME/fixtures/links/kept.json"' }];
           },
         },
-        ["finish", { note: "Done." }],
+        {
+          wait: async (context) => {
+            received = capturedJsonStringify(context.messages);
+            return ["send_hint", { hint: "Builder reply" }];
+          },
+        },
+        {
+          wait: async (context) => {
+            replyRejected = context.messages.some(
+              (message) =>
+                message.role === "toolResult" && message.toolName === "send_hint" && message.isError,
+            );
+            return ["finish", { note: "Done." }];
+          },
+        },
       ]),
       examine: (request) =>
         examine({
@@ -486,10 +503,11 @@ describe.concurrent("live Builder and Examiner coordination", () => {
             {
               wait: async () => {
                 await practised.promise;
-                return proposing(2);
+                return ["send_hint", { hint }];
               },
             },
-            FINISH_IDLE,
+            proposing(2),
+            ["finish", { note: "Examiner private note" }],
           ]),
         }),
     };
@@ -503,6 +521,11 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(at(EXAM_STARTED)).toBeLessThan(at(`${CALLED}:practice`));
     expect(at(`${CALLED}:practice`)).toBeLessThan(at(EXAMINED));
     expect(at(EXAMINED)).toBeLessThan(at(FINISHED));
+    expect(received.split(hint)).toHaveLength(2);
+    expect(replyRejected).toBe(true);
+    expect(received).not.toContain("Examiner private note");
+    expect(of(name, "exam.call").filter(({ tool }) => tool === "send_hint")).toHaveLength(1);
+    expect(said(name, "steer")).toContain(`Examiner hint (optional):\n${hint}`);
     const finishes = of(name, CALLED).filter(({ tool }) => tool === "finish");
     expect(finishes.slice(0, 2).map(({ isError }) => isError)).toEqual([true, false]);
     expect(finishes[0]?.text).toContain("unmeasured");

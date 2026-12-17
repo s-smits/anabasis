@@ -38,6 +38,7 @@ interface SessionBase {
   readonly externalWebSearch?: boolean | undefined;
   readonly kill?: AbortSignal;
   readonly opened?: () => void;
+  readonly sendHint?: (hint: string) => Promise<void>;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
   readonly resumeWith?: string | undefined;
 }
@@ -105,6 +106,19 @@ function guardAsk(each: AgentTool, stopped: () => string | null, onDone?: () => 
       return out;
     },
   };
+}
+
+function hintTool(current: () => SessionBase): AgentTool {
+  return tool({
+    name: "send_hint",
+    description:
+      "Send the Harness Builder a one-way hint when you see a recurring problem a reusable tool or method could solve. Explain the risk and how to recognise it on unfamiliar inputs. Keep task details, answers, scores, private checks and judging criteria out. The Builder cannot reply.",
+    parameters: Type.Object({ hint: Type.String({ pattern: "\\S" }) }),
+    execute: async ({ hint }) => {
+      await current().sendHint?.(hint.trim());
+      return text("Hint submitted.");
+    },
+  });
 }
 
 function finishTool(
@@ -273,8 +287,9 @@ async function examining(
     const onDone = () => {
       if (mode.done() === "supplied") queueRest("supplied");
     };
+    const hints = mode.kind === "exam" && request.sendHint !== undefined ? [hintTool(() => current)] : [];
     const tools = [
-      ...[...mode.tools, ...shell, ...searchTools].map((each) =>
+      ...[...mode.tools, ...shell, ...searchTools, ...hints].map((each) =>
         guardAsk(endingWith(each, used), stopReason, onDone),
       ),
       guardAsk(finishTool(mode, finish, queueRest), stopReason),

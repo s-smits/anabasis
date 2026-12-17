@@ -295,6 +295,7 @@ async function makeBench(request: BuildRequest, parent: string, began: number, h
   const reference = { dir: request.reference, harness: await openHarness(request.reference) };
   const clock = sessionClock(began, request.limits.wallSeconds);
   const [halt, end] = [new AbortController(), new AbortController()];
+  const early: string[] = [];
   const bench: Bench = {
     request,
     modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
@@ -317,12 +318,14 @@ async function makeBench(request: BuildRequest, parent: string, began: number, h
       ...(request.kill === undefined ? [] : [request.kill]),
     ]),
     practising: Promise.resolve(),
-    steer: async () => undefined,
+    steer: async (content) => {
+      early.push(content);
+    },
     fatal: null,
     note: null,
     within: clock.within,
   };
-  return { bench, clock, end };
+  return { bench, clock, end, early };
 }
 
 export async function session(
@@ -529,7 +532,7 @@ export async function building(request: BuildRequest) {
 }
 
 async function converse(
-  { bench, clock, end }: Awaited<ReturnType<typeof makeBench>>,
+  { bench, clock, end, early }: Awaited<ReturnType<typeof makeBench>>,
   host: string,
   persistence: AgentSpec["persistence"],
   sandboxed: (bench: Bench) => AgentTool[],
@@ -606,6 +609,7 @@ async function converse(
     toolCliStaging: bench.staged,
     trace: { log, of: "build" },
     before: halted,
+    afterTools: async () => (early.length === 0 ? null : early.splice(0).join("\n\n")),
     waitForProvider: campaign?.waitForProvider,
     turns,
     most: limits.turns - offset,
@@ -616,9 +620,11 @@ async function converse(
       const harness = await harnessNow(bench);
       const practice =
         isString(harness) && hasPractice(bench, read(log, TRACE_KINDS), harness) ? "counted" : "uncounted";
-      return [continuation(await used(), limits, harness, bench.modePrompts, practice), hook]
-        .filter((part) => part !== "")
-        .join("\n\n");
+      return joinSections(
+        continuation(await used(), limits, harness, bench.modePrompts, practice),
+        hook,
+        ...early.splice(0),
+      );
     },
     onTurn: () => {
       footerSent = false;

@@ -188,7 +188,15 @@ function launchBackgroundExamPass(
     examiner: run.examiner,
     tasks: run.tasks,
     requireWitness: context.seats.examine === undefined,
-    session: (request, wall) => examiner.session({ ...request, opened: resolve }, wall),
+    session: (request, wall) =>
+      examiner.session(
+        {
+          ...request,
+          opened: resolve,
+          sendHint: (hint) => bench.steer(`Examiner hint (optional):\n${hint}`),
+        },
+        wall,
+      ),
     kill,
   }).then(() => refreshCampaign(context, bench));
   return { session, run, work, onRecord };

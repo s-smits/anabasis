@@ -47,7 +47,9 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 
 ### Two sides and the isolation boundary
 
-Examiner sees reference outcomes and winning harnesses. Exactly five items cross to the build side: (1) public rules, scope, conventions, answer format, and objective metadata (never `judge` criteria); (2) practice specs; (3) practice outcomes, failure kinds, trajectories, `read_trace` extracts, coarse band vs author, and paired sign vs reference (no raw values); (4) aggregate tallies/readings (no task names); (5) host limits, budget, and task counts. Nothing else crosses: no held-out text/trajectory, check source, `judge` criteria, hidden values, refusing checks, verifier `details`, Auditor rationale, or outside advice (Rule 3).
+The Examiner sees per-task reference outcomes. The Builder sees the public contract and released practice specs. Practice feedback includes outcomes, failure kinds, traces, coarse objective bands and paired signs, never raw values. Held-out feedback is aggregate only. The host also supplies limits, budget and task counts.
+
+The task-writing Examiner may also send free-form advice to the active Builder through `send_hint`. This is a one-way exception to Rule 3. Suggest transferable methods or tooling. Omit held-out details, answers, scores, private checks, Judge criteria and Auditor reasoning. Pi Durable queues the hint after the current tool round in the same Builder conversation. The host does not redact the text, so advice can reflect private knowledge. Check the recorded hints before attributing a gain to independent discovery. The Builder cannot reply. No hint goes directly to the Solver.
 
 ## 2. The stance: code owns the conditions, models own the content
 
@@ -60,8 +62,8 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 ## 3. The agents
 
 `design-and-seats` (`seats.md`, `operator-and-harness.md`) owns seat tools and home layouts:
-- **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, writes/retires tasks; never sees Builder or targets.
-- **Builder** (`src/builder/`): edits `harness/`, runs practice, inspects traces, freezes candidates; sees only §1's five items, `MEMORY.md`, and `kept/`.
+- **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, writes/retires tasks and can send hints while the Builder works.
+- **Builder** (`src/builder/`): edits `harness/`, runs practice, inspects traces, freezes candidates; sees only §1's inputs, `MEMORY.md`, and `kept/`.
 - **Solver** (`src/solver/`): native tools declared in `agent/tools-spec.json` and implemented in `.toolchain/bin/`, selected coding tools (`read`, `bash`, `edit`, `write`), `submit` (plain-workspace `INSTRUCTION.md` + optional `before_submit`, or legacy `answer_format`), bounded by OS wall and `$ANA_SOLVE_CPUS`.
 - **Verifier** (`src/kernel/verify.ts`, `src/kernel/check-child.ts`): offline Bun TS / Python checks and code objectives; `{ pass, detail }` stays exam-side (`accept.ts`, Auditor, Examiner `try_answer`).
 - **Auditor** (`src/audit/`): rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with probes; casts swapped `referee.pair` on pure-judge and code-tied mixed rubrics (exam side only).
@@ -92,7 +94,7 @@ Pre-registered comparisons solve both arms afresh on post-promotion epoch tasks 
 
 1. **Only held-out comparisons decide**—never practice, prose, reviews, or tests.
 2. **Only Examiner authors the exam; nobody coaches it.** Never patch domain rules, checks, tasks, packs, kept harnesses, or logs; fix cross-domain defects.
-3. **Nothing crosses the wall except §1's five items.** Perturbing hidden values, checks, `judge` criteria, or held-out winners leaves Builder and solver messages byte-identical except budget (wording stays editable; note wall tests on seat PRs).
+3. **Only §1's inputs cross the wall.** With the same explicit hints and budget, perturbing hidden values, checks, `judge` criteria or held-out winners must leave Builder and Solver messages byte-identical. Keep other Examiner messages private and test both directions of the boundary on seat PRs.
 4. **Pre-register terms before solving; never alter post hoc.** Examiner writes/retires tasks only between comparisons.
 5. **Solve both arms afresh under identical conditions** (no cached comparison solves).
 6. **Single rollouts are weak evidence**; label any single solve shown to an agent.

@@ -67,7 +67,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "Call `compare` when ready. Continue refining the harness in this conversation. The host manages tasks, practice releases and promotions.",
+      "The Examiner may send one-way hints. Treat them as hypotheses to test in practice. You cannot reply. Call `compare` when ready. Continue refining the harness in this conversation. The host manages tasks, practice releases and promotions.",
     frozen: "frozen",
     finish:
       "End this conversation and freeze harness/ without comparing. Note what changed, what is unmeasured and next steps. Call finish again to acknowledge any notice.",

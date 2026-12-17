@@ -488,6 +488,10 @@ describe.concurrent("the Builder running its campaign", () => {
         },
         campaign: (bench) => ({
           hook: () => guidance,
+          start: async () => {
+            await bench.steer("Early Examiner hint");
+            return "";
+          },
           tools: [
             tool({
               name: "examine",
@@ -515,6 +519,7 @@ describe.concurrent("the Builder running its campaign", () => {
     expect(built.ended).toBe("finished");
     expect(s.ran).toHaveLength(1);
     expect(s.sent[0]).toContain("Advice: examine");
+    expect(s.sent[1]?.split("Early Examiner hint")).toHaveLength(2);
     expect(s.sent[2]).toContain("Examiner returned; practice was refreshed.");
     expect(s.sent[2]).toContain(GUIDE.trim());
     expect(s.sent[2]).not.toContain("Advice: compare");

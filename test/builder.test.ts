@@ -2501,7 +2501,93 @@ describe.concurrent("what a practice solve used", () => {
   });
 });
 
+async function withSetup<T>(
+  s: Awaited<ReturnType<typeof setup>>,
+  script: string,
+  run: (cache: string) => Promise<T>,
+): Promise<T> {
+  const path = join(s.parent, ".toolchain", "setup");
+  writeFileSync(path, `#!/bin/sh\nset -e\n${script}\n`);
+  chmodSync(path, 0o755);
+  const cache = join(s.scratch, "toolchain-cache");
+  const before = Bun.env.ANA_TOOLCHAIN_CACHE;
+  Bun.env.ANA_TOOLCHAIN_CACHE = cache;
+  try {
+    return await run(cache);
+  } finally {
+    if (before === undefined) delete Bun.env.ANA_TOOLCHAIN_CACHE;
+    else Bun.env.ANA_TOOLCHAIN_CACHE = before;
+  }
+}
+
 describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command wall", () => {
+  it("records the deadline, or leaves a durable session open on a kill, when either ends the final toolchain build", async () => {
+    const script = 'touch "$ANA_TOOLCHAIN_BUILD/started"\nsleep 60';
+    const late = await setup([edit], [], true);
+    const limits = { ...LIMITS, turns: 1 };
+    await withSetup(late, script, async () => {
+      const built = await session(
+        { ...late.request, limits: { ...limits, wallSeconds: 4 } },
+        late,
+        late.walled,
+      );
+      expect(built).toMatchObject({ ended: "wall", changed: false });
+      expect(late.of(BUILD_FINISHED)).toMatchObject([{ ended: "wall", turns: 1 }]);
+    });
+    for (const turns of [1, LIMITS.turns]) {
+      const cut = await setup([edit, finish, finish], [], true);
+      await withSetup(cut, script, async (cache) => {
+        const stop = new AbortController();
+        const request = { ...cut.request, limits: { ...LIMITS, turns } };
+        const dirs = { ...cut, store: join(cut.scratch, "pi") };
+        const running = session({ ...request, kill: stop.signal }, dirs, cut.walled);
+        const started = () =>
+          existsSync(cache) &&
+          readdirSync(cache, { recursive: true }).some((name) => String(name).endsWith("/started"));
+        for (let i = 0; i < 400 && !started(); i += 1) await Bun.sleep(25);
+        expect(started()).toBe(true);
+        stop.abort();
+        expect(await running).toMatchObject({ ended: "killed", harness: null, changed: false });
+        expect(cut.of(BUILD_FINISHED)).toEqual([]);
+        writeFileSync(join(cut.home, "harness", ".toolchain", "setup"), "#!/bin/sh\n");
+        expect(await session({ ...request, limits: LIMITS }, dirs, cut.walled)).toMatchObject({
+          ended: "finished",
+          changed: true,
+        });
+        expect(cut.of(BUILD_FINISHED)).toHaveLength(1);
+      });
+    }
+  }, 60_000);
+
+  it("starts a native tool on {} and a built helper of the same name on --help", async () => {
+    const s = await setup([call("check_harness", {}), finish], [], true);
+    const tree = join(s.parent, ".toolchain");
+    writeFileSync(
+      join(tree, "bin", "engine"),
+      '#!/bin/sh\n[ "$1" = "{}" ] || exit 127\nexec "$ANA_TOOLCHAIN_BUILD/bin/engine" --help\n',
+    );
+    chmodSync(join(tree, "bin", "engine"), 0o755);
+    writeFileSync(
+      join(s.parent, "agent", "tools-spec.json"),
+      JSON.stringify({
+        presets: ["bash"],
+        tools: [{ name: "engine", description: "Run it.", parameters: {} }],
+      }),
+    );
+    const helper = String.raw`printf '#!/bin/sh\n[ "$1" = --help ] || exit 127\n' > "$ANA_TOOLCHAIN_BUILD/bin/engine"`;
+    await withSetup(
+      s,
+      `mkdir -p "$ANA_TOOLCHAIN_BUILD/bin"\n${helper}\nchmod +x "$ANA_TOOLCHAIN_BUILD/bin/engine"`,
+      async () => {
+        await build({ ...s.request, id: `b-built-${s.scratch.slice(-6)}` });
+      },
+    );
+    const checked = s.of(BUILD_CALL)[0]?.text;
+    expect(checked).toContain("The harness opens.");
+    expect(checked).toContain("engine");
+    expect(checked).not.toContain("Startup check");
+  }, 60_000);
+
   it("writes its harness through the wall, checks it, and cannot read the repository", async () => {
     let canary = "";
     const s = await setup(

@@ -595,6 +595,28 @@ export function splitMirroredAA(
   );
 }
 
+export function pinComparisonBuilds<
+  T extends {
+    readonly started: number;
+    readonly under: { readonly harness: string; readonly solverTools?: string | undefined };
+  },
+>(solves: readonly T[]): T[] {
+  const ordered = solves.toSorted((a, b) => a.started - b.started);
+  const pinned = new Map<string, string>();
+  const kept: T[] = [];
+  for (const solve of ordered) {
+    const tools = solve.under.solverTools ?? solve.under.harness;
+    const first = pinned.get(solve.under.harness);
+    if (first === undefined) {
+      pinned.set(solve.under.harness, tools);
+      kept.push(solve);
+    } else if (tools === first) {
+      kept.push(solve);
+    }
+  }
+  return kept;
+}
+
 function collectPairs(
   events: readonly LogEvent[],
   versions: readonly string[],
@@ -605,9 +627,11 @@ function collectPairs(
   const { states, held } = taskSets(events, upTo);
   const heldOut = new Set(held);
   const ownSolves = countedSolves(events, upTo, comparison).filter((solve) => passed(solve) !== null);
-  const counted = ended(ranUnder(events, ownSolves, upTo))
-    .filter((solve) => solve.under.side === "test" && settingId(solve.under) === setting)
-    .toSorted((a, b) => a.started - b.started);
+  const counted = pinComparisonBuilds(
+    ended(ranUnder(events, ownSolves, upTo)).filter(
+      (solve) => solve.under.side === "test" && settingId(solve.under) === setting,
+    ),
+  );
   const byKey = Map.groupBy(counted, ({ under }) => `${under.task}\u0000${under.harness}`);
   const measures = new Map(
     objective === undefined

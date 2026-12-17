@@ -118,6 +118,7 @@ Use distinct names of up to 64 letters, digits, underscores or hyphens, starting
 
 - \`agent/BUILT_AGENTS.md\` is an optional operating guide. Include only domain decisions the solver might otherwise miss. Tool descriptions already appear with their parameters. Leave out tool catalogues and routine setup steps.
 - Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
+- Compile native dependencies with an executable \`.toolchain/setup\`. Write its outputs to \`$ANA_TOOLCHAIN_BUILD\`. They are cached per machine and read-only in solves, with \`$ANA_TOOLCHAIN_BUILD/bin\` on PATH. Keep \`.toolchain/\` itself free of compiled binaries. Your own shell has no build directory, so test programs that need it with \`check_harness\` and practice.
 - Place reference notes in \`.toolchain/docs/\`. The solver can read them on demand via \`$ANA_HARNESS_DOCS\`.
 - An executable \`.toolchain/hooks/before_submit\` can check deliverables before submission (30 s, up to two nudges). Find outputs without assuming flat \`./\` layout. On failure, print a concise correction and exit nonzero.
 

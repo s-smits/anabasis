@@ -67,6 +67,8 @@ interface CommandDirectories {
   temp: string;
   toolTree?: string | null;
   overlay?: ToolOverlay;
+  toolBuild?: string | null;
+  toolBuildWrite?: string | null;
 }
 
 export function toolTreeSearchDirs(toolTree: string): string[] {
@@ -105,27 +107,36 @@ export function toolTreeEnv(toolTree: string | null, source?: string): string | 
     : undefined;
 }
 
+export function toolchainSearchDirs(toolTree: string | null, toolBuild: string | null = null): string[] {
+  const own = toolTree === null ? [] : toolTreeSearchDirs(toolTree);
+  const built = toolBuild === null ? [] : toolTreeSearchDirs(toolBuild);
+  return [...new Set([...own, ...built])];
+}
+
 function commandSearchPath(
   toolTree: string | null,
+  toolBuild: string | null = null,
   source?: string,
   executable: string = capturedExecPath,
   fallback: readonly string[] = toolchainPathDirs(),
 ): string {
   const own =
-    toolTree === null
-      ? []
-      : toolTreeSearchDirs(source ?? toolTree).map((path) =>
-          source === undefined ? path : join(toolTree, relative(source, path)),
-        );
-  if (source !== undefined && toolTree !== null) own.unshift(join(toolTree, "bin"));
+    source === undefined || toolTree === null
+      ? toolchainSearchDirs(toolTree, toolBuild)
+      : [
+          join(toolTree, "bin"),
+          ...toolTreeSearchDirs(source).map((path) => join(toolTree, relative(source, path))),
+          ...toolchainSearchDirs(null, toolBuild),
+        ];
   return [...new Set([...own, dirname(realpathSync.native(executable)), ...fallback])].join(":");
 }
 
 export const toolCliDir = (staged: string): string => join(staged, "tool-cli");
 
 function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolationEnvironment {
+  const buildDir = dirs.toolBuildWrite ?? dirs.toolBuild ?? undefined;
   const cli = toolCliDir(dirs.staged);
-  const path = commandSearchPath(dirs.toolTree ?? null, dirs.overlay?.lower);
+  const path = commandSearchPath(dirs.toolTree ?? null, dirs.toolBuild ?? null, dirs.overlay?.lower);
   return {
     ...hostToolchainEnv(),
     PATH: existsSync(cli) ? `${cli}:${path}` : path,
@@ -151,6 +162,7 @@ function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolation
     RAYON_NUM_THREADS: "1",
     ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / 4))),
     ...keyIfDefined("ANA_TOOLCHAIN", dirs.toolTree ?? undefined),
+    ...keyIfDefined("ANA_TOOLCHAIN_BUILD", buildDir),
     ...keyIfDefined(
       "ANA_HARNESS_DOCS",
       dirs.toolTree === null || dirs.toolTree === undefined ? undefined : join(dirs.toolTree, "docs"),
@@ -241,11 +253,19 @@ export function commandIsolationPolicy(
   base: SolveIsolationPolicy,
   dirs: CommandDirectories,
 ): CommandIsolationPolicy {
+  const writeRoots =
+    dirs.toolBuildWrite === undefined || dirs.toolBuildWrite === null
+      ? [dirs.home, dirs.temp]
+      : [dirs.home, dirs.temp, dirs.toolBuildWrite];
+  const roStaged =
+    dirs.toolBuild === undefined || dirs.toolBuild === null || dirs.toolBuild === dirs.toolBuildWrite
+      ? [dirs.staged]
+      : [dirs.staged, dirs.toolBuild];
   const shared = {
     mechanismPath: base.mechanismPath,
     network: base.network,
-    scratchRoots: canonicalRoots([dirs.home, dirs.temp]),
-    stagedRoots: canonicalRoots([dirs.staged]),
+    scratchRoots: canonicalRoots(writeRoots),
+    stagedRoots: canonicalRoots(roStaged),
     environment: commandIsolationEnvironment(dirs),
   };
   if (base.mechanismId !== LINUX_BWRAP_ID) {

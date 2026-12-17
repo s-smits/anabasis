@@ -26,6 +26,7 @@ export interface ConditionLock {
   readonly maxUsd?: number | undefined;
   readonly peer?: string | undefined;
   readonly exportDigest?: string | undefined;
+  readonly buildDigest?: string | undefined;
   readonly tree?: string | undefined;
   readonly judgeHash?: string | undefined;
   readonly rubrics?: Readonly<Record<string, string>> | undefined;
@@ -65,6 +66,7 @@ const LOCK_EQUALITY_FIELDS: readonly (keyof ConditionLock)[] = [
   "judgeEffort",
   "cap",
   "exportDigest",
+  "buildDigest",
   "tree",
   "judgeHash",
 ];
@@ -222,6 +224,7 @@ export function readConditionLock(store: string, arm: string): LockState {
       maxUsd: n("maxUsd"),
       peer: s("peer"),
       exportDigest: s("exportDigest"),
+      buildDigest: s("buildDigest"),
       tree: s("tree"),
       judgeHash: s("judgeHash"),
       rubrics,

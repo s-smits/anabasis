@@ -13,8 +13,8 @@ import {
 import { type AuditorConfig, auditRejection } from "#src/audit/auditor.ts";
 import { judgePair, type PairRequest } from "#src/audit/judge.ts";
 import { practised, type Practised } from "#src/builder/session.ts";
-import { writeProgramsControl } from "#src/builder/store.ts";
-import { STARTED } from "#src/campaign/comparison.ts";
+import { resolveSolverTools, writeProgramsControl } from "#src/builder/store.ts";
+import { comparisonToolsPinner, STARTED } from "#src/campaign/comparison.ts";
 import { DIGEST, namesOf } from "#src/campaign/names.ts";
 import { type Opening, openingOf } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
@@ -291,11 +291,16 @@ export function recordedUnder(given: {
     ...(externalWebSearch === true && usesExternalWebSearch(by.model.provider) ? { externalWebSearch } : {}),
   });
   return {
-    conditionOf: (task: TaskPackage, harness: Kept, by: Solver): Condition => ({
+    conditionOf: (
+      task: TaskPackage,
+      harness: Kept,
+      by: Solver,
+      solverTools: string = harness.digest,
+    ): Condition => ({
       ...settingOf(by),
       harness: harness.digest,
       task: taskVersion(task),
-      solverTools: harness.digest,
+      solverTools,
     }),
     setting: (by: Solver) => settingId(settingOf(by)),
   };
@@ -317,6 +322,56 @@ function testSolverOf(args: CampaignArgs, events: readonly LogEvent[]) {
   }
   // SAFETY: an effort the opening recorded from a command's `--solver-effort`.
   return { model: modelNamed(named.model), effort: named.effort as ThinkingLevel };
+}
+
+function makeSolveOnce(given: {
+  readonly name: string;
+  readonly written: string;
+  readonly trees: readonly string[];
+  readonly contract: Contract;
+  readonly resources: ReturnType<typeof sweepResources>;
+  readonly limits: Limits;
+  readonly verify: ReturnType<typeof openVerifier>;
+  readonly externalWebSearch: true | undefined;
+  readonly conditionOf: ReturnType<typeof recordedUnder>["conditionOf"];
+}) {
+  let solves = 0;
+  const pinTools = comparisonToolsPinner(() => read(given.written, TRACE_KINDS));
+  return async (
+    task: TaskPackage,
+    harness: Kept,
+    by: Solver,
+    kill: AbortSignal | undefined,
+    comparison?: string,
+  ): Promise<Practised> => {
+    const { solverTools, toolBuild } = await resolveSolverTools(harness, {
+      repoRoot: REPO,
+      otherTrees: given.trees,
+      ...keyIfDefined("signal", kill),
+    });
+    if (comparison !== undefined) pinTools(comparison, harness.digest, solverTools);
+    return await practised({
+      id: `${given.name}-${Date.now().toString(36)}-${String((solves += 1))}`,
+      condition: recordCondition(given.written, given.conditionOf(task, harness, by, solverTools)),
+      task,
+      contract: given.contract,
+      harness: harness.dir,
+      resources: given.resources,
+      model: by.model,
+      effort: by.effort,
+      limits: given.limits,
+      models:
+        by.models ?? ((home, shutdown, cwd) => seatBackends(sweepOptions(home, by.window, shutdown, cwd))),
+      verify: given.verify,
+      log: given.written,
+      repoRoot: REPO,
+      ...keyIfDefined("externalWebSearch", given.externalWebSearch),
+      otherTrees: given.trees,
+      ...keyIfDefined("toolBuild", toolBuild),
+      ...keyIfDefined("kill", kill),
+      ...keyIfDefined("comparison", comparison),
+    });
+  };
 }
 
 export async function openCampaign(args: CampaignArgs) {
@@ -361,9 +416,19 @@ export async function openCampaign(args: CampaignArgs) {
         return [taskVersion(packaged), packaged];
       }),
     );
-  let solves = 0;
   const written = args.trial ?? log;
   const persistDir = join(dirname(log), CLAUDE_SESSIONS_DIR);
+  const solveOnce = makeSolveOnce({
+    name: args.name,
+    written,
+    trees,
+    contract,
+    resources,
+    limits,
+    verify,
+    externalWebSearch,
+    conditionOf,
+  });
   return {
     repo: REPO,
     trees,
@@ -382,33 +447,7 @@ export async function openCampaign(args: CampaignArgs) {
     verify,
     pack,
     packages,
-    solveOnce: (
-      task: TaskPackage,
-      harness: Kept,
-      by: Solver,
-      kill: AbortSignal | undefined,
-      comparison?: string,
-    ): Promise<Practised> =>
-      practised({
-        id: `${args.name}-${Date.now().toString(36)}-${String((solves += 1))}`,
-        condition: recordCondition(written, conditionOf(task, harness, by)),
-        task,
-        contract,
-        harness: harness.dir,
-        resources,
-        model: by.model,
-        effort: by.effort,
-        limits,
-        models:
-          by.models ?? ((home, shutdown, cwd) => seatBackends(sweepOptions(home, by.window, shutdown, cwd))),
-        verify,
-        log: written,
-        repoRoot: REPO,
-        ...keyIfDefined("externalWebSearch", externalWebSearch),
-        otherTrees: trees,
-        ...keyIfDefined("kill", kill),
-        ...keyIfDefined("comparison", comparison),
-      }),
+    solveOnce,
     conditionOf,
     setting,
     reviewers: (reader: AuditorConfig) => {

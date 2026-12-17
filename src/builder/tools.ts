@@ -571,7 +571,7 @@ export function practiceTool(bench: Bench): AgentTool {
       const queued = inFlight > 0;
       inFlight += 1;
       const prior = bench.practising;
-      const freezing = under === "reference" ? null : snapshot(bench, false);
+      const freezing = under === "reference" ? null : snapshot(bench, false, bench.kill);
       let steerOnFinish = false;
       const run = prior
         .then(async () => {

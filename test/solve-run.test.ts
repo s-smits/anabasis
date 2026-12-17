@@ -467,7 +467,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     });
     expect(readFileSync(s.request.log, "utf8")).not.toContain('"base64"');
   });
-  it("isolates four simultaneous tool edits and shares each one across files, native calls and the CLI", async () => {
+  it("isolates four simultaneous tool edits over one read-only build and shares each across files, native calls and the CLI", async () => {
     const { request } = setup([]);
     writeHarness(request.harness, {
       spec: {
@@ -476,6 +476,20 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
       },
     });
     linkLauncher(request.harness, ["inspect"]);
+    writeFileSync(
+      join(request.harness, ".toolchain/setup"),
+      `#!/bin/sh
+set -e
+mkdir "$ANA_TOOLCHAIN_BUILD/bin"
+printf '#!/bin/sh\\necho built-helper\\n' > "$ANA_TOOLCHAIN_BUILD/bin/helper"
+chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
+`,
+      { mode: 0o755 },
+    );
+    const cache = mkdtempSync(join(tmpdir(), "ana-build-cache-"));
+    scratches.push(cache);
+    const before = Bun.env.ANA_TOOLCHAIN_CACHE;
+    Bun.env.ANA_TOOLCHAIN_CACHE = cache;
     const original = join(request.harness, ".toolchain/lib/dispatch");
     const frozen = readFileSync(original, "utf8");
     const file = "$ANA_TOOLCHAIN/lib/dispatch";
@@ -487,7 +501,10 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
             fauxToolCall("edit", {
               path: file,
               edits: [
-                { oldText: "print(Path(sys.argv[0]).name, sys.argv[1])", newText: `print("${label}")` },
+                {
+                  oldText: "print(Path(sys.argv[0]).name, sys.argv[1])",
+                  newText: `import subprocess; print("${label}", subprocess.check_output(["helper"], text=True))`,
+                },
               ],
             }),
             toolUse,
@@ -495,7 +512,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
           fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
           fauxAssistantMessage(
             fauxToolCall("bash", {
-              command: `ana-tool inspect && echo 'export SOLVE_MARK=visible' > "$ANA_TOOLCHAIN/env.sh" && echo 'import os; print("shell-edit", os.environ["SOLVE_MARK"])' >> "$ANA_TOOLCHAIN/lib/dispatch"`,
+              command: `ana-tool inspect && ! touch "$ANA_TOOLCHAIN_BUILD/bin/helper" && echo 'export SOLVE_MARK=visible' > "$ANA_TOOLCHAIN/env.sh" && echo 'import os; print("shell-edit", os.environ["SOLVE_MARK"])' >> "$ANA_TOOLCHAIN/lib/dispatch"`,
             }),
             toolUse,
           ),
@@ -510,14 +527,19 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
       expect(calls.map(({ data }) => data.isError)).toEqual(Array.from({ length: 6 }, () => false));
       expect(calls[0]?.data.text).toContain("print(Path(sys.argv[0]).name");
       expect(calls[0]?.data.text).not.toContain("shell-edit");
-      expect(calls[2]?.data.text).toContain(label);
-      expect(calls[3]?.data.text).toContain(label);
+      expect(calls[2]?.data.text).toContain(`${label} built-helper`);
+      expect(calls[3]?.data.text).toContain(`${label} built-helper`);
       expect(calls[4]?.data.text).toContain("shell-edit visible");
       expect(session.sent[0]).toContain("edit tools under `$ANA_TOOLCHAIN`");
       expect(session.sent[0]).not.toMatch(/builder/iu);
     };
-    await Promise.all(["first", "second", "third", "fourth"].map(run));
-    await run("later");
+    try {
+      await Promise.all(["first", "second", "third", "fourth"].map(run));
+      await run("later");
+    } finally {
+      if (before === undefined) delete Bun.env.ANA_TOOLCHAIN_CACHE;
+      else Bun.env.ANA_TOOLCHAIN_CACHE = before;
+    }
     expect(readFileSync(original, "utf8")).toBe(frozen);
   });
 
@@ -953,7 +975,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     expect(finished().map(({ data }) => data.homeBytes)).toEqual([null]);
   }, 120_000);
 
-  it.concurrent("fails a harness that does not open once, with no rerun, and one that selects a tool no solve serves", async () => {
+  it.concurrent("fails once, with no rerun, a harness that does not open, selects a tool no solve serves, or cannot be built", async () => {
     const spec = (request: { harness: string }, text: string) => {
       writeFileSync(join(request.harness, "agent", "tools-spec.json"), text);
     };
@@ -965,6 +987,11 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     spec(selects.request, '{ "presets": ["bash", "browse"], "tools": [] }');
     expect(await solve(selects.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });
     expect(selects.finished()).toHaveLength(1);
+    const unbuilt = setup([]);
+    linkLauncher(unbuilt.request.harness, []);
+    writeFileSync(join(unbuilt.request.harness, ".toolchain/setup"), "#!/bin/sh\n", { mode: 0o644 });
+    expect(await solve(unbuilt.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });
+    expect(unbuilt.finished().map(({ data }) => isString(data.harness))).toEqual([true]);
   }, 120_000);
 
   it.concurrent("returns a faulty check's ending once, neither rerun nor stopping the run", async () => {

@@ -44,6 +44,7 @@ export interface CommandSandbox {
   readonly base: SolveIsolationPolicy;
   readonly dirs: SolveDirs;
   readonly toolTree: string | null;
+  readonly toolBuild?: string | null | undefined;
   readonly limits: ShellLimits;
   readonly clock?: SolveClock | undefined;
 }
@@ -93,6 +94,8 @@ interface SandboxOptions {
   readonly bound?: number | undefined;
   readonly stage?: ((into: string) => void) | undefined;
   readonly envScript?: boolean | undefined;
+  readonly cwd?: string | undefined;
+  readonly toolBuildWrite?: string | undefined;
 }
 
 const SHELL = new NodeExecutionEnv({ cwd: "/", shellPath: "/bin/sh", shellEnv: {} });
@@ -272,7 +275,7 @@ export async function probeSandbox(
 
 async function probeReach(sandbox: CommandSandbox): Promise<NetworkReach> {
   let out = "";
-  await runSandboxed({ ...sandbox, toolTree: null }, REACH_COMMAND, {
+  await runSandboxed({ ...sandbox, toolTree: null, toolBuild: null }, REACH_COMMAND, {
     onData: (data) => {
       out += data.toString();
     },
@@ -336,7 +339,12 @@ export async function runSandboxed(
       into = mkdtempSync(join(dirs.staged, "in-"));
       options.stage(into);
     }
-    const basePolicy = commandIsolationPolicy(sandbox.base, { ...dirs, toolTree: sandbox.toolTree });
+    const basePolicy = commandIsolationPolicy(sandbox.base, {
+      ...dirs,
+      toolTree: sandbox.toolTree,
+      toolBuild: sandbox.toolBuild ?? null,
+      toolBuildWrite: options.toolBuildWrite ?? null,
+    });
     const envScript =
       options.envScript === false
         ? {}
@@ -351,7 +359,7 @@ export async function runSandboxed(
     const result = await SHELL.exec(
       `echo $$ > ${shellQuote(leader)}\n${staged}`,
       {
-        cwd: dirs.home,
+        cwd: options.cwd ?? dirs.home,
         onOutput: (text, _context, info) => options.onData(Buffer.from(text), info.stream),
         timeout: seconds,
         env: policy.environment,

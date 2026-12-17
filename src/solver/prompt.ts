@@ -130,13 +130,16 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
       : capabilities.programs.length > 0
         ? ["Harness executables are on PATH. You can also use them in scripts and pipelines."]
         : []),
-    ...(capabilities.libraries.length === 0 && !capabilities.envScript
+    ...(capabilities.libraries.length === 0 && !capabilities.envScript && capabilities.hasBuild !== true
       ? []
       : [
           [
             "## Libraries and runtime environment",
             ...(capabilities.envScript
               ? ["`$ANA_TOOLCHAIN/env.sh` is sourced automatically (`BASH_ENV`)."]
+              : []),
+            ...(capabilities.hasBuild === true
+              ? ["Per-machine build artifacts are read-only under `$ANA_TOOLCHAIN_BUILD`."]
               : []),
             ...(capabilities.libraries.length === 0
               ? []

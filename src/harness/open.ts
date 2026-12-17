@@ -148,6 +148,13 @@ export async function openHarness(dir: string): Promise<Harness> {
 const isRacy = (stat: NonNullable<ReturnType<typeof lstatSync>>, now = Date.now()): boolean =>
   Math.abs(now - Number(stat.ctimeMs)) < RACY_MS;
 
+const entriesContent = (entries: ReturnType<typeof statEntries>) =>
+  entries.filter(({ path }) => !BYTECODE.test(path)).map(entryContent);
+
+export function sourceTreeContent(toolTree: string) {
+  return entriesContent(statEntries(realpathSync(toolTree)));
+}
+
 function keptTreeContent(toolTree: string) {
   const real = realpathSync(toolTree);
   const entries = statEntries(real);
@@ -156,7 +163,7 @@ function keptTreeContent(toolTree: string) {
   const racy = entries.some(({ stat }) => isRacy(stat, now));
   const kept = racy ? undefined : TREES.get(real);
   if (kept?.stamp === stamp) return kept.content;
-  const content = entries.filter(({ path }) => !BYTECODE.test(path)).map(entryContent);
+  const content = entriesContent(entries);
   if (!racy) TREES.set(real, { stamp, content });
   return content;
 }

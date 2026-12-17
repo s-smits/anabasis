@@ -1,6 +1,8 @@
 import type { Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
+import { allowedExternalSymlinkTarget, materializeToolchain, toolTreeSetup } from "#src/harness/setup.ts";
+import { toolchainSearchDirs } from "#src/sandbox/isolation.ts";
 import { foreignPrograms, placeOf } from "#src/harness/place.ts";
 import { read } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
@@ -28,6 +30,7 @@ import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import {
   assertContainedNoSymlink,
+  containsPath,
   hasEscapingSymlinkInTree,
   isContainedRealDir,
   isContainedRegularFile,
@@ -97,6 +100,7 @@ const AGAIN = "again:";
 const OUTPUT = "model_output";
 const DENY_SEARCH_DOMAINS = ["huggingface.co", "hf.co"] as const;
 const PI_SOLVE = join(import.meta.dir, "..", "shared", "pi-solve.ts");
+const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const PI_RESULT = new Map(
   Object.entries({ submitted: "success", budget: "error_max_budget_usd", crash: REFUSED, provider: REFUSED }),
 );
@@ -214,6 +218,7 @@ export function piAgent(
   config: RunnerConfig,
   solve?: Pick<PiSolve, "solver" | "effort"> & { readonly externalWebSearch?: boolean },
   denyRoots: readonly string[] = [],
+  expectedBuildDigest?: string,
 ): RolloutAgent {
   return {
     argv: ({ prompt, treeDir, traj, budgetUsd }) => {
@@ -242,6 +247,7 @@ export function piAgent(
         "budget-usd": budgetUsd ?? config.budgetUsd,
         prompts: String(LIMITS.turns),
         logs,
+        ...keyIfDefined("expected-build-digest", expectedBuildDigest),
       };
       const wrap = runtimeProcess.env.ANA_SOLVER_WRAP;
       const searchArgs = [
@@ -268,6 +274,15 @@ export function piAgent(
       if (existsSync(trace)) cpSync(trace, traj);
       rmSync(logs, { recursive: true, force: true });
       const ending = text(field(result, "ending"));
+      if (ending === "build-drift") {
+        return {
+          turns: 0,
+          subtype: "build_drift",
+          tools: 0,
+          costUsd: 0,
+          abort: `pi-solve refused build drift: ${text(field(result, "reason"))}`,
+        };
+      }
       const [turns, reported, billed] = ["turns", "reportedCost", "billed"].map((key) => field(result, key));
       const costUsd =
         isNumber(reported) && Number.isFinite(reported) && reported >= 0
@@ -285,16 +300,17 @@ export function piAgent(
   };
 }
 
-function piDry(
+export function piDry(
   config: RunnerConfig,
   tree: string,
   solve: Pick<PiSolve, "solver" | "effort" | "externalWebSearch">,
   denyRoots: readonly string[],
+  expectedBuildDigest?: string,
 ): string {
   const scratch = mkdtempSync(join(tmpdir(), "pi-dry-"));
   const traj = join(scratch, `${basename(scratch)}.jsonl`);
   try {
-    const argv = piAgent(config, solve, denyRoots).argv({
+    const argv = piAgent(config, solve, denyRoots, expectedBuildDigest).argv({
       prompt: "A dry run.",
       treeDir: tree,
       workspace: scratch,
@@ -321,16 +337,28 @@ function piDry(
         return path;
       }
     };
+    const builtDir = text(field(result, "toolBuild")).trim();
+    const realBuiltDir = builtDir === "" ? null : real(builtDir);
     const allowedBins = [
-      join(piLogs(traj), HARNESS_DIR, TOOL_TREE_DIR, "bin"),
-      join(tree, HARNESS_DIR, TOOL_TREE_DIR, "bin"),
+      ...toolchainSearchDirs(join(piLogs(traj), HARNESS_DIR, TOOL_TREE_DIR)),
+      ...toolchainSearchDirs(join(tree, HARNESS_DIR, TOOL_TREE_DIR), builtDir === "" ? null : builtDir),
     ]
       .filter(existsSync)
       .map(real);
     if (allowedBins.length > 0) {
+      const inBins = (path: string) => allowedBins.some((bin) => path === bin || path.startsWith(`${bin}/`));
       const escaped = found.filter((line) => {
+        const parent = real(dirname(line));
+        if (!inBins(parent)) return true;
         const target = real(line);
-        return !allowedBins.some((bin) => target === bin || target.startsWith(`${bin}/`));
+        if (inBins(target)) return false;
+        const stat = lstatSync(line, { throwIfNoEntry: false });
+        return !(
+          stat?.isSymbolicLink() === true &&
+          realBuiltDir !== null &&
+          containsPath(parent, realBuiltDir) &&
+          allowedExternalSymlinkTarget(target, [REPO_ROOT, ...denyRoots])
+        );
       });
       if (escaped.length > 0) {
         throw new Error(`pi-solve resolved outside staged .toolchain/bin in ${tree}: ${escaped.join(", ")}`);
@@ -356,7 +384,10 @@ async function exportPiTree(
   const { removed } = stripHostOnly(hDir, await answerKeysOfSource(source));
   const toolTree = join(hDir, TOOL_TREE_DIR);
   const hasTools = existsSync(toolTree);
-  const rebuilt = hasTools ? await rebuildForeignPython(toolTree, place, uvPython(place)) : null;
+  const rebuilt =
+    hasTools && toolTreeSetup(toolTree) === null
+      ? await rebuildForeignPython(toolTree, place, uvPython(place))
+      : null;
   stripBytecodeDirs(hDir);
   if (hasTools) await foreignPrograms(toolTree, place);
   assertExactHarnessEntries(hDir);
@@ -425,10 +456,15 @@ export async function provisionTree(options: {
   }
   const opened = await openHarness(hDir);
   const toolchain = "toolchain" in record ? field(record, "toolchain") : join(HARNESS_DIR, TOOL_TREE_DIR);
+  let toolBuild: string | null = null;
   if (isString(toolchain)) {
-    await foreignPrograms(assertContainedNoSymlink(into, join(into, toolchain)), options.place);
+    const ownTree = assertContainedNoSymlink(into, join(into, toolchain));
+    await foreignPrograms(ownTree, options.place);
+    if (toolTreeSetup(ownTree) !== null) {
+      toolBuild = (await materializeToolchain(ownTree, { repoRoot: REPO_ROOT })).buildDir;
+    }
   }
-  const py = await ownPython(into, options.env ?? envOf([]));
+  const py = await ownPython(into, options.env ?? envOf([]), [], toolBuild);
   return `${basename(into)}: verified ${opened.digest.slice(0, 8)} for ${options.place.name}${py === null ? "" : ` (${py})`}`;
 }
 
@@ -919,8 +955,16 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       if (missing !== undefined) throw new Error(`${task}: ${missing} is missing`);
     }
     const blinded = (control.blindSecrets?.length ?? 0) > 0;
+    let buildDigest: string | undefined;
     if (arm.tree !== null) {
-      const own = await ownPython(arm.tree, config.env, denyRoots);
+      const ownTree = join(arm.tree, HARNESS_DIR, TOOL_TREE_DIR);
+      const built =
+        toolTreeSetup(ownTree) === null
+          ? null
+          : await materializeToolchain(ownTree, { repoRoot: REPO_ROOT, otherTrees: denyRoots });
+      const toolBuild = built?.buildDir ?? null;
+      buildDigest = built?.outputDigest ?? undefined;
+      const own = await ownPython(arm.tree, config.env, denyRoots, toolBuild);
       if (own !== null && !blinded) console.log(`  tree ${basename(arm.tree)}: ${own}`);
     }
     const judged = assertContainedNoSymlink(out, join(out, "judged", arm.name));
@@ -945,6 +989,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       maxUsd,
       peer,
       exportDigest: arm.exportDigest,
+      buildDigest,
       tree: arm.tree !== null && arm.tree !== join(out, "trees", arm.name) ? arm.tree : undefined,
       judgeHash,
       rubrics,
@@ -958,7 +1003,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       console.log(
         `  solve: ${solve.solver} at ${solve.effort} on pi-durable, inside the harness itself, $${config.budgetUsd} and ${String(config.timeoutS)} s an attempt, 2 attempts`,
       );
-      const drySummary = piDry(config, arm.tree, solve, denyRoots);
+      const drySummary = piDry(config, arm.tree, solve, denyRoots, buildDigest);
       console.log(blinded ? "  pi-solve: preflight ok [blinded]" : drySummary);
     }
     console.log(
@@ -1009,7 +1054,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       tasks: [...new Set([...tasks, ...(control.budgetTasks ?? [])])],
       maxUsd,
     });
-    const agent = !pi || solve === undefined ? undefined : piAgent(config, solve, denyRoots);
+    const agent = !pi || solve === undefined ? undefined : piAgent(config, solve, denyRoots, buildDigest);
     const ctx: ScoreContext = {
       jb,
       store,

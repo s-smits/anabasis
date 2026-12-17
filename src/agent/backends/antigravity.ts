@@ -41,7 +41,7 @@ import { capturedSpawn } from "../../meta/process.ts";
 import { errorMessage } from "../../meta/runtime-values.ts";
 import { decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
-import { toolCliDir, toolTreeEnv, toolTreeSearchDirs } from "../../sandbox/isolation.ts";
+import { toolchainSearchDirs, toolCliDir, toolTreeEnv } from "../../sandbox/isolation.ts";
 import { emptyTurn, usageOf } from "./turn.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
 import {
@@ -422,18 +422,20 @@ function spawnAntigravity(
     ...options.env,
   });
   const toolTree = asString(seat.toolTree);
+  const toolBuild = toolTree === null ? null : (seat.toolBuild ?? null);
   const cli = toolTree === null || seat.toolCliStaging === undefined ? null : toolCliDir(seat.toolCliStaging);
+  const bins = toolchainSearchDirs(toolTree, toolBuild);
+  if (cli !== null) {
+    mkdirSync(cli, { recursive: true });
+    bins.unshift(cli);
+  }
+  if (bins.length > 0) env.PATH = [...bins, ...(hasText(env.PATH) ? [env.PATH] : [])].join(":");
   if (toolTree !== null) {
     env.ANA_TOOLCHAIN = toolTree;
-    const bins = toolTreeSearchDirs(toolTree);
-    if (cli !== null) {
-      mkdirSync(cli, { recursive: true });
-      bins.unshift(cli);
-    }
-    if (bins.length > 0) env.PATH = [...bins, ...(hasText(env.PATH) ? [env.PATH] : [])].join(":");
     const envScript = toolTreeEnv(toolTree);
     if (envScript !== undefined) env.BASH_ENV = envScript;
   }
+  if (toolBuild !== null) env.ANA_TOOLCHAIN_BUILD = toolBuild;
   return capturedSpawn(
     [
       executable,
@@ -451,6 +453,7 @@ function spawnAntigravity(
       settings,
       ...(toolTree !== null ? ["--add-dir", toolTree] : []),
       ...(cli !== null ? ["--add-dir", cli] : []),
+      ...(toolBuild !== null ? ["--add-dir", toolBuild] : []),
     ],
     { cwd: run.workDir, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: true },
   );

@@ -40,6 +40,7 @@ import {
 import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
+import { materializeToolchain } from "../harness/setup.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import { beforeSubmitHook, harnessCapabilities } from "../harness/programs.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
@@ -61,6 +62,7 @@ export interface SolveRequest {
   readonly externalWebSearch?: boolean | undefined;
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
+  readonly toolBuild?: { readonly dir: string; readonly outputDigest: string } | undefined;
   readonly comparison?: string;
   readonly kill?: AbortSignal;
 }
@@ -97,6 +99,7 @@ export interface SolveRun {
   readonly silentSeconds: number;
   readonly turnsEnded: boolean;
   readonly moved: boolean;
+  readonly movedReason?: string | undefined;
   readonly homeBytes: number | null;
   readonly network?: NetworkReach;
 }
@@ -259,9 +262,44 @@ async function attemptSolve(
 }
 
 class BrokenHarness extends Error {}
+class BuildDrift extends Error {}
 const brokenHarness = (error: unknown): never => {
   throw new BrokenHarness(errorMessage(error));
 };
+const buildDrift = (error: unknown): never => {
+  throw new BuildDrift(errorMessage(error));
+};
+
+async function openSolverRuntime(
+  request: SolveRequest,
+  harness: Harness,
+  base: CommandSandbox["base"],
+  dirs: CommandSandbox["dirs"],
+  clock: SolveClock,
+) {
+  const built = await materializeToolchain(harness.toolTree, {
+    repoRoot: request.repoRoot,
+    otherTrees: request.otherTrees,
+    packRoots: request.packRoots,
+    signal: request.kill,
+  }).catch(request.toolBuild !== undefined ? buildDrift : brokenHarness);
+  if (
+    request.toolBuild !== undefined &&
+    (built.buildDir !== request.toolBuild.dir || built.outputDigest !== request.toolBuild.outputDigest)
+  ) {
+    buildDrift(new Error("toolchain build output changed after condition registration"));
+  }
+  const commandSandbox = solverSandbox({
+    base,
+    dirs,
+    toolTree: harness.toolTree,
+    toolBuild: built.buildDir,
+    limits: request.limits,
+    clock,
+  });
+  const capabilities = harnessCapabilities(request.harness, harness, built.buildDir);
+  return { built, commandSandbox, capabilities };
+}
 
 async function executeSolve(
   request: SolveRequest,
@@ -281,6 +319,7 @@ async function executeSolve(
   let released: Promise<void> = Promise.resolve();
   let crash: string | null = null;
   let broken: string | null = null;
+  let buildMoved: string | null = null;
   let digest: string | null = null;
   let network: NetworkReach | undefined;
   let prompts = 0;
@@ -292,17 +331,22 @@ async function executeSolve(
       "a solve",
     );
     const seeded = seedHome(dirs.home, request.task, request.resources, request.contract.answerFormat);
+    const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
     const harness = await openHarness(request.harness).catch(brokenHarness);
     digest = harness.digest;
-    const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
-    const commandSandbox = solverSandbox({ base, dirs, toolTree: harness.toolTree, limits, clock });
+    const { built, commandSandbox, capabilities } = await openSolverRuntime(
+      request,
+      harness,
+      base,
+      dirs,
+      clock,
+    );
     const defined = await Promise.resolve()
       .then(() => solverTools(request, harness, commandSandbox, desk, searchTools))
       .catch(brokenHarness);
     network = await networkReach(commandSandbox, {
       ...keyIfDefined("comparison", request.comparison),
     });
-    const capabilities = harnessCapabilities(request.harness, harness);
     const prompt = systemPrompt({
       home: dirs.home,
       guide: harness.guide,
@@ -333,6 +377,7 @@ async function executeSolve(
       env,
       toolTree: commandSandbox.dirs.overlay ?? commandSandbox.toolTree,
       toolCliStaging: capabilities.toolCli === true ? dirs.staged : undefined,
+      toolBuild: built.buildDir,
       trace: { log: request.log, of: "solve" },
       turns,
       most: limits.modelTurns,
@@ -351,7 +396,8 @@ async function executeSolve(
     crash = run.thrown;
     spentOn = run.spent;
   } catch (error) {
-    if (error instanceof BrokenHarness) broken = error.message;
+    if (error instanceof BuildDrift) buildMoved = error.message;
+    else if (error instanceof BrokenHarness) broken = error.message;
     else crash = errorMessage(error);
   } finally {
     deadline?.stop();
@@ -372,7 +418,8 @@ async function executeSolve(
     wallEnded: deadline?.signal.aborted ?? false,
     silentSeconds: deadline?.silentSeconds ?? 0,
     turnsEnded: limits.modelTurns !== undefined && turns.length >= limits.modelTurns,
-    moved: treeStamp(request.harness) !== before,
+    moved: treeStamp(request.harness) !== before || buildMoved !== null,
+    ...keyIfDefined("movedReason", buildMoved ?? undefined),
     homeBytes,
     ...keyIfDefined("network", network),
     released,
@@ -507,7 +554,7 @@ export async function judge(request: SolveRequest, id: string, run: SolveRun): P
     return {
       outcome: "non-result",
       kind: "moved-files",
-      reason: `${request.harness} changed during the solve`,
+      reason: run.movedReason ?? `${request.harness} changed during the solve`,
     };
   }
   if (run.submitted !== undefined) {

@@ -20,7 +20,7 @@ import { containsPath } from "../meta/path-containment.ts";
 import { dirname, join, relative } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { nonblankLines, plural } from "../meta/text.ts";
-import { toolTreeEnv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
+import { toolchainSearchDirs, toolTreeEnv } from "../sandbox/isolation.ts";
 import { isBinPath, isLibraryPath, ownFiles } from "./files.ts";
 import { pathsUnder } from "../meta/digest.ts";
 import type { Harness } from "./open.ts";
@@ -54,6 +54,7 @@ export interface HarnessCapabilities {
   readonly envScript: boolean;
   readonly docs: readonly string[];
   readonly hook: boolean;
+  readonly hasBuild?: boolean;
 }
 
 export interface HarnessInventory {
@@ -80,9 +81,9 @@ function canRun(path: string): boolean {
   }
 }
 
-function programsAt(toolTree: string | null) {
+function programsAt(toolTree: string | null, toolBuild: string | null = null) {
   const found = new Map<string, string>();
-  for (const dir of toolTree === null ? [] : toolTreeSearchDirs(toolTree)) {
+  for (const dir of toolchainSearchDirs(toolTree, toolBuild)) {
     for (const name of readdirSync(dir).toSorted(compareCodeUnits)) {
       const path = join(dir, name);
       if (!found.has(name) && canRun(path)) found.set(name, path);
@@ -91,8 +92,8 @@ function programsAt(toolTree: string | null) {
   return found;
 }
 
-export function installedPrograms(toolTree: string | null): string[] {
-  return [...programsAt(toolTree).keys()];
+export function installedPrograms(toolTree: string | null, toolBuild: string | null = null): string[] {
+  return [...programsAt(toolTree, toolBuild).keys()];
 }
 
 export function beforeSubmitHook(toolTree: string | null): string | null {
@@ -212,22 +213,23 @@ export function programsOf(toolTree: string | null): Program[] {
 export function harnessCapabilities(
   stateDir: string,
   { toolTree, tools, presets }: Pick<Harness, "toolTree" | "tools" | "presets">,
+  toolBuild: string | null = null,
 ): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
     return { programs: [], libraries: [], envScript: false, docs: [], hook: false };
   }
   const bash = presets.includes("bash");
-  const programs = bash ? installedPrograms(toolTree) : [];
+  const own = bash ? installedPrograms(toolTree) : [];
   return {
     editable:
-      (bash || presets.includes("edit") || presets.includes("write")) &&
-      (tools.length > 0 || programs.length > 0),
+      (bash || presets.includes("edit") || presets.includes("write")) && (tools.length > 0 || own.length > 0),
     toolCli: bash && tools.length > 0,
-    programs,
+    programs: bash && toolBuild !== null ? installedPrograms(toolTree, toolBuild) : own,
     libraries: tools.length === 0 ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
     hook: beforeSubmitHook(toolTree) !== null,
+    ...(toolBuild === null ? {} : { hasBuild: true }),
   };
 }
 

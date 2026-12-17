@@ -11,7 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname } from "./path.ts";
+import { dirname, resolve } from "./path.ts";
 import { runtimeProcess } from "./process.ts";
 
 export {
@@ -59,11 +59,19 @@ export { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 type Flock = (fd: number, operation: number) => number;
 let flock: Flock | undefined;
 
-export function lockExclusiveSync(fd: number): void {
+const LOCK_EX = 2;
+const LOCK_NB = 4;
+const ASYNC_LOCKS = new Map<string, Promise<void>>();
+
+function flockFn(): Flock {
   flock ??= dlopen(runtimeProcess.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
     flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
   }).symbols.flock;
-  if (flock(fd, 2) !== 0) throw new Error(`cannot lock file descriptor ${String(fd)}`);
+  return flock;
+}
+
+export function lockExclusiveSync(fd: number): void {
+  if (flockFn()(fd, LOCK_EX) !== 0) throw new Error(`cannot lock file descriptor ${String(fd)}`);
 }
 
 export function withFileLock<T>(lockPath: string, fn: () => T): T {
@@ -83,6 +91,86 @@ export function cloneDirectory(source: string, destination: string): void {
   }).symbols;
   if (clonefile(Buffer.from(`${source}\0`), Buffer.from(`${destination}\0`), 0) !== 0)
     throw new Error("Cannot clone the toolchain. The harness and solve must share an APFS volume.");
+}
+
+async function awaitWithAbort(
+  promise: Promise<void>,
+  signal?: AbortSignal,
+  deadlineMs?: number,
+): Promise<void> {
+  if (signal?.aborted === true) throw new Error("aborted while waiting for file lock");
+  if (deadlineMs !== undefined && Date.now() >= deadlineMs)
+    throw new Error("timed out waiting for file lock");
+  const waiters: Promise<void>[] = [promise];
+  let onAbort: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (signal !== undefined) {
+    waiters.push(
+      new Promise<void>((_resolve, reject) => {
+        onAbort = () => reject(new Error("aborted while waiting for file lock"));
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    );
+  }
+  if (deadlineMs !== undefined) {
+    waiters.push(
+      new Promise<void>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("timed out waiting for file lock")),
+          Math.max(1, deadlineMs - Date.now()),
+        );
+      }),
+    );
+  }
+  try {
+    await Promise.race(waiters);
+  } finally {
+    if (onAbort !== undefined && signal !== undefined) signal.removeEventListener("abort", onAbort);
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function checkLockWait(signal?: AbortSignal, deadlineMs?: number): void {
+  if (signal?.aborted === true) throw new Error("aborted while waiting for file lock");
+  if (deadlineMs !== undefined && Date.now() >= deadlineMs) {
+    throw new Error("timed out waiting for file lock");
+  }
+}
+
+export async function withAsyncFileLock<T>(
+  lockPath: string,
+  fn: () => Promise<T>,
+  options?: { readonly signal?: AbortSignal | undefined; readonly deadlineMs?: number | undefined },
+): Promise<T> {
+  const signal = options?.signal;
+  const deadlineMs = options?.deadlineMs;
+  checkLockWait(signal, deadlineMs);
+  mkdirSync(dirname(lockPath), { recursive: true });
+  const key = resolve(lockPath);
+  const prior = ASYNC_LOCKS.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  const tail = prior.then(() => gate);
+  ASYNC_LOCKS.set(key, tail);
+  try {
+    await awaitWithAbort(prior, signal, deadlineMs);
+    checkLockWait(signal, deadlineMs);
+    const fd = openSync(lockPath, "a");
+    try {
+      while (flockFn()(fd, LOCK_EX | LOCK_NB) !== 0) {
+        checkLockWait(signal, deadlineMs);
+        await Bun.sleep(40);
+      }
+      return await fn();
+    } finally {
+      closeSync(fd);
+    }
+  } finally {
+    release();
+    if (ASYNC_LOCKS.get(key) === tail) ASYNC_LOCKS.delete(key);
+  }
 }
 
 export function cloneFile(source: string, destination: string): void {

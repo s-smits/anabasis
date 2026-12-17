@@ -30,8 +30,8 @@ import { solveIsolationPolicy } from "#src/sandbox/base.ts";
 import {
   commandIsolationPolicy,
   isolatedArgv,
+  toolchainSearchDirs,
   toolTreeEnv,
-  toolTreeSearchDirs,
 } from "#src/sandbox/isolation.ts";
 import { PROMOTED, resolveCheckpoint } from "#tools/campaign/campaign.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
@@ -212,11 +212,12 @@ export async function ownPython(
   tree: string,
   env: Readonly<Record<string, string>>,
   denyRoots: readonly string[] = [],
+  toolBuild: string | null = null,
 ): Promise<string | null> {
   const harnessDir = join(tree, HARNESS_DIR);
   if (existsSync(harnessDir)) assertContainedToolchain(harnessDir);
   const toolchain = join(harnessDir, TOOL_TREE_DIR);
-  const dirs = toolTreeSearchDirs(toolchain);
+  const dirs = toolchainSearchDirs(toolchain, toolBuild);
   const python = dirs
     .map((dir) => join(dir, "python3"))
     .find((path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined);
@@ -246,6 +247,7 @@ export async function ownPython(
       temp: workDir,
       staged: staged ?? scratch,
       toolTree: toolchain,
+      toolBuild,
     });
     const profileFile = join(scratch, "profile.sb");
     const safePath = [...dirs, policy.environment.PATH ?? env.PATH ?? ""].filter((p) => p !== "").join(":");
@@ -273,7 +275,12 @@ export async function ownPython(
     };
     const started = run(["pass"]);
     if (!started.ok) throw new Error(`${relative(tree, python)} cannot start here (${started.why})`);
-    const sites = (await packageFolders(toolchain)).map(({ site }) => join(toolchain, site));
+    const sites = [
+      ...(await packageFolders(toolchain)).map(({ site }) => join(toolchain, site)),
+      ...(toolBuild === null
+        ? []
+        : (await packageFolders(toolBuild)).map(({ site }) => join(toolBuild, site))),
+    ];
     const counted = run([IMPORTS, ...sites]);
     const [, version, ok, of, ...bad] = /^IMPORTS .*$/mu.exec(counted.out)?.[0].split(" ") ?? [];
     if (of === undefined) return `its python3 starts, and the count of its modules ended (${counted.why})`;

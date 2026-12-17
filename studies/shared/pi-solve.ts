@@ -42,6 +42,7 @@ import {
 import { sandboxedEnv } from "#src/tools/env.ts";
 import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
+import { materializeToolchain } from "#src/harness/setup.ts";
 import { beforeSubmitHook, harnessCapabilities } from "#src/harness/programs.ts";
 import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
 import { removeWhole } from "#src/sandbox/sandbox-root.ts";
@@ -49,7 +50,7 @@ import { beforeSubmitRunner, type Deadline, startDeadline, timed } from "#src/so
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { assertDisjointFromDenyRoots, assertExactHarnessEntries } from "./bundle.ts";
-import { shellQuote, toolTreeEnv, toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
+import { shellQuote, toolchainSearchDirs, toolTreeEnv } from "#src/sandbox/isolation.ts";
 import { LIMITS, modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";
 
 export const TRACE_FILE = "pi-log.jsonl";
@@ -75,6 +76,7 @@ const OPTIONS = {
   deny: { type: "string", multiple: true },
   "deny-domain": { type: "string", multiple: true },
   "external-web-search": { type: "boolean" },
+  "expected-build-digest": { type: "string" },
   "dry-run": { type: "boolean" },
 } as const;
 
@@ -98,6 +100,7 @@ interface Asked {
   readonly denyRoots: readonly string[];
   readonly denyDomains: readonly string[];
   readonly externalWebSearch: boolean;
+  readonly expectedBuildDigest: string | undefined;
   readonly dryRun: boolean;
 }
 
@@ -140,6 +143,10 @@ function asked(args: readonly string[]): Asked {
     denyRoots: (values.deny ?? []).filter((entry) => entry !== "").map((entry) => resolve(entry)),
     denyDomains: (values["deny-domain"] ?? []).map((entry) => entry.trim()).filter((entry) => entry !== ""),
     externalWebSearch: values["external-web-search"] === true,
+    expectedBuildDigest:
+      values["expected-build-digest"] !== undefined && values["expected-build-digest"] !== ""
+        ? values["expected-build-digest"]
+        : undefined,
     dryRun: values["dry-run"] === true,
   };
 }
@@ -225,11 +232,27 @@ async function rollout(ask: Asked, root: string) {
   }
   const harness = await openHarness(ask.harness).catch((error: unknown) => errorMessage(error));
   if (isString(harness)) return { ending: "broken-harness", reason: harness };
-  // The harness's programs first on PATH, as a campaign solve has them.
-  const path = harness.toolTree === null ? [] : toolTreeSearchDirs(harness.toolTree);
+  const built = await materializeToolchain(harness.toolTree, {
+    repoRoot: REPO_ROOT,
+    otherTrees: ask.denyRoots,
+  }).catch((error: unknown) => errorMessage(error));
+  if (isString(built)) {
+    return {
+      ending: ask.expectedBuildDigest !== undefined ? "build-drift" : "broken-harness",
+      reason: built,
+    };
+  }
+  if (ask.expectedBuildDigest !== undefined && built.outputDigest !== ask.expectedBuildDigest) {
+    return {
+      ending: "build-drift",
+      reason: `toolchain build digest changed (expected ${ask.expectedBuildDigest}, got ${built.outputDigest ?? "none"})`,
+    };
+  }
+  const toolBuild = built.buildDir;
+  const path = toolchainSearchDirs(harness.toolTree, toolBuild);
   const envScript = toolTreeEnv(harness.toolTree);
   const said = { submitted: false };
-  const capabilities = harnessCapabilities(ask.harness, harness);
+  const capabilities = harnessCapabilities(ask.harness, harness, toolBuild);
   const toolCli = capabilities.toolCli === true;
   const hookPath = beforeSubmitHook(harness.toolTree);
   const selected = selectedCodingTools(harness.presets);
@@ -265,6 +288,7 @@ async function rollout(ask: Asked, root: string) {
         base: await sandboxBase(dirs, { repoRoot: REPO_ROOT, otherTrees: ask.denyRoots }, "pi-solve"),
         dirs,
         toolTree: harness.toolTree,
+        toolBuild,
         limits: LIMITS,
         clock,
       })
@@ -300,6 +324,8 @@ async function rollout(ask: Asked, root: string) {
       tools,
       prompt,
       found,
+      ...keyIfDefined("toolBuild", toolBuild ?? undefined),
+      ...keyIfDefined("buildDigest", built.outputDigest ?? undefined),
       proxy,
     };
   }
@@ -318,6 +344,7 @@ async function rollout(ask: Asked, root: string) {
         MPLBACKEND: "Agg",
         ...keyIfDefined("BASH_ENV", envScript),
         ...keyIfDefined("ANA_TOOLCHAIN", harness.toolTree ?? undefined),
+        ...keyIfDefined("ANA_TOOLCHAIN_BUILD", toolBuild ?? undefined),
         ...keyIfDefined(
           "ANA_HARNESS_DOCS",
           harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
@@ -413,6 +440,7 @@ async function rollout(ask: Asked, root: string) {
       env,
       toolTree: sandbox?.dirs.overlay ?? sandbox?.toolTree ?? harness.toolTree,
       toolCliStaging: toolCli ? dirs.staged : undefined,
+      toolBuild,
       trace: { log, of: "solve" },
       turns,
       most: ask.modelTurns,
@@ -459,6 +487,7 @@ async function rollout(ask: Asked, root: string) {
     }),
     crash,
     harness: harness.digest,
+    ...keyIfDefined("buildDigest", built.outputDigest ?? undefined),
     model: named,
     effort: ask.effort,
     sandboxed: ask.sandbox,

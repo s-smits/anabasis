@@ -157,7 +157,11 @@ function startFileWorker(sandbox: CommandSandbox, onExit?: () => void): LiveWork
   const { dirs } = sandbox;
   for (const dir of [dirs.home, dirs.temp, dirs.staged, dirs.host]) mkdirSync(dir, { recursive: true });
   const script = stageWorkerDir(sandbox);
-  const basePolicy = commandIsolationPolicy(sandbox.base, { ...dirs, toolTree: sandbox.toolTree });
+  const basePolicy = commandIsolationPolicy(sandbox.base, {
+    ...dirs,
+    toolTree: sandbox.toolTree,
+    toolBuild: sandbox.toolBuild ?? null,
+  });
   const policy = {
     ...basePolicy,
     environment: { ...basePolicy.environment, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
@@ -228,7 +232,7 @@ class SandboxedEnv implements ExecutionEnv {
   }
 
   private expandRoot(head: string): string | undefined {
-    const { dirs, toolTree } = this.sandbox;
+    const { dirs, toolTree, toolBuild } = this.sandbox;
     switch (head) {
       case "~":
       case "$HOME":
@@ -240,6 +244,9 @@ class SandboxedEnv implements ExecutionEnv {
       case "$ANA_TOOLCHAIN":
       case "${ANA_TOOLCHAIN}":
         return toolTree ?? undefined;
+      case "$ANA_TOOLCHAIN_BUILD":
+      case "${ANA_TOOLCHAIN_BUILD}":
+        return toolBuild ?? undefined;
       case "$ANA_HARNESS_DOCS":
       case "${ANA_HARNESS_DOCS}":
         return toolTree === null ? undefined : join(toolTree, "docs");

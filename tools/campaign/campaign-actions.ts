@@ -325,6 +325,7 @@ async function comparedOf(
   bench: Bench,
   { events, plan }: Turn,
   decided: ScheduledAction,
+  signal?: AbortSignal,
 ): Promise<
   | { readonly move: Compare; readonly froze?: string; readonly note: string }
   | { readonly refused: string; readonly needsTasks?: true }
@@ -332,7 +333,7 @@ async function comparedOf(
   if (decided.move === "compare" && decided.id !== undefined) return { move: decided, note: "" };
   let working: string;
   try {
-    working = (await snapshot(bench)).harness.digest;
+    working = (await snapshot(bench, true, signal)).harness.digest;
   } catch (error) {
     return { refused: `harness/ cannot be compared: ${errorMessage(error)}` };
   }
@@ -362,7 +363,7 @@ async function topUpForCompare(
     const reading = actionTurn(context);
     const { decided } = reading;
     if (decided.move === "end" || (decided.move === "compare" && decided.id !== undefined)) return null;
-    return { ...reading, named: await comparedOf(context, bench, reading.turn, decided) };
+    return { ...reading, named: await comparedOf(context, bench, reading.turn, decided, signal) };
   };
   let checked = await probe();
   if (checked === null) return;
@@ -606,7 +607,7 @@ async function runCompare(
     };
     return await bench.within(async () => {
       try {
-        const named = await comparedOf(context, bench, turn, decided);
+        const named = await comparedOf(context, bench, turn, decided, signal);
         if ("refused" in named) return text(named.refused);
         const built = comparisonOf(named.move, turn);
         if (named.froze !== undefined) {

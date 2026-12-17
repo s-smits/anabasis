@@ -68,6 +68,7 @@ export interface AgentSpec {
   readonly env?: ExecutionEnv;
   readonly toolTree?: string | ToolOverlay | null | undefined;
   readonly toolCliStaging?: string | undefined;
+  readonly toolBuild?: string | null | undefined;
   readonly trace?: { readonly log: string; readonly of: TraceRole; readonly as?: () => string };
   readonly before?: () => void | Promise<void>;
   readonly waitForProvider?: ((reason: string) => Promise<boolean>) | undefined;

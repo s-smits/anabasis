@@ -41,6 +41,7 @@ export interface RolloutAgent {
     readonly subtype: string;
     readonly tools: number;
     readonly costUsd: number | null;
+    readonly abort?: string | undefined;
   };
 }
 
@@ -370,6 +371,7 @@ export async function rollout(
       log(
         `[${stamp(new Date(), "clock")}] attempt ${String(runSeq)}: rc=${String(code)} result=${seen.subtype} turns=${String(seen.turns)} tools=${String(seen.tools)} cost_usd=${costText}`,
       );
+      if (seen.abort !== undefined) throw new Error(seen.abort);
       if (seen.subtype === REFUSED || seen.subtype === "None") refusals += 1;
       else solverAttempts += 1;
       if (seen.costUsd === null && place.stopOnUnknownCost === true) {

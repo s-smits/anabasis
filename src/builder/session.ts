@@ -631,11 +631,16 @@ async function converse(
     },
     stops: [clock.signal, bench.halt.signal, request.kill],
   });
-  if (bench.note === null) end.abort();
-  await bench.practising;
-  clock.close();
-  await campaign?.closing?.();
-  return await finishSession(bench, sat, clock, turns.length + offset, persistence !== undefined);
+  try {
+    if (bench.note === null) end.abort();
+    await bench.practising;
+    await clock.within(async () => {
+      await campaign?.closing?.();
+    });
+    return await finishSession(bench, sat, clock, turns.length + offset, persistence !== undefined);
+  } finally {
+    clock.close();
+  }
 }
 
 async function finishSession(
@@ -648,28 +653,42 @@ async function finishSession(
   const { request } = bench;
   const { log, limits } = request;
   const crash = (sat.cut ? null : sat.thrown) ?? bench.fatal?.message ?? sat.crash;
-  const by: Record<(typeof ENDINGS)[number], boolean> = {
-    finished: bench.note !== null,
-    killed: request.kill?.aborted === true,
-    wall: clock.signal.aborted,
-    crashed: crash !== null,
-    turns: turns >= limits.turns,
+  const ending = (): Built["ended"] => {
+    const by: Record<(typeof ENDINGS)[number], boolean> = {
+      finished: bench.note !== null,
+      killed: request.kill?.aborted === true,
+      wall: clock.signal.aborted,
+      crashed: crash !== null,
+      turns: turns >= limits.turns,
+    };
+    return bench.fatal === null ? (ENDINGS.find((reason) => by[reason]) ?? "stopped") : "crashed";
   };
-  const ended: Built["ended"] =
-    bench.fatal === null ? (ENDINGS.find((reason) => by[reason]) ?? "stopped") : "crashed";
-  if (resumable && (ended === "crashed" || ended === "killed" || ended === "stopped")) {
+  const leftOpen = (ended: Built["ended"]): Built | null => {
+    if (!resumable || (ended !== "crashed" && ended !== "killed" && ended !== "stopped")) return null;
     if (bench.fatal !== null) throw bench.fatal;
     if (crash !== null) throw new Error(crash);
     return { harness: null, dir: null, changed: false, ended };
-  }
+  };
+  const open = leftOpen(ending());
+  if (open !== null) return open;
   let frozen: HarnessSnapshot | null;
   let broken: string | null = null;
+  const stopSnapshot = AbortSignal.any([
+    clock.signal,
+    bench.halt.signal,
+    ...(request.kill === undefined ? [] : [request.kill]),
+  ]);
   try {
-    frozen = await snapshot(bench);
+    frozen = await snapshot(bench, true, stopSnapshot);
   } catch (error) {
     broken = errorMessage(error);
     frozen = bench.opened;
+  } finally {
+    clock.close();
   }
+  const ended = resumable && broken !== null && request.kill?.aborted === true ? "killed" : ending();
+  const cut = leftOpen(ended);
+  if (cut !== null) return cut;
   if (bench.tree !== null) dropUnlinked(request.states, bench.tree.dir);
   const changed = frozen !== null && frozen.harness.digest !== bench.parent;
   if (frozen !== null && changed) {

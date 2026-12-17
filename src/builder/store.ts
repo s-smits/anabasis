@@ -21,6 +21,7 @@ import {
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
   TOOL_TREE_ENV,
+  TOOL_TREE_SETUP,
   TOOLS_SPEC_FILE,
 } from "../meta/bundle-layout.ts";
 import {
@@ -52,6 +53,7 @@ import { formatKeys, isLibraryPath, readHarnessFiles, scanTaskLeaks, toolSpec } 
 import { type Harness, openHarness } from "../harness/open.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
+import { materializeToolchain, setupFault, solverToolsIdentity, toolTreeSetup } from "../harness/setup.ts";
 import { beforeSubmitHook, formatBytes, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { BEFORE_SUBMIT, text, tool } from "../tools/answer.ts";
@@ -66,7 +68,12 @@ export interface HarnessSnapshot {
 }
 
 export interface Freezing {
-  readonly request: { readonly states: string };
+  readonly request: {
+    readonly states: string;
+    readonly repoRoot?: string | undefined;
+    readonly otherTrees?: readonly string[] | undefined;
+    readonly packRoots?: readonly string[] | undefined;
+  };
   readonly home: string;
   tree: { readonly stamp: string; readonly dir: string } | null;
   opened: HarnessSnapshot | null;
@@ -155,7 +162,9 @@ export function refuseNamingHome(dir: string, home: string, under: string): void
     if (stat.isSymbolicLink()) return forms.some((form) => readlinkSync(full).includes(form));
     if (!stat.isFile()) return false;
     const checked =
-      path === TOOL_TREE_ENV || ((stat.mode & 0o111) !== 0 && readHeadSync(full, 2).toString() === "#!");
+      path === TOOL_TREE_ENV ||
+      path === TOOL_TREE_SETUP ||
+      ((stat.mode & 0o111) !== 0 && readHeadSync(full, 2).toString() === "#!");
     if (!checked) return false;
     const bytes = readFileSync(full);
     return forms.some((form) => bytes.includes(form));
@@ -201,6 +210,8 @@ function keptTree(bench: Freezing): string | null {
       const syntax = bashSyntaxFault(envFile);
       if (syntax !== null) throw new Error(`${join(HOME_TOOL_TREE, TOOL_TREE_ENV)}: ${syntax}`);
     }
+    const setupIssue = setupFault(dir);
+    if (setupIssue !== null) throw new Error(`${HOME_TOOL_TREE}/${setupIssue}`);
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
@@ -270,9 +281,48 @@ function refuseNonPortable(dir: string): void {
   }
 }
 
-export async function snapshot(bench: Freezing, record = true): Promise<HarnessSnapshot> {
-  return await frozen(bench, ({ dir, harness }) => {
+export async function resolveSolverTools(
+  harness: { readonly dir: string; readonly digest: string },
+  options: {
+    readonly repoRoot: string;
+    readonly otherTrees?: readonly string[];
+    readonly signal?: AbortSignal;
+  },
+): Promise<{
+  readonly solverTools: string;
+  readonly toolBuild: { readonly dir: string; readonly outputDigest: string } | undefined;
+}> {
+  const toolTree = join(harness.dir, TOOL_TREE_DIR);
+  if (toolTreeSetup(toolTree) === null) return { solverTools: harness.digest, toolBuild: undefined };
+  const built = await materializeToolchain(toolTree, options);
+  return {
+    solverTools: solverToolsIdentity(harness.digest, built),
+    toolBuild:
+      built.buildDir !== null && built.outputDigest !== null
+        ? { dir: built.buildDir, outputDigest: built.outputDigest }
+        : undefined,
+  };
+}
+
+export async function snapshot(
+  bench: Freezing,
+  record = true,
+  signal?: AbortSignal,
+): Promise<HarnessSnapshot> {
+  return await frozen(bench, async ({ dir, harness }) => {
     refuseNonPortable(dir);
+    if (
+      harness.toolTree !== null &&
+      toolTreeSetup(harness.toolTree) !== null &&
+      bench.request.repoRoot !== undefined
+    ) {
+      await materializeToolchain(harness.toolTree, {
+        repoRoot: bench.request.repoRoot,
+        otherTrees: bench.request.otherTrees,
+        packRoots: bench.request.packRoots,
+        ...keyIfDefined("signal", signal),
+      });
+    }
     const kept = join(dirname(dir), harness.digest);
     try {
       renameSync(dir, kept);
@@ -296,7 +346,7 @@ export async function harnessNow(bench: Freezing): Promise<string | Error> {
 }
 
 interface Checkable extends Freezing {
-  readonly request: { readonly states: string; readonly log: string; readonly contract: Contract };
+  readonly request: Freezing["request"] & { readonly log: string; readonly contract: Contract };
   readonly reference: HarnessSnapshot;
   readonly tasks: readonly { readonly task: PublicTask }[];
   readonly faulty?: ReadonlySet<string>;
@@ -489,12 +539,13 @@ function checkSummary(
   checked: {
     readonly harness: Harness;
     readonly dir: string;
+    readonly toolBuild?: string | null;
     readonly env: string | null;
     readonly bins: readonly string[];
   },
 ): string {
   const { harness, dir, env, bins } = checked;
-  const programs = installedPrograms(harness.toolTree);
+  const programs = installedPrograms(harness.toolTree, checked.toolBuild ?? null);
   const hook = beforeSubmitHook(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
@@ -628,33 +679,41 @@ async function checkBinSmoke(
 ): Promise<string[]> {
   const aborted = () => signal?.aborted === true;
   if (toolTree === null || aborted()) return [];
-  const binDir = join(home, HOME_TOOL_TREE, "bin");
-  const targets = existsSync(binDir)
-    ? readdirSync(binDir)
-        .filter((name) => {
-          const stat = lstatSync(join(binDir, name));
-          return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
-        })
-        .toSorted()
-        .slice(0, BIN_SMOKE_CAP)
-        .map((name) => ({
-          label: `bin/${name}`,
-          arg: tools.some((entry) => entry.name === name) ? "{}" : "--help",
-        }))
-    : [];
-  if (beforeSubmitHook(toolTree) !== null) targets.push({ label: "hooks/before_submit", arg: "" });
+  const build = sandbox.toolBuild ?? null;
+  const tree = build === null ? join(home, HOME_TOOL_TREE) : toolTree;
+  const binsIn = (base: string, prefix: string, native: Harness["tools"]) => {
+    const dir = join(base, "bin");
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((name) => {
+        const stat = lstatSync(join(dir, name));
+        return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
+      })
+      .toSorted()
+      .map((name) => ({
+        label: `${prefix}bin/${name}`,
+        path: join(dir, name),
+        arg: native.some((entry) => entry.name === name) ? "{}" : "--help",
+      }));
+  };
+  const targets = [...binsIn(tree, "", tools), ...(build === null ? [] : binsIn(build, "build/", []))].slice(
+    0,
+    BIN_SMOKE_CAP,
+  );
+  const hook = beforeSubmitHook(tree);
+  if (hook !== null) targets.push({ label: "hooks/before_submit", path: hook, arg: "" });
   const issues = await pooled(targets, 3, async (target): Promise<string | null> => {
     if (aborted()) return null;
     const chunks: Buffer[] = [];
     try {
-      const program = shellQuote(join(home, HOME_TOOL_TREE, target.label));
-      const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env -u PYTHONPATH UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${program} ${target.arg}) </dev/null >/dev/null`;
+      const program = shellQuote(target.path);
+      const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${program} ${target.arg}) </dev/null >/dev/null`;
       const { exitCode } = await runSandboxed(sandbox, cmd, {
         onData: (data) => {
           chunks.push(data);
         },
         timeout: BIN_SMOKE_TIMEOUT,
-        envScript: false,
+        envScript: build !== null,
         ...keyIfDefined("signal", signal),
       });
       if (exitCode === 0) return null;
@@ -692,11 +751,13 @@ async function checkEnvScript(
   toolTree: string | null,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  if (toolTreeEnv(toolTree) === undefined) return null;
+  const envFile = toolTreeEnv(toolTree);
+  if (envFile === undefined) return null;
   const chunks: Buffer[] = [];
   const label = `harness/.toolchain/${TOOL_TREE_ENV}`;
+  const target = sandbox.toolBuild !== undefined && sandbox.toolBuild !== null ? envFile : label;
   try {
-    await runSandboxed(sandbox, `source "${label}"; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`, {
+    await runSandboxed(sandbox, `source ${shellQuote(target)}; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`, {
       onData: (data) => {
         chunks.push(data);
       },
@@ -728,9 +789,24 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
       await frozen(bench, async ({ dir, harness }) => {
         if (harness.tools.length > 0 || existsSync(toolCliDir(sandbox.dirs.staged)))
           installToolCli(sandbox.dirs.staged, harness.tools);
-        const env = await checkEnvScript(sandbox, harness.toolTree, context.abortSignal);
-        const bins = await checkBinSmoke(sandbox, bench.home, harness, context.abortSignal);
-        return text(checkSummary(bench, { harness, dir, env, bins }));
+        const built =
+          harness.toolTree !== null &&
+          toolTreeSetup(harness.toolTree) !== null &&
+          bench.request.repoRoot !== undefined
+            ? await materializeToolchain(harness.toolTree, {
+                repoRoot: bench.request.repoRoot,
+                otherTrees: bench.request.otherTrees,
+                packRoots: bench.request.packRoots,
+                signal: context.abortSignal,
+              })
+            : null;
+        const checkSandbox =
+          built !== null && built.buildDir !== null
+            ? { ...sandbox, toolTree: harness.toolTree, toolBuild: built.buildDir }
+            : sandbox;
+        const env = await checkEnvScript(checkSandbox, harness.toolTree, context.abortSignal);
+        const bins = await checkBinSmoke(checkSandbox, bench.home, harness, context.abortSignal);
+        return text(checkSummary(bench, { harness, dir, toolBuild: built?.buildDir ?? null, env, bins }));
       }),
   });
 }

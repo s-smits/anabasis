@@ -19,6 +19,9 @@ export const UNAME_PLACES = new Map([
 
 const X86_64 = 62;
 export const AARCH64 = 183;
+const MACHO_X86_64 = 0x01_00_00_07;
+const MACHO_ARM64 = 0x01_00_00_0c;
+const MAX_FAT_ARCHS = 32;
 
 export type Place = Readonly<{
   name: string;
@@ -68,7 +71,10 @@ export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path
         foreign.push({ path, why: `${TOOL_TREE_ENV} must be a regular file` });
       }
     } else if (stat.isFile()) {
-      const why = path === TOOL_TREE_ENV ? foreignEnv(full, place) : foreignHead(readBinaryHead(full), place);
+      const why =
+        path === TOOL_TREE_ENV
+          ? foreignEnv(full, place)
+          : foreignHead(readHeadSync(full, 8 + MAX_FAT_ARCHS * 32), place);
       if (why !== null) foreign.push({ path, why });
     }
   }
@@ -113,29 +119,12 @@ function foreignEnv(full: string, place: Place): string | null {
   return unguarded ? "references a macOS host path" : null;
 }
 
-const MACHO_X86_64 = 0x01_00_00_07;
-const MACHO_ARM64 = 0x01_00_00_0c;
-const MAX_FAT_ARCHS = 32;
-
-function readBinaryHead(full: string): Buffer {
-  const head = readHeadSync(full, 128);
-  if (head.length < 8) return head;
-  const magic = head.readUInt32BE(0);
-  if (magic !== 0xca_fe_ba_be && magic !== 0xca_fe_ba_bf) return head;
-  const count = head.readUInt32BE(4);
-  if (count === 0 || count > MAX_FAT_ARCHS) return head;
-  const stride = magic === 0xca_fe_ba_bf ? 32 : 20;
-  const needed = 8 + count * stride;
-  return needed > head.length ? readHeadSync(full, needed) : head;
-}
-
 function machoFault(head: Buffer, magic: number, place: Place): string | null {
   if (magic === 0xca_fe_ba_be || magic === 0xca_fe_ba_bf) {
-    if (head.length < 8) return null;
+    if (head.length < 28) return null;
     const count = head.readUInt32BE(4);
     const stride = magic === 0xca_fe_ba_bf ? 32 : 20;
-    if (count === 0 || count > MAX_FAT_ARCHS) return null;
-    if (head.length < 8 + count * stride) return null;
+    if (count === 0 || count > MAX_FAT_ARCHS || head.length < 8 + count * stride) return null;
     if (!place.mac) return "a Mach-O binary";
     const wantCpu = place.machine === AARCH64 ? MACHO_ARM64 : MACHO_X86_64;
     for (let i = 0; i < count; i += 1) {
@@ -150,10 +139,7 @@ function machoFault(head: Buffer, magic: number, place: Place): string | null {
     const cpu = magic === 0xcf_fa_ed_fe ? head.readUInt32LE(4) : head.readUInt32BE(4);
     return cpu === wantCpu ? null : "a Mach-O binary for another architecture";
   }
-  if (magic === 0xce_fa_ed_fe || magic === 0xfe_ed_fa_ce) {
-    return "a Mach-O binary for another architecture";
-  }
-  return null;
+  return "a Mach-O binary for another architecture";
 }
 
 export function foreignHead(head: Buffer, place: Place = CONTAINER): string | null {

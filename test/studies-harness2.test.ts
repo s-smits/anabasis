@@ -262,6 +262,15 @@ describe("a harness's programs, checked against the container", () => {
     symlinkSync("fine", join(tree, "venv", "bin", "sh"));
     symlinkSync("bin", join(tree, "venv", "lib64"));
     await foreignPrograms(tree);
+    const macTree = join(root, "universal-tree");
+    mkdirSync(macTree, { recursive: true });
+    const fat = Buffer.alloc(8 + 8 * 20);
+    fat.writeUInt32BE(0xca_fe_ba_be, 0);
+    fat.writeUInt32BE(8, 4);
+    fat.writeUInt32BE(0x01_00_00_0c, 8 + 7 * 20);
+    writeFileSync(join(macTree, "universal"), fat);
+    await foreignPrograms(macTree, placeOf("darwin-arm64"));
+    await expect(foreignPrograms(macTree)).rejects.toThrow(/universal \(a Mach-O binary\)/u);
     writeFileSync(join(tree, "venv", "bin", "tool"), "#!/private/tmp/venv/bin/python\n");
     writeFileSync(join(tree, "mac"), head(0xcf, 0xfa, 0xed, 0xfe));
     await expect(foreignPrograms(tree)).rejects.toThrow(/mac \(a Mach-O binary\), venv\/bin\/tool/u);

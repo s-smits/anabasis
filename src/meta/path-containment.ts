@@ -44,9 +44,7 @@ export function assertContainedNoSymlink(root: string, target: string): string {
 
 export function isContainedRegularFile(root: string, file: string): boolean {
   try {
-    const abs = assertContainedNoSymlink(root, file);
-    const stat = lstatSync(abs, { throwIfNoEntry: false });
-    return stat !== undefined && !stat.isSymbolicLink() && stat.isFile();
+    return lstatSync(assertContainedNoSymlink(root, file)).isFile();
   } catch {
     return false;
   }
@@ -54,9 +52,7 @@ export function isContainedRegularFile(root: string, file: string): boolean {
 
 export function isContainedRealDir(root: string, dir: string): boolean {
   try {
-    const abs = assertContainedNoSymlink(root, dir);
-    const stat = lstatSync(abs, { throwIfNoEntry: false });
-    return stat !== undefined && !stat.isSymbolicLink() && stat.isDirectory();
+    return lstatSync(assertContainedNoSymlink(root, dir)).isDirectory();
   } catch {
     return false;
   }

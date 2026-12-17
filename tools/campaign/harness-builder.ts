@@ -511,20 +511,13 @@ export async function harnessBuilder(
       const from = read(log).length;
       const requested = nextAction(events, plan);
       const active = made < most && !values["dry-run"];
-      if (active && !["end", "promote", "revert"].includes(requested.move)) {
-        if (
-          !(requested.move === "compare" && requested.id !== undefined) &&
-          checkAblationPause(log, values) !== null
-        ) {
-          return requested;
-        }
-        const waited = await waitPaused(log, began, campaign?.limits.wallSeconds ?? LIMITS.wallSeconds, {
-          host: seats.host,
-        });
-        if (boundedPause(waited ? read(log) : events, began)) return requested;
-        if (waited) continue;
+      const pausable = !active || !["end", "promote", "revert"].includes(requested.move);
+      if (active && pausable) {
+        if (!("id" in requested) && checkAblationPause(log, values) !== null) return requested;
+        const wallSeconds = campaign?.limits.wallSeconds ?? LIMITS.wallSeconds;
+        if (await waitPaused(log, began, wallSeconds, { host: seats.host })) continue;
       }
-      if (!active && boundedPause(events, began)) return requested;
+      if (pausable && boundedPause(events, began)) return requested;
       const completed = builderEnding(events);
       const decided = completed && needsBuilder(requested, events) ? completed : requested;
       console.log(`\n${active ? `move ${String(made + 1)}` : "next"} · ${decidedLine(decided)}`);

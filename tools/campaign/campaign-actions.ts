@@ -76,8 +76,7 @@ export interface CampaignContext {
   used: number;
   readonly began: number;
   failed: { readonly move: string; readonly why: string } | null;
-  examining?: { readonly session: string; readonly done: Promise<void> } | null;
-  awaitingExam?: number;
+  examining?: { readonly session: string; readonly done: Promise<void>; awaited?: boolean } | null;
   releasing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
 }
@@ -105,14 +104,15 @@ const settingFor = (context: CampaignContext, events: readonly LogEvent[]): Aske
 
 const activeExam = (context: CampaignContext) => context.examining ?? null;
 
-async function awaitExam(context: CampaignContext, bench: Bench, writing: { readonly done: Promise<void> }) {
-  context.awaitingExam = (context.awaitingExam ?? 0) + 1;
-  try {
-    context.seats.onExamWait?.();
-    await bench.within(() => writing.done);
-  } finally {
-    context.awaitingExam = Math.max(0, (context.awaitingExam ?? 1) - 1);
-  }
+const spent = (context: CampaignContext, bench: Bench | undefined): boolean =>
+  context.failed !== null || bench?.halt.signal.aborted === true || context.used >= context.maxMoves;
+
+async function examEnded(context: CampaignContext, bench: Bench): Promise<void> {
+  const { examining } = context;
+  if (examining === null || examining === undefined) return;
+  examining.awaited = true;
+  context.seats.onExamWait?.();
+  await bench.within(() => examining.done);
 }
 
 function actionTurn(context: CampaignContext) {
@@ -207,14 +207,8 @@ async function startBackgroundExaminer(
   bench: Bench,
   signal: AbortSignal | undefined,
 ): Promise<string | null> {
-  const blocked =
-    !hasExaminerSeat(context) ||
-    activeExam(context) !== null ||
-    context.failed !== null ||
-    bench.halt.signal.aborted ||
-    signal?.aborted === true ||
-    context.used >= context.maxMoves;
-  if (blocked) return null;
+  if (!hasExaminerSeat(context) || activeExam(context) !== null || spent(context, bench)) return null;
+  if (signal?.aborted === true) return null;
   const { turn, decided } = actionTurn(context);
   if (decided.move === "end" || boundedPause(turn.events, context.began)) return null;
   if (needsStarterCheck(turn.events) && decided.move === "compare" && decided.fresh === "starter")
@@ -243,7 +237,7 @@ async function startBackgroundExaminer(
       for (;;) {
         halted(context, bench);
         await waitCrashed(context.log, context.seats.host);
-        if (context.failed !== null || bench.halt.signal.aborted || context.used >= context.maxMoves) break;
+        if (spent(context, bench)) break;
         const current = actionTurn(context);
         const nowHeld = taskSets(current.turn.events).held;
         const previousHeld = heldBefore;
@@ -273,8 +267,9 @@ async function startBackgroundExaminer(
       context.failed = { move: "examine", why: errorMessage(error) };
       bench.halt.abort();
     } finally {
+      const awaited = context.examining?.awaited === true;
       context.examining = null;
-      if ((context.awaitingExam ?? 0) === 0 && context.failed === null && !bench.halt.signal.aborted) {
+      if (!awaited && context.failed === null && !bench.halt.signal.aborted) {
         await bench.steer(`Background Examiner finished:\n${statusOf(context, bench)}`);
       }
     }
@@ -297,14 +292,11 @@ export function releasePendingPractice(
 }
 
 async function releaseOnce(context: CampaignContext, cause: string, bench?: Bench): Promise<boolean> {
-  if (context.failed !== null || bench?.halt.signal.aborted === true || context.used >= context.maxMoves) {
-    return false;
-  }
+  if (spent(context, bench)) return false;
   const { turn, decided } = actionTurn(context);
   if (decided.move === "promote" || decided.move === "revert" || decided.move === "end") return false;
   const comparing = (events: readonly LogEvent[]) =>
     comparisonsOf(events).some(({ reported }) => reported === null);
-  if (comparing(turn.events)) return false;
   const before = taskSets(turn.events).released.length;
   const selected = practiceDue(
     turn.events,
@@ -363,11 +355,9 @@ async function topUpForCompare(
   bench: Bench,
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const stopped = () => signal?.aborted === true || context.failed !== null || bench.fatal !== null;
-  if (stopped()) return;
   await bench.practising;
-  if (stopped()) return;
   const probe = async () => {
+    if (signal?.aborted === true || context.failed !== null || bench.fatal !== null) return null;
     const reading = actionTurn(context);
     const { decided } = reading;
     if (decided.move === "end" || (decided.move === "compare" && decided.id !== undefined)) return null;
@@ -375,57 +365,32 @@ async function topUpForCompare(
   };
   let checked = await probe();
   if (checked === null) return;
-  const writing = activeExam(context);
-  if (
-    writing !== null &&
-    ("needsTasks" in checked.named ||
-      needsStarterCheck(checked.turn.events) ||
-      checked.decided.move === "examine" ||
-      !("refused" in checked.named) ||
-      poolOf(checked.turn.events).frontier.length <
-        poweredFloor(checked.turn.plan.wanted.level, checked.turn.plan.wanted.target))
-  ) {
-    await awaitExam(context, bench, writing);
-    if (stopped()) return;
-    checked = await probe();
-    if (checked === null) return;
+  const { level, target } = checked.turn.plan.wanted;
+  const floor = poweredFloor(level, target);
+  const needsTasks = "needsTasks" in checked.named || checked.decided.move === "examine";
+  if (needsTasks || !("refused" in checked.named) || poolOf(checked.turn.events).frontier.length < floor) {
+    await examEnded(context, bench);
   }
   for (let pass = 0; pass < 2; pass += 1) {
-    if (
-      !hasExaminerSeat(context) ||
-      activeExam(context) !== null ||
-      context.used + 1 >= context.maxMoves ||
-      boundedPause(checked.turn.events, context.began)
-    ) {
-      return;
-    }
+    checked = await probe();
+    if (checked === null || context.used + 1 >= context.maxMoves) return;
     const { turn, named } = checked;
-    const floor = poweredFloor(turn.plan.wanted.level, turn.plan.wanted.target);
-    const beforeFrontier = new Set(poolOf(turn.events).frontier);
+    const { frontier } = poolOf(turn.events);
     const wantsMore =
       "needsTasks" in named ||
       pendingSignals(turn.events).some(({ kind }) => kind === "tasks") ||
       (!("refused" in named) &&
         supplyRun(turn.events, turn.plan) < turn.plan.patience &&
-        beforeFrontier.size < floor);
+        frontier.length < floor);
     if (!wantsMore) return;
+    const since = turn.events.length;
     await startBackgroundExaminer(context, bench, signal);
-    const started = activeExam(context);
-    if (started !== null) await awaitExam(context, bench, started);
-    if (stopped()) return;
-    checked = await probe();
-    if (checked === null) return;
-    const afterFrontier = poolOf(checked.turn.events).frontier;
-    const added = afterFrontier.some((version) => !beforeFrontier.has(version));
+    await examEnded(context, bench);
+    const { events } = turnOf(context);
+    const added = poolOf(events).frontier.some((version) => !frontier.includes(version));
     const crashed =
-      started !== null &&
-      eventsOf(checked.turn.events, "exam.finished").findLast(
-        ({ event: { data } }) => data.session === started.session,
-      )?.event.data.ended === "crashed" &&
-      crashedRun(checked.turn.events).count < CRASHES_IN_A_ROW;
-    if ((!added && !crashed) || (afterFrontier.length >= floor && !("needsTasks" in checked.named))) {
-      return;
-    }
+      events.slice(since).findLast(({ kind }) => kind === "exam.finished")?.data.ended === "crashed";
+    if (!added && !(crashed && crashedRun(events).count < CRASHES_IN_A_ROW)) return;
   }
 }
 
@@ -465,8 +430,7 @@ async function applyPendingPromotions(context: CampaignContext, bench: Bench): P
     console.log(awaitsOperator(context.values.name ?? "", decided.harness));
     return [];
   }
-  const writing = activeExam(context);
-  if (writing !== null) await awaitExam(context, bench, writing);
+  await examEnded(context, bench);
   const owed = actionTurn(context).decided;
   if (!canSettle(owed)) return [];
   context.used += 1;
@@ -505,17 +469,12 @@ async function settleCompare(
     actionTurn(context).decided.move !== "end" && checkAblationPause(context.log, context.values) !== null;
   let examNote: string | null = null;
   if (ablated) {
-    const writing = activeExam(context);
-    if (writing !== null) await awaitExam(context, bench, writing);
+    await examEnded(context, bench);
     bench.halt.abort();
   } else {
     await releasePendingPractice(context, `comparison ${session} reported`, bench);
     await refreshCampaign(context, bench);
-    if (
-      !bench.halt.signal.aborted &&
-      activeExam(context) === null &&
-      actionTurn(context).decided.move === "examine"
-    ) {
+    if (actionTurn(context).decided.move === "examine") {
       examNote = await startBackgroundExaminer(context, bench, signal);
     }
   }
@@ -566,13 +525,6 @@ async function runCompare(
   const done = Promise.withResolvers<void>();
   const previous = context.releasing;
   context.releasing = done.promise;
-  let unlocked = false;
-  const unlock = () => {
-    if (!unlocked) {
-      unlocked = true;
-      done.resolve();
-    }
-  };
   if (previous !== undefined) await bench.within(() => previous);
   try {
     if (context.failed !== null) return text("The campaign has been stopped by the host.");
@@ -629,7 +581,7 @@ async function runCompare(
           kill: signal,
           admitted: () => begin({ ...built.moved, code: named.move.code, why: named.move.why }),
         });
-        unlock();
+        done.resolve();
         await waitCrashed(context.log, host);
         return text(await settleCompare(context, bench, built.session, named.note, signal));
       } catch (error) {
@@ -651,7 +603,7 @@ async function runCompare(
       }
     });
   } finally {
-    unlock();
+    done.resolve();
   }
 }
 
@@ -688,8 +640,7 @@ export function campaignTools(
         halted(context, bench);
       },
       closing: async () => {
-        const writing = activeExam(context);
-        if (writing !== null) await awaitExam(context, bench, writing);
+        await examEnded(context, bench);
         await context.examiner?.close();
       },
       unmeasured: async (digest) => {

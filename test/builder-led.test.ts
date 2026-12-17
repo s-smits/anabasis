@@ -404,7 +404,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
   it("refuses unchanged and already-read compares, and auto-tops-up Examiner when >=80% overlap blocks compare", async () => {
     const name = `${STEM}-compare-guards`;
     const tied = scriptedSeats({ held: { old: "none", fresh: "none" }, starter: "none" }, GRADED, []);
-    const seats: Seats = {
+    const seats = (): Seats => ({
       seated: builderScript(tied, [
         ["compare", {}],
         CHANGE_GUIDE,
@@ -417,8 +417,16 @@ describe.concurrent("live Builder and Examiner coordination", () => {
         FINISH_IDLE,
       ]),
       examine: writer,
-    };
-    await harnessBuilder([...(await prepared(name)), ...FLAGS, "--moves", "8"], seats);
+    });
+    await harnessBuilder([...(await prepared(name)), ...FLAGS, "--moves", "8"], seats());
+    for (const [moves, exams] of [
+      [2, 0],
+      [3, 1],
+    ] as const) {
+      const capped = `${name}-capped-${String(moves)}`;
+      await harnessBuilder([...(await prepared(capped)), ...FLAGS, "--moves", String(moves)], seats());
+      expect([of(capped, COMPARED).length, of(capped, "exam.started").length]).toEqual([1, exams]);
+    }
     const [untouched, firstRun, sameAgain, bouncedAfterTopUp, toppedUpAndCompared] = said(name, "compare");
     expect(untouched).toContain("harness/ is the reference harness: there is nothing to compare");
     expect(firstRun).not.toContain("has changed since your last practice solve");
@@ -551,7 +559,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
               ) {
                 await Bun.sleep(10);
               }
-              return ["bash", { command: 'cat "$HOME/opening.md"' }];
+              return ["bash", { command: 'ls "$HOME/practice" | wc -l' }];
             },
           },
           FINISH_IDLE,
@@ -585,6 +593,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     const enough = `${STEM}-on-hold-enough`;
     await runHold(enough, 6);
     expect(said(enough, "steer")[0]).toContain("Campaign facts: 9 held-out tasks, 4 practice tasks.");
+    expect(said(enough, "bash")[0]).toMatch(/^\s*4\b/u);
     expect(of(enough, MOVED, true).filter(({ code }) => code === "practice")).toMatchObject([
       { move: "prepare", why: containing("Examiner session x-1 beside the conversation ended") },
     ]);
@@ -617,7 +626,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     };
     let examCalls = 0;
     await harnessBuilder(
-      [...seeded(bounceName), "--practice", "4", "--target", "5", ...LEVEL, "--moves", "9"],
+      [...seeded(bounceName), "--practice", "4", "--target", "5", ...LEVEL, "--moves", "10"],
       {
         onExamWait: openingWait.resolve,
         seated: builderScript(split, [
@@ -625,6 +634,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
           ["compare", {}],
           ["compare", {}],
           CHANGE_AGAIN,
+          ["compare", {}],
           ["compare", {}],
           ["compare", {}],
           FINISH_IDLE,
@@ -649,12 +659,13 @@ describe.concurrent("live Builder and Examiner coordination", () => {
               wall,
             );
           }
-          if (examCalls === 2) return examine({ ...request, ...scripted([]) }, wall);
+          if (examCalls === 2) return examine({ ...request, ...scripted([FINISH_IDLE]) }, wall);
+          if (examCalls === 3) return examine({ ...request, ...scripted([]) }, wall);
           return examine({ ...request, ...scripted([proposing(6, 20), FINISH_IDLE]) }, wall);
         },
       },
     );
-    const [bounced, firstCompared, secondBounced, retriedCompared] = said(bounceName, "compare");
+    const [bounced, firstCompared, , secondBounced, retriedCompared] = said(bounceName, "compare");
     expect(bounced).toContain("Examiner finished a batch and released");
     expect(firstCompared).not.toContain("Examiner finished a batch");
     expect(secondBounced).toContain("Examiner finished a batch and released");
@@ -662,9 +673,19 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(of(bounceName, COMPARED)).toHaveLength(2);
     expect(of(bounceName, EXAMINED).map(({ session, ended }) => [session, ended])).toEqual([
       ["x-1", "finished"],
-      ["x-2", "crashed"],
-      ["x-3", "finished"],
+      ["x-2", "finished"],
+      ["x-3", "crashed"],
+      ["x-4", "finished"],
     ]);
+    const events = logOf(bounceName);
+    const compares = events.flatMap(({ kind, data }, at) =>
+      kind === CALLED && data.tool === "compare" ? [at] : [],
+    );
+    const crashStarted = events.findIndex(
+      ({ kind, data }) => kind === "exam.started" && data.session === "x-3",
+    );
+    expect(compares[2]).toBeLessThan(crashStarted);
+    expect(compares[3]).toBeGreaterThan(crashStarted);
   });
 
   it("handles dry-run, filtered Examiner refusal, provider limit wait, interrupted compare resume, and blind rejection packets", async () => {

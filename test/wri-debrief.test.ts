@@ -433,14 +433,17 @@ describe("WRI agent self-debrief", () => {
     expect(readFileSync(lead, "utf8")).toBe(builder);
     expect(debriefsSummaryOf(out)).toBe(index);
 
+    rmSync(join(out, "debriefs", "INDEX.md"));
     const reruns = await Promise.all(
       ["builder", "examiner"].map(async (roles) => await debrief(["--out", out, "--roles", roles])),
     );
     expect(reruns.map(({ code }) => code)).toEqual([0, 0]);
     expect(readFileSync(lead, "utf8")).toContain("- **Model:** antigravity/gemini-4-neon (medium)");
-    expect(debriefsSummaryOf(out).match(/^\| full \| [a-z-]+/gmu)).toEqual(
-      index.match(/^\| full \| [a-z-]+/gmu),
-    );
+    expect(
+      debriefsSummaryOf(out)
+        .match(/^\| full \| [a-z-]+/gmu)
+        ?.toSorted(),
+    ).toEqual(["| full | builder", "| full | examiner"]);
 
     const foreign = await debrief(["--out", out, "--log", makeTurn0Log(join(root, "foreign")), "--dry-run"]);
     expect(foreign).toMatchObject({

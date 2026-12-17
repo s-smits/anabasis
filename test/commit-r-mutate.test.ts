@@ -240,7 +240,7 @@ describe("the mutation oracle", () => {
       JSON.stringify({
         p1: suiteFile(
           "p1",
-          'console.log("(fail) stdout decoy"); expect(Bun.env.EVAL_RUNNER ?? Bun.env.CLAUDE_CODE_OAUTH_TOKEN3).toBeUndefined(); expect(Bun.env.CODEX_HOME).toBe(Bun.env.TMPDIR); expect(pick(3)).toBe(10);',
+          'console.log("(fail) stdout decoy"); const { EVAL_RUNNER, CLAUDE_CODE_OAUTH_TOKEN3, CODEX_AUTH_TOKEN_JSON, DEEPINFRA_KEY, CODEX_HOME, TMPDIR } = Bun.env; expect(EVAL_RUNNER ?? CLAUDE_CODE_OAUTH_TOKEN3 ?? CODEX_AUTH_TOKEN_JSON ?? DEEPINFRA_KEY).toBeUndefined(); expect(CODEX_HOME).toBe(TMPDIR); expect(Bun.spawnSync(["agy"]).exitCode).toBe(1); expect(pick(3)).toBe(10);',
         ),
         p2: suiteFile("p2", "expect(pick(4)).toBe(10);"),
         t1: suiteFile("t1", 'console.log("error: stdout decoy"); expect(pick(5)).toBe(10);'),
@@ -270,6 +270,8 @@ describe("the mutation oracle", () => {
           ANA_CHECK_HOST: "here",
           EVAL_RUNNER: "invalid-ambient",
           CLAUDE_CODE_OAUTH_TOKEN3: "ambient",
+          CODEX_AUTH_TOKEN_JSON: "ambient",
+          DEEPINFRA_KEY: "ambient",
         },
         stdout: "pipe",
         stderr: "pipe",

@@ -1,3 +1,4 @@
+import type { Message } from "@earendil-works/pi-ai";
 import {
   copyFileSync,
   existsSync,
@@ -195,6 +196,24 @@ export function stageFork(configDir: string, fork: ClaudeFork): { resume: string
   mkdirSync(projectDir, { recursive: true });
   writeFileSync(join(projectDir, `${resume}.jsonl`), staged);
   return { resume, resumeSessionAt: at };
+}
+
+export function stageResume(configDir: string, persist: ClaudePersist, messages: readonly Message[]): string {
+  if (!isSafePathSegment(persist.seat)) throw new Error("Invalid transcript name");
+  const source = join(persist.dir, `${persist.seat}.jsonl`);
+  const { sessionId, turns } = transcriptTurns(readFileSync(source, "utf8"));
+  if (sessionId === null || turns.length === 0) throw new Error("Missing Claude conversation");
+  const pending = new Set(turns.at(-1)?.open);
+  const recent = messages.slice(messages.findLastIndex(({ role }) => role === "assistant") + 1);
+  for (const message of recent) {
+    if (message.role === "toolResult" && !pending.delete(message.toolCallId))
+      throw new Error("Claude and Pi disagree about the last tool call");
+  }
+  if (pending.size > 0) throw new Error("Missing results for the last Claude tool calls");
+  const project = join(configDir, "projects", CLAUDE_PROJECT_DIR);
+  mkdirSync(project, { recursive: true });
+  copyFileSync(source, join(project, `${sessionId}.jsonl`));
+  return sessionId;
 }
 
 export function saveTranscript(configDir: string, persist: ClaudePersist, sessionId: string): void {

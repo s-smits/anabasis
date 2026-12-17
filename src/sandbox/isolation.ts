@@ -209,7 +209,7 @@ function darwinCommandProfile(
     ...sbRule("deny file-read* file-read-metadata file-write*", "subpath", closed),
     ...moveBlockingRules(base.deniedReadRoots),
     ...sbRule("allow file-read* file-read-metadata", "subpath", [...scratchRoots, ...stagedRoots]),
-    ...sbRule("allow file-write*", "subpath", scratchRoots),
+    ...sbRule("allow file-write* file-write-create file-write-unlink", "subpath", scratchRoots),
     ...sbRule("deny file-write*", "subpath", stagedRoots),
     ...traversalMetadataRules([...scratchRoots, ...stagedRoots]),
     ...sbRule("allow file-write*", "literal", [

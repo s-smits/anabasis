@@ -50,6 +50,7 @@ import {
   type ClaudePersist,
   saveTranscript,
   stageFork,
+  stageResume,
 } from "./claude-transcript.ts";
 
 const CLAUDE_PROVIDER = "claude";
@@ -237,7 +238,10 @@ const CLAUDE_IMAGE_MIMES = new Map<string, ClaudeImageMedia>(
 );
 const BAD_USER_PART = "the Claude backend opens a query on text or image parts";
 
-function imageBlock(part: { readonly mimeType: string; readonly data: string }): UserBlock {
+function imageBlock(part: {
+  readonly mimeType: string;
+  readonly data: string;
+}): Extract<UserBlock, { type: "image" }> {
   const mediaType = CLAUDE_IMAGE_MIMES.get(part.mimeType);
   if (mediaType === undefined || part.data === "") {
     throw new Error("the Claude backend needs a non-empty jpeg, png, gif, or webp image");
@@ -245,32 +249,24 @@ function imageBlock(part: { readonly mimeType: string; readonly data: string }):
   return { type: "image", source: { type: "base64", media_type: mediaType, data: part.data } };
 }
 
-function userContentOf(messages: readonly Message[]): Parameters<typeof userMessage>[0] | null {
-  const users = messages.filter((m): m is Extract<Message, { role: "user" }> => m.role === "user");
-  if (users.length === 0) return null;
-  if (!users.some((m) => !isString(m.content) && m.content.some((p) => p.type === "image"))) {
-    return users
-      .map((m) =>
-        isString(m.content)
-          ? m.content
-          : m.content
-              .map((p) => {
-                if (p.type !== "text") throw new Error(BAD_USER_PART);
-                return p.text;
-              })
-              .join("\n\n"),
-      )
-      .join("\n\n");
-  }
-  return users.flatMap((m): UserBlock[] =>
-    isString(m.content)
-      ? [{ type: "text", text: m.content }]
-      : m.content.map((p): UserBlock => {
-          if (p.type === "text") return { type: "text", text: p.text };
-          if (p.type === "image") return imageBlock(p);
-          throw new Error(BAD_USER_PART);
-        }),
-  );
+function userContentOf(
+  messages: readonly Message[],
+  restoring = false,
+): Parameters<typeof userMessage>[0] | null {
+  const blocks = messages.flatMap((message): UserBlock[] => {
+    if (message.role !== "user" && !(restoring && message.role === "toolResult")) return [];
+    if (isString(message.content)) return [{ type: "text", text: message.content }];
+    const parts = message.content.map((part) => {
+      if (part.type === "text") return { type: "text" as const, text: part.text };
+      if (part.type === "image") return imageBlock(part);
+      throw new Error(BAD_USER_PART);
+    });
+    return message.role === "toolResult"
+      ? [{ type: "tool_result", tool_use_id: message.toolCallId, is_error: message.isError, content: parts }]
+      : parts;
+  });
+  if (blocks.length === 0) return null;
+  return blocks.every((part) => part.type === "text") ? blocks.map((part) => part.text).join("\n\n") : blocks;
 }
 
 async function pushSteer(
@@ -300,23 +296,24 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
   if (options.signal?.aborted === true) throw new Error(`session ${key} was aborted before its turn`);
   if (claude.shutdown?.aborted === true) throw new Error(`session ${key} was shut down before its turn`);
   const { results, stopIdx } = extractAllToolResults(context.messages.map((message) => ({ ...message })));
-  const steer = userContentOf(context.messages.slice(stopIdx + 1));
   let session = sessions.get(key);
   if (session?.reading === true) {
     throw new Error(`session ${key} already has a turn in flight: concurrent seats need distinct sessionIds`);
   }
-  if (results.length > 0) {
-    if (!session) throw new Error(`no live Claude Code query in session ${key} takes these tool results`);
-  } else {
-    if (!session && context.messages.some((message) => message.role === "assistant")) {
-      throw new Error(`no live Claude Code query in session ${key} holds this conversation`);
-    }
-    if (steer === null) throw new Error("the transcript has no user message to open the query with");
-    session ??= open(req, key);
+  const restoring = session === undefined && stopIdx >= 0;
+  const steer = userContentOf(context.messages.slice(stopIdx + 1), restoring);
+  if (restoring && (claude.persist === undefined || claude.fork !== undefined)) {
+    const why = results.length > 0 ? "takes these tool results" : "holds this conversation";
+    throw new Error(`no live Claude Code query in session ${key} ${why}`);
   }
+  if (steer === null && results.length === 0)
+    throw new Error("the transcript has no user message to open the query with");
+  session ??= open(req, key, restoring ? claude.persist : undefined);
   session.reading = true;
   try {
-    if (session.resumeAt !== null) {
+    if (restoring) {
+      await pushSteer(session, steer ?? "Continue.", false, options.signal);
+    } else if (session.resumeAt !== null) {
       const next = userContentOf(context.messages.slice(session.resumeAt));
       session.resumeAt = null;
       await pushSteer(session, next ?? "Continue.", false, options.signal);
@@ -330,7 +327,11 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
   }
 }
 
-function open({ claude, model, context, options }: TurnRequest, key: string): Session {
+function open(
+  { claude, model, context, options }: TurnRequest,
+  key: string,
+  restore?: ClaudePersist,
+): Session {
   const parked = new Map<string, (result: McpResult) => void>();
   const early = new Map<string, McpResult>();
   const tools = getCurrentTools(context.messages).map((tool) => ({
@@ -364,7 +365,10 @@ function open({ claude, model, context, options }: TurnRequest, key: string): Se
       model: LONG_CONTEXT.has(model.id) ? `${model.id}[1m]` : model.id,
       ...keyIfDefined("effort", effort),
       ...keyIfDefined("extraArgs", effort && { "thinking-display": "summarized" }),
-      ...keyIfDefined("resume", staged?.resume),
+      ...keyIfDefined(
+        "resume",
+        restore === undefined ? staged?.resume : stageResume(configDir, restore, context.messages),
+      ),
       ...keysIf(staged !== undefined, () => ({ forkSession: true })),
       ...keyIfDefined("resumeSessionAt", staged?.resumeSessionAt),
       systemPrompt: own,

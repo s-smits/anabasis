@@ -15,7 +15,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `launch <name> [--login N] [--yes] -- <flags>` | Start new campaign in current worktree | `manage.ts` |
 | `continue <name> [--at <c>] [--login N] [--budget N] [--after <ev>] [--yes] [-- <flags>]` | Resume stopped run from log (or drain at `--after`) | `manage.ts` |
 | `pause <name> [--after <ev>] [--eval] [--yes]` | Stop at clean boundary (`--eval` runs `runs bench --wait`) | `manage.ts` |
-| `keep <name> [--logins <list>] [--wait-hours 0.25] [--yes]` | Rotate logins or restart before the Builder starts | `keep.ts` |
+| `keep <name> [--logins <list>] [--wait-hours 0.25] [--yes]` | Rotate logins before the Builder starts or resume an interrupted durable Builder | `keep.ts` |
 | `copy <name> --to <worktree> [--yes]` | Move stopped local run to another worktree (source → `.ana/moved/`) | `move.ts` |
 | `move <name> --to <h> [--from <h>] [--login N] [--after <ev>] [--hold] [--yes] [-- <flags>]` | Pause, rsync, and resume on another host at same commit | `move.ts` |
 | `stop <name>... [--yes]` | Kill campaign process group + keeper and release scratch roots | `manage.ts` |
@@ -43,7 +43,7 @@ bun --env-file=<file> run runs fresh <pack> [--ablation] [--model opus] [--login
 
 - **`continue`:** reuses latest receipt flags/login (`--budget` raises cap); refuses `--at` another commit while `openComparisons` is non-empty.
 - **`pause` vs `stop`:** `pause` appends a `PAUSE` word immediately (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` waits until any `needsStarterCheck` read finishes) and is followed by WRI. `stop --yes` kills in-flight processes immediately and belongs solely to the operator (`AGENTS.md` §3).
-- **`keep` & signals:** `keep` rotates logins across waits (`ANA_KEEP=off` disables) and restarts after crashes (`<= 3` without a turn) until the campaign’s first `build.started`. After that it leaves the writer in place during waits and exits if the writer dies. A relaunch can settle host work but cannot replace the Builder. `tools/campaign/signal.ts --name <name>` sends `--stop "<why>"`, `--budget N`, or `--tasks "<why>"` invisibly to seats. `sync` refuses solver-visible updates on busy hosts without `--force`.
+- **`keep` & signals:** `keep` rotates logins across waits (`ANA_KEEP=off` disables) and restarts after crashes (`<= 3` without a turn) until the campaign’s first `build.started`. After that it leaves the writer in place during waits. If the writer dies, `keep` can restart it only with an open durable Builder. A relaunch resumes that conversation and settles outstanding host work. `tools/campaign/signal.ts --name <name>` sends `--stop "<why>"`, `--budget N`, or `--tasks "<why>"` invisibly to seats. `sync` refuses solver-visible updates on busy hosts without `--force`.
 - **Status reports:** always include per live run: phase/position, ETA from archived runs, armed pauses (`heldBy`), live smart hooks/waiters (and whether they survive session close), and sent signals.
 
 ## When to combine or hand off

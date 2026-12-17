@@ -1000,9 +1000,9 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
       [],
     );
     const bounded = await harnessBuilder([...openFlags, "--moves", "3"], { seated: tiedSeated });
-    expect(bounded).toMatchObject({ move: "end", ending: "finished" });
-    const endings = of(openName, "campaign.ended");
-    expect(endings).toMatchObject([{ ending: "finished" }]);
+    expect(bounded).toMatchObject({ move: "build" });
+    expect(of(openName, "build.finished")).toEqual([]);
+    expect(of(openName, "campaign.ended")).toEqual([]);
     const openLog = join(REPO, ".ana", "d2", openName, LOG_FILE);
     const g1Start = of(openName, "comparison.started")[0] ?? {};
     const starterDigest = g1Start.starter ?? "starter";
@@ -1028,7 +1028,8 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     expect(of(openName, "campaign.word")).toMatchObject([
       { word: "pause", after: "ablation", why: "--ablation (5 comparisons, 0 promotions)" },
     ]);
-    expect(of(openName, "campaign.ended")).toEqual(endings);
+    expect(of(openName, "campaign.ended")).toEqual([]);
+    expect(of(openName, "build.started")).toHaveLength(1);
   });
 
   it("reopens campaign fresh after draft replacement so preparation validates the replacement exam", async () => {

@@ -187,8 +187,11 @@ function examLines(
 }
 
 export async function endCut(log: string): Promise<void> {
-  for (const { of, session, ...spent } of cutSessions(read(log))) {
+  const events = read(log);
+  const builder = events.find(({ kind }) => kind === "build.started")?.data;
+  for (const { of, session, ...spent } of cutSessions(events)) {
     if (of === "build") {
+      if (builder?.durable === true && builder.session === session) continue;
       keepCutNotes(log, session);
       await keepPractised(log, session, join(dirname(log), "states"));
     }
@@ -263,7 +266,7 @@ async function converse(
     const failed = read(log).findLast(
       ({ kind, data }) => (kind === "build.started" || kind === "build.finished") && data.session === session,
     );
-    if (failed?.data.ended === "crashed" && context.failed === null) {
+    if ((failed?.data.ended === "crashed" || failed?.data.durable === true) && context.failed === null) {
       const why = `Builder ${session} crashed: ${asString(failed.data.crash) ?? errorMessage(error)}`;
       return { move: "end", ending: "environment", code: "failed", why };
     }
@@ -287,7 +290,7 @@ async function converse(
 
 function builderEnding(events: readonly LogEvent[]): Extract<ScheduledAction, { move: "end" }> | undefined {
   const last = events.findLast(({ kind }) => kind === "build.started" || kind === "build.finished");
-  if (last === undefined) return;
+  if (last === undefined || (last.kind === "build.started" && last.data.durable === true)) return;
   const { ended } = last.data;
   if (ended === "crashed" || ended === "killed" || last.kind === "build.started") {
     return {

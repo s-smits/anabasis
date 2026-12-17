@@ -7,7 +7,7 @@ import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { starterTarget } from "#src/campaign/climb.ts";
 import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
 import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
-import { type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
+import { build, type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import { publicView } from "#src/solver/prompt.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
@@ -26,7 +26,7 @@ import { type Cap, capHolds, referenceOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { readBrief } from "#src/kernel/verify.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
@@ -325,8 +325,9 @@ export async function runSession(input: {
 }) {
   const { campaign, setting, cap, session, seated = solved } = input;
   const events = read(campaign.log, TRACE_KINDS);
-  const began = events.find(({ kind, data }) => kind === "build.started" && data.session === session)?.data
-    .parent;
+  const prior = events.find(({ kind, data }) => kind === "build.started" && data.session === session)?.data;
+  const began = prior?.parent;
+  const limits = asRecord(prior?.limits);
   const [parent, reference] = await Promise.all([
     resolveCheckpoint(campaign, "--parent", isString(began) ? began : (input.parent ?? "latest")),
     resolveCheckpoint(campaign, "--reference", PROMOTED),
@@ -335,7 +336,7 @@ export async function runSession(input: {
   if (seats.builder === null) throw new Error("name --builder");
   const packageOf = packaged(campaign);
   const reviewers = reviewersNamed(campaign, input.reviewer);
-  const seconds = input.minutes * 60;
+  const seconds = asNumber(limits?.wallSeconds) ?? input.minutes * 60;
   const request: BuildRequest = {
     id: session,
     parent: parent.dir,
@@ -350,8 +351,8 @@ export async function runSession(input: {
     limits: {
       ...setting.named.limits,
       wallSeconds: seconds,
-      turns: input.turns,
-      practiceSolves: input.practiceSolves,
+      turns: asNumber(limits?.turns) ?? input.turns,
+      practiceSolves: asNumber(limits?.practiceSolves) ?? input.practiceSolves,
       ...commandSeconds(seconds),
     },
     solve: setting.named.limits,
@@ -375,11 +376,11 @@ export async function runSession(input: {
   }
   keepSetting(campaign.log, setting);
   stayAwake();
-  const { kept, broken } = await sessionOnce({
-    ...request,
-    cap,
-    ...keyIfDefined("campaign", input.campaignTools),
-  });
+  if (input.campaignTools !== undefined) {
+    await build({ ...request, cap, campaign: input.campaignTools });
+    return null;
+  }
+  const { kept, broken } = await sessionOnce({ ...request, cap });
   console.log(JSON.stringify({ session, harness: kept?.digest ?? null, broken }, null, 2));
   console.log(
     kept === null

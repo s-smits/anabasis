@@ -49,7 +49,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     ),
     keep: v(
       (a) => import("./keep.ts").then((m) => m.keep(a)),
-      "rotate logins before the Builder starts, then wait in the same process",
+      "rotate logins before the Builder starts and resume an interrupted durable Builder",
       "bun --env-file=<file> run runs keep <name> [--logins 2,3,4] [--wait-hours 0.25] [--yes | --here]",
     ),
     pause: v(

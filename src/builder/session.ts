@@ -25,7 +25,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asString, isString } from "../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { basename, dirname, join, relative } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
@@ -39,9 +39,10 @@ import { openHarness } from "../harness/open.ts";
 import { opened as openedInput, type PublicTask, publicView, taskFiles } from "../solver/prompt.ts";
 import { HARNESS_ACCOUNT } from "../harness/starter.ts";
 import { solve, type SolveRequest } from "../solver/run.ts";
-import { type AgentRun, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
+import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
+import { type AgentRun, type AgentSpec, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
-import { claimRoot } from "../sandbox/sandbox-root.ts";
+import { claimRoot, endHolders } from "../sandbox/sandbox-root.ts";
 import { budgetLeft, openingOf } from "../campaign/opening.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
@@ -134,6 +135,7 @@ export interface BuildRequest {
   readonly campaign?: (bench: Bench) => {
     readonly tools: AgentTool[];
     readonly hook: (omitBudget?: boolean) => string;
+    readonly suspended?: () => boolean;
     readonly halts?: () => void;
     readonly closing?: () => Promise<void>;
     readonly start?: () => Promise<string>;
@@ -285,20 +287,11 @@ export function layPractice(
   }
 }
 
-function makeBench(
-  request: BuildRequest,
-  setup: {
-    readonly parent: string;
-    readonly reference: HarnessSnapshot;
-    readonly home: string;
-    readonly staged?: string | undefined;
-    readonly clock: BuildClock;
-    readonly halt: AbortController;
-    readonly end: AbortController;
-  },
-): Bench {
-  const { parent, reference, home, staged, clock, halt, end } = setup;
-  return {
+async function makeBench(request: BuildRequest, parent: string, began: number, home = "", staged?: string) {
+  const reference = { dir: request.reference, harness: await openHarness(request.reference) };
+  const clock = sessionClock(began, request.limits.wallSeconds);
+  const [halt, end] = [new AbortController(), new AbortController()];
+  const bench: Bench = {
     request,
     modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
     tasks: request.tasks,
@@ -325,20 +318,32 @@ function makeBench(
     note: null,
     within: clock.within,
   };
+  return { bench, clock, end };
 }
 
 export async function session(
   request: BuildRequest,
-  dirs: Pick<SolveDirs, "home" | "host"> & { readonly staged?: string | undefined },
+  dirs: Pick<SolveDirs, "home" | "host"> & { readonly staged?: string | undefined; readonly store?: string },
   walled: (bench: Bench) => AgentTool[],
   env?: ExecutionEnv,
 ): Promise<Built> {
-  const { log, limits, model } = request;
+  const { log, model } = request;
   const searchTools = tavilySearchTools(model.provider, request.externalWebSearch);
   const began = performance.now();
   const parent = await openHarness(request.parent);
-  const before = read(log, TRACE_KINDS);
-  if (before.some(({ kind }) => kind === BUILD_STARTED)) {
+  const { store } = dirs;
+  const before = read(log, (kind) => CALL_KINDS.has(kind) && kind !== "build.call");
+  const prior = before.find(({ kind }) => kind === BUILD_STARTED)?.data;
+  if (
+    prior !== undefined &&
+    (store === undefined ||
+      prior.durable !== true ||
+      prior.session !== request.id ||
+      prior.parent !== parent.digest ||
+      prior.model !== priceKey(model) ||
+      prior.effort !== request.effort ||
+      before.some(({ kind }) => kind === BUILD_FINISHED))
+  ) {
     throw new Error("This campaign already opened its Builder conversation. The host cannot start another.");
   }
   const states = taskStates(before);
@@ -348,39 +353,50 @@ export async function session(
       `task ${exam.task.taskId} is ${states.get(exam.version) ?? "not proposed"}, and a Builder practises on released tasks only`,
     );
   }
-  copyHarness(request.parent, join(dirs.home, "harness"));
+  const { limits } = request;
+  if (prior === undefined) {
+    copyHarness(request.parent, join(dirs.home, "harness"));
+    writeFileSync(
+      join(dirs.home, "resources.json"),
+      `${capturedJsonStringify(request.resources, null, 2)}\n`,
+    );
+    writeFileSync(join(dirs.home, "HARNESS.md"), HARNESS_ACCOUNT);
+    seedSavedHarnesses(dirs.home, request.states, before, parent.digest);
+  }
   layPractice(dirs.home, request.tasks, { staged: dirs.staged, contract: request.contract });
-  writeFileSync(join(dirs.home, "resources.json"), `${capturedJsonStringify(request.resources, null, 2)}\n`);
-  writeFileSync(join(dirs.home, "HARNESS.md"), HARNESS_ACCOUNT);
-  seedSavedHarnesses(dirs.home, request.states, before, parent.digest);
   const { practiceSolves, ...sessionLimits } = limits;
   const openingBudget = openingOf(before)?.budget;
   const boundedByBudget =
     request.campaign !== undefined && openingBudget !== null && openingBudget !== undefined;
-  append(log, BUILD_STARTED, {
-    session: request.id,
-    parent: parent.digest,
-    tasks: request.tasks.map(({ version }) => version),
-    model: priceKey(model),
-    effort: request.effort,
-    limits: {
-      ...sessionLimits,
-      ...keyIfDefined("practiceSolves", boundedByBudget ? undefined : practiceSolves),
-    },
-  });
-  const clock = sessionClock(began, limits.wallSeconds);
-  const [halt, end] = [new AbortController(), new AbortController()];
-  const reference = { dir: request.reference, harness: await openHarness(request.reference) };
-  const bench = makeBench(request, {
-    parent: parent.digest,
-    reference,
-    home: dirs.home,
-    staged: dirs.staged,
-    clock,
-    halt,
-    end,
-  });
-  return await converse(bench, { host: dirs.host, clock, end }, (b) => [...walled(b), ...searchTools], env);
+  if (prior === undefined)
+    append(log, BUILD_STARTED, {
+      ...keyIfDefined("durable", store === undefined ? undefined : true),
+      session: request.id,
+      parent: parent.digest,
+      tasks: request.tasks.map(({ version }) => version),
+      model: priceKey(model),
+      effort: request.effort,
+      limits: {
+        ...sessionLimits,
+        ...keyIfDefined("practiceSolves", boundedByBudget ? undefined : practiceSolves),
+      },
+    });
+  const last = before.findLast(
+    ({ kind, data }) => (kind === "build.turn" || kind === "build.call") && data.activeSeconds !== undefined,
+  )?.data;
+  const since = began - 1000 * (asNumber(last?.activeSeconds) ?? 0);
+  const active = await makeBench(request, parent.digest, since, dirs.home, dirs.staged);
+  const persistence =
+    store === undefined
+      ? undefined
+      : { dir: store, offset: asNumber(last?.turn) ?? 0, elapsed: active.clock.seconds };
+  if (last?.tool === "finish" && last.isError === false)
+    active.bench.note = asString(asRecord(last.args)?.note);
+  if (prior !== undefined)
+    active.bench.spent = solvesIn(before.filter(ownedBy(before, request.id))).filter(
+      ({ start }) => start.comparison === undefined,
+    ).length;
+  return await converse(active, dirs.host, persistence, (b) => [...walled(b), ...searchTools], env);
 }
 
 export function writeOpening(home: string, content: string): void {
@@ -458,18 +474,9 @@ function builderTools(
 }
 
 export async function building(request: BuildRequest) {
-  const [parent, reference] = await Promise.all([
-    openHarness(request.parent),
-    openHarness(request.reference),
-  ]);
-  const bench = makeBench(request, {
-    parent: parent.digest,
-    reference: { dir: request.reference, harness: reference },
-    home: "",
-    clock: sessionClock(0, request.limits.wallSeconds),
-    halt: new AbortController(),
-    end: new AbortController(),
-  });
+  const parent = await openHarness(request.parent);
+  const { bench, clock } = await makeBench(request, parent.digest, 0);
+  clock.close();
   const campaign = request.campaign?.(bench);
   const first = openingFor(bench);
   const dirs = sessionDirs(request.log, request.id);
@@ -511,8 +518,9 @@ export async function building(request: BuildRequest) {
 }
 
 async function converse(
-  bench: Bench,
-  { host, clock, end }: { readonly host: string; readonly clock: BuildClock; readonly end: AbortController },
+  { bench, clock, end }: Awaited<ReturnType<typeof makeBench>>,
+  host: string,
+  persistence: AgentSpec["persistence"],
   sandboxed: (bench: Bench) => AgentTool[],
   env: ExecutionEnv | undefined,
 ): Promise<Built> {
@@ -522,6 +530,7 @@ async function converse(
   const campaign = request.campaign?.(bench);
   const first = opening();
   const turns: AssistantMessage[] = [];
+  const offset = persistence?.offset ?? 0;
   const used = async (moment: "during-tools" | "between-turns" = "between-turns"): Promise<Used> => {
     const events = request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS);
     const remaining = campaign === undefined ? null : budgetLeft(events);
@@ -530,7 +539,7 @@ async function converse(
       () => null,
     );
     return {
-      turns: turns.length - (moment === "during-tools" ? 1 : 0),
+      turns: offset + turns.length - (moment === "during-tools" ? 1 : 0),
       seconds: clock.seconds(),
       practiceLeft: practiceLeft(bench, events),
       practised: working !== null && hasPractice(bench, read(log, TRACE_KINDS), working) ? working : null,
@@ -564,7 +573,7 @@ async function converse(
     }
     if (bench.halt.signal.aborted) throw new Error("The session has ended at a bound.");
   };
-  const started = (await campaign?.start?.()) ?? "";
+  const started = bench.note === null ? ((await campaign?.start?.()) ?? "") : "";
   const fullOpening = joinSections(first, started, campaign?.hook());
   writeOpening(bench.home, fullOpening);
   const sat = await runAgent({
@@ -575,7 +584,11 @@ async function converse(
     model,
     effort: request.effort,
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening: fullOpening,
+    persistence,
+    opening:
+      offset === 0
+        ? fullOpening
+        : `Continue in the same workspace. Read opening.md for the current campaign state.\n${usedLine(await used(), limits)}`,
     tools,
     ...keyIfDefined("env", env),
     toolTree: join(bench.home, HOME_TOOL_TREE),
@@ -584,7 +597,7 @@ async function converse(
     before: halted,
     waitForProvider: campaign?.waitForProvider,
     turns,
-    most: limits.turns,
+    most: limits.turns - offset,
     over: () => bench.note !== null || bench.fatal !== null,
     next: async () => {
       await bench.practising;
@@ -611,13 +624,40 @@ async function converse(
   await bench.practising;
   clock.close();
   await campaign?.closing?.();
-  return await finishSession(bench, sat, clock, turns.length);
+  return await finishSession(
+    bench,
+    sat,
+    clock,
+    turns.length + offset,
+    persistence !== undefined &&
+      (campaign?.suspended?.() === true || !sat.cut || request.kill?.aborted === true),
+  );
 }
 
-async function finishSession(bench: Bench, sat: AgentRun, clock: BuildClock, turns: number): Promise<Built> {
+async function finishSession(
+  bench: Bench,
+  sat: AgentRun,
+  clock: BuildClock,
+  turns: number,
+  resumable: boolean,
+): Promise<Built> {
   const { request } = bench;
   const { log, limits } = request;
   const crash = (sat.cut ? null : sat.thrown) ?? bench.fatal?.message ?? sat.crash;
+  const by: Record<(typeof ENDINGS)[number], boolean> = {
+    finished: bench.note !== null,
+    killed: request.kill?.aborted === true,
+    wall: clock.signal.aborted,
+    crashed: crash !== null,
+    turns: turns >= limits.turns,
+  };
+  const ended: Built["ended"] =
+    bench.fatal === null ? (ENDINGS.find((reason) => by[reason]) ?? "stopped") : "crashed";
+  if (resumable && (ended === "crashed" || ended === "killed" || ended === "stopped")) {
+    if (bench.fatal !== null) throw bench.fatal;
+    if (crash !== null) throw new Error(crash);
+    return { harness: null, dir: null, changed: false, ended };
+  }
   let frozen: HarnessSnapshot | null;
   let broken: string | null = null;
   try {
@@ -636,15 +676,6 @@ async function finishSession(bench: Bench, sat: AgentRun, clock: BuildClock, tur
       note: bench.note,
     });
   }
-  const by: Record<(typeof ENDINGS)[number], boolean> = {
-    finished: bench.note !== null,
-    killed: request.kill?.aborted === true,
-    wall: clock.signal.aborted,
-    crashed: crash !== null,
-    turns: turns >= limits.turns,
-  };
-  const ended: Built["ended"] =
-    bench.fatal === null ? (ENDINGS.find((reason) => by[reason]) ?? "stopped") : "crashed";
   if (INTERRUPTED.has(ended)) await keepPractised(log, request.id, request.states);
   keepMemory(bench.home, request.memory, request.id);
   append(log, BUILD_FINISHED, {
@@ -655,6 +686,7 @@ async function finishSession(bench: Bench, sat: AgentRun, clock: BuildClock, tur
     broken,
     crash,
     ...sat.spent,
+    turns,
     practiceSolves: bench.spent,
     faultyChecks: [...bench.faulty],
     reviewFaults: bench.faults,
@@ -719,9 +751,28 @@ export function sessionDirs(log: string, id: string): SolveDirs {
 }
 
 export async function build(request: BuildRequest): Promise<Built> {
-  const dirs = sessionDirs(request.log, request.id);
-  const release = await claimRoot(dirs.root);
+  const scratch = sessionDirs(request.log, request.id);
+  const release = await claimRoot(scratch.root);
+  const root = join(dirname(request.log), "builder-work");
   try {
+    const dirs =
+      request.campaign === undefined || servedByAntigravity(request.model.provider)
+        ? scratch
+        : {
+            ...scratch,
+            root,
+            home: join(root, "home"),
+            staged: join(root, "staged"),
+            store: join(dirname(request.log), "builder-pi"),
+          };
+    if (dirs !== scratch) endHolders(root);
+    if (
+      dirs !== scratch &&
+      lstatSync(dirs.home, { throwIfNoEntry: false })?.isDirectory() !== true &&
+      read(request.log, TRACE_KINDS).some(({ kind }) => kind === BUILD_STARTED)
+    ) {
+      throw new Error("The recorded Builder workspace is missing.");
+    }
     const sandbox: CommandSandbox = {
       base: await sandboxBase(
         dirs,
@@ -740,6 +791,7 @@ export async function build(request: BuildRequest): Promise<Built> {
       await env.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     }
   } finally {
+    if (request.campaign !== undefined) endHolders(root);
     await release();
   }
 }

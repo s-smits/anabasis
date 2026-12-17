@@ -1,4 +1,5 @@
 import { examine } from "../../src/examiner/session.ts";
+import { read } from "../../src/kernel/log.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
 import { dirname, join } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
@@ -24,12 +25,31 @@ if (import.meta.main) {
   const [root = "", name = "", moves = ""] = runtimeProcess.argv.slice(2);
   if (!existsSync(campaignLog(name))) layOutPack(dirname(campaignLog(name)), PACK_TASKS);
   const strayed: string[] = [];
+  const base = scriptedSeats(
+    { held: { old: "none", fresh: "pass" }, starter: "none" },
+    [...gradedOf(PACK_TASKS), ...written],
+    strayed,
+  );
   const seats: Seats = {
-    seated: scriptedSeats(
-      { held: { old: "none", fresh: "pass" }, starter: "none" },
-      [...gradedOf(PACK_TASKS), ...written],
-      strayed,
-    ),
+    seated: (campaign, given) => {
+      const original = base(campaign, given);
+      if (!name.endsWith("build-call-1") || !read(campaign.log).some(({ kind }) => kind === "build.call"))
+        return original;
+      return {
+        ...original,
+        builder: scriptedModel([
+          {
+            wait: async (context) => {
+              if (!JSON.stringify(context.messages).includes("A rehearsal added this line."))
+                throw new Error("Missing first edit");
+              return ["bash", { command: "cat harness/agent/BUILT_AGENTS.md" }];
+            },
+          },
+          ["finish", { note: "Done." }],
+          ["finish", { note: "Done." }],
+        ]),
+      };
+    },
     examine: (request) => {
       const tasks = Array.from({ length: WRITTEN }, (_, index) => ({
         family: `written-${String(baseOf(request.id) + index + 1)}`,

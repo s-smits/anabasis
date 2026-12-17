@@ -202,6 +202,7 @@ export async function waitPaused(
 export interface Seats {
   readonly seated: Seated;
   readonly examine?: Session<"write"> | undefined;
+  readonly onExamWait?: () => void;
   readonly draft?: Session<"draft"> | undefined;
   readonly audit?: DraftAuditor | null | undefined;
   readonly host?: Host | undefined;

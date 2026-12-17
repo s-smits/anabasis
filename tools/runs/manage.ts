@@ -143,7 +143,7 @@ function afterStop(run: Run, ran: readonly string[]): string {
     return "An Examiner session's id names one session: the next takes another --session";
   }
   if (runsAs(ran, [BUILDER])) {
-    return "A campaign goes on from its log under the same name, and the session it was inside has spent its id";
+    return "Continue under the same campaign name to resume an unfinished durable Builder";
   }
   const session = flagOf(ran, "--session");
   return (

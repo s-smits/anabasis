@@ -46,9 +46,13 @@ as a host failure (`Bench.within`, `src/builder/tools.ts`). A recognised provide
 conversation without repeating the opening or the previous tool call.
 
 **Compaction and recovery.** The backend compacts in place. The next tool result includes the
-opening record and current limits. The durable runtime uses `MemoryStorage`, so a process exit loses
-the live conversation. A relaunch can settle outstanding host work and recover saved notes and
-checkpoints. Once the log records `build.started`, no command can start a second Builder.
+opening record and current limits. A campaign using Pi Durable keeps its conversation in `builder-pi/`
+and its working files in `builder-work/` beside the log. Only the workspace is visible to the Builder.
+A pause or crash leaves `build.started` open. Relaunching the same campaign reopens Pi’s root
+conversation with the recorded limits and the active time through the last logged turn or call.
+Claude also needs the saved SDK transcript. The log and Pi commit separately, so a crash inside
+a tool can leave partial work. A lost conversation after a recorded turn, a missing workspace, or
+an interrupted legacy or Antigravity Builder cannot open a replacement.
 
 Manual sessions
 (`tools/campaign/session.ts`, `round.ts`) omit the campaign tools and use separate prompt texts (`SAID`,

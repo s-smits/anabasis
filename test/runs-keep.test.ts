@@ -213,6 +213,16 @@ describe("a keeper's looks, scripted", () => {
     return { state, look };
   }
 
+  it("reopens a durable Builder only after the writer exits", async () => {
+    const { state, look } = scripted();
+    state.events = [event("build.started", { session: "b-1", durable: true }), waited(40)];
+    expect(await look(NOW)).toBe(false);
+    expect(state.acted).toEqual([]);
+    state.open = false;
+    await look(NOW);
+    expect(state.acted).toEqual(["start 2"]);
+  });
+
   it("waits in place once the Builder starts and never replaces an interrupted conversation", async () => {
     const started = event("build.started", { session: "b-1" });
     for (const otherKeeper of [false, true]) {

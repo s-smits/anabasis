@@ -988,14 +988,73 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
     const projectDir = join(writer.home, "claude-config", "projects", CLAUDE_PROJECT_DIR);
     mkdirSync(projectDir, { recursive: true });
     writeFileSync(join(projectDir, `${sid}.jsonl`), transcript);
+    const sandboxedPrior = writer.turn([OPENING]);
     try {
-      await writer.turn([OPENING]);
+      await sandboxedPrior;
       const launch = writer.launched();
       expect(launch.argv).not.toContain("--no-session-persistence");
       expect(launch.env.CLAUDE_CODE_PROJECT_DIR_NAME).toBe(CLAUDE_PROJECT_DIR);
       expect(readFileSync(join(persistDir, "x-1.jsonl"), "utf8")).toBe(transcript);
     } finally {
       writer.shutdown.abort();
+    }
+
+    const resume = sandbox(
+      { compaction: "off", persist: { dir: persistDir, seat: "x-1" } },
+      "claude",
+      TEXT,
+      withSid,
+    );
+    try {
+      const prior = await sandboxedPrior;
+      const result = await resume.turn([
+        OPENING,
+        prior,
+        { role: "user", content: "Carry on.", timestamp: 1 },
+      ]);
+      expect(result.stopReason).toBe("stop");
+      const launch = resume.launched();
+      expect(flag(launch, "--resume")).toBe(sid);
+      expect(launch.argv).not.toContain("--fork-session");
+      expect(launch.argv).not.toContain("--resume-session-at");
+      expect(
+        readFileSync(
+          join(resume.home, "claude-config", "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`),
+          "utf8",
+        ),
+      ).toBe(transcript);
+    } finally {
+      resume.shutdown.abort();
+    }
+
+    writeFileSync(join(persistDir, "b-1.jsonl"), `${transcript.split("\n").slice(0, 3).join("\n")}\n`);
+    const pending = sandbox(
+      { compaction: "off", persist: { dir: persistDir, seat: "b-1" } },
+      "claude",
+      TEXT,
+      withSid,
+    );
+    try {
+      const prior: AssistantMessage = {
+        ...(await sandboxedPrior),
+        content: [{ type: "toolCall", id: "tu_1", name: "bash", arguments: {} }],
+        stopReason: "toolUse",
+      };
+      const result = await pending.turn([
+        OPENING,
+        prior,
+        ...answered(prior),
+        { role: "user", content: "Continue.", timestamp: 1 },
+      ]);
+      expect(result.stopReason).toBe("stop");
+      expect(
+        asRecord(pending.launched().stdin.find((line) => line.type === "user")?.message)?.content,
+      ).toMatchObject([
+        { type: "tool_result", tool_use_id: "tu_1", is_error: false },
+        { type: "text", text: "Continue." },
+      ]);
+    } finally {
+      pending.shutdown.abort();
     }
 
     const blocked = join(persistDir, "not-a-dir");

@@ -27,6 +27,6 @@ Harnesses contain a guide, a tool-selection manifest, and an optional `.toolchai
 
 4. **Non-blocking Builder finish and saved notes (`src/builder/session.ts`, `src/builder/tools.ts`)**
    - Ending a Builder session always freezes whatever `harness/` holds (falling back to the last practised snapshot if the final edit does not open) rather than discarding the session. `finishNotice` warns once on broken, unpractised, or uncompared harnesses and lets a second `finish` proceed.
-   - `keepPractised` and `keepCutNotes` preserve the last practised harness and optional `MEMORY.md` for inspection after an interruption. The campaign has one Builder. Its opening never imports archived notes.
+   - An interrupted durable Builder retains its Pi conversation and working directory. `keepPractised` and `keepCutNotes` preserve the last practised harness and optional `MEMORY.md` for inspection after a non-resumable interruption. Archived notes stay out of the opening.
    - Notes longer than 10,000 characters retain the beginning and end, with a count of the omitted characters.
    - `keepMemory` checks `lstatSync(...).isFile()` (never following symlinks) and swallows filesystem failures so note-saving never aborts a round.

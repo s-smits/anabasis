@@ -22,6 +22,7 @@ import {
   ToolTask,
   type UsageState,
 } from "@earendil-works/pi-durable";
+import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { servedByAntigravity } from "./backends/antigravity-auth.ts";
 import { antigravityOptionsOf, runAntigravitySeat } from "./backends/antigravity.ts";
@@ -54,6 +55,9 @@ export interface AgentSpec {
   readonly home?: string;
   readonly cwd?: string;
   readonly id: string;
+  readonly persistence?:
+    | { readonly dir: string; readonly offset: number; readonly elapsed: () => number }
+    | undefined;
   readonly cacheSessionId?: string | undefined;
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
@@ -98,7 +102,13 @@ const HARNESS_WRITTEN: ReadonlySet<string> = new Set([
   "abandoned",
 ]);
 
-export function traceSink(log: string, of: TraceRole, id: string | (() => string), turn: () => number) {
+export function traceSink(
+  log: string,
+  of: TraceRole,
+  id: string | (() => string),
+  turn: () => number,
+  elapsed?: () => number,
+) {
   const named = () => ({ [sessionIdField(of)]: isString(id) ? id : id() });
   const calls = new Map<string, { at: number; owner: ReturnType<typeof named> }>();
   return {
@@ -110,6 +120,7 @@ export function traceSink(log: string, of: TraceRole, id: string | (() => string
       calls.delete(call.id);
       append(log, traceKind(of, "call"), {
         ...(started?.owner ?? named()),
+        ...keyIfDefined("activeSeconds", elapsed?.()),
         toolCallId: call.id,
         turn: turn(),
         tool: call.name,
@@ -149,6 +160,7 @@ export function traceSink(log: string, of: TraceRole, id: string | (() => string
       append(log, traceKind(of, "turn"), {
         ...named(),
         turn: turn(),
+        ...keyIfDefined("activeSeconds", elapsed?.()),
         stopReason,
         error: error ?? null,
         responseModel: responseModel ?? null,
@@ -187,13 +199,23 @@ function sessionFor(spec: AgentSpec) {
   const sink =
     spec.trace === undefined
       ? undefined
-      : traceSink(spec.trace.log, spec.trace.of, spec.trace.as ?? spec.id, () => spec.turns.length);
+      : traceSink(
+          spec.trace.log,
+          spec.trace.of,
+          spec.trace.as ?? spec.id,
+          () => (spec.persistence?.offset ?? 0) + spec.turns.length,
+          spec.persistence?.elapsed,
+        );
   const models = () => {
     const catalogue = spec.models(home, shutdown, spec.cwd, spec.id);
     meter.catalogue(catalogue);
     return catalogue;
   };
-  return { home, meter, stops, done, shutdown, sink, models };
+  const storage = () =>
+    spec.persistence === undefined
+      ? new MemoryStorage()
+      : openNodeJsonlStorage(spec.persistence.dir, BACKGROUND_CONTEXT);
+  return { home, meter, stops, done, shutdown, sink, models, storage };
 }
 
 export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
@@ -218,6 +240,7 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
 
 async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor>): Promise<AgentRun> {
   const { meter, stops, done, shutdown, sink } = session;
+  const resumed = (spec.persistence?.offset ?? 0) > 0;
   const halt = Promise.withResolvers<void>();
   let sendSteer: ((content: string) => Promise<void>) | undefined;
   const frame = sessionHooks(spec, halt.resolve, session, () => sendSteer);
@@ -245,7 +268,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       }),
     );
     harness = await Harness.open(
-      new MemoryStorage(),
+      await session.storage(),
       {
         models: session.models(),
         registry,
@@ -268,15 +291,14 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       end: () => undefined,
     });
     const open = harness;
-    spec.spending?.(async () =>
-      meter.spent(
-        spec.turns,
-        (await claudeSpendNow(spec.id)) ?? durableSpend(await open.usage(BACKGROUND_CONTEXT)),
-      ),
-    );
+    spec.spending?.(async () => {
+      const current = resumed ? null : await claudeSpendNow(spec.id);
+      return meter.spent(spec.turns, current ?? durableSpend(await open.usage(BACKGROUND_CONTEXT)));
+    });
     const conversation = await harness.root(BACKGROUND_CONTEXT, {
       agent: { model: { provider: spec.model.provider, modelId: spec.model.id }, thinkingLevel: spec.effort },
       init: async (tx, id) => {
+        if (resumed) throw new Error("The recorded conversation is missing.");
         (await tx.doc(ProviderDoc, id)).sessionId = servedByClaude(spec.model.provider)
           ? spec.id
           : (spec.cacheSessionId ?? spec.id);
@@ -292,8 +314,8 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       sink?.steer(content, false);
     };
     spec.steer?.(sendSteer);
-    let request: SubmissionDraft = { type: "input", content: spec.opening };
-    while (!shutdown.aborted) {
+    let request: SubmissionDraft = { type: "input", content: spec.opening, whenBusy: "steer" };
+    while (!shutdown.aborted && !(spec.persistence !== undefined && spec.over?.() === true)) {
       const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
       const status = await input.status(BACKGROUND_CONTEXT);
@@ -317,6 +339,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
     shutdown.removeEventListener("abort", wakeOnStop);
   }
   const ledger = await claudeLedger(spec.id);
+  const total = usage === null ? null : durableSpend(usage);
   const cut = stops.some((stop) => stop.aborted);
   const last = spec.turns.at(-1);
   return {
@@ -326,7 +349,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       ? null
       : (frame.thrown ??
         (last?.stopReason === "error" ? (last.errorMessage ?? "the provider failed the turn") : null)),
-    spent: meter.spent(spec.turns, ledger ?? (usage === null ? null : durableSpend(usage))),
+    spent: meter.spent(spec.turns, resumed ? (total ?? ledger) : (ledger ?? total)),
   };
 }
 

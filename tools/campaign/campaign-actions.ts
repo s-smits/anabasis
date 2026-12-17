@@ -108,6 +108,7 @@ const activeExam = (context: CampaignContext) => context.examining ?? null;
 async function awaitExam(context: CampaignContext, bench: Bench, writing: { readonly done: Promise<void> }) {
   context.awaitingExam = (context.awaitingExam ?? 0) + 1;
   try {
+    context.seats.onExamWait?.();
     await bench.within(() => writing.done);
   } finally {
     context.awaitingExam = Math.max(0, (context.awaitingExam ?? 1) - 1);
@@ -669,6 +670,11 @@ export function campaignTools(
       waitForProvider: (reason) =>
         bench.within(() => waitOut(context.log, reason, context.seats.host?.sleep, new Date(), bench.kill)),
       hook: (omitBudget = false) => statusOf(context, bench, omitBudget),
+      suspended: () =>
+        context.failed !== null ||
+        context.used >= context.maxMoves ||
+        boundedPause(read(context.log), context.began) ||
+        actionTurn(context).decided.move === "promote",
       halts: () => {
         halted(context, bench);
       },

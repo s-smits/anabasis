@@ -155,12 +155,15 @@ function keeperTurnOf(
   state: RunState,
   ctx: TurnContext,
 ): { readonly turn: Turn; readonly moveUntil: number | null } {
-  const builderStarted = ctx.events.some(({ kind }) => kind === "build.started");
+  const builder = ctx.events.findLast(({ kind }) => kind === "build.started" || kind === "build.finished");
   if (state.kind !== "waiting" || state.draining === true) {
     const turn = turnOf(state, ctx.now, ctx.waitMs);
-    return { turn: builderStarted && turn === "continue" ? "done" : turn, moveUntil: null };
+    return {
+      turn: builder !== undefined && builder.data.durable !== true && turn === "continue" ? "done" : turn,
+      moveUntil: null,
+    };
   }
-  if (builderStarted) {
+  if (builder !== undefined) {
     return { turn: "watch", moveUntil: null };
   }
   const moveUntil = claudeWaitUntil(ctx);

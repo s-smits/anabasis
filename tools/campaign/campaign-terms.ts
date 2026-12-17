@@ -76,7 +76,7 @@ export const HOST: Host = {
 
 const LOOKS = 60;
 const PAUSE_POLL_MS = 5000;
-const NETWORK_WAITS_MS = [60_000, 300_000];
+const NETWORK_WAITS_MS = [60_000, 300_000] as const;
 const NETWORK =
   /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare)\b/u;
 const WAITED = "campaign.waited";
@@ -167,7 +167,7 @@ export async function waitCrashed(
     ({ kind }) => kind === "exam.finished" || kind === "build.finished" || kind === "draft.finished",
   );
   if (events.slice(ended + 1).some(({ kind, data }) => kind === WAITED && data.for === "network")) return;
-  const ms = NETWORK_WAITS_MS[Math.min(count, NETWORK_WAITS_MS.length) - 1] ?? 0;
+  const ms = count === 1 ? NETWORK_WAITS_MS[0] : NETWORK_WAITS_MS[1];
   console.log(
     `the network failed the last session: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,
   );

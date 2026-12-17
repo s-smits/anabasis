@@ -82,7 +82,7 @@ const AGAIN: ReadonlySet<unknown> = new Set(["wall", "turns", "crashed"]);
 
 type Made = Extract<
   ScheduledAction,
-  { move: "draft" | "accept" | "prepare" | "examine" | "compare" | "promote" | "revert" }
+  { move: "draft" | "accept" | "prepare" | "compare" | "promote" | "revert" }
 >;
 
 async function goesOn(log: string, from: number, error: Error, host: Seats["host"]): Promise<boolean> {
@@ -94,7 +94,13 @@ async function goesOn(log: string, from: number, error: Error, host: Seats["host
   return crashed;
 }
 
-async function make(decided: Made, turn: Turn, log: string, setting: AskedSetting): Promise<void> {
+async function make(
+  decided: Made,
+  turn: Turn,
+  name: string,
+  log: string,
+  setting: AskedSetting,
+): Promise<void> {
   const { events, opening, values, seats } = turn;
   const begin = (named: JsonObject) => moved(log, decided, named);
   const open = () =>
@@ -131,9 +137,8 @@ async function make(decided: Made, turn: Turn, log: string, setting: AskedSettin
     const session = nextId(events, "d");
     const run = examinerRun(turn, session, "draft");
     begin({ session });
-    if (values.name === undefined) throw new Error("name --name, the campaign");
     await runDraft({
-      name: values.name,
+      name,
       id: session,
       examiner: run.examiner,
       setting,
@@ -142,9 +147,6 @@ async function make(decided: Made, turn: Turn, log: string, setting: AskedSettin
     });
     return;
   }
-  if (decided.move === "examine") {
-    throw new Error(`unexpected standalone examine move: ${decided.why}`);
-  }
   const built = comparisonOf(decided, turn);
   begin(built.moved);
   await runCheckpoint({ ...built, campaign: await open(), setting, seated: turn.held });
@@ -152,12 +154,13 @@ async function make(decided: Made, turn: Turn, log: string, setting: AskedSettin
 
 function examLines(
   events: readonly LogEvent[],
+  name: string,
   values: Values,
   ending: string,
   faults: "printed" | "unprinted",
 ): string[] {
   if (ending !== "exam") return [];
-  const nameFlag = values.name === undefined ? "" : `--name ${values.name}`;
+  const nameFlag = `--name ${name}`;
   const faulted = events.findLast(({ kind }) => kind === "checker.read")?.data.faults;
   const found = Array.isArray(faulted) ? faulted.filter(isString) : [];
   const authored = unadmitted(events, undefined, "author");
@@ -191,6 +194,7 @@ export async function endCut(log: string): Promise<void> {
 
 async function closeOut(
   log: string,
+  name: string,
   values: Values,
   campaign: Campaign | null,
   decided: Extract<ScheduledAction, { move: "end" }>,
@@ -207,8 +211,8 @@ async function closeOut(
       }),
     );
   }
-  if (values.handover !== undefined && campaign !== null && values.name !== undefined) {
-    await runClose({ campaign, name: values.name, to: values.handover });
+  if (values.handover !== undefined && campaign !== null) {
+    await runClose({ campaign, name, to: values.handover });
   }
 }
 
@@ -338,12 +342,11 @@ async function served(opening: Opening, paid: "paid" | "scripted", named?: strin
 async function runMade(
   decided: Made,
   turn: Turn,
-  log: string,
-  from: number,
-  setting: AskedSetting,
+  ctx: { readonly name: string; readonly log: string; readonly from: number; readonly setting: AskedSetting },
 ): Promise<Made["move"] | null> {
+  const { name, log, from, setting } = ctx;
   try {
-    await make(decided, turn, log, setting);
+    await make(decided, turn, name, log, setting);
     if (read(log).length <= from + 1) {
       throw new Error(`the move changed nothing in ${log}: made again it would change nothing again`);
     }
@@ -523,15 +526,9 @@ export async function harnessBuilder(
         `\n${made < most && !values["dry-run"] ? `move ${String(made + 1)}` : "next"} · ${decidedLine(decided)}`,
       );
       if (decided.move === "end") {
-        for (const line of examLines(
-          events,
-          values,
-          decided.ending,
-          last === "accept" ? "printed" : "unprinted",
-        )) {
-          console.log(line);
-        }
-        if (!values["dry-run"]) await closeOut(log, values, campaign, decided);
+        const faults = last === "accept" ? "printed" : "unprinted";
+        for (const line of examLines(events, name, values, decided.ending, faults)) console.log(line);
+        if (!values["dry-run"]) await closeOut(log, name, values, campaign, decided);
         return decided;
       }
       if (values["dry-run"] || made >= most) return decided;
@@ -573,7 +570,7 @@ export async function harnessBuilder(
           continue;
         }
         console.log(`\nnext · ${decidedLine(left)}`);
-        if (left.move === "end") await closeOut(log, values, campaign, left);
+        if (left.move === "end") await closeOut(log, name, values, campaign, left);
         return left;
       }
       if (pendingFork !== undefined) throw new Error(`--fork-from needs a Builder move, not ${decided.move}`);
@@ -581,7 +578,7 @@ export async function harnessBuilder(
         console.log(awaitsOperator(name, decided.harness));
         return decided;
       }
-      last = await runMade(decided, turn, log, from, setting);
+      last = await runMade(decided, turn, { name, log, from, setting });
       if (decided.move === "draft") campaign = null;
       made += 1;
     }

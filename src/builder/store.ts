@@ -14,7 +14,7 @@ import {
   solvesIn,
 } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { type Call, traced, traceOf } from "../kernel/trace.ts";
+import { type Call, traced } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import {
   CORRECTNESS_MODEL_DIR,
@@ -356,22 +356,16 @@ type PracticeRecord = { readonly solves: string[]; passed: number };
 
 export function practiceRecords(
   events: readonly LogEvent[],
-  focus?: { readonly digest: string; readonly referenceDigest: string | null },
-): {
-  readonly records: Map<string, Map<string, PracticeRecord>>;
-  readonly excluded: number;
-} {
+  digest?: string,
+  referenceDigest?: string | null,
+) {
   const stands = effectiveRulings(events);
   const records = new Map<string, Map<string, PracticeRecord>>();
   const finished = ended(practiceRan(events));
-  const activeUnder =
-    focus === undefined
-      ? undefined
-      : (
-          finished.findLast(
-            (s) => s.under.harness === focus.digest || s.under.harness === focus.referenceDigest,
-          ) ?? finished.at(-1)
-        )?.under;
+  const current = finished.findLast(
+    ({ under }) => under.harness === digest || under.harness === referenceDigest,
+  );
+  const activeUnder = digest === undefined ? undefined : (current ?? finished.at(-1))?.under;
   const activeSetting = activeUnder === undefined ? null : settingId(activeUnder);
   let excluded = 0;
   for (const solve of finished) {
@@ -380,7 +374,7 @@ export function practiceRecords(
     if (solve.ending?.outcome === "non-result") continue;
     const pass = passed(solve);
     if (isExcludedRejection(events, solve, stands) || pass === null) {
-      if (harness === focus?.digest) excluded += 1;
+      if (harness === digest) excluded += 1;
       continue;
     }
     const forTask = records.get(task) ?? new Map<string, PracticeRecord>();
@@ -390,65 +384,56 @@ export function practiceRecords(
     if (pass) held.passed += 1;
     forTask.set(harness, held);
   }
-  return { records, excluded };
+  return { records, excluded, finished };
+}
+
+export function solveCalls(events: readonly LogEvent[], solves: Iterable<string>) {
+  const wanted = new Set(solves);
+  if (wanted.size === 0) return new Map<string, Call[]>();
+  return Map.groupBy(
+    eventsOf(events, "solve.call").flatMap(({ index, event }) => {
+      if (!isString(event.data.solve) || !wanted.has(event.data.solve)) return [];
+      const call = traced(event, index);
+      return call?.part === "call" ? [call] : [];
+    }),
+    (call) => call.id,
+  );
 }
 
 function programUsageLine(
-  events: readonly LogEvent[],
+  callsBySolve: ReadonlyMap<string, readonly Call[]>,
   solves: readonly string[],
   programs: readonly string[],
   label = "Practice use",
-): string[] {
-  if (programs.length === 0) return [];
-  if (solves.length === 0) {
-    return label === "Practice use" ? ["Practice use: no practice on this version."] : [];
+): string | null {
+  if (programs.length === 0) return null;
+  if (solves.length === 0)
+    return label === "Practice use" ? "Practice use: no practice on this version." : null;
+  const used: string[] = [];
+  const help: string[] = [];
+  const unseen: string[] = [];
+  const runs = solves.map((id) => summarizeSolvePrograms(callsBySolve.get(id) ?? [], programs));
+  for (const [name, rows] of Map.groupBy(runs.flat(), (row) => row.name)) {
+    const direct = rows.filter((row) => row.substantiveCalls > 0).length;
+    const helped = rows.filter((row) => row.helpCalls > 0).length;
+    const failed = rows.reduce((sum, row) => sum + row.failedCalls, 0);
+    const ambiguous = rows.reduce((sum, row) => sum + row.ambiguousFailedCalls, 0);
+    const notes = [
+      failed > 0 && plural(failed, "failed call"),
+      ambiguous > 0 && plural(ambiguous, "multi-cmd failed call"),
+    ].filter(Boolean);
+    const target = direct > 0 ? used : helped > 0 ? help : unseen;
+    target.push(
+      `${name} ${String(direct || helped)}/${String(solves.length)}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`,
+    );
   }
-  const names = [...new Set(programs)];
-  const wanted = new Set(solves);
-  const callsBySolve = new Map<string, Call[]>();
-  for (const { index, event } of eventsOf(events, "solve.call")) {
-    const id = event.data.solve;
-    if (!isString(id) || !wanted.has(id)) continue;
-    const found = traced(event, index);
-    if (found?.part !== "call") continue;
-    const list = callsBySolve.get(id) ?? [];
-    list.push(found);
-    callsBySolve.set(id, list);
-  }
-  const runs = solves.map((id) => summarizeSolvePrograms(callsBySolve.get(id) ?? [], names));
-  const total = runs.length;
-  const tallies = names.map((name, at) => {
-    let [used, helpOnly, failed, ambiguous] = [0, 0, 0, 0];
-    for (const run of runs) {
-      const row = run[at];
-      if (row === undefined) continue;
-      if (row.substantiveCalls > 0) used += 1;
-      else if (row.helpCalls > 0) helpOnly += 1;
-      failed += row.failedCalls;
-      ambiguous += row.ambiguousFailedCalls;
-    }
-    return { name, used, helpOnly, failed, ambiguous };
-  });
-  const format = (
-    group: readonly (typeof tallies)[number][],
-    count: (row: (typeof tallies)[number]) => number,
-  ) =>
-    group
-      .map((row) => {
-        const parts = [
-          ...(row.failed > 0 ? [plural(row.failed, "failed call")] : []),
-          ...(row.ambiguous > 0 ? [plural(row.ambiguous, "multi-cmd failed call")] : []),
-        ];
-        return `${row.name} ${String(count(row))}/${String(total)}${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
-      })
-      .join(", ") || "none";
-  const used = tallies.filter((each) => each.used > 0);
-  const helpOnly = tallies.filter((each) => each.used === 0 && each.helpOnly > 0);
-  const unobserved = tallies.filter((each) => each.used === 0 && each.helpOnly === 0);
-  const helpPart = helpOnly.length === 0 ? "" : ` Help-only: ${format(helpOnly, (row) => row.helpOnly)}.`;
-  const unobservedPart =
-    unobserved.length === 0 ? "" : ` No direct call observed: ${format(unobserved, (row) => row.used)}.`;
-  return [`${label}: ${format(used, (row) => row.used)}.${helpPart}${unobservedPart}`];
+  return [
+    `${label}: ${used.join(", ") || "none"}.`,
+    help.length > 0 && `Help-only: ${help.join(", ")}.`,
+    unseen.length > 0 && `No direct call observed: ${unseen.join(", ")}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export function comparisonProgramUsage(
@@ -471,7 +456,7 @@ export function comparisonProgramUsage(
         passed(solve) !== null,
     )
     .map(({ id }) => id);
-  return programUsageLine(events, solves, programs, "Programs run")[0] ?? null;
+  return programUsageLine(solveCalls(events, solves), solves, programs, "Programs run");
 }
 
 function namedTaskIds(
@@ -496,11 +481,15 @@ function formatForeign(tree: string | null): string[] {
   ];
 }
 
-function hookLine(events: readonly LogEvent[], solves: readonly string[], hook: string | null): string[] {
+function hookLine(
+  calls: ReadonlyMap<string, readonly Call[]>,
+  solves: readonly string[],
+  hook: string | null,
+): string[] {
   if (hook === null) return [];
   if (solves.length === 0) return ["Hooks: before_submit (no practice on this version)."];
   const nudged = solves.filter((id) =>
-    traceOf(events, "solve", id).calls.some(
+    (calls.get(id) ?? []).some(
       (call) => call.tool === "submit" && call.text.startsWith(BEFORE_SUBMIT.nudgePrefix),
     ),
   ).length;
@@ -568,19 +557,13 @@ function checkSummary(
   const mentions = namedTaskIds(info.written, bench.tasks);
   const leaks = practiceLeakNotes(info.written, bench.tasks);
   const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
-  const practice = practiceRecords(events, {
-    digest: harness.digest,
-    referenceDigest: bench.reference.harness.digest,
-  });
-  const exactSummary = exactPracticeSummaryFrom(events, {
-    digest: harness.digest,
-    referenceDigest: bench.reference.harness.digest,
-    faulty: bench.faulty,
-    practice,
-  });
+  const ref = bench.reference.harness.digest;
+  const practice = practiceRecords(events, harness.digest, ref);
+  const exactSummary = exactPracticeSummary(events, harness.digest, ref, bench.faulty, practice);
   const exactSolves = [...practice.records.values()].flatMap(
     (byHarness) => byHarness.get(harness.digest)?.solves ?? [],
   );
+  const calls = solveCalls(events, exactSolves);
   return [
     "The harness opens.",
     harness.tools.length > 0 &&
@@ -588,9 +571,9 @@ function checkSummary(
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,
-    ...hookLine(events, exactSolves, hook),
+    ...hookLine(calls, exactSolves, hook),
     docs.length > 0 && `Docs: ${docs.join(", ")}.`,
-    ...programUsageLine(events, exactSolves, programs),
+    programUsageLine(calls, exactSolves, programs),
     harness.guide === null
       ? "Guide: none."
       : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(Buffer.byteLength(harness.guide, "utf8"))})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
@@ -613,16 +596,13 @@ function checkSummary(
     .join("\n");
 }
 
-export function exactPracticeSummaryFrom(
+export function exactPracticeSummary(
   events: readonly LogEvent[],
-  target: {
-    readonly digest: string;
-    readonly referenceDigest: string | null;
-    readonly faulty?: ReadonlySet<string> | undefined;
-    readonly practice: ReturnType<typeof practiceRecords>;
-  },
+  digest: string,
+  referenceDigest: string | null,
+  faulty?: ReadonlySet<string>,
+  practice = practiceRecords(events, digest, referenceDigest),
 ): string {
-  const { digest, referenceDigest, faulty, practice } = target;
   const { records, excluded } = practice;
   const states = taskStates(events);
   const compare = referenceDigest !== null && referenceDigest !== digest;
@@ -650,20 +630,6 @@ export function exactPracticeSummaryFrom(
     ...(excluded === 0 ? [] : [`${String(excluded)} excluded`]),
   ];
   return `${parts.join(", ")} on these exact bytes`;
-}
-
-export function exactPracticeSummary(
-  events: readonly LogEvent[],
-  digest: string,
-  referenceDigest: string | null = null,
-  faulty?: ReadonlySet<string>,
-): string {
-  return exactPracticeSummaryFrom(events, {
-    digest,
-    referenceDigest,
-    faulty,
-    practice: practiceRecords(events, { digest, referenceDigest }),
-  });
 }
 
 const BIN_SMOKE_ERR_RE =

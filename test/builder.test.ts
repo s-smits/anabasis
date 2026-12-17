@@ -829,6 +829,9 @@ describe.concurrent("a Builder session", () => {
       .of(BUILD_CALL)
       .flatMap(({ tool: name, text: told }) => (name === "practice" && isString(told) ? [told] : []));
     expect(refPractice).not.toContain("Paired vs reference");
+    expect(secondCandPractice).not.toMatch(
+      /mean turns|mean seconds|mean failed calls|not judged|unassessed/u,
+    );
     expect(firstCandPractice).toContain(
       "Paired vs reference: ahead (under 2 solves per arm; weak evidence).",
     );
@@ -1337,6 +1340,96 @@ describe.concurrent("a Builder session", () => {
     expect(last.split(quantity)).toHaveLength(2);
   });
 
+  it("compares passing practice in candidate order across both call orders without grading prose", async () => {
+    const criterion = "private qualitative preference";
+    const contract: Contract = {
+      ...CONTRACT,
+      objective: {
+        quantity: "quality",
+        direction: "higher",
+        scale: "unit",
+        items: [
+          { id: "accuracy", weight: 1 },
+          { id: "presentation", kind: "judge", criterion },
+        ],
+      },
+    };
+    const s = await setup(
+      [
+        edit,
+        call("practice", { tasks: ["t-2"] }),
+        call("practice", { tasks: ["t-2"], under: "reference" }),
+        call("practice", { tasks: ["t-2"] }),
+        finish,
+      ],
+      [],
+      false,
+      CHECK,
+      contract,
+    );
+    const { log } = s.request;
+    let count = 0;
+    await session(
+      {
+        ...s.request,
+        practise: async (task, _dir, harness) => {
+          const reference = harness === s.digest;
+          const solve = `p-${String(++count)}`;
+          const condition = recordCondition(log, s.condition(task.version, harness));
+          append(log, SOLVE_STARTED, { solve, condition, task: task.task.taskId });
+          const files = keepAnswerFiles(
+            log,
+            textFiles(
+              ["common.md", reference ? "chart.csv" : "table.csv"].map((path) => ({ path, text: "data" })),
+            ),
+          );
+          append(log, "solve.call", {
+            solve,
+            turn: 1,
+            tool: "bash",
+            args: { command: "ana-tool inspect" },
+            isError: count === 1,
+            text: "",
+          });
+          append(log, "verdict", {
+            solve,
+            kind: "pass",
+            objective: 0.873,
+            files: files.map((file) => ({ ...file })),
+          });
+          append(log, SOLVE_FINISHED, {
+            solve,
+            ending: { outcome: "pass" },
+            seconds: reference ? 60 : count * 10,
+            turns: reference ? 8 : count + 1,
+          });
+          return { solve, ending: { outcome: "pass" } };
+        },
+      },
+      s,
+      s.walled,
+    );
+    const [first, second, third] = s
+      .of(BUILD_CALL)
+      .flatMap((row) => (row.tool === "practice" && isString(row.text) ? [row.text] : []));
+    expect(first).not.toContain("Passing solves");
+    expect(second).toContain(
+      "Passing solves (candidate vs reference): 1 vs 1; mean turns 2.0 vs 8.0; mean seconds 10.0 vs 60.0; mean failed calls 1.0 vs 0.0",
+    );
+    expect(third).toContain(
+      "Passing solves (candidate vs reference): 2 vs 1; mean turns 3.0 vs 8.0; mean seconds 20.0 vs 60.0; mean failed calls 0.5 vs 0.0",
+    );
+    for (const result of [second, third]) {
+      expect(result).toContain("tied (under 2 solves per arm; weak evidence)");
+      expect(result).toContain(
+        "files seen only on candidate: table.csv; files seen only on reference: chart.csv.",
+      );
+      expect(result).toContain("Validity and code only. Qualitative differences were not judged.");
+      expect(result).not.toContain("0.873");
+    }
+    expect(s.sent.join(" ")).not.toContain(criterion);
+  });
+
   it("hides judged criteria from Builder and omits code-scored bands on a pure-prose contract", async () => {
     const criterion = "SECRET-CRITERION-NEVER-SHOWN-TO-BUILDER";
     const contract: Contract = {
@@ -1365,6 +1458,7 @@ describe.concurrent("a Builder session", () => {
       .of(BUILD_CALL)
       .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []));
     expect(practised).not.toContain("Measured ");
+    expect(practised).toContain("Validity only. Quality unassessed.");
     expect(s.sent.join("\n")).not.toContain(criterion);
     const [opening] = s
       .of(BUILD_CALL)

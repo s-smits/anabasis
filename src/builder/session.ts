@@ -525,7 +525,6 @@ export async function building(request: BuildRequest) {
       request.limits,
       parent.digest,
       bench.modePrompts,
-      "uncounted",
     ),
     finish: bench.modePrompts.finish,
   };
@@ -545,18 +544,23 @@ async function converse(
   const first = opening();
   const turns: AssistantMessage[] = [];
   const offset = persistence?.offset ?? 0;
-  const used = async (moment: "during-tools" | "between-turns" = "between-turns"): Promise<Used> => {
+  const used = async (
+    moment: "during-tools" | "between-turns" = "between-turns",
+    checked?: string | Error,
+  ): Promise<Used> => {
     const events = request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS);
     const remaining = campaign === undefined ? null : budgetLeft(events);
-    const working = await openHarness(join(bench.home, "harness")).then(
-      ({ digest }) => digest,
-      () => null,
-    );
+    const working =
+      checked ??
+      (await openHarness(join(bench.home, "harness")).then(
+        ({ digest }) => digest,
+        () => null,
+      ));
     return {
       turns: offset + turns.length - (moment === "during-tools" ? 1 : 0),
       seconds: clock.seconds(),
       practiceLeft: practiceLeft(bench, events),
-      practised: working !== null && hasPractice(bench, read(log, TRACE_KINDS), working) ? working : null,
+      practised: isString(working) && hasPractice(bench, read(log, TRACE_KINDS), working) ? working : null,
       ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
       ...keyIfDefined("reserve", remaining === null ? undefined : remaining.reserve),
     };
@@ -618,10 +622,8 @@ async function converse(
       await bench.practising;
       const hook = campaign?.hook(true) ?? "";
       const harness = await harnessNow(bench);
-      const practice =
-        isString(harness) && hasPractice(bench, read(log, TRACE_KINDS), harness) ? "counted" : "uncounted";
       return joinSections(
-        continuation(await used(), limits, harness, bench.modePrompts, practice),
+        continuation(await used("between-turns", harness), limits, harness, bench.modePrompts),
         hook,
         ...early.splice(0),
       );

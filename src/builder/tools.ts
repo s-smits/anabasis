@@ -2,10 +2,11 @@ import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
-import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { limitsIn } from "../kernel/condition.ts";
-import { codeObjective, type Contract } from "../kernel/contract.ts";
+import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
+import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
 import {
+  type Call,
   callList,
   callText,
   closingOf,
@@ -19,10 +20,9 @@ import { billedParts } from "../kernel/meter.ts";
 import {
   effectiveRulings,
   isExcludedRejection,
-  passed,
   practiceRan,
   rejected,
-  solvesIn,
+  type Solve,
   verdictsOf,
 } from "../kernel/solves.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
@@ -45,14 +45,15 @@ import { installedPrograms } from "../harness/programs.ts";
 import { affords, BudgetExhausted, budgetLeft, inFlight as solvesInFlight } from "../campaign/opening.ts";
 import {
   checkTool,
-  exactPracticeSummaryFrom,
+  exactPracticeSummary,
   type Freezing,
   harnessNow,
   type HarnessSnapshot,
   practiceRecords,
   snapshot,
+  solveCalls,
 } from "./store.ts";
-import { measuredClause, replicateDivergence, sandboxNotice } from "./prompt.ts";
+import { measuredClause, passingComparison, replicateDivergence, sandboxNotice } from "./prompt.ts";
 import type { Listed, ModePrompts } from "./prompt.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
 
@@ -87,17 +88,15 @@ interface Against {
 }
 
 interface FoldedPractice {
+  readonly calls: ReturnType<typeof solveCalls>;
   readonly records: ReturnType<typeof practiceRecords>["records"];
   readonly verdicts: ReturnType<typeof verdictsOf>;
-  readonly solves: ReadonlyMap<string, ReturnType<typeof solvesIn>[number]>;
+  readonly solves: ReadonlyMap<string, Solve>;
 }
 
 const BAND_EDGES = [TIE_TOLERANCE, 0.03, 0.06, 0.12, 0.25, 0.5, 0.9] as const;
 const UNIT_RULE: ObjectiveRule = { direction: "higher", scale: "unit" };
-const EMPTY_RECORD: { readonly solves: readonly string[]; readonly passed: number } = {
-  solves: [],
-  passed: 0,
-};
+const EMPTY_RECORD = { solves: [], passed: 0 };
 const percent = (share: number): string => String(Math.round(share * 100));
 
 function bandOf(rule: ObjectiveRule, author: number, measure: number): string {
@@ -168,15 +167,12 @@ export function hasPractice(
   events: readonly LogEvent[],
   harness: string,
 ): boolean {
-  const { records } = practiceRecords(events, {
-    digest: harness,
-    referenceDigest: bench.reference.harness.digest,
-  });
+  const { records } = practiceRecords(events, harness, bench.reference.harness.digest);
   return bench.tasks.some(({ version }) => (records.get(version)?.get(harness)?.solves.length ?? 0) > 0);
 }
 
-function usedText(solves: ReadonlyMap<string, ReturnType<typeof solvesIn>[number]>, solve: string): string {
-  const { start, end } = solves.get(solve) ?? {};
+function usedText(solve: Solve | undefined): string {
+  const { start, end } = solve ?? {};
   const limits = limitsIn(start?.limits);
   if (!isNumber(end?.seconds) || !isNumber(end.turns) || limits === null) return "";
   const given = limits.modelTurns === undefined ? "" : ` of ${String(limits.modelTurns)}`;
@@ -190,8 +186,7 @@ function usedText(solves: ReadonlyMap<string, ReturnType<typeof solvesIn>[number
   return ` It took ${clockText(end.seconds)} of ${clockText(limits.wallSeconds)} and ${plural(end.turns, "model turn")}${given}${counted}.`;
 }
 
-function callsText(events: readonly LogEvent[], solve: string, programs: readonly string[]): string {
-  const { calls } = traceOf(events, "solve", solve);
+function callsText(calls: readonly Call[], programs: readonly string[]): string {
   if (calls.length === 0) return "";
   const failed = calls.flatMap(({ tool: name, isError }, at) =>
     isError ? [`#${String(at + 1)} ${name}`] : [],
@@ -276,30 +271,24 @@ export function listedPractice(
 ): Listed[] {
   const states = taskStates(events);
   const verdicts = verdictsOf(events);
-  const { records } = practiceRecords(events, { digest: parent, referenceDigest: reference });
+  const { records } = practiceRecords(events, parent, reference);
   const againstFor = againstOf(events, contract);
   return tasks.map(({ version, task }) => {
-    const kept = records.get(version)?.get(parent) ?? EMPTY_RECORD;
     const against = againstFor(version);
+    const kept = records.get(version)?.get(parent) ?? EMPTY_RECORD;
     const measures = measuresOf(verdicts, kept.solves, against);
-    const ref = reference !== parent ? (records.get(version)?.get(reference) ?? EMPTY_RECORD) : EMPTY_RECORD;
+    const ref = reference === parent ? undefined : records.get(version)?.get(reference);
     return {
       taskId: task.taskId,
       family: task.family,
       left: states.get(version) === "disputed",
-      solves: [...kept.solves],
-      passed: kept.passed,
+      ...kept,
       ...keyIfDefined("measures", measures.length > 0 ? measures : undefined),
       ...keyIfDefined(
         "reference",
-        ref.solves.length > 0
-          ? {
-              digest: reference,
-              solves: [...ref.solves],
-              passed: ref.passed,
-              measures: measuresOf(verdicts, ref.solves, against),
-            }
-          : undefined,
+        ref === undefined
+          ? undefined
+          : { ...ref, digest: reference, measures: measuresOf(verdicts, ref.solves, against) },
       ),
     };
   });
@@ -360,62 +349,61 @@ function pairedSummary(
         ? {}
         : { objective: { ...rule, old: old.map(measureOf), fresh: fresh.map(measureOf) } }),
     });
-  const diffs = new Map<
-    string,
-    { readonly diff: number; readonly repeated: boolean; readonly items: string }
-  >();
+  const pairs = new Map<string, { old: string[]; fresh: string[]; diff: number; repeated: boolean }>();
+  const repeatedDiffs: number[] = [];
+  const singleDiffs: number[] = [];
   const aaDiffs: number[] = [];
   for (const { version } of bench.tasks) {
     if (states.get(version) === "disputed" || bench.faulty.has(version)) continue;
     const byHarness = folded.records.get(version);
-    const [oldSolves, freshSolves] = [
-      byHarness?.get(refDigest)?.solves ?? [],
-      byHarness?.get(candidate)?.solves ?? [],
-    ];
-    if (oldSolves.length === 0 || freshSolves.length === 0) continue;
-    const repeated = oldSolves.length >= 2 && freshSolves.length >= 2;
-    diffs.set(version, {
-      diff: pairDiff(version, oldSolves, freshSolves),
-      repeated,
-      items: itemDeltaText(folded.verdicts, { old: oldSolves, fresh: freshSolves, repeated }, codeItems),
-    });
-    if (oldSolves.length >= 2) {
+    const old = byHarness?.get(refDigest)?.solves ?? [];
+    const fresh = byHarness?.get(candidate)?.solves ?? [];
+    if (old.length === 0 || fresh.length === 0) continue;
+    const repeated = old.length >= 2 && fresh.length >= 2;
+    const diff = pairDiff(version, old, fresh);
+    (repeated ? repeatedDiffs : singleDiffs).push(diff);
+    pairs.set(version, { old, fresh, diff, repeated });
+    if (old.length >= 2) {
       aaDiffs.push(
         pairDiff(
           version,
-          oldSolves.filter((_, i) => i % 2 === 0),
-          oldSolves.filter((_, i) => i % 2 === 1),
+          old.filter((_, i) => i % 2 === 0),
+          old.filter((_, i) => i % 2 === 1),
         ),
       );
     }
   }
-  const repeatedDiffs = [...diffs.values()].filter(({ repeated }) => repeated).map(({ diff }) => diff);
-  const singleDiffs = [...diffs.values()].filter(({ repeated }) => !repeated).map(({ diff }) => diff);
+  const passing = (ids: readonly string[]) =>
+    ids.filter(passOf).map((id) => ({
+      end: folded.solves.get(id)?.end ?? null,
+      files: folded.verdicts.get(id)?.files ?? [],
+      errors: folded.calls.get(id)?.filter((call) => call.isError).length,
+    }));
   const prefix = under === "reference" ? "Harness/ as last practised vs reference" : "Paired vs reference";
-  const formatTally = (values: readonly number[]) => {
+  const tally = (label: string, values: readonly number[]) => {
     const { wins, losses, ties } = testOf(values);
-    return `${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied`;
+    return `${label}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied`;
   };
-  const aa =
-    aaDiffs.length === 0
-      ? ""
-      : `; reference against itself on ${plural(aaDiffs.length, "repeated task")}: ${formatTally(aaDiffs)}`;
-  const provisional =
-    singleDiffs.length === 0
-      ? ""
-      : `; provisional across ${plural(singleDiffs.length, "task")} (unreplicated on at least one arm): ${formatTally(singleDiffs)}`;
-  const head =
+  const summary = [
     repeatedDiffs.length === 0
       ? `${prefix}: no repeated pairs yet`
-      : `${prefix} across ${plural(repeatedDiffs.length, "repeated task")}: ${formatTally(repeatedDiffs)}`;
+      : tally(`${prefix} across ${plural(repeatedDiffs.length, "repeated task")}`, repeatedDiffs),
+    singleDiffs.length > 0 &&
+      tally(
+        `provisional across ${plural(singleDiffs.length, "task")} (unreplicated on at least one arm)`,
+        singleDiffs,
+      ),
+    aaDiffs.length > 0 &&
+      tally(`reference against itself on ${plural(aaDiffs.length, "repeated task")}`, aaDiffs),
+  ].filter(Boolean);
   return {
     lineFor: (version: string) => {
-      const entry = diffs.get(version);
+      const entry = pairs.get(version);
       return entry === undefined
         ? ""
-        : `${prefix}: ${dirOf(entry.diff)}${entry.repeated ? "" : " (under 2 solves per arm; weak evidence)"}.${entry.items}`;
+        : `${prefix}: ${dirOf(entry.diff)}${entry.repeated ? "" : " (under 2 solves per arm; weak evidence)"}.${itemDeltaText(folded.verdicts, entry, codeItems)}${passingComparison(passing(entry.fresh), passing(entry.old))}`;
     },
-    summary: diffs.size === 0 ? "" : `${head}${provisional}${aa}.`,
+    summary: pairs.size === 0 ? "" : `${summary.join("; ")}.`,
   };
 }
 
@@ -496,12 +484,10 @@ function formatPracticeResults(
   const name = () => names.shift() ?? "the objective";
   const againstFor = againstOf(events, request.contract);
   const stands = effectiveRulings(events);
-  const solves = new Map(solvesIn(events).map((s) => [s.id, s]));
-  const focused = practiceRecords(events, {
-    digest: candidateDigest ?? ran.harness.digest,
-    referenceDigest: refDigest,
-  });
-  const folded = { records: focused.records, verdicts: verdictsOf(events), solves };
+  const focused = practiceRecords(events, candidateDigest ?? ran.harness.digest, refDigest);
+  const solves = new Map(focused.finished.map((s) => [s.id, s]));
+  const calls = solveCalls(events, solves.keys());
+  const folded = { records: focused.records, solves, verdicts: verdictsOf(events), calls };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
   const { lineFor, summary } = pairedSummary(bench, events, folded, {
@@ -515,18 +501,17 @@ function formatPracticeResults(
     const against = againstFor(task.version);
     const files = folded.verdicts.get(solve)?.files ?? [];
     const delivered = files.length === 0 ? "" : ` Delivered: ${formatDeliveredFiles(request.log, files)}.`;
-    const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves, solve)}${callsText(events, solve, programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
+    const header = `${task.task.taskId}${under === "reference" ? " under the reference harness" : ""}: ${shown}. Solve ${solve}.${usedText(solves.get(solve))}${callsText(calls.get(solve) ?? [], programs)}${delivered}${measuredText(folded.verdicts, solve, against, name)}`;
     const record =
       last.get(task.version) === at
         ? [
             recordText(folded, task.version, roles, { against, name }),
             lineFor(task.version),
             replicateDivergence(
-              (folded.records.get(task.version)?.get(ran.harness.digest)?.solves ?? []).flatMap((id) => {
-                const done = folded.solves.get(id);
-                const pass = done === undefined ? null : passed(done);
-                return pass === null ? [] : [{ passed: pass, files: folded.verdicts.get(id)?.files ?? [] }];
-              }),
+              (folded.records.get(task.version)?.get(ran.harness.digest)?.solves ?? []).map((id) => ({
+                passed: solves.get(id)?.ending?.outcome === "pass",
+                files: folded.verdicts.get(id)?.files ?? [],
+              })),
             ),
           ]
             .filter((part) => part !== "")
@@ -541,7 +526,13 @@ function formatPracticeResults(
   const exactTag =
     candidateDigest === null
       ? ""
-      : `${under === "reference" ? "Last practised harness" : "Harness"} ${candidateDigest.slice(0, 8)}: ${exactPracticeSummaryFrom(events, { digest: candidateDigest, referenceDigest: refDigest, faulty: bench.faulty, practice: focused })}.\n`;
+      : `${under === "reference" ? "Last practised harness" : "Harness"} ${candidateDigest.slice(0, 8)}: ${exactPracticeSummary(events, candidateDigest, refDigest, bench.faulty, focused)}.\n`;
+  if (hasJudge(request.contract.objective))
+    said.push(
+      codeObjective(request.contract.objective) === undefined
+        ? "Validity only. Quality unassessed."
+        : "Validity and code only. Qualitative differences were not judged.",
+    );
   return `${said.join("\n\n")}${summary === "" ? "" : `\n\n${summary}`}\n\n${exactTag}${
     after > 0
       ? shared
@@ -556,7 +547,7 @@ export function practiceTool(bench: Bench): AgentTool {
   let inFlight = 0;
   return tool({
     name: "practice",
-    description: `Run practice tasks with harness/ (or \`under: "reference"\`) under measured solver and limits: ending, time/turns/tokens, tool/program counts, delivered files, solve id for read_trace, records, objective band vs author (level within ${percent(TIE_TOLERANCE)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}), and paired won/lost/tied against reference on tasks with at least 2 solves per arm (pairs with under 2 solves per arm are labeled weak evidence). Broken harnesses spend nothing.`,
+    description: `Run the measured solver with harness/ or \`under: "reference"\`. Returns solve IDs for read_trace, time, turns, tokens, calls, files and bands vs author (level within ${percent(TIE_TOLERANCE)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}). Pairs compare validity and code only. Under 2 solves per arm is weak evidence. Use \`check_harness\` for program use across solves. Broken harnesses spend nothing.`,
     parameters: Type.Object({
       tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(

@@ -1,4 +1,6 @@
 import type { FileManifest } from "../kernel/answer-files.ts";
+import { isNumber, type JsonObject } from "../meta/json-shape.ts";
+import { mean } from "../meta/tally.ts";
 import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { type Contract, objectiveLine } from "../kernel/contract.ts";
 import { clockText } from "../meta/clock.ts";
@@ -87,9 +89,9 @@ export interface Used {
   readonly reserve?: number | undefined;
 }
 
-function tried(harness: string | Error, practice: "counted" | "uncounted"): string {
+function tried(harness: string | Error, practised: string | null): string {
   if (harness instanceof Error) return "harness/ does not open as it stands: check_harness says why.";
-  if (practice === "counted") return "harness/ has counted practice results under its exact current digest.";
+  if (practised === harness) return "harness/ has counted practice results under its exact current digest.";
   return "harness/ has no counted practice result as it stands.";
 }
 
@@ -106,7 +108,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "Cover recurring work from raw inputs to checked deliverables. What would the solver keep rebuilding? Reconcile inputs, run domain engines, explore alternatives, generate outputs and independently check the result where useful.",
     "Build native tools for recurring calculations, transformations and checks. Give each a distinct job that saves steps or prevents mistakes. Combine related variations as options. Accept paths for unfamiliar layouts. Share code under `.toolchain/`.",
     "Define each interface once beside its implementation. Register it in `agent/tools-spec.json`. Native calls and the optional CLI pass the same JSON argument to `.toolchain/bin/<name>`. Related tools can share one launcher. Run `check_harness`, then try `ana-tool NAME --help` and a real invocation in your shell. See `HARNESS.md` for the pattern.",
-    'The solver sees each tool’s description and parameters. Describe when to call it and what it returns. Reserve the guide for domain decisions. Test varied inputs. Use `practice` and `read_trace` to see what the solver still rebuilds in Bash. If it rewrites an existing tool, check what the interface missed. When useful, compare quality, time and turns with `under: "reference"`. Single solves are noisy.',
+    'The solver sees each tool’s description and parameters. Describe when to call it and what it returns. Reserve the guide for domain decisions. Test risks from rules, hints or traces on contrasting cases. After tool changes, try a `practice` solve. Use `read_trace` to check tool selection, results and what the solver still rebuilds in Bash. Compare with `under: "reference"`. Single solves are noisy.',
     `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,
     `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. Cost and turns are unscored.`,
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
@@ -130,14 +132,13 @@ export function continuation(
   limits: Pick<SessionLimits, "wallSeconds" | "turns">,
   harness: string | Error,
   modePrompts: ModePrompts,
-  practice: "counted" | "uncounted",
 ): string {
   const minutes = (seconds: number) => String(Math.floor(seconds / 60));
   const active = `${minutes(used.seconds)} of ${plural(Number(minutes(limits.wallSeconds)), "minute")} active`;
   return [
     `You have not called finish, and the session goes on: ending a turn does not end it. It ends when you call finish or at its limits, and what harness/ holds then is ${modePrompts.frozen}.`,
     GOAL,
-    `This session so far: ${String(used.turns)} of ${plural(limits.turns, "turn")}, ${active}, ${budgetClause(used)}. ${tried(harness, practice)}`,
+    `This session so far: ${String(used.turns)} of ${plural(limits.turns, "turn")}, ${active}, ${budgetClause(used)}. ${tried(harness, used.practised)}`,
     "opening.md in your home holds the current opening record.",
   ].join("\n\n");
 }
@@ -295,31 +296,55 @@ export function replicateDivergence(
   const total = replicates.length;
   if (total < 2) return "";
   const passed = replicates.filter((row) => row.passed).length;
-  const byPath = new Map<string, number[]>();
-  for (const row of replicates) {
-    for (const [path, bytes] of new Map(row.files.map((one) => [one.path, one.bytes]))) {
-      byPath.set(path, [...(byPath.get(path) ?? []), bytes]);
-    }
-  }
-  const entries = [...byPath.entries()].toSorted(([a], [b]) => compareCodeUnits(a, b));
-  const partial = entries.flatMap(([path, sizes]) =>
-    sizes.length < total ? [`${path} (${String(sizes.length)}/${String(total)})`] : [],
+  const byPath = Map.groupBy(
+    replicates.flatMap((row) => [...new Set(row.files.map((file) => file.path))]),
+    (path) => path,
   );
-  const shortBytes = (bytes: number) =>
-    bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${String(bytes)} B`;
-  const sized = entries.flatMap(([path, sizes]) => {
-    if (sizes.length !== total) return [];
-    const [lo, hi] = [Math.min(...sizes), Math.max(...sizes)];
-    return hi >= 256 && (lo === 0 || hi / lo >= 1.5)
-      ? [`${path} (${shortBytes(lo)} vs ${shortBytes(hi)})`]
-      : [];
+  const partial = [...byPath.keys()].toSorted(compareCodeUnits).flatMap((path) => {
+    const count = byPath.get(path)?.length ?? 0;
+    return count < total ? [`${path} (${String(count)}/${String(total)})`] : [];
   });
   const parts = [
     ...(passed > 0 && passed < total ? [`outcome split (${String(passed)}/${String(total)} passed)`] : []),
     ...(partial.length > 0 ? [`files omitted in some rollouts: ${cappedList(partial)}`] : []),
-    ...(sized.length > 0 ? [`file size spread: ${cappedList(sized)}`] : []),
   ];
   return parts.length === 0
     ? ""
     : `Replicate divergence (${plural(total, "solve")}): ${parts.join("; ")}. Compare rollouts with read_trace to catch omitted requirements or inconsistent steps.`;
+}
+
+interface PassingRun {
+  readonly end: JsonObject | null;
+  readonly errors: number | undefined;
+  readonly files: readonly FileManifest[];
+}
+
+export function passingComparison(
+  candidate: readonly PassingRun[],
+  reference: readonly PassingRun[],
+): string {
+  if (candidate.length === 0 || reference.length === 0) return "";
+  const arms = [candidate, reference];
+  const parts = [
+    `Passing solves (candidate vs reference): ${String(candidate.length)} vs ${String(reference.length)}`,
+  ];
+  for (const key of ["turns", "seconds", "errors"]) {
+    const values = arms.map((rows) => rows.map((r) => (key === "errors" ? r.errors : r.end?.[key])));
+    if (!values.every((row) => row.every(isNumber))) continue;
+    const means = values.map((row) => mean(row));
+    parts.push(
+      `mean ${key === "errors" ? "failed calls" : key} ${means.map((n) => n?.toFixed(1)).join(" vs ")}`,
+    );
+  }
+  const paths = (rows: readonly PassingRun[]) =>
+    new Set(rows.flatMap((row) => row.files.map((file) => file.path)));
+  const fresh = paths(candidate);
+  const old = paths(reference);
+  const only = (side: string, names: Set<string>) => {
+    if (names.size > 0)
+      parts.push(`files seen only on ${side}: ${cappedList([...names].toSorted(compareCodeUnits))}`);
+  };
+  only("candidate", fresh.difference(old));
+  only("reference", old.difference(fresh));
+  return ` ${parts.join("; ")}.`;
 }

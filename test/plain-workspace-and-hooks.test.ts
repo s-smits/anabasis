@@ -444,7 +444,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     }
   });
 
-  it("reports replicate divergence for outcome splits, omitted files, and size spread while staying quiet on agreement", () => {
+  it("reports replicate divergence for outcome splits and omitted files without treating file length as quality", () => {
     expect(replicateDivergence([{ passed: true, files: [] }])).toBe("");
     expect(
       replicateDivergence([
@@ -467,7 +467,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     ]);
     expect(diff).toContain("outcome split (1/2 passed)");
     expect(diff).toContain("audit.sqlite (1/2)");
-    expect(diff).toContain("memo.md");
+    expect(diff).not.toContain("memo.md");
   });
 });
 

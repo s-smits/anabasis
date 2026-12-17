@@ -1,3 +1,4 @@
+import { isLoginVariable } from "#src/agent/backends/antigravity-auth.ts";
 import {
   existsSync,
   mkdirSync,
@@ -82,7 +83,6 @@ const SCRUB_ENV = new Set([
   "REPL_ID",
   "GITHUB_ACTIONS",
 ]);
-const LOGIN_ENV = /_(?:KEY|OAUTH_TOKEN\d*|AUTH_TOKEN_JSON)$/u;
 const PROVIDER_CLIS = ["agy", "claude", "codex"];
 
 export function cleanLocalTestEnv(runTmp: string): Record<string, string> {
@@ -92,7 +92,7 @@ export function cleanLocalTestEnv(runTmp: string): Record<string, string> {
   return {
     ...Object.fromEntries(
       Object.entries(Bun.env).flatMap(([k, v]) =>
-        v !== undefined && !SCRUB_ENV.has(k) && !LOGIN_ENV.test(k) ? [[k, v]] : [],
+        v !== undefined && !SCRUB_ENV.has(k) && !isLoginVariable(k) ? [[k, v]] : [],
       ),
     ),
     TMPDIR: runTmp,

@@ -26,6 +26,7 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-agy-test-"));
+const LOGINS = ["CLAUDE_CODE_OAUTH_TOKEN2", "ANTHROPIC_API_KEY", "CODEX_AUTH_TOKEN_JSON", "TAVILY_API_KEY"];
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
@@ -67,20 +68,22 @@ describe("the Antigravity CLI backend", () => {
   it("classifies agy usage --json auth states across ready, unauthenticated, invalid, and missing", async () => {
     const readyCli = makeFakeAgy(
       "auth-ready",
-      `if (process.env.TAVILY_API_KEY !== undefined) process.exit(9); console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } }));`,
+      `if (Object.keys(process.env).some((name) => ${JSON.stringify(LOGINS)}.includes(name))) process.exit(9); console.log(JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } }));`,
     );
     const unauthCli = makeFakeAgy(
       "auth-unauth",
       `console.error("Authentication required: please sign in"); process.exit(1);`,
     );
     const invalidCli = makeFakeAgy("auth-invalid", `console.log("not-json"); process.exit(2);`);
-    const prevTavily = runtimeProcess.env.TAVILY_API_KEY;
-    runtimeProcess.env.TAVILY_API_KEY = "tvly-probe-secret";
+    const before = LOGINS.map((name) => [name, runtimeProcess.env[name]] as const);
+    for (const name of LOGINS) runtimeProcess.env[name] = "probe-secret";
     try {
       expect(antigravityAuthStatus(readyCli)).toBe("ready");
     } finally {
-      if (prevTavily === undefined) delete runtimeProcess.env.TAVILY_API_KEY;
-      else runtimeProcess.env.TAVILY_API_KEY = prevTavily;
+      for (const [name, value] of before) {
+        if (value === undefined) Reflect.deleteProperty(runtimeProcess.env, name);
+        else runtimeProcess.env[name] = value;
+      }
     }
     expect(antigravityAuthStatus(unauthCli)).toBe("unauthenticated");
     expect(antigravityAuthStatus(invalidCli)).toBe("invalid");

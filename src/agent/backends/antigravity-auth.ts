@@ -10,6 +10,7 @@ import { hasText } from "../../meta/text.ts";
 export const ANTIGRAVITY_PROVIDER = "antigravity";
 const CLI_ENV = "ANA_ANTIGRAVITY_CLI";
 const USAGE_TIMEOUT_MS = 10_000;
+const LOGIN_VARIABLE = /_(?:KEY|OAUTH_TOKEN\d*|AUTH_TOKEN_JSON)$/u;
 
 export type AntigravityAuthState = "ready" | "unauthenticated" | "missing" | "invalid";
 
@@ -36,15 +37,16 @@ export function parseJsonObject(text: string): JsonObject | null {
   }
 }
 
+export const isLoginVariable = (name: string): boolean => LOGIN_VARIABLE.test(name);
+
 export function antigravityEnv(
   overrides?: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {
+  const inherited = Object.entries(runtimeProcess.env).filter(([name]) => !isLoginVariable(name));
   return Object.fromEntries(
-    Object.entries({
-      ...runtimeProcess.env,
-      TAVILY_API_KEY: undefined,
-      ...overrides,
-    }).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    Object.entries({ ...Object.fromEntries(inherited), ...overrides }).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
   );
 }
 

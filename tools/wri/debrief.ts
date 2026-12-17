@@ -521,14 +521,12 @@ async function withDebriefEnv<T>(
   work: () => Promise<T>,
 ): Promise<T> {
   const prev = envQueue;
-  let release = () => {};
-  envQueue = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise, resolve } = Promise.withResolvers<void>();
+  envQueue = promise;
   await prev;
   const saved = new Map<string, string | undefined>();
   const setEnv = (key: string, value: string | undefined) => {
-    if (!saved.has(key)) saved.set(key, runtimeProcess.env[key]);
+    saved.set(key, runtimeProcess.env[key]);
     if (value === undefined) Reflect.deleteProperty(runtimeProcess.env, key);
     else runtimeProcess.env[key] = value;
   };
@@ -548,7 +546,7 @@ async function withDebriefEnv<T>(
       if (prior === undefined) Reflect.deleteProperty(runtimeProcess.env, key);
       else runtimeProcess.env[key] = prior;
     }
-    release();
+    resolve();
   }
 }
 
@@ -609,9 +607,6 @@ function planCampaign(
         : discoverJudgeTarget(events, traces, role);
     if (target === null) return { kind: "skip", campaign: campaign.name, role };
     const win = activeWindowOf(events, traces, target);
-    if (win.totalBlocks === 0 && win.milestones.length === 0) {
-      return { kind: "skip", campaign: campaign.name, role };
-    }
     const model = override ?? target.model;
     if (model === null) {
       throw new Error(`could not infer model for ${campaign.name} ${role}; pass --model <provider>/<id>`);
@@ -678,7 +673,7 @@ function priorIndexRows(out: string): Map<string, string> {
   if (raw === null) return merged;
   for (const line of raw.split("\n")) {
     if (!line.startsWith("| ") || line.startsWith("| campaign |") || line.startsWith("| --- |")) continue;
-    const parts = line.slice(2, -2).split(" | ");
+    const parts = line.slice(2).split(" | ");
     if (parts.length >= 2) merged.set(`${parts[0]}\0${parts[1]}`, line);
   }
   return merged;

@@ -15,21 +15,14 @@ import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, type Plan, sessionEnded } from "#src/campaign/state.ts";
+import { comparisonsOf, crashedRun, type Plan, referenceRoom, sessionEnded } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, eachEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import {
-  type Cap,
-  lastReports,
-  latestBuilt,
-  MAX_STALLED_ROUNDS,
-  referenceOf,
-  headroomStatus as reportHeadroomStatus,
-} from "#src/kernel/reports.ts";
+import { type Cap, latestBuilt, MAX_STALLED_ROUNDS, referenceOf } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { asRecord, asString, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
@@ -104,11 +97,6 @@ export function gated(
       ...seats,
       solve: async (task, harness, kill, comparison) => {
         kill?.throwIfAborted();
-        if (inFlight(log) > 0 && !affords(log, 1)) {
-          console.log(
-            `a solve of ${task.taskId} waits for the campaign's reserve while others are in flight`,
-          );
-        }
         let [looks, load, ms] = [0, 0, 0];
         for (;;) {
           const [now, flown] = [loaded || looks >= LOOKS ? 0 : host.load(), inFlight(log)];
@@ -322,7 +310,7 @@ export async function prepared(
   return (seats.prepare ?? runPrepare)({
     campaign: campaign ?? (await openCampaign(packNamed(values))),
     practice: practice ?? PRACTICE,
-    level: Number(values.level ?? COMPARISON_OPTIONS.level.default),
+    level: Number(values.level),
     heldBack,
     picked,
   });
@@ -568,9 +556,7 @@ export function headroomStatus(
   events: readonly LogEvent[],
   reference = referenceOf(events) ?? starterIn(events),
 ): "saturated" | "unsolvable" | "open" {
-  const last = lastReports(events).findLast(({ data }) => data.old === reference || data.fresh === reference);
-  if (last === undefined) return "open";
-  return reportHeadroomStatus(last.data, last.data.old === reference ? "old" : "fresh");
+  return referenceRoom(comparisonsOf(events), reference)?.status ?? "open";
 }
 
 export function selectComparison(input: {
@@ -655,10 +641,7 @@ export function comparisonOf(decided: CompareMove, turn: Turn) {
   const session = decided.id ?? nextId(events, "g");
   const start = decided.id === undefined ? null : (startOf(events, decided.id) ?? {});
   const startCap = asRecord(start?.cap);
-  const level =
-    start !== null && isNumber(start.level)
-      ? start.level
-      : Number(values.level ?? COMPARISON_OPTIONS.level.default);
+  const level = start !== null && isNumber(start.level) ? start.level : Number(values.level);
   const cap: Cap | undefined =
     start === null
       ? sharedCap
@@ -701,7 +684,7 @@ export function turnOf({ log, values, opening, seats, held, campaign }: TurnSour
       events,
       {
         unprepared: campaign !== null && ungated(campaign, events).length > 0,
-        level: Number(values.level ?? COMPARISON_OPTIONS.level.default),
+        level: Number(values.level),
         target: values.target === undefined ? undefined : Number(values.target),
         pastStop: values["past-stop"],
         admits: (values.admit ?? "").split(",").flatMap((id) => (id.trim() === "" ? [] : [id.trim()])),

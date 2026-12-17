@@ -280,15 +280,6 @@ describe("the campaign's executing Bun and opening guards", () => {
       else Bun.env.OPENROUTER_API_KEY = key;
     }
 
-    const emptyMove = `${STEM}-empty-move`;
-    await expect(
-      harnessBuilder(seeded(emptyMove, SMALL), {
-        seated: answering([], GRADED_SMALL),
-        prepare: async () => 0,
-      }),
-    ).rejects.toThrow("the move changed nothing");
-    expect(of(emptyMove, "campaign.ended")).toMatchObject([{ ending: "environment", move: "prepare" }]);
-
     expect(() => wordCommand(["--name", `${STEM}-missing`, "--stop", "x"])).toThrow(
       "has no opening on record",
     );
@@ -1032,6 +1023,9 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
         },
       ),
     ).rejects.toThrow("the move changed nothing");
+    expect(of(`${STEM}-hb-noop`, "campaign.ended")).toMatchObject([
+      { ending: "environment", move: "prepare" },
+    ]);
     const uncapped = `${STEM}-uncapped`;
     const resume = seeded(uncapped, SMALL);
     wordCommand(["--name", uncapped, "--budget", "42"]);

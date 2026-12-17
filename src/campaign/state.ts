@@ -1,7 +1,7 @@
 import { draftOf } from "../examiner/draft.ts";
 import { codeObjective, hasJudge } from "../kernel/contract.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
-import { INTERRUPTED, lastReports, latestBuilt, referenceOf } from "../kernel/reports.ts";
+import { headroomStatus, INTERRUPTED, lastReports, latestBuilt, referenceOf } from "../kernel/reports.ts";
 import { isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { type CompareRequest, refusals, supplyOf } from "./admission.ts";
 import { starterTarget } from "./climb.ts";
@@ -53,6 +53,16 @@ export function comparisonsOf(events: readonly LogEvent[]): Compared[] {
     });
   }
   return [...begun.values()].toSorted((one, other) => one.at - other.at);
+}
+
+export function referenceRoom(reports: readonly Compared[], reference: string | null) {
+  const last = reports.findLast(
+    (each): each is ReportedComparison =>
+      each.report !== null && (each.old === reference || each.fresh === reference),
+  );
+  if (last === undefined) return null;
+  const side = last.old === reference ? "old" : "fresh";
+  return { last, side, status: headroomStatus(last.report, side) } as const;
 }
 
 export const sessionEnded = ({ kind, data }: LogEvent): boolean =>

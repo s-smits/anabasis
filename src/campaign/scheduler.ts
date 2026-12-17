@@ -10,7 +10,15 @@ import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsStarterCheck, starterAction, tasksByEpoch } from "./climb.ts";
 import { openingOf } from "./opening.ts";
-import { campaignState, crashedRun, heldOut, type Plan, sessionEnded, sessionInterrupted } from "./state.ts";
+import {
+  campaignState,
+  crashedRun,
+  heldOut,
+  type Plan,
+  referenceRoom,
+  sessionEnded,
+  sessionInterrupted,
+} from "./state.ts";
 import { type Ending, type ScheduledAction, short } from "./move.ts";
 import { pendingSignals } from "./signal.ts";
 
@@ -538,17 +546,16 @@ function postPromotionSupply(
 
 function noRoom(state: CampaignState): Move | null {
   const { reports, reference, events } = state;
-  const last = reports.findLast(({ old, fresh }) => old === reference || fresh === reference);
+  const room = referenceRoom(reports, reference);
   const owed = needsStarterCheck(events);
   const needed = poweredFloor(state.plan.wanted.level, state.plan.wanted.target);
   if (
-    last === undefined ||
-    enoughWrittenSince(state, last, owed ? needed : minUnanimousTasks(state.plan.wanted.level))
+    room === null ||
+    enoughWrittenSince(state, room.last, owed ? needed : minUnanimousTasks(state.plan.wanted.level))
   ) {
     return null;
   }
-  const side = last.old === reference ? "old" : "fresh";
-  const status = headroomStatus(last.report, side);
+  const { last, side, status } = room;
   if (status === "open") return postPromotionSupply(events, reference, owed, needed);
   const why =
     status === "unsolvable"

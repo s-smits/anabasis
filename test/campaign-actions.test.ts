@@ -509,7 +509,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     const lowHeadroomEvents = lowRoomReport({
       old: [0, 2, 13],
       fresh: [0, 2, 13],
-      informative: { old: 2, fresh: 2 },
+      informative: { old: 2, fresh: 13 },
     });
     const noRoomMove: ScheduledAction = { move: "examine", code: "no-room", why: "low headroom" };
     const lowRefusal = pick(lowHeadroomEvents, { plan: noRoomPlan, decided: noRoomMove, working: H2 });

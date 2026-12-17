@@ -366,80 +366,96 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
       runtime: "pi-durable",
     });
 
-    const readiness = (model: string, externalWebSearch: boolean) =>
+    const readiness = (model: string, externalWebSearch: boolean, armName?: string) =>
       domainReadinessOf({
         ...options,
         benches: [{ ...bench, name: "custombench" }],
+        armName,
         events: syntheticLog([PROMO_1, PROMO_2], { solver: { model, effort: "high" }, externalWebSearch }),
       });
     expect(readiness("claude/claude-opus-5-5", true).pairedArm?.arm).toBe("pi-p2");
     const solver = "openrouter/qwen/qwen3-coder";
-    for (const arm of ["pi-web", "base-pi-web"]) {
-      writeBenchArm({
-        store,
-        arm,
-        runtime: "pi-durable",
-        harness: arm === "pi-web" ? PROMO_2 : "",
-        buildOf: arm === "pi-web" ? "jobstat-run" : "base",
-        condition: { solver, effort: "high", externalWebSearch: true },
-        tasks: [{ task: taskOne, points: 31, total: 50 }],
-      });
+    for (const [label, condition, harness] of [
+      ["pi-web", { externalWebSearch: true }, PROMO_2],
+      ["pi-light", { judgeEffort: "low" }, PROMO_2],
+      ["pi-other", { judgeModel: "other" }, PROMO_2],
+      ["pi-unpromoted", {}, "d".repeat(64)],
+    ] as const) {
+      for (const arm of [label, `base-${label}`]) {
+        writeBenchArm({
+          store,
+          arm,
+          runtime: "pi-durable",
+          harness: arm === label ? harness : "",
+          buildOf: arm === label ? "jobstat-run" : "base",
+          condition: { solver, effort: "high", ...condition },
+          tasks: [{ task: taskOne, points: 31, total: 50 }],
+        });
+      }
     }
+    for (const arm of ["pi-light", "pi-other"]) {
+      expect(readiness(solver, false, arm).pairedArm?.arm).toBe(arm);
+    }
+    expect(readiness(solver, false, "pi-unpromoted").pairedArm).toBeNull();
     expect(readiness(solver, false)).toMatchObject({ pairedArm: null, ablationNeeded: true });
     expect(readiness(solver, true)).toMatchObject({
       ablationNeeded: false,
       pairedArm: { arm: "pi-web", runtime: "pi-durable (openrouter/qwen/qwen3-coder@high)+web" },
     });
 
-    writeBenchArm({
-      store,
-      arm: "pi-p2-full",
-      harness: PROMO_2,
-      runtime: "pi-durable",
-      tasks: [
-        { task: taskOne, points: 34, total: 50 },
-        { task: "stats/t2", points: 42, total: 50 },
-      ],
-    });
-    writeBenchArm({
-      store,
-      arm: "starter-pi-p2-full",
-      harness: STARTER,
-      runtime: "pi-durable",
-      buildOf: "starter",
-      tasks: [
-        { task: taskOne, points: 31, total: 50 },
-        { task: "stats/t2", points: 38, total: 50 },
-      ],
-    });
-    writeBenchArm({
-      store,
-      arm: "pi-p2-cross",
-      harness: PROMO_2,
-      runtime: "pi-durable",
-      tasks: [
-        { task: taskOne, points: 34, total: 50 },
-        { task: "stats/t2", points: 42, total: 50 },
-        { task: "stats/t3", points: 44, total: 50 },
-      ],
-    });
-    writeBenchArm({
-      store,
-      arm: "base-pi-p2-cross",
-      harness: "",
-      runtime: "claude-code",
-      buildOf: "base",
-      tasks: [
-        { task: taskOne, points: 31, total: 50 },
-        { task: "stats/t2", points: 38, total: 50 },
-        { task: "stats/t3", points: 40, total: 50 },
-      ],
-    });
+    const built = [
+      { task: taskOne, points: 34, total: 50 },
+      { task: "stats/t2", points: 42, total: 50 },
+      { task: "stats/t3", points: 44, total: 50 },
+    ];
+    const baseline = [
+      { task: taskOne, points: 31, total: 50 },
+      { task: "stats/t2", points: 38, total: 50 },
+      { task: "stats/t3", points: 40, total: 50 },
+    ];
+    for (const [arm, runtime, tasks, shared] of [
+      ["pi-p2-full", "pi-durable", baseline.slice(0, 1), 2],
+      ["pi-p2-cross", "claude-code", baseline, 1],
+    ] as const) {
+      writeBenchArm({
+        store,
+        arm,
+        harness: PROMO_2,
+        runtime: "pi-durable",
+        tasks: built.slice(0, Math.max(tasks.length, shared)),
+      });
+      writeBenchArm({ store, arm: `base-${arm}`, harness: "", runtime, buildOf: "base", tasks });
+      if (runtime === "claude-code") expect(findPairedArm(store, [PROMO_1, PROMO_2], arm)).toBeNull();
+      writeBenchArm({
+        store,
+        arm: `starter-${arm}`,
+        harness: STARTER,
+        runtime: "pi-durable",
+        buildOf: "starter",
+        tasks: baseline.slice(0, shared),
+      });
+      const report = domainReadinessOf({
+        ...options,
+        events: syntheticLog([PROMO_1, PROMO_2]),
+        armName: arm,
+      });
+      expect(report).toMatchObject({ pairedArm: null, ablationNeeded: true });
+      expect(formatDomainCheck(report)).toContain(
+        `diagnostic external arm (non-qualifying): ${arm} (builtSolver) vs starter-${arm} (baseStarter, pi-durable, harness cccccccc, ${String(shared)} tasks)`,
+      );
+    }
+
     expect(findPairedArm(store, [PROMO_1, PROMO_2])).toMatchObject({
       arm: "pi-p2-full",
       baselineArm: "starter-pi-p2-full",
       tasks: 2,
     });
+
+    const model = "claude/claude-opus-5-5";
+    expect(readiness(model, false).pairedArm?.arm).toBe("pi-p2-full");
+    expect(readiness(model, false, "pi-p2").pairedArm?.arm).toBe("pi-p2");
+    writeJson(join(store, "comparisons", "partial", "terms.json"), { confirm: true });
+    expect(readiness(model, false)).toMatchObject({ pairedArm: null, ablationNeeded: true });
 
     const crashStore = join(root, "bench-crash");
     writeBenchArm({

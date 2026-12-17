@@ -37,6 +37,7 @@ import { runAccept } from "../tools/eval/accept.ts";
 import { harnessesOf } from "../tools/runs/registry.ts";
 import { nextRun, writeReceipt } from "../tools/runs/receipt.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
+import { view } from "../tools/runs/view.ts";
 import {
   type FixtureTask,
   fixtureTasks,
@@ -529,7 +530,9 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     try {
       const starterHandover = await closeCommand([...pack, "--to", inside, "--harness", "starter"]);
       expect(starterHandover.harness).not.toBe(handed.harness);
-      expect(readFileSync(join(inside, "REPORT.md"), "utf8")).toContain("which is not the reference harness");
+      const selected = readFileSync(join(inside, "REPORT.md"), "utf8");
+      expect(selected).toContain("which is not the reference harness");
+      expect(selected).toContain(`The current reference is B (${handed.harness.slice(0, 8)})`);
     } finally {
       rmSync(inside, { recursive: true, force: true });
     }
@@ -553,6 +556,28 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const solved = await closeCommand([...pack, "--to", trial, "--solve", "ex-001"], answering(strayed));
     expect(solved).toMatchObject({ harness: handed.harness, solved: ["pass"] });
     expect(read(join(REPO, ".ana", "d2", name, LOG_FILE))).toHaveLength(before);
+
+    await harnessBuilder([...flags, "--moves", "1"], seats);
+    expect(of(name, "harness.reverted")).toMatchObject([{ from: handed.harness, harness: first?.starter }]);
+    const restored = join(root, "handover-reverted");
+    const reverted = await closeCommand([...pack, "--to", restored]);
+    expect(first?.starter).toBe(reverted.harness);
+    const output = spyOn(console, "log");
+    const hop = runtimeProcess.env.ANA_HOP;
+    try {
+      runtimeProcess.env.ANA_HOP = "1";
+      await view([name]);
+      const summary = output.mock.calls.flat().join("\n");
+      expect(summary).toContain("1 revert");
+      expect(summary).toContain("vs Starter Pack 0 won, 0 lost, 8 tied (no step)");
+    } finally {
+      output.mockRestore();
+      if (hop === undefined) delete runtimeProcess.env.ANA_HOP;
+      else runtimeProcess.env.ANA_HOP = hop;
+    }
+    expect(readFileSync(join(restored, "REPORT.md"), "utf8")).toContain(
+      "The current reference is the Starter Built Harness",
+    );
   });
 
   it("opens from a prompt, retries an invalid draft, waits under --hitl, and locks setting and level", async () => {
@@ -783,6 +808,11 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const name = `${STEM}-links`;
     seeded(name, SMALL);
     const pack = ["--name", name];
+    const to = join(root, "handover-linked");
+    await closeCommand([...pack, "--to", to, "--harness", "starter"]);
+    expect(readFileSync(join(to, "REPORT.md"), "utf8")).toContain(
+      "The current reference is the Starter Built Harness",
+    );
     const host = join(root, "host-file.txt");
     writeFileSync(host, "HOST-FILE-CANARY\n");
     const built = join(root, "linked", "harness");
@@ -790,8 +820,9 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     mkdirSync(join(built, ".toolchain", "bin"), { recursive: true });
     symlinkSync(host, join(built, ".toolchain", "bin", "leak"));
     const kept = await importCommand(["--name", name, "--harness", built]);
+    await closeCommand([...pack, "--to", to, "--harness", kept.digest]);
+    expect(readFileSync(join(to, "REPORT.md"), "utf8")).toContain("which is not the reference harness");
     append(join(REPO, ".ana", "d2", name, LOG_FILE), "harness.promoted", { harness: kept.digest });
-    const to = join(root, "handover-linked");
     expect(await closeCommand([...pack, "--to", to])).toMatchObject({ harness: kept.digest });
     expect(lstatSync(join(to, "harness", ".toolchain")).isDirectory()).toBe(true);
     expect(readlinkSync(join(to, "harness", ".toolchain", "bin", "leak"))).toBe(host);

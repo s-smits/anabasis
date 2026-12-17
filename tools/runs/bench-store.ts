@@ -559,7 +559,12 @@ export function armFaults(
       ) {
         faults.push(`${role} invalid built harness digest`);
       }
-    } else if (strict && !baselineProvenanceOk(first, lockState.lock !== null, leadHarness)) {
+    } else if (
+      strict &&
+      own.some(
+        (rec) => rec.tier !== first.tier || !baselineProvenanceOk(rec, lockState.lock !== null, leadHarness),
+      )
+    ) {
       faults.push(`${role} invalid baseline provenance`);
     }
     const exp = verifyLocalExport(

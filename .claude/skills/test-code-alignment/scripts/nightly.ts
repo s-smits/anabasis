@@ -12,7 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { addedLines, gitMaybe } from "#src/meta/git.ts";
+import { addedLines, gitMaybe, gitText } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
@@ -32,39 +32,10 @@ import {
   verdictOf,
 } from "./shared.ts";
 
-const CAMPAIGN_SUITES = ["test/harness-builder.test.ts", "test/campaign-kill.test.ts", "test/climb.test.ts"];
-const OWNERS = [
-  "src/kernel/compare.ts",
-  "src/kernel/reports.ts",
-  "src/kernel/size.ts",
-  "src/kernel/solve.ts",
-  "src/campaign/scheduler.ts",
-  "src/campaign/admission.ts",
-  "src/campaign/climb.ts",
-  "src/builder/prompt.ts",
-  "src/audit/agreement.ts",
-  "tools/campaign/campaign-actions.ts",
-  "tools/campaign/campaign-terms.ts",
-  "tools/campaign/harness-builder.ts",
-] as const;
-const EXTRA_SUITES = new Set(["tools/campaign/campaign-actions.ts", "tools/campaign/campaign-terms.ts"]);
-const CORE_TIERS = [
-  "src/kernel/",
-  "src/campaign/",
-  "src/audit/",
-  "src/builder/",
-  "src/examiner/",
-  "src/harness/",
-  "src/solver/",
-  "src/sandbox/",
-  "tools/campaign/",
-  "src/",
-] as const;
-
-const tierOf = (file: string) => {
-  const index = CORE_TIERS.findIndex((prefix) => file.startsWith(prefix));
-  return index === -1 ? CORE_TIERS.length : index;
-};
+const CORE = ["src/kernel/", "src/sandbox/", "src/audit/", "src/campaign/"];
+const SCOPE = CORE.join(",");
+const ownerFile = (file: string) =>
+  file.endsWith(".ts") && !file.endsWith(".test.ts") && !file.endsWith(".d.ts");
 const slug = (owner: string) => owner.replaceAll("/", "_").replace(/\.ts$/u, "");
 const stem = (owner: string, base: string | null) =>
   base === null ? slug(owner) : `${slug(owner)}.diff-${base.replaceAll("/", "_").slice(0, 9)}`;
@@ -72,17 +43,13 @@ const stem = (owner: string, base: string | null) =>
 function diffTargets(tree: string, base: string, head: string): Map<string, Set<string>> | null {
   let changed: Map<string, Set<number>>;
   try {
-    changed = addedLines(tree, base, head, "--", "src", "tools");
+    changed = addedLines(tree, base, head, "--", ...CORE);
   } catch {
     return null;
   }
   return new Map(
     [...changed].flatMap(([file, lines]) => {
-      if (
-        !file.endsWith(".ts") ||
-        file.endsWith(".test.ts") ||
-        statSync(join(tree, file), { throwIfNoEntry: false })?.isFile() !== true
-      ) {
+      if (!ownerFile(file) || statSync(join(tree, file), { throwIfNoEntry: false })?.isFile() !== true) {
         return [];
       }
       const ids = mutantsOf(tree, file).flatMap(({ id, line }) => (lines.has(line) ? [id] : []));
@@ -99,18 +66,17 @@ export function planOf(tree: string, here: string, head: string, wanted: string 
   const base = targets === null ? null : wanted;
   const owners =
     targets === null
-      ? OWNERS.filter((owner) => existsSync(join(tree, owner)))
+      ? gitText(tree, "ls-files", "-z", "--", ...CORE)
+          .split("\0")
+          .filter(ownerFile)
       : [...targets.keys()].toSorted(
-          (a, b) =>
-            tierOf(a) - tierOf(b) ||
-            (targets.get(a)?.size ?? 0) - (targets.get(b)?.size ?? 0) ||
-            compareCodeUnits(a, b),
+          (a, b) => (targets.get(a)?.size ?? 0) - (targets.get(b)?.size ?? 0) || compareCodeUnits(a, b),
         );
   const suiteIndex = indexSuites(tree);
   const [jobs, untested]: [Job[], [string, number][]] = [[], []];
   for (const owner of owners) {
     const ids = targets?.get(owner);
-    const suites = suiteIndex.orderedFor(owner, EXTRA_SUITES.has(owner) ? CAMPAIGN_SUITES : []);
+    const suites = suiteIndex.orderedFor(owner);
     if (suites.length === 0) {
       untested.push([owner, ids?.size ?? mutantsOf(tree, owner).length]);
       continue;
@@ -233,7 +199,7 @@ function writeReport(pass: {
   }
   const added =
     base === null && prevFull === null
-      ? []
+      ? openNow
       : Object.values(Object.groupBy(openNow, ({ key }) => key)).flatMap((g = []) =>
           g.slice(left.get(g[0]?.key ?? "") ?? 0),
         );
@@ -248,13 +214,14 @@ function writeReport(pass: {
   if (recheck.length > 0) writeFileSync(idsFile, `${recheck.join("\n")}\n`);
   else rmSync(idsFile, { force: true });
   const totalsByFile = new Map([...Map.groupBy(now, (r) => r.file)].map(([f, g]) => [f, g.length] as const));
-  const clusters = survivorClusters(tree, added, totalsByFile);
+  const clusters = survivorClusters(tree, openNow, totalsByFile);
   const since = base ?? prevFull;
   const lines = [
     base === null
       ? `# Nightly mutation at ${head.slice(0, 9)}`
       : `# Nightly diff mutation at ${head.slice(0, 9)} (since ${base.slice(0, 9)})`,
     "",
+    "Tier 1 covers kernel, sandbox, audit and campaign. Simplify dense clusters before extending a boundary test.",
     printed(["owner", "killed", "answered", "survived", "unread"], table),
     "",
     ...untested.map(([owner, count]) => `No nearby test: \`${owner}\` (${String(count)} mutants)`),
@@ -277,7 +244,7 @@ function writeReport(pass: {
               `\`${c.file}\``,
               `\`${c.fn}:${String(c.declLine)}\``,
               String(c.survived),
-              c.commitR ? "commit-r" : "widen",
+              c.commitR ? "commit-r" : "review E2E path",
             ]),
           ),
           "",
@@ -292,7 +259,7 @@ function writeReport(pass: {
 function readDone(path: string) {
   try {
     const record = asRecord(capturedJsonParse(readFileSync(path, "utf8")));
-    return isString(record?.commit)
+    return record?.scope === SCOPE && isString(record.commit)
       ? { commit: record.commit, full: isString(record.full) ? record.full : record.commit }
       : null;
   } catch {
@@ -394,7 +361,7 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   if (complete && stats.unread === 0 && pinned === null && untested.length === 0) {
     writeFileSync(
       donePath,
-      JSON.stringify({ commit: head, full: base === null ? head : (prevFull ?? base) }),
+      JSON.stringify({ scope: SCOPE, commit: head, full: base === null ? head : (prevFull ?? base) }),
     );
   }
   console.log(

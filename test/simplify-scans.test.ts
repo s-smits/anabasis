@@ -76,7 +76,13 @@ const SLOP_FILES = {
     "  return 2;",
     "}",
   ],
-  "tools/b.ts": ["export function readRows(): number {", "  return 1;", "}"],
+  "tools/b.ts": [
+    "export function readRows(): number {",
+    "  return internal();",
+    "}",
+    "function internal() { return 1; }",
+  ],
+  "tools/b.test.ts": ['import { internal } from "./b.ts";', "console.log(internal());"],
 };
 const slopRoot = mkdtempSync(join(tmpdir(), "ana-staged-slop-"));
 const slopTemplate = join(slopRoot, "template");
@@ -92,16 +98,16 @@ gitAt(slopTemplate, "add", "-A");
 gitAt(slopTemplate, "commit", "-qm", "base");
 afterAll(() => rmSync(slopRoot, { recursive: true, force: true }));
 
-type Place = readonly [path: string, line: number];
+type Place = readonly [path: string, line: number, replacement?: string];
 interface Change {
   staged?: readonly Place[];
   unstaged?: readonly Place[];
   added?: string;
 }
 
-function touch(root: string, [path, line]: Place): void {
+function touch(root: string, [path, line, replacement]: Place): void {
   const lines = readFileSync(join(root, path), "utf8").split("\n");
-  lines[line - 1] = `${lines[line - 1]} `;
+  lines[line - 1] = replacement ?? `${lines[line - 1]} `;
   writeFileSync(join(root, path), lines.join("\n"));
 }
 
@@ -129,6 +135,21 @@ const EXPORT_LINE = { status: 1, sites: ["no-unused-export tools/a.ts:3"], tally
 describe("the pre-commit slop gate over a fixture repository's staged lines", () => {
   it.each([
     ["nothing staged", {}, CLEAN],
+    [
+      "a private helper exposed only to tests",
+      { staged: [["tools/b.ts", 4, "export function internal() { return 1; }"]] },
+      { status: 1, sites: ["no-test-only-export tools/b.ts:4"], tally: tallyOf(0) },
+    ],
+    [
+      "a default assignment exposed only to tests",
+      {
+        staged: [
+          ["tools/b.ts", 5, "export default internal;"],
+          ["tools/b.test.ts", 1, 'import internal from "./b.ts";'],
+        ],
+      },
+      { status: 1, sites: ["no-test-only-export tools/b.ts:5"], tally: tallyOf(0) },
+    ],
     ["an unused export's own line", { staged: [["tools/a.ts", 3]] }, EXPORT_LINE],
     ["only the line after it", { staged: [["tools/a.ts", 4]] }, CLEAN],
     ["the export's line changed but unstaged", { unstaged: [["tools/a.ts", 3]] }, CLEAN],

@@ -671,7 +671,7 @@ function report(args: CommandArgs, results: readonly string[]): number {
       totals,
     )) {
       console.log(
-        `${c.file}  ${c.fn}:${String(c.declLine)}  ${String(c.survived)}  ${c.commitR ? "commit-r" : "widen"}`,
+        `${c.file}  ${c.fn}:${String(c.declLine)}  ${String(c.survived)}  ${c.commitR ? "commit-r" : "review E2E path"}`,
       );
     }
     return open;

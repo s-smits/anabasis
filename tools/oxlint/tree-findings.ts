@@ -14,6 +14,7 @@ export interface TreeFinding {
   readonly path: string;
   readonly line: number;
   readonly detail: string;
+  readonly stagedOnly?: boolean;
   readonly places?: readonly { readonly path: string; readonly line: number; readonly end: number }[];
 }
 
@@ -26,7 +27,7 @@ export const TREE_FINDING_ARGUMENTS = {
   "no-unused-export":
     "A named export that no other module imports (resolved through the AST import graph, including re-exports, namespace imports, dynamic imports, and import types). Drop `export`, or delete the symbol if its own module never uses it.",
   "no-test-only-export":
-    "An exported function or class that its own module never uses and that only tests import. Nothing in production executes it, so its tests prove no live path. Delete both, or wire it into production.",
+    "Only tests import this function or class. Delete dead helpers and exercise live private helpers through their production entry point. The staged check also rejects newly exposed internal helpers.",
   "no-unused-reexport":
     'A re-export (`export { a } from "./owner.ts"`, or `export { a }` of an imported binding) that no other module imports from this forwarder. Delete the unused forward. Package `index` files and `node:` forwards are skipped.',
   "no-superseded-schema-tag":
@@ -361,7 +362,7 @@ function sitePlaces(finding: TreeFinding, files: ReadonlyMap<string, string>): P
   }));
 }
 
-export function treeSites(root = "."): TreeSite[] {
+export function treeSites(root = ".", before?: ReadonlyMap<string, string>): TreeSite[] {
   const at = (path: string) => (root === "." ? path : join(root, path));
   const files = corpus(READER_ROOTS, READ_AS_SOURCE, root);
   const envFiles = readdirSync(root)
@@ -393,7 +394,7 @@ export function treeSites(root = "."): TreeSite[] {
   const code = new Map([...files].map(([path, text]) => [path, codeOf(path, text)]));
   const all = new Map([...files, ...prose]);
   return [
-    ...deadExports(parsedAuthored, graph),
+    ...deadExports(parsedAuthored, graph, before),
     ...unusedReexports(parsedOwned, graph, new Set(parsedAll.keys())),
     ...supersededSchemaTags(code),
     ...unreadModules(code, prose),
@@ -410,9 +411,9 @@ export function treeSites(root = "."): TreeSite[] {
     });
 }
 
-export function treeFindings(root = "."): TreeSite[] {
+export function treeFindings(root = ".", before?: ReadonlyMap<string, string>): TreeSite[] {
   const ledgerPath = root === "." ? NOT_SLOP_LEDGER : join(root, NOT_SLOP_LEDGER);
   const text = existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8") : "";
   const answered = new Set(readLedger(text).answers.map((answer) => answer.id));
-  return treeSites(root).filter((site) => !answered.has(site.id));
+  return treeSites(root, before).filter((site) => !answered.has(site.id));
 }

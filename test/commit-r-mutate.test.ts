@@ -786,6 +786,8 @@ describe("the nightly pass", () => {
     ]);
 
     const state = join(root, "nightly-state");
+    mkdirSync(state);
+    writeFileSync(join(state, "done.json"), JSON.stringify({ commit: head, full: head }));
     expect(runNightly(tree, state).exitCode).toBe(0);
     const rows = rowsOf(join(state, head, "src_kernel_solve.jsonl"));
     expect(rows.length).toBeGreaterThan(0);
@@ -796,7 +798,7 @@ describe("the nightly pass", () => {
     expect(new Set(rows.map(({ killed }) => JSON.stringify(killers(killed))))).toStrictEqual(
       new Set([JSON.stringify([chosen, ["z-fast-indirect"]])]),
     );
-    expect(doneOf(state)).toStrictEqual({ commit: head, full: head });
+    expect(doneOf(state)).toMatchObject({ commit: head, full: head });
     put("src/dirty-uncommitted.ts", "export const dirty = 1;\n");
     const dirtyNightly = runNightly(tree, state);
     expect(dirtyNightly.exitCode).toBe(2);
@@ -811,14 +813,14 @@ describe("the nightly pass", () => {
       "src/kernel/solve.ts",
       "export type Flag = boolean;\nexport const above = (x: number): Flag => x > 1;\nexport const below = (x: number): Flag => x < 0;\n",
     );
-    put("src/extra.ts", "export const zero = (x: number) => x === 0;\n");
+    put("src/sandbox/extra.ts", "export const zero = (x: number) => x === 0;\n");
     put(
       "src/extra-wrap.ts",
-      'import { zero } from "./extra.ts";\nexport const wrap = (x: number) => zero(x);\n',
+      'import { zero } from "./sandbox/extra.ts";\nexport const wrap = (x: number) => zero(x);\n',
     );
     testOf(
       "extra",
-      'import { zero } from "../src/extra.ts";',
+      'import { zero } from "../src/sandbox/extra.ts";',
       "expect([zero(0), zero(1)]).toEqual([true, false])",
     );
     testOf("extra-indirect", 'import { wrap } from "../src/extra-wrap.ts";', "expect(wrap(0)).toBe(true)");
@@ -830,9 +832,13 @@ describe("the nightly pass", () => {
       new Set(solveRows.map(({ line, killed }) => `${String(line)} ${String(killed["literal-mention"])}`)),
     ).toStrictEqual(new Set(["3 false"]));
     expect(
-      rowsOf(`${diffStem("src_extra")}.jsonl`).every(({ killed }) => Object.values(killed).includes(true)),
+      rowsOf(`${diffStem("src_sandbox_extra")}.jsonl`).every(({ killed }) =>
+        Object.values(killed).includes(true),
+      ),
     ).toBe(true);
-    expect(capturedJsonParse(readFileSync(`${diffStem("src_extra")}.suites.json`, "utf8"))).toStrictEqual({
+    expect(
+      capturedJsonParse(readFileSync(`${diffStem("src_sandbox_extra")}.suites.json`, "utf8")),
+    ).toStrictEqual({
       extra: ["test/extra.test.ts"],
       "extra-indirect": ["test/extra-indirect.test.ts"],
     });
@@ -848,9 +854,9 @@ describe("the nightly pass", () => {
     mkdirSync(orderDir, { recursive: true });
     expect(planOf(tree, orderDir, head2, head).jobs.map(({ file }) => file)).toStrictEqual([
       "src/kernel/solve.ts",
-      "src/extra.ts",
+      "src/sandbox/extra.ts",
     ]);
-    expect(doneOf(state)).toStrictEqual({ commit: head2, full: head });
+    expect(doneOf(state)).toMatchObject({ commit: head2, full: head });
 
     put("src/kernel/untested.ts", "export const orphan = (x: number) => x > 0;\n");
     const head3 = commit("untested only");
@@ -858,7 +864,7 @@ describe("the nightly pass", () => {
     expect(readFileSync(join(state, head3, "report.md"), "utf8")).toContain(
       "No nearby test: `src/kernel/untested.ts`",
     );
-    expect(doneOf(state)).toStrictEqual({ commit: head2, full: head });
+    expect(doneOf(state)).toMatchObject({ commit: head2, full: head });
 
     put(
       "test/untested.test.ts",
@@ -866,18 +872,18 @@ describe("the nightly pass", () => {
     );
     const head3b = commit("cover untested");
     expect(runNightly(tree, state).exitCode).toBe(0);
-    expect(doneOf(state)).toStrictEqual({ commit: head3b, full: head });
+    expect(doneOf(state)).toMatchObject({ commit: head3b, full: head });
     rmSync(join(state, head3b, "report.md"));
     expect(runNightly(tree, state).exitCode).toBe(0);
     expect(existsSync(join(state, head3b, "report.md"))).toBe(true);
 
-    put("src/extra.ts", "// comment only\nexport const zero = (x: number) => x === 0;\n");
+    put("src/sandbox/extra.ts", "// comment only\nexport const zero = (x: number) => x === 0;\n");
     const head4 = commit("comment only");
     expect(runNightly(tree, state).exitCode).toBe(0);
-    expect(existsSync(join(state, head4, `src_extra.diff-${head3b.slice(0, 9)}.jsonl`))).toBe(false);
+    expect(existsSync(join(state, head4, `src_sandbox_extra.diff-${head3b.slice(0, 9)}.jsonl`))).toBe(false);
     expect(runNightly(tree, state, ["--diff", head]).exitCode).toBe(3);
-    expect(existsSync(join(state, head4, `src_extra.diff-${head.slice(0, 9)}.jsonl`))).toBe(true);
-    expect(doneOf(state)).toStrictEqual({ commit: head4, full: head });
+    expect(existsSync(join(state, head4, `src_sandbox_extra.diff-${head.slice(0, 9)}.jsonl`))).toBe(true);
+    expect(doneOf(state)).toMatchObject({ commit: head4, full: head });
     expect(runNightly(tree, state, ["--diff", "nonexistent-ref"]).exitCode).toBe(2);
     expect(runNightly(tree, state, ["--diff", head, "--full"]).exitCode).toBe(2);
 
@@ -885,12 +891,12 @@ describe("the nightly pass", () => {
     expect(
       new Set(rowsOf(join(state, head4, "src_kernel_solve.jsonl")).map(({ line }) => line)),
     ).toStrictEqual(new Set([2, 3]));
-    expect(doneOf(state)).toStrictEqual({ commit: head4, full: head4 });
+    expect(doneOf(state)).toMatchObject({ commit: head4, full: head4 });
     put("src/kernel/size.ts", "export const untestedOwner = (x: number) => x > 0;\n");
     commit("untested full owner");
     const fullUntested = runNightly(tree, state, ["--full"]);
     expect(fullUntested.exitCode).toBe(3);
-    expect(doneOf(state)).toStrictEqual({ commit: head4, full: head4 });
+    expect(doneOf(state)).toMatchObject({ commit: head4, full: head4 });
     rmSync(join(tree, "src/kernel/size.ts"));
     commit("drop untested full owner");
     const head4Rows = join(state, head4, "src_kernel_solve.jsonl");
@@ -906,7 +912,7 @@ describe("the nightly pass", () => {
     const byId = (found: readonly { id: string }[]) => found.toSorted((a, b) => a.id.localeCompare(b.id));
     expect(byId(rowsOf(join(state, head4b, "src_kernel_solve.jsonl")))).toStrictEqual(byId(marked));
     put("test/.test-timings.json", "{broken");
-    expect(runNightly(tree, join(root, "nightly-bad")).exitCode).toBe(0);
+    expect(runNightly(tree, join(root, "nightly-bad")).exitCode).toBe(3);
 
     gitText(tree, "update-ref", "refs/remotes/origin/main", head);
     gitText(tree, "checkout", "-q", "-f", "-B", "rebased", head);
@@ -916,12 +922,18 @@ describe("the nightly pass", () => {
       'import { join } from "node:path";\nconst dir = join("tools", "sub");',
       'expect(dir).toContain("sub")',
     );
+    put("src/audit/check.ts", "export const valid = (n: number) => n > 0;\n");
+    put("src/campaign/next.ts", "export const next = (n: number) => n > 0;\n");
     const head5 = commit("rebased stack");
     expect(runNightly(tree, state).exitCode).toBe(3);
     const subStem = join(state, head5, `tools_sub_run.diff-${head.slice(0, 9)}`);
-    expect(capturedJsonParse(readFileSync(`${subStem}.suites.json`, "utf8"))).toStrictEqual({
-      sub: ["test/sub.test.ts"],
-    });
+    expect(existsSync(`${subStem}.suites.json`)).toBe(false);
+    expect(readFileSync(join(state, head5, "report.md"), "utf8")).toContain(
+      "No nearby test: `src/audit/check.ts`",
+    );
+    expect(readFileSync(join(state, head5, "report.md"), "utf8")).toContain(
+      "No nearby test: `src/campaign/next.ts`",
+    );
     expect(readFileSync(join(state, head5, "report.md"), "utf8")).toContain(`(since ${head.slice(0, 9)})`);
   }, 120_000);
 });

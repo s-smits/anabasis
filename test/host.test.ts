@@ -10,10 +10,9 @@ import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import type { Kept } from "../tools/campaign/campaign.ts";
 import { waitOut } from "../src/solver/run.ts";
-import { gated, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
+import { gated, HOST, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
 import type { Campaign, Seats } from "../tools/campaign/round.ts";
 import { seat as examinerSeat, EXAMPLE, sweep } from "./helpers/examiner-seat.ts";
-import { anyOf } from "./helpers/matchers.ts";
 
 const NOW = new Date("2026-10-12T12:09:00Z");
 const TASK: TaskPackage = { ...EXAMPLE, ruleIds: [], checks: "" };
@@ -27,18 +26,18 @@ const waits = (log: string) => read(log).filter(({ kind }) => kind === "campaign
 function hostOf(
   load: () => number,
   cores = 4,
-  slept: (count: number) => void = () => {},
+  slept: (count: number, ms: number) => void = () => {},
   now?: () => number,
 ) {
   const sleeps: number[] = [];
   const host: Host = {
     load,
     cores,
-    waitMs: 30_000,
+    waitMs: HOST.waitMs,
     now,
     sleep: async (ms) => {
       sleeps.push(ms);
-      slept(sleeps.length);
+      slept(sleeps.length, ms);
     },
   };
   return { ...host, slept: sleeps };
@@ -142,16 +141,28 @@ describe("load and reserve admission", () => {
     expect(waits(log)).toEqual([]);
   });
 
-  it("waits while the load is over the cores, and puts the wait on record with the load it first read", async () => {
-    const log = logIn("falls");
-    const loads = [12, 9, 6];
-    const host = hostOf(() => loads.shift() ?? 0, 8);
-    const ended = await gate(log, host).solve(TASK, HARNESS, undefined, "g-1");
-    expect(ended).toMatchObject({ ending: { outcome: "pass" } });
-    expect(host.slept).toEqual([30_000, 30_000]);
-    expect(waits(log).map(({ data }) => data)).toEqual([
-      { task: EXAMPLE.taskId, harness: "h1", comparison: "g-1", load: 12, cores: 8, ms: anyOf(Number) },
-    ]);
+  it("starts the solve when load falls or the half-hour wait expires, recording the initial load", async () => {
+    for (const [name, clears, elapsed] of [
+      ["falls", 60_000, 60_000],
+      ["sustained", 1_830_000, 1_800_000],
+    ] as const) {
+      const log = logIn(name);
+      let now = 0;
+      const host = hostOf(
+        () => (now === 0 ? 12 : now < clears ? 9 : 6),
+        8,
+        (_, ms) => {
+          now += ms;
+        },
+        () => now,
+      );
+      const ended = await gate(log, host).solve(TASK, HARNESS, undefined, "g-1");
+      expect(ended).toMatchObject({ ending: { outcome: "pass" } });
+      expect(host.slept).toEqual(Array.from({ length: elapsed / 30_000 }, () => 30_000));
+      expect(waits(log).map(({ data }) => data)).toEqual([
+        { task: EXAMPLE.taskId, harness: "h1", comparison: "g-1", load: 12, cores: 8, ms: elapsed },
+      ]);
+    }
   });
 
   it("reads the load again while a solve waits for a slot, and waits for it before the start", async () => {
@@ -578,36 +589,20 @@ describe("the wait after a session the network failed", () => {
   const crash = (log: string, session: string, said: string) =>
     append(log, "exam.finished", { session, ended: "crashed", crash: said, held: [] });
 
-  it("is a minute after the first crash and five after the second, once a crash, and none before the ending", async () => {
-    const log = logIn("network");
-    const host = hostOf(() => 0);
-    crash(log, "x-1", "getaddrinfo ENOTFOUND api.example.test");
-    append(log, "campaign.waited", { for: "load", ms: 1000 });
-    await waitCrashed(log, host);
-    await waitCrashed(log, host);
-    crash(log, "x-2", "read ECONNRESET");
-    await waitCrashed(log, host);
-    crash(log, "x-3", "connect ETIMEDOUT");
-    await waitCrashed(log, host);
-    expect(host.slept).toEqual([60_000, 300_000]);
-    expect(crashedRun(read(log)).count).toBe(3);
-    expect(waits(log).map(({ data }) => data)).toEqual([
-      { for: "load", ms: 1000 },
-      { for: "network", ms: 60_000 },
-      { for: "network", ms: 300_000 },
-    ]);
-  });
-
   it("is owed where the provider's edge refused the session, and never where its API did", async () => {
     const [edge, api] = [logIn("edge"), logIn("api")];
     const [waited, unwaited] = [hostOf(() => 0), hostOf(() => 0)];
     for (const session of ["x-1", "x-2", "x-3"]) {
       crash(edge, session, "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare");
+      append(edge, "campaign.waited", { for: "load", ms: 1000 });
+      await waitCrashed(edge, waited);
       await waitCrashed(edge, waited);
       crash(api, session, 'API Error: 403 {"error":{"type":"permission_error","message":"credit"}}');
       await waitCrashed(api, unwaited);
     }
     expect(waited.slept).toEqual([60_000, 300_000]);
+    expect(waits(edge).map(({ data }) => data.for)).toEqual(["load", "network", "load", "network", "load"]);
+    expect(crashedRun(read(edge)).count).toBe(3);
     expect(unwaited.slept).toEqual([]);
     expect(waits(api)).toEqual([]);
     expect(crashedRun(read(api)).count).toBe(3);
@@ -616,21 +611,22 @@ describe("the wait after a session the network failed", () => {
   it("polls while paused with a live abort signal until aborted", async () => {
     const log = logIn("paused-signal");
     append(log, "campaign.word", { word: "pause" });
-    const ac = new AbortController();
-    const slept: number[] = [];
-    const waited = await waitPaused(log, 0, 60, {
-      host: {
-        load: () => 0,
-        cores: 1,
-        waitMs: 50,
-        sleep: async (ms) => {
-          slept.push(ms);
-          ac.abort();
-        },
-      },
-      signal: ac.signal,
-    });
-    expect(waited).toBe(true);
-    expect(slept).toEqual([50]);
+    for (const [waitMs, expected] of [
+      [50, 50],
+      [HOST.waitMs, 5000],
+    ] as const) {
+      const ac = new AbortController();
+      const slept: number[] = [];
+      const sleep = async (ms: number) => {
+        if (slept.push(ms) === 1) return;
+        ac.abort();
+        await Bun.sleep(0);
+        throw new Error("pause sleep outlasted cancellation");
+      };
+      expect(await waitPaused(log, 0, 60, { host: { ...HOST, waitMs, sleep }, signal: ac.signal })).toBe(
+        true,
+      );
+      expect(slept).toEqual([expected, expected]);
+    }
   });
 });

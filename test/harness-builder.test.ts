@@ -797,25 +797,26 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     return { host, sleeps };
   };
 
-  it("waits out a provider limit and a network crash, then holds a pause before the next move", async () => {
+  it("waits out a provider limit and two network crashes, then holds a pause before the next move", async () => {
     const name = `${STEM}-recover`;
     const flags = [...seeded(name, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
     const log = join(REPO, ".ana", "d2", name, LOG_FILE);
-    const { host, sleeps } = stoppingHost(name, 3);
+    const { host, sleeps } = stoppingHost(name, 4);
     let tries = 0;
     const handover = join(root, "handover-on-end");
-    const paused = await harnessBuilder([...flags, "--handover", handover, "--moves", "5"], {
+    const paused = await harnessBuilder([...flags, "--handover", handover, "--moves", "6"], {
       seated: answering([], GRADED_SMALL),
       host,
       prepare: async () => {
         tries += 1;
         if (tries === 1) throw new Error(LIMIT);
-        if (tries === 2) {
-          append(log, "build.started", { session: "b-crash" });
+        if (tries === 2 || tries === 3) {
+          const session = `b-${String(tries - 1)}`;
+          append(log, "build.started", { session });
           append(log, "build.finished", {
-            session: "b-crash",
+            session,
             ended: "crashed",
-            crash: "ECONNRESET",
+            crash: tries === 2 ? "getaddrinfo ENOTFOUND api.example.test" : "ECONNRESET",
             turns: 0,
             billed: 0,
           });
@@ -826,14 +827,21 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
       },
     });
     expect(paused).toMatchObject({ move: "end", ending: "operator" });
-    expect(tries).toBe(3);
-    expect(of(name, "campaign.waited").map(({ for: why }) => why)).toEqual(["provider", "network"]);
-    expect(sleeps).toHaveLength(3);
-    expect(existsSync(join(handover, "REPORT.md"))).toBe(true);
-    const events = read(log);
-    const at = (kind: string, key: string, value: string) =>
-      events.findIndex((event) => event.kind === kind && event.data[key] === value);
-    expect(at("campaign.waited", "for", "network")).toBeLessThan(at("campaign.word", "word", "pause"));
+    expect(tries).toBe(4);
+    expect(of(name, "campaign.waited")).toMatchObject([
+      { for: "provider" },
+      { for: "network", ms: 60_000 },
+      { for: "network", ms: 300_000 },
+    ]);
+    expect(sleeps.slice(1)).toEqual([60_000, 300_000, host.waitMs]);
+    expect(
+      read(log)
+        .filter(
+          ({ kind }) => kind === "campaign.waited" || kind === "campaign.word" || kind === "build.finished",
+        )
+        .map(({ data }) => data.for ?? data.word ?? data.session),
+    ).toEqual(["provider", "b-1", "network", "b-2", "network", "pause", "stop"]);
+    expect(readFileSync(join(handover, "REPORT.md"), "utf8")).toContain(name);
   });
 
   it("ends on the environment where a move throws after a session that finished whole", async () => {

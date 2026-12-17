@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -41,6 +42,7 @@ import {
 } from "../tools/runs/bench-store.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
+import { containing } from "./helpers/matchers.ts";
 
 const scratch: string[] = [];
 const HOSTS = JSON.stringify([
@@ -61,36 +63,6 @@ const benches = (...list: readonly Partial<typeof STATS>[]) => ({
   EVAL_RUNNER: JSON.stringify(list),
 });
 const ENV = benches(STATS);
-
-test("bench refuses unsettled work, blinded sides and corrupt exports before rollout", async () => {
-  const made = fakeHosts();
-  scratch.push(made.root);
-  const dir = join(made.main, ".ana", "d2", RUN);
-  mkdirSync(dir, { recursive: true });
-  const log = join(dir, "log.jsonl");
-  append(log, "campaign.opened", { starter: "s" });
-  append(log, "harness.promoted", { harness: DIGEST, from: "s" });
-  append(log, "comparison.reported", { session: "g-2", old: DIGEST, fresh: "new", reading: "step" });
-  for (const [probe, reason] of [
-    [null, "unsettled promotion work"],
-    [{ blindSides: { "base-candidate": "c1" } }, "base-candidate collides with blinded confirmation c1"],
-    [{ badExports: ["candidate: digest mismatch"] }, "corrupt export (candidate: digest mismatch)"],
-  ] as const) {
-    const flags = probe === null ? [] : ["--harness", DIGEST, "--as", "candidate"];
-    const result = await made.runScriptAsync("tools/runs/cli.ts", ["bench", RUN, ...flags], {
-      ...ENV,
-      FAKE_PREPARED: `Linux x86_64\nPython 3.12\n${JSON.stringify({ arms: {}, modes: {}, ...probe })}`,
-    });
-    expect(result.err).toContain(reason);
-    expect(result.code).toBe(1);
-  }
-  expect(
-    made
-      .recorded()
-      .filter(({ tool, args }) => tool === "ssh" && args.at(-1)?.includes("sitting.sh") === true)
-      .map(({ args }) => args.at(-1)?.includes("bench-store.ts probe")),
-  ).toEqual([true, true]);
-});
 
 const planOf = (over: Partial<Plan> = {}): Plan => ({
   run: RUN,
@@ -492,15 +464,6 @@ describe("runs bench", () => {
       if (source === "none") expect(benchEligibilityOf(read(log), 1).retained).toEqual([]);
       else expect(() => benchEligibilityOf(read(log), 1)).toThrow(/not in standing chain/u);
     }
-    const backtrack = join(storeDir, "backtrack.jsonl");
-    append(backtrack, "campaign.opened", { starter: "s" });
-    append(backtrack, "comparison.started", { starter: "s" });
-    append(backtrack, "harness.promoted", { harness: "h1", from: "s" });
-    append(backtrack, "harness.promoted", { harness: "h2", from: "h1" });
-    append(backtrack, "harness.reverted", { harness: "s", from: "h2" });
-    append(backtrack, "harness.promoted", { harness: "h3", from: "s" });
-    append(backtrack, "harness.reverted", { harness: "h1", from: "h3" });
-    expect(benchEligibilityOf(read(backtrack), 1).retained).toEqual(["h1"]);
     const store = new Map([
       ["aaaaaaaa", DIGEST],
       ["pi-aaaaaaaa", DIGEST],
@@ -674,7 +637,7 @@ describe("runs bench", () => {
     expect(tamperedFaults).toContain("judge meta rubricHash mismatch");
   });
 
-  test("qualifies baselines before ranking in selectQualifiedPair/completedBenchPairs and verifies digestless exports in probeStore", () => {
+  test("bench follows a historical revert, refuses unsafe exports and reuses only qualified pairs", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bench-b1-regressions-"));
     scratch.push(dir);
     const put = (
@@ -704,21 +667,21 @@ describe("runs bench", () => {
       );
     };
 
-    put("pi-q1", "stat/task1", { ofValue: "jobstat-run", harness: DIGEST });
-    put("base-pi-q1", "stat/task1", {
+    put("pi-aaaaaaaa", "stat/task1", { ofValue: "jobstat-run", harness: DIGEST });
+    put("base-pi-aaaaaaaa", "stat/task1", {
       ofValue: "base",
       harness: BARE_HARNESS_DIGEST,
       peeked: ["hidden.json"],
     });
-    put("starter-pi-q1", "stat/task1", { ofValue: "starter", harness: BARE_HARNESS_DIGEST });
+    put("starter-pi-aaaaaaaa", "stat/task1", { ofValue: "starter", harness: BARE_HARNESS_DIGEST });
 
     put("pi-q2", "stat/task1", { ofValue: "jobstat-run", harness: DIGEST });
     put("base-pi-q2", "stat/task1", { ofValue: "base", harness: BARE_HARNESS_DIGEST });
     put("starter-pi-q2", "stat/task1", { ofValue: "starter", harness: BARE_HARNESS_DIGEST });
 
-    expect(selectQualifiedPair(dir, [DIGEST], { arm: "pi-q1" })).toMatchObject({
-      arm: "pi-q1",
-      baselineArm: "starter-pi-q1",
+    expect(selectQualifiedPair(dir, [DIGEST], { arm: "pi-aaaaaaaa" })).toMatchObject({
+      arm: "pi-aaaaaaaa",
+      baselineArm: "starter-pi-aaaaaaaa",
       baselineTier: "baseStarter",
     });
     expect(selectQualifiedPair(dir, [DIGEST], { arm: "pi-q2", baselineTier: "baseStarter" })).toMatchObject({
@@ -727,66 +690,112 @@ describe("runs bench", () => {
       baselineTier: "baseStarter",
     });
     expect(completedBenchPairs(dir)).toEqual([
-      { label: "pi-q1", baseline: "starter-pi-q1" },
+      { label: "pi-aaaaaaaa", baseline: "starter-pi-aaaaaaaa" },
       { label: "pi-q2", baseline: "base-pi-q2" },
     ]);
-    const completedFor = (prefix: "base" | "starter") =>
-      new Set(
-        probeStore(dir)
-          .completedPairs.filter(({ baseline }) => baseline.startsWith(`${prefix}-`))
-          .map(({ label }) => label),
-      );
-    expect(
-      heldAs(new Map([["pi-q1", DIGEST]]), DIGEST, "pi-q1", {
-        modes: new Map([["pi-q1", "pi"]]),
-        completed: completedFor("base"),
-      }).again,
-    ).toEqual([]);
-    expect(
-      heldAs(new Map([["pi-q1", DIGEST]]), DIGEST, "pi-q1", {
-        modes: new Map([["pi-q1", "pi"]]),
-        completed: completedFor("starter"),
-      }).again,
-    ).toEqual(["pi-q1"]);
-
-    const progTree = join(dir, "trees", "pi-prog-nodigest");
-    mkdirSync(join(progTree, "harness", "agent"), { recursive: true });
-    writeFileSync(
-      join(progTree, "export.json"),
-      JSON.stringify({ harness: "a".repeat(64), mode: "pi", programsOf: DIGEST }),
-    );
-    writeFileSync(join(progTree, "harness", "agent", "BUILT_AGENTS.md"), "# forbidden\n");
-    expect(probeStore(dir).badExports).toContain(
-      "pi-prog-nodigest: programs-of control tree cannot carry BUILT_AGENTS.md",
-    );
-    rmSync(join(progTree, "harness", "agent", "BUILT_AGENTS.md"));
-    expect(probeStore(dir).badExports).toEqual([]);
+    await checkBenchPreview(dir);
 
     const secondDigest = "b".repeat(64);
     put("pi-repromo-b", "stat/task1", { ofValue: "jobstat-run", harness: secondDigest });
     put("base-pi-repromo-b", "stat/task1", { ofValue: "base", harness: BARE_HARNESS_DIGEST });
     expect(selectQualifiedPair(dir, [DIGEST, secondDigest, DIGEST])?.harness).toBe(DIGEST);
+    put("pi-symlinked", "stat/task1", { ofValue: "jobstat-run", harness: DIGEST });
     const outsideArm = join(dir, "outside-arm");
-    mkdirSync(outsideArm, { recursive: true });
-    writeFileSync(
-      join(outsideArm, "stat__task1.json"),
-      `${JSON.stringify({
-        arm: "pi-symlinked",
-        task: "stat/task1",
-        label: "pi-symlinked__stat__task1",
-        harness: DIGEST,
-        points: 8,
-        total: 10,
-        solveUsd: 1,
-        judgeUsd: 1,
-        cut: [],
-        peeked: [],
-        delivered: true,
-        runtime: "pi-durable",
-        build: { of: "jobstat-run", usd: 0 },
-      })}\n`,
-    );
-    symlinkSync(outsideArm, join(dir, "judged", "pi-symlinked"));
+    const linked = join(dir, "judged", "pi-symlinked");
+    renameSync(linked, outsideArm);
+    symlinkSync(outsideArm, linked);
     expect(readJudgedStoreSnapshot(dir).records.some((r) => r.arm === "pi-symlinked")).toBe(false);
   });
 });
+
+async function checkBenchPreview(dir: string) {
+  const made = fakeHosts();
+  scratch.push(made.root);
+  const run = join(made.main, ".ana", "d2", RUN);
+  mkdirSync(run, { recursive: true });
+  const log = join(run, "log.jsonl");
+  const sittingCalls = () =>
+    made
+      .recorded()
+      .filter(({ tool, args }) => tool === "ssh" && args.at(-1)?.includes("sitting.sh") === true);
+  const preview = (entry: typeof STATS & { minPromo?: number }, ...flags: string[]) =>
+    made.runScriptAsync("tools/runs/cli.ts", ["bench", RUN, ...flags], {
+      ...benches(entry),
+      FAKE_PREPARED: `Linux x86_64\nPython 3.12\n${JSON.stringify(probeStore(dir, entry.name))}`,
+    });
+  append(log, "campaign.opened", { starter: "s" });
+  append(log, "comparison.started", { starter: "s" });
+  append(log, "harness.promoted", { harness: DIGEST, from: "s" });
+  append(log, "comparison.reported", { session: "g-2", old: DIGEST, fresh: "new", reading: "step" });
+  expect(await preview(STATS)).toMatchObject({
+    code: 1,
+    err: containing("unsettled promotion work"),
+  });
+  expect(sittingCalls()).toHaveLength(0);
+  const blind = join(dir, "comparisons", "c1");
+  mkdirSync(blind, { recursive: true });
+  writeFileSync(
+    join(blind, "terms.json"),
+    JSON.stringify({ confirm: true, sides: ["base-candidate"], tasks: ["stat/task1"] }),
+  );
+  expect(await preview(STATS, "--harness", DIGEST, "--as", "candidate")).toMatchObject({
+    code: 1,
+    err: containing("base-candidate collides with blinded confirmation c1"),
+  });
+
+  const progTree = join(dir, "trees", "pi-prog-nodigest");
+  mkdirSync(join(progTree, "harness", "agent"), { recursive: true });
+  writeFileSync(
+    join(progTree, "export.json"),
+    JSON.stringify({ harness: "a".repeat(64), mode: "pi", programsOf: DIGEST }),
+  );
+  writeFileSync(join(progTree, "harness", "agent", "BUILT_AGENTS.md"), "# forbidden\n");
+  expect(await preview(STATS, "--harness", DIGEST, "--as", "pi-prog-nodigest")).toMatchObject({
+    code: 1,
+    err: containing(
+      "corrupt export (pi-prog-nodigest: programs-of control tree cannot carry BUILT_AGENTS.md)",
+    ),
+  });
+  rmSync(join(progTree, "harness", "agent", "BUILT_AGENTS.md"));
+  expect(probeStore(dir).badExports).toEqual([]);
+  append(log, "comparison.reported", {
+    session: "confirmation",
+    old: DIGEST,
+    fresh: "s",
+    reading: "no-step",
+    level: 0.02,
+    scored: { differences: [-1, -1, -1, -1, -1, -1] },
+  });
+  append(log, "harness.promoted", { harness: "h2", from: DIGEST });
+  append(log, "harness.reverted", { harness: "s", from: "h2" });
+  append(log, "harness.promoted", { harness: "h3", from: "s" });
+  append(log, "harness.reverted", { harness: DIGEST, from: "h3" });
+  expect(await preview({ ...STATS, name: "jobbench" })).toMatchObject({
+    code: 1,
+    err: containing("jobbench's threshold of 2"),
+  });
+  expect(await preview({ ...STATS, minPromo: 2 })).toMatchObject({
+    code: 1,
+    err: containing("1 retained promotion"),
+  });
+  for (const arm of ["pi-aaaaaaaa", "pi-q2"]) {
+    const tree = join(dir, "trees", arm);
+    mkdirSync(tree);
+    writeFileSync(join(tree, "export.json"), JSON.stringify({ harness: DIGEST, mode: "pi" }));
+  }
+  const base = await preview(STATS);
+  expect(base.code).toBe(0);
+  expect(base.out).toContain("pi-q2");
+  expect(base.out).not.toContain("pi-aaaaaaaa");
+  expect(await preview(STATS, "--baseline", "starter")).toMatchObject({
+    code: 0,
+    out: containing("pi-aaaaaaaa"),
+  });
+  expect(sittingCalls()).toHaveLength(4);
+  for (const { args } of sittingCalls()) {
+    const command = args.at(-1);
+    expect(command).toContain("bench-store.ts probe");
+    expect(command).toContain(STATS.store);
+    expect(command).toContain(STATS.name);
+  }
+}

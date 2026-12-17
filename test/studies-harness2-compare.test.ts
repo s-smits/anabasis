@@ -761,36 +761,23 @@ describe("a comparison run through the scorer, on stand-ins", () => {
     }
     const targetSide = h2Sides[0] ?? "";
     const targetTask = sixTasks[0] ?? "p1/task1";
-    writeFileSync(
-      join(h2Out, "judged", targetSide, `${targetTask.replace("/", "__")}.json`),
-      json({
-        arm: targetSide,
-        task: targetTask,
-        label: `${targetSide}__${targetTask.replace("/", "__")}`,
-        delivered: false,
-        points: 0,
-        total: 10,
-        cut: [],
-        peeked: [],
-      }),
-    );
-    expect(() => readLines(h2Out, "conf-h2", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
-    expect(existsSync(join(h2Out, "comparisons", "conf-h2", "unblinded.json"))).toBe(false);
-
-    writeFileSync(
-      join(h2Out, "judged", targetSide, `${targetTask.replace("/", "__")}.json`),
-      json({
-        arm: targetSide,
-        task: targetTask,
-        label: `${targetSide}__${targetTask.replace("/", "__")}`,
-        delivered: false,
-        terminalOutcome: "no-answer",
-        points: 0,
-        total: 10,
-        cut: [],
-        peeked: [],
-      }),
-    );
+    const record = join(h2Out, "judged", targetSide, `${targetTask.replace("/", "__")}.json`);
+    const undelivered = {
+      arm: targetSide,
+      task: targetTask,
+      label: `${targetSide}__${targetTask.replace("/", "__")}`,
+      delivered: false,
+      points: 0,
+      total: 10,
+      cut: [],
+      peeked: [],
+    };
+    for (const result of [undelivered, { ...undelivered, terminalOutcome: "retrying" }]) {
+      writeFileSync(record, json(result));
+      expect(() => readLines(h2Out, "conf-h2", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
+      expect(existsSync(join(h2Out, "comparisons", "conf-h2", "unblinded.json"))).toBe(false);
+    }
+    writeFileSync(record, json({ ...undelivered, terminalOutcome: "no-answer" }));
     const unblinded = readLines(h2Out, "conf-h2", { unblind: true }).join("\n");
     expect(unblinded).toContain("not graded yet: none");
     expect(unblinded).not.toContain("extra/task1");

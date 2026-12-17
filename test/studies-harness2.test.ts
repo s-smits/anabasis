@@ -21,7 +21,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
+import { asString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
@@ -1053,17 +1053,17 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
 });
 
 describe("the arms table over a store of judged records", () => {
-  it("prints the judge's criteria beside an arm's points, and an unknown count where its details are gone", () => {
+  it("prints the judge's criteria beside an arm's points, and an unknown count for missing or incomplete details", () => {
     const out = join(root, "table");
     const judged = (
       arm: string,
       task: string,
       points: number,
-      rubrics: (readonly [number, number])[] | null,
+      rubrics: (readonly [number, number?])[] | null | undefined,
       extra: JsonObject = {},
     ) => {
       const key = task.replace("/", "__");
-      const label = `${arm}__${key}`;
+      const label = asString(extra.label) ?? `${arm}__${key}`;
       mkdirSync(join(out, "judged", arm), { recursive: true });
       writeFileSync(
         join(out, "judged", arm, `${key}.json`),
@@ -1086,7 +1086,7 @@ describe("the arms table over a store of judged records", () => {
       writeFileSync(
         join(place, "claude-opus-5-5_judge.json"),
         capturedJsonStringify({
-          rubrics: rubrics.map(([passed, count], index) => ({
+          rubrics: rubrics?.map(([passed, count], index) => ({
             index,
             result: { criteria_passed: passed, criteria_count: count },
           })),
@@ -1108,13 +1108,17 @@ describe("the arms table over a store of judged records", () => {
       [4, 4],
     ]);
     judged("blind", "stat/task2", 10, null);
+    judged("missing", "stat/task2", 10, undefined);
+    judged("partial", "stat/task2", 10, [[3, 3], [4]]);
     judged("base-pi", "stat/task2", 10, null, {
       runtime: "pi-durable",
       criteriaPassed: 5,
       criteriaTotal: 6,
       build: { of: "base", usd: 0 },
     });
-    for (const arm of ["near", "far", "blind"]) {
+    judged("unlabelled", "stat/task2", 10, [[7, 7]], { label: "" });
+    const unknown = ["blind", "missing", "partial", "unlabelled"];
+    for (const arm of ["near", "far", ...unknown]) {
       judged(arm, "bio/task2", 10, [[2, 2]], arm === "near" ? { runtime: "pi-durable" } : {});
     }
     judged("base-pi", "bio/task2", 10, null, {
@@ -1135,7 +1139,9 @@ describe("the arms table over a store of judged records", () => {
     expect(line("near")).toContain("[pi-durable, builtSolver, cut 1]");
     expect(line("far")).toContain("score 20/20 (100.0%) criteria 9/9 ");
     expect(line("far")).toContain("[claude-code, builtSolver]");
-    expect(line("blind")).toContain("score 20/20 (100.0%) criteria ?/? ");
+    for (const arm of unknown) {
+      expect(line(arm)).toContain("score 20/20 (100.0%) criteria ?/? ");
+    }
     expect(line("base-pi")).toContain("score 20/20 (100.0%) criteria 7/8 ");
     expect(line("base-pi")).toContain("[pi-durable, bareSolver, undelivered 1]");
     expect(printed).toContain("fair uncut 1\n");

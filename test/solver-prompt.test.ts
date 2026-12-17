@@ -79,7 +79,7 @@ describe("the solver's system prompt", () => {
     const prompt = systemPrompt({
       ...TOLD,
       limits: { shellDefaultSeconds: 30, shellMaxSeconds: 60 },
-      capabilities: caps({ programs: ["pynite-python", "python3", "f2py"] }),
+      capabilities: caps({ programs: ["inspect_table"] }),
     });
     expect(commandLimits(prompt)).toEqual([30, 60, 60]);
     for (const [wallSeconds, reserve] of [
@@ -89,20 +89,9 @@ describe("the solver's system prompt", () => {
     ] as const) {
       expect(commandLimits(systemPrompt({ ...TOLD, wallSeconds }))).toEqual([300, 900, reserve]);
     }
-    expect(prompt).toContain("<harness_capabilities>");
-    expect(prompt).toContain("## CLI programs (first on PATH)");
-    expect(prompt).toContain("`pynite-python`, `python3`, `f2py`");
-    expect(prompt).not.toContain("## Libraries and runtime environment");
-    expect(prompt).not.toContain("## Reference docs");
-    expect(prompt).not.toContain("## Pre-submit verification hook");
-    const many = Array.from({ length: 21 }, (_, index) => `tool-${String(index + 1).padStart(2, "0")}`);
-    expect(systemPrompt({ ...TOLD, capabilities: caps({ programs: many.slice(0, 20) }) })).not.toContain(
-      "more on PATH",
-    );
-    const listed = systemPrompt({ ...TOLD, capabilities: caps({ programs: many }) });
-    expect(listed).toContain("tool-20");
-    expect(listed).toContain("1 more on PATH");
-    expect(listed).not.toContain("tool-21");
+    expect(prompt).toContain("Harness executables are on PATH.");
+    expect(prompt).not.toContain("inspect_table");
+    expect(prompt).not.toContain("## CLI programs");
 
     const libOnly = systemPrompt({
       ...TOLD,

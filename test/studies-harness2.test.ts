@@ -28,7 +28,7 @@ import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { stripHostOnly } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
+import { writeBare, writeStarter } from "../src/harness/starter.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { shellQuote, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
 import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
@@ -46,7 +46,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 async function campaign(
   name: string,
   events: (log: string, starter: string, child: string) => void,
-  child: Parameters<typeof writeHarness>[1] = EXAMPLE,
+  child: Parameters<typeof writeHarness>[1] = EXAMPLE_HARNESS,
 ) {
   const dir = join(root, name);
   const states = join(dir, "states");
@@ -138,7 +138,11 @@ describe("an arm's harness, taken from a campaign", () => {
         append(log, "harness.promoted", { harness: child, from: starter, rests: ["g-1"] });
         append(log, "campaign.ended", { ending: "budget", why: "spent", reference: child });
       },
-      { ...MARKED, guide: "# Custom domain guide\n" },
+      {
+        ...MARKED,
+        spec: { presets: [], tools: [{ name: "mark", description: "Mark a draft.", parameters: {} }] },
+        guide: "# Custom domain guide\n",
+      },
     );
     const statesBefore = readdirSync(withPrograms.states).toSorted();
     const staged = join(root, "arm-programs-of");
@@ -151,6 +155,11 @@ describe("an arm's harness, taken from a campaign", () => {
       ending: "budget",
       confirmed: null,
       programsOf: withPrograms.child,
+    });
+    expect(await openHarness(staged)).toMatchObject({
+      presets: ["read", "bash", "edit", "write"],
+      tools: [{ name: "mark" }],
+      guide: null,
     });
     expect((await openHarness(staged)).digest).not.toBe(withPrograms.child);
     expect((await openHarness(staged)).digest).not.toBe(withPrograms.starter);
@@ -781,11 +790,20 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         '#!/bin/sh\npython3 -c "import campaign_helper"\n',
         { mode: 0o755 },
       );
+      writeFileSync(
+        join(instructionTree, "harness", "agent", "tools-spec.json"),
+        JSON.stringify({
+          presets: ["read"],
+          tools: [{ name: "audit", description: "Inspect the draft.", parameters: {} }],
+        }),
+      );
       const { argv: instructionArgv, result: instructionDry } = dryRun("instruction", instructionTree);
       const stagedInstruction = instructionArgv[instructionArgv.indexOf("--harness") + 1] ?? "";
       expect(instructionDry.prompt).toContain("This task has no input.json, public/ folder, or answer.json");
       expect(instructionDry.prompt).toContain("<harness_capabilities>");
-      expect(instructionDry.prompt).toContain("`audit`, `portable-tool`");
+      expect(instructionDry.tools).toEqual(["read", "audit", "submit"]);
+      expect(instructionDry.prompt).not.toContain("portable-tool");
+      expect(instructionDry.prompt).not.toContain("## CLI programs");
       expect(instructionDry.prompt).toContain(
         "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`):",
       );
@@ -882,7 +900,14 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     });
     const linkedDir = join(root, "linked-export");
     writeHarness(linkedDir, {
-      spec: { presets: ["bash"], tools: [] },
+      spec: {
+        presets: ["bash"],
+        tools: ["ws-scan", "release-shim", "check-link"].map((name) => ({
+          name,
+          description: name,
+          parameters: {},
+        })),
+      },
       programs: { "ws-scan": "#!/bin/sh\necho linked-portable-ok\n" },
       hostPrograms: { "run-host": "#!/bin/sh\necho host\n" },
     });
@@ -917,7 +942,9 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     );
     symlinkSync("../lib/check_lib.sh", join(linkedDir, TOOL_TREE_DIR, "bin", "check-link"));
     symlinkSync("../host/run-host", join(linkedDir, TOOL_TREE_DIR, "bin", "host-link"));
+    expect((await openHarness(linkedDir)).tools).toHaveLength(3);
     const linkedRemoved = stripHostOnly(linkedDir, ["study_payload"]).removed;
+    expect(await openHarness(linkedDir)).toMatchObject({ presets: ["bash"], tools: [{ name: "ws-scan" }] });
     expect(linkedRemoved).toStrictEqual([
       "bin/check-link",
       "bin/host-link",
@@ -1000,7 +1027,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       return runSync(["/bin/bash", "-c", `${prefix}; ${cmd}`], { cwd: root });
     };
     expect(shellIn(hostTree, "command -v check-task-rota").exitCode).not.toBe(0);
-    expect(decodeOutput(shellIn(hostTree, "check-rota --help").stdout)).toContain("usage: check-rota");
+    expect(decodeOutput(shellIn(hostTree, "command -v check-rota").stdout)).toContain("/bin/check-rota");
     expect(shellIn(legacyTree, "command -v check-deliverables").exitCode).not.toBe(0);
     expect(shellIn(legacyTree, "command -v check-answer").exitCode).not.toBe(0);
     const scan = shellIn(legacyTree, "ws-scan");

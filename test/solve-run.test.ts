@@ -28,6 +28,7 @@ import { NUDGE } from "../src/solver/prompt.ts";
 import { judge, solve, startDeadline, timed } from "../src/solver/run.ts";
 import type { DeadlineClock, SolveRequest, SolveRun } from "../src/solver/run.ts";
 import { tool as seatTool, text as toolText } from "../src/tools/answer.ts";
+import { writeHarness } from "./helpers/write-harness.ts";
 import { writeStarter } from "../src/harness/starter.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 
@@ -448,6 +449,39 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     });
     expect(readFileSync(s.request.log, "utf8")).not.toContain('"base64"');
   });
+  it.concurrent("registers every tool once and passes typed arguments as data without exposing bash", async () => {
+    const args = { files: ["chef's notes", "$(echo expanded)"], n: 42, check: true, fraction: 0.25 };
+    const tools = Array.from({ length: 21 }, (_, i) => ({
+      name: `inspect_${String(i)}`,
+      description: `Inspect batch ${String(i)}.`,
+      parameters: { files: "string[]", n: "integer", check: "boolean", fraction: "number" },
+    }));
+    const { sent, request, events } = setup([
+      fauxAssistantMessage(fauxToolCall("inspect_20", args), toolUse),
+      fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+    ]);
+    writeHarness(request.harness, {
+      spec: { presets: [], tools },
+      programs: Object.fromEntries(
+        tools.map(({ name }) => [
+          name,
+          `#!/bin/sh
+printf '%s' "$1"
+printf '%s' '{"answer":"42"}' > answer.json
+`,
+        ]),
+      ),
+    });
+    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+    expect(sent[0]?.match(/Inspect batch \d+\./gu)).toHaveLength(tools.length);
+    expect(sent[0]).not.toContain('"name":"bash"');
+    expect(sent[0]).not.toContain("## CLI programs");
+    expect(sent.join("")).not.toContain(CANARY);
+    const call = events().find(({ kind }) => kind === "solve.call");
+    expect(call?.data).toMatchObject({ tool: "inspect_20", isError: false });
+    expect(call?.data.text).toContain(JSON.stringify(args));
+  });
+
   it.concurrent("passes on a written, submitted answer, its trace and meter read back from the log", async () => {
     const { sent, request, events, finished } = setup([searchHome, ...answer]);
     expect(await solve(request, noWait)).toEqual({ outcome: "pass" });

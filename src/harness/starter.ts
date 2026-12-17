@@ -1,5 +1,6 @@
 import { AGENT_DIR } from "../meta/bundle-layout.ts";
 import { mkdirSync } from "../meta/filesystem.ts";
+import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { join } from "../meta/path.ts";
 import { CODING_TOOLS } from "../tools/coding.ts";
 
@@ -8,41 +9,53 @@ const HOST_ONLY_LINE = /(?:^|\r?\n)#{1,6}[ \t]+Validity and score[ \t]*(?:#+[ \t
 const CHECKER = "check-rota";
 
 export const EXAMPLE = {
-  spec: { presets: [...CODING_TOOLS], tools: [] },
+  spec: {
+    presets: [...CODING_TOOLS],
+    tools: [
+      {
+        name: CHECKER,
+        description:
+          "Check each person's scheduled hours against their limit. Both arguments are JSON file paths.",
+        parameters: { rota: "string", limits: "string" },
+      },
+    ],
+  },
   guide: `# Operating Guide
 
-## Workflow
-1. Inspect the prompt and input files first.
-2. Use matching tools, libraries, or \`$ANA_HARNESS_DOCS\` notes from \`<harness_capabilities>\` before custom code.
-3. Verify all constraints before \`submit\`.
-
-## Tools & docs
-- Run \`${CHECKER} <rota.json> <limits.json>\` to check person hours (verify shift coverage separately).
-- Open \`$ANA_HARNESS_DOCS\` notes on demand for edge cases.
-
-## Invariants
-- Count hours from stated shift lengths, not timestamps.
-- Every required shift must be assigned.
+Count hours from stated shift lengths. After each revision, call \`${CHECKER}\` and verify shift coverage separately. Every required shift must be assigned.
 `,
 };
 
 export const HARNESS_ACCOUNT = `# The Built Harness
 
-A solver is a coding agent (${CODING_TOOLS.join(", ")}, \`submit\`, and enabled web search) behind a command wall. Build under \`harness/\`; non-empty groups inject into \`<harness_capabilities>\` (zero overhead when absent):
+You own everything under \`harness/\`. Each solve starts fresh with the task, your harness and fixed host limits. The host supplies the solver model, \`submit\` and any enabled web search.
 
-1. **\`agent/BUILT_AGENTS.md\` (Operating Guide):** Optional guide in \`<project_context>\` (cannot override task, tools, limits, or submission). Keep lean: workflow, one-line tool/library/doc map, invariants, pre-submit checks—no flag tables.
-2. **\`.toolchain/bin/\` (CLI Programs; nested \`bin\`/\`shims\`/\`sbin\`):** First on \`PATH\`, under **CLI programs**. Support \`-h\`/\`--help\`, take explicit workspace paths, and prefer portable scripts/vendored packages over host binaries for Linux.
-3. **\`.toolchain/\` libraries + \`.toolchain/env.sh\`:** Listed by directory under **Libraries and runtime environment** with \`$ANA_TOOLCHAIN\`; \`env.sh\` auto-sources via \`BASH_ENV\` (derive paths from \`\${BASH_SOURCE%/*}\`, never home paths). Vendor deps into \`.toolchain/\` (e.g. relocatable \`.venv\`)—never \`uv run --with\`, \`uvx\`, or online \`pip install\`.
-4. **\`.toolchain/docs/\` (Reference Docs):** Under **Reference docs** with \`$ANA_HARNESS_DOCS\` (no \`env.sh\`). Use clear topic filenames read on demand.
-5. **\`.toolchain/hooks/before_submit\` (Pre-Submit Hook):** Optional executable (30s cap, up to 2 nudges; campaign & exported solves), under **Pre-submit verification hook**. Find deliverables dynamically without assuming flat \`./\` layout or checking inputs/scratch; exit non-zero with concise stdout only on missing outputs or failed invariants.
+## Native tools
+
+Add as many tools as you like. Give each a short description saying when to use it and what it returns. Anabasis registers every entry in \`agent/tools-spec.json\` for the solver automatically. For example, to keep all four default coding tools and add one domain tool, write
+
+\`\`\`json
+${capturedJsonStringify(EXAMPLE.spec, null, 2)}
+\`\`\`
+
+For each name, create an executable \`.toolchain/bin/<name>\`. It runs in the solver's workspace under the same limits as a shell command. It receives one JSON argument, e.g. \`{"rota":"draft.json","limits":"data/limits.json"}\`. In Python use \`args = json.loads(sys.argv[1])\`. Print a concise result and exit nonzero on failure. The same executable works from shell pipelines and scripts. Test it locally with a quoted JSON argument, then use \`check_harness\` and practice to check discovery and results.
+
+Use distinct names of up to 64 letters, digits, underscores or hyphens, starting with a letter. All parameters are required. Use \`string\`, \`number\`, \`integer\`, \`boolean\` or \`string[]\`, and \`{}\` for no arguments. Pass paths for large inputs. You can change the coding tools in \`presets\`. Without a spec the solver gets the four defaults.
+
+## Other components
+
+- \`agent/BUILT_AGENTS.md\` is an optional operating guide. Use it for workflow and domain invariants. The solver already sees tool descriptions and parameters.
+- Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is first on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
+- Place reference notes in \`.toolchain/docs/\`. The solver can read them on demand via \`$ANA_HARNESS_DOCS\`.
+- An executable \`.toolchain/hooks/before_submit\` can check deliverables before submission (30 s, up to two nudges). Find outputs without assuming flat \`./\` layout. On failure, print a concise correction and exit nonzero.
 
 ## Workspace layout & portability
 
 Campaign solves seed \`INSTRUCTION.md\` and inputs in \`./\`; solvers write deliverables in \`./\` and call \`submit\` (created/modified/deleted files; legacy \`answer_format\` uses \`answer.json\`). Exported workspaces run standalone on unseen tasks with their own filenames, formats, instruction file, criteria, and subdirectories. Never hardcode campaign filenames, schemas, or rubric weights.
 
-Practice and comparisons refuse any file naming campaign-only paths literally (\`INSTRUCTION.md\`, \`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`): pass paths as CLI arguments.
+Practice and comparisons refuse any file naming campaign-only paths literally (\`INSTRUCTION.md\`, \`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`): pass paths as tool arguments.
 
-Worked guide:
+Example guide
 
 \`\`\`markdown
 ${EXAMPLE.guide.trimEnd()}

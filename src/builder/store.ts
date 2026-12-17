@@ -16,7 +16,13 @@ import {
 import { taskStates } from "../kernel/task.ts";
 import { type Call, traced, traceOf } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
-import { CORRECTNESS_MODEL_DIR, TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
+import {
+  CORRECTNESS_MODEL_DIR,
+  TOOL_HOST_DIR,
+  TOOL_TREE_DIR,
+  TOOL_TREE_ENV,
+  TOOLS_SPEC_FILE,
+} from "../meta/bundle-layout.ts";
 import {
   cpSync,
   existsSync,
@@ -31,23 +37,25 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "../meta/filesystem.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
-import { isString } from "../meta/json-shape.ts";
+import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { asRecord, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { pooled } from "../meta/pool.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import { formatKeys, isLibraryPath, readHarnessFiles, scanTaskLeaks } from "../harness/files.ts";
+import { formatKeys, isLibraryPath, readHarnessFiles, scanTaskLeaks, toolSpec } from "../harness/files.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
 import { beforeSubmitHook, formatBytes, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { BEFORE_SUBMIT, text, tool } from "../tools/answer.ts";
-import { selectedCodingTools } from "../tools/coding.ts";
+import { CODING_TOOLS, selectedCodingTools } from "../tools/coding.ts";
 import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
 import { short } from "../campaign/move.ts";
 import { namesOf } from "../campaign/names.ts";
@@ -132,6 +140,10 @@ export function writeProgramsControl(into: string, state: string, digest: string
     throw new Error(`${digest} installed no program, so the control for its programs is the starter itself`);
   }
   writeStarter(into);
+  const tools = asRecord(toolSpec(state))?.tools;
+  if (Array.isArray(tools) && tools.length > 0) {
+    writeFileSync(join(into, TOOLS_SPEC_FILE), capturedJsonStringify({ presets: CODING_TOOLS, tools }));
+  }
   cpSync(tree, join(into, TOOL_TREE_DIR), { recursive: true, verbatimSymlinks: true });
 }
 
@@ -237,7 +249,7 @@ function campaignTies(dir: string, files: ReturnType<typeof readHarnessFiles>): 
   const guideRefs = files.keptHostRefNames;
   return [
     ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
-    ...files.campaignRefFiles.map((file) => `.toolchain/${file}`),
+    ...files.campaignRefFiles.map((file) => (file === "tools" ? TOOLS_SPEC_FILE : `.toolchain/${file}`)),
     ...(guideRefs.length > 0 ? [`the guide (${guideRefs.join(", ")})`] : []),
   ];
 }
@@ -520,6 +532,7 @@ function checkSummary(
   );
   return [
     "The harness opens.",
+    harness.tools.length > 0 && `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,
@@ -609,7 +622,7 @@ const BIN_SMOKE_TIMEOUT = 5;
 async function checkBinSmoke(
   sandbox: CommandSandbox,
   home: string,
-  toolTree: string | null,
+  { toolTree, tools }: Harness,
   signal?: AbortSignal,
 ): Promise<string[]> {
   const aborted = () => signal?.aborted === true;
@@ -618,6 +631,7 @@ async function checkBinSmoke(
   const bins = existsSync(binDir)
     ? readdirSync(binDir)
         .filter((name) => {
+          if (tools.some((entry) => entry.name === name)) return false;
           const stat = lstatSync(join(binDir, name));
           return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
         })
@@ -723,7 +737,7 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {
         const env = await checkEnvScript(sandbox, harness.toolTree, context.abortSignal);
-        const bins = await checkBinSmoke(sandbox, bench.home, harness.toolTree, context.abortSignal);
+        const bins = await checkBinSmoke(sandbox, bench.home, harness, context.abortSignal);
         return text(checkSummary(bench, { harness, dir, env, bins }));
       }),
   });

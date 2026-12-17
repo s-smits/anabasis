@@ -108,8 +108,8 @@ export const sandboxNotice = (network: NetworkReach): string =>
 export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule): string {
   return [
     "Your task is to build the harness for Anabasis. Help a separate solver do better on unfamiliar tasks in this domain within its time and turn limits.",
-    "Build portable tools under `harness/.toolchain/`. You can include command-line programs, open-source or custom libraries, reference docs and a pre-submit hook. Keep the optional operating guide `harness/agent/BUILT_AGENTS.md` concise. See `HARNESS.md` for all five component groups and portability rules.",
-    'Use `practice` and `read_trace` to investigate what limits the solver. Test ideas locally and turn useful findings into reusable tools or checks. A single solve is noisy. Repeat or compare with `under: "reference"` when informative.',
+    "You own `harness/`. Add as many native tools as you find useful. Declare each tool’s name, description and parameters in `agent/tools-spec.json`. The solver calls its `.toolchain/bin/` executable directly. See `HARNESS.md` for examples, coding presets, libraries, reference docs, the pre-submit hook and optional guide.",
+    'Use `practice` and `read_trace` to identify costly, repeated work. Automate computation or verification. Test locally. Check quality and time. Single solves are noisy. Compare with `under: "reference"` when informative.',
     `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,
     `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. Cost and turns are unscored.`,
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]

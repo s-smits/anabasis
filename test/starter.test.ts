@@ -84,7 +84,7 @@ describe("the Starter and its worked harness", () => {
   });
 
   it.skipIf(!osIsolationSupport().ok)(
-    "prints a program the solver's shell runs by name, under the command wall",
+    "runs the worked native tool under the command wall with bash deselected",
     async () => {
       const example = join(root, "example");
       const dirs = solveDirs(`starter-${String(runtimeProcess.pid)}-${String(Date.now())}`);
@@ -113,9 +113,9 @@ describe("the Starter and its worked harness", () => {
             (result.output ?? []).map((part) => (part.type === "text" ? part.text : "")).join(""),
             ...(result.diagnostics ?? []).map(({ message }) => message),
           ].join("\n\n");
-        const [shell] = codingTools(wall, ["bash"]);
-        if (shell === undefined) throw new Error("the coding tools serve bash");
-        const run = async (command: string) => {
+        const [checker] = codingTools(wall, [], (await openHarness(example)).tools);
+        if (checker?.name !== "check-rota") throw new Error("Missing the worked tool");
+        const run = async (rota: string) => {
           const chunks: string[] = [];
           const api: Pick<
             ToolExecutionApi,
@@ -131,19 +131,22 @@ describe("the Starter and its worked harness", () => {
             diagnostic: () => undefined,
           };
           // SAFETY: bash uses this API subset, with no document or task methods.
-          const result = await shell.execute({ command }, api as ToolExecutionApi, BACKGROUND_CONTEXT);
+          const result = await checker.execute(
+            { rota, limits: "limits.json" },
+            api as ToolExecutionApi,
+            BACKGROUND_CONTEXT,
+          );
           if (result.kind !== undefined) return result;
           return { ...result, output: result.output ?? [{ type: "text" as const, text: chunks.join("") }] };
         };
         const within = "ann: 8 of 12 hours, ok\nbo: 6 of 8 hours, ok\n";
         expect(readHarnessFiles(example, [], []).campaignRefFiles).toEqual([]);
-        expect(said(await run("check-rota rota.json limits.json"))).toContain(within);
-        expect(said(await run("check-rota rota.json"))).toEndWith("Command exited with code 2");
-        const over = await run("check-rota over.json limits.json");
+        expect(said(await run("rota.json"))).toContain(within);
+        const over = await run("over.json");
         expect(said(over)).toContain("ann: 14 of 12 hours, over by 2\nbo: 6 of 8 hours, ok");
         expect(over.isError).toBe(true);
         expect(said(over)).toEndWith("Command exited with code 1");
-        expect(said(await run("check-rota absent.json limits.json"))).toEndWith("Command exited with code 2");
+        expect(said(await run("absent.json"))).toEndWith("Command exited with code 2");
       } finally {
         rmSync(dirs.root, { recursive: true, force: true });
         rmSync(dirs.host, { recursive: true, force: true });

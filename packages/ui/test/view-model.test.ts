@@ -444,12 +444,20 @@ describe("what the Campaign pane reads off its comparisons", () => {
       { move: "g-1", label: "B, C", toStarter: true },
     ]);
   });
-  test("partitions harness files into Guide, Tools, Programs, Library, Docs, Toolchain, and Other", () => {
-    expect(PART_NAMES).toEqual(["Guide", "Tools", "Programs", "Library", "Docs", "Toolchain", "Other"]);
+  test("groups tool definitions separately from their executable programs", () => {
+    expect(PART_NAMES).toEqual([
+      "Guide",
+      "Tool definitions",
+      "Programs",
+      "Library",
+      "Docs",
+      "Toolchain",
+      "Other",
+    ]);
     const cases: readonly (readonly [string, string])[] = [
       ["agent/BUILT_AGENTS.md", "Guide"],
-      ["agent/tools-spec.json", "Tools"],
-      ["agent/tools.ts", "Tools"],
+      ["agent/tools-spec.json", "Tool definitions"],
+      ["agent/tools.ts", "Tool definitions"],
       [".toolchain/bin/stat-scan", "Programs"],
       [".toolchain/lib/pkg/core.py", "Library"],
       [".toolchain/docs/methods.md", "Docs"],

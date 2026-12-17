@@ -1915,7 +1915,7 @@ describe.concurrent("a Builder session", () => {
     },
   );
 
-  it("freezes no harness that declares a tool of its own, and shows the Builder no path of the host's", async () => {
+  it("refuses an incomplete tool declaration, and shows the Builder no path of the host's", async () => {
     const declaring = '{ "presets": ["bash"], "tools": [{ "name": "scale_base", "kind": "reader" }] }\n';
     const s = await setup([
       call(WRITE_FILE, { path: "harness/agent/tools-spec.json", content: declaring }),
@@ -1924,7 +1924,7 @@ describe.concurrent("a Builder session", () => {
     ]);
     const built = await session(s.request, s, s.walled);
     expect(JSON.stringify(s.of(BUILD_CALL)[1])).toContain(
-      "the harness does not open: agent/tools-spec.json declares 1 tool (scale_base)",
+      "the harness does not open: agent/tools-spec.json needs a description and parameters for scale_base",
     );
     expect(built).toMatchObject({ harness: null, changed: false });
     expect(s.ran).toEqual([]);
@@ -2492,8 +2492,8 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
-    expect(s.sent[0]).toContain("Build portable tools under `harness/.toolchain/`");
-    expect(s.sent[0]).toContain("See `HARNESS.md` for all five component groups and portability rules.");
+    expect(s.sent[0]).toContain("Add as many native tools as you find useful.");
+    expect(s.sent[0]).toContain("`agent/tools-spec.json`");
   });
 });
 
@@ -3558,7 +3558,10 @@ describe("harness file checks and practice task mentions", () => {
         reference: { digest: "ref-h", solves: ["r-new-1", "r-new-2"], passed: 2, measures: [] },
       },
     ]);
-    const refStub = { dir: "", harness: { digest: "ref-h", presets: [], guide: null, toolTree: null } };
+    const refStub = {
+      dir: "",
+      harness: { digest: "ref-h", presets: [], tools: [], guide: null, toolTree: null },
+    };
     expect(hasPractice({ tasks: faultTasks, reference: refStub }, mixedSettingLog, "cand-h")).toBe(true);
     expect(hasPractice({ tasks: faultTasks, reference: refStub }, staleCandLog, "cand-h")).toBe(false);
 

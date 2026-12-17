@@ -10,10 +10,14 @@ import type { BashToolInput, ImageProcessor } from "@earendil-works/pi-durable/t
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
+import type { JsonObject } from "../meta/json-shape.ts";
+import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { shellQuote } from "../sandbox/isolation.ts";
 import { asError } from "../meta/runtime-values.ts";
 import { type CommandSandbox, heldSeconds } from "./command.ts";
 
 export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;
+export type ProgramTool = Pick<AgentTool, "name" | "description" | "parameters">;
 type CodingTool = (typeof CODING_TOOLS)[number];
 
 let processor: Promise<ImageProcessor> | undefined;
@@ -47,18 +51,47 @@ export function selectedCodingTools(presets: readonly string[]): CodingTool[] {
   return CODING_TOOLS.filter((name) => presets.includes(name));
 }
 
-function assembleCodingTools(bash: AgentTool, selected: readonly CodingTool[]): AgentTool[] {
+function assembleCodingTools(
+  bash: AgentTool,
+  selected: readonly CodingTool[],
+  programs: readonly ProgramTool[],
+): AgentTool[] {
   const wanted = new Set<string>(selected);
   const tools: AgentTool[] = [createReadTool({ images }), bash, createEditTool(), createWriteTool()];
-  return tools.filter((each) => wanted.has(each.name));
+  const selectedTools = tools.filter((each) => wanted.has(each.name));
+  for (const program of programs) {
+    selectedTools.push({
+      ...bash,
+      ...program,
+      execute: (args: JsonObject, api, context) =>
+        bash.execute(
+          { command: `"$ANA_TOOLCHAIN/bin/${program.name}" ${shellQuote(capturedJsonStringify(args))}` },
+          api,
+          context,
+        ),
+    });
+  }
+  return selectedTools;
 }
 
-export function codingTools(sandbox: CommandSandbox, selected: readonly CodingTool[]): AgentTool[] {
-  return assembleCodingTools(bashTool(sandbox), selected);
+export function codingTools(
+  sandbox: CommandSandbox,
+  selected: readonly CodingTool[],
+  programs: readonly ProgramTool[] = [],
+): AgentTool[] {
+  return assembleCodingTools(bashTool(sandbox), selected, programs);
 }
 
-export function directCodingTools(selected: readonly CodingTool[], commandPrefix?: string): AgentTool[] {
-  return assembleCodingTools(createBashTool(commandPrefix === undefined ? {} : { commandPrefix }), selected);
+export function directCodingTools(
+  selected: readonly CodingTool[],
+  commandPrefix?: string,
+  programs: readonly ProgramTool[] = [],
+): AgentTool[] {
+  return assembleCodingTools(
+    createBashTool(commandPrefix === undefined ? {} : { commandPrefix }),
+    selected,
+    programs,
+  );
 }
 
 function timeoutClause(

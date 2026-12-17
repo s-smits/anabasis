@@ -121,11 +121,11 @@ export function hasCapabilities(capabilities: HarnessCapabilities | undefined): 
   );
 }
 
-const listedInline = (items: readonly string[], limit = LISTED_CAPABILITIES, suffix = ""): string =>
+const listedInline = (items: readonly string[], limit = LISTED_CAPABILITIES): string =>
   items
     .slice(0, limit)
     .map((name) => `\`${name}\``)
-    .join(", ") + (items.length > limit ? `, and ${String(items.length - limit)} more${suffix}` : "");
+    .join(", ") + (items.length > limit ? `, and ${String(items.length - limit)} more` : "");
 
 function groupedLibraries(paths: readonly string[]): string[] {
   const byDir = [...Map.groupBy(paths, (rel) => dirname(rel)).entries()];
@@ -142,11 +142,9 @@ function groupedLibraries(paths: readonly string[]): string[] {
 function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined): string | null {
   if (!hasCapabilities(capabilities) || capabilities === undefined) return null;
   const groups = [
-    ...(capabilities.programs.length === 0
-      ? []
-      : [
-          `## CLI programs (first on PATH)\n${listedInline(capabilities.programs, LISTED_CAPABILITIES, " on PATH")} (\`<program> --help\` for usage).`,
-        ]),
+    ...(capabilities.programs.length > 0
+      ? ["Harness executables are on PATH. You can also use them in scripts and pipelines."]
+      : []),
     ...(capabilities.libraries.length === 0 && !capabilities.envScript
       ? []
       : [

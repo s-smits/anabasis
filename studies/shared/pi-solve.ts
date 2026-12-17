@@ -278,7 +278,12 @@ async function solve(ask: Asked) {
       } else {
         found = resolved(prefix, visiblePrograms);
       }
-      const tools = [...selected, ...searchTools.map((entry) => entry.name), "submit"];
+      const tools = [
+        ...selected,
+        ...harness.tools.map((entry) => entry.name),
+        ...searchTools.map((entry) => entry.name),
+        "submit",
+      ];
       const proxy =
         "solver" in route
           ? null
@@ -334,7 +339,7 @@ async function solve(ask: Asked) {
               return null;
             }
           };
-    defined = [...codingTools(sandbox, selected), ...searchTools, submitTool(said, runHook)];
+    defined = [...codingTools(sandbox, selected, harness.tools), ...searchTools, submitTool(said, runHook)];
   } else {
     const directEnv = new NodeExecutionEnv({
       cwd,
@@ -386,7 +391,11 @@ async function solve(ask: Asked) {
             if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
             return res === null || !res.ok ? null : BEFORE_SUBMIT.format(res.value.exitCode, out);
           };
-    defined = [...directCodingTools(selected, prefix), ...searchTools, submitTool(said, runHook)];
+    defined = [
+      ...directCodingTools(selected, prefix, harness.tools),
+      ...searchTools,
+      submitTool(said, runHook),
+    ];
   }
   const turns: AssistantMessage[] = [];
   const started = performance.now();

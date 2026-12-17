@@ -1,4 +1,10 @@
-import { AGENT_DIR, GUIDE_FILE, TOOL_HOST_DIR, TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
+import {
+  AGENT_DIR,
+  GUIDE_FILE,
+  TOOL_HOST_DIR,
+  TOOL_TREE_DIR,
+  TOOLS_SPEC_FILE,
+} from "../meta/bundle-layout.ts";
 import {
   existsSync,
   lstatSync,
@@ -8,8 +14,10 @@ import {
   rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
+import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
+import { containsPath } from "../meta/path-containment.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import { basename, join, relative } from "../meta/path.ts";
+import { basename, dirname, join, relative } from "../meta/path.ts";
 import { hasWholeToken, nonblankLines } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { portableGuide } from "./starter.ts";
@@ -219,24 +227,41 @@ function walkTree(state: string, scope: "full" | "own") {
 export const ownFiles = (state: string): { readonly root: string; readonly paths: readonly string[] } =>
   walkTree(state, "own");
 
+export function agentPath(dir: string, name: string): string | null {
+  const file = join(dir, name);
+  const entry = lstatSync(file, { throwIfNoEntry: false });
+  if (entry === undefined) return null;
+  if (!containsPath(realpathSync(file), realpathSync(dir)))
+    throw new Error(`${name} links outside the harness`);
+  if (name === TOOLS_SPEC_FILE && (!entry.isFile() || lstatSync(dirname(file)).isSymbolicLink()))
+    throw new Error(`${name} must be a regular file in agent/`);
+  return file;
+}
+
+export function toolSpec(dir: string): JsonValue | undefined {
+  const file = agentPath(dir, TOOLS_SPEC_FILE);
+  return file === null ? undefined : capturedJsonParse(readFileSync(file, "utf8"));
+}
+
 function writtenFiles(state: string) {
   const { root, paths, brokenLinks, treeFiles } = walkTree(state, "full");
-  const guideFile = join(state, GUIDE_PATH);
-  const entries = [
-    ...paths.map((path) => [path, join(root, path)] as const),
-    ...(existsSync(guideFile) ? [["guide", guideFile] as const] : []),
-  ];
   const written: WrittenFile[] = [];
-  let [guide, lines] = [0, 0];
-  for (const [path, file] of entries) {
+  let lines = 0;
+  for (const path of paths) {
+    const file = join(root, path);
     const stat = lstatSync(file);
     if (stat.isSymbolicLink()) continue;
     const text = readFileSync(file, "utf8");
-    if (path === "guide") guide = nonblankLines(text);
-    else lines += nonblankLines(text);
+    lines += nonblankLines(text);
     written.push({ path, text, executable: (stat.mode & 0o111) !== 0 });
   }
-  const size = existsSync(state) ? { guide, files: paths.length, lines } : null;
+  const guideFile = agentPath(state, GUIDE_PATH);
+  const guide = guideFile === null ? null : readFileSync(guideFile, "utf8");
+  if (guide !== null) written.push({ path: "guide", text: guide, executable: false });
+  const tools = asRecord(toolSpec(state))?.tools;
+  if (Array.isArray(tools) && tools.length > 0)
+    written.push({ path: "tools", text: capturedJsonStringify(tools), executable: false });
+  const size = existsSync(state) ? { guide: nonblankLines(guide ?? ""), files: paths.length, lines } : null;
   return { written, brokenLinks, treeFiles, size };
 }
 
@@ -455,6 +480,16 @@ export function stripHostOnly(
         rmSync(full);
         removed.push(rel);
       }
+    }
+  }
+  const spec = asRecord(toolSpec(harnessDir));
+  if (Array.isArray(spec?.tools) && spec.tools.length > 0) {
+    const tools = spec.tools.filter((row) => {
+      const name = asRecord(row)?.name;
+      return !(isString(name) && removed.includes(`bin/${name}`));
+    });
+    if (tools.length !== spec.tools.length) {
+      writeFileSync(join(harnessDir, TOOLS_SPEC_FILE), capturedJsonStringify({ ...spec, tools }));
     }
   }
   return { removed: removed.toSorted(), guideStripped };

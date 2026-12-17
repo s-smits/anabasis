@@ -477,7 +477,7 @@ function solverTools(
     isWorkspaceContract(request.contract),
   );
   return [
-    ...codingTools(sandbox, selectedCodingTools(harness.presets)),
+    ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),
     ...searchTools,
     submitTool(desk, request.contract, digests, hook),
   ];

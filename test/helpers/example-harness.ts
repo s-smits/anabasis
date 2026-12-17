@@ -6,21 +6,11 @@ export const EXAMPLE_HARNESS = {
   ...EXAMPLE,
   programs: {
     [CHECKER]: `#!/usr/bin/env bun
-// ${CHECKER} <rota.json> <limits.json>
 // Tests a rota against each person's hour limit, one line a person. <limits.json> holds { staff, shifts }.
 // Exit 0: every limit is met. 1: one is not. 2: it could not run.
 import { readFileSync } from "node:fs";
 
-const USAGE = "usage: ${CHECKER} <rota.json> <limits.json>";
-const [rota, limits] = process.argv.slice(2);
-if (rota === "--help") {
-  console.log(USAGE);
-  process.exit(0);
-}
-if (rota === undefined || limits === undefined) {
-  console.error(USAGE);
-  process.exit(2);
-}
+const { rota, limits } = JSON.parse(process.argv[2]);
 
 function read(file) {
   try {

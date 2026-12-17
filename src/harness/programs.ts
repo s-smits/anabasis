@@ -91,8 +91,12 @@ export function installedPrograms(toolTree: string | null): string[] {
 }
 
 export function beforeSubmitHook(toolTree: string | null): string | null {
+  return executableIn(toolTree, "hooks/before_submit");
+}
+
+export function executableIn(toolTree: string | null, path: string): string | null {
   if (toolTree === null) return null;
-  const candidate = join(toolTree, "hooks", "before_submit");
+  const candidate = join(toolTree, path);
   try {
     const treeReal = realpathSync(toolTree);
     const real = realpathSync(candidate);

@@ -5,7 +5,7 @@ import { callPrograms, summarizeSolvePrograms } from "../src/kernel/call-program
 import { conditionId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
-import type { JsonValue } from "../src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { join } from "../src/meta/path.ts";
@@ -45,11 +45,11 @@ function writeJson(file: string, value: JsonValue): void {
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-function syntheticLog(promotions: readonly string[]): LogEvent[] {
+function syntheticLog(promotions: readonly string[], opening: JsonObject = {}): LogEvent[] {
   const cond = conditionOf("t-1", PROMO_2);
   const condId = conditionId(cond);
   const events: LogEvent[] = [
-    { at: AT, kind: "campaign.opened", data: { starter: STARTER } },
+    { at: AT, kind: "campaign.opened", data: { starter: STARTER, ...opening } },
     {
       at: AT,
       kind: "condition.recorded",
@@ -117,6 +117,7 @@ function writeBenchArm(spec: {
   readonly arm: string;
   readonly harness: string;
   readonly runtime: string;
+  readonly condition?: JsonObject;
   readonly buildOf?: string;
   readonly tasks: readonly {
     readonly task: string;
@@ -141,6 +142,7 @@ function writeBenchArm(spec: {
       task: item.task,
       harness,
       runtime,
+      ...spec.condition,
       points: item.points,
       total: item.total,
       solveUsd: 1.25,
@@ -306,26 +308,19 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
     };
     const log = join(root, "jobstat-anabasis-v9-fresh-opus", "log.jsonl");
 
-    const zero = domainReadinessOf({
+    const options = {
       campaign: "jobstat-anabasis-v9-fresh-opus",
       log,
-      events: syntheticLog([]),
       repo: root,
       benches: [bench],
       extensionsRoot: join(root, ".wri", "domains"),
-    });
+    };
+    const zero = domainReadinessOf({ ...options, events: syntheticLog([]) });
     expect(zero.meetsMinPromo).toBe(false);
     expect(zero.evalsActive).toBe(false);
     expect(zero.ablationNeeded).toBe(false);
 
-    const one = domainReadinessOf({
-      campaign: "jobstat-anabasis-v9-fresh-opus",
-      log,
-      events: syntheticLog([PROMO_1]),
-      repo: root,
-      benches: [bench],
-      extensionsRoot: join(root, ".wri", "domains"),
-    });
+    const one = domainReadinessOf({ ...options, events: syntheticLog([PROMO_1]) });
     expect(one.meetsMinPromo).toBe(true);
     expect(one.ablationNeeded).toBe(true);
     expect(one.ablationCommand).toBe("bun run runs bench jobstat-anabasis-v9-fresh-opus");
@@ -369,6 +364,31 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
       baselineTier: "bareSolver",
       harness: PROMO_2,
       runtime: "pi-durable",
+    });
+
+    const readiness = (model: string, externalWebSearch: boolean) =>
+      domainReadinessOf({
+        ...options,
+        benches: [{ ...bench, name: "custombench" }],
+        events: syntheticLog([PROMO_1, PROMO_2], { solver: { model, effort: "high" }, externalWebSearch }),
+      });
+    expect(readiness("claude/claude-opus-5-5", true).pairedArm?.arm).toBe("pi-p2");
+    const solver = "openrouter/qwen/qwen3-coder";
+    for (const arm of ["pi-web", "base-pi-web"]) {
+      writeBenchArm({
+        store,
+        arm,
+        runtime: "pi-durable",
+        harness: arm === "pi-web" ? PROMO_2 : "",
+        buildOf: arm === "pi-web" ? "jobstat-run" : "base",
+        condition: { solver, effort: "high", externalWebSearch: true },
+        tasks: [{ task: taskOne, points: 31, total: 50 }],
+      });
+    }
+    expect(readiness(solver, false)).toMatchObject({ pairedArm: null, ablationNeeded: true });
+    expect(readiness(solver, true)).toMatchObject({
+      ablationNeeded: false,
+      pairedArm: { arm: "pi-web", runtime: "pi-durable (openrouter/qwen/qwen3-coder@high)+web" },
     });
 
     writeBenchArm({

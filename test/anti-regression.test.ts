@@ -723,7 +723,11 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
     });
     writeArm("base-pi-arm1", REAL_CANONICAL_TASKS, scaled(bareScores[0] ?? 282));
     for (let i = 1; i < bareScores.length; i += 1) {
-      writeArm(`base-extra-${String(i)}`, REAL_CANONICAL_TASKS, scaled(bareScores[i] ?? 290));
+      const scores = scaled(bareScores[i] ?? 290);
+      scores["biostatisticians/task2"] = 0;
+      scores["supply_chain_managers/task2"] = 40;
+      scores["statisticians/task1"] = (bareScores[i] ?? 290) - 5 * 35 - 40;
+      writeArm(`base-extra-${String(i)}`, REAL_CANONICAL_TASKS, scores);
     }
     mkdirSync(join(store, "comparisons", "conf-blind"), { recursive: true });
     writeFileSync(
@@ -735,7 +739,7 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
         tasks: REAL_CANONICAL_TASKS.map((t) => t.task),
       }),
     );
-    writeArm("x999999r1", REAL_CANONICAL_TASKS, scaled(500), (_task, rec) => {
+    writeArm("x999999r1", REAL_CANONICAL_TASKS, scaled(310), (_task, rec) => {
       rec.harness = BARE_HARNESS_DIGEST;
       rec.build = { of: "base", usd: 0 };
     });
@@ -748,6 +752,24 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
     );
     writeArm("base-extra-task", [...REAL_CANONICAL_TASKS, { task: "extra/task9", total: 10 }], scaled(290));
     const t2 = "statisticians/task2";
+    const invalid: Record<string, JsonObject> = {
+      "base-negative-solve": { solveUsd: -1 },
+      "base-text-judge": { judgeUsd: "1" },
+      "base-negative-build": { build: { of: "base", usd: -1 } },
+      "base-missing-origin": { build: { usd: 0 } },
+      "base-bad-label": { label: "other" },
+      "base-wrong-origin": { build: { of: "starter", usd: 0 } },
+      "control-substituted": { build: { of: "base", usd: 0 } },
+      "bare-wrong-origin": { build: { of: "starter", usd: 0 } },
+      base: { build: { of: "starter", usd: 0 } },
+      "base-ported": { portableHarness: "b".repeat(64) },
+      "base-substituted": { harness: "b".repeat(64), portableHarness: BARE_HARNESS_DIGEST },
+    };
+    for (const [arm, patch] of Object.entries(invalid)) {
+      writeArm(arm, REAL_CANONICAL_TASKS, scaled(290), (_task, rec) => {
+        Object.assign(rec, patch);
+      });
+    }
     const armCases: readonly [string, string | null, JsonObject, (string | null)?, boolean?][] = [
       ["pi-undeliv", t2, { delivered: false }],
       ["pi-peek", t2, { peeked: ["leak"] }],
@@ -794,6 +816,8 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
     const badTags =
       "base-oob-score base-dup-bare base-bad-max base-extra-task pi-undeliv pi-peek pi-nocut pi-baddigest pi-mixeddigest pi-omit-deliv pi-omit-peek";
     for (const tag of badTags.split(" ")) expect(ex).toContain(tag);
+    for (const arm of Object.keys(invalid)) expect(ex).toContain(`${arm} (`);
+    expect(overview.excluded).toContain("x999999r1 (blind confirmation withheld)");
     expect(overview.excluded).toContain("pi-mixed-rt (mixed runtime/judge)");
     expect(overview.excluded).toContain("pi-fakert (non-native pi-durable-fake)");
   });

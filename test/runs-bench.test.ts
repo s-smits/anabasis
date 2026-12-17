@@ -35,7 +35,6 @@ import {
   benchEligibilityOf,
   completedBenchPairs,
   conditionOf,
-  expectedBenchCondition,
   probeStore,
   readJudgedStoreSnapshot,
   selectQualifiedPair,
@@ -222,7 +221,7 @@ describe("runs bench", () => {
   test("completedBenchPairs pairs base- and starter- baselines by exact tasks until a store scoring covers them", async () => {
     const store = mkdtempSync(join(tmpdir(), "ana-bench-scores-"));
     scratch.push(store);
-    const put = (arm: string, task: string, runtime?: string, judgeEffort?: string) => {
+    const put = (arm: string, task: string, runtime?: string, condition: Record<string, string> = {}) => {
       mkdirSync(join(store, "judged", arm), { recursive: true });
       const isBase = arm.startsWith("base-");
       const isStarter = arm.startsWith("starter-");
@@ -243,25 +242,45 @@ describe("runs bench", () => {
           delivered: true,
           build: { of: isBase ? "base" : isStarter ? "starter" : "jobstat-run", usd: 0 },
           runtime,
-          judgeEffort,
+          ...condition,
         })}\n`,
       );
     };
     put("ref-a1", "g/task1");
     put("starter-ref-a1", "g/task1");
     put("starter-ref-a1", "g/task2");
-    put("pi-a2", "g/task1", "pi-durable");
-    put("base-pi-a2", "g/task1", "pi-durable");
+    const instrument = { rubricHash: "a".repeat(64), judgeHash: "b".repeat(64) };
+    put("pi-a2", "g/task1", "pi-durable", instrument);
+    const defaults = {
+      solver: "claude/claude-opus-5-5",
+      effort: "high",
+      judgeModel: "claude/claude-opus-5-5",
+      judgeEffort: "medium",
+    };
+    for (const change of [
+      { solver: "other" },
+      { effort: "low" },
+      { judgeModel: "other" },
+      { judgeEffort: "low" },
+      { rubricHash: "c".repeat(64) },
+      { judgeHash: "d".repeat(64) },
+    ]) {
+      put("base-pi-a2", "g/task1", "pi-durable", { ...defaults, ...instrument, ...change });
+      expect(completedBenchPairs(store)).toEqual([]);
+      expect(selectQualifiedPair(store, [DIGEST], { arm: "pi-a2" })).toBeNull();
+    }
+    put("base-pi-a2", "g/task1", "pi-durable", { ...defaults, ...instrument });
+    expect(selectQualifiedPair(store, [DIGEST], { arm: "pi-a2" })?.baselineArm).toBe("base-pi-a2");
     put("pi-mixed", "g/task1", "pi-durable");
     put("starter-pi-mixed", "g/task1", "claude-code");
     put("pi-self-mixed", "g/task1", "pi-durable");
     put("pi-self-mixed", "g/task2", "claude-code");
     put("base-pi-self-mixed", "g/task1", "pi-durable");
     put("base-pi-self-mixed", "g/task2", "pi-durable");
-    put("pi-low", "g/task1", "pi-durable", "low");
+    put("pi-low", "g/task1", "pi-durable", { judgeEffort: "low" });
     put("base-pi-low", "g/task1", "pi-durable");
     expect(completedBenchPairs(store)).toEqual([{ label: "pi-a2", baseline: "base-pi-a2" }]);
-    put("base-pi-low", "g/task1", "pi-durable", "low");
+    put("base-pi-low", "g/task1", "pi-durable", { judgeEffort: "low" });
     expect(completedBenchPairs(store)).toEqual([
       { label: "pi-a2", baseline: "base-pi-a2" },
       { label: "pi-low", baseline: "base-pi-low" },
@@ -425,18 +444,6 @@ describe("runs bench", () => {
         judgeEffort: "medium",
       }),
     ).toThrow(/condition lock mismatch on 'externalWebSearch'/u);
-    expect(
-      expectedBenchCondition([
-        {
-          at: "2026-12-14T00:00:00Z",
-          kind: "campaign.opened",
-          data: {
-            solver: { model: "openrouter/qwen/qwen3-coder", effort: "high" },
-            externalWebSearch: true,
-          },
-        },
-      ]),
-    ).toBe("pi-durable (openrouter/qwen/qwen3-coder@high)+web");
     expect(probeStore(storeDir).blindSides).toEqual({ x111111r1: "c1" });
     for (const source of ["opening", "comparison", "promotion", "none"]) {
       const log = join(storeDir, `${source}.jsonl`);
@@ -627,10 +634,19 @@ describe("runs bench", () => {
 
     const evalDir = join(dir, "dataset", "stat", "task1", "eval_result", "eval_pi-cand__stat__task1");
     mkdirSync(evalDir, { recursive: true });
-    writeFileSync(
-      join(evalDir, "claude-opus-5-5_judge.json.meta.json"),
-      JSON.stringify({ judgeEffort: "low", rubricHash: "a".repeat(64) }),
-    );
+    const meta = join(evalDir, "claude-opus-5-5_judge.json.meta.json");
+    const matched = { judgeEffort: "medium", cut: [], peeked: [] };
+    writeFileSync(meta, JSON.stringify(matched));
+    expect(probeStore(dir).completedPairs).toEqual([{ label: "pi-cand", baseline: "base-pi-cand" }]);
+    for (const value of [
+      "{",
+      JSON.stringify({ cut: ["report.md"] }),
+      JSON.stringify({ peeked: ["answer"] }),
+    ]) {
+      writeFileSync(meta, value);
+      expect(probeStore(dir).completedPairs).toEqual([]);
+    }
+    writeFileSync(meta, JSON.stringify({ judgeEffort: "low", rubricHash: "a".repeat(64) }));
     const tamperedSnap = readJudgedStoreSnapshot(dir);
     const tamperedFaults = tamperedSnap.records.find((r) => r.arm === "pi-cand")?.provenanceFaults ?? [];
     expect(tamperedFaults).toContain("judge meta judgeEffort mismatch");

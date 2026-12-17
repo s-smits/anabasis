@@ -96,12 +96,13 @@ function draftedOf(tasks: readonly FixtureTask[]) {
   return { exam, examples };
 }
 
-function seeded(name: string, tasks: readonly FixtureTask[] = SMALL): string[] {
+function seeded(name: string, tasks: readonly FixtureTask[] = SMALL, admit = true): string[] {
   names.push(name);
   const folder = join(REPO, ".ana", "d2", name);
   if (!existsSync(join(folder, LOG_FILE))) layOutPack(folder, tasks);
   writeFileSync(join(folder, "seed.json"), `${JSON.stringify({ from: null, events: 0 })}\n`);
-  return ["--name", name, "--project", PROJECT, ...OPENED_FROM, "--admit", "check-product"];
+  const flags = ["--name", name, "--project", PROJECT, ...OPENED_FROM];
+  return admit ? [...flags, "--admit", "check-product"] : flags;
 }
 
 const of = (name: string, kind: string): JsonObject[] =>
@@ -163,11 +164,15 @@ describe("the campaign's executing Bun and opening guards", () => {
     const ledName = `${STEM}-led-term`;
     const ledLog = join(REPO, ".ana", "d2", ledName, LOG_FILE);
     names.push(ledName);
-    const ledFlags = flagsOf(["--name", ledName, "--project", PROJECT, ...OPENED_FROM]);
+    const launch = ["--name", ledName, "--project", PROJECT, ...OPENED_FROM];
+    const ledFlags = flagsOf(launch);
     const help = flagsHelp();
     for (const flag of ["--name", "--budget", "--target", "--solves"]) expect(help).toContain(flag);
+    await expect(harnessBuilder([...launch, "--dry-run"])).rejects.toThrow("name --budget");
     opened(ledLog, ledFlags, "scripted");
+    await expect(harnessBuilder(["--name", ledName, "--dry-run"])).rejects.toThrow("name --budget");
     const [firstOpen] = read(ledLog);
+    expect(firstOpen?.data.externalWebSearch).toBeUndefined();
     append(ledLog, OPENED, { ...firstOpen?.data, led: true });
     expect(opened(ledLog, ledFlags, "scripted")).not.toHaveProperty("led");
     expect(read(ledLog)).toHaveLength(2);
@@ -193,14 +198,37 @@ describe("the campaign's executing Bun and opening guards", () => {
       false,
     );
 
-    const budgetLog = join(root, "terms", "budget", LOG_FILE);
-    const budgetFlags = flagsOf(["--name", "terms", "--project", PROJECT, ...OPENED_FROM, "--budget", "300"]);
-    expect(opened(budgetLog, budgetFlags, "scripted").budget?.dollars).toBe(300);
-    append(budgetLog, "campaign.word", { word: "budget", dollars: 50 });
-    expect(opened(budgetLog, budgetFlags, "scripted", pendingSignals(read(budgetLog))).budget?.dollars).toBe(
-      50,
-    );
-    expect(pendingSignals(read(budgetLog))).toEqual([]);
+    const name = `${STEM}-hb-budget`;
+    names.push(name);
+    const log = join(REPO, ".ana", "d2", name, LOG_FILE);
+    const file = join(root, "prompt.txt");
+    writeFileSync(file, `  ${OPENED_FROM[1]}\n`);
+    const run = (...args: string[]) =>
+      harnessBuilder(["--name", name, "--moves", "0", ...args], { seated: answering() });
+    const flags = ["--project", PROJECT, "--prompt-file", file, "--solver", model];
+    for (const [flag, value] of [
+      ["--seed-dir", file],
+      ["--seed-dir", join(root, "absent")],
+      ["--patience", "0"],
+      ["--promotions", "1.5"],
+    ] as const) {
+      await expect(run(...flags, flag, value)).rejects.toThrow(flag);
+    }
+    expect(read(log)).toEqual([]);
+    await run(...flags, "--seed-dir", root, "--external-web-search", "--budget", "300", "--patience", "1");
+    expect(of(name, OPENED)).toMatchObject([
+      { prompt: OPENED_FROM[1], seedDir: root, budget: { dollars: 300, reserve: 3 } },
+    ]);
+    wordCommand(["--name", name, "--budget", "1"]);
+    expect(await run("--budget", "300")).toMatchObject({ move: "end", ending: "budget" });
+    expect(of(name, OPENED).at(-1)).toMatchObject({
+      prompt: OPENED_FROM[1],
+      seedDir: root,
+      externalWebSearch: true,
+      patience: 1,
+      budget: { dollars: 1, reserve: 3 },
+    });
+    expect(pendingSignals(read(log))).toEqual([]);
 
     const refusedFirst = `${STEM}-refused-first`;
     names.push(refusedFirst);
@@ -349,7 +377,7 @@ describe("the campaign's executing Bun and opening guards", () => {
 describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", () => {
   it("runs --hitl promotion, load-wait, a starter read on unchosen tasks, revert, blind settlement, and handover", async () => {
     const name = `${STEM}-climb`;
-    const flags = [...seeded(name, TASKS), "--practice", "2", "--target", "8", "--patience", "1"];
+    const flags = [...seeded(name, TASKS, false), "--practice", "2", "--target", "8", "--patience", "1"];
     const strayed: string[] = [];
     const written = [41, 42, 43, 44, 45, 46, 47, 48, 49, 50].map((base) => ({
       family: `written-${String(base)}`,
@@ -379,12 +407,24 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       sleep: Bun.sleep,
     };
 
-    const awaitsFreeze = await harnessBuilder([...flags, "--hitl"], { ...seats, host });
+    const attended = [...flags, "--hitl"];
+    await harnessBuilder(attended, { ...seats, host });
+    expect(of(name, "checker.read").at(-1)).toMatchObject({
+      admitted: [],
+      faults: [containing("--admit check-product")],
+    });
+    expect(of(name, "contract.frozen")).toEqual([]);
+    const awaitsFreeze = await harnessBuilder([...attended, "--admit", "check-product"], { ...seats, host });
     expect(awaitsFreeze).toMatchObject({ move: "end", ending: "exam" });
+    expect(of(name, "checker.read").at(-1)).toMatchObject({
+      admitted: ["check-product"],
+      faults: [],
+    });
+    expect(of(name, "contract.frozen")).toEqual([]);
     expect(
       await runAccept(await openCampaign(packNamed({ name })), { admit: ["check-product"], freeze: true }),
     ).toBe(0);
-    const waits = await harnessBuilder([...flags, "--hitl"], { ...seats, host });
+    const waits = await harnessBuilder(attended, { ...seats, host });
     expect(waits).toMatchObject({ move: "promote" });
     const kept = read(join(REPO, ".ana", "d2", name, LOG_FILE));
     const waited = kept.findIndex(({ kind }) => kind === "campaign.waited");
@@ -583,9 +623,15 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     expect(waits).toMatchObject({ move: "end", ending: "exam" });
     expect(of(name, "campaign.setting")).toMatchObject([{ minutes: 8, target: 5, solves: 3 }]);
     expect(of(name, "draft.finished")).toMatchObject([{ session: "d-1", stands: true, tries: 2 }]);
-    expect(of(name, "checker.read").at(-1)?.faults).toEqual([containing("--admit check-product")]);
+    expect(of(name, "checker.read").at(-1)).toMatchObject({
+      admitted: [],
+      faults: [containing("--admit check-product")],
+    });
     expect(of(name, "contract.frozen")).toEqual([]);
 
+    await expect(
+      harnessBuilder([...flags, "--prompt", "Another exam", "--moves", "0"], seats),
+    ).rejects.toThrow("another prompt");
     const next = await harnessBuilder(["--name", name, "--no-hitl", "--moves", "3"], seats);
     expect(of(name, "comparison.started")).toMatchObject([{ solves: 3 }]);
     expect(of(name, "comparison.started")[0]?.tasks).toHaveLength(5);
@@ -604,6 +650,9 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       harnessBuilder(["--name", name, "--solve-minutes", "30", "--moves", "0"], seats),
     ).rejects.toThrow("--solve-minutes 30 names another setting than the campaign's");
     const before = read(join(REPO, ".ana", "d2", name, LOG_FILE)).length;
+    await expect(
+      harnessBuilder(["--name", name, "--external-web-search", "--moves", "0"], seats),
+    ).rejects.toThrow("solves already began");
     await expect(harnessBuilder(["--name", name, "--level", "0.05", "--moves", "0"], seats)).rejects.toThrow(
       "--level 0.05: the campaign's comparisons began at level 0.125",
     );
@@ -917,7 +966,7 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     expect(of(name, "campaign.ended")).toEqual([]);
   });
 
-  it("pins harness-builder dry-run on ended log, duplicate ending dedup, budget word signal, and empty-move refusal", async () => {
+  it("pins harness-builder dry-run on ended log, duplicate ending dedup and empty-move refusal", async () => {
     const name = `${STEM}-hb-guards`;
     const flags = [...seeded(name, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
     const log = join(REPO, ".ana", "d2", name, LOG_FILE);
@@ -953,15 +1002,11 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
         },
       ),
     ).rejects.toThrow("the move changed nothing");
-    const budName = `${STEM}-hb-budget`;
-    const budFlags = [...seeded(budName, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
-    append(join(REPO, ".ana", "d2", budName, LOG_FILE), "campaign.word", {
-      word: "budget",
-      dollars: 42,
-      why: "raise",
-    });
-    await harnessBuilder([...budFlags, "--moves", "0"], { seated });
-    expect(of(budName, OPENED).at(-1)?.budget).toEqual({ dollars: 42, reserve: 3 });
+    const uncapped = `${STEM}-uncapped`;
+    const resume = seeded(uncapped, SMALL);
+    wordCommand(["--name", uncapped, "--budget", "42"]);
+    await harnessBuilder([...resume, "--moves", "0"], { seated });
+    expect(of(uncapped, OPENED).at(-1)?.budget).toEqual({ dollars: 42, reserve: 3 });
   });
 
   it("pauses immediately in the main loop when already past --ablation, after finishing any open comparison", async () => {

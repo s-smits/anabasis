@@ -508,7 +508,13 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
       ),
       fauxAssistantMessage(
         fauxToolCall("bash", {
-          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 false --files 'one two' '$(echo three)' --rate 1.5`,
+          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 false --files 'one two' '$(echo three)' --rate 1.5 --input-csv sheet --group-id row --sql query`,
+        }),
+        toolUse,
+      ),
+      fauxAssistantMessage(
+        fauxToolCall("bash", {
+          command: `for x in NaN inf -inf 1e500; do ana-tool echo_args --rate="$x" --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files --input-csv sheet --group-id row --sql query 2>&1 || continue; exit 1; done`,
         }),
         toolUse,
       ),
@@ -528,6 +534,9 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
               help: "boolean",
               files: "string[]",
               rate: "number",
+              inputCSV: "string",
+              groupID: "string",
+              SQL: "string",
             },
           },
         ],
@@ -542,8 +551,12 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     const calls = events().filter(({ kind }) => kind === "solve.call");
     expect(calls[0]?.data.isError).toBe(false);
     expect(calls[0]?.data.text).toContain("First date. 100% literal.");
+    const invalid = calls[2]?.data.text;
+    if (!isString(invalid)) throw new Error("Missing CLI diagnostics");
+    expect(invalid.match(/expected a finite number/gu)).toHaveLength(4);
+    expect(invalid).not.toContain("Traceback");
     expect(calls[1]?.data.text).toContain(
-      'echo_args {"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 1.5}',
+      'echo_args {"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 1.5, "inputCSV": "sheet", "groupID": "row", "SQL": "query"}',
     );
   });
 

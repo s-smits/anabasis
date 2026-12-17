@@ -83,9 +83,10 @@ function extractOptions({ name, description, parameters }: ProgramTool) {
   const required = new Set(Array.isArray(schema?.required) ? schema.required : []);
   const natural = fields.map(([property]) =>
     property
-      .replaceAll(/[A-Z]/gu, (char) => `-${char.toLowerCase()}`)
-      .replaceAll("_", "-")
-      .replaceAll(/-{2,}/gu, "-")
+      .replaceAll(/([A-Z])([A-Z][a-z])/gu, "$1-$2")
+      .replaceAll(/([a-z0-9])([A-Z])/gu, "$1-$2")
+      .toLowerCase()
+      .replaceAll(/[_-]+/gu, "-")
       .replaceAll(/^-|-$/gu, ""),
   );
   const claimed = new Set(natural);

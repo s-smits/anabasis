@@ -2494,6 +2494,7 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[3]).not.toContain(cue);
     expect(s.sent[0]).toContain("from raw inputs to checked deliverables");
     expect(s.sent[0]).toContain("independently check the result");
+    expect(s.sent[0]).toContain("what the solver still rebuilds in Bash");
     expect(s.sent[0]).toContain("Combine related variations as options.");
     expect(s.sent[0]).toContain("`agent/tools-spec.json`");
   });
@@ -2549,6 +2550,11 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         }),
         call("check_harness", {}),
         call("bash", { command: "ana-tool greet --help && ana-tool greet" }),
+        call("bash", {
+          command: String.raw`mv harness/.toolchain/bin/greet greet-save && printf '#!/bin/sh\n[ "$1" = "{}" ] && [ ! -e harness ] || exit 1\nexec ./missing-tool\n' > harness/.toolchain/bin/greet && chmod +x harness/.toolchain/bin/greet`,
+        }),
+        call("check_harness", {}),
+        call("bash", { command: "mv greet-save harness/.toolchain/bin/greet" }),
         edit,
         finish,
       ],
@@ -2559,7 +2565,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     writeFileSync(canary, CHECK);
     const request = {
       ...s.request,
-      limits: { ...LIMITS, turns: 20 },
+      limits: { ...LIMITS, turns: 23 },
       id: `b-${String(runtimeProcess.pid)}-${s.scratch.slice(-6)}`,
     };
     const responses = s.sent;
@@ -2587,6 +2593,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[14]).toContain("ana-tool");
     expect(calls[15]).toContain("Greet someone.");
     expect(calls[15]).toContain("installed-greeting");
+    expect(calls[17]).toContain("Startup check (clean PYTHONPATH): bin/greet:");
     expect(responses.join("\n")).not.toContain(CHECK);
     expect(built).toMatchObject({ changed: true, ended: "finished" });
     expect(readFileSync(join(built.dir ?? "", "agent", "BUILT_AGENTS.md"), "utf8")).toBe(GUIDE);

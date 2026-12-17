@@ -629,10 +629,9 @@ async function checkBinSmoke(
   const aborted = () => signal?.aborted === true;
   if (toolTree === null || aborted()) return [];
   const binDir = join(home, HOME_TOOL_TREE, "bin");
-  const bins = existsSync(binDir)
+  const targets = existsSync(binDir)
     ? readdirSync(binDir)
         .filter((name) => {
-          if (tools.some((entry) => entry.name === name)) return false;
           const stat = lstatSync(join(binDir, name));
           return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
         })
@@ -640,27 +639,17 @@ async function checkBinSmoke(
         .slice(0, BIN_SMOKE_CAP)
         .map((name) => ({
           label: `bin/${name}`,
-          cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && trap 'rm -rf "$d"' EXIT && env -u PYTHONPATH UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$d" ${shellQuote(`./harness/.toolchain/bin/${name}`)} --help </dev/null >/dev/null`,
-          timeoutNote: "on --help",
+          arg: tools.some((entry) => entry.name === name) ? "{}" : "--help",
         }))
     : [];
-  const targets = [
-    ...bins,
-    ...(beforeSubmitHook(toolTree) === null
-      ? []
-      : [
-          {
-            label: "hooks/before_submit",
-            cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$d" "$w"' EXIT && h="$PWD/harness/.toolchain/hooks/before_submit" && (cd "$w" && env -u PYTHONPATH UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$d" "$h") </dev/null >/dev/null`,
-            timeoutNote: "on empty workspace",
-          },
-        ]),
-  ];
+  if (beforeSubmitHook(toolTree) !== null) targets.push({ label: "hooks/before_submit", arg: "" });
   const issues = await pooled(targets, 3, async (target): Promise<string | null> => {
     if (aborted()) return null;
     const chunks: Buffer[] = [];
     try {
-      const { exitCode } = await runSandboxed(sandbox, target.cmd, {
+      const program = shellQuote(join(home, HOME_TOOL_TREE, target.label));
+      const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && (cd "$w" && env -u PYTHONPATH UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${program} ${target.arg}) </dev/null >/dev/null`;
+      const { exitCode } = await runSandboxed(sandbox, cmd, {
         onData: (data) => {
           chunks.push(data);
         },
@@ -691,7 +680,7 @@ async function checkBinSmoke(
       if (timed === null) return `${target.label}: ${msg.slice(0, 140)}`;
       const secs = Number(timed[1]);
       return secs >= BIN_SMOKE_TIMEOUT
-        ? `${target.label}: timed out after ${String(secs)}s ${target.timeoutNote}`
+        ? `${target.label}: timed out after ${String(secs)}s on ${target.arg || "empty workspace"}`
         : null;
     }
   });

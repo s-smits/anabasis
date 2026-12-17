@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import math
 import os
 import sys
 from pathlib import Path
+
+
+def number(value):
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise argparse.ArgumentTypeError("expected a finite number")
+    return parsed
 
 
 def boolean(value):
@@ -33,7 +41,7 @@ def main(name=None, *flags):
         elif kind == "array":
             options.update(nargs="*", metavar="STRING")
         else:
-            options.update(type={"integer": int, "number": float, "string": str}[kind], metavar=kind.upper())
+            options.update(type={"integer": int, "number": number, "string": str}[kind], metavar=kind.upper())
         parser.add_argument("--" + field["cliName"], **options)
     args = vars(parser.parse_args(flags))
     executable = Path(os.environ["ANA_TOOLCHAIN"]) / "bin" / name

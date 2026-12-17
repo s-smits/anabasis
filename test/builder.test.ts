@@ -30,6 +30,7 @@ import { type Condition, recordCondition, settingId } from "../src/kernel/condit
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
+import { traceOf } from "../src/kernel/trace.ts";
 import { latestBuilt } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
@@ -358,10 +359,20 @@ describe.concurrent("the Builder running its campaign", () => {
     expect(budgeted.sent[0]).toContain("active and 12 turns.");
     const capPractice = budgeted.of("build.call").find(({ tool: name }) => name === "practice")?.text;
     expect(capPractice).toContain("Up to 29 practice solves left at current shared campaign budget.");
-    expect(capPractice).toContain("active, $29.99 campaign budget left ($1 reserve/solve)");
+    const { turns } = traceOf(budgeted.events(), "build", "b-budget");
+    const first = turns[0]?.billed ?? 0;
+    const second = turns[1]?.billed ?? 0;
+    expect(first).toBeGreaterThan(0);
+    expect(capPractice).toContain(
+      `active, $${(30 - first).toFixed(2)} campaign budget left ($1 reserve/solve)`,
+    );
     const capCompare = budgeted.of("build.call").find(({ tool: name }) => name === "compare")?.text;
-    expect(capCompare).toContain("active, $24.99 campaign budget left ($1 reserve/solve)");
-    expect(budgeted.sent.join("\n")).toContain("$39.99 campaign budget left ($2 reserve/solve)");
+    expect(capCompare).toContain(
+      `active, $${(25 - first).toFixed(2)} campaign budget left ($1 reserve/solve)`,
+    );
+    expect(budgeted.sent.join("\n")).toContain(
+      `$${(40 - first - second).toFixed(2)} campaign budget left ($2 reserve/solve)`,
+    );
 
     const standalone = await setup([finish]);
     append(standalone.request.log, "campaign.opened", { budget: { dollars: 30, reserve: 1 } });

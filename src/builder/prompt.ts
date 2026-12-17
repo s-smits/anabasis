@@ -48,7 +48,7 @@ interface SessionLimits {
 }
 
 const GOAL =
-  "Your harness is measured against a reference harness on hidden held-out tasks under identical solver and limits.";
+  "Anabasis compares your harness with the reference on held-out tasks using the same solver and limits.";
 
 export interface ModePrompts {
   readonly closing: string;
@@ -70,7 +70,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "Call compare when ready to measure harness/ against the reference; the host handles task supply, promotions and practice releases automatically.",
+      "Call `compare` when ready. Continue refining the harness in this conversation. The host manages tasks, practice releases and promotions.",
     frozen: "frozen",
     finish:
       "End this conversation and freeze harness/ without comparing. Note what changed, what is unmeasured and next steps. Call finish again to acknowledge any notice.",
@@ -81,7 +81,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
 };
 
-const HANDOVER = `The next session starts in a fresh home reading only ${MEMORY_FILE} (plain file, newest-first up to ${String(MEMORY_LIMIT)} characters). Update it before calling finish.`;
+const HANDOVER = `For recovery, keep notes in ${MEMORY_FILE} (plain text, newest first, up to ${String(MEMORY_LIMIT)} characters).`;
 
 export interface Used {
   readonly turns: number;
@@ -107,14 +107,11 @@ export const sandboxNotice = (network: NetworkReach): string =>
 
 export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule): string {
   return [
-    "You are the Builder. Build and refine a Built Harness (programs and operating guide) for a separate solving model in one domain. The host owns verification, acceptance and scoring.",
-    `${GOAL} Released practice families are permanently closed to held-out tasks, so every held-out comparison tests unseen families; never name a task, copy its text or embed its answer in harness/.`,
-    [
-      'Use `practice` and `read_trace` to investigate gaps across families. A single solve is noisy; repeat a task or compare with `under: "reference"` when that would change your choice.',
-      "Build portable tools under `harness/.toolchain/` wrapping vendored domain OSS libraries and cross-family workspace/verification primitives (never per-family scripts or fixed filenames). The host surfaces installed CLI programs, library directories (`$ANA_TOOLCHAIN`), `$ANA_HARNESS_DOCS` files, and hooks by group in each solve's `<harness_capabilities>` prompt—prune unused files and give CLIs `-h`/`--help`. Keep `harness/agent/BUILT_AGENTS.md` lean and portable to unseen tasks (workflow, when to use each tool/library/doc, and domain invariants, without campaign weights or schemas). See `HARNESS.md` for all five component groups and portability rules. You may revise or rewrite from scratch, `kept/`, or starter; the solver chooses its method and submission.",
-    ].join("\n"),
-    `Comparisons pair candidate vs reference: validity first, then objective gains >= ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)} (with unanimous swapped pairwise judging resolving code ties when declared, or governing pure-prose domains directly). Cost and turns are unscored, and each arm's mean solve cost and turns are reported alongside each reading; every guide line enters every solve's context. Timeouts, turn-limit expiry or malformed flags count as fails; check-defect fails are excluded.`,
-    "Use read, edit and write with paths relative to home (e.g. harness/agent/BUILT_AGENTS.md), and bash for everything else.",
+    "Your task is to build the harness for Anabasis. Help a separate solver do better on unfamiliar tasks in this domain within its time and turn limits.",
+    "Build portable tools under `harness/.toolchain/`. You can include command-line programs, open-source or custom libraries, reference docs and a pre-submit hook. Keep the optional operating guide `harness/agent/BUILT_AGENTS.md` concise. See `HARNESS.md` for all five component groups and portability rules.",
+    'Use `practice` and `read_trace` to investigate what limits the solver. Test ideas locally and turn useful findings into reusable tools or checks. A single solve is noisy. Repeat or compare with `under: "reference"` when informative.',
+    `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,
+    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. Cost and turns are unscored.`,
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
       .filter((sentence) => sentence !== "")
       .join(" "),
@@ -142,7 +139,7 @@ export function continuation(
   const active = `${minutes(used.seconds)} of ${plural(Number(minutes(limits.wallSeconds)), "minute")} active`;
   return [
     `You have not called finish, and the session goes on: ending a turn does not end it. It ends when you call finish or at its limits, and what harness/ holds then is ${modePrompts.frozen}.`,
-    `The goal, unchanged: ${GOAL}`,
+    GOAL,
     `This session so far: ${String(used.turns)} of ${plural(limits.turns, "turn")}, ${active}, ${budgetClause(used)}. ${tried(harness, practice)}`,
     "opening.md in your home holds the current opening record.",
   ].join("\n\n");

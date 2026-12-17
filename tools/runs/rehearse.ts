@@ -322,18 +322,17 @@ function scriptedExaminer(
       });
     }
     const all = [...own, ...copied];
-    const batch = all.map(({ family, publicInput, hidden }) => ({
-      family,
-      public_input: publicInput,
-      hidden: hidden ?? null,
+    const pairs = all.map((task) => ({
+      task,
+      instance: { family: task.family, public_input: task.publicInput, hidden: task.hidden ?? null },
     }));
+    const batch = pairs.map(({ instance }) => instance);
     return [
-      ...all.flatMap((task, index): (readonly [string, JsonObject])[] => {
+      ...pairs.flatMap(({ task, instance }): (readonly [string, JsonObject])[] => {
         const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
         const answer =
           answers.get(contentOf(task))?.pass ?? (isString(source) ? answers.get(source)?.pass : undefined);
-        const instance = batch[index];
-        if (instance === undefined || answer === undefined) return [];
+        if (answer === undefined) return [];
         const files = (answer.files ?? []).map((f) =>
           f.text !== undefined ? { path: f.path, text: f.text } : { path: f.path, base64: f.base64 },
         );

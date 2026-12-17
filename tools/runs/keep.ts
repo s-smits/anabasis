@@ -81,9 +81,7 @@ const turnUnchanged = (
   sameLaunch(hands.last(), before.launch) &&
   samePids(hands.writers(), before.pids) &&
   (before.turn !== "move" ||
-    (ownsWriters(before.launch, hands.writers()) &&
-      fresh.waitUntil !== null &&
-      fresh.waitUntil === before.waitUntil));
+    (ownsWriters(before.launch, hands.writers()) && fresh.waitUntil === before.waitUntil));
 
 interface Hands {
   readonly events: () => readonly LogEvent[];
@@ -117,16 +115,14 @@ function refusalOnClaudeLogin(events: readonly LogEvent[], why: string, flags: r
   if (/disabled Claude subscription access/u.test(why)) return true;
   const asked = requestedModels(events);
   const models = seatModels(events, flags);
-  const endedAt = events.findLastIndex(({ kind }) => kind !== "campaign.word");
-  const scanFrom = (endedAt === -1 ? events.length - 1 : endedAt) - 1;
-  for (let index = scanFrom; index >= 0; index -= 1) {
-    const event = events[index];
-    if (event === undefined || event.kind === "campaign.ended") break;
+  const endedAt = events.findLastIndex(({ kind }) => kind === "campaign.ended");
+  for (const event of (endedAt === -1 ? events : events.slice(0, endedAt)).toReversed()) {
+    if (event.kind === "campaign.ended") break;
     const err = event.data.error;
     if (!event.kind.endsWith(".turn") || !isString(err) || !nonRetryableProvider(err) || !why.includes(err)) {
       continue;
     }
-    const turn = traced(event, index);
+    const turn = traced(event, 0);
     const model = turn === null ? undefined : (asked.get(turn.id) ?? models[SEAT_ROLE[turn.seat]]);
     if (model !== undefined) return model.startsWith("claude/");
   }
@@ -141,16 +137,18 @@ function claudeWaitUntil({ events, flags, launched, now, waitMs }: TurnContext):
   const asked = requestedModels(events);
   const models = seatModels(events, flags);
   const isClaudeOwner = ({ role, id }: WaitOwner): boolean => {
-    const model = (id !== null ? asked.get(id) : undefined) ?? models[role];
+    const model = (id === null ? undefined : asked.get(id)) ?? models[role];
     return model === undefined || model.startsWith("claude/");
   };
-  let best: number | null = null;
-  for (const { wait, owners } of standingWaits(events.slice(launched))) {
-    if (wait.for !== "provider" || wait.until - now <= waitMs) continue;
-    if (owners.length > 0 && !owners.some(isClaudeOwner)) continue;
-    if (best === null || wait.until > best) best = wait.until;
-  }
-  return best;
+  const waits = standingWaits(events.slice(launched))
+    .filter(
+      ({ wait, owners }) =>
+        wait.for === "provider" &&
+        wait.until - now > waitMs &&
+        (owners.length === 0 || owners.some(isClaudeOwner)),
+    )
+    .map(({ wait }) => wait.until);
+  return waits.length === 0 ? null : Math.max(...waits);
 }
 
 function keeperTurnOf(

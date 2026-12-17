@@ -162,7 +162,7 @@ function newsOf(row: Row, now: Seen, seen: Seen | undefined): string[] {
   const gap = now.gap === seen?.gap ? null : now.gap;
   const fresh = now.ending === null || now.ending === seen?.ending ? [] : [now.ending];
   const gained = seen?.endings === undefined ? fresh : row.endings.slice(seen.endings);
-  const stands = (row.endingStands ?? now.ending !== null) ? gained.length - 1 : -1;
+  const endsStanding = row.endingStands ?? now.ending !== null;
   const quietSince =
     row.state.kind === "quiet" && Number.isFinite(row.state.since)
       ? new Date(row.state.since).toISOString()
@@ -176,7 +176,9 @@ function newsOf(row: Row, now: Seen, seen: Seen | undefined): string[] {
     ...(now.quiet && seen?.quiet !== true
       ? [`quiet: no new event since ${quietSince}, and no login limit waited on`]
       : []),
-    ...gained.map((said, at) => `ended ${said}${at === stands ? "" : ", and went on"}`),
+    ...gained.map(
+      (said, at) => `ended ${said}${endsStanding && at === gained.length - 1 ? "" : ", and went on"}`,
+    ),
   ];
 }
 

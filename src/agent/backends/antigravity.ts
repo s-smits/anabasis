@@ -34,7 +34,7 @@ import {
   writeFileSync,
 } from "../../meta/filesystem.ts";
 import { capturedJsonStringify } from "../../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, type JsonObject } from "../../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isObject, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { join } from "../../meta/path.ts";
 import { capturedSpawn } from "../../meta/process.ts";
@@ -396,7 +396,7 @@ function spawnAntigravity(
   isolatedHome: string | null,
 ) {
   const { seat, options } = run;
-  const names = new Set(seat.tools.map((each) => each.name));
+  const names = new Set(seat.tools.filter((each) => !domainTools.includes(each)).map((each) => each.name));
   const hasWrite = names.has("write") || names.has("edit");
   const deny = [
     ...(names.has("bash") ? [] : ["command(*)"]),
@@ -421,8 +421,8 @@ function spawnAntigravity(
     ...(isolatedHome === null ? {} : { HOME: isolatedHome }),
     ...options.env,
   });
-  const toolTree = seat.toolTree ?? null;
-  const cli = seat.toolCliStaging === undefined ? null : toolCliDir(seat.toolCliStaging);
+  const toolTree = asString(seat.toolTree);
+  const cli = toolTree === null || seat.toolCliStaging === undefined ? null : toolCliDir(seat.toolCliStaging);
   if (toolTree !== null) {
     env.ANA_TOOLCHAIN = toolTree;
     const bins = toolTreeSearchDirs(toolTree);
@@ -657,7 +657,9 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     const thrown = "Antigravity CLI (`agy`) not found on PATH: install it or set ANA_ANTIGRAVITY_CLI";
     return { cut: false, thrown, crash: thrown, spent: run.meter.spent(seat.turns, null) };
   }
-  const domainTools = seat.tools.filter((each) => !CODING_TOOLS.has(each.name));
+  const domainTools = isObject(seat.toolTree)
+    ? seat.tools
+    : seat.tools.filter((each) => !CODING_TOOLS.has(each.name));
   const mcp = domainTools.length > 0 ? startMcpBridge(run, domainTools) : null;
   const unstage = stageWorkspace(run.workDir, seat.system, mcp);
   const isolated = run.options.env?.HOME === undefined ? stageAntigravityHome() : null;

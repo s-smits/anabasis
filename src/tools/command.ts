@@ -4,13 +4,17 @@ import type { Limits } from "../kernel/condition.ts";
 import { type Engine, engineReadRoots, pinnedEngines, type VerifierTree } from "../kernel/verify.ts";
 import {
   chmodSync,
+  cloneDirectory,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
+import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
+import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { join, resolve } from "../meta/path.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
@@ -31,6 +35,7 @@ export interface SolveDirs {
   readonly temp: string;
   readonly staged: string;
   readonly host: string;
+  readonly overlay?: ToolOverlay;
 }
 
 type ShellLimits = Pick<Limits, "shellDefaultSeconds" | "shellMaxSeconds">;
@@ -127,6 +132,20 @@ export function solveDirs(id: string): SolveDirs {
     staged: join(root, "staged"),
     host: hostFolder(root),
   };
+}
+
+export function solverSandbox(sandbox: CommandSandbox): CommandSandbox {
+  const { dirs } = sandbox;
+  if (sandbox.toolTree === null) return sandbox;
+  const lower = realpathSync(sandbox.toolTree);
+  const toolTree = join(dirs.root, TOOL_TREE_DIR);
+  if (runtimeProcess.platform === "darwin") {
+    cloneDirectory(lower, toolTree);
+    return { ...sandbox, toolTree };
+  }
+  const overlay = { lower, target: toolTree, upper: join(dirs.host, "upper"), work: join(dirs.host, "work") };
+  for (const dir of [toolTree, overlay.upper, overlay.work]) mkdirSync(dir);
+  return { ...sandbox, toolTree, dirs: { ...dirs, overlay } };
 }
 
 export function makeSolveDirs(dirs: SolveDirs): void {
@@ -319,7 +338,9 @@ export async function runSandboxed(
     }
     const basePolicy = commandIsolationPolicy(sandbox.base, { ...dirs, toolTree: sandbox.toolTree });
     const envScript =
-      options.envScript === false ? {} : keyIfDefined("BASH_ENV", toolTreeEnv(sandbox.toolTree));
+      options.envScript === false
+        ? {}
+        : keyIfDefined("BASH_ENV", toolTreeEnv(sandbox.toolTree, dirs.overlay?.lower));
     const policy = { ...basePolicy, environment: { ...basePolicy.environment, ...envScript } };
     const line =
       into === null

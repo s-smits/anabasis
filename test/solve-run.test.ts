@@ -467,6 +467,60 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     });
     expect(readFileSync(s.request.log, "utf8")).not.toContain('"base64"');
   });
+  it("isolates four simultaneous tool edits and shares each one across files, native calls and the CLI", async () => {
+    const { request } = setup([]);
+    writeHarness(request.harness, {
+      spec: {
+        presets: ["bash", "read", "edit"],
+        tools: [{ name: "inspect", description: "Inspect data.", parameters: {} }],
+      },
+    });
+    linkLauncher(request.harness, ["inspect"]);
+    const original = join(request.harness, ".toolchain/lib/dispatch");
+    const frozen = readFileSync(original, "utf8");
+    const file = "$ANA_TOOLCHAIN/lib/dispatch";
+    const run = async (label: string) => {
+      const session = setup(
+        [
+          fauxAssistantMessage(fauxToolCall("read", { path: file }), toolUse),
+          fauxAssistantMessage(
+            fauxToolCall("edit", {
+              path: file,
+              edits: [
+                { oldText: "print(Path(sys.argv[0]).name, sys.argv[1])", newText: `print("${label}")` },
+              ],
+            }),
+            toolUse,
+          ),
+          fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
+          fauxAssistantMessage(
+            fauxToolCall("bash", {
+              command: `ana-tool inspect && echo 'export SOLVE_MARK=visible' > "$ANA_TOOLCHAIN/env.sh" && echo 'import os; print("shell-edit", os.environ["SOLVE_MARK"])' >> "$ANA_TOOLCHAIN/lib/dispatch"`,
+            }),
+            toolUse,
+          ),
+          fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
+          fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+        ],
+        { harness: request.harness, repoRoot: request.repoRoot },
+      );
+      const result = await solve(session.request, noWait);
+      expect(result).toEqual({ outcome: "pass" });
+      const calls = session.events().filter(({ kind }) => kind === "solve.call");
+      expect(calls.map(({ data }) => data.isError)).toEqual(Array.from({ length: 6 }, () => false));
+      expect(calls[0]?.data.text).toContain("print(Path(sys.argv[0]).name");
+      expect(calls[0]?.data.text).not.toContain("shell-edit");
+      expect(calls[2]?.data.text).toContain(label);
+      expect(calls[3]?.data.text).toContain(label);
+      expect(calls[4]?.data.text).toContain("shell-edit visible");
+      expect(session.sent[0]).toContain("edit tools under `$ANA_TOOLCHAIN`");
+      expect(session.sent[0]).not.toMatch(/builder/iu);
+    };
+    await Promise.all(["first", "second", "third", "fourth"].map(run));
+    await run("later");
+    expect(readFileSync(original, "utf8")).toBe(frozen);
+  });
+
   it.concurrent("registers every tool once and passes typed arguments as data without exposing bash", async () => {
     const args = { files: ["chef's notes", "$(echo expanded)"], n: 42, check: true, fraction: 0.25 };
     const tools = Array.from({ length: 21 }, (_, i) => ({

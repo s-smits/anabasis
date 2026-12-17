@@ -230,6 +230,7 @@ describe("the programs a harness installed", () => {
 
     const harness = { presets: ["bash"], tools: [] };
     expect(harnessCapabilities(state, { ...harness, toolTree: tree })).toEqual({
+      editable: true,
       toolCli: false,
       programs: ["svy-est"],
       libraries: ["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"],

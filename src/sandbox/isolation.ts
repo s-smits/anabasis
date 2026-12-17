@@ -8,13 +8,13 @@ import {
 } from "../meta/filesystem.ts";
 import { availableParallelism, tmpdir } from "../meta/os.ts";
 import { containsPath } from "../meta/path-containment.ts";
-import { basename, dirname, join, resolve } from "../meta/path.ts";
+import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedExecPath } from "../meta/process.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { TOOL_HOST_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
-import { bwrapCommandArgs, LINUX_BWRAP_ID, nodeRuntimeReadRoots } from "./linux-bwrap.ts";
+import { TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
+import { bwrapCommandArgs, LINUX_BWRAP_ID, nodeRuntimeReadRoots, type ToolOverlay } from "./linux-bwrap.ts";
 import { covers, moveBlockingRules, sbRule, seatbeltBaseRules } from "./darwin-seatbelt.ts";
 import type { SolveIsolationPolicy } from "./base.ts";
 import {
@@ -49,6 +49,7 @@ const TOOL_TREE_MAX_DEPTH = 5;
 const TOOL_TREE_MAX_DIRS = 4000;
 
 interface CommandIsolationPolicy {
+  overlay?: ToolOverlay;
   profile: string | null;
   mechanismPath: string;
   network: boolean;
@@ -65,6 +66,7 @@ interface CommandDirectories {
   home: string;
   temp: string;
   toolTree?: string | null;
+  overlay?: ToolOverlay;
 }
 
 export function toolTreeSearchDirs(toolTree: string): string[] {
@@ -95,18 +97,27 @@ export function toolTreeSearchDirs(toolTree: string): string[] {
   return found;
 }
 
-export function toolTreeEnv(toolTree: string | null): string | undefined {
+export function toolTreeEnv(toolTree: string | null, source?: string): string | undefined {
   if (toolTree === null) return undefined;
   const envFile = join(toolTree, TOOL_TREE_ENV);
-  return lstatSync(envFile, { throwIfNoEntry: false })?.isFile() === true ? envFile : undefined;
+  return source !== undefined || lstatSync(envFile, { throwIfNoEntry: false })?.isFile() === true
+    ? envFile
+    : undefined;
 }
 
 function commandSearchPath(
   toolTree: string | null,
+  source?: string,
   executable: string = capturedExecPath,
   fallback: readonly string[] = toolchainPathDirs(),
 ): string {
-  const own = toolTree === null ? [] : toolTreeSearchDirs(toolTree);
+  const own =
+    toolTree === null
+      ? []
+      : toolTreeSearchDirs(source ?? toolTree).map((path) =>
+          source === undefined ? path : join(toolTree, relative(source, path)),
+        );
+  if (source !== undefined && toolTree !== null) own.unshift(join(toolTree, "bin"));
   return [...new Set([...own, dirname(realpathSync.native(executable)), ...fallback])].join(":");
 }
 
@@ -114,7 +125,7 @@ export const toolCliDir = (staged: string): string => join(staged, "tool-cli");
 
 function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolationEnvironment {
   const cli = toolCliDir(dirs.staged);
-  const path = commandSearchPath(dirs.toolTree ?? null);
+  const path = commandSearchPath(dirs.toolTree ?? null, dirs.overlay?.lower);
   return {
     ...hostToolchainEnv(),
     PATH: existsSync(cli) ? `${cli}:${path}` : path,
@@ -163,7 +174,7 @@ function commandReadAllows(
   const tree = toolTree === null || !existsSync(toolTree) ? null : resolve(toolTree);
   const inRoot = tree !== null && canonicalForms(dirs.root).some((root) => containsPath(tree, root));
   const escapes = inRoot && !containsPath(realpathSync(tree), realpathSync(dirs.root));
-  const own = tree === null || escapes ? [] : canonicalForms(tree);
+  const own = tree === null || escapes || tree === join(dirs.root, TOOL_TREE_DIR) ? [] : canonicalForms(tree);
   const inside = (dir: string) => readDenies.some((root) => dir !== root && covers(root, dir));
   const manifests = own.flatMap((path) => ancestorDirectories(path).filter(inside));
   return {
@@ -238,6 +249,8 @@ export function commandIsolationPolicy(
     environment: commandIsolationEnvironment(dirs),
   };
   if (base.mechanismId !== LINUX_BWRAP_ID) {
+    if (dirs.toolTree === join(dirs.root, TOOL_TREE_DIR))
+      shared.scratchRoots.push(...canonicalForms(dirs.root).map((root) => join(root, TOOL_TREE_DIR)));
     const { profile, readAllows } = darwinCommandProfile(base, shared.scratchRoots, shared.stagedRoots, dirs);
     return { ...shared, profile, readAllowRoots: readAllows, readDenies: [] };
   }
@@ -245,6 +258,7 @@ export function commandIsolationPolicy(
   return {
     ...shared,
     profile: null,
+    ...keyIfDefined("overlay", dirs.toolTree === null ? undefined : dirs.overlay),
     readAllowRoots: [
       ...new Set([...commandReadAllows(base, readDenies, dirs).roots, ...canonicalRoots([dirs.root])]),
     ].toSorted(),

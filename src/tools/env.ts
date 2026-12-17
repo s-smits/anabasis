@@ -337,6 +337,7 @@ class SandboxedEnv implements ExecutionEnv {
           if (line === null) throw new Error("The worker ended without a result");
           const frame = parseJsonAs<Frame<T>>(line);
           if (!("done" in frame)) throw new Error("The worker sent an unexpected frame");
+          if (this.sandbox.dirs.overlay !== undefined) await this.dropWorker();
           return frame.done;
         } catch (error) {
           await this.dropWorker();
@@ -387,7 +388,10 @@ class SandboxedEnv implements ExecutionEnv {
                 capturedJsonStringify({
                   args,
                   cwd: this.cwd,
-                  ...keyIfDefined("envScript", toolTreeEnv(this.sandbox.toolTree)),
+                  ...keyIfDefined(
+                    "envScript",
+                    toolTreeEnv(this.sandbox.toolTree, this.sandbox.dirs.overlay?.lower),
+                  ),
                 }),
               );
             },

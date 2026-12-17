@@ -92,7 +92,7 @@ describe("the Antigravity CLI backend", () => {
     expect(unauthAuth).toBeUndefined();
   });
 
-  it("runs unmodified stream-json seats with loopback MCP domain tools, toolTree wiring, metering, and .agents cleanup", async () => {
+  it.each([false, true])("shares one tool tree (overlay %s)", async (overlay) => {
     const workDir = mkdtempSync(join(root, "work-"));
     const toolTree = mkdtempSync(join(root, "tools-"));
     mkdirSync(join(toolTree, "bin"), { recursive: true });
@@ -295,7 +295,7 @@ writeFileSync(
       system: "Solve the task carefully.",
       opening: "First prompt",
       cwd: workDir,
-      toolTree,
+      toolTree: overlay ? { target: toolTree, lower: "frozen", upper: "private", work: "work" } : toolTree,
       toolCliStaging: staging,
       trace: { log: logPath, of: "solve" },
       turns,
@@ -341,8 +341,8 @@ writeFileSync(
     const args = Array.isArray(captured?.args) ? captured.args.filter(isString) : [];
     expect(args).toContain("--sandbox");
     expect(args).toContain("gemini-4-neon-xhigh");
-    expect(args).toContain("--add-dir");
-    expect(args).toContain(toolTree);
+    expect(args.includes("--add-dir")).toBe(!overlay);
+    expect(args.includes(toolTree)).toBe(!overlay);
     const settingsIdx = args.indexOf("--settings");
     const settings = asRecord(JSON.parse(args[settingsIdx + 1] ?? "{}"));
     const permissions = asRecord(settings?.permissions);
@@ -355,17 +355,25 @@ writeFileSync(
     const isolatedHome = asString(captured?.home) ?? "";
     expect(isolatedHome).toContain("ana-agy-home-");
     expect(existsSync(isolatedHome)).toBe(false);
-    expect(args).toContain(cli);
+    expect(args.includes(cli)).toBe(!overlay);
     expect(args).not.toContain(staging);
-    expect((asString(captured?.path) ?? "").split(":").slice(0, 2)).toEqual([cli, join(toolTree, "bin")]);
-    expect(captured?.viaCli).toBe('{"n": 42}');
+    if (overlay) {
+      expect(permissions?.deny).toContain("command(*)");
+      expect(permissions?.deny).toContain("read_file(*)");
+      expect(captured?.viaCli).toBeNull();
+    } else {
+      expect((asString(captured?.path) ?? "").split(":").slice(0, 2)).toEqual([cli, join(toolTree, "bin")]);
+      expect(captured?.viaCli).toBe('{"n": 42}');
+      expect(captured?.bashEnv).toBe(join(toolTree, "env.sh"));
+    }
     expect(captured?.agentMd).not.toContain("echo_args");
-    expect(captured?.bashEnv).toBe(join(toolTree, "env.sh"));
     expect(captured?.agentMd).toContain("Solve the task carefully.");
     expect(captured?.existingKept).toBe("http://127.0.0.1:9");
     expect(captured?.unauthStatus).toBe(401);
     expect(captured?.getStatus).toBe(405);
-    expect(captured?.listed).toEqual(["echo_args", "submit"]);
+    expect(captured?.listed).toEqual(
+      overlay ? ["read", "bash", "echo_args", "submit"] : ["echo_args", "submit"],
+    );
     expect(captured?.invalidError).toBe(true);
     const validResult = asRecord(captured?.validResult);
     expect(validResult?.isError).toBe(false);

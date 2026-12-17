@@ -43,6 +43,7 @@ import { Cancellation, waitableProviderReason } from "../kernel/solve.ts";
 import { asNumber, asRecord, asString, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
+import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
 import { hostScratch } from "../sandbox/policy.ts";
 import { releaseRoot } from "../sandbox/sandbox-root.ts";
 
@@ -65,7 +66,7 @@ export interface AgentSpec {
   readonly opening: string;
   readonly tools: readonly AgentTool[];
   readonly env?: ExecutionEnv;
-  readonly toolTree?: string | null | undefined;
+  readonly toolTree?: string | ToolOverlay | null | undefined;
   readonly toolCliStaging?: string | undefined;
   readonly trace?: { readonly log: string; readonly of: TraceRole; readonly as?: () => string };
   readonly before?: () => void | Promise<void>;

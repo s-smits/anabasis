@@ -27,6 +27,8 @@ Confined seats (Solver, Builder, Examiner) need host toolchains and optional pac
    - Both Darwin and Linux fail closed when an outer sandbox is detected (`surroundingSandbox`), refusing to nest or claim external isolation.
    - When `/etc/resolv.conf` resolves outside standard system roots (e.g. `/run` under `systemd-resolved`), only the resolved file is bound rather than its enclosing directory.
 
+   - The sandbox exposes a writable `.toolchain` only for the current attempt. The two calling conventions use one executable path. On Linux a Bubblewrap overlay uses a frozen lower tree and private upper and work directories outside the visible root. File workers close before another mount uses the same upper directory. On macOS `clonefile` shares APFS blocks until modified and requires a common volume. Neither failure path falls back to copying the tree or editing the source. Comparisons keep the digests they opened. Registered names and schemas remain fixed.
+
 4. **Stable policy hashing and network-reach pinning (`src/sandbox/base.ts`, `src/tools/command.ts`)**
    - `policyHash` includes `network` only when `false` so existing seat policy hashes remain stable.
    - `probeSandbox` uses POSIX `true` rather than `:` because special builtins abort POSIX shells such as `dash` when redirection fails.

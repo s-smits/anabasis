@@ -19,7 +19,7 @@ import { Type } from "typebox";
 import { openrouter } from "#src/agent/backends/models.ts";
 import { read } from "#src/kernel/log.ts";
 import { unanswered } from "#src/kernel/solve.ts";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -37,13 +37,15 @@ import {
   sandboxBase,
   type SolveClock,
   type SolveDirs,
+  solverSandbox,
 } from "#src/tools/command.ts";
 import { sandboxedEnv } from "#src/tools/env.ts";
 import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { beforeSubmitHook, harnessCapabilities } from "#src/harness/programs.ts";
 import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
-import { type Deadline, startDeadline, timed } from "#src/solver/run.ts";
+import { removeWhole } from "#src/sandbox/sandbox-root.ts";
+import { beforeSubmitRunner, type Deadline, startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { assertDisjointFromDenyRoots, assertExactHarnessEntries } from "./bundle.ts";
@@ -199,16 +201,28 @@ export function keyless(names: readonly string[]): Record<string, undefined> {
 }
 
 async function solve(ask: Asked) {
+  const root = mkdtempSync(join(tmpdir(), "ana-sb-"));
+  try {
+    return await rollout(ask, root);
+  } finally {
+    await removeWhole(root);
+  }
+}
+
+async function rollout(ask: Asked, root: string) {
   const cwd = runtimeProcess.cwd();
   const baseEnv = keyless(Object.keys(runtimeProcess.env));
   const clock: SolveClock = { started: null, seconds: ask.wallSeconds };
   try {
     assertExactHarnessEntries(ask.harness);
+    if (ask.sandbox) {
+      assertDisjointFromDenyRoots(realpathSync(cwd), [ask.harness], "workspace");
+      assertDisjointFromDenyRoots(realpathSync(ask.harness), [cwd], ask.harness);
+    }
     assertDisjointFromDenyRoots(realpathSync(ask.harness), ask.denyRoots, ask.harness);
   } catch (error) {
     return { ending: "broken-harness", reason: errorMessage(error) };
   }
-  const realHarness = realpathSync(ask.harness);
   const harness = await openHarness(ask.harness).catch((error: unknown) => errorMessage(error));
   if (isString(harness)) return { ending: "broken-harness", reason: harness };
   // The harness's programs first on PATH, as a campaign solve has them.
@@ -223,7 +237,7 @@ async function solve(ask: Asked) {
   const prompt = promptEnvelope({
     home: cwd,
     guide: harness.guide,
-    capabilities,
+    capabilities: ask.sandbox ? capabilities : { ...capabilities, editable: false },
     addendum: duty(ask, harness.guide),
     environment: sandboxEnvironment(
       ask.sandbox ? { sandboxed: true, limits: LIMITS, wallSeconds: ask.wallSeconds } : { sandboxed: false },
@@ -239,103 +253,61 @@ async function solve(ask: Asked) {
         }
       : throughProxy(route);
   const searchTools = tavilySearchTools(served.model.provider, ask.externalWebSearch, ask.denyDomains);
-  const sandboxPolicy = {
-    repoRoot: REPO_ROOT,
-    otherTrees: ask.denyRoots,
-    readAllowRoots: [realHarness],
+  const dirs: SolveDirs = {
+    root: join(root, "solve"),
+    home: cwd,
+    temp: join(root, "solve", "tmp"),
+    staged: join(root, "solve", "staged"),
+    host: join(root, "host"),
   };
-  const opaqueSandboxRoot = ask.sandbox || toolCli ? mkdtempSync(join(tmpdir(), "ana-sb-")) : null;
-  const cleanupSandbox = (): void => {
-    if (opaqueSandboxRoot !== null) rmSync(opaqueSandboxRoot, { recursive: true, force: true });
-  };
-  const sandboxDirs = (): SolveDirs => {
-    const sandboxRoot = opaqueSandboxRoot ?? join(ask.logs, "sandbox");
-    return {
-      root: sandboxRoot,
-      home: cwd,
-      temp: join(sandboxRoot, "tmp"),
-      staged: join(sandboxRoot, "staged"),
-      host: join(sandboxRoot, "host"),
-    };
-  };
-  if (!ask.sandbox && toolCli) path.unshift(installToolCli(sandboxDirs().staged, harness.tools));
+  const sandbox = ask.sandbox
+    ? solverSandbox({
+        base: await sandboxBase(dirs, { repoRoot: REPO_ROOT, otherTrees: ask.denyRoots }, "pi-solve"),
+        dirs,
+        toolTree: harness.toolTree,
+        limits: LIMITS,
+        clock,
+      })
+    : null;
+  if (sandbox === null && toolCli) path.unshift(installToolCli(dirs.staged, harness.tools));
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   if (ask.dryRun) {
-    try {
-      let found: string;
-      let network = true;
-      if (ask.sandbox) {
-        const dirs = sandboxDirs();
-        const base = await sandboxBase(dirs, sandboxPolicy, "pi-solve");
-        network = base.network;
-        found = await resolvedSandboxed(
-          { base, dirs, toolTree: harness.toolTree, limits: LIMITS, clock },
-          visiblePrograms,
-        );
-      } else {
-        found = resolved(prefix, visiblePrograms);
-      }
-      const tools = [
-        ...selected,
-        ...harness.tools.map((entry) => entry.name),
-        ...searchTools.map((entry) => entry.name),
-        "submit",
-      ];
-      const proxy =
-        "solver" in route
-          ? null
-          : await fetch(new URL("/health", route.baseUrl)).then(
-              async (response) => ({ status: response.status, body: await response.text() }),
-              (error: unknown) => ({ status: null, body: errorMessage(error) }),
-            );
-      return {
-        ending: "dry-run",
-        harness: harness.digest,
-        model: named,
-        effort: ask.effort,
-        sandboxed: ask.sandbox,
-        network,
-        tools,
-        prompt,
-        found,
-        proxy,
-      };
-    } finally {
-      cleanupSandbox();
-    }
+    const network = sandbox?.base.network ?? true;
+    const found =
+      sandbox === null
+        ? resolved(prefix, visiblePrograms)
+        : await resolvedSandboxed(sandbox, visiblePrograms, harness.toolTree);
+    const tools = [
+      ...selected,
+      ...harness.tools.map((entry) => entry.name),
+      ...searchTools.map((entry) => entry.name),
+      "submit",
+    ];
+    const proxy =
+      "solver" in route
+        ? null
+        : await fetch(new URL("/health", route.baseUrl)).then(
+            async (response) => ({ status: response.status, body: await response.text() }),
+            (error: unknown) => ({ status: null, body: errorMessage(error) }),
+          );
+    return {
+      ending: "dry-run",
+      harness: harness.digest,
+      model: named,
+      effort: ask.effort,
+      sandboxed: ask.sandbox,
+      network,
+      tools,
+      prompt,
+      found,
+      proxy,
+    };
   }
   let env: ExecutionEnv;
   let defined: AgentTool[];
-  if (ask.sandbox) {
-    const dirs = sandboxDirs();
-    let base: Awaited<ReturnType<typeof sandboxBase>>;
-    try {
-      base = await sandboxBase(dirs, sandboxPolicy, "pi-solve");
-    } catch (error) {
-      cleanupSandbox();
-      throw error;
-    }
-    const sandbox: CommandSandbox = { base, dirs, toolTree: harness.toolTree, limits: LIMITS, clock };
+  if (sandbox !== null) {
     env = sandboxedEnv(sandbox);
-    const runHook =
-      hookPath === null
-        ? undefined
-        : async (context: Context): Promise<string | null> => {
-            let out = "";
-            try {
-              const { exitCode } = await runSandboxed(sandbox, shellQuote(hookPath), {
-                timeout: BEFORE_SUBMIT.seconds,
-                signal: context.abortSignal,
-                onData: (chunk) => {
-                  if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk.toString("utf8");
-                },
-              });
-              return exitCode === null ? null : BEFORE_SUBMIT.format(exitCode, out);
-            } catch (error) {
-              if (context.abortSignal?.aborted === true) throw error;
-              return null;
-            }
-          };
+    const runHook = beforeSubmitRunner(hookPath !== null, sandbox);
     defined = [...codingTools(sandbox, selected, harness.tools), ...searchTools, submitTool(said, runHook)];
   } else {
     const directEnv = new NodeExecutionEnv({
@@ -439,8 +411,8 @@ async function solve(ask: Asked) {
       opening: ask.instruction,
       tools,
       env,
-      toolTree: harness.toolTree,
-      toolCliStaging: toolCli ? sandboxDirs().staged : undefined,
+      toolTree: sandbox?.dirs.overlay ?? sandbox?.toolTree ?? harness.toolTree,
+      toolCliStaging: toolCli ? dirs.staged : undefined,
       trace: { log, of: "solve" },
       turns,
       most: ask.modelTurns,
@@ -469,7 +441,6 @@ async function solve(ask: Asked) {
   } finally {
     deadline.stop();
     await env.cleanup?.(BACKGROUND_CONTEXT).catch(() => undefined);
-    cleanupSandbox();
   }
   const trajectory = trajectoryOf(read(log), "solve", "pi-solve", {
     name: "anabasis",
@@ -510,7 +481,11 @@ function resolved(prefix: string | undefined, programs: readonly string[]): stri
   );
 }
 
-async function resolvedSandboxed(sandbox: CommandSandbox, programs: readonly string[]): Promise<string> {
+async function resolvedSandboxed(
+  sandbox: CommandSandbox,
+  programs: readonly string[],
+  source: string | null,
+): Promise<string> {
   if (programs.length === 0) return "";
   let out = "";
   const { exitCode } = await runSandboxed(sandbox, probePrograms(programs).join("; "), {
@@ -520,7 +495,12 @@ async function resolvedSandboxed(sandbox: CommandSandbox, programs: readonly str
     },
   });
   if (exitCode !== 0) throw new Error(`pi-solve --sandbox dry-run probe exited ${String(exitCode)}`);
-  return out;
+  const tree = sandbox.toolTree;
+  if (source === null || tree === null) return out;
+  return out
+    .split("\n")
+    .map((line) => (line.startsWith(`${tree}/`) ? source + line.slice(tree.length) : line))
+    .join("\n");
 }
 
 function endingOf(run: {

@@ -93,7 +93,7 @@ function classifyBwrapRefusal(stderr: string, bwrapPath?: string): string {
     const probe = bwrapPath === undefined ? null : runBwrap(bwrapPath, ["--version"]);
     const version = probe?.ok === true ? (/bubblewrap\s+(\S+)/u.exec(probe.stdout)?.[1] ?? null) : null;
     const installed = version === null ? "" : ` (installed bubblewrap ${version})`;
-    return `this bubblewrap does not support ${unknown[1]}${installed} — the OS isolation needs bubblewrap 0.8.0 or newer; upgrade the bubblewrap package`;
+    return `this bubblewrap does not support ${unknown[1]}${installed} — run sh tools/runtime/install-bubblewrap.sh for overlay support`;
   }
   if (USER_NAMESPACE_REFUSALS.some((signature) => stderr.includes(signature))) {
     return "bubblewrap could not create an unprivileged user namespace — the kernel may have user namespaces disabled";
@@ -112,7 +112,11 @@ function attestBwrap(bwrapPath: string): { mechanismDigest: string } | { refused
   const metadata = [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
   const remembered = ATTESTED_BWRAP.get(bwrapPath);
   if (remembered?.metadata === metadata) return { mechanismDigest: remembered.mechanismDigest };
-  const canary = runBwrap(bwrapPath, [...bwrapOpenReadArgs({ network: false }), "/bin/true"], {});
+  const canary = runBwrap(
+    bwrapPath,
+    [...bwrapOpenReadArgs({ network: false }), "--overlay-src", "/usr", "--tmp-overlay", "/usr", "/bin/true"],
+    {},
+  );
   if (!canary.ok) return { refused: classifyBwrapRefusal(canary.error, bwrapPath) };
   const mechanismDigest = sha256OfFile(bwrapPath);
   ATTESTED_BWRAP.set(bwrapPath, { metadata, mechanismDigest });
@@ -134,9 +138,7 @@ export function linuxBwrapSupport(runtime: LinuxBwrapRuntime = {}): SandboxSuppo
   }
   const bwrapPath = resolveBwrap(runtime);
   if (bwrapPath === null) {
-    return unavailable(
-      "bubblewrap (bwrap) is not installed — install it with the OS package manager (apt-get install bubblewrap)",
-    );
+    return unavailable("bubblewrap (bwrap) is not installed — run sh tools/runtime/install-bubblewrap.sh");
   }
   try {
     const attested = attestBwrap(bwrapPath);
@@ -187,6 +189,13 @@ function bwrapOpenReadArgs(options: { network: boolean }): string[] {
   ];
 }
 
+export interface ToolOverlay {
+  readonly lower: string;
+  readonly upper: string;
+  readonly work: string;
+  readonly target: string;
+}
+
 export function bwrapCommandArgs(options: {
   readonly network: boolean;
   readonly readDenies: readonly string[];
@@ -194,8 +203,10 @@ export function bwrapCommandArgs(options: {
   readonly scratchRoots: readonly string[];
   readonly stagedRoots: readonly string[];
   readonly remounts: readonly string[];
+  readonly overlay?: ToolOverlay;
   readonly environment: OptionalEnvValues;
 }): string[] {
+  const { overlay } = options;
   return [
     ...bwrapOpenReadArgs({ network: options.network }),
     ...bwrapTmpfsDenies(options.readDenies),
@@ -204,6 +215,9 @@ export function bwrapCommandArgs(options: {
     ...bwrapBinds("--bind", options.scratchRoots),
     ...bwrapBinds("--ro-bind", options.stagedRoots),
     ...options.remounts.flatMap((path) => (existsSync(path) ? ["--remount-ro", path] : [])),
+    ...(overlay === undefined
+      ? []
+      : ["--overlay-src", overlay.lower, "--overlay", overlay.upper, overlay.work, overlay.target]),
     ...bwrapEnvironmentArgs(options.environment),
   ];
 }

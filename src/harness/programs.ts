@@ -48,6 +48,7 @@ interface HarnessDoc {
 
 export interface HarnessCapabilities {
   readonly toolCli?: boolean;
+  readonly editable?: boolean;
   readonly programs: readonly string[];
   readonly libraries: readonly string[];
   readonly envScript: boolean;
@@ -216,9 +217,13 @@ export function harnessCapabilities(
     return { programs: [], libraries: [], envScript: false, docs: [], hook: false };
   }
   const bash = presets.includes("bash");
+  const programs = bash ? installedPrograms(toolTree) : [];
   return {
+    editable:
+      (bash || presets.includes("edit") || presets.includes("write")) &&
+      (tools.length > 0 || programs.length > 0),
     toolCli: bash && tools.length > 0,
-    programs: bash ? installedPrograms(toolTree) : [],
+    programs,
     libraries: tools.length === 0 ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),

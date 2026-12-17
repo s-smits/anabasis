@@ -77,6 +77,14 @@ export function withFileLock<T>(lockPath: string, fn: () => T): T {
   }
 }
 
+export function cloneDirectory(source: string, destination: string): void {
+  const { clonefile } = dlopen("/usr/lib/libSystem.B.dylib", {
+    clonefile: { args: [FFIType.cstring, FFIType.cstring, FFIType.u32], returns: FFIType.i32 },
+  }).symbols;
+  if (clonefile(Buffer.from(`${source}\0`), Buffer.from(`${destination}\0`), 0) !== 0)
+    throw new Error("Cannot clone the toolchain. The harness and solve must share an APFS volume.");
+}
+
 export function cloneFile(source: string, destination: string): void {
   copyFileSync(source, destination, constants.COPYFILE_FICLONE);
 }

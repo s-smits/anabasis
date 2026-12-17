@@ -118,6 +118,11 @@ function groupedLibraries(paths: readonly string[]): string[] {
 function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined): string | null {
   if (capabilities === undefined) return null;
   const groups = [
+    ...(capabilities.editable === true
+      ? [
+          "You may edit tools under `$ANA_TOOLCHAIN` for this task. Calls use your edits immediately. Registered names and parameters stay fixed.",
+        ]
+      : []),
     ...(capabilities.toolCli === true
       ? [
           "Call tools directly or from Bash with `ana-tool NAME --field value` (`ana-tool NAME --help` for flags).",

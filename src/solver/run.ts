@@ -29,7 +29,14 @@ import { BEFORE_SUBMIT, type Desk, openDesk, type PublicResource, submitTool } f
 import { codingTools, selectedCodingTools } from "../tools/coding.ts";
 import { tavilySearchTools } from "../tools/web-search.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-import { networkReach, runSandboxed, sandboxBase, solveDirs, usedSeconds } from "../tools/command.ts";
+import {
+  networkReach,
+  runSandboxed,
+  sandboxBase,
+  solveDirs,
+  solverSandbox,
+  usedSeconds,
+} from "../tools/command.ts";
 import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
@@ -288,7 +295,7 @@ async function executeSolve(
     const harness = await openHarness(request.harness).catch(brokenHarness);
     digest = harness.digest;
     const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
-    const commandSandbox: CommandSandbox = { base, dirs, toolTree: harness.toolTree, limits, clock };
+    const commandSandbox = solverSandbox({ base, dirs, toolTree: harness.toolTree, limits, clock });
     const defined = await Promise.resolve()
       .then(() => solverTools(request, harness, commandSandbox, desk, searchTools))
       .catch(brokenHarness);
@@ -324,7 +331,7 @@ async function executeSolve(
       opening: firstTurn(request.task, request.resources, isWorkspaceContract(request.contract)),
       tools,
       env,
-      toolTree: harness.toolTree,
+      toolTree: commandSandbox.dirs.overlay ?? commandSandbox.toolTree,
       toolCliStaging: capabilities.toolCli === true ? dirs.staged : undefined,
       trace: { log: request.log, of: "solve" },
       turns,
@@ -437,11 +444,12 @@ export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): Agen
   };
 }
 
-function beforeSubmitRunner(
-  hookPath: string | null,
+export function beforeSubmitRunner(
+  installed: boolean,
   sandbox: CommandSandbox,
 ): ((context: Context) => Promise<string | null>) | undefined {
-  if (hookPath === null) return undefined;
+  if (!installed || sandbox.toolTree === null) return undefined;
+  const hookPath = join(sandbox.toolTree, "hooks/before_submit");
   return async (context) => {
     let out = "";
     try {
@@ -471,7 +479,7 @@ function solverTools(
   desk: Desk,
   searchTools: readonly AgentTool[],
 ): AgentTool[] {
-  const hook = beforeSubmitRunner(beforeSubmitHook(harness.toolTree), sandbox);
+  const hook = beforeSubmitRunner(beforeSubmitHook(harness.toolTree) !== null, sandbox);
   const digests = seededDigests(
     request.task.publicInput,
     request.resources,

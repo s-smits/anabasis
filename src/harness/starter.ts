@@ -85,7 +85,7 @@ Make the common case one call. If two tools answer the same question, combine th
 
 Work from \`harness/\`. Each entry in \`agent/tools-spec.json\` names an executable at \`.toolchain/bin/<name>\`. It receives one JSON argument in the solver's workspace under shell limits.
 
-Related tools can share one launcher. For example, put the executable in \`.toolchain/lib/dispatch\` and link each tool name to it, e.g. \`ln -s ../lib/dispatch .toolchain/bin/score-plan\`. Dispatch on the invoked filename (\`Path(sys.argv[0]).name\` in Python) before resolving links. Keep build scripts outside \`bin/\`.
+When you register tools, the solver sees their interfaces instead of a separate list of programs and libraries. Related tools can share one launcher. For example, put the executable in \`.toolchain/lib/dispatch\` and link each tool name to it, e.g. \`ln -s ../lib/dispatch .toolchain/bin/score-plan\`. Dispatch on the invoked filename (\`Path(sys.argv[0]).name\` in Python) before resolving links. Keep build scripts outside \`bin/\`.
 
 Derive the manifest from the implementation’s schema or argument parser. Describe when to use each tool, what it returns and any units or defaults. The example emits its definition with \`--spec\`.
 

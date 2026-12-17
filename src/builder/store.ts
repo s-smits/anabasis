@@ -648,7 +648,7 @@ async function checkBinSmoke(
     const chunks: Buffer[] = [];
     try {
       const program = shellQuote(join(home, HOME_TOOL_TREE, target.label));
-      const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && (cd "$w" && env -u PYTHONPATH UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${program} ${target.arg}) </dev/null >/dev/null`;
+      const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env -u PYTHONPATH UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${program} ${target.arg}) </dev/null >/dev/null`;
       const { exitCode } = await runSandboxed(sandbox, cmd, {
         onData: (data) => {
           chunks.push(data);

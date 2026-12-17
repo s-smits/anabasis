@@ -508,7 +508,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
       ),
       fauxAssistantMessage(
         fauxToolCall("bash", {
-          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 false --files 'one two' '$(echo three)' --rate 1.5 --input-csv sheet --group-id row --sql query`,
+          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 false --files 'one two' '$(echo three)' --rate 5 --input-csv sheet --group-id row --sql query`,
         }),
         toolUse,
       ),
@@ -556,7 +556,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     expect(invalid.match(/expected a finite number/gu)).toHaveLength(4);
     expect(invalid).not.toContain("Traceback");
     expect(calls[1]?.data.text).toContain(
-      'echo_args {"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 1.5, "inputCSV": "sheet", "groupID": "row", "SQL": "query"}',
+      'echo_args {"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 5, "inputCSV": "sheet", "groupID": "row", "SQL": "query"}',
     );
   });
 

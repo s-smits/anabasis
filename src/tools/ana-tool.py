@@ -11,7 +11,7 @@ def number(value):
     parsed = float(value)
     if not math.isfinite(parsed):
         raise argparse.ArgumentTypeError("expected a finite number")
-    return parsed
+    return int(parsed) if parsed.is_integer() and abs(parsed) < 1e21 else parsed
 
 
 def boolean(value):

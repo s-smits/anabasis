@@ -2454,6 +2454,19 @@ describe("dual-family release proof advisory", () => {
         expect(res.verified.length).toBeGreaterThanOrEqual(1);
         expect(res.notes.join("\n")).toMatch(pattern);
       }
+      for (const seat of ["solver", "builder", "examiner", "reviewer"] as const) {
+        const bad = writeProofRun(join(root, `missing-${seat}`), { family: "claude" });
+        const logPath = join(bad, "log.jsonl");
+        const lines = readFileSync(logPath, "utf8").trim().split("\n");
+        const opened = asRecord(JSON.parse(lines[0] ?? "{}"));
+        const data = asRecord(opened?.data);
+        const holder = seat === "solver" ? data : asRecord(data?.seats);
+        if (holder !== null) Reflect.deleteProperty(holder, seat);
+        writeFileSync(logPath, `${[JSON.stringify(opened), ...lines.slice(1)].join("\n")}\n`);
+        const res = checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [bad, codexOne] });
+        expect(res.met).toBe(false);
+        expect(res.notes.join("\n")).toContain("missing seat record(s) in campaign.opened");
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -672,7 +672,7 @@ export function inspectRunIntegrity(path: string, headSha: string) {
   if (firstMeasured !== undefined && (firstAt === null || (runReceipts[0]?.at ?? Infinity) > firstAt))
     return fail(`launch-run-1.json post-dates or cannot verify the first measured event in ${LOG_FILE}`);
   const opening = openingOf(events);
-  if (!opening?.solver) return fail("missing campaign.opened solver record");
+  if (opening === null) return fail("missing campaign.opened record");
   const seated = seatPolicyFault(path, events, opening);
   if ("reason" in seated) return seated;
   const checkerFault = checkerProofFault(path, events);
@@ -711,7 +711,7 @@ function summarizeProof(
     const cur = current.get(one.session);
     if (!one.confirmed || one.after !== "gain" || !validPromotions.has(one.promotedAt) || cur === undefined)
       return false;
-    if (cur.versions.length === 0 || !isSignificant(cur.margins, cur.level, cur.test)) return false;
+    if (!isSignificant(cur.margins, cur.level, cur.test)) return false;
     const postPromo = new Set(one.rows.filter((r) => r.cohort === "post-promotion").map((r) => r.task));
     const curAfter = cur.margins.filter((_, idx) => postPromo.has(cur.versions[idx] ?? ""));
     return postPromotionOutcome(curAfter, cur.level, cur.test) === "gain";

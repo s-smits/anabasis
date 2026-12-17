@@ -809,7 +809,6 @@ describe("a round", () => {
       "session b-1 was killed, so what it froze is not compared",
     );
     await expect(s.built()).rejects.toThrow("session b-1 was killed");
-    expect(spent(read(s.log), "b-1")).toContain("a round under a new session id starts again");
     expect(s.sessions()).toBe(1);
     expect(s.asked).toEqual([]);
     const failed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" });
@@ -1141,7 +1140,7 @@ describe("a round", () => {
       expect(stopRule(read(defect.log))).toMatchObject({ sinceStep: 0 });
 
       const earned = await ruledOn();
-      await earned.built("b-2");
+      await checkpoint(earned.compare("g-2"));
       append(earned.log, TASK_STATE, { version: "s4", state: "released" });
       expect(settleReading(earned.log, "b-1", labelled(asked.aside, "solver-fail"))).toMatchObject({
         scored: { wins: 4, losses: 0 },
@@ -1445,9 +1444,12 @@ describe("a round", () => {
   it("counts towards the stop only the comparisons that left room: three harnesses without a step stop at the improvement patience, and none counts where nobody answered or every answer was valid", async () => {
     {
       const half: Table = (_version, _side, nth) => (nth % 2 === 0 ? PASS : LATE);
-      const s = await setup([edit, finish, again, finish, third, finish], half);
+      const s = await setup([], half);
       for (const [index, id] of ["b-1", "b-2", "b-3"].entries()) {
-        const report = await s.built(id);
+        const candidate = await setup([[edit, again, third][index] ?? edit, finish], half);
+        const { kept } = await sessionOnce(candidate.request.session, candidate.request.builder);
+        if (kept === null) throw new Error("the candidate left no harness");
+        const report = await checkpoint(s.compare(id, { fresh: kept }));
         expect(report).toMatchObject({ scored: { wins: 0, losses: 0, ties: 4 }, reading: NO_STEP });
         expect(stopRule(read(s.log))).toEqual({ sinceStep: index + 1, stop: false });
         const three = {
@@ -1612,25 +1614,23 @@ describe("a standalone comparison", () => {
 describe("a session with no comparison after it", () => {
   const practise = call("practice", { tasks: ["t-p1"] });
 
-  it("runs twice, the second from what the first left, and one standalone comparison compares what they leave", async () => {
-    const s = await setup([edit, practise, finish, again, finish], step);
+  it("reopens the first checkpoint without a new conversation and compares it once", async () => {
+    const s = await setup([edit, practise, finish], step);
     const { session: build, builder } = s.request;
     const first = await sessionOnce(build, builder);
     const { kept } = first;
     if (kept === null) throw new Error("the first session left no harness");
-    const second = await sessionOnce({ ...build, id: "b-2", parent: kept.dir }, builder);
-    expect(second.kept?.digest).not.toBe(kept.digest);
-    expect(latestBuilt(read(s.log))).toBe(second.kept?.digest ?? "");
-    expect(s.of("build.finished").map(({ session: id, ended }) => [id, ended])).toEqual([
-      ["b-1", "finished"],
-      ["b-2", "finished"],
-    ]);
+    expect(await sessionOnce(build, builder)).toEqual(first);
+    expect(s.sessions()).toBe(1);
+    await expect(sessionOnce({ ...build, id: "b-2", parent: kept.dir }, builder)).rejects.toThrow(
+      "already opened its Builder conversation",
+    );
+    expect(latestBuilt(read(s.log))).toBe(kept.digest);
+    expect(s.of("build.started")).toHaveLength(1);
     expect(s.of(COMPARISON_STARTED)).toEqual([]);
     expect(s.asked).toEqual([{ version: "p1", side: "fresh" }]);
-    expect(await sessionOnce({ ...build, id: "b-2", parent: kept.dir }, builder)).toEqual(second);
-    expect(s.sessions()).toBe(2);
-    const report = await checkpoint(s.compare("g-1", { fresh: second.kept ?? s.starter }));
-    expect(report).toMatchObject({ reading: "step", fresh: second.kept?.digest, old: s.old });
+    const report = await checkpoint(s.compare("g-1", { fresh: kept }));
+    expect(report).toMatchObject({ reading: "step", fresh: kept.digest, old: s.old });
     expect(s.of(COMPARISON_STARTED)).toHaveLength(1);
     expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0, stop: false });
   });

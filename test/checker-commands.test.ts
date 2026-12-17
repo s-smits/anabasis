@@ -187,7 +187,7 @@ suite("acceptance and freezing over a drafted exam", () => {
 });
 
 suite("rehearsal over a drafted exam", () => {
-  it.concurrent("rehearses two sessions and then one checkpoint over a seed", async () => {
+  it.concurrent("refuses a second Builder and reads the first checkpoint over a seed", async () => {
     const seeded = folder(SEED);
     const taken = await command("tools/campaign/prepare.ts", { name: SOURCE, practice: "1" });
     expect(taken.code).toBe(0);
@@ -218,13 +218,13 @@ suite("rehearsal over a drafted exam", () => {
     expect(lines()).toBe(before);
     expect(of("campaign.setting")).toEqual([]);
 
-    for (const session of ["b-1", "b-2"]) {
-      expect((await rehearse("--no-comparison", "--session", session)).code).toBe(0);
-    }
-    const [one, two] = of("build.finished");
-    expect(of("build.started")).toMatchObject([{ session: "b-1" }, { session: "b-2", parent: one?.harness }]);
-    expect([one?.changed, two?.changed]).toEqual([true, true]);
-    expect(two?.harness).not.toBe(one?.harness);
+    expect((await rehearse("--no-comparison", "--session", "b-1")).code).toBe(0);
+    const refused = await rehearse("--no-comparison", "--session", "b-2");
+    expect(refused.code).not.toBe(0);
+    expect(refused.said).toContain("already opened its Builder conversation");
+    const [one] = of("build.finished");
+    expect(one?.changed).toBe(true);
+    expect(of("build.started")).toHaveLength(1);
     expect(of("comparison.started")).toEqual([]);
     expect(of("solve.started")).toEqual([]);
     expect(of("campaign.setting")).toHaveLength(1);
@@ -232,18 +232,18 @@ suite("rehearsal over a drafted exam", () => {
     const compared = await rehearse("--id", "g-1", "--new", "latest");
     expect(compared.code).toBe(0);
     expect(of("comparison.reported")).toMatchObject([
-      { session: "g-1", fresh: two?.harness, reading: "no-step", scored: { wins: 1, losses: 0, ties: 0 } },
+      { session: "g-1", fresh: one?.harness, reading: "no-step", scored: { wins: 1, losses: 0, ties: 0 } },
     ]);
-    const again = await rehearse("--no-comparison", "--session", "b-2");
+    const again = await rehearse("--no-comparison", "--session", "b-1");
     expect(again.code).toBe(0);
-    expect(again.said).toContain("b-2");
-    expect(again.said).toContain(isString(two?.harness) ? two.harness : "missing harness");
-    expect(of("build.started")).toHaveLength(2);
+    expect(again.said).toContain("b-1");
+    expect(again.said).toContain(isString(one?.harness) ? one.harness : "missing harness");
+    expect(of("build.started")).toHaveLength(1);
 
     const viewed = (await cli("view", SEED, "--level", "0.02")).said;
     expect(
       viewed.split("\n").filter((line) => line.includes("Builder session (finished): from")),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(viewed).toMatch(/1 task.*2 rollouts per arm.*0\.02.*1 won.*0 lost.*0 tied.*no-step/u);
     expect(viewed).not.toContain("  a round");
     expect((await cli("view", SEED, "--cap", "100")).said).toContain("Unknown option '--cap'");
@@ -258,6 +258,8 @@ suite("rehearsal over a drafted exam", () => {
     expect((await rehearse(...terms, "--dry-run")).said).toContain(`next · ${tabled}`);
     const rehearsed = await rehearse(...terms);
     expect(rehearsed.code).toBe(0);
-    expect(rehearsed.said).toMatch(/next · campaign ends \(no-room\)[^\n]*\nthe rehearsal went as scripted/u);
+    expect(rehearsed.said).toContain("the rehearsal went as scripted");
+    expect(of("build.started")).toHaveLength(1);
+    expect(of("campaign.ended").at(-1)).toMatchObject({ ending: "finished" });
   });
 });

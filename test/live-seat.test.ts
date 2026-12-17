@@ -401,37 +401,37 @@ describe("live-seat draft visibility", () => {
       }),
     ];
     writeFileSync(
-      join(camp, CLAUDE_SESSIONS_DIR, "b-1.jsonl"),
+      join(camp, CLAUDE_SESSIONS_DIR, "x-1.jsonl"),
       `${[
         row("user", "u0", { message: { role: "user", content: "Open." } }),
         ...turn(1, "Checking harness before practice", "check_harness"),
         ...turn(2, "Running shell check", "bash"),
-        row("system", "cb-1", { subtype: "compact_boundary" }),
+        row("system", "cx-1", { subtype: "compact_boundary" }),
         ...turn(3, "Ready to compare now", "compare"),
       ].join("\n")}\n`,
     );
     const events: LogEvent[] = [
-      { at: "2026-12-08T00:00:00Z", kind: "build.started", data: { session: "b-1", parent: "aaaa11112222" } },
+      { at: "2026-12-08T00:00:00Z", kind: "exam.started", data: { session: "x-1", parent: "aaaa11112222" } },
       {
         at: "2026-12-08T00:01:00Z",
-        kind: "build.turn",
-        data: { session: "b-1", turn: 1, usage: { cost: { total: 0.1 } } },
+        kind: "exam.turn",
+        data: { session: "x-1", turn: 1, usage: { cost: { total: 0.1 } } },
       },
       {
         at: "2026-12-08T00:01:05Z",
-        kind: "build.call",
-        data: { session: "b-1", turn: 1, tool: "check_harness", isError: false, text: "ok", ms: 200 },
+        kind: "exam.call",
+        data: { session: "x-1", turn: 1, tool: "check_harness", isError: false, text: "ok", ms: 200 },
       },
       {
         at: "2026-12-08T00:02:00Z",
-        kind: "build.turn",
-        data: { session: "b-1", turn: 2, usage: { cost: { total: 0.2 } } },
+        kind: "exam.turn",
+        data: { session: "x-1", turn: 2, usage: { cost: { total: 0.2 } } },
       },
       {
         at: "2026-12-08T00:02:45Z",
-        kind: "build.call",
+        kind: "exam.call",
         data: {
-          session: "b-1",
+          session: "x-1",
           turn: 2,
           tool: "bash",
           isError: true,
@@ -441,27 +441,30 @@ describe("live-seat draft visibility", () => {
       },
       {
         at: "2026-12-08T00:03:00Z",
-        kind: "build.checkpoint",
-        data: { session: "b-1", harness: "bbbb33334444" },
+        kind: "campaign.move",
+        data: { session: "x-1", harness: "bbbb33334444" },
       },
       {
         at: "2026-12-08T00:04:00Z",
-        kind: "build.turn",
-        data: { session: "b-1", turn: 3, usage: { cost: { total: 0.15 } } },
+        kind: "exam.turn",
+        data: { session: "x-1", turn: 3, usage: { cost: { total: 0.15 } } },
       },
       {
         at: "2026-12-08T00:05:00Z",
-        kind: "build.call",
-        data: { session: "b-1", turn: 3, tool: "compare", isError: false, text: "no-step", ms: 600_000 },
+        kind: "exam.call",
+        data: { session: "x-1", turn: 3, tool: "compare", isError: false, text: "no-step", ms: 600_000 },
       },
-      { at: "2026-12-08T00:06:00Z", kind: "build.finished", data: { session: "b-1", ended: "finished" } },
+      { at: "2026-12-08T00:06:00Z", kind: "exam.finished", data: { session: "x-1", ended: "finished" } },
     ];
-    const catalog = forkCatalog(camp, events, "build");
+    const builder: LogEvent[] = [{ at: "", kind: "build.started", data: { session: "b-1" } }];
+    expect(forkCatalog(camp, builder).boundarySessions).toEqual([]);
+    expect(() => resolveCutEvent(camp, builder, "b-1", 1)).toThrow("was not found");
+    const catalog = forkCatalog(camp, events);
     expect(catalog.sessions).toEqual([
       {
-        seat: "build",
-        session: "b-1",
-        root: "b-1",
+        seat: "exam",
+        session: "x-1",
+        root: "x-1",
         turns: 3,
         forkable: 3,
         errors: 1,
@@ -470,27 +473,27 @@ describe("live-seat draft visibility", () => {
         preCompactionUnlockable: 2,
       },
     ]);
-    const cut = resolveCutEvent(camp, events, "b-1", 2);
+    const cut = resolveCutEvent(camp, events, "x-1", 2);
     expect(cut).toMatchObject({
-      seat: "build",
+      seat: "exam",
       cutEvents: 6,
       preCompaction: true,
     });
-    expect(resolveCutEvent(camp, events, "b-1", 3).cutEvents).toBe(8);
+    expect(resolveCutEvent(camp, events, "x-1", 3).cutEvents).toBe(8);
 
-    const beforeTrace = traceReadingOf(camp, events, 0, "b-1");
+    const beforeTrace = traceReadingOf(camp, events, 0, "x-1");
     expect(beforeTrace.totalErrors).toBe(1);
     expect(beforeTrace.slowCalls).toHaveLength(1);
     expect(beforeTrace.slowCalls[0]?.tool).toBe("bash");
     expect(beforeTrace.billed).toBeCloseTo(0.45, 6);
     expect(beforeTrace.rows[0]?.thinking).toContain("Checking harness");
-    const midSession = traceReadingOf(camp, events, 3, "b-1");
+    const midSession = traceReadingOf(camp, events, 3, "x-1");
     expect(midSession.rows[0]?.thinking).toContain("Running shell check");
     expect(midSession.rows[1]?.thinking).toContain("Ready to compare now");
     const afterEvents: LogEvent[] = events.map((e, i) =>
       i === 4 ? { ...e, data: { ...e.data, tool: "read_trace", isError: false, ms: 120 } } : e,
     );
-    const diff = formatTraceDiff("before", beforeTrace, "after", traceReadingOf(camp, afterEvents, 0, "b-1"));
+    const diff = formatTraceDiff("before", beforeTrace, "after", traceReadingOf(camp, afterEvents, 0, "x-1"));
     expect(diff.join("\n")).toContain("first divergence: post-cut turn +2");
   });
 

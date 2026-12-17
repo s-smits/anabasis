@@ -213,6 +213,34 @@ describe("a keeper's looks, scripted", () => {
     return { state, look };
   }
 
+  it("waits in place once the Builder starts and never replaces an interrupted conversation", async () => {
+    const started = event("build.started", { session: "b-1" });
+    for (const otherKeeper of [false, true]) {
+      const { state, look } = scripted();
+      state.otherKeeper = otherKeeper;
+      state.events = [started, waited(40)];
+      expect(await look(NOW)).toBe(false);
+      state.open = false;
+      expect(await look(NOW)).toBe(true);
+      state.events.push(
+        event("build.finished", { session: "b-1", ended: "crashed" }),
+        event(ENDED, { ending: "environment" }),
+      );
+      expect(await look(NOW)).toBe(true);
+      expect(state.acted).toEqual([]);
+      expect(state.asked).toBe(0);
+    }
+    const { state } = scripted();
+    state.events = [started, waited(40)];
+    const look = keeperOf("sample", async () => state.pool, WAIT_MS, {
+      ...baseHands(state),
+      launched: () => 1,
+    });
+    expect(await look(NOW)).toBe(false);
+    expect(state.acted).toEqual([]);
+    expect(state.asked).toBe(0);
+  });
+
   it("revalidates the turn before stopping or restarting when the log changes mid-check", async () => {
     const pausedMidCheck = scripted();
     let injected = false;

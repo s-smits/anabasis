@@ -25,8 +25,8 @@ Harnesses contain a guide, a tool-selection manifest, and an optional `.toolchai
    - Tool trees larger than `LINKED_TREE_BYTES` (100 MiB) are deduplicated once under `trees/` and symlinked from `.toolchain` on handovers; unlinked trees from `check_harness` calls are cleaned up by `dropUnlinked`.
    - `layPractice` writes released task JSON files into a fresh sibling directory and atomically renames it into `practice/`, removing any prior directory or planted symlink without following it.
 
-4. **Non-blocking Builder finish and session recovery (`src/builder/session.ts`, `src/builder/tools.ts`, `src/builder/memory.ts`)**
+4. **Non-blocking Builder finish and saved notes (`src/builder/session.ts`, `src/builder/tools.ts`)**
    - Ending a Builder session always freezes whatever `harness/` holds (falling back to the last practised snapshot if the final edit does not open) rather than discarding the session. `finishNotice` warns once on broken, unpractised, or uncompared harnesses and lets a second `finish` proceed.
-   - `keepPractised` and `keepCutNotes` salvage the last practised harness snapshot and `MEMORY.md` of an interrupted Builder session so crashes do not force the next session to restart from scratch.
-   - Cross-session Builder memory (`builderMemoryBlock`) renders newest sessions first within `MEMORY_LIMIT` (10,000 characters, claude-mem's context output limit), placed at the top of the opening message ahead of host statements so older Builder notes never read as overriding current host rules. Single oversized notes retain two-thirds head and one-third tail because Builders vary on whether they prepend or append entries.
+   - `keepPractised` and `keepCutNotes` preserve the last practised harness and optional `MEMORY.md` for inspection after an interruption. The campaign has one Builder. Its opening never imports archived notes.
+   - Notes longer than 10,000 characters retain the beginning and end, with a count of the omitted characters.
    - `keepMemory` checks `lstatSync(...).isFile()` (never following symlinks) and swallows filesystem failures so note-saving never aborts a round.

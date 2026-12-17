@@ -9,13 +9,9 @@ controller change that drops the Builder conversation is a regression. `test/bui
 verifies this execution path without a live model; any empirical gain from continuity itself remains
 unclaimed.
 
-**Nothing blocks the Builder except the Examiner.** Calling `examine` returns immediately while the
-Examiner runs concurrently. A comparison runs alongside the conversation with its held-out task draw
-fixed at launch, so tasks admitted later enter the next comparison; individual solves wait in the
-queue whenever the remaining budget cannot reserve additional concurrent solves (`queued`,
-`tools/campaign/campaign-terms.ts`). Only ending the conversation or issuing a second `examine` call waits for an
-active Examiner. Running comparisons and promotions asynchronously eliminates the substantial idle
-waiting that occurred when those actions blocked the Builder conversation.
+The Builder calls `compare` from its workspace. The host can release practice, ask the Examiner for
+more tasks, or compare the frozen candidate. The same conversation receives the result and continues
+across promotions and starter checks. A comparison fixes its held-out draw at launch.
 
 **The Examiner conversation rests between requests.** Each `examine` call represents one request
 (`conversing`, `tools/campaign/campaign-actions.ts`). Once the request has supplied the needed tasks or
@@ -46,11 +42,14 @@ recommendation, and controller rationales never cross to any seat.
 (`build.checkpoint`) without ending the conversation. Session turn limits span the entire
 conversation, whereas the wall-clock deadline tracks only the Builder's active time and pauses while
 a campaign tool runs; otherwise a long comparison hitting the Builder deadline would be misreported
-as a host failure (`Bench.within`, `src/builder/tools.ts`). When a conversation terminates due to
-limits or a restart, a new conversation opens with the saved notes and results.
+as a host failure (`Bench.within`, `src/builder/tools.ts`). A recognised provider wait pauses the clock and resumes the same
+conversation without repeating the opening or the previous tool call.
 
-Because the Builder ends almost every turn with a tool call, messages injected between turns are
-never observed. Standing campaign facts are therefore included in every tool result so that context
-compaction requires no separate signal (`usedLine`, `continuation`, `read_opening`). Manual sessions
+**Compaction and recovery.** The backend compacts in place. The next tool result includes the
+opening record and current limits. The durable runtime uses `MemoryStorage`, so a process exit loses
+the live conversation. A relaunch can settle outstanding host work and recover saved notes and
+checkpoints. Once the log records `build.started`, no command can start a second Builder.
+
+Manual sessions
 (`tools/campaign/session.ts`, `round.ts`) omit the campaign tools and use separate prompt texts (`SAID`,
 `src/builder/prompt.ts`).

@@ -544,6 +544,60 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     expect(existsSync(join(workDir, ".agents"))).toBe(false);
   });
 
+  it.each([
+    { input: 0, most: 1, reply: true, waits: 1 },
+    { input: 0, most: 1, reply: false, waits: 1 },
+    { input: 1, most: 1, reply: false, waits: 0 },
+    { input: 1, most: 2, reply: true, waits: 1 },
+  ])("handles quota in the same CLI process with %j", async ({ input, most, reply, waits }) => {
+    const executable = makeFakeAgy(
+      "seat-wait",
+      `
+import { createInterface } from "node:readline";
+let seen = 0;
+for await (const line of createInterface({ input: process.stdin })) {
+  seen += 1;
+  if (seen === 2 && !${String(reply)}) process.exit(0);
+  const result = seen === 1
+    ? { status: "ERROR", error: "Quota limit exceeded (limit reached|9999999999)", usage: { input_tokens: ${String(input)} } }
+    : { status: "SUCCESS", response: String(seen) + ":" + JSON.parse(line).message.content };
+  console.log(JSON.stringify({ event: "result", result }));
+  if (seen === 2) break;
+}
+`,
+    );
+    const models = modelsFor({ executable });
+    const model = models.getModel("antigravity", "gemini-4-neon");
+    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
+    const turns: AssistantMessage[] = [];
+    let waited = 0;
+    const run = await runAgent({
+      id: "seat-wait",
+      models: () => models,
+      model,
+      effort: "medium",
+      system: "Build.",
+      opening: "Begin.",
+      cwd: mkdtempSync(join(root, "work-wait-")),
+      turns,
+      tools: [],
+      stops: [],
+      most,
+      waitForProvider: async () => ++waited === 1,
+    });
+    expect(waited).toBe(waits);
+    expect(turns.map((turn) => turn.usage.input)).toEqual([
+      ...(input > 0 ? [input] : []),
+      ...(reply ? [0] : []),
+    ]);
+    if (reply) {
+      expect(run.crash).toBeNull();
+      expect(turns.at(-1)?.content).toEqual([{ type: "text", text: "2:Continue." }]);
+    } else {
+      expect(run.crash).toContain(waits === 0 ? "Quota limit exceeded" : "before a result");
+    }
+  });
+
   it("stops cleanly and reaps the child process when aborted", async () => {
     const workDir = mkdtempSync(join(root, "work-abort-"));
     const pidFile = join(root, "child.pid");

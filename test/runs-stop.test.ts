@@ -1,10 +1,16 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
-import { keepCutNotes, sessionDirs } from "../src/builder/session.ts";
-import { builderMemoryBlock, MEMORY_FILE } from "../src/builder/memory.ts";
+import { keepCutNotes, MEMORY_FILE, sessionDirs } from "../src/builder/session.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { endedOf } from "../src/kernel/reports.ts";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { basename, dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
@@ -123,7 +129,7 @@ describe("a stop", () => {
         });
         expect(existsSync(cut.root)).toBe(false);
         keepCutNotes(path, "b-1");
-        expect(builderMemoryBlock(join(dirname(path), "memory"), ["b-1"])).toContain(name);
+        expect(readFileSync(join(dirname(path), "memory", "b-1", MEMORY_FILE), "utf8")).toContain(name);
       }
     } finally {
       for (const child of children) child.kill();

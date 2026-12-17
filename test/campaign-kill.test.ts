@@ -163,12 +163,14 @@ describe.concurrent("a campaign killed and run again", () => {
     expect([sets.held.length, sets.released.length]).toEqual([PACK_TASKS.length - 2, 2]);
   });
 
-  it("starts a new Builder conversation after one a kill cut, and compares and promotes what it leaves", async () => {
+  it("refuses to replace a killed Builder or compare its unfinished work", async () => {
     const cut = await killedAt({ kind: "build.started", count: 1 }, 3, false);
     expectContinued(cut);
     expect(cutSessions(cut.before).map(({ session }) => session)).toEqual(["b-1"]);
-    expect(readings(cut.after)).toEqual(["g-1 step"]);
-    expect(cut.after.filter(({ kind }) => kind === "harness.promoted")).toHaveLength(1);
+    expect(readings(cut.after)).toEqual([]);
+    expect(cut.after.findLast(({ kind }) => kind === "campaign.ended")?.data.ending).toBe("environment");
+    expect(cut.after.filter(({ kind }) => kind === "build.started")).toHaveLength(1);
+    expect(cut.after.filter(({ kind }) => kind === "harness.promoted")).toHaveLength(0);
   });
 
   it("goes on with a comparison a kill cut with solves in flight, under its id and its terms", async () => {

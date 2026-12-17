@@ -17,7 +17,6 @@ import {
   CHOSE,
   comparisonOf,
   examinerRun,
-  idleOf,
   LED,
   MOVED,
   opened,
@@ -214,22 +213,14 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     });
   });
 
-  it("formats open comparison duration from start or latest solve, Examiner progress, budget, and idle counts", () => {
+  it("formats open comparison duration from start or latest solve, Examiner progress and budget", () => {
     const turnWith = (events: readonly LogEvent[], plan: Plan = PLAN) => ({ events, plan });
-    const idleBuild = (session: string): LogEvent[] => [
-      ev(MOVED, { move: "build", session }),
-      ev("build.started", { session }),
-      ev("build.finished", { session, ended: "finished", changed: false }),
-    ];
-
     const openNoSolves = [
       ...manyHeld("t", 6),
       ev(MOVED, { move: "examine", session: "x-1" }),
       ev("exam.started", { session: "x-1" }),
       ...held("x-t0"),
       ev("comparison.started", { session: "g-1", old: STARTER, fresh: H1, starter: STARTER }),
-      ...idleBuild("b-1"),
-      ...idleBuild("b-2"),
     ];
     const withoutSolves = formatCampaignStatus(
       turnWith(openNoSolves, { ...PLAN, left: { dollars: 12.5, reserve: 3 } }),
@@ -246,20 +237,17 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     ).not.toContain("Campaign budget:");
     expect(withoutSolves).toContain("Comparison g-1 has run 0 minutes and billed 0.00 dollars.");
     expect(withoutSolves).toContain("Examiner session x-1 stopped with the run of the campaign");
-    expect(withoutSolves).toContain("The conversation before this one made no campaign move.");
 
     const openWithSolve = [
       ...openNoSolves,
       ev("solve.started", { solve: "s-1", comparison: "g-1", condition: "c" }, AT),
       ev("solve.finished", { solve: "s-1", ending: { outcome: "pass" } }, AT_LATER),
-      ...idleBuild("b-3"),
     ];
     const withSolve = formatCampaignStatus(turnWith(openWithSolve), "x-1", AT_LATER);
     expect(withSolve).toContain("Comparison g-1 has run 7 minutes and billed 0.00 dollars.");
     expect(withSolve).toContain(
       "Examiner session x-1 is writing beside this conversation, 7 minutes, and has had 1 task admitted so far.",
     );
-    expect(withSolve).toContain("The 2 conversations before this one made no campaign move.");
 
     const oneMinute = formatCampaignStatus(turnWith(openWithSolve), "x-1", AT_ONE);
     expect(oneMinute).toContain(
@@ -596,7 +584,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     expect(rates.candidate).toEqual({ calls: 10, errors: 3 });
   });
 
-  it("pins campaign-terms opened, idleOf, sharedOf, examinerRun, comparisonOf, and turnOf boundaries", () => {
+  it("pins campaign-terms opened, sharedOf, examinerRun, comparisonOf, and turnOf boundaries", () => {
     const dir = mkdtempSync(join(tmpdir(), "ana-terms-test-"));
     const vals = (extra: Record<string, string | boolean>) => ({
       loaded: false,
@@ -636,16 +624,6 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
       expect(() => opened(log, vals({ "external-web-search": false }), "scripted")).toThrow(
         "changing it mid-campaign breaks comparability",
       );
-      expect(
-        idleOf([
-          ev(MOVED, { move: "build", session: "b-0" }),
-          ev("build.finished", { session: "b-0", ended: "finished", changed: false }),
-          ev("campaign.ended", { ending: "operator", why: "pause" }),
-          ev(MOVED, { move: "build", session: "b-2" }),
-          ev("build.finished", { session: "b-2", ended: "finished", changed: false }),
-          ev(MOVED, { move: "examine", session: "x-cut" }),
-        ]),
-      ).toBe(1);
       const turn: Parameters<typeof sharedOf>[0] = {
         events: [
           ...manyHeld("t", 12),

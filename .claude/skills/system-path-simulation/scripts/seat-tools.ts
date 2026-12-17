@@ -427,7 +427,7 @@ async function composeBuilder(input: {
     led ??
     parseArgs({
       args: [...flags, "--name", name],
-      options: { ...roundMod.SESSION_OPTIONS, ...campMod.FORK_OPTIONS },
+      options: roundMod.SESSION_OPTIONS,
     }).values;
   const setting = campMod.settingAsked(parsed, campMod.recordedSetting(events));
   const campaign = await campMod.openCampaign({ ...campMod.packNamed(parsed), ...setting.named });
@@ -444,11 +444,6 @@ async function composeBuilder(input: {
   const model = campMod.modelNamed(
     asString(parsed.builder) ?? opening?.seats.builder?.model ?? "claude/claude-opus-5-5",
   );
-  const forked = campMod.seatFork(log, "build", model, {
-    "fork-from": parsed["fork-from"],
-    "at-turn": parsed["at-turn"],
-    nudge: parsed.nudge,
-  });
   const seconds = Number(parsed.minutes ?? roundMod.SESSION_OPTIONS.minutes.default) * 60;
   const packageOf = roundMod.packaged(campaign);
   const request: BuildRequest = {
@@ -482,7 +477,6 @@ async function composeBuilder(input: {
     practise: async () => {
       throw new Error("prompt composition never executes practise");
     },
-    resumeWith: forked?.resumeWith,
     ...(led !== null && opening !== null
       ? {
           campaign: actionsMod.campaignTools(

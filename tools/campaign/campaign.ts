@@ -130,7 +130,7 @@ export function modelNamed(name: string): Model<Api> {
 
 export function seatFork(
   log: string,
-  seat: "exam" | "draft" | "build",
+  seat: "exam" | "draft",
   model: Model<Api>,
   flags: {
     readonly "fork-from"?: string | undefined;

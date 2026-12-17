@@ -44,7 +44,6 @@ import {
   comparisonOf,
   examinerRun,
   headroomStatus,
-  idleOf,
   LED,
   moved,
   MOVED,
@@ -667,6 +666,8 @@ export function campaignTools(
           ? ((await startBackgroundExaminer(context, bench, undefined)) ?? "")
           : "",
       tools: [compare],
+      waitForProvider: (reason) =>
+        bench.within(() => waitOut(context.log, reason, context.seats.host?.sleep, new Date(), bench.kill)),
       hook: (omitBudget = false) => statusOf(context, bench, omitBudget),
       halts: () => {
         halted(context, bench);
@@ -776,7 +777,6 @@ export function formatCampaignStatus(
   const pool = poolOf(turn.events);
   const frontier = pool.frontier.length;
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
-  const idle = idleOf(turn.events) - 1;
   const starterNotice =
     writing === undefined && needsStarterCheck(turn.events)
       ? "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare)."
@@ -812,12 +812,5 @@ export function formatCampaignStatus(
       : `${plural(tallies.length, "comparison")} with a tally; the last:\n${tallies.at(-1) ?? ""}`,
     ...examinedLines(turn.events, writing, now),
     ...spentLines(turn),
-    ...(idle < 1
-      ? []
-      : [
-          idle === 1
-            ? "The conversation before this one made no campaign move."
-            : `The ${String(idle)} conversations before this one made no campaign move.`,
-        ]),
   ].join("\n");
 }

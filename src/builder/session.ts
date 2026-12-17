@@ -16,6 +16,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readFileSync,
   readlinkSync,
   renameSync,
   replaceFile,
@@ -53,7 +54,7 @@ import {
   seedSavedHarnesses,
   snapshot,
 } from "./store.ts";
-import { builderMemoryBlock, keepMemory } from "./memory.ts";
+import { retainTextHeadTail } from "../../vendor/claude-mem/text-truncation.ts";
 import {
   continuation,
   firstMessage,
@@ -118,7 +119,6 @@ export interface BuildRequest {
   readonly externalWebSearch?: boolean | undefined;
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
-  readonly resumeWith?: string | undefined;
   readonly practise: (
     task: PracticeTask,
     harness: string,
@@ -137,6 +137,7 @@ export interface BuildRequest {
     readonly halts?: () => void;
     readonly closing?: () => Promise<void>;
     readonly start?: () => Promise<string>;
+    readonly waitForProvider?: (reason: string) => Promise<boolean>;
     readonly unmeasured?: (digest: string) => Promise<string | null>;
   };
 }
@@ -184,9 +185,32 @@ export async function keepPractised(log: string, id: string, states: string): Pr
   append(log, "build.checkpoint", { session: id, harness });
 }
 
+export const MEMORY_FILE = "MEMORY.md";
+export const MEMORY_LIMIT = 10_000;
+
+function boundedNote(text: string): string {
+  if (text.length <= MEMORY_LIMIT) return text;
+  const room = MEMORY_LIMIT - 40;
+  const { head, tail } = retainTextHeadTail(text, (room * 2) / 3, room / 3);
+  return `${head}\n[${String(text.length - head.length - tail.length)} characters cut here]\n${tail}`;
+}
+
+export function keepMemory(home: string, root: string, id: string): void {
+  try {
+    const file = join(home, MEMORY_FILE);
+    const target = join(root, id);
+    if (existsSync(target) || lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true) return;
+    const text = readFileSync(file, "utf8").trim();
+    if (text === "") return;
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, MEMORY_FILE), `${boundedNote(text)}\n`);
+  } catch {
+    // Ignore note persistence failures so a round is never aborted over optional memory.
+  }
+}
+
 export function keepCutNotes(log: string, id: string): void {
-  const { home } = sessionDirs(log, id);
-  if (existsSync(home)) keepMemory(home, join(dirname(log), "memory"), id);
+  keepMemory(sessionDirs(log, id).home, join(dirname(log), "memory"), id);
 }
 
 function swapDirectory(target: string, next: string, old: string): void {
@@ -314,8 +338,8 @@ export async function session(
   const began = performance.now();
   const parent = await openHarness(request.parent);
   const before = read(log, TRACE_KINDS);
-  if (before.some(({ kind, data }) => kind === BUILD_STARTED && data.session === request.id)) {
-    throw new Error(`session ${request.id} is in the log already; a session's id names one session`);
+  if (before.some(({ kind }) => kind === BUILD_STARTED)) {
+    throw new Error("This campaign already opened its Builder conversation. The host cannot start another.");
   }
   const states = taskStates(before);
   const exam = request.tasks.find(({ version }) => states.get(version) !== "released");
@@ -370,7 +394,6 @@ export function openingFor(bench: Bench): string {
   const began = eventsOf(recorded, BUILD_STARTED).findLast(
     ({ event: { data } }) => data.session === request.id,
   )?.index;
-  const prior = began === undefined ? recorded : recorded.slice(0, began);
   const moved =
     began !== undefined && recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
       ? " The reference harness has changed since this conversation began."
@@ -406,18 +429,12 @@ export function openingFor(bench: Bench): string {
       solve: request.solve,
     },
     {
-      start: `${formatSessionStart(campaign, bench.parent, request.id)}${moved}`,
+      start: `${formatSessionStart(campaign, bench.parent)}${moved}`,
       fails: formatPracticeFailures(
         campaign.fails,
         new Map(bench.tasks.map(({ version, task }) => [version, task.taskId])),
       ),
       comparisons: formatComparisonHistory(campaign.steps, comparisonUsage),
-      memory: builderMemoryBlock(
-        request.memory,
-        eventsOf(prior, BUILD_STARTED).flatMap(({ event: { data } }) =>
-          isString(data.session) ? [data.session] : [],
-        ),
-      ),
     },
   );
 }
@@ -480,7 +497,7 @@ export async function building(request: BuildRequest) {
   );
   return {
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening: request.resumeWith ?? joinSections(first, campaign?.hook()),
+    opening: joinSections(first, campaign?.hook()),
     tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
     nudge: continuation(
       { turns: 0, seconds: 0, practiceLeft: request.limits.practiceSolves, practised: null },
@@ -558,13 +575,14 @@ async function converse(
     model,
     effort: request.effort,
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening: request.resumeWith ?? fullOpening,
+    opening: fullOpening,
     tools,
     ...keyIfDefined("env", env),
     toolTree: join(bench.home, HOME_TOOL_TREE),
     toolCliStaging: bench.staged,
     trace: { log, of: "build" },
     before: halted,
+    waitForProvider: campaign?.waitForProvider,
     turns,
     most: limits.turns,
     over: () => bench.note !== null || bench.fatal !== null,
@@ -660,7 +678,7 @@ export function spent(events: readonly LogEvent[], id: string): string | null {
     return `session ${id} started and never finished; a round does not run a second session under one id`;
   }
   return INTERRUPTED.has(ended)
-    ? `session ${id} ${ended === "killed" ? "was killed" : "crashed"}, so what it froze is not compared; a round under a new session id starts again`
+    ? `session ${id} ${ended === "killed" ? "was killed" : "crashed"}, so what it froze is not compared`
     : null;
 }
 

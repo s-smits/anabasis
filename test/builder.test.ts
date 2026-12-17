@@ -621,7 +621,7 @@ describe.concurrent("a Builder session", () => {
     expect(s.sent[0]).toContain(String.raw`{"role":"user","content":"Public rules of the domain:`);
     expect(s.sent[0]).not.toContain("Historical notes");
     expect(existsSync(join(s.home, "MEMORY.md"))).toBe(false);
-    expect(s.sent[0]).toContain("up to 10000 characters");
+    expect(s.sent[0]).not.toContain("MEMORY.md");
     expect(s.sent[0]).not.toContain("Comparisons so far");
     expect(readFileSync(join(s.home, "practice", "t-1.json"), "utf8")).toContain('"base": 7');
     expect(readFileSync(join(s.home, "resources.json"), "utf8")).toContain('"maxSpan": 12');
@@ -673,21 +673,11 @@ describe.concurrent("a Builder session", () => {
     ).toEqual({ solves: ["s-3"], passed: 0 });
   });
 
-  it("opens on the notes its last session left and each comparison's tally, and leaves notes of its own", async () => {
-    const s = await setup([
-      call(WRITE_FILE, {
-        path: "MEMORY.md",
-        content: "# Builder memory\n\nA table of factors did not help.\n",
-      }),
-      call(WRITE_FILE, { path: "scratch/gen.py", content: "print(6)\n" }),
-      finish,
-    ]);
+  it("previews comparison tallies without importing old notes or starting a second Builder", async () => {
+    const s = await setup([finish]);
     const kept = join(s.request.memory, "b-0");
     mkdirSync(kept, { recursive: true });
-    writeFileSync(
-      join(kept, "MEMORY.md"),
-      "<!-- carried forward from b-0, an earlier session of this campaign. Correct what no longer holds. -->\n\n# Builder memory\n\nThe base is always odd.\n",
-    );
+    writeFileSync(join(kept, "MEMORY.md"), "The base is always odd.");
     append(s.request.log, "build.started", { session: "b-0", parent: s.digest, tasks: [] });
     append(s.request.log, "build.finished", {
       session: "b-0",
@@ -703,26 +693,14 @@ describe.concurrent("a Builder session", () => {
       scored: { wins: 1, losses: 0, ties: 6, p: 0.5 },
       versions: ["v0", "v3"],
     });
-    await session(s.request, s, s.walled);
-    expect(s.sent[0]).toContain(
-      String.raw`{"role":"user","content":"Historical notes, model-authored and possibly stale: what earlier sessions of this campaign left in MEMORY.md,`,
-    );
-    expect(s.sent[0]).toContain(String.raw`--- b-0 ---\n<!-- carried forward from b-0,`);
-    expect(s.sent[0]).toContain("The base is always odd.");
-    const opening = s.sent[0] ?? "";
-    expect(opening.indexOf("The base is always odd.")).toBeLessThan(
-      opening.indexOf("Public rules of the domain:"),
-    );
-    expect(s.sent[0]).toContain(
+    const { opening } = await building(s.request);
+    expect(opening).not.toContain("The base is always odd.");
+    expect(opening).toContain(
       `Candidate ffffffff against reference ${s.digest.slice(0, 8)} over 7 tasks: 1 won, 0 lost, 6 tied`,
     );
-    expect(s.sent[0]).not.toContain(s.exam);
-    expect(s.of(BUILD_FINISHED).at(-1)).toMatchObject({ session: "b-1", ended: "finished" });
-    const own = join(s.request.memory, "b-1");
-    expect(readdirSync(own)).toEqual(["MEMORY.md"]);
-    expect(readFileSync(join(own, "MEMORY.md"), "utf8")).toBe(
-      "# Builder memory\n\nA table of factors did not help.\n",
-    );
+    expect(opening).not.toContain(s.exam);
+    await expect(session(s.request, s, s.walled)).rejects.toThrow("already opened its Builder conversation");
+    expect(s.of("build.started")).toHaveLength(1);
   });
 
   it("writes opening.md without notes written later in the session", async () => {
@@ -736,6 +714,7 @@ describe.concurrent("a Builder session", () => {
     const opening = s.of(BUILD_CALL).find(({ tool: name }) => name === READ_FILE)?.text;
     expect(opening).toContain("Public rules of the domain:");
     expect(opening).not.toContain(note);
+    expect(readFileSync(join(s.request.memory, "b-1", "MEMORY.md"), "utf8")).toContain(note);
   });
 
   it("shows objective measures, author best and current reference practice records in openings and after a promotion", async () => {
@@ -1873,14 +1852,11 @@ describe.concurrent("a Builder session", () => {
       if (!recoverable) return;
       expect(latestBuilt(read(cut))).toBe(digest);
       const parent = await resolveCheckpoint({ log: cut, states: s.request.states }, "--parent", "latest");
-      const resumed = await setup([finish]);
-      await session(
-        { ...resumed.request, id: "b-2", log: cut, parent: parent.dir, states: s.request.states },
-        resumed,
-        resumed.walled,
-      );
-      expect(read(cut).findLast(({ kind }) => kind === "build.started")?.data.parent).toBe(digest);
-      expect(readFileSync(join(resumed.home, GUIDE_PATH), "utf8")).toBe(GUIDE);
+      expect(readFileSync(join(parent.dir, "agent/BUILT_AGENTS.md"), "utf8")).toBe(GUIDE);
+      await expect(
+        session({ ...s.request, id: "b-2", log: cut, parent: parent.dir }, s, s.walled),
+      ).rejects.toThrow("already opened its Builder conversation");
+      expect(read(cut)).toHaveLength(ended);
       expect(harnessSnapshots()).toHaveLength(1);
     },
   );

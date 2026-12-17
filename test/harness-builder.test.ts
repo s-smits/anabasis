@@ -340,7 +340,7 @@ describe("the campaign's executing Bun and opening guards", () => {
     expect(after.find(({ kind }) => kind === "draft.finished")).toMatchObject({
       data: { session: "d-1", ...cut },
     });
-    expect(after.findIndex(({ kind }) => kind === MOVED)).toBeGreaterThan(2);
+    expect(after.some(({ kind }) => kind === "build.started")).toBe(false);
     await harnessBuilder([...flags, "--moves", "0"], seats);
     expect(read(log).filter(({ data }) => data.ended === "killed")).toHaveLength(3);
   });
@@ -356,23 +356,17 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       public_input: { base },
       hidden: null,
     }));
-    const proposingAfter =
-      (ready: Promise<void>): Seats["examine"] =>
-      (request) =>
+    const seats: Seats = {
+      seated: answering(strayed),
+      examine: (request) =>
         examine({
           ...request,
           ...scripted([
-            {
-              wait: async () => {
-                await ready;
-                return ["propose_tasks", { tasks: written }];
-              },
-            },
-            ["finish", { note: "Ten more." }],
+            ["propose_tasks", { tasks: written }],
             ["finish", { note: "Ten more." }],
           ]),
-        });
-    const seats: Seats = { seated: answering(strayed), examine: proposingAfter(Promise.resolve()) };
+        }),
+    };
     let loaded = true;
     const host = {
       load: () => {
@@ -415,24 +409,9 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     expect(await harnessBuilder(flags, seats)).toMatchObject({ move: "promote" });
     expect(of(name, OPENED).at(-1)).toMatchObject({ attended: true });
 
-    const asked = Promise.withResolvers<void>();
     const releasedBeforePromo = of(name, "task.state").filter(({ state }) => state === "released").length;
-    const next = await harnessBuilder([...flags, "--no-hitl", "--moves", "3"], {
-      seated: (campaign, given) => ({
-        ...seats.seated(campaign, given),
-        builder: scripted([
-          ["bash", { command: `printf '\\nA line.\\n' >> "$HOME/harness/agent/BUILT_AGENTS.md"` }],
-          {
-            wait: async () => {
-              asked.resolve();
-              return ["compare", {}];
-            },
-          },
-          ["finish", { note: "Nothing more." }],
-        ]),
-      }),
-      examine: proposingAfter(asked.promise),
-    });
+    const next = await harnessBuilder([...flags, "--no-hitl", "--moves", "3"], seats);
+    expect(of(name, "build.started")).toHaveLength(1);
     expect(of(name, OPENED).at(-1)).not.toHaveProperty("attended");
     expect(of(name, "harness.promoted")).toMatchObject([{ harness: first?.fresh }]);
     expect(of(name, "exam.finished")).toMatchObject([{ session: "x-1", proposed: 10, ended: "supplied" }]);
@@ -1020,7 +999,10 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
       GRADED_SMALL,
       [],
     );
-    await harnessBuilder([...openFlags, "--moves", "3"], { seated: tiedSeated });
+    const bounded = await harnessBuilder([...openFlags, "--moves", "3"], { seated: tiedSeated });
+    expect(bounded).toMatchObject({ move: "end", ending: "finished" });
+    const endings = of(openName, "campaign.ended");
+    expect(endings).toMatchObject([{ ending: "finished" }]);
     const openLog = join(REPO, ".ana", "d2", openName, LOG_FILE);
     const g1Start = of(openName, "comparison.started")[0] ?? {};
     const starterDigest = g1Start.starter ?? "starter";
@@ -1046,7 +1028,7 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     expect(of(openName, "campaign.word")).toMatchObject([
       { word: "pause", after: "ablation", why: "--ablation (5 comparisons, 0 promotions)" },
     ]);
-    expect(of(openName, "campaign.ended")).toEqual([]);
+    expect(of(openName, "campaign.ended")).toEqual(endings);
   });
 
   it("reopens campaign fresh after draft replacement so preparation validates the replacement exam", async () => {

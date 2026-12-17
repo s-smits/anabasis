@@ -155,8 +155,13 @@ function keeperTurnOf(
   state: RunState,
   ctx: TurnContext,
 ): { readonly turn: Turn; readonly moveUntil: number | null } {
+  const builderStarted = ctx.events.some(({ kind }) => kind === "build.started");
   if (state.kind !== "waiting" || state.draining === true) {
-    return { turn: turnOf(state, ctx.now, ctx.waitMs), moveUntil: null };
+    const turn = turnOf(state, ctx.now, ctx.waitMs);
+    return { turn: builderStarted && turn === "continue" ? "done" : turn, moveUntil: null };
+  }
+  if (builderStarted) {
+    return { turn: "watch", moveUntil: null };
   }
   const moveUntil = claudeWaitUntil(ctx);
   return moveUntil === null ? { turn: "watch", moveUntil: null } : { turn: "move", moveUntil };
@@ -223,7 +228,9 @@ export const keeperActed = (line: string): boolean =>
 const doneLine = (name: string, state: RunState): string =>
   state.kind === "ended"
     ? `${name} ended on ${state.ending}: kept no longer`
-    : `${name} paused (${state.kind === "stopped" && state.pause !== undefined ? state.pause.why : "a pause"}): kept no longer`;
+    : state.kind === "stopped" && state.pause !== undefined
+      ? `${name} paused (${state.pause.why}): kept no longer`
+      : `${name} lost its Builder conversation: kept no longer`;
 
 const stopWordCount = (events: readonly LogEvent[]): number =>
   events.filter(

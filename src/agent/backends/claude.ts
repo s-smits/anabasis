@@ -41,6 +41,7 @@ import { asRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { runtimeProcess, warn } from "../../meta/process.ts";
+import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
 import { errorMessage } from "../../meta/runtime-values.ts";
 import {
@@ -90,6 +91,7 @@ interface Session {
   readonly parked: Map<string, (result: McpResult) => void>;
   readonly early: Map<string, McpResult>;
   reading: boolean;
+  resumeAt: number | null;
   readonly quiet: number;
   readonly provider: string;
   readonly persist?: ((sdkSessionId: string) => void) | undefined;
@@ -314,8 +316,14 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
   }
   session.reading = true;
   try {
-    if (steer !== null) await pushSteer(session, steer, results.length > 0, options.signal);
-    for (const result of results) deliver(session, result);
+    if (session.resumeAt !== null) {
+      const next = userContentOf(context.messages.slice(session.resumeAt));
+      session.resumeAt = null;
+      await pushSteer(session, next ?? "Continue.", false, options.signal);
+    } else {
+      if (steer !== null) await pushSteer(session, steer, results.length > 0, options.signal);
+      for (const result of results) deliver(session, result);
+    }
     return await readTurn(key, session, req);
   } finally {
     session.reading = false;
@@ -380,6 +388,7 @@ function open({ claude, model, context, options }: TurnRequest, key: string): Se
     parked,
     early,
     reading: false,
+    resumeAt: null,
     quiet: claude.quiet ?? QUIET_MS,
     provider: model.provider,
     ...keyIfDefined(
@@ -448,7 +457,7 @@ function deliver(session: Session, result: McpResult): void {
 async function readTurn(
   key: string,
   session: Session,
-  { model, turn, options: { signal } }: TurnRequest,
+  { model, turn, options: { signal }, claude, context }: TurnRequest,
 ): Promise<TurnEnd> {
   const reader: TurnReader = { key, session, model, turn, signal, spent: [], pending: new Map() };
   const interrupt = () => {
@@ -458,7 +467,7 @@ async function readTurn(
   signal?.addEventListener("abort", interrupt, { once: true });
   if (signal?.aborted === true) interrupt();
   try {
-    return await readMessages(reader);
+    return await readMessages(reader, claude.shutdown === undefined ? null : context.messages.length);
   } finally {
     signal?.removeEventListener("abort", interrupt);
     for (const usage of reader.spent) addUsage(turn.usage, usage);
@@ -475,7 +484,7 @@ function saveTurn({ persist, sdkSessionId }: Session): void {
   }
 }
 
-async function readMessages(reader: TurnReader): Promise<TurnEnd> {
+async function readMessages(reader: TurnReader, resumeAt: number | null): Promise<TurnEnd> {
   const { key, session, model, turn, signal, spent } = reader;
   let apiStop: string | null = null;
   let limited = "";
@@ -517,12 +526,15 @@ async function readMessages(reader: TurnReader): Promise<TurnEnd> {
         const end = apiStop === null ? undefined : FINAL_STOPS.get(apiStop);
         if (message.subtype === "success" && !message.is_error && end !== undefined) return end;
         if (sessions.get(key) !== session) throw new Error("the host closed the query");
-        close(key, session);
-        if (message.subtype !== "success") {
-          throw new Error(`Claude Code: ${message.subtype}: ${message.errors.join("; ")}${limited}`);
-        }
-        if (message.is_error) throw new Error(`Claude Code: ${message.result}${limited}`);
-        throw new Error(`Claude Code: the model stopped on ${apiStop ?? "no stop reason"}`);
+        const detail =
+          message.subtype !== "success"
+            ? `${message.subtype}: ${message.errors.join("; ")}${limited}`
+            : message.is_error
+              ? `${message.result}${limited}`
+              : `the model stopped on ${apiStop ?? "no stop reason"}`;
+        if (waitableProviderReason(detail, new Date())) session.resumeAt = resumeAt;
+        if (session.resumeAt === null) close(key, session);
+        throw new Error(`Claude Code: ${detail}`);
       }
     }
   } finally {

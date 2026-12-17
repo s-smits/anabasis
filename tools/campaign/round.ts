@@ -34,7 +34,6 @@ import {
   campaignLog,
   commandSeconds,
   firstRecord,
-  hostSession,
   keepSetting,
   modelNamed,
   openCampaign,
@@ -42,7 +41,6 @@ import {
   PROMOTED,
   recordedSetting,
   resolveCheckpoint,
-  seatFork,
   SETTING_OPTIONS,
   settingAsked,
   starter,
@@ -322,7 +320,6 @@ export async function runSession(input: {
   readonly turns: number;
   readonly practiceSolves: number;
   readonly pastStop?: string | undefined;
-  readonly fork?: Parameters<typeof seatFork>[3] | undefined;
   readonly seated?: Seated;
   readonly campaignTools?: BuildRequest["campaign"] | undefined;
 }) {
@@ -339,7 +336,7 @@ export async function runSession(input: {
   const packageOf = packaged(campaign);
   const reviewers = reviewersNamed(campaign, input.reviewer);
   const seconds = input.minutes * 60;
-  const baseRequest: BuildRequest = {
+  const request: BuildRequest = {
     id: session,
     parent: parent.dir,
     reference: reference.dir,
@@ -369,16 +366,6 @@ export async function runSession(input: {
         ? undefined
         : (solve, task, kill) => reviewers.auditor(solve, packageOf(task.version), kill),
   };
-  const forked =
-    input.fork === undefined ? null : seatFork(campaign.log, "build", baseRequest.model, input.fork);
-  const request: BuildRequest =
-    forked === null
-      ? baseRequest
-      : {
-          ...baseRequest,
-          models: hostSession({ cacheTtl: "1h", ...forked.seat }),
-          resumeWith: forked.resumeWith,
-        };
   for (const note of admitSession(campaign.log, {
     id: session,
     wanted: { cap: cap ?? null, pastStop: trimmed(input.pastStop), practiceSolves: input.practiceSolves },

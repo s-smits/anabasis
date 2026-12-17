@@ -1,8 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { builderMemoryBlock, keepMemory, MEMORY_FILE, MEMORY_LIMIT } from "../src/builder/memory.ts";
+import { keepMemory, MEMORY_FILE, MEMORY_LIMIT } from "../src/builder/session.ts";
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -25,71 +24,31 @@ function campaign() {
 }
 
 describe("the notes a campaign keeps", () => {
-  it("opens each session on the notes of the sessions before it, newest first under each id", () => {
-    const { root, end } = campaign();
-    end("b-1", "units are kN\n");
-    end("b-2", "the verifier rejects bare floats\n");
-    const block = builderMemoryBlock(root, ["b-1", "b-2"]);
-    expect(block).toStartWith("Historical notes, model-authored and possibly stale");
-    expect(block.indexOf("--- b-2 ---\nthe verifier rejects bare floats")).toBeGreaterThan(0);
-    expect(block.indexOf("--- b-2 ---")).toBeLessThan(block.indexOf("--- b-1 ---\nunits are kN"));
-    expect(builderMemoryBlock(root, [])).toBe("");
-  });
-
   it("keeps each campaign's notes to itself, two campaigns side by side under the same session ids", () => {
     const one = campaign();
     const other = campaign();
     one.end("b-1", "one: units are kN\n");
     other.end("b-1", "other: units are lbf\n");
-    expect(builderMemoryBlock(one.root, ["b-1"])).toContain("one: units are kN");
-    expect(builderMemoryBlock(one.root, ["b-1"])).not.toContain("other:");
-    expect(builderMemoryBlock(other.root, ["b-1"])).not.toContain("one:");
-    one.end("b-9", "not of this opening\n");
-    expect(builderMemoryBlock(one.root, ["b-1"])).not.toContain("not of this opening");
-  });
-
-  it("drops the oldest whole notes to fit the memory limit, and cuts one note too long alone", () => {
-    const { root, end } = campaign();
-    const sessions = Array.from({ length: 6 }, (_, i) => `b-${String(i + 1)}`);
-    for (const session of sessions) end(session, `${session} begins\n${"a lesson\n".repeat(300)}`);
-    const block = builderMemoryBlock(root, sessions);
-    expect(block.length).toBeLessThanOrEqual(MEMORY_LIMIT);
-    expect(block).toContain("b-6 begins");
-    expect(block).not.toContain("b-1 begins");
-    expect(block).not.toContain("characters cut here");
-    end("b-7", `the first line\n${"x".repeat(3 * MEMORY_LIMIT)}\nthe newest line\n`);
-    const kept = readFileSync(join(root, "b-7", MEMORY_FILE), "utf8");
-    expect(kept.length).toBeLessThanOrEqual(MEMORY_LIMIT + 1);
-    const cut = builderMemoryBlock(root, [...sessions, "b-7"]);
-    expect(cut.length).toBeLessThanOrEqual(MEMORY_LIMIT);
-    for (const part of ["--- b-7 ---\nthe first line", "characters cut here", "the newest line"]) {
-      expect(cut).toContain(part);
-    }
-    expect(cut).not.toContain("b-6 begins");
+    expect(readFileSync(join(one.root, "b-1", MEMORY_FILE), "utf8")).toBe("one: units are kN\n");
+    expect(readFileSync(join(other.root, "b-1", MEMORY_FILE), "utf8")).toBe("other: units are lbf\n");
   });
 
   it("cuts a long note once, where it is kept, and its line counts all that went", () => {
     const { root, end } = campaign();
     const note = `the first line\n${"x".repeat(3 * MEMORY_LIMIT)}\nthe newest line`;
     end("b-1", note);
-    const block = builderMemoryBlock(root, ["b-1"]);
+    const block = readFileSync(join(root, "b-1", MEMORY_FILE), "utf8").trim();
     expect(block.length).toBeLessThanOrEqual(MEMORY_LIMIT);
-    expect(block).toEndWith(`--- b-1 ---\n${readFileSync(join(root, "b-1", MEMORY_FILE), "utf8").trim()}`);
+    expect(block).toStartWith("the first line");
+    expect(block).toEndWith("the newest line");
     const counts = [...block.matchAll(/\n\[(\d+) characters cut here\]\n/gu)].map(([, count]) =>
       Number(count),
     );
-    const shown = block.slice(block.indexOf("--- b-1 ---\n") + "--- b-1 ---\n".length);
-    expect(counts).toEqual([note.length - shown.replace(/\n\[\d+ characters cut here\]\n/u, "").length]);
+    expect(counts).toEqual([note.length - block.replace(/\n\[\d+ characters cut here\]\n/u, "").length]);
   });
 
-  it("reads MEMORY.md alone, from a kept folder or a home holding other notes", () => {
-    const root = join(scratch("earlier"), "memory");
-    mkdirSync(join(root, "b-1", "scratch"), { recursive: true });
-    writeFileSync(join(root, "b-1", MEMORY_FILE), "# Builder memory\n\nunits are kN\n");
-    writeFileSync(join(root, "b-1", "SCRATCHPAD.md"), "# Scratchpad\n\n- open: L3 span family\n");
-    writeFileSync(join(root, "b-1", "scratch", "gen.md"), "a helper, not a note\n");
-    const block = builderMemoryBlock(root, ["b-1"]);
-    expect(block).toEndWith("--- b-1 ---\n# Builder memory\n\nunits are kN");
+  it("ignores scratch files in the home", () => {
+    const { root } = campaign();
     const home = scratch("home");
     writeFileSync(join(home, "SCRATCHPAD.md"), "a scratchpad, not a note\n");
     keepMemory(home, root, "b-2");
@@ -104,10 +63,6 @@ describe("the notes a campaign keeps", () => {
     symlinkSync(join(outside, "hidden.json"), join(home, MEMORY_FILE));
     keepMemory(home, root, "b-1");
     expect(existsSync(join(root, "b-1"))).toBe(false);
-    mkdirSync(join(root, "b-2"), { recursive: true });
-    symlinkSync(join(outside, "hidden.json"), join(root, "b-2", MEMORY_FILE));
-    symlinkSync(outside, join(root, "b-3"));
-    expect(builderMemoryBlock(root, ["b-1", "b-2", "b-3"])).toBe("");
   });
 
   it("keeps a session once, nothing of empty notes, and never fails on a home that is gone", () => {

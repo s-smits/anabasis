@@ -15,6 +15,7 @@ import {
   MemoryStorage,
   ProviderDoc,
   section,
+  type SubmissionDraft,
   type ToolExecutionResult,
   type ToolHookCall,
   type ToolRegistration,
@@ -37,8 +38,8 @@ import { append } from "../kernel/log.ts";
 import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
 import { sessionIdField, traceKind, type TraceRole } from "../kernel/trace.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { Cancellation } from "../kernel/solve.ts";
-import { asNumber, asRecord, isString, type JsonObject } from "../meta/json-shape.ts";
+import { Cancellation, waitableProviderReason } from "../kernel/solve.ts";
+import { asNumber, asRecord, asString, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hostScratch } from "../sandbox/policy.ts";
@@ -64,6 +65,7 @@ export interface AgentSpec {
   readonly toolCliStaging?: string | undefined;
   readonly trace?: { readonly log: string; readonly of: TraceRole; readonly as?: () => string };
   readonly before?: () => void | Promise<void>;
+  readonly waitForProvider?: ((reason: string) => Promise<boolean>) | undefined;
   readonly turns: AssistantMessage[];
   readonly most?: number | undefined;
   readonly over?: () => boolean;
@@ -130,8 +132,7 @@ export function traceSink(log: string, of: TraceRole, id: string | (() => string
         text,
       });
     },
-    turn: (message: AssistantMessage, retried: readonly string[] = []) => {
-      const { stopReason, errorMessage: error, responseModel, usage, content, diagnostics } = message;
+    compact: ({ diagnostics }: AssistantMessage) => {
       for (const { type, details } of diagnostics ?? []) {
         if (type !== CLAUDE_COMPACTED) continue;
         // SAFETY: `details` comes from the Claude backend's own compaction diagnostic (numbers and `null`).
@@ -142,6 +143,9 @@ export function traceSink(log: string, of: TraceRole, id: string | (() => string
           error: null,
         });
       }
+    },
+    turn: (message: AssistantMessage, retried: readonly string[] = []) => {
+      const { stopReason, errorMessage: error, responseModel, usage, content, diagnostics } = message;
       append(log, traceKind(of, "turn"), {
         ...named(),
         turn: turn(),
@@ -288,17 +292,19 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       sink?.steer(content, false);
     };
     spec.steer?.(sendSteer);
-    if (!shutdown.aborted) {
-      const input = await conversation.submit({ type: "input", content: spec.opening }, BACKGROUND_CONTEXT);
+    let request: SubmissionDraft = { type: "input", content: spec.opening };
+    while (!shutdown.aborted) {
+      const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
       const status = await input.status(BACKGROUND_CONTEXT);
-      if (
-        status.status === "unanswered" &&
-        status.reason === "model_error" &&
-        spec.turns.at(-1)?.stopReason !== "error"
-      ) {
-        frame.fail(new Error(isString(status.detail) ? status.detail : "the model run failed"));
+      if (status.status !== "unanswered" || status.reason !== "model_error") break;
+      const last = frame.retrying ?? spec.turns.at(-1);
+      const reason = last?.errorMessage ?? asString(status.detail) ?? "the model run failed";
+      if (shutdown.aborted || frame.thrown !== null || (await spec.waitForProvider?.(reason)) !== true) {
+        if (last?.stopReason !== "error") frame.fail(new Error(reason));
+        break;
       }
+      request = { type: "continue" };
     }
     await conversation.abort(BACKGROUND_CONTEXT);
   } catch (error) {
@@ -347,6 +353,9 @@ function sessionHooks(
   let lastRetried: AssistantMessage | null = null;
   let thrown: string | null = null;
   const frame = {
+    get retrying() {
+      return lastRetried;
+    },
     get thrown(): string | null {
       return thrown;
     },
@@ -387,14 +396,18 @@ function sessionHooks(
         beforeRequest: before,
         afterResponse: async (message, api, context) => {
           try {
+            if (message.diagnostics?.some(({ type }) => type === CLAUDE_COMPACTED) === true) {
+              sink?.compact(message);
+              spec.onCompact?.();
+            }
             const attempt =
               (await api.snapshot(LiveDoc, api.conversationId, context))?.generation?.attempt ?? 1;
             if (
               message.stopReason === "error" &&
               !isContextOverflow(message) &&
-              isRetryableAssistantError(message) &&
-              retry.enabled &&
-              attempt <= retry.maxRetries
+              ((isRetryableAssistantError(message) && retry.enabled && attempt <= retry.maxRetries) ||
+                (spec.waitForProvider !== undefined &&
+                  waitableProviderReason(message.errorMessage ?? "", new Date())))
             ) {
               lastRetried = message;
               retried.push(message.errorMessage ?? "provider failure");
@@ -404,9 +417,6 @@ function sessionHooks(
             tools.reset();
             spec.turns.push(message);
             sink?.turn(message, retried);
-            if (message.diagnostics?.some(({ type }) => type === CLAUDE_COMPACTED) === true) {
-              spec.onCompact?.();
-            }
             lastRetried = null;
             retried.length = 0;
             spec.onTurn?.(message);

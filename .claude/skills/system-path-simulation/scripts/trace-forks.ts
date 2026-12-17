@@ -14,12 +14,12 @@ import { basename, dirname, join } from "#src/meta/path.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { seedCampaign } from "#tools/runs/manage.ts";
-import { BUILDER, CAMPAIGNS, DRAFT, SEED_FILE } from "#tools/runs/registry.ts";
+import { CAMPAIGNS, DRAFT, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { lockedSolverOf } from "./seat-tools.ts";
 
-type ForkSeat = "draft" | "exam" | "build";
-const FORK_SEATS: readonly ForkSeat[] = ["draft", "exam", "build"];
+type ForkSeat = "draft" | "exam";
+const FORK_SEATS: readonly ForkSeat[] = ["draft", "exam"];
 const FORK_ROLES: readonly (ForkSeat | "all")[] = [...FORK_SEATS, "all"];
 const ALL_ROLES: readonly (TraceRole | "all")[] = [...TRACE_ROLES, "all"];
 const SLOW_MS = 30_000;
@@ -35,7 +35,7 @@ const SIGNAL_TOOLS = new Set([
   "finish",
 ]);
 const ERROR_LINE = /error|denied|not found|no such|not permitted|timed out|refused|invalid|cannot|failed/iu;
-const COMMAND_FOR_SEAT: Readonly<Record<ForkSeat, string>> = { draft: DRAFT, exam: EXAMINE, build: BUILDER };
+const COMMAND_FOR_SEAT: Readonly<Record<ForkSeat, string>> = { draft: DRAFT, exam: EXAMINE };
 
 const clip = (text: string, max = 110): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 const secondsText = (ms: number | null): string => (ms === null ? "" : `${(ms / 1000).toFixed(1)}s`);
@@ -556,8 +556,7 @@ async function runCut(args: CommandArgs): Promise<number> {
   const resolved = resolveCutEvent(source, read(log), session, atTurn);
   const target = join(tree, CAMPAIGNS, name);
   seedCampaign(source, target, { events: String(resolved.cutEvents) });
-  const emptyHome =
-    (resolved.seat === "draft" || resolved.seat === "exam") && !existsSync(join(target, "examiner-home"));
+  const emptyHome = !existsSync(join(target, "examiner-home"));
   if (args.flag("json")) {
     console.log(
       capturedJsonStringify(
@@ -574,10 +573,7 @@ async function runCut(args: CommandArgs): Promise<number> {
     return 0;
   }
   const common = `--fork-from ${resolved.session} --at-turn ${String(resolved.atTurn)}`;
-  const runCmd =
-    resolved.seat === "build"
-      ? `${BUILDER} --moves 1 ${common}`
-      : `${resolved.command} --session ${resolved.seat === "draft" ? "d" : "x"}-sim ${common}`;
+  const runCmd = `${resolved.command} --session ${resolved.seat === "draft" ? "d" : "x"}-sim ${common}`;
   const homeWarning = emptyHome
     ? `\n  ⚠ no examiner-home snapshot existed at ${resolved.session} T${String(resolved.atTurn)}; Examiner starts with an empty home (only opening.md)`
     : "";

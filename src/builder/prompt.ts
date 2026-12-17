@@ -10,8 +10,6 @@ import { short } from "../campaign/move.ts";
 import { validTotals } from "../campaign/comparison.ts";
 import type { Campaign, CampaignStep, PracticeFail } from "../campaign/summary.ts";
 import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
-import { MEMORY_FILE, MEMORY_LIMIT } from "./memory.ts";
-import type { Built } from "./session.ts";
 
 interface TaskPractice {
   readonly solves: readonly string[];
@@ -30,7 +28,6 @@ interface Past {
   readonly start: string;
   readonly fails: readonly string[];
   readonly comparisons: readonly string[];
-  readonly memory: string;
 }
 
 export interface Solver {
@@ -80,8 +77,6 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
     },
   },
 };
-
-const HANDOVER = `For recovery, keep notes in ${MEMORY_FILE} (plain text, newest first, up to ${String(MEMORY_LIMIT)} characters).`;
 
 export interface Used {
   readonly turns: number;
@@ -174,7 +169,6 @@ export function firstMessage(
     return `- ${taskId} (family ${family}): ${start}${ref}`;
   });
   return [
-    ...(past.memory === "" ? [] : [past.memory]),
     `Public rules of the domain:\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     `Scope: ${contract.scope}`,
@@ -195,7 +189,6 @@ export function firstMessage(
       ? []
       : [`Comparisons so far, on tasks you are not shown:\n${past.comparisons.join("\n")}`]),
     `The solver your harness is measured with is ${limits.solver.model} at ${limits.solver.effort} effort. Each of its solves, in practice and in a comparison, has ${plural(Math.round(limits.solve.wallSeconds / 60), "minute")} and ${limits.solve.modelTurns === undefined ? "its model turns unlimited" : plural(limits.solve.modelTurns, "model turn")}.`,
-    HANDOVER,
     limits.sharedBudget === true
       ? `This session has up to ${plural(limits.practiceSolves, "practice solve")} at the current shared campaign budget, ${plural(Math.round(limits.wallSeconds / 60), "minute")} active and ${plural(limits.turns, "turn")}.`
       : `This session has ${plural(limits.practiceSolves, "practice solve")}, ${plural(Math.round(limits.wallSeconds / 60), "minute")} and ${plural(limits.turns, "turn")}.`,
@@ -211,17 +204,6 @@ const READINGS = new Map(
     "below-starter": "inconclusive: failed to beat the Starter Pack",
     "starter-unread": "significant (not yet confirmed against the Starter Pack)",
   }),
-);
-
-const ENDINGS = new Map<string, string>(
-  Object.entries({
-    finished: "completed",
-    wall: "reached its time limit",
-    turns: "reached its turn limit",
-    crashed: "crashed due to a provider or host error",
-    killed: "stopped when the run ended; only its notes and harness above remain",
-    stopped: "stopped when the campaign ended",
-  } satisfies Record<Built["ended"], string>),
 );
 
 const STANDINGS = {
@@ -297,30 +279,11 @@ export function formatComparisonHistory(
   });
 }
 
-export function formatSessionStart({ steps, reference }: Campaign, digest: string, id: string): string {
-  const builders = steps.flatMap((step) => (step.step === "builder" && step.id !== id ? [step] : []));
-  const left = builders.findLast(({ harness, changed }) => changed && harness === digest);
-  const named = digest === reference ? ", now the reference harness" : "";
-  const origin =
-    left === undefined
-      ? named || ", the initial Starter Built Harness (unless overridden)"
-      : `, produced by session ${left.id}${named}`;
-  const last = builders.at(-1);
-  const ended =
-    last?.ended === null || last?.ended === undefined
-      ? "has no ending on record"
-      : (ENDINGS.get(last.ended) ?? last.ended);
-  return [
-    `You start from harness ${short(digest)}${origin}.`,
-    reference !== null && reference !== digest && `The reference harness is harness ${short(reference)}.`,
-    last !== undefined && `Last Builder session (${last.id}) ${ended}.`,
-    last !== undefined &&
-      last.unfinished !== null &&
-      last.unfinished !== digest &&
-      `Its unfinished tree is in kept/${short(last.unfinished)}/.`,
-  ]
-    .filter(Boolean)
-    .join(" ");
+export function formatSessionStart({ reference }: Campaign, digest: string): string {
+  const start = `You start from harness ${short(digest)}`;
+  if (reference === null) return `${start}, the initial Starter Built Harness (unless overridden).`;
+  if (reference === digest) return `${start}, now the reference harness.`;
+  return `${start}. The reference harness is harness ${short(reference)}.`;
 }
 
 const cappedList = (items: readonly string[]): string =>

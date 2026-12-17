@@ -15,12 +15,12 @@ import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, type Plan, sessionInterrupted } from "#src/campaign/state.ts";
+import { comparisonsOf, crashedRun, type Plan } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, eachEvent, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, CALL_KINDS, eachEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import {
   type Cap,
@@ -40,14 +40,7 @@ import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
 import { waiting, waitOut } from "#src/solver/run.ts";
 import type { DraftAuditor } from "../eval/draft.ts";
-import {
-  FORK_OPTIONS,
-  openCampaign,
-  PACK_OPTIONS,
-  packNamed,
-  projectOf,
-  SETTING_OPTIONS,
-} from "./campaign.ts";
+import { openCampaign, PACK_OPTIONS, packNamed, projectOf, SETTING_OPTIONS } from "./campaign.ts";
 import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
 import {
@@ -296,12 +289,6 @@ const FLAG_SPECS = {
     "Tavily web_search for non-Claude/Antigravity seats (needs TAVILY_API_KEY); kept once set",
   ],
   "past-stop": [COMPARISON_OPTIONS["past-stop"], "the operator's reason to go on past the stop rule, logged"],
-  "fork-from": [
-    FORK_OPTIONS["fork-from"],
-    "simulation seed only: Builder session or Claude .jsonl transcript to fork from",
-  ],
-  "at-turn": [FORK_OPTIONS["at-turn"], "simulation seed only: 1-based complete assistant turn to fork at"],
-  nudge: [FORK_OPTIONS.nudge, "simulation seed only: opening message sent into the forked Builder"],
 } as const;
 
 type FlagOptions = { [K in keyof typeof FLAG_SPECS]: (typeof FLAG_SPECS)[K][0] };
@@ -312,7 +299,6 @@ const OPTIONS = Object.fromEntries(
 
 const OPENED = "campaign.opened";
 export const MOVED = "campaign.move";
-export const IDLE = 3;
 export const LED = "led";
 export const CHOSE = "the Builder's own move in its campaign conversation";
 const SCRIPTED = "claude/claude-opus-5-5";
@@ -531,20 +517,6 @@ export function opened(
     });
   }
   return opening;
-}
-
-export function idleOf(events: readonly LogEvent[]): number {
-  const since = events.slice((eventsOf(events, "campaign.ended").at(-1)?.index ?? -1) + 1);
-  const counts = new Map<string, number>();
-  for (const { data } of since) {
-    if (isString(data.session)) counts.set(data.session, (counts.get(data.session) ?? 0) + 1);
-  }
-  const cut = new Set([
-    ...since.filter(sessionInterrupted).map(({ data }) => data.session),
-    ...[...counts].flatMap(([session, seen]) => (seen === 1 ? [session] : [])),
-  ]);
-  const moves = since.flatMap(({ kind, data }) => (kind === MOVED && !cut.has(data.session) ? [data] : []));
-  return moves.length - 1 - moves.findLastIndex(({ move }) => move !== "build");
 }
 
 export function nextId(events: readonly LogEvent[], prefix: string): string {

@@ -595,9 +595,12 @@ async function handleStepUpdate(state: StreamState, update: JsonObject): Promise
 async function handleResult(state: StreamState, result: JsonObject): Promise<boolean> {
   const { run } = state;
   const { seat } = run;
+  const stopped = () => state.over() || run.shutdown.aborted;
+  let retry = false;
   const status = asString(result.status) ?? "ERROR";
   const total = parseUsage(result.usage);
   const residual = total === null ? null : diffUsage(total, state.recorded);
+  const used = residual !== null && residual.totalTokens + (residual.reasoning ?? 0) > 0;
   if (status !== "SUCCESS" || !state.turnRecorded) {
     const turn = emptyTurn(seat.model, state.servedModel);
     if (status === "SUCCESS") {
@@ -612,13 +615,21 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
         state.executable,
       );
     }
-    if (residual !== null) {
+    if (used) {
       addUsage(state.recorded, residual);
       turn.usage = residual;
+      recordTurn(state, turn);
     }
-    recordTurn(state, turn);
-    if (status !== "SUCCESS") return false;
-  } else if (residual !== null && residual.totalTokens + (residual.reasoning ?? 0) > 0) {
+    retry =
+      turn.stopReason === "error" &&
+      !stopped() &&
+      (await seat.waitForProvider?.(turn.errorMessage ?? "")) === true;
+    if (!used && !retry) recordTurn(state, turn);
+    if (!retry && status !== "SUCCESS") {
+      await state.endStdin();
+      return false;
+    }
+  } else if (used) {
     const last = seat.turns.at(-1);
     if (last !== undefined) {
       addUsage(state.recorded, residual);
@@ -627,8 +638,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
     }
   }
   state.turnRecorded = false;
-  const stopped = () => state.over() || run.shutdown.aborted;
-  const wake = stopped() ? null : await seat.afterTools?.();
+  const wake = retry ? "Continue." : stopped() ? null : await seat.afterTools?.();
   const nextPrompt = wake ?? (stopped() ? null : await seat.next?.());
   if (nextPrompt === undefined || nextPrompt === null || stopped()) {
     await state.endStdin();
@@ -643,10 +653,10 @@ async function readFrames(
   reader: ReturnType<typeof createLineReader>,
   state: StreamState,
   quietMs: number,
-): Promise<void> {
+): Promise<boolean> {
   for (;;) {
     const line = await reader.nextLine(quietMs, state.run.shutdown);
-    if (line === null) return;
+    if (line === null) return false;
     const frame = parseJsonObject(line.trim());
     const event = asString(frame?.event);
     if (event === "init") {
@@ -657,10 +667,10 @@ async function readFrames(
       }
     } else if (event === "step_update") {
       const update = asRecord(frame?.step_update);
-      if (update !== null && !(await handleStepUpdate(state, update))) return;
+      if (update !== null && !(await handleStepUpdate(state, update))) return true;
     } else if (event === "result") {
       const result = asRecord(frame?.result);
-      if (result !== null && !(await handleResult(state, result))) return;
+      if (result !== null && !(await handleResult(state, result))) return true;
     }
   }
 }
@@ -723,7 +733,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
         }
       });
       await writePrompt(seat.opening);
-      await readFrames(
+      const completed = await readFrames(
         reader,
         {
           run,
@@ -742,14 +752,13 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
       );
       const [code, stderr] = await Promise.all([proc.exited, stderrPromise]);
       if (
-        code !== 0 &&
+        (!completed || code !== 0) &&
         !run.stops.some((stop) => stop.aborted) &&
         !over() &&
         seat.turns.at(-1)?.stopReason !== "error"
       ) {
-        const detail = hasText(stderr)
-          ? `Antigravity CLI exited ${String(code)}: ${stderr}`
-          : `Antigravity CLI exited ${String(code)}`;
+        const exit = code === 0 ? "before a result" : String(code);
+        const detail = `Antigravity CLI exited ${exit}${hasText(stderr) ? `: ${stderr}` : ""}`;
         thrown = annotateLimitReset(detail, seat.model.id, executable);
       }
     }

@@ -17,7 +17,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { parseJsonAs } from "../src/meta/json-runtime.ts";
+import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -34,6 +34,7 @@ import type { Seated } from "../tools/campaign/round.ts";
 import { settleCommand } from "../tools/campaign/settle.ts";
 import { wordCommand } from "../tools/campaign/signal.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
+import { withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
 import { fixtureTasks, gradedOf, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
 import type { FixtureTask, Step } from "./helpers/fixture-pack.ts";
 import { containing, present } from "./helpers/matchers.ts";
@@ -159,18 +160,12 @@ const of = (name: string, kind: string, first = false): JsonObject[] => {
     .flatMap((event: LogEvent) => (event.kind === kind ? [event.data] : []));
 };
 
-function builderScripts(
-  base: Seated,
-  scripts: readonly (readonly Step[])[],
-  rest: readonly Step[] = [],
-): Seated {
-  return (campaign, given) => {
-    const conversations = read(campaign.log).filter(({ kind }) => kind === "build.started").length;
-    return { ...base(campaign, given), builder: scripted(scripts[conversations] ?? rest) };
-  };
-}
-
-const builderScript = (base: Seated, calls: readonly Step[]): Seated => builderScripts(base, [calls], IDLE);
+const builderScript =
+  (base: Seated, calls: readonly Step[]): Seated =>
+  (campaign, given) => ({
+    ...base(campaign, given),
+    builder: scripted(calls),
+  });
 
 const said = (name: string, tool: string): string[] =>
   of(name, CALLED).flatMap((call) => (call.tool === tool && isString(call.text) ? [call.text] : []));
@@ -402,7 +397,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(firstCompare).toContain(
       "No comparison has a tally yet. Released for practice: 2 of the 2 tasks the campaign names.",
     );
-    expect(of(name, FINISHED).map(({ session }) => session)).toEqual(["b-1", "b-2", "b-3", "b-4"]);
+    expect(of(name, FINISHED).map(({ session }) => session)).toEqual(["b-1"]);
   });
 
   it("refuses unchanged and already-read compares, and auto-tops-up Examiner when >=80% overlap blocks compare", async () => {
@@ -682,22 +677,10 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     for (const opening of [false, true]) {
       const limitName = `${STEM}-limit${opening ? "-opened" : ""}`;
       const reset = Math.floor(Date.now() / 1000) + 60;
-      let asked = 0;
       const slept: number[] = [];
       const limitEnding = await harnessBuilder([...seeded(limitName), "--target", "8", "--practice", "3"], {
-        seated: builderScript(winning(), [
-          {
-            wait: async () => {
-              for (let i = 0; i < 400 && of(limitName, EXAMINED).length === 0; i += 1) await Bun.sleep(10);
-              return ["compare", {}];
-            },
-          },
-          ["compare", {}],
-          FINISH_IDLE,
-        ]),
-        examine: (request, wall) => {
-          asked += 1;
-          if (asked !== 2) return unwritten(request, wall);
+        seated: builderScript(winning(), [["compare", {}], FINISH_IDLE]),
+        examine: (request) => {
           if (opening) request.opened?.();
           throw new Error(`Claude Code: usage limit (limit reached|${String(reset)})`);
         },
@@ -708,7 +691,8 @@ describe.concurrent("live Builder and Examiner coordination", () => {
           },
         },
       });
-      expect(limitEnding).toMatchObject({ move: "end", ending: "exam", code: "tasks" });
+      expect(limitEnding).toMatchObject({ move: "end", ending: "finished" });
+      expect(of(limitName, "build.started")).toHaveLength(1);
       expect(slept).toHaveLength(1);
       expect(of(limitName, "campaign.waited")).toMatchObject([{ for: "provider" }]);
       expect(said(limitName, "compare").join("\n")).not.toContain("usage limit");
@@ -807,27 +791,34 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     let conversations = 0;
     const compareAsked = Promise.withResolvers<void>();
     const postStarterExam = Promise.withResolvers<void>();
+    let transcript = "";
+    const candidate = confirming(GRADED_MANY, strayed);
+    const builder = scripted([
+      CHANGE_GUIDE,
+      ...COMPARE_UNTRIED,
+      ["bash", { command: 'ls "$HOME/kept"' }],
+      CHANGE_AGAIN,
+      {
+        wait: async () => {
+          compareAsked.resolve();
+          return ["compare", {}];
+        },
+      },
+      {
+        wait: async (context) => {
+          transcript = capturedJsonStringify(context.messages);
+          postStarterExam.resolve();
+          return ["compare", {}];
+        },
+      },
+      FINISH_IDLE,
+      FINISH_IDLE,
+    ]);
     const seats: Seats = {
-      seated: builderScript(confirming(GRADED_MANY, strayed), [
-        CHANGE_GUIDE,
-        ...COMPARE_UNTRIED,
-        ["bash", { command: 'ls "$HOME/kept"' }],
-        CHANGE_AGAIN,
-        {
-          wait: async () => {
-            compareAsked.resolve();
-            return ["compare", {}];
-          },
-        },
-        {
-          wait: async () => {
-            postStarterExam.resolve();
-            return ["compare", {}];
-          },
-        },
-        FINISH_IDLE,
-        FINISH_IDLE,
-      ]),
+      seated: (campaign, given) => ({
+        ...candidate(campaign, given),
+        builder: { ...builder, models: () => withFirstTurnCompaction(builder.models()) },
+      }),
       examine: (request, wall) => {
         conversations += 1;
         return examine(
@@ -871,6 +862,12 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
       ["x-1", null],
       ["x-2", "x-1"],
     ]);
+    expect(of(name, "build.compacted")).toMatchObject([{ session: "b-1" }]);
+    expect(transcript).toContain("Context compacted. Opening record and limits for this ask:");
+    expect(transcript).toContain("A live Builder change.");
+    expect(transcript).toContain("and the host has made it the campaign's reference");
+    expect(transcript).toContain("The table's comparison of the starter ran first");
+    expect(transcript).toContain("A second live change.");
     const [first, starterComparison, second] = of(name, REPORTED);
     expect(first).toMatchObject({ reading: "step", scored: { wins: 5, losses: 0, ties: 0 } });
     expect(starterComparison).toMatchObject({ old: first?.fresh, fresh: first?.old });
@@ -946,6 +943,21 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
       { text: containing("Background Examiner finished:") },
     ]);
     expect(of(name, REPORTED)).toHaveLength(2);
+  });
+
+  it("settles the starter check when the first Examiner pass is empty and the Builder finishes", async () => {
+    const name = `${STEM}-finish-after-step`;
+    const ending = await harnessBuilder([...(await prepared(name, MANY)), ...FLAGS], {
+      seated: builderScript(passing(), [CHANGE_GUIDE, ...COMPARE_UNTRIED, ...IDLE]),
+      examine: (request, wall) => (request.id === "x-1" ? unwritten : writer)(request, wall),
+    });
+    expect(ending).toMatchObject({ ending: "finished" });
+    expect(of(name, "build.started")).toHaveLength(1);
+    expect(of(name, "harness.promoted")).toHaveLength(1);
+    const [first, confirmation] = of(name, REPORTED);
+    expect(confirmation).toMatchObject({ old: first?.fresh, fresh: first?.old });
+    const at = positions(name);
+    expect(logOf(name).findLastIndex(({ kind }) => kind === EXAM_STARTED)).toBeGreaterThan(at(FINISHED));
   });
 
   it("reads starter while harness/ is reference, reverts unconfirmed reference, and enforces --promotions cap", async () => {
@@ -1259,16 +1271,78 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
 
 describe.concurrent("a campaign's endings", () => {
   const passing = () => scriptedSeats({ held: { old: "pass", fresh: "pass" }, starter: "none" }, GRADED, []);
-  const failing = () => scriptedSeats({ held: { old: "none", fresh: "none" }, starter: "none" }, GRADED, []);
-  const practise = (name: string): Step => ({
-    wait: async () => {
-      const [version] = taskSets(logOf(name)).released;
-      const id = of(name, "task.proposed").find((task) => task.version === version)?.taskId;
-      return ["practice", { tasks: [isString(id) ? id : ""] }];
-    },
+
+  it("honours a pause at finish and settles an operator task request without a replacement Builder", async () => {
+    for (const word of ["pause", "tasks"]) {
+      const name = `${STEM}-finish-${word}`;
+      let now = Date.now();
+      const ending = await harnessBuilder([...(await prepared(name)), ...FLAGS], {
+        seated: builderScript(passing(), [
+          {
+            wait: async () => {
+              append(
+                join(REPO, ".ana", "d2", name, LOG_FILE),
+                "campaign.word",
+                word === "pause" ? { word, after: "finished", base: 0 } : { word, why: "more" },
+              );
+              return ["finish", { note: "Done." }];
+            },
+          },
+        ]),
+        examine: writer,
+        host: {
+          ...HOST,
+          now: () => now,
+          sleep: async () => {
+            now += 200_000;
+          },
+        },
+      });
+      expect(of(name, "build.started")).toHaveLength(1);
+      if (word === "pause") {
+        expect(ending.move).not.toBe("end");
+        expect(of(name, "campaign.ended")).toHaveLength(0);
+      } else {
+        expect(ending).toMatchObject({ ending: "finished" });
+        expect(of(name, EXAMINED)).toHaveLength(1);
+        expect(pendingSignals(logOf(name))).toEqual([]);
+      }
+    }
   });
 
-  it("ends on supply patience inside a live conversation, across turns-ended sessions, and after three idle turn limits", async () => {
+  it("waits for the Builder provider in the same transcript without repeating a tool", async () => {
+    const name = `${STEM}-builder-reset`;
+    const reset = Math.floor(Date.now() / 1000) + 60;
+    const slept: number[] = [];
+    let transcript = "";
+    const ending = await harnessBuilder([...(await prepared(name)), ...FLAGS], {
+      seated: builderScript(passing(), [
+        CHANGE_GUIDE,
+        { error: `Claude Code: usage limit (limit reached|${String(reset)})` },
+        {
+          wait: async (context) => {
+            transcript = capturedJsonStringify(context.messages);
+            return ["finish", { note: "Done." }];
+          },
+        },
+        FINISH_IDLE,
+      ]),
+      host: {
+        ...HOST,
+        sleep: async (ms) => {
+          slept.push(ms);
+        },
+      },
+    });
+    expect(ending).toMatchObject({ ending: "finished" });
+    expect(slept).toHaveLength(1);
+    expect(of(name, "campaign.waited")).toMatchObject([{ for: "provider" }]);
+    expect(of(name, "build.started")).toHaveLength(1);
+    expect(said(name, "bash")).toHaveLength(1);
+    expect(transcript).toContain("A live Builder change.");
+  });
+
+  it("ends on supply patience or the first Builder turn limit", async () => {
     const liveName = `${STEM}-roomless-live`;
     expect(
       await harnessBuilder([...(await prepared(liveName)), ...FLAGS, "--patience", "2"], {
@@ -1287,58 +1361,23 @@ describe.concurrent("a campaign's endings", () => {
     const turnsName = `${STEM}-turns`;
     expect(
       await harnessBuilder([...(await prepared(turnsName)), ...FLAGS, "--turns", "3", "--patience", "2"], {
-        seated: builderScripts(passing(), [
-          [CHANGE_GUIDE, CHANGE_AGAIN, CHANGE_GUIDE],
-          [["compare", {}], FINISH_IDLE],
-          IDLE,
-          IDLE,
-          IDLE,
-        ]),
+        seated: builderScript(passing(), [CHANGE_GUIDE, CHANGE_AGAIN, CHANGE_GUIDE]),
         examine: unwritten,
       }),
-    ).toMatchObject({ move: "end", ending: "no-room" });
-    expect(of(turnsName, FINISHED).map(({ session, ended }) => [session, ended])).toEqual([
-      ["b-1", "turns"],
-      ["b-2", "finished"],
-      ["b-3", "finished"],
-    ]);
-
-    const editing = `${STEM}-turns-idle`;
-    const readOpening: Step = ["read", { path: "opening.md" }];
-    const limited = [practise(editing), readOpening, readOpening];
-    expect(
-      await harnessBuilder(
-        [...seeded(editing), ...FLAGS, "--turns", "3", "--practice", "1", "--target", "6", "--patience", "4"],
-        { seated: builderScripts(failing(), [limited, limited, limited]), examine: unwritten },
-      ),
     ).toMatchObject({ move: "end", ending: "finished" });
-    expect(of(editing, FINISHED).map(({ ended }) => ended)).toEqual(["turns", "turns", "turns"]);
-    const told = said(editing, "read");
-    expect(told[3]).toContain("The conversation before this one made no campaign move.");
-    expect(told[5]).toContain("The 2 conversations before this one made no campaign move.");
+    expect(of(turnsName, FINISHED)).toMatchObject([{ session: "b-1", ended: "turns" }]);
+    expect(of(turnsName, COMPARED)).toHaveLength(0);
   });
 
-  it("recovers from a single Builder crash, and ends on environment after three Builder or Examiner crashes", async () => {
-    const recovered = `${STEM}-crashed`;
-    expect(
-      await harnessBuilder([...(await prepared(recovered)), ...FLAGS], {
-        seated: builderScripts(passing(), [[CHANGE_GUIDE], [["compare", {}], FINISH_IDLE], IDLE, IDLE]),
-      }),
-    ).toMatchObject({ ending: "finished" });
-    expect(of(recovered, FINISHED).map(({ session, ended }) => [session, ended])).toEqual([
-      ["b-1", "crashed"],
-      ["b-2", "finished"],
-      ["b-3", "finished"],
-      ["b-4", "finished"],
-    ]);
-
+  it("ends on the first Builder crash or three consecutive Examiner crashes", async () => {
     const crashing = `${STEM}-crashes`;
     expect(
       await harnessBuilder([...(await prepared(crashing)), ...FLAGS], {
-        seated: builderScripts(passing(), [[CHANGE_GUIDE], [CHANGE_GUIDE], [CHANGE_GUIDE]]),
+        seated: builderScript(passing(), [CHANGE_GUIDE]),
       }),
     ).toMatchObject({ move: "end", ending: "environment" });
-    expect(of(crashing, FINISHED).map(({ ended }) => ended)).toEqual(["crashed", "crashed", "crashed"]);
+    expect(of(crashing, FINISHED)).toMatchObject([{ session: "b-1", ended: "crashed" }]);
+    expect(of(crashing, COMPARED)).toHaveLength(0);
 
     const halted = `${STEM}-halted`;
     expect(
@@ -1671,7 +1710,7 @@ describe.concurrent("a campaign's endings", () => {
     await runCompareCase("starter-ready");
   });
 
-  it("pauses cleanly on --ablation after 4 comparisons with no ending or wall leak, and continues past it on resume", async () => {
+  it("pauses cleanly on --ablation after 4 comparisons with no ending or wall leak, and refuses to start another Builder on resume", async () => {
     const name = `${STEM}-ablation`;
     const baseFlags = [
       ...(await prepared(name, MANY)),
@@ -1730,15 +1769,12 @@ describe.concurrent("a campaign's endings", () => {
     expect(told).not.toMatch(/\bablation\b|\bpause\b/u);
 
     const resumed = await harnessBuilder([...baseFlags, "--moves", "4"], {
-      seated: builderScripts(
-        tiedSeats,
-        [[], [change(6), ...COMPARE_UNTRIED, ...COMPARE_UNTRIED, ...IDLE]],
-        IDLE,
-      ),
+      seated: builderScript(tiedSeats, [change(6), ...COMPARE_UNTRIED, ...COMPARE_UNTRIED, ...IDLE]),
       examine: examWriter,
     });
-    expect(resumed.move).not.toBe("end");
-    expect(of(name, REPORTED)).toHaveLength(5);
+    expect(resumed).toMatchObject({ move: "end", ending: "finished" });
+    expect(of(name, "build.started")).toHaveLength(1);
+    expect(of(name, REPORTED)).toHaveLength(4);
     expect(of(name, "campaign.word")).toHaveLength(1);
 
     const promoName = `${STEM}-ablation-promos`;

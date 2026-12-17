@@ -517,6 +517,84 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
     }
   });
 
+  it("forwards a new steer without replaying the opening after a provider wait", async () => {
+    const box = sandbox({}, "claude", TEXT, (raw) =>
+      patchLast(raw, { is_error: true, result: "usage limit (limit reached|9999999999)" }),
+    );
+    try {
+      expect((await box.turn([OPENING])).stopReason).toBe("error");
+      box.replay(TEXT);
+      const steer: Message = { role: "user", content: "Background Examiner finished.", timestamp: 1 };
+      expect((await box.turn([OPENING, steer])).stopReason).toBe("stop");
+      expect(box.launches()).toBe(1);
+      expect(
+        box
+          .launched()
+          .stdin.filter((line) => line.type === "user")
+          .map((line) => asRecord(line.message)?.content),
+      ).toEqual(["Read the three files.", "Background Examiner finished."]);
+    } finally {
+      box.shutdown.abort();
+    }
+  });
+
+  it("continues a rate-limited Builder on the original Claude query without spending its last turn", async () => {
+    const limit = JSON.stringify({
+      type: "rate_limit_event",
+      rate_limit_info: { status: "rejected", resetsAt: Math.floor(Date.now() / 1000) + 60 },
+    });
+    const compact = JSON.stringify({
+      type: "system",
+      subtype: "compact_boundary",
+      compact_metadata: { pre_tokens: 180_000, duration_ms: 2500 },
+    });
+    const box = sandbox({}, "claude", TEXT, (raw) =>
+      patchLast(raw, { is_error: true, result: "limited" }, `${compact}\n${limit}`),
+    );
+    const log = join(box.home, "log.jsonl");
+    let compacted = 0;
+    const turns: AssistantMessage[] = [];
+    const waits: string[] = [];
+    try {
+      const result = await runAgent({
+        models: () => modelsWith(box.provider),
+        id: box.id,
+        model: opus,
+        effort: "medium",
+        system: "Build a harness.",
+        opening: "Begin.",
+        tools: [],
+        turns,
+        most: 1,
+        stops: [],
+        trace: { log, of: "build" },
+        onCompact: () => {
+          compacted += 1;
+        },
+        waitForProvider: async (reason) => {
+          waits.push(reason);
+          box.replay(TEXT);
+          return waits.length === 1;
+        },
+      });
+      expect(result.crash).toBeNull();
+      expect(waits).toHaveLength(1);
+      expect(compacted).toBe(1);
+      expect(read(log).filter(({ kind }) => kind === "build.compacted")).toHaveLength(1);
+      expect(waits[0]).toContain("limit reached|");
+      expect(turns.map(({ stopReason }) => stopReason)).toEqual(["stop"]);
+      expect(box.launches()).toBe(1);
+      expect(
+        box
+          .launched()
+          .stdin.filter((line) => line.type === "user")
+          .map((line) => asRecord(line.message)?.content),
+      ).toEqual(["Begin.", "Continue."]);
+    } finally {
+      box.shutdown.abort();
+    }
+  });
+
   it("maps refusal, rate-limit error, and non-success subtypes to provider errors", async () => {
     const limit = JSON.stringify({
       type: "rate_limit_event",

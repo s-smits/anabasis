@@ -102,7 +102,7 @@ function builderView(events: readonly LogEvent[]): string {
         campaign.fails,
         new Map(sets.released.map((version) => [version, version])),
       ),
-      start: formatSessionStart(campaign, "hc", "b-9"),
+      start: formatSessionStart(campaign, "hc"),
       records: [...practiceRecords(events).records].map(([task, records]) => [task, [...records]]),
       held: sets.held,
       released: sets.released,

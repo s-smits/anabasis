@@ -1,4 +1,5 @@
 import { backends } from "#src/agent/backends/models.ts";
+import { needsStarterCheck } from "#src/campaign/climb.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { sessionEnded } from "#src/campaign/state.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/move.ts";
@@ -15,7 +16,7 @@ import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/size
 import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { hold, release } from "#src/meta/holder.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
@@ -23,6 +24,7 @@ import { asError, errorMessage } from "#src/meta/runtime-values.ts";
 import { tavilySearchTools } from "#src/tools/web-search.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { runAccept } from "../eval/accept.ts";
+import { runExamine } from "../eval/examine.ts";
 import { runDraft } from "../eval/draft.ts";
 import {
   activePauseSince,
@@ -44,7 +46,6 @@ import {
   packNamed,
   recordedSetting,
   REPO,
-  seatFork,
   settingAsked,
   sweepOptions,
   treeFault,
@@ -58,8 +59,6 @@ import {
   flagsHelp,
   flagsOf,
   HOST,
-  IDLE,
-  idleOf,
   moved,
   nextId,
   opened,
@@ -77,12 +76,10 @@ import { runClose } from "./close.ts";
 import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved } from "./round.ts";
 
 const ENDED = "campaign.ended";
-const WHOLE: ReadonlySet<unknown> = new Set(["finished", "wall", "turns"]);
-const AGAIN: ReadonlySet<unknown> = new Set(["wall", "turns", "crashed"]);
 
 type Made = Extract<
   ScheduledAction,
-  { move: "draft" | "accept" | "prepare" | "compare" | "promote" | "revert" }
+  { move: "draft" | "accept" | "prepare" | "examine" | "compare" | "promote" | "revert" }
 >;
 
 async function goesOn(log: string, from: number, error: Error, host: Seats["host"]): Promise<boolean> {
@@ -128,6 +125,13 @@ async function make(
   }
   if (decided.move === "revert") {
     revertMade(log, decided);
+    return;
+  }
+  if (decided.move === "examine") {
+    const id = nextId(events, "x");
+    const { examiner, tasks } = examinerRun(turn, id, "write");
+    begin({ session: id, ...keyIfDefined("answers", decided.answers?.slice()) });
+    await runExamine({ campaign: await open(), setting, id, examiner, tasks, session: seats.examine });
     return;
   }
   if (decided.move === "draft") {
@@ -219,12 +223,11 @@ async function closeOut(
 async function converse(
   context: CampaignContext,
   named: Exclude<ScheduledAction, { move: "end" }>,
-  fork?: Parameters<typeof seatFork>[3],
-): Promise<ScheduledAction | null> {
+): Promise<Extract<ScheduledAction, { move: "end" }> | null> {
   const { log, values, seats } = context;
   const turn = turnOf(context);
   const { cap, reviewer, pastStop } = sharedOf(turn);
-  const session = nextId(turn.events, "b");
+  const session = "b-1";
   await releasePendingPractice(context, "a Builder conversation opens");
   moved(
     log,
@@ -237,12 +240,11 @@ async function converse(
   );
   try {
     const startExaminer =
-      fork === undefined &&
-      (named.move === "examine" ||
-        (named.move === "build" &&
-          (seats.seated === solved || seats.examine !== undefined) &&
-          isUnderpoweredPool(poolOf(turn.events).frontier.length, turn.plan.wanted.target) &&
-          supplyRun(turn.events, turn.plan) < turn.plan.patience));
+      named.move === "examine" ||
+      (named.move === "build" &&
+        (seats.seated === solved || seats.examine !== undefined) &&
+        isUnderpoweredPool(poolOf(turn.events).frontier.length, turn.plan.wanted.target) &&
+        supplyRun(turn.events, turn.plan) < turn.plan.patience);
     await runSession({
       campaign: context.campaign,
       setting: context.setting ?? settingAsked(values, recordedSetting(turn.events)),
@@ -254,42 +256,55 @@ async function converse(
       turns: Number(values.turns ?? SESSION_OPTIONS.turns.default),
       practiceSolves: Number(SESSION_OPTIONS["practice-solves"].default),
       pastStop,
-      fork,
       seated: context.held,
       campaignTools: campaignTools(context, startExaminer ? "starts-examiner" : "starts-nothing"),
     });
   } catch (error) {
-    if (fork !== undefined) throw error;
-    if (context.failed === null && (await goesOn(log, turn.events.length, asError(error), seats.host))) {
+    const failed = read(log).findLast(
+      ({ kind, data }) => (kind === "build.started" || kind === "build.finished") && data.session === session,
+    );
+    if (failed?.data.ended === "crashed" && context.failed === null) {
+      const why = `Builder ${session} crashed: ${asString(failed.data.crash) ?? errorMessage(error)}`;
+      return { move: "end", ending: "environment", code: "failed", why };
+    }
+    if (
+      failed === undefined &&
+      context.failed === null &&
+      (await waitOut(log, asError(error), seats.host?.sleep))
+    ) {
       return null;
     }
     append(log, ENDED, { ending: "environment", why: errorMessage(error), move: "build" });
     throw error;
   }
-  const after = read(log);
-  const how = after.findLast(({ kind, data }) => kind === "build.finished" && data.session === session)?.data
-    .ended;
   if (context.failed !== null) {
     const { move, why } = context.failed;
     append(log, ENDED, { ending: "environment", why, move });
     return { move: "end", ending: "environment", code: "failed", why };
   }
-  const idle = WHOLE.has(how) ? idleOf(after) : 0;
-  const table = nextAction(after, turnOf(context).plan);
-  if (idle < IDLE || table.move === "promote" || table.move === "compare") {
-    if (fork !== undefined && how !== "finished") {
-      throw new Error(
-        `forked Builder ended (${isString(how) ? how : "unknown"}); refusing to retry unforked`,
-      );
-    }
-    return how === "finished" || (AGAIN.has(how) && context.used < context.maxMoves) ? null : table;
+  return null;
+}
+
+function builderEnding(events: readonly LogEvent[]): Extract<ScheduledAction, { move: "end" }> | undefined {
+  const last = events.findLast(({ kind }) => kind === "build.started" || kind === "build.finished");
+  if (last === undefined) return;
+  const { ended } = last.data;
+  if (ended === "crashed" || ended === "killed" || last.kind === "build.started") {
+    return {
+      move: "end",
+      ending: "environment",
+      code: "failed",
+      why: "The Builder conversation was interrupted and cannot be reopened.",
+    };
   }
-  if (table.move === "end") return table;
   return {
     move: "end",
     ending: "finished",
     code: "finished",
-    why: `${String(idle)} Builder conversations in a row made no campaign move, the last ${session}`,
+    why:
+      ended === "turns" || ended === "wall"
+        ? `The Builder reached its ${ended === "turns" ? "turn" : "time"} limit`
+        : "The campaign's Builder conversation has ended.",
   };
 }
 
@@ -422,40 +437,6 @@ async function runLockedCampaign(
   }
 }
 
-function forkFlagsOf(
-  log: string,
-  opening: Opening,
-  given: Values,
-  most: number,
-  seats: Seats,
-): Parameters<typeof seatFork>[3] | undefined {
-  if ([given["fork-from"], given["at-turn"], given.nudge].every((value) => value === undefined)) {
-    return undefined;
-  }
-  const builderModel = opening.seats.builder?.model;
-  if (builderModel === undefined) throw new Error("--fork-from needs a Builder seat");
-  seatFork(log, "build", modelNamed(builderModel), given);
-  if (!given["dry-run"]) {
-    if (most < 1) throw new Error("--fork-from requires --moves of at least 1");
-    const raw = read(log);
-    const projected: LogEvent[] = [
-      ...raw,
-      ...cutSessions(raw).map(({ of, session, ...spent }) => ({
-        at: "",
-        kind: `${of}.finished` as const,
-        data: { session, ended: "killed", crash: null, ...spent },
-      })),
-    ];
-    const values: Values = { ...given, ...opening.terms };
-    const { plan } = turnOf({ log, values, opening, seats, held: seats.seated, campaign: null });
-    const next = nextAction(projected, plan);
-    if (next.move !== "build" && next.move !== "examine") {
-      throw new Error(`--fork-from needs a Builder move, not ${next.move}`);
-    }
-  }
-  return given;
-}
-
 const DEFAULT_SEATS: Seats = { seated: solved };
 
 function launchSupersededAction(name: string, log: string): ScheduledAction | null {
@@ -475,6 +456,22 @@ function launchSupersededAction(name: string, log: string): ScheduledAction | nu
   return { move: "end", ending: "stop", why, code: "superseded" };
 }
 
+function needsBuilder(requested: ScheduledAction, events: readonly LogEvent[]): boolean {
+  return (
+    requested.move === "build" ||
+    (requested.move === "examine" && requested.answers === undefined && !needsStarterCheck(events))
+  );
+}
+
+function checkSize({ target, level }: Turn["plan"]["wanted"], paid: "paid" | "scripted"): void {
+  const size = sizeLines(target, level);
+  for (const line of size) console.log(line);
+  const floor = comparisonFloor(level);
+  if (paid === "paid" && target < floor) {
+    throw new Error(`${size[0] ?? ""}: name a --target of at least ${String(floor)}`);
+  }
+}
+
 export async function harnessBuilder(
   args: readonly string[],
   seats: Seats = DEFAULT_SEATS,
@@ -487,7 +484,6 @@ export async function harnessBuilder(
     let campaign: Campaign | null = null;
     settingOf(log, given);
     const preview = opened(log, { ...given, "dry-run": true }, paid);
-    let pendingFork = forkFlagsOf(log, preview, given, most, seats);
     lockNow();
     const superseded = given["dry-run"] ? null : launchSupersededAction(name, log);
     if (superseded !== null) return superseded;
@@ -509,50 +505,44 @@ export async function harnessBuilder(
       }
       campaign ??=
         draftOf(events) === null ? null : await openCampaign({ ...packNamed(values), ...setting.named });
-      const turn = turnOf({ log, values, opening, seats, held, campaign });
+      const shared = { log, values, opening, seats, held };
+      const turn = turnOf({ ...shared, campaign });
       const { plan } = turn;
       if (made === 0) {
-        const size = sizeLines(plan.wanted.target, plan.wanted.level);
-        for (const line of size) console.log(line);
-        const floor = comparisonFloor(plan.wanted.level);
-        if (paid === "paid" && plan.wanted.target < floor) {
-          throw new Error(`${size[0] ?? ""}: name a --target of at least ${String(floor)}`);
-        }
+        checkSize(plan.wanted, paid);
         if (!values["dry-run"]) keepSetting(log, setting);
       }
       const from = read(log).length;
-      const decided = nextAction(events, plan);
-      console.log(
-        `\n${made < most && !values["dry-run"] ? `move ${String(made + 1)}` : "next"} · ${decidedLine(decided)}`,
-      );
+      const requested = nextAction(events, plan);
+      const active = made < most && !values["dry-run"];
+      if (active && !["end", "promote", "revert"].includes(requested.move)) {
+        if (
+          !(requested.move === "compare" && requested.id !== undefined) &&
+          checkAblationPause(log, values) !== null
+        ) {
+          return requested;
+        }
+        const waited = await waitPaused(log, began, campaign?.limits.wallSeconds ?? LIMITS.wallSeconds, {
+          host: seats.host,
+        });
+        if (boundedPause(waited ? read(log) : events, began)) return requested;
+        if (waited) continue;
+      }
+      if (!active && boundedPause(events, began)) return requested;
+      const completed = builderEnding(events);
+      const decided = completed && needsBuilder(requested, events) ? completed : requested;
+      console.log(`\n${active ? `move ${String(made + 1)}` : "next"} · ${decidedLine(decided)}`);
       if (decided.move === "end") {
         const faults = last === "accept" ? "printed" : "unprinted";
         for (const line of examLines(events, name, values, decided.ending, faults)) console.log(line);
         if (!values["dry-run"]) await closeOut(log, name, values, campaign, decided);
         return decided;
       }
-      if (values["dry-run"] || made >= most) return decided;
-      if (decided.move !== "promote" && decided.move !== "revert") {
-        if (
-          !(decided.move === "compare" && decided.id !== undefined) &&
-          checkAblationPause(log, values) !== null
-        ) {
-          return decided;
-        }
-        const waited = await waitPaused(log, began, campaign?.limits.wallSeconds ?? LIMITS.wallSeconds, {
-          host: seats.host,
-        });
-        if (boundedPause(waited ? read(log) : events, began)) return decided;
-        if (waited) continue;
-      }
-      if (decided.move === "build" || decided.move === "examine") {
+      if (!active) return decided;
+      if (decided.move === "build" || (decided.move === "examine" && !completed)) {
         campaign ??= await openCampaign({ ...packNamed(values), ...setting.named });
         const context: CampaignContext = {
-          log,
-          values,
-          opening,
-          seats,
-          held,
+          ...shared,
           campaign,
           setting,
           paid,
@@ -561,23 +551,19 @@ export async function harnessBuilder(
           failed: null,
           began,
         };
-        const fork = pendingFork;
-        pendingFork = undefined;
-        const left = await converse(context, decided, fork);
+        const left = await converse(context, decided);
         [made, { opening }] = [context.used, context];
-        if (left === null) {
-          await waitCrashed(log, seats.host);
-          continue;
-        }
+        if (left === null) continue;
         console.log(`\nnext · ${decidedLine(left)}`);
-        if (left.move === "end") await closeOut(log, name, values, campaign, left);
+        await closeOut(log, name, values, campaign, left);
         return left;
       }
-      if (pendingFork !== undefined) throw new Error(`--fork-from needs a Builder move, not ${decided.move}`);
       if (decided.move === "promote" && opening.attended) {
         console.log(awaitsOperator(name, decided.harness));
         return decided;
       }
+      if (decided.move === "examine" && seats.seated !== solved && seats.examine === undefined)
+        return decided;
       last = await runMade(decided, turn, { name, log, from, setting });
       if (decided.move === "draft") campaign = null;
       made += 1;

@@ -397,60 +397,23 @@ describe("practice repair histories", () => {
 });
 
 describe("the Builder's filter over that reading", () => {
-  it("tells where the starting harness came from, and how the last Builder session ended", () => {
+  it("names the starting harness and the current reference", () => {
     const c = campaign();
-    const none = formatSessionStart(campaignOf(c.events()), STARTER, "b-1");
-    expect(none).toMatch(/\b00000000\b.*\bStarter Built Harness\b/u);
-    expect(none).not.toMatch(/\bb-\d/u);
-    c.built("b-1", STARTER, HA, []);
-    c.record("build.started", { session: "b-2", parent: HA, tasks: ["p1"] });
-    c.record("build.finished", { session: "b-2", ended: "crashed", harness: HB, changed: true });
-    const crashed = formatSessionStart(campaignOf(c.events()), HA, "b-3");
-    expect(crashed).toMatch(/\baaaaaaaa\b.*\bb-1\b.*\bb-2\b.*\bcrashed\b/su);
-    expect(crashed).toContain("Its unfinished tree is in kept/bbbbbbbb/.");
-    expect(crashed).not.toContain("reference");
+    expect(formatSessionStart(campaignOf(c.events()), STARTER)).toContain("Starter Built Harness");
     c.record("harness.promoted", { harness: HA, from: STARTER, rests: [] });
-    c.record("build.started", { session: "b-3", parent: HA, tasks: ["p1"] });
-    const promoted = formatSessionStart(campaignOf(c.events()), HA, "b-3");
-    expect(promoted).toMatch(/\bb-1\b.*\breference harness\b.*\bb-2\b.*\bcrashed\b/su);
-    expect(promoted).not.toContain("b-3");
-    const behind = formatSessionStart(campaignOf(c.events()), HB, "b-4");
-    expect(behind).toContain("The reference harness is harness aaaaaaaa.");
+    const promoted = campaignOf(c.events());
+    expect(formatSessionStart(promoted, HA)).toContain("aaaaaaaa, now the reference harness");
+    expect(formatSessionStart(promoted, HB)).toContain(
+      "bbbbbbbb. The reference harness is harness aaaaaaaa.",
+    );
   });
 
-  it("names a session cut before its end as the one that left what it last froze", () => {
+  it("keeps the last checkpoint when a crash leaves an unfinished tree", () => {
     const c = campaign();
     c.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
     c.record("build.checkpoint", { session: "b-1", harness: HA });
-    c.record("build.checkpoint", { session: "b-1", harness: HB });
-    const told = formatSessionStart(campaignOf(c.events()), HB, "b-2");
-    expect(told).toMatch(/\bbbbbbbbb\b.*\bb-1\b/u);
-    expect(told).not.toContain("Starter Built Harness");
-    c.record("build.finished", { session: "b-1", ended: "killed", turns: 9, seconds: 60, billed: 1 });
-    const killed = formatSessionStart(campaignOf(c.events()), HB, "b-2");
-    expect(killed).toMatch(/\bbbbbbbbb\b.*\bb-1\b.*\bstopped when the run ended\b/su);
-    expect(killed).toMatch(/\bonly its notes and harness above remain\b/u);
-    expect(killed).not.toContain("Starter Built Harness");
-    const crash = campaign();
-    crash.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
-    crash.record("build.checkpoint", { session: "b-1", harness: HA });
-    crash.record("build.finished", { session: "b-1", ended: "crashed", harness: HB, changed: true });
-    expect(latestBuilt(crash.events())).toBe(HA);
-    const opened = formatSessionStart(campaignOf(crash.events()), HA, "b-2");
-    expect(opened).toMatch(/\baaaaaaaa\b.*\bb-1\b.*\bcrashed\b/su);
-    expect(opened).toContain("Its unfinished tree is in kept/bbbbbbbb/.");
-    expect(opened).not.toContain("Starter Built Harness");
-    const cut = campaign();
-    cut.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
-    cut.record("build.checkpoint", { session: "b-1", harness: HA });
-    cut.record("build.finished", { session: "b-1", ended: "killed", harness: HB, changed: true });
-    expect(formatSessionStart(campaignOf(cut.events()), HA, "b-2")).toContain(
-      "Its unfinished tree is in kept/bbbbbbbb/.",
-    );
-    const same = campaign();
-    same.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
-    same.record("build.checkpoint", { session: "b-1", harness: STARTER });
-    expect(formatSessionStart(campaignOf(same.events()), STARTER, "b-2")).toContain("Starter Built Harness");
+    c.record("build.finished", { session: "b-1", ended: "crashed", harness: HB, changed: true });
+    expect(latestBuilt(c.events())).toBe(HA);
   });
 
   it("tells each comparison as its tally and its reading, with no task", () => {

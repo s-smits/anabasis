@@ -51,13 +51,6 @@ Hacky implementations, upstream private-API mirrors, and compatibility workaroun
 - **Issue:** Without a dedicated regression test exercising the truncated-output boundary, future refactors could remove the length-based `cappedAt` check and silently accept truncated command output.
 - **Suggested fix:** Ensure a deterministic test in `test/` exercises `cappedAt` when a child hits `maxBuffer` and exits cleanly, and remove the `String(result.signalCode)` coercion once Bun types `signalCode` uniformly.
 
-## 9. Retire legacy `SCRATCHPAD.md` Builder memory fallback
-
-- **Location:** `src/builder/memory.ts` (`HOME_NOTES`, `keptOf`; former comments lines 32–33, 77–79)
-- **Former excuse:** *"a session begun on the release before claude-mem's base wrote its notes in `SCRATCHPAD.md` as well, and a stop from this tree would otherwise lose them."*
-- **Issue:** Compatibility fallback for a retired filename violates `AGENTS.md` §12 / `tools/oxlint/HABITS.md` §12.3 (no compatibility shims outside log `EVENT_KINDS`).
-- **Suggested fix:** Remove `"SCRATCHPAD.md"` from `HOME_NOTES` and simplify `keptOf` to read `MEMORY.md` alone once no active pre-claude-mem sessions remain.
-
 ## 10. Protect projected check inputs against in-process mutation in `src/kernel/verify.ts`
 
 - **Location:** `src/kernel/verify.ts` (`projectPaths`, former comment lines 34–35)

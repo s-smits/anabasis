@@ -15,11 +15,12 @@ Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Docs: `docs/plan.md`, `
 
 Only three invariants are sacred: the isolation wall (Rule 3), held-out paired evaluation (Rules 1, 4–8), and the append-only log (§5). Everything else—gates, heuristics, prompts, tools, skills—is disposable scaffolding; if it adds friction, misses unseen transfer, or fires `0/N` on archive replay, delete it instead of guarding around it.
 
-Watch for four recurring illusions:
+Watch for recurring errors in interpretation.
 - **In-loop illusion:** Campaign promotions are leads, not proof; harnesses can win in-loop yet lose outside via filename/layout coupling, premature shortcutting, guide bloat, or judge bias.
 - **Measurement illusion:** Zero promotions often come from the exam or scoring rule (compressed ceilings, improper loss scaling, `baseStarter` saturation, rollout noise, rank starvation) rather than a weak Builder—audit headroom and A/A spread first.
 - **Complexity illusion:** Regex nannies, keyword filters, wrapper tools, and shims treat symptoms; fix, delete, or rewrite the owning module from small primitives (`@earendil-works/chord`, `pi`, Bun, Seatbelt/Bubblewrap) and hold net prod complexity flat or falling (~80–90% gain at ~20–30% code).
 - **Single-slice illusion:** One run, model family (`Claude` vs `Codex`), OS (`macOS` vs `Linux` Bubblewrap), or layout (`./` vs exported subdirs) never proves generality.
+- **Check for delayed gains.** Specialised tools may slow solves or cause failures before the Builder learns from traces and repairs them. Across successive frozen revisions, compare time, turns, repeated work and held-out quality against a common reference on comparable tasks. Count recovered tool errors separately from failed solves. Include early stops and check whether `stopRule` or budget prevented a revision after feedback. Without a retry the hypothesis is untested. Persistent losses on fresh tasks weigh against it. Only observed held-out gains count towards promotion.
 
 Start from primary sources (`HEAD`, raw logs, production folds), name the falsifying count before editing, brief reviews unanchored, verify findings at source, and drop refuted priors.
 

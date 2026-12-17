@@ -74,12 +74,10 @@ const [PAIR, FINDING, DRAFT, HOLISTIC, UNK] = [
 ] as const;
 const REASON_BYTES = 600;
 const SCORE_FAULT = /^score ([a-z][a-z0-9-]*) /u;
-const EMPTY_ANSWERED: TaskSolveStats = {
+const EMPTY_ANSWERED: Pick<TaskSolveStats, "turns" | "measures" | "itemMeans"> = {
   turns: [],
   measures: [],
   itemMeans: {},
-  saturated: false,
-  spread: false,
 };
 const BLOCKS = {
   "reference-none": "Failed every attempt (reference)",
@@ -156,7 +154,7 @@ function pairReview(data: JsonObject, kind: "mirror" | "cross"): Review {
   const complete = isNumber(judge) && isNumber(holistic);
   const voted = strings(data.readers).flatMap((id) => {
     const p = id.split(":");
-    return p.length < 3 ? [] : [p.at(-2) ?? ""];
+    return p.length < 3 ? [] : p.slice(-2, -1);
   });
   let hasOpposed = false;
   const lines = [...new Set([...Object.keys(criteria), ...voted])].map((item) => {
@@ -212,8 +210,8 @@ function findingReview(data: JsonObject, comparison: string, standing: string, r
 
 function draftReview(data: JsonObject): Review {
   const verdict = str(data.verdict);
-  const rawProbes = Array.isArray(data.probeRows) ? data.probeRows.length : 0;
-  const probes = new Map(probeRowsOf(data).flatMap((p) => (p.id === null ? [] : [[p.id, p.text] as const])));
+  const probeRows = probeRowsOf(data);
+  const probes = new Map(probeRows.flatMap((p) => (p.id === null ? [] : [[p.id, p.text] as const])));
   const findings = (Array.isArray(data.findings) ? data.findings : []).flatMap((value) => {
     const one = asRecord(value);
     if (one === null) return [];
@@ -223,7 +221,11 @@ function draftReview(data: JsonObject): Review {
   });
   const summary = verdict === "skipped" ? "draft audit skipped" : clip(data.summary);
   const label = `${str(data.session, "draft")}${isNumber(data.pass) ? ` pass=${String(data.pass)}` : ""}`;
-  const head: Part[] = [label, `verdict=${verdict}`, rawProbes > 0 && `probes=${String(rawProbes)}`];
+  const head: Part[] = [
+    label,
+    `verdict=${verdict}`,
+    probeRows.length > 0 && `probes=${String(probeRows.length)}`,
+  ];
   return makeReview("draft", [verdict], head, [summary !== "" && `  summary: ${summary}`, ...findings]);
 }
 
@@ -286,7 +288,8 @@ function clausesOf(
   block: keyof typeof BLOCKS,
   { pool, budget }: Pick<RecordContext, "pool" | "budget">,
   version: string,
-  { turns, measures, itemMeans, saturated }: TaskSolveStats = EMPTY_ANSWERED,
+  saturated: boolean,
+  { turns, measures, itemMeans }: Pick<TaskSolveStats, "turns" | "measures" | "itemMeans"> = EMPTY_ANSWERED,
 ): string[] {
   const asc = (values: readonly number[]) => values.toSorted((a, b) => a - b);
   const standing = pool.standings.get(version);
@@ -310,7 +313,7 @@ function clausesOf(
     measures.length > 0 && `measured ${asc(measures).map(measured).join(", ")}`,
     rubric !== "" && `rubric ${rubric}`,
     measures.length > 0 && best !== undefined && `author ${measured(best)}`,
-    block === "reference-all" && saturated && "saturated",
+    saturated && "saturated",
     won,
   ]);
 }
@@ -600,7 +603,7 @@ function collectTaskRows(
     const saturated = block === "reference-all" && ans?.saturated === true;
     const line = keep([
       `${taskId} (${family})`,
-      ...(plain ? [] : clausesOf(block, ctx, version, ans)),
+      ...(plain ? [] : clausesOf(block, ctx, version, saturated, ans)),
       fault !== undefined && `check fault: ${[...fault].join(", ")}`,
       !plain && flaggedReason !== undefined && `flagged by ref: ${flaggedReason}`,
     ]).join("; ");
@@ -677,11 +680,11 @@ export function taskHistory(
   const releasedFamilies = [...releasedFamiliesOf(events)].toSorted();
   const full = after === undefined ? collectTaskRows(ctx, tasks, null) : null;
   const refReports = currentReports.filter(({ data }) => data.old === reference || data.fresh === reference);
-  const project = (cut?: number): HistoryView => {
+  const project = (cut?: number, precollected?: ReturnType<typeof collectTaskRows>): HistoryView => {
     const afterCut = cut === undefined ? [] : currentReports.filter(({ index }) => index >= cut);
     const compared =
       cut === undefined ? null : new Set(afterCut.flatMap(({ data }) => strings(data.versions)));
-    const collected = cut === undefined && full !== null ? full : collectTaskRows(ctx, tasks, compared);
+    const collected = precollected ?? collectTaskRows(ctx, tasks, compared);
     const selected =
       cut === undefined ? refReports.slice(-1) : refReports.filter(({ index }) => index >= cut);
     const labelOf = (s: string) => (cut === undefined ? `Latest comparison (${s})` : `Comparison ${s}`);
@@ -711,6 +714,6 @@ export function taskHistory(
       refused: cut === undefined ? refusedLines(events, since, allProposals) : [],
     };
   };
-  const main = project(after);
+  const main = project(after, full ?? undefined);
   return wakeAfter === undefined ? main : { ...main, wake: project(wakeAfter) };
 }

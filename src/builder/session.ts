@@ -394,8 +394,13 @@ export async function session(
     store === undefined
       ? undefined
       : { dir: store, offset: asNumber(last?.turn) ?? 0, elapsed: active.clock.seconds };
-  if (last?.tool === "finish" && last.isError === false)
-    active.bench.note = asString(asRecord(last.args)?.note);
+  if (last?.tool === "finish" && last.isError === false) {
+    const args = asRecord(last.args);
+    active.bench.note = asString(args?.note)?.trim() ?? null;
+    const notes = args?.environment_notes;
+    if (Array.isArray(notes) && notes.length > 0 && notes.every(isString))
+      active.bench.environmentNotes = notes;
+  }
   if (prior !== undefined) {
     const { runs, opened } = await lastPractice(before, request.id, request.states);
     active.bench.opened = opened;

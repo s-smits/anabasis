@@ -476,11 +476,12 @@ async function readTurn(
   signal?.addEventListener("abort", interrupt, { once: true });
   if (signal?.aborted === true) interrupt();
   try {
-    return await readMessages(reader, claude.shutdown === undefined ? null : context.messages.length);
+    const end = await readMessages(reader, claude.shutdown === undefined ? null : context.messages.length);
+    saveTurn(session);
+    return end;
   } finally {
     signal?.removeEventListener("abort", interrupt);
     for (const usage of reader.spent) addUsage(turn.usage, usage);
-    saveTurn(session);
   }
 }
 

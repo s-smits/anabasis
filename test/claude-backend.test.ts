@@ -1040,12 +1040,25 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         content: [{ type: "toolCall", id: "tu_1", name: "bash", arguments: {} }],
         stopReason: "toolUse",
       };
-      const result = await pending.turn([
+      const history = [
         OPENING,
         prior,
         ...answered(prior),
-        { role: "user", content: "Continue.", timestamp: 1 },
-      ]);
+        { role: "user", content: "Continue.", timestamp: 1 } as const,
+      ];
+      const interrupted = sandbox(
+        { compaction: "off", persist: { dir: persistDir, seat: "b-1" } },
+        "claude",
+        TEXT,
+        (raw) => withSid(patchLast(raw, { is_error: true, result: "provider failed" })),
+      );
+      try {
+        expect((await interrupted.turn(history)).stopReason).toBe("error");
+        expect(readFileSync(join(persistDir, "b-1.jsonl"), "utf8")).not.toContain("tool_result");
+      } finally {
+        interrupted.shutdown.abort();
+      }
+      const result = await pending.turn(history);
       expect(result.stopReason).toBe("stop");
       expect(asRecord(pending.launched().stdin.find((line) => line.type === "user")?.message)?.content).toBe(
         "Continue.",

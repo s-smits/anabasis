@@ -156,6 +156,21 @@ describe("durable session boundaries", () => {
     expect(s.sent).toHaveLength(1);
   });
 
+  it("continues an unanswered opening after restart without repeating the input", async () => {
+    const persistence = { dir: join(scratch, "unanswered"), offset: 0, elapsed: () => 0 };
+    const s = seated(
+      [
+        fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider failed" }),
+        fauxAssistantMessage("Recovered."),
+      ],
+      { persistence },
+    );
+    expect((await runAgent(s.seat)).crash).toContain("provider failed");
+    expect((await runAgent({ ...s.seat, turns: [] })).crash).toBeNull();
+    expect(s.sent).toHaveLength(2);
+    expect(s.sent[1]?.match(/Begin[.]/gu)).toHaveLength(1);
+  });
+
   it("traces and meters each turn before its tools read the log", async () => {
     const log = join(scratch, "before-tools.jsonl");
     let observed = false;

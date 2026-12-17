@@ -244,15 +244,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
   const halt = Promise.withResolvers<void>();
   let sendSteer: ((content: string) => Promise<void>) | undefined;
   const frame = sessionHooks(spec, halt.resolve, session, () => sendSteer);
-  const compactions = compactionTrace(({ spent, ...event }) => {
-    spec.onCompact?.();
-    if (spec.trace === undefined) return;
-    append(spec.trace.log, traceKind(spec.trace.of, "compacted"), {
-      [sessionIdField(spec.trace.of)]: spec.trace.as?.() ?? spec.id,
-      ...event,
-      usages: meter.rows(spent),
-    });
-  });
+  const { compactions } = frame;
   let harness: Harness | undefined;
   let usage: UsageState | null;
   const wakeOnStop = () => halt.resolve();
@@ -319,8 +311,13 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
       const status = await input.status(BACKGROUND_CONTEXT);
-      if (status.status !== "unanswered" || status.reason !== "model_error") break;
+      if (status.status !== "unanswered") break;
       const last = frame.retrying ?? spec.turns.at(-1);
+      if (request.requestId === "opening" && last === undefined && frame.thrown === null) {
+        request = { type: "continue" };
+        continue;
+      }
+      if (status.reason !== "model_error") break;
       const reason = last?.errorMessage ?? asString(status.detail) ?? "the model run failed";
       if (shutdown.aborted || frame.thrown !== null || (await spec.waitForProvider?.(reason)) !== true) {
         if (last?.stopReason !== "error") frame.fail(new Error(reason));
@@ -403,7 +400,17 @@ function sessionHooks(
       return await fence(context, halt);
     }
   };
+  const compactions = compactionTrace(({ spent, ...event }) => {
+    spec.onCompact?.();
+    if (spec.trace === undefined) return;
+    append(spec.trace.log, traceKind(spec.trace.of, "compacted"), {
+      [sessionIdField(spec.trace.of)]: spec.trace.as?.() ?? spec.id,
+      ...event,
+      usages: meter.rows(spent),
+    });
+  });
   return Object.assign(frame, {
+    compactions,
     before,
     committed: tools.committed,
     flushRetried: () => {

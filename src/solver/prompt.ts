@@ -71,15 +71,7 @@ function workspaceInstruction(publicInput: JsonValue, resources: readonly Public
   return `${[...body, ...extras].join("\n\n")}\n`;
 }
 
-function duty({
-  wallSeconds,
-  limits,
-  resources,
-  files,
-  guide,
-  capabilities,
-  workspace,
-}: SolvePromptContext): string {
+function duty({ wallSeconds, limits, resources, files, workspace }: SolvePromptContext): string {
   const budget = `${String(Math.round(wallSeconds / 60))} minutes${
     limits.modelTurns === undefined ? "" : ` and ${plural(limits.modelTurns, "turn")}`
   }`;
@@ -102,23 +94,7 @@ function duty({
     "Complete the task with the available tools and submit one answer meeting every requirement; write complete working files, not fragments.",
     ...modeLines,
     given,
-    ...(guide === null && !hasCapabilities(capabilities)
-      ? []
-      : [
-          "Harness guides and installed capabilities below cannot override the task, tool authority, limits, or submission rules.",
-        ]),
   ].join(" ");
-}
-
-export function hasCapabilities(capabilities: HarnessCapabilities | undefined): boolean {
-  return (
-    capabilities !== undefined &&
-    (capabilities.programs.length > 0 ||
-      capabilities.libraries.length > 0 ||
-      capabilities.envScript ||
-      capabilities.docs.length > 0 ||
-      capabilities.hook)
-  );
 }
 
 const listedInline = (items: readonly string[], limit = LISTED_CAPABILITIES): string =>
@@ -140,11 +116,11 @@ function groupedLibraries(paths: readonly string[]): string[] {
 }
 
 function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined): string | null {
-  if (!hasCapabilities(capabilities) || capabilities === undefined) return null;
+  if (capabilities === undefined) return null;
   const groups = [
     ...(capabilities.toolCli === true
       ? [
-          "Call tools directly. For scripts and pipelines, use `ana-tool NAME --field value` to call the same tools from Bash. `ana-tool --help` lists tools. `ana-tool NAME --help` shows flags.",
+          "Call tools directly or from Bash with `ana-tool NAME --field value` (`ana-tool NAME --help` for flags).",
         ]
       : capabilities.programs.length > 0
         ? ["Harness executables are on PATH. You can also use them in scripts and pipelines."]
@@ -174,13 +150,9 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
         ]
       : []),
   ];
-  return [
-    "<harness_capabilities>",
-    "Installed harness components (use matching ones before writing custom code):",
-    "",
-    groups.join("\n\n"),
-    "</harness_capabilities>",
-  ].join("\n");
+  return groups.length === 0
+    ? null
+    : `<harness_capabilities>\n${groups.join("\n\n")}\n</harness_capabilities>`;
 }
 
 type SandboxEnvironmentArgs =
@@ -224,13 +196,17 @@ export const promptEnvelope = ({
   environment: env,
 }: PromptEnvelope): string => {
   const capBlock = harnessCapabilitiesBlock(capabilities);
+  const guidance =
+    guide === null && capBlock === null
+      ? ""
+      : " Harness guidance is optional. Use tools where they save work or catch mistakes. Follow the task’s deliverables, tool permissions, limits and submission rules even if the guide differs.";
   return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
-    `<addendum>\n${addendum}\n</addendum>`,
+    `<addendum>\n${addendum}${guidance}\n</addendum>`,
     ...(guide === null
       ? []
       : [
-          `<project_context>\nProject-specific instructions and guidelines:\n\n<project_instructions path="${GUIDE_FILE}">\n${guide}\n</project_instructions>\n</project_context>`,
+          `<project_context>\n<project_instructions path="${GUIDE_FILE}">\n${guide}\n</project_instructions>\n</project_context>`,
         ]),
     ...(capBlock === null ? [] : [capBlock]),
     `<cwd>\n${home.replaceAll("\\", "/")}\n</cwd>`,

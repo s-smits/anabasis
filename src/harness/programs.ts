@@ -6,6 +6,8 @@ import {
   TOOL_TREE_DIR,
 } from "../meta/bundle-layout.ts";
 import {
+  accessSync,
+  constants,
   existsSync,
   lstatSync,
   readdirSync,
@@ -70,8 +72,8 @@ export interface HarnessInventory {
 
 function canRun(path: string): boolean {
   try {
-    const entry = statSync(path);
-    return entry.isFile() && (entry.mode & 0o111) !== 0;
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
   } catch {
     return false;
   }

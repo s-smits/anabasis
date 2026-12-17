@@ -75,7 +75,7 @@ describe("the solver's system prompt", () => {
 
   it("states the command limits and progressively injects grouped harness capabilities without host paths", () => {
     expect(systemPrompt(TOLD)).not.toContain("<harness_capabilities>");
-    expect(systemPrompt(TOLD)).not.toContain("installed capabilities");
+    expect(systemPrompt(TOLD)).not.toContain("Harness guidance is optional.");
     const prompt = systemPrompt({
       ...TOLD,
       limits: { shellDefaultSeconds: 30, shellMaxSeconds: 60 },
@@ -90,6 +90,8 @@ describe("the solver's system prompt", () => {
       expect(commandLimits(systemPrompt({ ...TOLD, wallSeconds }))).toEqual([300, 900, reserve]);
     }
     expect(prompt).toContain("Harness executables are on PATH.");
+    expect(prompt).toContain("Harness guidance is optional.");
+    expect(prompt).not.toContain("before writing custom code");
     expect(prompt).not.toContain("inspect_table");
     expect(prompt).not.toContain("## CLI programs");
 

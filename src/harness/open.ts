@@ -4,7 +4,7 @@ import { entryContent, stampOf, statEntries, type treeContent } from "../meta/di
 import { existsSync, lstatSync, realpathSync, statSync } from "../meta/filesystem.ts";
 import { asRecord, isBoolean, isString, type JsonValue } from "../meta/json-shape.ts";
 import { join, resolve } from "../meta/path.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { CODING_TOOLS, type ProgramTool } from "../tools/coding.ts";
 import { agentPath, toolSpec } from "./files.ts";
 import { executableIn } from "./programs.ts";
@@ -84,7 +84,9 @@ function programTools(declared: readonly JsonValue[], tree: string | null): Prog
     }
     if (executableIn(tree, `bin/${name}`) === null)
       throw new Error(`${TOOLS_SPEC_FILE} needs an executable at ${TOOL_TREE_DIR}/bin/${name}`);
-    const properties = Object.entries(fields).map(([field, kind]) => {
+    const keys = Object.keys(fields).toSorted(compareCodeUnits);
+    const properties = keys.map((field) => {
+      const kind = fields[field];
       const parameter = asRecord(kind);
       const type = parameter?.type ?? kind;
       const schema = isString(type) ? PARAMETER_TYPES.get(type) : undefined;

@@ -808,6 +808,13 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(lines.join("\n")).not.toContain("round-override");
   });
 
+  it("attributes shell calls to the same domain tool as direct calls", () => {
+    const cli = (command: string) => callPrograms({ tool: "bash", args: { command } });
+    expect(cli("ana-tool inspect --path data.csv")).toEqual(callPrograms({ tool: "inspect", args: {} }));
+    expect(cli("ana-tool inspect --help").helpOnly).toEqual(["inspect"]);
+    expect(cli("ana-tool --help").programs).toEqual([]);
+  });
+
   it("handles quoted paths with spaces, help-flag-only, interpreter provenance, command -v, compound commands, and long non-matching head tokens in callPrograms without backtracking", () => {
     const start = performance.now();
     for (const command of [

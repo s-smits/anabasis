@@ -522,8 +522,8 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
             name: "echo_args",
             description: "Show arguments.",
             parameters: {
-              startDate: { type: "string", description: "First date. 100% literal." },
               start_date: "string",
+              startDate: { type: "string", description: "First date. 100% literal." },
               "start-date-2": "integer",
               help: "boolean",
               files: "string[]",

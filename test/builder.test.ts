@@ -2492,9 +2492,9 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
-    expect(s.sent[0]).toContain("exhaustive coverage");
+    expect(s.sent[0]).toContain("from raw inputs to checked deliverables");
     expect(s.sent[0]).toContain("independently check the result");
-    expect(s.sent[0]).toContain("Add as many native tools as you find useful.");
+    expect(s.sent[0]).toContain("Combine related variations as options.");
     expect(s.sent[0]).toContain("`agent/tools-spec.json`");
   });
 });

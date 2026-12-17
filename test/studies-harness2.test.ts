@@ -722,7 +722,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "<addendum>",
         "<project_context>",
         "Keep general method.",
-        "never write unrequested files named only in the guide",
+        "Harness guidance is optional.",
         "<cwd>",
         "<environment>",
         "cd does not persist between commands",
@@ -841,7 +841,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(bare.prompt).not.toContain("<tools>");
       expect(bare.prompt).not.toContain("<project_context>");
       expect(bare.prompt).not.toContain("<harness_capabilities>");
-      expect(bare.prompt).not.toContain("never write unrequested files named only in the guide");
+      expect(bare.prompt).not.toContain("Harness guidance is optional.");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
       const codexDefault = dryRun(
         "codex-default-off",

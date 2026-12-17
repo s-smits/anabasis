@@ -235,6 +235,11 @@ function segmentPrograms(all: readonly Word[]): SegmentResult | null {
   if (NO_PROGRAM.has(program)) return EMPTY_SEGMENT;
   if (!NAME.test(program)) return null;
   const rest = words.slice(at + 1);
+  if (first.text === "ana-tool") {
+    const target = rest[0]?.text;
+    if (target === undefined || !NAME.test(target)) return EMPTY_SEGMENT;
+    return seg([target], { helpOnly: hasHelpFlag(rest) ? [target] : [] });
+  }
   if (SHELLS.has(program)) {
     const inline = rest.findIndex(({ text, quoted }) => !quoted && INLINE_FLAG.test(text));
     const body = inline === -1 ? undefined : rest[inline + 1];

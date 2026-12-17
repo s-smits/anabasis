@@ -118,7 +118,7 @@ describe("the Starter and its worked harness", () => {
         const [checker] = codingTools(wall, [], (await openHarness(example)).tools);
         if (checker?.name !== "check-rota") throw new Error("Missing the worked tool");
         expect(checker.parameters).toMatchObject({
-          required: ["rota", "limits"],
+          required: ["limits", "rota"],
           properties: {
             violations: {
               type: "boolean",

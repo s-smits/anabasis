@@ -73,9 +73,20 @@ describe("opening a harness", () => {
     const original = await openHarness(dir);
     writeHarness(dir, { spec: { presets: [], tools: [{ ...tool, description: "Check hours." }] } });
     expect((await openHarness(dir)).digest).not.toBe(original.digest);
+    for (const parameters of [
+      { start_date: "integer", startDate: "string" },
+      { startDate: "string", start_date: "integer" },
+    ]) {
+      writeHarness(dir, { spec: { presets: ["bash"], tools: [{ ...tool, parameters }] } });
+      expect((await openHarness(dir)).tools[0]?.parameters).toMatchObject({
+        required: ["startDate", "start_date"],
+      });
+    }
     const bin = join(dir, ".toolchain/bin/count_hours");
-    chmodSync(bin, 0o644);
-    await expect(openHarness(dir)).rejects.toThrow("executable");
+    for (const mode of [0o644, 0o641]) {
+      chmodSync(bin, mode);
+      await expect(openHarness(dir)).rejects.toThrow("executable");
+    }
     rmSync(bin);
     symlinkSync("/bin/sh", bin);
     await expect(openHarness(dir)).rejects.toThrow("executable");

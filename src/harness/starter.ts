@@ -67,7 +67,7 @@ sys.exit(any(used[p] > cap for p, cap in caps.items()))
   },
   guide: `# Operating Guide
 
-Call tools directly or combine them in shell scripts. For instance, \`ana-tool ${CHECKER} --rota draft.json --limits data/limits.json --violations\` lists only excess hours. Count hours from stated shift lengths. After each revision, call \`${CHECKER}\` and verify shift coverage separately. Every required shift must be assigned.
+Count hours from the stated shift lengths. A rota can meet every individual limit and still leave a required shift uncovered. Check both conditions on the final assignments.
 `,
 };
 
@@ -79,7 +79,7 @@ You own everything under \`harness/\`. Each solve starts fresh with the task, yo
 
 Look for operations that survive a change of task. For example, a scheduling solver might repeatedly join staff and shift files, construct a feasible rota, compare staffing costs and repair constraint violations. One tool could generate and check several alternatives in a batch. A separate checker would also help the solver revise a hand-edited rota. Share the input readers, and check the actual output file independently of the generator.
 
-Give each tool a distinct job. Use options for variations. Share implementation code between tools. Return only what guides the next decision, such as a compact comparison or the failed rows. Write bulky results to a caller-supplied path. Use the guide for domain judgement and useful combinations.
+Make the common case one call. If two tools answer the same question, combine them with options. Return the comparison or failed rows that guide the next decision. Write bulky results to a caller-supplied path.
 
 ## Registering a native tool
 
@@ -116,7 +116,7 @@ Use distinct names of up to 64 letters, digits, underscores or hyphens, starting
 
 ## Other components
 
-- \`agent/BUILT_AGENTS.md\` is an optional operating guide. Use it for workflow and domain invariants. The solver already sees tool descriptions and parameters.
+- \`agent/BUILT_AGENTS.md\` is an optional operating guide. Include only domain decisions the solver might otherwise miss. Tool descriptions already appear with their parameters. Leave out tool catalogues and routine setup steps.
 - Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
 - Place reference notes in \`.toolchain/docs/\`. The solver can read them on demand via \`$ANA_HARNESS_DOCS\`.
 - An executable \`.toolchain/hooks/before_submit\` can check deliverables before submission (30 s, up to two nudges). Find outputs without assuming flat \`./\` layout. On failure, print a concise correction and exit nonzero.

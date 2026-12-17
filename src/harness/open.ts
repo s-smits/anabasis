@@ -57,7 +57,14 @@ const PARAMETER_TYPES = new Map<string, TSchema>([
 const IDENTIFIER = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u;
 
 function programTools(declared: readonly JsonValue[], tree: string | null): ProgramTool[] {
-  const names = new Set<string>([...CODING_TOOLS, "submit", "web_search", "WebSearch", "before_submit"]);
+  const names = new Set<string>([
+    ...CODING_TOOLS,
+    "ana-tool",
+    "submit",
+    "web_search",
+    "WebSearch",
+    "before_submit",
+  ]);
   return declared.map((entry) => {
     const { name, description, parameters } = asRecord(entry) ?? {};
     if (

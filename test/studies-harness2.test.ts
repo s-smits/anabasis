@@ -803,10 +803,9 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(instructionDry.tools).toEqual(["read", "audit", "submit"]);
       expect(instructionDry.prompt).not.toContain("portable-tool");
       expect(instructionDry.prompt).not.toContain("## CLI programs");
-      expect(instructionDry.prompt).toContain(
-        "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`):",
-      );
-      expect(instructionDry.prompt).toContain("- `lib/`: `portable_stats.py`");
+      expect(instructionDry.prompt).not.toContain("ana-tool");
+      expect(instructionDry.prompt).not.toContain("portable_stats.py");
+      expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "lib", "portable_stats.py"))).toBe(true);
       expect(instructionDry.prompt).toContain("Installed docs: `methods.md`.");
       expect(instructionDry.prompt).not.toContain(stagedInstruction);
       expect(instructionDry.prompt).not.toContain("wrap-campaign");
@@ -907,10 +906,14 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
           parameters: {},
         })),
       },
-      programs: { "ws-scan": "#!/bin/sh\necho linked-portable-ok\n" },
       hostPrograms: { "run-host": "#!/bin/sh\necho host\n" },
     });
     mkdirSync(join(linkedDir, TOOL_TREE_DIR, "lib"), { recursive: true });
+    mkdirSync(join(linkedDir, TOOL_TREE_DIR, "bin"), { recursive: true });
+    writeFileSync(join(linkedDir, TOOL_TREE_DIR, "lib", "dispatch"), "#!/bin/sh\necho linked-portable-ok\n", {
+      mode: 0o755,
+    });
+    symlinkSync("../lib/dispatch", join(linkedDir, TOOL_TREE_DIR, "bin", "ws-scan"));
     mkdirSync(join(linkedDir, TOOL_TREE_DIR, "python"), { recursive: true });
     writeFileSync(join(linkedDir, TOOL_TREE_DIR, "lib", "check_lib.sh"), "#!/bin/sh\ncat answer.json\n", {
       mode: 0o755,

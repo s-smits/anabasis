@@ -41,7 +41,7 @@ import { capturedSpawn } from "../../meta/process.ts";
 import { errorMessage } from "../../meta/runtime-values.ts";
 import { decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
-import { toolTreeEnv, toolTreeSearchDirs } from "../../sandbox/isolation.ts";
+import { toolCliDir, toolTreeEnv, toolTreeSearchDirs } from "../../sandbox/isolation.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
 import {
   ANTIGRAVITY_PROVIDER,
@@ -365,7 +365,6 @@ function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolR
 function stageWorkspace(
   workDir: string,
   system: string,
-  domainTools: readonly ToolRegistration[],
   mcp: ReturnType<typeof startMcpBridge> | null,
 ): () => void {
   mkdirSync(workDir, { recursive: true });
@@ -379,13 +378,9 @@ function stageWorkspace(
   const mcpFile = join(dirs[0], "mcp_config.json");
   const priorMcp = existsSync(mcpFile) ? readFileSync(mcpFile, "utf8") : null;
   mkdirSync(dirs[2], { recursive: true });
-  const toolNote =
-    domainTools.length === 0
-      ? ""
-      : `\n\nHost domain tools are served on MCP server \`${SERVER}\`: ${domainTools.map((each) => `\`${each.name}\``).join(", ")}. Invoke them through MCP when the prompt calls for those actions.`;
   writeFileSync(
     agentFile,
-    `---\nname: ${AGENT_NAME}\ndescription: Anabasis seat instructions\n---\n${system.trimEnd()}${toolNote}\n`,
+    `---\nname: ${AGENT_NAME}\ndescription: Anabasis seat instructions\n---\n${system.trimEnd()}\n`,
   );
   if (mcp !== null) {
     const base = parseJsonObject(priorMcp ?? "") ?? {};
@@ -452,8 +447,14 @@ function spawnAntigravity(
     ...options.env,
   });
   const toolTree = seat.toolTree ?? null;
+  const cli = seat.toolCliStaging === undefined ? null : toolCliDir(seat.toolCliStaging);
   if (toolTree !== null) {
+    env.ANA_TOOLCHAIN = toolTree;
     const bins = toolTreeSearchDirs(toolTree);
+    if (cli !== null) {
+      mkdirSync(cli, { recursive: true });
+      bins.unshift(cli);
+    }
     if (bins.length > 0) env.PATH = [...bins, ...(hasText(env.PATH) ? [env.PATH] : [])].join(":");
     const envScript = toolTreeEnv(toolTree);
     if (envScript !== undefined) env.BASH_ENV = envScript;
@@ -474,6 +475,7 @@ function spawnAntigravity(
       "--settings",
       settings,
       ...(toolTree !== null ? ["--add-dir", toolTree] : []),
+      ...(cli !== null ? ["--add-dir", cli] : []),
     ],
     { cwd: run.workDir, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: true },
   );
@@ -672,7 +674,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   }
   const domainTools = seat.tools.filter((each) => !CODING_TOOLS.has(each.name));
   const mcp = domainTools.length > 0 ? startMcpBridge(run, domainTools) : null;
-  const unstage = stageWorkspace(run.workDir, seat.system, domainTools, mcp);
+  const unstage = stageWorkspace(run.workDir, seat.system, mcp);
   const isolated = run.options.env?.HOME === undefined ? stageAntigravityHome() : null;
   const over = () =>
     seat.over?.() === true ||

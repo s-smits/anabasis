@@ -144,7 +144,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
   const groups = [
     ...(capabilities.toolCli === true
       ? [
-          "Use domain tools directly or from bash. `ana-tool --help` lists them. `ana-tool NAME --help` shows the flags. Use `ana-tool NAME --field value` in scripts and pipelines to batch work and return just the results you need.",
+          "Call tools directly. For scripts and pipelines, use `ana-tool NAME --field value` to call the same tools from Bash. `ana-tool --help` lists tools. `ana-tool NAME --help` shows flags.",
         ]
       : capabilities.programs.length > 0
         ? ["Harness executables are on PATH. You can also use them in scripts and pipelines."]
@@ -167,9 +167,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
         ]),
     ...(capabilities.docs.length === 0
       ? []
-      : [
-          `## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}. Read on demand via \`read\` or \`bash\`.`,
-        ]),
+      : [`## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}.`]),
     ...(capabilities.hook
       ? [
           "## Pre-submit verification hook\n`submit` runs `$ANA_TOOLCHAIN/hooks/before_submit` (up to 2 nudges on failure).",

@@ -295,11 +295,7 @@ async function executeSolve(
     network = await networkReach(commandSandbox, {
       ...keyIfDefined("comparison", request.comparison),
     });
-    const capabilities = harnessCapabilities(
-      request.harness,
-      harness.toolTree,
-      harness.tools.length > 0 && harness.presets.includes("bash"),
-    );
+    const capabilities = harnessCapabilities(request.harness, harness);
     const prompt = systemPrompt({
       home: dirs.home,
       guide: harness.guide,
@@ -329,6 +325,7 @@ async function executeSolve(
       tools,
       env,
       toolTree: harness.toolTree,
+      toolCliStaging: capabilities.toolCli === true ? dirs.staged : undefined,
       trace: { log: request.log, of: "solve" },
       turns,
       most: limits.modelTurns,

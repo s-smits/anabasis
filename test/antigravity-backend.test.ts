@@ -7,6 +7,7 @@ import { claudeExecutable } from "../src/agent/backends/claude.ts";
 import { resetOf } from "../src/kernel/solve.ts";
 import { backends } from "../src/agent/backends/models.ts";
 import { runAgent } from "../src/agent/session.ts";
+import { directCodingTools, installToolCli } from "../src/tools/coding.ts";
 import { fromHome } from "../src/examiner/shell.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
@@ -96,6 +97,12 @@ describe("the Antigravity CLI backend", () => {
     const toolTree = mkdtempSync(join(root, "tools-"));
     mkdirSync(join(toolTree, "bin"), { recursive: true });
     writeFileSync(join(toolTree, "env.sh"), "export TOOL_ENV=1\n");
+    const staging = mkdtempSync(join(root, "staging-"));
+    const programs = [
+      { name: "echo_args", description: "Show arguments.", parameters: Type.Object({ n: Type.Integer() }) },
+    ];
+    const cli = installToolCli(staging, programs);
+    writeFileSync(join(toolTree, "bin", "echo_args"), '#!/bin/sh\nprintf "%s" "$1"\n', { mode: 0o755 });
     const logPath = join(workDir, "log.jsonl");
     const recordPath = join(root, "captured-run.json");
     mkdirSync(join(workDir, ".agents"), { recursive: true });
@@ -257,6 +264,7 @@ writeFileSync(
     args,
     home: process.env.HOME ?? "",
     path: process.env.PATH ?? "",
+    viaCli: args.includes(${JSON.stringify(cli)}) ? Bun.spawnSync(["ana-tool", "echo_args", "--n", "42"]).stdout.toString() : null,
     bashEnv: process.env.BASH_ENV ?? "",
     agentMd,
     existingKept: mcpCfg.mcpServers.existing?.serverUrl ?? null,
@@ -288,6 +296,7 @@ writeFileSync(
       opening: "First prompt",
       cwd: workDir,
       toolTree,
+      toolCliStaging: staging,
       trace: { log: logPath, of: "solve" },
       turns,
       next: async () => {
@@ -299,18 +308,7 @@ writeFileSync(
         toolEvents.push(`${phase}:${tool}`);
       },
       tools: [
-        {
-          name: "read",
-          description: "Read file",
-          parameters: Type.Object({ path: Type.String() }),
-          execute: async () => ({ output: [{ type: "text", text: "nope" }] }),
-        },
-        {
-          name: "bash",
-          description: "Run shell",
-          parameters: Type.Object({ command: Type.String() }),
-          execute: async () => ({ output: [{ type: "text", text: "nope" }] }),
-        },
+        ...directCodingTools(["read", "bash"], undefined, programs),
         fromHome(workDir, {
           name: "submit",
           description: "Submit answer",
@@ -357,13 +355,17 @@ writeFileSync(
     const isolatedHome = asString(captured?.home) ?? "";
     expect(isolatedHome).toContain("ana-agy-home-");
     expect(existsSync(isolatedHome)).toBe(false);
-    expect((asString(captured?.path) ?? "").startsWith(join(toolTree, "bin"))).toBe(true);
+    expect(args).toContain(cli);
+    expect(args).not.toContain(staging);
+    expect((asString(captured?.path) ?? "").split(":").slice(0, 2)).toEqual([cli, join(toolTree, "bin")]);
+    expect(captured?.viaCli).toBe('{"n": 42}');
+    expect(captured?.agentMd).not.toContain("echo_args");
     expect(captured?.bashEnv).toBe(join(toolTree, "env.sh"));
     expect(captured?.agentMd).toContain("Solve the task carefully.");
     expect(captured?.existingKept).toBe("http://127.0.0.1:9");
     expect(captured?.unauthStatus).toBe(401);
     expect(captured?.getStatus).toBe(405);
-    expect(captured?.listed).toEqual(["submit"]);
+    expect(captured?.listed).toEqual(["echo_args", "submit"]);
     expect(captured?.invalidError).toBe(true);
     const validResult = asRecord(captured?.validResult);
     expect(validResult?.isError).toBe(false);
@@ -406,6 +408,8 @@ writeFileSync(
     const noWebList = Array.isArray(noWebArgs) ? noWebArgs.filter(isString) : [];
     const noWebSettings = asRecord(JSON.parse(noWebList[noWebList.indexOf("--settings") + 1] ?? "{}"));
     const noWebDeny = asRecord(noWebSettings?.permissions)?.deny;
+    expect(noWebList).not.toContain(cli);
+    expect(noWebDeny).toContain("command(*)");
     expect(noWebDeny).toContain("read_url(*)");
     expect(noWebDeny).toContain("execute_url(*)");
     expect(noWebDeny).toContain("download_url(*)");

@@ -110,8 +110,10 @@ function commandSearchPath(
   return [...new Set([...own, dirname(realpathSync.native(executable)), ...fallback])].join(":");
 }
 
+export const toolCliDir = (staged: string): string => join(staged, "tool-cli");
+
 function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolationEnvironment {
-  const cli = join(dirs.staged, "tool-cli");
+  const cli = toolCliDir(dirs.staged);
   const path = commandSearchPath(dirs.toolTree ?? null);
   return {
     ...hostToolchainEnv(),

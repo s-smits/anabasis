@@ -47,7 +47,7 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import { pooled } from "../meta/pool.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
-import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
+import { shellQuote, toolCliDir, toolTreeEnv } from "../sandbox/isolation.ts";
 import { formatKeys, isLibraryPath, readHarnessFiles, scanTaskLeaks, toolSpec } from "../harness/files.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
@@ -737,7 +737,7 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
     parameters: Type.Object({}),
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {
-        if (harness.tools.length > 0 || existsSync(join(sandbox.dirs.staged, "tool-cli")))
+        if (harness.tools.length > 0 || existsSync(toolCliDir(sandbox.dirs.staged)))
           installToolCli(sandbox.dirs.staged, harness.tools);
         const env = await checkEnvScript(sandbox, harness.toolTree, context.abortSignal);
         const bins = await checkBinSmoke(sandbox, bench.home, harness, context.abortSignal);

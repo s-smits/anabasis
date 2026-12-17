@@ -21,6 +21,7 @@ import { nonblankLines, plural } from "../meta/text.ts";
 import { toolTreeEnv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { isBinPath, isLibraryPath, ownFiles } from "./files.ts";
 import { pathsUnder } from "../meta/digest.ts";
+import type { Harness } from "./open.ts";
 
 const HEAD_BYTES = 4096;
 const NUL = String.fromCodePoint(0);
@@ -207,16 +208,16 @@ export function programsOf(toolTree: string | null): Program[] {
 
 export function harnessCapabilities(
   stateDir: string,
-  toolTree: string | null,
-  toolCli = false,
+  { toolTree, tools, presets }: Pick<Harness, "toolTree" | "tools" | "presets">,
 ): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
     return { programs: [], libraries: [], envScript: false, docs: [], hook: false };
   }
+  const bash = presets.includes("bash");
   return {
-    toolCli,
-    programs: installedPrograms(toolTree),
-    libraries: ownFiles(stateDir).paths.filter(isLibraryPath),
+    toolCli: bash && tools.length > 0,
+    programs: bash ? installedPrograms(toolTree) : [],
+    libraries: tools.length === 0 ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
     hook: beforeSubmitHook(toolTree) !== null,

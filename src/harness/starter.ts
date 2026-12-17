@@ -79,15 +79,17 @@ You own everything under \`harness/\`. Each solve starts fresh with the task, yo
 
 Look for operations that survive a change of task. For example, a scheduling solver might repeatedly join staff and shift files, construct a feasible rota, compare staffing costs and repair constraint violations. One tool could generate and check several alternatives in a batch. A separate checker would also help the solver revise a hand-edited rota. Share the input readers, and check the actual output file independently of the generator.
 
-Keep common operations directly callable. Let the solver combine them in scripts for unusual cases. Filter and aggregate intermediate data in code. Choose the output around what the solver needs to decide next. Return a compact comparison, the failing rows or the constraint and amount by which it was missed. Write bulky results to a caller-supplied path. If discovery is easy but the solver keeps writing the same analysis script, turn that analysis into a tool. Use the guide for when to combine tools and what still needs judgement.
+Give each tool a distinct job. Use options for variations. Share implementation code between tools. Return only what guides the next decision, such as a compact comparison or the failed rows. Write bulky results to a caller-supplied path. Use the guide for domain judgement and useful combinations.
 
 ## Registering a native tool
 
-Work from \`harness/\`. Anabasis automatically registers each entry in \`agent/tools-spec.json\`. For each tool create an executable \`.toolchain/bin/<name>\`. It receives one JSON argument and runs in the solver's workspace under the same limits as a shell command.
+Work from \`harness/\`. Each entry in \`agent/tools-spec.json\` names an executable at \`.toolchain/bin/<name>\`. It receives one JSON argument in the solver's workspace under shell limits.
 
-Keep the interface beside the implementation. If a library already defines options, derive the interface from its schema or argument parser. Give each tool a short description saying when to use it and what it returns. Explain the parameters, units and defaults. One option is to emit the definition as JSON with \`--spec\` so you can regenerate the registration whenever the interface changes.
+Related tools can share one launcher. For example, put the executable in \`.toolchain/lib/dispatch\` and link each tool name to it, e.g. \`ln -s ../lib/dispatch .toolchain/bin/score-plan\`. Dispatch on the invoked filename (\`Path(sys.argv[0]).name\` in Python) before resolving links. Keep build scripts outside \`bin/\`.
 
-With the Bash preset enabled the solver can also use \`ana-tool NAME --field value\` in scripts. Anabasis generates these flags and help from the registered parameters. For example, \`startDate\` becomes \`--start-date\`. For names that collide, check \`--help\` for the numbered flags. You only need to handle JSON. A boolean flag alone means true, or pass \`true\` or \`false\` explicitly. For a string list use one flag followed by several values. Omitted optional fields stay absent. You can wrap existing programs written in any language, keep their original CLI on PATH and add script-only helpers.
+Derive the manifest from the implementation’s schema or argument parser. Describe when to use each tool, what it returns and any units or defaults. The example emits its definition with \`--spec\`.
+
+With Bash enabled, Anabasis generates \`ana-tool NAME --field value\` and help from the same parameters. Implement only the JSON entry point. For example, \`startDate\` becomes \`--start-date\`. Check \`--help\` for numbered flags when names collide. A boolean flag alone means true, or pass \`true\` or \`false\` explicitly. For a string list use one flag followed by several values. Omitted optional fields stay absent.
 
 For example, write \`.toolchain/bin/${CHECKER}\` as follows.
 

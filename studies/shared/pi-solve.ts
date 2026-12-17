@@ -220,8 +220,8 @@ async function solve(ask: Asked) {
   const path = harness.toolTree === null ? [] : toolTreeSearchDirs(harness.toolTree);
   const envScript = toolTreeEnv(harness.toolTree);
   const said = { submitted: false };
-  const toolCli = harness.tools.length > 0 && harness.presets.includes("bash");
-  const capabilities = harnessCapabilities(ask.harness, harness.toolTree, toolCli);
+  const capabilities = harnessCapabilities(ask.harness, harness);
+  const toolCli = capabilities.toolCli === true;
   const hookPath = beforeSubmitHook(harness.toolTree);
   const selected = selectedCodingTools(harness.presets);
   const visiblePrograms = capabilities.programs;
@@ -445,6 +445,7 @@ async function solve(ask: Asked) {
       tools,
       env,
       toolTree: harness.toolTree,
+      toolCliStaging: toolCli ? sandboxDirs().staged : undefined,
       trace: { log, of: "solve" },
       turns,
       most: ask.modelTurns,

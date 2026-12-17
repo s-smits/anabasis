@@ -51,7 +51,10 @@ describe("opening a harness", () => {
 
   it("requires distinct tools with typed parameters and executable programs inside the tree", async () => {
     const tool = { name: "count_hours", description: "Count hours.", parameters: { rota: "string" } };
-    const dir = written("declared", { ...PLAIN, programs: { count_hours: "#!/bin/sh\nexit 0\n" } });
+    const dir = written("declared", {
+      ...PLAIN,
+      programs: { count_hours: "#!/bin/sh\nexit 0\n", "ana-tool": "#!/bin/sh\nexit 0\n" },
+    });
     for (const tools of [
       [tool, tool],
       [{ ...tool, description: " " }],
@@ -59,7 +62,7 @@ describe("opening a harness", () => {
       [{ ...tool, parameters: { rota: { type: "string", description: "" } } }],
       [{ ...tool, parameters: { rota: { type: "string", description: "Path", optional: "true" } } }],
       [{ ...tool, parameters: { "bad field": "number" } }],
-      ...["bash", "web_search", "submit", "missing", "../outside", "x$HOME"].map((name) => [
+      ...["ana-tool", "bash", "web_search", "submit", "missing", "../outside", "x$HOME"].map((name) => [
         { ...tool, name },
       ]),
     ]) {

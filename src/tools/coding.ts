@@ -15,7 +15,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { mkdirSync, replaceFile, writeFileSync } from "../meta/filesystem.ts";
 import { join } from "../meta/path.ts";
 import CLI from "./ana-tool.py" with { type: "text" };
-import { shellQuote } from "../sandbox/isolation.ts";
+import { shellQuote, toolCliDir } from "../sandbox/isolation.ts";
 import { asError } from "../meta/runtime-values.ts";
 import { type CommandSandbox, heldSeconds } from "./command.ts";
 
@@ -105,7 +105,7 @@ function extractOptions({ name, description, parameters }: ProgramTool) {
 }
 
 export function installToolCli(staged: string, tools: readonly ProgramTool[]): string {
-  const bin = join(staged, "tool-cli");
+  const bin = toolCliDir(staged);
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });
   replaceFile(join(bin, "tools.json"), capturedJsonStringify(tools.map(extractOptions)));

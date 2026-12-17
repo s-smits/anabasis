@@ -61,6 +61,7 @@ export interface AgentSpec {
   readonly tools: readonly AgentTool[];
   readonly env?: ExecutionEnv;
   readonly toolTree?: string | null | undefined;
+  readonly toolCliStaging?: string | undefined;
   readonly trace?: { readonly log: string; readonly of: TraceRole; readonly as?: () => string };
   readonly before?: () => void | Promise<void>;
   readonly turns: AssistantMessage[];

@@ -228,7 +228,8 @@ describe("the programs a harness installed", () => {
     program(join(tree, "hooks", "before_submit"), "#!/bin/sh\nexit 0\n");
     symlinkSync(join(host, "escape.py"), join(tree, "lib", "escape.py"));
 
-    expect(harnessCapabilities(state, tree)).toEqual({
+    const harness = { presets: ["bash"], tools: [] };
+    expect(harnessCapabilities(state, { ...harness, toolTree: tree })).toEqual({
       toolCli: false,
       programs: ["svy-est"],
       libraries: ["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"],
@@ -237,7 +238,7 @@ describe("the programs a harness installed", () => {
       hook: true,
     });
     for (const absent of [null, join(state, "missing")]) {
-      expect(harnessCapabilities(state, absent)).toEqual({
+      expect(harnessCapabilities(state, { ...harness, toolTree: absent })).toEqual({
         programs: [],
         libraries: [],
         envScript: false,

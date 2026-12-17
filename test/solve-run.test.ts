@@ -17,6 +17,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
@@ -55,6 +56,23 @@ const LIMITS = {
 const walled = osIsolationSupport().ok;
 const toolUse = { stopReason: "toolUse" } as const;
 const scratches: string[] = [];
+
+function linkLauncher(harness: string, names: string[]): void {
+  const tree = join(harness, ".toolchain");
+  mkdirSync(join(tree, "lib"), { recursive: true });
+  mkdirSync(join(tree, "bin"), { recursive: true });
+  writeFileSync(
+    join(tree, "lib/dispatch"),
+    `#!/usr/bin/env python3
+from pathlib import Path
+import sys
+print(Path(sys.argv[0]).name, sys.argv[1])
+Path("answer.json").write_text('{"answer":"42"}')
+`,
+    { mode: 0o755 },
+  );
+  for (const name of names) symlinkSync("../lib/dispatch", join(tree, "bin", name));
+}
 
 const RUN: SolveRun = {
   crash: null,
@@ -462,25 +480,22 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     ]);
     writeHarness(request.harness, {
       spec: { presets: [], tools },
-      programs: Object.fromEntries(
-        tools.map(({ name }) => [
-          name,
-          `#!/bin/sh
-printf '%s' "$1"
-printf '%s' '{"answer":"42"}' > answer.json
-`,
-        ]),
-      ),
     });
+    linkLauncher(
+      request.harness,
+      tools.map(({ name }) => name),
+    );
     expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
     expect(sent[0]?.match(/Inspect batch \d+\./gu)).toHaveLength(tools.length);
     expect(sent[0]).not.toContain('"name":"bash"');
     expect(sent[0]).not.toContain("ana-tool NAME");
+    expect(sent[0]).not.toContain("executables are on PATH");
+    expect(sent[0]).not.toContain("Reusable files under");
     expect(sent[0]).not.toContain("## CLI programs");
     expect(sent.join("")).not.toContain(CANARY);
     const call = events().find(({ kind }) => kind === "solve.call");
     expect(call?.data).toMatchObject({ tool: "inspect_20", isError: false });
-    expect(call?.data.text).toContain(JSON.stringify(args));
+    expect(call?.data.text).toContain(`inspect_20 ${JSON.stringify(args)}`);
   });
 
   it.concurrent("maps CLI flags to the original native keys without running the tool for help", async () => {
@@ -517,20 +532,18 @@ printf '%s' '{"answer":"42"}' > answer.json
           },
         ],
       },
-      programs: {
-        echo_args: `#!/bin/sh
-printf '%s\\n' "$1"
-printf '%s' '{"answer":"42"}' > answer.json
-`,
-      },
     });
+    linkLauncher(request.harness, ["echo_args"]);
     expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
     expect(sent[0]).toContain("ana-tool NAME --help");
+    expect(sent[0]?.match(/"name":"echo_args"/gu)).toHaveLength(1);
+    expect(sent[0]).not.toContain('"name":"ana-tool"');
+    expect(sent[0]).not.toContain("Reusable files under");
     const calls = events().filter(({ kind }) => kind === "solve.call");
     expect(calls[0]?.data.isError).toBe(false);
     expect(calls[0]?.data.text).toContain("First date. 100% literal.");
     expect(calls[1]?.data.text).toContain(
-      '{"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 1.5}',
+      'echo_args {"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 1.5}',
     );
   });
 

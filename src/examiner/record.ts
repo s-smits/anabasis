@@ -370,7 +370,6 @@ function formatOutcomeLine(
   const maxOwn = Math.max(0, ...own.map(Math.abs));
   const ownDiff = own.filter((s) => s !== 0).length;
   const larger = scores.filter((s) => Math.abs(s) > maxOwn).length;
-  const inf = asRecord(asRecord(report.data.valid)?.informative)?.[side];
   const med = median(pairs.flatMap((p) => answered.get(p.task)?.turns ?? []));
   const reads = pairs.flatMap((p) => remainingCodeHeadroom(p, side, pool.bests.get(p.task)) ?? []);
   const avg = mean(reads.map((r) => r.mean));
@@ -394,7 +393,6 @@ function formatOutcomeLine(
     `Outcomes: ${String(b.beyond)} unsolved; validity ${String(b.validity)}, code ${String(b.code)}, judge ${String(b.judge)}; ${String(b.even)} tied, ${String(aside)} excluded.`,
     refTotal > 0 &&
       `Ref validity: ${ratio(refPassed, refTotal)} (${pct(refPassed, refTotal)}; ${ratio(refEvery, pairs.length)} all-pass).`,
-    isNumber(inf) && `Ref headroom: ${ratio(inf, pairs.length)}.`,
     med !== null && `Ref median turns: ${measured(med)}${pace}.`,
     objParts.length > 0 && `${objParts.join("; ")}.`,
     report.data.reading === "check-defects" && "Stopped on check defects.",

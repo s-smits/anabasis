@@ -874,6 +874,13 @@ describe("a task the reference passed every attempt on", () => {
     });
     promoLog.add(TASK_ADMISSION, { version: "v-p-1", gate: 1, outcome: "passed" });
     promoLog.add("task.feasible", { version: "v-p-1", objective: { measure: 0.7, direction: "higher" } });
+    promoLog.add("comparison.started", {
+      session: "g-1",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      judge: { weights: { code: 1, judge: 1, tieBreak: true } },
+    });
     promoLog.solved("g-1", "p-1", "h1", [0.4, 0.4]);
     promoLog.solved("g-1", "p-1", "h2", [0.7, 0.7]);
     promoLog.add("comparison.reported", {
@@ -887,13 +894,19 @@ describe("a task the reference passed every attempt on", () => {
       versions: ["v-p-1"],
       aside: [],
       scored: { differences: [300] },
-      valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 0 } },
+      valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 1 } },
       objective: { quantity: "score", direction: "higher", scale: "unit" },
     });
     promoLog.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "g-1" }] });
-    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }]);
-    expect(promoTold.latestComparison).toContain("Ref headroom: 0/1.");
-    expect(promoTold.latestComparison).toContain("headroom 0");
+    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }], undefined, 0);
+    for (const summary of [
+      promoTold.latestComparison,
+      promoTold.metrics.summary,
+      promoTold.wake?.latestComparison,
+    ]) {
+      expect(summary).toContain("Ref code mean 0.7 (headroom 0)");
+      expect(summary).not.toContain("Ref headroom:");
+    }
     expect(promoTold.reviews).toBeNull();
     expect(promoTold.groups.flatMap((group) => group.lines).join("\n")).toContain("saturated");
     expect(promoTold.promoted).toContain("challenging the new reference");

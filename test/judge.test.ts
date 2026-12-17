@@ -205,7 +205,8 @@ describe("the pairwise judge", () => {
     for (const shown of sent) {
       expect(shown).toContain(CANARY);
       expect(shown).toContain("Domain focus:");
-      expect(shown).toContain("what the recipient would lose");
+      expect(shown).toContain("a plausible risk in the data or method");
+      expect(shown).toContain("resolve the same concern equally well");
       expect(shown).toContain("most consequential difference");
       expect(shown.indexOf("Criteria to judge:")).toBeGreaterThan(shown.indexOf("Answer B:"));
     }

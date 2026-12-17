@@ -78,7 +78,7 @@ const PAIR_SYSTEM = [
 
 const HOLISTIC_LINE = [
   "Overall, which answer better serves the intended use? Apply the same standard to both. Check for factual or methodological errors, missing requirements and claims that go beyond the evidence. Allow different sound approaches.",
-  "For any extra work in either answer, ask what the recipient would lose without it. Credit analysis that tests a consequential assumption, catches an error, establishes robustness, clarifies uncertainty or makes the result easier to use. It can justify greater confidence even when the recommendation stays the same.",
+  "What can the recipient reliably conclude, verify or do with one answer that they cannot with the other? A check can strengthen confidence in an unchanged conclusion when it addresses a plausible risk in the data or method. Give equal credit when both answers resolve the same concern equally well.",
   "Length, brevity, code volume and file counts have no value on their own. Choose A or B for a material advantage under the stated criterion. Choose neither if the answers are equally useful or the evidence shows no clear advantage.",
 ].join("\n");
 

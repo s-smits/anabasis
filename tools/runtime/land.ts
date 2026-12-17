@@ -367,7 +367,6 @@ function recipe(root: string, landing: Landing, commit: string): void {
 }
 
 function checkProofPaths(mode: Mode): void {
-  if (mode.kind !== "merging" || mode.tag === null) return;
   const missing = mode.proofs.filter((path) => !existsSync(path));
   if (missing.length > 0) {
     throw new Refusal(`--proof path does not exist: ${missing.join(", ")}.`);

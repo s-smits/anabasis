@@ -51,6 +51,7 @@
     "ana/no-lifetime-outside-owner": "error",
     "ana/no-math-random": "error",
     "ana/no-react-effect": "error",
+    "ana/no-short-circuited-await": "error",
     "ana/no-side-effect-in-predicate": "error",
     "ana/no-timed-test-sentinel": "error",
     "ana/no-transposed-argument": "error",

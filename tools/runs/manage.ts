@@ -237,11 +237,11 @@ export async function stop(
   if (names.length === 0) throw new Misused();
   const named = names.map((name) => runNamed(name));
   const running = processes();
-  let acted = 0;
+  let acted = false;
   if (pids === null) {
     for (const run of named) {
       for (const pid of keepers(run.name, running)) {
-        acted += 1;
+        acted = true;
         if (values.yes) {
           await terminateAndReapProcessGroupId(pid);
           console.log(`  its keeper, pid ${String(pid)}, ended`);
@@ -254,18 +254,19 @@ export async function stop(
   const stoppedControllers = new Set<string>();
   for (const run of named) {
     const ended = await endWriters(run, running, values.yes, pids);
-    acted += ended.count;
+    acted ||= ended.count > 0;
     if (record && values.yes && ended.controller) stoppedControllers.add(run.name);
   }
-  if (acted === 0) console.log("none of these is running");
+  if (!acted) console.log("none of these is running");
   const left = processes();
   for (const run of named) {
     if (stoppedControllers.has(run.name) && writers(run, left).length === 0 && recordStop(run)) {
       console.log(`  ${run.name}: recorded campaign.ended (stop)`);
     }
-    acted += await release(run, left, values.yes ? "release" : "describe");
+    const released = await release(run, left, values.yes ? "release" : "describe");
+    acted ||= released > 0;
   }
-  if (acted > 0 && !values.yes) console.log("nothing is ended or released without --yes");
+  if (acted && !values.yes) console.log("nothing is ended or released without --yes");
 }
 
 export function rerun(flags: readonly string[], budget: string | undefined): string[] {

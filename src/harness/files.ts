@@ -50,7 +50,6 @@ const isShellSource = (path: string, text: string, executable: boolean): boolean
 
 function segmentFetches(raw: string): boolean {
   const line = raw.trim().replace(SHELL_PREFIX_RE, "");
-  if (line === "") return false;
   if (PIP_INSTALL_RE.test(line)) return true;
   const [head = "", sub = "", ...rest] = line.split(/\s+/u);
   const cmd = basename(head);
@@ -339,8 +338,8 @@ function importedStems(text: string): Set<string> {
     if (jsMod !== undefined) stems.add(jsMod);
     if (importList !== undefined) {
       for (const part of importList.split(",")) {
-        const mod = part.trim().split(/[\s.]/u, 1)[0];
-        if (mod !== undefined && mod !== "") stems.add(mod);
+        const [mod = ""] = part.trim().split(/[\s.]/u);
+        if (mod !== "") stems.add(mod);
       }
     }
   }
@@ -359,17 +358,17 @@ function coupledModuleRefs(coupled: ReadonlySet<string>): {
       continue;
     }
     if (!isLibraryPath(rel)) continue;
-    const fileName = rel.split("/").at(-1) ?? "";
+    const fileName = basename(rel);
     const parts = rel.replace(/\.[^/.]+$/u, "").split("/");
     const base = parts.at(-1) ?? "";
     const isDunder = base === "__init__" || base === "__main__";
     const pkgParts = isDunder ? parts.slice(0, -1) : parts;
-    const dotted = pkgParts.length >= 2 ? pkgParts.join(".") : "";
-    const tail = pkgParts.length >= 2 ? pkgParts.slice(-2).join(".") : "";
     tokens.add(rel);
-    if (!isDunder && fileName !== "") tokens.add(fileName);
-    if (dotted !== "") tokens.add(dotted);
-    if (tail !== "") tokens.add(tail);
+    if (!isDunder) tokens.add(fileName);
+    if (pkgParts.length >= 2) {
+      tokens.add(pkgParts.join("."));
+      tokens.add(pkgParts.slice(-2).join("."));
+    }
     if (isDunder && pkgParts.length >= 2 && !/^(?:lib|src|python|helpers)$/u.test(pkgParts.at(-1) ?? "")) {
       tokens.add(pkgParts.at(-1) ?? "");
     }

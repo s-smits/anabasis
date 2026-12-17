@@ -515,22 +515,23 @@ async function synthesis(): Promise<number> {
 
 async function debrief(): Promise<number> {
   const out = resolve(needed("out"));
-  const hasInvestigation = existsSync(join(out, INVESTIGATION));
-  const campaigns =
-    resolvedLogs.length > 0
-      ? resolvedLogs.map((log) => ({ name: nameOf(log), log }))
-      : opened().campaigns.map(({ name, log }) => ({ name, log }));
+  let campaigns: { name: string; log: string }[];
+  if (resolvedLogs.length > 0) {
+    campaigns = resolvedLogs.map((log) => ({ name: nameOf(log), log }));
+    if (existsSync(join(out, INVESTIGATION))) {
+      const allowed = new Set(opened().campaigns.map(({ log }) => resolve(log)));
+      const foreign = campaigns.find(({ log }) => !allowed.has(resolve(log)));
+      if (foreign !== undefined) {
+        throw new Error(
+          `--log ${foreign.name} is not part of the investigation at ${out}; use a fresh --out or omit --log`,
+        );
+      }
+    }
+  } else {
+    campaigns = opened().campaigns.map(({ name, log }) => ({ name, log }));
+  }
   if (new Set(campaigns.map(({ name }) => name)).size < campaigns.length) {
     throw new Error("--log names a log twice");
-  }
-  if (resolvedLogs.length > 0 && hasInvestigation) {
-    const allowed = new Set(opened().campaigns.map(({ log }) => resolve(log)));
-    const foreign = campaigns.find(({ log }) => !allowed.has(resolve(log)));
-    if (foreign !== undefined) {
-      throw new Error(
-        `--log ${foreign.name} is not part of the investigation at ${out}; use a fresh --out or omit --log`,
-      );
-    }
   }
   refuseRunning(campaigns.map(({ log }) => log));
   const roles = parseDebriefRoles(values.roles);
@@ -574,7 +575,7 @@ async function main(): Promise<number> {
       needed("log");
       const reports = resolvedLogs.map((l) => analyzeRegressions(readinessOf(nameOf(l), l), read(l)));
       console.log(reports.map(formatRegressionReport).join("\n\n"));
-      return Number(reports.some((r) => r.status === "ablation-needed" || r.readiness.ablationNeeded));
+      return Number(reports.some((r) => r.status === "ablation-needed"));
     },
     read: () => {
       const log = oneLog();

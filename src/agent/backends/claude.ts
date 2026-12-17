@@ -43,6 +43,7 @@ import { dirname, join } from "../../meta/path.ts";
 import { runtimeProcess, warn } from "../../meta/process.ts";
 import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
+import { emptyTurn, usageOf } from "./turn.ts";
 import { errorMessage } from "../../meta/runtime-values.ts";
 import {
   CLAUDE_PROJECT_DIR,
@@ -249,21 +250,15 @@ function imageBlock(part: {
   return { type: "image", source: { type: "base64", media_type: mediaType, data: part.data } };
 }
 
-function userContentOf(
-  messages: readonly Message[],
-  restoring = false,
-): Parameters<typeof userMessage>[0] | null {
+function userContentOf(messages: readonly Message[]): Parameters<typeof userMessage>[0] | null {
   const blocks = messages.flatMap((message): UserBlock[] => {
-    if (message.role !== "user" && !(restoring && message.role === "toolResult")) return [];
+    if (message.role !== "user") return [];
     if (isString(message.content)) return [{ type: "text", text: message.content }];
-    const parts = message.content.map((part) => {
+    return message.content.map((part) => {
       if (part.type === "text") return { type: "text" as const, text: part.text };
       if (part.type === "image") return imageBlock(part);
       throw new Error(BAD_USER_PART);
     });
-    return message.role === "toolResult"
-      ? [{ type: "tool_result", tool_use_id: message.toolCallId, is_error: message.isError, content: parts }]
-      : parts;
   });
   if (blocks.length === 0) return null;
   return blocks.every((part) => part.type === "text") ? blocks.map((part) => part.text).join("\n\n") : blocks;
@@ -301,20 +296,19 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
     throw new Error(`session ${key} already has a turn in flight: concurrent seats need distinct sessionIds`);
   }
   const restoring = session === undefined && stopIdx >= 0;
-  const steer = userContentOf(context.messages.slice(stopIdx + 1), restoring);
+  const steer = userContentOf(context.messages.slice(stopIdx + 1));
   if (restoring && (claude.persist === undefined || claude.fork !== undefined)) {
     const why = results.length > 0 ? "takes these tool results" : "holds this conversation";
     throw new Error(`no live Claude Code query in session ${key} ${why}`);
   }
   if (steer === null && results.length === 0)
     throw new Error("the transcript has no user message to open the query with");
-  session ??= open(req, key, restoring ? claude.persist : undefined);
+  session ??= open(req, key, restoring ? results : undefined);
   session.reading = true;
   try {
-    if (restoring) {
-      await pushSteer(session, steer ?? "Continue.", false, options.signal);
-    } else if (session.resumeAt !== null) {
-      const next = userContentOf(context.messages.slice(session.resumeAt));
+    if (restoring || session.resumeAt !== null) {
+      const next =
+        session.resumeAt === null ? steer : userContentOf(context.messages.slice(session.resumeAt));
       session.resumeAt = null;
       await pushSteer(session, next ?? "Continue.", false, options.signal);
     } else {
@@ -330,7 +324,7 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
 function open(
   { claude, model, context, options }: TurnRequest,
   key: string,
-  restore?: ClaudePersist,
+  restore?: readonly McpResult[],
 ): Session {
   const parked = new Map<string, (result: McpResult) => void>();
   const early = new Map<string, McpResult>();
@@ -367,7 +361,18 @@ function open(
       ...keyIfDefined("extraArgs", effort && { "thinking-display": "summarized" }),
       ...keyIfDefined(
         "resume",
-        restore === undefined ? staged?.resume : stageResume(configDir, restore, context.messages),
+        restore === undefined || persist === undefined
+          ? staged?.resume
+          : stageResume(
+              configDir,
+              persist,
+              restore.map((result) => ({
+                type: "tool_result",
+                tool_use_id: result.toolCallId,
+                is_error: result.isError,
+                content: result.content.map((part) => (part.type === "image" ? imageBlock(part) : part)),
+              })),
+            ),
       ),
       ...keysIf(staged !== undefined, () => ({ forkSession: true })),
       ...keyIfDefined("resumeSessionAt", staged?.resumeSessionAt),
@@ -520,7 +525,7 @@ async function readMessages(reader: TurnReader, resumeAt: number | null): Promis
           return "toolUse";
         }
         spent.push(turn.usage);
-        turn.usage = emptyUsage();
+        turn.usage = usageOf();
       } else if (message.type === "rate_limit_event") {
         const { status, resetsAt } = message.rate_limit_info;
         if (status === "rejected" && resetsAt !== undefined) limited = ` (limit reached|${String(resetsAt)})`;
@@ -692,28 +697,4 @@ async function resultAtClose(session: Session): Promise<BackendSpend | null> {
     if (next === null || next.done === true) return null;
     if (next.value.type === "result") return claudeSpend(session.provider, next.value);
   }
-}
-
-function emptyUsage(): Usage {
-  return {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  };
-}
-
-function emptyTurn(model: Model<Api>): AssistantMessage {
-  return {
-    role: "assistant",
-    content: [],
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
-    usage: emptyUsage(),
-    stopReason: "stop",
-    timestamp: Date.now(),
-  };
 }

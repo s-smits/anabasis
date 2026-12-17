@@ -42,6 +42,7 @@ import { errorMessage } from "../../meta/runtime-values.ts";
 import { decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 import { toolCliDir, toolTreeEnv, toolTreeSearchDirs } from "../../sandbox/isolation.ts";
+import { emptyTurn, usageOf } from "./turn.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
 import {
   ANTIGRAVITY_PROVIDER,
@@ -127,18 +128,6 @@ function annotateLimitReset(message: string, modelId: string, executable: string
   return resetUnix === null ? message : `${message} (limit reached|${String(resetUnix)})`;
 }
 
-function usageOf(input = 0, output = 0, cacheRead = 0, reasoning = 0): Usage {
-  return {
-    input,
-    output,
-    cacheRead,
-    cacheWrite: 0,
-    totalTokens: input + output + cacheRead,
-    ...keysIf(reasoning > 0, () => ({ reasoning })),
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  };
-}
-
 function parseUsage(value: unknown): Usage | null {
   const r = asRecord(value);
   return r === null
@@ -166,20 +155,6 @@ function diffUsage(total: Usage, recorded: Usage): Usage {
     Math.max(0, total.cacheRead - recorded.cacheRead),
     Math.max(0, (total.reasoning ?? 0) - (recorded.reasoning ?? 0)),
   );
-}
-
-function emptyTurn(model: Model<Api>, responseModel?: string): AssistantMessage {
-  return {
-    role: "assistant",
-    content: [],
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
-    ...keyIfDefined("responseModel", responseModel),
-    usage: usageOf(),
-    stopReason: "stop",
-    timestamp: Date.now(),
-  };
 }
 
 function rejectRawStream(model: Model<Api>): AssistantMessageEventStream {

@@ -1047,12 +1047,30 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         { role: "user", content: "Continue.", timestamp: 1 },
       ]);
       expect(result.stopReason).toBe("stop");
-      expect(
-        asRecord(pending.launched().stdin.find((line) => line.type === "user")?.message)?.content,
-      ).toMatchObject([
-        { type: "tool_result", tool_use_id: "tu_1", is_error: false },
-        { type: "text", text: "Continue." },
-      ]);
+      expect(asRecord(pending.launched().stdin.find((line) => line.type === "user")?.message)?.content).toBe(
+        "Continue.",
+      );
+      const staged = readFileSync(
+        join(pending.home, "claude-config", "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`),
+        "utf8",
+      );
+      expect(capturedJsonParse(staged.trim().split("\n").at(-1) ?? "")).toMatchObject({
+        type: "user",
+        sessionId: sid,
+        parentUuid: "a1-tool",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "tu_1",
+              is_error: false,
+              content: [{ type: "text", text: "contents" }],
+            },
+          ],
+        },
+      });
+      expect(readFileSync(join(persistDir, "b-1.jsonl"), "utf8")).toBe(staged);
     } finally {
       pending.shutdown.abort();
     }

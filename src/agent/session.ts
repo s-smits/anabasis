@@ -308,13 +308,13 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       try {
         await conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT);
       } catch {
-        sink?.steer(content, true);
-        return;
+        return sink?.steer(content, true);
       }
       sink?.steer(content, false);
     };
     spec.steer?.(sendSteer);
-    let request: SubmissionDraft = { type: "input", content: spec.opening, whenBusy: "steer" };
+    const opening = keysIf(spec.persistence?.offset === 0, () => ({ requestId: "opening" }));
+    let request: SubmissionDraft = { type: "input", content: spec.opening, whenBusy: "steer", ...opening };
     while (!shutdown.aborted && !(spec.persistence !== undefined && spec.over?.() === true)) {
       const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);

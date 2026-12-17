@@ -268,7 +268,7 @@ async function converse(
     );
     if ((failed?.data.ended === "crashed" || failed?.data.durable === true) && context.failed === null) {
       const why = `Builder ${session} crashed: ${asString(failed.data.crash) ?? errorMessage(error)}`;
-      return { move: "end", ending: "environment", code: "failed", why };
+      return failedBuilder(why);
     }
     if (
       failed === undefined &&
@@ -283,32 +283,26 @@ async function converse(
   if (context.failed !== null) {
     const { move, why } = context.failed;
     append(log, ENDED, { ending: "environment", why, move });
-    return { move: "end", ending: "environment", code: "failed", why };
+    return failedBuilder(why);
   }
   return null;
 }
 
-function builderEnding(events: readonly LogEvent[]): Extract<ScheduledAction, { move: "end" }> | undefined {
+function failedBuilder(why: string) {
+  return { move: "end", ending: "environment", code: "failed", why } as const;
+}
+
+function builderEnding(events: readonly LogEvent[]) {
   const last = events.findLast(({ kind }) => kind === "build.started" || kind === "build.finished");
   if (last === undefined || (last.kind === "build.started" && last.data.durable === true)) return;
   const { ended } = last.data;
-  if (ended === "crashed" || ended === "killed" || last.kind === "build.started") {
-    return {
-      move: "end",
-      ending: "environment",
-      code: "failed",
-      why: "The Builder conversation was interrupted and cannot be reopened.",
-    };
-  }
-  return {
-    move: "end",
-    ending: "finished",
-    code: "finished",
-    why:
-      ended === "turns" || ended === "wall"
-        ? `The Builder reached its ${ended === "turns" ? "turn" : "time"} limit`
-        : "The campaign's Builder conversation has ended.",
-  };
+  if (ended === "crashed" || ended === "killed" || last.kind === "build.started")
+    return failedBuilder("The Builder conversation was interrupted and cannot be reopened.");
+  const why =
+    ended === "turns" || ended === "wall"
+      ? `The Builder reached its ${ended === "turns" ? "turn" : "time"} limit`
+      : "The campaign's Builder conversation has ended.";
+  return { move: "end", ending: "finished", code: "finished", why } as const;
 }
 
 function settingOf(log: string, given: Values): AskedSetting {

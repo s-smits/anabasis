@@ -148,6 +148,14 @@ describe("a seat's session", () => {
 });
 
 describe("durable session boundaries", () => {
+  it("admits the opening only once when the host still has zero recorded turns", async () => {
+    const persistence = { dir: join(scratch, "first-turn"), offset: 0, elapsed: () => 0 };
+    const s = seated([fauxAssistantMessage("First."), fauxAssistantMessage("Duplicate.")], { persistence });
+    expect((await runAgent(s.seat)).crash).toBeNull();
+    expect((await runAgent({ ...s.seat, turns: [] })).crash).toBeNull();
+    expect(s.sent).toHaveLength(1);
+  });
+
   it("traces and meters each turn before its tools read the log", async () => {
     const log = join(scratch, "before-tools.jsonl");
     let observed = false;

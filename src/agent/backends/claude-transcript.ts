@@ -1,4 +1,3 @@
-import type { Message } from "@earendil-works/pi-ai";
 import {
   copyFileSync,
   existsSync,
@@ -185,35 +184,48 @@ function unpinned(line: string): string {
   return attachment.type === "prompt_snapshot" ? capturedJsonStringify({ ...entry, attachment }) : line;
 }
 
-export function stageFork(configDir: string, fork: ClaudeFork): { resume: string; resumeSessionAt: string } {
-  const parsed = transcriptTurns(readFileSync(fork.transcript, "utf8"));
-  const { resume, at, endLine } = forkPoint(parsed, fork.atTurn);
-  const staged = `${parsed.lines
-    .slice(0, endLine + 1)
-    .map(unpinned)
-    .join("\n")}\n`;
-  const projectDir = join(configDir, "projects", CLAUDE_PROJECT_DIR);
-  mkdirSync(projectDir, { recursive: true });
-  writeFileSync(join(projectDir, `${resume}.jsonl`), staged);
-  return { resume, resumeSessionAt: at };
+function stage(configDir: string, id: string, lines: readonly string[]): string {
+  const project = join(configDir, "projects", CLAUDE_PROJECT_DIR);
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, `${id}.jsonl`), `${lines.join("\n")}\n`);
+  return id;
 }
 
-export function stageResume(configDir: string, persist: ClaudePersist, messages: readonly Message[]): string {
+export function stageFork(configDir: string, fork: ClaudeFork) {
+  const parsed = transcriptTurns(readFileSync(fork.transcript, "utf8"));
+  const { resume, at, endLine } = forkPoint(parsed, fork.atTurn);
+  return {
+    resume: stage(configDir, resume, parsed.lines.slice(0, endLine + 1).map(unpinned)),
+    resumeSessionAt: at,
+  };
+}
+
+export function stageResume(
+  configDir: string,
+  persist: ClaudePersist,
+  results: readonly { readonly tool_use_id: string | undefined }[],
+): string {
   if (!isSafePathSegment(persist.seat)) throw new Error("Invalid transcript name");
   const source = join(persist.dir, `${persist.seat}.jsonl`);
-  const { sessionId, turns } = transcriptTurns(readFileSync(source, "utf8"));
-  if (sessionId === null || turns.length === 0) throw new Error("Missing Claude conversation");
-  const pending = new Set(turns.at(-1)?.open);
-  const recent = messages.slice(messages.findLastIndex(({ role }) => role === "assistant") + 1);
-  for (const message of recent) {
-    if (message.role === "toolResult" && !pending.delete(message.toolCallId))
+  const { sessionId, turns, lines } = transcriptTurns(readFileSync(source, "utf8"));
+  const last = turns.at(-1);
+  if (sessionId === null || last === undefined) throw new Error("Missing Claude conversation");
+  const pending = new Set(last.open);
+  for (const result of results) {
+    if (!isString(result.tool_use_id) || !pending.delete(result.tool_use_id))
       throw new Error("Claude and Pi disagree about the last tool call");
   }
   if (pending.size > 0) throw new Error("Missing results for the last Claude tool calls");
-  const project = join(configDir, "projects", CLAUDE_PROJECT_DIR);
-  mkdirSync(project, { recursive: true });
-  copyFileSync(source, join(project, `${sessionId}.jsonl`));
-  return sessionId;
+  if (results.length === 0) return stage(configDir, sessionId, lines);
+  const reply = capturedJsonStringify({
+    type: "user",
+    uuid: crypto.randomUUID(),
+    parentUuid: last.endUuid,
+    sessionId,
+    timestamp: new Date().toISOString(),
+    message: { role: "user", content: results },
+  });
+  return stage(configDir, sessionId, [...lines, reply]);
 }
 
 export function saveTranscript(configDir: string, persist: ClaudePersist, sessionId: string): void {

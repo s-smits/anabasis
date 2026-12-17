@@ -179,12 +179,15 @@ describe.concurrent("a campaign killed and run again", () => {
   });
 
   it("recovers a tool call and the working file after SIGKILL without repeating the edit", async () => {
-    const cut = await killedAt({ kind: "build.call", count: 1 }, 3, false);
+    const cut = await killedAt({ kind: "build.call", count: 1 }, 9, false);
     expectContinued(cut);
     const calls = cut.after.filter(({ kind, data }) => kind === "build.call" && data.tool === "bash");
     expect(calls).toHaveLength(2);
-    expect(calls[1]?.data.text).toContain("A rehearsal added this line.");
-    expect(calls[1]?.data.turn).toBe(2);
+    expect(word(calls[1]?.data.text).match(/A rehearsal added this line\./gu)).toHaveLength(1);
+    const before = cut.before.filter(({ kind }) => kind === "build.turn").length;
+    expect(calls[1]?.data.turn).toBe(before + 1);
+    const turns = cut.after.filter(({ kind }) => kind === "build.turn");
+    expect(turns.map(({ data }) => data.turn)).toEqual(turns.map((_, i) => i + 1));
   });
 
   it("goes on with a comparison a kill cut with solves in flight, under its id and its terms", async () => {

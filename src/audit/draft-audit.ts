@@ -86,18 +86,13 @@ export function draftContentDigest(
 }
 
 export function persistedDraftDefects(events: readonly LogEvent[], session?: string) {
-  let reset = -1;
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const { kind, data } = events[i] ?? { kind: "", data: {} };
+  const reset = events.findLastIndex(({ kind, data }, i) => {
     const lastAudit =
       kind === "exam.drafted" ? events.slice(0, i).findLast((e) => e.kind === "referee.draft") : undefined;
     const cleanDraft =
       kind === "exam.drafted" && !(lastAudit?.data.verdict === "skipped" && isString(lastAudit.data.error));
-    if (kind === "contract.frozen" || (kind === "referee.draft" && data.verdict === "sound") || cleanDraft) {
-      reset = i;
-      break;
-    }
-  }
+    return kind === "contract.frozen" || (kind === "referee.draft" && data.verdict === "sound") || cleanDraft;
+  });
   let sessionAudits = 0;
   const prior: PriorAudit[] = [];
   let lastSummary: string | null = null;

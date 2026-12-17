@@ -588,8 +588,7 @@ function recordPassedTry(given: {
 }
 
 function tryDiagnostics(files: readonly AnswerFile[] | undefined): string {
-  if (files === undefined || files.length === 0) return "";
-  const anomalies = files.flatMap((file) => {
+  const anomalies = (files ?? []).flatMap((file) => {
     const issues = deliverableAnomalies(file);
     return issues.length === 0 ? [] : [`${file.path} (${issues.join(", ")})`];
   });

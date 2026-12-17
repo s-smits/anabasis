@@ -103,7 +103,7 @@ function recordAmbiguous(s: WaitFoldState, stamp: { wait: Wait; since: number; o
   const prior = new Set([...s.unmatched].flatMap((b) => [...(s.attempts.get(b) ?? [])]));
   if (hit !== undefined) {
     const { until } = stamp.wait;
-    if (until > hit.wait.until || (until === hit.wait.until && stamp.order > hit.order)) {
+    if (until >= hit.wait.until) {
       [hit.wait, hit.since, hit.order] = [stamp.wait, stamp.since, stamp.order];
     }
     hit.exam ||= exam;

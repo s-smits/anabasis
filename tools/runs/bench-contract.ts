@@ -31,10 +31,9 @@ export interface ConditionLock {
   readonly rubrics?: Readonly<Record<string, string>> | undefined;
 }
 
-export type LockState = {
-  readonly status: "missing" | "corrupt" | "ok";
-  readonly lock: ConditionLock | null;
-};
+export type LockState =
+  | { readonly status: "ok"; readonly lock: ConditionLock }
+  | { readonly status: "missing" | "corrupt"; readonly lock: null };
 
 export interface BlindRegistry {
   readonly confirmSides: ReadonlyMap<string, string>;
@@ -238,7 +237,7 @@ export function writeConditionLock(store: string, arm: string, next: ConditionLo
       throw new Error(`${arm}: corrupt ${CONDITION_LOCK_FILE}; refusing to mix conditions`);
     }
     let written = next;
-    if (existing.status === "ok" && existing.lock !== null) {
+    if (existing.status === "ok") {
       const prev = existing.lock;
       const mismatch = LOCK_EQUALITY_FIELDS.find((k) => prev[k] !== next[k]);
       if (mismatch !== undefined) {

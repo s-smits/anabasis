@@ -25,7 +25,7 @@ A fixer must satisfy all four conditions:
 Each states `no fix` in its source (`test/lint-registry.test.ts` enforces this):
 
 - **Type design (6)**: `no-unproven-unknown-parameter`, `no-unknown-returns`, `no-unknown-type-aliases`, `no-unsafe-dictionary-type`, `no-runtime-typeof`, `require-safety-comment-for-type-assertion`.
-- **Structural & boundary invariants (13)**: `no-comments`, `no-focused-or-skipped-test`, `no-math-random`, `no-short-circuited-await`, `no-side-effect-in-predicate`, `no-hand-rolled-sleep`, `no-timed-test-sentinel`, `no-hand-read-argv`, `no-react-effect`, `no-lifetime-outside-owner`, `no-module-mocking`, `no-object-parameters`, `no-inline-slop-answer`.
+- **Structural & boundary invariants (14)**: `no-comments`, `no-focused-or-skipped-test`, `no-math-random`, `no-short-circuited-await`, `no-side-effect-in-predicate`, `no-hand-rolled-sleep`, `no-timed-test-sentinel`, `no-hand-read-argv`, `no-react-effect`, `no-lifetime-outside-owner`, `no-module-mocking`, `no-object-parameters`, `no-inline-slop-answer`, `require-abort-race-guard`.
 - **Semantic ambiguity (2)**: `no-transposed-argument`, `no-hand-spelled-git`.
 
 ## Fixable findings cannot use the ledger

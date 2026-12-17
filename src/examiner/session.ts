@@ -214,6 +214,10 @@ async function examining(
       });
       runtime?.keep(current.id);
       const closed = AbortSignal.any([spent.signal, caller.signal]);
+      if (closed.aborted) {
+        rested = result;
+        return null;
+      }
       const next = await Promise.race([
         request.rest(result),
         new Promise<null>((resolve) => {

@@ -1405,6 +1405,31 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(next.sent[0]).toContain("x-1-001 (fixture)");
   });
 
+  it("closes a supplied ask without waiting for another when cancelled at the home snapshot", async () => {
+    const s = seat("write", [propose(2), finish]);
+    const kill = new AbortController();
+    let waits = 0;
+    const result = await examine(
+      {
+        ...s.request,
+        get id() {
+          if (s.of("exam.finished").length > 0) kill.abort();
+          return s.request.id;
+        },
+        kill: kill.signal,
+        wanted: 1,
+        rest: async () => {
+          waits += 1;
+          return null;
+        },
+      },
+      { ...WALL, keep: join(dirname(s.log), "rest-home") },
+    );
+    expect(existsSync(join(dirname(s.log), EXAMINER_HOMES, `${s.request.id}.json`))).toBe(true);
+    expect([kill.signal.aborted, result.ended, waits]).toEqual([true, "supplied", 0]);
+    expect(s.of("exam.finished")).toHaveLength(1);
+  });
+
   it("honours a later ask's own kill signal when waking a resting conversation", async () => {
     const firstKill = new AbortController();
     const secondKill = new AbortController();

@@ -15,6 +15,7 @@ import { noSideEffectInPredicateRule } from "./rules/no-side-effect-in-predicate
 import { noTimedTestSentinelRule } from "./rules/no-timed-test-sentinel.ts";
 import { noTransposedArgumentRule } from "./rules/no-transposed-argument.ts";
 import { noUnprovenUnknownParameterRule } from "./rules/no-unproven-unknown-parameter.ts";
+import { requireAbortRaceGuardRule } from "./rules/require-abort-race-guard.ts";
 import { requireCapturedJsonRuntimeRule } from "./rules/require-captured-json-runtime.ts";
 import { requireMetaRuntimeImportRule } from "./rules/require-meta-runtime-import.ts";
 
@@ -37,6 +38,7 @@ const anaPlugin = eslintCompatPlugin({
     "no-timed-test-sentinel": noTimedTestSentinelRule,
     "no-transposed-argument": noTransposedArgumentRule,
     "no-unproven-unknown-parameter": noUnprovenUnknownParameterRule,
+    "require-abort-race-guard": requireAbortRaceGuardRule,
     "require-captured-json-runtime": requireCapturedJsonRuntimeRule,
     "require-meta-runtime-import": requireMetaRuntimeImportRule,
   },

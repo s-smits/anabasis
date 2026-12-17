@@ -353,6 +353,26 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
       box.shutdown.abort();
     }
 
+    const cancelled = sandbox(
+      {},
+      "claude",
+      PARALLEL,
+      (text) => `${text.trim().split("\n").slice(0, -1).join("\n")}\n`,
+    );
+    try {
+      const first = await cancelled.turn([OPENING]);
+      const pending = cancelled.turn([
+        OPENING,
+        first,
+        ...answered(first),
+        { role: "user", content: "Steer", timestamp: 0 },
+      ]);
+      cancelled.signal.abort();
+      expect((await pending).stopReason).toBe("aborted");
+    } finally {
+      cancelled.shutdown.abort();
+    }
+
     const steered = sandbox({}, "claude", PARALLEL);
     try {
       const first = await steered.turn([OPENING]);

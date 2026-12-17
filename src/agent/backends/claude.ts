@@ -283,7 +283,7 @@ async function pushSteer(
   pushed.catch(() => undefined);
   const { promise: stopped, reject } = Promise.withResolvers<never>();
   const onStop = () => reject(new Error("the Claude Code request was interrupted"));
-  stop.addEventListener("abort", onStop, { once: true });
+  stop.addEventListener("abort", onStop);
   try {
     await Promise.race([pushed, stopped]);
   } finally {

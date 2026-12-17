@@ -129,12 +129,7 @@ function halted(context: CampaignContext, bench: Bench) {
   const reading = actionTurn(context);
   const { decided } = reading;
   const waits = decided.move === "promote" && context.opening.attended;
-  if (
-    (context.used >= context.maxMoves && (context.examining === null || context.examining === undefined)) ||
-    decided.move === "end" ||
-    decided.code === "bound" ||
-    waits
-  ) {
+  if ((context.used >= context.maxMoves && activeExam(context) === null) || decided.move === "end" || waits) {
     bench.halt.abort();
   }
   return reading;
@@ -206,7 +201,7 @@ async function startBackgroundExaminer(
 ): Promise<string | null> {
   const blocked =
     !hasExaminerSeat(context) ||
-    Boolean(context.examining) ||
+    activeExam(context) !== null ||
     context.failed !== null ||
     bench.halt.signal.aborted ||
     signal?.aborted === true ||
@@ -350,7 +345,7 @@ async function comparedOf(
     reference,
     contractHash: () => publicContractHash(context.campaign.contract),
     hasExaminer: hasExaminerSeat(context),
-    examiningSession: context.examining?.session ?? null,
+    examiningSession: activeExam(context)?.session ?? null,
   });
 }
 
@@ -371,10 +366,9 @@ async function topUpForCompare(
   };
   let checked = await probe();
   if (checked === null) return;
-  const writing = context.examining;
+  const writing = activeExam(context);
   if (
     writing !== null &&
-    writing !== undefined &&
     ("needsTasks" in checked.named ||
       needsStarterCheck(checked.turn.events) ||
       checked.decided.move === "examine" ||
@@ -390,7 +384,7 @@ async function topUpForCompare(
   for (let pass = 0; pass < 2; pass += 1) {
     if (
       !hasExaminerSeat(context) ||
-      (context.examining !== null && context.examining !== undefined) ||
+      activeExam(context) !== null ||
       context.used + 1 >= context.maxMoves ||
       boundedPause(checked.turn.events, context.began)
     ) {
@@ -437,7 +431,6 @@ function practiceWaitNotice(
   const newTasks = needsStarterCheck(after) ? 0 : releasedAfter - taskSets(before).released.length;
   if (drained <= 0 && newTasks <= 0) return null;
   const untried =
-    drained > 0 &&
     isString(currentDigest) &&
     currentDigest !== "" &&
     !afterDone.some(
@@ -463,8 +456,8 @@ async function applyPendingPromotions(context: CampaignContext, bench: Bench): P
     console.log(awaitsOperator(context.values.name ?? "", decided.harness));
     return [];
   }
-  if (context.examining !== null && context.examining !== undefined)
-    await awaitExam(context, bench, context.examining);
+  const writing = activeExam(context);
+  if (writing !== null) await awaitExam(context, bench, writing);
   const owed = actionTurn(context).decided;
   if (!canSettle(owed)) return [];
   context.used += 1;
@@ -503,15 +496,15 @@ async function settleCompare(
     actionTurn(context).decided.move !== "end" && checkAblationPause(context.log, context.values) !== null;
   let examNote: string | null = null;
   if (ablated) {
-    if (context.examining !== null && context.examining !== undefined)
-      await awaitExam(context, bench, context.examining);
+    const writing = activeExam(context);
+    if (writing !== null) await awaitExam(context, bench, writing);
     bench.halt.abort();
   } else {
     await releasePendingPractice(context, `comparison ${session} reported`, bench);
     await refreshCampaign(context, bench);
     if (
       !bench.halt.signal.aborted &&
-      (context.examining === null || context.examining === undefined) &&
+      activeExam(context) === null &&
       actionTurn(context).decided.move === "examine"
     ) {
       examNote = await startBackgroundExaminer(context, bench, signal);
@@ -679,8 +672,8 @@ export function campaignTools(
         halted(context, bench);
       },
       closing: async () => {
-        if (context.examining !== null && context.examining !== undefined)
-          await awaitExam(context, bench, context.examining);
+        const writing = activeExam(context);
+        if (writing !== null) await awaitExam(context, bench, writing);
         await context.examiner?.close();
       },
       unmeasured: async (digest) => {

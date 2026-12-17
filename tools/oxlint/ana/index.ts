@@ -11,6 +11,7 @@ import { noLifetimeOutsideOwnerRule } from "./rules/no-lifetime-outside-owner.ts
 import { noMathRandomRule } from "./rules/no-math-random.ts";
 import { noReactEffectRule } from "./rules/no-react-effect.ts";
 import { noSideEffectInPredicateRule } from "./rules/no-side-effect-in-predicate.ts";
+import { noTimedTestSentinelRule } from "./rules/no-timed-test-sentinel.ts";
 import { noTransposedArgumentRule } from "./rules/no-transposed-argument.ts";
 import { noUnprovenUnknownParameterRule } from "./rules/no-unproven-unknown-parameter.ts";
 import { requireCapturedJsonRuntimeRule } from "./rules/require-captured-json-runtime.ts";
@@ -31,6 +32,7 @@ const anaPlugin = eslintCompatPlugin({
     "no-math-random": noMathRandomRule,
     "no-react-effect": noReactEffectRule,
     "no-side-effect-in-predicate": noSideEffectInPredicateRule,
+    "no-timed-test-sentinel": noTimedTestSentinelRule,
     "no-transposed-argument": noTransposedArgumentRule,
     "no-unproven-unknown-parameter": noUnprovenUnknownParameterRule,
     "require-captured-json-runtime": requireCapturedJsonRuntimeRule,

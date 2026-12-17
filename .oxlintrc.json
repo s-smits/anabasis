@@ -52,6 +52,7 @@
     "ana/no-math-random": "error",
     "ana/no-react-effect": "error",
     "ana/no-side-effect-in-predicate": "error",
+    "ana/no-timed-test-sentinel": "error",
     "ana/no-transposed-argument": "error",
     "ana/no-unproven-unknown-parameter": "error",
     "ana/require-captured-json-runtime": "error",

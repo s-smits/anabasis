@@ -29,6 +29,7 @@ const root = mkdtempSync(join(tmpdir(), "ana-agy-test-"));
 const CLAUDE_TOKENS = [
   ...new Set([
     "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN1",
     ...Object.keys(runtimeProcess.env).filter((name) => /^CLAUDE_CODE_OAUTH_TOKEN\d+$/u.test(name)),
   ]),
 ];

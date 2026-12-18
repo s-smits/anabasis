@@ -15,6 +15,7 @@ import { join } from "../src/meta/path.ts";
 import { held } from "../src/meta/holder.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 
+import { SYNCED_PROGRAMS_ONLY_MARKER } from "../tools/runs/bench-contract.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 
 const fixtures: string[] = [];
@@ -366,6 +367,25 @@ function ablation() {
 }
 
 describe.concurrent("the daily retire's host step", () => {
+  it("marks a fetched tree as programs-only exactly when the store supplied trees", async () => {
+    const made = fixture();
+    const store = join(made.main, "bench/store");
+    const into = join(made.main, "data/bench/outside");
+    mkdirSync(store, { recursive: true });
+    const fetch = () =>
+      made.runAsync(
+        'import { fetchBenches } from "REPOSITORY/tools/runs/snapshots.ts"; console.log(await fetchBenches());',
+        { EVAL_RUNNER: benchOn("runner") },
+      );
+    expect((await fetch()).out).toContain(into);
+    expect(existsSync(join(into, "trees"))).toBe(false);
+    mkdirSync(join(store, "trees", "sample"), { recursive: true });
+    writeFileSync(join(store, "trees/sample/export.json"), "{}");
+    expect((await fetch()).out).toContain(into);
+    expect(readFileSync(join(into, "trees", SYNCED_PROGRAMS_ONLY_MARKER), "utf8")).toBe("1\n");
+    expect(existsSync(join(into, "trees/sample/export.json"))).toBe(true);
+  });
+
   it("takes over what a runner has archived after seven days, or at once on an eval runner, and leaves every other campaign there", async () => {
     const { made, there, resting, here, listed } = ablation();
     const stale = listed("stale", there);

@@ -1,24 +1,26 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { openHarness } from "../src/harness/open.ts";
+import { BARE_HARNESS_DIGEST, openHarness } from "../src/harness/open.ts";
 import { writeBare } from "../src/harness/starter.ts";
-import { callPrograms } from "../src/kernel/call-programs.ts";
+import { callPrograms, summarizeSolvePrograms } from "../src/kernel/call-programs.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
-import type { JsonValue } from "../src/meta/json-shape.ts";
+import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { BEFORE_SUBMIT } from "../src/tools/answer.ts";
 import { placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
+import { JOBBENCH_CANONICAL_MAX } from "../tools/runs/bench-store.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { degradationLines } from "../tools/runs/alerts.ts";
+import { overview } from "../tools/wri/read.ts";
+import { wriCampaign } from "./helpers/wri-campaign.ts";
 import { callRows } from "../tools/wri/climb.ts";
 import {
   DEFAULT_MIN_PROMO,
   domainReadinessOf,
-  findPairedArm,
   formatDomainCheck,
   packMatches,
 } from "../tools/wri/trajectory.ts";
@@ -45,11 +47,11 @@ function writeJson(file: string, value: JsonValue): void {
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-function syntheticLog(promotions: readonly string[]): LogEvent[] {
+function syntheticLog(promotions: readonly string[], opening: JsonObject = {}): LogEvent[] {
   const cond = conditionOf("t-1", PROMO_2);
   const condId = conditionId(cond);
   const events: LogEvent[] = [
-    { at: AT, kind: "campaign.opened", data: { starter: STARTER } },
+    { at: AT, kind: "campaign.opened", data: { starter: STARTER, ...opening } },
     {
       at: AT,
       kind: "condition.recorded",
@@ -79,8 +81,34 @@ function syntheticLog(promotions: readonly string[]): LogEvent[] {
     },
   ];
   let prev = STARTER;
-  for (const harness of promotions) {
-    events.push({ at: AT, kind: "harness.promoted", data: { harness, from: prev, rests: [] } });
+  for (const [idx, harness] of promotions.entries()) {
+    events.push(
+      { at: AT, kind: "harness.promoted", data: { harness, from: prev, rests: [] } },
+      {
+        at: AT,
+        kind: "comparison.started",
+        data: {
+          session: `c-sr-${String(idx + 1)}`,
+          old: harness,
+          fresh: STARTER,
+          starter: STARTER,
+          tasks: ["t-1"],
+        },
+      },
+      {
+        at: AT,
+        kind: "comparison.reported",
+        data: {
+          session: `c-sr-${String(idx + 1)}`,
+          old: harness,
+          fresh: STARTER,
+          starter: STARTER,
+          reading: "no-step",
+          scored: { differences: Array.from({ length: 8 }, () => -1000) },
+          level: 0.02,
+        },
+      },
+    );
     prev = harness;
   }
   return events;
@@ -91,6 +119,7 @@ function writeBenchArm(spec: {
   readonly arm: string;
   readonly harness: string;
   readonly runtime: string;
+  readonly condition?: JsonObject;
   readonly buildOf?: string;
   readonly tasks: readonly {
     readonly task: string;
@@ -112,6 +141,7 @@ function writeBenchArm(spec: {
     const slug = item.task.replace("/", "__");
     writeJson(join(store, "judged", arm, `${slug}.json`), {
       arm,
+      label: `${arm}__${slug}`,
       task: item.task,
       harness,
       runtime,
@@ -122,6 +152,8 @@ function writeBenchArm(spec: {
       seconds: 120,
       delivered: true,
       cut: item.cut ?? [],
+      peeked: [],
+      ...spec.condition,
       ...keyIfDefined("build", buildOf === undefined ? undefined : { of: buildOf, usd: 0 }),
     });
     const [group = "", name = ""] = item.task.split("/");
@@ -159,6 +191,8 @@ function writeBenchArm(spec: {
     }
   }
 }
+
+const taskOf = (n: number) => ({ task: `stats/t${String(n)}`, points: 30, total: 50 });
 
 afterAll(() => {
   for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
@@ -280,46 +314,31 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
     };
     const log = join(root, "jobstat-anabasis-v9-fresh-opus", "log.jsonl");
 
-    const zero = domainReadinessOf({
+    const options = {
       campaign: "jobstat-anabasis-v9-fresh-opus",
       log,
-      events: syntheticLog([]),
       repo: root,
       benches: [bench],
       extensionsRoot: join(root, ".wri", "domains"),
-    });
+    };
+    expect(() => domainReadinessOf({ ...options, events: syntheticLog([]), benchName: "nobench" })).toThrow(
+      /no benchmark named 'nobench'/u,
+    );
+    const elsewhere = { ...options, events: syntheticLog([]), benchName: "nobench", storeOverride: store };
+    expect(domainReadinessOf(elsewhere).bench).toBeNull();
+    const zero = domainReadinessOf({ ...options, events: syntheticLog([]) });
     expect(zero.meetsMinPromo).toBe(false);
     expect(zero.evalsActive).toBe(false);
     expect(zero.ablationNeeded).toBe(false);
 
-    const one = domainReadinessOf({
-      campaign: "jobstat-anabasis-v9-fresh-opus",
-      log,
-      events: syntheticLog([PROMO_1]),
-      repo: root,
-      benches: [bench],
-      extensionsRoot: join(root, ".wri", "domains"),
-    });
+    const one = domainReadinessOf({ ...options, events: syntheticLog([PROMO_1]) });
     expect(one.meetsMinPromo).toBe(true);
     expect(one.ablationNeeded).toBe(true);
     expect(one.ablationCommand).toBe("bun run runs bench jobstat-anabasis-v9-fresh-opus");
+    expect(one.store).not.toBeNull();
+    expect(analyzeRegressions(one, syntheticLog([PROMO_1]), join(log, "..")).status).toBe("ablation-needed");
 
     const taskOne = "stats/t1";
-    writeBenchArm({
-      store,
-      arm: "cc-p2",
-      harness: PROMO_2,
-      runtime: "claude-code",
-      tasks: [{ task: taskOne, points: 32, total: 50 }],
-    });
-    writeBenchArm({
-      store,
-      arm: "starter-cc-p2",
-      harness: STARTER,
-      runtime: "claude-code",
-      buildOf: "starter",
-      tasks: [{ task: taskOne, points: 35, total: 50 }],
-    });
     writeBenchArm({
       store,
       arm: "pi-p2",
@@ -336,88 +355,166 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
       tasks: [{ task: taskOne, points: 31, total: 50 }],
     });
 
-    expect(findPairedArm(store, [PROMO_1, PROMO_2])).toMatchObject({
-      arm: "pi-p2",
-      baselineArm: "base-pi-p2",
-      builtTier: "builtSolver",
-      baselineTier: "bareSolver",
-      harness: PROMO_2,
-      runtime: "pi-durable",
+    const readiness = (model: string, externalWebSearch: boolean, armName?: string) =>
+      domainReadinessOf({
+        ...options,
+        benches: [{ ...bench, name: "custombench" }],
+        armName,
+        events: syntheticLog([PROMO_1, PROMO_2], { solver: { model, effort: "high" }, externalWebSearch }),
+      });
+    expect(readiness("claude/claude-opus-5-5", true).pairedArm?.arm).toBe("pi-p2");
+    const solver = "openrouter/qwen/qwen3-coder";
+    for (const [label, condition, harness] of [
+      ["pi-web", { externalWebSearch: true }, PROMO_2],
+      ["pi-light", { judgeEffort: "low" }, PROMO_2],
+      ["pi-other", { judgeModel: "other" }, PROMO_2],
+      ["pi-unpromoted", {}, "d".repeat(64)],
+    ] as const) {
+      for (const arm of [label, `base-${label}`]) {
+        writeBenchArm({
+          store,
+          arm,
+          runtime: "pi-durable",
+          harness: arm === label ? harness : "",
+          buildOf: arm === label ? "jobstat-run" : "base",
+          condition: { solver, effort: "high", ...condition },
+          tasks: [{ task: taskOne, points: 31, total: 50 }],
+        });
+      }
+    }
+    for (const arm of ["pi-light", "pi-other"]) {
+      expect(readiness(solver, false, arm).pairedArm?.arm).toBe(arm);
+    }
+    expect(readiness(solver, false, "pi-unpromoted").pairedArm).toBeNull();
+    expect(readiness(solver, false)).toMatchObject({ pairedArm: null, ablationNeeded: true });
+    expect(readiness(solver, true)).toMatchObject({
+      ablationNeeded: false,
+      pairedArm: { arm: "pi-web", runtime: "pi-durable (openrouter/qwen/qwen3-coder@high)+web" },
     });
 
-    writeBenchArm({
-      store,
-      arm: "pi-p2-full",
-      harness: PROMO_2,
-      runtime: "pi-durable",
-      tasks: [
-        { task: taskOne, points: 34, total: 50 },
-        { task: "stats/t2", points: 42, total: 50 },
-      ],
-    });
-    writeBenchArm({
-      store,
-      arm: "starter-pi-p2-full",
-      harness: STARTER,
-      runtime: "pi-durable",
-      buildOf: "starter",
-      tasks: [
-        { task: taskOne, points: 31, total: 50 },
-        { task: "stats/t2", points: 38, total: 50 },
-      ],
-    });
-    writeBenchArm({
-      store,
-      arm: "pi-p2-cross",
-      harness: PROMO_2,
-      runtime: "pi-durable",
-      tasks: [
-        { task: taskOne, points: 34, total: 50 },
-        { task: "stats/t2", points: 42, total: 50 },
-        { task: "stats/t3", points: 44, total: 50 },
-      ],
-    });
-    writeBenchArm({
-      store,
-      arm: "base-pi-p2-cross",
-      harness: "",
-      runtime: "claude-code",
-      buildOf: "base",
-      tasks: [
-        { task: taskOne, points: 31, total: 50 },
-        { task: "stats/t2", points: 38, total: 50 },
-        { task: "stats/t3", points: 40, total: 50 },
-      ],
-    });
-    expect(findPairedArm(store, [PROMO_1, PROMO_2])).toMatchObject({
-      arm: "pi-p2-full",
-      baselineArm: "starter-pi-p2-full",
-      tasks: 2,
-    });
-
-    const crashStore = join(root, "bench-crash");
-    writeBenchArm({
-      store: crashStore,
-      arm: "pi-crashed",
-      harness: PROMO_2,
-      runtime: "pi-durable",
-      tasks: [{ task: taskOne, points: 40, total: 50 }],
-    });
-    mkdirSync(join(crashStore, "judged", "base-pi-crashed"), { recursive: true });
-    writeFileSync(
-      join(crashStore, "judged", "base-pi-crashed", "stats__t1.json"),
-      `${JSON.stringify({
-        arm: "base-pi-crashed",
-        task: taskOne,
-        harness: "",
+    const built = [
+      { task: taskOne, points: 34, total: 50 },
+      { task: "stats/t2", points: 42, total: 50 },
+      { task: "stats/t3", points: 44, total: 50 },
+    ];
+    const baseline = [
+      { task: taskOne, points: 31, total: 50 },
+      { task: "stats/t2", points: 38, total: 50 },
+      { task: "stats/t3", points: 40, total: 50 },
+    ];
+    for (const [arm, runtime, tasks, shared] of [
+      ["pi-p2-full", "pi-durable", baseline.slice(0, 1), 2],
+      ["pi-p2-cross", "claude-code", baseline, 1],
+    ] as const) {
+      const check = () =>
+        domainReadinessOf({ ...options, events: syntheticLog([PROMO_1, PROMO_2]), armName: arm });
+      writeBenchArm({
+        store,
+        arm,
+        harness: PROMO_2,
         runtime: "pi-durable",
-        delivered: false,
-        points: 0,
-        total: 50,
-        build: { of: "base", usd: 0 },
-      })}\n`,
-    );
-    expect(findPairedArm(crashStore, [PROMO_2])).toBeNull();
+        tasks: built.slice(0, Math.max(tasks.length, shared)),
+      });
+      writeBenchArm({ store, arm: `base-${arm}`, harness: "", runtime, buildOf: "base", tasks });
+      if (runtime === "claude-code") expect(check().diagnosticArm).toBeNull();
+      writeBenchArm({
+        store,
+        arm: `starter-${arm}`,
+        harness: STARTER,
+        runtime: "pi-durable",
+        buildOf: "starter",
+        tasks: baseline.slice(0, shared),
+      });
+      const report = check();
+      expect(report).toMatchObject({ pairedArm: null, ablationNeeded: true });
+      expect(formatDomainCheck(report)).toContain(
+        `diagnostic external arm (non-qualifying): ${arm} (builtSolver) vs starter-${arm} (baseStarter, pi-durable, harness cccccccc, ${String(shared)} tasks)`,
+      );
+    }
+
+    for (const arm of ["pi-crashed", "base-pi-crashed"]) {
+      writeBenchArm({
+        store,
+        arm,
+        harness: arm === "pi-crashed" ? PROMO_2 : "",
+        runtime: "pi-durable",
+        buildOf: arm === "pi-crashed" ? "jobstat-run" : "base",
+        condition: { delivered: arm === "pi-crashed" },
+        tasks: built,
+      });
+    }
+    for (const [runtime, bare, tasks, paired] of [
+      ["pi-durable", BARE_HARNESS_DIGEST, 7, undefined],
+      ["claude-code", "", 8, undefined],
+      ["pi-durable", BARE_HARNESS_DIGEST, 8, "pi-jobbench"],
+    ] as const) {
+      for (const arm of ["pi-jobbench", "base-pi-jobbench"]) {
+        writeBenchArm({
+          store,
+          arm,
+          harness: arm === "pi-jobbench" ? PROMO_2 : bare,
+          runtime,
+          buildOf: arm === "pi-jobbench" ? options.campaign : "base",
+          tasks: [...JOBBENCH_CANONICAL_MAX]
+            .slice(0, tasks)
+            .map(([task, total]) => ({ task, points: 1, total })),
+        });
+      }
+      expect(
+        domainReadinessOf({ ...options, events: syntheticLog([PROMO_1, PROMO_2]), armName: "pi-jobbench" })
+          .pairedArm?.arm,
+      ).toBe(paired);
+    }
+    rmSync(join(store, "judged", "pi-jobbench"), { recursive: true });
+    const model = "claude/claude-opus-5-5";
+    expect(readiness(model, false, "pi-crashed")).toMatchObject({
+      diagnosticArm: null,
+      pairedArm: { arm: "pi-p2-full", baselineArm: "starter-pi-p2-full", tasks: 2 },
+    });
+    expect(readiness(model, false, "pi-p2").pairedArm?.arm).toBe("pi-p2");
+    writeJson(join(store, "comparisons", "partial", "terms.json"), { confirm: true });
+    expect(readiness(model, false)).toMatchObject({ pairedArm: null, ablationNeeded: true });
+  });
+
+  it("ranks complete arms term by term, and takes an unpromoted one only once a person waives the promotions", () => {
+    const root = tempDir("wri-rank-");
+    const store = join(root, "bench");
+    const check = (promotions: readonly string[], waiver: { minPromo?: number; withEvals?: boolean } = {}) =>
+      formatDomainCheck(
+        domainReadinessOf({
+          campaign: "stats-fresh-opus",
+          log: join(root, "stats-fresh-opus", "log.jsonl"),
+          repo: root,
+          benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["stats"] }],
+          extensionsRoot: join(root, ".wri", "domains"),
+          events: syntheticLog(promotions),
+          ...waiver,
+        }),
+      );
+    for (const [arm, harness, runtime, tier, tasks] of [
+      ["a-wide-bare", PROMO_1, "claude-code", "base", 3],
+      ["d-native", PROMO_1, "pi-durable", "starter", 1],
+      ["e-bare", PROMO_1, "pi-durable", "base", 1],
+      ["c-named", PROMO_1, "pi-durable", "base", 1],
+      ["f-wider", PROMO_1, "pi-durable", "starter", 2],
+      ["g-newest", PROMO_2, "claude-code", "starter", 1],
+    ] as const) {
+      const shared = { store, runtime, tasks: [1, 2, 3].slice(0, tasks).map(taskOf) };
+      writeBenchArm({ ...shared, arm, harness });
+      writeBenchArm({
+        ...shared,
+        arm: `${tier}-${arm}`,
+        harness: tier === "starter" ? STARTER : "",
+        buildOf: tier,
+      });
+      expect(check([PROMO_1, PROMO_2])).toContain(
+        `paired external arm: ${arm} (builtSolver) vs ${tier}-${arm} `,
+      );
+    }
+    expect(check([])).toContain("paired external arm: none found");
+    for (const waiver of [{ minPromo: 0 }, { withEvals: true }]) {
+      expect(check([], waiver)).toContain("paired external arm: f-wider ");
+    }
   });
 });
 
@@ -455,6 +552,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
             "cd /tmp/statisticians_task2 && inspect-workspace",
             "echo \"a; ci b\" && grep -E 'foo|ci ' x",
             'python3 -c "import scipy; ci = 1"',
+            "./ci run",
             'timeout -k 5 60 "$HOME/harness/.toolchain/bin/boot" data.csv',
           ],
         },
@@ -463,7 +561,11 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
           points: 36,
           total: 116,
           cut: [{ file: "memo.docx", chars: 205_000 }],
-          commands: ["python3 <<'EOF'\nci = 0.95\npystat = 1\nEOF", "cat <<EOF | estimate -\n1,2\nEOF"],
+          commands: [
+            "boot --help",
+            "python3 <<'EOF'\nci = 0.95\npystat = 1\nEOF",
+            "cat <<EOF | estimate -\n1,2\nEOF",
+          ],
         },
       ],
     });
@@ -485,13 +587,25 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       ],
     });
 
-    const events = syntheticLog([PROMO_1, PROMO_2]);
+    const starterCond = conditionOf("t-1", STARTER);
+    const id = conditionId(starterCond);
+    const events: LogEvent[] = [
+      ...syntheticLog([PROMO_1, PROMO_2]),
+      { at: AT, kind: "condition.recorded", data: { id, condition: requireJsonValue(starterCond) } },
+      { at: AT, kind: "solve.started", data: { solve: "s-0", task: "t-1", condition: id } },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: { solve: "s-0", turn: 1, tool: "bash", args: { command: "pystat run" } },
+      },
+      { at: AT, kind: "solve.finished", data: { solve: "s-0", outcome: "passed", harness: STARTER } },
+    ];
     const ready = domainReadinessOf({
       campaign: "jobstat-anabasis-v9-fresh-opus",
       log: join(campaignDir, "log.jsonl"),
       events,
       repo: root,
-      benches: [{ name: "jobbench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
+      benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
       extensionsRoot: join(root, ".wri", "domains"),
     });
     const report = analyzeRegressions(ready, events, campaignDir);
@@ -599,7 +713,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       events,
       repo: root,
       armName: "cc-new",
-      benches: [{ name: "jobbench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
+      benches: [{ name: "custombench", host: undefined, store, sitting: "~/s.sh", packs: ["jobstat"] }],
       extensionsRoot: join(root, ".wri", "domains"),
     });
     const report = analyzeRegressions(ready, events, campaignDir);
@@ -615,6 +729,68 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       "regressed vs best (cc-old, gap -40 > 27) within baseStarter band 28.3–81.7",
     );
 
+    const fallbackStore = tempDir("bench-cohort-fallback-");
+    writeBenchArm({
+      store: fallbackStore,
+      arm: "pi-fb",
+      harness: PROMO_2,
+      runtime: "pi-durable",
+      tasks: [{ task: SOC_TASK, points: 58, total: 66 }],
+    });
+    writeBenchArm({
+      store: fallbackStore,
+      arm: "base-pi-fb",
+      harness: "",
+      runtime: "pi-durable",
+      buildOf: "base",
+      tasks: [{ task: SOC_TASK, points: 60, total: 66 }],
+    });
+    writeFileSync(
+      join(fallbackStore, "judged", "base-pi-fb", `${SOC_TASK.replace("/", "__")}.json`),
+      JSON.stringify({
+        arm: "base-pi-fb",
+        harness: "",
+        task: SOC_TASK,
+        label: `base-pi-fb__${SOC_TASK.replace("/", "__")}`,
+        delivered: true,
+        points: 60,
+        total: 66,
+        solveUsd: 1,
+        judgeUsd: 0.5,
+        cut: [],
+        peeked: ["hidden.json"],
+        runtime: "pi-durable",
+        build: { of: "base", usd: 0 },
+      }),
+    );
+    writeBenchArm({
+      store: fallbackStore,
+      arm: "starter-pi-fb",
+      harness: STARTER,
+      runtime: "pi-durable",
+      buildOf: "starter",
+      tasks: [{ task: SOC_TASK, points: 55, total: 66 }],
+    });
+    const fbReady = domainReadinessOf({
+      campaign: "jobstat-anabasis-v9-fresh-opus",
+      log: join(campaignDir, "log.jsonl"),
+      events,
+      repo: root,
+      benches: [
+        { name: "custombench", host: undefined, store: fallbackStore, sitting: "~/s.sh", packs: ["jobstat"] },
+      ],
+      extensionsRoot: join(root, ".wri", "domains"),
+    });
+    expect(fbReady.pairedArm?.baselineArm).toBe("starter-pi-fb");
+    const fbReport = analyzeRegressions(fbReady, events, campaignDir);
+    expect(fbReport.delta).toBe(3);
+    expect(fbReport.cohorts.map((cohort) => `${cohort.runtime}:${cohort.baselineTier}`)).toEqual([
+      "pi-durable:baseStarter",
+    ]);
+    expect(fbReport.cohorts[0]?.bestByDelta).toMatchObject({ arm: "pi-fb", delta: 3 });
+    expect(fbReport.cohorts[0]?.targetVerdict).not.toBeNull();
+    expect(formatRegressionReport(fbReport)).toContain("* pi-fb");
+
     const belowMin = domainReadinessOf({
       campaign: "jobstat-anabasis-v9-fresh-opus",
       log: join(campaignDir, "log.jsonl"),
@@ -625,8 +801,20 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     });
     expect(analyzeRegressions(belowMin, syntheticLog([]), campaignDir).status).toBe("below-min-promo");
 
-    const noBench = domainReadinessOf({
+    const inferredJobbench = domainReadinessOf({
       campaign: "jobstat-anabasis-v9-fresh-opus",
+      log: join(campaignDir, "log.jsonl"),
+      events,
+      repo: root,
+      benches: [],
+      extensionsRoot: join(root, ".wri", "domains"),
+    });
+    expect(analyzeRegressions(inferredJobbench, events, campaignDir).status).toBe("ablation-needed");
+    expect(inferredJobbench.inferredBench).toBe("jobbench");
+    expect(formatDomainCheck(inferredJobbench)).toContain("jobbench");
+
+    const noBench = domainReadinessOf({
+      campaign: "buffer-anabasis-v9-fresh-opus",
       log: join(campaignDir, "log.jsonl"),
       events,
       repo: root,
@@ -705,34 +893,117 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(lines.join("\n")).not.toContain("round-override");
   });
 
+  it("separates changes of author and scored Solver, including interleaved Opus and Sonnet turns", () => {
+    const session = "x-1";
+    const opus = "claude-opus-5-5";
+    const sonnet = "claude-sonnet-5-5";
+    const turn = (n: number, responseModel: string | null): LogEvent => ({
+      at: AT,
+      kind: "exam.turn",
+      data: { session, turn: n, responseModel },
+    });
+    const log: LogEvent[] = wriCampaign(() => "private").map(({ kind, data, at }) => {
+      if (kind === "exam.started") return { at, kind, data: { ...data, model: `claude/${opus}` } };
+      if (kind === "exam.turn") return turn(228, "claude-opus-4-8");
+      if (kind === "solve.started") return { at, kind, data: { ...data, model: `claude/${sonnet}` } };
+      if (kind === "solve.turn")
+        return { at, kind, data: { ...data, responseModel: data.solve === "s8" ? "claude-opus-5" : sonnet } };
+      return { kind, data, at };
+    });
+    const end = log.findIndex((e) => e.kind === "exam.finished");
+    log.splice(
+      end,
+      0,
+      { at: AT, kind: "draft.turn", data: { session: "d-1", turn: 1, responseModel: sonnet } },
+      turn(229, "claude-opus-4-8"),
+      turn(230, `${opus}-20261218`),
+      turn(231, "claude-opus-4-8"),
+      turn(232, null),
+      turn(233, sonnet),
+      turn(235, sonnet),
+    );
+    const extra = log
+      .filter(({ data }) => data.solve === "s9")
+      .map(({ kind, data, at }) => ({
+        at,
+        kind,
+        data: { ...data, solve: "extra", responseModel: opus },
+      }));
+    log.splice(
+      log.findIndex((e) => e.kind === "comparison.reported"),
+      0,
+      ...extra,
+    );
+    const { rows, triggers } = overview(log);
+    expect(rows.flatMap((r) => r.lines)).toContain(
+      "10 of 10 scored solves with complete model records, 1 with a recorded change",
+    );
+    const changes = triggers.filter((t) => t.name === "SERVED ANOTHER MODEL").map((t) => t.detail);
+    expect(changes).toContain(
+      "exam x-1: claude/claude-opus-5-5 → claude-opus-4-8, 3 turns, longest stretch 2 from turn 228, 5 admitted tasks proposed during these turns",
+    );
+    expect(changes).toContain(
+      "exam x-1: claude/claude-opus-5-5 → claude-sonnet-5-5, 2 turns, longest stretch 1 from turn 233, 0 admitted tasks proposed during these turns",
+    );
+    expect(changes.join("\n")).toContain("claude/claude-sonnet-5-5 → claude-opus-5");
+    expect(changes.join("\n")).toContain("1 of 4 scored solves (1 reference, 0 candidate)");
+    expect(changes.join("\n")).toContain("1 solve outside scored comparisons");
+    expect(changes.join("\n")).not.toContain("private");
+    expect(degradationLines(log).join("\n")).not.toContain("20261218");
+  });
+
+  it("uses the requested model at each start and the reviewer named by both swapped votes", () => {
+    const session = "x-1";
+    const model = "claude/claude-opus-5";
+    const responseModel = "claude-sonnet-5-5";
+    const readers = ["r:ab", "r:ba"];
+    const log: LogEvent[] = [
+      { at: AT, kind: "campaign.opened", data: { seats: { reviewer: { model } } } },
+      { at: AT, kind: "exam.started", data: { session, model } },
+      { at: AT, kind: "exam.turn", data: { session, turn: 1, responseModel } },
+      { at: AT, kind: "exam.turn", data: { session, turn: 2, responseModel, stopReason: "error" } },
+      { at: AT, kind: "exam.turn", data: { session, turn: 3, responseModel } },
+      { at: AT, kind: "task.proposed", data: { session, version: "v" } },
+      { at: AT, kind: "task.gate", data: { version: "v", gate: 1, outcome: "failed" } },
+      { at: AT, kind: "exam.started", data: { session, model: responseModel } },
+      { at: AT, kind: "exam.turn", data: { session, turn: 4, responseModel } },
+      ...readers.map(
+        (reader): LogEvent => ({ at: AT, kind: "referee.turn", data: { reader, responseModel } }),
+      ),
+      { at: AT, kind: "referee.pair", data: { reader: "r", readers, model: responseModel } },
+    ];
+    const lines = degradationLines(log);
+    expect(lines[0]).toContain("2 of 5 turns");
+    expect(lines.join("\n")).toContain("2 turns, longest stretch 1 from turn 1, 0 admitted tasks");
+    expect(lines.join("\n")).not.toContain("referee");
+    const old = overview(wriCampaign(() => "x"));
+    expect(old.rows.flatMap((r) => r.lines)).toContain(
+      "0 of 10 scored solves with complete model records, 0 with a recorded change",
+    );
+  });
+
+  it("attributes shell calls to the same domain tool as direct calls", () => {
+    const cli = (command: string) => callPrograms({ tool: "bash", args: { command } });
+    expect(cli("ana-tool inspect --path data.csv")).toEqual(callPrograms({ tool: "inspect", args: {} }));
+    expect(cli("ana-tool inspect --help").helpOnly).toEqual(["inspect"]);
+    expect(cli("ana-tool --help").programs).toEqual([]);
+  });
+
   it("handles quoted paths with spaces, help-flag-only, interpreter provenance, command -v, compound commands, and long non-matching head tokens in callPrograms without backtracking", () => {
     const start = performance.now();
-    expect(
-      callPrograms({
-        tool: "bash",
-        args: { command: '"/Users/someone/Library/Application Support/tool" --version' },
-      }),
-    ).toEqual({
-      programs: [],
-      helpOnly: [],
-      interpreted: [],
-      unshipped: [],
-      compound: false,
-      unattributed: 1,
-    });
-    expect(
-      callPrograms({
-        tool: "bash",
-        args: { command: `${"results_by_configuration_name".repeat(4)}[0]=x` },
-      }),
-    ).toEqual({
-      programs: [],
-      helpOnly: [],
-      interpreted: [],
-      unshipped: [],
-      compound: false,
-      unattributed: 1,
-    });
+    for (const command of [
+      '"/Users/someone/Library/Application Support/tool" --version',
+      `${"results_by_configuration_name".repeat(4)}[0]=x`,
+    ]) {
+      expect(callPrograms({ tool: "bash", args: { command } })).toEqual({
+        programs: [],
+        helpOnly: [],
+        interpreted: [],
+        unshipped: [],
+        compound: false,
+        unattributed: 1,
+      });
+    }
     expect(
       callPrograms({
         tool: "bash",
@@ -790,13 +1061,16 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(
       callPrograms({
         tool: "bash",
-        args: { command: "python3 scratch.py && python3 --help && python3 -m foo && cd /missing" },
+        args: {
+          command:
+            "python3 scratch.py && python3 --help && python3 -m foo && sh -e ./run.sh && bash .toolchain/bin/check",
+        },
       }),
     ).toEqual({
-      programs: ["scratch.py", "python3", "foo"],
+      programs: ["scratch.py", "python3", "foo", "run.sh", "check"],
       helpOnly: ["python3"],
-      interpreted: ["scratch.py", "python3"],
-      unshipped: ["scratch.py", "foo"],
+      interpreted: ["scratch.py", "python3", "./run.sh", ".toolchain/bin/check"],
+      unshipped: ["scratch.py", "foo", "run.sh"],
       compound: true,
       unattributed: 0,
     });
@@ -813,6 +1087,26 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       compound: true,
       unattributed: 0,
     });
+    expect(
+      summarizeSolvePrograms(
+        [
+          { tool: "bash", args: { command: "boot run" }, isError: true },
+          { tool: "bash", args: { command: "cd /missing && ws-profile data/" }, isError: true },
+          { tool: "bash", args: { command: '"$BAD" && boot run' }, isError: true },
+          { tool: "bash", args: { command: "./boot run" }, isError: true },
+          { tool: "bash", args: { command: "python3 -m boot" }, isError: true },
+          { tool: "bash", args: { command: "ws-profile data/ && python3 broken.py" }, isError: true },
+          { tool: "bash", args: { command: "extra-est --help" }, isError: true },
+          { tool: "bash", args: { command: "boot --help" }, isError: true },
+        ],
+        ["boot", "ws-profile", "extra-est", "unused"],
+      ),
+    ).toEqual([
+      { name: "boot", substantiveCalls: 2, helpCalls: 1, failedCalls: 1, ambiguousFailedCalls: 1 },
+      { name: "ws-profile", substantiveCalls: 2, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 2 },
+      { name: "extra-est", substantiveCalls: 0, helpCalls: 1, failedCalls: 0, ambiguousFailedCalls: 0 },
+      { name: "unused", substantiveCalls: 0, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 0 },
+    ]);
     expect(performance.now() - start).toBeLessThan(200);
   });
 
@@ -1114,13 +1408,37 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       { at: AT, kind: "solve.finished", data: { solve: "p-1", ending: { outcome: "pass" } } },
     ];
 
+    writeJson(join(hDir, "agent", "tools-spec.json"), {
+      presets: ["bash", "read"],
+      tools: ["active-tool", "flaky-tool", "broken-tool"].map((name) => ({
+        name,
+        description: "Analyse the input.",
+        parameters: {},
+      })),
+    });
+    const native: LogEvent[] = ["active-tool", "flaky-tool", "broken-tool", "dead-tool"].map((tool) => ({
+      at: AT,
+      kind: "solve.call",
+      data: {
+        solve: "p-1",
+        tool,
+        args: { command: "cat ignored.md" },
+        isError: tool === "broken-tool",
+        text: "result",
+      },
+    }));
+    events.splice(-1, 0, ...native);
     const out = callRows(events, statesDir).join("\n");
     expect(out).toContain("toolset: per kept harness and scope (measured solves only)");
     expect(out).toContain(
       `${PROMO_1.slice(0, 8)} (held-out, 3 measured, +1 unmeasured): programs 3/6 ok (ok: active-tool 1/3, flaky-tool 1/3 [err compound 3/3], shipped.py 1/3; error-only: broken-tool 0/3 ok [err solo 1/1]; help-flag-only: probe-tool 1/3; unobserved: dead-tool); before_submit: present (nudged 1/3); docs: 1/3 read, 1 bash-ref (unseen: ignored.md); ad-hoc: 2/3 solves (1 wrote+ran, 2 with 0 ok harness calls)`,
     );
     expect(out).toContain(
-      `${PROMO_1.slice(0, 8)} (practice, 1 measured): programs 1/6 ok (ok: active-tool 1/1; unobserved: broken-tool, dead-tool, flaky-tool, probe-tool, shipped.py); before_submit: present (nudged 0/1); docs: 0/3 read, 0 bash-ref (unseen: ignored.md, ref.md, used.md); ad-hoc: 0/1 solves (0 wrote+ran, 0 with 0 ok harness calls)`,
+      `${PROMO_1.slice(0, 8)} (practice, 1 measured): programs 2/6 ok (ok: active-tool 1/1, flaky-tool 1/1; error-only: broken-tool 0/1 ok [err solo 1/1]; unobserved: dead-tool, probe-tool, shipped.py); before_submit: present (nudged 0/1); docs: 0/3 read, 0 bash-ref (unseen: ignored.md, ref.md, used.md); ad-hoc: 0/1 solves (0 wrote+ran, 0 with 0 ok harness calls)`,
     );
+    writeFileSync(join(hDir, "agent", "tools-spec.json"), "{");
+    const damaged = callRows(events, statesDir).join("\n");
+    expect(damaged).toContain("tool use unmeasured, unreadable tool specification");
+    expect(damaged).not.toContain("unobserved:");
   });
 });

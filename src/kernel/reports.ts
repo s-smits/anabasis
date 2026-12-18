@@ -484,15 +484,8 @@ function referenceFailedTasks(events: readonly LogEvent[]): Set<string> {
   );
   const failed = new Set<string>();
   for (const { session, index, data } of lastReports(events, "all")) {
-    const { old, fresh, setting, solves } = data;
-    if (
-      (old !== reference && fresh !== reference) ||
-      !isString(setting) ||
-      !isNumber(solves) ||
-      solves <= 0
-    ) {
-      continue;
-    }
+    const { setting, solves } = data;
+    if (!isNumber(solves) || solves <= 0) continue;
     const required = started.get(session)?.noise === true ? solves * 2 : solves;
     const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
     const own = (byComparison.get(session) ?? []).filter(

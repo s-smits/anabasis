@@ -669,7 +669,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
         seats: { seated: solved, unreviewed: true },
         held: solved,
         campaign: null,
-        plan: { ...PLAN, left: { dollars: 12.5, reserve: 3 } },
+        plan: { ...PLAN, left: { dollars: 12.504, reserve: 3 } },
       };
       expect(sharedOf(turn)).toMatchObject({ reviewer: null, cap: { dollars: 12.5, reserve: 3 } });
       expect(

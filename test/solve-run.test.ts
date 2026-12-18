@@ -536,6 +536,16 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
     try {
       await Promise.all(["first", "second", "third", "fourth"].map(run));
       await run("later");
+      const elsewhere = setup([fauxAssistantMessage(fauxToolCall("submit", {}), toolUse)], {
+        harness: request.harness,
+        repoRoot: request.repoRoot,
+      });
+      const registered = { dir: join(cache, "another-machine"), outputDigest: "0".repeat(64) };
+      expect(await solve({ ...elsewhere.request, toolBuild: registered }, noWait)).toEqual({
+        outcome: "non-result",
+        kind: "moved-files",
+        reason: "toolchain build output changed after condition registration",
+      });
     } finally {
       if (before === undefined) delete Bun.env.ANA_TOOLCHAIN_CACHE;
       else Bun.env.ANA_TOOLCHAIN_CACHE = before;

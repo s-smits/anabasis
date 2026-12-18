@@ -7,8 +7,6 @@ import { domainOf, packOf } from "../runs/registry.ts";
 export interface Lane {
   readonly number: number;
   readonly title: string;
-  readonly startsFrom: string;
-  readonly triggers: readonly string[];
   readonly standing: boolean;
   readonly isolated: boolean;
   readonly blind: boolean;
@@ -35,7 +33,6 @@ export const VERDICTS = ["confirmed", "plausible", "refuted"] as const;
 const TUNER = ".claude/skills/promotion-tuner/scripts";
 const READING = ".claude/skills/comparison-reading/scripts";
 const HEADING = /^\*\*(\d+)\. (.+)\.\*\*$/u;
-const TRIGGER = /`([A-Z][A-Z0-9 ,'-]+) \(lane (\d+)\)`/gu;
 const OWNER_ROW = /^\| (`[^|]+) \|/u;
 const LABEL = /^Label: `([a-z]+)`\.$/u;
 const IMPORTANCE_LINE = /^Importance: (0(?:\.\d+)?|1)\.$/u;
@@ -126,19 +123,11 @@ export function lanesOf(markdown: string): Lane[] {
       .filter((l) => !IMPORTANCE_LINE.test(l) && !LABEL.test(l) && !MARKS.test(l))
       .join("\n")
       .trim();
-    const paragraph = body.split("\n\n").find((p) => p.startsWith("Starts from"));
-    if (paragraph === undefined) {
-      throw new Error(`lane ${number} has no paragraph beginning "Starts from"`);
-    }
-    const startsFrom = paragraph.replaceAll("\n", " ");
+    if (body === "") throw new Error(`lane ${number} has no instructions`);
     return [
       {
         number: Number(number),
         title,
-        startsFrom,
-        triggers: [...startsFrom.matchAll(TRIGGER)].flatMap(([, name = "", lane]) =>
-          lane === number ? [name] : [],
-        ),
         standing: marks.has("standing"),
         isolated: marks.has("alone"),
         blind: marks.has("blind"),

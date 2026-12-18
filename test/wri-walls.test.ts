@@ -6,8 +6,8 @@ import { join } from "../src/meta/path.ts";
 import { BEFORE_SUBMIT } from "../src/tools/answer.ts";
 import { catalogueText, lanesOf, ownersOf } from "../tools/wri/findings.ts";
 import { readerOutput, READERS, sourceOf } from "../tools/wri/derive.ts";
-import type { Trigger } from "../tools/wri/folds.ts";
-import { type Campaign, lanePrompt, selected, sharedPrompt } from "../tools/wri/investigation.ts";
+import { type Trigger, TRIGGERS } from "../tools/wri/folds.ts";
+import { type Campaign, lanePrompt, ROWS, selected, sharedPrompt } from "../tools/wri/investigation.ts";
 import { overview } from "../tools/wri/read.ts";
 import { domainReadinessOf } from "../tools/wri/trajectory.ts";
 import { analyzeRegressions, formatRegressionReport } from "../tools/wri/regressions.ts";
@@ -230,8 +230,6 @@ describe("the isolated-lane wall", () => {
     isolated: true,
     blind: false,
     sideBySide: false,
-    triggers: ["FAILS ON ONE CHECK"],
-    startsFrom: "Starts from `FAILS ON ONE CHECK (lane 21)`.",
     body: "Synthetic isolated lane.",
   };
   const synthBlind = {
@@ -243,14 +241,44 @@ describe("the isolated-lane wall", () => {
     isolated: false,
     blind: true,
     sideBySide: false,
-    triggers: [],
-    startsFrom: "Starts from every saved checkpoint.",
     body: "Synthetic blind lane.",
   };
   const ISOLATED = [synthIsolated];
   const BLIND = [synthBlind];
   const extended = [...lanes, synthIsolated, synthBlind];
   const other: Trigger = { lane: 2, name: "RULINGS REFUSED", detail: "LEAD 3 of 3" };
+
+  it("shows each observed trigger and its reader only in the owning lane, with no idle inventory", () => {
+    const input = parts(SECRETS[0], shared("What changed?", "none", "nothing"));
+    // SAFETY: TRIGGERS is built exclusively from the closed list of trigger names.
+    const names = Object.keys(TRIGGERS) as Trigger["name"][];
+    const all = names.map((name, index) => ({
+      name,
+      lane: TRIGGERS[name],
+      detail: `probe-${String(index)}.`,
+    }));
+    const prompts = (events: readonly Trigger[]) =>
+      lanes.map((lane) =>
+        lanePrompt({
+          ...input,
+          lane,
+          derived: "available",
+          campaigns: input.campaigns.map((campaign) => ({
+            ...campaign,
+            overview: { rows: [], triggers: events },
+          })),
+        }),
+      );
+    const quiet = prompts([]).join("\n");
+    const active = prompts(all);
+    for (const { name, lane, detail } of all) {
+      expect(quiet).not.toContain(`\`${name}\``);
+      const reader = ROWS[name];
+      const line = `${name} (lane ${String(lane)})${reader === undefined ? "" : ` [${reader}.txt]`}: ${detail}`;
+      expect(active.filter((prompt) => prompt.includes(detail))).toHaveLength(1);
+      expect(active[lanes.findIndex((item) => item.number === lane)]).toContain(line);
+    }
+  });
 
   it("gives a lane that runs alone or grades blind the same prompt, whatever leads the others are given", () => {
     const plain = parts(SECRETS[0], shared("Why the step.", "the gap floor", "nothing yet"));

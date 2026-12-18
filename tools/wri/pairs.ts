@@ -292,22 +292,24 @@ function judgeBiasIndex(events: readonly LogEvent[]) {
             solve: d.solve,
             old: d.old,
             score: (d.judge + d.holistic) / 2,
-            criteria: asRecord(d.criteria) ?? {},
-            disagreed: Array.isArray(d.disagreed) ? d.disagreed.length : 0,
             swap: pairSwapStatus(d),
           },
         ]
       : [],
   );
-  const solveById = new Map(log.solves.map((s) => [s.id, s]));
-  const bytesBySolve = new Map(
-    log
-      .of("verdict")
-      .flatMap((d) =>
-        isString(d.solve) ? [[d.solve, manifestOf(d.files).reduce((s, e) => s + e.bytes, 0)] as const] : [],
-      ),
-  );
-  return { pairs, solveById, bytesBySolve };
+  const harness = new Map(log.solves.map((s) => [s.id, s.harness]));
+  const bytes = new Map<string, { all: number; memo: number | undefined }>();
+  for (const { solve, files } of log.of("verdict")) {
+    if (!isString(solve)) continue;
+    const manifest = manifestOf(files);
+    if (manifest.length === 0) continue;
+    const markdown = manifest.filter((f) => f.path.toLowerCase().endsWith(".md"));
+    bytes.set(solve, {
+      all: manifest.reduce((sum, f) => sum + f.bytes, 0),
+      memo: markdown.length === 1 ? markdown[0]?.bytes : undefined,
+    });
+  }
+  return { pairs, harness, bytes };
 }
 
 function judgeBiasLines(
@@ -315,51 +317,31 @@ function judgeBiasLines(
   session?: string,
   pre?: ReturnType<typeof judgeBiasIndex>,
 ): string[] {
-  const { pairs: allPairs, solveById, bytesBySolve } = pre ?? judgeBiasIndex(events);
+  const { pairs: allPairs, harness, bytes } = pre ?? judgeBiasIndex(events);
   const pairs = session === undefined ? allPairs : allPairs.filter((d) => d.comparison === session);
-  if (pairs.length === 0) {
-    return [];
-  }
-  const [aa, cross] = [
-    { longer: 0, decided: 0, gapLonger: 0, gapDecided: 0 },
-    { longer: 0, decided: 0, gapLonger: 0, gapDecided: 0 },
-  ];
-  let [agreedCrit, totalCrit, fullAgree, swappedPairs, unanPairs] = [0, 0, 0, 0, 0];
-  for (const d of pairs) {
-    const [s1, s2] = [solveById.get(d.solve), solveById.get(d.old)];
-    const target = s1 !== undefined && s2 !== undefined && s1.harness === s2.harness ? aa : cross;
-    const keys = Object.keys(d.criteria);
-    if (d.swap !== "skipped") {
-      swappedPairs += 1;
-      totalCrit += keys.length;
-      agreedCrit += Math.max(0, keys.length - d.disagreed);
-      if (d.swap === "consistent") fullAgree += 1;
-    }
-    const signs = keys.map((k) => Math.sign(Number(d.criteria[k] ?? 0))).filter((s) => s !== 0);
-    if (signs.length > 0 && new Set(signs).size === 1) {
-      unanPairs += 1;
-    }
-    const [b1, b2] = [bytesBySolve.get(d.solve) ?? 0, bytesBySolve.get(d.old) ?? 0];
-    if (d.score === 0 || b1 === b2) {
-      continue;
-    }
-    const longerWon = (d.score > 0 && b1 > b2) || (d.score < 0 && b2 > b1);
-    target.decided += 1;
-    if (longerWon) {
-      target.longer += 1;
-    }
-    if (Math.abs(b1 - b2) / Math.max(b1, b2) > 0.1) {
-      target.gapDecided += 1;
-      if (longerWon) {
-        target.gapLonger += 1;
-      }
-    }
-  }
-  const skipped = pairs.length - swappedPairs;
-  const skippedPart = skipped === 0 ? "" : `, swap-skipped ${String(skipped)}/${String(pairs.length)}`;
+  if (pairs.length === 0) return [];
+  const swapped = pairs.filter((d) => d.swap !== "skipped");
+  const agreed = swapped.filter((d) => d.swap === "consistent");
+  const byArm = (same: boolean) => {
+    const known = pairs.filter(({ solve, old }) => {
+      const [a, b] = [harness.get(solve), harness.get(old)];
+      return a !== undefined && b !== undefined && a !== "" && b !== "" && (a === b) === same;
+    });
+    const decided = known.filter((d) => d.swap === "consistent" && Math.abs(d.score) === 1);
+    const largerWins = (kind: "all" | "memo") => {
+      const margins = decided.flatMap(({ solve, old, score }) => {
+        const [a, b] = [bytes.get(solve)?.[kind], bytes.get(old)?.[kind]];
+        return a === undefined || b === undefined || a === b ? [] : [(a - b) * score];
+      });
+      return biasPct(margins.filter((v) => v > 0).length, margins.length);
+    };
+    return `  ${same ? "A/A" : "cross-arm"} unanimous ${biasPct(decided.length, known.length)}, larger wins by total bytes ${largerWins("all")}, by single .md bytes ${largerWins("memo")}`;
+  };
   return [
-    `${session === undefined ? "" : `== ${session} `}judge bias (${String(pairs.length)} referee.pair votes): A/A longer-wins ${biasPct(aa.longer, aa.decided)} (>10% gap ${biasPct(aa.gapLonger, aa.gapDecided)}); cross-arm longer-wins ${biasPct(cross.longer, cross.decided)} (>10% gap ${biasPct(cross.gapLonger, cross.gapDecided)})`,
-    `  swap agreement: criteria ${biasPct(agreedCrit, totalCrit)}, full-pair ${biasPct(fullAgree, swappedPairs)}${skippedPart}, unanimous criteria ${biasPct(unanPairs, pairs.length)}`,
+    `${session === undefined ? "" : `== ${session} `}judge preferences (${String(pairs.length)} completed pairs, known arms only below, size comparisons require unequal recorded bytes)`,
+    byArm(true),
+    byArm(false),
+    `  swap agreement: full-pair ${biasPct(agreed.length, swapped.length)}, swap-skipped ${String(pairs.length - swapped.length)}/${String(pairs.length)}`,
   ];
 }
 
@@ -801,7 +783,7 @@ export function scoreRows(events: readonly LogEvent[]): string[] {
   };
   let solves: ReturnType<typeof solvesIn> | undefined;
   return [
-    "scores (lane 5): each comparison's task scores recounted by this tree's differenceOf, measure splits, A/A halves, answer/objective repetition, practised-family split, judge length/swap bias, and step sensitivity.",
+    "scores: each comparison's task scores recounted by this tree's differenceOf, measure splits, A/A halves, answer/objective repetition, practised-family split, Judge preferences by size and swap agreement, and step sensitivity.",
     ...sessions.flatMap((session) => {
       const report = reports.get(session);
       if (report === undefined || asRecord(report.data) === null) {

@@ -18,12 +18,12 @@ bun run wri regressions --log <run-or-log> [--min-promo N] [--bench <name>] [--a
 ```
 
 1. **Check domain and `minPromo`:** confirm promotion count, matched benchmark store, paired arm (`builtSolver` vs `bareSolver`), and any local `/.wri/domains/<domain>/` lanes.
-2. **Gate on paired ablation first:** if `promotions >= minPromo` and `check` / `regressions` exits `1` (`ablation-needed`), queue `bun run runs bench <run>` (respecting budget caps and [outside.md](../../run-improvement-campaign/references/outside.md)) and sync via `bun run runs fetch`.
+2. **Identify missing pairs.** If `promotions >= minPromo` and `check` / `regressions` exits `1` (`ablation-needed`), record the owed `bun run runs bench <run>` command for the operator ([outside.md](../../run-improvement-campaign/references/outside.md)). The primary records the outstanding read in `outside-reads.md`. Lanes can continue. For eligible jobstat campaigns, hold final synthesis until the pair is scored or the primary records an explicit skip or fault.
 3. **Run the deterministic join (`wri regressions`):** inspect:
    - Internal starter confirmation (`overall` and `written-after`) beside external paired delta (`built - baseline`, W-L-T, spend, `CUT` counts).
    - Per-task regressions sorted worst-first with missed rubric indices, weights, and criteria counts (`R<n>(w<W>,<passed>/<total>)`).
-   - Toolchain transfer matrix: each `.toolchain/bin` executable's parsed invocation rate inside campaign solves (`ranUnder`) versus external trajectories.
+   - Toolchain transfer matrix: each `.toolchain/bin` executable's observed invocation rate inside campaign solves (`ranUnder`) versus external trajectories. Inspect native calls and generated CLI use in the traces before concluding that a capability went unused.
    - Cross-OS port vs workspace coupling: confirm OS-port failures (Mach-O, host paths, permissions, `.toolchain/env.sh`) are zero and `ModuleNotFoundError` counts are symmetric before attributing deficits to workspace coupling or guide drag ([stack-contracts.md](../../run-improvement-campaign/references/stack-contracts.md) stages 4–8).
    - Cross-version cohort backtrack stratified by `(runtime, baselineTier)`.
-4. **Automatic WRI synthesis join:** `wri start` writes `<out>/regressions.txt` automatically on benchmark-backed domains, and `wri synthesis` injects `{evalRegressions}` into `synthesis-prompt.md` (`section 0b`).
+4. **Automatic WRI synthesis join:** `wri start` writes `<out>/regressions.txt` automatically on benchmark-backed domains, and `wri synthesis` injects `{evalRegressions}` into `synthesis-prompt.md` under external benchmark regression analysis.
 5. **Trace upstream without overfitting:** link recurring misses back to `d-N` exam grounding, `x-N` families, or `b-N` Builder edits (`states/<digest>/`). Apply [comparison-review](../../comparison-review/SKILL.md) discipline: propagate only domain-general shape cards, never quote external task text or hidden exam values, never show WRI outputs to any seat, and never fit queries to external benchmarks (`AGENTS.md` §1, §8 rules 2–3).

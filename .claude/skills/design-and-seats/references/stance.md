@@ -42,6 +42,4 @@ reason about an unseen technical domain. The seven consequences and their justif
 7. **Prefer the simple mechanism.** Every added mechanism increases the cost of reading, verifying,
    and reversing future changes, so a simple design whose events can be audited directly outperforms
    a complex one that cannot be verified (rule 13). The sole exception is evaluation integrity
-   (rules 3 to 8), because a single false promotion costs more than the complexity saved. On pure
-   pairwise judging, deliverable length is prompted (`src/audit/judge.ts`)
-   rather than scored or penalised (tracked report-only in WRI `pairs.ts` longer-wins diagnostics—never claim length bias is closed).
+   (rules 3 to 8), because a single false promotion costs more than the complexity saved. The Judge considers the substance of additional work (`src/audit/judge.ts`). WRI reports preferences by total file size and single Markdown file size (`tools/wri/pairs.ts`). These associations cannot establish or rule out length bias.

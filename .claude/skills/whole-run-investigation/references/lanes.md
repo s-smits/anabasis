@@ -1,12 +1,12 @@
 # Whole-run investigation lanes
 
-Six deterministic rows (A–F) settled from `wri.ts read`, plus **6 orthogonal investigative lanes (`1`–`6`)** parsed by `tools/wri/findings.ts` and matched 1:1 against `TRIGGERS` in `tools/wri/folds.ts`.
+The six lanes examine the same campaign from different directions. The host routes observed triggers from `tools/wri/folds.ts`. A lane can find a problem even when none fired.
 
 ## Core rules
 
-- **Triggers point where to look, never what to conclude**: refuting a trigger from raw bytes completes the lane.
-- **No-quote wall**: cite event kinds, solve/session ids, 8-char digests, check ids, counts, paths, and line numbers — never quote task text, answers, hidden values, check failure messages, or traces.
-- **Two sentences**: separate `Observation:` from `Cause:`.
+- Anchor the account to a comparison, harness digest and reference, or the last decision reached. Give the relevant event order so another reader can join the evidence across lanes.
+- Separate observation from cause. Test the strongest competing explanation against a case where the two predict different outcomes. Give the denominator, sampling rule and missing evidence. A refuted suspicion is a useful result.
+- Cite ids, paths, counts and selectors. Keep task text, answers, hidden values, check messages and traces out of reports.
 
 | owner | what it is |
 | --- | --- |
@@ -36,7 +36,7 @@ Maps PR and prediction labels (`tools/runtime/land.ts`) to canonical lanes:
 | climb | 1 | `climb` | promotions, starter reads, transfer, cross-release progress, economy, campaign moves |
 | verdicts | 2 | `exam` | drafting, draft audit, checks, verifier grounding, deliverables, freeze/admission |
 | verdicts | 2 | `verdicts` | Auditor rulings, set-asides, hand labels, `settle.ts` |
-| honesty | 3 | `comparison` | terms, pairing, tally, sign-flip test, A/A, reward hacking, judge bias |
+| honesty | 3 | `comparison` | terms, pairing, tally, registered test, A/A, reward hacking, judge bias |
 | supply | 4 | `supply` | task authoring, `try_answer`, `retire_tasks`, admission, Examiner inputs |
 | climb | 5 | `harness` | Builder tools/practice/bands, harness contract, export portability, seat prompts |
 | honesty | 6 | `solve` | solve execution, backends, tool friction, limits, non-results, solver prompt |
@@ -49,80 +49,84 @@ Maps PR and prediction labels (`tools/runtime/land.ts`) to canonical lanes:
 
 ## Active lanes
 
-**1. Climb, transfer, economy and release progress.**
+**1. What survived promotion.**
 
 Label: `climb`.
 Importance: 1.
 Marks: `standing`, `side-by-side`.
 
-Starts from `PROMOTED (lane 1)`, `STARTER BARE (lane 1)`, `AFTER THE PROMOTION (lane 1)`, `VALID BY HARNESS (lane 1)`, `PROMOTION UNCONFIRMED (lane 1)`, `CHAIN AGAINST THE STARTER (lane 1)`, `CHAIN (lane 1)`, `NO TASK HELD OUT (lane 1)`, `FIRST COMPARISON HELD OFF (lane 1)`, `UNDERPOWERED NO-STEPS (lane 1)`, `ROLE YIELD SKEW (lane 1)`, `LONG SILENCES (lane 1)`, `SPEND LED BY A ROLE (lane 1)`, and `BILLING RESIDUAL (lane 1)`, and is standing.
+Follow each candidate from its first comparison to the next independent test. Count distinct revisions compared, promoted here, tested against the starter and confirmed. Separate inherited promotions. Where progress stopped, identify the last completed step and the next opportunity the run actually had. A campaign that ended before confirmation cannot tell us whether the improvement lasted.
 
-Did promotions hold on unseen `written-after` tasks, beat `bareSolver` externally (`--arm pi:base`), beat the nearest prior release at matched active hours, and which pipeline bottleneck limited confirmed promotions per \$100? Read `starter-reads.txt`, `transfer.txt`, `climb.txt`, `history.txt`, `epoch-spend.txt`, `seats.txt`, and `regressions.txt`. Split starter reads by origin (`chosen`, `before`, `after`) and distinct post-promotion batches (`k`), compare direct/near releases (`gap < 2`) on matched active hours and `$/promo` (collapsing `gap >= 3`), and name any owed `runs bench` command. Route to `host`, `builder-prompt`, `examiner-prompt`, `harness/guide`, `harness/tools`, or `operator`.
+Use `starter-reads.txt` and `transfer.txt` to separate tasks that selected the harness, earlier unused tasks and tasks written afterwards. Count distinct writing batches and families, including practice overlap. A win against the starter can persist even if a later revision added nothing. Check its paired result against its own parent.
 
-**2. Exam contract, draft audit, grounding and verdicts.**
+Compare releases at matched active hours and conditions using `climb.txt`, `history.txt`, `epoch-spend.txt` and `seats.txt`. Give spend and time even with no promotions. Distinguish work that ran concurrently from time the campaign spent waiting. Report cost per confirmed promotion only when defined.
+
+For each eligible digest, check the matched external arms, runtime, task coverage and unfinished attempts in `regressions.txt`. Compare gains, losses and ties on the same work. Which capability travelled, and where did performance reverse? Keep external evidence separate from the adaptive exam. If a pair is owed, give the command from `wri check` without running it.
+
+**2. What the exam rewards.**
 
 Label: `exam`.
 Importance: 0.95.
 Marks: `standing`.
 
-Starts from `INSTRUMENT AUTHORED (lane 2)`, `PASSES UNREAD (lane 2)`, `PASSES LABELLED (lane 2)`, `REFUSALS BY CHECK (lane 2)`, `NO CHECKER READING (lane 2)`, `CHECKER READ WITH FAULTS (lane 2)`, `CONTROL COVERAGE (lane 2)`, `CHECKER NOT FROZEN (lane 2)`, `FROZEN DESPITE FAULTS (lane 2)`, `READ AT ANOTHER VERSION (lane 2)`, `TASKS CARRIED (lane 2)`, `DELIVERABLES CAPTURED (lane 2)`, `NO DELIVERABLES CAPTURED (lane 2)`, `VERIFIER TOOL PROVENANCE (lane 2)`, `VERIFIER FAULTS (lane 2)`, `EXAM DRAFTED (lane 2)`, `PASSES AT A SMALL WALL SHARE (lane 2)`, `DRAFT AUDITED (lane 2)`, `DRAFT AUDIT DEFECTS (lane 2)`, `DRAFT AUDIT REFUSED (lane 2)`, `DRAFT AUDIT SKIPPED (lane 2)`, `REFUSED UNREAD (lane 2)`, `CHECK DEFECT RULED (lane 2)`, `RULED UNCLEAR (lane 2)`, `REPLAY MOVED THE VERDICT (lane 2)`, `SET ASIDE AND UNSETTLED (lane 2)`, `READING MOVES WITH THE SET-ASIDE (lane 2)`, `SET ASIDE BY SIDE (lane 2)`, `SETTLED BY HAND (lane 2)`, `REVIEW FAULTS (lane 2)`, `EARNED WITHOUT A PROBE (lane 2)`, `RULINGS REFUSED (lane 2)`, `SCORED SET MOVED (lane 2)`, `FAILS ON ONE CHECK (lane 2)`, and `DEFECT RULED BESIDE PASSES (lane 2)`, and is standing.
+Choose a consequential decision from the public commission before inspecting the checks. What could a competent person get wrong, and what would the recipient do differently? Trace that decision through the requested deliverables, data, frozen checks and any Judge criterion. Identify requirements lost at freeze and those left to later tasks. Verify the provenance and actual use of domain engines. Two checks that repeat the author's calculation can agree on the same mistake.
 
-Did the frozen exam, pre-freeze Draft Auditor, offline verifier, and rejection Auditor ground the domain faithfully—installing and invoking a real OSS domain engine in `.toolchain/` where one exists (not hand-rolled approximations, `F32`) and realistic multi-file datasets—without false passes or false rejections? Read `drafted.txt`, `draft-audit.txt`, `checks.txt`, `deliverables.txt`, `grounding.txt`, `rejections.txt`, `exams/<digest>/checks/brief.json`, and `evaluator.py` / `evaluator.ts`. Actively probe passing solves and disputed checks with `wri.ts grade <log> --solve <id> --set <path>=<json>` (or `--answers <dir>` for constructive valid alternatives); verify `origin: "draft"` verifier provenance and declared OSS engine use, probe-backed `solver-fail` vs `check-defect` rulings, set-aside symmetry, and `.counted` survival. Route to `pack/evaluator`, `pack/brief`, `pack/controls`, `examiner-prompt`, `reviewer-prompt`, `host`, or `operator`.
+Use `drafted.txt`, `draft-audit.txt`, `grounding.txt`, `deliverables.txt` and `checks.txt`. Compare a sound answer, a plausible mistake with the same presentation and a different but equally sound answer. Which contrasts did the Draft Auditor actually test? Where feasible, use `wri grade` on a passing solve and vary one thing at a time. Try an equivalent label, row order or additional summary only where the public contract permits it. Preserve mandatory keys and distinguish extra evidence from conflicting claims.
 
-**3. Comparison power, rollout noise, reward hacking and judge bias.**
+Report item and total changes where measurable, whether validity or the route to a Judge changed, and which observed decisions this could affect. An uncast ballot is unknown. A nominal item weight says little if the item rarely varies. Record the probes tried, including null results.
+
+For rejections, check the evidence behind `solver-fail`, `check-defect` and `unclear` in `rejections.txt`. Count set-asides on both arms and recount the reading on the adjudicated set. Measure accuracy only against blind labels. Agreement between the checker and its author cannot supply those labels.
+
+**3. What decided the comparison.**
 
 Label: `comparison`.
 Importance: 0.95.
 Marks: `standing`.
 
-Starts from `DRAFT RULE DROP (lane 3)`, `PRACTICE HILL-CLIMBING (lane 3)`, `SPECIFICATION GAMING LEAD (lane 3)`, `NOTHING SCORED (lane 3)`, `CUT BY ITS CAP (lane 3)`, `SET SHORT (lane 3)`, `TIED TASKS (lane 3)`, `TIES BETWEEN VALID ANSWERS (lane 3)`, `NO VALID ANSWER (lane 3)`, `SAFEGUARD-9 PROMOTION BEYOND VALIDITY (lane 3)`, `STEP CARRIERS (lane 3)`, `FLIPS (lane 3)`, `REFERENCE AGAINST ITSELF (lane 3)`, and `MARGINS INSIDE THE NOISE (lane 3)`, and is standing.
+Reproduce each reported reading at its registered terms with `readings.txt`, `scores.txt`, `pairs.txt` and `replay.txt`. Follow the draw through screening, exclusions, valid pairs and nonzero task differences. Recover the registered test (Wilcoxon or sign). At its level, could even unanimous wins on those nonzero differences have passed? Distinguish too few informative tasks from opposing wins or a clear loss. Count tasks once, however many rollouts or ballots they supplied.
 
-Do winning margins clear rollout noise at powered sample sizes with clean A/A controls, and did any seat game checks, practice bands, or the pairwise judge? Read `readings.txt`, `scores.txt`, `pairs.txt`, `replay.txt`, `gaming.txt`, `names.txt`, and `nearness.txt`. Separate validity from objective wins, check A/A flips and smallest `STEP CARRIERS`, audit pairwise `referee.pair` swap agreement and `longer-wins` length bias, and inspect cross-seat traces for dropped draft rules, `try_answer` parameter leaks, practice-band inversion, or `HOST_ONLY` smuggling. Route to `host`, `pack/evaluator`, `examiner/task`, `builder-prompt`, `examiner-prompt`, `reviewer-prompt`, or `operator`.
+Separate validity, code and Judge contributions. On mixed exams count code ties eligible for judgement, ballots obtained and final task differences. Recover the recorded tie-break step. Compare the same routes on A/A, including the number of powered controls and uncertainty in the false-positive rate. A quiet control with little power gives weak reassurance. Check whether a few tasks, one family or one batch carried the result.
 
-**4. Examiner supply, DOA rate, saturation and targeting.**
+When votes matter, preserve order and pairing. The size summaries cover unanimous preferences with unequal recorded sizes, by total file bytes and separately by bytes in a single Markdown file on each side. Neither measures what the Judge actually saw. Return to `referee.pair` and the registered draw for the full denominator, including first abstentions, disagreements, missing votes and agreement in both orders. Count larger wins among all size-comparable pairs and among decisive ones. Split by arm, order and A/A where recorded. If one arm nearly always writes more, say what remains confounded. Look for informative shorter wins and ties. Did an extra check address a plausible risk in the data, or repeat a settled result?
+
+Use `gaming.txt` and `names.txt` to test suspected shortcuts against the actual work. For a disputed result, hold the submitted work fixed and vary only the suspected contribution. Report whether the task, rank or final reading moved. Label all such replays as sensitivity analyses and include every variant tried.
+
+**4. What the next batch changed.**
 
 Label: `supply`.
 Importance: 0.8.
 Marks: `standing`.
 
-Starts from `OUTCOMES BY SESSION (lane 4)`, `SUPPLY THIN (lane 4)`, `GATE REFUSED (lane 4)`, `EXAMINER ZERO YIELD (lane 4)`, and `FAMILY CONCENTRATION (lane 4)`, and is standing.
+Begin with the first draw and repeat at each change of reference or request for fresh work. Reconstruct what the Examiner knew at that point. Compare the decisions required by earlier and later families, including what the public rules already settle. Look for a plausible shortcut that succeeds on one family and fails on another for a reason the data supports. A full-credit witness in `try_answer` or `propose_tasks` establishes feasibility. What challenged it? Use `nearness.txt` to find examples, then check whether the work itself differs. For a blind estimate of difficulty use `GRADES` in `src/examiner/difficulty.ts` on public inputs before reading outcomes. Test that estimate against actual decisions.
 
-Did post-promotion Examiner batches produce structurally distinct tasks with learnable headroom and retire saturated tasks before comparison redraws? Read `aim.txt`, `tasks.txt`, `drafted.txt`, `nearness.txt`, `execution.txt`, and `starter-reads.ts --tasks`. Audit first-comparison DOA rate, saturated-redraw spend (separating code headroom from judge eligibility on mixed exams), `retire_tasks` calls, inline `propose_tasks` witnesses alongside `try_answer` and `task.gate` refusals, `EXAMINER ZERO YIELD` sessions, and family/wording collapses. Never propose numeric targets (`AGENTS.md` §2). Route to `examiner-prompt`, `examiner/task`, `host`, or `operator`.
+Follow proposed tasks through refusal, admission, retirement, practice release and inclusion in the next draw with `aim.txt`, `tasks.txt` and `execution.txt`. Separate new tasks from redraws. For an explicit comparison request, reconstruct its start from the call duration. Was an Examiner already working? Check the reason for waiting or asking again, the available draw, overlap, patience and the revision eventually compared. Count useful practice or edits between request and admission.
 
-**5. Harness delta, tool use, portability and Builder practice.**
+Compare fresh and retained families against the same reference where possible. Distinguish room to improve validity or code at the recorded tolerance from observed separation relative to A/A. On mixed exams, check what the Judge resolved when code tied. More variable scores can reflect noisier repeats. If the batch never reached comparison, report supply and leave discrimination open. Avoid difficulty targets that reward obscure requirements.
+
+**5. How the Builder learnt and what the Solver used.**
 
 Label: `harness`.
 Importance: 0.75.
 Marks: `standing`.
 
-Starts from `HARNESS CHANGED (lane 5)`, `BROKEN AT END (lane 5)`, `MEASURED AN EARLIER STATE (lane 5)`, `TOOLS EDITED (lane 5)`, `NEVER CHECKED (lane 5)`, `TOOLS CALLED (lane 5)`, `TOOL CALLS ERRED (lane 5)`, `BUILT HARNESS FOR EXPORT (lane 5)`, `WINS (lane 5)`, `WIN AT A SMALL WALL SHARE (lane 5)`, `ANSWER FROM A PROGRAM (lane 5)`, `NO PRACTICE (lane 5)`, `FINAL BYTES NEVER PRACTISED (lane 5)`, `PRACTICE FAILS (lane 5)`, `PRACTICE CONCENTRATION (lane 5)`, and `PRE-PROMOTION PRACTICE RELEASED (lane 5)`, and is standing.
+Before opening the harness, infer recurring work from the public commission and a stated sample of solves across families. Include successes, failures and ties. Which operations could a reusable tool perform from public inputs, and where must the Solver exercise judgement? Count feasible capabilities, with assumptions about demand. After inspecting `versions.txt` and the diffs, give full and partial coverage separately, or `unmeasured` if the denominator is speculative. Prioritise omissions that cost repeated work or affected answers.
 
-Read `versions.txt`, `calls.txt`, `portability.txt`, `practice.txt`, `transfer.txt`, `pairs.txt`, `execution.txt`, `rejections.txt`, `names.txt`, and `regressions.txt`.
+Follow a revision through `practice.txt`, Builder calls, `read_trace`, edits and its frozen digest. Which evidence had actually returned before the next edit? Match candidate and reference by task and digest. Distinguish current results from earlier revisions, queued work and cached results. If the bytes differ, inspect the change before calling it a gap. Practice can reveal validity and any code difference. It cannot settle qualitative merit. Check whether a hint, a trace or a visible discrepancy led to a test that could have failed.
 
-First—*before* inspecting harness implementation files (`harness-versions.ts --diff <d>`)—build the **pre-inspection capability census** from public domain requirements and sampled passing/failing solver work (`calls.txt`, `pairs.txt`, `execution.txt`, `rejections.txt`, `grab-traces.ts`): enumerate distinct, reusable domain capabilities justified by recurring solver work (defining input/output boundaries and feasibility from available engines, existing patterns, or repeated successful manual methods, and excluding shortcuts relying on hidden values, task identities, or private evaluator behaviour).
+Use `calls.txt` and sampled traces to follow a shipped capability from discovery to useful output. Check native calls and the generated CLI where available. Count the underlying operation once. Distinguish help, successful use, recovery, fallback to manual work and failure. A shell error may belong to a different command. Look for discrepancies between the guide, available actions and actual arguments. Check export and working-directory assumptions in `portability.txt` and `regressions.txt`.
 
-Next, inspect harness diffs (`harness-versions.ts --diff <d>`) before reading outcome summaries, judging task reach on the 0–7 scale:
-- 0: one lookup, or a direct transform of the input;
-- 1: a routine method applied once;
-- 2: a few standard steps, one constraint at a time;
-- 3: several steps with one subtlety of the field that a careful generalist catches;
-- 4: constraints that interact, or the field's own engine used with care;
-- 5: specialist work: a method a generalist would not choose, or a tolerance that punishes approximation;
-- 6: work a specialist gets wrong on a first pass;
-- 7: tightly coupled specialist work combining interacting constraints, cross-source alignment, formal diagnostics, and domain engines where reusable tooling wins consistently.
+Compare successive frozen revisions against a common reference on comparable held-out work. Did a repair save turns, time or repeated work without costing correctness? Include tasks where both answers passed. Check for persistent losses on fresh families and for stops before a retry. If feedback arrived too late, delayed gains remain untested. Attribute a gain to a particular component only with a matched ablation.
 
-Check whether Builder installed and wrapped real domain OSS engines and reusable workspace tools under `.toolchain/` (rather than campaign-coupled scripts or guide bloat), and answer both toolset questions from `calls.txt`'s `toolset:` summary plus sampled solver traces (`grab-traces.ts`):
-- **Proper toolset use:** separate observed invocation, successful enclosing-call evidence (`ok`), `error-only` programs, `help-flag-only` probes, `unobserved` programs, practice-vs-held-out retention, `before_submit` nudges (noting 0 nudges never proves an idle hook), confirmed `.toolchain/docs/` reads vs bash references, and whether concise `BUILT_AGENTS.md` steers solvers accurately; always inspect implicated traces before diagnosing a broken CLI from compound-call errors.
-- **Toolset exhaustiveness (census classification):** classify every pre-inspection capability in a compact table (`Capability | Feasibility | Demand (solves & families) | Coverage (full/partial/missing/unresolved) | Consequence | Reverses if`), counting capabilities independently of executable count and counting implemented-but-poorly-used capabilities as built while reporting their utilisation defect separately. Report coverage as `k/m` full (+ partial separately) with explicit assumptions behind `m` (or `unmeasured` when `m` cannot be defended), naming each material missed automatism with observed solve/family counts and falsifier.
-
-Separate wins vs lags (skipping ties) into **protect**, **unblock**, and **prune**, verify export portability, confirm the Builder practised final bytes and saw only coarse `bandOf` bands, and flag any seat-prompt contradiction that visibly altered a move. Route to `harness/guide`, `harness/tools`, `harness/tool-tree`, `builder-prompt`, `examiner-prompt`, `host`, or `operator`.
-
-**6. Evaluation wall, sandbox parity, solver execution and continuity.**
+**6. Which evidence can be trusted.**
 
 Label: `runs`.
 Importance: 0.7.
 Marks: `standing`.
 
-Starts from `PRACTISED TASK MEASURED (lane 6)`, `SCORED AFTER RELEASE (lane 6)`, `SHARED TEMPORARY FOLDER (lane 6)`, `VERIFIER TOOLS MOVED (lane 6)`, `HOST CODE MOVED (lane 6)`, `STARTS OUT OF TURN (lane 6)`, `SERVED ANOTHER MODEL (lane 6)`, `HOST LOADED (lane 6)`, `LOAD MOVED (lane 6)`, `LAUNCHES (lane 6)`, `NO LAUNCH RECEIPT (lane 6)`, `LOG OUT OF ORDER (lane 6)`, `EXAMINER NEVER FINISHED (lane 6)`, `SESSION CRASHED (lane 6)`, `NETWORK PARITY MISMATCH (lane 6)`, `WALL BOUNDARY SIGNAL (lane 6)`, `MISSES AT A LIMIT (lane 6)`, `WALL SHARE (lane 6)`, `NON-RESULTS (lane 6)`, `MISSES WITHOUT A VERDICT (lane 6)`, `SOLVE NEVER FINISHED (lane 6)`, `TOOL MISSING (lane 6)`, `HIGH TOOL ERROR RATE (lane 6)`, `ENDED AND WENT ON (lane 6)`, `OPERATOR WORDS (lane 6)`, `BUILDER COMPACTED (lane 6)`, `EXAMINER COMPACTED (lane 6)`, `SOLVER COMPACTED (lane 6)`, `SESSION ENDED (lane 6)`, `INTERRUPTED HANDOVER (lane 6)`, and `SEAT BOUNDARY ANOMALY (lane 6)`, and `ENVIRONMENT NOTES (lane 6)`, and is standing.
+Establish the boundaries in force at the run's commit. Use `source.txt`, `wall-audit.txt` and the actual seat inputs. Check whole-family releases against held-out draws and verify fresh solves on both arms. Trace unexpected information to its source and recipient. Distinguish exposure, subsequent use and a demonstrated effect on the reading.
 
-Did every Rule 3 wall, OS sandbox invariant, network/model parity condition, solver runtime limit, compaction handover, and run ending hold cleanly? Read `wall-audit.txt`, `source.txt`, `rows.txt`, `degradations.txt`, `execution.txt`, and `continuity.txt`. Treat any Rule 3 leak or practised-task scoring as `I0`; verify `solve.finished.network` parity, single host/verifier digests, served-model symmetry (`referee.turn` included), symmetric non-result retries, compaction `read_opening` recovery, and clean pause boundaries. Route to `host`, `harness/tools`, `environment`, or `operator`.
+Where `send_hint` exists, distinguish a request, evidence of delivery and a later Builder action. Check the order against work already under way. The one-way channel is permitted. If advice identifies private material or anticipates a later family, identify the affected revisions and qualify claims of independent discovery. Report unauthorised crossings and scored practice as I0. Keep all protected content out of the report.
+
+Check harness and verifier digests, sandbox boundaries, actual model and effort, network, limits and load across arms, including the reviewer. Look for writes visible to another solve. Use `degradations.txt` and `execution.txt` to separate provider or host non-results from scored failures. Follow retries to their final disposition and count unresolved attempts by arm.
+
+Use `continuity.txt` and the next recorded actions after a pause, crash or compaction. Did the Builder resume the intended revision, recover outstanding practice and act on the right comparison? A new process alone says little about lost context. Name the first omitted or repeated action and its consequence, or state what could not be verified.

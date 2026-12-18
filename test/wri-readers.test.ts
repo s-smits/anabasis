@@ -60,7 +60,7 @@ import {
   sourceOf,
 } from "../tools/wri/derive.ts";
 import { draftRows, grade } from "../tools/wri/drafted.ts";
-import { investigationIndex, synthesesByCampaign } from "../tools/wri/index.ts";
+import { investigationEntries, investigationIndex, synthesesByCampaign } from "../tools/wri/index.ts";
 import {
   epochSpendLines,
   executionRows,
@@ -198,13 +198,9 @@ describe("each trigger, on its lane with its count", () => {
     expect(fired.map((trigger) => trigger.detail).join("\n")).toContain(detail);
   });
 
-  it("fires nothing the catalogue does not name under the lane it opens", () => {
+  it("routes every trigger to an active lane", () => {
     for (const { name, lane: number } of triggers) expect<number>(TRIGGERS[name]).toBe(number);
-    const named = lanes.flatMap(({ number, triggers: each }) =>
-      each.map((name) => `${name} (lane ${String(number)})`),
-    );
-    const fold = Object.entries(TRIGGERS).map(([name, number]) => `${name} (lane ${String(number)})`);
-    expect(named.toSorted()).toEqual(fold.toSorted());
+    expect(new Set(Object.values(TRIGGERS))).toEqual(new Set(lanes.map(({ number }) => number)));
   });
 
   it("numbers active canonical lanes in descending importance order and packs them cleanly", () => {
@@ -2416,7 +2412,7 @@ describe("the hours between two events", () => {
     );
   });
 
-  it("reports judge length/swap bias, DOA/saturated redraws, disjoint epoch hours, and valid arm economy", () => {
+  it("reports Judge preferences by size and swap agreement, DOA/saturated redraws, disjoint epoch hours, and valid arm economy", () => {
     const [t0, t1, t2] = ["2026-12-01T10:00:00.000Z", "2026-12-01T10:15:00.000Z", "2026-12-01T10:30:00.000Z"];
     const cOld = conditionOf("v-sat", "h-starter", { turns: 20 });
     const cNew = conditionOf("v-sat", "h-built", { turns: 20 });
@@ -2551,8 +2547,29 @@ describe("the hours between two events", () => {
         disagreed: ["clarity"],
       }),
     ];
-    expect(scoreRows(logEvents).join("\n")).toContain("cross-arm longer-wins 1/1 (100.0%)");
-    expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge bias (1 referee.pair votes):");
+    expect(scoreRows(logEvents).join("\n")).toContain(
+      "cross-arm unanimous 1/2 (50.0%), larger wins by total bytes 1/1 (100.0%), by single .md bytes 1/1 (100.0%)",
+    );
+    expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge preferences (1 completed pairs");
+    const sizes = logEvents.map(({ at, kind, data }) => {
+      if (kind !== "verdict" || data.solve !== "s-old-1") return { at, kind, data };
+      const files = [
+        { path: "report.md", bytes: 100, sha256: "a".repeat(64) },
+        { path: "plot.png", bytes: 300, sha256: "b".repeat(64) },
+      ];
+      return { at, kind, data: { ...data, files } };
+    });
+    expect(scoreRows(sizes).join("\n")).toContain(
+      "larger wins by total bytes 0/1 (0.0%), by single .md bytes 1/1 (100.0%)",
+    );
+    const split = logEvents.map((e) =>
+      e.kind === "referee.pair" && e.data.comparison === "g-1"
+        ? { ...e, data: { ...e.data, judge: 0.5, holistic: 0.5, disagreed: ["clarity"] } }
+        : e,
+    );
+    expect(scoreRows(split).join("\n")).toContain(
+      "cross-arm unanimous 0/2 (0.0%), larger wins by total bytes 0/0, by single .md bytes 0/0",
+    );
     const withSkipped: LogEvent[] = [
       ...logEvents,
       {
@@ -3103,10 +3120,14 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       mkdirSync(join(invA, "lanes"), { recursive: true });
       mkdirSync(invB, { recursive: true });
       writeFileSync(join(invA, "investigation.json"), JSON.stringify({ log: logPath }));
-      writeFileSync(
-        join(invA, "synthesis.md"),
-        "## 1. Binding constraint\n\nHeadroom dropped after promo 1.\n\n## 3. Findings\n\n| id | outcome |\n| --- | --- |\n| F1 | confirmed |\n",
-      );
+      const template = readFileSync(join(REFERENCES, "synthesis.template.md"), "utf8");
+      const required = template.split("\n").filter((line) => /^## [23]\.|^\|/u.test(line));
+      required.splice(1, 0, "", "Headroom dropped after promo 1.", "");
+      required.push("| F1 | 1 | new | demo | host | 1/2 | patch |");
+      writeFileSync(join(invA, "synthesis.md"), required.join("\n"));
+      expect(
+        investigationEntries(wriRoot).find((entry) => entry.folder === "2026-11-01-alpha")?.findings,
+      ).toEqual({ patch: 1 });
       writeFileSync(join(invA, "vetting.md"), "| id | verdict |\n| --- | --- |\n| vet-1 | confirmed |\n");
       writeFileSync(join(invA, "lanes", "01-report.md"), "# Lane 1\n");
       const invC = join(wriRoot, "2026-11-03-multi");

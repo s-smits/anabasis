@@ -1,7 +1,7 @@
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
 import { firstWord, type Lane, plain, section, tablesOf, VERDICTS as VETTED } from "./findings.ts";
-import { type Trigger, TRIGGERS } from "./folds.ts";
+import type { Trigger, TRIGGERS } from "./folds.ts";
 import type { Overview } from "./read.ts";
 
 export interface Campaign {
@@ -347,16 +347,19 @@ function form(heading: string, owners: readonly string[], names: readonly string
 function holds(
   campaigns: readonly Campaign[],
   pick: (t: Trigger) => boolean,
-  { rows: withRows = true, cut = false } = {},
+  { rows: withRows = true, cut = false, readers = false } = {},
 ): string {
   return campaigns
     .flatMap(({ name, log, overview: { rows, triggers } }) => {
-      const fired = triggers
-        .filter(pick)
-        .map(
-          ({ name: t, lane, detail }) =>
-            `${t} (lane ${String(lane)}): ${cut && detail.length > DETAIL ? `${detail.slice(0, DETAIL)} [cut at ${String(DETAIL)} of ${String(detail.length)} characters; whole in lane ${String(lane)}'s prompt]` : detail}`,
-        );
+      const fired = triggers.filter(pick).map(({ name: t, lane, detail }) => {
+        const reader = readers ? ROWS[t] : undefined;
+        const source = reader === undefined ? "" : ` [${reader}.txt]`;
+        const evidence =
+          cut && detail.length > DETAIL
+            ? `${detail.slice(0, DETAIL)} [cut at ${String(DETAIL)} of ${String(detail.length)} characters; whole in lane ${String(lane)}'s prompt]`
+            : detail;
+        return `${t} (lane ${String(lane)})${source}: ${evidence}`;
+      });
       if (!withRows && fired.length === 0) {
         return [];
       }
@@ -371,39 +374,6 @@ function holds(
       return [campaigns.length === 1 ? block : `### ${name}\n\nLog: \`${log}\`\n\n${block}`];
     })
     .join("\n\n");
-}
-
-function firedLine(
-  lane: Lane,
-  campaigns: readonly Campaign[],
-  rows: Readonly<Record<string, string>>,
-): string {
-  const names = Object.entries(TRIGGERS).flatMap(([n, num]) => (num === lane.number ? [n] : []));
-  const list = (xs: readonly string[]) => xs.map((n) => `\`${n}\``).join(", ");
-  const on = campaigns.flatMap(({ name, overview: { triggers } }) => {
-    const f = names.filter((n) => triggers.some((t) => t.name === n));
-    return f.length === 0 ? [] : [{ name, fired: f }];
-  });
-  const quiet = names.filter((n) => !on.some(({ fired }) => fired.includes(n)));
-  const files = new Map<string, string[]>();
-  for (const n of names.filter((x) => !quiet.includes(x))) {
-    const file = rows[n];
-    if (file !== undefined) {
-      files.set(file, [...(files.get(file) ?? []), n]);
-    }
-  }
-  const one = campaigns.length === 1;
-  return [
-    on.length === 0
-      ? `None of these triggers fired on ${one ? "this campaign" : "any campaign under review"}: the lane is open because its question stands whenever a harness was compared.`
-      : `Fired ${on.map(({ name, fired }) => `on ${one ? "this campaign" : `\`${name}\``}: ${list(fired)}`).join("; ")}.`,
-    ...(quiet.length === 0
-      ? []
-      : [`Not fired: ${list(quiet)}. Read each as the logs' silence on it, not as a lead.`]),
-    ...(files.size === 0
-      ? []
-      : [`Derived rows: ${[...files].map(([f, of]) => `\`${f}.txt\` (${list(of)})`).join(", ")}.`]),
-  ].join(" ");
 }
 
 const sessionOf = (campaigns: readonly Campaign[]) =>
@@ -457,7 +427,7 @@ export function lanePrompt({
   const alone = lane.isolated || lane.blind;
   const clean = shared.replaceAll(/<!--[\s\S]*?-->\n?/gu, "").trim();
   const mine = (t: Trigger) => t.lane === lane.number;
-  const fired = alone ? "" : holds(campaigns, mine, { rows: false });
+  const fired = alone ? "" : holds(campaigns, mine, { rows: false, readers: derived.trim() !== "" });
   return [
     `# Lane ${String(lane.number)}: ${lane.title}`,
     ...(alone
@@ -480,7 +450,6 @@ export function lanePrompt({
     "## Your lane",
     `**${String(lane.number)}. ${lane.title}.**`,
     lane.body,
-    firedLine(lane, campaigns, alone || derived.trim() === "" ? {} : ROWS),
     ...(fired === "" ? [] : ["### What fired for this lane, whole", fired]),
     ...(lane.sideBySide
       ? [

@@ -404,10 +404,9 @@ describe("draft shape and session gate", () => {
     ).toBe(true);
 
     const draftPrompt = mode.system;
-    const lanes = readFileSync(".claude/skills/whole-run-investigation/references/lanes.md", "utf8");
     const examined =
       /buffer|ledger|invoice|reconcil|statist|regress|cohort|survey|codebook|truss|beam|column|esp32|gpio|pin map|microcontroller|kernel|memory.safety|overflow|double.free|C11|chemi|reaction|circuit|impedance|seating|guest|timetabl|roster/iu;
-    for (const grade of GRADES) expect(lanes).toContain(`- ${grade}`);
+    for (const grade of GRADES) expect(draftPrompt).toContain(`- ${grade}`);
     for (const text of [DIFFICULTY_SCALE, draftPrompt]) expect(examined.exec(text)).toBeNull();
     expect([
       systemPrompt().includes(DIFFICULTY_SCALE),

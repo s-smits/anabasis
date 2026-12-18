@@ -27,7 +27,7 @@ import { roundSolves } from "./helpers/logged-round.ts";
 
 import { afterAll, describe, expect, it } from "bun:test";
 
-import { execTextSync } from "./helpers/bun-spawn-sync.ts";
+import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 import { fakeBun, gatesRun, wherePassesRan } from "./helpers/fake-bun.ts";
 import { containing } from "./helpers/matchers.ts";
 
@@ -139,6 +139,25 @@ function sandbox() {
   const forgetPasses = (): void => rmSync(join(work, ".git", "ana-gate-passed"), { force: true });
   return { work, log, git, blob, withFile, prove, forgetPasses };
 }
+
+it("rejects an invalid intermediate commit even when the outgoing tip is clean", () => {
+  const { work, git } = sandbox();
+  const hook = join(import.meta.dir, "..", "tools/runtime/pre-push.ts");
+  const check = (sha: string) =>
+    spawnTextSync(capturedExecPath, [hook], {
+      cwd: work,
+      stdin: `refs/heads/topic ${sha} refs/heads/topic ${second}\n`,
+    });
+  expect(check("0".repeat(40)).status).toBe(0);
+  writeFileSync(join(work, "README.md"), "trailing space \n");
+  git("commit", "-qam", "broken");
+  const broken = git("rev-parse", "HEAD");
+  writeFileSync(join(work, "README.md"), "clean\n");
+  git("commit", "-qam", "clean");
+  const refused = check(git("rev-parse", "HEAD"));
+  expect(refused.status).toBe(1);
+  expect(refused.stderr).toContain(short(broken));
+});
 
 describe.concurrent("proveCommits", () => {
   it("gives a static pass its steps and nearby tests, and a whole pass the suite", async () => {

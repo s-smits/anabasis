@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { ending, text, tool } from "../src/tools/answer.ts";
+import { sendMessage } from "../src/tools/message.ts";
 import { present } from "./helpers/matchers.ts";
 
 const homes: string[] = [];
@@ -63,6 +64,24 @@ function shown(result: ToolExecutionResult | ToolPark): string {
   if (part?.type !== "text") throw new Error("missing text result");
   return part.text;
 }
+
+it("delivers to the advertised default and ends only a final handover", async () => {
+  for (const finish of [true, false]) {
+    const delivered: string[] = [];
+    const send = sendMessage({
+      recipients: ["both", "builder", "examiner"],
+      description: "Handover",
+      finish,
+      deliver: (to) => {
+        delivered.push(to);
+      },
+    });
+    expect(send.parameters).toMatchObject({ properties: { to: { default: "both" } } });
+    const result = await send.execute({ message: "Check units." }, api("handover"), BACKGROUND_CONTEXT);
+    expect(delivered).toEqual(["both"]);
+    expect(result.control?.terminate === true).toBe(finish);
+  }
+});
 
 describe("a seat tool's automatic result cap", () => {
   it("shows an 80 KB result's head, notice and tail, keeps its whole file in the seat, and separates calls", async () => {

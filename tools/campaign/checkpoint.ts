@@ -17,7 +17,7 @@ export async function checkpointCommand(args: readonly string[], seated: Seated 
   const { id } = values;
   const pack = packNamed(values, " and --id");
   if (id === undefined) throw new Error("name --id, the id the comparison takes in the log");
-  const { cap, setting, campaign } = await campaignFor(values, pack, seated);
+  const { cap, setting, campaign, reviewer } = await campaignFor(values, pack, seated);
   return await runLockedCampaign(campaign.log, pack.name, false, async (acquire) => {
     acquire();
     return await runCheckpoint({
@@ -29,8 +29,7 @@ export async function checkpointCommand(args: readonly string[], seated: Seated 
       fresh: values.new,
       level: Number(values.level),
       defects: Number(values.defects),
-      reviewer:
-        values.reviewer === undefined ? null : { model: values.reviewer, effort: values["reviewer-effort"] },
+      reviewer,
       predict: values.predict,
       pastStop: values["past-stop"],
       seated,

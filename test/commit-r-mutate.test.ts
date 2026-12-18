@@ -1,10 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { handleStreamLine, takeFleetBatch } from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
 import { parseBunVerdict } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
+import { clustersOf } from "../.claude/skills/test-code-alignment/scripts/mutation-report.ts";
 import { planOf } from "../.claude/skills/test-code-alignment/scripts/nightly.ts";
 import {
   indexSuites,
   LEDGER,
+  mutantsOf,
   spawnerGatesFor,
 } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
 import {
@@ -83,7 +85,7 @@ const rowsOf = (out: string): Row[] =>
     : [];
 
 describe("the mutation oracle", () => {
-  it("finds every row of the repository's answered-survivors ledger on a line of its file", () => {
+  it("finds every row of the repository's answered-survivors ledger on a current mutant", () => {
     const empty = join(root, "empty.jsonl");
     writeFileSync(empty, "");
     const read = Bun.spawnSync([capturedExecPath, SCRIPT, "report", empty], {
@@ -125,7 +127,7 @@ describe("the mutation oracle", () => {
 
     const reportIn = (...argv: string[]) =>
       Bun.spawnSync([capturedExecPath, SCRIPT, ...argv], { ...localPipe(), cwd: tree });
-    const solo = reportIn("report", out);
+    const solo = reportIn("report", out, out);
     expect(solo.exitCode).toBe(1);
     expect(solo.stdout.toString().trim()).toBe(
       `file  killed  answered  survived  unread\na.ts  ${String(onLine(3).length)}  0  ${String(onLine(5).length)}  0`,
@@ -141,7 +143,13 @@ describe("the mutation oracle", () => {
     mkdirSync(join(tree, dirname(LEDGER)), { recursive: true });
     writeFileSync(
       join(tree, LEDGER),
-      `path\tlabel\tsource\tkind\treason\na.ts\t*\texport const label = (x: number) => (x > 5 ? "big" : "small");\tpresentation\tread by no test\n`,
+      [
+        "path\tlabel\tsource\tkind\treason",
+        ...onLine(5).map(
+          ({ label }) =>
+            `a.ts\t${label}\texport const label = (x: number) => (x > 5 ? "big" : "small");\tpresentation\tfixture label`,
+        ),
+      ].join("\n"),
     );
     const answered = reportIn("report", out);
     expect([answered.exitCode, answered.stdout.toString().trim()]).toEqual([
@@ -160,6 +168,18 @@ describe("the mutation oracle", () => {
       (survivors) => reportIn("report", out, "--before", passOf(survivors)).exitCode,
     );
     expect(capped).toEqual([1, 0]);
+    const retry = join(root, "retry.jsonl");
+    const first = onLine(5)[0];
+    if (first === undefined) throw new Error("expected a survivor");
+    const unread = { ...first, killed: { t: null } };
+    writeFileSync(retry, JSON.stringify(unread));
+    const skipped = reportIn("report", out, retry, "--survivors");
+    expect(skipped.exitCode).toBe(1);
+    expect(skipped.stdout.toString().trim()).toBe(first.id);
+    expect(reportIn("report", retry, out).exitCode).toBe(0);
+    const short = passOf(10 * answeredCount - 1);
+    writeFileSync(short, readFileSync(short, "utf8") + JSON.stringify(unread));
+    expect(reportIn("report", out, "--before", short).exitCode).toBe(1);
     const stale = join(root, "stale.jsonl");
     const gone = { id: "a.ts:9999:> -> >=", file: "a.ts", line: 5, label: "> -> >=", killed: { t: false } };
     const goneKilled = { ...gone, id: "a.ts:9998:> -> >=", killed: { t: true } };
@@ -169,25 +189,91 @@ describe("the mutation oracle", () => {
     );
     const staleRead = reportIn("report", stale, "--survivors");
     expect([staleRead.exitCode, staleRead.stdout.toString().trim()]).toEqual([1, gone.id]);
+    writeFileSync(stale, JSON.stringify({ ...first, line: 3, killed: { t: false } }));
+    const moved = reportIn("report", stale, "--survivors");
+    expect([moved.exitCode, moved.stdout.toString().trim()]).toEqual([1, first.id]);
+    expect(moved.stderr.toString()).toContain("1 stale mutant ID");
     const ledger = join(tree, LEDGER);
     const [header = "", ...answers] = readFileSync(ledger, "utf8").split("\n");
     writeFileSync(
       ledger,
-      [header, "a.ts\t*\texport const gone = 1;\tequivalent\trewritten", ...answers].join("\n"),
+      [
+        header,
+        "a.ts\t1 -> 2\texport const gone = 1;\tequivalent\trewritten",
+        answers[0]?.replace(first.label, "wrong operator"),
+        ...answers,
+      ].join("\n"),
     );
     const lapsed = reportIn("report", out);
     expect([lapsed.exitCode, lapsed.stderr.toString().trim()]).toEqual([
       1,
-      "ledger row matches no line of its file: a.ts  *  export const gone = 1;",
+      [
+        "mutate: ledger row must match exactly one current mutant: a.ts  1 -> 2  export const gone = 1;",
+        'ledger row must match exactly one current mutant: a.ts  wrong operator  export const label = (x: number) => (x > 5 ? "big" : "small");',
+      ].join("\n"),
     ]);
+    const answer = answers[0] ?? "";
+    for (const bad of [
+      answer,
+      answer.replace(first.label, "*"),
+      answer.replace("fixture label", ""),
+      answer.replace("presentation", "unknown"),
+    ]) {
+      writeFileSync(ledger, [header, bad, ...(bad === answer ? [answer] : [])].join("\n"));
+      expect(reportIn("report", out).stderr.toString()).toContain("invalid or duplicate exemption");
+    }
     rmSync(join(tree, ".claude"), { recursive: true });
 
-    const compared = runScript("report", out, "--old", "t");
+    writeFileSync(retry, JSON.stringify({ ...first, killed: { old: null, kept: true } }));
+    expect(reportIn("report", retry, "--old", "old").exitCode).toBe(0);
+    writeFileSync(stale, JSON.stringify({ ...first, line: 3, killed: { old: true, kept: false } }));
+    for (const flags of [[], ["--clusters"], ["--survivors"]]) {
+      const lost = reportIn("report", stale, "--old", "old", ...flags);
+      expect(lost.exitCode).toBe(1);
+      expect(lost.stderr.toString()).toContain("1 stale mutant ID");
+      expect(lost.stdout.toString()).toContain(flags.length === 0 ? "a.ts  0  0  0  0  1" : first.id);
+    }
+    const compared = reportIn("report", out, "--old", "t");
     expect(compared.exitCode).toBe(1);
     expect(compared.stdout.toString().trim()).toBe(
       `file  ON  O-  -N  --  unread\na.ts  0  ${String(onLine(3).length)}  0  ${String(onLine(5).length)}  0`,
     );
   }, 60_000);
+
+  it("assigns same-line mutants to their local arrows and reports the unentered one through reach", () => {
+    const tree = join(root, "nested");
+    mkdirSync(tree);
+    const file = "nested.ts";
+    writeFileSync(
+      join(tree, file),
+      [
+        "export function parent(n: number) {",
+        "  const left = () => n > 0, right = () => n < 0;",
+        "  const missed = () => {",
+        "    return n === 0;",
+        "  };",
+        "  return left() || right();",
+        "}",
+        "function independent() {",
+        "  return [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15];",
+        "}",
+      ].join("\n"),
+    );
+    const lcov = join(root, "nested.lcov");
+    writeFileSync(lcov, "SF:nested.ts\nFNF:5\nFNH:4\nDA:2,1\nDA:4,0\nDA:6,1\nDA:9,1\nend_of_record\n");
+    const coverage = runReach(tree, file, "--lcov", lcov, "--json");
+    expect(capturedJsonParse(coverage.stdout.toString())).toMatchObject({
+      totals: { functions: 5, entered: 2, unentered: 1, "inline-arrow": 2 },
+      unentered: [{ file, line: 3, name: "parent.missed" }],
+    });
+    const sites = mutantsOf(tree, file).filter(({ line }) => line === 2);
+    const grouped = clustersOf(tree, sites);
+    expect(grouped.map(({ fn, count, route }) => [fn, count, route])).toEqual([
+      ["parent.left", 2, "review E2E path"],
+      ["parent.right", 2, "review E2E path"],
+    ]);
+    expect(clustersOf(tree, sites.toReversed())).toEqual(grouped);
+  });
 
   it("tries first, under --stop-at-kill, the suite that has killed on the file, leaving one that never has unread", () => {
     const tree = join(root, "order-tree");
@@ -240,7 +326,7 @@ describe("the mutation oracle", () => {
       JSON.stringify({
         p1: suiteFile(
           "p1",
-          'console.log("(fail) stdout decoy"); expect(Bun.env.EVAL_RUNNER).toBeUndefined(); expect(pick(3)).toBe(10);',
+          'console.log("(fail) stdout decoy"); const { EVAL_RUNNER, CLAUDE_CODE_OAUTH_TOKEN3, CODEX_AUTH_TOKEN_JSON, DEEPINFRA_KEY, CODEX_HOME, TMPDIR } = Bun.env; expect(EVAL_RUNNER ?? CLAUDE_CODE_OAUTH_TOKEN3 ?? CODEX_AUTH_TOKEN_JSON ?? DEEPINFRA_KEY).toBeUndefined(); expect(CODEX_HOME).toBe(TMPDIR); expect(Bun.spawnSync(["agy"]).exitCode).toBe(1); expect(pick(3)).toBe(10);',
         ),
         p2: suiteFile("p2", "expect(pick(4)).toBe(10);"),
         t1: suiteFile("t1", 'console.log("error: stdout decoy"); expect(pick(5)).toBe(10);'),
@@ -265,7 +351,14 @@ describe("the mutation oracle", () => {
         "--stop-at-kill",
       ],
       {
-        env: { ...Bun.env, ANA_CHECK_HOST: "here", EVAL_RUNNER: "invalid-ambient" },
+        env: {
+          ...Bun.env,
+          ANA_CHECK_HOST: "here",
+          EVAL_RUNNER: "invalid-ambient",
+          CLAUDE_CODE_OAUTH_TOKEN3: "ambient",
+          CODEX_AUTH_TOKEN_JSON: "ambient",
+          DEEPINFRA_KEY: "ambient",
+        },
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -539,7 +632,10 @@ describe("the mutation oracle", () => {
     mkdirSync(join(cloneSrc, "packages/ui/node_modules/pkg"), { recursive: true });
     mkdirSync(join(cloneSrc, "docs/progress"), { recursive: true });
     mkdirSync(join(cloneSrc, "sub"), { recursive: true });
-    writeFileSync(join(cloneSrc, ".gitignore"), "packages/ui/node_modules/\n/docs/progress/\n");
+    writeFileSync(
+      join(cloneSrc, ".gitignore"),
+      "packages/ui/node_modules/\n/docs/progress/\n!.env\n!.env.local\n",
+    );
     writeFileSync(join(cloneSrc, "packages/ui/keep.ts"), "export const kept = (x: number) => x > 1;\n");
     writeFileSync(
       join(cloneSrc, "packages/ui/keep.test.ts"),
@@ -581,19 +677,22 @@ describe("the mutation oracle", () => {
     const headSha = gitText(cloneSrc, "rev-parse", "HEAD");
     expect(snapshotTree(cloneSrc, "clean snapshot")).toBe(headSha);
     writeFileSync(join(cloneSrc, "packages/ui/extra.ts"), "export const extra = 2;\n");
+    gitText(cloneSrc, "add", ".env", "sub/.env");
     const dirtySnap = snapshotTree(cloneSrc, "dirty snapshot");
     expect(dirtySnap).not.toBe(headSha);
     expect(gitText(cloneSrc, "rev-parse", `${dirtySnap}^`)).toBe(baseSha);
     const dirtyFiles = gitText(cloneSrc, "ls-tree", "-r", "--name-only", dirtySnap).split("\n");
     expect(dirtyFiles).toContain("packages/ui/extra.ts");
     expect(dirtyFiles).not.toContain(".env");
+    expect(dirtyFiles).not.toContain("sub/.env");
+    expect(gitText(cloneSrc, "ls-files", "sub/.env")).toBe("sub/.env");
 
     const untilSuites = join(root, "until-suites.json");
     writeFileSync(untilSuites, JSON.stringify({ t: ["packages/ui/keep.test.ts"] }));
     const shared = join(root, "local-shared");
     const untilOut = join(root, "until-out.jsonl");
     const past = new Date(Date.now() - 1000).toISOString();
-    const stoppedUntil = runScript(
+    const localArgs = [
       "run",
       cloneSrc,
       "packages/ui/keep.ts",
@@ -602,34 +701,25 @@ describe("the mutation oracle", () => {
       "--suites",
       untilSuites,
       "--local",
-      "1",
-      "--until",
-      past,
+      "2",
       "--clones",
       shared,
-    );
+    ];
+    const stoppedUntil = runScript(...localArgs, "--until", past);
     expect(stoppedUntil.exitCode).not.toBe(0);
     expect(rowsOf(untilOut)).toEqual([]);
     expect(stoppedUntil.stderr.toString()).toContain(`mutants left unrun at ${past}; run again`);
-    expect(existsSync(join(`${shared}.clone-0`, "packages/ui/keep.ts"))).toBe(true);
-    expect(existsSync(join(`${shared}.clone-0`, "docs/progress"))).toBe(false);
-    expect(lstatSync(join(`${shared}.clone-0`, "packages/ui/node_modules")).isSymbolicLink()).toBe(true);
+    for (const clone of [`${shared}.clone-0`, `${shared}.clone-1`]) {
+      expect(existsSync(join(clone, "packages/ui/keep.ts"))).toBe(true);
+      expect(lstatSync(join(clone, "packages/ui/node_modules")).isSymbolicLink()).toBe(true);
+      for (const file of ["docs/progress", ".env", ".env.local", "sub/.env"]) {
+        expect(existsSync(join(clone, file))).toBe(false);
+      }
+    }
     writeFileSync(join(`${shared}.clone-0`, "packages/ui/keep.test.ts"), 'throw new Error("stale");\n');
-    const again = runScript(
-      "run",
-      cloneSrc,
-      "packages/ui/keep.ts",
-      "--out",
-      untilOut,
-      "--suites",
-      untilSuites,
-      "--local",
-      "1",
-      "--clones",
-      shared,
-    );
+    const again = runScript(...localArgs);
     expect(again.exitCode).toBe(0);
-    expect(rowsOf(untilOut).every(({ killed }) => killed.t === true)).toBe(true);
+    expect(rowsOf(untilOut).map(({ killed }) => killed.t)).toEqual([true, true]);
 
     const spawnerTree = join(root, "spawner-route-tree");
     mkdirSync(join(spawnerTree, "src"), { recursive: true });
@@ -743,6 +833,10 @@ describe("the nightly pass", () => {
 
   it("sweeps owners against every test reaching them, then mutates changed lines against the same reach", () => {
     put(
+      ".claude/skills/test-code-alignment/reach-config.json",
+      JSON.stringify({ roots: ["src", "tools", "packages/ui/src"], exclude: ["src/cycle-*.ts"] }),
+    );
+    put(
       "src/kernel/solve.ts",
       "export type Flag = boolean;\nexport const above = (x: number): Flag => x > 1;\n",
     );
@@ -772,6 +866,7 @@ describe("the nightly pass", () => {
     gitText(tree, "init", "-q");
     gitText(tree, "config", "user.email", "test@example.com");
     gitText(tree, "config", "user.name", "Test");
+    put("studies/practice.ts", "export const valid = (x: number) => x > 0;\n");
     const head = commit("seed");
     put(".env", "SECRET=1\n");
     const timings = { "test/a-slow-indirect.test.ts": 50_000, "test/z-fast-indirect.test.ts": 100 };
@@ -789,6 +884,8 @@ describe("the nightly pass", () => {
     ]);
 
     const state = join(root, "nightly-state");
+    mkdirSync(state);
+    writeFileSync(join(state, "done.json"), JSON.stringify({ commit: head, full: head }));
     expect(runNightly(tree, state).exitCode).toBe(0);
     const rows = rowsOf(join(state, head, "src_kernel_solve.jsonl"));
     expect(rows.length).toBeGreaterThan(0);
@@ -799,7 +896,7 @@ describe("the nightly pass", () => {
     expect(new Set(rows.map(({ killed }) => JSON.stringify(killers(killed))))).toStrictEqual(
       new Set([JSON.stringify([chosen, ["z-fast-indirect"]])]),
     );
-    expect(doneOf(state)).toStrictEqual({ commit: head, full: head });
+    expect(doneOf(state)).toMatchObject({ commit: head, full: head });
     put("src/dirty-uncommitted.ts", "export const dirty = 1;\n");
     const dirtyNightly = runNightly(tree, state);
     expect(dirtyNightly.exitCode).toBe(2);
@@ -814,28 +911,52 @@ describe("the nightly pass", () => {
       "src/kernel/solve.ts",
       "export type Flag = boolean;\nexport const above = (x: number): Flag => x > 1;\nexport const below = (x: number): Flag => x < 0;\n",
     );
-    put("src/extra.ts", "export const zero = (x: number) => x === 0;\n");
+    put("src/sandbox/extra.ts", "export const zero = (x: number) => x === 0;\n");
     put(
       "src/extra-wrap.ts",
-      'import { zero } from "./extra.ts";\nexport const wrap = (x: number) => zero(x);\n',
+      'import { zero } from "./sandbox/extra.ts";\nexport const wrap = (x: number) => zero(x);\n',
     );
     testOf(
       "extra",
-      'import { zero } from "../src/extra.ts";',
+      'import { zero } from "../src/sandbox/extra.ts";',
       "expect([zero(0), zero(1)]).toEqual([true, false])",
     );
     testOf("extra-indirect", 'import { wrap } from "../src/extra-wrap.ts";', "expect(wrap(0)).toBe(true)");
+    mkdirSync(join(tree, "src/builder"));
+    gitText(tree, "mv", "studies/practice.ts", "src/builder/practice.ts");
+    put(
+      "tools/campaign/start.ts",
+      'import { valid } from "../../src/builder/practice.ts";\nexport const start = (x: number) => valid(x) && x < 3;\n',
+    );
+    put(
+      "tools/campaign/cli.ts",
+      'import { start } from "./start.ts";\nconsole.log(JSON.stringify(JSON.parse("[0,1,2,3]").map(start)));\n',
+    );
+    testOf(
+      "journey",
+      "",
+      'expect(Bun.spawnSync([process.execPath, "tools/campaign/cli.ts"]).stdout.toString().trim()).toBe("[false,true,true,false]")',
+    );
     const head2 = commit("diff hunk");
     const diffStem = (owner: string) => join(state, head2, `${owner}.diff-${head.slice(0, 9)}`);
     expect(runNightly(tree, state).exitCode).toBe(3);
     const solveRows = rowsOf(`${diffStem("src_kernel_solve")}.jsonl`);
+    const listed = runScript("list", tree, "src/kernel/solve.ts", "--diff", head, "--ids");
+    expect(listed.exitCode).toBe(0);
+    expect(new Set(listed.stdout.toString().trim().split("\n"))).toEqual(
+      new Set(solveRows.map((row) => row.id)),
+    );
     expect(
       new Set(solveRows.map(({ line, killed }) => `${String(line)} ${String(killed["literal-mention"])}`)),
     ).toStrictEqual(new Set(["3 false"]));
     expect(
-      rowsOf(`${diffStem("src_extra")}.jsonl`).every(({ killed }) => Object.values(killed).includes(true)),
+      rowsOf(`${diffStem("src_sandbox_extra")}.jsonl`).every(({ killed }) =>
+        Object.values(killed).includes(true),
+      ),
     ).toBe(true);
-    expect(capturedJsonParse(readFileSync(`${diffStem("src_extra")}.suites.json`, "utf8"))).toStrictEqual({
+    expect(
+      capturedJsonParse(readFileSync(`${diffStem("src_sandbox_extra")}.suites.json`, "utf8")),
+    ).toStrictEqual({
       extra: ["test/extra.test.ts"],
       "extra-indirect": ["test/extra-indirect.test.ts"],
     });
@@ -849,11 +970,47 @@ describe("the nightly pass", () => {
     expect(readFileSync(join(state, head2, "report.md"), "utf8")).toContain("`below:3`");
     const orderDir = join(root, "nightly-order");
     mkdirSync(orderDir, { recursive: true });
-    expect(planOf(tree, orderDir, head2, head).jobs.map(({ file }) => file)).toStrictEqual([
-      "src/kernel/solve.ts",
-      "src/extra.ts",
-    ]);
-    expect(doneOf(state)).toStrictEqual({ commit: head2, full: head });
+    for (const base of [head, null]) {
+      const plan = planOf(tree, orderDir, head2, base);
+      expect(plan.untested).toEqual([]);
+      expect(plan.jobs.map(({ file }) => file).toSorted()).toEqual([
+        "src/builder/practice.ts",
+        "src/kernel/solve.ts",
+        "src/sandbox/extra.ts",
+        "tools/campaign/start.ts",
+      ]);
+    }
+    for (const owner of ["src_builder_practice", "tools_campaign_start"]) {
+      const evidence = rowsOf(`${diffStem(owner)}.jsonl`);
+      expect(evidence.length).toBeGreaterThan(0);
+      expect(evidence.every(({ killed }) => killed.journey === true)).toBe(true);
+    }
+    expect(doneOf(state)).toMatchObject({ commit: head2, full: head });
+    const alias = join(root, "auto-tree");
+    symlinkSync(tree, alias);
+    const combined = join(root, "auto.jsonl");
+    const auto = (files: string[]) =>
+      runScript(
+        "run",
+        alias,
+        ...files,
+        "--diff",
+        head,
+        "--suites",
+        "auto",
+        "--out",
+        combined,
+        "--local",
+        "1",
+        "--stop-at-kill",
+      );
+    const owners = ["src/kernel/solve.ts", "src/sandbox/extra.ts"];
+    expect(auto(owners).exitCode).toBe(0);
+    const expected = [...solveRows, ...rowsOf(`${diffStem("src_sandbox_extra")}.jsonl`)];
+    expect(new Set(rowsOf(combined).map((row) => row.id))).toEqual(new Set(expected.map((row) => row.id)));
+    expect(auto(owners.slice(0, 1)).stdout.toString()).toContain(
+      `0 mutants run, ${String(solveRows.length)} held`,
+    );
 
     put("src/kernel/untested.ts", "export const orphan = (x: number) => x > 0;\n");
     const head3 = commit("untested only");
@@ -861,7 +1018,43 @@ describe("the nightly pass", () => {
     expect(readFileSync(join(state, head3, "report.md"), "utf8")).toContain(
       "No nearby test: `src/kernel/untested.ts`",
     );
-    expect(doneOf(state)).toStrictEqual({ commit: head2, full: head });
+    expect(doneOf(state)).toMatchObject({ commit: head2, full: head });
+
+    const partial = join(root, "first-attempt");
+    const marker = join(root, "cli-executed");
+    const cli = (samples: string) =>
+      put(
+        "tools/campaign/cli.ts",
+        `import { start } from "./start.ts";\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\nconsole.log(JSON.stringify(JSON.parse("${samples}").map(start)));\n`,
+      );
+    cli("[0,1,2,3]");
+    commit("record the CLI invocation");
+    expect(runNightly(tree, partial).exitCode).toBe(3);
+    expect(existsSync(join(partial, "done.json"))).toBe(false);
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
+    put("notes.md", "unrelated");
+    const resumed = commit("unrelated change");
+    expect(runNightly(tree, partial).exitCode).toBe(3);
+    expect(rowsOf(join(partial, resumed, "src_builder_practice.jsonl")).length).toBeGreaterThan(0);
+    expect(existsSync(marker)).toBe(false);
+    testOf("another", 'import { valid } from "../src/builder/practice.ts";', "expect(valid(9)).toBe(true)");
+    const extended = commit("another reader cannot undo a proven kill");
+    expect(runNightly(tree, partial).exitCode).toBe(3);
+    const retained = rowsOf(join(partial, extended, "src_builder_practice.jsonl"));
+    expect(retained.map((row) => row.killed)).toEqual([
+      { journey: true, another: null },
+      { journey: true, another: null },
+    ]);
+    expect(existsSync(marker)).toBe(false);
+    cli("[0,1,2,4]");
+    const altered = commit("change the spawned entry point");
+    expect(runNightly(tree, partial).exitCode).toBe(3);
+    const changedRows = rowsOf(join(partial, altered, "tools_campaign_start.jsonl"));
+    expect(changedRows.some((row) => row.killed.journey === false)).toBe(true);
+    expect(existsSync(marker)).toBe(true);
+    expect(existsSync(join(partial, "done.json"))).toBe(false);
+    gitText(tree, "checkout", "-q", "--detach", head3);
 
     put(
       "test/untested.test.ts",
@@ -869,18 +1062,18 @@ describe("the nightly pass", () => {
     );
     const head3b = commit("cover untested");
     expect(runNightly(tree, state).exitCode).toBe(0);
-    expect(doneOf(state)).toStrictEqual({ commit: head3b, full: head });
+    expect(doneOf(state)).toMatchObject({ commit: head3b, full: head });
     rmSync(join(state, head3b, "report.md"));
     expect(runNightly(tree, state).exitCode).toBe(0);
     expect(existsSync(join(state, head3b, "report.md"))).toBe(true);
 
-    put("src/extra.ts", "// comment only\nexport const zero = (x: number) => x === 0;\n");
+    put("src/sandbox/extra.ts", "// comment only\nexport const zero = (x: number) => x === 0;\n");
     const head4 = commit("comment only");
     expect(runNightly(tree, state).exitCode).toBe(0);
-    expect(existsSync(join(state, head4, `src_extra.diff-${head3b.slice(0, 9)}.jsonl`))).toBe(false);
+    expect(existsSync(join(state, head4, `src_sandbox_extra.diff-${head3b.slice(0, 9)}.jsonl`))).toBe(false);
     expect(runNightly(tree, state, ["--diff", head]).exitCode).toBe(3);
-    expect(existsSync(join(state, head4, `src_extra.diff-${head.slice(0, 9)}.jsonl`))).toBe(true);
-    expect(doneOf(state)).toStrictEqual({ commit: head4, full: head });
+    expect(existsSync(join(state, head4, `src_sandbox_extra.diff-${head.slice(0, 9)}.jsonl`))).toBe(true);
+    expect(doneOf(state)).toMatchObject({ commit: head4, full: head });
     expect(runNightly(tree, state, ["--diff", "nonexistent-ref"]).exitCode).toBe(2);
     expect(runNightly(tree, state, ["--diff", head, "--full"]).exitCode).toBe(2);
 
@@ -888,12 +1081,12 @@ describe("the nightly pass", () => {
     expect(
       new Set(rowsOf(join(state, head4, "src_kernel_solve.jsonl")).map(({ line }) => line)),
     ).toStrictEqual(new Set([2, 3]));
-    expect(doneOf(state)).toStrictEqual({ commit: head4, full: head4 });
+    expect(doneOf(state)).toMatchObject({ commit: head4, full: head4 });
     put("src/kernel/size.ts", "export const untestedOwner = (x: number) => x > 0;\n");
     commit("untested full owner");
     const fullUntested = runNightly(tree, state, ["--full"]);
     expect(fullUntested.exitCode).toBe(3);
-    expect(doneOf(state)).toStrictEqual({ commit: head4, full: head4 });
+    expect(doneOf(state)).toMatchObject({ commit: head4, full: head4 });
     rmSync(join(tree, "src/kernel/size.ts"));
     commit("drop untested full owner");
     const head4Rows = join(state, head4, "src_kernel_solve.jsonl");
@@ -909,7 +1102,7 @@ describe("the nightly pass", () => {
     const byId = (found: readonly { id: string }[]) => found.toSorted((a, b) => a.id.localeCompare(b.id));
     expect(byId(rowsOf(join(state, head4b, "src_kernel_solve.jsonl")))).toStrictEqual(byId(marked));
     put("test/.test-timings.json", "{broken");
-    expect(runNightly(tree, join(root, "nightly-bad")).exitCode).toBe(0);
+    expect(runNightly(tree, join(root, "nightly-bad")).exitCode).toBe(3);
 
     gitText(tree, "update-ref", "refs/remotes/origin/main", head);
     gitText(tree, "checkout", "-q", "-f", "-B", "rebased", head);
@@ -919,13 +1112,26 @@ describe("the nightly pass", () => {
       'import { join } from "node:path";\nconst dir = join("tools", "sub");',
       'expect(dir).toContain("sub")',
     );
+    put("src/audit/check.ts", "export const valid = (n: number) => n > 0;\n");
+    put("src/campaign/next.ts", "export const next = (n: number) => n > 0;\n");
     const head5 = commit("rebased stack");
     expect(runNightly(tree, state).exitCode).toBe(3);
     const subStem = join(state, head5, `tools_sub_run.diff-${head.slice(0, 9)}`);
-    expect(capturedJsonParse(readFileSync(`${subStem}.suites.json`, "utf8"))).toStrictEqual({
-      sub: ["test/sub.test.ts"],
-    });
+    expect(existsSync(`${subStem}.suites.json`)).toBe(false);
+    expect(readFileSync(join(state, head5, "report.md"), "utf8")).toContain(
+      "No nearby test: `src/audit/check.ts`",
+    );
+    expect(readFileSync(join(state, head5, "report.md"), "utf8")).toContain(
+      "No nearby test: `src/campaign/next.ts`",
+    );
     expect(readFileSync(join(state, head5, "report.md"), "utf8")).toContain(`(since ${head.slice(0, 9)})`);
+    put(
+      LEDGER,
+      "path\tlabel\tsource\tkind\treason\nsrc/audit/check.ts\t*\tobsolete\tequivalent\told blanket answer\n",
+    );
+    const refused = commit("invalid exemption");
+    expect(runNightly(tree, state).stderr.toString()).toContain("invalid or duplicate exemption");
+    expect(existsSync(join(state, refused))).toBe(false);
   }, 120_000);
 });
 
@@ -1204,6 +1410,7 @@ describe("deterministic function reachability (reach.ts)", () => {
     const scopedChild = runReach(treeLink, "src/child-worker.ts", "--lcov", lcovA);
     expect(scopedChild.exitCode).toBe(0);
     expect(scopedChild.stdout.toString()).toContain("spawn-only=1");
+    expect(scopedChild.stdout.toString()).toContain("0/0 (unmeasured)");
 
     const merged = runReach(
       treeLink,
@@ -1311,6 +1518,12 @@ describe("deterministic function reachability (reach.ts)", () => {
     ]);
     expect(diffRun.stderr.toString()).toContain("stale answered-reach: src/shapes.ts\tvanishedFn");
 
+    put(
+      "src/shapes.ts",
+      readFileSync(join(tree, "src/shapes.ts"), "utf8").split("export function freshUncalled")[0] ?? "",
+    );
+    const deletion = runReach(treeLink, "--diff", "HEAD", "--lcov", lcovA, "--unentered");
+    expect(deletion.stderr.toString()).toContain("stale answered-reach: src/shapes.ts\tvanishedFn");
     expect(runReach(join(treeLink, "src/shapes.ts")).exitCode).toBe(2);
     expect(runReach(treeLink, "src/nonexistent.ts").exitCode).toBe(2);
     expect(runReach(treeLink, "--suites", "test").exitCode).toBe(2);

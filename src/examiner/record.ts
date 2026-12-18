@@ -12,7 +12,7 @@ import {
   unsolved,
 } from "../kernel/compare.ts";
 import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
-import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
+import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
   type ComparisonReport,
   familyConcentration,
@@ -213,8 +213,7 @@ function draftReview(data: JsonObject): Review {
   const probeRows = probeRowsOf(data);
   const probes = new Map(probeRows.flatMap((p) => (p.id === null ? [] : [[p.id, p.text] as const])));
   const findings = (Array.isArray(data.findings) ? data.findings : []).flatMap((value) => {
-    const one = asRecord(value);
-    if (one === null) return [];
+    const one = asRecord(value) ?? {};
     const probe = isNumber(one.probe) ? probes.get(one.probe) : undefined;
     const head = [str(one.kind, "defect"), ...named(one, ["task", "rule", "check", "item"], "=")].join(" ");
     return [`  - ${head}: ${clip(one.reason)}${probe === undefined ? "" : ` (${probe})`}`];
@@ -235,8 +234,9 @@ export function reviewsOf(events: readonly LogEvent[]): Review[] {
   const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, asString(start.comparison)]));
   const stands = effectiveRulings(events);
   const [reuses, primaries, shown] = [new Map<string, number>(), new Set<string>(), new Set<JsonObject>()];
-  for (const { kind, data } of events) {
-    if (kind !== FINDING) continue;
+  for (const {
+    event: { data },
+  } of eventsOf(events, FINDING)) {
     const cmp = comparisonOf.get(str(data.solve, ""));
     if (cmp === undefined || (cmp !== null && !reported.has(cmp))) continue;
     const from = asString(data.reusedFrom);

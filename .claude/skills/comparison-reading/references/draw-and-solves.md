@@ -33,8 +33,9 @@ reference (its starter read included) scores a task a step chose. Reports keep a
 
 Workers process whole tasks in hashed order, mirroring which harness runs first within each task
 (`round.ts`). Mirroring balances execution order, though it does not control for transient host load
-or cache state. A non-result receives one retry in the same slot; a second non-result leaves that
-task incomplete. A solve enters a comparison only if its start event explicitly references that
+or cache state. The Solver handles transient failures with up to three reruns. After exhaustion
+the task stays incomplete for that invocation. Remaining reference solves can still run after
+candidate exhaustion. A solve enters a comparison only if its start event explicitly references that
 comparison: the experimental condition hashes host code that can change between comparisons, and
 reusing frozen reference solves across comparisons would introduce correlated bias into every
 subsequent reading (rule 5).

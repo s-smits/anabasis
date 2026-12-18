@@ -921,14 +921,14 @@ describe("what practice tells the Builder", () => {
   });
 
   it.each(["check", "sandbox-crash", "provider"] as const)(
-    "preserves reference solves, tail termination, and public execution order when a candidate retry terminates on %s",
-    async (retryEnd) => {
-      const dir = mkdtempSync(join(tmpdir(), `ana-wall-retry-${retryEnd}-`));
+    "preserves reference solves, tail termination, and public execution order when a candidate solve ends in %s",
+    async (terminalKind) => {
+      const dir = mkdtempSync(join(tmpdir(), `ana-wall-retry-${terminalKind}-`));
       try {
         const selections = new Set<string>();
         const headrooms = new Set<string>();
         for (let variant = 0; variant < 6; variant += 1) {
-          const log = join(dir, `run-${retryEnd}-${String(variant)}.jsonl`);
+          const log = join(dir, `run-${terminalKind}-${String(variant)}.jsonl`);
           const contract: Contract = {
             conventions: "plain workspace",
             scope: "score valid answers",
@@ -960,13 +960,13 @@ describe("what practice tells the Builder", () => {
           const drawn = scoredSet(read(log), 8, pubSeed).tasks;
           const targetTask = drawn[0] ?? "";
           const partnerTask = drawn[2] ?? "";
-          if (retryEnd === "provider") append(log, "task.feasible", { version: targetTask });
+          if (terminalKind === "provider") append(log, "task.feasible", { version: targetTask });
           let targetFreshAttempts = 0;
           let partnerFreshAttempts = 0;
           let targetOldCount = 0;
           let partnerOldCount = 0;
           let seq = 0;
-          const swapFault = retryEnd === "provider" && variant % 2 === 1;
+          const swapFault = terminalKind === "provider" && variant % 2 === 1;
           const checkTask = swapFault ? partnerTask : targetTask;
           const providerTask = swapFault ? targetTask : partnerTask;
           const report = await checkpoint({
@@ -984,7 +984,7 @@ describe("what practice tells the Builder", () => {
             screen: 6,
             solve: async (version, harness, comparison) => {
               seq += 1;
-              const solveId = `sr-${retryEnd}-${String(variant)}-${String(seq)}`;
+              const solveId = `sr-${terminalKind}-${String(variant)}-${String(seq)}`;
               const cond = conditionOf(version, harness.digest);
               const cid = conditionId(cond);
               append(log, "condition.recorded", { id: cid, condition: requireJsonValue(cond) });
@@ -995,20 +995,21 @@ describe("what practice tells the Builder", () => {
                 outcome: "fail",
                 kind: "no-answer",
               };
-              if (retryEnd === "provider" && harness.digest === OTHER && version === checkTask) {
+              if (terminalKind === "provider" && harness.digest === OTHER && version === checkTask) {
                 ending = { outcome: "non-result", kind: "check", reason: "faulty private check" };
-              } else if (retryEnd === "provider" && harness.digest === OTHER && version === providerTask) {
+              } else if (
+                terminalKind === "provider" &&
+                harness.digest === OTHER &&
+                version === providerTask
+              ) {
                 partnerFreshAttempts += 1;
                 ending =
                   partnerFreshAttempts === 1
                     ? { outcome: "fail", kind: "no-answer" }
                     : { outcome: "non-result", kind: "provider", reason: "WebSocket closed 1000" };
-              } else if (retryEnd !== "provider" && version === targetTask && harness.digest === OTHER) {
+              } else if (terminalKind !== "provider" && version === targetTask && harness.digest === OTHER) {
                 targetFreshAttempts += 1;
-                ending =
-                  targetFreshAttempts === 1
-                    ? { outcome: "non-result", kind: "sandbox-crash", reason: "crash" }
-                    : { outcome: "non-result", kind: retryEnd, reason: retryEnd };
+                ending = { outcome: "non-result", kind: terminalKind, reason: terminalKind };
               } else if (version === targetTask && harness.digest === REFERENCE) {
                 targetOldCount += 1;
               } else if (version === partnerTask && harness.digest === REFERENCE) {
@@ -1024,11 +1025,12 @@ describe("what practice tells the Builder", () => {
               return { solve: solveId, ending };
             },
           });
+          if (terminalKind !== "provider") expect(targetFreshAttempts).toBe(1);
           expect(targetOldCount).toBe(2);
           expect(partnerOldCount).toBe(2);
           expect(report.valid).not.toBeNull();
           if (report.valid === null) throw new Error("expected valid summary");
-          if (retryEnd === "provider") expect(report.valid.informative.old).toBe(1);
+          if (terminalKind === "provider") expect(report.valid.informative.old).toBe(1);
           headrooms.add(
             JSON.stringify({
               informative: report.valid.informative.old,
@@ -1046,7 +1048,7 @@ describe("what practice tells the Builder", () => {
         expect(selections.size).toBe(1);
         expect(headrooms.size).toBe(1);
 
-        if (retryEnd === "provider") {
+        if (terminalKind === "provider") {
           for (const swap of [false, true]) {
             const log = join(dir, `tail-${String(swap)}.jsonl`);
             append(log, "campaign.opened", { starter: REFERENCE });

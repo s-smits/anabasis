@@ -83,7 +83,6 @@ export interface CheckpointRequest extends Terms {
 interface Job {
   readonly task: string;
   readonly under: Kept;
-  readonly again: boolean;
 }
 const SILENT = 3;
 const FAMILY_SHARE = 0.4;
@@ -212,12 +211,10 @@ function unsolvedJobs(
         (index + at) % 2 === 0 ? [old, fresh] : [fresh, old],
       ).flat();
       if (prior.length <= mirror.length && prior.every((digest, at) => digest === mirror[at]?.digest)) {
-        return [mirror.slice(prior.length).map((under) => ({ task, under, again: false }))];
+        return [mirror.slice(prior.length).map((under) => ({ task, under }))];
       }
       const oldDone = prior.filter((digest) => digest === old.digest).length;
-      return [
-        Array.from({ length: Math.max(0, solves - oldDone) }, () => ({ task, under: old, again: false })),
-      ];
+      return [Array.from({ length: Math.max(0, solves - oldDone) }, () => ({ task, under: old }))];
     }),
   );
 }
@@ -490,10 +487,10 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
           const solved = await run(job);
           if (rejected(solved.ending)) await rule(solved.solve, job.task);
           if (solved.ending.outcome !== "non-result") jobs.shift();
-          else if (checkCouldNotRun(solved.ending) || job.again) {
+          else {
             if (job.under.digest === fixed.old) return;
             jobs.splice(0, jobs.length, ...jobs.filter(({ under }) => under.digest === fixed.old));
-          } else jobs[0] = { ...job, again: true };
+          }
         } catch (error) {
           if (error instanceof BudgetExhausted) {
             tasks.unshift(jobs);

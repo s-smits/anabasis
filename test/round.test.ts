@@ -426,37 +426,26 @@ describe("a task's ordered solves", () => {
     },
   );
 
-  it.each([1, 2])(
-    "retries a non-result at its slot and stops the task after %s refusals",
-    async (failures) => {
-      const first = draw(HELD, HELD.length, "g-outer")[0] ?? "";
-      let calls = 0;
-      const s = await setup([], (version) => {
-        if (version !== first) return PASS;
-        calls += 1;
-        return calls > 1 && calls <= 1 + failures
-          ? { outcome: "non-result", kind: "provider", reason: "connection lost" }
-          : PASS;
-      });
-      const request = s.compare("g-outer", { solves: 4, concurrency: 4 });
-      const report = await checkpoint(request);
-      if (failures === 1) {
-        expect(report.short).toEqual([]);
-        expectMirrored(request);
-      } else {
-        expect(report.short).toEqual([first]);
-        expect(calls).toBe(6);
-        expect(countedStarts(request, first).map(({ under }) => under.harness)).toEqual([
-          s.old,
-          s.old,
-          s.old,
-          s.old,
-        ]);
-      }
-    },
-  );
+  it.each([0, 1])("respects candidate exhaustion in mirrored position %s", async (index) => {
+    const task = draw(HELD, HELD.length, "g-outer")[index] ?? "";
+    let calls = 0;
+    const s = await setup([], (version, side) => {
+      if (version !== task || side !== "fresh") return PASS;
+      calls += 1;
+      return { outcome: "non-result", kind: "provider", reason: "connection lost" };
+    });
+    const request = s.paired("g-outer", { solves: 4, concurrency: 4 });
+    expect((await checkpoint(request)).short).toEqual([task]);
+    expect(calls).toBe(1);
+    expect(countedStarts(request, task).map(({ under }) => under.harness)).toEqual([
+      s.old,
+      s.old,
+      s.old,
+      s.old,
+    ]);
+  });
 
-  it.each(["kill", "withdraw", "reserve"])("rechecks %s before retrying a partial task", async (stop) => {
+  it.each(["kill", "withdraw", "reserve"])("rechecks %s before continuing a partial task", async (stop) => {
     const kill = new AbortController();
     const first = draw(HELD, HELD.length, "g-partial")[0] ?? "";
     let calls = 0;
@@ -536,7 +525,7 @@ describe("a task's ordered solves", () => {
     const request = s.compare("g-continue", { solves: 4 });
     await expect(checkpoint(request)).rejects.toThrow(STOPS);
     expect(countedStarts(request, first).map(({ under }) => under.harness)).toEqual([s.old]);
-    expect(calls).toBe(stop === "throw" ? 2 : 5);
+    expect(calls).toBe(stop === "throw" ? 2 : 3);
     stopping = false;
     expect(await checkpoint(request)).toMatchObject({ short: [] });
     expectMirrored(request);
@@ -756,11 +745,7 @@ describe("a round", () => {
       short: ["s4"],
       reading: NO_STEP,
     });
-    const freshAt = s.asked.flatMap(({ version, side }, at) =>
-      version === "s4" && side === "fresh" ? [at] : [],
-    );
-    expect(freshAt).toHaveLength(2);
-    expect((freshAt[1] ?? 0) - (freshAt[0] ?? 0)).toBe(1);
+    expect(s.asked.filter(({ version, side }) => version === "s4" && side === "fresh")).toHaveLength(1);
     expect(s.asked.filter(({ version, side }) => version === "s4" && side === "old")).toHaveLength(2);
   });
 
@@ -1291,7 +1276,7 @@ describe("a round", () => {
       expect(s.of(COMPARISON_REPORTED)).toEqual([]);
       expect(stoppedAtFirst(s.asked)).toBe(true);
       expect(new Set(s.asked.map(({ version }) => version)).size).toBe(3);
-      expect(s.asked).toHaveLength(7);
+      expect(s.asked).toHaveLength(4);
     }
   });
 

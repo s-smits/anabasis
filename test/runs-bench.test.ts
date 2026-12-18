@@ -827,11 +827,8 @@ async function checkBenchPreview(dir: string) {
   append(log, "campaign.opened", { starter: "s" });
   append(log, "comparison.started", { starter: "s" });
   append(log, "harness.promoted", { harness: DIGEST, from: "s" });
+  expect(await preview({})).toMatchObject({ code: 1, err: containing("unsettled promotion work (") });
   append(log, "comparison.reported", { session: "g-2", old: DIGEST, fresh: "new", reading: "step" });
-  expect(await preview({})).toMatchObject({
-    code: 1,
-    err: containing("unsettled promotion work"),
-  });
   expect(sittingCalls()).toHaveLength(0);
   const blind = join(dir, "comparisons", "c1");
   mkdirSync(blind, { recursive: true });
@@ -977,7 +974,9 @@ async function checkBenchPreview(dir: string) {
     solver: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
     externalWebSearch: true,
   });
+  append(log, "build.checkpoint", { session: "b-9", harness: "b".repeat(64) });
   const solved = await preview({}, "--harness", "latest", "--as", "pi-fresh", "--judge-effort", "low");
+  expect(solved.out).toContain(`${RUN} bbbbbbbb read outside`);
   expect(solved.out).toContain("on login codex, for ");
   expect(solved.out).toContain(
     "cap $250 --solver 'openai-codex/gpt-6.2-sol' --effort 'high' --external-web-search --judge-effort 'low'\n",

@@ -619,7 +619,7 @@ export async function bench(args: readonly string[]): Promise<void> {
   const plan = await planOf(run, values);
   if (plan === null) return;
   console.log(
-    `${run} read outside on ${plan.bench} as ${plan.label} and ${plan.baseline}-${plan.label}, on login ${plan.login}, for ${plan.place} (python3 ${plan.python}), cap $${String(plan.maxUsd ?? DEFAULT_PAIR_CAP_USD)}${plan.solveFlags ?? ""}${plan.judged}${plan.held === null ? "" : `; the store holds ${plan.label} already, rolled as it stands`}`,
+    `${run} ${shortOf(plan.harness)} read outside on ${plan.bench} as ${plan.label} and ${plan.baseline}-${plan.label}, on login ${plan.login}, for ${plan.place} (python3 ${plan.python}), cap $${String(plan.maxUsd ?? DEFAULT_PAIR_CAP_USD)}${plan.solveFlags ?? ""}${plan.judged}${plan.held === null ? "" : `; the store holds ${plan.label} already, rolled as it stands`}`,
   );
   const steps = stepsOf(plan);
   if (!values.yes) {

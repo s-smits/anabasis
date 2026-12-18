@@ -4,6 +4,7 @@ import { epochsOf as epochsRead, starterReads, type TaskCohort } from "#src/camp
 import { validTotals } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/move.ts";
 import {
+  decidedBy,
   differenceOf,
   isSignificant,
   objectiveScoreDelta,
@@ -118,6 +119,12 @@ export function testedOf(report: JsonObject): { differences: number[]; of: (stri
     tested.of.push(...diffs.map((_, i) => named[i]));
   }
   return tested;
+}
+
+export function judgeDecisions({ last, pairs }: Compared) {
+  const tested = new Set(testedOf(last).of);
+  const tasks = asRecord(last.frontier) === null ? pairs() : pairs().filter((p) => tested.has(p.task));
+  return { judged: tasks.filter((p) => decidedBy(p) === "judge").length, total: tasks.length };
 }
 
 export function joinedTest(reports: readonly JsonObject[]): number[] {

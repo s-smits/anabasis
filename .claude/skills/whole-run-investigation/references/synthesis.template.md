@@ -59,6 +59,8 @@ Use one row per reported comparison. Join the reference and candidate digests, t
 
 Name the best-supported constraint in one sentence, or explain why it remains unknown. Follow one consequential decision across the lanes, from public requirement through scoring and task design to Solver behaviour, feedback, revision and fresh evaluation. Compare with a case where the proposed cause was absent or the outcome differed.
 
+When judgement mattered, explain how the Builder could have learnt the same distinction from released work. Locate the first missing link between comparable passing outputs, diagnosis, receipt, a change and independent confirmation. Give the strongest contrary example. Separate a better decision from faster preparation. Before recommending another review or model call, say what evidence the existing traces and Auditor could not provide.
+
 Distinguish an improvement the Builder never made, one the comparison could not detect and an apparent win that failed to transfer. If the evidence cannot distinguish them, give the smallest observation that would. Estimate the number of affected opportunities and the time or spend at stake. Avoid counting concurrent work twice or turning hypothetical wins into promotions.
 
 ## 3. Merged findings

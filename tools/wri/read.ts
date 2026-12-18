@@ -49,7 +49,7 @@ import {
   signalTriggers,
 } from "./signals.ts";
 import { gamingTriggers } from "./names.ts";
-import { promotionTriggers, testedOf } from "./promotion.ts";
+import { judgeDecisions, promotionTriggers, testedOf } from "./promotion.ts";
 import type { Receipt } from "../runs/receipt.ts";
 
 export interface Overview {
@@ -290,7 +290,8 @@ function harnessTriggers(log: Index, wonList: ReturnType<typeof wonOf>): Trigger
 
 function comparisonTriggers(log: Index): Trigger[] {
   const hosts = new Set([...log.conditions.values()].map((c) => c.host)).size;
-  const perComparison = log.compared.flatMap(({ session, own, test, began: start, last, scoring }) => {
+  const perComparison = log.compared.flatMap((comparison) => {
+    const { session, own, test, began: start, last, scoring } = comparison;
     const aside = new Set(strings(own.aside));
     const open = scoring.filter(
       (s) => s.kind === "rejected" && aside.has(s.version) && log.stands.get(s.id) !== "solver-fail",
@@ -315,7 +316,17 @@ function comparisonTriggers(log: Index): Trigger[] {
     const lacking = items(last.short).length;
     const noise = tallyOf(last.noise);
     const omittedAa = asRecord(last.noise)?.judging === "omitted";
+    const { judged, total } = judgeDecisions(comparison);
     return emit([
+      [
+        judged > 0 &&
+          own.old !== own.fresh &&
+          own.fresh !== own.starter &&
+          log.events[start]?.data.noise !== true &&
+          log.events[start]?.data.ladder !== true,
+        "JUDGE DECIDED HELD-OUT TASKS",
+        `${session}: Judge decided ${share(judged, total)} held-out tasks. Check paired practice, audit evidence and the next revision.`,
+      ],
       [
         moved > 0,
         "SCORED SET MOVED",

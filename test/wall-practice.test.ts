@@ -165,7 +165,21 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     parameters: Type.Object({}),
     execute: async () => text("unused"),
   });
-  const reviewer = scriptedModel([["send_message", { to: "builder", message: "Check units." }]], 1);
+  const prompts: string[] = [];
+  const reviewer = scriptedModel([
+    {
+      wait: async (ctx) => {
+        prompts.push(JSON.stringify(ctx.messages.at(-1)));
+        return ["send_message", { to: "builder", message: "Check units." }];
+      },
+    },
+    {
+      wait: async (ctx) => {
+        prompts.push(JSON.stringify(ctx.messages.at(-1)));
+        return ["send_message", { to: "examiner", message: "Check assumptions." }];
+      },
+    },
+  ]);
   const review = async (aborted = false) => {
     const events = read(log);
     await auditPractice({
@@ -178,6 +192,7 @@ it("reviews only new practice within budget and keeps private reasoning out of h
       comparison: {
         id: lastReports(events).at(-1)?.session ?? "",
         old: REFERENCE,
+        fresh: prompts.length === 0 ? "new" : OTHER,
         reported: events.length - 1,
       },
       signal: aborted ? AbortSignal.abort() : new AbortController().signal,
@@ -199,18 +214,30 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     append(log, "referee.practice", { cut: true, crash: null, turns: 0 });
     await review();
     expect(findings().at(-1)?.data).toMatchObject({ solves: 4, to: "builder", turns: 1, crash: null });
+    expect(prompts[0]).toContain("other revision h2 · passing reference");
+    expect(prompts[0]).not.toContain("compared candidate");
     expect(delivered).toEqual(["Practice Auditor (optional):\nCheck units."]);
     expect(practiceAdvice(read(log), "builder")).toBe("Check units.");
     expect(practiceAdvice([...read(log), event("build.turn", {})], "builder")).toBe("");
     expect(practiceAdvice(read(log), "examiner")).toBe("");
     await review();
     expect(findings()).toHaveLength(2);
-    for (const { kind, data } of solved(undefined, "p0", OTHER, "P", [1])) append(log, kind, data);
+    for (const { kind, data } of solved(undefined, "p0", OTHER, "P", [1])) {
+      append(log, kind, kind === "solve.finished" ? { ...data, responseModels: ["m1", "m2"] } : data);
+    }
+    const shorter = conditionOf("p0", OTHER, { wallSeconds: 30 });
+    const condition = conditionId(shorter);
+    append(log, "condition.recorded", { id: condition, condition: requireJsonValue(shorter) });
+    append(log, "solve.started", { solve: "short", condition });
+    append(log, "solve.finished", { solve: "short", ending: { outcome: "pass" } });
     append(log, "comparison.reported", { session: "b-2" });
     await review();
-    expect(findings().at(-1)?.data).toMatchObject({ solves: 1, turns: 1, crash: null });
+    expect(findings().at(-1)?.data).toMatchObject({ solves: 2, turns: 1, crash: null });
+    expect(prompts[1]?.match(/compared candidate h2 · passing reference/gu)).toHaveLength(1);
+    expect(prompts[1]).toContain("multiple models reported");
+    expect(prompts[1]).not.toContain("reference h1 · pass");
     expect(delivered).toHaveLength(1);
-    expect(practiceAdvice(read(log), "examiner")).toBe("");
+    expect(practiceAdvice(read(log), "examiner")).toBe("Check assumptions.");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

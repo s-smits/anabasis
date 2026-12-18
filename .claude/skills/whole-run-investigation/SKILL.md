@@ -18,6 +18,7 @@ Follow the same revision and decision across the six lanes. Ask whether the Buil
 | External eval readiness & regressions | `bun run wri check --log <log>` · `bun run wri regressions --log <log>` |
 | Side-by-side climb / version backtrack | `bun run wri climb --log <log>,<log>` · `bun run wri backtrack --log <log>` |
 | Progress by active hour | `bun run wri trajectory --log <log>,<log> [--hours 2,4,8]` |
+| Could the Builder see the difference the Judge rewarded? | `bun run wri reader practice --log <log>` and `bun run wri reader pairs --log <log>` |
 | Served-model degradations | `bun tools/runs/alerts.ts <name>` |
 | Cross-WRI index & recurring findings | `bun run wri index` · `bun run wri findings [--window 7]` |
 

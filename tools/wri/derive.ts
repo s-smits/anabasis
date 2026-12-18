@@ -243,7 +243,7 @@ export const READERS: readonly Reader[] = [
   ),
   inProc(
     "practice",
-    "practice solves by digest and role, outcome, elapsed seconds, turns and spend",
+    "practice by digest, paired coverage before freeze, held-out Judge decisions, audit file requests and handover timing",
     ({ events }) => practiceRows(events),
   ),
   inProc(

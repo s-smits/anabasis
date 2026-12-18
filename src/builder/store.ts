@@ -388,6 +388,7 @@ export function practiceRecords(
   events: readonly LogEvent[],
   digest?: string | null,
   referenceDigest?: string | null,
+  setting?: string | null,
 ) {
   const stands = effectiveRulings(events);
   const records = new Map<string, Map<string, PracticeRecord>>();
@@ -408,7 +409,7 @@ export function practiceRecords(
     ({ under }) => under.harness === digest || under.harness === referenceDigest,
   );
   const activeUnder = digest === undefined ? undefined : (current ?? finished.at(-1))?.under;
-  const activeSetting = activeUnder === undefined ? null : settingId(activeUnder);
+  const activeSetting = setting ?? (activeUnder === undefined ? null : settingId(activeUnder));
   let excluded = 0;
   for (const solve of finished) {
     const { harness, task } = solve.under;

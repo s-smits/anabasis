@@ -1,9 +1,16 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
+import { practiceRecords } from "#src/builder/store.ts";
 import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
 import { executedTasks } from "#src/campaign/comparison.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { isReferenceSaturated, type Paired, TIE_TOLERANCE } from "#src/kernel/compare.ts";
+import {
+  isReferenceSaturated,
+  judgeIn,
+  objectiveRuleIn,
+  type Paired,
+  TIE_TOLERANCE,
+} from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { firstComparisonSaturation, lastReports, poolOf } from "#src/kernel/reports.ts";
@@ -14,12 +21,12 @@ import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
-import { hasWholeToken } from "#src/meta/text.ts";
+import { hasWholeToken, plural } from "#src/meta/text.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { type Index, indexOf, practiceOf, type Solve, strings, tally } from "./folds.ts";
 import { type AuthorGap, authorGapOf, formatMedianGap, summarizeGaps } from "./pairs.ts";
-import { testedOf } from "./promotion.ts";
+import { judgeDecisions, testedOf } from "./promotion.ts";
 
 export const VALUE_BYTES = 1500;
 const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> [--shape | --rows]\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
@@ -213,6 +220,142 @@ function practiceCallMatcher(
   };
 }
 
+function feedbackRows(log: Index): string[] {
+  const { events, traces } = log;
+  const freezes = eventsOf(events, "build.checkpoint");
+  const audits = eventsOf(events, "referee.practice");
+  const passes = new Set(log.solves.filter((s) => s.outcome === "pass").map((s) => s.id));
+  const files = Map.groupBy(
+    callsOf(traces, "referee").filter((c) => {
+      const args = asRecord(c.args);
+      return (
+        c.tool === "read_trace" &&
+        !c.isError &&
+        !c.unfinished &&
+        args?.call === undefined &&
+        isString(args?.file)
+      );
+    }),
+    (c) => c.id,
+  );
+  const starts = eventsOf(events, "comparison.started");
+  const rows = starts.flatMap(({ index, event: { data } }, n) => {
+    const { session, fresh, old } = data;
+    if (
+      !isString(session) ||
+      !isString(fresh) ||
+      !isString(old) ||
+      fresh === old ||
+      data.noise === true ||
+      data.ladder === true
+    )
+      return [];
+    const compared = log.compared.find((c) => c.session === session);
+    const decisions = compared === undefined ? null : judgeDecisions(compared);
+    const outcome =
+      decisions === null
+        ? "No comparison report"
+        : decisions.total === 0
+          ? "Held-out decisions unmeasured"
+          : `Judge decided ${String(decisions.judged)}/${String(decisions.total)} held-out tasks`;
+    if (fresh === data.starter)
+      return [`${session} starter check against reference ${old.slice(0, 8)}. ${outcome}.`];
+    const previous = starts[n - 1]?.index ?? -1;
+    const checkpoint = freezes.findLast(
+      (c) => c.index > previous && c.index < index && c.event.data.harness === fresh,
+    );
+    const cut = checkpoint?.index ?? index;
+    const { records } = practiceRecords(
+      events.slice(0, cut),
+      fresh,
+      old,
+      asString(data.setting ?? compared?.last.setting),
+    );
+    const candidate = [...records.values()].filter((r) => r.has(fresh));
+    const earlier = [...records.values()].filter(
+      (r) => r.has(old) && [...r.keys()].some((h) => h !== old && h !== fresh),
+    );
+    const paired = candidate.filter((r) => r.has(old));
+    const passing = paired.filter((r) => [fresh, old].every((arm) => (r.get(arm)?.passed ?? 0) > 0));
+    const scope =
+      judgeIn(data) === undefined
+        ? ""
+        : objectiveRuleIn(data) === undefined
+          ? " Practice tests validity only."
+          : " Practice tests validity and code only.";
+    const reviews = audits
+      .filter((a) => a.event.data.after === session)
+      .map((a) => {
+        const review = a.event.data;
+        const reads = new Set(
+          (files.get(asString(review.reader) ?? "") ?? []).flatMap((call) =>
+            call.index > index && call.index < a.index ? [asString(asRecord(call.args)?.solve)] : [],
+          ),
+        );
+        const both = passing.filter((r) =>
+          [old, fresh].every(
+            (arm) => r.get(arm)?.solves.some((id) => passes.has(id) && reads.has(id)) === true,
+          ),
+        );
+        const status = isString(review.crash) ? "crashed" : review.cut === true ? "cut" : "recorded";
+        const count = asNumber(review.solves);
+        const inspected =
+          passing.length === 0
+            ? "no passing pair at cutoff"
+            : `file requests on both arms for ${String(both.length)}/${String(passing.length)} passing pairs at cutoff`;
+        return `  audit @${String(a.index)} ${status}, ${count === null ? "solve count unknown" : `${plural(count, "solve")} listed`}, ${inspected}`;
+      });
+    return [
+      `${session} reference ${old.slice(0, 8)}, candidate ${fresh.slice(0, 8)} before ${checkpoint ? "freeze" : "start"} @${String(cut)}: ${plural(candidate.length, "candidate task")}, ${String(paired.length)} paired, ${String(passing.length)} with passes on both arms. Reference paired with other revisions on ${plural(earlier.length, "task")}. ${outcome}.${scope}`,
+      ...(reviews.length > 0 ? reviews : ["  no practice audit recorded"]),
+    ];
+  });
+  return [
+    "Feedback by revision. Counts use distinct practice tasks on the named digests, including earlier uses of the same bytes in either role. Other revisions may overlap. Audit coverage refers only to these pre-comparison pairs. File requests alone cannot establish what the Auditor learnt.",
+    ...rows,
+    ...handoverRows(log),
+  ];
+}
+
+function handoverRows(log: Index): string[] {
+  const { events, traces } = log;
+  const freezes = eventsOf(events, "build.checkpoint");
+  const messages = events.flatMap(({ kind, data }, index) => {
+    if (kind === "build.call" && data.tool === "steer")
+      return [
+        `@${String(index)} Builder steering ${data.isError === true ? "refused" : data.isError === false ? "accepted" : "unknown"}`,
+      ];
+    const hint =
+      kind === "exam.call" &&
+      (data.tool === "send_message" || data.tool === "send_hint") &&
+      data.isError === false &&
+      data.unfinished !== true;
+    const audit = kind === "referee.practice" && isString(data.message) && data.message.trim() !== "";
+    if (!hint && !audit) return [];
+    const to = hint
+      ? "builder"
+      : data.to === "both" || data.to === "builder" || data.to === "examiner"
+        ? data.to
+        : "unknown";
+    const source = hint ? "Examiner" : "Practice Auditor";
+    const stamp = `@${String(index)} ${source} to ${to}`;
+    if (to === "examiner" || to === "unknown") return [stamp];
+    const freeze = freezes.find((c) => c.index > index)?.index;
+    const before = freeze ?? events.length;
+    const turns = traces.some(
+      (t) => t.seat === "build" && t.part === "turn" && t.index > index && t.index < before,
+    );
+    const attempts = log.solves.filter((s) => s.role === "practice" && s.index > index && s.index < before);
+    return [
+      `${stamp} before ${freeze === undefined ? "log end" : `freeze @${String(freeze)}`}: later Builder turn ${turns ? "yes" : "no"}, ${plural(attempts.length, "practice start")}`,
+    ];
+  });
+  return [
+    "Recorded sends and Builder steering. Event indices start at zero. Steering includes unrelated updates. Later activity establishes neither delivery nor use.",
+    ...(messages.length > 0 ? messages : ["none recorded"]),
+  ];
+}
+
 export function practiceRows(events: readonly LogEvent[], only: string | null = null): string[] {
   const log = indexOf(events);
   const starter = starterIn(events) ?? log.builds.map(({ parent }) => parent).find(Boolean) ?? null;
@@ -286,6 +429,7 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
     ...(outside === 0
       ? []
       : [`practice solves in no Builder session's window (practiceRan): ${String(outside)}`]),
+    ...(only === null ? feedbackRows(log) : []),
   ];
 }
 

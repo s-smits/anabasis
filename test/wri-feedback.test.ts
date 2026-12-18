@@ -1,0 +1,145 @@
+import { describe, expect, it } from "bun:test";
+import { conditionId, settingId } from "../src/kernel/condition.ts";
+import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
+import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { overview } from "../tools/wri/read.ts";
+import { practiceRows } from "../tools/wri/tasks.ts";
+import { conditionOf, roundSolves } from "./helpers/logged-round.ts";
+
+const old = "a".repeat(64);
+const fresh = "b".repeat(64);
+const other = "c".repeat(64);
+const session = "g-1";
+const reader = "practice-g-1-1";
+const secret = "PRIVATE-CONTENT";
+const event = (kind: EventKind, data: JsonObject): LogEvent => ({ at: "2026-12-18T00:00:00Z", kind, data });
+const start = {
+  session,
+  old,
+  fresh,
+  starter: old,
+  tasks: ["held"],
+  setting: settingId(conditionOf("held", old)),
+  judge: { weights: { code: 0, judge: 1 } },
+};
+const freeze = event("build.checkpoint", { session: "b-1", harness: fresh });
+
+function practice(solve: string, harness: string, task = "released", seconds = 7200) {
+  const under = conditionOf(task, harness, { wallSeconds: seconds });
+  const condition = conditionId(under);
+  return [
+    event("condition.recorded", { id: condition, condition: requireJsonValue(under) }),
+    event("solve.started", { solve, condition }),
+    event("solve.finished", { solve, ending: { outcome: "pass" } }),
+  ];
+}
+
+const file = (solve: string, isError = false) =>
+  event("referee.call", { reader, tool: "read_trace", args: { solve, file: secret }, isError, text: secret });
+
+describe("practice feedback in WRI", () => {
+  it("counts comparable passing tasks at freeze, separates prior revisions and never infers receipt", () => {
+    const later = practice("late", fresh, "second");
+    const events = [
+      event("build.started", { session: "b-1", parent: old }),
+      ...practice("ref", old),
+      ...practice("one", fresh),
+      ...practice("repeat", fresh),
+      ...practice("older", other, "second"),
+      ...practice("base", old, "second"),
+      ...practice("incompatible", fresh, "second", 60),
+      ...later.slice(0, 2),
+      freeze,
+      ...later.slice(2),
+      event("comparison.started", start),
+      file("ref"),
+      file("one", true),
+      event("referee.call", {
+        reader,
+        tool: "read_trace",
+        args: { solve: "one", file: secret, call: 1 },
+        isError: false,
+      }),
+      file("older"),
+      event("referee.practice", { reader, after: session, solves: 4, cut: true, crash: secret }),
+      file("one"),
+      file("one"),
+      event("referee.practice", { reader, after: session, solves: 4, to: "both", message: secret }),
+      event("exam.call", { session: "x-1", tool: "send_hint", isError: false, args: { message: secret } }),
+      event("build.call", { session: "b-1", tool: "steer", isError: true, text: secret }),
+      event("build.turn", { session: "b-1", turn: 1, text: secret }),
+      ...practice("retry", fresh),
+      event("exam.call", { session: "x-1", tool: "send_message", isError: true }),
+      event("exam.call", { session: "x-1", tool: "send_message", isError: false }),
+      freeze,
+      ...practice("after", fresh),
+    ];
+    const text = practiceRows(events).join("\n");
+    expect(text).toContain("1 candidate task, 1 paired, 1 with passes on both arms");
+    expect(text).toContain("other revisions on 1 task");
+    expect(text).toContain("No comparison report. Practice tests validity only.");
+    expect(text).toContain("crashed, 4 solves listed, file requests on both arms for 0/1");
+    expect(text).toContain("file requests on both arms for 1/1");
+    expect(text).toContain("Practice Auditor to both");
+    expect(text).toContain("Builder steering refused");
+    expect(text.match(/Examiner to builder/gu)).toHaveLength(2);
+    expect(text).toContain("later Builder turn yes, 1 practice start");
+    expect(text).toContain("later Builder turn no, 0 practice starts");
+    expect(text).not.toContain(secret);
+    expect(practiceRows(events, "b-1").join("\n")).not.toContain("Recorded sends");
+  });
+
+  it("includes further practice before a repeat comparison without a new freeze", () => {
+    const rows = practiceRows([
+      freeze,
+      event("comparison.started", start),
+      ...practice("ref", old),
+      ...practice("again", fresh),
+      event("comparison.started", { ...start, session: "g-2" }),
+    ]);
+    expect(rows.find((r) => r.startsWith("g-1 "))).toContain("0 paired");
+    expect(rows.find((r) => r.startsWith("g-2 "))).toContain("1 paired");
+  });
+
+  it("routes actual Judge decisions to lane 5, keeping ties and starter checks separate", () => {
+    const { events, terms } = roundSolves(session, [old, fresh], { held: "P P" });
+    const [reference = "", candidate = ""] = events
+      .filter((e) => e.kind === "solve.started")
+      .map((e) => e.data.solve);
+    for (const vote of [0, 1]) {
+      const input = [
+        event("task.proposed", { version: "held", taskId: "held" }),
+        event("task.gate", { version: "held", gate: 1, outcome: "passed" }),
+        event("comparison.started", start),
+        ...events,
+        event("referee.pair", {
+          comparison: session,
+          solve: candidate,
+          old: reference,
+          judge: vote,
+          holistic: vote,
+        }),
+        event("comparison.reported", {
+          ...start,
+          ...terms,
+          solves: 1,
+          reading: "no-step",
+          scored: { wins: vote, losses: 0, ties: 1 - vote },
+        }),
+        event("comparison.started", { ...start, session: "g-2", old: fresh, fresh: old }),
+      ];
+      const rows = practiceRows(input).join("\n");
+      expect(rows).toContain(`Judge decided ${String(vote)}/1 held-out tasks`);
+      expect(rows).toContain("g-2 starter check against reference");
+      const triggers = overview(input).triggers.filter((t) => t.name === "JUDGE DECIDED HELD-OUT TASKS");
+      expect(triggers.map((t) => t.lane)).toEqual(vote === 0 ? [] : [5]);
+      const retained = input.map((e) =>
+        e.kind === "comparison.reported"
+          ? event(e.kind, { ...e.data, frontier: { differences: [], of: [] } })
+          : e,
+      );
+      expect(overview(retained).triggers.some((t) => t.name === "JUDGE DECIDED HELD-OUT TASKS")).toBe(false);
+    }
+  });
+});

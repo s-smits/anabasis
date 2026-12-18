@@ -2086,6 +2086,10 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(formatGapCell({ scale: "unit", value: 0.001 })).toBe("+0.001");
     expect(formatGapCell({ scale: "unit", value: -0.0001 })).toBe("-<0.001");
     expect(formatGapCell({ scale: "unit", value: 0 })).toBe("0.00");
+    expect(formatGapCell({ scale: "ratio", value: null })).toBe(formatGapCell({ scale: null, value: null }));
+    expect(authorGapOf({ direction: "lower" }, 0, 2).value).toBeNull();
+    expect(authorGapOf({ direction: "lower" }, 0.5, 0).value).toBeNull();
+    expect(authorGapOf({ direction: "lower" }, 0.5, 0.25).value).toBe(0.5);
     const medianRatio = (direction: "lower" | "higher", old: number[], fresh: number[]) => {
       const pair = { ...uBetter, objective: { direction, old, fresh } };
       const best = new Map([[pair.task, 100]]);

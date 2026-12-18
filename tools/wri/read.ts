@@ -44,12 +44,12 @@ import {
   costTriggers,
   deadlineTriggers,
   hoursLine,
+  modelSignals,
   runTriggers,
   signalTriggers,
 } from "./signals.ts";
 import { gamingTriggers } from "./names.ts";
 import { promotionTriggers, testedOf } from "./promotion.ts";
-import { degradationLines } from "../runs/alerts.ts";
 import type { Receipt } from "../runs/receipt.ts";
 
 export interface Overview {
@@ -403,7 +403,6 @@ function solveTriggers(log: Index, steps: readonly CampaignStep[]): Trigger[] {
         ];
   });
   return [
-    ...deadlineTriggers(log),
     ...emit([
       [
         non.length > 0,
@@ -498,7 +497,7 @@ function reviewTriggers(log: Index): Trigger[] {
   ];
 }
 
-function rowsOf(log: Index, steps: readonly CampaignStep[]): Overview["rows"] {
+function rowsOf(log: Index, steps: readonly CampaignStep[], models: readonly string[]): Overview["rows"] {
   const { cut, open } = unendedSolves(log);
   const conditions = [...log.conditions.values()];
   const distinct = (pick: (c: Condition) => string) => String(new Set(conditions.map(pick)).size);
@@ -581,7 +580,7 @@ function rowsOf(log: Index, steps: readonly CampaignStep[]): Overview["rows"] {
         `${plural(conditions.length, "condition")}: ${tally(countBy(conditions, (c) => `${c.side} ${c.model}`))}`,
         `host code ${distinct((c) => c.host)}, sandbox ${distinct((c) => c.sandbox)}, verifier tools ${distinct((c) => c.verifierTools)}, harnesses ${distinct((c) => c.harness)}`,
         `${share(done.filter((s) => s.served.length === 0).length, done.length)} finished solves name no response model`,
-        ...degradationLines(log.events).slice(0, 1),
+        ...models,
       ],
     },
     {
@@ -617,6 +616,7 @@ function rowsOf(log: Index, steps: readonly CampaignStep[]): Overview["rows"] {
 export function overview(events: readonly LogEvent[], launches: readonly Receipt[] = []): Overview {
   const log = indexOf(events);
   const { steps } = campaignOf(events);
+  const models = modelSignals(log);
   const won = wonOf(log);
   const wins = won.flatMap(({ session, pairs, won: w }) =>
     emitIf(
@@ -626,12 +626,14 @@ export function overview(events: readonly LogEvent[], launches: readonly Receipt
     ),
   );
   return {
-    rows: rowsOf(log, steps),
+    rows: rowsOf(log, steps, models.summary),
     triggers: [
       ...instrumentTriggers(log),
       ...taskTriggers(log),
       ...harnessTriggers(log, won),
       ...comparisonTriggers(log),
+      ...deadlineTriggers(log),
+      ...models.triggers,
       ...solveTriggers(log, steps),
       ...wins,
       ...programTriggers(log),

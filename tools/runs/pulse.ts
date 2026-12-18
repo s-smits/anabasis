@@ -6,7 +6,7 @@ import { billedAll } from "#src/kernel/meter.ts";
 import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
 import { examinerSessions, type Solve, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
-import { degradations, unfinished } from "#src/kernel/trace.ts";
+import { modelService, unfinished } from "#src/kernel/trace.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
 import { sha256 } from "#src/meta/digest.ts";
@@ -274,7 +274,7 @@ function troubles(log: readonly LogEvent[], from: number): string[] {
   if (errors.length > 0) {
     lines.push(`⚠ ${plural(errors.length, "failed turn")}: ${[...new Set(errors)].map(short).join("; ")}`);
   }
-  const others = degradations(log, from);
+  const others = modelService(log, from).rows;
   if (others.length > 0) {
     const served = others.reduce((s, r) => s + r.turns, 0);
     lines.push(

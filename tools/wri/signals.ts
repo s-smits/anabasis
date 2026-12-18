@@ -8,12 +8,13 @@ import { costLine, roleOf, type Span, spansOf, spendOf, unionMs, waitsOf } from 
 import { AT_A_LIMIT, familyConcentration } from "#src/kernel/reports.ts";
 import { isUnderpoweredPool, MIN_POWERED_TASKS } from "#src/kernel/size.ts";
 import { deliverablesSummary } from "#src/kernel/solves.ts";
-import { degradations, isHighToolErrorRate, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
+import { isHighToolErrorRate, modelService, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
 import type { Call, Traced, Turn } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
+import { modelChange, modelSummary } from "../runs/alerts.ts";
 import type { Receipt } from "../runs/receipt.ts";
 import { firstComparisonDelay } from "../runs/view.ts";
 import { inheritedPracticeReleases } from "./climb.ts";
@@ -512,6 +513,53 @@ function limitTriggers(log: Index): Trigger[] {
   ];
 }
 
+export function modelSignals(log: Index) {
+  const service = modelService(log.events);
+  const summary = modelSummary(service);
+  const name = "SERVED ANOTHER MODEL";
+  const triggers = service.rows.filter((r) => r.seat !== "solve").map((r) => fired(name, modelChange(r)));
+  const bySolve = Map.groupBy(
+    service.rows.filter((r) => r.seat === "solve"),
+    (r) => r.id,
+  );
+  const scored = new Set<string>();
+  const total = bySolve.size;
+  for (const { session, pairs } of log.compared) {
+    const old = pairs().flatMap((p) => p.solves?.old ?? []);
+    const fresh = pairs().flatMap((p) => p.solves?.fresh ?? []);
+    const reference = old.filter((id) => bySolve.has(id)).length;
+    const ids = [...old, ...fresh];
+    const changed = ids.filter((id) => bySolve.has(id));
+    if (changed.length > 0) {
+      const models = changed.flatMap((id) => bySolve.get(id) ?? []);
+      triggers.push(
+        fired(
+          name,
+          `${session}: ${share(changed.length, ids.length)} scored solves (${String(reference)} reference, ${String(changed.length - reference)} candidate), ${tally(countBy(models, (r) => `${r.asked} → ${r.served}`))}`,
+        ),
+      );
+    }
+    for (const id of ids) {
+      scored.add(id);
+      bySolve.delete(id);
+    }
+  }
+  if (scored.size > 0) {
+    const covered = [...scored].filter((id) => service.solves.get(id) === true).length;
+    summary.push(
+      `${share(covered, scored.size)} scored solves with complete model records, ${String(total - bySolve.size)} with a recorded change`,
+    );
+  }
+  if (bySolve.size > 0)
+    triggers.push(
+      fired(
+        name,
+        `${plural(bySolve.size, "solve")} outside scored comparisons, ${tally(countBy([...bySolve.values()].flat(), (r) => `${r.asked} → ${r.served}`))}`,
+      ),
+    );
+  return { summary, triggers };
+}
+
 export function deadlineTriggers(log: Index): Trigger[] {
   const results = log.compared.map((each) => ({ ...each, scoring: tallied(each).filter(measured) }));
   const deadlineShares = results.flatMap(({ session, own, scoring }) => {
@@ -577,22 +625,6 @@ export function deadlineTriggers(log: Index): Trigger[] {
       `${session}: ${share(late, tasks.size)} tasks started their harnesses' solves out of turn`,
     );
   });
-  const degraded = degradations(log.events);
-  const servedBy = Map.groupBy(
-    degraded.filter((r) => r.seat === "solve"),
-    (r) => r.id,
-  );
-  const otherModel = results.flatMap(({ session, own, scoring }) => {
-    const other = scoring.filter((s) => servedBy.has(s.id));
-    const under = other.filter((s) => s.harness === own.old).length;
-    const models = other.flatMap((s) => (servedBy.get(s.id) ?? []).map((r) => r.served));
-    return emitIf(
-      other.length > 0,
-      "SERVED ANOTHER MODEL",
-      `${session}: ${share(other.length, scoring.length)} solves, ${String(under)} of them under the reference harness; ${tally(countBy(models, (m) => m))}`,
-    );
-  });
-  const degradedTurns = degraded.reduce((sum, r) => sum + r.turns, 0);
   const middles = loads.flatMap(({ halves }) => halves);
   const [calmest, busiest] = [Math.min(...middles), Math.max(...middles)];
   return [
@@ -600,13 +632,7 @@ export function deadlineTriggers(log: Index): Trigger[] {
     ...deadlineShares,
     ...loaded,
     ...outOfTurn,
-    ...otherModel,
     ...emit([
-      [
-        otherModel.length === 0 && degradedTurns > 0,
-        "SERVED ANOTHER MODEL",
-        `the campaign: ${plural(degradedTurns, "turn")} in ${String(new Set(degraded.map((r) => r.id)).size)} sessions and solves, none a comparison's scored solve; served by ${[...new Set(degraded.map((r) => r.served))].join(", ")}`,
-      ],
       [
         busiest >= LOAD_WORTH_A_LINE && busiest >= calmest * LOAD_MOVED,
         "LOAD MOVED",

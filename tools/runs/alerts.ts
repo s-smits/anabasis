@@ -1,6 +1,6 @@
 import { type Static, Type } from "typebox";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { type Degradation, degradations, TRACE_ROLES, tracesIn, unservedTurns } from "#src/kernel/trace.ts";
+import { type Degradation, modelService, TRACE_ROLES } from "#src/kernel/trace.ts";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -280,7 +280,7 @@ export function recordDegradations(brought: readonly string[], repo: string, now
     .filter((run) => isCampaign(run) && existsSync(run.path) && now - statSync(run.path).mtimeMs < RECENT_MS)
     .map((run) => run.path);
   return [...new Set([...brought, ...own])].flatMap((path) => {
-    const rows = degradations(logEvents(path));
+    const rows = modelService(logEvents(path)).rows;
     const text = recordOf(rows);
     const name = basename(dirname(path));
     const file = archiveOf(repo, "degradations", `${name}.tsv`);
@@ -294,22 +294,52 @@ export function recordDegradations(brought: readonly string[], repo: string, now
   });
 }
 
-export function degradationLines(events: readonly LogEvent[]): string[] {
-  const rows = degradations(events);
-  const unserved = unservedTurns(events);
-  const named = tracesIn(events).filter((each) => each.part === "turn" && each.model !== null);
-  const unservedBySeat = Object.entries(countBy(unserved, ({ seat }) => seat))
+export function modelSummary({
+  rows,
+  checked,
+  unserved,
+  unknown,
+}: ReturnType<typeof modelService>): string[] {
+  const total = rows.reduce((sum, row) => sum + row.turns, 0);
+  const known = [...checked.values()].reduce((sum, n) => sum + n, 0);
+  const unservedBySeat = Object.entries(countBy(unserved, (seat) => seat))
     .map(([seat, count]) => `${seat} ${String(count)}`)
     .join(", ");
-  const unservedLines =
+  const lines =
     unserved.length === 0
       ? []
       : [
-          `${String(unserved.length)} of ${String(named.length + unserved.length)} turns went unserved (${unservedBySeat})`,
+          `${String(unserved.length)} of ${String(known + unknown + unserved.length)} turns went unserved (${unservedBySeat})`,
         ];
-  const all = `all ${String(named.length)} turns naming a model were served as their seat asked`;
-  if (rows.length === 0) return [...unservedLines, all];
-  const total = rows.reduce((sum, row) => sum + row.turns, 0);
+  if (unknown > 0) lines.push(`No requested model recorded for ${plural(unknown, "turn")} naming a model`);
+  if (total === 0)
+    return known === 0
+      ? lines
+      : [...lines, `all ${String(known)} turns naming a model were served as their seat asked`];
+  return [
+    `${String(total)} of ${String(known)} turns naming a model were served by another than their seat asked for`,
+    ...lines,
+  ];
+}
+
+export function modelChange(row: Degradation): string {
+  const span = row.startTurn === null ? "" : ` from turn ${String(row.startTurn)}`;
+  const length =
+    row.longest === 0
+      ? `${plural(row.turns, "turn")}, incomplete numbering`
+      : row.longest === row.turns
+        ? `${plural(row.turns, row.turns === 1 ? "turn" : "consecutive turn")}${span}`
+        : `${plural(row.turns, "turn")}, longest stretch ${String(row.longest)}${span}`;
+  const tasks =
+    row.seat === "exam" ? `, ${plural(row.admitted, "admitted task")} proposed during these turns` : "";
+  return `${row.seat} ${row.id}: ${row.asked} → ${row.served}, ${length}${tasks}`;
+}
+
+export function degradationLines(events: readonly LogEvent[]): string[] {
+  const service = modelService(events);
+  const { rows, checked } = service;
+  const summary = modelSummary(service);
+  if (rows.length === 0) return summary;
   const comparisonOf = new Map(
     events.flatMap(({ kind, data }) =>
       kind === "solve.started" && isString(data.solve) && isString(data.comparison)
@@ -322,7 +352,7 @@ export function degradationLines(events: readonly LogEvent[]): string[] {
     return own.length === 0
       ? []
       : [
-          `  ${seat}: ${String(own.reduce((s, r) => s + r.turns, 0))} of ${String(named.filter((e) => e.seat === seat).length)} turns; ${whichDegraded(own)}`,
+          `  ${seat}: ${String(own.reduce((s, r) => s + r.turns, 0))} of ${String(checked.get(seat) ?? 0)} turns; ${whichDegraded(own)}`,
         ];
   });
   const solves = [...new Set(rows.flatMap((row) => (row.seat === "solve" ? [row.id] : [])))];
@@ -330,14 +360,10 @@ export function degradationLines(events: readonly LogEvent[]): string[] {
     countBy(solves, (solve) => comparisonOf.get(solve) ?? "no comparison or Examiner"),
   ).map(([under, count]) => `  solves under ${under}: ${String(count)} served another model`);
   return [
-    `${String(total)} of ${String(named.length)} turns naming a model were served by another than their seat asked for`,
-    ...unservedLines,
+    ...summary,
     ...seats,
     ...compared,
-    ...rows.map(
-      (row) =>
-        `  ${row.seat} ${row.id}: ${String(row.turns)} turns, ${row.served} for ${row.asked}, ${row.first} to ${row.last}`,
-    ),
+    ...rows.map((row) => `  ${modelChange(row)}, ${row.first} to ${row.last}`),
   ];
 }
 

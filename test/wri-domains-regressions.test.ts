@@ -15,6 +15,8 @@ import { placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
 import { JOBBENCH_CANONICAL_MAX } from "../tools/runs/bench-store.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { degradationLines } from "../tools/runs/alerts.ts";
+import { overview } from "../tools/wri/read.ts";
+import { wriCampaign } from "./helpers/wri-campaign.ts";
 import { callRows } from "../tools/wri/climb.ts";
 import {
   DEFAULT_MIN_PROMO,
@@ -889,6 +891,95 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
     expect(lines[1]).toBe("2 of 5 turns went unserved (referee 2)");
     expect(lines.join("\n")).toContain("referee: 1 of 2 turns; gpt-5-mini for openai-codex/gpt-6.1-sol");
     expect(lines.join("\n")).not.toContain("round-override");
+  });
+
+  it("separates changes of author and scored Solver, including interleaved Opus and Sonnet turns", () => {
+    const session = "x-1";
+    const opus = "claude-opus-5-5";
+    const sonnet = "claude-sonnet-5-5";
+    const turn = (n: number, responseModel: string | null): LogEvent => ({
+      at: AT,
+      kind: "exam.turn",
+      data: { session, turn: n, responseModel },
+    });
+    const log: LogEvent[] = wriCampaign(() => "private").map(({ kind, data, at }) => {
+      if (kind === "exam.started") return { at, kind, data: { ...data, model: `claude/${opus}` } };
+      if (kind === "exam.turn") return turn(228, "claude-opus-4-8");
+      if (kind === "solve.started") return { at, kind, data: { ...data, model: `claude/${sonnet}` } };
+      if (kind === "solve.turn")
+        return { at, kind, data: { ...data, responseModel: data.solve === "s8" ? "claude-opus-5" : sonnet } };
+      return { kind, data, at };
+    });
+    const end = log.findIndex((e) => e.kind === "exam.finished");
+    log.splice(
+      end,
+      0,
+      { at: AT, kind: "draft.turn", data: { session: "d-1", turn: 1, responseModel: sonnet } },
+      turn(229, "claude-opus-4-8"),
+      turn(230, `${opus}-20261218`),
+      turn(231, "claude-opus-4-8"),
+      turn(232, null),
+      turn(233, sonnet),
+      turn(235, sonnet),
+    );
+    const extra = log
+      .filter(({ data }) => data.solve === "s9")
+      .map(({ kind, data, at }) => ({
+        at,
+        kind,
+        data: { ...data, solve: "extra", responseModel: opus },
+      }));
+    log.splice(
+      log.findIndex((e) => e.kind === "comparison.reported"),
+      0,
+      ...extra,
+    );
+    const { rows, triggers } = overview(log);
+    expect(rows.flatMap((r) => r.lines)).toContain(
+      "10 of 10 scored solves with complete model records, 1 with a recorded change",
+    );
+    const changes = triggers.filter((t) => t.name === "SERVED ANOTHER MODEL").map((t) => t.detail);
+    expect(changes).toContain(
+      "exam x-1: claude/claude-opus-5-5 → claude-opus-4-8, 3 turns, longest stretch 2 from turn 228, 5 admitted tasks proposed during these turns",
+    );
+    expect(changes).toContain(
+      "exam x-1: claude/claude-opus-5-5 → claude-sonnet-5-5, 2 turns, longest stretch 1 from turn 233, 0 admitted tasks proposed during these turns",
+    );
+    expect(changes.join("\n")).toContain("claude/claude-sonnet-5-5 → claude-opus-5");
+    expect(changes.join("\n")).toContain("1 of 4 scored solves (1 reference, 0 candidate)");
+    expect(changes.join("\n")).toContain("1 solve outside scored comparisons");
+    expect(changes.join("\n")).not.toContain("private");
+    expect(degradationLines(log).join("\n")).not.toContain("20261218");
+  });
+
+  it("uses the requested model at each start and the reviewer named by both swapped votes", () => {
+    const session = "x-1";
+    const model = "claude/claude-opus-5";
+    const responseModel = "claude-sonnet-5-5";
+    const readers = ["r:ab", "r:ba"];
+    const log: LogEvent[] = [
+      { at: AT, kind: "campaign.opened", data: { seats: { reviewer: { model } } } },
+      { at: AT, kind: "exam.started", data: { session, model } },
+      { at: AT, kind: "exam.turn", data: { session, turn: 1, responseModel } },
+      { at: AT, kind: "exam.turn", data: { session, turn: 2, responseModel, stopReason: "error" } },
+      { at: AT, kind: "exam.turn", data: { session, turn: 3, responseModel } },
+      { at: AT, kind: "task.proposed", data: { session, version: "v" } },
+      { at: AT, kind: "task.gate", data: { version: "v", gate: 1, outcome: "failed" } },
+      { at: AT, kind: "exam.started", data: { session, model: responseModel } },
+      { at: AT, kind: "exam.turn", data: { session, turn: 4, responseModel } },
+      ...readers.map(
+        (reader): LogEvent => ({ at: AT, kind: "referee.turn", data: { reader, responseModel } }),
+      ),
+      { at: AT, kind: "referee.pair", data: { reader: "r", readers, model: responseModel } },
+    ];
+    const lines = degradationLines(log);
+    expect(lines[0]).toContain("2 of 5 turns");
+    expect(lines.join("\n")).toContain("2 turns, longest stretch 1 from turn 1, 0 admitted tasks");
+    expect(lines.join("\n")).not.toContain("referee");
+    const old = overview(wriCampaign(() => "x"));
+    expect(old.rows.flatMap((r) => r.lines)).toContain(
+      "0 of 10 scored solves with complete model records, 0 with a recorded change",
+    );
   });
 
   it("attributes shell calls to the same domain tool as direct calls", () => {

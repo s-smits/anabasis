@@ -115,10 +115,17 @@ function expectContinued({ before, after }: Awaited<ReturnType<typeof killedAt>>
   expect(after.slice(0, before.length)).toEqual(before);
   const later = after.slice(before.length);
   for (const { of, session } of cutSessions(before)) {
+    if (of === "build") {
+      expect(after.filter(({ kind }) => kind === "build.started")).toHaveLength(1);
+      expect(later.some(({ kind, data }) => kind === "build.finished" && data.ended === "killed")).toBe(
+        false,
+      );
+      continue;
+    }
     const ends = later.filter(({ kind, data }) => kind === `${of}.finished` && data.session === session);
     expect(ends.map(({ data }) => data.ended)).toEqual(["killed"]);
   }
-  expect(cutSessions(after)).toEqual([]);
+  expect(cutSessions(after).filter(({ of }) => of !== "build")).toEqual([]);
   expect(openSolves(after)).toEqual(openSolves(before));
   const sets = taskSets(after);
   expect(admissionsOf(after).size).toBeGreaterThanOrEqual(PACK_TASKS.length);
@@ -163,12 +170,24 @@ describe.concurrent("a campaign killed and run again", () => {
     expect([sets.held.length, sets.released.length]).toEqual([PACK_TASKS.length - 2, 2]);
   });
 
-  it("starts a new Builder conversation after one a kill cut, and compares and promotes what it leaves", async () => {
+  it("resumes the original Builder after a kill at its opening", async () => {
     const cut = await killedAt({ kind: "build.started", count: 1 }, 3, false);
     expectContinued(cut);
     expect(cutSessions(cut.before).map(({ session }) => session)).toEqual(["b-1"]);
-    expect(readings(cut.after)).toEqual(["g-1 step"]);
+    expect(readings(cut.after).slice(0, 1)).toEqual(["g-1 step"]);
     expect(cut.after.filter(({ kind }) => kind === "harness.promoted")).toHaveLength(1);
+  });
+
+  it("recovers a tool call and the working file after SIGKILL without repeating the edit", async () => {
+    const cut = await killedAt({ kind: "build.call", count: 1 }, 9, false);
+    expectContinued(cut);
+    const calls = cut.after.filter(({ kind, data }) => kind === "build.call" && data.tool === "bash");
+    expect(calls).toHaveLength(2);
+    expect(word(calls[1]?.data.text).match(/A rehearsal added this line\./gu)).toHaveLength(1);
+    const before = cut.before.filter(({ kind }) => kind === "build.turn").length;
+    expect(calls[1]?.data.turn).toBe(before + 1);
+    const turns = cut.after.filter(({ kind }) => kind === "build.turn");
+    expect(turns.map(({ data }) => data.turn)).toEqual(turns.map((_, i) => i + 1));
   });
 
   it("goes on with a comparison a kill cut with solves in flight, under its id and its terms", async () => {

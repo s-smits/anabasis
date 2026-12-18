@@ -38,13 +38,6 @@ const VIEW_OPTIONS = {
 } as const;
 type ViewFlags = { readonly [Flag in keyof typeof VIEW_OPTIONS]?: string | undefined };
 const SKIP_CLOSED: ReadonlySet<EventKind> = new Set(["solve.call", "referee.call"]);
-const STANDINGS = [
-  ["open", "open"],
-  ["passed-once", "passed once"],
-  ["repaired", "repaired"],
-  ["failing-again", "failing again"],
-] as const;
-
 const row = (id: string, body: string) => `  ${id.padEnd(11)} ${body}`;
 
 function stateOf(step: Exclude<CampaignStep, { readonly step: "comparison" }>, now: number): string {
@@ -105,10 +98,6 @@ export function viewLines(name: string, campaign: Campaign, now: number, called:
     supply.faults === null
       ? "checker not yet audited"
       : `checker audited, ${plural(supply.faults, "fault")}, ${supply.frozen ? "frozen" : "not frozen"}`;
-  const standing = STANDINGS.flatMap(([state, label]) => {
-    const found = fails.filter((fail) => fail.standing === state).length;
-    return found === 0 ? [] : [`${String(found)} ${label}`];
-  });
   return [
     name,
     row(
@@ -116,9 +105,9 @@ export function viewLines(name: string, campaign: Campaign, now: number, called:
       `${String(supply.held)} held-out · ${String(supply.released)} practice · ${checker} · reference: ${campaign.reference === null ? "Starter Pack" : called(campaign.reference)}`,
     ),
     ...campaign.steps.map((step) => stepLine(step, now, called)),
-    ...(fails.length === 0
-      ? []
-      : [row("practice", `${plural(fails.length, "failed practice solve")}: ${standing.join(", ")}`)]),
+    ...fails.map((fail) =>
+      row("practice", `${fail.solve} · ${called(fail.harness)} · ${fail.kind ?? "failed"}`),
+    ),
   ];
 }
 

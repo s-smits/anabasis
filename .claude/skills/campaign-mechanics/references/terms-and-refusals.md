@@ -22,5 +22,5 @@ Inspects reference solves only, so candidate wins never influence practice selec
 - `--target`/`--solves`: `SIZE` (`src/kernel/size.ts`); `TIE_TOLERANCE` is shared across tally, admission, frontier and `headroomStatus`; `--defects` applies to manual comparisons only.
 - `--reserve`: sits above observed single-solve bills (gates launch; never interrupts running solves; inspect with `runs view` before changing).
 - Selectors default to `--parent latest`, `--reference promoted`.
-- Builder gets 24 `--practice-solves` (trimmed by remaining budget via `practiceLeft`, `src/builder/tools.ts`). Examiner gets 240 min, 200 turns, 36 proposals (`tools/eval/examine.ts`).
-- Examiner ends on meeting `tasksToAskFor` (`src/campaign/scheduler.ts`: capped at `EXAMINE_BATCH` in `src/kernel/size.ts`), calling `finish`, or hitting proposal cap. The first two endings suspend the session for the next wake.
+- Campaign practice draws on the remaining budget. Standalone Builder sessions default to 24 `--practice-solves`, subject to their own cap (`practiceLeft`, `src/builder/tools.ts`).
+- The Examiner chooses when to call `finish` within 240 minutes, 200 turns and 36 proposals per request (`tools/eval/examine.ts`). After promotion the host can request further work until the fresh pool reaches the powered floor or patience runs out.

@@ -5,7 +5,7 @@ Synthesis prompt template rendered by `wri.ts synthesis --out <dir>` into <dir>/
 
 You are the sole synthesis session under `{out}`. Merge the independent lane reports into `{synthesis}` (write no other files and edit no code).
 
-## Shared instructions
+## Brief given to the lanes
 
 {sharedInstructions}
 
@@ -31,23 +31,51 @@ Read every `ok` report including `## Checked`. List `omitted`, `missing`, or `in
 {evalRegressions}
 ```
 
+## Agent self-debriefs (friction leads: verify against logs)
+
+Read every `completed` self-debrief file listed below and cross-check its claims against the log and the source at the recorded commit before carrying any lead forward; never quote protected task, answer, hidden, or trace text.
+
+{debriefs}
+
 ## Standing findings register
 
 {register}
 
-## Required sections, in order
+## Write the synthesis
 
-0. **Version-over-version progress:** state whether the run improved, stayed flat, regressed, or stays unproven vs direct/near releases (`gap < 2`) on matched active hours, `written-after` confirmation, A/A honesty, repriced `$/promo`, and external transfer (`outside-reads.md`).
-0b. **Eval triage (symmetric gain & lag):** join external wins (`built > baseline`) and losses (`built < baseline`, skipping ties) to internal lanes, naming **protect** components, failure causes, and one counterfactual bound (or the owed `runs bench` command).
-1. **Reading validity:** one row per `comparison.reported` rating (a) exam/audit/verdicts, (b) task bracketing, (c) wall & arm parity, (d) statistical power & `written-after` transfer as `holds` / `does not hold` / `undeterminable`, plus overall belief classification.
-2. **Binding constraint & next move:** single highest-leverage blocker to confirmed promotions per $100 with one falsifiable count prediction.
-3. **Merged findings table:** `finding | lanes | standing | campaigns | owner | evidence | outcome` (`patch` | `decision` | `prediction` | `drop`; `patch` requires recounting `Reverses if:` from logs).
-4. **Conflicts resolved:** settle lane disagreements from logs or state the distinguishing observation.
-5. **Build plan:** start with **Protected components (do not oversteer)**, carry forward Lane 5's Built Harness toolset utilisation (`ok/shipped`, `error-only`/`unobserved` tools, practice-vs-held-out retention, hooks, docs) and pre-inspection capability census (`k/m` full + partial + trace-backed missed generalizable automatisms, or `unmeasured`), then disjoint file clusters for `patch` rows (`pack/` stays `decision`).
-6. **Operator decisions & predictions:** items requiring operator authority plus falsifiable predictions tied to each `patch`.
-7. **Operator questions:** `Scorecard:` tally + table `id | status | answer | lanes | evidence` for `Q1`–`Q8`.
-8. **Appendix: log examples:** `finding | lane | problem | log line | potential solution` (at most 3 verified rows per finding; no protected quotes).
+Open with the strongest conclusion the evidence supports. Explain why it matters for the next campaign. Write in plain language. State what you tested, what you found and which alternative explanation survived. Give the relevant counts alongside each claim.
 
-## Hard rules
+Use the following headings verbatim. The investigation index reads the first sentence of section 2 and the outcome column of section 3.
 
-Never quote protected content (tasks, answers, hidden values, check messages, prompts, traces, Auditor prose); separate observation from cause; recount every carried ratio; write only `{synthesis}`. Reply with the path and one summary line per finding row.
+## 0. Progress and transfer
+
+At matched active hours and conditions, how many distinct candidates reached comparison, promotion, a subsequent starter read and confirmation on work written afterwards? Separate inherited gains. Give spend and observed external gains, losses and ties for matched arms. Distinguish an owed test from an observed loss.
+
+## 1. What decided each round
+
+Use one row per reported comparison. Join the reference and candidate digests, task origin, practice evidence available at freeze, exclusions, validity, code and Judge differences, the registered test, A/A and the outcome. State which evidence is trustworthy and why. Give unfinished requests and early stops their own account. They cannot count as failed comparisons.
+
+## 2. Binding constraint
+
+Name the best-supported constraint in one sentence, or explain why it remains unknown. Follow one consequential decision across the lanes, from public requirement through scoring and task design to Solver behaviour, feedback, revision and fresh evaluation. Compare with a case where the proposed cause was absent or the outcome differed.
+
+When judgement mattered, explain how the Builder could have learnt the same distinction from released work. Locate the first missing link between comparable passing outputs, diagnosis, receipt, a change and independent confirmation. Give the strongest contrary example. Separate a better decision from faster preparation. Before recommending another review or model call, say what evidence the existing traces and Auditor could not provide.
+
+Distinguish an improvement the Builder never made, one the comparison could not detect and an apparent win that failed to transfer. If the evidence cannot distinguish them, give the smallest observation that would. Estimate the number of affected opportunities and the time or spend at stake. Avoid counting concurrent work twice or turning hypothetical wins into promotions.
+
+## 3. Merged findings
+
+| finding | lanes | standing | campaigns | owner | evidence | outcome |
+| --- | --- | --- | --- | --- | --- | --- |
+
+Merge repeated accounts of the same event. Use the lanes' examples to verify the decisive selector and strongest contrary evidence for each `patch`, `decision`, `prediction` or `drop`. Resolve conflicts from primary evidence or retain the uncertainty. Recount each proposed repair's reversal condition.
+
+## 4. Next move
+
+Say what should be preserved. Prefer the smallest change at the responsible owner, including a deletion or no change. Give a prediction with a denominator, a reason to reverse it and a check for harm elsewhere. Reserve changes to authored packs and live decisions for the operator.
+
+## 5. Operator questions
+
+Include the `Scorecard:` tally and `id | status | answer | lanes | evidence` for Q1–Q8. Distinguish a negative result from an unmeasured one.
+
+Never quote protected material or pass findings to campaign seats. Write only `{synthesis}`. Reply with its path and one summary line per finding.

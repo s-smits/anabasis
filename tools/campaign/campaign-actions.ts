@@ -1,17 +1,23 @@
+import { auditPractice, practiceAdvice } from "#src/audit/practice.ts";
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
 import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
-import { exactPracticeSummary, harnessNow, seedSavedHarnesses, snapshot } from "#src/builder/store.ts";
-import { type Bench, endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
+import {
+  comparisonProgramUsage,
+  exactPracticeSummary,
+  seedSavedHarnesses,
+  snapshot,
+} from "#src/builder/store.ts";
+import { type Bench, endingWith, PRACTICE_FAULT, practiceFeedback, traceTool } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
-import { CRASHES_IN_A_ROW, nextAction, practiceDue, supplyRun } from "#src/campaign/scheduler.ts";
+import { CRASHES_IN_A_ROW, nextAction, practiceDue } from "#src/campaign/scheduler.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
-import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
+import { draftOf } from "#src/examiner/draft.ts";
 import { conversing, examine, type Examined } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
@@ -26,11 +32,11 @@ import { asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
-import { publicView } from "#src/solver/prompt.ts";
 import { waitOut } from "#src/solver/run.ts";
+import { sendMessage } from "#src/tools/message.ts";
 import { text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
-import { type AskedSetting, PROMOTED, recordedSetting, resolveCheckpoint, settingAsked } from "./campaign.ts";
+import { type AskedSetting, PROMOTED, resolveCheckpoint } from "./campaign.ts";
 import {
   awaitsOperator,
   checkAblationPause,
@@ -38,7 +44,6 @@ import {
   comparisonOf,
   examinerRun,
   headroomStatus,
-  idleOf,
   LED,
   moved,
   MOVED,
@@ -49,14 +54,13 @@ import {
   readAgainst,
   revertMade,
   selectComparison,
+  shortOfTasks,
   turnOf,
   waitCrashed,
   waitPaused,
 } from "./campaign-terms.ts";
 import type { Seats, Turn, Values } from "./campaign-terms.ts";
-import { type Campaign, runCheckpoint, type Seated, solved } from "./round.ts";
-
-type Compare = Extract<ScheduledAction, { move: "compare" }>;
+import { type Campaign, packaged, releasedPractice, runCheckpoint, type Seated, solved } from "./round.ts";
 
 export interface CampaignContext {
   readonly log: string;
@@ -65,15 +69,15 @@ export interface CampaignContext {
   readonly seats: Seats;
   readonly held: Seated;
   campaign: Campaign;
-  readonly setting?: AskedSetting | undefined;
+  readonly setting: AskedSetting;
   readonly paid: "paid" | "scripted";
   readonly maxMoves: number;
   used: number;
   readonly began: number;
   failed: { readonly move: string; readonly why: string } | null;
-  examining?: { readonly session: string; readonly done: Promise<void> } | null;
-  awaitingExam?: number;
+  examining?: { readonly session: string; readonly done: Promise<void>; awaited?: boolean } | null;
   releasing?: Promise<void>;
+  reviewing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
 }
 
@@ -95,18 +99,17 @@ const EXAMINED_LABELS = new Map(
 const hasExaminerSeat = (context: CampaignContext): boolean =>
   context.seats.seated === solved || context.seats.examine !== undefined;
 
-const settingFor = (context: CampaignContext, events: readonly LogEvent[]): AskedSetting =>
-  context.setting ?? settingAsked(context.values, recordedSetting(events));
-
 const activeExam = (context: CampaignContext) => context.examining ?? null;
 
-async function awaitExam(context: CampaignContext, bench: Bench, writing: { readonly done: Promise<void> }) {
-  context.awaitingExam = (context.awaitingExam ?? 0) + 1;
-  try {
-    await bench.within(() => writing.done);
-  } finally {
-    context.awaitingExam = Math.max(0, (context.awaitingExam ?? 1) - 1);
-  }
+const spent = (context: CampaignContext, bench: Bench | undefined): boolean =>
+  context.failed !== null || bench?.halt.signal.aborted === true || context.used >= context.maxMoves;
+
+async function examEnded(context: CampaignContext, bench: Bench): Promise<void> {
+  const { examining } = context;
+  if (examining === null || examining === undefined) return;
+  examining.awaited = true;
+  context.seats.onExamWait?.();
+  await bench.within(() => examining.done);
 }
 
 function actionTurn(context: CampaignContext) {
@@ -123,12 +126,7 @@ function halted(context: CampaignContext, bench: Bench) {
   const reading = actionTurn(context);
   const { decided } = reading;
   const waits = decided.move === "promote" && context.opening.attended;
-  if (
-    (context.used >= context.maxMoves && (context.examining === null || context.examining === undefined)) ||
-    decided.move === "end" ||
-    decided.code === "bound" ||
-    waits
-  ) {
+  if ((context.used >= context.maxMoves && activeExam(context) === null) || decided.move === "end" || waits) {
     bench.halt.abort();
   }
   return reading;
@@ -139,17 +137,68 @@ const statusOf = (context: CampaignContext, bench: Bench, omitBudget = false): s
 
 async function refreshCampaign(context: CampaignContext, bench: Bench): Promise<void> {
   const { campaign } = context;
-  const packages = campaign.packages();
   const events = read(campaign.log, TRACE_KINDS);
-  bench.tasks = taskSets(events).released.flatMap((version) => {
-    const task = packages.get(version);
-    return task === undefined ? [] : [{ version, task: publicView(task) }];
-  });
-  layPractice(bench.home, bench.tasks);
+  const tasks = releasedPractice(events, packaged(campaign));
+  layPractice({ home: bench.home, sharedDir: bench.sharedDir, tasks }, bench.tasks);
+  bench.tasks = tasks;
   const { dir } = await resolveCheckpoint(campaign, "--reference", PROMOTED);
   bench.reference = { dir, harness: await openHarness(dir) };
   seedSavedHarnesses(bench.home, bench.request.states, events, bench.parent);
-  writeOpening(bench.home, [openingFor(bench), statusOf(context, bench)].filter(Boolean).join("\n\n"));
+  writeOpening(bench.home, [await openingFor(bench), statusOf(context, bench)].filter(Boolean).join("\n\n"));
+}
+
+function launchBackgroundExamPass(
+  context: CampaignContext,
+  bench: Bench,
+  passTurn: Turn,
+  passDecided: ScheduledAction,
+) {
+  const session = nextId(passTurn.events, "x");
+  const run = examinerRun(passTurn, session, "write");
+  const named = passDecided.move === "examine";
+  context.used += 1;
+  moved(
+    context.log,
+    { move: "examine", code: named ? passDecided.code : LED, why: named ? passDecided.why : CHOSE },
+    {
+      session,
+      ...keyIfDefined(
+        "answers",
+        named && passDecided.answers !== undefined ? [...passDecided.answers] : undefined,
+      ),
+    },
+  );
+  const { promise: onRecord, resolve } = Promise.withResolvers<void>();
+  context.examiner ??= conversing(context.seats.examine ?? examine);
+  const { examiner } = context;
+  const kill =
+    bench.request.kill === undefined
+      ? bench.halt.signal
+      : AbortSignal.any([bench.halt.signal, bench.request.kill]);
+  const work = runExamine({
+    campaign: context.campaign,
+    setting: context.setting,
+    id: session,
+    examiner: run.examiner,
+    tasks: run.tasks,
+    requireWitness: context.seats.examine === undefined,
+    session: (request, wall) =>
+      examiner.session(
+        {
+          ...request,
+          opened: resolve,
+          messaging: sendMessage({
+            recipients: ["builder"],
+            description:
+              "Send the Harness Builder a one-way hint when you see a recurring problem a reusable tool or method could solve. Explain the risk and how to recognise it on unfamiliar inputs. Keep task details, answers, scores, private checks and judging criteria out. The Builder cannot reply.",
+            deliver: (_, message) => bench.steer(`Examiner hint (optional):\n${message}`),
+          }),
+        },
+        wall === undefined ? undefined : { ...wall, sharedDir: bench.sharedDir },
+      ),
+    kill,
+  }).then(() => refreshCampaign(context, bench));
+  return { session, run, work, onRecord, held: new Set(taskSets(passTurn.events).held) };
 }
 
 async function startBackgroundExaminer(
@@ -157,63 +206,19 @@ async function startBackgroundExaminer(
   bench: Bench,
   signal: AbortSignal | undefined,
 ): Promise<string | null> {
-  if (
-    !hasExaminerSeat(context) ||
-    (context.examining !== null && context.examining !== undefined) ||
-    context.failed !== null ||
-    bench.halt.signal.aborted ||
-    signal?.aborted === true ||
-    context.used >= context.maxMoves
-  ) {
-    return null;
-  }
+  if (!hasExaminerSeat(context) || activeExam(context) !== null || spent(context, bench)) return null;
+  if (signal?.aborted === true) return null;
   const { turn, decided } = actionTurn(context);
   if (decided.move === "end" || boundedPause(turn.events, context.began)) return null;
-  if (needsStarterCheck(turn.events) && decided.move === "compare" && decided.fresh === "starter") {
+  if (needsStarterCheck(turn.events) && decided.move === "compare" && decided.fresh === "starter")
     return null;
-  }
 
-  const launchPass = (passTurn: Turn, passDecided: ScheduledAction) => {
-    const session = nextId(passTurn.events, "x");
-    const run = examinerRun(passTurn, session, "write");
-    const named = passDecided.move === "examine";
-    context.used += 1;
-    moved(
-      context.log,
-      { move: "examine", code: named ? passDecided.code : LED, why: named ? passDecided.why : CHOSE },
-      {
-        session,
-        ...keyIfDefined(
-          "answers",
-          named && passDecided.answers !== undefined ? [...passDecided.answers] : undefined,
-        ),
-      },
-    );
-    const { promise: onRecord, resolve } = Promise.withResolvers<void>();
-    const examiner = context.examiner ?? conversing(context.seats.examine ?? examine);
-    context.examiner = examiner;
-    const work = runExamine({
-      campaign: context.campaign,
-      setting: settingFor(context, passTurn.events),
-      id: session,
-      examiner: run.examiner,
-      tasks: run.tasks,
-      session: (request, wall) => examiner.session({ ...request, opened: resolve }, wall),
-      kill: AbortSignal.any([
-        bench.halt.signal,
-        ...(bench.request.kill === undefined ? [] : [bench.request.kill]),
-      ]),
-    }).then(() => refreshCampaign(context, bench));
-    return { session, run, work, onRecord };
-  };
-
-  let heldBefore = new Set(taskSets(turn.events).held);
   const beforeCount = read(context.log).length;
-  const first = launchPass(turn, decided);
+  let pass = launchBackgroundExamPass(context, bench, turn, decided);
   try {
-    await Promise.race([first.work, first.onRecord]);
+    await Promise.race([pass.work, pass.onRecord]);
   } catch (error) {
-    if (await waitOut(context.log, error, context.seats.host?.sleep)) {
+    if (await waitOut(context.log, error, context.seats.host?.sleep, new Date(), { exam: pass.session })) {
       return "The provider's limit ended Examiner, and the host waited it out.";
     }
     if (read(context.log).length <= beforeCount + 1) {
@@ -225,47 +230,49 @@ async function startBackgroundExaminer(
   }
   const done = (async () => {
     try {
-      await first.work;
-      let lastSession = first.session;
       for (;;) {
+        await pass.work;
         halted(context, bench);
         await waitCrashed(context.log, context.seats.host);
-        if (context.failed !== null || bench.halt.signal.aborted || context.used >= context.maxMoves) break;
+        if (spent(context, bench)) break;
         const current = actionTurn(context);
-        const nowHeld = taskSets(current.turn.events).held;
-        const previousHeld = heldBefore;
-        const added = nowHeld.some((version) => !previousHeld.has(version));
+        const { events } = current.turn;
+        const { held } = pass;
         if (
-          !added ||
-          boundedPause(current.turn.events, context.began) ||
-          !needsStarterCheck(current.turn.events) ||
-          current.decided.move !== "examine"
-        ) {
+          current.decided.move !== "examine" ||
+          !needsStarterCheck(events) ||
+          boundedPause(events, context.began) ||
+          taskSets(events).held.every((version) => held.has(version))
+        )
           break;
-        }
-        heldBefore = new Set(nowHeld);
-        const next = launchPass(current.turn, current.decided);
-        lastSession = next.session;
-        await next.work;
+        pass = launchBackgroundExamPass(context, bench, current.turn, current.decided);
       }
       await releasePendingPractice(
         context,
-        `Examiner session ${lastSession} beside the conversation ended`,
+        `Examiner session ${pass.session} beside the conversation ended`,
         bench,
       );
     } catch (error) {
-      if (await waitOut(context.log, error, context.seats.host?.sleep)) return;
+      if (await waitOut(context.log, error, context.seats.host?.sleep, new Date(), { exam: pass.session })) {
+        return;
+      }
       context.failed = { move: "examine", why: errorMessage(error) };
       bench.halt.abort();
     } finally {
+      const awaited = context.examining?.awaited === true;
       context.examining = null;
-      if ((context.awaitingExam ?? 0) === 0 && context.failed === null && !bench.halt.signal.aborted) {
+      if (!awaited && context.failed === null && !bench.halt.signal.aborted) {
         await bench.steer(`Background Examiner finished:\n${statusOf(context, bench)}`);
       }
     }
   })();
-  context.examining = { session: first.session, done };
-  return `Examiner session ${first.session} is writing tasks beside this conversation${first.run.tasks === undefined ? "" : `, stopping once it holds ${plural(first.run.tasks, "task")}`}.`;
+  context.examining = {
+    get session() {
+      return pass.session;
+    },
+    done,
+  };
+  return `Examiner session ${pass.session} is writing tasks beside this conversation.`;
 }
 
 export function releasePendingPractice(
@@ -282,14 +289,9 @@ export function releasePendingPractice(
 }
 
 async function releaseOnce(context: CampaignContext, cause: string, bench?: Bench): Promise<boolean> {
-  if (context.failed !== null || bench?.halt.signal.aborted === true || context.used >= context.maxMoves) {
-    return false;
-  }
+  if (spent(context, bench)) return false;
   const { turn, decided } = actionTurn(context);
   if (decided.move === "promote" || decided.move === "revert" || decided.move === "end") return false;
-  const comparing = (events: readonly LogEvent[]) =>
-    comparisonsOf(events).some(({ reported }) => reported === null);
-  if (comparing(turn.events)) return false;
   const before = taskSets(turn.events).released.length;
   const selected = practiceDue(
     turn.events,
@@ -299,7 +301,7 @@ async function releaseOnce(context: CampaignContext, cause: string, bench?: Benc
     `${publicContractHash(context.campaign.contract)}:practice`,
   );
   if (selected === null) return false;
-  if ((await prepared(context, selected.to, comparing, selected.picked)) !== 0) {
+  if ((await prepared(context, selected.to, selected.picked)) !== 0) {
     throw new Error("the practice release was refused");
   }
   if (bench !== undefined) await refreshCampaign(context, bench);
@@ -318,14 +320,12 @@ async function comparedOf(
   bench: Bench,
   { events, plan }: Turn,
   decided: ScheduledAction,
-): Promise<
-  | { readonly move: Compare; readonly froze?: string; readonly note: string }
-  | { readonly refused: string; readonly needsTasks?: true }
-> {
+  signal?: AbortSignal,
+): Promise<ReturnType<typeof selectComparison>> {
   if (decided.move === "compare" && decided.id !== undefined) return { move: decided, note: "" };
   let working: string;
   try {
-    working = (await snapshot(bench)).harness.digest;
+    working = (await snapshot(bench, signal)).harness.digest;
   } catch (error) {
     return { refused: `harness/ cannot be compared: ${errorMessage(error)}` };
   }
@@ -338,7 +338,7 @@ async function comparedOf(
     reference,
     contractHash: () => publicContractHash(context.campaign.contract),
     hasExaminer: hasExaminerSeat(context),
-    examiningSession: context.examining?.session ?? null,
+    examiningSession: activeExam(context)?.session ?? null,
   });
 }
 
@@ -347,99 +347,63 @@ async function topUpForCompare(
   bench: Bench,
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const stopped = () => signal?.aborted === true || context.failed !== null || bench.fatal !== null;
-  if (stopped()) return;
   await bench.practising;
-  if (stopped()) return;
   const probe = async () => {
+    if (signal?.aborted === true || context.failed !== null || bench.fatal !== null) return null;
     const reading = actionTurn(context);
     const { decided } = reading;
     if (decided.move === "end" || (decided.move === "compare" && decided.id !== undefined)) return null;
-    return { ...reading, named: await comparedOf(context, bench, reading.turn, decided) };
+    return { ...reading, named: await comparedOf(context, bench, reading.turn, decided, signal) };
   };
-  let checked = await probe();
-  if (checked === null) return;
-  const writing = context.examining;
-  if (
-    writing !== null &&
-    writing !== undefined &&
-    ("needsTasks" in checked.named ||
-      needsStarterCheck(checked.turn.events) ||
-      checked.decided.move === "examine" ||
-      !("refused" in checked.named) ||
-      poolOf(checked.turn.events).frontier.length <
-        poweredFloor(checked.turn.plan.wanted.level, checked.turn.plan.wanted.target))
-  ) {
-    await awaitExam(context, bench, writing);
-    if (stopped()) return;
-    checked = await probe();
+  if (activeExam(context) !== null) {
+    const checked = await probe();
     if (checked === null) return;
+    const { turn, decided, named } = checked;
+    const waiting = "move" in named || named.needsTasks === true || decided.move === "examine";
+    if (waiting || shortOfTasks(turn.events, turn.plan)) await examEnded(context, bench);
   }
   for (let pass = 0; pass < 2; pass += 1) {
-    if (
-      !hasExaminerSeat(context) ||
-      (context.examining !== null && context.examining !== undefined) ||
-      context.used + 1 >= context.maxMoves ||
-      boundedPause(checked.turn.events, context.began)
-    ) {
-      return;
-    }
+    const checked = await probe();
+    if (checked === null || context.used + 1 >= context.maxMoves) return;
     const { turn, named } = checked;
-    const floor = poweredFloor(turn.plan.wanted.level, turn.plan.wanted.target);
-    const beforeFrontier = new Set(poolOf(turn.events).frontier);
-    const wantsMore =
-      "needsTasks" in named ||
-      pendingSignals(turn.events).some(({ kind }) => kind === "tasks") ||
-      (!("refused" in named) &&
-        supplyRun(turn.events, turn.plan) < turn.plan.patience &&
-        beforeFrontier.size < floor);
-    if (!wantsMore) return;
-    await startBackgroundExaminer(context, bench, signal);
-    const started = activeExam(context);
-    if (started !== null) await awaitExam(context, bench, started);
-    if (stopped()) return;
-    checked = await probe();
-    if (checked === null) return;
-    const afterFrontier = poolOf(checked.turn.events).frontier;
-    const added = afterFrontier.some((version) => !beforeFrontier.has(version));
-    const crashed =
-      started !== null &&
-      eventsOf(checked.turn.events, "exam.finished").findLast(
-        ({ event: { data } }) => data.session === started.session,
-      )?.event.data.ended === "crashed" &&
-      crashedRun(checked.turn.events).count < CRASHES_IN_A_ROW;
-    if ((!added && !crashed) || (afterFrontier.length >= floor && !("needsTasks" in checked.named))) {
+    if (named.needsTasks !== true && !pendingSignals(turn.events).some(({ kind }) => kind === "tasks"))
       return;
-    }
+    const { frontier } = poolOf(turn.events);
+    const since = turn.events.length;
+    await startBackgroundExaminer(context, bench, signal);
+    await examEnded(context, bench);
+    const { events } = turnOf(context);
+    const added = poolOf(events).frontier.some((version) => !frontier.includes(version));
+    const crashed =
+      events.slice(since).findLast(({ kind }) => kind === "exam.finished")?.data.ended === "crashed";
+    if (!added && !(crashed && crashedRun(events).count < CRASHES_IN_A_ROW)) return;
   }
 }
 
-function practiceWaitNotice(
+async function practiceWaitNotice(
   before: readonly LogEvent[],
   after: readonly LogEvent[],
-  currentDigest?: string | null,
-): string | null {
-  const afterDone = endedSolves(practiceRan(after));
-  const drained = afterDone.length - endedSolves(practiceRan(before)).length;
-  const releasedAfter = taskSets(after).released.length;
-  const newTasks = needsStarterCheck(after) ? 0 : releasedAfter - taskSets(before).released.length;
-  if (drained <= 0 && newTasks <= 0) return null;
-  const untried =
-    drained > 0 &&
-    isString(currentDigest) &&
-    currentDigest !== "" &&
-    !afterDone.some(
-      ({ under, ending }) => under.harness === currentDigest && ending?.outcome !== "non-result",
-    )
-      ? " Current harness/ bytes have 0 practice solves; practise them before calling compare again."
-      : "";
-  if (drained > 0 && newTasks > 0) {
-    return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered practice/ (${String(releasedAfter)} total) while compare waited.${untried} Review them or call compare again to measure harness/ as it stands.`;
+  bench: Bench,
+): Promise<string | null> {
+  const completed = endedSolves(practiceRan(after)).length > endedSolves(practiceRan(before)).length;
+  const total = taskSets(after).released.length;
+  const released = needsStarterCheck(after) ? 0 : total - taskSets(before).released.length;
+  const updates: string[] = [];
+  if (practiceAdvice(after, "builder")) updates.push("Practice advice arrived while compare waited.");
+  if (completed) {
+    updates.push(
+      "In-flight practice solves finished while compare waited.",
+      (await practiceFeedback(bench, after)).line,
+    );
   }
-  if (drained > 0) {
-    return `In-flight practice solves finished while compare waited.${untried} Review their results or call compare again to measure harness/ as it stands.`;
-  }
-  return `Examiner finished a batch and released ${plural(newTasks, "new practice task")} into practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
+  if (released > 0)
+    updates.push(
+      `Examiner finished a batch and released ${plural(released, "new practice task")} into shared/practice/ (${String(total)} total).`,
+    );
+  if (updates.length === 0) return null;
+  return [...updates, "Review the updates or call compare again to measure harness/ as it stands."]
+    .filter(Boolean)
+    .join(" ");
 }
 
 async function applyPendingPromotions(context: CampaignContext, bench: Bench): Promise<string[]> {
@@ -451,8 +415,7 @@ async function applyPendingPromotions(context: CampaignContext, bench: Bench): P
     console.log(awaitsOperator(context.values.name ?? "", decided.harness));
     return [];
   }
-  if (context.examining !== null && context.examining !== undefined)
-    await awaitExam(context, bench, context.examining);
+  await examEnded(context, bench);
   const owed = actionTurn(context).decided;
   if (!canSettle(owed)) return [];
   context.used += 1;
@@ -460,7 +423,7 @@ async function applyPendingPromotions(context: CampaignContext, bench: Bench): P
     revertMade(context.log, owed);
     await refreshCampaign(context, bench);
     return [
-      `The starter comparison did not confirm the promoted reference, so the host reverted the campaign's reference to ${short(owed.harness)}.`,
+      `The starter comparison did not confirm the promoted reference, so the host reverted the campaign's reference to ${short(owed.harness)}. Your edits remain in harness/.`,
     ];
   }
   await promoteMade(context.log, owed);
@@ -468,6 +431,37 @@ async function applyPendingPromotions(context: CampaignContext, bench: Bench): P
   return [
     `Harness ${short(owed.harness)} read a step against the reference, and the host has made it the campaign's reference.`,
   ];
+}
+
+function reviewPendingPractice(context: CampaignContext, bench: Bench) {
+  const reviewer = bench.request.practiceReviewer;
+  if (reviewer === undefined || spent(context, bench)) return;
+  const {
+    turn: { events },
+    decided,
+  } = actionTurn(context);
+  if (decided.move === "end" || decided.move === "promote" || boundedPause(events, context.began)) return;
+  const comparison = comparisonsOf(events).at(-1);
+  if (comparison?.reported == null || starterReads(events).some((each) => each.session === comparison.id))
+    return;
+  context.reviewing = auditPractice({
+    log: context.log,
+    events,
+    comparison,
+    repoRoot: bench.request.repoRoot,
+    otherTrees: bench.request.otherTrees,
+    packRoots: bench.request.packRoots,
+    tasks: bench.tasks,
+    sharedDir: bench.sharedDir,
+    contract: bench.request.contract,
+    reviewer,
+    trace: traceTool(bench),
+    signal: bench.kill,
+    steer: (message) => bench.steer(message),
+  }).catch((error: unknown) => {
+    context.failed = { move: "build", why: errorMessage(error) };
+    bench.halt.abort();
+  });
 }
 
 async function settleCompare(
@@ -491,43 +485,41 @@ async function settleCompare(
     actionTurn(context).decided.move !== "end" && checkAblationPause(context.log, context.values) !== null;
   let examNote: string | null = null;
   if (ablated) {
-    if (context.examining !== null && context.examining !== undefined)
-      await awaitExam(context, bench, context.examining);
+    await examEnded(context, bench);
     bench.halt.abort();
   } else {
     await releasePendingPractice(context, `comparison ${session} reported`, bench);
     await refreshCampaign(context, bench);
-    if (
-      !bench.halt.signal.aborted &&
-      (context.examining === null || context.examining === undefined) &&
-      actionTurn(context).decided.move === "examine"
-    ) {
+    if (tallied && starterRead === undefined) reviewPendingPractice(context, bench);
+    if (actionTurn(context).decided.move === "examine") {
       examNote = await startBackgroundExaminer(context, bench, signal);
     }
   }
-  const startedData = eventsOf(events, "comparison.started").findLast(
+  const started = eventsOf(events, "comparison.started").findLast(
     ({ event }) => event.data.session === session,
   )?.event.data;
-  const comparedDigest = asString(startedData?.fresh);
-  const comparedRef = asString(startedData?.old);
+  const [comparedDigest, comparedRef] = [asString(started?.fresh), asString(started?.old)];
+  const highErr =
+    isHighToolErrorRate(armErrors.reference.errors, armErrors.reference.calls) ||
+    isHighToolErrorRate(armErrors.candidate.errors, armErrors.candidate.calls);
   return [
-    ...(comparedDigest === null
-      ? []
-      : [
-          `Compared harness ${short(comparedDigest)} (${exactPracticeSummary(events, comparedDigest, comparedRef, bench.faulty)}).`,
-        ]),
-    ...(tallied ? [] : ["The comparison has no tally yet."]),
-    ...(starterRead === undefined ? [] : [`Starter split (aggregate): ${cohortSplitSummary(starterRead)}.`]),
-    ...(isHighToolErrorRate(armErrors.reference.errors, armErrors.reference.calls) ||
-    isHighToolErrorRate(armErrors.candidate.errors, armErrors.candidate.calls)
-      ? [
-          `Solver tool-call errors (aggregate): reference ${fmtArm(armErrors.reference)}, candidate ${fmtArm(armErrors.candidate)}.`,
-        ]
-      : []),
-    ...(note === "" ? [] : [note]),
+    comparedDigest === null
+      ? null
+      : `Compared harness ${short(comparedDigest)} (${exactPracticeSummary(events, comparedDigest, comparedRef, bench.faulty)}).`,
+    tallied ? null : "The comparison has no tally yet.",
+    starterRead === undefined ? null : `Starter split (aggregate): ${cohortSplitSummary(starterRead)}.`,
+    comparedDigest === null
+      ? null
+      : comparisonProgramUsage(events, session, comparedDigest, context.campaign.states),
+    highErr
+      ? `Solver tool-call errors (aggregate): reference ${fmtArm(armErrors.reference)}, candidate ${fmtArm(armErrors.candidate)}.`
+      : null,
+    note || null,
     ...promoted,
-    ...(examNote === null ? [] : [examNote]),
-  ].join("\n");
+    examNote,
+  ]
+    .filter(isString)
+    .join("\n");
 }
 
 async function runCompare(
@@ -545,18 +537,12 @@ async function runCompare(
   await bench.within(async () => {
     await topUpForCompare(context, bench, signal);
     await bench.practising;
+    await context.reviewing;
   });
   if (bench.fatal !== null) return text(PRACTICE_FAULT);
   const done = Promise.withResolvers<void>();
   const previous = context.releasing;
   context.releasing = done.promise;
-  let unlocked = false;
-  const unlock = () => {
-    if (!unlocked) {
-      unlocked = true;
-      done.resolve();
-    }
-  };
   if (previous !== undefined) await bench.within(() => previous);
   try {
     if (context.failed !== null) return text("The campaign has been stopped by the host.");
@@ -574,14 +560,7 @@ async function runCompare(
     if (decided.move === "end") {
       return halt(`The campaign is at its ${decided.ending} gate; no action may start.`);
     }
-    const drainedPractice =
-      endedSolves(practiceRan(turn.events)).length > endedSolves(practiceRan(beforeCompare)).length;
-    const nowDigest = drainedPractice ? await harnessNow(bench) : null;
-    const waitingNotice = practiceWaitNotice(
-      beforeCompare,
-      turn.events,
-      nowDigest instanceof Error ? null : nowDigest,
-    );
+    const waitingNotice = await practiceWaitNotice(beforeCompare, turn.events, bench);
     if (waitingNotice !== null) return text(waitingNotice);
     if (pendingSignals(turn.events).some(({ kind }) => kind === "tasks")) {
       return text("Other tasks are requested before another comparison, and none could be written.");
@@ -599,7 +578,7 @@ async function runCompare(
     };
     return await bench.within(async () => {
       try {
-        const named = await comparedOf(context, bench, turn, decided);
+        const named = await comparedOf(context, bench, turn, decided, signal);
         if ("refused" in named) return text(named.refused);
         const built = comparisonOf(named.move, turn);
         if (named.froze !== undefined) {
@@ -608,16 +587,16 @@ async function runCompare(
         await runCheckpoint({
           ...built,
           campaign: context.campaign,
-          setting: settingFor(context, turn.events),
+          setting: context.setting,
           seated: context.held,
           kill: signal,
           admitted: () => begin({ ...built.moved, code: named.move.code, why: named.move.why }),
         });
-        unlock();
+        done.resolve();
         await waitCrashed(context.log, host);
         return text(await settleCompare(context, bench, built.session, named.note, signal));
       } catch (error) {
-        if (await waitOut(context.log, error, host?.sleep)) {
+        if (await waitOut(context.log, error, host?.sleep, new Date(), { build: bench.request.id })) {
           return text(
             "The provider's limit ended the compare action, and the host has waited it out: call compare again.",
           );
@@ -635,8 +614,13 @@ async function runCompare(
       }
     });
   } finally {
-    unlock();
+    done.resolve();
   }
+}
+
+export function builderAdvice(log: string): string {
+  const pending = practiceAdvice(read(log, CALL_KINDS), "builder");
+  return pending === "" ? "" : `Practice Auditor (optional):\n${pending}`;
 }
 
 export function campaignTools(
@@ -644,29 +628,48 @@ export function campaignTools(
   opening: "starts-examiner" | "starts-nothing" = "starts-nothing",
 ): NonNullable<BuildRequest["campaign"]> {
   return (bench) => {
+    let comparing = false;
     const compare = endingWith(
       tool({
         name: "compare",
         description:
           "Freeze harness/ and compare it against the current reference on fresh held-out solves. A step advances the reference harness. The host automatically tops up tasks, runs any owed post-promotion starter confirmation, and releases practice tasks.",
         parameters: Type.Object({}),
-        execute: async (_args, _api, execution) => runCompare(context, bench, execution.abortSignal),
+        execute: async (_args, _api, execution) => {
+          if (comparing) return text("A comparison is already in progress.");
+          comparing = true;
+          try {
+            return await runCompare(context, bench, execution.abortSignal);
+          } finally {
+            comparing = false;
+          }
+        },
       }),
       () => statusOf(context, bench, true),
     );
     return {
-      start: async () =>
-        opening === "starts-examiner"
-          ? ((await startBackgroundExaminer(context, bench, undefined)) ?? "")
-          : "",
+      start: async () => {
+        const pending = builderAdvice(context.log);
+        reviewPendingPractice(context, bench);
+        const start =
+          opening === "starts-examiner" ? await startBackgroundExaminer(context, bench, undefined) : null;
+        return [pending, start].filter(Boolean).join("\n\n");
+      },
       tools: [compare],
+      waitForProvider: (reason) =>
+        bench.within(() =>
+          waitOut(context.log, reason, context.seats.host?.sleep, new Date(), {
+            ...keyIfDefined("kill", bench.kill),
+            build: bench.request.id,
+          }),
+        ),
       hook: (omitBudget = false) => statusOf(context, bench, omitBudget),
       halts: () => {
         halted(context, bench);
       },
       closing: async () => {
-        if (context.examining !== null && context.examining !== undefined)
-          await awaitExam(context, bench, context.examining);
+        await context.reviewing;
+        await examEnded(context, bench);
         await context.examiner?.close();
       },
       unmeasured: async (digest) => {
@@ -752,7 +755,8 @@ function firstFacts({ practice, wanted }: Turn["plan"], released: number): strin
 }
 
 function deliverableNotice(events: readonly LogEvent[]): string | null {
-  if (!draftExpectsDeliverables(events)) return null;
+  const draft = draftOf(events);
+  if (draft === null || !isString(draft.domain) || draft.answerFormat !== undefined) return null;
   const practiceIds = new Set(practiceRan(events).map(({ id }) => id));
   const { verdicts, withFiles } = deliverablesSummary(events, practiceIds);
   if (verdicts === 0 || withFiles > 0) return null;
@@ -768,11 +772,9 @@ export function formatCampaignStatus(
   const pool = poolOf(turn.events);
   const frontier = pool.frontier.length;
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
-  const idle = idleOf(turn.events) - 1;
-  const starterNotice =
-    writing === undefined && needsStarterCheck(turn.events)
-      ? "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare)."
-      : null;
+  const starterNotice = needsStarterCheck(turn.events)
+    ? "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare). New practice releases wait for this check."
+    : null;
   const thinPool =
     writing === undefined && starterNotice === null && isUnderpoweredPool(frontier, turn.plan.wanted.target)
       ? `Scorable frontier pool is thin (${plural(frontier, "task")}); Examiner tops it up automatically.`
@@ -785,7 +787,7 @@ export function formatCampaignStatus(
     headroom === "open"
       ? null
       : headroom === "unsolvable"
-        ? "Last comparison produced no valid answer on either harness; Examiner writes replacement tasks automatically."
+        ? "Last comparison recorded no valid reference answer; Examiner writes fresh tasks automatically."
         : "Last comparison left too little scoring headroom for the reference; Examiner writes fresh tasks automatically.";
   const missingFiles = deliverableNotice(turn.events);
   return [
@@ -804,12 +806,5 @@ export function formatCampaignStatus(
       : `${plural(tallies.length, "comparison")} with a tally; the last:\n${tallies.at(-1) ?? ""}`,
     ...examinedLines(turn.events, writing, now),
     ...spentLines(turn),
-    ...(idle < 1
-      ? []
-      : [
-          idle === 1
-            ? "The conversation before this one made no campaign move."
-            : `The ${String(idle)} conversations before this one made no campaign move.`,
-        ]),
   ].join("\n");
 }

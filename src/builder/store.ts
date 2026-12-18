@@ -4,9 +4,17 @@ import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { settingId } from "../kernel/condition.ts";
 import { eventsOf, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
-import { effectiveRulings, ended, isExcludedRejection, passed, practiceRan } from "../kernel/solves.ts";
+import {
+  effectiveRulings,
+  ended,
+  isExcludedRejection,
+  passed,
+  practiceRan,
+  ranUnder,
+  solvesIn,
+} from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { type Call, traced } from "../kernel/trace.ts";
+import { type Call, ownedBy, traced } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import {
   CORRECTNESS_MODEL_DIR,
@@ -68,7 +76,6 @@ export interface Freezing {
   };
   readonly home: string;
   tree: { readonly stamp: string; readonly dir: string } | null;
-  opened: HarnessSnapshot | null;
 }
 
 export const HOME_TOOL_TREE = `harness/${TOOL_TREE_DIR}`;
@@ -317,11 +324,10 @@ export async function snapshot(bench: Freezing, signal?: AbortSignal): Promise<H
     } catch (error) {
       if (!existsSync(kept)) throw error;
     }
-    bench.opened = {
+    return {
       dir: kept,
       harness: { ...harness, toolTree: harness.toolTree === null ? null : join(kept, TOOL_TREE_DIR) },
     };
-    return bench.opened;
   });
 }
 
@@ -341,7 +347,7 @@ interface Checkable extends Freezing {
 
 type PracticeRecord = { readonly solves: string[]; passed: number };
 
-function referenceAtStart(events: readonly LogEvent[]) {
+export function referenceAtStart(events: readonly LogEvent[]) {
   const changes = eventsOf(events, ["build.started", "harness.promoted", "harness.reverted"]).filter(
     ({ event }, i) => i === 0 || isReferenceChange(event.kind) || isString(event.data.reference),
   );
@@ -349,6 +355,35 @@ function referenceAtStart(events: readonly LogEvent[]) {
     const at = changes.findLast(({ index }) => index < started)?.event.data;
     return at?.harness ?? at?.reference ?? at?.parent;
   };
+}
+
+export function lastPractice(events: readonly LogEvent[], id: string) {
+  const owns = ownedBy(events, id);
+  const mine = events.filter((event) => isReferenceChange(event.kind) || owns(event));
+  const runs = practiceRan(mine);
+  const referenceAt = referenceAtStart(mine);
+  const last = runs.findLast(({ started, finished, under }) => {
+    if (finished === null) return false;
+    const reference = referenceAt(started);
+    return isString(reference) && under.harness !== reference;
+  });
+  const digest = last?.under.harness ?? null;
+  const kept =
+    last !== undefined &&
+    eventsOf(mine, "build.checkpoint").some(
+      ({ index, event }) => index >= last.started || event.data.harness === digest,
+    );
+  return { runs, digest, kept };
+}
+
+export async function practisedSnapshot(
+  states: string,
+  digest: string | null,
+): Promise<HarnessSnapshot | null> {
+  if (digest === null) return null;
+  const dir = join(states, digest);
+  const harness = await openHarness(dir).catch(() => null);
+  return harness?.digest === digest ? { dir, harness } : null;
 }
 
 export function practiceRecords(
@@ -413,7 +448,7 @@ export function practiceRecords(
   return { records, excluded, finished, candidateFor, history, former, digest, referenceDigest };
 }
 
-function solveCalls(events: readonly LogEvent[], solves: Iterable<string>) {
+export function solveCalls(events: readonly LogEvent[], solves: Iterable<string>) {
   const wanted = new Set(solves);
   if (wanted.size === 0) return new Map<string, Call[]>();
   return Map.groupBy(
@@ -460,6 +495,29 @@ function programUsageLine(
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+export function comparisonProgramUsage(
+  events: readonly LogEvent[],
+  session: string,
+  harness: string,
+  states: string,
+): string | null {
+  const tree = join(states, harness, TOOL_TREE_DIR);
+  if (!existsSync(tree)) return null;
+  const programs = installedPrograms(tree);
+  if (programs.length === 0) return null;
+  const solves = ranUnder(events, solvesIn(events))
+    .filter(
+      (solve) =>
+        solve.start.comparison === session &&
+        solve.end !== null &&
+        solve.under.harness === harness &&
+        solve.under.side === "test" &&
+        passed(solve) !== null,
+    )
+    .map(({ id }) => id);
+  return programUsageLine(solveCalls(events, solves), solves, programs, "Programs run");
 }
 
 function namedTaskIds(

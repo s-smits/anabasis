@@ -17,7 +17,6 @@ import {
   CHOSE,
   comparisonOf,
   examinerRun,
-  idleOf,
   LED,
   MOVED,
   opened,
@@ -214,22 +213,40 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     });
   });
 
-  it("formats open comparison duration from start or latest solve, Examiner progress, budget, and idle counts", () => {
-    const turnWith = (events: readonly LogEvent[], plan: Plan = PLAN) => ({ events, plan });
-    const idleBuild = (session: string): LogEvent[] => [
-      ev(MOVED, { move: "build", session }),
-      ev("build.started", { session }),
-      ev("build.finished", { session, ended: "finished", changed: false }),
-    ];
+  it("asks for tasks below the powered floor only while a fresh comparison can use them", () => {
+    for (const count of [0, 5, 6, 7]) {
+      for (const hasExaminer of [false, true]) {
+        for (const failures of [0, 1, 2]) {
+          const events = [
+            ...manyHeld("p", count),
+            ev("build.checkpoint", { session: "b-1", harness: H1 }),
+            ...Array.from({ length: failures }, (_, i) =>
+              ev("exam.finished", { session: `x-${String(i + 1)}`, ended: "finished", held: [] }),
+            ),
+          ];
+          const needed = count < 6 && hasExaminer && failures < PLAN.patience;
+          for (const decided of [BUILD_ACTION, COMPARE_LATEST, COMPARE_STARTER]) {
+            const selected = pick(events, { hasExaminer, decided });
+            expect("move" in selected).toBe(true);
+            expect("needsTasks" in selected).toBe(needed);
+            expect("froze" in selected).toBe(false);
+          }
+          const unchanged = pick(events, { working: STARTER, hasExaminer });
+          expect("refused" in unchanged).toBe(true);
+          expect("needsTasks" in unchanged).toBe(false);
+        }
+      }
+    }
+  });
 
+  it("formats open comparison duration from start or latest solve, Examiner progress and budget", () => {
+    const turnWith = (events: readonly LogEvent[], plan: Plan = PLAN) => ({ events, plan });
     const openNoSolves = [
       ...manyHeld("t", 6),
       ev(MOVED, { move: "examine", session: "x-1" }),
       ev("exam.started", { session: "x-1" }),
       ...held("x-t0"),
       ev("comparison.started", { session: "g-1", old: STARTER, fresh: H1, starter: STARTER }),
-      ...idleBuild("b-1"),
-      ...idleBuild("b-2"),
     ];
     const withoutSolves = formatCampaignStatus(
       turnWith(openNoSolves, { ...PLAN, left: { dollars: 12.5, reserve: 3 } }),
@@ -246,20 +263,17 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     ).not.toContain("Campaign budget:");
     expect(withoutSolves).toContain("Comparison g-1 has run 0 minutes and billed 0.00 dollars.");
     expect(withoutSolves).toContain("Examiner session x-1 stopped with the run of the campaign");
-    expect(withoutSolves).toContain("The conversation before this one made no campaign move.");
 
     const openWithSolve = [
       ...openNoSolves,
       ev("solve.started", { solve: "s-1", comparison: "g-1", condition: "c" }, AT),
       ev("solve.finished", { solve: "s-1", ending: { outcome: "pass" } }, AT_LATER),
-      ...idleBuild("b-3"),
     ];
     const withSolve = formatCampaignStatus(turnWith(openWithSolve), "x-1", AT_LATER);
     expect(withSolve).toContain("Comparison g-1 has run 7 minutes and billed 0.00 dollars.");
     expect(withSolve).toContain(
       "Examiner session x-1 is writing beside this conversation, 7 minutes, and has had 1 task admitted so far.",
     );
-    expect(withSolve).toContain("The 2 conversations before this one made no campaign move.");
 
     const oneMinute = formatCampaignStatus(turnWith(openWithSolve), "x-1", AT_ONE);
     expect(oneMinute).toContain(
@@ -396,7 +410,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     const cond = condition("t-1", STARTER);
     const cid = conditionId(cond);
     const events: LogEvent[] = [
-      ev("exam.drafted", { session: "d-1", draft: { evaluator: "return req.files.length > 0;" } }),
+      ev("exam.drafted", { session: "d-1", draft: { domain: "fixture" } }),
       ...manyHeld("t", 2),
       ev("task.state", { version: "t-1", state: "released" }),
       ev("condition.recorded", { id: cid, condition: requireJsonValue(cond) }),
@@ -407,6 +421,40 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     const status = formatCampaignStatus({ events, plan: PLAN }, undefined, AT);
     expect(status).toContain("Scorable frontier pool is thin (1 task)");
     expect(status).toContain("Deliverables: drafted exam expects files, but 0 of 1 practice verdict");
+    const jsonSchemaBase = events.map((entry) =>
+      entry.kind === "exam.drafted"
+        ? ev("exam.drafted", {
+            session: "d-1",
+            draft: {
+              domain: "fixture",
+              answerFormat: { type: "object" },
+              evaluator: "return true;",
+              accept: [{ task: 0, answer: {} }],
+              reject: [{ task: 0, answer: {}, check: "c1" }],
+            },
+          })
+        : entry,
+    );
+    const jsonSchemaPerturbed = events.map((entry) =>
+      entry.kind === "exam.drafted"
+        ? ev("exam.drafted", {
+            session: "d-1",
+            draft: {
+              domain: "fixture",
+              answerFormat: { type: "object" },
+              evaluator: "// workspace\nreturn req.files.length > 0;",
+              accept: [{ task: 0, answer: {}, files: [{ path: "out.csv", text: "a\n" }] }],
+              reject: [{ task: 0, answer: {}, files: [{ path: "bad.csv", text: "b\n" }], check: "c1" }],
+            },
+          })
+        : entry,
+    );
+    expect(formatCampaignStatus({ events: jsonSchemaPerturbed, plan: PLAN }, undefined, AT)).toBe(
+      formatCampaignStatus({ events: jsonSchemaBase, plan: PLAN }, undefined, AT),
+    );
+    expect(formatCampaignStatus({ events: jsonSchemaPerturbed, plan: PLAN }, undefined, AT)).not.toContain(
+      "Deliverables:",
+    );
     expect(formatCampaignStatus({ events: events.slice(0, 5), plan: PLAN }, undefined, AT)).not.toContain(
       "Deliverables:",
     );
@@ -455,7 +503,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     expect(starterShort).not.toContain("Scorable frontier pool is thin");
     expect(
       formatCampaignStatus({ events: [...promotedBase, ...manyHeld("p", 3)], plan: target20 }, "x-4", AT),
-    ).not.toContain("starter comparison");
+    ).toContain("New practice releases wait for this check.");
     const starterReady = formatCampaignStatus(
       { events: [...promotedBase, ...manyHeld("p", 15)], plan: target20 },
       undefined,
@@ -487,7 +535,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     const lowHeadroomEvents = lowRoomReport({
       old: [0, 2, 13],
       fresh: [0, 2, 13],
-      informative: { old: 2, fresh: 2 },
+      informative: { old: 2, fresh: 13 },
     });
     const noRoomMove: ScheduledAction = { move: "examine", code: "no-room", why: "low headroom" };
     const lowRefusal = pick(lowHeadroomEvents, { plan: noRoomPlan, decided: noRoomMove, working: H2 });
@@ -502,14 +550,14 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
 
     const tooHardEvents = lowRoomReport({
       old: [15, 0, 0],
-      fresh: [15, 0, 0],
+      fresh: [0, 0, 15],
       informative: { old: 0, fresh: 0 },
     });
     const tooHardRefusal = pick(tooHardEvents, { plan: noRoomPlan, decided: noRoomMove, working: H2 });
     expect(tooHardRefusal).toMatchObject({ needsTasks: true });
-    expect(refusedOf(tooHardRefusal)).toContain("produced no valid answer on either harness");
+    expect(refusedOf(tooHardRefusal)).toContain("recorded no valid reference answer");
     expect(formatCampaignStatus({ events: tooHardEvents, plan: noRoomPlan }, undefined, AT)).toContain(
-      "Last comparison produced no valid answer on either harness; Examiner writes replacement tasks automatically.",
+      "Last comparison recorded no valid reference answer; Examiner writes fresh tasks automatically.",
     );
 
     const ampleRoomEvents = lowRoomReport({
@@ -562,9 +610,9 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     expect(rates.candidate).toEqual({ calls: 10, errors: 3 });
   });
 
-  it("pins campaign-terms opened, idleOf, sharedOf, examinerRun, comparisonOf, and turnOf boundaries", () => {
+  it("pins campaign-terms opened, sharedOf, examinerRun, comparisonOf, and turnOf boundaries", () => {
     const dir = mkdtempSync(join(tmpdir(), "ana-terms-test-"));
-    const vals = (extra: Record<string, string>) => ({
+    const vals = (extra: Record<string, string | boolean>) => ({
       loaded: false,
       ablation: false,
       "dry-run": false,
@@ -582,6 +630,9 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
         "scripted",
       );
       expect(first.budget).toBeNull();
+      expect(first.externalWebSearch).toBeUndefined();
+      expect(opened(log, vals({ "external-web-search": true }), "scripted").externalWebSearch).toBe(true);
+      expect(opened(log, vals({}), "scripted").externalWebSearch).toBe(true);
       expect(opened(log, vals({ budget: "20" }), "scripted").budget).toEqual({ dollars: 20, reserve: 3 });
       expect(opened(log, vals({ "solver-effort": "high" }), "scripted").solver?.effort).toBe("low");
       append(log, "exam.drafted", { session: "d-1", draft: { scope: "s" } });
@@ -596,16 +647,9 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
         level: 0.05,
       });
       expect(() => opened(log, vals({ level: "0.1" }), "scripted")).toThrow("began at level 0.05");
-      expect(
-        idleOf([
-          ev(MOVED, { move: "build", session: "b-0" }),
-          ev("build.finished", { session: "b-0", ended: "finished", changed: false }),
-          ev("campaign.ended", { ending: "operator", why: "pause" }),
-          ev(MOVED, { move: "build", session: "b-2" }),
-          ev("build.finished", { session: "b-2", ended: "finished", changed: false }),
-          ev(MOVED, { move: "examine", session: "x-cut" }),
-        ]),
-      ).toBe(1);
+      expect(() => opened(log, vals({ "external-web-search": false }), "scripted")).toThrow(
+        "changing it mid-campaign breaks comparability",
+      );
       const turn: Parameters<typeof sharedOf>[0] = {
         events: [
           ...manyHeld("t", 12),
@@ -625,7 +669,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
         seats: { seated: solved, unreviewed: true },
         held: solved,
         campaign: null,
-        plan: { ...PLAN, left: { dollars: 12.5, reserve: 3 } },
+        plan: { ...PLAN, left: { dollars: 12.504, reserve: 3 } },
       };
       expect(sharedOf(turn)).toMatchObject({ reviewer: null, cap: { dollars: 12.5, reserve: 3 } });
       expect(
@@ -648,7 +692,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
           "x-1",
           "write",
         ).tasks,
-      ).toBe(20);
+      ).toBe(0);
       expect(
         turnOf({
           log,

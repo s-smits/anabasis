@@ -1,11 +1,9 @@
 import { parseArgs } from "#src/meta/process.ts";
-import { FORK_OPTIONS, packNamed } from "./campaign.ts";
+import { packNamed } from "./campaign.ts";
 import { campaignFor, runSession, type Seated, SESSION_OPTIONS, solved } from "./round.ts";
 
-const OPTIONS = { ...SESSION_OPTIONS, ...FORK_OPTIONS } as const;
-
 export async function sessionCommand(args: readonly string[], seated: Seated = solved) {
-  const { values } = parseArgs({ args: [...args], options: OPTIONS });
+  const { values } = parseArgs({ args: [...args], options: SESSION_OPTIONS });
   const { session } = values;
   const pack = packNamed(values, " and --session");
   if (session === undefined) throw new Error("name --session, the id the session takes in the log");
@@ -24,7 +22,6 @@ export async function sessionCommand(args: readonly string[], seated: Seated = s
     turns: Number(values.turns),
     practiceSolves: Number(values["practice-solves"]),
     pastStop: values["past-stop"],
-    fork: values,
     seated,
   });
 }

@@ -541,6 +541,29 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
       "camp-stage  draft d-1 turn 2",
     );
 
+    const calibratingEvents = [
+      ...draftEvents,
+      event(0.32, "solve.started", { solve: "cal-1", comparison: "d-1", task: "ex-1", condition: "c0" }),
+      event(0.33, "solve.finished", { solve: "cal-1", ending: { outcome: "pass" } }),
+      event(0.34, "solve.started", { solve: "cal-2", comparison: "d-1", task: "ex-2", condition: "c0" }),
+    ];
+    const calLook = pulse(run, calibratingEvents, liveLife, undefined, { now: OPENED + HOUR });
+    expect(calLook.status).toContain("draft d-1 turn 2 (calibrating 1) · cal 1 pass, 1 running");
+
+    const auditingEvents = [
+      ...calibratingEvents,
+      event(0.35, "solve.finished", { solve: "cal-2", ending: { outcome: "pass" } }),
+      event(0.36, "draft.call", {
+        session: "d-1",
+        tool: "draft_exam",
+        text: "The draft does not stand. 1 fault:\n- [headroom] Unaided baseStarter already matched or saturated accept controls on 2/3 calibrated draft tasks",
+      }),
+      event(0.37, "referee.turn", { reader: "draft-d-1-1", turn: 1 }),
+    ];
+    const auditLook = pulse(run, auditingEvents, liveLife, calLook.seen, { now: OPENED + HOUR });
+    expect(auditLook.status).toContain("draft d-1 turn 2 (auditing) · cal 2 pass");
+    expect(auditLook.said).toContain("⚠ draft d-1 headroom blocked (2/3 saturated)");
+
     const buildAndExam = [
       ...draftEvents,
       event(0.4, "draft.finished", { session: "d-1", ended: "stands", seconds: 60, billed: 0.5 }),
@@ -661,6 +684,14 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
       event(2.2, "referee.finding", { task: "t1", ruling: "check-defect", reason: "bad assert" }),
       event(2.3, "referee.finding", { task: "t2", ruling: "solver-fail", reason: "wrong output" }),
       event(2.4, "referee.draft", { session: "d-1", verdict: "defects", summary: "broken check" }),
+      event(2.42, "referee.refused", { task: "t3", why: "missing probe" }),
+      event(2.44, "referee.draft.refused", {
+        session: "d-1",
+        why: "missing evidence",
+        reason: "proposed verdict",
+      }),
+      event(2.45, "referee.draft.refused", { session: "d-2", reason: "timeout" }),
+      event(2.46, "harness.reverted", { harness: "starter", from: digest }),
       event(2.5, "task.gate", { version: "v1", outcome: "refused" }),
       event(2.6, "task.gate", { version: "v2", outcome: "refused" }),
       event(2.7, "task.gate", { version: "v3", outcome: "refused" }),
@@ -686,8 +717,28 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     expect(joined).toContain("⚠ Referee ruled check-defect on t1: bad assert");
     expect(joined).toContain("· Referee on t2: wrong output");
     expect(joined).toContain("⚠ Referee audited draft d-1 (defects): broken check");
+    expect(joined).toContain("⚠ Referee refused on t3: missing probe");
+    expect(joined).toContain("⚠ Referee draft audit refused on d-1: missing evidence");
+    expect(joined).toContain("⚠ Referee draft audit refused on d-2: timeout");
+    expect(joined).toContain("⚠ harness reverted to starter (from abcdef01)");
     expect(joined).toContain("◆ harness abcdef01 footprint: 1 program, before_submit, 1 doc");
     expect(joined).not.toContain("deadbeef");
+
+    const reportedWithTally = pulse(
+      run,
+      [
+        ...afterExamAndCompare,
+        event(1.8, "comparison.reported", {
+          session: "g-1",
+          reading: "step",
+          scored: { wins: 8, losses: 1, ties: 11 },
+        }),
+      ],
+      liveLife,
+      duringCompare.seen,
+      { now: OPENED + 2 * HOUR },
+    );
+    expect(reportedWithTally.said.join("\n")).toContain("◆ reported step 8-1-11");
   });
 
   it("until.ts --at harness.promoted:next wakes immediately when count already exceeds start + 1 on explicit count and rejects invalid targets", async () => {

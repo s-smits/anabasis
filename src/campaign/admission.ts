@@ -19,6 +19,7 @@ export interface Supply {
   readonly faults: number | null;
   readonly frozen: boolean;
   readonly billed: number | null;
+  readonly pairCost?: number | undefined;
   readonly stop: ReturnType<typeof stopRule>;
 }
 
@@ -29,10 +30,27 @@ export interface CompareRequest {
   readonly builds: boolean;
   readonly cap: Cap | null;
   readonly pastStop?: string | undefined;
-  readonly judged?: boolean;
+  readonly judged?: boolean | "tie-break";
 }
 
-export const JUDGED_TASK_DOLLARS = 1.5;
+export const JUDGE_PAIR_PRIOR_DOLLARS = 0.75;
+
+function maxJudgePairsPerTask(solves: number): number {
+  return solves + (solves % 2 === 0 ? solves / 2 : 0);
+}
+
+export function judgePairCost(events: readonly LogEvent[]): number {
+  let billed = 0;
+  let completed = 0;
+  for (const {
+    event: { data },
+  } of eventsOf(events, "referee.pair")) {
+    if (!isNumber(data.billed) || data.billed <= 0) continue;
+    billed += data.billed;
+    if (isNumber(data.judge)) completed += 1;
+  }
+  return completed === 0 ? JUDGE_PAIR_PRIOR_DOLLARS : billed / completed;
+}
 
 type CompareLimits = Pick<CompareRequest, "target" | "level" | "solves" | "cap" | "pastStop" | "judged">;
 
@@ -76,6 +94,7 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
     billed: billedRate(ended(countedSolves(events))),
+    pairCost: judgePairCost(events),
     stop: stopRule(events),
   };
 }
@@ -107,7 +126,9 @@ export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop
 function sizeOf(supply: Supply, wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged">) {
   const scored = Math.min(wanted.target, supply.held);
   const floor = comparisonFloor(wanted.level);
-  const judging = wanted.judged === true ? JUDGED_TASK_DOLLARS * scored * Math.max(1, wanted.solves / 2) : 0;
+  const pairs =
+    wanted.judged === true || wanted.judged === "tie-break" ? maxJudgePairsPerTask(wanted.solves) : 0;
+  const judging = pairs * (supply.pairCost ?? JUDGE_PAIR_PRIOR_DOLLARS) * scored;
   return { scored, floor, test: 2 * scored * wanted.solves, judging };
 }
 

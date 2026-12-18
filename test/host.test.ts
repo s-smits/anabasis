@@ -579,6 +579,7 @@ describe("the provider's named reset", () => {
     expect(crashedRun(read(log))).toEqual({ count: 1, crash: reset });
     await waitCrashed(log, host);
     expect(host.slept).toHaveLength(1);
+    expect(waits(log).map(({ data }) => data.exam)).toEqual(["d-1"]);
     expect(crashedRun(read(log)).count).toBe(0);
     append(log, "draft.finished", { session: "d-2", tries: 1, ended: "crashed", crash: "exited 1" });
     expect(crashedRun(read(log)).count).toBe(0);

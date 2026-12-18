@@ -14,12 +14,12 @@ import { basename, dirname, join } from "#src/meta/path.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { seedCampaign } from "#tools/runs/manage.ts";
-import { BUILDER, CAMPAIGNS, DRAFT, SEED_FILE } from "#tools/runs/registry.ts";
+import { CAMPAIGNS, DRAFT, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { lockedSolverOf } from "./seat-tools.ts";
 
-type ForkSeat = "draft" | "exam" | "build";
-const FORK_SEATS: readonly ForkSeat[] = ["draft", "exam", "build"];
+type ForkSeat = "draft" | "exam";
+const FORK_SEATS: readonly ForkSeat[] = ["draft", "exam"];
 const FORK_ROLES: readonly (ForkSeat | "all")[] = [...FORK_SEATS, "all"];
 const ALL_ROLES: readonly (TraceRole | "all")[] = [...TRACE_ROLES, "all"];
 const SLOW_MS = 30_000;
@@ -35,7 +35,7 @@ const SIGNAL_TOOLS = new Set([
   "finish",
 ]);
 const ERROR_LINE = /error|denied|not found|no such|not permitted|timed out|refused|invalid|cannot|failed/iu;
-const COMMAND_FOR_SEAT: Readonly<Record<ForkSeat, string>> = { draft: DRAFT, exam: EXAMINE, build: BUILDER };
+const COMMAND_FOR_SEAT: Readonly<Record<ForkSeat, string>> = { draft: DRAFT, exam: EXAMINE };
 
 const clip = (text: string, max = 110): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 const secondsText = (ms: number | null): string => (ms === null ? "" : `${(ms / 1000).toFixed(1)}s`);
@@ -47,16 +47,27 @@ const errorHeadOf = (text: string): string => {
   const lines = text.split("\n").filter((line) => line.trim() !== "");
   return clip((lines.findLast((line) => ERROR_LINE.test(line)) ?? lines[0] ?? "").trim(), 90);
 };
-const noteHeadOf = (text: string): string =>
-  clip(
-    text
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line !== "" && !line.startsWith("["))
-      .slice(0, 2)
-      .join(" | "),
-    140,
-  );
+const ALERT_LINE =
+  /^(?:Practice and comparisons refuse|Tree faults:|Cross-OS|Startup check|Names a practice|Practice-task literals|Advisory|The draft|- \[)/u;
+const SIGNAL_LINE = /^(?:Libraries:|Hook:|Docs:|Practice use:|Digest:|Notes)/u;
+const FOOTER_LINE = /^\[(?:Solve time|elapsed|time|turn|budget)\b/iu;
+const noteHeadOf = (text: string): string => {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !FOOTER_LINE.test(line));
+  const alerts = lines.filter((line) => ALERT_LINE.test(line));
+  const rest = lines.filter((line) => !ALERT_LINE.test(line));
+  const head = alerts.length > 0 ? 1 : 2;
+  const picked = [
+    ...alerts,
+    ...rest.slice(0, head),
+    ...rest.slice(head).filter((line) => SIGNAL_LINE.test(line)),
+  ]
+    .slice(0, 5)
+    .map((line) => clip(line, 110));
+  return clip(picked.join(" | "), 360);
+};
 
 function transcriptLoader(folder: string) {
   const cache = new Map<string, { readonly path: string; readonly parsed: ParsedTranscript } | null>();
@@ -336,7 +347,11 @@ export function traceReadingOf(
             isError: call.isError,
             ms: call.ms,
             errorHead: call.isError ? errorHeadOf(call.text) : "",
-            note: !call.isError && SIGNAL_TOOLS.has(call.tool) ? noteHeadOf(call.text) : "",
+            note:
+              !call.isError &&
+              (SIGNAL_TOOLS.has(call.tool) || (turn.seat === "build" && WAIT_TOOLS.has(call.tool)))
+                ? noteHeadOf(call.text)
+                : "",
           };
         },
       );
@@ -383,7 +398,9 @@ export const toolLine = (row: ReturnType<typeof traceReadingOf>["rows"][number])
     ? "(text only)"
     : row.tools
         .map((c) => {
-          const flags = [c.isError ? "ERR" : "", isSlow(c) ? secondsText(c.ms) : ""]
+          if (row.seat === "build" && c.tool === "steer") return "steer (host update)";
+          const wait = row.seat === "build" && WAIT_TOOLS.has(c.tool);
+          const flags = [c.isError ? "ERR" : "", wait || isSlow(c) ? secondsText(c.ms) : ""]
             .filter(Boolean)
             .join(" ");
           return flags === "" ? c.tool : `${c.tool}[${flags}]`;
@@ -545,8 +562,7 @@ async function runCut(args: CommandArgs): Promise<number> {
   const resolved = resolveCutEvent(source, read(log), session, atTurn);
   const target = join(tree, CAMPAIGNS, name);
   seedCampaign(source, target, { events: String(resolved.cutEvents) });
-  const emptyHome =
-    (resolved.seat === "draft" || resolved.seat === "exam") && !existsSync(join(target, "examiner-home"));
+  const emptyHome = !existsSync(join(target, "examiner-home"));
   if (args.flag("json")) {
     console.log(
       capturedJsonStringify(
@@ -563,10 +579,7 @@ async function runCut(args: CommandArgs): Promise<number> {
     return 0;
   }
   const common = `--fork-from ${resolved.session} --at-turn ${String(resolved.atTurn)}`;
-  const runCmd =
-    resolved.seat === "build"
-      ? `${BUILDER} --moves 1 ${common}`
-      : `${resolved.command} --session ${resolved.seat === "draft" ? "d" : "x"}-sim ${common}`;
+  const runCmd = `${resolved.command} --session ${resolved.seat === "draft" ? "d" : "x"}-sim ${common}`;
   const homeWarning = emptyHome
     ? `\n  ⚠ no examiner-home snapshot existed at ${resolved.session} T${String(resolved.atTurn)}; Examiner starts with an empty home (only opening.md)`
     : "";
@@ -625,7 +638,7 @@ export async function runTraceVerb(
         ...row.tools.flatMap((c) =>
           c.isError && c.errorHead !== ""
             ? [`    err(${c.tool}): ${c.errorHead}`]
-            : row.thinking === "" && c.note !== ""
+            : c.note !== ""
               ? [`    -> ${c.tool}: ${c.note}`]
               : [],
         ),

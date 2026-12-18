@@ -1,5 +1,5 @@
 import { draftOf } from "../examiner/draft.ts";
-import { hasJudge } from "../kernel/contract.ts";
+import { codeObjective, hasJudge } from "../kernel/contract.ts";
 import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
@@ -131,6 +131,12 @@ export function planOf(
   const cap = Number(opening?.terms.promotions);
   const autoAuthor = opening?.attended === true ? [] : unadmitted(events, undefined, "author");
   const autoJudge = opening?.judged === true ? unadmitted(events, undefined, "judge") : [];
+  const draftedObj = draftOf(events)?.objective;
+  const judgedMode = !hasJudge(draftedObj)
+    ? undefined
+    : codeObjective(draftedObj) === undefined
+      ? true
+      : ("tie-break" as const);
   return {
     patience: maxStalledRoundsOf(events),
     unprepared: beside.unprepared,
@@ -138,7 +144,7 @@ export function planOf(
       target: isNumber(named) ? named : (beside.target ?? SIZE.tasks),
       level: beside.level,
       solves: isNumber(recorded?.solves) ? recorded.solves : SIZE.solves,
-      ...keyIfDefined("judged", hasJudge(draftOf(events)?.objective) ? true : undefined),
+      ...keyIfDefined("judged", judgedMode),
     },
     left: budgetLeft(events, opening),
     prompted: opening?.prompt !== null && opening?.prompt !== undefined,

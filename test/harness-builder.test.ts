@@ -1035,24 +1035,27 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
 
   it("pauses immediately in the main loop when already past --ablation, after finishing any open comparison", async () => {
     const seated = answering([], GRADED_SMALL);
+    const pastAblation = async (name: string) => {
+      const flags = [...seeded(name, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
+      await harnessBuilder([...flags, "--moves", "2"], { seated });
+      for (const n of [1, 2, 3, 4]) {
+        const terms = { session: `g-${String(n)}`, old: "starter", fresh: `h-${String(n)}` };
+        append(join(REPO, ".ana", "d2", name, LOG_FILE), "comparison.started", {
+          ...terms,
+          starter: "starter",
+        });
+        append(join(REPO, ".ana", "d2", name, LOG_FILE), "comparison.reported", {
+          ...terms,
+          reading: "no-step",
+        });
+      }
+      return flags;
+    };
+    const offName = `${STEM}-ablation-off`;
+    await harnessBuilder([...(await pastAblation(offName)), "--moves", "1"], { seated });
+    expect(of(offName, "campaign.word")).toEqual([]);
     const doneName = `${STEM}-ablation-ready`;
-    const doneFlags = [...seeded(doneName, SMALL), "--practice", "2", "--target", "5", "--level", "0.125"];
-    await harnessBuilder([...doneFlags, "--moves", "2"], { seated });
-    const doneLog = join(REPO, ".ana", "d2", doneName, LOG_FILE);
-    for (const n of [1, 2, 3, 4]) {
-      append(doneLog, "comparison.started", {
-        session: `g-${String(n)}`,
-        old: "starter",
-        fresh: `h-${String(n)}`,
-        starter: "starter",
-      });
-      append(doneLog, "comparison.reported", {
-        session: `g-${String(n)}`,
-        old: "starter",
-        fresh: `h-${String(n)}`,
-        reading: "no-step",
-      });
-    }
+    const doneFlags = await pastAblation(doneName);
     const paused = await harnessBuilder([...doneFlags, "--ablation", "--moves", "5"], { seated });
     expect(paused.move).not.toBe("end");
     expect(of(doneName, "campaign.word")).toMatchObject([

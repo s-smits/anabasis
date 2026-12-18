@@ -1798,13 +1798,13 @@ describe.concurrent("a campaign's endings", () => {
           "In-flight practice solves finished while compare waited.",
         );
         if (mode === "edited-in-flight") {
-          expect(said(name, "compare")[0]).toContain("Current harness/ bytes have 0 practice solves");
+          expect(said(name, "compare")[0]).toContain("0 practice solves on these exact bytes");
           const practised = of(name, "solve.finished")[0]?.harness;
           expect(practised).toBeString();
           expect(of(name, FINISHED)[0]?.harness).toBe(practised);
           expect(of(name, "build.checkpoint")).toHaveLength(0);
         } else {
-          expect(said(name, "compare")[0]).not.toContain("Current harness/ bytes have 0 practice solves");
+          expect(said(name, "compare")[0]).not.toContain("0 practice solves on these exact bytes");
         }
         expect(of(name, COMPARED)).toHaveLength(0);
       }

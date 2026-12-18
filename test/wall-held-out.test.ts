@@ -1,9 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import {
-  formatComparisonHistory,
-  formatPracticeFailures,
-  formatSessionStart,
-} from "../src/builder/prompt.ts";
+import { formatComparisonHistory, formatPracticeFailures } from "../src/builder/prompt.ts";
 import { spent } from "../src/builder/session.ts";
 import { practiceRecords } from "../src/builder/store.ts";
 import { practiceDue } from "../src/campaign/scheduler.ts";
@@ -102,7 +98,7 @@ function builderView(events: readonly LogEvent[]): string {
         campaign.fails,
         new Map(sets.released.map((version) => [version, version])),
       ),
-      start: formatSessionStart(campaign, "hc"),
+      reference: campaign.reference,
       records: [...practiceRecords(events).records].map(([task, records]) => [task, [...records]]),
       held: sets.held,
       released: sets.released,

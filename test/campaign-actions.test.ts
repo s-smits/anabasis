@@ -477,7 +477,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     expect(starterShort).not.toContain("Scorable frontier pool is thin");
     expect(
       formatCampaignStatus({ events: [...promotedBase, ...manyHeld("p", 3)], plan: target20 }, "x-4", AT),
-    ).not.toContain("starter comparison");
+    ).toContain("New practice releases wait for this check.");
     const starterReady = formatCampaignStatus(
       { events: [...promotedBase, ...manyHeld("p", 15)], plan: target20 },
       undefined,

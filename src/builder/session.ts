@@ -3,7 +3,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { conditionsOf, type Limits } from "../kernel/condition.ts";
 import { type Contract, publicContract } from "../kernel/contract.ts";
-import { append, CALL_KINDS, eventsOf, isReferenceChange, read, TRACE_KINDS } from "../kernel/log.ts";
+import { append, CALL_KINDS, isReferenceChange, read, TRACE_KINDS } from "../kernel/log.ts";
 import type { LogEvent } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
@@ -43,12 +43,12 @@ import { type AgentRun, type AgentSpec, type AgentTool, runAgent, sessionClock }
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
 import { claimRoot, endHolders } from "../sandbox/sandbox-root.ts";
 import { budgetLeft, openingOf } from "../campaign/opening.ts";
+import { short } from "../campaign/move.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
   comparisonProgramUsage,
   copyHarness,
   dropUnlinked,
-  harnessNow,
   type HarnessSnapshot,
   HOME_TOOL_TREE,
   lastPractice,
@@ -62,10 +62,10 @@ import {
   firstMessage,
   formatComparisonHistory,
   formatPracticeFailures,
-  formatSessionStart,
   MODE_PROMPTS,
   systemPrompt,
   usedLine,
+  workingLine,
 } from "./prompt.ts";
 import type { Solver, Used } from "./prompt.ts";
 import {
@@ -73,8 +73,8 @@ import {
   COMPACTED_OPENING_CUE,
   endingWith,
   finishTool,
-  hasPractice,
   listedPractice,
+  practiceFeedback,
   practiceLeft,
   practiceTool,
   sandboxedTools,
@@ -397,17 +397,14 @@ export function writeOpening(home: string, content: string): void {
   if (home !== "") replaceFile(join(home, "opening.md"), `${content}\n`);
 }
 
-export function openingFor(bench: Bench): string {
+export async function openingFor(bench: Bench): Promise<string> {
   const { request } = bench;
   const recorded = read(request.log, CALL_KINDS);
   const campaign = campaignOf(recorded);
-  const began = eventsOf(recorded, BUILD_STARTED).findLast(
-    ({ event: { data } }) => data.session === request.id,
-  )?.index;
-  const moved =
-    began !== undefined && recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
-      ? " The reference harness has changed since this conversation began."
-      : "";
+  const { practice, line: working } = await practiceFeedback(bench, recorded);
+  const reference = bench.reference.harness.digest;
+  const change = recorded.findLast(({ kind }) => isReferenceChange(kind));
+  const restored = change?.kind === "harness.reverted" ? "Restored reference" : "Reference";
   const comparedSteps = campaign.steps.flatMap((step) =>
     step.step === "comparison" && step.tally !== null ? [step] : [],
   );
@@ -425,12 +422,7 @@ export function openingFor(bench: Bench): string {
         );
   return firstMessage(
     request.contract,
-    listedPractice(
-      recorded,
-      bench.tasks,
-      { parent: bench.parent, reference: bench.reference.harness.digest },
-      request.contract,
-    ),
+    listedPractice(recorded, bench.tasks, practice, request.contract),
     {
       ...request.limits,
       practiceSolves: practiceLeft(bench, recorded),
@@ -439,7 +431,7 @@ export function openingFor(bench: Bench): string {
       solve: request.solve,
     },
     {
-      start: `${formatSessionStart(campaign, bench.parent)}${moved}`,
+      start: `${working} ${restored} ${short(reference)}. Original parent ${short(bench.parent)}.`,
       fails: formatPracticeFailures(
         campaign.fails,
         new Map(bench.tasks.map(({ version, task }) => [version, task.taskId])),
@@ -472,7 +464,7 @@ export async function building(request: BuildRequest) {
   const { bench, clock } = await makeBench(request, parent.digest, 0);
   clock.close();
   const campaign = request.campaign?.(bench);
-  const first = openingFor(bench);
+  const first = await openingFor(bench);
   const dirs = sessionDirs(request.log, request.id);
   const sandbox: CommandSandbox = {
     base: {
@@ -501,9 +493,9 @@ export async function building(request: BuildRequest) {
     opening: joinSections(first, campaign?.hook()),
     tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
     nudge: continuation(
-      { turns: 0, seconds: 0, practiceLeft: request.limits.practiceSolves, practised: null },
+      { turns: 0, seconds: 0, practiceLeft: request.limits.practiceSolves },
       request.limits,
-      parent.digest,
+      workingLine(null, ""),
       bench.modePrompts,
     ),
     finish: bench.modePrompts.finish,
@@ -519,43 +511,35 @@ async function converse(
 ): Promise<Built> {
   const { request } = bench;
   const { log, limits, model } = request;
-  const opening = () => openingFor(bench);
   const campaign = request.campaign?.(bench);
-  const first = opening();
   const turns: AssistantMessage[] = [];
   const offset = persistence?.offset ?? 0;
-  const used = async (
-    moment: "during-tools" | "between-turns" = "between-turns",
-    checked?: string | Error,
-  ): Promise<Used> => {
+  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used => {
     const events = request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS);
     const remaining = campaign === undefined ? null : budgetLeft(events);
-    const working =
-      checked ??
-      (await openHarness(join(bench.home, "harness")).then(
-        ({ digest }) => digest,
-        () => null,
-      ));
     return {
       turns: offset + turns.length - (moment === "during-tools" ? 1 : 0),
       seconds: clock.seconds(),
       practiceLeft: practiceLeft(bench, events),
-      practised: isString(working) && hasPractice(bench, read(log, TRACE_KINDS), working) ? working : null,
       ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
       ...keyIfDefined("reserve", remaining === null ? undefined : remaining.reserve),
     };
   };
   let footerSent = false;
   let compacted = false;
+  const refreshedOpening = async () => {
+    compacted = false;
+    const refreshed = joinSections(await openingFor(bench), campaign?.hook(true));
+    writeOpening(bench.home, refreshed);
+    return joinSections(COMPACTED_OPENING_CUE, refreshed);
+  };
   const footer = async (name: string) => {
     if (footerSent && name !== "compare") return "";
     footerSent = true;
-    const hook = compacted ? campaign?.hook(true) : undefined;
-    const cue = compacted
-      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${joinSections(campaign === undefined ? first : opening(), hook)}`
-      : "";
-    compacted = false;
-    return `${usedLine(await used("during-tools"), limits)}${cue}`;
+    return joinSections(
+      usedLine(used("during-tools"), limits),
+      compacted ? await refreshedOpening() : undefined,
+    );
   };
   const tools = builderTools(bench, sandboxed(bench), campaign).map((each) =>
     endingWith(each, () => footer(each.name)),
@@ -572,7 +556,7 @@ async function converse(
     if (bench.halt.signal.aborted) throw new Error("The session has ended at a bound.");
   };
   const started = bench.note === null ? ((await campaign?.start?.()) ?? "") : "";
-  const fullOpening = joinSections(first, started, campaign?.hook());
+  const fullOpening = joinSections(await openingFor(bench), started, campaign?.hook());
   writeOpening(bench.home, fullOpening);
   const sat = await runAgent({
     models: request.models,
@@ -586,7 +570,7 @@ async function converse(
     opening:
       offset === 0
         ? fullOpening
-        : `Continue in the same workspace. Read opening.md for the current campaign state.\n${usedLine(await used(), limits)}`,
+        : `Continue in the same workspace.\n${fullOpening}\n${usedLine(used(), limits)}`,
     tools,
     ...keyIfDefined("env", env),
     toolTree: join(bench.home, HOME_TOOL_TREE),
@@ -600,13 +584,10 @@ async function converse(
     over: () => bench.note !== null || bench.fatal !== null,
     next: async () => {
       await bench.practising;
-      const hook = campaign?.hook(true) ?? "";
-      const harness = await harnessNow(bench);
-      return joinSections(
-        continuation(await used("between-turns", harness), limits, harness, bench.modePrompts),
-        hook,
-        ...early.splice(0),
-      );
+      if (compacted) return joinSections(await refreshedOpening(), ...early.splice(0));
+      const hook = campaign?.hook(true);
+      const { line } = await practiceFeedback(bench, read(log, TRACE_KINDS));
+      return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...early.splice(0));
     },
     onTurn: () => {
       footerSent = false;

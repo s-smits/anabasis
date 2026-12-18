@@ -347,15 +347,22 @@ interface Checkable extends Freezing {
 
 type PracticeRecord = { readonly solves: string[]; passed: number };
 
+function referenceAtStart(events: readonly LogEvent[]) {
+  const changes = eventsOf(events, ["build.started", "harness.promoted", "harness.reverted"]);
+  return (started: number) => {
+    const at = changes.findLast(({ index }) => index < started)?.event.data;
+    return at?.harness ?? at?.reference ?? at?.parent;
+  };
+}
+
 export function lastPractice(events: readonly LogEvent[], id: string) {
   const owns = ownedBy(events, id);
   const mine = events.filter((event) => isReferenceChange(event.kind) || owns(event));
   const runs = practiceRan(mine);
-  const changes = eventsOf(mine, ["build.started", "harness.promoted", "harness.reverted"]);
+  const referenceAt = referenceAtStart(mine);
   const last = runs.findLast(({ started, finished, under }) => {
     if (finished === null) return false;
-    const at = changes.findLast(({ index }) => index < started)?.event.data;
-    const reference = at?.harness ?? at?.reference ?? at?.parent;
+    const reference = referenceAt(started);
     return isString(reference) && under.harness !== reference;
   });
   const digest = last?.under.harness ?? null;
@@ -379,12 +386,24 @@ export async function practisedSnapshot(
 
 export function practiceRecords(
   events: readonly LogEvent[],
-  digest?: string,
+  digest?: string | null,
   referenceDigest?: string | null,
 ) {
   const stands = effectiveRulings(events);
   const records = new Map<string, Map<string, PracticeRecord>>();
-  const finished = ended(practiceRan(events));
+  const referenceAt = referenceAtStart(events);
+  const former = new Set(
+    eventsOf(events, "harness.reverted")
+      .map(({ event }) => event.data.from)
+      .filter(isString),
+  );
+  const candidates = new Map<string, Map<string, PracticeRecord>>();
+  const selected = new Map<string, string>();
+  const history = new Map<string, Map<string, PracticeRecord>>();
+  const states = taskStates(events);
+  const finished = ended(practiceRan(events)).filter(
+    ({ under }) => !states.has(under.task) || states.get(under.task) === "released",
+  );
   const current = finished.findLast(
     ({ under }) => under.harness === digest || under.harness === referenceDigest,
   );
@@ -400,14 +419,30 @@ export function practiceRecords(
       if (harness === digest) excluded += 1;
       continue;
     }
-    const forTask = records.get(task) ?? new Map<string, PracticeRecord>();
-    records.set(task, forTask);
-    const held = forTask.get(harness) ?? { solves: [], passed: 0 };
-    held.solves.push(solve.id);
-    if (pass) held.passed += 1;
-    forTask.set(harness, held);
+    const at = referenceAt(solve.started);
+    const add = (index: typeof records) => {
+      const byDigest = index.get(task) ?? new Map<string, PracticeRecord>();
+      const held = byDigest.get(harness) ?? { solves: [], passed: 0 };
+      held.solves.push(solve.id);
+      if (pass) held.passed += 1;
+      byDigest.set(harness, held);
+      index.set(task, byDigest);
+    };
+    add(records);
+    if (harness === referenceDigest) continue;
+    if (at === harness && former.has(harness)) add(history);
+    if (isString(at) && at !== harness) {
+      add(candidates);
+      if (selected.get(task) !== digest || !selected.has(task)) selected.set(task, harness);
+    }
   }
-  return { records, excluded, finished };
+  const candidateFor = (task: string, previous: boolean) => {
+    const key = previous ? selected.get(task) : digest;
+    if (!isString(key)) return null;
+    const record = candidates.get(task)?.get(key);
+    return record === undefined ? null : { digest: key, ...record };
+  };
+  return { records, excluded, finished, candidateFor, history, former, digest, referenceDigest };
 }
 
 export function solveCalls(events: readonly LogEvent[], solves: Iterable<string>) {
@@ -627,7 +662,6 @@ export function exactPracticeSummary(
   practice = practiceRecords(events, digest, referenceDigest),
 ): string {
   const { records, excluded } = practice;
-  const states = taskStates(events);
   const compare = referenceDigest !== null && referenceDigest !== digest;
   let solves = 0;
   let tasks = 0;
@@ -640,7 +674,6 @@ export function exactPracticeSummary(
     if (
       compare &&
       candidate.solves.length >= 2 &&
-      states.get(task) !== "disputed" &&
       faulty?.has(task) !== true &&
       (byHarness.get(referenceDigest)?.solves.length ?? 0) >= 2
     )

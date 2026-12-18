@@ -10,21 +10,8 @@ import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { validTotals } from "../campaign/comparison.ts";
-import type { Campaign, CampaignStep, PracticeFail } from "../campaign/summary.ts";
+import type { CampaignStep, PracticeFail } from "../campaign/summary.ts";
 import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
-
-interface TaskPractice {
-  readonly solves: readonly string[];
-  readonly passed: number;
-  readonly measures?: readonly string[];
-}
-
-export interface Listed extends TaskPractice {
-  readonly taskId: string;
-  readonly family: string;
-  readonly left: boolean;
-  readonly reference?: TaskPractice & { readonly digest: string };
-}
 
 interface Past {
   readonly start: string;
@@ -84,15 +71,14 @@ export interface Used {
   readonly turns: number;
   readonly seconds: number;
   readonly practiceLeft: number;
-  readonly practised: string | null;
   readonly dollarsLeft?: number | undefined;
   readonly reserve?: number | undefined;
 }
 
-function tried(harness: string | Error, practised: string | null): string {
-  if (harness instanceof Error) return "harness/ does not open as it stands: check_harness says why.";
-  if (practised === harness) return "harness/ has counted practice results under its exact current digest.";
-  return "harness/ has no counted practice result as it stands.";
+export function workingLine(harness: string | Error | null, coverage: string): string {
+  if (harness === null) return "Working revision unknown without a live workspace.";
+  if (harness instanceof Error) return "harness/ does not open as it stands. Run check_harness for details.";
+  return `Working harness ${short(harness)}: ${coverage}.`;
 }
 
 export const sandboxNotice = (network: NetworkReach): string =>
@@ -124,13 +110,13 @@ const budgetClause = (used: Used): string =>
 
 export function usedLine(used: Used, limits: Pick<SessionLimits, "wallSeconds" | "turns">): string {
   const active = `${clockText(used.seconds)} of ${clockText(limits.wallSeconds)} active`;
-  return `[Session: turn ${String(used.turns + 1)} of ${String(limits.turns)}, ${active}, ${budgetClause(used)}${used.practised === null ? ", no practice solve has run harness/" : ""}]`;
+  return `[Session: turn ${String(used.turns + 1)} of ${String(limits.turns)}, ${active}, ${budgetClause(used)}]`;
 }
 
 export function continuation(
   used: Used,
   limits: Pick<SessionLimits, "wallSeconds" | "turns">,
-  harness: string | Error,
+  working: string,
   modePrompts: ModePrompts,
 ): string {
   const minutes = (seconds: number) => String(Math.floor(seconds / 60));
@@ -138,7 +124,7 @@ export function continuation(
   return [
     `You have not called finish, and the session goes on: ending a turn does not end it. It ends when you call finish or at its limits, and what harness/ holds then is ${modePrompts.frozen}.`,
     GOAL,
-    `This session so far: ${String(used.turns)} of ${plural(limits.turns, "turn")}, ${active}, ${budgetClause(used)}. ${tried(harness, used.practised)}`,
+    `This session so far: ${String(used.turns)} of ${plural(limits.turns, "turn")}, ${active}, ${budgetClause(used)}. ${working}`,
     "opening.md in your home holds the current opening record.",
   ].join("\n\n");
 }
@@ -149,26 +135,10 @@ export function measuredClause(name: () => string, measures: readonly string[] =
 
 export function firstMessage(
   contract: Contract,
-  tasks: readonly Listed[],
+  listed: readonly string[],
   limits: SessionLimits,
   past: Past,
 ): string {
-  const names = [contract.objective?.quantity ?? ""];
-  const name = () => names.shift() ?? "the objective";
-  const listed = tasks.map(({ taskId, family, solves, passed, measures, left, reference }) => {
-    if (left) {
-      return `- ${taskId} (family ${family}): removed from practice after the Auditor found a check defect; its traces remain readable via read_trace.`;
-    }
-    const start =
-      solves.length === 0
-        ? "not yet solved under the harness you start from."
-        : `passed ${String(passed)} of ${String(solves.length)} under the harness you start from${measuredClause(name, measures)}. Solves: ${solves.join(", ")}.`;
-    const ref =
-      reference === undefined || reference.solves.length === 0
-        ? ""
-        : ` Under the reference harness (${short(reference.digest)}): passed ${String(reference.passed)} of ${String(reference.solves.length)}${measuredClause(name, reference.measures)}. Solves: ${reference.solves.join(", ")}.`;
-    return `- ${taskId} (family ${family}): ${start}${ref}`;
-  });
   return [
     `Public rules of the domain:\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
@@ -180,12 +150,11 @@ export function firstMessage(
     contract.answerFormat === undefined
       ? "Any public domain resources in resources.json are appended to INSTRUCTION.md in every solve's working directory."
       : "The public resources every solve's home holds under public/resources/ are in resources.json.",
+    past.start,
     `Practice tasks, each one's public part in practice/<task>.json:\n${listed.join("\n") || "(none)"}`,
-    `${past.start}${
-      past.fails.length === 0
-        ? " No practice solve of these tasks has failed in this campaign so far."
-        : ` Every failed practice solve of these tasks in this campaign so far, oldest first, with where it stands now; read_trace opens each:\n${past.fails.join("\n")}`
-    }`,
+    ...(past.fails.length === 0
+      ? []
+      : [`Failed practice solves, oldest first. Use read_trace to inspect them:\n${past.fails.join("\n")}`]),
     ...(past.comparisons.length === 0
       ? []
       : [`Comparisons so far, on tasks you are not shown:\n${past.comparisons.join("\n")}`]),
@@ -207,12 +176,6 @@ const READINGS = new Map(
   }),
 );
 
-const STANDINGS = {
-  "passed-once": "open: passed once",
-  repaired: "repaired",
-  "failing-again": "failing again",
-} as const;
-
 export function formatPracticeFailures(
   fails: readonly PracticeFail[],
   tasks: ReadonlyMap<string, string>,
@@ -220,10 +183,8 @@ export function formatPracticeFailures(
   return fails.flatMap((fail) => {
     const task = tasks.get(fail.task);
     if (task === undefined) return [];
-    const standing =
-      fail.standing === "open" ? "open" : `${STANDINGS[fail.standing]} under harness ${short(fail.under)}`;
     return [
-      `- ${fail.solve}, ${task}, harness ${short(fail.harness)}: fail${fail.kind === null ? "" : ` (${fail.kind})`}; ${standing}.`,
+      `- ${fail.solve}, ${task}, harness ${short(fail.harness)}: fail${fail.kind === null ? "" : ` (${fail.kind})`}.`,
     ];
   });
 }
@@ -280,13 +241,6 @@ export function formatComparisonHistory(
   });
 }
 
-export function formatSessionStart({ reference }: Campaign, digest: string): string {
-  const start = `You start from harness ${short(digest)}`;
-  if (reference === null) return `${start}, the initial Starter Built Harness (unless overridden).`;
-  if (reference === digest) return `${start}, now the reference harness.`;
-  return `${start}. The reference harness is harness ${short(reference)}.`;
-}
-
 const cappedList = (items: readonly string[]): string =>
   items.slice(0, 4).join(", ") + (items.length > 4 ? `, +${String(items.length - 4)} more` : "");
 
@@ -313,38 +267,20 @@ export function replicateDivergence(
     : `Replicate divergence (${plural(total, "solve")}): ${parts.join("; ")}. Compare rollouts with read_trace to catch omitted requirements or inconsistent steps.`;
 }
 
-interface PassingRun {
-  readonly end: JsonObject | null;
-  readonly errors: number | undefined;
-  readonly files: readonly FileManifest[];
-}
-
 export function passingComparison(
-  candidate: readonly PassingRun[],
-  reference: readonly PassingRun[],
+  candidate: readonly JsonObject[],
+  reference: readonly JsonObject[],
 ): string {
   if (candidate.length === 0 || reference.length === 0) return "";
   const arms = [candidate, reference];
   const parts = [
     `Passing solves (candidate vs reference): ${String(candidate.length)} vs ${String(reference.length)}`,
   ];
-  for (const key of ["turns", "seconds", "errors"]) {
-    const values = arms.map((rows) => rows.map((r) => (key === "errors" ? r.errors : r.end?.[key])));
+  for (const key of ["turns", "seconds"]) {
+    const values = arms.map((rows) => rows.map((r) => r[key]));
     if (!values.every((row) => row.every(isNumber))) continue;
     const means = values.map((row) => mean(row));
-    parts.push(
-      `mean ${key === "errors" ? "failed calls" : key} ${means.map((n) => n?.toFixed(1)).join(" vs ")}`,
-    );
+    parts.push(`mean ${key} ${means.map((n) => n?.toFixed(1)).join(" vs ")}`);
   }
-  const paths = (rows: readonly PassingRun[]) =>
-    new Set(rows.flatMap((row) => row.files.map((file) => file.path)));
-  const fresh = paths(candidate);
-  const old = paths(reference);
-  const only = (side: string, names: Set<string>) => {
-    if (names.size > 0)
-      parts.push(`files seen only on ${side}: ${cappedList([...names].toSorted(compareCodeUnits))}`);
-  };
-  only("candidate", fresh.difference(old));
-  only("reference", old.difference(fresh));
   return ` ${parts.join("; ")}.`;
 }

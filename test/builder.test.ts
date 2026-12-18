@@ -7,6 +7,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { build, building, layPractice, openingFor, session, writeOpening } from "../src/builder/session.ts";
@@ -19,13 +20,7 @@ import {
   practiceRecords,
   snapshot,
 } from "../src/builder/store.ts";
-import {
-  type Bench,
-  hasPractice,
-  listedPractice,
-  PRACTICE_WAIT_SECONDS,
-  practiceLeft,
-} from "../src/builder/tools.ts";
+import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
@@ -506,7 +501,7 @@ describe.concurrent("the Builder running its campaign", () => {
                 append(s.request.log, "task.state", { version: late.version, state: "released" });
                 bench.tasks = [...bench.tasks, late];
                 guidance = "Advice: compare";
-                writeOpening(bench.home, openingFor(bench));
+                writeOpening(bench.home, await openingFor(bench));
                 return text("Examiner returned; practice was refreshed.");
               },
             }),
@@ -617,13 +612,13 @@ describe.concurrent("a Builder session", () => {
     expect(built).toMatchObject({ changed: true, ended: "finished" });
     expect(built.harness).not.toBe(s.digest);
     expect(s.sent[0]).toContain("R1: The answer is the base times six.");
-    expect(s.sent[0]).toContain("passed 0 of 1 under the harness you start from. Solves: s-1.");
-    expect(s.sent[0]).toContain("t-2 (family fixture): not yet solved");
+    expect(s.sent[0]).toContain("Reference: passed 0 of 1. Solves: s-1.");
+    expect(s.sent[0]).toContain("t-2 (family fixture): No candidate practice. No reference practice.");
     expect(s.sent[0]).toContain("3 practice solves, 10 minutes and 12 turns");
     for (const fact of ["faux/faux-solver at medium effort", "has 8 minutes and its model turns unlimited"]) {
       expect(s.sent[0]).toContain(fact);
     }
-    expect(s.sent[0]).toContain(`\\n- s-1, t-1, harness ${s.digest.slice(0, 8)}: fail (rejected); open.`);
+    expect(s.sent[0]).toContain(`\\n- s-1, t-1, harness ${s.digest.slice(0, 8)}: fail (rejected).`);
     expect(s.sent[0]).toContain(String.raw`{"role":"user","content":"Public rules of the domain:`);
     expect(s.sent[0]).not.toContain("Historical notes");
     expect(existsSync(join(s.home, "MEMORY.md"))).toBe(false);
@@ -635,9 +630,7 @@ describe.concurrent("a Builder session", () => {
     const practised = s.sent[2] ?? "";
     expect(practised).toContain("t-1: fail (rejected). Solve s-3.");
     expect(practised).toContain("Delivered: memo.md (16808 B).");
-    expect(practised).toContain(
-      "passed 0 of 1. Under the reference harness, which is also the harness you started from: 0 of 1.",
-    );
+    expect(practised).toContain("passed 0 of 1. Reference: passed 0 of 1.");
     expect(practised).not.toContain("Diagnosis");
     expect(practised).toContain("t-2: pass. Solve s-4.");
     const t2Line =
@@ -700,6 +693,7 @@ describe.concurrent("a Builder session", () => {
       versions: ["v0", "v3"],
     });
     const { opening } = await building(s.request);
+    expect(opening).toContain("Working revision unknown");
     expect(opening).not.toContain("The base is always odd.");
     expect(opening).toContain(
       `Candidate ffffffff against reference ${s.digest.slice(0, 8)} over 7 tasks: 1 won, 0 lost, 6 tied`,
@@ -756,7 +750,7 @@ describe.concurrent("a Builder session", () => {
           append(log, "harness.promoted", { harness: promoted });
           const { dir, harness } = bench.reference;
           bench.reference = { dir, harness: { ...harness, digest: promoted } };
-          writeOpening(bench.home, openingFor(bench));
+          writeOpening(bench.home, await openingFor(bench));
           return text("Promoted.");
         },
       });
@@ -768,15 +762,13 @@ describe.concurrent("a Builder session", () => {
     const [before, after] = s
       .of(BUILD_CALL)
       .flatMap(({ tool: name, text: told }) => (name === READ_FILE && isString(told) ? [told] : []));
-    const moved = "The reference harness has changed since this conversation began.";
-    expect(before).not.toContain(moved);
-    expect(before).not.toContain("Under the reference harness (ffffffff)");
+    expect(before).toContain(`Working harness ${s.digest.slice(0, 8)}`);
+    expect(before).not.toContain("Reference ffffffff");
     expect(before).toContain("interval width against the author's answer: 50 to 90% worse. Solves: s-1.");
     expect(before).not.toContain("1.25");
-    expect(after).toContain("The reference harness is harness ffffffff.");
-    expect(after).toContain(moved);
+    expect(after).toContain(`Reference ffffffff. Original parent ${s.digest.slice(0, 8)}.`);
     expect(after).toContain(
-      "Under the reference harness (ffffffff): passed 1 of 1, the objective against the author's answer: 12 to 25% worse. Solves: s-ref.",
+      "Reference: passed 1 of 1, interval width against the author's answer: 12 to 25% worse. Solves: s-ref.",
     );
   });
 
@@ -853,9 +845,9 @@ describe.concurrent("a Builder session", () => {
     expect(secondCandPractice).toMatch(
       /Harness [0-9a-f]{8}: 4 practice solves across 2 tasks, 2 replicated pairs vs reference on these exact bytes\./u,
     );
-    expect(underRefPractice).toContain("Harness/ as last practised vs reference: ahead.");
+    expect(underRefPractice).toContain("Paired vs reference: ahead.");
     expect(underRefPractice).toMatch(
-      /Last practised harness [0-9a-f]{8}: 4 practice solves across 2 tasks, 2 replicated pairs vs reference on these exact bytes\./u,
+      /Working harness [0-9a-f]{8}: 4 practice solves across 2 tasks, 2 replicated pairs vs reference on these exact bytes\./u,
     );
     expect(secondCandPractice).not.toMatch(/0\.72|0\.73|0\.75|0\.76|0\.74|0\.79|0\.8/u);
   });
@@ -1062,7 +1054,7 @@ describe.concurrent("a Builder session", () => {
     append(log, "task.state", { version: "v0", state: "released" });
     const late = { version: "v0", task: { taskId: "t-0", family: "fixture", publicInput: { base: 5 } } };
     await session({ ...s.request, tasks: [...TASKS, late] }, s, s.walled);
-    expect(s.sent[0]).toContain("- t-0 (family fixture): not yet solved under the harness you start from.");
+    expect(s.sent[0]).toContain("- t-0 (family fixture): No candidate practice. No reference practice.");
     expect(s.sent[1]).toContain("g-1-v0 is not a solve of one of this session's practice tasks");
     expect(s.sent.join("\n").split("g-1-v0")).toHaveLength(3);
   });
@@ -1113,8 +1105,8 @@ describe.concurrent("a Builder session", () => {
       const finishes = s.of(BUILD_CALL).filter(({ tool: name }) => name === "finish");
       expect(finishes[0]?.text).toContain(notice);
       const continued = s.sent[6] ?? "";
-      expect(continued.includes("no counted practice result as it stands")).toBe(!counted);
-      if (counted) expect(continued).toContain("counted practice");
+      expect(continued.includes("0 practice solves on these exact bytes")).toBe(!counted);
+      if (counted) expect(continued).toContain("practice solve across 1 task");
       expect(finishes[1]?.isError).toBe(false);
     },
   );
@@ -1133,8 +1125,35 @@ describe.concurrent("a Builder session", () => {
         },
       }),
     ]);
-    expect(s.sent.some((msg) => msg.includes("no counted practice result as it stands"))).toBe(true);
+    expect(s.sent.some((msg) => msg.includes("0 practice solves on these exact bytes"))).toBe(true);
     expect(s.ran).toHaveLength(0);
+  });
+
+  it("keeps the previous trace available when the working harness no longer opens", async () => {
+    const s = await setup([
+      edit,
+      call("practice", { tasks: ["t-2"] }),
+      call(WRITE_FILE, { path: "harness/agent/tools-spec.json", content: "{" }),
+      call("inspect", {}),
+      finish,
+      finish,
+    ]);
+    await session(s.request, s, (bench) => [
+      ...s.walled(bench),
+      tool({
+        name: "inspect",
+        description: "Inspect the current opening.",
+        parameters: Type.Object({}),
+        execute: async () => text(await openingFor(bench)),
+      }),
+    ]);
+    const opening = s.of(BUILD_CALL).find(({ tool: name }) => name === "inspect")?.text;
+    expect(opening).toContain("harness/ does not open");
+    expect(opening).toContain(
+      `Previous candidate ${s.ran[0]?.digest.slice(0, 8) ?? ""}: passed 1 of 1. Solves: s-3.`,
+    );
+    expect(opening).not.toContain("Working candidate");
+    expect(opening).not.toContain(s.scratch);
   });
 
   it("uses the reference at practice time across promotion, reversion and an unfinished solve", async () => {
@@ -1152,12 +1171,30 @@ describe.concurrent("a Builder session", () => {
     expect(run("candidate", "A")).toBe("A");
     append(log, "harness.promoted", { harness: "A", from: reference });
     expect(run("after-promotion", "A")).toBe("A");
+    const listed = (working: string, ref: string) => {
+      const events = s.events();
+      return listedPractice(events, TASKS, practiceRecords(events, working, ref), CONTRACT)[0];
+    };
+    expect(listed("A", "A")).toContain(
+      "No candidate practice. Reference: passed 2 of 2. Solves: candidate, after-promotion.",
+    );
+
     expect(run("next", "B")).toBe("B");
     expect(run("ref-again", "A")).toBe("B");
     append(log, "harness.reverted", { harness: reference, from: "A" });
     expect(run("restored", reference)).toBe("B");
     expect(run("unfinished", "C", false)).toBe("B");
+    expect(listed("A", reference)).toContain(
+      "Working candidate A (former reference): passed 1 of 1. Solves: candidate.",
+    );
+    expect(listed("C", reference)).toContain("Previous candidate B: passed 1 of 1. Solves: next.");
+    expect(listed("C", reference)).toContain(
+      "Former reference A: passed 2 of 2. Solves: after-promotion, ref-again.",
+    );
     expect(run("candidate-again", "A")).toBe("A");
+    expect(listed("C", reference)).toContain(
+      "Previous candidate A (former reference): passed 2 of 2. Solves: candidate, candidate-again.",
+    );
   });
 
   it.each(["probe", "failed solve", "restart", "damaged snapshot"] as const)(
@@ -1208,7 +1245,9 @@ describe.concurrent("a Builder session", () => {
       expect(candidate).not.toBe(s.digest);
       expect(built.harness).toBe(mode === "damaged snapshot" ? null : candidate);
       const ref = s.of(BUILD_CALL).findLast(({ tool: name }) => name === "practice")?.text;
-      expect(ref).toContain(`Last practised harness ${candidate.slice(0, 8)}: 1 practice solve`);
+      expect(ref).toContain(
+        `${mode === "failed solve" ? "Working" : "Previous"} candidate ${candidate.slice(0, 8)}: passed ${mode === "failed solve" ? "0" : "1"} of 1`,
+      );
       expect(ref).toContain(mode === "failed solve" ? "vs reference: behind" : "Passing solves");
     },
   );
@@ -1224,8 +1263,8 @@ describe.concurrent("a Builder session", () => {
     expect(s.ran[1]).toEqual({ dir: s.request.reference, digest: s.digest });
     expect(s.ran[0]?.digest).not.toBe(s.digest);
     expect(s.sent[3]).toContain("t-1 under the reference harness: pass. Solve s-4.");
-    expect(s.sent[3]).toContain("which is also the harness you started from: passed 1 of 2.");
-    expect(s.sent[3]).toContain("Under harness/ as last practised: 1 of 1.");
+    expect(s.sent[3]).toContain("Reference: passed 1 of 2.");
+    expect(s.sent[3]).toContain(`Working candidate ${s.ran[0]?.digest.slice(0, 8) ?? ""}: passed 1 of 1.`);
     expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ practiceSolves: 2 });
   });
 
@@ -1270,16 +1309,10 @@ describe.concurrent("a Builder session", () => {
     const results = s
       .of(BUILD_CALL)
       .flatMap(({ tool: name, text: told }) => (name === "practice" && isString(told) ? [told] : []));
-    const started = "the harness you started from: 0 of 1.";
-    expect(results[0]).toContain(
-      "Record under this harness: passed 1 of 1. Under the reference harness, which is also the harness you started from: 0 of 1.",
-    );
-    expect(results[1]).toContain(
-      `Record under this harness, which is also the reference harness: passed 2 of 2. Under ${started}`,
-    );
-    expect(results[2]).toContain(
-      `Record under this harness: passed 1 of 1. Under the reference harness: 2 of 2. Under ${started}`,
-    );
+    expect(results[0]).toContain("passed 1 of 1. Reference: passed 0 of 1.");
+    expect(results[1]).toContain("No candidate practice. Reference: passed 2 of 2.");
+    expect(results[2]).toContain("passed 1 of 1. Reference: passed 2 of 2.");
+    expect(results.join(" ")).not.toContain("started from");
     expect(s.ran).toHaveLength(3);
   });
 
@@ -1305,7 +1338,7 @@ describe.concurrent("a Builder session", () => {
     const told = plain
       .of(BUILD_CALL)
       .flatMap(({ tool: name, text: result }) => (name === "practice" && isString(result) ? [result] : []));
-    expect(told.map((result) => result.split("Record under").length - 1)).toEqual([1]);
+    expect(told.map((result) => result.split("Practised candidate").length - 1)).toEqual([1]);
   });
 
   it("is told a band and never a measure, in a result and a record, and none where no author's answer is on record", async () => {
@@ -1410,9 +1443,7 @@ describe.concurrent("a Builder session", () => {
     await session(s.request, s, s.walled);
     const results = [...(s.sent[3] ?? "").matchAll(/"toolName":"practice","content":(.*?),"details"/gu)];
     const last = results.at(-1)?.[1] ?? "";
-    expect(last).toContain(
-      "Under the reference harness, which is also the harness you started from: 1 of 2, the objective against the author's answer: level.",
-    );
+    expect(last).toContain("Reference: passed 1 of 2, the objective against the author's answer: level.");
     expect(last).toContain("Measured the objective against the author's answer on record:");
     expect(last.split(quantity)).toHaveLength(2);
   });
@@ -1491,17 +1522,17 @@ describe.concurrent("a Builder session", () => {
       .flatMap((row) => (row.tool === "practice" && isString(row.text) ? [row.text] : []));
     expect(first).not.toContain("Passing solves");
     expect(second).toContain(
-      "Passing solves (candidate vs reference): 1 vs 1; mean turns 2.0 vs 8.0; mean seconds 10.0 vs 60.0; mean failed calls 1.0 vs 0.0",
+      "Passing solves (candidate vs reference): 1 vs 1; mean turns 2.0 vs 8.0; mean seconds 10.0 vs 60.0.",
     );
     expect(third).toContain(
-      "Passing solves (candidate vs reference): 2 vs 1; mean turns 3.0 vs 8.0; mean seconds 20.0 vs 60.0; mean failed calls 0.5 vs 0.0",
+      "Passing solves (candidate vs reference): 2 vs 1; mean turns 3.0 vs 8.0; mean seconds 20.0 vs 60.0.",
     );
     for (const result of [second, third]) {
-      expect(result).toContain("tied (under 2 solves per arm; weak evidence)");
       expect(result).toContain(
-        "files seen only on candidate: table.csv; files seen only on reference: chart.csv.",
+        "Code tied, qualitative work unassessed (under 2 solves per arm; weak evidence)",
       );
-      expect(result).toContain("Validity and code only. Qualitative differences were not judged.");
+      expect(result).not.toMatch(/files seen only|mean failed calls/u);
+      expect(result).toContain("Validity and code only. Qualitative work unassessed. Paired vs reference");
       expect(result).not.toContain("0.873");
     }
     expect(s.sent.join(" ")).not.toContain(criterion);
@@ -1519,7 +1550,9 @@ describe.concurrent("a Builder session", () => {
       },
     };
     const steps = [
-      call("practice", { tasks: ["t-1", "t-1"] }),
+      edit,
+      call("practice", { tasks: ["t-2"] }),
+      call("practice", { tasks: ["t-2"], under: "reference" }),
       call(READ_FILE, { path: "opening.md" }),
       finish,
     ];
@@ -1536,6 +1569,10 @@ describe.concurrent("a Builder session", () => {
       .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []));
     expect(practised).not.toContain("Measured ");
     expect(practised).toContain("Validity only. Quality unassessed.");
+    const paired = s.of(BUILD_CALL).findLast(({ tool: name }) => name === "practice")?.text;
+    expect(paired).toContain("Both valid, quality unassessed");
+    expect(paired).toContain("1 level on validity");
+    expect(paired).not.toContain("tied");
     expect(s.sent.join("\n")).not.toContain(criterion);
     const [opening] = s
       .of(BUILD_CALL)
@@ -2060,9 +2097,8 @@ describe.concurrent("a Builder session", () => {
       );
       if (practice) {
         const calls = s.of(BUILD_CALL).map(({ text: body }) => (isString(body) ? body : ""));
-        expect(calls[0]).toContain("no practice solve has run harness/");
-        expect(calls[1]).not.toContain("no practice solve has run harness/");
-        expect(calls[2]).toContain("no practice solve has run harness/");
+        expect(calls[1]).toContain("1 practice solve across 1 task");
+        expect(calls.join(" ")).not.toContain("no practice solve has run harness/");
       }
     },
   );
@@ -2456,7 +2492,7 @@ describe.concurrent("what crosses to the Builder", () => {
     expect(one).toContain("You have not called finish");
     expect(one).toContain("practice/t-1.json");
     expect(one).toContain(", the objective against the author's answer: ");
-    expect(one).toContain("Harness/ as last practised vs reference: ");
+    expect(one).toContain("Paired vs reference: ");
     for (const kept of [ONE, OTHER]) {
       for (const canary of [
         kept.check,
@@ -2735,6 +2771,81 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         expect(cut.of(BUILD_FINISHED)).toHaveLength(1);
       });
     }
+  }, 60_000);
+
+  it("keeps five previous tasks separate from one working task through compaction and durable restart", async () => {
+    const marker = "Observe the lilac margin 71";
+    const check = () => call("check_harness", {});
+    const s = await setup([
+      edit,
+      call("practice", { tasks: ["t-1", "t-2", "t-4", "t-5", "t-6"] }),
+      call(WRITE_FILE, { path: GUIDE_PATH, content: "Check units.\n" }),
+      call("practice", { tasks: ["t-7"] }),
+      check(),
+      {
+        ...check(),
+        diagnostics: [
+          { type: CLAUDE_COMPACTED, timestamp: Date.now(), details: { tokensBefore: 1000, seconds: 1 } },
+        ],
+      },
+      fauxAssistantMessage("Taking stock."),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }),
+      check(),
+      call("practice", { under: "reference", tasks: ["t-2", "t-7"] }),
+      finish,
+    ]);
+    const tasks = [...TASKS];
+    for (const n of ["4", "5", "6", "7"]) {
+      const version = `v${n}`;
+      append(s.request.log, "task.proposed", { version });
+      append(s.request.log, "task.gate", { version, gate: 1, outcome: "passed" });
+      append(s.request.log, "task.state", { version, state: "released" });
+      tasks.push({ version, task: { taskId: `t-${n}`, family: "fixture", publicInput: {} } });
+    }
+    let send: Bench["steer"] | undefined;
+    const run = () =>
+      build({
+        ...s.request,
+        tasks,
+        limits: { ...LIMITS, turns: 16, practiceSolves: 8 },
+        campaign: (bench) => {
+          send = (content) => bench.steer(content);
+          return { tools: [], hook: () => "" };
+        },
+        practise: async (...args) => {
+          if (args[0].version === "v7" && args[2] !== s.digest)
+            await send?.(`Examiner hint (optional):\n${marker}`);
+          return await s.request.practise(...args);
+        },
+      });
+    await expect(run()).rejects.toThrow("overloaded");
+    const a = s.ran[0]?.digest.slice(0, 8) ?? "";
+    const b = s.ran[5]?.digest.slice(0, 8) ?? "";
+    expect(a).not.toBe(b);
+    const opening = () => readFileSync(join(s.scratch, "builder-work/home/opening.md"), "utf8");
+    const compacted = opening();
+    expect(compacted.split(`Previous candidate ${a}:`)).toHaveLength(6);
+    expect(compacted.split(`Working candidate ${b}:`)).toHaveLength(2);
+    expect(compacted).not.toContain(marker);
+    expect(compacted).not.toContain("s-2.");
+    const fact = `Working harness ${b}: 1 practice solve across 1 task`;
+    expect(compacted).toContain(fact);
+    expect(s.sent.at(-1)).toContain(fact);
+    expect(s.sent.at(-1)?.split(marker)).toHaveLength(2);
+    await run();
+    expect(s.of("build.started")).toHaveLength(1);
+    expect(s.of("build.compacted")).toHaveLength(1);
+    expect(opening()).toBe(compacted);
+    expect(s.sent.at(-1)?.split(marker)).toHaveLength(2);
+    const calls = s.of(BUILD_CALL);
+    const checked = calls.filter(({ tool: name }) => name === "check_harness");
+    expect(checked).toHaveLength(3);
+    for (const row of checked) expect(row.text).toContain(`Digest: ${b} (1 practice solve across 1 task`);
+    expect(checked[1]?.text).toContain(compacted.trim());
+    const paired = calls.findLast(({ tool: name }) => name === "practice")?.text;
+    expect(paired).toContain(`Previous candidate ${a}: passed 1 of 1.`);
+    expect(paired).toContain(`Working candidate ${b}: passed 1 of 1.`);
+    expect(paired).not.toMatch(/provisional across|no repeated pairs|won,|lost,/u);
   }, 60_000);
 
   it("starts a native tool on {} and a built helper of the same name on --help", async () => {
@@ -3561,7 +3672,7 @@ describe("harness file checks and practice task mentions", () => {
       .of(BUILD_CALL)
       .filter(({ tool: name }) => name === "steer")
       .map(({ text: t }) => (isString(t) ? t : ""));
-    expect(steers[0]).toContain(`Last practised harness ${(seen[0]?.digest ?? "").slice(0, 8)}:`);
+    expect(steers[0]).toContain(`candidate ${(seen[0]?.digest ?? "").slice(0, 8)}:`);
     expect(seen[2]?.guide).toBe("queued-v2\n");
     expect(seen[2]?.digest).not.toBe(seen[0]?.digest);
 
@@ -3793,6 +3904,7 @@ describe("harness file checks and practice task mentions", () => {
         kind === "condition.recorded" && (data.id === otherSettingRefId || data.id === candId),
     );
     const mixedSettingLog = [
+      { at, kind: "build.started" as const, data: { parent: "ref-h" } },
       ...otherSettingEvents,
       ...mkSolve("r-1", otherSettingRefId),
       ...mkSolve("r-2", otherSettingRefId),
@@ -3809,10 +3921,12 @@ describe("harness file checks and practice task mentions", () => {
       listedPractice(
         mixedSettingLog,
         faultTasks,
-        { parent: "cand-h", reference: "ref-h" },
+        practiceRecords(mixedSettingLog, "cand-h", "ref-h"),
         skippedAfterFinish.request.contract,
       ),
-    ).toEqual([{ taskId: "t-fault", family: "f", left: false, solves: ["k-1", "k-2"], passed: 2 }]);
+    ).toEqual([
+      "- t-fault (family f): Working candidate cand-h: passed 2 of 2. Solves: k-1, k-2. No reference practice.",
+    ]);
     const staleCandLog = [
       ...condEvents,
       ...otherSettingEvents,
@@ -3830,25 +3944,12 @@ describe("harness file checks and practice task mentions", () => {
       listedPractice(
         staleCandLog,
         faultTasks,
-        { parent: "cand-h", reference: "ref-h" },
+        practiceRecords(staleCandLog, "cand-h", "ref-h"),
         skippedAfterFinish.request.contract,
       ),
     ).toEqual([
-      {
-        taskId: "t-fault",
-        family: "f",
-        left: false,
-        solves: [],
-        passed: 0,
-        reference: { digest: "ref-h", solves: ["r-new-1", "r-new-2"], passed: 2, measures: [] },
-      },
+      "- t-fault (family f): No candidate practice. Reference: passed 2 of 2. Solves: r-new-1, r-new-2.",
     ]);
-    const refStub = {
-      dir: "",
-      harness: { digest: "ref-h", presets: [], tools: [], guide: null, toolTree: null },
-    };
-    expect(hasPractice({ tasks: faultTasks, reference: refStub }, mixedSettingLog, "cand-h")).toBe(true);
-    expect(hasPractice({ tasks: faultTasks, reference: refStub }, staleCandLog, "cand-h")).toBe(false);
 
     const compStates = mkdtempSync(join(tmpdir(), "ana-comp-prog-"));
     try {
@@ -3952,6 +4053,7 @@ describe("harness file checks and practice task mentions", () => {
     append(s.request.log, "solve.started", { solve: "pass-90s-2", condition: otherNewId, task: "t-1" });
     append(s.request.log, "solve.finished", { solve: "pass-90s-2", ending: { outcome: "pass" } });
     const failRow = campaignOf(read(s.request.log)).fails.find((f) => f.solve === "fail-30s");
-    expect(failRow).toMatchObject({ standing: "open", under: null });
+    expect(failRow).toMatchObject({ solve: "fail-30s", kind: "no-answer" });
+    expect(failRow).not.toHaveProperty("standing");
   });
 });

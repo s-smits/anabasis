@@ -1,11 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { campaignOf, type CampaignStep, openSteps } from "../src/campaign/summary.ts";
-import {
-  formatComparisonHistory,
-  formatPracticeFailures,
-  formatSessionStart,
-} from "../src/builder/prompt.ts";
+import { formatComparisonHistory, formatPracticeFailures } from "../src/builder/prompt.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { billedAll, billedFor } from "../src/kernel/meter.ts";
@@ -338,7 +334,7 @@ describe("how far a comparison's tasks are independent draws", () => {
   });
 });
 
-describe("practice repair histories", () => {
+describe("practice failure histories", () => {
   it("tracks established practice failures and tells the Builder only its tasks", () => {
     const c = campaign();
     const [open] = c.built("b-1", STARTER, HA, ["fail"]);
@@ -362,52 +358,33 @@ describe("practice repair histories", () => {
         task: "p1",
         harness: HA,
         kind: "rejected",
-        standing: "open",
-        under: null,
       },
     ]);
     c.solved("p1", HB, "pass");
-    expect(fails()[0]).toMatchObject({ standing: "passed-once", under: HB });
     const toldOnce = formatPracticeFailures(fails(), TASKS);
     expect(toldOnce).toHaveLength(1);
-    for (const fact of [open, "t-1", "aaaaaaaa", "fail", "rejected", "open", "passed once", "bbbbbbbb"]) {
+    for (const fact of [open, "t-1", "aaaaaaaa", "fail", "rejected"]) {
       expect(toldOnce[0]).toContain(fact);
     }
     expect(toldOnce[0]).not.toContain("It guessed.");
     expect(formatPracticeFailures(fails(), new Map([["p9", "t-9"]]))).toEqual([]);
     c.solved("p1", HB, "pass");
-    expect(fails()[0]).toMatchObject({ standing: "repaired", under: HB });
-    expect(formatPracticeFailures(fails(), TASKS)[0]).toMatch(/repaired.*bbbbbbbb/u);
+    expect(formatPracticeFailures(fails(), TASKS)).toEqual(toldOnce);
     const again = c.solved("p1", STARTER, "fail");
+    c.solved("p1", STARTER, "pass");
+    c.solved("p1", STARTER, "pass");
     expect(fails()).toMatchObject([
-      { solve: open, standing: "failing-again", under: STARTER },
-      { solve: again, standing: "open", under: null },
+      { solve: open, harness: HA },
+      { solve: again, harness: STARTER },
     ]);
-    expect(fails()[1]).not.toHaveProperty("diagnosis");
-    const toldAgain = formatPracticeFailures(fails(), TASKS);
-    expect(toldAgain).toHaveLength(2);
-    expect(toldAgain[0]).toMatch(/failing again.*00000000/u);
-    for (const fact of [again, "t-1", "00000000", "fail", "rejected", "open"]) {
-      expect(toldAgain[1]).toContain(fact);
-    }
-    c.solved("p1", STARTER, "pass");
-    c.solved("p1", STARTER, "pass");
-    expect(fails()[1]).toMatchObject({ standing: "open" });
+    expect(formatPracticeFailures(fails(), TASKS)).toEqual([
+      ...toldOnce,
+      `- ${again}, t-1, harness 00000000: fail (rejected).`,
+    ]);
   });
 });
 
 describe("the Builder's filter over that reading", () => {
-  it("names the starting harness and the current reference", () => {
-    const c = campaign();
-    expect(formatSessionStart(campaignOf(c.events()), STARTER)).toContain("Starter Built Harness");
-    c.record("harness.promoted", { harness: HA, from: STARTER, rests: [] });
-    const promoted = campaignOf(c.events());
-    expect(formatSessionStart(promoted, HA)).toContain("aaaaaaaa, now the reference harness");
-    expect(formatSessionStart(promoted, HB)).toContain(
-      "bbbbbbbb. The reference harness is harness aaaaaaaa.",
-    );
-  });
-
   it("keeps the last checkpoint when a crash leaves an unfinished tree", () => {
     const c = campaign();
     c.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });

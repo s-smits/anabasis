@@ -4,11 +4,10 @@ import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/b
 import {
   comparisonProgramUsage,
   exactPracticeSummary,
-  harnessNow,
   seedSavedHarnesses,
   snapshot,
 } from "#src/builder/store.ts";
-import { type Bench, endingWith, PRACTICE_FAULT } from "#src/builder/tools.ts";
+import { type Bench, endingWith, PRACTICE_FAULT, practiceFeedback } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
@@ -150,7 +149,7 @@ async function refreshCampaign(context: CampaignContext, bench: Bench): Promise<
   const { dir } = await resolveCheckpoint(campaign, "--reference", PROMOTED);
   bench.reference = { dir, harness: await openHarness(dir) };
   seedSavedHarnesses(bench.home, bench.request.states, events, bench.parent);
-  writeOpening(bench.home, [openingFor(bench), statusOf(context, bench)].filter(Boolean).join("\n\n"));
+  writeOpening(bench.home, [await openingFor(bench), statusOf(context, bench)].filter(Boolean).join("\n\n"));
 }
 
 function launchBackgroundExamPass(
@@ -394,29 +393,22 @@ async function topUpForCompare(
   }
 }
 
-function practiceWaitNotice(
+async function practiceWaitNotice(
   before: readonly LogEvent[],
   after: readonly LogEvent[],
-  currentDigest?: string | null,
-): string | null {
+  bench: Bench,
+): Promise<string | null> {
   const afterDone = endedSolves(practiceRan(after));
   const drained = afterDone.length - endedSolves(practiceRan(before)).length;
   const releasedAfter = taskSets(after).released.length;
   const newTasks = needsStarterCheck(after) ? 0 : releasedAfter - taskSets(before).released.length;
   if (drained <= 0 && newTasks <= 0) return null;
-  const untried =
-    isString(currentDigest) &&
-    currentDigest !== "" &&
-    !afterDone.some(
-      ({ under, ending }) => under.harness === currentDigest && ending?.outcome !== "non-result",
-    )
-      ? " Current harness/ bytes have 0 practice solves; practise them before calling compare again."
-      : "";
+  const coverage = drained > 0 ? ` ${(await practiceFeedback(bench, after)).line}` : "";
   if (drained > 0 && newTasks > 0) {
-    return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered practice/ (${String(releasedAfter)} total) while compare waited.${untried} Review them or call compare again to measure harness/ as it stands.`;
+    return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered practice/ (${String(releasedAfter)} total) while compare waited.${coverage} Review them or call compare again to measure harness/ as it stands.`;
   }
   if (drained > 0) {
-    return `In-flight practice solves finished while compare waited.${untried} Review their results or call compare again to measure harness/ as it stands.`;
+    return `In-flight practice solves finished while compare waited.${coverage} Review their results or call compare again to measure harness/ as it stands.`;
   }
   return `Examiner finished a batch and released ${plural(newTasks, "new practice task")} into practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
 }
@@ -438,7 +430,7 @@ async function applyPendingPromotions(context: CampaignContext, bench: Bench): P
     revertMade(context.log, owed);
     await refreshCampaign(context, bench);
     return [
-      `The starter comparison did not confirm the promoted reference, so the host reverted the campaign's reference to ${short(owed.harness)}.`,
+      `The starter comparison did not confirm the promoted reference, so the host reverted the campaign's reference to ${short(owed.harness)}. Your edits remain in harness/.`,
     ];
   }
   await promoteMade(context.log, owed);
@@ -542,14 +534,7 @@ async function runCompare(
     if (decided.move === "end") {
       return halt(`The campaign is at its ${decided.ending} gate; no action may start.`);
     }
-    const drainedPractice =
-      endedSolves(practiceRan(turn.events)).length > endedSolves(practiceRan(beforeCompare)).length;
-    const nowDigest = drainedPractice ? await harnessNow(bench) : null;
-    const waitingNotice = practiceWaitNotice(
-      beforeCompare,
-      turn.events,
-      nowDigest instanceof Error ? null : nowDigest,
-    );
+    const waitingNotice = await practiceWaitNotice(beforeCompare, turn.events, bench);
     if (waitingNotice !== null) return text(waitingNotice);
     if (pendingSignals(turn.events).some(({ kind }) => kind === "tasks")) {
       return text("Other tasks are requested before another comparison, and none could be written.");
@@ -743,10 +728,9 @@ export function formatCampaignStatus(
   const pool = poolOf(turn.events);
   const frontier = pool.frontier.length;
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
-  const starterNotice =
-    writing === undefined && needsStarterCheck(turn.events)
-      ? "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare)."
-      : null;
+  const starterNotice = needsStarterCheck(turn.events)
+    ? "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare). New practice releases wait for this check."
+    : null;
   const thinPool =
     writing === undefined && starterNotice === null && isUnderpoweredPool(frontier, turn.plan.wanted.target)
       ? `Scorable frontier pool is thin (${plural(frontier, "task")}); Examiner tops it up automatically.`

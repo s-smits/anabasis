@@ -1,4 +1,3 @@
-import { settingId } from "../kernel/condition.ts";
 import { pointsOf, scoresIn, testOf } from "../kernel/compare.ts";
 import type { DecidingFactor, Measures, Tally } from "../kernel/compare.ts";
 import { proposalsOf } from "../kernel/history.ts";
@@ -24,16 +23,12 @@ import { type Supply, supplyOf } from "./admission.ts";
 import type { Ruling } from "../audit/auditor.ts";
 import { executedTasks, fixedIn, overlapOf, reported, STARTED } from "./comparison.ts";
 
-type PracticeStanding =
-  | { readonly standing: "open"; readonly under: null }
-  | { readonly standing: "passed-once" | "repaired" | "failing-again"; readonly under: string };
-
 export type PracticeFail = {
   readonly solve: string;
   readonly task: string;
   readonly harness: string;
   readonly kind: string | null;
-} & PracticeStanding;
+};
 
 interface SoFar {
   readonly ended: string | null;
@@ -110,7 +105,6 @@ export interface Campaign {
 
 type Shared = ReturnType<typeof sharedOf>;
 
-const REPAIRED_AFTER = 2;
 const EXAM_STARTED: EventKind = "exam.started";
 const BUILD_STARTED: EventKind = "build.started";
 const BOUND_KINDS: readonly EventKind[] = [
@@ -151,21 +145,6 @@ function sharedOf(events: readonly LogEvent[]) {
 
 const count = (value: unknown): number => (isNumber(value) ? value : 0);
 const listed = (value: unknown): number => (Array.isArray(value) ? value.length : 0);
-
-function standing(
-  fail: Ran & { finished: number },
-  taskSolves: readonly (Ran & { finished: number })[],
-): PracticeStanding {
-  const failSetting = settingId(fail.under);
-  const since = taskSolves.filter(
-    (solve) => solve.finished > fail.finished && settingId(solve.under) === failSetting,
-  );
-  const last = since.findLast((solve) => solve.under.harness !== fail.under.harness)?.under.harness;
-  if (last === undefined) return { standing: "open", under: null };
-  const under = since.flatMap((solve) => (solve.under.harness === last ? [passed(solve)] : []));
-  if (under.includes(false)) return { standing: "failing-again", under: last };
-  return { standing: under.length >= REPAIRED_AFTER ? "repaired" : "passed-once", under: last };
-}
 
 export function nextBound(events: readonly LogEvent[], index: number): number {
   const next = Math.min(
@@ -214,18 +193,13 @@ function practiceFails(
   rulings: ReturnType<typeof effectiveRulings>,
 ) {
   const released = new Set(taskSets(events).released);
-  const practice = ended(practised.filter(({ under }) => released.has(under.task))).filter(
-    (solve) => passed(solve) !== null && !isExcludedRejection(events, solve, rulings),
-  );
-  const byTask = Map.groupBy(practice, ({ under }) => under.task);
-  return practice
-    .filter((solve) => passed(solve) === false)
+  return ended(practised.filter(({ under }) => released.has(under.task)))
+    .filter((solve) => passed(solve) === false && !isExcludedRejection(events, solve, rulings))
     .map((solve) => ({
       solve: solve.id,
       task: solve.under.task,
       harness: solve.under.harness,
       kind: asString(solve.ending?.kind),
-      ...standing(solve, byTask.get(solve.under.task) ?? []),
       started: solve.started,
     }));
 }

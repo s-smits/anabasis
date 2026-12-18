@@ -319,6 +319,11 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
       benches: [bench],
       extensionsRoot: join(root, ".wri", "domains"),
     };
+    expect(() => domainReadinessOf({ ...options, events: syntheticLog([]), benchName: "nobench" })).toThrow(
+      /no benchmark named 'nobench'/u,
+    );
+    const elsewhere = { ...options, events: syntheticLog([]), benchName: "nobench", storeOverride: store };
+    expect(domainReadinessOf(elsewhere).bench).toBeNull();
     const zero = domainReadinessOf({ ...options, events: syntheticLog([]) });
     expect(zero.meetsMinPromo).toBe(false);
     expect(zero.evalsActive).toBe(false);
@@ -789,6 +794,8 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       extensionsRoot: join(root, ".wri", "domains"),
     });
     expect(analyzeRegressions(inferredJobbench, events, campaignDir).status).toBe("ablation-needed");
+    expect(inferredJobbench.inferredBench).toBe("jobbench");
+    expect(formatDomainCheck(inferredJobbench)).toContain("jobbench");
 
     const noBench = domainReadinessOf({
       campaign: "buffer-anabasis-v9-fresh-opus",

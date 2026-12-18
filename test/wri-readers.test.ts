@@ -48,7 +48,7 @@ import {
 } from "../tools/wri/findings.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "../tools/wri/components.ts";
 import { continuityRows } from "../tools/wri/signals.ts";
-import { deliverableRows, rejectionRows } from "../tools/wri/rejections.ts";
+import { checkRows, deliverableRows, programOnDisk, rejectionRows } from "../tools/wri/rejections.ts";
 import {
   derive,
   derivedLine,
@@ -3353,6 +3353,9 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         },
       ];
       writeFileSync(examLogPath, `${examEvents.map((e) => JSON.stringify(e)).join("\n")}\n`);
+      expect(checkRows(examEvents, programOnDisk(examLogPath))[0]).toMatch(
+        /on disk \S+\/exams\/\S+\/checks at [0-9a-f]{8}/u,
+      );
       const ansFile = join(work, "ans.json");
       writeFileSync(ansFile, JSON.stringify({ v: 1 }));
       const ansDir = join(work, "answers");

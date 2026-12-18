@@ -915,6 +915,7 @@ describe.concurrent("bun run land", () => {
 
     expect((await runLand(["12", "--merge", "--tag", "v1.0.0", "--waive-proof", "   "])).status).toBe(2);
     expect((await runLand(["12", "--merge", "--waive-proof", "no tag"])).status).toBe(2);
+    expect((await runLand(["12", "--merge", "--proof", join(dir, "no-such-run")])).status).toBe(2);
     expect(writes()).toEqual([]);
 
     const blockedMajor = await runLand(["12", "--merge", "--tag", "v1.0.0"]);

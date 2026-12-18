@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
 import {
   type DraftAuditCase,
@@ -326,6 +327,25 @@ describe("draft shape and session gate", () => {
         reject: [{ task: 0, answer: { answer: "13", pwm: settings }, check: "check-product" }],
       }),
     ]).toEqual([true, [], [], []]);
+  });
+
+  it("admits a single weighted code item and rejects an empty rubric on either lane", () => {
+    for (const lane of ["code-only", "judged"] as const) {
+      const put = toolOf(
+        drafting(
+          { ...seat("draft", []).request, lane, reading: async () => ({ faults: [], notes: [] }) },
+          async (act) => act(),
+        ),
+      );
+      const check = (args: JsonObject): void => {
+        validateToolArguments(put, { type: "toolCall", id: "draft", name: put.name, arguments: args });
+      };
+      const args = draftArgs(PY_HIDDEN_DRAFT);
+      expect(() => check(args)).not.toThrow();
+      expect(() => check({ ...args, objective: { ...PY_HIDDEN_DRAFT.objective, items: [] } })).toThrow(
+        "items",
+      );
+    }
   });
 
   it("accepts weightless judgements and requires weights only on code in new drafts", async () => {

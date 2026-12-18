@@ -37,7 +37,7 @@ import { retryPolicy } from "./backends/models.ts";
 import { compactionPolicy, compactionTrace } from "./backends/compaction.ts";
 import { append } from "../kernel/log.ts";
 import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
-import { sessionIdField, traceKind, type TraceRole } from "../kernel/trace.ts";
+import { sessionIdField, TRACE_TEXT_BYTES, traceKind, type TraceRole } from "../kernel/trace.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { Cancellation, waitableProviderReason } from "../kernel/solve.ts";
 import { asNumber, asRecord, asString, isString, type JsonObject } from "../meta/json-shape.ts";
@@ -91,8 +91,6 @@ export interface AgentRun {
   readonly crash: string | null;
   readonly spent: Spent;
 }
-
-const TRACE_TEXT_BYTES = 64 * 1024;
 
 const HARNESS_WRITTEN: ReadonlySet<string> = new Set([
   "tool_unavailable",

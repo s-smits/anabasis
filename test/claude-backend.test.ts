@@ -1243,7 +1243,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       ["ws-err", 1, "WebSearch", { query: "broken query" }, true, "rate limited"],
       ["ws-det", 1, "WebSearch", { query: "USDA ERS county codes" }, false, "detached placeholder"],
     ]);
-    expect(Buffer.byteLength(calls[3]?.text ?? "", "utf8")).toBeLessThanOrEqual(64 * 1024);
+    expect(Buffer.byteLength(calls[3]?.text ?? "", "utf8")).toBe(64 * 1024);
     for (const c of calls) {
       expect(c.ms).toBeGreaterThanOrEqual(0);
       expect(c.unfinished).toBe(false);

@@ -6,6 +6,7 @@ import { proposalsOf } from "./history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { admissionsOf } from "./task.ts";
 
+export const TRACE_TEXT_BYTES = 64 * 1024;
 export const TRACE_ROLES = ["build", "exam", "draft", "referee", "solve"] as const;
 export type TraceRole = (typeof TRACE_ROLES)[number];
 

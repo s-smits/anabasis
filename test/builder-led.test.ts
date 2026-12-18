@@ -411,8 +411,26 @@ describe.concurrent("live Builder and Examiner coordination", () => {
   it("refuses unchanged and already-read compares, and auto-tops-up Examiner when >=80% overlap blocks compare", async () => {
     const name = `${STEM}-compare-guards`;
     const tied = scriptedSeats({ held: { old: "none", fresh: "none" }, starter: "none" }, GRADED, []);
-    const seats = (): Seats => ({
-      seated: builderScript(tied, [
+    const withErrors: Seated = (campaign, given) => {
+      const silent = tied(campaign, given);
+      return {
+        ...silent,
+        solve: (task, harness, kill, comparison) => {
+          if (comparison !== "g-1" || harness.dir === given.reference)
+            return silent.solve(task, harness, kill, comparison);
+          const attempts = scripted(
+            [
+              ["read", { path: "private-missing-file" }],
+              ["read", { path: "private-retry" }],
+            ],
+            campaign.limits.turns + 1,
+          );
+          return campaign.solveOnce(task, harness, { ...campaign.test, ...attempts }, kill, comparison);
+        },
+      };
+    };
+    const seats = (solver = tied): Seats => ({
+      seated: builderScript(solver, [
         ["compare", {}],
         CHANGE_GUIDE,
         ["compare", {}],
@@ -425,7 +443,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
       ]),
       examine: writer,
     });
-    await harnessBuilder([...(await prepared(name)), ...FLAGS, "--moves", "8"], seats());
+    await harnessBuilder([...(await prepared(name)), ...FLAGS, "--moves", "8"], seats(withErrors));
     for (const [moves, exams] of [
       [2, 0],
       [3, 1],
@@ -437,6 +455,9 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     const [untouched, firstRun, sameAgain, bouncedAfterTopUp, toppedUpAndCompared] = said(name, "compare");
     expect(untouched).toContain("harness/ is the reference harness: there is nothing to compare");
     expect(firstRun).not.toContain("has changed since your last practice solve");
+    expect(firstRun).toContain("reference 0/0, candidate 20/20 (100%)");
+    expect(firstRun).not.toContain("private-missing-file");
+    expect(toppedUpAndCompared).not.toContain("Solver tool-call errors");
     expect(sameAgain).toContain("nothing in it has changed since: there is nothing new to compare");
     expect(bouncedAfterTopUp).toContain("Examiner finished a batch and released");
     expect(toppedUpAndCompared).not.toContain("already scored in comparison");
@@ -1749,6 +1770,9 @@ describe.concurrent("a campaign's endings", () => {
                 });
                 append(log, "solve.started", { solve: "s-in-flight", condition: cond, task: task.version });
                 await gate.promise;
+                const held = taskSets(read(log)).held[0];
+                if (held === undefined) throw new Error("expected a held task");
+                append(log, "task.state", { version: held, state: "released" });
                 append(log, "solve.finished", {
                   solve: "s-in-flight",
                   harness: digest,
@@ -1806,7 +1830,9 @@ describe.concurrent("a campaign's endings", () => {
         expect(ev.findLastIndex(({ kind }) => kind === "solve.finished")).toBeGreaterThan(-1);
         expect(said(name, "practice")[0]).toStartWith("Practice is still running after 0.02 s.");
         expect(said(name, "compare")[0]).toContain(
-          "In-flight practice solves finished while compare waited.",
+          mode === "edited-in-flight"
+            ? "In-flight practice solves finished and 1 new practice task"
+            : "In-flight practice solves finished while compare waited.",
         );
         if (mode === "edited-in-flight") {
           expect(said(name, "compare")[0]).toContain("0 practice solves on these exact bytes");

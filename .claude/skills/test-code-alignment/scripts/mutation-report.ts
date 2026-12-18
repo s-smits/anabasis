@@ -9,6 +9,7 @@ import {
   LEDGER,
   linesOf,
   mutantIds,
+  mutantsOf,
   type Result,
   resultsOf,
   verdictOf,
@@ -17,7 +18,11 @@ import {
 const ANSWERED_SHARE = 0.1;
 type Site = Pick<Result, "id" | "file" | "line" | "label">;
 
-export function clustersOf(root: string, survivors: readonly Site[], ids = new Map<string, Set<string>>()) {
+export function clustersOf(
+  root: string,
+  survivors: readonly Site[],
+  ids = new Map<string, Map<string, Site>>(),
+) {
   return [...Map.groupBy(survivors, (r) => r.file)]
     .flatMap(([file, rows]) => {
       const fns = existsSync(join(root, file)) ? functionsOf(root, file) : [];
@@ -60,7 +65,7 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     args.value("old"),
     resultsOf(...results),
     new Map<string, string[]>(),
-    new Map<string, Set<string>>(),
+    new Map<string, Map<string, Site>>(),
   ];
   const sourceOf = (f: string) => {
     if (!sources.has(f)) sources.set(f, existsSync(f) ? readFileSync(f, "utf8").split("\n") : []);
@@ -69,9 +74,16 @@ export function report(args: CommandArgs, results: readonly string[]): number {
   const ledger = linesOf(LEDGER);
   const answered = answeredBy(ledger.join("\n"), (f, l) => sourceOf(f)[l - 1] ?? "");
   const staleIds = new Set<string>();
-  const current = ({ file, id }: Result) => {
-    if (!ids.has(file)) ids.set(file, existsSync(file) ? mutantIds(".", file) : new Set());
-    if (ids.get(file)?.has(id) === true) return true;
+  const sitesOf = (file: string) => {
+    const cached = ids.get(file);
+    if (cached !== undefined) return cached;
+    const sites = new Map((existsSync(file) ? mutantsOf(".", file) : []).map((m) => [m.id, m]));
+    ids.set(file, sites);
+    return sites;
+  };
+  const current = ({ file, id, label, line }: Result) => {
+    const site = sitesOf(file).get(id);
+    if (site?.line === line && site.label === label) return true;
     staleIds.add(id);
     return false;
   };
@@ -87,11 +99,15 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     );
   const loss = old === null ? "survived" : "O-";
   const unanswered = classified.filter(({ verdict }) => verdict === loss || verdict === "unread");
-  const stale = ledger
-    .slice(1)
-    .filter((r) => !sourceOf(r.split("\t")[0] ?? "").some((l) => l.trim() === (r.split("\t")[2] ?? "")));
+  const stale = ledger.slice(1).filter((row) => {
+    const [file = "", label, source] = row.split("\t");
+    const lines = sourceOf(file);
+    return !sitesOf(file)
+      .values()
+      .some((m) => (label === "*" || label === m.label) && lines[m.line - 1]?.trim() === source);
+  });
   for (const r of stale) {
-    console.error(`ledger row matches no line of its file: ${r.split("\t").slice(0, 3).join("  ")}`);
+    console.error(`ledger row matches no current mutant: ${r.split("\t").slice(0, 3).join("  ")}`);
   }
   const found = before === null ? 0 : resultsOf(before).filter((r) => verdictOf(r) === "survived").length;
   const answers = classified.filter(({ verdict }) => verdict === "answered").length;

@@ -35,6 +35,7 @@ import {
   userMessage,
 } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
 import { updateUsage } from "../../../vendor/pi-claude-bridge/usage.ts";
+import { TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
 import { boundText } from "../../meta/bounded-text.ts";
 import { existsSync, mkdirSync } from "../../meta/filesystem.ts";
 import { asRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
@@ -75,7 +76,6 @@ const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
 const QUIET_MS = 30 * 60_000;
-const NATIVE_RESULT_BYTES = 64 * 1024;
 const UNFINISHED_NATIVE = "no result before the turn ended";
 type EffortMap = Readonly<Partial<Record<ThinkingLevel, EffortLevel>>>;
 const EFFORTS: EffortMap = { minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "max" };
@@ -601,7 +601,7 @@ function takeNativeResults({ pending, turn }: TurnReader, message: SDKUserMessag
         : "";
     recordNativeTool(turn, block.tool_use_id, started, {
       isError: block.is_error === true,
-      text: boundText(raw, NATIVE_RESULT_BYTES).text,
+      text: boundText(raw, TRACE_TEXT_BYTES).text,
       ms: performance.now() - started.at,
     });
   }

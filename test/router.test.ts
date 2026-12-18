@@ -962,6 +962,21 @@ describe.concurrent("which host runs a task", () => {
         const unwritten = await sb.run(["test"], here);
         expect(unwritten.status, unwritten.stderr).toBe(0);
         expect(learned(sb)).toEqual(kept);
+        for (const [ms, chunks] of [
+          [9999, 1],
+          [10_000, 2],
+        ] as const) {
+          const times = meansOf([
+            ["a", 10_000],
+            ["b", 10_000],
+            ["c", 10_000],
+            ["e", ms],
+          ]);
+          writeFileSync(join(sb.source, ".git", "ana-test-times.json"), JSON.stringify({ [MACHINE]: times }));
+          const boundary = await sb.run(["test"], here);
+          expect(boundary.status, boundary.stderr).toBe(0);
+          expect(boundary.stderr).toContain(`4 test files in ${String(chunks)} chunks`);
+        }
       })(),
       (async () => {
         const sb = makeCase({ copySource: true });

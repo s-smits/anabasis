@@ -369,21 +369,31 @@ describe("a keeper's looks, scripted", () => {
     expect(envPause.state.acted).toEqual(["stop"]);
     expect(envPause.state.said.at(-1)).toContain("paused (runs pause): kept no longer");
 
-    const replaced = scripted();
-    let launchMeta = { at: "2026-12-13T00:00:00Z", pid: null, login: "2", flags: [`--builder=${OPUS}`] };
-    const replacedLook = keeperOf("sample", async () => replaced.state.pool, WAIT_MS, {
-      ...baseHands(replaced.state),
-      stands: (events, now) => stateOf(events, { writing: true, kept: false }, now),
-      last: () => launchMeta,
-      checkStart: () => {
-        launchMeta = { at: "2026-12-13T00:01:00Z", pid: null, login: "3", flags: [`--builder=${OPUS}`] };
-        replaced.state.events = [waited(4)];
-        return Promise.resolve();
-      },
-      say: () => {},
-    });
-    expect(await replacedLook(NOW)).toBe(false);
-    expect(replaced.state.acted).toEqual([]);
+    const launch = { at: "2026-12-13T00:00:00Z", pid: 4242, login: "2", flags: [`--builder=${OPUS}`] };
+    for (const change of [
+      { at: "2026-12-13T00:01:00Z" },
+      { pid: 4243 },
+      { login: "3" },
+      { writers: [4243] },
+      { writers: [] },
+      { writers: null },
+      { wait: 4 },
+    ]) {
+      const { state } = scripted();
+      let checked = false;
+      const inspect = keeperOf("sample", async () => state.pool, WAIT_MS, {
+        ...baseHands(state),
+        last: () => (checked ? { ...launch, ...change } : launch),
+        writers: () => (checked && "writers" in change ? change.writers : [launch.pid]),
+        checkStart: () => {
+          checked = true;
+          if ("wait" in change) state.events = [waited(change.wait)];
+          return Promise.resolve();
+        },
+      });
+      expect(await inspect(NOW)).toBe(false);
+      expect([checked, state.acted]).toEqual([true, []]);
+    }
 
     const pidBound = scripted();
     const stoppedPids: (readonly number[] | null)[] = [];
@@ -391,7 +401,7 @@ describe("a keeper's looks, scripted", () => {
     const pidLook = keeperOf("sample", async () => pidBound.state.pool, WAIT_MS, {
       ...baseHands(pidBound.state),
       stands: (events, now) => stateOf(events, { writing: pidBound.state.open, kept: true }, now),
-      last: () => ({ at: "2026-12-13T00:00:00Z", pid: 4242, login: "2", flags: [`--builder=${OPUS}`] }),
+      last: () => launch,
       writers: () => [4242],
       stop: (pids) => {
         stoppedPids.push(pids);
@@ -410,27 +420,21 @@ describe("a keeper's looks, scripted", () => {
     expect(seenExpectedLaunch).toEqual(["2026-12-13T00:00:00Z"]);
     expect(pidBound.state.acted).toEqual(["start 3"]);
 
-    const wrongPid = scripted();
-    const wrongPidLook = keeperOf("sample", async () => wrongPid.state.pool, WAIT_MS, {
-      ...baseHands(wrongPid.state),
-      stands: (events, now) => stateOf(events, { writing: wrongPid.state.open, kept: true }, now),
-      last: () => ({ at: "2026-12-13T00:00:00Z", pid: 4242, login: "2", flags: [`--builder=${OPUS}`] }),
-      writers: () => [9999],
-      say: () => {},
-    });
-    expect(await wrongPidLook(NOW)).toBe(false);
-    expect(wrongPid.state.acted).toEqual([]);
-
-    const missingPid = scripted();
-    const missingPidLook = keeperOf("sample", async () => missingPid.state.pool, WAIT_MS, {
-      ...baseHands(missingPid.state),
-      stands: (events, now) => stateOf(events, { writing: missingPid.state.open, kept: true }, now),
-      last: () => ({ at: "2026-12-13T00:00:00Z", pid: null, login: "2", flags: [`--builder=${OPUS}`] }),
-      writers: () => [4242],
-      say: () => {},
-    });
-    expect(await missingPidLook(NOW)).toBe(false);
-    expect(missingPid.state.acted).toEqual([]);
+    for (const [pid, writers] of [
+      [4242, [9999]],
+      [null, [4242]],
+      [0, [0]],
+      [4242, []],
+    ] as const) {
+      const { state } = scripted();
+      const inspect = keeperOf("sample", async () => state.pool, WAIT_MS, {
+        ...baseHands(state),
+        last: () => ({ ...launch, pid }),
+        writers: () => writers,
+      });
+      expect(await inspect(NOW)).toBe(false);
+      expect([state.asked, state.acted]).toEqual([0, []]);
+    }
 
     const drainingPause = scripted();
     drainingPause.state.events = [

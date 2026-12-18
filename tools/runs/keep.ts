@@ -63,7 +63,7 @@ interface TurnContext {
 const sameLaunch = (a: LaunchRef, b: LaunchRef): boolean =>
   a.at === b.at && a.pid === b.pid && a.login === b.login;
 const samePids = (a: readonly number[] | null, b: readonly number[] | null): boolean =>
-  a === null || b === null || (a.length === b.length && a.every((pid, idx) => pid === b[idx]));
+  a === null || b === null ? a === b : a.length === b.length && a.every((pid, idx) => pid === b[idx]);
 const ownsWriters = (launch: LaunchRef, pids: readonly number[] | null): boolean =>
   pids === null ||
   (isNumber(launch.pid) &&
@@ -72,16 +72,11 @@ const ownsWriters = (launch: LaunchRef, pids: readonly number[] | null): boolean
     pids.length > 0 &&
     pids.every((pid) => pid === launch.pid));
 
-const turnUnchanged = (
-  before: MoveSnapshot,
-  fresh: { readonly turn: Turn; readonly waitUntil: number | null },
-  hands: Pick<Hands, "last" | "writers">,
-): boolean =>
+const turnUnchanged = (before: MoveSnapshot, fresh: MoveSnapshot): boolean =>
   fresh.turn === before.turn &&
-  sameLaunch(hands.last(), before.launch) &&
-  samePids(hands.writers(), before.pids) &&
-  (before.turn !== "move" ||
-    (ownsWriters(before.launch, hands.writers()) && fresh.waitUntil === before.waitUntil));
+  sameLaunch(fresh.launch, before.launch) &&
+  samePids(fresh.pids, before.pids) &&
+  (before.turn !== "move" || fresh.waitUntil === before.waitUntil);
 
 interface Hands {
   readonly events: () => readonly LogEvent[];
@@ -362,8 +357,7 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
     if (
       !turnUnchanged(
         { turn, launch: launchBefore, waitUntil: moveUntil, pids: writerPids },
-        { turn: fresh.turn, waitUntil: fresh.moveUntil },
-        hands,
+        { turn: fresh.turn, launch: freshLaunch, waitUntil: fresh.moveUntil, pids: hands.writers() },
       )
     ) {
       return false;

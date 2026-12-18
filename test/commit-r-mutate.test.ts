@@ -83,7 +83,7 @@ const rowsOf = (out: string): Row[] =>
     : [];
 
 describe("the mutation oracle", () => {
-  it("finds every row of the repository's answered-survivors ledger on a line of its file", () => {
+  it("finds every row of the repository's answered-survivors ledger on a current mutant", () => {
     const empty = join(root, "empty.jsonl");
     writeFileSync(empty, "");
     const read = Bun.spawnSync([capturedExecPath, SCRIPT, "report", empty], {
@@ -181,16 +181,28 @@ describe("the mutation oracle", () => {
     );
     const staleRead = reportIn("report", stale, "--survivors");
     expect([staleRead.exitCode, staleRead.stdout.toString().trim()]).toEqual([1, gone.id]);
+    writeFileSync(stale, JSON.stringify({ ...first, line: 3, killed: { t: false } }));
+    const moved = reportIn("report", stale, "--survivors");
+    expect([moved.exitCode, moved.stdout.toString().trim()]).toEqual([1, first.id]);
+    expect(moved.stderr.toString()).toContain("1 stale mutant ID");
     const ledger = join(tree, LEDGER);
     const [header = "", ...answers] = readFileSync(ledger, "utf8").split("\n");
     writeFileSync(
       ledger,
-      [header, "a.ts\t*\texport const gone = 1;\tequivalent\trewritten", ...answers].join("\n"),
+      [
+        header,
+        "a.ts\t*\texport const gone = 1;\tequivalent\trewritten",
+        answers[0]?.replace("\t*\t", "\twrong operator\t"),
+        ...answers,
+      ].join("\n"),
     );
     const lapsed = reportIn("report", out);
     expect([lapsed.exitCode, lapsed.stderr.toString().trim()]).toEqual([
       1,
-      "ledger row matches no line of its file: a.ts  *  export const gone = 1;",
+      [
+        "ledger row matches no current mutant: a.ts  *  export const gone = 1;",
+        'ledger row matches no current mutant: a.ts  wrong operator  export const label = (x: number) => (x > 5 ? "big" : "small");',
+      ].join("\n"),
     ]);
     rmSync(join(tree, ".claude"), { recursive: true });
 

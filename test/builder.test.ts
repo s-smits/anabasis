@@ -3385,11 +3385,26 @@ describe("harness file checks and practice task mentions", () => {
         '#!/bin/sh\nif ! python3 -c "import scipy"; then exec uv run --with scipy "$@"; fi\n',
         "#!/bin/sh\ncommand pip install pandas\n",
         '#!/bin/sh\n"$py" -m pip install --quiet ortools\n',
+        "#!/bin/sh\nuvx ruff check .\n",
+        "#!/bin/sh\nuv tool run black .\n",
+        '#!/bin/sh\nuv run -w numpy python3 "$@"\n',
+        '#!/bin/sh\nuv run --python 3.12 --with numpy python3 "$@"\n',
+        'uv run --with numpy python3 "$@"\n',
       ]) {
         writeFileSync(join(envDir, "bin", "pyrun"), script, { mode: 0o755 });
         await expect(snapEnv()).rejects.toThrow(/unvendored package fetchers.*\.toolchain\/bin\/pyrun/u);
       }
+      writeFileSync(join(envDir, "bin", "pyrun"), "#!/bin/sh\nuv tool list\nnpm run -w web build\n", {
+        mode: 0o755,
+      });
+      expect((await snapEnv()).harness.digest).toHaveLength(64);
       rmSync(join(envDir, "bin", "pyrun"));
+      mkdirSync(join(envDir, "hooks"));
+      for (const path of ["hooks/before_submit", "setup.sh"]) {
+        writeFileSync(join(envDir, path), "uv run --with numpy python3 check.py\n", { mode: 0o755 });
+        await expect(snapEnv()).rejects.toThrow(/unvendored package fetchers/u);
+        rmSync(join(envDir, path));
+      }
       rmSync(join(envDir, "env.sh"));
       writeFileSync(join(envDir, "real-env.sh"), "export X=1\n");
       symlinkSync("real-env.sh", join(envDir, "env.sh"));

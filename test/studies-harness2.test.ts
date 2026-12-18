@@ -942,6 +942,19 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       '#!/bin/sh\nexec python3 -m python.coupled_release "$@"\n',
       { mode: 0o755 },
     );
+    mkdirSync(join(linkedDir, TOOL_TREE_DIR, "python", "payload"));
+    for (const [path, text] of [
+      ["python/scorer.py", 'import json\ndef run(raw): return json.loads(raw)["study_payload"]\n'],
+      ["lib/reckon.js", "module.exports = (raw) => JSON.parse(raw).study_payload;\n"],
+      ["python/payload/__init__.py", "import json\nKEY = json.loads('\"study_payload\"')\n"],
+      ["bin/from-shim", "#!/usr/bin/env python3\nfrom scorer import run\n"],
+      ["bin/m-shim", '#!/bin/sh\nexec python3 -m scorer "$@"\n'],
+      ["bin/js-shim", '#!/usr/bin/env node\nrequire("../lib/reckon");\n'],
+      ["bin/pkg-shim", '#!/bin/sh\nexec python3 -c "import payload"\n'],
+      ["bin/wrap", '#!/bin/sh\nexec "$(dirname "$0")/../bin/release-shim" "$@"\n'],
+    ] as const) {
+      writeFileSync(join(linkedDir, TOOL_TREE_DIR, path), text, { mode: 0o755 });
+    }
     symlinkSync("../lib/check_lib.sh", join(linkedDir, TOOL_TREE_DIR, "bin", "check-link"));
     symlinkSync("../host/run-host", join(linkedDir, TOOL_TREE_DIR, "bin", "host-link"));
     expect((await openHarness(linkedDir)).tools).toHaveLength(3);
@@ -949,13 +962,21 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(await openHarness(linkedDir)).toMatchObject({ presets: ["bash"], tools: [{ name: "ws-scan" }] });
     expect(linkedRemoved).toStrictEqual([
       "bin/check-link",
+      "bin/from-shim",
       "bin/host-link",
+      "bin/js-shim",
+      "bin/m-shim",
+      "bin/pkg-shim",
       "bin/release-shim",
+      "bin/wrap",
       "hooks/before_submit",
       "host/run-host",
       "lib/check_lib.sh",
       "lib/parse.py",
+      "lib/reckon.js",
       "python/coupled_release.py",
+      "python/payload/__init__.py",
+      "python/scorer.py",
     ]);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "check-link"))).toBe(false);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "host-link"))).toBe(false);

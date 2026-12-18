@@ -17,6 +17,7 @@ import { isCampaign, processes, readable, type Running, treeAt } from "../runs/r
 import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";
+import { debriefsSummaryOf, INACTIVE, parseDebriefRoles, planDebriefs, runWriDebrief } from "./debrief.ts";
 import {
   derive,
   type Derived,
@@ -68,7 +69,7 @@ import { domainReadinessOf, formatDomainCheck } from "./trajectory.ts";
 const REPO = resolve(import.meta.dir, "..", "..");
 const REGRESSIONS = "regressions.txt";
 const USAGE =
-  "usage: bun run wri check | regressions | read | climb | backtrack | start | lanes | collect | report | record | synthesis | findings | grade | derive | reader | index";
+  "usage: bun run wri check | regressions | read | climb | backtrack | start | lanes | collect | report | record | debrief | synthesis | findings | grade | derive | reader | index";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -90,6 +91,12 @@ const { values, positionals } = parseArgs({
     solve: { type: "string" },
     set: { type: "string", multiple: true },
     answers: { type: "string" },
+    roles: { type: "string" },
+    model: { type: "string" },
+    effort: { type: "string" },
+    login: { type: "string" },
+    question: { type: "string" },
+    "dry-run": { type: "boolean" },
     all: { type: "boolean" },
     verbose: { type: "boolean" },
     force: { type: "boolean" },
@@ -492,6 +499,7 @@ async function synthesis(): Promise<number> {
         (existsSync(regFile)
           ? readFileSync(regFile, "utf8").trim()
           : "No external benchmark store configured for these campaigns."),
+      debriefs: debriefsSummaryOf(inv.out),
       reports: reportIndex(reports, (l) => reportPath(inv.out, l), inv.campaigns, inv.shared, unframed),
       sharedInstructions: inv.shared.replaceAll(/<!--[\s\S]*?-->\n?/gu, "").trim(),
       register: standingLines(),
@@ -505,6 +513,59 @@ async function synthesis(): Promise<number> {
   return 0;
 }
 
+async function debrief(): Promise<number> {
+  const out = resolve(needed("out"));
+  let campaigns: { name: string; log: string }[];
+  if (resolvedLogs.length > 0) {
+    campaigns = resolvedLogs.map((log) => ({ name: nameOf(log), log }));
+    if (existsSync(join(out, INVESTIGATION))) {
+      const allowed = new Set(opened().campaigns.map(({ log }) => resolve(log)));
+      const foreign = campaigns.find(({ log }) => !allowed.has(resolve(log)));
+      if (foreign !== undefined) {
+        throw new Error(
+          `--log ${foreign.name} is not part of the investigation at ${out}; use a fresh --out or omit --log`,
+        );
+      }
+    }
+  } else {
+    campaigns = opened().campaigns.map(({ name, log }) => ({ name, log }));
+  }
+  if (new Set(campaigns.map(({ name }) => name)).size < campaigns.length) {
+    throw new Error("--log names a log twice");
+  }
+  refuseRunning(campaigns.map(({ log }) => log));
+  const roles = parseDebriefRoles(values.roles);
+  const input = {
+    campaigns,
+    out,
+    roles,
+    modelOverride: values.model,
+    effort: values.effort,
+    login: values.login,
+    question: values.question,
+  };
+  const { entries, indexPath } =
+    values["dry-run"] === true
+      ? { entries: planDebriefs(input), indexPath: null }
+      : await runWriDebrief(input);
+  for (const e of entries) {
+    const detail =
+      e.status === "skipped"
+        ? `skipped (${INACTIVE})`
+        : `${e.status} ${e.session} [${e.model}] (${String(e.retainedBlocks)}/${String(e.totalBlocks)} blocks${e.compactedAt === null ? "" : `, compacted @${String(e.compactedAt)}`}) $${e.billed.toFixed(2)} -> ${e.outPath}`;
+    console.log(`${e.campaign} ${e.role}: ${detail}`);
+  }
+  if (indexPath !== null) console.log(`wrote ${indexPath}`);
+  return entries.some(({ status }) => status === "failed") ? 1 : 0;
+}
+
+function runCheckVerb(): number {
+  needed("log");
+  const list = resolvedLogs.map((l) => readinessOf(nameOf(l), l));
+  console.log(list.map(formatDomainCheck).join("\n\n"));
+  return Number(list.some((r) => r.ablationNeeded));
+}
+
 async function main(): Promise<number> {
   const [verb] = positionals;
   if (values.help === true) {
@@ -512,16 +573,12 @@ async function main(): Promise<number> {
     return 0;
   }
   const handlers: Record<string, () => Promise<number> | number> = {
-    check: () => {
-      needed("log");
-      console.log(resolvedLogs.map((l) => formatDomainCheck(readinessOf(nameOf(l), l))).join("\n\n"));
-      return 0;
-    },
+    check: runCheckVerb,
     regressions: () => {
       needed("log");
       const reports = resolvedLogs.map((l) => analyzeRegressions(readinessOf(nameOf(l), l), read(l)));
       console.log(reports.map(formatRegressionReport).join("\n\n"));
-      return reports.some(({ status }) => status === "ablation-needed") ? 1 : 0;
+      return Number(reports.some((r) => r.status === "ablation-needed"));
     },
     read: () => {
       const log = oneLog();
@@ -612,6 +669,7 @@ async function main(): Promise<number> {
     lanes,
     collect,
     record,
+    debrief,
     synthesis,
   };
   const step = verb === undefined ? undefined : handlers[verb];

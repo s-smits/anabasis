@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join as joinPath } from "../src/meta/path.ts";
+import { isPrivateEnvPath } from "../src/meta/path-segment.ts";
 import { scanText } from "../tools/secrets/rules.ts";
-import { refusedPath, report, scanAdded } from "../tools/secrets/scan.ts";
+import { report, scanAdded } from "../tools/secrets/scan.ts";
 
 const join = (...parts: string[]): string => parts.join("");
 const b64url = (value: string): string =>
@@ -73,12 +74,10 @@ describe("secret scan rules", () => {
   });
 
   it("refuses a dotenv file by path, and admits its template", () => {
-    expect(refusedPath(".env")).toBe(true);
-    expect(refusedPath("tools/login/.env.local")).toBe(true);
-    expect(refusedPath(".env.example")).toBe(false);
-    expect(refusedPath(".env.runs.example")).toBe(false);
-    expect(refusedPath(".env.runs")).toBe(true);
-    expect(refusedPath("src/backends/env.ts")).toBe(false);
+    for (const path of [".env", "tools/login/.env.local", ".env.runs"])
+      expect(isPrivateEnvPath(path)).toBe(true);
+    for (const path of [".env.example", ".env.runs.example", "src/backends/env.ts"])
+      expect(isPrivateEnvPath(path)).toBe(false);
   });
 
   it("scans staged git additions, refusing dotenv files and formatting masked credential hits", () => {

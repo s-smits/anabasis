@@ -234,7 +234,7 @@ async function setup(responses: FauxResponseStep[], table: Table, from?: string)
     const host = join(scratch, `host-${String(sessions)}`);
     mkdirSync(home);
     mkdirSync(host);
-    return await session(request, { home, host }, walled);
+    return await session(request, { home, host, staged: join(scratch, "staged") }, walled);
   };
   const request: Omit<CheckpointRequest, "log" | "id" | "old" | "fresh"> & {
     readonly session: BuildRequest;

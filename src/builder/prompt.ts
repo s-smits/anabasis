@@ -82,7 +82,7 @@ export function workingLine(harness: string | Error | null, coverage: string): s
 }
 
 export const sandboxNotice = (network: NetworkReach): string =>
-  ` Runs in your home (harness/, read-only practice/ and contract.json, opening.md, resources.json, HARNESS.md, kept/; only harness/ is frozen). ${
+  ` Runs in your home (harness/, opening.md, HARNESS.md, kept/ and read-only shared/ with contract.json, resources.json and practice/; only harness/ is frozen). ${
     network === "unreached"
       ? "No network access."
       : `Network reachable for installs under harness/.toolchain.${INSTALLER_NOTE[network]}`
@@ -148,10 +148,10 @@ export function firstMessage(
       ? "The solver works directly in its working directory and submits its created or modified files (no answer.json schema)."
       : `The solver's answer follows this schema: ${capturedJsonStringify(contract.answerFormat)}`,
     contract.answerFormat === undefined
-      ? "Any public domain resources in resources.json are appended to INSTRUCTION.md in every solve's working directory."
-      : "The public resources every solve's home holds under public/resources/ are in resources.json.",
+      ? "Any public domain resources in shared/resources.json are appended to INSTRUCTION.md in every solve's working directory."
+      : "The public resources every solve's home holds under public/resources/ are in shared/resources.json.",
     past.start,
-    `Practice tasks, each one's public part in practice/<task>.json:\n${listed.join("\n") || "(none)"}`,
+    `Practice tasks, each one's public part in shared/practice/<task>.json:\n${listed.join("\n") || "(none)"}`,
     ...(past.fails.length === 0
       ? []
       : [`Failed practice solves, oldest first. Use read_trace to inspect them:\n${past.fails.join("\n")}`]),

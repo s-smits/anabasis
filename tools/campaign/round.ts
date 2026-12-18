@@ -20,7 +20,7 @@ import {
   testOf,
 } from "#src/kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
-import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds, referenceOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
@@ -142,6 +142,10 @@ export function packaged(campaign: Campaign): (version: string) => TaskPackage {
     }
     return task;
   };
+}
+
+export function releasedPractice(events: readonly LogEvent[], packageOf: (version: string) => TaskPackage) {
+  return taskSets(events).released.map((version) => ({ version, task: publicView(packageOf(version)) }));
 }
 
 export function capRead(cap: string, reserve: string): Cap {
@@ -344,7 +348,7 @@ export async function runSession(input: {
     reference: reference.dir,
     states: campaign.states,
     memory: campaign.memory,
-    tasks: taskSets(events).released.map((version) => ({ version, task: publicView(packageOf(version)) })),
+    tasks: releasedPractice(events, packageOf),
     contract: campaign.contract,
     resources: campaign.resources,
     ...seats.builder,

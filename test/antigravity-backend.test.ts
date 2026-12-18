@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
 import { antigravityAuthStatus } from "../src/agent/backends/antigravity-auth.ts";
 import type { AntigravityOptions } from "../src/agent/backends/antigravity.ts";
@@ -411,8 +412,10 @@ writeFileSync(
       system: "Audit.",
       opening: "First prompt",
       cwd: workDir,
+      env: new NodeExecutionEnv({ cwd: workDir, shellPath: "/bin/sh" }),
       turns: [],
       tools: [
+        ...directCodingTools(["read", "bash", "write"]),
         fromHome(workDir, {
           name: "submit",
           description: "Submit answer",
@@ -422,12 +425,16 @@ writeFileSync(
       ],
       stops: [],
     });
-    const noWebArgs = asRecord(JSON.parse(readFileSync(recordPath, "utf8")))?.args;
+    const audit = asRecord(JSON.parse(readFileSync(recordPath, "utf8")));
+    expect(audit?.listed).toEqual(["read", "bash", "write", "submit"]);
+    const noWebArgs = audit?.args;
     const noWebList = Array.isArray(noWebArgs) ? noWebArgs.filter(isString) : [];
     const noWebSettings = asRecord(JSON.parse(noWebList[noWebList.indexOf("--settings") + 1] ?? "{}"));
     const noWebDeny = asRecord(noWebSettings?.permissions)?.deny;
     expect(noWebList).not.toContain(cli);
     expect(noWebDeny).toContain("command(*)");
+    expect(noWebDeny).toContain("write_file(*)");
+    expect(noWebDeny).toContain("read_file(*)");
     expect(noWebDeny).toContain("read_url(*)");
     expect(noWebDeny).toContain("execute_url(*)");
     expect(noWebDeny).toContain("download_url(*)");

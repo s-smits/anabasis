@@ -523,7 +523,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
         "bash",
         {
           command:
-            "set -e; test -s contract.json; ls practice/*.json; if cat ../log.jsonl >/dev/null 2>&1 || (echo bad >contract.json) 2>/dev/null; then exit 1; fi; echo wall-ok",
+            "set -e; test -s shared/contract.json; test -s shared/resources.json; ls shared/practice/*.json; if cat ../log.jsonl >/dev/null 2>&1 || (echo bad >shared/contract.json) 2>/dev/null; then exit 1; fi; echo wall-ok",
         },
       ],
       ["send_message", { message: notes[0] }],
@@ -620,7 +620,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
           "bash",
           {
             command:
-              'mkdir -p "$HOME/fixtures/links"; printf LINK-CANARY > "$HOME/fixtures/links/kept.json"; first=$(ls "$HOME/practice" | head -1); ln -sf "$HOME/fixtures/links/kept.json" "$HOME/practice/$first"',
+              'mkdir -p "$HOME/fixtures/links"; printf LINK-CANARY > "$HOME/fixtures/links/kept.json"; first=$(ls "$HOME/shared/practice" | head -1); ln -sf "$HOME/fixtures/links/kept.json" "$HOME/shared/practice/$first"',
           },
         ],
         { wait: async () => ["practice", { tasks: [taskSets(read(log)).released[0] ?? ""] }] },
@@ -649,21 +649,39 @@ describe.concurrent("live Builder and Examiner coordination", () => {
           },
         },
       ]),
-      examine: (request) =>
-        examine({
-          ...request,
-          ...scripted([
-            {
-              wait: async () => {
-                await practised.promise;
-                return ["send_message", { to: "builder", message: hint }];
+      examine: (request, wall) =>
+        examine(
+          {
+            ...request,
+            ...scripted([
+              {
+                wait: async () => {
+                  await practised.promise;
+                  return ["send_message", { to: "builder", message: hint }];
+                },
               },
-            },
-            ["send_message", { to: "examiner", message: "Invalid recipient" }],
-            proposing(2),
-            ["finish", { note: "Examiner private note" }],
-          ]),
-        }),
+              [
+                "bash",
+                {
+                  command: [
+                    "set -e",
+                    "test -s shared/contract.json",
+                    "test -s shared/resources.json",
+                    "ls shared/practice/*.json",
+                    "echo private > local-note",
+                    "test -s local-note",
+                    "if (echo overwrite >shared/contract.json) 2>/dev/null || ls shared/../../home/harness >/dev/null 2>&1; then exit 1; fi",
+                    "echo shared-ok",
+                  ].join("\n"),
+                },
+              ],
+              ["send_message", { to: "examiner", message: "Invalid recipient" }],
+              proposing(2),
+              ["finish", { note: "Examiner private note" }],
+            ]),
+          },
+          wall,
+        ),
     };
     expect(
       await harnessBuilder([...seeded(name), "--practice", "4", "--target", "5", ...LEVEL], seats),
@@ -675,6 +693,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(at(EXAM_STARTED)).toBeLessThan(at(`${CALLED}:practice`));
     expect(at(`${CALLED}:practice`)).toBeLessThan(at(EXAMINED));
     expect(at(EXAMINED)).toBeLessThan(at(FINISHED));
+    expect(of(name, "exam.call").find((c) => c.tool === "bash")?.text).toContain("shared-ok");
     expect(received.split(hint)).toHaveLength(2);
     expect(replyRejected).toBe(true);
     expect(received).not.toContain("Examiner private note");
@@ -708,7 +727,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
               ) {
                 await Bun.sleep(10);
               }
-              return ["bash", { command: 'ls "$HOME/practice" | wc -l' }];
+              return ["bash", { command: 'ls "$HOME/shared/practice" | wc -l' }];
             },
           },
           FINISH_IDLE,
@@ -1924,7 +1943,7 @@ describe.concurrent("a campaign's endings", () => {
             },
             campaign: campaignTools(context),
           },
-          { home: join(dir, "home"), host: join(dir, "host") },
+          { home: join(dir, "home"), host: join(dir, "host"), staged: join(dir, "staged") },
           () => [],
         );
       if (mode === "fault") {

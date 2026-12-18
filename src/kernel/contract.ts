@@ -129,15 +129,24 @@ export function contractHash(contract: Contract): string {
   return hashJsonValue(contract);
 }
 
-export function publicContract(contract: Contract) {
-  const items = contract.objective?.items?.map((item) =>
-    item.kind === "judge" ? { id: item.id, kind: item.kind, ...keyIfDefined("weight", item.weight) } : item,
-  );
+export function publicObjective({ items, ...objective }: Objective) {
+  return {
+    ...objective,
+    ...keyIfDefined(
+      "items",
+      items?.map(({ id, kind, weight }) => ({
+        id,
+        ...keyIfDefined("kind", kind),
+        ...keyIfDefined("weight", weight),
+      })),
+    ),
+  };
+}
+
+export function publicContract({ objective, ...contract }: Contract) {
   return {
     ...contract,
-    ...(contract.objective === undefined
-      ? {}
-      : { objective: { ...contract.objective, ...(items === undefined ? {} : { items }) } }),
+    ...keyIfDefined("objective", objective === undefined ? undefined : publicObjective(objective)),
   };
 }
 

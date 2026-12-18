@@ -1863,25 +1863,31 @@ describe("one Examiner conversation across the host's asks", () => {
     ]).toEqual([true, 1, 1, true]);
   });
 
-  it("mounts optional publicDir read-only in the Examiner sandbox and excludes it from home snapshots", async () => {
-    const publicDir = realpathSync(mkdtempSync(join(tmpdir(), "ana-exam-pub-")));
+  it("mounts optional sharedDir read-only in the Examiner sandbox and excludes it from home snapshots", async () => {
+    const sharedDir = realpathSync(mkdtempSync(join(tmpdir(), "ana-exam-pub-")));
     const keep = realpathSync(mkdtempSync(join(tmpdir(), "ana-exam-pub-keep-")));
     try {
-      mkdirSync(join(publicDir, "practice"), { recursive: true });
-      writeFileSync(join(publicDir, "contract.json"), '{"scope":"public-test"}\n');
-      writeFileSync(join(publicDir, "practice", "t-1.json"), '{"taskId":"t-1"}\n');
+      mkdirSync(join(keep, "shared"));
+      writeFileSync(join(keep, "shared", "private.txt"), "draft notes");
+      mkdirSync(join(sharedDir, "practice"), { recursive: true });
+      writeFileSync(join(sharedDir, "contract.json"), '{"scope":"public-test"}\n');
+      writeFileSync(join(sharedDir, "practice", "t-1.json"), '{"taskId":"t-1"}\n');
       const s = seat("write", [
         bash(
           [
-            'cat "$HOME/public/contract.json"',
-            'cat "$HOME/public/practice/t-1.json"',
-            '(echo x > "$HOME/public/contract.json") 2>/dev/null && echo c-wrote || echo c-denied',
-            '(echo x > "$HOME/public/evil.txt") 2>/dev/null && echo new-wrote || echo new-denied',
+            'cat "$HOME/shared/contract.json"',
+            'cat "$HOME/shared/practice/t-1.json"',
+            '(echo x > "$HOME/shared/contract.json") 2>/dev/null && echo c-wrote || echo c-denied',
+            '(echo x > "$HOME/shared/evil.txt") 2>/dev/null && echo new-wrote || echo new-denied',
           ].join("\n"),
         ),
+        call("read", { path: "shared/contract.json" }),
+        call("write", { path: "shared/contract.json", content: "tamper" }),
         finish,
       ]);
-      await examine(s.request, { ...WALL, keep, publicDir });
+      await examine(s.request, { ...WALL, keep, sharedDir });
+      expect(s.of(CALLED).find(({ tool }) => tool === "read")?.text).toContain("public-test");
+      expect(s.of(CALLED).find(({ tool }) => tool === "write")?.isError).toBe(true);
       const out = s.of(CALLED).find(({ tool }) => tool === "bash")?.text;
       expect(isString(out) ? out.trim().split("\n") : []).toEqual([
         '{"scope":"public-test"}',
@@ -1889,12 +1895,14 @@ describe("one Examiner conversation across the host's asks", () => {
         "c-denied",
         "new-denied",
       ]);
-      expect(s.sent[0]).toContain("public/ holds a read-only projection");
-      expect(existsSync(join(keep, "public"))).toBe(false);
-      expect(readFileSync(join(publicDir, "contract.json"), "utf8")).toBe('{"scope":"public-test"}\n');
-      expect(existsSync(join(publicDir, "evil.txt"))).toBe(false);
+      expect(s.sent[0]).toContain("shared/ holds the read-only public contract");
+      expect(existsSync(join(keep, "shared"))).toBe(false);
+      const saved = readdirSync(keep).find((name) => name.startsWith("shared.local-"));
+      expect(readFileSync(join(keep, saved ?? "", "private.txt"), "utf8")).toBe("draft notes");
+      expect(readFileSync(join(sharedDir, "contract.json"), "utf8")).toBe('{"scope":"public-test"}\n');
+      expect(existsSync(join(sharedDir, "evil.txt"))).toBe(false);
     } finally {
-      rmSync(publicDir, { recursive: true, force: true });
+      rmSync(sharedDir, { recursive: true, force: true });
       rmSync(keep, { recursive: true, force: true });
     }
   });

@@ -31,7 +31,7 @@ import { isSafePathSegment } from "../meta/path-segment.ts";
 import { runtimeProcess, warn } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
-import { inExamSandbox, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
+import { inExamSandbox, linkInput, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
 import type { CommandSandbox, ExaminerSandboxPolicy, SolveDirs } from "../tools/command.ts";
 import { codingTools } from "../tools/coding.ts";
 import { installedPrograms } from "../harness/programs.ts";
@@ -42,7 +42,7 @@ const FROM_FILE =
 export interface ExaminerSandbox extends ExaminerSandboxPolicy {
   readonly keep?: string | undefined;
   readonly seedDir?: string | undefined;
-  readonly publicDir?: string | undefined;
+  readonly sharedDir?: string | undefined;
 }
 
 export interface ExaminerRuntime {
@@ -60,14 +60,15 @@ export async function examinerShell(shell: CommandSandbox | undefined, enters: s
   const network = await networkReach(shell);
   const engines = installedPrograms(shell.toolTree);
   const hasSeeds = existsSync(join(shell.dirs.home, "seeds"));
-  const hasPublic = existsSync(join(shell.dirs.home, "public"));
+  const hasShared = lstatSync(join(shell.dirs.home, "shared"), { throwIfNoEntry: false })?.isSymbolicLink();
   const seedNote = hasSeeds
     ? " seeds/ holds read-only unlabeled public workspaces for domain realism (author original tasks; never copy tasks verbatim)."
     : "";
-  const publicNote = hasPublic
-    ? " public/ holds a read-only projection of the public contract and released practice tasks."
-    : "";
-  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer and propose_tasks (with an inline witness) run the checks on an answer.`}${seedNote}${publicNote} Nothing a command starts runs on after it returns. ${enters}.`;
+  const sharedNote =
+    hasShared === true
+      ? " shared/ holds the read-only public contract, resources and released practice tasks."
+      : "";
+  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer and propose_tasks (with an inline witness) run the checks on an answer.`}${seedNote}${sharedNote} Nothing a command starts runs on after it returns. ${enters}.`;
   return codingTools(shell, ["bash", "read", "write"]).map((each) =>
     each.name === "bash" ? { ...each, description: `${each.description}${sandboxNote}` } : each,
   );
@@ -82,10 +83,10 @@ export async function inExaminerSandbox<T>(
 ): Promise<T> {
   const began = performance.now();
   const dirs = examinerDirs(log, id);
-  const { keep, seedDir, publicDir } = sandbox;
+  const { keep, seedDir, sharedDir } = sandbox;
   const readonlyLinks = [
     ...(seedDir === undefined ? [] : ([["seeds", realpathSync(seedDir)]] as const)),
-    ...(publicDir === undefined ? [] : ([["public", realpathSync(publicDir)]] as const)),
+    ...(sharedDir === undefined ? [] : ([["shared", realpathSync(sharedDir)]] as const)),
   ];
   const policy: ExaminerSandboxPolicy =
     readonlyLinks.length === 0
@@ -101,16 +102,12 @@ export async function inExaminerSandbox<T>(
       const carry = { recursive: true, verbatimSymlinks: true } as const;
       if (keep !== undefined && existsSync(keep)) cpSync(keep, home, carry);
       const linkReadonly = () => {
-        for (const [name, target] of readonlyLinks) {
-          const link = join(home, name);
-          rmSync(link, { recursive: true, force: true });
-          symlinkSync(target, link);
-        }
+        for (const [name, target] of readonlyLinks) linkInput(join(home, name), target);
       };
       linkReadonly();
       const kept = (sessionId: string) => {
         if (keep === undefined) return;
-        for (const [name] of readonlyLinks) rmSync(join(home, name), { recursive: true, force: true });
+        for (const [name] of readonlyLinks) linkInput(join(home, name), null);
         rmSync(keep, { recursive: true, force: true });
         cpSync(home, keep, carry);
         try {
@@ -227,8 +224,6 @@ const SKIP_DIRS: ReadonlySet<string> = new Set([
   ".local",
   ".matplotlib",
   "Library",
-  "seeds",
-  "public",
 ]);
 
 const isPrivateName = (name: string): boolean =>

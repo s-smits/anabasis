@@ -6,11 +6,15 @@ import {
   chmodSync,
   cloneDirectory,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
 import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
@@ -28,6 +32,15 @@ import {
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
 import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
+
+export function linkInput(link: string, target: string | null): void {
+  const prior = lstatSync(link, { throwIfNoEntry: false });
+  if (prior?.isSymbolicLink() === true) {
+    if (readlinkSync(link) === target) return;
+    rmSync(link);
+  } else if (prior !== undefined) renameSync(link, `${link}.local-${crypto.randomUUID()}`);
+  if (target !== null) symlinkSync(target, link);
+}
 
 export interface SolveDirs {
   readonly root: string;

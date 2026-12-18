@@ -32,7 +32,6 @@ import { asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
-import { publicView } from "#src/solver/prompt.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { sendMessage } from "#src/tools/message.ts";
 import { text, tool } from "#src/tools/answer.ts";
@@ -61,7 +60,7 @@ import {
   waitPaused,
 } from "./campaign-terms.ts";
 import type { Seats, Turn, Values } from "./campaign-terms.ts";
-import { type Campaign, runCheckpoint, type Seated, solved } from "./round.ts";
+import { type Campaign, packaged, releasedPractice, runCheckpoint, type Seated, solved } from "./round.ts";
 
 export interface CampaignContext {
   readonly log: string;
@@ -138,13 +137,10 @@ const statusOf = (context: CampaignContext, bench: Bench, omitBudget = false): s
 
 async function refreshCampaign(context: CampaignContext, bench: Bench): Promise<void> {
   const { campaign } = context;
-  const packages = campaign.packages();
   const events = read(campaign.log, TRACE_KINDS);
-  bench.tasks = taskSets(events).released.flatMap((version) => {
-    const task = packages.get(version);
-    return task === undefined ? [] : [{ version, task: publicView(task) }];
-  });
-  layPractice(bench.home, bench.tasks, { staged: bench.staged, contract: bench.request.contract });
+  const tasks = releasedPractice(events, packaged(campaign));
+  layPractice({ home: bench.home, sharedDir: bench.sharedDir, tasks }, bench.tasks);
+  bench.tasks = tasks;
   const { dir } = await resolveCheckpoint(campaign, "--reference", PROMOTED);
   bench.reference = { dir, harness: await openHarness(dir) };
   seedSavedHarnesses(bench.home, bench.request.states, events, bench.parent);
@@ -198,7 +194,7 @@ function launchBackgroundExamPass(
             deliver: (_, message) => bench.steer(`Examiner hint (optional):\n${message}`),
           }),
         },
-        wall,
+        wall === undefined ? undefined : { ...wall, sharedDir: bench.sharedDir },
       ),
     kill,
   }).then(() => refreshCampaign(context, bench));
@@ -398,12 +394,12 @@ async function practiceWaitNotice(
   if (drained <= 0 && newTasks <= 0) return null;
   const coverage = drained > 0 ? ` ${(await practiceFeedback(bench, after)).line}` : "";
   if (drained > 0 && newTasks > 0) {
-    return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered practice/ (${String(releasedAfter)} total) while compare waited.${coverage} Review them or call compare again to measure harness/ as it stands.`;
+    return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered shared/practice/ (${String(releasedAfter)} total) while compare waited.${coverage} Review them or call compare again to measure harness/ as it stands.`;
   }
   if (drained > 0) {
     return `In-flight practice solves finished while compare waited.${coverage} Review their results or call compare again to measure harness/ as it stands.`;
   }
-  return `Examiner finished a batch and released ${plural(newTasks, "new practice task")} into practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
+  return `Examiner finished a batch and released ${plural(newTasks, "new practice task")} into shared/practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
 }
 
 async function applyPendingPromotions(context: CampaignContext, bench: Bench): Promise<string[]> {
@@ -452,7 +448,7 @@ function reviewPendingPractice(context: CampaignContext, bench: Bench) {
     otherTrees: bench.request.otherTrees,
     packRoots: bench.request.packRoots,
     tasks: bench.tasks,
-    contract: bench.request.contract,
+    sharedDir: bench.sharedDir,
     reviewer,
     trace: traceTool(bench),
     signal: bench.kill,

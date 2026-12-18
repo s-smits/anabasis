@@ -2,7 +2,13 @@ import { refuseNamingHome } from "#src/builder/store.ts";
 import { checkRuleIds, type Draft, draftOf, isPythonEvaluator } from "#src/examiner/draft.ts";
 import { type Control, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
 import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
-import { type Contract, contractHash, type Objective, objectiveLine } from "#src/kernel/contract.ts";
+import {
+  type Contract,
+  contractHash,
+  type Objective,
+  objectiveLine,
+  publicObjective,
+} from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { TaskPackage } from "#src/kernel/task.ts";
 import {
@@ -154,20 +160,7 @@ export function sweepResources(brief: PackBrief): PublicResource[] {
       "public-objective",
       brief.objective === undefined
         ? []
-        : [
-            {
-              ...brief.objective,
-              ...keyIfDefined(
-                "items",
-                brief.objective.items?.map(({ id, weight, kind }) => ({
-                  id,
-                  ...keyIfDefined("weight", weight),
-                  ...keyIfDefined("kind", kind),
-                })),
-              ),
-              statement: objectiveLine(brief.objective),
-            },
-          ],
+        : [{ ...publicObjective(brief.objective), statement: objectiveLine(brief.objective) }],
     ],
     [
       "public-validity-rules",

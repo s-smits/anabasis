@@ -75,7 +75,8 @@ import type { BuildRequest, PracticeTask } from "./session.ts";
 
 export interface Bench extends Freezing {
   readonly request: BuildRequest;
-  readonly staged?: string | undefined;
+  readonly staged: string;
+  readonly sharedDir: string;
   readonly modePrompts: ModePrompts;
   tasks: readonly PracticeTask[];
   reference: HarnessSnapshot;

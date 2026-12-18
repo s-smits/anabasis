@@ -15,22 +15,21 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
-  readlinkSync,
   renameSync,
   replaceFile,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asNumber, asRecord, asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { basename, dirname, join, relative } from "../meta/path.ts";
+import { basename, dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { tavilySearchTools } from "../tools/web-search.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
-import { networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
+import { linkInput, networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
 import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
@@ -201,79 +200,53 @@ export function keepCutNotes(log: string, id: string): void {
   keepMemory(sessionDirs(log, id).home, join(dirname(log), "memory"), id);
 }
 
-function swapDirectory(target: string, next: string, old: string): void {
-  if (existsSync(target)) renameSync(target, old);
-  rmSync(target, { force: true });
-  renameSync(next, target);
-  rmSync(old, { recursive: true, force: true });
-}
+const practiceSlug = (task: PublicTask) => task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
 
-function linkPublicEntry(home: string, name: string, target: string): void {
-  const [link, rel] = [join(home, name), relative(home, target)];
-  if (lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() === true && readlinkSync(link) === rel) {
-    return;
-  }
-  rmSync(link, { recursive: true, force: true });
-  symlinkSync(rel, link);
-}
-
-function writePracticeTree(into: string, tasks: readonly PracticeTask[]): void {
-  mkdirSync(into, { recursive: true });
-  for (const { task } of tasks) {
-    const slug = task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
-    const files = taskFiles(task.publicInput);
-    const shown =
-      files.size === 0
-        ? task
-        : { ...task, publicInput: openedInput(task.publicInput, `practice/${slug}/files`) };
-    writeFileSync(join(into, `${slug}.json`), `${capturedJsonStringify(publicView(shown), null, 2)}\n`);
-    for (const [path, bytes] of files) {
-      const dest = join(into, slug, "files", path);
-      mkdirSync(dirname(dest), { recursive: true });
-      writeFileSync(dest, bytes);
-    }
-  }
+export function practiceDocument(task: PublicTask) {
+  const files = taskFiles(task.publicInput);
+  const shown =
+    files.size === 0
+      ? task
+      : {
+          ...task,
+          publicInput: openedInput(task.publicInput, `shared/practice/${practiceSlug(task)}/files`),
+        };
+  return { files, json: capturedJsonStringify(publicView(shown), null, 2) };
 }
 
 export function layPractice(
-  home: string,
-  tasks: readonly PracticeTask[],
-  options?: { readonly staged?: string | undefined; readonly contract?: Contract | undefined },
+  { home, sharedDir, tasks }: Pick<Bench, "home" | "sharedDir" | "tasks">,
+  previous: readonly PracticeTask[] = [],
 ): void {
-  const { staged, contract } = options ?? {};
-  if (staged !== undefined) {
-    const [folder, next, old] = [
-      join(staged, "public"),
-      join(staged, ".public-next"),
-      join(staged, ".public-old"),
-    ];
-    for (const path of [next, old]) rmSync(path, { recursive: true, force: true });
-    writePracticeTree(join(next, "practice"), tasks);
-    if (contract !== undefined) {
-      writeFileSync(
-        join(next, "contract.json"),
-        `${capturedJsonStringify(publicContract(contract), null, 2)}\n`,
-      );
+  const into = join(sharedDir, "practice");
+  mkdirSync(into, { recursive: true });
+  const published = new Set(previous.map(({ version }) => version));
+  const stale = new Set(readdirSync(into));
+  const next = join(dirname(sharedDir), ".practice-next");
+  for (const { version, task } of tasks) {
+    const slug = practiceSlug(task);
+    if (slug === "." || slug === ".." || slug === "") throw new Error("Missing practice file name");
+    stale.delete(`${slug}.json`);
+    stale.delete(slug);
+    if (published.has(version)) continue;
+    const { files, json } = practiceDocument(task);
+    if (files.size > 0) {
+      rmSync(next, { recursive: true, force: true });
+      for (const [path, bytes] of files) {
+        const dest = join(next, "files", path);
+        mkdirSync(dirname(dest), { recursive: true });
+        writeFileSync(dest, bytes);
+      }
     }
-    swapDirectory(folder, next, old);
-    linkPublicEntry(home, "practice", join(folder, "practice"));
-    if (contract !== undefined) linkPublicEntry(home, "contract.json", join(folder, "contract.json"));
-    return;
+    rmSync(join(into, slug), { recursive: true, force: true });
+    if (files.size > 0) renameSync(next, join(into, slug));
+    replaceFile(join(into, `${slug}.json`), `${json}\n`);
   }
-  const [folder, next, old] = [
-    join(home, "practice"),
-    join(home, ".practice-next"),
-    join(home, ".practice-old"),
-  ];
-  for (const path of [next, old]) rmSync(path, { recursive: true, force: true });
-  writePracticeTree(next, tasks);
-  swapDirectory(folder, next, old);
-  if (contract !== undefined) {
-    replaceFile(join(home, "contract.json"), `${capturedJsonStringify(publicContract(contract), null, 2)}\n`);
-  }
+  for (const name of stale) rmSync(join(into, name), { recursive: true, force: true });
+  linkInput(join(home, "shared"), sharedDir);
 }
 
-async function makeBench(request: BuildRequest, parent: string, began: number, home = "", staged?: string) {
+async function makeBench(request: BuildRequest, parent: string, began: number, staged: string, home = "") {
   const reference = { dir: request.reference, harness: await openHarness(request.reference) };
   const clock = sessionClock(began, request.limits.wallSeconds);
   const [halt, end] = [new AbortController(), new AbortController()];
@@ -284,7 +257,8 @@ async function makeBench(request: BuildRequest, parent: string, began: number, h
     tasks: request.tasks,
     reference,
     home,
-    ...keyIfDefined("staged", staged),
+    staged,
+    sharedDir: join(staged, "shared"),
     parent,
     tree: null,
     shown: new Map(),
@@ -311,7 +285,7 @@ async function makeBench(request: BuildRequest, parent: string, began: number, h
 
 export async function session(
   request: BuildRequest,
-  dirs: Pick<SolveDirs, "home" | "host"> & { readonly staged?: string | undefined; readonly store?: string },
+  dirs: Pick<SolveDirs, "home" | "host" | "staged"> & { readonly store?: string },
   walled: (bench: Bench) => AgentTool[],
   env?: ExecutionEnv,
 ): Promise<Built> {
@@ -344,14 +318,9 @@ export async function session(
   const { limits } = request;
   if (prior === undefined) {
     copyHarness(request.parent, join(dirs.home, "harness"));
-    writeFileSync(
-      join(dirs.home, "resources.json"),
-      `${capturedJsonStringify(request.resources, null, 2)}\n`,
-    );
     writeFileSync(join(dirs.home, "HARNESS.md"), HARNESS_ACCOUNT);
     seedSavedHarnesses(dirs.home, request.states, before, parent.digest);
   }
-  layPractice(dirs.home, request.tasks, { staged: dirs.staged, contract: request.contract });
   const { practiceSolves, ...sessionLimits } = limits;
   const openingBudget = openingOf(before)?.budget;
   const boundedByBudget =
@@ -360,7 +329,15 @@ export async function session(
     ({ kind, data }) => (kind === "build.turn" || kind === "build.call") && data.activeSeconds !== undefined,
   )?.data;
   const since = began - 1000 * (asNumber(last?.activeSeconds) ?? 0);
-  const active = await makeBench(request, parent.digest, since, dirs.home, dirs.staged);
+  const active = await makeBench(request, parent.digest, since, dirs.staged, dirs.home);
+  const { sharedDir } = active.bench;
+  mkdirSync(sharedDir, { recursive: true });
+  replaceFile(
+    join(sharedDir, "contract.json"),
+    `${capturedJsonStringify(publicContract(request.contract), null, 2)}\n`,
+  );
+  replaceFile(join(sharedDir, "resources.json"), `${capturedJsonStringify(request.resources, null, 2)}\n`);
+  layPractice(active.bench);
   if (prior === undefined)
     append(log, BUILD_STARTED, {
       ...keyIfDefined("durable", store === undefined ? undefined : true),
@@ -462,11 +439,11 @@ function builderTools(
 
 export async function building(request: BuildRequest) {
   const parent = await openHarness(request.parent);
-  const { bench, clock } = await makeBench(request, parent.digest, 0);
+  const dirs = sessionDirs(request.log, request.id);
+  const { bench, clock } = await makeBench(request, parent.digest, 0, dirs.staged);
   clock.close();
   const campaign = request.campaign?.(bench);
   const first = await openingFor(bench);
-  const dirs = sessionDirs(request.log, request.id);
   const sandbox: CommandSandbox = {
     base: {
       profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
@@ -748,19 +725,15 @@ export async function build(request: BuildRequest): Promise<Built> {
   const release = await claimRoot(scratch.root);
   const root = join(dirname(request.log), "builder-work");
   try {
-    const dirs =
-      request.campaign === undefined || servedByAntigravity(request.model.provider)
-        ? scratch
-        : {
-            ...scratch,
-            root,
-            home: join(root, "home"),
-            staged: join(root, "staged"),
-            store: join(dirname(request.log), "builder-pi"),
-          };
-    if (dirs !== scratch) endHolders(root);
+    const durable = request.campaign !== undefined && !servedByAntigravity(request.model.provider);
+    const dirs = {
+      ...scratch,
+      staged: request.campaign === undefined ? scratch.staged : join(root, "staged"),
+      ...(durable ? { root, home: join(root, "home"), store: join(dirname(request.log), "builder-pi") } : {}),
+    };
+    if (durable) endHolders(root);
     if (
-      dirs !== scratch &&
+      durable &&
       lstatSync(dirs.home, { throwIfNoEntry: false })?.isDirectory() !== true &&
       read(request.log, TRACE_KINDS).some(({ kind }) => kind === BUILD_STARTED)
     ) {

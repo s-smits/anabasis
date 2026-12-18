@@ -880,7 +880,7 @@ describe("live-seat draft visibility", () => {
     expect(buildPacket).toContain("=== HOME SNAPSHOT");
     expect(buildPacket).toContain("harness inventory:");
     expect(buildPacket).toContain("kept/:");
-    expect(buildPacket).toContain("practice/: 1 released task");
+    expect(buildPacket).toContain("shared/practice/: 1 released task");
     expect(buildPacket).toContain("VISIBLE_PRACTICE_TASK");
     expect(buildPacket).not.toContain("outside your wall");
     expect(buildPacket).not.toContain("SECRET_RELEASED_HIDDEN");

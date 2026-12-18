@@ -662,9 +662,10 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     const thrown = "Antigravity CLI (`agy`) not found on PATH: install it or set ANA_ANTIGRAVITY_CLI";
     return { cut: false, thrown, crash: thrown, spent: run.meter.spent(seat.turns, null) };
   }
-  const domainTools = isObject(seat.toolTree)
-    ? seat.tools
-    : seat.tools.filter((each) => !CODING_TOOLS.has(each.name));
+  const domainTools =
+    isObject(seat.toolTree) || (seat.env !== undefined && seat.trace?.of !== "solve")
+      ? seat.tools
+      : seat.tools.filter((each) => !CODING_TOOLS.has(each.name));
   const mcp = domainTools.length > 0 ? startMcpBridge(run, domainTools) : null;
   const unstage = stageWorkspace(run.workDir, seat.system, mcp);
   const isolated = run.options.env?.HOME === undefined ? stageAntigravityHome() : null;

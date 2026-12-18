@@ -3,7 +3,7 @@ import type { CommandArgs } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
 import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { CODEX } from "#src/agent/backends/models.ts";
-import type { BuildRequest } from "#src/builder/session.ts";
+import { type BuildRequest, practiceDocument } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { namesOf } from "#src/campaign/names.ts";
 import { openingOf } from "#src/campaign/opening.ts";
@@ -29,7 +29,6 @@ import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { plural } from "#src/meta/text.ts";
-import { opened as openedInput, publicView, taskFiles } from "#src/solver/prompt.ts";
 import { ENVIRONMENT_NOTES } from "#src/tools/answer.ts";
 import { directCodingTools } from "#src/tools/coding.ts";
 import { seats as seatFlags } from "#tools/runs/fresh.ts";
@@ -286,24 +285,16 @@ function builderHomeSnapshot(
       : [
           `harness inventory: programs [${inv.programs.join(", ") || "none"}], hook ${inv.hook ? "before_submit" : "none"}, docs [${inv.docs.join(", ") || "none"}], guide ${String(inv.guideLines ?? 0)} lines (${String(inv.guideBytes)} B), lib ${String(inv.libFiles)} files (${String(inv.libLines)} lines), tree ${String(inv.treeFiles)} files`,
         ]),
-    `resources.json: ${plural(resources.length, "resource")}${resources.length > 0 ? ` (${resources.map(({ name }) => name).join(", ")})` : ""}`,
+    `shared/resources.json: ${plural(resources.length, "resource")}${resources.length > 0 ? ` (${resources.map(({ name }) => name).join(", ")})` : ""}`,
     `kept/: ${kept.length === 0 ? "(empty)" : kept.join(", ")}`,
-    "standing home files: HARNESS.md, opening.md (MEMORY.md does not exist until written; prior notes appear in === OPENING)",
-    `practice/: ${plural(tasks.length, "released task")}`,
+    "standing home files: HARNESS.md, opening.md, shared/contract.json (MEMORY.md does not exist until written; prior notes appear in === OPENING)",
+    `shared/practice/: ${plural(tasks.length, "released task")}`,
     ...tasks.slice(0, 8).flatMap(({ task }, idx) => {
-      const files = taskFiles(task.publicInput);
-      const slug = task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
-      const shown =
-        files.size === 0
-          ? task
-          : { ...task, publicInput: openedInput(task.publicInput, `practice/${slug}/files`) };
+      const { files, json } = practiceDocument(task);
       const fileList = [...files.keys()].toSorted(compareCodeUnits).join(", ");
       const head = `  - ${task.taskId} (family ${task.family})${fileList === "" ? "" : `; files: ${fileList}`}`;
       if (idx >= PRACTICE_PREVIEW_COUNT) return [head];
-      const preview = boundText(
-        capturedJsonStringify(publicView(shown), null, 2),
-        PRACTICE_PREVIEW_BYTES,
-      ).shown;
+      const preview = boundText(json, PRACTICE_PREVIEW_BYTES).shown;
       return [head, preview];
     }),
     ...(tasks.length > 8 ? [`  … ${String(tasks.length - 8)} more released tasks`] : []),

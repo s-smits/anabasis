@@ -20,7 +20,7 @@ import {
   releaseOrder,
 } from "../src/kernel/reports.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
-import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
+import { mkdirSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -156,6 +156,8 @@ function groups(campaigns: readonly Campaign[]) {
 it("reviews only new practice within budget and keeps private reasoning out of handovers", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
   const log = join(dir, "log.jsonl");
+  const sharedDir = join(dir, "shared");
+  mkdirSync(sharedDir);
   const delivered: string[] = [];
   const trace = tool({
     name: "read_trace",
@@ -171,6 +173,7 @@ it("reviews only new practice within budget and keeps private reasoning out of h
       events,
       repoRoot: join(import.meta.dir, ".."),
       tasks: [],
+      sharedDir,
       trace,
       comparison: {
         id: lastReports(events).at(-1)?.session ?? "",

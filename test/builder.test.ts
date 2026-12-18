@@ -42,6 +42,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
@@ -268,6 +269,7 @@ async function setup(
     parent,
     home,
     host,
+    staged: join(scratch, "staged"),
     request,
     walled,
     sent,
@@ -534,20 +536,20 @@ describe.concurrent("a Builder session", () => {
     mkdirSync(home);
     mkdirSync(outside);
     writeFileSync(join(outside, "kept.json"), "OUTSIDE");
-    symlinkSync(outside, join(home, "practice"));
-    mkdirSync(join(home, ".practice-next"));
-    writeFileSync(join(home, ".practice-next", "stale.json"), "STALE");
-    layPractice(home, TASKS);
-    expect(readdirSync(join(home, "practice")).toSorted()).toEqual(["t-1.json", "t-2.json"]);
+    const sharedDir = join(scratch, "staged", "shared");
+    mkdirSync(sharedDir, { recursive: true });
+    const practice = join(home, "shared", "practice");
+    symlinkSync(outside, join(home, "shared"));
+    layPractice({ home, sharedDir, tasks: TASKS });
+    expect(readdirSync(practice).toSorted()).toEqual(["t-1.json", "t-2.json"]);
     expect(readdirSync(outside)).toEqual(["kept.json"]);
-    expect(readdirSync(home)).toEqual(["practice"]);
-    writeFileSync(join(home, "practice", "notes.json"), "MINE");
-    layPractice(home, TASKS.slice(0, 1));
-    expect(readdirSync(join(home, "practice"))).toEqual(["t-1.json"]);
-    rmSync(join(home, "practice"), { recursive: true });
-    symlinkSync(join(scratch, "nowhere"), join(home, "practice"));
-    layPractice(home, TASKS);
-    expect(readdirSync(join(home, "practice")).toSorted()).toEqual(["t-1.json", "t-2.json"]);
+    expect(readdirSync(home)).toEqual(["shared"]);
+    rmSync(join(home, "shared"));
+    symlinkSync(join(scratch, "nowhere"), join(home, "shared"));
+    const original = statSync(join(sharedDir, "practice", "t-1.json")).ino;
+    layPractice({ home, sharedDir, tasks: TASKS.slice(0, 1) }, TASKS);
+    expect(readdirSync(practice)).toEqual(["t-1.json"]);
+    expect(statSync(join(practice, "t-1.json")).ino).toBe(original);
     const payload = Buffer.from("PK\u0003\u0004binary-sheet-content");
     const encoded = payload.toString("base64");
     const withBin: PracticeTask = {
@@ -558,15 +560,13 @@ describe.concurrent("a Builder session", () => {
         publicInput: { files: [{ path: "sub/data.xlsx", base64: encoded }] },
       },
     };
-    layPractice(home, [withBin]);
-    expect(readFileSync(join(home, "practice", "t-bin", "files", "sub", "data.xlsx")).equals(payload)).toBe(
-      true,
-    );
-    const openedJson = readFileSync(join(home, "practice", "t-bin.json"), "utf8");
-    expect(openedJson).toContain("practice/t-bin/files/sub/data.xlsx");
+    layPractice({ home, sharedDir, tasks: [withBin] });
+    expect(readFileSync(join(practice, "t-bin", "files", "sub", "data.xlsx")).equals(payload)).toBe(true);
+    const openedJson = readFileSync(join(practice, "t-bin.json"), "utf8");
+    expect(openedJson).toContain("shared/practice/t-bin/files/sub/data.xlsx");
     expect(openedJson).not.toContain(encoded);
-    layPractice(home, TASKS);
-    expect(readdirSync(join(home, "practice")).toSorted()).toEqual(["t-1.json", "t-2.json"]);
+    layPractice({ home, sharedDir, tasks: TASKS });
+    expect(readdirSync(practice).toSorted()).toEqual(["t-1.json", "t-2.json"]);
   });
 
   it("refuses a held task handed to a session before showing it to the Builder", async () => {
@@ -575,7 +575,7 @@ describe.concurrent("a Builder session", () => {
     await expect(session({ ...s.request, tasks: [...TASKS, held] }, s, s.walled)).rejects.toThrow();
     expect(s.of("build.started")).toEqual([]);
     expect(s.sent).toEqual([]);
-    expect(existsSync(join(s.home, "practice", "t-3.json"))).toBe(false);
+    expect(existsSync(join(s.home, "shared", "practice", "t-3.json"))).toBe(false);
   });
 
   it("is given the parent's record, practises, reads a trace, and leaves a frozen version", async () => {
@@ -624,8 +624,8 @@ describe.concurrent("a Builder session", () => {
     expect(existsSync(join(s.home, "MEMORY.md"))).toBe(false);
     expect(s.sent[0]).not.toContain("MEMORY.md");
     expect(s.sent[0]).not.toContain("Comparisons so far");
-    expect(readFileSync(join(s.home, "practice", "t-1.json"), "utf8")).toContain('"base": 7');
-    expect(readFileSync(join(s.home, "resources.json"), "utf8")).toContain('"maxSpan": 12');
+    expect(readFileSync(join(s.home, "shared", "practice", "t-1.json"), "utf8")).toContain('"base": 7');
+    expect(readFileSync(join(s.home, "shared", "resources.json"), "utf8")).toContain('"maxSpan": 12');
     expect(s.sent[0]).toContain("resources.json");
     const practised = s.sent[2] ?? "";
     expect(practised).toContain("t-1: fail (rejected). Solve s-3.");
@@ -2492,7 +2492,7 @@ describe.concurrent("what crosses to the Builder", () => {
       "1 won, 0 lost, 1 tied (inconclusive). Validity differed on 1 of the 2 tasks. Valid solves: candidate 2/2 vs reference 1/2. 1 of 2 drawn tasks also appeared in g-0.",
     );
     expect(one).toContain("You have not called finish");
-    expect(one).toContain("practice/t-1.json");
+    expect(one).toContain("shared/practice/t-1.json");
     expect(one).toContain(", the objective against the author's answer: ");
     expect(one).toContain("Paired vs reference: ");
     for (const kept of [ONE, OTHER]) {
@@ -2887,7 +2887,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         call(WRITE_FILE, { path: "../../escape.txt", content: "x" }),
         call(WRITE_FILE, { path: "harness/agent", content: "x" }),
         edit,
-        call("bash", { command: 'cat "$HOME/harness/agent/BUILT_AGENTS.md"; ls "$HOME/practice"' }),
+        call("bash", { command: 'cat "$HOME/harness/agent/BUILT_AGENTS.md"; ls "$HOME/shared/practice"' }),
         call("bash", {
           command: [
             'cd "$HOME/harness/.toolchain/bin"',
@@ -3123,23 +3123,26 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(emptied?.text).not.toContain("Unused docs");
   }, 120_000);
 
-  it("stages practice/ and public contract.json under OS-read-only dirs.staged without judge criteria", async () => {
+  it("keeps the shared view read-only and omits private Judge criteria", async () => {
     const secretCriterion = "SECRET_JUDGE_CRITERION_MUST_NOT_LEAK_TO_BUILDER";
     const s = await setup(
       [
         call("bash", {
           command: [
-            'cat "$HOME/contract.json"',
+            'cat "$HOME/shared/contract.json"',
             'echo "---SPLIT---"',
-            'cat "$HOME/practice/t-1.json"',
+            'cat "$HOME/shared/practice/t-1.json"',
             'echo "---SPLIT---"',
-            '(echo x > "$HOME/practice/t-1.json") 2>/dev/null && echo p-wrote || echo p-denied',
-            '(echo x > "$HOME/practice/evil.txt") 2>/dev/null && echo new-wrote || echo new-denied',
-            '(echo x > "$HOME/contract.json") 2>/dev/null && echo c-wrote || echo c-denied',
+            '(echo x > "$HOME/shared/practice/t-1.json") 2>/dev/null && echo p-wrote || echo p-denied',
+            '(echo x > "$HOME/shared/practice/evil.txt") 2>/dev/null && echo new-wrote || echo new-denied',
+            '(echo x > "$HOME/shared/contract.json") 2>/dev/null && echo c-wrote || echo c-denied',
+            '(echo x > "$HOME/shared/resources.json") 2>/dev/null && echo r-wrote || echo r-denied',
+            'echo local > "$HOME/harness/edit-ok" && cat "$HOME/harness/edit-ok"',
           ].join("\n"),
         }),
-        call(WRITE_FILE, { path: "practice/t-1.json", content: "tamper" }),
-        call(WRITE_FILE, { path: "contract.json", content: "tamper" }),
+        call(WRITE_FILE, { path: "shared/practice/t-1.json", content: "tamper" }),
+        call(WRITE_FILE, { path: "shared/contract.json", content: "tamper" }),
+        call("read", { path: "shared/contract.json" }),
         finish,
       ],
       [],
@@ -3168,26 +3171,17 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(contractJson).toContain('"kind": "judge"');
     expect(contractJson).not.toContain(secretCriterion);
     expect(taskJson).toContain('"taskId": "t-1"');
-    expect(writeChecks.trim().split("\n").slice(0, 3)).toEqual(["p-denied", "new-denied", "c-denied"]);
+    expect(writeChecks.trim().split("\n").slice(0, 5)).toEqual([
+      "p-denied",
+      "new-denied",
+      "c-denied",
+      "r-denied",
+      "local",
+    ]);
     expect(calls[1]?.isError).toBe(true);
     expect(calls[2]?.isError).toBe(true);
-
-    const scratch = mkdtempSync(join(tmpdir(), "ana-lay-ro-"));
-    scratches.push(scratch);
-    const [home, staged, outside] = [
-      join(scratch, "home"),
-      join(scratch, "staged"),
-      join(scratch, "outside"),
-    ];
-    for (const dir of [home, staged, outside]) mkdirSync(dir);
-    writeFileSync(join(outside, "keep.txt"), "SAFE");
-    symlinkSync(outside, join(home, "practice"));
-    layPractice(home, TASKS, { staged, contract: CONTRACT });
-    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("SAFE");
-    expect(readdirSync(join(home, "practice")).toSorted()).toEqual(["t-1.json", "t-2.json"]);
-    expect(readFileSync(join(home, "contract.json"), "utf8")).toContain('"scope":');
-    layPractice(home, TASKS.slice(0, 1), { staged, contract: CONTRACT });
-    expect(readdirSync(join(home, "practice"))).toEqual(["t-1.json"]);
+    expect(calls[3]?.text).toContain('"id": "prose"');
+    expect(calls[3]?.text).not.toContain(secretCriterion);
   }, 60_000);
 });
 

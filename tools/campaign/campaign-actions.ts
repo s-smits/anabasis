@@ -272,7 +272,7 @@ async function startBackgroundExaminer(
     },
     done,
   };
-  return `Examiner session ${pass.session} is writing tasks beside this conversation${pass.run.tasks === undefined ? "" : `, stopping once it holds ${plural(pass.run.tasks, "task")}`}.`;
+  return `Examiner session ${pass.session} is writing tasks beside this conversation.`;
 }
 
 export function releasePendingPractice(

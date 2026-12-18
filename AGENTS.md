@@ -64,7 +64,7 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 ## 3. The agents
 
 `design-and-seats` (`seats.md`, `operator-and-harness.md`) owns seat tools and home layouts:
-- **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, writes/retires tasks and can send hints while the Builder works.
+- **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, writes tasks and can send hints while the Builder works.
 - **Builder** (`src/builder/`): edits `harness/`, runs practice, inspects traces, freezes candidates; sees only §1's inputs, `MEMORY.md`, and `kept/`.
 - **Solver** (`src/solver/`): native tools declared in `agent/tools-spec.json` and implemented in `.toolchain/bin/`, selected coding tools (`read`, `bash`, `edit`, `write`), `submit` (plain-workspace `INSTRUCTION.md` + optional `before_submit`, or legacy `answer_format`), bounded by OS wall and `$ANA_SOLVE_CPUS`.
 - **Verifier** (`src/kernel/verify.ts`, `src/kernel/check-child.ts`): offline Bun TS / Python checks and code objectives; `{ pass, detail }` stays exam-side (`accept.ts`, Auditor, Examiner `try_answer`).
@@ -97,7 +97,7 @@ Pre-registered comparisons solve both arms afresh on post-promotion epoch tasks 
 1. **Only held-out comparisons decide**—never practice, prose, reviews, or tests.
 2. **Only the Examiner authors the exam.** Practice feedback can question coverage or fairness. Never patch domain rules, checks, tasks, packs, kept harnesses, or logs; fix cross-domain defects.
 3. **Only §1's inputs cross the wall.** With the same explicit messages and budget, perturbing hidden values, checks, `judge` criteria or held-out winners must leave Builder and Solver messages byte-identical. Keep other Examiner messages private and test both directions of the boundary on seat PRs.
-4. **Pre-register terms before solving; never alter post hoc.** Examiner writes/retires tasks only between comparisons.
+4. **Pre-register terms before solving; never alter post hoc.** New work cannot enter a registered draw. The Examiner can report defects but cannot withdraw admitted work.
 5. **Solve both arms afresh under identical conditions** (no cached comparison solves).
 6. **Single rollouts are weak evidence**; label any single solve shown to an agent.
 7. **Non-results are neither passes nor fails**; retry and exclude from denominators.

@@ -80,9 +80,8 @@ interface Mode {
   readonly enters: string;
   readonly nudge: string;
   readonly finish: string;
-  readonly done: () => "stands" | "supplied" | null;
+  readonly done: () => "stands" | null;
   readonly supplied?: () => boolean;
-  readonly onTurn?: () => void;
   readonly counted: () => JsonObject;
   readonly result: () => Omit<Examined, "ended">;
   readonly ask?: (next: Ask) => string;
@@ -101,15 +100,13 @@ function withinBudget(log: string, spent: AbortController): boolean {
   return false;
 }
 
-function guardAsk(each: AgentTool, stopped: () => string | null, onDone?: () => void): AgentTool {
+function guardAsk(each: AgentTool, stopped: () => string | null): AgentTool {
   return {
     ...each,
     execute: async (args, api, context) => {
       const reason = stopped();
       if (reason !== null) return { ...text(reason), isError: true };
-      const out = await each.execute(args, api, context);
-      if (out.kind === undefined) onDone?.();
-      return out;
+      return await each.execute(args, api, context);
     },
   };
 }
@@ -277,13 +274,10 @@ async function examining(
       }
       return null;
     };
-    const onDone = () => {
-      if (mode.done() === "supplied") queueRest("supplied");
-    };
     const messages = mode.kind === "exam" && request.messaging !== undefined ? [request.messaging] : [];
     const tools = [
       ...[...mode.tools, ...shell, ...searchTools, ...messages].map((each) =>
-        guardAsk(endingWith(each, used), stopReason, onDone),
+        guardAsk(endingWith(each, used), stopReason),
       ),
       guardAsk(finishTool(mode, finish, queueRest), stopReason),
     ];
@@ -305,8 +299,8 @@ async function examining(
       },
       turns,
       over: () => {
+        if (pendingRest !== null) return false;
         if (rested !== null || finish.note !== null) return true;
-        if (mode.done() === "supplied" && canRest()) return false;
         return mode.done() !== null || turns.length - from >= current.limits.turns;
       },
       afterTools: async () => {
@@ -317,14 +311,10 @@ async function examining(
       },
       next: async () => {
         if (rested !== null || finish.note !== null) return null;
-        if (mode.done() === "supplied") return canRest() ? await rest("supplied") : null;
         if (mode.done() !== null || turns.length - from >= current.limits.turns) return null;
-        return mode.supplied?.() === true
-          ? "Target met. Call finish (or retire_tasks if any saturated or broken tasks remain)."
-          : `You have not called finish. ${mode.nudge}, or call finish.`;
+        return `You have not called finish. ${mode.nudge}, or call finish.`;
       },
       onTurn: (message) => {
-        mode.onTurn?.();
         if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id)) {
           drifted = true;
         }

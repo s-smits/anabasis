@@ -1,15 +1,12 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { fixedIn } from "../campaign/comparison.ts";
 import { openingOf } from "../campaign/opening.ts";
-import { comparisonsOf } from "../campaign/state.ts";
 import { type AnswerFile, keepAnswerFiles, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { deliverableAnomalies } from "../kernel/extract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
 import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
-import { activePromotionAt, lastReports, poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
-import { EXAMINE_BATCH } from "../kernel/size.ts";
+import { poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
 import { packageGate as checkPackage, type TaskPackage, taskSets, taskVersion } from "../kernel/task.ts";
 import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { formatFailureDetails, formatScores, objectiveOf, scoresOf } from "../kernel/verify.ts";
@@ -68,8 +65,6 @@ interface Desk {
   readonly planted: Set<string>;
   held: string[];
   refused: string[];
-  replaced: number;
-  wrapUp: number | null;
   readonly refreshOpening: () => void;
   readonly home: string | undefined;
 }
@@ -102,9 +97,7 @@ const GIVEN = Type.Union(
 );
 const PLANTED =
   "it carries, whole, an answer that passed try_answer in this session: a planted answer is for try_answer alone, and no task holds one, in its public input or its hidden values";
-const WRAP_UP_TURNS = 2;
 const PLANTED_TEXT_MIN_BYTES = 64;
-const SUPPLIED = "Target already met; call retire_tasks to drop saturated tasks, or call finish.";
 
 function carries(value: JsonValue, planted: ReadonlySet<string>): boolean {
   if (planted.has(hashJsonValue(value))) return true;
@@ -358,7 +351,6 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
   });
 }
 
-const supplied = (desk: Desk): boolean => desk.held.length >= desk.request.wanted + desk.replaced;
 const spent = (desk: Desk): boolean => desk.proposed >= desk.request.limits.puts;
 
 function takeProposed(
@@ -430,7 +422,6 @@ function proposeTool(desk: Desk): AgentTool {
       execute: async (args, _api, context) => {
         context.abortSignal?.throwIfAborted();
         const signal = desk.stop;
-        if (supplied(desk)) throw new Error(SUPPLIED);
         if (spent(desk) && desk.pending.size === 0) {
           throw new Error("This session can propose no further task. Call finish.");
         }
@@ -453,99 +444,12 @@ function proposeTool(desk: Desk): AgentTool {
         const lines = commitEvaluatedBatch(desk, evaluated);
         if (desk.held.length > heldBefore) desk.refreshOpening();
         const said = `${lines.join("\n")}\n${used}`;
-        if (!supplied(desk)) {
-          const credits = desk.replaced > 0 ? `, ${plural(desk.replaced, "replacement credit")}` : "";
-          const remaining = Math.max(0, desk.request.limits.puts - desk.proposed);
-          const next =
-            spent(desk) && desk.pending.size === 0
-              ? "Draft limit reached for this session. Call finish."
-              : `Target not yet met. (${String(desk.held.length)} held in this ask${credits}; ${plural(remaining, "proposal")} remaining.)`;
-          return text(`${said}\n\n${next}`);
-        }
-        desk.wrapUp = WRAP_UP_TURNS;
-        const hasCompared = lastReports(read(desk.request.log, CALL_KINDS)).length > 0;
-        const done = hasCompared
-          ? "Call retire_tasks to drop any remaining saturated or broken tasks, or call finish."
-          : "Call finish.";
-        return text(`${said}\n\nTarget met (${String(desk.held.length)} held out). ${done}`);
+        return text(
+          spent(desk) && desk.pending.size === 0 ? `${said}\nDraft limit reached. Call finish.` : said,
+        );
       },
     }),
   );
-}
-
-function retireTool(desk: Desk): AgentTool {
-  return tool({
-    name: "retire_tasks",
-    description:
-      "Retire held-out tasks that are broken, show wide reference replicate variance, or no longer leave useful headroom on validity or rubric scores so comparisons focus on harder, cleaner tasks. Retired tasks stay in the log for past comparisons; same-epoch retirements credit replacement room up to a full batch via propose_tasks.",
-    parameters: Type.Object({
-      tasks: Type.Array(Type.String({ minLength: 1 }), {
-        minItems: 1,
-        description: "Task ids to retire from the active held-out pool.",
-      }),
-      reason: Type.String({ minLength: 1, description: "Brief domain reason: broken, or no headroom." }),
-    }),
-    execute: async (args) => {
-      const events = read(desk.request.log, CALL_KINDS);
-      const sets = taskSets(events);
-      const promotedAt = activePromotionAt(events);
-      const sameEpoch = new Set(
-        eventsOf(promotedAt === null ? events : events.slice(promotedAt), "task.proposed").flatMap(
-          ({ event: { data } }) => (isString(data.version) ? [data.version] : []),
-        ),
-      );
-      const running = comparisonsOf(events).filter(({ report }) => report === null);
-      const drawn = new Set(running.flatMap(({ id }) => fixedIn(events, id)?.tasks ?? []));
-      const byId = new Map(
-        proposalsOf(events).flatMap(({ taskId, version }) =>
-          taskId === null ? [] : [[taskId, version] as const],
-        ),
-      );
-      const retired: string[] = [];
-      const skipped: string[] = [];
-      for (const taskId of new Set(args.tasks)) {
-        const version = byId.get(taskId);
-        if (version === undefined) {
-          skipped.push(`${taskId}: unknown task`);
-        } else if (drawn.has(version)) {
-          skipped.push(`${taskId}: drawn into a comparison still running`);
-        } else if (sets.states.get(version) === "held") {
-          append(desk.request.log, "task.state", {
-            version,
-            state: "refused",
-            by: "examiner",
-            reason: args.reason,
-          });
-          const own = desk.held.includes(version);
-          desk.held = desk.held.filter((kept) => kept !== version);
-          const replacementCap = Math.min(
-            desk.request.limits.puts,
-            Math.max(desk.request.wanted, EXAMINE_BATCH),
-          );
-          if (!own && sameEpoch.has(version) && desk.request.wanted + desk.replaced < replacementCap) {
-            desk.replaced += 1;
-          }
-          retired.push(taskId);
-        } else {
-          skipped.push(`${taskId}: not an active held-out task`);
-        }
-      }
-      if (retired.length > 0) {
-        if (!supplied(desk)) desk.wrapUp = null;
-        desk.refreshOpening();
-      }
-      const remaining = poolOf(read(desk.request.log, CALL_KINDS)).frontier.length;
-      return text(
-        [
-          retired.length === 0
-            ? "Retired no tasks."
-            : `Retired ${plural(retired.length, "task")}: ${retired.join(", ")}.`,
-          ...skipped.map((line) => `Skipped ${line}.`),
-          `${plural(remaining, "active frontier task")} remain.`,
-        ].join("\n"),
-      );
-    },
-  });
 }
 
 function isBetterMeasure(
@@ -739,8 +643,6 @@ export function writing(
     planted: new Set(),
     held: [],
     refused: [],
-    replaced: 0,
-    wrapUp: null,
     refreshOpening: () => {
       told = openedOn(desk.request, read(desk.request.log, OPENING_KINDS)).opening;
     },
@@ -786,15 +688,13 @@ export function writing(
         engines: (runtime?.pinned ?? []).map(({ name, sha256 }) => ({ name, sha256 })),
       };
     },
-    tools: [proposeTool(desk), retireTool(desk), ...(verify === null ? [] : [tryTool(desk, verify)])],
+    tools: [proposeTool(desk), ...(verify === null ? [] : [tryTool(desk, verify)])],
     enters: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
     nudge: "Propose further tasks",
-    finish: "End the session, with a sentence or two for the log on what you wrote.",
-    done: (): "supplied" | null => (supplied(desk) && desk.wrapUp === 0 ? "supplied" : null),
-    supplied: (): boolean => supplied(desk),
-    onTurn: (): void => {
-      if (desk.wrapUp !== null && supplied(desk)) desk.wrapUp = Math.max(0, desk.wrapUp - 1);
-    },
+    finish:
+      "Finish when further tasks would add little. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
+    done: () => null,
+    supplied: () => desk.request.wanted > 0 && desk.held.length >= desk.request.wanted,
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {
@@ -804,8 +704,6 @@ export function writing(
         proposed: 0,
         held: [],
         refused: [],
-        replaced: 0,
-        wrapUp: null,
       });
       const events = read(next.log, OPENING_KINDS);
       const since = events.findLastIndex(({ kind }) => kind === "exam.started");

@@ -1281,7 +1281,7 @@ describe("a comparison's packet for a person", () => {
           ],
           { seated: baseSeated },
         ),
-      ).rejects.toThrow(/already held by another live harness-builder process/u);
+      ).rejects.toThrow(/already held by another live campaign process/u);
       expect(existsSync(join(lockedFreshFolder, LOG_FILE))).toBe(false);
     } finally {
       release(preheldLock);
@@ -1334,7 +1334,7 @@ describe("a comparison's packet for a person", () => {
       ),
     ).rejects.toThrow("stop-after-lock-check");
     expect(sawLockAtDraft).toBe(true);
-    expect(secondError).toMatch(/already held by another live harness-builder process/u);
+    expect(secondError).toMatch(/already held by another live campaign process/u);
     expect(of(raceName, OPENED)).toHaveLength(1);
   });
 

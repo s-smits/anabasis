@@ -13,7 +13,7 @@ import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/size.ts";
 import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
-import { hold, release } from "#src/meta/holder.ts";
+import { runLockedCampaign } from "./lock.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -407,30 +407,6 @@ function checkLaunch(given: Values, paid: "paid" | "scripted"): { name: string; 
     throw new Error(`--moves ${String(given.moves)}: the moves to make are a number`);
   }
   return { name, most };
-}
-
-async function runLockedCampaign(
-  log: string,
-  name: string,
-  dryRun: boolean,
-  run: (lockNow: () => void) => Promise<ScheduledAction>,
-): Promise<ScheduledAction> {
-  const lock = join(dirname(log), "campaign.lock");
-  let locked = false;
-  const acquire = (): void => {
-    if (dryRun || locked) return;
-    mkdirSync(dirname(lock), { recursive: true });
-    if (!hold(lock)) {
-      throw new Error(`campaign ${name} is already held by another live harness-builder process`);
-    }
-    locked = true;
-  };
-  if (existsSync(dirname(log))) acquire();
-  try {
-    return await run(acquire);
-  } finally {
-    if (locked) release(lock);
-  }
 }
 
 const DEFAULT_SEATS: Seats = { seated: solved };

@@ -116,11 +116,15 @@ export async function runExamine(input: {
       ...keyIfDefined("seedDir", opening?.seedDir),
     },
   );
-  const sets = taskSets(read(campaign.log));
+  const events = read(campaign.log);
+  const sets = taskSets(events);
+  const note = events.findLast(({ kind, data }) => kind === "exam.finished" && data.session === id)?.data
+    .note;
   console.log(
     JSON.stringify(
       {
         ended: examined.ended,
+        note,
         held: examined.held.length,
         refused: examined.refused.length,
         campaign: { held: sets.held.length, released: sets.released.length },

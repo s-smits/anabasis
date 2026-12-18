@@ -70,7 +70,6 @@ const ENTERS = {
     "A draft enters the exam through draft_exam, and .toolchain/ in your home is frozen beside it for declared verifier tools; nothing else in your home enters the exam",
   write: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
 } as const;
-const TOOL_USE = { stopReason: "toolUse" } as const;
 const verify: Verifier = async (_task, answer) =>
   asRecord(answer)?.answer === "42" ? { kind: "pass" } : { kind: "fail", blocking: ["check-product"] };
 const DEFAULT_HIDDEN: JsonValue = { seed: 1 };
@@ -403,7 +402,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     const wrap = seat("write", [
       propose(2),
       fauxAssistantMessage("taking notes"),
-      fauxAssistantMessage("still wrapping up"),
+      finish,
       propose(3),
       finish,
     ]);
@@ -633,77 +632,15 @@ describe("a session that writes tasks", () => {
     }
   });
 
-  it("allows soft wrap-up after hitting target so Examiner can retire tasks or finish cleanly", async () => {
-    const both = fauxAssistantMessage(
-      [
-        fauxToolCall(PROPOSE, { tasks: [instance(2), instance(3)] }),
-        fauxToolCall(PROPOSE, { tasks: [instance(11)] }),
-      ],
-      TOOL_USE,
-    );
-    const s = seat("write", [both, finish]);
-    const examined = await examine({ ...s.request, wanted: 2 });
-    expect(examined).toMatchObject({ ended: "supplied", puts: 2 });
-    expect(examined.held).toHaveLength(2);
-    expect(JSON.stringify(s.of(CALLED)[0])).toContain("Target met");
-    expect(JSON.stringify(s.of(CALLED)[1])).toContain("Target already met");
-    expect(s.of("exam.turn")).toHaveLength(2);
-
-    const partial = seat("write", [propose(2), finish]);
-    await examine({ ...partial.request, wanted: 5 });
-    expect(JSON.stringify(partial.of(CALLED)[0])).toContain("Target not yet met.");
-    expect(JSON.stringify(partial.of(CALLED)[0])).not.toContain("of 5");
-
-    const capped = seat("write", [propose(2), finish]);
-    await examine({ ...capped.request, wanted: 5, limits: { ...capped.request.limits, puts: 1 } });
-    expect(JSON.stringify(capped.of(CALLED)[0])).toContain("Draft limit reached");
-
-    const swap = seat("write", [
-      propose(2),
-      call("retire_tasks", { tasks: ["t-sat"], reason: "saturated" }),
-      propose(3),
-      finish,
-    ]);
-    append(swap.log, "task.proposed", {
-      version: "v-sat",
-      taskId: "t-sat",
-      task: { taskId: "t-sat", family: "fixture", publicInput: {} },
-    });
-    append(swap.log, TASK_ADMISSION, { version: "v-sat", gate: 1, outcome: "passed" });
-    append(swap.log, "task.state", { version: "v-sat", state: "held" });
-    const swapped = await examine({ ...swap.request, wanted: 1 });
-    expect(swapped.ended).toBe("supplied");
-    expect(swapped.held).toHaveLength(2);
-
-    const linger = seat("write", [propose(2), propose(3), propose(4), finish]);
-    const autoClosed = await examine({ ...linger.request, wanted: 1 });
-    expect(autoClosed.ended).toBe("supplied");
-    expect(autoClosed.held).toHaveLength(1);
-    expect(linger.of("exam.turn")).toHaveLength(3);
-
-    const short = seat("write", [propose(1), finish]);
-    expect(await examine(short.request)).toMatchObject({ ended: "finished", puts: 1 });
-    expect(short.of("exam.turn")).toHaveLength(2);
-
-    const fullBatch = seat("write", [
-      call("retire_tasks", { tasks: ["t-old"], reason: "saturated" }),
-      call(PROPOSE, { tasks: Array.from({ length: 20 }, (_, i) => instance(i + 20)) }),
-      finish,
-    ]);
-    append(fullBatch.log, "task.proposed", {
-      version: "v-old",
-      taskId: "t-old",
-      task: { taskId: "t-old", family: "fixture", publicInput: {} },
-    });
-    append(fullBatch.log, TASK_ADMISSION, { version: "v-old", gate: 1, outcome: "passed" });
-    append(fullBatch.log, "task.state", { version: "v-old", state: "held" });
-    const batchExam = await examine({
-      ...fullBatch.request,
-      wanted: 20,
-      limits: { ...fullBatch.request.limits, puts: 36 },
-    });
-    expect(batchExam.ended).toBe("supplied");
-    expect(batchExam.held).toHaveLength(20);
+  it("lets the author finish early or add useful work beyond the shortage within the same draft limit", async () => {
+    for (const wanted of [0, 1, 7]) {
+      const s = seat("write", [propose(2), propose(3), finish]);
+      const examined = await examine({ ...s.request, wanted });
+      expect(examined.held).toHaveLength(2);
+      expect(examined.ended).toBe(wanted === 1 ? "supplied" : "finished");
+      expect(s.of("exam.turn")).toHaveLength(3);
+      expect(JSON.stringify(s.of(CALLED))).not.toMatch(/target met|target not yet met|replacement credit/iu);
+    }
   });
 
   it("runs the checks on an instance with an answer of its own, and keeps of a pass only that the instance has a valid answer", async () => {
@@ -871,7 +808,7 @@ describe("a session that writes tasks", () => {
     expect(solvesIn(read(s.log))).toEqual([]);
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
     const mode = writing({ ...s.request, id: "x-2", verify }, undefined);
-    expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "retire_tasks", "try_answer"]);
+    expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "try_answer"]);
     expect(mode.tools[0]?.description).toContain("No solver is put to it there.");
     for (const unsaid of [
       "try_task",
@@ -911,7 +848,7 @@ describe("a session that writes tasks", () => {
     for (const unsaid of ["314", "1,373", "you hear nothing more of it", "## What you put"]) {
       expect(mode.system).not.toContain(unsaid);
     }
-    expect(mode.finish).toContain("for the log");
+    expect(mode.finish).toContain("private note to the operator");
   });
 
   it("runs in its shell the engine a check names, from where it lies, and no other program of its tree", async () => {
@@ -958,143 +895,14 @@ describe("a session that writes tasks", () => {
     expect(s.sent[0]).not.toContain("solver-x");
   });
 
-  it("retires active held-out tasks, scored or not and this session's own, via retire_tasks and tells the frontier left", async () => {
-    const s = seat("write", [
-      propose(2),
-      call("retire_tasks", {
-        tasks: ["t-easy", "t-unscored", "t-missing", "t-drawn", "x-1-001"],
-        reason: "trivial 1.0 ceiling",
-      }),
-      propose(3),
-      finish,
-      finish,
-    ]);
-    const hold = (id: string, version: string) => {
-      append(s.log, "task.proposed", {
-        version,
-        taskId: id,
-        task: { taskId: id, family: "fixture", publicInput: {} },
-      });
-      append(s.log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
-      append(s.log, "task.state", { version, state: "held" });
-    };
-    for (const [id, version] of [
-      ["t-easy", "v-easy"],
-      ["t-unscored", "v-unscored"],
-      ["t-drawn", "v-drawn"],
-    ] as const) {
-      hold(id, version);
-    }
-    append(s.log, "comparison.started", {
-      session: "g-2",
-      old: "h1",
-      fresh: "h2",
-      starter: "h1",
-      setting: "set-1",
-      solves: 1,
-      level: 0.05,
-      tasks: ["v-drawn"],
-    });
-    append(s.log, "comparison.reported", {
-      session: "g-1",
-      old: "h1",
-      fresh: "h2",
-      starter: "h1",
-      setting: "set-1",
-      reading: "no-step",
-      versions: ["v-easy"],
-      scored: { differences: [0] },
-    });
-    expect(await examine({ ...s.request, wanted: 2 })).toMatchObject({
-      ended: "finished",
-      held: [s.versionOf("x-1-002", 3)],
-    });
-    const retiredCall = s.of(CALLED).find(({ tool }) => tool === "retire_tasks");
-    expect(retiredCall?.text).toContain("Retired 3 tasks: t-easy, t-unscored, x-1-001.");
-    expect(retiredCall?.text).toContain("Skipped t-missing: unknown task.");
-    expect(retiredCall?.text).toContain("Skipped t-drawn: drawn into a comparison still running.");
-    expect(retiredCall?.text).toMatch(/\n\d+ active frontier tasks? remain\.$/u);
-    const states = s.of("task.state").filter(({ state }) => state === "refused");
-    expect(states).toHaveLength(3);
-    expect(states[0]).toMatchObject({ by: "examiner", reason: "trivial 1.0 ceiling" });
-  });
-
-  it("tells the frontier left after a retirement, with no bound or directive", async () => {
-    const told: string[] = [];
-    const refused: boolean[][] = [];
-    for (const held of [10, 42]) {
-      const s = seat("write", [
-        call("retire_tasks", { tasks: [""], reason: "" }),
-        call("retire_tasks", { tasks: ["u"], reason: "e" }),
-        call("retire_tasks", { tasks: ["t-0"], reason: "easy" }),
-        propose(1),
-        finish,
-      ]);
-      const versions = Array.from({ length: held }, (_, at) => `v-${String(at)}`);
-      for (const [at, version] of versions.entries()) {
-        const taskId = `t-${String(at)}`;
-        append(s.log, "task.proposed", {
-          version,
-          taskId,
-          task: { taskId, family: "fixture", publicInput: {} },
-        });
-        append(s.log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
-        append(s.log, "task.state", { version, state: "held" });
-      }
-      append(s.log, "comparison.reported", {
-        session: "g-1",
-        old: "h1",
-        fresh: "h2",
-        starter: "h1",
-        setting: "set-1",
-        reading: "no-step",
-        versions: ["v-0"],
-        scored: { differences: [0] },
-      });
-      await examine({ ...s.request, wanted: 1 });
-      const retires = s.of(CALLED).filter(({ tool }) => tool === "retire_tasks");
-      refused.push(retires.map(({ isError }) => isError === true));
-      const text = retires.at(-1)?.text;
-      told.push((isString(text) ? text : "").split("\n").at(-1) ?? "");
-    }
-    expect(told).toEqual(["9 active frontier tasks remain.", "41 active frontier tasks remain."]);
-    expect(new Set(refused.map((each) => each.join(",")))).toEqual(new Set(["true,false,false"]));
-  });
-
-  it("credits same-epoch prior-session retirements toward replacement supply up to limits.puts", async () => {
-    const seedTask = (log: string, version: string, taskId: string) => {
-      append(log, "task.proposed", { version, taskId, task: { taskId, family: "fixture", publicInput: {} } });
-      append(log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
-      append(log, "task.state", { version, state: "held" });
-    };
-    const sameEpoch = seat("write", [
-      call("retire_tasks", { tasks: ["t-prev", "t-prev2"], reason: "no headroom" }),
-      propose(1),
-      propose(2),
-      propose(3),
-      finish,
-    ]);
-    seedTask(sameEpoch.log, "v-prev", "t-prev");
-    seedTask(sameEpoch.log, "v-prev2", "t-prev2");
-    const replaced = await examine({
-      ...sameEpoch.request,
-      wanted: 1,
-      limits: { ...sameEpoch.request.limits, puts: 2 },
-    });
-    expect(replaced.ended).toBe("supplied");
-    expect(replaced.held).toHaveLength(2);
-
-    const priorEpoch = seat("write", [
-      call("retire_tasks", { tasks: ["t-old"], reason: "no headroom" }),
-      propose(1),
-      propose(2),
-      finish,
-    ]);
-    seedTask(priorEpoch.log, "v-old", "t-old");
-    append(priorEpoch.log, "harness.promoted", { harness: "h2", from: "h1" });
-    const unchanged = await examine({ ...priorEpoch.request, wanted: 1 });
-    expect(unchanged.ended).toBe("supplied");
-    expect(unchanged.held).toHaveLength(1);
+  it("keeps an admitted task eligible when the Examiner reports a defect privately at finish", async () => {
+    const note = "x-1-001 has a reproducible defect in the supplied unit.";
+    const s = seat("write", [propose(2), call("finish", { note })]);
+    const result = await examine({ ...s.request, wanted: 1 });
+    expect(s.of("exam.finished")).toMatchObject([{ note }]);
+    expect(s.of("task.state")).toEqual([]);
+    expect(result.held).toHaveLength(1);
+    expect(writing(s.request, undefined).tools.some((tool) => tool.name === "retire_tasks")).toBe(false);
   });
 
   it("verifies inline witnesses in propose_tasks under final taskId with parity, retry safety, and no target leak", async () => {
@@ -1122,7 +930,7 @@ describe("a session that writes tasks", () => {
       batchText.includes("does not follow the answer format"),
       batchText.includes(`${legacy.request.id}-001: held out.`),
       batchText.includes("Run a passing try_answer on this task before calling propose_tasks."),
-      batchText.includes("1 held in this ask; 3 proposals remaining."),
+      batchText.includes("1 of 4 drafts put to the gate"),
       batchText.includes("of 5"),
     ]).toEqual([true, true, true, true, false]);
     expect(seenIds).toEqual([`${legacy.request.id}-001`]);
@@ -1537,7 +1345,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(isNumber(finishCall?.ms) && finishCall.ms < 60).toBe(true);
   });
 
-  it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes read_opening on hold and retire", async () => {
+  it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes the opening without losing earlier tasks", async () => {
     const withServed = (
       models: ReturnType<ReturnType<typeof seat>["request"]["models"]>,
       served: readonly string[],
@@ -1600,7 +1408,7 @@ describe("one Examiner conversation across the host's asks", () => {
     const retiring = seat("write", [
       propose(2),
       bash("cat opening.md"),
-      call("retire_tasks", { tasks: ["t-stale"], reason: "redundant" }),
+      propose(3),
       bash("cat opening.md"),
       finish,
     ]);
@@ -1621,10 +1429,11 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(reads).toHaveLength(2);
     expect(reads[0]).toContain("t-stale");
     expect(reads[0]).toContain("x-1-001");
-    expect(reads[1]).not.toContain("t-stale");
+    expect(reads[1]).toContain("t-stale");
+    expect(reads[1]).toContain("x-1-002");
   });
 
-  it("preserves bash structuredOutput when wrap-up auto-rests into a new ask and stops trailing bash calls cleanly", async () => {
+  it("preserves bash structuredOutput before the Examiner explicitly finishes an ask", async () => {
     const multiWrapBash = fauxAssistantMessage(
       [
         fauxToolCall("bash", { command: "echo wrap-final" }),
@@ -1632,7 +1441,7 @@ describe("one Examiner conversation across the host's asks", () => {
       ],
       { stopReason: "toolUse" },
     );
-    const s = seat("write", [propose(2), bash("echo wrap-1"), multiWrapBash, propose(3), finish]);
+    const s = seat("write", [propose(2), bash("echo wrap-1"), multiWrapBash, finish, propose(3), finish]);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1 }];
     const examined = await examine(
       {

@@ -395,10 +395,10 @@ describe.concurrent("live Builder and Examiner coordination", () => {
       ["x-4", null],
     ]);
     expect(of(name, EXAMINED).map(({ session, ended }) => [session, ended])).toEqual([
-      ["x-1", "supplied"],
-      ["x-2", "supplied"],
+      ["x-1", "finished"],
+      ["x-2", "finished"],
       ["x-3", "crashed"],
-      ["x-4", "supplied"],
+      ["x-4", "finished"],
     ]);
     expect(sessions[1]?.tasks).toContain("x-1-001");
     expect(sessions[1]?.tasks).toContain("x-2-001");
@@ -843,7 +843,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(retriedCompared).not.toContain("already scored in comparison");
     expect(of(bounceName, COMPARED)).toHaveLength(2);
     expect(of(bounceName, EXAMINED).map(({ session, ended }) => [session, ended])).toEqual([
-      ["x-1", "finished"],
+      ["x-1", "supplied"],
       ["x-2", "finished"],
       ["x-3", "crashed"],
       ["x-4", "finished"],

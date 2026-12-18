@@ -3,7 +3,7 @@ import { minUnanimousTasks } from "../kernel/compare.ts";
 import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { headroomStatus, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
-import { comparisonFloor, EXAMINE_BATCH, poweredFloor } from "../kernel/size.ts";
+import { comparisonFloor, poweredFloor } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
@@ -107,7 +107,7 @@ export function unpromoted(events: readonly LogEvent[], plan: Plan, harness: str
 }
 
 function heldOutAfter(events: readonly LogEvent[], after: number): number {
-  const held = new Set(taskSets(events).held);
+  const held = new Set(poolOf(events).frontier);
   return tasksByEpoch(events.slice(after + 1))
     .flat()
     .filter((version) => held.has(version)).length;
@@ -134,6 +134,7 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
   const gatedAt = new Map(
     events.flatMap(({ kind, data }, at) => (kind === "task.gate" ? [[data.version, at] as const] : [])),
   );
+  const eligible = new Set([...poolOf(events).frontier, ...taskSets(events).released]);
   const examined = events.flatMap((event, at) => {
     if (event.kind !== "exam.finished") return [];
     const wrote = heldOut(event.data);
@@ -142,7 +143,8 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
       ...held.map((version) => (isString(version) ? (gatedAt.get(version) ?? at) : at)),
     );
     const passed = wrote ? lastGate < read : sessionInterrupted(event);
-    return passed ? [] : [{ at, id: null, gain: wrote }];
+    const gain = held.some((version) => isString(version) && eligible.has(version));
+    return passed ? [] : [{ at, id: null, gain }];
   });
   const readings = [...compared, ...examined].toSorted((one, other) => one.at - other.at);
   return readings.slice(readings.findLastIndex(({ gain }) => gain) + 1);
@@ -394,9 +396,7 @@ function tasks(state: CampaignState): Move | null {
 }
 
 export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
-  const owed = shortBy(campaignState(events, plan));
-  const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, minUnanimousTasks(plan.wanted.level));
-  return Math.min(batch, EXAMINE_BATCH);
+  return shortBy(campaignState(events, plan));
 }
 
 function shortBy({ plan, supply, all, events }: CampaignState): number {

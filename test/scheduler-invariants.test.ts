@@ -432,7 +432,27 @@ describe("scheduler decision boundaries", () => {
     expect(spent.why).toStartWith("2 Examiner sessions in a row added no evaluation tasks");
   });
 
-  it("sizes tasksToAskFor uniformly up to EXAMINE_BATCH (20) and checks practiceDue bounds", () => {
+  it("counts partial progress but no credit for siblings of closed practice families", () => {
+    const plan = { ...PLAN, practice: null };
+    const events = [CHECKED, FROZEN, ...manyHeld("start", 2)];
+    for (let i = 0; i < 6; i += 1) {
+      expect(tasksToAskFor(events, plan)).toBe(6 - i);
+      const id = `next-${String(i)}`;
+      events.push(...held(id), examFin(id, [id]));
+      expect(supplyRun(events, plan)).toBe(0);
+    }
+    expect(tasksToAskFor(events, plan)).toBe(0);
+    expect(supplyRun([...events, released("next-4"), released("next-5")], plan)).toBe(0);
+    const sibling = (version: string) => [
+      ev("task.proposed", { version, family: "closed" }),
+      ev("task.gate", { version, gate: 1, outcome: "passed" }),
+    ];
+    events.push(...sibling("practice"), released("practice"));
+    for (const id of ["repeat-1", "repeat-2"]) events.push(...sibling(id), examFin(id, [id]));
+    expect(supplyRun(events, plan)).toBe(2);
+  });
+
+  it("requests only the unmet shortage and checks practice release bounds", () => {
     const noTasks = [CHECKED, FROZEN];
     expect(
       tasksToAskFor(noTasks, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 4 }),
@@ -450,7 +470,7 @@ describe("scheduler decision boundaries", () => {
         wanted: { target: 8, level: 0.1, solves: 2 },
         practice: null,
       }),
-    ).toBe(4);
+    ).toBe(3);
     expect(tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 1)], { ...PLAN, practice: null })).toBe(7);
     expect(
       tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 6)], {
@@ -458,7 +478,7 @@ describe("scheduler decision boundaries", () => {
         wanted: { target: 6, level: 0.02, solves: 2 },
         practice: null,
       }),
-    ).toBe(6);
+    ).toBe(2);
     expect(
       nextAction([CHECKED, FROZEN, ...manyHeld("t", 6)], {
         ...PLAN,
@@ -477,7 +497,7 @@ describe("scheduler decision boundaries", () => {
         },
       ),
     ).toBe(9);
-    expect(tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 10)], PLAN)).toBe(20);
+    expect(tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 10)], PLAN)).toBe(0);
     const comparedUnpromoted = [
       CHECKED,
       FROZEN,
@@ -488,7 +508,7 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(
       tasksToAskFor(comparedUnpromoted, { ...PLAN, wanted: { target: 40, level: 0.1, solves: 2 } }),
-    ).toBe(20);
+    ).toBe(34);
     const afterPromo = [
       CHECKED,
       FROZEN,
@@ -501,7 +521,7 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 40, level: 0.02, solves: 2 }, practice: 4 }),
-    ).toBe(20);
+    ).toBe(40);
     expect(
       tasksToAskFor(afterPromo, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 6 }),
     ).toBe(20);
@@ -510,7 +530,7 @@ describe("scheduler decision boundaries", () => {
     ).toBe(8);
     for (const [post, asked] of [
       [12, 8],
-      [20, 20],
+      [20, 0],
     ] as const) {
       expect(
         tasksToAskFor([...afterPromo, ...manyHeld("post", post)], {

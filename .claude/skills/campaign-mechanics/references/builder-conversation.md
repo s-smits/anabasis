@@ -25,8 +25,7 @@ both by default. A plain response sends nothing. `referee.practice` records the 
 handover. Interrupted reviews without a handover leave the evidence available for another pass.
 
 **The Examiner conversation rests between requests.** Each `examine` call represents one request
-(`conversing`, `tools/campaign/campaign-actions.ts`). Once the request has supplied the needed tasks or
-its `finish` call is accepted, it logs `exam.finished` and suspends without consuming any timer
+(`conversing`, `tools/campaign/campaign-actions.ts`). When the author finishes an ask that added work, it logs `exam.finished` and suspends without consuming any timer
 until the next request arrives. The next request resumes it with only the events reported since it
 last ran (`wakeMessage`, `src/examiner/prompt.ts`), providing neither a target count nor a numeric
 goal. Each request receives fresh turn and proposal limits. The Examiner conversation closes

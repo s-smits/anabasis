@@ -19,10 +19,9 @@ non-ladder draws ascending, ordered deterministically by the contract's hash. Si
 the same authoring family are included; per-family tallies
 are printed alongside the test (`families` in the report, and `promotion-tuner` replays single-task
 family subsampling via `unit=first`), though family tallies do not gate decisions. The draw excludes
-doubted tasks (`poolOf`, `src/kernel/reports.ts`) and tasks the Examiner retired (`retire_tasks`,
-`src/examiner/write.ts`); retiring easy tasks is the Examiner's judgement rather than a host
-threshold. A task leaves the reference room whenever any recorded answer beats one of the
-reference's answers by at least `TIE_TOLERANCE` (`objectiveScoreDelta` / `informative`). Sizes live in `SIZE`
+tasks awaiting review and closed practice families (`poolOf`, `src/kernel/reports.ts`). An admitted
+task remains eligible even when its author moves on. An operator can label an unambiguous held
+version infeasible outside an unfinished draw. Earlier retirement events still apply. Sizes live in `SIZE`
 (`src/kernel/size.ts`), and every predicate is expressed in terms of all, some, or none of a side's
 solves so that the logic holds for any rollout count.
 

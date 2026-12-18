@@ -3396,10 +3396,13 @@ describe("harness file checks and practice task mentions", () => {
         writeFileSync(join(envDir, "bin", "pyrun"), script, { mode: 0o755 });
         await expect(snapEnv()).rejects.toThrow(/unvendored package fetchers.*\.toolchain\/bin\/pyrun/u);
       }
-      writeFileSync(join(envDir, "bin", "pyrun"), "#!/bin/sh\nuv tool list\nnpm run -w web build\n", {
-        mode: 0o755,
-      });
-      expect((await snapEnv()).harness.digest).toHaveLength(64);
+      for (const script of [
+        "#!/bin/sh\nuv tool list\nnpm run -w web build\n",
+        '#!/usr/bin/env python3\nUSAGE = """\nuv run --with numpy pyrun\n"""\nprint(USAGE)\n',
+      ]) {
+        writeFileSync(join(envDir, "bin", "pyrun"), script, { mode: 0o755 });
+        expect((await snapEnv()).harness.digest).toHaveLength(64);
+      }
       rmSync(join(envDir, "bin", "pyrun"));
       mkdirSync(join(envDir, "hooks"));
       for (const path of ["hooks/before_submit", "setup.sh"]) {

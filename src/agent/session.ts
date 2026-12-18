@@ -15,26 +15,35 @@ import {
   MemoryStorage,
   ProviderDoc,
   section,
+  type SubmissionDraft,
   type ToolExecutionResult,
   type ToolHookCall,
   type ToolRegistration,
   ToolTask,
   type UsageState,
 } from "@earendil-works/pi-durable";
+import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { servedByAntigravity } from "./backends/antigravity-auth.ts";
 import { antigravityOptionsOf, runAntigravitySeat } from "./backends/antigravity.ts";
-import { CLAUDE_COMPACTED, claudeLedger, claudeSpendNow, servedByClaude } from "./backends/claude.ts";
+import {
+  CLAUDE_COMPACTED,
+  CLAUDE_NATIVE_TOOL,
+  claudeLedger,
+  claudeSpendNow,
+  servedByClaude,
+} from "./backends/claude.ts";
 import { retryPolicy } from "./backends/models.ts";
 import { compactionPolicy, compactionTrace } from "./backends/compaction.ts";
 import { append } from "../kernel/log.ts";
 import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
-import { sessionIdField, traceKind, type TraceRole } from "../kernel/trace.ts";
+import { sessionIdField, TRACE_TEXT_BYTES, traceKind, type TraceRole } from "../kernel/trace.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { Cancellation } from "../kernel/solve.ts";
-import { isString, type JsonObject } from "../meta/json-shape.ts";
-import { keysIf } from "../meta/optional-key.ts";
+import { Cancellation, waitableProviderReason } from "../kernel/solve.ts";
+import { asNumber, asRecord, asString, isString, type JsonObject } from "../meta/json-shape.ts";
+import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
+import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
 import { hostScratch } from "../sandbox/policy.ts";
 import { releaseRoot } from "../sandbox/sandbox-root.ts";
 
@@ -47,6 +56,9 @@ export interface AgentSpec {
   readonly home?: string;
   readonly cwd?: string;
   readonly id: string;
+  readonly persistence?:
+    | { readonly dir: string; readonly offset: number; readonly elapsed: () => number }
+    | undefined;
   readonly cacheSessionId?: string | undefined;
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
@@ -54,9 +66,12 @@ export interface AgentSpec {
   readonly opening: string;
   readonly tools: readonly AgentTool[];
   readonly env?: ExecutionEnv;
-  readonly toolTree?: string | null | undefined;
+  readonly toolTree?: string | ToolOverlay | null | undefined;
+  readonly toolCliStaging?: string | undefined;
+  readonly toolBuild?: string | null | undefined;
   readonly trace?: { readonly log: string; readonly of: TraceRole; readonly as?: () => string };
   readonly before?: () => void | Promise<void>;
+  readonly waitForProvider?: ((reason: string) => Promise<boolean>) | undefined;
   readonly turns: AssistantMessage[];
   readonly most?: number | undefined;
   readonly over?: () => boolean;
@@ -77,8 +92,6 @@ export interface AgentRun {
   readonly spent: Spent;
 }
 
-const TRACE_TEXT_BYTES = 64 * 1024;
-
 const HARNESS_WRITTEN: ReadonlySet<string> = new Set([
   "tool_unavailable",
   "invalid_arguments",
@@ -89,7 +102,13 @@ const HARNESS_WRITTEN: ReadonlySet<string> = new Set([
   "abandoned",
 ]);
 
-export function traceSink(log: string, of: TraceRole, id: string | (() => string), turn: () => number) {
+export function traceSink(
+  log: string,
+  of: TraceRole,
+  id: string | (() => string),
+  turn: () => number,
+  elapsed?: () => number,
+) {
   const named = () => ({ [sessionIdField(of)]: isString(id) ? id : id() });
   const calls = new Map<string, { at: number; owner: ReturnType<typeof named> }>();
   return {
@@ -101,6 +120,7 @@ export function traceSink(log: string, of: TraceRole, id: string | (() => string
       calls.delete(call.id);
       append(log, traceKind(of, "call"), {
         ...(started?.owner ?? named()),
+        ...keyIfDefined("activeSeconds", elapsed?.()),
         toolCallId: call.id,
         turn: turn(),
         tool: call.name,
@@ -123,8 +143,7 @@ export function traceSink(log: string, of: TraceRole, id: string | (() => string
         text,
       });
     },
-    turn: (message: AssistantMessage, retried: readonly string[] = []) => {
-      const { stopReason, errorMessage: error, responseModel, usage, content, diagnostics } = message;
+    compact: ({ diagnostics }: AssistantMessage) => {
       for (const { type, details } of diagnostics ?? []) {
         if (type !== CLAUDE_COMPACTED) continue;
         // SAFETY: `details` comes from the Claude backend's own compaction diagnostic (numbers and `null`).
@@ -135,9 +154,13 @@ export function traceSink(log: string, of: TraceRole, id: string | (() => string
           error: null,
         });
       }
+    },
+    turn: (message: AssistantMessage, retried: readonly string[] = []) => {
+      const { stopReason, errorMessage: error, responseModel, usage, content, diagnostics } = message;
       append(log, traceKind(of, "turn"), {
         ...named(),
         turn: turn(),
+        ...keyIfDefined("activeSeconds", elapsed?.()),
         stopReason,
         error: error ?? null,
         responseModel: responseModel ?? null,
@@ -145,6 +168,22 @@ export function traceSink(log: string, of: TraceRole, id: string | (() => string
         text: traceText(content),
         ...keysIf(retried.length > 0, () => ({ retried: [...retried] })),
       });
+      for (const { type, details } of diagnostics ?? []) {
+        if (type !== CLAUDE_NATIVE_TOOL) continue;
+        const row = asRecord(details);
+        if (row === null || !isString(row.tool)) continue;
+        append(log, traceKind(of, "call"), {
+          ...named(),
+          ...keyIfDefined("toolCallId", isString(row.toolCallId) ? row.toolCallId : undefined),
+          turn: turn(),
+          tool: row.tool,
+          args: asRecord(row.args) ?? {},
+          isError: row.isError === true,
+          text: boundText(isString(row.text) ? row.text : "", TRACE_TEXT_BYTES).text,
+          ms: asNumber(row.ms),
+          ...keyIfDefined("unfinished", row.unfinished === true ? true : undefined),
+        });
+      }
     },
   };
 }
@@ -160,13 +199,27 @@ function sessionFor(spec: AgentSpec) {
   const sink =
     spec.trace === undefined
       ? undefined
-      : traceSink(spec.trace.log, spec.trace.of, spec.trace.as ?? spec.id, () => spec.turns.length);
+      : traceSink(
+          spec.trace.log,
+          spec.trace.of,
+          spec.trace.as ?? spec.id,
+          () => (spec.persistence?.offset ?? 0) + spec.turns.length,
+          spec.persistence?.elapsed,
+        );
   const models = () => {
     const catalogue = spec.models(home, shutdown, spec.cwd, spec.id);
     meter.catalogue(catalogue);
     return catalogue;
   };
-  return { home, meter, stops, done, shutdown, sink, models };
+  const storage = () =>
+    spec.persistence === undefined
+      ? new MemoryStorage()
+      : openNodeJsonlStorage(spec.persistence.dir, BACKGROUND_CONTEXT);
+  const agent = {
+    model: { provider: spec.model.provider, modelId: spec.model.id },
+    thinkingLevel: spec.effort,
+  };
+  return { home, meter, stops, done, shutdown, sink, models, storage, agent };
 }
 
 export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
@@ -190,19 +243,12 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
 }
 
 async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor>): Promise<AgentRun> {
-  const { meter, stops, done, shutdown, sink } = session;
+  const { meter, stops, done, shutdown, sink, agent } = session;
+  const resumed = (spec.persistence?.offset ?? 0) > 0;
   const halt = Promise.withResolvers<void>();
   let sendSteer: ((content: string) => Promise<void>) | undefined;
   const frame = sessionHooks(spec, halt.resolve, session, () => sendSteer);
-  const compactions = compactionTrace(({ spent, ...event }) => {
-    spec.onCompact?.();
-    if (spec.trace === undefined) return;
-    append(spec.trace.log, traceKind(spec.trace.of, "compacted"), {
-      [sessionIdField(spec.trace.of)]: spec.trace.as?.() ?? spec.id,
-      ...event,
-      usages: meter.rows(spent),
-    });
-  });
+  const { compactions } = frame;
   let harness: Harness | undefined;
   let usage: UsageState | null;
   const wakeOnStop = () => halt.resolve();
@@ -218,7 +264,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       }),
     );
     harness = await Harness.open(
-      new MemoryStorage(),
+      await session.storage(),
       {
         models: session.models(),
         registry,
@@ -241,41 +287,48 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       end: () => undefined,
     });
     const open = harness;
-    spec.spending?.(async () =>
-      meter.spent(
-        spec.turns,
-        (await claudeSpendNow(spec.id)) ?? durableSpend(await open.usage(BACKGROUND_CONTEXT)),
-      ),
-    );
+    spec.spending?.(async () => {
+      const current = resumed ? null : await claudeSpendNow(spec.id);
+      return meter.spent(spec.turns, current ?? durableSpend(await open.usage(BACKGROUND_CONTEXT)));
+    });
     const conversation = await harness.root(BACKGROUND_CONTEXT, {
-      agent: { model: { provider: spec.model.provider, modelId: spec.model.id }, thinkingLevel: spec.effort },
+      agent,
       init: async (tx, id) => {
+        if (resumed) throw new Error("The recorded conversation is missing.");
         (await tx.doc(ProviderDoc, id)).sessionId = servedByClaude(spec.model.provider)
           ? spec.id
           : (spec.cacheSessionId ?? spec.id);
       },
     });
+    if (resumed) await conversation.configure(agent, BACKGROUND_CONTEXT);
     sendSteer = async (content) => {
       try {
         await conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT);
       } catch {
-        sink?.steer(content, true);
-        return;
+        return sink?.steer(content, true);
       }
       sink?.steer(content, false);
     };
     spec.steer?.(sendSteer);
-    if (!shutdown.aborted) {
-      const input = await conversation.submit({ type: "input", content: spec.opening }, BACKGROUND_CONTEXT);
+    const opening = keysIf(spec.persistence?.offset === 0, () => ({ requestId: "opening" }));
+    let request: SubmissionDraft = { type: "input", content: spec.opening, whenBusy: "steer", ...opening };
+    while (!shutdown.aborted && !(spec.persistence !== undefined && spec.over?.() === true)) {
+      const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
       const status = await input.status(BACKGROUND_CONTEXT);
-      if (
-        status.status === "unanswered" &&
-        status.reason === "model_error" &&
-        spec.turns.at(-1)?.stopReason !== "error"
-      ) {
-        frame.fail(new Error(isString(status.detail) ? status.detail : "the model run failed"));
+      if (status.status !== "unanswered") break;
+      const last = frame.retrying ?? spec.turns.at(-1);
+      if (request.requestId === "opening" && last === undefined && frame.thrown === null) {
+        request = { type: "continue" };
+        continue;
       }
+      if (status.reason !== "model_error") break;
+      const reason = last?.errorMessage ?? asString(status.detail) ?? "the model run failed";
+      if (shutdown.aborted || frame.thrown !== null || (await spec.waitForProvider?.(reason)) !== true) {
+        if (last?.stopReason !== "error") frame.fail(new Error(reason));
+        break;
+      }
+      request = { type: "continue" };
     }
     await conversation.abort(BACKGROUND_CONTEXT);
   } catch (error) {
@@ -288,6 +341,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
     shutdown.removeEventListener("abort", wakeOnStop);
   }
   const ledger = await claudeLedger(spec.id);
+  const total = usage === null ? null : durableSpend(usage);
   const cut = stops.some((stop) => stop.aborted);
   const last = spec.turns.at(-1);
   return {
@@ -297,7 +351,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       ? null
       : (frame.thrown ??
         (last?.stopReason === "error" ? (last.errorMessage ?? "the provider failed the turn") : null)),
-    spent: meter.spent(spec.turns, ledger ?? (usage === null ? null : durableSpend(usage))),
+    spent: meter.spent(spec.turns, resumed ? (total ?? ledger) : (ledger ?? total)),
   };
 }
 
@@ -324,6 +378,9 @@ function sessionHooks(
   let lastRetried: AssistantMessage | null = null;
   let thrown: string | null = null;
   const frame = {
+    get retrying() {
+      return lastRetried;
+    },
     get thrown(): string | null {
       return thrown;
     },
@@ -348,7 +405,17 @@ function sessionHooks(
       return await fence(context, halt);
     }
   };
+  const compactions = compactionTrace(({ spent, ...event }) => {
+    spec.onCompact?.();
+    if (spec.trace === undefined) return;
+    append(spec.trace.log, traceKind(spec.trace.of, "compacted"), {
+      [sessionIdField(spec.trace.of)]: spec.trace.as?.() ?? spec.id,
+      ...event,
+      usages: meter.rows(spent),
+    });
+  });
   return Object.assign(frame, {
+    compactions,
     before,
     committed: tools.committed,
     flushRetried: () => {
@@ -364,14 +431,18 @@ function sessionHooks(
         beforeRequest: before,
         afterResponse: async (message, api, context) => {
           try {
+            if (message.diagnostics?.some(({ type }) => type === CLAUDE_COMPACTED) === true) {
+              sink?.compact(message);
+              spec.onCompact?.();
+            }
             const attempt =
               (await api.snapshot(LiveDoc, api.conversationId, context))?.generation?.attempt ?? 1;
             if (
               message.stopReason === "error" &&
               !isContextOverflow(message) &&
-              isRetryableAssistantError(message) &&
-              retry.enabled &&
-              attempt <= retry.maxRetries
+              ((isRetryableAssistantError(message) && retry.enabled && attempt <= retry.maxRetries) ||
+                (spec.waitForProvider !== undefined &&
+                  waitableProviderReason(message.errorMessage ?? "", new Date())))
             ) {
               lastRetried = message;
               retried.push(message.errorMessage ?? "provider failure");
@@ -381,9 +452,6 @@ function sessionHooks(
             tools.reset();
             spec.turns.push(message);
             sink?.turn(message, retried);
-            if (message.diagnostics?.some(({ type }) => type === CLAUDE_COMPACTED) === true) {
-              spec.onCompact?.();
-            }
             lastRetried = null;
             retried.length = 0;
             spec.onTurn?.(message);

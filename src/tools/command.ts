@@ -4,14 +4,23 @@ import type { Limits } from "../kernel/condition.ts";
 import { type Engine, engineReadRoots, pinnedEngines, type VerifierTree } from "../kernel/verify.ts";
 import {
   chmodSync,
+  cloneDirectory,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
+import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
+import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { join, resolve } from "../meta/path.ts";
+import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { claimRoot, endHolders, hostFolder } from "../sandbox/sandbox-root.ts";
 import {
@@ -24,12 +33,22 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
 import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
 
+export function linkInput(link: string, target: string | null): void {
+  const prior = lstatSync(link, { throwIfNoEntry: false });
+  if (prior?.isSymbolicLink() === true) {
+    if (readlinkSync(link) === target) return;
+    rmSync(link);
+  } else if (prior !== undefined) renameSync(link, `${link}.local-${crypto.randomUUID()}`);
+  if (target !== null) symlinkSync(target, link);
+}
+
 export interface SolveDirs {
   readonly root: string;
   readonly home: string;
   readonly temp: string;
   readonly staged: string;
   readonly host: string;
+  readonly overlay?: ToolOverlay;
 }
 
 type ShellLimits = Pick<Limits, "shellDefaultSeconds" | "shellMaxSeconds">;
@@ -38,6 +57,7 @@ export interface CommandSandbox {
   readonly base: SolveIsolationPolicy;
   readonly dirs: SolveDirs;
   readonly toolTree: string | null;
+  readonly toolBuild?: string | null | undefined;
   readonly limits: ShellLimits;
   readonly clock?: SolveClock | undefined;
 }
@@ -47,6 +67,7 @@ interface SandboxPolicy {
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
   readonly readAllowRoots?: readonly string[] | undefined;
+  readonly network?: boolean | undefined;
 }
 
 export interface ExaminerSandboxPolicy extends SandboxPolicy {
@@ -86,9 +107,13 @@ interface SandboxOptions {
   readonly bound?: number | undefined;
   readonly stage?: ((into: string) => void) | undefined;
   readonly envScript?: boolean | undefined;
+  readonly cwd?: string | undefined;
+  readonly toolBuildWrite?: string | undefined;
 }
 
 const SHELL = new NodeExecutionEnv({ cwd: "/", shellPath: "/bin/sh", shellEnv: {} });
+let runSeq = 0;
+const activeRuns = new Map<string, number>();
 
 export function reserveSeconds(wallSeconds: number): number {
   return Math.min(60, Math.floor(wallSeconds / 8));
@@ -125,6 +150,20 @@ export function solveDirs(id: string): SolveDirs {
   };
 }
 
+export function solverSandbox(sandbox: CommandSandbox): CommandSandbox {
+  const { dirs } = sandbox;
+  if (sandbox.toolTree === null) return sandbox;
+  const lower = realpathSync(sandbox.toolTree);
+  const toolTree = join(dirs.root, TOOL_TREE_DIR);
+  if (runtimeProcess.platform === "darwin") {
+    cloneDirectory(lower, toolTree);
+    return { ...sandbox, toolTree };
+  }
+  const overlay = { lower, target: toolTree, upper: join(dirs.host, "upper"), work: join(dirs.host, "work") };
+  for (const dir of [toolTree, overlay.upper, overlay.work]) mkdirSync(dir);
+  return { ...sandbox, toolTree, dirs: { ...dirs, overlay } };
+}
+
 export function makeSolveDirs(dirs: SolveDirs): void {
   for (const dir of [dirs.home, dirs.temp, dirs.staged, dirs.host]) mkdirSync(dir, { recursive: true });
 }
@@ -141,6 +180,7 @@ export async function sandboxBase(
     otherTrees,
     packRoots: policy.packRoots ?? [],
     readAllowRoots: policy.readAllowRoots ?? [],
+    ...keyIfDefined("network", policy.network),
   });
   if ("unsupported" in base) throw new Error(`this host cannot sandbox ${who}: ${base.unsupported}`);
   const tested =
@@ -205,9 +245,13 @@ export async function probeSandbox(
 ): Promise<string | null> {
   let folder: string | null = null;
   try {
-    folder = mkdtempSync(join(resolve(repoRoot), ".ana-sandbox-probe-"));
-    const canary = join(folder, "canary.txt");
-    writeFileSync(canary, `${SANDBOX_PROBE_MARK}\n`, { mode: 0o600 });
+    const manifest = join(resolve(repoRoot), "package.json");
+    let canary = manifest;
+    if (!existsSync(manifest)) {
+      folder = mkdtempSync(join(resolve(repoRoot), ".ana-sandbox-probe-"));
+      canary = join(folder, "canary.txt");
+      writeFileSync(canary, `${SANDBOX_PROBE_MARK}\n`, { mode: 0o600 });
+    }
     const theirs = sibling === undefined ? null : join(resolve(sibling), "package.json");
     const reads = [{ name: "repository canary", path: canary }];
     if (theirs !== null && existsSync(theirs)) {
@@ -244,7 +288,7 @@ export async function probeSandbox(
 
 async function probeReach(sandbox: CommandSandbox): Promise<NetworkReach> {
   let out = "";
-  await runSandboxed({ ...sandbox, toolTree: null }, REACH_COMMAND, {
+  await runSandboxed({ ...sandbox, toolTree: null, toolBuild: null }, REACH_COMMAND, {
     onData: (data) => {
       out += data.toString();
     },
@@ -282,6 +326,14 @@ export async function networkReach(
   return current.probe;
 }
 
+function killGroup(group: number): void {
+  try {
+    runtimeProcess.kill(-group, "SIGKILL");
+  } catch {
+    // process group already exited
+  }
+}
+
 export async function runSandboxed(
   sandbox: CommandSandbox,
   command: string,
@@ -290,27 +342,37 @@ export async function runSandboxed(
   const { dirs } = sandbox;
   for (const dir of [dirs.home, dirs.temp]) mkdirSync(dir, { recursive: true });
   let into: string | null = null;
-  const leader = join(dirs.host, "leader");
-  rmSync(leader, { force: true });
+  const rootKey = resolve(dirs.root);
+  const tag = String((runSeq += 1));
+  const leader = join(dirs.host, `leader-${tag}`);
+  const profileFile = join(dirs.host, `command-${tag}.sb`);
+  activeRuns.set(rootKey, (activeRuns.get(rootKey) ?? 0) + 1);
   try {
     if (options.stage !== undefined) {
       into = mkdtempSync(join(dirs.staged, "in-"));
       options.stage(into);
     }
-    const basePolicy = commandIsolationPolicy(sandbox.base, { ...dirs, toolTree: sandbox.toolTree });
+    const basePolicy = commandIsolationPolicy(sandbox.base, {
+      ...dirs,
+      toolTree: sandbox.toolTree,
+      toolBuild: sandbox.toolBuild ?? null,
+      toolBuildWrite: options.toolBuildWrite ?? null,
+    });
     const envScript =
-      options.envScript === false ? {} : keyIfDefined("BASH_ENV", toolTreeEnv(sandbox.toolTree));
+      options.envScript === false
+        ? {}
+        : keyIfDefined("BASH_ENV", toolTreeEnv(sandbox.toolTree, dirs.overlay?.lower));
     const policy = { ...basePolicy, environment: { ...basePolicy.environment, ...envScript } };
     const line =
       into === null
         ? command
         : `w=$(mktemp -d "$TMPDIR/in.XXXXXX") || exit\ncp -R ${shellQuote(into)}/. "$w" && cd "$w" && {\n${command}\n}\ns=$?\ncd / && rm -rf "$w"\nexit $s`;
-    const staged = stageCommandIsolation(policy, join(dirs.host, "command.sb"), line);
+    const staged = stageCommandIsolation(policy, profileFile, line);
     const seconds = options.bound ?? heldSeconds(options.timeout, sandbox).seconds;
     const result = await SHELL.exec(
       `echo $$ > ${shellQuote(leader)}\n${staged}`,
       {
-        cwd: dirs.home,
+        cwd: options.cwd ?? dirs.home,
         onOutput: (text, _context, info) => options.onData(Buffer.from(text), info.stream),
         timeout: seconds,
         env: policy.environment,
@@ -326,8 +388,18 @@ export async function runSandboxed(
     }
     return { exitCode: result.value.exitCode };
   } finally {
+    const remaining = (activeRuns.get(rootKey) ?? 1) - 1;
+    if (remaining <= 0) activeRuns.delete(rootKey);
+    else activeRuns.set(rootKey, remaining);
     const parsed = existsSync(leader) ? Number.parseInt(readFileSync(leader, "utf8"), 10) : Number.NaN;
-    endHolders(dirs.root, { group: Number.isInteger(parsed) ? parsed : undefined, spareOwn: true });
+    const group = Number.isInteger(parsed) && parsed > 1 ? parsed : undefined;
+    if (remaining <= 0) {
+      endHolders(dirs.root, { group, spareOwn: true });
+    } else if (group !== undefined) {
+      killGroup(group);
+    }
+    rmSync(leader, { force: true });
+    rmSync(profileFile, { force: true });
     if (into !== null) rmSync(into, { recursive: true, force: true });
   }
 }

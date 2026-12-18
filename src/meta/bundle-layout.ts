@@ -22,4 +22,6 @@ export const TOOL_HOST_DIR = "host";
 
 export const TOOL_TREE_ENV = "env.sh";
 
+export const TOOL_TREE_SETUP = "setup";
+
 export const BYTECODE = /(^|\/)__pycache__(\/|$)/u;

@@ -157,7 +157,11 @@ function startFileWorker(sandbox: CommandSandbox, onExit?: () => void): LiveWork
   const { dirs } = sandbox;
   for (const dir of [dirs.home, dirs.temp, dirs.staged, dirs.host]) mkdirSync(dir, { recursive: true });
   const script = stageWorkerDir(sandbox);
-  const basePolicy = commandIsolationPolicy(sandbox.base, { ...dirs, toolTree: sandbox.toolTree });
+  const basePolicy = commandIsolationPolicy(sandbox.base, {
+    ...dirs,
+    toolTree: sandbox.toolTree,
+    toolBuild: sandbox.toolBuild ?? null,
+  });
   const policy = {
     ...basePolicy,
     environment: { ...basePolicy.environment, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
@@ -227,13 +231,34 @@ class SandboxedEnv implements ExecutionEnv {
     this.id = `sandbox:${sandbox.base.policyHash}:${sandbox.dirs.root}`;
   }
 
+  private expandRoot(head: string): string | undefined {
+    const { dirs, toolTree, toolBuild } = this.sandbox;
+    switch (head) {
+      case "~":
+      case "$HOME":
+      case "${HOME}":
+        return dirs.home;
+      case "$TMPDIR":
+      case "${TMPDIR}":
+        return dirs.temp;
+      case "$ANA_TOOLCHAIN":
+      case "${ANA_TOOLCHAIN}":
+        return toolTree ?? undefined;
+      case "$ANA_TOOLCHAIN_BUILD":
+      case "${ANA_TOOLCHAIN_BUILD}":
+        return toolBuild ?? undefined;
+      case "$ANA_HARNESS_DOCS":
+      case "${ANA_HARNESS_DOCS}":
+        return toolTree === null ? undefined : join(toolTree, "docs");
+      default:
+        return undefined;
+    }
+  }
+
   private path(path: string): string {
-    const expanded =
-      path === "~"
-        ? this.sandbox.dirs.home
-        : path.startsWith("~/")
-          ? join(this.sandbox.dirs.home, path.slice(2))
-          : path;
+    const slash = path.indexOf("/");
+    const root = this.expandRoot(slash === -1 ? path : path.slice(0, slash));
+    const expanded = root === undefined ? path : slash === -1 ? root : join(root, path.slice(slash + 1));
     return resolve(this.cwd, expanded);
   }
 
@@ -319,6 +344,7 @@ class SandboxedEnv implements ExecutionEnv {
           if (line === null) throw new Error("The worker ended without a result");
           const frame = parseJsonAs<Frame<T>>(line);
           if (!("done" in frame)) throw new Error("The worker sent an unexpected frame");
+          if (this.sandbox.dirs.overlay !== undefined) await this.dropWorker();
           return frame.done;
         } catch (error) {
           await this.dropWorker();
@@ -369,7 +395,10 @@ class SandboxedEnv implements ExecutionEnv {
                 capturedJsonStringify({
                   args,
                   cwd: this.cwd,
-                  ...keyIfDefined("envScript", toolTreeEnv(this.sandbox.toolTree)),
+                  ...keyIfDefined(
+                    "envScript",
+                    toolTreeEnv(this.sandbox.toolTree, this.sandbox.dirs.overlay?.lower),
+                  ),
                 }),
               );
             },

@@ -16,6 +16,7 @@ import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { hasText } from "../../meta/text.ts";
+import { resetOf } from "../../kernel/solve.ts";
 import { ANTIGRAVITY_PROVIDER, servedByAntigravity } from "./antigravity-auth.ts";
 import { type AntigravityOptions, antigravityProvider } from "./antigravity.ts";
 import {
@@ -23,7 +24,6 @@ import {
   claudeCompactionMode,
   type ClaudeOptions,
   claudeProvider,
-  resetOf,
   servedByClaude,
 } from "./claude.ts";
 import { codexCredential, hasCodexAuth } from "./codex-auth.ts";
@@ -332,6 +332,10 @@ export function openrouter(): Provider<"anthropic-messages" | "openai-completion
     getModels: () => router.getModels().map(cap),
     getAllModels: () => (router.getAllModels?.() ?? router.getModels()).map(cap),
   };
+}
+
+export function usesExternalWebSearch(provider: string): boolean {
+  return !servedByClaude(provider) && !servedByAntigravity(provider);
 }
 
 export function compactionMode(

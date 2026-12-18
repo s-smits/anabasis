@@ -3,6 +3,14 @@
 Anabasis is MIT-licensed (see `LICENSE`). Parts of it are copied or ported from the projects below,
 whose licences require their notices to travel with the copies.
 
+## Jobstat domain brief
+
+The Jobstat brief in `tools/runs/domains.json` adapts the five JobBench fields from
+[Harness²](https://github.com/google-research/harness2/blob/1cfe254e/harness2/benchmarks/jobbench.py).
+Copyright 2026 Google LLC, licensed under the Apache License, Version 2.0, reproduced below.
+It combines three professional lenses and adds guidance on statistical decisions and reusable tools.
+[Original fields and provenance](studies/harness2/jobbench-prompt-original.md).
+
 ## anti-slop
 
 - Source: https://github.com/dmmulroy/anti-slop, first copied at commit 9b80d9a and updated to

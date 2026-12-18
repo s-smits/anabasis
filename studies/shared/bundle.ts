@@ -3,12 +3,21 @@ import { epochsOf } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
-import { existsSync, lstatSync, mkdirSync, renameSync, writeFileSync } from "#src/meta/filesystem.ts";
-import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
+import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "#src/meta/bundle-layout.ts";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, relative } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { formatKeys, PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
@@ -22,6 +31,9 @@ import { logAcross } from "#tools/runs/snapshots.ts";
 import { packageFolders } from "./foreign-python.ts";
 
 export const SOLVER_FILE = "pi-solve";
+const ALLOWED_HARNESS_TOP = new Set([AGENT_DIR.replace(/\/$/u, ""), TOOL_TREE_DIR]);
+const ALLOWED_AGENT_FILES = new Set([GUIDE_FILE, basename(TOOLS_SPEC_FILE)]);
+
 export const HARNESS_DIR = "harness";
 export const MOUNT_RECORD = "mount.json";
 
@@ -51,6 +63,64 @@ interface Origin {
 interface Source {
   readonly campaign: string;
   readonly harness?: string;
+}
+
+export function assertContainedToolchain(harnessDir: string): void {
+  const hStat = lstatSync(harnessDir, { throwIfNoEntry: false });
+  if (hStat === undefined || hStat.isSymbolicLink() || !hStat.isDirectory()) {
+    throw new Error(`${harnessDir}: harness directory is missing or a symlink`);
+  }
+  const toolchain = join(harnessDir, TOOL_TREE_DIR);
+  const tStat = lstatSync(toolchain, { throwIfNoEntry: false });
+  if (tStat === undefined) return;
+  if (tStat.isSymbolicLink() || !tStat.isDirectory()) {
+    throw new Error(`${toolchain}: .toolchain must be a real directory inside ${harnessDir}`);
+  }
+  if (!containsPath(realpathSync(toolchain), realpathSync(harnessDir))) {
+    throw new Error(`${toolchain}: .toolchain resolves outside ${harnessDir}`);
+  }
+}
+
+export function assertExactHarnessEntries(harnessDir: string): void {
+  assertContainedToolchain(harnessDir);
+  const root = realpathSync(harnessDir);
+  const agentName = AGENT_DIR.replace(/\/$/u, "");
+  for (const entry of readdirSync(harnessDir, { withFileTypes: true })) {
+    if (!ALLOWED_HARNESS_TOP.has(entry.name)) {
+      throw new Error(
+        `${harnessDir}: unexpected entry '${entry.name}' outside registered harness snapshot (${[...ALLOWED_HARNESS_TOP].join(", ")})`,
+      );
+    }
+    if (entry.name === agentName) {
+      if (entry.isSymbolicLink() || !entry.isDirectory()) {
+        throw new Error(`${harnessDir}/${entry.name}: must be a real directory`);
+      }
+      const agentDir = join(harnessDir, entry.name);
+      for (const child of readdirSync(agentDir, { withFileTypes: true })) {
+        const full = join(agentDir, child.name);
+        if (
+          !ALLOWED_AGENT_FILES.has(child.name) ||
+          child.isSymbolicLink() ||
+          !child.isFile() ||
+          !containsPath(realpathSync(full), root)
+        ) {
+          throw new Error(`${full}: unexpected or invalid entry outside registered harness snapshot`);
+        }
+      }
+    }
+  }
+}
+
+export function assertDisjointFromDenyRoots(
+  realPath: string,
+  denyRoots: readonly string[],
+  label: string,
+): void {
+  for (const denied of denyRoots) {
+    if (denied !== "" && existsSync(denied) && containsPath(realpathSync(denied), realPath)) {
+      throw new Error(`${label}: resolves over protected deny root ${denied}`);
+    }
+  }
 }
 
 export function sourceNamed(from: string, harness: string | undefined): "base" | "starter" | Source {

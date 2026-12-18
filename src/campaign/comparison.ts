@@ -14,6 +14,7 @@ import {
   objectiveRuleIn,
   pairArms,
   type Paired,
+  pinComparisonBuilds,
   pointsOf,
   power,
   scored,
@@ -301,16 +302,57 @@ export function reported(events: readonly LogEvent[], id: string): Report | null
   return parseJsonAs<Report>(Object.fromEntries(REPORT_KEYS.map((key) => [key, data[key] ?? null])));
 }
 
+export function comparisonToolsPinner(readEvents: () => readonly LogEvent[]) {
+  const pinned = new Map<string, string>();
+  const seeded = new Set<string>();
+  return (comparison: string, harness: string, solverTools: string): void => {
+    if (!seeded.has(comparison)) {
+      seeded.add(comparison);
+      const events = readEvents();
+      const prior = pinComparisonBuilds(
+        ranUnder(
+          events,
+          countedSolves(events, events.length, comparison).filter(
+            (solve) => solve.finished !== null && passed(solve) !== null,
+          ),
+        ).filter((solve) => solve.under.side === "test"),
+      );
+      for (const solve of prior) {
+        const key = `${comparison}\u0000${solve.under.harness}`;
+        if (!pinned.has(key)) pinned.set(key, solve.under.solverTools ?? solve.under.harness);
+      }
+    }
+    const key = `${comparison}\u0000${harness}`;
+    const expected = pinned.get(key);
+    if (expected !== undefined && expected !== solverTools) {
+      throw new Error(
+        `comparison ${comparison}: harness ${harness} build identity changed from ${expected} to ${solverTools}`,
+      );
+    }
+    pinned.set(key, solverTools);
+  };
+}
+
 export function solvesUnder(events: readonly LogEvent[], fixed: ComparisonSpec, upTo = events.length) {
   const harnesses = new Set([fixed.old, fixed.fresh, fixed.starter]);
   const own = countedSolves(events, upTo, fixed.id);
-  return ranUnder(events, own, upTo).flatMap((solve) =>
+  const matched = ranUnder(events, own, upTo).flatMap((solve) =>
     solve.under.side === "test" &&
     harnesses.has(solve.under.harness) &&
     settingId(solve.under) === fixed.setting
       ? [{ ...solve, counts: passed(solve) !== null }]
       : [],
   );
+  const pinnedTools = new Map<string, string>();
+  for (const solve of pinComparisonBuilds(matched.filter(({ counts: c }) => c))) {
+    if (!pinnedTools.has(solve.under.harness)) {
+      pinnedTools.set(solve.under.harness, solve.under.solverTools ?? solve.under.harness);
+    }
+  }
+  return matched.filter((solve) => {
+    const expected = pinnedTools.get(solve.under.harness);
+    return expected === undefined || (solve.under.solverTools ?? solve.under.harness) === expected;
+  });
 }
 
 export function rejections(

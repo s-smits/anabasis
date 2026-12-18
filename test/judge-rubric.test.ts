@@ -101,6 +101,29 @@ describe("the unified rubric", () => {
     expect(codeObjective(whole)).toBe(whole);
   });
 
+  it("only sends tied aggregate scalar scores with matched validity to the Judge", () => {
+    const weights: JudgeWeights = { code: 1, judge: 1, tieBreak: true, step: TIE_BREAK_STEP };
+    for (const direction of ["lower", "higher"] as const) {
+      for (const [old, fresh, tied] of [
+        [100, 100, true],
+        [100, 99.5, true],
+        [100, 99, false],
+        [99, 100, false],
+      ] as const) {
+        const pair: Paired = {
+          task: "t",
+          old: [true],
+          fresh: [true],
+          objective: { direction, old: [old], fresh: [fresh] },
+          judged: { weights, votes: [{ old: 0, fresh: 0, judge: 1, holistic: 1 }] },
+        };
+        expect(needsTieBreak(pair)).toBe(tied);
+        expect(decidedBy(pair)).toBe(tied ? "judge" : "code");
+        expect(needsTieBreak({ ...pair, fresh: [false] })).toBe(false);
+      }
+    }
+  });
+
   it("refuses a judged item whose criterion is missing, broken over lines, or outside its length", () => {
     expect(CRITERION).toEqual({ least: 20, most: 220, perContract: 1 });
     const at = (length: number) => "x".repeat(length);

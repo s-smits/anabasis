@@ -90,13 +90,15 @@ function instrumentReasonOf(instrumentDigest: string | null, currentInstrument: 
     : null;
 }
 
-function draftAuditGate(given: {
-  readonly session: string;
+interface DraftReview {
   readonly prompt: string;
   readonly log: string;
   readonly auditor: DraftAuditor | null;
   readonly reader: AuditorConfig | null;
-}) {
+  readonly lane: ReturnType<typeof rubricLaneOf>;
+}
+
+function draftAuditGate(given: DraftReview & { readonly session: string }) {
   let lastAudited: DraftSeen | null = null;
   return async (seen: DraftSeen, signal?: AbortSignal): Promise<GateReading> => {
     if (given.auditor === null || given.reader === null) return { faults: [], notes: [] };
@@ -132,6 +134,7 @@ function draftAuditGate(given: {
         session: given.session,
         pass: audits + 1,
         prompt: given.prompt,
+        canJudge: given.lane === "judged",
         contract: seen.contract,
         checks: seen.checks,
         verify: seen.verify,
@@ -224,15 +227,13 @@ function finishDraft(log: string, id: string, last: DraftSeen | undefined, requi
   });
 }
 
-async function recoverStandingDraft(given: {
-  readonly log: string;
-  readonly events: ReturnType<typeof read>;
-  readonly prompt: string;
-  readonly jobs: number;
-  readonly auditor: DraftAuditor | null;
-  readonly reader: AuditorConfig | null;
-}): Promise<Examined | null> {
-  const { log, events, prompt, jobs, auditor, reader } = given;
+async function recoverStandingDraft(
+  given: DraftReview & {
+    readonly events: ReturnType<typeof read>;
+    readonly jobs: number;
+  },
+): Promise<Examined | null> {
+  const { log, events, jobs, auditor, reader } = given;
   const standing = draftOf(events);
   const priorSession = events.findLast(({ kind }) => kind === "exam.drafted")?.data.session;
   if (standing === null || !isString(priorSession) || frozenChecker(events) !== null) return null;
@@ -243,13 +244,7 @@ async function recoverStandingDraft(given: {
   const currentInstrument = checkerDigest(seen.checker);
   const needed = unaudited(events, currentInstrument);
   if (!isRetryableAuditError(needed) && needed !== INSTRUMENT_MISMATCH) return null;
-  const { faults: auditFaults } = await draftAuditGate({
-    session: priorSession,
-    prompt,
-    log,
-    auditor,
-    reader,
-  })(seen);
+  const { faults: auditFaults } = await draftAuditGate({ ...given, session: priorSession })(seen);
   const afterError = unaudited(read(log), currentInstrument);
   if (isRetryableAuditError(afterError)) throw auditFailure(afterError);
   if (afterError !== null && afterError !== DEFECTS_AFTER_FREEZE) {
@@ -336,14 +331,15 @@ export async function runDraft(input: {
   const setting = input.setting ?? settingAsked({}, recordedSetting(events));
   const { wallSeconds, modelTurns } = setting.named.limits;
   const auditor = input.audit === undefined ? (session === examine ? reviewDraft : null) : input.audit;
-  const recovered = await recoverStandingDraft({ log, events, prompt, jobs, auditor, reader: auditReader });
+  const review = { log, prompt, auditor, reader: auditReader, lane: rubricLaneOf(reviewerModel) };
+  const recovered = await recoverStandingDraft({ ...review, events, jobs });
   if (recovered !== null) return recovered;
   const readings: (DraftSeen | undefined)[] = [];
   const reading = buildDraftEvaluator({
     log,
     jobs,
     readings,
-    auditClean: draftAuditGate({ session: id, prompt, log, auditor, reader: auditReader }),
+    auditClean: draftAuditGate({ ...review, session: id }),
   });
   const model = modelNamed(examiner.model);
   const forked = input.fork === undefined ? null : seatFork(log, "draft", model, input.fork);
@@ -353,7 +349,7 @@ export async function runDraft(input: {
       id,
       mode: "draft",
       prompt,
-      lane: rubricLaneOf(reviewerModel),
+      lane: review.lane,
       budget: { modelTurns: modelTurns ?? null, minutes: wallSeconds / 60, solves: setting.solves },
       reading,
       model,

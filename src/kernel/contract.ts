@@ -20,6 +20,7 @@ export interface Objective {
   readonly quantity: string;
   readonly direction: "lower" | "higher";
   readonly scale?: "unit";
+  readonly scalarTieBreak?: true;
   readonly items?: readonly RubricItem[];
 }
 
@@ -44,7 +45,10 @@ export function codeObjective(objective: Objective | undefined): Objective | und
   if (objective?.items === undefined) return objective;
   const { items } = objective;
   const code = items.filter(({ kind }) => kind !== "judge");
-  if (code.length === 0) return undefined;
+  if (code.length === 0)
+    return objective.scalarTieBreak
+      ? { quantity: objective.quantity, direction: objective.direction }
+      : undefined;
   return code.length === items.length ? objective : { ...objective, items: code };
 }
 
@@ -58,12 +62,18 @@ function criterionFault(text: unknown): string | null {
 }
 
 export function rubricFaults(objective: Objective | undefined, checkIds: readonly string[] = []): string[] {
-  const items = objective?.items;
+  if (!objective) return [];
+  const { items, scalarTieBreak, direction, scale } = objective;
+  if (scalarTieBreak && (scale !== undefined || items?.length !== 1 || items[0]?.kind !== "judge"))
+    return ["a scalar tie-break requires one judged criterion and the original numerical scale"];
   if (items === undefined) return [];
   if (items.length === 0) return ["objective.items must contain at least one item when declared"];
   const faults: string[] = [];
-  if (objective?.direction !== "higher") faults.push('objective.items requires direction "higher"');
-  if (objective?.scale !== "unit") faults.push('objective.items requires scale "unit"');
+  if (!scalarTieBreak && direction !== "higher")
+    faults.push(
+      'objective.items requires direction "higher" except with scalarTieBreak and a scalar objective',
+    );
+  if (!scalarTieBreak && scale !== "unit") faults.push('objective.items requires scale "unit"');
   const seen = new Set<string>();
   for (const item of items) {
     if (
@@ -98,13 +108,11 @@ export function rubricFaults(objective: Objective | undefined, checkIds: readonl
   return faults;
 }
 
-export function objectiveLine(
-  { quantity, direction, items }: Objective,
-  reader: "exam" | "build" = "build",
-): string {
+export function objectiveLine(objective: Objective, reader: "exam" | "build" = "build"): string {
+  const { quantity, direction, items, scalarTieBreak } = objective;
   const base = `Of two valid answers to one task, the one with the ${direction} ${quantity} is the better; a valid answer beats any invalid one, whatever its measure.`;
   if (items === undefined || items.length === 0) return base;
-  const hasCode = items.some(({ kind }) => kind !== "judge");
+  const hasCode = codeObjective(objective) !== undefined;
   const listed = items
     .map((item) =>
       item.kind === "judge"
@@ -112,6 +120,7 @@ export function objectiveLine(
         : `${item.id} (${String(item.weight)})`,
     )
     .join(", ");
+  if (scalarTieBreak) return `${base} ${listed}.`;
   return hasCode
     ? `${base} Code scores on [0, 1] use the weights shown. ${listed}.`
     : `A valid answer beats any invalid one. Compare valid answers on ${quantity} using ${listed}.`;

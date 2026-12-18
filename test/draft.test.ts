@@ -8,6 +8,7 @@ import {
   draftInstrumentDigest,
 } from "../src/audit/draft-audit.ts";
 import { supplyOf } from "../src/campaign/admission.ts";
+import { judgeWeightsFor } from "../src/campaign/comparison.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { DIFFICULTY_SCALE, GRADES } from "../src/examiner/difficulty.ts";
 import {
@@ -23,7 +24,7 @@ import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
 import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
 import { conditionId } from "../src/kernel/condition.ts";
-import { objectiveLine } from "../src/kernel/contract.ts";
+import { codeObjective, objectiveLine, publicObjective } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { countedSolves, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
 import { HOST_TOOLS_FILE, pinnedEngines, readBrief, verifierToolsDigest } from "../src/kernel/verify.ts";
@@ -301,8 +302,38 @@ describe("draft shape and session gate", () => {
         { ...RUBRIC_DRAFT, objective: { ...RUBRIC_OBJECTIVE, items: [{ id: "constructor", weight: 1 }] } },
         "invalid item constructor",
       ],
+      [{ ...RUBRIC_DRAFT, objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] } }, "declare code items"],
+      [
+        { ...mixedDraft, objective: { ...mixedDraft.objective, ...OBJECTIVE, scalarTieBreak: true } },
+        "a scalar tie-break requires",
+      ],
+      [
+        { ...MEASURED, objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] } },
+        "set objective.scalarTieBreak",
+      ],
+      [
+        {
+          ...MEASURED,
+          evaluatorLanguage: "python",
+          evaluator: "objective = 'cost'\nCHECKS = {}",
+          objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] },
+        },
+        "set objective.scalarTieBreak",
+      ],
+      [
+        { ...SOUND, objective: { ...OBJECTIVE, items: [judgeItem], scalarTieBreak: true } },
+        "does not export",
+      ],
       [mixedDraft, "first-party judging reviewer", "code-only"],
     ];
+    const broken = draftFaults({
+      ...MEASURED,
+      evaluatorLanguage: "python",
+      evaluator: "def objective(:",
+      objective: { ...OBJECTIVE, items: [judgeItem], scalarTieBreak: true },
+    });
+    expect(broken).toHaveLength(1);
+    expect(broken[0]).toContain("did not parse");
     for (const [bad, needle, lane] of badCases) expect(draftFaults(bad, lane).join("\n")).toContain(needle);
     expect(draftFaults({ ...MEASURED, baseline: [{ task: 0, answer: { answer: "00012" } }] })).toEqual([]);
 
@@ -370,6 +401,49 @@ describe("draft shape and session gate", () => {
     }
   });
 
+  it("keeps a scalar with a Judge and distinguishes a checks-only evaluator in either language", async () => {
+    const py = "def check(check_id, request, runtime): return True\n";
+    for (const [evaluatorLanguage, checks, scalar] of [
+      ["typescript", SOUND.evaluator, MEASURED.evaluator],
+      [
+        "python",
+        `${py}# def objective(request, runtime): ...`,
+        `${py}def objective(request, runtime): return 1`,
+      ],
+    ] as const) {
+      for (const [evaluator, numerical] of [
+        [checks, false],
+        [scalar, true],
+        [
+          evaluatorLanguage === "python"
+            ? `${py}objective = lambda request, runtime: 1`
+            : "export { checks, objective } from './measure';",
+          true,
+        ],
+      ] as const) {
+        const seatDraft = seat("draft", []);
+        const mode = drafting(
+          { ...seatDraft.request, reading: async () => ({ faults: [], notes: [] }) },
+          async (act) => act(),
+        );
+        const measure = numerical ? { ...OBJECTIVE, scalarTieBreak: true as const } : RUBRIC_OBJECTIVE;
+        const objective = { ...measure, items: [judgeItem] };
+        const proposal = { ...(numerical ? MEASURED : SOUND), evaluatorLanguage, evaluator, objective };
+        await invoke(toolOf(mode), "put", draftArgs(proposal));
+        const frozen = draftOf(read(seatDraft.log))?.objective;
+        expect(frozen).toStrictEqual(objective);
+        expect(codeObjective(frozen)).toEqual(numerical ? OBJECTIVE : undefined);
+        expect(judgeWeightsFor(frozen)?.tieBreak === true).toBe(numerical);
+        if (!frozen) throw new Error("expected a frozen objective");
+        expect(objectiveLine(frozen).includes("on code ties")).toBe(numerical);
+        expect(JSON.stringify(publicObjective(frozen))).not.toContain(judgeItem.criterion);
+        expect(draftFaults({ ...proposal, objective: frozen }, "code-only").join(" ")).toContain(
+          "first-party judging reviewer",
+        );
+      }
+    }
+  });
+
   it("charges 0 tries on unformed faults, resolves from_file, isolates walled homes, and checks the Examiner ladder", async () => {
     const reached: Draft[] = [];
     const s = seat("draft", [
@@ -434,8 +508,8 @@ describe("draft shape and session gate", () => {
       draftPrompt.includes(DIFFICULTY_SCALE),
       draftPrompt.includes(`${String(TIE_TOLERANCE * 100)}%`),
       draftPrompt.includes("`objective`"),
-      systemPrompt().includes("of the larger measure"),
-      systemPrompt({ direction: "higher", scale: "unit" }).includes("on the [0, 1] scale"),
+      systemPrompt(OBJECTIVE).includes("of the larger measure"),
+      systemPrompt(RUBRIC_OBJECTIVE).includes("on the [0, 1] scale"),
     ]).toEqual([true, true, true, true, true, true]);
 
     const walledSeat = seat("draft", [drafted(SOUND), finish]);
@@ -523,15 +597,26 @@ describe.concurrent("staging and offline verifier cell reading", () => {
       i === 0 ? { task: 0, answer: { answer: "12" } } : c,
     );
     const cell = (tag: string, draft: Draft) => draftReading(join(root, tag), draft, 2);
-    const [pyOk, rubricOk, binaryBaseRes, tiedBaseRes, laxRes, unreadRes, keyRes] = await Promise.all([
-      cell("cell-py-hidden", PY_HIDDEN_DRAFT),
-      cell("cell-rubric", RUBRIC_DRAFT),
-      cell("cell-binary-base", binaryBaseDraft),
-      cell("cell-tied-base", { ...MEASURED, baseline: tiedBaseline }),
-      cell("cell-lax", { ...SOUND, evaluator: 'export const checks = { "check-product": () => true };\n' }),
-      cell("cell-unread", { ...SOUND, tasks: SOUND.tasks.map((t, seed) => ({ ...t, hidden: { seed } })) }),
-      cell("cell-key", keyChecked),
-    ]);
+    const [pyOk, rubricOk, binaryBaseRes, tiedBaseRes, laxRes, unreadRes, keyRes, tiedJudgeRes] =
+      await Promise.all([
+        cell("cell-py-hidden", PY_HIDDEN_DRAFT),
+        cell("cell-rubric", RUBRIC_DRAFT),
+        cell("cell-binary-base", binaryBaseDraft),
+        cell("cell-tied-base", { ...MEASURED, baseline: tiedBaseline }),
+        cell("cell-lax", { ...SOUND, evaluator: 'export const checks = { "check-product": () => true };\n' }),
+        cell("cell-unread", { ...SOUND, tasks: SOUND.tasks.map((t, seed) => ({ ...t, hidden: { seed } })) }),
+        cell("cell-key", keyChecked),
+        cell("cell-tied-judge", {
+          ...MEASURED,
+          objective: {
+            ...OBJECTIVE,
+            scalarTieBreak: true,
+            items: [{ id: "use", kind: "judge", criterion: "Do the findings support the advice?" }],
+          },
+          baseline: tiedBaseline,
+        }),
+      ]);
+    expect(tiedJudgeRes.faults).toEqual(tiedBaseRes.faults);
     for (const clean of [pyOk, rubricOk, keyRes]) expect(clean.faults).toEqual([]);
     expect([
       rubricOk.read?.reading.notes.some((n) => n.startsWith("[flat:constant-item]")),

@@ -1543,6 +1543,7 @@ describe("adversarial draft audit", () => {
     await reviewDraft(
       scalarPromptSeat.reader,
       scalarPromptSeat.draftCase({
+        canJudge: false,
         contract: objectiveContract,
         verify: async (_t, a) => {
           const span = asRecord(a)?.span;
@@ -1551,6 +1552,7 @@ describe("adversarial draft audit", () => {
       }),
     );
     expect(scalarPromptSeat.sent[0]).toContain("of the larger absolute measure (higher values are worse)");
+    expect(scalarPromptSeat.sent[0]).toContain("This campaign has no Judge");
 
     const mixedContract: Contract = {
       ...CONTRACT,

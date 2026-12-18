@@ -153,7 +153,7 @@ const rubricItemsSchema = (lane: RubricLane) =>
     ? Type.Array(Type.Union([RUBRIC_ITEM_CODE, RUBRIC_ITEM_JUDGE]), {
         minItems: 1,
         description:
-          'Weight only `code` items mapped to `scores[id]`. One unweighted `kind: "judge"` item can stand alone or break code ties. Its private, single-line `criterion` describes a consequential difference in the work (20-220 characters). Reserve `holistic` and `objective` for the host.',
+          'Use "higher" for weighted code items or a Judge alone. For a scalar with a Judge, keep its original direction and set scalarTieBreak. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters). Reserve holistic and objective for the host.',
       })
     : Type.Array(RUBRIC_ITEM_CODE, {
         minItems: 1,
@@ -226,6 +226,16 @@ const draftParameters = (lane: RubricLane) =>
       {
         ...OBJECTIVE_FIELDS,
         items: Type.Optional(rubricItemsSchema(lane)),
+        ...(lane === "judged"
+          ? {
+              scalarTieBreak: Type.Optional(
+                Type.Literal(true, {
+                  description:
+                    "Only for a scalar objective with one judge item. Export objective and keep the original units and direction, including lower for losses.",
+                }),
+              ),
+            }
+          : {}),
       },
       { description: OBJECTIVE_DESCRIPTION },
     ),
@@ -239,8 +249,10 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
-const LANE_CHOICE =
-  "Honour the requested objective. Use a scalar `objective` for one natural measure. Combine `code` and `judge` when a material computed gap should settle the comparison and professional judgement distinguishes otherwise comparable work. Where quality depends on judgement throughout, use `judge` alone. Name the evidence that changes what the recipient can conclude or do.";
+const LANE_CHOICE = `Choose the ranking from the work the recipient needs, even when the brief says nothing about judging. Honour any explicit scoring constraints.
+- Imagine two valid answers with the same measurable results. Could an unsupported interpretation, misleading uncertainty or unusable recommendation make one materially worse? If so, include one \`judge\` item. Name the evidence that distinguishes them. If calculation settles every consequential difference, use computation alone.
+- When a material numerical lead should decide, keep the requested scalar \`objective\` in its original units or define weighted \`code\` items. For a Judge on aggregate ties, add one \`judge\` item. Set \`scalarTieBreak: true\` only with a scalar. For example, equally accurate estimates may support very different advice.
+- When the brief leaves ranking open and better judgement can outweigh a numerical lead, let the Judge rank valid work directly. Supply one \`judge\` item without a scoring function. Keep verifiable requirements in checks.`;
 const LANE_CODE =
   'Scoring lane: this campaign has no judging reviewer; honour any operator-specified objective, otherwise use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
@@ -250,19 +262,18 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Workspace & Contract
 - ${TASK}
 - Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<relative path>"}\`). Solvers work in \`./\` and call \`submit\`. Keep the frozen rules open to different deliverables across tasks.
-- Reserve binary \`checks\` and \`code\` rubric items for **computable truth** while the Judge reads extracted sheets, documents, figures, and \`hidden\` references. Never regex-grade prose (\`report.md\`, headings, word counts); keep required outcomes in the public task, shared defaults in \`conventions\`, and task-specific verification facts in \`hidden\`.
+- Reserve binary \`checks\` and \`code\` rubric items for **computable truth** and keep qualitative distinctions grounded in the delivered work. Never regex-grade prose (\`report.md\`, headings, word counts); keep required outcomes in the public task, shared defaults in \`conventions\`, and task-specific verification facts in \`hidden\`.
 - Cite standards without restating procedures. Draft a broad \`scope\` without listing planted faults or recipes. ${FAIR}`,
-    `## Validity vs. Smooth Objective
-- Comparisons score held-out tasks afresh: validity first, then deterministic objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives); any accompanying judged criterion resolves remaining ties, and qualitative-only objectives use the Judge directly.
-- When choosing rubric items and code weights, imagine three answers to the same task. One is thorough and correct. Another is polished but makes a consequential methodological error. A concise, unconventional third answer meets every requirement as well as the first. Would the two sound answers earn comparable credit and both clearly beat the flawed one? Weigh errors by their consequences for the recipient.
-- Keep public \`rules\` and binary \`checks\` on pass/fail structural validity; put graded accuracy, method fidelity, ranking, and diagnostics in smooth \`[0, 1]\` \`code\` items without tight binary cutoffs.
-- ${ORACLE_GROUNDING} Map averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or wide flat-top deadbands that clamp distinct approximations to \`1.0\`). Never solve a task with a stronger model.
-- ${lane === "judged" ? LANE_CHOICE : LANE_CODE}`,
+    `## Ranking valid work
+- Validity comes first. Use binary checks for indispensable, verifiable requirements. Rank degrees of correctness separately. Ignore pairwise gaps below ${FLOOR} of the larger magnitude for a scalar or ${FLOOR} on [0, 1] for weighted \`code\` items. The host combines these pairwise differences before deciding the task.
+- ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
+- Test the ranking mentally. Thorough, sound work and an equally sound unconventional answer should earn comparable credit. Both should clearly beat polished work with a consequential methodological error.
+- ${ORACLE_GROUNDING} Map averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or wide flat-top deadbands that clamp distinct approximations to \`1.0\`). Never solve a task with a stronger model.`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`) defining \`CHECKS\`/\`def check(check_id, request, runtime)\` (\`bool\` or \`{"pass": bool, "detail": str}\`) and \`SCORES\`/\`def score(item_id, request, runtime)\` in \`[0, 1]\` (or \`def objective(request, runtime)\` for scalar); TypeScript (\`checks\`, \`scores\` / \`objective\`) remains supported.
 - Use one interpreter for per-task \`hidden\` targets covering every computable stage. Vary paths, sheets, tables and key rows across families so swapped files fail. Require exact labels or closed sets only where they matter and are publicly specified. Credit equivalent work.
-- Score binding decisions explicitly and scale continuous errors smoothly by consequence. Count an error once even when it carries through several outputs.
+- For numerical ranking, score binding decisions explicitly and scale continuous errors smoothly by consequence. Count an error once across dependent outputs.
 - Resolve deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\` and install OSS engines or simulators into relocatable \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Each check runs independently (including on empty or missing-file workspaces) and must guard missing files to return \`{"pass": False, "detail": ...}\` cleanly rather than raising.`,
     `## Examples, Controls & Acceptance
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example and >= 1 \`reject_controls\` entry per check.
@@ -363,37 +374,47 @@ function controlFaults(draft: Draft): string[] {
 export const isPythonEvaluator = (draft: Pick<Draft, "evaluatorLanguage">): boolean =>
   draft.evaluatorLanguage === "python";
 
-function evaluatorFaults(draft: Draft): string[] {
-  if (draft.evaluator.trim() === "") {
-    return ["supply `evaluator` source (Python or TypeScript)"];
-  }
-  const py = isPythonEvaluator(draft);
-  let hasChecks: boolean;
-  let hasScores: boolean;
-  let hasObjective: boolean;
+function evaluatorExports(source: string, py: boolean) {
+  if (source.trim() === "") return "supply `evaluator` source (Python or TypeScript)";
   if (py) {
-    const parsed = runSync(["python3", "-B", "-c", "import ast, sys; ast.parse(sys.stdin.read())"], {
-      input: draft.evaluator,
-      timeout: 5000,
-    });
-    if (parsed.exitCode !== null && parsed.exitCode !== 0) {
+    const parsed = runSync(
+      [
+        "python3",
+        "-B",
+        "-c",
+        "import symtable, sys; print(*(s.get_name() for s in symtable.symtable(sys.stdin.read(), '<evaluator>', 'exec').get_symbols() if s.is_local()))",
+      ],
+      { input: source, timeout: 5000 },
+    );
+    if (parsed.exitCode !== 0) {
       const why = decodeOutput(parsed.stderr).trim().split("\n").at(-1) ?? "syntax error";
-      return [`the Python check program did not parse: ${why}`];
+      return `the Python check program did not parse: ${why}`;
     }
-    hasChecks = /\b(?:CHECKS|checks)\s*=|\bdef\s+check\s*\(/u.test(draft.evaluator);
-    hasScores = /\b(?:SCORES|scores)\s*=|\bdef\s+score\s*\(/u.test(draft.evaluator);
-    hasObjective = /\bdef\s+objective\s*\(/u.test(draft.evaluator);
-  } else {
-    try {
-      const scanned = EVALUATOR_TRANSPILER.scan(draft.evaluator);
-      EVALUATOR_TRANSPILER.transformSync(draft.evaluator);
-      hasChecks = scanned.exports.includes("checks");
-      hasScores = scanned.exports.includes("scores");
-      hasObjective = scanned.exports.includes("objective");
-    } catch (error) {
-      return [`the check program did not compile: ${errorMessage(error)}`];
-    }
+    const names = new Set(decodeOutput(parsed.stdout).trim().split(" "));
+    return {
+      hasChecks: names.has("CHECKS") || names.has("checks") || names.has("check"),
+      hasScores: names.has("SCORES") || names.has("scores") || names.has("score"),
+      hasObjective: names.has("objective"),
+    };
   }
+  try {
+    const { exports } = EVALUATOR_TRANSPILER.scan(source);
+    EVALUATOR_TRANSPILER.transformSync(source);
+    return {
+      hasChecks: exports.includes("checks"),
+      hasScores: exports.includes("scores"),
+      hasObjective: exports.includes("objective"),
+    };
+  } catch (error) {
+    return `the check program did not compile: ${errorMessage(error)}`;
+  }
+}
+
+function evaluatorFaults(draft: Draft): string[] {
+  const found = evaluatorExports(draft.evaluator, isPythonEvaluator(draft));
+  if (isString(found)) return [found];
+  const { hasChecks, hasScores, hasObjective } = found;
+  const py = isPythonEvaluator(draft);
   const [verb, checksName, objName, scoresName, objExport] = py
     ? [
         "define",
@@ -409,6 +430,14 @@ function evaluatorFaults(draft: Draft): string[] {
     ...(hasChecks ? [] : [`the check program does not ${verb} ${checksName}`]),
     ...(scored !== undefined && !hasItems && !hasObjective
       ? [`the draft declares an objective, and the check program does not ${verb} ${objName}`]
+      : []),
+    ...(hasObjective && !scored && hasJudge(draft.objective)
+      ? [
+          "set objective.scalarTieBreak to true to use the scalar with a Judge, or remove or rename the objective export for direct judging",
+        ]
+      : []),
+    ...(hasScores && !hasItems && hasJudge(draft.objective)
+      ? ["declare code items for the exported scores or remove the unused scores before judging"]
       : []),
     ...(hasItems && !hasScores
       ? [`the draft declares objective.items, and the check program does not ${verb} ${scoresName}`]
@@ -488,7 +517,7 @@ function duplicatePublicInputs(tasks: readonly Draft["tasks"][number][]): string
 }
 
 function draftedFrom(args: DraftArgs): Draft {
-  const { quantity, direction, items, tools } = args.objective;
+  const { quantity, direction, items, tools, scalarTieBreak } = args.objective;
   const rubric: readonly RubricItem[] | undefined =
     items === undefined
       ? undefined
@@ -502,7 +531,8 @@ function draftedFrom(args: DraftArgs): Draft {
       ? {
           quantity,
           direction,
-          ...keyIfDefined("scale", rubric === undefined ? undefined : ("unit" as const)),
+          ...keyIfDefined("scale", rubric === undefined || scalarTieBreak ? undefined : ("unit" as const)),
+          ...keyIfDefined("scalarTieBreak", scalarTieBreak === true ? scalarTieBreak : undefined),
           ...keyIfDefined("items", rubric),
         }
       : undefined;
@@ -620,9 +650,10 @@ export function drafting(
         if (desk.tries >= limits.puts) throw new Error(none);
         const draft = draftedFrom(args);
         const seen = capturedJsonStringify(draft);
-        const { quantity, direction, items } = args.objective;
+        const { quantity, direction, items, scalarTieBreak } = args.objective;
         const unformed = [
-          ...(draft.objective !== undefined || (quantity ?? direction ?? items) === undefined
+          ...(draft.objective !== undefined ||
+          (quantity ?? direction ?? items ?? scalarTieBreak) === undefined
             ? []
             : [
                 "the objective is a quantity with its direction (and any items), or nothing: this draft gives part of one",

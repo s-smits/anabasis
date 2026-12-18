@@ -1,6 +1,7 @@
 import type { TSchema } from "typebox";
 import { Compile } from "typebox/compile";
 import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { keyIfDefined } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 
@@ -13,12 +14,13 @@ interface Rule {
 
 export type RubricItem =
   | { readonly id: string; readonly weight: number; readonly kind?: "code" }
-  | { readonly id: string; readonly weight: number; readonly kind: "judge"; readonly criterion: string };
+  | { readonly id: string; readonly weight?: number; readonly kind: "judge"; readonly criterion: string };
 
 export interface Objective {
   readonly quantity: string;
   readonly direction: "lower" | "higher";
   readonly scale?: "unit";
+  readonly scalarTieBreak?: true;
   readonly items?: readonly RubricItem[];
 }
 
@@ -43,7 +45,10 @@ export function codeObjective(objective: Objective | undefined): Objective | und
   if (objective?.items === undefined) return objective;
   const { items } = objective;
   const code = items.filter(({ kind }) => kind !== "judge");
-  if (code.length === 0) return undefined;
+  if (code.length === 0)
+    return objective.scalarTieBreak
+      ? { quantity: objective.quantity, direction: objective.direction }
+      : undefined;
   return code.length === items.length ? objective : { ...objective, items: code };
 }
 
@@ -57,12 +62,18 @@ function criterionFault(text: unknown): string | null {
 }
 
 export function rubricFaults(objective: Objective | undefined, checkIds: readonly string[] = []): string[] {
-  const items = objective?.items;
+  if (!objective) return [];
+  const { items, scalarTieBreak, direction, scale } = objective;
+  if (scalarTieBreak && (scale !== undefined || items?.length !== 1 || items[0]?.kind !== "judge"))
+    return ["a scalar tie-break requires one judged criterion and the original numerical scale"];
   if (items === undefined) return [];
   if (items.length === 0) return ["objective.items must contain at least one item when declared"];
   const faults: string[] = [];
-  if (objective?.direction !== "higher") faults.push('objective.items requires direction "higher"');
-  if (objective?.scale !== "unit") faults.push('objective.items requires scale "unit"');
+  if (!scalarTieBreak && direction !== "higher")
+    faults.push(
+      'objective.items requires direction "higher" except with scalarTieBreak and a scalar objective',
+    );
+  if (!scalarTieBreak && scale !== "unit") faults.push('objective.items requires scale "unit"');
   const seen = new Set<string>();
   for (const item of items) {
     if (
@@ -77,7 +88,10 @@ export function rubricFaults(objective: Objective | undefined, checkIds: readonl
     if (seen.has(item.id)) faults.push(`objective.items names ${item.id} twice`);
     if (checkIds.includes(item.id)) faults.push(`objective.items.${item.id} shares its id with a check`);
     seen.add(item.id);
-    if (!isNumber(item.weight) || !Number.isFinite(item.weight) || item.weight <= 0) {
+    if (
+      (item.kind !== "judge" || item.weight !== undefined) &&
+      (!isNumber(item.weight) || !Number.isFinite(item.weight) || item.weight <= 0)
+    ) {
       faults.push(`objective.items.${item.id} requires a positive finite weight`);
     }
     const kind: unknown = item.kind;
@@ -94,20 +108,22 @@ export function rubricFaults(objective: Objective | undefined, checkIds: readonl
   return faults;
 }
 
-export function objectiveLine(
-  { quantity, direction, items }: Objective,
-  reader: "exam" | "build" = "build",
-): string {
+export function objectiveLine(objective: Objective, reader: "exam" | "build" = "build"): string {
+  const { quantity, direction, items, scalarTieBreak } = objective;
   const base = `Of two valid answers to one task, the one with the ${direction} ${quantity} is the better; a valid answer beats any invalid one, whatever its measure.`;
   if (items === undefined || items.length === 0) return base;
+  const hasCode = codeObjective(objective) !== undefined;
   const listed = items
     .map((item) =>
       item.kind === "judge"
-        ? `${item.id} (${String(item.weight)}, judged by a model${reader === "exam" ? ` on: ${item.criterion}` : ""})`
+        ? `${item.id} (judged by a model${hasCode ? " on code ties" : ""}${reader === "exam" ? `: ${item.criterion}` : ""})`
         : `${item.id} (${String(item.weight)})`,
     )
     .join(", ");
-  return `${base} Weighted rubric on [0, 1]: ${listed}.`;
+  if (scalarTieBreak) return `${base} ${listed}.`;
+  return hasCode
+    ? `${base} Code scores on [0, 1] use the weights shown. ${listed}.`
+    : `A valid answer beats any invalid one. Compare valid answers on ${quantity} using ${listed}.`;
 }
 
 function validateContractIdentity(contract: Contract): void {
@@ -122,17 +138,30 @@ export function contractHash(contract: Contract): string {
   return hashJsonValue(contract);
 }
 
+export function publicObjective({ items, ...objective }: Objective) {
+  return {
+    ...objective,
+    ...keyIfDefined(
+      "items",
+      items?.map(({ id, kind, weight }) => ({
+        id,
+        ...keyIfDefined("kind", kind),
+        ...keyIfDefined("weight", weight),
+      })),
+    ),
+  };
+}
+
+export function publicContract({ objective, ...contract }: Contract) {
+  return {
+    ...contract,
+    ...keyIfDefined("objective", objective === undefined ? undefined : publicObjective(objective)),
+  };
+}
+
 export function publicContractHash(contract: Contract): string {
   validateContractIdentity(contract);
-  const items = contract.objective?.items?.map((item) =>
-    item.kind === "judge" ? { id: item.id, kind: item.kind, weight: item.weight } : item,
-  );
-  return hashJsonValue({
-    ...contract,
-    ...(contract.objective === undefined
-      ? {}
-      : { objective: { ...contract.objective, ...(items === undefined ? {} : { items }) } }),
-  });
+  return hashJsonValue(publicContract(contract));
 }
 
 const COMPILED = new WeakMap<object, ReturnType<typeof Compile>>();

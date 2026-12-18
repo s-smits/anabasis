@@ -22,8 +22,8 @@ import { waitOut } from "../solver/run.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type Ruling, RULINGS } from "./agreement.ts";
+import type { ProbeRow } from "./probe.ts";
 import { conclusive, FILE, formedOnly, inAuditWorkspace, inFile, reaches, verifyDirTool } from "./probe.ts";
-import type { ProbeRow, ProbeSnapshot } from "./probe.ts";
 
 export type { Ruling };
 
@@ -485,8 +485,7 @@ export async function runWorkspaceAudit(given: {
   readonly workspace: Parameters<typeof inAuditWorkspace>[0];
   readonly verify: Verifier;
   readonly probeBudget?: number;
-  readonly probeLog?: string;
-  readonly onRow: (task: Task, row: ProbeRow, snapshot?: ProbeSnapshot) => void;
+  readonly onRow: (task: Task, row: ProbeRow) => void;
   readonly onReset?: () => void;
   readonly used: () => number;
   readonly recordTool: AgentTool;
@@ -509,7 +508,6 @@ export async function runWorkspaceAudit(given: {
           singleSlot: given.workspace.singleSlot,
           workspace: isWorkspaceContract(given.workspace.contract),
           ...keyIfDefined("budget", given.probeBudget),
-          ...keyIfDefined("log", given.probeLog),
           onRow: given.onRow,
           used: given.used,
         }),

@@ -11,8 +11,8 @@ import {
   readChecker,
 } from "#src/kernel/acceptance.ts";
 import { contractHash, hasJudge } from "#src/kernel/contract.ts";
-import { append, eventsOf, read } from "#src/kernel/log.ts";
-import { OBJECTIVE, readBrief } from "#src/kernel/verify.ts";
+import { append, eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
+import { type Brief, OBJECTIVE, readBrief } from "#src/kernel/verify.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
@@ -34,6 +34,15 @@ const OPTIONS = {
 } as const;
 
 type Reading = Awaited<ReturnType<typeof readChecker>>;
+
+interface AcceptOpts {
+  readonly admit?: readonly string[] | undefined;
+  readonly authored?: boolean;
+  readonly judge?: boolean;
+  readonly freeze?: boolean;
+  readonly despite?: string | undefined;
+  readonly jobs?: number;
+}
 
 export function keepReading(
   log: string,
@@ -121,19 +130,13 @@ function printAcceptSummary(
   return faults.length === 0 ? 0 : 1;
 }
 
-export async function runAccept(
+function resolveAdmittedSet(
+  brief: Brief,
   campaign: Campaign,
-  opts: {
-    readonly admit?: readonly string[] | undefined;
-    readonly authored?: boolean;
-    readonly judge?: boolean;
-    readonly freeze?: boolean;
-    readonly despite?: string | undefined;
-    readonly jobs?: number;
-  },
-): Promise<number> {
-  const { tasks, log, contract, bundle } = campaign;
-  const brief = readBrief(campaign.checks);
+  events: readonly LogEvent[],
+  openedChecker: Checker,
+  opts: AcceptOpts,
+): Set<string> {
   const admitted = new Set(opts.admit);
   const judgedIds = new Set(
     (brief.objective?.items ?? []).flatMap((item) => (item.kind === "judge" ? [item.id] : [])),
@@ -147,33 +150,10 @@ export async function runAccept(
   if (unknown.length > 0) {
     throw new Error(`--admit names ${unknown.join(", ")}, and the check program holds no such check`);
   }
-  const events = read(log);
   const reviewer = openingOf(events)?.seats.reviewer;
-  if (
-    (opts.judge === true || [...admitted].some((id) => judgedIds.has(id))) &&
-    hasJudge(contract.objective) &&
-    reviewer !== null &&
-    reviewer !== undefined
-  ) {
+  const touchesJudge = opts.judge === true || [...admitted].some((id) => judgedIds.has(id));
+  if (touchesJudge && hasJudge(campaign.contract.objective) && reviewer !== null && reviewer !== undefined) {
     assertKnownReviewer(reviewer.model, "--admit-judge: ");
-  }
-  const tree = { checks: campaign.checks, tools: join(bundle, ".toolchain") };
-  const captured = campaign.verify.identity;
-  const openedChecker: Checker =
-    captured === undefined
-      ? campaign.checker
-      : { contract: contractHash(contract), checks: captured.checks, tools: captured.tools };
-  const before = checkerDigest(liveChecker(contract, tree));
-  const despite = opts.despite?.trim() ?? "";
-  const strictFreeze = opts.freeze === true && despite === "";
-  if (strictFreeze) {
-    if (before !== checkerDigest(openedChecker)) {
-      throw new Error("--freeze refused: exam instrument changed since verifier opened");
-    }
-    const auditError = unaudited(events, before, reviewer !== null && reviewer !== undefined);
-    if (auditError !== null) {
-      throw new Error(`--freeze refused: the drafted exam has an unaudited draft failure (${auditError})`);
-    }
   }
   const frozenNow = frozenChecker(events);
   const frozenAdmitted = eventsOf(events, "contract.frozen").at(-1)?.event.data.admitted;
@@ -187,6 +167,33 @@ export async function runAccept(
       if (isString(id) && known.has(id)) admitted.add(id);
     }
   }
+  return admitted;
+}
+
+export async function runAccept(campaign: Campaign, opts: AcceptOpts): Promise<number> {
+  const { tasks, log, contract, bundle } = campaign;
+  const brief = readBrief(campaign.checks);
+  const events = read(log);
+  const tree = { checks: campaign.checks, tools: join(bundle, ".toolchain") };
+  const captured = campaign.verify.identity;
+  const openedChecker: Checker =
+    captured === undefined
+      ? campaign.checker
+      : { contract: contractHash(contract), checks: captured.checks, tools: captured.tools };
+  const admitted = resolveAdmittedSet(brief, campaign, events, openedChecker, opts);
+  const before = checkerDigest(liveChecker(contract, tree));
+  const despite = opts.despite?.trim() ?? "";
+  const strictFreeze = opts.freeze === true && despite === "";
+  if (strictFreeze) {
+    if (before !== checkerDigest(openedChecker)) {
+      throw new Error("--freeze refused: exam instrument changed since verifier opened");
+    }
+    const reviewer = openingOf(events)?.seats.reviewer;
+    const auditError = unaudited(events, before, reviewer !== null && reviewer !== undefined);
+    if (auditError !== null) {
+      throw new Error(`--freeze refused: the drafted exam has an unaudited draft failure (${auditError})`);
+    }
+  }
   const reading = await readChecker({
     verify: campaign.verify,
     brief,
@@ -195,7 +202,7 @@ export async function runAccept(
     controls: packControls(bundle),
     found: toolOnPath(bundle),
     width: opts.jobs ?? Number(OPTIONS.jobs.default),
-    probes: false,
+    ...(opts.freeze === true ? {} : { probes: false as const }),
   });
   const afterChecker = liveChecker(contract, tree);
   if (strictFreeze && checkerDigest(afterChecker) !== before) {

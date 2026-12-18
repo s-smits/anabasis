@@ -22,8 +22,8 @@ import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, eachEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { type Cap, latestBuilt, MAX_STALLED_ROUNDS, referenceOf } from "#src/kernel/reports.ts";
-import { SIZE } from "#src/kernel/size.ts";
+import { type Cap, latestBuilt, MAX_STALLED_ROUNDS, poolOf, referenceOf } from "#src/kernel/reports.ts";
+import { poweredFloor, SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { asRecord, asString, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -559,6 +559,10 @@ export function headroomStatus(
   return referenceRoom(comparisonsOf(events), reference)?.status ?? "open";
 }
 
+export function shortOfTasks(events: readonly LogEvent[], { wanted }: Plan): boolean {
+  return poolOf(events).frontier.length < poweredFloor(wanted.level, wanted.target);
+}
+
 export function selectComparison(input: {
   readonly events: readonly LogEvent[];
   readonly plan: Plan;
@@ -569,7 +573,7 @@ export function selectComparison(input: {
   readonly hasExaminer: boolean;
   readonly examiningSession: string | null;
 }):
-  | { readonly move: CompareMove; readonly froze?: string; readonly note: string }
+  | { readonly move: CompareMove; readonly froze?: string; readonly note: string; readonly needsTasks?: true }
   | { readonly refused: string; readonly needsTasks?: true } {
   const { events, plan, decided, working, reference, hasExaminer, examiningSession } = input;
   const latest = latestBuilt(events);
@@ -583,29 +587,31 @@ export function selectComparison(input: {
       needsTasks: true,
     };
   }
-  if (working === reference) {
-    return decided.move === "compare"
-      ? {
-          move: decided,
-          note: `harness/ is the reference harness, so the ${decided.fresh} harness was read against it.`,
-        }
-      : { refused: "harness/ is the reference harness: there is nothing to compare until it changes." };
+  const scheduled =
+    decided.move === "compare" &&
+    (working === reference ||
+      decided.fresh === "starter" ||
+      (decided.fresh === "latest" && working === latest));
+  if (!scheduled && working === reference) {
+    return { refused: "harness/ is the reference harness: there is nothing to compare until it changes." };
   }
-  if (decided.move === "compare" && decided.fresh === "starter") {
-    return {
-      move: decided,
-      note: "The table's comparison of the starter ran first: compare reads harness/ next.",
-    };
-  }
-  if (decided.move === "compare" && decided.fresh === "latest" && working === latest) {
-    return { move: decided, note: "" };
-  }
-  if (readAgainst(events, working, reference)) {
+  if (!scheduled && readAgainst(events, working, reference)) {
     return {
       refused: `harness/ is harness ${short(working)}, which a comparison has read against the reference, and nothing in it has changed since: there is nothing new to compare. Between equal harnesses one comparison reads a step as often as its level, and a harness changed in little draws that chance again.`,
     };
   }
-  if (hasExaminer && supplyRun(events, plan) < plan.patience) {
+  const mayAsk = hasExaminer && supplyRun(events, plan) < plan.patience;
+  const supply = mayAsk && shortOfTasks(events, plan) ? { needsTasks: true as const } : {};
+  if (scheduled) {
+    const note =
+      working === reference
+        ? `harness/ is the reference harness, so the ${decided.fresh} harness was read against it.`
+        : decided.fresh === "starter"
+          ? "The table's comparison of the starter ran first: compare reads harness/ next."
+          : "";
+    return { move: decided, note, ...supply };
+  }
+  if (mayAsk) {
     const nextStep =
       examiningSession === null
         ? "Fresh tasks are needed before comparing another candidate."
@@ -631,6 +637,7 @@ export function selectComparison(input: {
   return {
     move: { move: "compare", code: LED, fresh: working, reference: "promoted", why: CHOSE },
     note: "",
+    ...supply,
     ...keyIfDefined("froze", working === latest ? undefined : working),
   };
 }

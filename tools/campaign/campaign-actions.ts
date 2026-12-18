@@ -12,7 +12,7 @@ import { Refused, stopRule } from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
-import { CRASHES_IN_A_ROW, nextAction, practiceDue, supplyRun } from "#src/campaign/scheduler.ts";
+import { CRASHES_IN_A_ROW, nextAction, practiceDue } from "#src/campaign/scheduler.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf } from "#src/campaign/summary.ts";
@@ -53,14 +53,13 @@ import {
   readAgainst,
   revertMade,
   selectComparison,
+  shortOfTasks,
   turnOf,
   waitCrashed,
   waitPaused,
 } from "./campaign-terms.ts";
 import type { Seats, Turn, Values } from "./campaign-terms.ts";
 import { type Campaign, runCheckpoint, type Seated, solved } from "./round.ts";
-
-type Compare = Extract<ScheduledAction, { move: "compare" }>;
 
 export interface CampaignContext {
   readonly log: string;
@@ -325,10 +324,7 @@ async function comparedOf(
   { events, plan }: Turn,
   decided: ScheduledAction,
   signal?: AbortSignal,
-): Promise<
-  | { readonly move: Compare; readonly froze?: string; readonly note: string }
-  | { readonly refused: string; readonly needsTasks?: true }
-> {
+): Promise<ReturnType<typeof selectComparison>> {
   if (decided.move === "compare" && decided.id !== undefined) return { move: decided, note: "" };
   let working: string;
   try {
@@ -362,26 +358,20 @@ async function topUpForCompare(
     if (decided.move === "end" || (decided.move === "compare" && decided.id !== undefined)) return null;
     return { ...reading, named: await comparedOf(context, bench, reading.turn, decided, signal) };
   };
-  let checked = await probe();
-  if (checked === null) return;
-  const { level, target } = checked.turn.plan.wanted;
-  const floor = poweredFloor(level, target);
-  const needsTasks = "needsTasks" in checked.named || checked.decided.move === "examine";
-  if (needsTasks || !("refused" in checked.named) || poolOf(checked.turn.events).frontier.length < floor) {
-    await examEnded(context, bench);
+  if (activeExam(context) !== null) {
+    const checked = await probe();
+    if (checked === null) return;
+    const { turn, decided, named } = checked;
+    const waiting = "move" in named || named.needsTasks === true || decided.move === "examine";
+    if (waiting || shortOfTasks(turn.events, turn.plan)) await examEnded(context, bench);
   }
   for (let pass = 0; pass < 2; pass += 1) {
-    checked = await probe();
+    const checked = await probe();
     if (checked === null || context.used + 1 >= context.maxMoves) return;
     const { turn, named } = checked;
+    if (named.needsTasks !== true && !pendingSignals(turn.events).some(({ kind }) => kind === "tasks"))
+      return;
     const { frontier } = poolOf(turn.events);
-    const wantsMore =
-      "needsTasks" in named ||
-      pendingSignals(turn.events).some(({ kind }) => kind === "tasks") ||
-      (!("refused" in named) &&
-        supplyRun(turn.events, turn.plan) < turn.plan.patience &&
-        frontier.length < floor);
-    if (!wantsMore) return;
     const since = turn.events.length;
     await startBackgroundExaminer(context, bench, signal);
     await examEnded(context, bench);

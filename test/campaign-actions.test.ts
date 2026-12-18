@@ -213,6 +213,32 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     });
   });
 
+  it("asks for tasks below the powered floor only while a fresh comparison can use them", () => {
+    for (const count of [0, 5, 6, 7]) {
+      for (const hasExaminer of [false, true]) {
+        for (const failures of [0, 1, 2]) {
+          const events = [
+            ...manyHeld("p", count),
+            ev("build.checkpoint", { session: "b-1", harness: H1 }),
+            ...Array.from({ length: failures }, (_, i) =>
+              ev("exam.finished", { session: `x-${String(i + 1)}`, ended: "finished", held: [] }),
+            ),
+          ];
+          const needed = count < 6 && hasExaminer && failures < PLAN.patience;
+          for (const decided of [BUILD_ACTION, COMPARE_LATEST, COMPARE_STARTER]) {
+            const selected = pick(events, { hasExaminer, decided });
+            expect("move" in selected).toBe(true);
+            expect("needsTasks" in selected).toBe(needed);
+            expect("froze" in selected).toBe(false);
+          }
+          const unchanged = pick(events, { working: STARTER, hasExaminer });
+          expect("refused" in unchanged).toBe(true);
+          expect("needsTasks" in unchanged).toBe(false);
+        }
+      }
+    }
+  });
+
   it("formats open comparison duration from start or latest solve, Examiner progress and budget", () => {
     const turnWith = (events: readonly LogEvent[], plan: Plan = PLAN) => ({ events, plan });
     const openNoSolves = [

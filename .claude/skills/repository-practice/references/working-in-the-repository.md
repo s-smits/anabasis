@@ -30,13 +30,13 @@ Every shell command (including inside `ssh <host> '...'` or `sh -c`) passes a co
 
 Keep Git hooks enabled (`core.hooksPath`). `.github/workflows/ci.yml` runs on landing tops across `darwin`, `darwin-ui` and `linux` (Bubblewrap + climb). Pre-push marks pushed heads and dependent PRs pending (`tools/runtime/pre-push.ts`). Missing-userns wall failures are real failures.
 
-Protected beyond `AGENTS.md` §11: launch receipts under `.ana/`; never copy credentials between checkouts; `vendor/pi-claude-bridge` copies upstream verbatim at a cited commit with inline-marked local edits (`terms-and-map.md`).
+Protected beyond `AGENTS.md` §11: launch receipts under `.ana/`; never copy credentials between checkouts; keep operator infrastructure (hosts, accounts, login numbers, jobs, local home paths, and full campaign run names) out of tracked files, commits, and PRs; `vendor/pi-claude-bridge` copies upstream verbatim at a cited commit with inline-marked local edits (`terms-and-map.md`).
 
 ## Stack, PRs & reviews
 
 Follow `stack-pr`:
 - Always name the commit at which a repo fact was verified.
-- Extend an open PR for fixes/simplifications to its own code; append commits only if it has children; never edit another session's PR without operator authorisation.
+- Extend an open PR for fixes/simplifications to its own code; append commits only if it has children; weigh rebase cost before touching low-stack files; never edit another session's PR without operator authorisation; checkpoint before switching tasks (new requests queue unless dropped).
 - One worktree per PR from pinned stack top with `bun install --frozen-lockfile`; no branching inside live-run worktrees; no `git stash`.
 - Fold fixes into unpublished commits; never publish temporary `commit-r` commits.
 - `land` requires an importance label + category (titles carry no prefix: no `Ix:`, `stackN:` or `area(scope):`): `I0` results already invalid/unsafe (bad reading/promotion, wall breach, lost answers, leaked credentials, cap exceeded, broken `main`; live runs pause); `I1` fixes a defect in decisions, measurement or seat exposure, prevents corruption/crashes/stalls/lost sessions/wasted compute, or removes a mechanism; `I2` other production code, prompts or run/landing tooling changes (including simplifications); `I3` reporting, wording, comments, docs, skill prose or tests alone. `--no-verify` requires operator authorisation; `main` lands solely via `land -- <top> --merge`.

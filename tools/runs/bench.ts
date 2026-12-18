@@ -161,8 +161,7 @@ export function stepsOf(plan: Plan): Step[] {
   const exec = runnerExec(runner);
   const solveFlags = plan.solveFlags ?? "";
   const capFlags = ` --max-usd ${quoted(String(plan.maxUsd ?? DEFAULT_PAIR_CAP_USD))}`;
-  const taskEnv =
-    plan.tasks === undefined || plan.tasks.length === 0 ? "" : `ANA_TASKS=${quoted(plan.tasks.join(","))} `;
+  const taskEnv = plan.tasks === undefined ? "" : `ANA_TASKS=${quoted(plan.tasks.join(","))} `;
   const reference = `${taskEnv}${sitting} run ${quoted(login)} ${quoted(label)} --arm ${quoted(`pi:${run}`)} --harness ${quoted(plan.harness)}${solveFlags}${plan.judged}${capFlags} --peer ${quoted(baselineLabel)}`;
   const bare = `${taskEnv}${sitting} run ${quoted(login)} ${quoted(baselineLabel)} --arm ${quoted(`pi:${baseline}`)}${solveFlags}${plan.judged}${capFlags} --peer ${quoted(label)}`;
   const idle = `out=$(${sitting} status) && [ "$(printf '%s\\n' "$out" | head -n 1)" = idle ]`;
@@ -229,14 +228,11 @@ function parseProbeOutput(raw: string): {
 } {
   const lines = raw.trimEnd().split("\n");
   const [uname = "", python = "", ...rest] = lines;
-  const payload = rest.findLast((line) => line.trim().startsWith("{"));
-  if (payload === undefined)
-    throw new Error(`benchmark probe returned no JSON payload: ${raw.slice(0, 200)}`);
-  const parsed = asRecord(capturedJsonParse(payload));
+  const parsed = asRecord(capturedJsonParse(rest.findLast((line) => line.trim().startsWith("{")) ?? "null"));
   const armsRec = asRecord(parsed?.arms);
   const modesRec = asRecord(parsed?.modes);
   if (parsed === null || armsRec === null || modesRec === null) {
-    throw new Error("benchmark probe JSON is malformed");
+    throw new Error(`benchmark probe returned no well-formed JSON: ${raw.slice(0, 200)}`);
   }
   const strMap = (val: unknown): Record<string, string> =>
     Object.fromEntries(
@@ -623,7 +619,7 @@ export async function bench(args: readonly string[]): Promise<void> {
   const plan = await planOf(run, values);
   if (plan === null) return;
   console.log(
-    `${run} read outside on ${plan.bench} as ${plan.label} and ${plan.baseline}-${plan.label}, on login ${plan.login}, for ${plan.place} (python3 ${plan.python}), cap $${String(plan.maxUsd ?? DEFAULT_PAIR_CAP_USD)}${plan.held === null ? "" : `; the store holds ${plan.label} already, rolled as it stands`}`,
+    `${run} read outside on ${plan.bench} as ${plan.label} and ${plan.baseline}-${plan.label}, on login ${plan.login}, for ${plan.place} (python3 ${plan.python}), cap $${String(plan.maxUsd ?? DEFAULT_PAIR_CAP_USD)}${plan.solveFlags ?? ""}${plan.judged}${plan.held === null ? "" : `; the store holds ${plan.label} already, rolled as it stands`}`,
   );
   const steps = stepsOf(plan);
   if (!values.yes) {

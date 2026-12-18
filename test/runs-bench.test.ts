@@ -939,4 +939,18 @@ async function checkBenchPreview(dir: string) {
     code: 0,
     out: containing("aaaaaaaa is read already as pi-q2"),
   });
+  append(log, "campaign.opened", {
+    starter: "s",
+    solver: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
+    externalWebSearch: true,
+  });
+  const solved = await preview({}, "--harness", "latest", "--as", "pi-fresh", "--judge-effort", "low");
+  expect(solved.out).toContain("on login codex, for ");
+  expect(solved.out).toContain(
+    "cap $250 --solver 'openai-codex/gpt-6.2-sol' --effort 'high' --external-web-search --judge-effort 'low'\n",
+  );
+  expect(await preview({}, "--harness", DIGEST, "--as", "pi-q2")).toMatchObject({
+    code: 0,
+    out: containing("the store holds pi-q2 already"),
+  });
 }

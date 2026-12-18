@@ -8,7 +8,7 @@ import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
 import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
-import { effectiveRulings, labelsIn, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
+import { labelsIn, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
 import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import { applicableTruthChecks, blockingOf, decides, readBrief } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
@@ -176,7 +176,7 @@ function exactReplicateRuling(
       ? match
       : null;
   };
-  const [labels, stands] = [labelsIn(scoped), effectiveRulings(scoped)];
+  const labels = labelsIn(scoped);
   const latest = new Map<string, LogEvent["data"]>();
   for (const {
     event: { data },
@@ -191,7 +191,7 @@ function exactReplicateRuling(
     const match = sameReplicate(prior);
     const priorComp = match?.start.comparison;
     if (match === null || !isString(priorComp)) continue;
-    const ruled = RULINGS.find((known) => known === data.ruling && stands.get(prior) === known);
+    const ruled = RULINGS.find((known) => known === data.ruling);
     if (ruled === undefined) return null;
     const conflict = [...labels].some(
       ([labelledId, label]) => label !== ruled && sameReplicate(labelledId) !== null,

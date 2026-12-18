@@ -779,7 +779,7 @@ describe("the decision table, searched", () => {
       return [
         cOld.recorded,
         cFresh.recorded,
-        ...solve(`g2-o-${String(index)}`, cOld.id, "g-2", "fail"),
+        ...solve(`g2-o-${String(index)}`, cOld.id, "g-2", index < 2 ? "pass" : "fail"),
         ...solve(`g2-f-${String(index)}`, cFresh.id, "g-2", "fail"),
       ];
     });
@@ -824,6 +824,7 @@ describe("the decision table, searched", () => {
     expect(chosen).toHaveLength(2);
     expect(new Set(chosen).size).toBe(2);
     for (const version of chosen) expect(epochTasks).toContain(version);
+    expect(chosen.map((version) => ["cur-3", "cur-4"].includes(version))).toEqual([true, false]);
 
     const report = (session: string, versions: string[]) =>
       event(REPORTED_EVENT, {

@@ -919,4 +919,24 @@ async function checkBenchPreview(dir: string) {
     code: 0,
     out: containing("pi-aaaaaaaa"),
   });
+  for (const [flags, told] of [
+    [["--as", "base-x"], "reserved baseline prefix"],
+    [["--max-usd", "0"], "--max-usd takes a positive number"],
+    [["--max-usd", "0.5"], "cap $0.5"],
+    [[], "cap $250"],
+  ] as const) {
+    const shown = await preview({}, "--harness", DIGEST, "--as", "pi-fresh", "--login", "3", ...flags);
+    expect(`${shown.out}${shown.err}`).toContain(told);
+  }
+  const unsealed = join(dir, "comparisons", "c2");
+  mkdirSync(unsealed);
+  expect(await preview({}, "--harness", DIGEST, "--as", "pi-fresh", "--login", "3")).toMatchObject({
+    code: 1,
+    err: containing("corrupt blind metadata: comparisons/c2/terms.json: missing or symlink"),
+  });
+  rmSync(unsealed, { recursive: true });
+  expect(await preview({}, "--harness", "promoted")).toMatchObject({
+    code: 0,
+    out: containing("aaaaaaaa is read already as pi-q2"),
+  });
 }

@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { chmodSync } from "node:fs";
 import {
   agreeLines,
   blocksOf,
@@ -12,12 +11,12 @@ import {
   sidesOf,
   splitRubrics,
 } from "../studies/harness2/compare.ts";
-import { MAX_CHARS_PER_FILE } from "../studies/harness2/jobbench.ts";
+import { BARE_HARNESS_DIGEST } from "../tools/runs/bench-store.ts";
+import { sha256 } from "../src/meta/digest.ts";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -26,8 +25,9 @@ import { capturedJsonParse, capturedJsonStringify } from "../src/meta/json-runti
 import { isRecord, isString, type JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
+import { tasksOf } from "../studies/harness2/score-table.ts";
 
 const SECRET = "a rubric sentence no ledger may hold";
 const ALL = ["a/task1", "a/task2", "b/task1", "b/task2", "c/task1", "d/task1", "d/task2"];
@@ -35,7 +35,12 @@ const root = mkdtempSync(join(tmpdir(), "ana-study-compare-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const json = (value: JsonValue): string => capturedJsonStringify(value) ?? "";
 
-function grade(out: string, side: string, task: string, rubrics: readonly (readonly [number, number])[]) {
+function gradeDetailsOnly(
+  out: string,
+  side: string,
+  task: string,
+  rubrics: readonly (readonly [number, number])[],
+) {
   const [group, name] = task.split("/");
   const folder = join(
     out,
@@ -64,6 +69,42 @@ function grade(out: string, side: string, task: string, rubrics: readonly (reado
       })),
     }),
   );
+}
+
+function grade(out: string, side: string, task: string, rubrics: readonly (readonly [number, number])[]) {
+  gradeDetailsOnly(out, side, task, rubrics);
+  const [group, name] = task.split("/");
+  const judgedDir = join(out, "judged", side);
+  mkdirSync(judgedDir, { recursive: true });
+  writeFileSync(
+    join(judgedDir, `${group}__${name}.json`),
+    json({
+      arm: side,
+      task,
+      label: `${side}__${group}__${name}`,
+      delivered: true,
+      points: rubrics.reduce((sum, [, score]) => sum + score, 0),
+      total: rubrics.reduce((sum, [weight]) => sum + weight, 0),
+      cut: [],
+      peeked: [],
+      solveUsd: 1,
+      judgeUsd: 0.5,
+    }),
+  );
+}
+
+function readPlanned(out: string, id: string): { sides: string[]; key: Map<string, string> } {
+  const dir = join(out, "comparisons", id);
+  const parsedTerms = capturedJsonParse(readFileSync(join(dir, "terms.json"), "utf8"));
+  const parsedKey = capturedJsonParse(readFileSync(join(dir, "key.json"), "utf8"));
+  const sides =
+    isRecord(parsedTerms) && Array.isArray(parsedTerms.sides) ? parsedTerms.sides.filter(isString) : [];
+  const key = new Map(
+    isRecord(parsedKey)
+      ? Object.entries(parsedKey).flatMap(([tag, arm]) => (isString(arm) ? [[tag, arm] as const] : []))
+      : [],
+  );
+  return { sides, key };
 }
 
 const terms = (out: string, id: string, overrides: Partial<Parameters<typeof fixTerms>[0]> = {}) => ({
@@ -151,10 +192,10 @@ describe("the terms", () => {
   });
 
   it("gives one arm two sides for an A/A, and refuses an arm named twice", () => {
-    const { sides, key } = sidesOf(["starter"], 2, "s4lt");
+    const { sides, key } = sidesOf(["starter"], 2);
     expect(sides).toHaveLength(2);
     expect(key.size).toBe(1);
-    expect(() => sidesOf(["starter", "starter"], 1, "s4lt")).toThrow("named twice");
+    expect(() => sidesOf(["starter", "starter"], 1)).toThrow("named twice");
   });
 
   it("refuses a stored rollout as an arm, since it is never solved afresh", () => {
@@ -169,7 +210,7 @@ describe("the terms", () => {
       terms(out, "c1", { arms: ["heldout", "starter"], repeats: 1, tasks: ["b/task1", "b/task2"] }),
     );
     expect(told[0]).toContain("3 rollouts");
-    const { sides, key } = sidesOf(["heldout", "starter"], 1, "s4lt");
+    const { sides, key } = readPlanned(out, "c1");
     const heldOut = sides.find((side) => key.get(side.replace(/r\d+$/u, "")) === "heldout") ?? "";
     mkdirSync(join(out, "dataset"));
     const reading = readLines(out, "c1", { unblind: false })[1];
@@ -232,7 +273,7 @@ describe("the terms", () => {
 });
 
 describe("the order", () => {
-  const { sides } = sidesOf(["campaign-built", "starter"], 2, "s4lt");
+  const { sides } = sidesOf(["campaign-built", "starter"], 2);
   const blocks = blocksOf({ tasks: ["b/task1", "c/task1", "d/task1"], sides, salt: "s4lt" });
 
   it("runs every side of a task before the next task's, so no arm has a day of its own", () => {
@@ -254,8 +295,11 @@ describe("the order", () => {
 describe("the reading", () => {
   const out = join(root, "read");
   fixTerms(terms(out, "c1", { tasks: ["g/task1", "g/task2", "h/task1"], burned: [] }));
-  const { sides } = sidesOf(["campaign-built", "starter"], 2, "s4lt");
-  const [builtOne = "", builtTwo = "", starterOne = "", starterTwo = ""] = sides;
+  const { sides, key } = readPlanned(out, "c1");
+  const sidesFor = (arm: string) =>
+    sides.filter((side) => key.get(side.replace(/r\d+$/u, "")) === arm).toSorted();
+  const [builtOne = "", builtTwo = ""] = sidesFor("campaign-built");
+  const [starterOne = "", starterTwo = ""] = sidesFor("starter");
   for (const [side, scores] of [
     [builtOne, [10, 6, 0]],
     [builtTwo, [0, 6, 0]],
@@ -312,7 +356,7 @@ describe("the reading", () => {
         burned: [],
       }),
     );
-    const { sides: gainSides, key: gainKey } = sidesOf(["pi:cand", "pi:base"], 2, "s4lt");
+    const { sides: gainSides, key: gainKey } = readPlanned(gainOut, "loss");
     for (const side of gainSides) {
       const arm = gainKey.get(side.replace(/r\d+$/u, ""));
       const score = arm === "pi:base" ? 10 : 2;
@@ -436,269 +480,17 @@ describe("a derived tree", () => {
 describe("a comparison run through the scorer, on stand-ins", () => {
   const COMPARE = new URL("../studies/harness2/compare.ts", import.meta.url).pathname;
   const place = join(root, "whole");
-  const [jb, out, bin] = [join(place, "jb"), join(place, "out"), join(place, "bin")];
-  const TASKS = ["alpha/task1", "beta/task1"];
-  const seen = join(place, "seen.jsonl");
-  for (const task of TASKS) {
-    mkdirSync(join(jb, "dataset", "main", task, "task_folder"), { recursive: true });
-    writeFileSync(join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"), "Report.");
-    writeFileSync(
-      join(jb, "dataset", "main", task, "RUBRICS.json"),
-      json({
-        rubrics: [
-          { rubric: SECRET, weight: 3 },
-          { rubric: SECRET, weight: 2 },
-        ],
-      }),
-    );
-  }
-  mkdirSync(join(jb, "eval"), { recursive: true });
-  mkdirSync(join(jb, ".venv", "bin"), { recursive: true });
+  const bin = join(place, "bin");
   mkdirSync(bin, { recursive: true });
   mkdirSync(join(place, "tmp"), { recursive: true });
-  writeFileSync(join(jb, "eval", "judge.py"), "# stand-in: the venv's python is judge.mjs\n");
-  writeFileSync(
-    join(place, "judge.mjs"),
-    `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-const args = process.argv.slice(2);
-const flag = (name) => args[args.indexOf(name) + 1];
-// The scorer's question before its first rollout, python -m pip --version: this interpreter has one.
-if (args[0] === "-m") process.exit(0);
-// A judge's launch is python -c <driver> <judge.py> <cap> <judge.py's flags>, a wider cut's cap above
-// the default; judgeExtract's has no cap.
-const judging = args[0] === "-c" && /^\\d+$/.test(args[3] ?? "");
-const capped = judging && Number(args[3]) > ${String(MAX_CHARS_PER_FILE)};
-if (args[0] === "-c" && !judging) process.exit(1);
-if (capped) appendFileSync(${JSON.stringify(join(place, "capped.jsonl"))}, JSON.stringify(args) + "\\n");
-appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ judge: flag("--evaluated-model") }) + "\\n");
-const handed = JSON.parse(readFileSync(flag("--rubrics-file"), "utf8")).rubrics;
-const rubrics = handed.map((rubric, index) => ({ index, weight: rubric.weight, result: { passed: true, score: rubric.weight, criteria_passed: 1, criteria_count: 1, overall_reasoning: "stand-in" } }));
-const sum = rubrics.reduce((all, rubric) => all + rubric.result.score, 0);
-writeFileSync(flag("--details-file"), JSON.stringify({ total_score: sum, max_score: sum, passed_count: rubrics.length, total_count: rubrics.length, rubrics }));
-`,
-  );
-  writeFileSync(
-    join(jb, ".venv", "bin", "python"),
-    `#!/bin/sh\nexec '${capturedExecPath}' '${join(place, "judge.mjs")}' "$@"\n`,
-  );
-  writeFileSync(
-    join(place, "claude.mjs"),
-    `import { appendFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-const args = process.argv.slice(2);
-const ws = args[args.indexOf("--add-dir") + 1];
-appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ solve: ws }) + "\\n");
-writeFileSync(join(ws, "output", "report.md"), "# Stand-in report\\n");
-for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), model: "stand-in" }, { type: "assistant", message: { content: [{ type: "text", text: "done" }] } }, { type: "result", subtype: "success", num_turns: 1, total_cost_usd: 0.5 }]) console.log(JSON.stringify(event));
-`,
-  );
-  writeFileSync(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec '${capturedExecPath}' '${join(place, "claude.mjs")}' "$@"\n`,
-  );
-  chmodSync(join(bin, "claude"), 0o755);
-  chmodSync(join(jb, ".venv", "bin", "python"), 0o755);
-  const tree = join(place, "tree");
-  mkdirSync(tree, { recursive: true });
-  writeFileSync(join(tree, "CLAUDE.md"), "# A guide\n");
   const env = {
     ...runtimeProcess.env,
-    PATH: `${bin}:/usr/bin:/bin`,
+    PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`,
     HOME: join(place, "home"),
     TMPDIR: join(place, "tmp"),
   };
   const compare = (...args: string[]) =>
     runSync([capturedExecPath, COMPARE, ...args], { env, timeout: 120_000 });
-  const common = ["--out", out, "--id", "c1", "--jb", jb, "--api-base", "http://127.0.0.1:9/v1"];
-  const planned = compare(
-    "plan",
-    "--out",
-    out,
-    "--id",
-    "c1",
-    "--jb",
-    jb,
-    "--arm",
-    `tree:${tree}`,
-    "--repeats",
-    "2",
-    "--salt",
-    "s4lt",
-    "--predict",
-    "the two sides tie",
-    "--tasks",
-    TASKS.join(","),
-    "--burned",
-    "",
-  );
-  const refused = compare("run", ...common);
-  const before = existsSync(seen);
-  const ran = compare("run", ...common, "--yes");
-  const rows = readFileSync(seen, "utf8")
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => capturedJsonParse(line));
-  const told = compare("read", "--out", out, "--id", "c1");
-
-  it("starts nothing without --yes", () => {
-    expect(planned.exitCode).toBe(0);
-    expect(refused.exitCode).not.toBe(0);
-    expect(decodeOutput(refused.stderr)).toContain("--yes");
-    expect(before).toBe(false);
-  });
-
-  it("solves every side of every task once, every rollout before any judgement", () => {
-    expect(ran.exitCode).toBe(0);
-    const kinds = rows.map((row) => (isRecord(row) && "solve" in row ? "solve" : "judge"));
-    expect(kinds.join(" ")).toBe("solve solve solve solve judge judge judge judge");
-  });
-
-  it("reads the two sides of one arm as an A/A with nothing short", () => {
-    const text = decodeOutput(told.stdout);
-    expect(text).toContain("not graded yet: none");
-    expect(text).toContain("A/A ");
-    expect(text).toContain("tied on 2");
-    expect(text).not.toContain(SECRET);
-  });
-
-  it("judges a deliverable again without a further rollout", () => {
-    const { sides } = sidesOf([`tree:${tree}`], 2, "s4lt");
-    const [one = "", other = ""] = sides;
-    const shared = [
-      "--out",
-      out,
-      "--jb",
-      jb,
-      "--api-base",
-      "http://127.0.0.1:9/v1",
-      "--of",
-      one,
-      "--of",
-      other,
-    ];
-    const judged = compare(
-      "rejudge",
-      ...shared,
-      "--times",
-      "1",
-      "--tasks",
-      "alpha/task1",
-      "--salt",
-      "s4lt",
-      "--yes",
-    );
-    expect(judged.exitCode).toBe(0);
-    const after = readFileSync(seen, "utf8");
-    expect(after.match(/"solve"/gu)).toHaveLength(4);
-    expect(after.match(/"judge"/gu)).toHaveLength(6);
-    const agreed = compare("agree", "--out", out, "--of", one, "--of", other, "--times", "1");
-    expect(decodeOutput(agreed.stdout)).toContain("judged 2 times: 2 rubrics, 0 moved");
-  });
-
-  it("judges under a wider cut only a deliverable judged again, under a name of its own", () => {
-    const SCORE = new URL("../studies/harness2/score.ts", import.meta.url).pathname;
-    const capped = join(place, "capped.jsonl");
-    const seenBefore = readFileSync(seen, "utf8");
-    const official = (cap: string, arm: string) =>
-      runSync(
-        [capturedExecPath, SCORE, "score", "--arm", arm, "--name", "wide", "--tasks", "alpha/task1"].concat([
-          "--out",
-          out,
-          "--jb",
-          jb,
-          "--api-base",
-          "http://127.0.0.1:9/v1",
-          "--cap",
-          cap,
-          "--yes",
-        ]),
-        { env, timeout: 120_000 },
-      );
-    const wrongArm = official("400000", `tree:${tree}`);
-    expect(wrongArm.exitCode).not.toBe(0);
-    expect(decodeOutput(wrongArm.stderr)).toContain("--cap judges only an again: arm");
-    expect(official("200000", "again:any").exitCode).not.toBe(0);
-    expect(readFileSync(seen, "utf8")).toBe(seenBefore);
-    expect(existsSync(capped)).toBe(false);
-    const { sides } = sidesOf([`tree:${tree}`], 2, "s4lt");
-    const [one = "", other = ""] = sides;
-    const shared = [
-      "--out",
-      out,
-      "--jb",
-      jb,
-      "--api-base",
-      "http://127.0.0.1:9/v1",
-      "--of",
-      one,
-      "--of",
-      other,
-    ];
-    const equalCap = compare(
-      "rejudge",
-      ...shared,
-      "--times",
-      "1",
-      "--tasks",
-      "alpha/task1",
-      "--cap",
-      "200000",
-      "--salt",
-      "s4lt",
-      "--yes",
-    );
-    expect(equalCap.exitCode).not.toBe(0);
-    expect(readdirSync(join(out, "dataset", "alpha", "task1", "model_output")).join(" ")).not.toContain(
-      "-c200000-",
-    );
-    const judged = compare(
-      "rejudge",
-      ...shared,
-      "--times",
-      "1",
-      "--tasks",
-      "alpha/task1",
-      "--cap",
-      "400000",
-      "--salt",
-      "s4lt",
-      "--yes",
-    );
-    expect(judged.exitCode).toBe(0);
-    const launches = readFileSync(capped, "utf8")
-      .split("\n")
-      .filter((line) => line !== "")
-      .map((line) => capturedJsonParse(line));
-    expect(launches).toHaveLength(2);
-    for (const argv of launches) {
-      if (!Array.isArray(argv)) throw new Error("a launch is an argv");
-      expect(isString(argv[1]) ? argv[1] : "").toContain("mod.MAX_CHARS_PER_FILE = cap");
-      expect([argv[0], argv[2], argv[3], argv[4]]).toStrictEqual([
-        "-c",
-        join(jb, "eval", "judge.py"),
-        "400000",
-        "--output-dir",
-      ]);
-    }
-    const record = capturedJsonParse(
-      readFileSync(join(out, "judged", `${one}-c400000-j1`, "alpha__task1.json"), "utf8"),
-    );
-    expect(isRecord(record) ? record.cap : null).toBe(400_000);
-    const agreed = compare(
-      "agree",
-      "--out",
-      out,
-      "--of",
-      one,
-      "--of",
-      other,
-      "--times",
-      "1",
-      "--cap",
-      "400000",
-    );
-    expect(decodeOutput(agreed.stdout)).toContain("judged 2 times: 2 rubrics, 0 moved");
-  });
 
   it("plans and dry-runs a sealed native pi confirmation against pi:base", () => {
     const SCORE = new URL("../studies/harness2/score.ts", import.meta.url).pathname;
@@ -762,21 +554,15 @@ for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), mode
     const sealedFirst = capturedJsonParse(readFileSync(join(piOut, "sealed-professions.json"), "utf8"));
     expect(Array.isArray(sealedFirst) ? sealedFirst.length : 0).toBe(3);
 
-    const dryPi = compare(
-      "run",
-      "--out",
-      piOut,
-      "--id",
-      "pi-c1",
-      "--jb",
-      piJb,
-      "--api-base",
-      "http://127.0.0.1:9/v1",
-      "--dry-run",
-    );
+    const dryPi = compare("run", "--out", piOut, "--id", "pi-c1", "--jb", piJb, "--dry-run");
     expect(decodeOutput(dryPi.stderr)).toBe("");
     expect(dryPi.exitCode).toBe(0);
-    expect(decodeOutput(dryPi.stdout)).toContain("on pi-durable, inside the harness itself");
+    const dryPiOut = decodeOutput(dryPi.stdout);
+    expect(dryPiOut).toContain("on pi-durable, inside the harness itself");
+    expect(dryPiOut).toContain("preflight ok [blinded]");
+    expect(dryPiOut).not.toContain(BARE_HARNESS_DIGEST);
+    expect(dryPiOut).not.toContain("installed programs");
+    expect(dryPiOut).not.toContain(candTree);
 
     const secondPlan = compare(
       "plan",
@@ -822,8 +608,6 @@ for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), mode
         piOut,
         "--jb",
         piJb,
-        "--api-base",
-        "http://127.0.0.1:9/v1",
         "--dry-run",
       ],
       { env, timeout: 120_000 },
@@ -834,5 +618,267 @@ for (const event of [{ type: "system", subtype: "init", cwd: process.cwd(), mode
     const origDigest = isRecord(origExport) && isString(origExport.harness) ? origExport.harness : "";
     expect(origDigest).not.toBe("");
     expect(decodeOutput(derivedDry.stdout)).not.toContain(origDigest);
+
+    writeFileSync(join(candTree, "harness", "agent", "BUILT_AGENTS.md"), "# tampered\n");
+    const tamperedRun = compare("run", "--out", piOut, "--id", "pi-c1", "--jb", piJb, "--dry-run");
+    expect(tamperedRun.exitCode).not.toBe(0);
+    const tamperedErr = decodeOutput(tamperedRun.stderr);
+    expect(tamperedErr).toContain("exportDigest mismatch");
+    expect(tamperedErr).not.toContain(candTree);
+    expect(tamperedErr).not.toContain("/cand");
   }, 120_000);
+
+  it("enforces terms.sha256 tamper checks, hides shell lines while blinded, gates --unblind on completion, and withholds blind sides from agreeLines", () => {
+    const blindOut = join(root, "blind-wall");
+    const tasks = ["p1/task1", "p1/task2", "p2/task1", "p2/task2", "p3/task1", "p3/task2"];
+    fixTerms({
+      out: blindOut,
+      id: "conf1",
+      arms: ["pi:base", "pi:cand"],
+      repeats: 2,
+      salt: "blind-salt",
+      prediction: "cand beats base",
+      tasks,
+      burned: [],
+      baseline: "pi:base",
+      minGain: 2,
+      confirm: true,
+    });
+    const termsPath = join(blindOut, "comparisons", "conf1", "terms.json");
+    const parsed = capturedJsonParse(readFileSync(termsPath, "utf8"));
+    const sides = isRecord(parsed) && Array.isArray(parsed.sides) ? parsed.sides.filter(isString) : [];
+    expect(sides).toHaveLength(4);
+    expect(() => readLines(blindOut, "conf1", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
+    const firstSide = sides[0] ?? "";
+    const secondSide = sides[2] ?? "";
+    expect(() => agreeLines(blindOut, [firstSide, secondSide], 1)).toThrow(
+      /withheld while confirmation conf1/u,
+    );
+    expect(() => agreeLines(blindOut, [`${firstSide}-c300000-j1`, secondSide], 1)).toThrow(
+      /withheld while confirmation conf1/u,
+    );
+    for (const side of sides) {
+      for (const task of tasks) {
+        if (side === secondSide && task === tasks[0]) {
+          mkdirSync(join(blindOut, "judged", side), { recursive: true });
+          writeFileSync(
+            join(blindOut, "judged", side, `${task.replace("/", "__")}.json`),
+            json({
+              arm: side,
+              task,
+              label: `${side}__${task.replace("/", "__")}`,
+              delivered: false,
+              terminalOutcome: "no-answer",
+              peeked: [],
+              points: 0,
+              total: 10,
+            }),
+          );
+          continue;
+        }
+        grade(blindOut, side, task, [[10, side === firstSide ? 10 : 5]]);
+      }
+    }
+    const blindLines = readLines(blindOut, "conf1", { unblind: false }).join("\n");
+    expect(blindLines).toContain("not graded yet: none");
+    expect(blindLines).not.toContain("shell commands and the harness's programs");
+    const unblinded = readLines(blindOut, "conf1", { unblind: true }).join("\n");
+    expect(unblinded).toContain("pi:cand");
+    expect(existsSync(join(blindOut, "comparisons", "conf1", "unblinded.json"))).toBe(true);
+    const originalTerms = readFileSync(termsPath, "utf8");
+    writeFileSync(termsPath, `${originalTerms} `);
+    expect(() => readLines(blindOut, "conf1", { unblind: false })).toThrow(/terms\.sha256 mismatch/u);
+  });
+
+  it("rejects duplicate task IDs, isolates cross-comparison opaque sides, and randomizes side order (H1, H3)", () => {
+    const hOut = join(root, "hostile-h1-h3");
+    expect(() => tasksOf("p1/task1,p1/task2,p1/task1", [])).toThrow(/duplicate task id/u);
+    expect(() =>
+      fixTerms({
+        out: hOut,
+        id: "dup-conf",
+        arms: ["pi:cand", "pi:base"],
+        repeats: 2,
+        salt: "same-salt",
+        prediction: "cannot pad with duplicates",
+        tasks: Array.from({ length: 6 }, () => "p1/task1"),
+        burned: [],
+        baseline: "pi:base",
+        minGain: 2,
+        confirm: true,
+      }),
+    ).toThrow(/duplicate task id/u);
+    expect(existsSync(join(hOut, "sealed-professions.json"))).toBe(false);
+
+    fixTerms(terms(hOut, "iso-1", { arms: ["pi:cand", "pi:base"], salt: "shared-salt", burned: [] }));
+    fixTerms(terms(hOut, "iso-2", { arms: ["pi:cand", "pi:base"], salt: "shared-salt", burned: [] }));
+    const firstIso = readPlanned(hOut, "iso-1");
+    const secondIso = readPlanned(hOut, "iso-2");
+    for (const side of firstIso.sides) expect(secondIso.sides).not.toContain(side);
+    for (const arm of ["pi:cand", "pi:base"]) {
+      const legacyTag = `x${sha256(`shared-salt\n${arm}`).slice(0, 6)}`;
+      expect(firstIso.sides.some((side) => side.startsWith(legacyTag))).toBe(false);
+    }
+    const firstArms = new Set<string>();
+    for (let i = 0; i < 24; i += 1) {
+      const { sides, key } = sidesOf(["pi:cand", "pi:base"], 1);
+      firstArms.add(key.get((sides[0] ?? "").replace(/r\d+$/u, "")) ?? "");
+    }
+    expect(firstArms.size).toBe(2);
+  });
+
+  it("requires valid final judged records before unblinding and ignores unexpected tasks outside terms.tasks (H1, H2)", () => {
+    const h2Out = join(root, "hostile-h2");
+    const sixTasks = ["p1/task1", "p1/task2", "p2/task1", "p2/task2", "p3/task1", "p3/task2"];
+    fixTerms({
+      out: h2Out,
+      id: "conf-h2",
+      arms: ["pi:cand", "pi:base"],
+      repeats: 2,
+      salt: "h2-salt",
+      prediction: "final record required",
+      tasks: sixTasks,
+      burned: [],
+      baseline: "pi:base",
+      minGain: 2,
+      confirm: true,
+    });
+    const { sides: h2Sides, key: h2Key } = readPlanned(h2Out, "conf-h2");
+    for (const side of h2Sides) {
+      for (const task of sixTasks) gradeDetailsOnly(h2Out, side, task, [[10, 8]]);
+      grade(h2Out, side, "extra/task1", [
+        [100, h2Key.get(side.replace(/r\d+$/u, "")) === "pi:cand" ? 100 : 0],
+      ]);
+    }
+    expect(() => readLines(h2Out, "conf-h2", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
+    expect(existsSync(join(h2Out, "comparisons", "conf-h2", "unblinded.json"))).toBe(false);
+    expect(readLines(h2Out, "conf-h2", { unblind: false }).join("\n")).not.toContain("extra/task1");
+
+    for (const side of h2Sides) {
+      for (const task of sixTasks) {
+        grade(h2Out, side, task, [[10, h2Key.get(side.replace(/r\d+$/u, "")) === "pi:cand" ? 9 : 4]]);
+      }
+    }
+    const targetSide = h2Sides[0] ?? "";
+    const targetTask = sixTasks[0] ?? "p1/task1";
+    const record = join(h2Out, "judged", targetSide, `${targetTask.replace("/", "__")}.json`);
+    const undelivered = {
+      arm: targetSide,
+      task: targetTask,
+      label: `${targetSide}__${targetTask.replace("/", "__")}`,
+      delivered: false,
+      points: 0,
+      total: 10,
+      cut: [],
+      peeked: [],
+    };
+    for (const result of [undelivered, { ...undelivered, terminalOutcome: "retrying" }]) {
+      writeFileSync(record, json(result));
+      expect(() => readLines(h2Out, "conf-h2", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
+      expect(existsSync(join(h2Out, "comparisons", "conf-h2", "unblinded.json"))).toBe(false);
+    }
+    writeFileSync(record, json({ ...undelivered, terminalOutcome: "no-answer" }));
+    const unblinded = readLines(h2Out, "conf-h2", { unblind: true }).join("\n");
+    expect(unblinded).toContain("not graded yet: none");
+    expect(unblinded).not.toContain("extra/task1");
+    expect(existsSync(join(h2Out, "comparisons", "conf-h2", "unblinded.json"))).toBe(true);
+  });
+
+  it("refuses concurrent double-sealing of the same professions atomically (H4)", async () => {
+    const h4Out = join(root, "hostile-h4");
+    const h4Jb = join(root, "hostile-h4-jb");
+    const sixTasks = ["p1/task1", "p1/task2", "p2/task1", "p2/task2", "p3/task1", "p3/task2"];
+    for (const prof of ["p1", "p2", "p3"]) {
+      for (const t of ["task1", "task2"]) {
+        mkdirSync(join(h4Jb, "dataset", "main", prof, t), { recursive: true });
+        writeFileSync(join(h4Jb, "dataset", "main", prof, t, "RUBRICS.json"), json({ rubrics: [] }));
+      }
+    }
+    const planArgs = (id: string) => [
+      capturedExecPath,
+      COMPARE,
+      "plan",
+      "--out",
+      h4Out,
+      "--id",
+      id,
+      "--jb",
+      h4Jb,
+      "--arm",
+      "pi:cand",
+      "--confirm",
+      "--tasks",
+      sixTasks.join(","),
+      "--min-gain",
+      "2",
+      "--salt",
+      `salt-${id}`,
+      "--predict",
+      "race",
+      "--burned",
+      "",
+    ];
+    const [p1, p2] = [
+      capturedSpawn(planArgs("race-a"), { env, stdout: "pipe", stderr: "pipe" }),
+      capturedSpawn(planArgs("race-b"), { env, stdout: "pipe", stderr: "pipe" }),
+    ];
+    const [r1, r2] = await Promise.all([
+      p1.exited.then(async (code) => ({ code, stderr: await new Response(p1.stderr).text() })),
+      p2.exited.then(async (code) => ({ code, stderr: await new Response(p2.stderr).text() })),
+    ]);
+    const results = [r1, r2];
+    expect(results.filter((r) => r.code === 0)).toHaveLength(1);
+    const loser = results.find((r) => r.code !== 0);
+    expect(loser?.stderr).toContain("already sealed in a prior confirmation");
+
+    const qOut = join(root, "qual-hardening");
+    const qTerms = fixTerms({
+      out: qOut,
+      id: "q1",
+      arms: ["pi:base", "pi:cand"],
+      repeats: 2,
+      salt: "q-salt",
+      prediction: "cand beats base",
+      tasks: sixTasks,
+      burned: [],
+      baseline: "pi:base",
+      minGain: 2,
+      confirm: true,
+    });
+    expect(qTerms[0]).toContain("confirmation sealed");
+    const rawQTerms = capturedJsonParse(readFileSync(join(qOut, "comparisons", "q1", "terms.json"), "utf8"));
+    const qSides =
+      isRecord(rawQTerms) && Array.isArray(rawQTerms.sides) ? rawQTerms.sides.filter(isString) : [];
+    const writeRec = (side: string, task: string, extra: Record<string, JsonValue> = {}) => {
+      mkdirSync(join(qOut, "judged", side), { recursive: true });
+      writeFileSync(
+        join(qOut, "judged", side, `${task.replace("/", "__")}.json`),
+        json({
+          arm: side,
+          task,
+          label: `${side}__${task.replace("/", "__")}`,
+          delivered: true,
+          peeked: [],
+          points: 8,
+          total: 10,
+          judgeHash: "j".repeat(64),
+          ...extra,
+        }),
+      );
+    };
+    for (const s of qSides) for (const t of sixTasks) writeRec(s, t);
+    const [s0 = "", s1 = ""] = qSides;
+    const t0 = sixTasks[0] ?? "p1/task1";
+    writeRec(s0, t0, { delivered: false, terminalOutcome: "no-answer", points: 5 });
+    expect(() => readLines(qOut, "q1", { unblind: true })).toThrow(/cannot --unblind confirmation/u);
+    writeRec(s0, t0, { judgeHash: "k".repeat(64) });
+    expect(() => readLines(qOut, "q1", { unblind: true })).toThrow(/mismatched judge instruments/u);
+    writeRec(s0, t0, { total: 20 });
+    expect(() => readLines(qOut, "q1", { unblind: true })).toThrow();
+    expect(existsSync(join(qOut, "comparisons", "q1", "unblinded.json"))).toBe(false);
+    writeRec(s1, t0, { total: 10 });
+    writeRec(s0, t0, { total: 10 });
+    expect(readLines(qOut, "q1", { unblind: true }).join("\n")).toContain("pi:cand");
+    expect(existsSync(join(qOut, "comparisons", "q1", "unblinded.json"))).toBe(true);
+  });
 });

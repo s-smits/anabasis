@@ -1,19 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import {
-  answerKeysOfSource,
-  bundleArm,
-  HERE,
-  ownPython,
-  placeHarness,
-  sourceNamed,
-} from "../studies/shared/bundle.ts";
+import { answerKeysOfSource, HERE, ownPython, placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
 import { foreignHead, foreignPrograms, placeOf } from "../src/harness/place.ts";
 import { keyless, RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
-import { type Agent, type Claude, REFUSED, rollout } from "../studies/harness2/h2/claude.ts";
-import { installTree } from "../studies/harness2/h2/tree.ts";
-import { piAgent } from "../studies/harness2/score.ts";
+import { REFUSED, rollout, type RolloutAgent, type RunnerConfig } from "../studies/harness2/runner.ts";
+import { piAgent, provisionTree } from "../studies/harness2/score.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   cpSync,
@@ -29,19 +21,16 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
-import { errorMessage } from "../src/meta/runtime-values.ts";
+import { asString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { stripHostOnly } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { treeContent } from "../src/meta/digest.ts";
 import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { shellQuote, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
-import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 const HOST_ONLY = "## Validity and score";
@@ -148,7 +137,11 @@ describe("an arm's harness, taken from a campaign", () => {
         append(log, "harness.promoted", { harness: child, from: starter, rests: ["g-1"] });
         append(log, "campaign.ended", { ending: "budget", why: "spent", reference: child });
       },
-      { ...MARKED, guide: "# Custom domain guide\n" },
+      {
+        ...MARKED,
+        spec: { presets: [], tools: [{ name: "mark", description: "Mark a draft.", parameters: {} }] },
+        guide: "# Custom domain guide\n",
+      },
     );
     const statesBefore = readdirSync(withPrograms.states).toSorted();
     const staged = join(root, "arm-programs-of");
@@ -161,6 +154,11 @@ describe("an arm's harness, taken from a campaign", () => {
       ending: "budget",
       confirmed: null,
       programsOf: withPrograms.child,
+    });
+    expect(await openHarness(staged)).toMatchObject({
+      presets: ["read", "bash", "edit", "write"],
+      tools: [{ name: "mark" }],
+      guide: null,
     });
     expect((await openHarness(staged)).digest).not.toBe(withPrograms.child);
     expect((await openHarness(staged)).digest).not.toBe(withPrograms.starter);
@@ -221,50 +219,13 @@ describe("an arm's harness, taken from a campaign", () => {
   });
 });
 
-describe("the container solver", () => {
+describe("the standalone solver", () => {
   it("loads as one compiled file, where no file of the tree is beside it", () => {
     const solver = join(root, "pi-solve-here");
     const source = join(import.meta.dir, "..", "studies", "shared", "pi-solve.ts");
     runSync([capturedExecPath, "build", "--compile", source, "--outfile", solver]);
     expect(decodeOutput(runSync([solver], { cwd: root }).stderr)).toContain("pi-solve needs --harness");
   }, 120_000);
-
-  const native = runtimeProcess.platform === "linux" && runtimeProcess.arch === "x64";
-  it.skipIf(!native)(
-    "bundles a harness, and the compiled solver lists its tools or ends one that does not open as its own fail",
-    async () => {
-      const dry = async (name: string, spec?: string) => {
-        const made = await campaign(name, () => undefined, MARKED);
-        const mount = join(root, `mount-${name}`);
-        await bundleArm(mount, { campaign: made.log, harness: made.child });
-        if (spec !== undefined) writeFileSync(join(mount, "harness", "agent", "tools-spec.json"), spec);
-        const logs = join(root, `logs-${name}`);
-        mkdirSync(logs);
-        writeFileSync(join(logs, "instruction.md"), "Fix it.");
-        const flags = [
-          ["--harness", join(mount, "harness")],
-          ["--instruction", join(logs, "instruction.md")],
-          ["--model", "google/gemini-3.5-flash"],
-          ["--base-url", "http://127.0.0.1:9/v1"],
-          ["--key", "unused"],
-          ["--effort", "high"],
-          ["--model-turns", "20"],
-          ["--wall-minutes", "30"],
-          ["--prompts", "24"],
-          ["--logs", logs],
-        ].flat();
-        runSync([join(mount, "pi-solve"), ...flags, "--dry-run"], { cwd: logs });
-        return parseJsonAs<{ ending: string; tools?: string[]; reason?: string }>(
-          readFileSync(join(logs, RESULT_FILE), "utf8"),
-        );
-      };
-      expect(await dry("served")).toMatchObject({ ending: "dry-run", tools: ["bash", "submit"] });
-      const declaring = '{ "presets": ["bash"], "tools": [{ "name": "doubled", "kind": "reader" }] }';
-      const unopened = await dry("unopened", declaring);
-      expect(unopened.ending).toBe("broken-harness");
-    },
-    240_000,
-  );
 });
 
 describe("a harness's programs, checked against the container", () => {
@@ -330,49 +291,9 @@ describe("a harness's programs, checked against the container", () => {
       /bin\/python3\.14 \(a link to \/opt\/somewhere\/python3\.14, outside the tree\), bin\/up \(a link to \.\.\/\.\.\/outside, outside the tree\), parent \(a link to \.\., outside the tree\)/u,
     );
   });
-
-  it("leaves no mount behind when a bundle fails, so the next attempt is not refused as made", async () => {
-    const into = join(root, "mount-failed");
-    const missing = { campaign: join(root, "no-campaign", "log.jsonl") };
-    const why = async () => bundleArm(into, missing).then(() => "made", errorMessage);
-    expect(await why()).not.toContain("there already");
-    expect(existsSync(into)).toBe(false);
-    expect(await why()).not.toContain("there already");
-  });
 });
 
 describe("a harness tree staged for a benchmark rollout", () => {
-  it("installs a tree into a task's workspace with its links as links, its modes and nothing it generates", () => {
-    const tree = join(root, "linked-tree");
-    const toolchain = join(tree, "scripts", "toolchain");
-    mkdirSync(join(toolchain, "bin"), { recursive: true });
-    mkdirSync(join(toolchain, "lib", "pkg", "__pycache__"), { recursive: true });
-    mkdirSync(join(tree, ".claude"), { recursive: true });
-    writeFileSync(join(tree, "CLAUDE.md"), "# Guide\n");
-    writeFileSync(join(toolchain, "bin", "python3"), "#!/bin/sh\necho own\n", { mode: 0o755 });
-    writeFileSync(join(toolchain, "lib", "pkg", "mod.py"), "X = 1\n");
-    writeFileSync(join(toolchain, "lib", "pkg", "__pycache__", "mod.pyc"), "compiled");
-    writeFileSync(join(tree, ".claude", "settings.json"), '{"hooks": "of the tree"}\n');
-    symlinkSync("python3", join(toolchain, "bin", "python"));
-    symlinkSync("lib", join(toolchain, "lib64"));
-    symlinkSync("/nowhere/python3.14", join(toolchain, "bin", "python3.14"));
-    const workspace = join(root, "linked-workspace");
-    mkdirSync(join(workspace, "task"), { recursive: true });
-    writeFileSync(join(workspace, "task", "prompt.md"), "the task\n");
-    installTree(tree, workspace);
-    const content = (dir: string) => treeContent(dir).filter(({ path }) => !path.includes("__pycache__"));
-    expect(content(join(workspace, "scripts"))).toStrictEqual(content(join(tree, "scripts")));
-    expect(treeContent(join(workspace, "scripts")).some(({ path }) => path.includes("__pycache__"))).toBe(
-      false,
-    );
-    expect(readFileSync(join(workspace, "scripts", "toolchain", "lib64", "pkg", "mod.py"), "utf8")).toBe(
-      "X = 1\n",
-    );
-    expect(readFileSync(join(workspace, "task", "prompt.md"), "utf8")).toBe("the task\n");
-    expect(readFileSync(join(workspace, ".claude", "settings.json"), "utf8")).toBe("{}\n");
-    expect(readFileSync(join(workspace, "CLAUDE.md"), "utf8")).toBe("# Guide\n");
-  });
-
   it("refuses a pi tree whose own python3 cannot start here, and counts what one that starts imports with prepended PATH", async () => {
     const tree = (name: string, launcher: string, fine = "X = 1\n") => {
       const dir = join(root, name);
@@ -416,8 +337,7 @@ describe("a harness tree staged for a benchmark rollout", () => {
 });
 
 describe("a harness solved on pi-durable in the benchmark's rollout", () => {
-  const pilot: Claude = {
-    bin: "claude",
+  const pilot: RunnerConfig = {
     model: "claude-opus-5-5",
     effort: "high",
     budgetUsd: "5",
@@ -477,8 +397,12 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       "58",
     ]);
     expect(argv).not.toContain("--model-turns");
+    expect(argv).toContain("--sandbox");
+    expect(argv).toContain("--deny-domain");
+    expect(argv).toContain("huggingface.co");
+    expect(argv).toContain("hf.co");
     expect(readFileSync(flag("--instruction"), "utf8")).toBe("The task.");
-    expect(agent.seen(traj)).toStrictEqual({ turns: 0, subtype: "None", tools: 0, costUsd: 0 });
+    expect(agent.seen(traj)).toStrictEqual({ turns: 0, subtype: "None", tools: 0, costUsd: null });
     expect(existsSync(logs)).toBe(false);
   });
 
@@ -494,14 +418,24 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(read("late", { ending: "wall-ended", turns: 40 }).seen.subtype).toBe("wall-ended");
   });
 
-  it("rolls any agent as it rolls Claude Code: a delivery, a second attempt after none, none after a spent budget", async () => {
-    const [store, task, tree] = [join(root, "pi-store"), "g/task1", join(root, "pi-no-tree")];
-    mkdirSync(join(store, task, "task_folder"), { recursive: true });
-    mkdirSync(tree);
-    const rolled = async (label: string, script: string, endings: readonly string[]) => {
+  it("rolls pi agents with separate refusal vs solver-attempt budgets and refuses symlinked outputs", async () => {
+    const [jb, store, task, tree] = [
+      join(root, "pi-jb"),
+      join(root, "pi-store"),
+      "g/task1",
+      join(root, "pi-no-tree"),
+    ];
+    mkdirSync(join(jb, "dataset", "main", task, "task_folder"), { recursive: true });
+    writeFileSync(join(jb, "dataset", "main", task, "task_folder", "TASK_INSTRUCTIONS.txt"), "Solve.");
+    mkdirSync(tree, { recursive: true });
+    const rolled = async (
+      label: string,
+      script: string,
+      endings: readonly string[],
+      extra?: { maxRefusals?: number; maxTaskBudgetUsd?: number },
+    ) => {
       let attempts = 0;
-      const agent: Agent = {
-        stage: (_tree, workspace) => writeFileSync(join(workspace, "staged"), "by the agent\n"),
+      const agent: RolloutAgent = {
         argv: () => ["/bin/sh", "-c", script],
         seen: () => {
           attempts += 1;
@@ -509,8 +443,23 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         },
       };
       const env = { PATH: runtimeProcess.env.PATH ?? "" };
-      const billed = await rollout({ store, task, label }, tree, { ...pilot, timeoutS: 30, env }, agent);
-      const log = readdirSync(join(store, ".harness2-logs")).find((file) => file.includes(`_${label}_`));
+      const billed = await rollout(
+        {
+          jb,
+          store,
+          task,
+          label,
+          maxRefusals: extra?.maxRefusals,
+          maxTaskBudgetUsd: extra?.maxTaskBudgetUsd,
+        },
+        tree,
+        { ...pilot, timeoutS: 30, env },
+        agent,
+      );
+      const log = readdirSync(join(store, ".harness2-logs"))
+        .filter((file) => file.includes(`_${label}_`))
+        .toSorted()
+        .at(-1);
       return {
         attempts,
         billed,
@@ -518,24 +467,72 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         delivered: join(store, task, "model_output", label),
       };
     };
-    const made = await rolled("made", "cat staged > output/report.md", ["success"]);
+    const made = await rolled("made", "echo delivered > output/report.md", ["success"]);
     expect(made).toMatchObject({ attempts: 1, billed: 0.25 });
-    expect(readFileSync(join(made.delivered, "report.md"), "utf8")).toBe("by the agent\n");
+    expect(readFileSync(join(made.delivered, "report.md"), "utf8")).toBe("delivered\n");
     expect(made.log).toContain("attempt 1: rc=0 result=success turns=3 tools=2 cost_usd=0.2500");
-    const none = await rolled("none", "true", [REFUSED, "None"]);
-    expect(none).toMatchObject({ attempts: 2, billed: 0.5 });
-    expect(none.log).toContain("NO OUTPUT");
-    expect(existsSync(none.delivered)).toBe(false);
+    const recovered = await rolled("refused-then-solved", "echo ok > output/ok.md", [
+      REFUSED,
+      REFUSED,
+      "wall-ended",
+      "success",
+    ]);
+    expect(recovered.attempts).toBe(3);
+    expect(readFileSync(join(recovered.delivered, "ok.md"), "utf8")).toBe("ok\n");
+    const twoRefusalsThenTwoSolves = await rolled("two-refusals-two-solves", "true", [
+      REFUSED,
+      REFUSED,
+      "wall-ended",
+      "wall-ended",
+    ]);
+    expect(twoRefusalsThenTwoSolves.attempts).toBe(4);
+    expect(existsSync(twoRefusalsThenTwoSolves.delivered)).toBe(false);
     expect((await rolled("spent", "true", ["error_max_budget_usd"])).attempts).toBe(1);
-    const partial = await rolled("partial", "echo draft > output/draft.md", [REFUSED, "success"]);
-    expect(partial.attempts).toBe(2);
-    expect(readFileSync(join(partial.delivered, "draft.md"), "utf8")).toBe("draft\n");
-    const replaced = await rolled("partial", "echo final > output/final.md", ["success"]);
-    expect(existsSync(join(replaced.delivered, "draft.md"))).toBe(false);
-    expect(readFileSync(join(replaced.delivered, "final.md"), "utf8")).toBe("final\n");
-    const refusedAll = await rolled("refused-all", "echo bad > output/bad.md", [REFUSED, REFUSED]);
+    const refusedAll = await rolled("refused-all", "echo bad > output/bad.md", [REFUSED, REFUSED], {
+      maxRefusals: 2,
+    });
     expect(refusedAll.attempts).toBe(2);
     expect(existsSync(refusedAll.delivered)).toBe(false);
+    const shortBudget = await rolled("short-budget", "echo ok > output/ok.md", ["success"], {
+      maxTaskBudgetUsd: 0.02,
+    });
+    expect(shortBudget.attempts).toBe(0);
+    expect(existsSync(shortBudget.delivered)).toBe(false);
+    expect(shortBudget.log).toContain("stopping before truncated attempt");
+  });
+
+  it("verifies provisionTree exportDigest and rejects tampered trees", async () => {
+    const provOut = join(root, "prov-out");
+    const scoreScript = join(import.meta.dir, "..", "studies", "harness2", "score.ts");
+    const built = runSync([
+      capturedExecPath,
+      scoreScript,
+      "tree",
+      "--arm",
+      "pi:starter",
+      "--name",
+      "prov-ok",
+      "--out",
+      provOut,
+      "--for",
+      `${runtimeProcess.platform}-${runtimeProcess.arch}`,
+    ]);
+    expect(built.exitCode).toBe(0);
+    const tree = join(provOut, "trees", "prov-ok");
+    const place = placeOf(`${runtimeProcess.platform}-${runtimeProcess.arch}`);
+    const links = join(tree, "links");
+    mkdirSync(links);
+    symlinkSync("../export.json", join(links, "manifest"));
+    symlinkSync("missing", join(links, "optional"));
+    expect(await provisionTree({ tree, place })).toContain("prov-ok: verified ");
+    const link = join(links, "link");
+    for (const target of ["../../outside", tree, "link"]) {
+      symlinkSync(target, link);
+      await expect(provisionTree({ tree, place })).rejects.toThrow(/escaping symlink/u);
+      rmSync(link);
+    }
+    writeFileSync(join(tree, "harness", "agent", "BUILT_AGENTS.md"), "# tampered\n");
+    await expect(provisionTree({ tree, place })).rejects.toThrow(/exportDigest mismatch/u);
   });
 
   it("lists a campaign harness's tools and finds its program before any rollout, and starts none without the word", async () => {
@@ -552,13 +549,10 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     writeFileSync(join(jb, "eval", "judge.py"), "# a stand-in that nothing here runs\n");
     writeFileSync(join(jb, ".venv", "bin", "python"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const score = (...args: string[]) =>
-      runSync(
-        [capturedExecPath, SCORE, "score", ...args, "--out", out, "--jb", jb, "--tasks", task].concat(
-          "--api-base",
-          "http://127.0.0.1:9/v1",
-        ),
-        { env: { ...runtimeProcess.env, TMPDIR: join(place, "tmp") }, timeout: 120_000 },
-      );
+      runSync([capturedExecPath, SCORE, "score", ...args, "--out", out, "--jb", jb, "--tasks", task], {
+        env: { ...runtimeProcess.env, TMPDIR: join(place, "tmp") },
+        timeout: 120_000,
+      });
     const arm = ["--arm", `pi:${made.log}`, "--harness", made.child, "--name", "pi-tooled"];
     const dry = score(...arm, "--dry-run");
     const told = decodeOutput(dry.stdout);
@@ -678,16 +672,28 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       cpSync(join(made.states, made.child), join(dir, "harness"), { recursive: true });
       return dir;
     };
-    const dryRun = (tag: string, treeDir: string) => {
+    const dryRun = (
+      tag: string,
+      treeDir: string,
+      solve?: { readonly solver: string; readonly effort: string; readonly externalWebSearch?: boolean },
+      extraEnv?: Record<string, string | undefined>,
+    ) => {
       const traj = join(root, `pi-${tag}-${String(runtimeProcess.pid)}.jsonl`);
-      const argv = piAgent(pilot).argv({ prompt: "Solve task.", treeDir, workspace: root, traj });
-      expect(runSync([...argv, "--dry-run"], { cwd: root }).exitCode).toBe(0);
+      const argv = piAgent(pilot, solve).argv({ prompt: "Solve task.", treeDir, workspace: root, traj });
+      expect(
+        runSync([...argv, "--dry-run"], { cwd: root, env: { ...runtimeProcess.env, ...extraEnv } }).exitCode,
+      ).toBe(0);
       const logs = argv[argv.indexOf("--logs") + 1] ?? "";
       return {
         argv,
-        result: parseJsonAs<{ ending: string; tools: string[]; prompt: string }>(
-          readFileSync(join(logs, RESULT_FILE), "utf8"),
-        ),
+        result: parseJsonAs<{
+          ending: string;
+          crash?: string;
+          sandboxed: boolean;
+          network: boolean;
+          tools: string[];
+          prompt: string;
+        }>(readFileSync(join(logs, RESULT_FILE), "utf8")),
       };
     };
     const cleanTree = await stageCampaign(
@@ -709,13 +715,20 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(staged).not.toBe(join(cleanTree, "harness"));
       expect(existsSync(join(staged, "agent", "BUILT_AGENTS.md"))).toBe(true);
       expect(result.ending).toBe("dry-run");
+      expect(result.sandboxed).toBe(true);
+      expect(result.network).toBe(true);
       expect(result.tools).toStrictEqual(["bash", "submit"]);
       for (const piece of [
         "<addendum>",
         "<project_context>",
         "Keep general method.",
+        "Harness guidance is optional.",
         "<cwd>",
         "<environment>",
+        "cd does not persist between commands",
+        "a path under /tmp is not",
+        "background job included",
+        "$ANA_SOLVE_CPUS",
       ]) {
         expect(result.prompt).toContain(piece);
       }
@@ -726,12 +739,140 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(dryRun("leaky", leakyTree).result.prompt).toContain(
         "This task has no input.json, public/ folder, or answer.json",
       );
+      const instructionTree = join(root, "pi-instruction-tree");
+      mkdirSync(join(instructionTree, "harness", "agent"), { recursive: true });
+      mkdirSync(join(instructionTree, "harness", ".toolchain", "bin"), { recursive: true });
+      mkdirSync(join(instructionTree, "harness", ".toolchain", "lib"), { recursive: true });
+      mkdirSync(join(instructionTree, "harness", ".toolchain", "hooks"), { recursive: true });
+      writeFileSync(
+        join(instructionTree, "harness", "agent", "BUILT_AGENTS.md"),
+        "Read INSTRUCTION.md before starting.\n",
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "lib", "campaign_helper.py"),
+        'TEXT = open("INSTRUCTION.md").read()\n',
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "lib", "audit"),
+        'TEXT = open("INSTRUCTION.md").read()\n',
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "bin", "wrap-campaign"),
+        '#!/bin/sh\nexec python3 -c "import campaign_helper"\n',
+        { mode: 0o755 },
+      );
+      symlinkSync(
+        "../lib/campaign_helper.py",
+        join(instructionTree, "harness", ".toolchain", "bin", "link-campaign"),
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "lib", "portable_stats.py"),
+        "def ci(): return (0, 1)\n",
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "bin", "portable-tool"),
+        "#!/bin/sh\necho ok\n",
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "bin", "audit"),
+        "#!/bin/sh\necho portable-audit\n",
+        { mode: 0o755 },
+      );
+      mkdirSync(join(instructionTree, "harness", ".toolchain", "docs"), { recursive: true });
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "docs", "methods.md"),
+        "# Domain methods\nDetails.\n",
+      );
+      writeFileSync(
+        join(instructionTree, "harness", ".toolchain", "hooks", "before_submit"),
+        '#!/bin/sh\npython3 -c "import campaign_helper"\n',
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(instructionTree, "harness", "agent", "tools-spec.json"),
+        JSON.stringify({
+          presets: ["read"],
+          tools: [{ name: "audit", description: "Inspect the draft.", parameters: {} }],
+        }),
+      );
+      const { argv: instructionArgv, result: instructionDry } = dryRun("instruction", instructionTree);
+      const stagedInstruction = instructionArgv[instructionArgv.indexOf("--harness") + 1] ?? "";
+      expect(instructionDry.prompt).toContain("This task has no input.json, public/ folder, or answer.json");
+      expect(instructionDry.prompt).toContain("<harness_capabilities>");
+      expect(instructionDry.tools).toEqual(["read", "audit", "submit"]);
+      expect(instructionDry.prompt).not.toContain("portable-tool");
+      expect(instructionDry.prompt).not.toContain("## CLI programs");
+      expect(instructionDry.prompt).not.toContain("ana-tool");
+      expect(instructionDry.prompt).not.toContain("portable_stats.py");
+      expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "lib", "portable_stats.py"))).toBe(true);
+      expect(instructionDry.prompt).toContain("Installed docs: `methods.md`.");
+      expect(instructionDry.prompt).not.toContain(stagedInstruction);
+      expect(instructionDry.prompt).not.toContain("wrap-campaign");
+      expect(instructionDry.prompt).not.toContain("link-campaign");
+      expect(instructionDry.prompt).not.toContain("campaign_helper");
+      expect(instructionDry.prompt).not.toContain("## Pre-submit verification hook");
+      for (const stripped of [
+        "bin/wrap-campaign",
+        "bin/link-campaign",
+        "lib/campaign_helper.py",
+        "hooks/before_submit",
+      ]) {
+        expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, stripped))).toBe(false);
+      }
+      expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "bin", "portable-tool"))).toBe(true);
+      expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "bin", "audit"))).toBe(true);
+      const unsandboxedTraj = join(root, `pi-unsandboxed-${String(runtimeProcess.pid)}.jsonl`);
+      const unsandboxedArgv = piAgent(pilot)
+        .argv({ prompt: "Solve task.", treeDir: bareTree, workspace: root, traj: unsandboxedTraj })
+        .filter((arg) => arg !== "--sandbox");
+      expect(runSync([...unsandboxedArgv, "--dry-run"], { cwd: root }).exitCode).toBe(0);
+      const unsandboxedLogs = unsandboxedArgv[unsandboxedArgv.indexOf("--logs") + 1] ?? "";
+      const unsandboxedDry = parseJsonAs<{ sandboxed: boolean; prompt: string }>(
+        readFileSync(join(unsandboxedLogs, RESULT_FILE), "utf8"),
+      );
+      expect(unsandboxedDry.sandboxed).toBe(false);
+      expect(unsandboxedDry.prompt).toContain("cd does not persist between commands");
+      expect(unsandboxedDry.prompt).not.toContain("a path under /tmp is not");
+      expect(unsandboxedDry.prompt).not.toContain("<harness_capabilities>");
       const bare = dryRun("bare", bareTree).result;
       expect(bare.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
       expect(bare.prompt).toContain("<addendum>");
       expect(bare.prompt).not.toContain("<tools>");
       expect(bare.prompt).not.toContain("<project_context>");
+      expect(bare.prompt).not.toContain("<harness_capabilities>");
+      expect(bare.prompt).not.toContain("Harness guidance is optional.");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
+      const codexDefault = dryRun(
+        "codex-default-off",
+        bareTree,
+        { solver: "openai-codex/gpt-6.3-astra", effort: "high" },
+        { TAVILY_API_KEY: "test-tavily-token" },
+      ).result;
+      expect(codexDefault.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
+      const codexWithSearch = dryRun(
+        "codex-tavily",
+        bareTree,
+        { solver: "openai-codex/gpt-6.3-astra", effort: "high", externalWebSearch: true },
+        { TAVILY_API_KEY: "test-tavily-token" },
+      ).result;
+      expect(codexWithSearch.tools).toStrictEqual(["read", "bash", "edit", "write", "web_search", "submit"]);
+      const codexMissingKey = dryRun(
+        "codex-no-tavily",
+        bareTree,
+        { solver: "openai-codex/gpt-6.3-astra", effort: "high", externalWebSearch: true },
+        { TAVILY_API_KEY: "" },
+      ).result;
+      expect(codexMissingKey.ending).toBe("crash");
+      expect(codexMissingKey.crash).toContain("TAVILY_API_KEY");
+      const claudeWithFlag = dryRun(
+        "claude-ext-flag",
+        bareTree,
+        { solver: "claude/claude-opus-5-5", effort: "high", externalWebSearch: true },
+        { TAVILY_API_KEY: "" },
+      ).result;
+      expect(claudeWithFlag.ending).toBe("dry-run");
+      expect(claudeWithFlag.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
     } finally {
       if (prevWrap === undefined) delete runtimeProcess.env.ANA_SOLVER_WRAP;
       else runtimeProcess.env.ANA_SOLVER_WRAP = prevWrap;
@@ -742,7 +883,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     const scoreScript = join(import.meta.dir, "..", "studies", "harness2", "score.ts");
     const out = join(root, "export-boundary-out");
     const hostSplit = await campaign("export-host-split", () => undefined, {
-      ...EXAMPLE_HARNESS,
+      ...EXAMPLE,
       guide: `# Operating Guide\n\nRun check-rota.\n\n${HOST_ONLY}\nRun check-task-rota.\n`,
       hostPrograms: { "check-task-rota": "#!/bin/sh\n# reads public/task.json\necho adapter\n" },
     });
@@ -757,11 +898,22 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     });
     const linkedDir = join(root, "linked-export");
     writeHarness(linkedDir, {
-      spec: { presets: ["bash"], tools: [] },
-      programs: { "ws-scan": "#!/bin/sh\necho linked-portable-ok\n" },
+      spec: {
+        presets: ["bash"],
+        tools: ["ws-scan", "release-shim", "check-link"].map((name) => ({
+          name,
+          description: name,
+          parameters: {},
+        })),
+      },
       hostPrograms: { "run-host": "#!/bin/sh\necho host\n" },
     });
     mkdirSync(join(linkedDir, TOOL_TREE_DIR, "lib"), { recursive: true });
+    mkdirSync(join(linkedDir, TOOL_TREE_DIR, "bin"), { recursive: true });
+    writeFileSync(join(linkedDir, TOOL_TREE_DIR, "lib", "dispatch"), "#!/bin/sh\necho linked-portable-ok\n", {
+      mode: 0o755,
+    });
+    symlinkSync("../lib/dispatch", join(linkedDir, TOOL_TREE_DIR, "bin", "ws-scan"));
     mkdirSync(join(linkedDir, TOOL_TREE_DIR, "python"), { recursive: true });
     writeFileSync(join(linkedDir, TOOL_TREE_DIR, "lib", "check_lib.sh"), "#!/bin/sh\ncat answer.json\n", {
       mode: 0o755,
@@ -771,7 +923,13 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     });
     writeFileSync(
       join(linkedDir, TOOL_TREE_DIR, "bin", "analyze"),
-      "#!/usr/bin/env python3\nimport argparse\nprint('ok')\n",
+      '#!/usr/bin/env python3\nimport argparse\n# parse csv helper\nparser = argparse.ArgumentParser(description="parse csv")\nprint(parser.parse_args([]))\n',
+      { mode: 0o755 },
+    );
+    mkdirSync(join(linkedDir, TOOL_TREE_DIR, "hooks"), { recursive: true });
+    writeFileSync(
+      join(linkedDir, TOOL_TREE_DIR, "hooks", "before_submit"),
+      '#!/bin/sh\npython3 -c "import parse"\n',
       { mode: 0o755 },
     );
     writeFileSync(
@@ -784,17 +942,41 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       '#!/bin/sh\nexec python3 -m python.coupled_release "$@"\n',
       { mode: 0o755 },
     );
+    mkdirSync(join(linkedDir, TOOL_TREE_DIR, "python", "payload"));
+    for (const [path, text] of [
+      ["python/scorer.py", 'import json\ndef run(raw): return json.loads(raw)["study_payload"]\n'],
+      ["lib/reckon.js", "module.exports = (raw) => JSON.parse(raw).study_payload;\n"],
+      ["python/payload/__init__.py", "import json\nKEY = json.loads('\"study_payload\"')\n"],
+      ["bin/from-shim", "#!/usr/bin/env python3\nfrom scorer import run\n"],
+      ["bin/m-shim", '#!/bin/sh\nexec python3 -m scorer "$@"\n'],
+      ["bin/js-shim", '#!/usr/bin/env node\nrequire("../lib/reckon");\n'],
+      ["bin/pkg-shim", '#!/bin/sh\nexec python3 -c "import payload"\n'],
+      ["bin/wrap", '#!/bin/sh\nexec "$(dirname "$0")/../bin/release-shim" "$@"\n'],
+    ] as const) {
+      writeFileSync(join(linkedDir, TOOL_TREE_DIR, path), text, { mode: 0o755 });
+    }
     symlinkSync("../lib/check_lib.sh", join(linkedDir, TOOL_TREE_DIR, "bin", "check-link"));
     symlinkSync("../host/run-host", join(linkedDir, TOOL_TREE_DIR, "bin", "host-link"));
+    expect((await openHarness(linkedDir)).tools).toHaveLength(3);
     const linkedRemoved = stripHostOnly(linkedDir, ["study_payload"]).removed;
+    expect(await openHarness(linkedDir)).toMatchObject({ presets: ["bash"], tools: [{ name: "ws-scan" }] });
     expect(linkedRemoved).toStrictEqual([
       "bin/check-link",
+      "bin/from-shim",
       "bin/host-link",
+      "bin/js-shim",
+      "bin/m-shim",
+      "bin/pkg-shim",
       "bin/release-shim",
+      "bin/wrap",
+      "hooks/before_submit",
       "host/run-host",
       "lib/check_lib.sh",
       "lib/parse.py",
+      "lib/reckon.js",
       "python/coupled_release.py",
+      "python/payload/__init__.py",
+      "python/scorer.py",
     ]);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "check-link"))).toBe(false);
     expect(existsSync(join(linkedDir, TOOL_TREE_DIR, "bin", "host-link"))).toBe(false);
@@ -868,7 +1050,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       return runSync(["/bin/bash", "-c", `${prefix}; ${cmd}`], { cwd: root });
     };
     expect(shellIn(hostTree, "command -v check-task-rota").exitCode).not.toBe(0);
-    expect(decodeOutput(shellIn(hostTree, "check-rota --help").stdout)).toContain("usage: check-rota");
+    expect(decodeOutput(shellIn(hostTree, "command -v check-rota").stdout)).toContain("/bin/check-rota");
     expect(shellIn(legacyTree, "command -v check-deliverables").exitCode).not.toBe(0);
     expect(shellIn(legacyTree, "command -v check-answer").exitCode).not.toBe(0);
     const scan = shellIn(legacyTree, "ws-scan");
@@ -892,17 +1074,17 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
 });
 
 describe("the arms table over a store of judged records", () => {
-  it("prints the judge's criteria beside an arm's points, and an unknown count where its details are gone", () => {
+  it("prints the judge's criteria beside an arm's points, and an unknown count for missing or incomplete details", () => {
     const out = join(root, "table");
     const judged = (
       arm: string,
       task: string,
       points: number,
-      rubrics: (readonly [number, number])[] | null,
+      rubrics: (readonly [number, number?])[] | null | undefined,
       extra: JsonObject = {},
     ) => {
       const key = task.replace("/", "__");
-      const label = `${arm}__${key}`;
+      const label = asString(extra.label) ?? `${arm}__${key}`;
       mkdirSync(join(out, "judged", arm), { recursive: true });
       writeFileSync(
         join(out, "judged", arm, `${key}.json`),
@@ -925,7 +1107,7 @@ describe("the arms table over a store of judged records", () => {
       writeFileSync(
         join(place, "claude-opus-5-5_judge.json"),
         capturedJsonStringify({
-          rubrics: rubrics.map(([passed, count], index) => ({
+          rubrics: rubrics?.map(([passed, count], index) => ({
             index,
             result: { criteria_passed: passed, criteria_count: count },
           })),
@@ -947,13 +1129,17 @@ describe("the arms table over a store of judged records", () => {
       [4, 4],
     ]);
     judged("blind", "stat/task2", 10, null);
+    judged("missing", "stat/task2", 10, undefined);
+    judged("partial", "stat/task2", 10, [[3, 3], [4]]);
     judged("base-pi", "stat/task2", 10, null, {
       runtime: "pi-durable",
       criteriaPassed: 5,
       criteriaTotal: 6,
       build: { of: "base", usd: 0 },
     });
-    for (const arm of ["near", "far", "blind"]) {
+    judged("unlabelled", "stat/task2", 10, [[7, 7]], { label: "" });
+    const unknown = ["blind", "missing", "partial", "unlabelled"];
+    for (const arm of ["near", "far", ...unknown]) {
       judged(arm, "bio/task2", 10, [[2, 2]], arm === "near" ? { runtime: "pi-durable" } : {});
     }
     judged("base-pi", "bio/task2", 10, null, {
@@ -974,7 +1160,9 @@ describe("the arms table over a store of judged records", () => {
     expect(line("near")).toContain("[pi-durable, builtSolver, cut 1]");
     expect(line("far")).toContain("score 20/20 (100.0%) criteria 9/9 ");
     expect(line("far")).toContain("[claude-code, builtSolver]");
-    expect(line("blind")).toContain("score 20/20 (100.0%) criteria ?/? ");
+    for (const arm of unknown) {
+      expect(line(arm)).toContain("score 20/20 (100.0%) criteria ?/? ");
+    }
     expect(line("base-pi")).toContain("score 20/20 (100.0%) criteria 7/8 ");
     expect(line("base-pi")).toContain("[pi-durable, bareSolver, undelivered 1]");
     expect(printed).toContain("fair uncut 1\n");

@@ -2,8 +2,16 @@ import { MISSING, printed } from "#skills/main/print.ts";
 import type { Promotion, Run } from "#skills/main/runs.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
-import { formatCriteria, isCut, readJudgedStore, uniformRuntime } from "#tools/runs/bench.ts";
-import type { SolverTier } from "#tools/runs/bench.ts";
+import {
+  armFaults,
+  type CriteriaCount,
+  formatCriteria,
+  isCut,
+  isScoredBenchOutcome,
+  readJudgedStoreSnapshot,
+  type SolverTier,
+  uniformRuntime,
+} from "#tools/runs/bench-store.ts";
 
 export interface Score {
   readonly arm: string;
@@ -13,10 +21,11 @@ export interface Score {
   readonly tier: SolverTier;
   readonly points: number;
   readonly total: number;
-  readonly criteriaPassed: number | null;
-  readonly criteriaTotal: number | null;
+  readonly criteria: CriteriaCount;
   readonly solveUsd: number;
   readonly delivered: boolean;
+  readonly scored?: boolean;
+  readonly valid?: boolean;
   readonly of: string | null;
   readonly cut: boolean;
 }
@@ -45,7 +54,12 @@ type Verdict = (typeof VERDICTS)[number];
 export function scoresOf(store: string, only: readonly string[] | null = null): Score[] {
   const root = join(store, "judged");
   if (!existsSync(root)) throw new Error(`${root} is not there: --bench takes a score store`);
-  const all: Score[] = readJudgedStore(store).map((record) => ({
+  const snap = readJudgedStoreSnapshot(store);
+  const armValid = new Map<string, boolean>();
+  for (const [arm, own] of snap.byArm) {
+    armValid.set(arm, armFaults(store, arm, own, snap, { role: arm }).length === 0);
+  }
+  const all: Score[] = snap.records.map((record) => ({
     arm: record.arm,
     harness: record.harness,
     task: record.task,
@@ -53,10 +67,11 @@ export function scoresOf(store: string, only: readonly string[] | null = null): 
     tier: record.tier,
     points: record.points,
     total: record.total,
-    criteriaPassed: record.criteriaPassed,
-    criteriaTotal: record.criteriaTotal,
+    criteria: record.criteria,
     solveUsd: record.solveUsd,
     delivered: record.delivered,
+    scored: isScoredBenchOutcome(record),
+    valid: armValid.get(record.arm) === true,
     of: record.tier === BUILT ? record.campaign : null,
     cut: isCut(record),
   }));
@@ -82,7 +97,10 @@ function againstBaseline(arm: string, own: readonly Score[], baselines: readonly
     return { tier: null, tasks: own.length, points, total, low: 0, high: 0, rollouts: 0, verdict: null, cut };
   }
   const sameRuntime = [...Map.groupBy(baselines, ({ arm: name }) => name).values()].flatMap((rollout) =>
-    uniformRuntime(rollout) === runtime && rollout.every((score) => score.delivered) ? rollout : [],
+    uniformRuntime(rollout) === runtime &&
+    rollout.every((score) => (score.scored ?? score.delivered) && score.valid !== false)
+      ? rollout
+      : [],
   );
   const byArm = Map.groupBy(sameRuntime, ({ arm: name }) => name);
   const tierOrder: readonly SolverTier[] =
@@ -132,7 +150,7 @@ export function outsideLines(scores: readonly Score[], runs: readonly Run[], for
     if (promotion !== undefined && read.verdict !== null) {
       joined.push({ confirmed: promotion.confirmed, verdict: read.verdict });
     }
-    const criteria = formatCriteria(own);
+    const criteria = formatCriteria(own.map((score) => score.criteria));
     const solveUsd = own.reduce((sum, score) => sum + score.solveUsd, 0).toFixed(2);
     const spread = read.rollouts === 1 && read.tier !== null ? `, one ${read.tier} rollout` : "";
     return [

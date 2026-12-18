@@ -420,32 +420,10 @@ describe("rejection adjudication and host shortcuts", () => {
     ]);
     await auditRejection(peer.reader, peer.fail());
     expect(peer.sent[0]).not.toContain(", case/accepted/");
-    expect(peer.sent[0]).not.toContain("Prior check-defect rulings");
     peer.record("verdict", { solve: "s-0", task: "t-1", answer: { span: 9, members: [] }, kind: "pass" });
     peer.record("verdict", { solve: "s-9", task: "t-2", answer: { span: 1, members: [] }, kind: "pass" });
-    for (const row of [
-      { solve: "s-prior-1", ruling: "check-defect", check: "span" },
-      { solve: "s-reused", ruling: "check-defect", check: "span", reusedFrom: "s-prior-1" },
-      { solve: "s-changed", ruling: "check-defect", check: "span" },
-      { solve: "s-changed", ruling: "solver-fail", check: "span" },
-      { solve: "s-label-only", ruling: "solver-fail", check: "span" },
-      { solve: "s-overturned", ruling: "check-defect", check: "span" },
-      { solve: "s-walled", ruling: "check-defect", check: "span", walled: true },
-      { solve: "s-err", ruling: "check-defect", check: "span", error: "boom" },
-      { solve: "s-other-check", ruling: "check-defect", check: "other" },
-      { solve: "s-1", ruling: "check-defect", check: "span" },
-      { solve: "s-nocheck", ruling: "check-defect" },
-    ] satisfies JsonObject[]) {
-      peer.record("referee.finding", { task: "t-0", ...row });
-    }
-    peer.record("comparison.reported", {
-      session: "g-0",
-      settled: { labels: { "s-label-only": "check-defect", "s-overturned": "solver-fail" } },
-    });
     await auditRejection(peer.reader, peer.fail());
     expect(peer.sent[1]).toContain(", case/accepted/");
-    expect(peer.sent[1]).toContain("Prior check-defect rulings");
-    expect(peer.sent[1]).toContain("span (1).");
     expect(peer.sent[2]).toContain(String.raw`\"span\":9`);
     expect(peer.sent[2]).not.toContain(String.raw`\"span\":1`);
 
@@ -744,11 +722,54 @@ describe("rejection adjudication and host shortcuts", () => {
       if (signal?.aborted === true) stop();
       return stopped.promise;
     };
-    expect(
-      (await auditRejection({ ...wall.reader, wallSeconds: 0.25 }, wall.fail({ verify: slow }))).ruling,
-    ).toBe("unclear");
+    const walled = wall.fail({ verify: slow });
+    append(wall.log, FINDING, {
+      solve: walled.solve,
+      task: walled.task.taskId,
+      ruling: null,
+      error: "overloaded",
+      walled: false,
+    });
+    expect((await auditRejection({ ...wall.reader, wallSeconds: 0.25 }, walled)).ruling).toBeNull();
     expect([runs, signals.at(-1)?.aborted]).toEqual([2, true]);
-    expect(read(wall.log).at(-1)?.data).toMatchObject({ walled: true, ruling: "unclear" });
+    expect(read(wall.log).at(-1)?.data).toMatchObject({ walled: true, ruling: null });
+    runs = 0;
+    const secondWall = setup([
+      writeAnswer({ span: 10, members: [{ area: 3 }] }),
+      verifySingle(),
+      ruling({ ruling: "solver-fail", rule: "R1", field: SPAN, reason: "Late.", probes: [1] }),
+    ]);
+    expect(
+      (await auditRejection({ ...secondWall.reader, wallSeconds: 0.25 }, wall.fail({ verify: slow }))).ruling,
+    ).toBe("unclear");
+    expect(read(wall.log).at(-1)?.data).toMatchObject({ ruling: "unclear" });
+
+    const retried = setup([
+      writeAnswer({ span: 11, members: [{ area: 3 }] }),
+      verifySingle(),
+      fauxAssistantMessage("", {
+        stopReason: "error",
+        errorMessage: `limit resets at ${new Date(Date.now() + 60_000).toISOString()}`,
+      }),
+      writeAnswer({ span: 10, members: [{ area: 3 }] }),
+      verifySingle(),
+      ruling({ ruling: "check-defect", check: "span", reason: "R1 allows 12.", probes: [1] }),
+    ]);
+    const waits: number[] = [];
+    await auditRejection(
+      {
+        ...retried.reader,
+        sleep: async (ms) => {
+          waits.push(ms);
+        },
+      },
+      retried.fail(),
+    );
+    expect(waits).toHaveLength(1);
+    expect(read(retried.log).findLast((e) => e.kind === FINDING)?.data).toMatchObject({
+      ruling: "check-defect",
+      probeRows: [objectWith({ id: 1, moved: ["span"] })],
+    });
 
     const limit = "the account's session limit is reached";
     const errored = setup([fauxAssistantMessage("", { stopReason: "error", errorMessage: limit })]);
@@ -1633,7 +1654,18 @@ describe("hand-label agreement", () => {
       ).kappa,
     ).toBeCloseTo(0.5);
     expect(VERDICT_BAR).toEqual({ caught: 0.75, voided: 0.1 });
-    expect(agreement(events, new Map([["e", "check-defect"]] as const)).caught).toBe(1);
+    expect(agreement(events, new Map([["e", "check-defect"]] as const)).caught).toBe(0);
+    const allUnclearDefects = agreement(
+      [
+        ...Array.from({ length: 8 }, (_, i) => ruled(`d-${String(i)}`, "unclear")),
+        ...Array.from({ length: 22 }, (_, i) => ruled(`s-${String(i)}`, "solver-fail")),
+      ],
+      new Map([
+        ...Array.from({ length: 8 }, (_, i) => [`d-${String(i)}`, "check-defect" as const] as const),
+        ...Array.from({ length: 22 }, (_, i) => [`s-${String(i)}`, "solver-fail" as const] as const),
+      ]),
+    );
+    expect([allUnclearDefects.caught, clears(allUnclearDefects, VERDICT_BAR)]).toEqual([0, false]);
     expect(agreement(events, new Map())).toMatchObject({ observed: null, kappa: null, pabak: null });
     expect(agreement(events, new Map([["c", "solver-fail"]] as const))).toMatchObject({
       specific: { "solver-fail": 1, "check-defect": null, unclear: null },

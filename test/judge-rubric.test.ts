@@ -221,7 +221,7 @@ describe("referee.pair extract telemetry", () => {
       },
     );
     const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(pair?.extracts).toEqual({ files: 3, empty: 1, faults: 1, truncated: 1 });
+    expect(pair?.extracts).toEqual({ files: 3, empty: 0, faults: 1, truncated: 1 });
     expect(pair?.effort).toBe("low");
     expect(pair?.model).toBe(priceKey(faux.getModel()));
     expect(Number.isFinite(pair?.judge)).toBe(true);

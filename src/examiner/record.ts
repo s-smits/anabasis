@@ -186,10 +186,9 @@ function pairReview(data: JsonObject, kind: "mirror" | "cross"): Review {
 
 function findingReview(data: JsonObject, comparison: string, standing: string, reusedBy: number): Review {
   const [ruling, reused] = [str(data.ruling, "unruled"), isString(data.reusedFrom)];
-  const reason =
-    reused || /^reused\b/u.test(str(data.reason, ""))
-      ? `reused ${ruling}${isString(data.check) ? ` on ${data.check}` : ""} in ${comparison}`
-      : clip(data.reason);
+  const reason = reused
+    ? `reused ${ruling}${isString(data.check) ? ` on ${data.check}` : ""} in ${comparison}`
+    : clip(data.reason);
   const outcomes: Part[] = [
     standing,
     standing !== ruling && `originally-${ruling}`,
@@ -653,7 +652,7 @@ function supplyHealthLines(
     pool.bests,
   );
   const byWriter = [...sat.byWriter]
-    .filter(([writer, { total }]) => writer !== OPENING && total > 0)
+    .filter(([writer]) => writer !== OPENING)
     .map(
       ([w, { saturated, total, meanHeadroom, headroomCount }]) =>
         `${w} ${ratio(saturated, total)}${meanHeadroom === null ? "" : ` (headroom ${measured(meanHeadroom)}, ${ratio(headroomCount, total)})`}`,
@@ -687,7 +686,7 @@ export function taskHistory(
   const since = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   const reviewList = precomputedReviews ?? reviewsOf(events);
   const releasedFamilies = [...releasedFamiliesOf(events)].toSorted();
-  const full = after === undefined ? collectTaskRows(ctx, tasks, null) : null;
+  const full = after === undefined ? collectTaskRows(ctx, tasks, null) : undefined;
   const refReports = currentReports.filter(({ data }) => data.old === reference || data.fresh === reference);
   const project = (cut?: number, precollected?: ReturnType<typeof collectTaskRows>): HistoryView => {
     const afterCut = cut === undefined ? [] : currentReports.filter(({ index }) => index >= cut);
@@ -723,6 +722,6 @@ export function taskHistory(
       refused: cut === undefined ? refusedLines(events, since, allProposals) : [],
     };
   };
-  const main = project(after, full ?? undefined);
+  const main = project(after, full);
   return wakeAfter === undefined ? main : { ...main, wake: project(wakeAfter) };
 }

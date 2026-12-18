@@ -56,7 +56,19 @@ test("in the default tier shows and receives nothing of the exam side on any pan
     ...Object.values(fixture.harnesses).map((digest) => `harness=${digest}`),
   ];
   const texts: string[] = [];
-  for (const query of queries) texts.push(await shown(page, query));
+  for (const query of queries) {
+    texts.push(await shown(page, query));
+    if (query === "pane=campaign") {
+      const tasks = page.getByRole("button", { name: "Tasks", exact: true });
+      await tasks.click();
+      await expect(tasks).toHaveAttribute("aria-current", "page");
+      await page.goBack();
+      await expect(page.getByRole("button", { name: "Campaign", exact: true })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    }
+  }
   expect(read.length).toBeGreaterThan(queries.length);
   const pages = texts.join("\n");
   expect([fixture.practiceSolve, fixture.heldOutSolve].filter((solve) => !pages.includes(solve))).toEqual([]);

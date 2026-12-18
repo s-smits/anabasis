@@ -5,7 +5,7 @@ import { headroomStatus, INTERRUPTED, poolOf, releaseOrder } from "../kernel/rep
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { comparisonFloor, EXAMINE_BATCH, poweredFloor } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
-import { asString, isNumber, isString } from "../meta/json-shape.ts";
+import { isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsStarterCheck, starterAction, tasksByEpoch } from "./climb.ts";
@@ -425,48 +425,19 @@ function unfinished({ all }: CampaignState): Move | null {
       };
 }
 
-function isQualifyingStep(
-  report: {
-    readonly at: number;
-    readonly fresh: string | null;
-    readonly old: string | null;
-    readonly reading: string | null;
-    readonly screened: boolean;
-  },
-  scope: {
-    readonly after: number;
-    readonly before?: number;
-    readonly fresh: string;
-    readonly old: string;
-  },
-): boolean {
-  return (
-    report.at > scope.after &&
-    (scope.before === undefined || report.at < scope.before) &&
-    report.fresh === scope.fresh &&
-    report.old === scope.old &&
-    report.reading === "step" &&
-    !report.screened
-  );
-}
-
 function readStep({ events, reports, reference, starter }: CampaignState, harness: string): boolean {
   const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   return (
     harness !== reference &&
     harness !== starter &&
     reference !== null &&
-    reports.some(({ at, fresh, old, report }) =>
-      isQualifyingStep(
-        {
-          at,
-          fresh,
-          old,
-          reading: asString(report.reading),
-          screened: report.screened === true,
-        },
-        { after: promotedAt, fresh: harness, old: reference },
-      ),
+    reports.some(
+      ({ at, fresh, old, report }) =>
+        at > promotedAt &&
+        fresh === harness &&
+        old === reference &&
+        report.reading === "step" &&
+        report.screened !== true,
     )
   );
 }

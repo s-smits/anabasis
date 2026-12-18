@@ -3791,6 +3791,9 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         },
       },
     ];
+    expect(promotionsOf(repromoEvents)).toMatchObject([
+      { read: { session: "g-repromo", writtenAfter: { wins: 2, losses: 0, ties: 0 } } },
+    ]);
     const repromoXfer = transferRows(repromoEvents).join("\n");
     expect(repromoXfer).toContain("1 unseen families");
     expect(repromoXfer).toContain("after prac 1-0-0 (100%) vs unprac 1-0-0 (100%)");

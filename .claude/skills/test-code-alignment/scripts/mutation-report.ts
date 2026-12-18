@@ -72,7 +72,6 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     return sources.get(f) ?? [];
   };
   const ledger = linesOf(LEDGER);
-  const answered = answeredBy(ledger.join("\n"), (f, l) => sourceOf(f)[l - 1] ?? "");
   const staleIds = new Set<string>();
   const sitesOf = (file: string) => {
     const cached = ids.get(file);
@@ -81,6 +80,11 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     ids.set(file, sites);
     return sites;
   };
+  const answered = answeredBy(
+    ledger.join("\n"),
+    (f, l) => sourceOf(f)[l - 1] ?? "",
+    (file) => sitesOf(file).values(),
+  );
   const current = ({ file, id, label, line }: Result) => {
     const site = sitesOf(file).get(id);
     if (site?.line === line && site.label === label) return true;
@@ -99,16 +103,6 @@ export function report(args: CommandArgs, results: readonly string[]): number {
     );
   const loss = old === null ? "survived" : "O-";
   const unanswered = classified.filter(({ verdict }) => verdict === loss || verdict === "unread");
-  const stale = ledger.slice(1).filter((row) => {
-    const [file = "", label, source] = row.split("\t");
-    const lines = sourceOf(file);
-    return !sitesOf(file)
-      .values()
-      .some((m) => (label === "*" || label === m.label) && lines[m.line - 1]?.trim() === source);
-  });
-  for (const r of stale) {
-    console.error(`ledger row matches no current mutant: ${r.split("\t").slice(0, 3).join("  ")}`);
-  }
   const found = before === null ? 0 : resultsOf(before).filter((r) => verdictOf(r) === "survived").length;
   const answers = classified.filter(({ verdict }) => verdict === "answered").length;
   const overAnswered = before !== null && answers > found * ANSWERED_SHARE;
@@ -117,7 +111,7 @@ export function report(args: CommandArgs, results: readonly string[]): number {
       `${String(answers)} survivors answered of the ${String(found)} the pass found; fix all but ${String(Math.floor(found * ANSWERED_SHARE))}`,
     );
   }
-  const open = Number(unanswered.length + stale.length > 0 || overAnswered);
+  const open = Number(unanswered.length > 0 || overAnswered);
   if (args.flag("survivors")) {
     for (const { row } of unanswered) console.log(row.id);
     return open;

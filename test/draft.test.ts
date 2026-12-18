@@ -71,6 +71,7 @@ import {
   toolOf,
   WALL,
 } from "./helpers/examiner-seat.ts";
+import { present } from "./helpers/matchers.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
@@ -673,6 +674,8 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     }
     const calEvents = read(calLog);
     const camp = await openCampaign(packNamed({ name: judgedName }));
+    expect(await runAccept(camp, {})).toBe(0);
+    expect(read(calLog).findLast(({ kind }) => kind === "checker.read")?.data.admitted).toContain("clarity");
     const history = taskHistory(
       calEvents,
       [...camp.packages()].map(([, t]) => t),
@@ -686,6 +689,12 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       history.groups.length,
       history.metrics.tasks.length,
     ]).toEqual([0, 0, null, null, 0, 0, 0]);
+
+    append(calLog, "exam.drafted", {
+      session: "d-2",
+      draft: parseJsonAs<JsonObject>(capturedJsonStringify(SOUND)),
+    });
+    await expect(openCampaign(packNamed({ name: judgedName }))).rejects.toThrow("contract");
 
     const spent = `${STEM}-spent`;
     const flags = opened(spent);
@@ -926,7 +935,35 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       referee(() => SOUND_AUDIT),
     );
     const frozen = frozenChecker(read(log));
-    expect([frozen !== null, await runAccept(await open(), {})]).toEqual([true, 0]);
+    const reopened = await open();
+    let verified = 0;
+    const reread = await runAccept(
+      {
+        ...reopened,
+        verify: async (...request) => {
+          verified += 1;
+          return reopened.verify(...request);
+        },
+      },
+      {},
+    );
+    expect([frozen !== null, reread, verified]).toEqual([
+      true,
+      0,
+      2 * packControls(reopened.bundle).length + reopened.tasks.length,
+    ]);
+    append(log, "campaign.opened", { solver: { model: SOLVER, effort: "high" }, externalWebSearch: true });
+    const searchable = await open();
+    const task = present(searchable.packages().values().next().value);
+    const harness = { digest: "starter", dir: root };
+    const faux = { ...searchable.test, ...scriptedModel([]) };
+    expect(
+      [
+        reopened.conditionOf(task, harness, faux),
+        searchable.conditionOf(task, harness, faux),
+        searchable.conditionOf(task, harness, searchable.test),
+      ].map((c) => c.externalWebSearch),
+    ).toEqual([undefined, true, undefined]);
     await expect(draftCommand([...args, "--session", "d-3"], putting(SOUND))).rejects.toThrow(
       "already has a frozen exam",
     );

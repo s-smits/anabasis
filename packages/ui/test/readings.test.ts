@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../../../src/meta/filesystem.ts";
+import { gitText } from "../../../src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../../../src/meta/json-runtime.ts";
 import { asRecord, type JsonObject } from "../../../src/meta/json-shape.ts";
 import { tmpdir } from "../../../src/meta/os.ts";
@@ -96,6 +97,15 @@ async function everything(tier: Tier): Promise<string[]> {
   }
   return texts;
 }
+
+test("lists the selected Git repository even when the server runs elsewhere", () => {
+  const { root } = copy();
+  gitText(root, "init", "-q");
+  const { found, issues } = campaignsFound({ repo: root, trees: "worktrees" });
+  expect(issues).toEqual([]);
+  expect(found.map((run) => run.name)).toContain(fixture.name);
+  expect(new Set(found.map((run) => run.tree))).toEqual(new Set([root]));
+});
 
 describe("what a comparison came to", () => {
   test("counts an A/A step where its one-sided test of the scores without the bill clears the level", async () => {

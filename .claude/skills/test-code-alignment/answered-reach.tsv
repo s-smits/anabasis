@@ -3,5 +3,4 @@ packages/ui/src/route.ts	navigate	spawn-boundary	mutates browser history.pushSta
 packages/ui/src/route.ts	subscribe	spawn-boundary	registers browser window popstate listener inside headless Chromium during packages/ui/test/browser-smoke.test.ts
 packages/ui/src/route.ts	useKept	spawn-boundary	React sessionStorage state hook rendered inside headless Chromium during packages/ui/test/browser-smoke.test.ts
 packages/ui/src/route.ts	useRoute	spawn-boundary	React useSyncExternalStore router hook rendered inside headless Chromium during packages/ui/test/browser-smoke.test.ts
-packages/ui/src/server/logs.ts	inWorktrees	live-only	enumerates live git worktrees via readable(); isolated UI tests run in directory mode
 src/meta/json-runtime.ts	lockJsonGlobals	spawn-boundary	freezes global Array/JSON/Object irreversibly inside spawned check-child; executed on every verification in test/verify.test.ts

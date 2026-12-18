@@ -778,8 +778,43 @@ export function verdictOf({ killed }: Result): "killed" | "survived" | "unread" 
   return vs.includes(true) ? "killed" : vs.length > 0 && vs.every((v) => v === false) ? "survived" : "unread";
 }
 
-export function answeredBy(ledger: string, sourceOf: (file: string, line: number) => string) {
-  const rows = new Set(ledger.split("\n").map((r) => r.split("\t").slice(0, 3).join("\t")));
-  return ({ file, line, label }: Result) =>
-    [label, "*"].some((k) => rows.has([file, k, sourceOf(file, line).trim()].join("\t")));
+export function answeredBy(
+  ledger: string,
+  sourceOf: (file: string, line: number) => string,
+  current: ((file: string) => Iterable<Pick<Result, "label" | "line">>) | null,
+) {
+  const rows = new Set<string>();
+  const stale: string[] = [];
+  const [header, ...lines] = ledger.split(/\r?\n/u);
+  if (ledger && header !== "path\tlabel\tsource\tkind\treason") throw new Error(`${LEDGER}: invalid header`);
+  for (const line of lines) {
+    if (!line) continue;
+    const parts = line.split("\t");
+    const [file = "", label, source, kind] = parts;
+    const key = parts.slice(0, 3).join("\t");
+    if (
+      parts.length !== 5 ||
+      parts.some((field) => !field.trim()) ||
+      (kind !== "equivalent" && kind !== "presentation" && kind !== "unit-only") ||
+      (current !== null && label === "*") ||
+      rows.has(key)
+    )
+      throw new Error(`${LEDGER}: invalid or duplicate exemption: ${key}`);
+    rows.add(key);
+    if (current !== null) {
+      const sites = [...current(file)].filter(
+        (m) => m.label === label && sourceOf(file, m.line).trim() === source,
+      );
+      if (sites.length !== 1)
+        stale.push(`ledger row must match exactly one current mutant: ${parts.slice(0, 3).join("  ")}`);
+    }
+  }
+  if (stale.length > 0) throw new Error(stale.join("\n"));
+  return ({ file, line, label }: Result) => {
+    const source = sourceOf(file, line).trim();
+    return (
+      rows.has([file, label, source].join("\t")) ||
+      (current === null && rows.has([file, "*", source].join("\t")))
+    );
+  };
 }

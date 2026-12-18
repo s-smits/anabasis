@@ -141,7 +141,13 @@ describe("the mutation oracle", () => {
     mkdirSync(join(tree, dirname(LEDGER)), { recursive: true });
     writeFileSync(
       join(tree, LEDGER),
-      `path\tlabel\tsource\tkind\treason\na.ts\t*\texport const label = (x: number) => (x > 5 ? "big" : "small");\tpresentation\tread by no test\n`,
+      [
+        "path\tlabel\tsource\tkind\treason",
+        ...onLine(5).map(
+          ({ label }) =>
+            `a.ts\t${label}\texport const label = (x: number) => (x > 5 ? "big" : "small");\tpresentation\tfixture label`,
+        ),
+      ].join("\n"),
     );
     const answered = reportIn("report", out);
     expect([answered.exitCode, answered.stdout.toString().trim()]).toEqual([
@@ -191,8 +197,8 @@ describe("the mutation oracle", () => {
       ledger,
       [
         header,
-        "a.ts\t*\texport const gone = 1;\tequivalent\trewritten",
-        answers[0]?.replace("\t*\t", "\twrong operator\t"),
+        "a.ts\t1 -> 2\texport const gone = 1;\tequivalent\trewritten",
+        answers[0]?.replace(first.label, "wrong operator"),
         ...answers,
       ].join("\n"),
     );
@@ -200,10 +206,20 @@ describe("the mutation oracle", () => {
     expect([lapsed.exitCode, lapsed.stderr.toString().trim()]).toEqual([
       1,
       [
-        "ledger row matches no current mutant: a.ts  *  export const gone = 1;",
-        'ledger row matches no current mutant: a.ts  wrong operator  export const label = (x: number) => (x > 5 ? "big" : "small");',
+        "mutate: ledger row must match exactly one current mutant: a.ts  1 -> 2  export const gone = 1;",
+        'ledger row must match exactly one current mutant: a.ts  wrong operator  export const label = (x: number) => (x > 5 ? "big" : "small");',
       ].join("\n"),
     ]);
+    const answer = answers[0] ?? "";
+    for (const bad of [
+      answer,
+      answer.replace(first.label, "*"),
+      answer.replace("fixture label", ""),
+      answer.replace("presentation", "unknown"),
+    ]) {
+      writeFileSync(ledger, [header, bad, ...(bad === answer ? [answer] : [])].join("\n"));
+      expect(reportIn("report", out).stderr.toString()).toContain("invalid or duplicate exemption");
+    }
     rmSync(join(tree, ".claude"), { recursive: true });
 
     writeFileSync(retry, JSON.stringify({ ...first, killed: { old: null, kept: true } }));

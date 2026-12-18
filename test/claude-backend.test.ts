@@ -596,15 +596,19 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
   });
 
   it("maps refusal, rate-limit error, and non-success subtypes to provider errors", async () => {
-    const limit = JSON.stringify({
-      type: "rate_limit_event",
-      rate_limit_info: { status: "rejected", resetsAt: 1_700_000_000 },
-    });
+    const limit = (status: "allowed" | "rejected") =>
+      JSON.stringify({
+        type: "rate_limit_event",
+        rate_limit_info: { status, resetsAt: 1_700_000_000 },
+      });
     const cases: readonly (readonly [(raw: string) => string, string])[] = [
       [(raw) => raw.replaceAll('"stop_reason":"end_turn"', '"stop_reason":"refusal"'), "refusal"],
-      [(raw) => patchLast(raw, { is_error: true, result: "limited" }, limit), "limit reached|1700000000"],
       [
-        (raw) => patchLast(raw, { subtype: "error_max_turns", errors: ["cap hit"] }),
+        (raw) => patchLast(raw, { is_error: true, result: "limited" }, limit("rejected")),
+        "limit reached|1700000000",
+      ],
+      [
+        (raw) => patchLast(raw, { subtype: "error_max_turns", errors: ["cap hit"] }, limit("allowed")),
         "error_max_turns: cap hit",
       ],
     ];
@@ -614,6 +618,7 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
         const failed = await box.turn([OPENING]);
         expect(failed.stopReason).toBe("error");
         expect(failed.errorMessage).toContain(expected);
+        expect(failed.errorMessage?.includes("limit reached|")).toBe(expected.includes("limit reached|"));
       } finally {
         box.shutdown.abort();
       }
@@ -1209,6 +1214,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         { id: "ws-big", content: huge },
       ],
     );
+    const began = performance.now();
     const box = sandbox({ compaction: "off" }, "claude", TEXT, (raw) => `${turnOne}\n${raw}`);
     try {
       const ran = await runAgent({
@@ -1246,6 +1252,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
     expect(Buffer.byteLength(calls[3]?.text ?? "", "utf8")).toBe(64 * 1024);
     for (const c of calls) {
       expect(c.ms).toBeGreaterThanOrEqual(0);
+      expect(c.ms).toBeLessThanOrEqual(performance.now() - began);
       expect(c.unfinished).toBe(false);
     }
     const firstTurnIdx = events.findIndex((e) => e.kind === "solve.turn" && e.data.turn === 1);

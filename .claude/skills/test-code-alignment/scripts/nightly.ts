@@ -24,7 +24,7 @@ import { isCompleteResult } from "./fleet.ts";
 import { clustersOf } from "./mutation-report.ts";
 import { type Job, runMutants } from "./mutate.ts";
 import { suiteSelector } from "./reach.ts";
-import { answeredBy, LEDGER, mutantIds, resultsOf, verdictOf } from "./shared.ts";
+import { answeredBy, LEDGER, mutantIds, mutantsOf, resultsOf, verdictOf } from "./shared.ts";
 
 const CORE = ["src/kernel/", "src/sandbox/", "src/audit/", "src/campaign/"];
 const SCOPE = CORE.join(",");
@@ -145,14 +145,18 @@ function deadlineOf(clock: string | null): number {
 
 type Rows = ReturnType<typeof resultsOf>;
 
-function survivorsOf(tree: string, commit: string, rows: Rows) {
+function survivorsOf(tree: string, commit: string, rows: Rows, historical = false) {
   const sources = new Map<string, string[]>();
   const sourceOf = (file: string, line: number) => {
     const lines = sources.get(file) ?? (gitMaybe(tree, "show", `${commit}:${file}`) ?? "").split("\n");
     sources.set(file, lines);
     return lines[line - 1] ?? "";
   };
-  const answered = answeredBy(gitMaybe(tree, "show", `${commit}:${LEDGER}`) ?? "", sourceOf);
+  const answered = answeredBy(
+    gitMaybe(tree, "show", `${commit}:${LEDGER}`) ?? "",
+    sourceOf,
+    historical ? null : (file) => (existsSync(join(tree, file)) ? mutantsOf(tree, file) : []),
+  );
   return rows.flatMap((row) => {
     if (verdictOf(row) !== "survived" || answered(row)) return [];
     const what = `${row.label}  ${sourceOf(row.file, row.line).trim()}`;
@@ -193,7 +197,7 @@ function writeReport(pass: {
   const left = new Map<string, number>();
   if (base === null && prevFull !== null) {
     const before = jobs.flatMap(({ file }) => resultsOf(join(state, prevFull, `${slug(file)}.jsonl`)));
-    for (const { key } of survivorsOf(tree, prevFull, before)) left.set(key, (left.get(key) ?? 0) + 1);
+    for (const { key } of survivorsOf(tree, prevFull, before, true)) left.set(key, (left.get(key) ?? 0) + 1);
   }
   const added =
     base === null && prevFull === null

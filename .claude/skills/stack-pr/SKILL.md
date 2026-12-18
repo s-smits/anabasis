@@ -14,7 +14,7 @@ git fetch origin --quiet
 bun .claude/skills/stack-pr/scripts/stack.ts [--branch <branch>]
 ```
 
-Re-run immediately before `git worktree add`, `gh pr create`, and any branch-rewriting push.
+Re-run immediately before `git worktree add`, `gh pr create`, and any branch-rewriting push. Compare the PR base chain with GitHub’s linked count and Git ancestry. A child missing its parent needs replay even when GitHub shows the expected base.
 
 ## 2. Place the change
 
@@ -42,7 +42,10 @@ Never branch inside a live-run worktree (`bun run runs pulse`) or use `git stash
 git push origin <sha>:refs/heads/<branch>
 git push --force-with-lease=refs/heads/<branch>:<old-sha> origin <sha>:refs/heads/<branch>
 gh pr create --draft --base <parent> --head <branch> --title "<title>" --body-file <file> --label importance:I<n> --label <category>
+bun .claude/skills/stack-pr/scripts/republish.ts --link <new-pr> --yes
 ```
+
+Once GitHub shows the new head, `--link` extends the existing native stack with just the missing PRs. It checks out no branch, edits no bases and pushes no commits. A complete stack needs no writes. A single PR can stand alone.
 
 Standard push runs `git diff --check` + secrets (`ANA_PUSH_VERIFY=1` adds `gate -- --static`); commits stay unproved until `bun run land -- <top> --sanitize` (`ANA_GATE_FRESH=1` bypasses tree-hash cache). Every PR opens as draft with one `importance:I0`–`I3` label and `>= 1` category (`CATEGORIES`, `tools/runtime/land.ts`).
 - **Title:** imperative `<= 10` words in canonical nouns (no colon, rationale, or prefix like `Ix:`, `stackN:`, `area(scope):`; keep operator titles verbatim).
@@ -51,18 +54,25 @@ Standard push runs `git diff --check` + secrets (`ANA_PUSH_VERIFY=1` adds `gate 
 
 ## 6. Restack, land & release notes
 
-Confirm GitHub shows the pushed head (`gh pr view <n> --json headRefOid`) before `--sanitize`. Before pushing reordered or amended heads, check `gh pr list --base <branch>` and retarget child PR bases on GitHub first so GitHub does not close dependent pull requests. When a parent moves, replay children via `git rebase --onto` or `bun run land -- <top> --sanitize`. When `stack.ts` prints `off main:`, replay onto `origin/main` on operator approval:
+Preview first. For a missing link use `--link`. For an approved replay use `--onto-main` with the top PR. Add `--append` once per separate chain to join, in bottom-to-top order. Each number names the top of a whole chain.
+
 ```sh
-bun .claude/skills/stack-pr/scripts/republish.ts --onto-main <top> [--yes]
+bun .claude/skills/stack-pr/scripts/republish.ts --link <top>
+bun .claude/skills/stack-pr/scripts/republish.ts --onto-main <top> [--append <other-top>] ...
+bun .claude/skills/stack-pr/scripts/republish.ts --resume [--yes]
 ```
 
-Merging/tagging require explicit operator approval:
+Add `--yes` to apply. Replay keeps unchanged heads, retargets changed bases before the atomic leased push, then links and checks the result on GitHub. Only one publisher runs per clone. If publication stops, inspect `--resume` in the same clone. It checks GitHub again before repeating a write. If the trunk or a branch has moved outside the plan, inspect the remote changes and replan. Resolve forks, overlapping rewritten history, conflicting commits and split or reordered native stacks explicitly before proceeding. Use [consolidate-stack](../consolidate-stack/SKILL.md) for reordering or absorbing PRs.
+
+Before a manual rewrite, check `gh pr list --base <branch>` and retarget dependants first so GitHub keeps them open. Confirm GitHub shows the pushed head before `--sanitize`.
+
+Merging, tagging, and skipping lower-stack proofs with `--from <pr>` require explicit operator approval:
 ```sh
-bun run land -- <top> [--watch] [--sanitize [--from <pr>] | --merge [--alone] [--tag vX.Y.Z [--proof <run>]... [--waive-proof "<why>"]]]
+bun run land -- <top> [--watch] [--sanitize [--from <pr>] | --merge [--alone] [--tag vX.Y.Z [--proof <run>]...]]
 bun run split -- <pr> --yes   # split stack prefix (operator approval)
 ```
 
-Before `--merge --tag vX.Y.Z`: (1) `land.ts` mechanically enforces fresh dual-family `--proof` logs at `top` for **both** Claude (`Opus 5.5`) and Codex (`gpt-6.2-sol`) (`0` A/A false steps, `0` reverts, `0` unadmitted instruments; patch `>= 1` confirmed promo/family, minor `>= 2` confirmed promos/family; operator-only `--waive-proof "<why>"`, [lifecycle-policy.md](../run-improvement-campaign/references/lifecycle-policy.md)); (2) three read-only reviewers over `origin/main..<top>`: **Measurement** (`seat-view.ts --base origin/main`, wall tests, `runs replay`, rungs), **Run's life** (kill/stop/limit recovery, locks, dry runs), **Owner & shape** (`git complexity origin/main <top>`, rules 12–13, hostile tests, `"Not done"`); (3) optional fluid pre-proof alignment pass once at stack top after `--sanitize` and before launching proof runs or dispatching `ci.yml` ([test-code-alignment](../test-code-alignment/SKILL.md): full-diff `reach.ts --diff origin/main` + Tier 1 diff-line mutation / Tier 2 dense clusters, stacking any alignment-fix PR before proof receipts pin `headSha`).
+Before `--merge --tag vX.Y.Z`: (1) `land.ts` checks `--proof` logs at `top` (clean receipts, one recorded provider family, `0` A/A false steps, `0` reverts, `0` unadmitted instruments: advisory on `0.x` tags — patch `>= 1` confirmed promo/family, minor `>= 2` confirmed promos/family plus a reported factor moving past inter-run spread — and **blocking** on `major >= 1` tags unless the `4`-cell single-campaign bar `>= 2` confirmed promos across `{claude, openai-codex} x {>= 2 domains}` passes or `--waive-proof <reason>` is passed, [lifecycle-policy.md](../run-improvement-campaign/references/lifecycle-policy.md)) paired with a pre-tag settled `buffer` canary check ([anti-regression](../anti-regression/SKILL.md)); (2) three read-only reviewers over `origin/main..<top>`: **Measurement** (`seat-view.ts --base origin/main`, wall tests, `runs replay`, rungs), **Run's life** (kill/stop/limit recovery, locks, dry runs), **Owner & shape** (`git complexity origin/main <top>`, rules 12–13, hostile tests, `"Not done"`); (3) optional fluid pre-proof alignment pass once at stack top after `--sanitize` and before launching proof runs or dispatching `ci.yml` ([test-code-alignment](../test-code-alignment/SKILL.md): full-diff `reach.ts --diff origin/main` + Tier 1 diff-line mutation / Tier 2 dense clusters, stacking any alignment-fix PR before proof receipts pin `headSha`).
 
 Release notes (`gh release edit vX.Y.Z --notes-file <file>`): 550–800 words — opening sentences (what changed, small vs big release, proof run), `Includes **N PRs from #a to #b**, merged at \`<sha>\`.`, 3–4 subject groups with counts/PRs, and **Validation and limits** (zero host/login/account names). Open every stack status report with PR number/base/head, bodies read (`n of N`), proof status, ETA, armed hooks, and net prod lines for consolidations.
 

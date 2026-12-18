@@ -4,12 +4,14 @@ import {
   constants,
   copyFileSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { dirname } from "./path.ts";
 import { runtimeProcess } from "./process.ts";
 
 export {
@@ -17,6 +19,7 @@ export {
   constants,
   copyFileSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readSync,
   renameSync,
@@ -33,7 +36,6 @@ export {
   fsyncSync,
   ftruncateSync,
   linkSync,
-  mkdirSync,
   mkdtempSync,
   opendirSync,
   readFileSync,
@@ -57,11 +59,28 @@ export { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 type Flock = (fd: number, operation: number) => number;
 let flock: Flock | undefined;
 
-export function lockExclusiveSync(fd: number): void {
+const LOCK_EX = 2;
+
+function flockFn(): Flock {
   flock ??= dlopen(runtimeProcess.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
     flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
   }).symbols.flock;
-  if (flock(fd, 2) !== 0) throw new Error(`cannot lock file descriptor ${String(fd)}`);
+  return flock;
+}
+
+export function lockExclusiveSync(fd: number): void {
+  if (flockFn()(fd, LOCK_EX) !== 0) throw new Error(`cannot lock file descriptor ${String(fd)}`);
+}
+
+export function withFileLock<T>(lockPath: string, fn: () => T): T {
+  mkdirSync(dirname(lockPath), { recursive: true });
+  const fd = openSync(lockPath, "a");
+  try {
+    lockExclusiveSync(fd);
+    return fn();
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function cloneFile(source: string, destination: string): void {

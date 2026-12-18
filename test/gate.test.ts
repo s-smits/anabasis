@@ -10,8 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { asRecord, type JsonObject } from "../src/meta/json-shape.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
@@ -19,19 +18,18 @@ import { runCaptured } from "../src/meta/subprocess.ts";
 import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
 import { checkReleaseProofs } from "../tools/runtime/release-proof.ts";
 import { testsNear } from "../tools/runtime/gate.ts";
-import { compared, fixedIn, judgingLeft, NO_LABELS, UNSETTLED } from "../src/campaign/comparison.ts";
+import { compared, fixedIn, NO_LABELS, UNSETTLED } from "../src/campaign/comparison.ts";
 import { settleReading } from "../src/campaign/settle.ts";
 import { checkerDigest } from "../src/kernel/acceptance.ts";
-import { type Condition, conditionId, settingId } from "../src/kernel/condition.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
-import { ranUnder, solvesIn } from "../src/kernel/solves.ts";
-import { SEED_FILE } from "../tools/runs/registry.ts";
+import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
+import { ranUnder } from "../src/kernel/solves.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
 
 import { afterAll, describe, expect, it } from "bun:test";
 
 import { execTextSync } from "./helpers/bun-spawn-sync.ts";
 import { fakeBun, gatesRun, wherePassesRan } from "./helpers/fake-bun.ts";
+import { containing } from "./helpers/matchers.ts";
 
 const fixture = mkdtempSync(join(tmpdir(), "ana-gate-"));
 const templateWork = join(fixture, "template-work");
@@ -582,1480 +580,430 @@ describe("the tests a change is near", () => {
   });
 });
 
-interface ProofRunOpts {
-  readonly family: "claude" | "openai-codex";
-  readonly modelOverride?: string;
-  readonly execSeatModel?: string;
-  readonly execSeatEffort?: string;
-  readonly execRefereeEffort?: string;
-  readonly execFindingEffort?: string;
-  readonly execJudgeModel?: string;
-  readonly commit?: string;
-  readonly dirty?: boolean;
-  readonly seeded?: boolean;
-  readonly mixedReviewer?: boolean;
-  readonly confirmed?: number;
-  readonly project?: string;
-  readonly domain?: string;
-  readonly aaFalse?: boolean;
-  readonly noPoweredAA?: boolean;
-  readonly selectionOnly?: boolean;
-  readonly unfrozen?: boolean;
-  readonly missingFrozenTools?: boolean;
-  readonly missingCheckerRead?: boolean;
-  readonly mismatchedCheckerRead?: boolean;
-  readonly mismatchedCheckerTools?: boolean;
-  readonly mismatchedConditionTools?: boolean;
-  readonly mismatchedDraftAudit?: boolean;
-  readonly zeroDraftAudit?: boolean;
-  readonly unknownInstrument?: boolean;
-  readonly misclassifiedCheck?: boolean;
-  readonly misclassifiedJudge?: boolean;
-  readonly extraCheckerRow?: boolean;
-  readonly readBeforeDraft?: boolean;
-  readonly postFreezeRecheck?: "same" | "bad" | "empty-rows" | "altered-row";
-  readonly postFreezeAdmitHide?: boolean;
-  readonly impossibleStep?: boolean;
-  readonly duplicateVersions?: boolean;
-  readonly relaxedLevel?: boolean;
-  readonly unadjudicated?: boolean;
-  readonly fabricatedAA?: boolean;
-  readonly spoofedAaUnbilled?: boolean;
-  readonly hiddenAaNull?: boolean;
-  readonly hiddenAaOmitted?: boolean;
-  readonly stepNullScored?: boolean;
-  readonly lateStart?: boolean;
-  readonly dupStart?: boolean;
-  readonly bogusSettled?: boolean;
-  readonly fakeCappedOnComplete?: boolean;
-  readonly screenedStepClaim?: boolean;
-  readonly ladderHideAA?: boolean;
-  readonly supersededLadder?: boolean;
-  readonly defectStopTail?: "below-allowance" | "settled-valid";
-  readonly staleWrittenAfter?: boolean;
-  readonly fakeStage1Screen?: boolean;
-  readonly genuineStage1Screen?: boolean;
-  readonly unclearForgedStop?: "capped" | "check-defects";
-  readonly laterDisputeOverlap?: "no-step" | "promo";
-  readonly cappedTail?: boolean;
-  readonly fabricatedCappedAmple?: boolean;
-  readonly fabricatedBrokenStop?: boolean;
-  readonly overwrittenWithStopped?: "final" | "intermediate";
-  readonly malformedDefects?: boolean;
-  readonly omittedMixedAA?: "zero" | "partial4" | "missingCandidate4" | "complete4" | "missingDecl";
-  readonly settledStarter?: boolean;
-  readonly emptyCheckerRows?: boolean;
-  readonly checkerFaults?: boolean;
-  readonly missingDraft?: boolean;
-  readonly omittedDeclaredCheck?: boolean;
-  readonly lateFreeze?: boolean;
-  readonly mismatchedConditionContract?: boolean;
-  readonly repromoteA?: "override" | "supported";
-  readonly frozenFaults?: boolean;
-  readonly despiteOverride?: boolean;
-  readonly overturnedRests?: boolean;
-  readonly priorNoStepBeforeStep?: boolean;
-  readonly screenedStepOnly?: boolean;
-  readonly efforts?: readonly [string, string, string, string];
-  readonly reverted?: boolean;
-  readonly unadmittedCheck?: boolean;
-  readonly unadmittedJudge?: boolean;
-  readonly measuredAt?: string;
-  readonly receiptAt?: string;
-}
-
-function appendDraftAndChecker(
-  emit: (kind: EventKind, data: JsonObject) => void,
-  opts: ProofRunOpts,
-  model: string,
-  revEffort: string,
-): void {
-  const validDigest = checkerDigest({ contract: "c-hash", checks: "k-hash", tools: "t-hash" });
-  const hasMixedJudge = opts.omittedMixedAA !== undefined;
-  const checkerReadData = {
-    contract: opts.mismatchedCheckerRead === true ? "other-c" : "c-hash",
-    checks: "k-hash",
-    tools: opts.mismatchedCheckerTools === true ? "other-t" : "t-hash",
-    faults: opts.checkerFaults === true ? ["bad check"] : [],
-    rows:
-      opts.emptyCheckerRows === true
-        ? []
-        : [
-            {
-              id: "c0",
-              instrument:
-                opts.unknownInstrument === true
-                  ? "custom:foo"
-                  : opts.misclassifiedCheck === true
-                    ? "pack"
-                    : "author",
-            },
-            ...(hasMixedJudge
-              ? [
-                  { id: "objective", instrument: "author" },
-                  { id: "j1", instrument: "judge" },
-                ]
-              : []),
-            ...(opts.unadmittedCheck === true ? [{ id: "c1", instrument: "author" }] : []),
-            ...(opts.unadmittedJudge === true
-              ? [{ id: "j1", instrument: "judge" }]
-              : opts.misclassifiedJudge === true
-                ? [{ id: "j1", instrument: "pack" }]
-                : []),
-            ...(opts.extraCheckerRow === true ? [{ id: "c-extra", instrument: "author" }] : []),
-          ],
-    admitted: hasMixedJudge ? ["c0", "objective", "j1"] : ["c0"],
-    admittedJudge: hasMixedJudge ? ["j1"] : [],
-  };
-  if (opts.readBeforeDraft === true) emit("checker.read", checkerReadData);
-  if (opts.missingDraft !== true) {
-    if (opts.zeroDraftAudit !== true) {
-      emit("referee.draft", {
-        session: "d-1",
-        verdict: "sound",
-        instrumentDigest: opts.mismatchedDraftAudit === true ? "stale-instrument-digest" : validDigest,
-        model,
-        effort: revEffort,
-      });
-    }
-    emit("exam.drafted", {
-      session: "d-1",
-      draft: {
-        checks: [
-          { id: "c0" },
-          ...(opts.omittedDeclaredCheck === true ? [{ id: "c-missing" }] : []),
-          ...(opts.unadmittedCheck === true ? [{ id: "c1" }] : []),
-        ],
-        ...(opts.unadmittedJudge === true || opts.misclassifiedJudge === true
-          ? {
-              objective: {
-                quantity: "quality",
-                direction: "higher",
-                scale: "unit",
-                items: [{ id: "j1", kind: "judge", weight: 1, criterion: "clear" }],
-              },
-            }
-          : hasMixedJudge
-            ? {
-                objective: {
-                  quantity: "quality",
-                  direction: "higher",
-                  scale: "unit",
-                  items: [
-                    { id: "c-score", kind: "code", weight: 0.5 },
-                    { id: "j1", kind: "judge", weight: 0.5, criterion: "clear" },
-                  ],
-                },
-              }
-            : {}),
-      },
-    });
-  }
-  if (opts.unfrozen === true || opts.lateFreeze === true) return;
-  if (opts.missingCheckerRead !== true && opts.readBeforeDraft !== true) {
-    emit("checker.read", checkerReadData);
-  }
-  emit("contract.frozen", {
-    contract: "c-hash",
-    checks: "k-hash",
-    ...(opts.missingFrozenTools === true ? {} : { tools: "t-hash" }),
-    ...(opts.frozenFaults === true ? { faults: 1 } : {}),
-    admitted: hasMixedJudge ? ["c0", "objective", "j1"] : ["c0"],
-  });
-  if (opts.postFreezeRecheck === "same") {
-    emit("checker.read", checkerReadData);
-  } else if (opts.postFreezeRecheck === "bad") {
-    emit("checker.read", { ...checkerReadData, faults: ["post-freeze regression"] });
-  } else if (opts.postFreezeRecheck === "empty-rows") {
-    emit("checker.read", { ...checkerReadData, rows: [] });
-  } else if (opts.postFreezeRecheck === "altered-row") {
-    emit("checker.read", {
-      ...checkerReadData,
-      rows: [{ id: "c0", instrument: "author", passed: 0, missing: ["other"] }],
-    });
-  } else if (opts.postFreezeAdmitHide === true) {
-    emit("checker.read", { ...checkerReadData, admitted: ["c0", "c1"] });
-  }
-}
-
-function promoReportExtraOf(opts: ProofRunOpts, promoTasks: readonly string[]): JsonObject {
-  const poweredAA = { differences: [-1000, 1000, -1000, 1000, -1000, 1000] };
-  const falseAA = { differences: [1000, 1000, 1000, 1000, 1000, 1000] };
-  const noise: JsonObject =
-    opts.fabricatedAA === true
-      ? { noise: { differences: [1000, -1000, 1000, -1000, 1000, -1000] } }
-      : opts.spoofedAaUnbilled === true
-        ? { noise: { ...falseAA, unbilled: poweredAA.differences } }
-        : opts.hiddenAaNull === true
-          ? { noise: null }
-          : opts.hiddenAaOmitted === true
-            ? { noise: { ...falseAA, judging: "omitted" } }
-            : {};
-  const screenedSpec =
-    opts.screenedStepOnly === true
-      ? { screened: true, reading: "no-step" }
-      : opts.screenedStepClaim === true
-        ? { screened: true, reading: "step" }
-        : {};
-  return {
-    ...(opts.impossibleStep === true || opts.relaxedLevel === true ? { reading: "step" } : {}),
-    ...screenedSpec,
-    ...(opts.relaxedLevel === true ? { level: 0.05 } : {}),
-    ...(opts.duplicateVersions === true
-      ? { versions: Array.from({ length: 6 }, () => promoTasks[0] ?? "p-1") }
-      : opts.unadjudicated === true
-        ? { versions: [...promoTasks], reading: "step" }
-        : {}),
-    ...(opts.stepNullScored === true ? { scored: null } : {}),
-    ...(opts.bogusSettled === true ? { settled: { labels: {}, passes: { "no-such-solve": "wrong" } } } : {}),
-    ...(opts.fakeCappedOnComplete === true
-      ? {
-          reading: "not-scored",
-          capped: true,
-          scored: null,
-          noise: null,
-          versions: [],
-          short: [],
-          aside: [],
-        }
-      : {}),
-    ...noise,
-  };
-}
-
-function promoPlanOf(
-  opts: ProofRunOpts,
-  p: number,
-  promoOutcomes: (versions: readonly string[], aaFalse: boolean) => Record<string, string>,
-): { readonly tasks: readonly string[]; readonly outcomes: Record<string, string> } {
-  const tasks =
-    opts.impossibleStep === true || opts.duplicateVersions === true
-      ? [`p-${String(p)}`]
-      : opts.screenedStepOnly === true
-        ? Array.from({ length: 12 }, (_, i) => `p-${String(p)}-${String(i)}`)
-        : opts.relaxedLevel === true
-          ? Array.from({ length: 5 }, (_, i) => `p-${String(p)}-${String(i)}`)
-          : Array.from({ length: 6 }, (_, i) => `p-${String(p)}-${String(i)}`);
-  const outcomes =
-    opts.impossibleStep === true || opts.duplicateVersions === true
-      ? { [tasks[0] ?? "p-1"]: "FF PP" }
-      : opts.screenedStepOnly === true
-        ? Object.fromEntries(tasks.slice(0, 6).map((v) => [v, "PF FF"]))
-        : opts.noPoweredAA === true
-          ? Object.fromEntries(tasks.map((v) => [v, "FF PP"]))
-          : promoOutcomes(
-              tasks,
-              opts.aaFalse === true || opts.hiddenAaNull === true || opts.hiddenAaOmitted === true,
-            );
-  return { tasks, outcomes };
-}
-
-describe("dual-family release proof gate", () => {
-  const HEAD = "a".repeat(40);
-  const OTHER = "b".repeat(40);
-  const STARTER = "1".repeat(64);
+describe("release proofs", () => {
+  const [HEAD, STARTER] = ["a".repeat(40), "1".repeat(64)];
   const AT = "2026-12-09T00:00:00.000Z";
+  const CHECKER = { contract: "c-hash", checks: "k-hash", tools: "t-hash" };
+  const MODELS = {
+    claude: "claude/claude-opus-5-5",
+    "openai-codex": "openai-codex/gpt-6.3-astra",
+    antigravity: "antigravity/gemini-4-neon",
+    openrouter: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    faux: "faux/sim-model",
+  };
+  type Outcomes = Readonly<Record<string, string>>;
+  interface Campaign {
+    readonly emit: (kind: EventKind, data: JsonObject) => void;
+    readonly compare: (
+      session: string,
+      pair: readonly [string, string],
+      outcomes: Outcomes,
+      stopped?: "not-scored" | "check-defects",
+    ) => void;
+    readonly promote: (harness: string, from: string) => void;
+  }
+  interface ProofRun {
+    readonly family?: keyof typeof MODELS;
+    readonly confirmed?: number;
+    readonly domain?: string;
+    readonly project?: string;
+    readonly commit?: string;
+    readonly promoted?: readonly string[];
+    readonly after?: Outcomes;
+    readonly tail?: (campaign: Campaign) => void;
+    readonly edits?: Partial<Record<EventKind, (data: JsonObject) => JsonObject | null>>;
+    readonly settle?: (log: string, recorded: readonly LogEvent[]) => void;
+    readonly late?: true;
+  }
+  const spelled = (prefix: string, ...each: readonly string[]): Outcomes =>
+    Object.fromEntries(
+      Array.from({ length: 6 }, (_, i) => [`${prefix}-${String(i)}`, each[i % each.length] ?? ""]),
+    );
+  const harnessOf = (nth: number) => String(nth + 1).repeat(64);
+  const solvesOf = (recorded: readonly LogEvent[], session: string, harness: string, outcome: string) =>
+    ranUnder(recorded).flatMap(({ id, start, under, ending }) =>
+      start.comparison === session && under.harness === harness && ending?.outcome === outcome ? [id] : [],
+    );
 
-  function writeProofRun(dir: string, opts: ProofRunOpts): string {
-    mkdirSync(dir, { recursive: true });
-    const log = join(dir, "log.jsonl");
-    const lines: string[] = [];
+  function writeProofRun(name: string, run: ProofRun = {}): string {
+    const { family = "claude", confirmed = 1, domain = "buffer", promoted = ["PF PP"] } = run;
     const recorded: LogEvent[] = [];
     const emit = (kind: EventKind, data: JsonObject) => {
-      const at =
-        opts.measuredAt !== undefined &&
-        (kind === "draft.started" ||
-          kind === "exam.started" ||
-          kind === "build.started" ||
-          kind === "comparison.started" ||
-          kind === "solve.started")
-          ? opts.measuredAt
-          : AT;
-      const ev: LogEvent = { at, kind, data };
-      recorded.push(ev);
-      lines.push(JSON.stringify(ev));
+      recorded.push({ at: new Date(Date.parse(AT) + 2 * recorded.length).toISOString(), kind, data });
     };
-    const model =
-      opts.modelOverride ??
-      (opts.family === "claude" ? "claude/claude-opus-5-5" : "openai-codex/gpt-6.2-sol");
-    const eff = opts.efforts ?? ["high", "high", "medium", "medium"];
-    const revModel = opts.mixedReviewer === true ? "claude/claude-opus-5-5" : model;
-    emit("campaign.opened", {
-      project: opts.project ?? opts.domain ?? "buffer",
-      prompt: opts.domain ?? "buffer",
-      seats: {
-        builder: { model, effort: eff[0] ?? "high" },
-        examiner: { model, effort: eff[1] ?? "high" },
-        reviewer: { model: revModel, effort: eff[2] ?? "medium" },
-      },
-      solver: { model, effort: eff[3] ?? "medium" },
-    });
-    appendDraftAndChecker(emit, opts, model, eff[2] ?? "medium");
-    if (opts.execSeatModel !== undefined || opts.execSeatEffort !== undefined) {
-      emit("build.started", {
-        session: "b-1",
-        model: opts.execSeatModel ?? model,
-        effort: opts.execSeatEffort ?? eff[0] ?? "high",
-      });
-    }
-    if (opts.execRefereeEffort !== undefined) {
-      emit("referee.pair", { session: "g-1a", model, effort: opts.execRefereeEffort });
-    }
-    if (opts.execFindingEffort !== undefined) {
-      emit("referee.finding", {
-        solve: "s-1",
-        reader: "r-1",
-        model,
-        effort: opts.execFindingEffort,
-      });
-    }
-    emit("referee.finding", { solve: "s-shortcut", ruling: "solver-fail" });
-    const promoOutcomes = (versions: readonly string[], aaFalse: boolean) =>
-      Object.fromEntries(versions.map((v, i) => [v, aaFalse ? (i % 2 === 0 ? "FP PP" : "PF PP") : "PF PP"]));
-    const idMap = new Map<string, string>();
-    let latestSetting: string | null = null;
-    const pushEvent = (e: LogEvent) => {
-      if (e.kind === "condition.recorded") {
-        const cond = asRecord(e.data.condition);
-        if (cond !== null && isString(e.data.id)) {
-          const nextCond = {
-            ...cond,
-            contract: opts.mismatchedConditionContract === true ? "other-c" : "c-hash",
-            model,
-            effort: eff[3] ?? "medium",
-            verifierTools: opts.mismatchedConditionTools === true ? "stale-t" : "t-hash",
-            prices: { [model]: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
-          };
-          const typed = parseJsonAs<Condition>(nextCond);
-          const nextId = conditionId(typed);
-          latestSetting = settingId(typed);
-          idMap.set(e.data.id, nextId);
-          emit(e.kind, { ...e.data, id: nextId, condition: nextCond });
-          return;
-        }
+    const compare: Campaign["compare"] = (session, [old, fresh], outcomes, stopped) => {
+      const { events, terms } = roundSolves(session, [old, fresh], outcomes);
+      const { setting, solves, versions: tasks } = terms;
+      const known = new Set(recorded.map(({ data }) => data.version));
+      for (const version of tasks.filter((task) => !known.has(task))) {
+        const task = { taskId: version, family: "f", publicInput: {}, hidden: null };
+        emit("task.proposed", { version, taskId: version, task, session: `x-${session}` });
+        emit("task.gate", { version, gate: 1, outcome: "passed" });
       }
-      if (e.kind === "solve.started" && isString(e.data.condition)) {
-        emit(e.kind, { ...e.data, condition: idMap.get(e.data.condition) ?? e.data.condition });
-        return;
+      const started = { session, old, fresh, starter: STARTER, level: 0.02, setting, solves };
+      recorded.push(...events.filter(({ kind }) => kind === "condition.recorded"));
+      emit("comparison.started", { ...started, tasks });
+      for (const { kind, data } of events.filter((one) => one.kind !== "condition.recorded")) {
+        emit(kind, data);
+        if (asRecord(data.ending)?.kind === "rejected")
+          emit("referee.finding", { solve: data.solve ?? "", ruling: "solver-fail" });
       }
-      if (e.kind === "solve.finished") {
-        emit(e.kind, e.data);
-        if (
-          opts.unadjudicated !== true &&
-          isString(e.data.solve) &&
-          asRecord(e.data.ending)?.kind === "rejected"
-        ) {
-          emit("referee.finding", {
-            solve: e.data.solve,
-            ruling: "solver-fail",
-            model,
-            effort: eff[2] ?? "medium",
-          });
-        }
-        return;
-      }
-      if (
-        (e.kind === "comparison.started" || e.kind === "comparison.reported") &&
-        latestSetting !== null &&
-        isString(e.data.setting)
-      ) {
-        emit(e.kind, { ...e.data, setting: latestSetting });
-        return;
-      }
-      emit(e.kind, e.data);
-    };
-    interface FixtureComparison {
-      readonly session: string;
-      readonly pair: readonly [string, string];
-      readonly tasks: readonly string[];
-      readonly outcomes: Readonly<Record<string, string>>;
-      readonly startExtra?: JsonObject;
-      readonly solves?: number;
-      readonly lateStart?: boolean;
-      readonly dupStart?: boolean;
-    }
-    const startComparison = (spec: FixtureComparison) => {
-      const {
-        session,
-        pair: [old, fresh],
-        tasks,
-        outcomes,
-        startExtra,
-      } = spec;
-      const { terms, events } = roundSolves(session, spec.pair, outcomes);
-      for (const ev of events) if (ev.kind === "condition.recorded") pushEvent(ev);
-      const common = {
-        session,
-        old,
-        fresh,
-        starter: STARTER,
-        level: 0.02,
-        setting: terms.setting,
-        solves: spec.solves ?? terms.solves,
-      };
-      const start: LogEvent = {
-        at: AT,
-        kind: "comparison.started",
-        data: { ...common, tasks, ...startExtra },
-      };
-      const rest = events.filter((ev) => ev.kind !== "condition.recorded");
-      if (spec.lateStart === true) for (const ev of rest) pushEvent(ev);
-      pushEvent(start);
-      if (spec.dupStart === true) pushEvent(start);
-      return {
-        pending: spec.lateStart === true ? [] : rest,
-        report: { ...terms, ...common, settled: UNSETTLED },
-      };
-    };
-    const scoredReport = (
-      report: ReturnType<typeof startComparison>["report"],
-      extra?: JsonObject,
-    ): LogEvent => {
-      const fixed = fixedIn(recorded, report.session);
+      const fixed = fixedIn(recorded, session);
       if (fixed === null) throw new Error("missing fixture comparison terms");
-      const {
-        reading,
-        versions,
-        short: missing,
-        aside,
-        scored,
-        noise,
-      } = compared(recorded, fixed, NO_LABELS);
-      return {
-        at: AT,
-        kind: "comparison.reported",
-        data: {
-          ...report,
-          reading,
-          versions,
-          short: missing,
-          aside,
-          scored: { differences: scored.differences },
-          noise: noise === null ? null : { differences: noise.differences, judging: noise.judging },
-          ...extra,
-        },
-      };
-    };
-    const emitComparison = (spec: FixtureComparison & { readonly reportExtra?: JsonObject }) => {
-      const { pending, report } = startComparison(spec);
-      for (const ev of pending) pushEvent(ev);
-      if (opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl") {
-        const fixed = fixedIn(recorded, report.session);
-        if (fixed !== null) {
-          for (const { first, second: other } of judgingLeft(recorded, fixed, "all")) {
-            emit("referee.pair", {
-              comparison: report.session,
-              solve: first,
-              old: other,
-              judge: 0,
-              holistic: 0,
-              model,
-              effort: eff[2] ?? "medium",
-            });
-          }
-        }
-      }
-      pushEvent(scoredReport(report, spec.reportExtra));
-      return report;
-    };
-    const emitTasks = (versions: readonly string[], session?: string) => {
-      for (const version of versions) {
-        pushEvent({
-          at: AT,
-          kind: "task.proposed",
-          data: {
-            version,
-            taskId: version,
-            ...(session === undefined ? {} : { session }),
-            task: { taskId: version, family: "f", publicInput: {}, hidden: null },
-          },
-        });
-        pushEvent({ at: AT, kind: "task.gate", data: { version, gate: 1, outcome: "passed" } });
-      }
-    };
-    let prev = STARTER;
-    for (let p = 1; p <= (opts.confirmed ?? 1); p += 1) {
-      const next = String(p + 1).repeat(64);
-      const { tasks: promoTasks, outcomes: promoOut } = promoPlanOf(opts, p, promoOutcomes);
-      emitTasks(promoTasks);
-      if (opts.priorNoStepBeforeStep === true || opts.laterDisputeOverlap === "no-step") {
-        const noStepTasks =
-          opts.laterDisputeOverlap === "no-step" ? [`ns-${String(p)}-0`, ...promoTasks.slice(1)] : promoTasks;
-        if (opts.laterDisputeOverlap === "no-step") emitTasks([`ns-${String(p)}-0`]);
-        emitComparison({
-          session: `g-${String(p)}z`,
-          pair: [prev, next],
-          tasks: noStepTasks,
-          outcomes: Object.fromEntries(noStepTasks.map((v) => [v, "PP PP"])),
-        });
-      }
-      emitComparison({
-        session: `g-${String(p)}a`,
-        pair: [prev, next],
-        tasks: promoTasks,
-        outcomes: promoOut,
-        ...(p === 1 ? { lateStart: opts.lateStart, dupStart: opts.dupStart } : {}),
-        reportExtra: promoReportExtraOf(opts, promoTasks),
-        startExtra: {
-          ...(opts.execJudgeModel === undefined
-            ? opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl"
-              ? { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }
-              : {}
-            : { judge: { reviewer: opts.execJudgeModel } }),
-          ...(opts.screenedStepOnly === true ? { screen: 6 } : {}),
-          ...(opts.malformedDefects === true && p === 1 ? { defects: "no" } : {}),
-        },
-      });
-      if (opts.staleWrittenAfter === true && p === 1) emitTasks(["prior-unseen-0"]);
-      pushEvent({
-        at: AT,
-        kind: "harness.promoted",
-        data: {
-          harness: next,
-          from: prev,
-          rests: [
-            ...(opts.priorNoStepBeforeStep === true ? [{ comparison: `g-${String(p)}z` }] : []),
-            { comparison: `g-${String(p)}a` },
-          ],
-          ...(opts.despiteOverride === true ? { despite: "operator override" } : {}),
-        },
-      });
-      const postTasks = Array.from({ length: 6 }, (_, i) => `c-${String(p)}-${String(i)}`);
-      emitTasks(postTasks, `x-${String(p)}`);
-      const tasks = opts.staleWrittenAfter === true && p === 1 ? ["prior-unseen-0", ...postTasks] : postTasks;
-      emitComparison({
-        session: `g-${String(p)}s`,
-        pair: [next, STARTER],
-        tasks,
-        outcomes: Object.fromEntries(
-          tasks.map((version) => [version, opts.selectionOnly === true ? "PP PP" : "PP FF"]),
-        ),
-        startExtra:
-          opts.omittedMixedAA !== undefined && opts.omittedMixedAA !== "missingDecl"
-            ? { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }
-            : {},
-      });
-      prev = next;
-    }
-    const emitExtraTail = () => {
-      if (
-        opts.cappedTail === true ||
-        opts.fabricatedCappedAmple === true ||
-        opts.fabricatedBrokenStop === true ||
-        opts.overwrittenWithStopped !== undefined
-      ) {
-        const capTasks = Array.from({ length: 6 }, (_, i) => `cap-${String(i)}`);
-        emitTasks(capTasks, "x-cap");
-        const { pending, report } = startComparison({
-          session: "g-cap",
-          pair: [prev, "9".repeat(64)],
-          tasks: capTasks,
-          outcomes: { [capTasks[0] ?? "cap-0"]: "PF PP" },
-          startExtra: { cap: { dollars: opts.cappedTail === true ? 12 : 1000, reserve: 3 } },
-        });
-        let billedOnce = false;
-        for (const ev of pending) {
-          if (ev.kind === "solve.finished" && !billedOnce) {
-            billedOnce = true;
-            pushEvent({ ...ev, data: { ...ev.data, billed: 10 } });
-          } else {
-            pushEvent(ev);
-          }
-        }
-        const firstScored = opts.overwrittenWithStopped === undefined ? null : scoredReport(report);
-        if (firstScored !== null) pushEvent(firstScored);
-        pushEvent({
-          at: AT,
-          kind: "comparison.reported",
-          data: {
-            ...report,
-            reading: "not-scored",
-            capped: opts.fabricatedBrokenStop !== true,
-            ...(opts.fabricatedBrokenStop === true ? { broken: "synthetic-stop" } : {}),
-            scored: null,
-            noise: null,
-            versions: [],
-            short: capTasks.slice(1),
-            aside: [],
-          },
-        });
-        if (opts.overwrittenWithStopped === "intermediate" && firstScored !== null) pushEvent(firstScored);
-      }
-      if (opts.ladderHideAA === true || opts.supersededLadder === true) {
-        const lTasks = Array.from({ length: 6 }, (_, i) => `lad-${String(i)}`);
-        emitTasks(lTasks, "x-lad");
-        const report = emitComparison({
-          session: "g-lad",
-          pair: [prev, "8".repeat(64)],
-          tasks: lTasks,
-          outcomes: promoOutcomes(lTasks, opts.ladderHideAA === true),
-          reportExtra: { ladder: true },
-        });
-        if (opts.supersededLadder === true) pushEvent(scoredReport(report));
-      }
-      if (opts.fakeStage1Screen === true || opts.genuineStage1Screen === true) {
-        const sTasks = Array.from({ length: 16 }, (_, i) => `scr-${String(i)}`);
-        emitTasks(sTasks, "x-scr");
-        const firstEight = sTasks.slice(0, 8);
-        const restEight = sTasks.slice(8);
-        const outcomes =
-          opts.fakeStage1Screen === true
-            ? {
-                ...Object.fromEntries(firstEight.map((v) => [v, "PP PP"])),
-                ...promoOutcomes(restEight, true),
-              }
-            : Object.fromEntries(firstEight.map((v, i) => [v, i < 2 ? "PP FF" : "PP PP"]));
-        emitComparison({
-          session: "g-scr",
-          pair: [prev, "7".repeat(64)],
-          tasks: sTasks,
-          outcomes,
-          startExtra: { screen: 8 },
-          reportExtra: {
-            screened: true,
-            reading: "no-step",
-            versions: firstEight,
-            scored: {
-              differences: firstEight.map((_, i) => (opts.fakeStage1Screen !== true && i < 2 ? -1000 : 0)),
-            },
-            noise: { differences: firstEight.map(() => 0), judging: "none" },
-          },
-        });
-      }
-      if (opts.unclearForgedStop !== undefined) {
-        const uTasks = Array.from({ length: 9 }, (_, i) => `unc-${String(i)}`);
-        emitTasks(uTasks, "x-unc");
-        const outcomes: Record<string, string> = {
-          [uTasks[0] ?? "unc-0"]: "PF PP",
-          ...promoOutcomes(uTasks.slice(1), true),
-        };
-        const { pending, report } = startComparison({
-          session: "g-unc",
-          pair: [prev, "6".repeat(64)],
-          tasks: uTasks,
-          outcomes,
-        });
-        let markedUnclear = false;
-        for (const ev of pending) {
-          pushEvent(ev);
-          if (
-            !markedUnclear &&
-            ev.kind === "solve.finished" &&
-            isString(ev.data.solve) &&
-            asRecord(ev.data.ending)?.kind === "rejected"
-          ) {
-            markedUnclear = true;
-            emit("referee.finding", {
-              solve: ev.data.solve,
-              ruling: "unclear",
-              model,
-              effort: eff[2] ?? "medium",
-            });
-          }
-        }
-        pushEvent({
-          at: AT,
-          kind: "comparison.reported",
-          data: {
-            ...report,
-            reading: opts.unclearForgedStop === "capped" ? "not-scored" : "check-defects",
-            capped: opts.unclearForgedStop === "capped",
-            scored: null,
-            noise: null,
-            versions: [],
-            short: [],
-            aside: [uTasks[0] ?? "unc-0"],
-          },
-        });
-      }
-      if (opts.laterDisputeOverlap !== undefined) {
-        const targetTask = opts.laterDisputeOverlap === "no-step" ? "ns-1-0" : "p-1-0";
-        const dTasks = [targetTask, ...Array.from({ length: 5 }, (_, i) => `ov-${String(i)}`)];
-        emitTasks(dTasks.slice(1), "x-ov");
-        emitComparison({
-          session: "g-ov",
-          pair: [prev, "5".repeat(64)],
-          tasks: dTasks,
-          outcomes: {
-            [targetTask]: "PF PP",
-            ...Object.fromEntries(dTasks.slice(1).map((v) => [v, "PP PP"])),
-          },
-        });
-      }
-    };
-    const emitDefectAndStaleTail = () => {
-      if (opts.defectStopTail !== undefined) {
-        const defectCount = opts.defectStopTail === "below-allowance" ? 3 : 4;
-        const dTasks = Array.from({ length: 10 }, (_, i) => `def-${String(i)}`);
-        emitTasks(dTasks, "x-def");
-        const outcomes: Record<string, string> = {
-          ...Object.fromEntries(dTasks.slice(0, defectCount).map((v) => [v, "PF PP"])),
-          ...promoOutcomes(dTasks.slice(defectCount), opts.defectStopTail === "below-allowance"),
-        };
-        const { pending, report } = startComparison({
-          session: "g-def",
-          pair: [prev, "4".repeat(64)],
-          tasks: dTasks,
-          outcomes,
-          startExtra: { defects: 3 },
-        });
-        const defectSet = new Set(dTasks.slice(0, defectCount));
-        for (const ev of pending) {
-          pushEvent(ev);
-          if (ev.kind === "solve.finished" && isString(ev.data.solve)) {
-            const ran = ranUnder(recorded).find((s) => s.id === ev.data.solve);
-            if (
-              ran !== undefined &&
-              defectSet.has(ran.under.task) &&
-              asRecord(ev.data.ending)?.kind === "rejected"
-            ) {
-              emit("referee.finding", {
-                solve: ev.data.solve,
-                ruling: "check-defect",
-                model,
-                effort: eff[2] ?? "medium",
-              });
+      const { reading, versions, scored, noise } = compared(recorded, fixed, NO_LABELS);
+      emit("comparison.reported", {
+        ...started,
+        settled: UNSETTLED,
+        ...(stopped === undefined
+          ? {
+              reading,
+              versions,
+              scored: { differences: scored.differences },
+              noise: noise === null ? null : { differences: noise.differences, judging: noise.judging },
             }
-          }
-        }
-        pushEvent({
-          at: AT,
-          kind: "comparison.reported",
-          data: {
-            ...report,
-            reading: "check-defects",
-            capped: false,
-            scored: null,
-            noise: null,
-            versions: [],
-            short: [],
-            aside: dTasks.slice(0, defectCount),
-          },
-        });
-      }
-      if (opts.staleWrittenAfter === true) {
-        const sTasks = ["c-1-0", ...Array.from({ length: 5 }, (_, i) => `st-${String(i)}`)];
-        emitTasks(sTasks.slice(1), "x-st");
-        emitComparison({
-          session: "g-st",
-          pair: [prev, "4".repeat(64)],
-          tasks: sTasks,
-          outcomes: { "c-1-0": "PF PP", ...Object.fromEntries(sTasks.slice(1).map((v) => [v, "PP PP"])) },
-        });
-      }
+          : { reading: stopped, versions: [], scored: null, noise: null }),
+      });
     };
-    const emitMixedAaTail = () => {
-      if (opts.omittedMixedAA === undefined) return;
-      const four = opts.omittedMixedAA !== "zero" && opts.omittedMixedAA !== "missingDecl";
-      const mTasks = Array.from({ length: four ? 8 : 6 }, (_, i) => `mix-${String(i)}`);
-      emitTasks(mTasks, "x-mix");
-      const { pending, report } = startComparison({
-        session: "g-mix",
-        pair: [prev, "a".repeat(64)],
-        tasks: mTasks,
-        solves: four ? 4 : 2,
-        outcomes: Object.fromEntries(mTasks.map((v) => [v, four ? "PPPP PPPP" : "PP PP"])),
-        startExtra: {
-          objective: { direction: "higher", scale: "unit" },
-          ...(opts.omittedMixedAA === "missingDecl"
-            ? {}
-            : { judge: { weights: { code: 1, judge: 1, step: 0.002, tieBreak: true }, reviewer: model } }),
-        },
-      });
-      for (const ev of pending) pushEvent(ev);
-      if (four) {
-        const fixed = fixedIn(recorded, report.session);
-        if (fixed === null) throw new Error("missing mixed comparison terms");
-        const mirroredOnly =
-          opts.omittedMixedAA === "partial4" || opts.omittedMixedAA === "missingCandidate4";
-        const left = judgingLeft(recorded, fixed, mirroredOnly ? "mirrored" : "all");
-        expect(left).toHaveLength(mirroredOnly ? 16 : 48);
-        const partial = opts.omittedMixedAA === "partial4";
-        const cast = partial ? left.slice(0, -1) : left;
-        for (const { first, second: other } of cast) {
-          emit("referee.pair", {
-            comparison: "g-mix",
-            solve: first,
-            old: other,
-            judge: 0,
-            holistic: 0,
-            model,
-            effort: eff[2] ?? "medium",
-          });
-        }
-        expect(judgingLeft(recorded, fixed, mirroredOnly ? "mirrored" : "all")).toHaveLength(partial ? 1 : 0);
-      }
-      pushEvent(scoredReport(report));
-    };
-    emitExtraTail();
-    emitMixedAaTail();
-    emitDefectAndStaleTail();
-    if (opts.repromoteA !== undefined) {
-      const digestA = "2".repeat(64);
-      const digestB = "3".repeat(64);
-      pushEvent({
-        at: AT,
-        kind: "harness.promoted",
-        data: { harness: digestB, from: digestA, rests: [], despite: "operator override" },
-      });
-      if (opts.repromoteA === "supported") {
-        const rePromoTasks = Array.from({ length: 6 }, (_, i) => `p-re-${String(i)}`);
-        emitTasks(rePromoTasks);
-        emitComparison({
-          session: "g-re-a",
-          pair: [digestB, digestA],
-          tasks: rePromoTasks,
-          outcomes: promoOutcomes(rePromoTasks, false),
-        });
-        pushEvent({
-          at: AT,
-          kind: "harness.promoted",
-          data: { harness: digestA, from: digestB, rests: [{ comparison: "g-re-a" }] },
-        });
-      } else {
-        pushEvent({
-          at: AT,
-          kind: "harness.promoted",
-          data: { harness: digestA, from: digestB, rests: [], despite: "operator override" },
-        });
-      }
-      const reTasks = Array.from({ length: 6 }, (_, i) => `c-re-${String(i)}`);
-      emitTasks(reTasks, "x-re");
-      emitComparison({
-        session: "g-re-s",
-        pair: [digestA, STARTER],
-        tasks: reTasks,
-        outcomes: Object.fromEntries(reTasks.map((version) => [version, "PP FF"])),
-      });
+    const promote: Campaign["promote"] = (harness, from) => emit("harness.promoted", { harness, from });
+    const seat = { model: MODELS[family], effort: "high" };
+    emit("campaign.opened", {
+      project: run.project ?? domain,
+      prompt: domain,
+      seats: { builder: seat, examiner: seat, reviewer: seat },
+      solver: { ...seat, effort: "medium" },
+    });
+    emit("referee.draft", {
+      session: "d-1",
+      verdict: "sound",
+      instrumentDigest: checkerDigest(CHECKER),
+      model: seat.model,
+    });
+    emit("exam.drafted", { session: "d-1", draft: { checks: [{ id: "c0" }] } });
+    emit("checker.read", { ...CHECKER, rows: [{ id: "c0", instrument: "author" }], admitted: ["c0"] });
+    emit("contract.frozen", { ...CHECKER, admitted: ["c0"] });
+    for (let nth = 1; nth <= confirmed; nth += 1) {
+      const [from, next, tag] = [harnessOf(nth - 1), harnessOf(nth), String(nth)];
+      compare(`g-${tag}a`, [from, next], spelled(`p-${tag}`, ...promoted));
+      promote(next, from);
+      compare(`g-${tag}s`, [next, STARTER], run.after ?? spelled(`c-${tag}`, "PP FF"));
     }
-    if (opts.lateFreeze === true) {
-      emit("checker.read", {
-        contract: "c-hash",
-        checks: "k-hash",
-        tools: "t-hash",
-        faults: [],
-        rows: [{ id: "c0", instrument: "author" }],
-        admitted: ["c0"],
-        admittedJudge: [],
-      });
-      emit("contract.frozen", { contract: "c-hash", checks: "k-hash", tools: "t-hash" });
-    }
-    if (opts.reverted === true) pushEvent({ at: AT, kind: "harness.reverted", data: { harness: STARTER } });
-    writeFileSync(log, `${lines.join("\n")}\n`);
-    const applySettlements = () => {
-      if (opts.overturnedRests === true) {
-        const freshPasses = ranUnder(recorded)
-          .filter(
-            (s) =>
-              s.start.comparison === "g-1a" && s.under.harness !== STARTER && s.ending?.outcome === "pass",
-          )
-          .slice(0, 6);
-        settleReading(log, "g-1a", new Map(), new Map(freshPasses.map((s) => [s.id, "wrong"] as const)));
-      }
-      if (opts.settledStarter === true) {
-        const firstPass = solvesIn(recorded).find(
-          (s) => s.start.comparison === "g-1s" && s.ending?.outcome === "pass",
-        );
-        if (firstPass !== undefined)
-          settleReading(log, "g-1s", new Map(), new Map([[firstPass.id, "wrong"]]));
-      }
-      if (opts.laterDisputeOverlap !== undefined) {
-        const rejSolve = solvesIn(recorded).find(
-          (s) => s.start.comparison === "g-ov" && asRecord(s.ending)?.kind === "rejected",
-        );
-        if (rejSolve !== undefined) settleReading(log, "g-ov", new Map([[rejSolve.id, "check-defect"]]));
-      }
-      if (opts.defectStopTail === "settled-valid") {
-        const defectSolves = solvesIn(recorded)
-          .filter((s) => s.start.comparison === "g-def" && asRecord(s.ending)?.kind === "rejected")
-          .slice(0, 3);
-        settleReading(log, "g-def", new Map(defectSolves.map((s) => [s.id, "solver-fail"] as const)));
-      }
-      if (opts.staleWrittenAfter === true) {
-        const rejSolve = solvesIn(recorded).find(
-          (s) => s.start.comparison === "g-st" && asRecord(s.ending)?.kind === "rejected",
-        );
-        if (rejSolve !== undefined) settleReading(log, "g-st", new Map([[rejSolve.id, "check-defect"]]));
-      }
+    run.tail?.({ emit, compare, promote });
+    const written = recorded.flatMap((event) => {
+      const edit = run.edits?.[event.kind];
+      const data = edit === undefined ? event.data : edit(event.data);
+      return data === null ? [] : [JSON.stringify({ ...event, data })];
+    });
+    const dir = join(fixture, "proofs", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "log.jsonl"), `${written.join("\n")}\n`);
+    run.settle?.(join(dir, "log.jsonl"), recorded);
+    const started = Date.parse(recorded.find(({ kind }) => kind === "comparison.started")?.at ?? AT);
+    const receipt = {
+      at: run.late ? new Date(started + 1).toISOString() : AT,
+      commit: run.commit ?? HEAD,
+      dirty: false,
     };
-    applySettlements();
-    if (opts.seeded === true) writeFileSync(join(dir, SEED_FILE), JSON.stringify({ from: "old", events: 1 }));
-    writeFileSync(
-      join(dir, "launch-run-1.json"),
-      JSON.stringify({
-        at: opts.receiptAt ?? AT,
-        commit: opts.commit ?? HEAD,
-        dirty: opts.dirty ?? false,
-        command: [],
-        load: 1,
-        cores: 8,
-        payer: "test",
-      }),
-    );
+    writeFileSync(join(dir, "launch-run-1.json"), JSON.stringify(receipt));
     return dir;
   }
+  const check = (tag: string, proofs: readonly string[], waiveProof: string | null = null) =>
+    checkReleaseProofs({ tag, headSha: HEAD, proofs, waiveProof });
 
-  it("requires fresh clean Claude and Codex proofs at top commit, scales by semver tier, and honours explicit waivers", () => {
-    const root = mkdtempSync(join(tmpdir(), "ana-release-proof-"));
-    try {
-      const claudeOne = writeProofRun(join(root, "claude-one"), {
-        family: "claude",
-        confirmed: 1,
-        domain: "buffer",
+  it("scales the bar by version, reads each campaign once at its longest copy, and blocks a major release until waived", () => {
+    const cell = (
+      family: "claude" | "openai-codex",
+      domain: string,
+      confirmed: number,
+      project = `${domain}-run-1`,
+    ) =>
+      writeProofRun(`${family}-${domain.replaceAll(" ", "-")}-${String(confirmed)}-${project}`, {
+        family,
+        domain,
+        confirmed,
+        project,
       });
-      const codexOne = writeProofRun(join(root, "codex-one"), {
-        family: "openai-codex",
-        confirmed: 1,
-        domain: "buffer",
-      });
-      const claudeTwo = writeProofRun(join(root, "claude-two"), {
-        family: "claude",
-        confirmed: 2,
-        domain: "truss",
-      });
-      const codexTwo = writeProofRun(join(root, "codex-two"), {
-        family: "openai-codex",
-        confirmed: 2,
-        domain: "truss",
-      });
+    const [claudeOne, codexOne] = [cell("claude", "buffer", 1), cell("openai-codex", "buffer", 1)];
+    const [claudeTwo, codexTwo] = [cell("claude", "buffer", 2), cell("openai-codex", "buffer", 2)];
+    const [claudeTruss, codexTruss] = [cell("claude", "truss", 2), cell("openai-codex", "truss", 2)];
+    const others = (["antigravity", "openrouter"] as const).map((family) =>
+      writeProofRun(family, {
+        family,
+        tail: ({ emit }) => {
+          const seat = { model: MODELS[family], effort: "high" };
+          const seats = { builder: { ...seat, effort: "low" }, examiner: seat, reviewer: seat };
+          emit("campaign.opened", {
+            project: "buffer",
+            prompt: "buffer",
+            seats,
+            solver: { ...seat, effort: "medium" },
+          });
+        },
+      }),
+    );
+    const overturned = writeProofRun("overturned-copy", {
+      project: "buffer-run-1",
+      settle: (log, recorded) => {
+        const passes = solvesOf(recorded, "g-1a", harnessOf(1), "pass").slice(0, 6);
+        settleReading(log, "g-1a", new Map(), new Map(passes.map((id) => [id, "wrong"] as const)));
+      },
+    });
+    const single = "confirmed promotions in a single campaign";
+    const cases: readonly (readonly [string, readonly string[], readonly string[]])[] = [
+      ["v0.15.1", [claudeOne, codexOne, ...others], []],
+      ["v0.15.1", [codexOne], ["missing fresh claude proof"]],
+      ["v0.15.1", [claudeOne, overturned, codexOne], ["claude proof reached 0/1"]],
+      ["v0.15.1", [overturned, claudeOne, codexOne], ["claude proof reached 0/1"]],
+      ["v0.16.0", [claudeOne, codexTwo], ["claude proof reached 1/2"]],
+      ["v0.16.0", [claudeTwo, claudeOne, codexTwo], []],
+      ["v0.16.0", [claudeOne, claudeTwo, codexTwo], []],
+      ["v1.0.0", [claudeTwo, claudeTruss, codexTwo, codexTruss], []],
+      [
+        "v1.0.0",
+        [claudeTwo, cell("claude", "truss", 1), codexTwo, codexTruss],
+        [`claude proofs cover 1 domain with >= 2 ${single}`],
+      ],
+      [
+        "v1.0.0",
+        [claudeOne, cell("claude", "truss", 1), codexTwo, codexTruss],
+        [`claude proof reached at most 1/2 ${single}`],
+      ],
+      [
+        "v1.0.0",
+        [claudeTwo, cell("claude", "buffer prompt two", 2, "buffer-run-2"), codexTwo, codexTruss],
+        ["claude proofs cover 1 domain"],
+      ],
+      [
+        "v1.0.0",
+        [claudeTwo, cell("claude", "buffer", 2, "another-name"), codexTwo, codexTruss],
+        ["claude proofs cover 1 domain"],
+      ],
+      [
+        "v1.0.0",
+        [claudeTwo, claudeTruss, cell("openai-codex", "kernel", 2), cell("openai-codex", "seating", 2)],
+        ["proofs share 0 domains across claude + openai-codex"],
+      ],
+    ];
+    for (const [tag, proofs, notes] of cases) {
+      const read = check(tag, proofs);
+      expect(read.notes).toEqual(notes.map((note) => containing(note)));
+      expect(read).toMatchObject({ met: notes.length === 0, blocking: tag === "v1.0.0" && notes.length > 0 });
+      expect(read.lines.some((line) => line.includes("inter-run spread"))).toBe(
+        notes.length === 0 && tag !== "v0.15.1",
+      );
+    }
+    expect(check("v0.15.1", [claudeOne, codexOne, ...others]).verified).toEqual(
+      [
+        `${MODELS.claude} high`,
+        `${MODELS["openai-codex"]} high`,
+        `${MODELS.antigravity} high then low`,
+        `${MODELS.openrouter} high then low`,
+      ].map((seats) => containing(`(${seats}/high/high/medium): 1 confirmed promotion at`)),
+    );
+    expect(check("v1.0.0", [])).toMatchObject({ met: false, blocking: true, waived: false });
+    const waived = check("v1.0.0", [], "operator approved dry run");
+    expect(waived).toMatchObject({ met: false, blocking: false, waived: true });
+    expect(waived.lines[0]).toContain("waived via --waive-proof (operator approved dry run)");
+  });
 
-      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: null }).ok).toBe(false);
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [codexOne], waive: null }),
-      ).toMatchObject({
-        ok: false,
-        reasons: [expect.stringContaining("missing fresh claude proof")],
-      });
-      const patchOk = checkReleaseProofs({
-        tag: "v0.15.1",
-        headSha: HEAD,
-        proofs: [claudeOne, codexOne],
-        waive: null,
-      });
-      expect(patchOk.ok).toBe(true);
-      expect(patchOk.lines.join("\n")).toContain("claude/claude-opus-5-5 hhmm");
-      expect(patchOk.lines.join("\n")).toContain("openai-codex/gpt-6.2-sol hhmm");
-
-      expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeOne, codexOne], waive: null }).ok,
-      ).toBe(false);
-      expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [claudeTwo, codexTwo], waive: null }).ok,
-      ).toBe(true);
-
-      const claudeSixA = writeProofRun(join(root, "claude-six-a"), {
-        family: "claude",
-        confirmed: 6,
-        project: "buffer-run-a",
-        domain: "buffer",
-      });
-      const claudeSixB = writeProofRun(join(root, "claude-six-b"), {
-        family: "claude",
-        confirmed: 6,
-        project: "totally-different-project-name",
-        domain: "buffer",
-      });
-      const claudeSixTruss = writeProofRun(join(root, "claude-six-truss"), {
-        family: "claude",
-        confirmed: 6,
-        project: "truss-run-a",
-        domain: "truss",
-      });
-      const codexSixA = writeProofRun(join(root, "codex-six-a"), {
-        family: "openai-codex",
-        confirmed: 6,
-        project: "buffer-run-c",
-        domain: "buffer",
-      });
-      const codexSixB = writeProofRun(join(root, "codex-six-b"), {
-        family: "openai-codex",
-        confirmed: 6,
-        project: "truss-run-a",
-        domain: "truss",
-      });
-      expect(
-        checkReleaseProofs({
-          tag: "v1.0.0",
-          headSha: HEAD,
-          proofs: [claudeSixA, claudeSixB, codexSixA, codexSixB],
-          waive: null,
-        }),
-      ).toMatchObject({
-        ok: false,
-        reasons: [expect.stringContaining("claude proofs cover 1 domain; v1.0.0 requires >= 2")],
-      });
-      expect(
-        checkReleaseProofs({
-          tag: "v1.0.0",
-          headSha: HEAD,
-          proofs: [claudeSixA, claudeSixTruss, codexSixA, codexSixB],
-          waive: null,
-        }).ok,
-      ).toBe(true);
-
-      const hostile: readonly [string, Parameters<typeof writeProofRun>[1], RegExp][] = [
-        ["seeded", { family: "claude", seeded: true }, /seeded run/u],
-        ["dirty", { family: "claude", dirty: true }, /uncommitted changes/u],
-        ["wrong-sha", { family: "claude", commit: OTHER }, /not stack top/u],
-        ["mixed", { family: "openai-codex", mixedReviewer: true }, /mixed model providers/u],
-        [
-          "wrong-model",
-          { family: "openai-codex", modelOverride: "openai-codex/gpt-6.2-astra" },
-          /does not match policy/u,
-        ],
-        [
-          "wrong-model-63",
-          { family: "openai-codex", modelOverride: "openai-codex/gpt-6.3-astra" },
-          /does not match policy/u,
-        ],
-        [
-          "exec-seat",
-          { family: "claude", execSeatModel: "claude/claude-sonnet-4-5" },
-          /executed build\.started on/u,
-        ],
-        [
-          "exec-judge",
-          { family: "claude", execJudgeModel: "claude/claude-sonnet-4-5" },
-          /comparison judge ran/u,
-        ],
-        ["aa", { family: "claude", aaFalse: true }, /A\/A false step/u],
-        ["no-aa", { family: "claude", noPoweredAA: true }, /no powered A\/A control/u],
-        ["unfrozen", { family: "claude", unfrozen: true }, /never frozen/u],
-        ["selection-only", { family: "claude", selectionOnly: true }, /0\/1 confirmed/u],
-        ["reverted", { family: "claude", reverted: true }, /revert/u],
-        ["unadmitted", { family: "claude", unadmittedCheck: true }, /unadmitted instrument/u],
-        ["unadmitted-judge", { family: "claude", unadmittedJudge: true }, /unadmitted instrument/u],
-        ["missing-read", { family: "claude", missingCheckerRead: true }, /missing fault-free checker\.read/u],
-        [
-          "mismatch-read",
-          { family: "claude", mismatchedCheckerRead: true },
-          /missing fault-free checker\.read/u,
-        ],
-        [
-          "mismatch-tools",
-          { family: "claude", mismatchedCheckerTools: true },
-          /missing fault-free checker\.read/u,
-        ],
-        ["empty-rows", { family: "claude", emptyCheckerRows: true }, /missing fault-free checker\.read/u],
-        ["checker-faults", { family: "claude", checkerFaults: true }, /missing fault-free checker\.read/u],
-        ["frozen-faults", { family: "claude", frozenFaults: true }, /frozen despite faults/u],
-        ["despite", { family: "claude", despiteOverride: true }, /0\/1 confirmed/u],
-        ["overturned", { family: "claude", overturnedRests: true }, /0\/1 confirmed/u],
-        ["screened-step", { family: "claude", screenedStepOnly: true }, /0\/1 confirmed/u],
-        [
-          "exec-seat-effort",
-          { family: "claude", execSeatEffort: "medium" },
-          /executed build\.started on .*\/medium, expected policy .*\/high/u,
-        ],
-        [
-          "exec-referee-effort",
-          { family: "claude", execRefereeEffort: "high" },
-          /executed referee\.pair on .*\/high, expected policy .*\/medium/u,
-        ],
-        [
-          "exec-finding-effort",
-          { family: "claude", execFindingEffort: "high" },
-          /executed referee\.finding on .*\/high, expected policy .*\/medium/u,
-        ],
-        [
-          "missing-frozen-tools",
-          { family: "claude", missingFrozenTools: true },
-          /lacks verifier tools identity/u,
-        ],
-        [
-          "mismatch-cond-tools",
-          { family: "claude", mismatchedConditionTools: true },
-          /condition verifierTools differs/u,
-        ],
-        [
-          "unknown-instrument",
-          { family: "claude", unknownInstrument: true },
-          /missing fault-free checker\.read/u,
-        ],
-        ["missing-draft", { family: "claude", missingDraft: true }, /missing drafted exam session/u],
-        [
-          "mismatch-cond-contract",
-          { family: "claude", mismatchedConditionContract: true },
-          /condition contract differs/u,
-        ],
-        [
-          "omitted-declared-check",
-          { family: "claude", omittedDeclaredCheck: true },
-          /omitted declared row\(s\): c-missing/u,
-        ],
-        ["late-freeze", { family: "claude", lateFreeze: true }, /preceded contract\.frozen/u],
-        [
-          "mismatched-draft-audit",
-          { family: "claude", mismatchedDraftAudit: true },
-          /audited exam instrument differs/u,
-        ],
-        ["zero-draft-audit", { family: "claude", zeroDraftAudit: true }, /no independent audit/u],
-        [
-          "wrong-effort",
-          { family: "claude", efforts: ["xhigh", "xhigh", "high", "high"] },
-          /seat efforts are xhigh\/xhigh\/high\/high, expected policy high\/high\/medium\/medium/u,
-        ],
-        [
-          "bogus-effort",
-          { family: "claude", efforts: ["huge", "high", "medium", "medium"] },
-          /seat efforts are huge\/high\/medium\/medium, expected policy high\/high\/medium\/medium/u,
-        ],
-        [
-          "misclassified-check",
-          { family: "claude", misclassifiedCheck: true },
-          /mismatched instrument "pack" for declared row c0/u,
-        ],
-        [
-          "misclassified-judge",
-          { family: "claude", misclassifiedJudge: true },
-          /mismatched instrument "pack" for declared row j1/u,
-        ],
-        ["extra-row", { family: "claude", extraCheckerRow: true }, /undeclared row\(s\): c-extra/u],
-        ["read-before-draft", { family: "claude", readBeforeDraft: true }, /preceded exam\.drafted/u],
-        [
-          "post-freeze-bad-read",
-          { family: "claude", postFreezeRecheck: "bad" },
-          /contradictory checker\.read recorded after contract\.frozen/u,
-        ],
-        [
-          "post-freeze-empty-rows",
-          { family: "claude", postFreezeRecheck: "empty-rows" },
-          /contradictory checker\.read recorded after contract\.frozen/u,
-        ],
-        [
-          "post-freeze-altered-row",
-          { family: "claude", postFreezeRecheck: "altered-row" },
-          /contradictory checker\.read recorded after contract\.frozen/u,
-        ],
-        [
-          "post-freeze-admit-hide",
-          { family: "claude", unadmittedCheck: true, postFreezeAdmitHide: true },
-          /unadmitted instrument\(s\): c1/u,
-        ],
-        [
-          "impossible-step",
-          { family: "claude", impossibleStep: true },
-          /recorded reading "step" instead of "no-step"/u,
-        ],
-        [
-          "screened-step-claim",
-          { family: "claude", screenedStepClaim: true },
-          /without a valid preregistered screen/u,
-        ],
-        [
-          "ladder-hide-aa",
-          { family: "claude", confirmed: 2, ladderHideAA: true },
-          /legacy ladder report in a fresh release proof/u,
-        ],
-        [
-          "superseded-ladder",
-          { family: "claude", confirmed: 1, supersededLadder: true },
-          /legacy ladder report in a fresh release proof/u,
-        ],
-        [
-          "defects-below-allowance",
-          { family: "claude", confirmed: 2, defectStopTail: "below-allowance" },
-          /invalid stopped comparison report/u,
-        ],
-        [
-          "stale-written-after-dispute",
-          { family: "claude", confirmed: 1, staleWrittenAfter: true },
-          /0\/1 confirmed/u,
-        ],
-        [
-          "fake-stage1-screen",
-          { family: "claude", confirmed: 2, fakeStage1Screen: true },
-          /claimed Stage 1 screening despite executed Stage 2 solves/u,
-        ],
-        [
-          "unclear-forged-capped",
-          { family: "claude", confirmed: 2, unclearForgedStop: "capped" },
-          /invalid stopped comparison report/u,
-        ],
-        [
-          "unclear-forged-defects",
-          { family: "claude", confirmed: 2, unclearForgedStop: "check-defects" },
-          /invalid stopped comparison report/u,
-        ],
-        [
-          "later-dispute-invalidates-promo",
-          { family: "claude", confirmed: 1, laterDisputeOverlap: "promo" },
-          /0\/1 confirmed/u,
-        ],
-        [
-          "duplicate-versions",
-          { family: "claude", duplicateVersions: true },
-          /task versions that disagree with eligible solves/u,
-        ],
-        [
-          "relaxed-level",
-          { family: "claude", relaxedLevel: true },
-          /report terms disagree with preregistered comparison\.started/u,
-        ],
-        [
-          "unadjudicated-rejections",
-          { family: "claude", unadjudicated: true },
-          /task versions that disagree with eligible solves/u,
-        ],
-        [
-          "fabricated-aa",
-          { family: "claude", fabricatedAA: true },
-          /A\/A differences that disagree with mirrored reference solves/u,
-        ],
-        [
-          "spoofed-aa-unbilled",
-          { family: "claude", aaFalse: true, spoofedAaUnbilled: true },
-          /A\/A differences that disagree with mirrored reference solves/u,
-        ],
-        [
-          "hidden-aa-null",
-          { family: "claude", confirmed: 2, hiddenAaNull: true },
-          /omitted A\/A noise present in mirrored reference solves/u,
-        ],
-        [
-          "hidden-aa-omitted",
-          { family: "claude", confirmed: 2, hiddenAaOmitted: true },
-          /A\/A differences that disagree with mirrored reference solves/u,
-        ],
-        [
-          "step-null-scored",
-          { family: "claude", stepNullScored: true },
-          /recorded reading "step" without scored evidence/u,
-        ],
-        [
-          "late-start",
-          { family: "claude", lateStart: true },
-          /ran solves or judging before comparison\.started/u,
-        ],
-        [
-          "dup-start",
-          { family: "claude", dupStart: true },
-          /missing unique preregistered comparison\.started/u,
-        ],
-        ["bogus-settled", { family: "claude", bogusSettled: true }, /settlement labelled invalid pass/u],
-        [
-          "fake-capped-on-complete",
-          { family: "claude", fakeCappedOnComplete: true },
-          /invalid stopped comparison report/u,
-        ],
-        [
-          "fabricated-capped-ample",
-          { family: "claude", confirmed: 2, fabricatedCappedAmple: true },
-          /invalid stopped comparison report/u,
-        ],
-        [
-          "fabricated-broken-stop",
-          { family: "claude", confirmed: 2, fabricatedBrokenStop: true },
-          /unsupported broken stop/u,
-        ],
-        [
-          "overwritten-with-stopped",
-          { family: "claude", confirmed: 2, overwrittenWithStopped: "final" },
-          /altered scored or capped status across reports/u,
-        ],
-        [
-          "intermediate-contradictory-report",
-          { family: "claude", confirmed: 2, overwrittenWithStopped: "intermediate" },
-          /altered scored or capped status across reports/u,
-        ],
-        [
-          "malformed-defects",
-          { family: "claude", malformedDefects: true },
-          /preregistered invalid task versions or test terms/u,
-        ],
-        [
-          "omitted-mixed-aa",
-          { family: "claude", confirmed: 2, omittedMixedAA: "zero" },
-          /omitted mirrored A\/A judging/u,
-        ],
-        [
-          "partial-4solve-aa",
-          { family: "claude", confirmed: 2, omittedMixedAA: "partial4" },
-          /omitted mirrored A\/A judging/u,
-        ],
-        [
-          "missing-candidate-4solve-judge",
-          { family: "claude", confirmed: 2, omittedMixedAA: "missingCandidate4" },
-          /omitted 32 required judge votes/u,
-        ],
-        [
-          "missing-judge-declaration",
-          { family: "claude", confirmed: 2, omittedMixedAA: "missingDecl" },
-          /preregistered judge terms disagree with the frozen exam/u,
-        ],
-        [
-          "invalid-measured-timestamp",
-          {
-            family: "claude",
-            confirmed: 2,
-            measuredAt: "not-a-timestamp",
-            receiptAt: "2026-12-13T00:00:00.000Z",
-          },
-          /post-dates or cannot verify the first measured event/u,
-        ],
-        [
-          "impossible-measured-date",
-          {
-            family: "claude",
-            confirmed: 2,
-            measuredAt: "2026-02-30T00:00:00.000Z",
-            receiptAt: "2026-12-13T00:00:00.000Z",
-          },
-          /post-dates or cannot verify the first measured event/u,
-        ],
-        [
-          "non-canonical-offset-timestamp",
-          {
-            family: "claude",
-            confirmed: 2,
-            measuredAt: "2026-12-12T00:00:00+00:00",
-            receiptAt: "2026-12-13T00:00:00.000Z",
-          },
-          /post-dates or cannot verify the first measured event/u,
-        ],
-      ];
-      const complete4Ok = writeProofRun(join(root, "complete-4solve-aa"), {
-        family: "claude",
-        confirmed: 2,
-        domain: "truss",
-        omittedMixedAA: "complete4",
-      });
-      expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [complete4Ok, codexTwo], waive: null })
-          .ok,
-      ).toBe(true);
-      const cappedOk = writeProofRun(join(root, "capped-after-two"), {
-        family: "claude",
-        confirmed: 2,
-        domain: "truss",
-        cappedTail: true,
-      });
-      expect(
-        checkReleaseProofs({ tag: "v0.16.0", headSha: HEAD, proofs: [cappedOk, codexTwo], waive: null }).ok,
-      ).toBe(true);
-      const settledOk = writeProofRun(join(root, "settled-starter"), {
-        family: "claude",
-        confirmed: 1,
-        domain: "buffer",
-        settledStarter: true,
-      });
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [settledOk, codexOne], waive: null }).ok,
-      ).toBe(true);
-      const genuineScreenOk = writeProofRun(join(root, "genuine-stage1-screen"), {
-        family: "claude",
-        confirmed: 1,
-        domain: "buffer",
-        genuineStage1Screen: true,
-      });
-      expect(
-        checkReleaseProofs({
-          tag: "v0.15.1",
-          headSha: HEAD,
-          proofs: [genuineScreenOk, codexOne],
-          waive: null,
-        }).ok,
-      ).toBe(true);
-      const laterDisputeOk = writeProofRun(join(root, "later-dispute-no-step"), {
-        family: "claude",
-        confirmed: 2,
-        domain: "truss",
-        laterDisputeOverlap: "no-step",
-      });
-      expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [laterDisputeOk, codexTwo],
-          waive: null,
-        }),
-      ).toMatchObject({ ok: true, reasons: [] });
-      const settledDefectStopOk = writeProofRun(join(root, "settled-defect-stop"), {
-        family: "claude",
-        confirmed: 2,
-        domain: "truss",
-        defectStopTail: "settled-valid",
-      });
-      expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [settledDefectStopOk, codexTwo],
-          waive: null,
-        }),
-      ).toMatchObject({ ok: true, reasons: [] });
-      const postFreezeSame = writeProofRun(join(root, "post-freeze-same"), {
-        family: "claude",
-        confirmed: 1,
-        domain: "buffer",
-        postFreezeRecheck: "same",
-      });
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [postFreezeSame, codexOne], waive: null })
-          .ok,
-      ).toBe(true);
-      const priorNoStepOk = writeProofRun(join(root, "prior-no-step-ok"), {
-        family: "claude",
-        confirmed: 1,
-        domain: "buffer",
-        priorNoStepBeforeStep: true,
-      });
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [priorNoStepOk, codexOne], waive: null })
-          .ok,
-      ).toBe(true);
-      const repromoOverride = writeProofRun(join(root, "repromo-override"), {
-        family: "claude",
-        confirmed: 1,
-        domain: "buffer",
-        repromoteA: "override",
-      });
-      expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [repromoOverride, codexTwo],
-          waive: null,
-        }),
-      ).toMatchObject({
-        ok: false,
-        reasons: [expect.stringContaining("claude proof reached 1/2 confirmed promotions")],
-      });
-      const repromoSupported = writeProofRun(join(root, "repromo-supported"), {
-        family: "claude",
-        confirmed: 1,
-        domain: "buffer",
-        repromoteA: "supported",
-      });
-      expect(
-        checkReleaseProofs({
-          tag: "v0.16.0",
-          headSha: HEAD,
-          proofs: [repromoSupported, codexTwo],
-          waive: null,
-        }).ok,
-      ).toBe(true);
-      for (const [name, opts, pattern] of hostile) {
-        const bad = writeProofRun(join(root, name), opts);
-        const res = checkReleaseProofs({
-          tag: "v0.15.1",
-          headSha: HEAD,
-          proofs: [bad, codexOne],
-          waive: null,
+  it("counts a promotion only while a held-out step and its unseen starter read both stand under today's rulings", () => {
+    const codex = writeProofRun("codex", { family: "openai-codex" });
+    const sound = "recommended bar met";
+    const none = "claude proof reached 0/1 confirmed promotions";
+    const without = (seat: string) => (data: JsonObject) => ({
+      ...data,
+      seats: Object.fromEntries(Object.entries(asRecord(data.seats) ?? {}).filter(([name]) => name !== seat)),
+    });
+    const more = (extra: JsonObject) => (data: JsonObject) => ({ ...data, ...extra });
+    const rows = (...instruments: readonly string[]) =>
+      more({ rows: instruments.map((instrument, i) => ({ id: `c${String(i)}`, instrument })) });
+    const disputed = (task: string, late = "PF PP", by = "settled"): Pick<ProofRun, "tail" | "settle"> => ({
+      tail: ({ compare, emit }) => {
+        compare("g-late", [harnessOf(1), harnessOf(8)], { [task]: "PF PP", ...spelled("late", late) });
+        if (by === "retired") emit("task.state", { version: task, state: "refused", by: "examiner" });
+      },
+      settle: (log, recorded) => {
+        const [rejected = ""] = solvesOf(recorded, "g-late", harnessOf(1), "fail");
+        if (by === "auditor") append(log, "referee.finding", { solve: rejected, ruling: "check-defect" });
+        else settleReading(log, "g-late", new Map([[rejected, "check-defect"]]));
+      },
+    });
+    const claude = { model: MODELS.claude, effort: "high" };
+    const reopened = (over: JsonObject): ProofRun => ({
+      tail: ({ emit }) => {
+        const seats = { builder: claude, examiner: claude, reviewer: claude };
+        emit("campaign.opened", {
+          project: "buffer",
+          seats,
+          solver: { ...claude, effort: "medium" },
+          ...over,
         });
-        expect(res.ok).toBe(false);
-        expect(res.reasons.join("\n")).toMatch(pattern);
-      }
+      },
+    });
+    const cases: Readonly<Record<string, readonly [ProofRun, string]>> = {
+      "another commit": [{ commit: "b".repeat(40) }, "not stack top"],
+      "receipt after the run began": [{ late: true }, "post-dates"],
+      "two families": [
+        { edits: { "referee.draft": more({ model: MODELS["openai-codex"] }) } },
+        "mixed model providers (claude, openai-codex)",
+      ],
+      "solver changed on reopening": [
+        reopened({ solver: { ...claude, effort: "high" } }),
+        "the solver changed",
+      ],
+      "reviewer changed on reopening": [
+        reopened({
+          seats: {
+            builder: claude,
+            examiner: claude,
+            reviewer: { ...claude, model: MODELS["openai-codex"] },
+          },
+        }),
+        "mixed model providers",
+      ],
+      "synthetic model": [{ family: "faux" }, "synthetic faux provider"],
+      "no solver": [{ edits: { "campaign.opened": more({ solver: null }) } }, "missing seat record"],
+      ...Object.fromEntries(
+        ["builder", "examiner", "reviewer"].map((seat) => [
+          `no ${seat}`,
+          [{ edits: { "campaign.opened": without(seat) } }, "missing seat record"] as const,
+        ]),
+      ),
+      unfrozen: [{ edits: { "contract.frozen": () => null } }, "never frozen"],
+      "frozen with a fault": [{ edits: { "contract.frozen": more({ faults: 1 }) } }, "frozen despite faults"],
+      "frozen on the operator's word": [
+        { edits: { "contract.frozen": more({ despite: "accepted" }) } },
+        "frozen despite faults",
+      ],
+      "no audit": [{ edits: { "referee.draft": () => null } }, "no independent audit"],
+      "unsound audit": [{ edits: { "referee.draft": more({ verdict: "unsound" }) } }, "did not return sound"],
+      "another exam audited": [
+        { edits: { "referee.draft": more({ instrumentDigest: "older" }) } },
+        "audited exam instrument differs",
+      ],
+      "unadmitted check": [
+        { edits: { "checker.read": rows("author", "author") } },
+        "unadmitted instrument(s): c1",
+      ],
+      "unadmitted judge": [
+        { edits: { "checker.read": rows("author", "judge") } },
+        "unadmitted instrument(s): c1",
+      ],
+      "no powered control": [{ promoted: ["FF PP"] }, "no powered A/A control"],
+      "false control": [{ promoted: ["FP PP", "PF PP"] }, "A/A false step"],
+      reverted: [
+        {
+          tail: ({ emit }) => {
+            emit("harness.reverted", { harness: STARTER });
+          },
+        },
+        "recorded 1 revert",
+      ],
+      "promoted on the operator's word": [
+        { edits: { "harness.promoted": more({ despite: "override" }) } },
+        none,
+      ],
+      "step on today's labels alone": [
+        { edits: { "comparison.reported": more({ reading: "no-step" }) } },
+        none,
+      ],
+      "found faulty after the freeze": [
+        {
+          tail: ({ emit }) => {
+            emit("checker.read", { ...CHECKER, rows: [], faults: ["c0 gives two verdicts on one answer"] });
+          },
+        },
+        "read faulty later",
+      ],
+      "gain on the promotion's own tasks alone": [
+        { after: { ...spelled("p-1", "PP FF"), ...spelled("c-1", "PP PP") } },
+        none,
+      ],
+      "unseen gain lost to a later defect": [
+        { after: { ...spelled("p-1", "PP FF"), ...spelled("c-1", "PP FF") }, ...disputed("c-1-0") },
+        none,
+      ],
+      "control task found defective later": [disputed("p-1-0", "PP PP"), "no powered A/A control"],
+      "promotion task found defective later": [disputed("p-1-0"), none],
+      "unseen task found defective later": [disputed("c-1-0"), none],
+      "unseen task the Auditor found defective later": [disputed("c-1-0", "PF PP", "auditor"), none],
+      "retired task found defective later": [disputed("c-1-0", "PF PP", "retired"), none],
+      "unrelated task found defective later": [disputed("late-0"), sound],
+      "starter passes on one task found wrong": [
+        {
+          settle: (log, recorded) => {
+            const passes = solvesOf(recorded, "g-1s", harnessOf(1), "pass").slice(0, 2);
+            settleReading(log, "g-1s", new Map(), new Map(passes.map((id) => [id, "wrong"] as const)));
+          },
+        },
+        none,
+      ],
+      "step that stands on reference passes found wrong": [
+        {
+          promoted: ["PP PP"],
+          settle: (log, recorded) => {
+            const oneEach = new Map(
+              ranUnder(recorded).flatMap(({ id, start, under }) =>
+                start.comparison === "g-1a" && under.harness === harnessOf(0)
+                  ? [[under.task, id] as const]
+                  : [],
+              ),
+            );
+            settleReading(
+              log,
+              "g-1a",
+              new Map(),
+              new Map([...oneEach.values()].map((id) => [id, "wrong"] as const)),
+            );
+          },
+        },
+        sound,
+      ],
+      "comparison stopped at its cap": [
+        {
+          tail: ({ compare }) =>
+            compare("g-cap", [harnessOf(1), harnessOf(8)], spelled("cap", "FP PP", "PF PP"), "not-scored"),
+        },
+        sound,
+      ],
+      "starter read stopped on check defects, then read again": [
+        {
+          confirmed: 0,
+          tail: ({ compare, promote }) => {
+            compare("g-1a", [harnessOf(0), harnessOf(1)], spelled("p-1", "PF PP"));
+            promote(harnessOf(1), harnessOf(0));
+            const early = { "c-1-0": "PP FF", "c-1-1": "PP FF" };
+            compare("g-1s", [harnessOf(1), STARTER], early, "check-defects");
+            compare("g-2s", [harnessOf(1), STARTER], spelled("c-2", "PP FF"));
+          },
+        },
+        sound,
+      ],
+    };
+    for (const [name, [run, said]] of Object.entries(cases)) {
+      const read = check("v0.15.1", [writeProofRun(name.replaceAll(/\W+/gu, "-"), run), codex]);
+      expect(read.lines.join("\n"), name).toContain(said);
+      expect(read.met, name).toBe(said === sound);
+    }
+  });
 
-      expect(checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: "   " }).ok).toBe(false);
-      expect(
-        checkReleaseProofs({ tag: "v0.15.1", headSha: HEAD, proofs: [], waive: "operator emergency patch" }),
-      ).toMatchObject({
-        ok: true,
-        lines: ["release proof gate waived for v0.15.1: operator emergency patch"],
+  it("needs a promotion of its own step for each starter read of a harness promoted twice", () => {
+    const codex = writeProofRun("codex-twice", { family: "openai-codex", confirmed: 2 });
+    for (const step of ["own", "earlier", "none"]) {
+      const again = writeProofRun(`promoted-again-${step}`, {
+        tail: ({ compare, promote }) => {
+          const [kept, between] = [harnessOf(1), harnessOf(2)];
+          promote(between, kept);
+          if (step === "earlier") {
+            compare("g-earlier", [between, kept], spelled("e", "PF PP"));
+            promote(kept, between);
+            promote(between, kept);
+          }
+          compare("g-again", [between, kept], spelled("again", step === "own" ? "PF PP" : "PP PP"));
+          promote(kept, between);
+          compare("g-2s", [kept, STARTER], spelled("c-2", "PP FF"));
+        },
       });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+      expect(check("v0.16.0", [again, codex]).met, step).toBe(step === "own");
     }
   });
 });

@@ -35,7 +35,7 @@ import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { median } from "#src/meta/tally.ts";
-import { indexOf, strings } from "./folds.ts";
+import { emptyReport, indexOf, strings } from "./folds.ts";
 import { formatPValue, formatTestSummary, spareOf, testedOf } from "./promotion.ts";
 
 export interface AuthorGap {
@@ -297,7 +297,6 @@ function judgeBiasIndex(events: readonly LogEvent[]) {
         ]
       : [],
   );
-  const harness = new Map(log.solves.map((s) => [s.id, s.harness]));
   const bytes = new Map<string, { all: number; memo: number | undefined }>();
   for (const { solve, files } of log.of("verdict")) {
     if (!isString(solve)) continue;
@@ -309,7 +308,7 @@ function judgeBiasIndex(events: readonly LogEvent[]) {
       memo: markdown.length === 1 ? markdown[0]?.bytes : undefined,
     });
   }
-  return { pairs, harness, bytes };
+  return { pairs, solveById: log.solveById, bytes };
 }
 
 function judgeBiasLines(
@@ -317,14 +316,14 @@ function judgeBiasLines(
   session?: string,
   pre?: ReturnType<typeof judgeBiasIndex>,
 ): string[] {
-  const { pairs: allPairs, harness, bytes } = pre ?? judgeBiasIndex(events);
+  const { pairs: allPairs, solveById, bytes } = pre ?? judgeBiasIndex(events);
   const pairs = session === undefined ? allPairs : allPairs.filter((d) => d.comparison === session);
   if (pairs.length === 0) return [];
   const swapped = pairs.filter((d) => d.swap !== "skipped");
   const agreed = swapped.filter((d) => d.swap === "consistent");
   const byArm = (same: boolean) => {
     const known = pairs.filter(({ solve, old }) => {
-      const [a, b] = [harness.get(solve), harness.get(old)];
+      const [a, b] = [solveById.get(solve)?.harness, solveById.get(old)?.harness];
       return a !== undefined && b !== undefined && a !== "" && b !== "" && (a === b) === same;
     });
     const decided = known.filter((d) => d.swap === "consistent" && Math.abs(d.score) === 1);
@@ -469,6 +468,16 @@ function pairSummaryLines(
   ];
 }
 
+export function observedTasks(
+  events: readonly LogEvent[],
+  start: JsonObject,
+  { session, data }: ComparisonReport,
+) {
+  if (!emptyReport(data)) return executedTasks(start, data);
+  const runs = ranUnder(events, solvesIn(events, events.length, session));
+  return new Set(runs.map(({ under }) => under.task));
+}
+
 function comparisonRows(
   events: readonly LogEvent[],
   start: JsonObject,
@@ -520,13 +529,7 @@ function comparisonRows(
   const pairs = pairsReported(events, report);
   const listed = new Map(APART.flatMap((part) => strings(report.data[part]).map((t) => [t, part] as const)));
   const tallied = new Set(pairs.map(({ task }) => task));
-  const emptyNothing =
-    report.data.scored === null && Array.isArray(report.data.versions) && report.data.versions.length === 0;
-  const executed = new Set(
-    emptyNothing
-      ? ranUnder(events, solvesIn(events, events.length, ctx.session)).map(({ under }) => under.task)
-      : executedTasks(start, report.data),
-  );
+  const executed = new Set(observedTasks(events, start, report));
   const unpaired = [...executed].filter((t) => !tallied.has(t) && !listed.has(t));
   const screened =
     report.data.screened === true
@@ -571,11 +574,7 @@ function comparisonRows(
 
 export function pairRows(events: readonly LogEvent[]): string[] {
   const reports = new Map(lastReports(events).map((r) => [r.session, r]));
-  const starts = new Map(
-    eventsOf(events, "comparison.started").flatMap(({ event: { data } }) =>
-      isString(data.session) ? [[data.session, data] as const] : [],
-    ),
-  );
+  const { starts } = indexOf(events);
   const writers = new Map(
     proposalsOf(events).map(({ version, session, family }) => [
       version,

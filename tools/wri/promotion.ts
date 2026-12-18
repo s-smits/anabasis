@@ -90,6 +90,14 @@ export function sharedPaths({ args }: Call): string[] {
   return raw.includes("tmp/") ? [...raw.matchAll(SHARED_PATH)].map(([, path = ""]) => path) : [];
 }
 
+export function sharedPathSide(log: Index, id: string): string {
+  const s = log.solveById.get(id);
+  if (s?.role == null) return "unknown";
+  if (s.role === "practice") return s.role;
+  const side = s.role === "old" ? "reference" : s.role === "both" ? "control" : s.role;
+  return [s.comparison, side, short(s.harness)].filter(Boolean).join(" ");
+}
+
 export const formatPValue = (p: number): string => (p < 0.001 ? p.toExponential(1) : p.toFixed(3));
 
 export function formatTestSummary(tested: JsonValue | undefined, method: StepTest = "wilcoxon"): string {
@@ -326,22 +334,8 @@ function sharedTmpTrigger(log: Index): Trigger[] {
     return [];
   }
   const of = (role: TraceRole) => hits.filter(({ call }) => call.seat === role).map(({ call }) => call);
-  const solves = new Map(log.solves.map((s) => [s.id, s]));
-  const ref = new Map(log.of("comparison.started").map((s) => [text(s.session), text(s.old)]));
   const touched = [...new Set(of("solve").map(({ id }) => id))];
-  const bySide = countBy(touched, (id) => {
-    const s = solves.get(id);
-    if (s === undefined) {
-      return "unknown";
-    }
-    if (s.comparison === null) {
-      return "practice";
-    }
-    const old = ref.get(s.comparison);
-    return old === undefined
-      ? `${s.comparison} try ${short(s.harness)}`
-      : `${s.comparison} ${s.harness === old ? "reference" : "new"} ${short(s.harness)}`;
-  });
+  const bySide = countBy(touched, (id) => sharedPathSide(log, id));
   const namers = new Map<string, Set<string>>();
   for (const { call, paths } of hits) {
     for (const p of paths) {

@@ -46,6 +46,7 @@ import {
   joinedTest,
   pinnedRule,
   sharedPaths,
+  sharedPathSide,
   spentTo,
   testedOf,
   untied,
@@ -188,15 +189,6 @@ export function safeguardTriggers(log: Index): Trigger[] {
 export function climbText(campaigns: readonly Campaign[]): string {
   const named = campaigns.map(({ name, events }) => {
     const log = indexOf(events);
-    const ref = new Map(log.of("comparison.started").map((s) => [text(s.session), text(s.old)]));
-    const sideOf = new Map(
-      log.solves.map(({ id, comparison, harness }) => [
-        id,
-        comparison === null
-          ? "practice"
-          : `${comparison} ${harness === ref.get(comparison) ? "reference" : "new"}`,
-      ]),
-    );
     const first = new Map<string, { campaign: string; by: string; at: string; side: string | null }>();
     for (const call of log.traces) {
       if (call.part !== "call") {
@@ -208,7 +200,7 @@ export function climbText(campaigns: readonly Campaign[]): string {
             campaign: name,
             by: call.id,
             at: call.at,
-            side: call.seat === "solve" ? (sideOf.get(call.id) ?? "unknown") : null,
+            side: call.seat === "solve" ? sharedPathSide(log, call.id) : null,
           });
         }
       }
@@ -394,7 +386,6 @@ export function executionRows(index: Index): string[] {
     new Map<string, number>(),
     new Map<string, number>(),
   ];
-  const solveMap = new Map(index.solves.map((s) => [s.id, s]));
   const bump = (m: Map<string, number>, id: string) => m.set(id, (m.get(id) ?? 0) + 1);
   for (const e of index.traces) {
     if (e.seat !== "solve") {
@@ -416,7 +407,7 @@ export function executionRows(index: Index): string[] {
     if (NONZERO.test(e.text)) {
       bump(nonzero, e.id);
     }
-    const s = solveMap.get(e.id);
+    const s = index.solveById.get(e.id);
     const lim = s === undefined ? undefined : index.conditions.get(s.condition)?.limits.shellDefaultSeconds;
     if (e.ms !== null && isNumber(lim) && e.ms >= lim * 1000 * LONG_CALL) {
       bump(long, e.id);
@@ -581,11 +572,6 @@ const CALL_SIDE_RANK = new Map(
 
 export function callRows(events: readonly LogEvent[], statesDir?: string): string[] {
   const index = indexOf(events);
-  const sides = new Map(
-    eventsOf(events, "comparison.started").flatMap(({ event: { data } }) =>
-      isString(data.session) ? [[data.session, data] as const] : [],
-    ),
-  );
   const exams = new Set(
     eventsOf(events, "exam.started").flatMap(({ event: { data } }) =>
       isString(data.session) ? [data.session] : [],
@@ -594,21 +580,20 @@ export function callRows(events: readonly LogEvent[], statesDir?: string): strin
   const sideOf = (s: Solve) => {
     if (s.side !== TEST) return "other";
     if (s.comparison === null) return "practice";
-    const t = sides.get(s.comparison);
+    const t = index.starts.get(s.comparison);
     if (t === undefined) return exams.has(s.comparison) ? "examiner" : "other";
     if (t.old === t.fresh) return "control";
     return s.harness === t.fresh ? "candidate" : s.harness === t.old ? "reference" : "other";
   };
   const endOf = (s: Solve) =>
     s.outcome === "pass" ? "pass" : ["fail", "flagged"].includes(s.outcome ?? "") ? "fail" : "non-result";
-  const solves = new Map(index.solves.map((s) => [s.id, s]));
   const harnesses = [...new Set(index.solves.map(({ harness }) => harness))];
   const toolset = toolsetCollector(harnesses, statesDir);
   const rows = new Map<string, { solves: Set<string>; calls: number; erred: number; nonzero: number }>();
   let [unattributed, bash] = [0, 0];
   for (const c of index.traces) {
     if (c.seat !== "solve" || c.part !== "call") continue;
-    const s = solves.get(c.id);
+    const s = index.solveById.get(c.id);
     if (s === undefined) continue;
     const ran = callPrograms(c);
     const nonzero = NONZERO.test(c.text);
@@ -640,7 +625,7 @@ export function callRows(events: readonly LogEvent[], statesDir?: string): strin
     .map(([key, r]) => {
       const [harness = "", side = "", prog = ""] = key.split("\0");
       const ends = Map.groupBy(
-        [...r.solves].flatMap((id) => solves.get(id) ?? []),
+        [...r.solves].flatMap((id) => index.solveById.get(id) ?? []),
         endOf,
       );
       const cnt = (e: ReturnType<typeof endOf>) => String(ends.get(e)?.length ?? 0);

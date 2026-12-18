@@ -347,8 +347,10 @@ interface Checkable extends Freezing {
 
 type PracticeRecord = { readonly solves: string[]; passed: number };
 
-function referenceAtStart(events: readonly LogEvent[]) {
-  const changes = eventsOf(events, ["build.started", "harness.promoted", "harness.reverted"]);
+export function referenceAtStart(events: readonly LogEvent[]) {
+  const changes = eventsOf(events, ["build.started", "harness.promoted", "harness.reverted"]).filter(
+    ({ event }, i) => i === 0 || isReferenceChange(event.kind) || isString(event.data.reference),
+  );
   return (started: number) => {
     const at = changes.findLast(({ index }) => index < started)?.event.data;
     return at?.harness ?? at?.reference ?? at?.parent;

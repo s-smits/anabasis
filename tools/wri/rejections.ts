@@ -98,15 +98,13 @@ function askedOf(log: Index): (s: Solve) => Asked {
 }
 
 function sideOf(log: Index): (s: Solve) => string {
-  const sides = new Map<string, JsonObject>(log.compared.map(({ session, own }) => [session, own]));
-  for (const d of log.of("comparison.started")) {
-    if (isString(d.session)) sides.set(d.session, d);
-  }
+  const reports = new Map(log.compared.map(({ session, own }) => [session, own]));
   const compOf = new Map(
     log.compared.flatMap(({ session, scoring }) => scoring.map(({ id }) => [id, session] as const)),
   );
   return (s) => {
-    const own = sides.get(compOf.get(s.id) ?? s.comparison ?? "");
+    const session = compOf.get(s.id) ?? s.comparison ?? "";
+    const own = log.starts.get(session) ?? reports.get(session);
     return own === undefined
       ? "-"
       : s.harness === own.fresh
@@ -331,7 +329,7 @@ interface Bucket {
 
 export function deliverableRows(events: readonly LogEvent[]): string[] {
   const [log, draft] = [indexOf(events), draftDeliverableInfo(events)];
-  const [asked, side, solvesById] = [askedOf(log), sideOf(log), new Map(log.solves.map((s) => [s.id, s]))];
+  const [asked, side] = [askedOf(log), sideOf(log)];
   const empty = (): Bucket => ({
     verdicts: 0,
     withFiles: 0,
@@ -368,7 +366,7 @@ export function deliverableRows(events: readonly LogEvent[]): string[] {
   const byArm = new Map<string, { ref: Bucket; cand: Bucket }>();
   for (const d of log.of("verdict")) {
     record(all, d);
-    const s = isString(d.solve) ? solvesById.get(d.solve) : undefined;
+    const s = isString(d.solve) ? log.solveById.get(d.solve) : undefined;
     if (s === undefined) {
       continue;
     }

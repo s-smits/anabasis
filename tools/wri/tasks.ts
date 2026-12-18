@@ -1,8 +1,7 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
-import { practiceRecords } from "#src/builder/store.ts";
+import { practiceRecords, referenceAtStart } from "#src/builder/store.ts";
 import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
-import { executedTasks } from "#src/campaign/comparison.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import {
   isReferenceSaturated,
@@ -14,7 +13,7 @@ import {
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { firstComparisonSaturation, lastReports, poolOf } from "#src/kernel/reports.ts";
-import { practiceRan, ranUnder, solvesIn } from "#src/kernel/solves.ts";
+import { practiceRan } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -25,7 +24,7 @@ import { hasWholeToken, plural } from "#src/meta/text.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { type Index, indexOf, practiceOf, type Solve, strings, tally } from "./folds.ts";
-import { type AuthorGap, authorGapOf, formatMedianGap, summarizeGaps } from "./pairs.ts";
+import { type AuthorGap, authorGapOf, formatMedianGap, observedTasks, summarizeGaps } from "./pairs.ts";
 import { judgeDecisions, testedOf } from "./promotion.ts";
 
 export const VALUE_BYTES = 1500;
@@ -45,6 +44,13 @@ export function proposedTasks(events: readonly LogEvent[]) {
   }));
 }
 
+const taskIds = (events: readonly LogEvent[]) =>
+  new Map(
+    proposalsOf(events).flatMap(({ version, taskId }) =>
+      taskId === null ? [] : [[version, taskId] as const],
+    ),
+  );
+
 function addLabel(groups: Map<string, string[]>, key: string, label: string) {
   const values = groups.get(key);
   if (values) values.push(label);
@@ -52,7 +58,7 @@ function addLabel(groups: Map<string, string[]>, key: string, label: string) {
 }
 
 function taskGroups(events: readonly LogEvent[]) {
-  const reports = new Map(lastReports(events).map((r) => [r.session, r.data]));
+  const reports = new Map(lastReports(events).map((r) => [r.session, r]));
   const scored = new Map<string, string[]>();
   const executed = new Map<string, string[]>();
   for (const {
@@ -60,12 +66,10 @@ function taskGroups(events: readonly LogEvent[]) {
   } of eventsOf(events, "comparison.started")) {
     const { session } = start;
     if (!isString(session) || !Array.isArray(start.tasks)) continue;
-    const report = reports.get(session);
-    if (!report) continue;
-    const ran =
-      report.scored === null && Array.isArray(report.versions) && report.versions.length === 0
-        ? new Set(ranUnder(events, solvesIn(events, events.length, session)).map((s) => s.under.task))
-        : executedTasks(start, report);
+    const last = reports.get(session);
+    if (!last) continue;
+    const report = last.data;
+    const ran = observedTasks(events, start, last);
     const named = testedOf(report).of.filter(isString);
     const tested =
       report.scored === null || asRecord(report.frontier) !== null || named.length > 0
@@ -196,13 +200,15 @@ function practiceCallMatcher(
 
 function practiceAudits(log: Index) {
   const audits = Map.groupBy(eventsOf(log.events, "referee.practice"), (a) => a.event.data.after);
-  const passed = new Set(log.solves.filter((s) => s.outcome === "pass").map((s) => s.id));
   const reads = Map.groupBy(
     callsOf(log.traces, "referee").flatMap((c) => {
       if (c.tool !== "read_trace" || c.isError || c.unfinished) return [];
       const args = asRecord(c.args);
       const solve = asString(args?.solve);
-      return args?.call === undefined && isString(args?.file) && solve !== null && passed.has(solve)
+      return args?.call === undefined &&
+        isString(args?.file) &&
+        solve !== null &&
+        log.solveById.get(solve)?.outcome === "pass"
         ? [{ reader: c.id, index: c.index, solve }]
         : [];
     }),
@@ -331,7 +337,7 @@ function handoverRows(log: Index): string[] {
 export function practiceRows(events: readonly LogEvent[], only: string | null = null): string[] {
   const log = indexOf(events);
   const starter = starterIn(events) ?? log.builds.map(({ parent }) => parent).find(Boolean) ?? null;
-  const promotions = eventsOf(events, "harness.promoted").filter((c) => isString(c.event.data.harness));
+  const referenceAt = referenceAtStart(events);
   const readings = new Map(log.compared.map((c) => [c.session, asString(c.last.reading)]));
   const compared = new Map<string, string[]>();
   for (const { session, fresh } of log.of("comparison.started")) {
@@ -339,17 +345,14 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
     const label = `compared ${session} (${readings.get(session) ?? "no report"})`;
     addLabel(compared, fresh, label);
   }
-  const refAt = (index: number) =>
-    asString(promotions.findLast((p) => p.index < index)?.event.data.harness) ?? starter;
+  const refAt = (index: number) => asString(referenceAt(index)) ?? starter;
   const roleOf = (s: Solve) => {
     if (s.harness === "") return NOT_RECORDED;
     if (s.harness === starter) return "starter";
     if (s.harness === refAt(s.index)) return "reference";
     return compared.get(s.harness)?.join(", ") ?? "practised-only";
   };
-  const ids = new Map(
-    proposedTasks(events).map(({ version, taskId }) => [version, taskId ?? version.slice(0, 8)]),
-  );
+  const ids = taskIds(events);
   const practiceCalls = Map.groupBy(
     callsOf(log.traces, "build").filter(({ tool }) => tool === "practice"),
     ({ id }) => id,
@@ -487,12 +490,7 @@ function aimMeasuredAndSaturation(
     return table;
   }
   const saturation = firstComparisonSaturation(log.events, reported, bests);
-  const solveById = new Map(log.solves.map((s) => [s.id, s]));
-  const taskIdByVersion = new Map(
-    log
-      .of("task.proposed")
-      .flatMap((d) => (isString(d.version) && isString(d.taskId) ? [[d.version, d.taskId] as const] : [])),
-  );
+  const taskIdByVersion = taskIds(log.events);
   const judgeByCompTask = new Map<string, number>();
   for (const d of log.of("referee.pair")) {
     if (isString(d.comparison) && isString(d.task) && isNumber(d.billed)) {
@@ -510,7 +508,7 @@ function aimMeasuredAndSaturation(
       if (prevSat.has(key)) {
         satRedraws += 1;
         solveBilled += [...(pair.solves?.old ?? []), ...(pair.solves?.fresh ?? [])].reduce(
-          (s, id) => s + (solveById.get(id)?.billed ?? 0),
+          (s, id) => s + (log.solveById.get(id)?.billed ?? 0),
           0,
         );
         const tid = taskIdByVersion.get(pair.task);

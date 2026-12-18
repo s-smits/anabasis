@@ -3,6 +3,7 @@ import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { climbText } from "../tools/wri/climb.ts";
 import { overview } from "../tools/wri/read.ts";
 import { practiceRows } from "../tools/wri/tasks.ts";
 import { conditionOf, roundSolves } from "./helpers/logged-round.ts";
@@ -39,6 +40,47 @@ const file = (solve: string, isError = false) =>
   event("referee.call", { reader, tool: "read_trace", args: { solve, file: secret }, isError, text: secret });
 
 describe("practice feedback in WRI", () => {
+  it("uses the reference at solve start across promotions and reversions", () => {
+    const rows = practiceRows([
+      event("build.started", { session: "b-1", parent: old, reference: fresh }),
+      ...practice("initial", fresh),
+      event("harness.promoted", { harness: other }),
+      event("build.started", { session: "b-2", parent: fresh }),
+      ...practice("promoted", other),
+      event("harness.reverted", { harness: fresh, from: other }),
+      ...practice("restored", fresh),
+      ...practice("discarded", other),
+    ]);
+    expect(rows.filter((line) => line.startsWith("b-")).map((line) => line.split("\t")[5])).toEqual([
+      "reference",
+      "reference",
+      "reference",
+      "practised-only",
+    ]);
+  });
+
+  it("attributes shared paths consistently even when a comparison start is missing", () => {
+    const args = { command: "cat /tmp/common.txt" };
+    const prior = { ...event("build.call", { session: "b-1", args }), at: "2026-12-17T00:00:00Z" };
+    const round = roundSolves(session, [old, fresh], { held: "P P" });
+    const solve = round.events.find((e) => e.kind === "solve.started")?.data.solve ?? "";
+    for (const known of [true, false]) {
+      const events = [
+        ...(known ? [event("comparison.started", start)] : []),
+        ...round.events,
+        event("solve.call", { solve, tool: "bash", args }),
+      ];
+      const side = known ? `${session} reference ${old.slice(0, 8)}` : "unknown";
+      const trigger = overview(events).triggers.find((t) => t.name === "SHARED TEMPORARY FOLDER");
+      expect(trigger?.detail).toContain(side);
+      const report = climbText([
+        { name: "before", events: [prior] },
+        { name: "after", events },
+      ]);
+      expect(report).toContain(`(${side})`);
+    }
+  });
+
   it("counts comparable passing tasks at freeze, separates prior revisions and never infers receipt", () => {
     const later = practice("late", fresh, "second");
     const events = [

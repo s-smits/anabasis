@@ -16,6 +16,7 @@ import {
   count,
   emit,
   emitIf,
+  emptyReport,
   EXAM_END,
   EXAM_START,
   FILE_WRITERS,
@@ -297,9 +298,9 @@ function comparisonTriggers(log: Index): Trigger[] {
       (s) => s.kind === "rejected" && aside.has(s.version) && log.stands.get(s.id) !== "solver-fail",
     );
     const underOld = open.filter((s) => s.harness === own.old).length;
-    const emptyNothing = last.scored === null && Array.isArray(last.versions) && last.versions.length === 0;
-    const fixed = emptyNothing ? [] : executedTasks(log.events[start]?.data, last);
-    const moved = fixed.filter((v) => !strings(last.versions).includes(v)).length;
+    const fixed = emptyReport(last) ? [] : executedTasks(log.events[start]?.data, last);
+    const versions = new Set(strings(last.versions));
+    const moved = fixed.filter((v) => !versions.has(v)).length;
     const seen = new Map<string, Set<string>>();
     for (const s of scoring.filter(
       (solve) =>

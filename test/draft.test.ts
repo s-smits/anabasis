@@ -771,7 +771,8 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       capCalls[3]?.includes("exam instrument (contract, checks, or verifier tools) changed"),
       capCalls[3]?.includes("draft audit limit reached in this session"),
       draftOf(read(campaignLog(capName))),
-    ]).toEqual([true, true, true, true, null]);
+      read(campaignLog(capName)).some(({ kind }) => kind === "checker.read"),
+    ]).toEqual([true, true, true, true, null, false]);
     let d2Audits = 0;
     await runAudited(capName, "d-2", "1", putting(SOUND), () => {
       d2Audits += 1;

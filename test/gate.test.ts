@@ -787,6 +787,9 @@ describe("release proofs", () => {
       const read = check(tag, proofs);
       expect(read.notes).toEqual(notes.map((note) => containing(note)));
       expect(read).toMatchObject({ met: notes.length === 0, blocking: tag === "v1.0.0" && notes.length > 0 });
+      expect(read.lines.some((line) => line.includes("inter-run spread"))).toBe(
+        notes.length === 0 && tag !== "v0.15.1",
+      );
     }
     expect(check("v0.15.1", [claudeOne, codexOne, ...others]).verified).toEqual(
       [

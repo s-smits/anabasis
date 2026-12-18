@@ -14,8 +14,8 @@ import {
   allowedLogins,
   atCap,
   billsLogin,
+  freshFleet,
   fullOn,
-  liveEverywhere,
   noLogin,
   plainOnly,
   readLogins,
@@ -106,8 +106,9 @@ function loginPool(wanted: string | undefined): string[] {
   return chosen;
 }
 
-const capacityOf = (value: string | undefined): number => {
-  const capacity = Number(value ?? RUN_CAP);
+const capacityOf = (host: Host | undefined): number => {
+  if (host !== undefined) return host.capacity ?? RUN_CAP;
+  const capacity = Number(runtimeProcess.env.ANA_RUN_CAP ?? RUN_CAP);
   if (!Number.isSafeInteger(capacity) || capacity < 1) {
     throw new Error("ANA_RUN_CAP takes a positive integer");
   }
@@ -131,27 +132,28 @@ export function leastOccupied(rows: readonly Occupancy[]): Host | undefined {
 export const takes = (host: Host | undefined, pack: string): boolean =>
   host?.packs?.includes(pack) ?? !hostsOf().some((one) => one.packs?.includes(pack) === true);
 
-async function freshHosts(): Promise<FreshHost[]> {
-  const known = hostsOf();
+async function freshHosts(unavailable: readonly string[]): Promise<FreshHost[]> {
+  const known = hostsOf().filter((host) => !unavailable.includes(host.name));
   const [answers, { order }] = await Promise.all([
-    asked(["catalogue"]),
+    asked(["catalogue"], known),
     minuteLoads([undefined, ...known], LOAD_WAIT_MS),
   ]);
-  if (answers.length !== known.length) throw new Error("the host list changed during placement");
   const loadOf = (host: Host | undefined) => order.find((each) => each.host === host)?.share;
   return [
     {
       host: undefined,
-      capacity: capacityOf(runtimeProcess.env.ANA_RUN_CAP),
+      capacity: capacityOf(undefined),
       projects: localCatalogue().map((run) => run.project),
       load: loadOf(undefined),
     },
-    ...answers.map(({ host, lines }) => ({
-      host,
-      capacity: host.capacity ?? RUN_CAP,
-      projects: remoteRuns(lines, host).map((run) => run.project),
-      load: loadOf(known.find((each) => each.name === host.name)),
-    })),
+    ...answers
+      .filter(({ lines }) => lines !== null)
+      .map(({ host, lines }) => ({
+        host,
+        capacity: capacityOf(host),
+        projects: remoteRuns(lines, host).map((run) => run.project),
+        load: loadOf(host),
+      })),
   ];
 }
 
@@ -168,14 +170,14 @@ function runHostPool(value: string | undefined, known: readonly Host[]): Readonl
 
 export async function placeFresh(
   pack: string,
-  counted?: readonly Live[],
+  counted?: Awaited<ReturnType<typeof freshFleet>>,
   choices?: readonly FreshHost[],
   login?: string,
 ): Promise<Host | undefined> {
   const allowed = runHostPool(runtimeProcess.env.ANA_RUN_HOSTS, hostsOf());
-  const fleet = counted ?? (await freshFleet());
+  const { live: fleet, unavailable } = counted ?? (await freshFleet());
   return leastOccupied(
-    (choices ?? (await freshHosts())).map((choice) => {
+    (choices ?? (await freshHosts(unavailable))).map((choice) => {
       const name = choice.host?.name ?? HERE;
       const there = fleet.filter((run) => run.host === name);
       const open =
@@ -192,14 +194,6 @@ export async function placeFresh(
       };
     }),
   );
-}
-
-async function freshFleet(): Promise<Live[]> {
-  const { live, unasked } = await liveEverywhere();
-  if (unasked.length > 0) {
-    throw new Error(`cannot place a campaign without its live count: ${unasked.join(", ")}`);
-  }
-  return live;
 }
 
 export async function freshLogin(
@@ -257,7 +251,9 @@ export function freshHost(
     ? fullOn(runtimeProcess.env, payer, where, fleet)
     : `${where} does not take ${pack}, by the packs ANA_HOSTS reserves`;
   if (refused !== null) throw new Error(refused);
-  return host;
+  return leastOccupied([
+    { host, capacity: capacityOf(host), live: fleet.filter((run) => run.host === where).length },
+  ]);
 }
 
 function parsed(own: readonly string[]) {
@@ -390,11 +386,12 @@ export async function fresh(args: readonly string[], read: typeof readLogins = r
 }
 
 async function plan(packs: readonly string[], o: Planning): Promise<Planned[]> {
-  const fleet = [...(await freshFleet())];
+  const counted = await freshFleet(o.named);
+  const fleet = counted.live;
   const allowed = loginPool(o.logins);
   let readings: ReturnType<typeof readLogins> | undefined;
   const once: typeof readLogins = (wanted, env) => (readings ??= o.read(wanted, env));
-  let choices = o.named === undefined ? await freshHosts() : [];
+  let choices = o.named === undefined ? await freshHosts(counted.unavailable) : [];
   const planned: Planned[] = [];
   for (const [index, pack] of packs.entries()) {
     const login =
@@ -404,7 +401,7 @@ async function plan(packs: readonly string[], o: Planning): Promise<Planned[]> {
     const payer = payerOf(login, o.flags);
     const host =
       o.named === undefined
-        ? await placeFresh(pack, fleet, choices, payer)
+        ? await placeFresh(pack, counted, choices, payer)
         : freshHost(pack, fleet, o.named, payer);
     planned.push({ pack, host, login });
     fleet.push({ name: `planned-${String(index)}`, host: host?.name ?? HERE, login: payer ?? null });

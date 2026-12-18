@@ -378,7 +378,7 @@ async function startable(
   const { commit, dirty } = standing(run.tree);
   if (dirty) throw new Error(`${run.tree} holds a change no commit names: a run's commit states its source`);
   const target = publishedAt(run.tree, at ?? commit);
-  await roomToStart(payerOf(login, flags), "here", run.name, stands);
+  await roomToStart(payerOf(login, flags), "here", run.name, stands, !existsSync(run.path));
   return { commit, target };
 }
 

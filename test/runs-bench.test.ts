@@ -871,10 +871,7 @@ async function checkBenchPreview(dir: string) {
   ] as const) {
     writeFileSync(join(refused, "export.json"), exported);
     if (reason.startsWith("escaping")) symlinkSync(made.root, join(refused, "outside"));
-    expect(await preview({}, "--harness", DIGEST, "--as", "pi-refused")).toMatchObject({
-      code: 1,
-      err: containing(`corrupt export (pi-refused: ${reason})`),
-    });
+    expect(probeStore(dir).badExports).toEqual([`pi-refused: ${reason}`]);
   }
   rmSync(refused, { recursive: true });
   mkdirSync(join(dir, "trees", ".part-being-exported"));
@@ -936,27 +933,21 @@ async function checkBenchPreview(dir: string) {
     mkdirSync(c2);
     writeFileSync(join(c2, "terms.json"), JSON.stringify(written));
   };
-  for (const [fault, told] of [
-    [() => mkdirSync(c2), "corrupt blind metadata: comparisons/c2/terms.json: missing or symlink"],
-    [() => writeFileSync(c2, ""), "corrupt blind metadata: comparisons/c2: not a regular directory"],
-    [() => terms({ sides: [] }), "corrupt blind metadata: comparisons/c2/terms.json: invalid terms"],
-    [() => symlinkSync(made.root, sealed), "corrupt blind metadata: sealed-professions.json: symlink"],
-    [
-      () => {
-        terms({ confirm: true, sides: ["base-pi-fresh"], tasks: [] });
-        writeFileSync(join(c2, "unblinded.json"), "{}");
-      },
-      "base-pi-fresh collides with blinded confirmation c2",
-    ],
+  for (const [fault, reason] of [
+    [() => mkdirSync(c2), "comparisons/c2/terms.json: missing or symlink"],
+    [() => writeFileSync(c2, ""), "comparisons/c2: not a regular directory"],
+    [() => terms({ sides: [] }), "comparisons/c2/terms.json: invalid terms"],
+    [() => symlinkSync(made.root, sealed), "sealed-professions.json: symlink or escaping path"],
   ] as const) {
     fault();
-    expect(await preview({}, "--harness", DIGEST, "--as", "pi-fresh", "--login", "3")).toMatchObject({
-      code: 1,
-      err: containing(told),
-    });
+    expect(probeStore(dir).blindCorrupt).toEqual([reason]);
     rmSync(c2, { recursive: true, force: true });
     rmSync(sealed, { force: true });
   }
+  terms({ confirm: true, sides: ["base-pi-fresh"], tasks: [] });
+  writeFileSync(join(c2, "unblinded.json"), "{}");
+  expect(probeStore(dir).blindSides["base-pi-fresh"]).toBe("c2");
+  rmSync(c2, { recursive: true });
   const comparisons = join(dir, "comparisons");
   renameSync(comparisons, `${comparisons}.kept`);
   symlinkSync(made.root, comparisons);

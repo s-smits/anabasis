@@ -19,7 +19,7 @@ EXCLUDE = re.compile(
 SOURCE_ROOTS = ("src/", "tools/", "packages/", ".claude/skills/")
 SOURCE_SUFFIX = (".ts", ".tsx", ".mts", ".js", ".mjs", ".py", ".sh")
 PROMPT_FILES = (
-    "src/builder/prompt.ts", "src/builder/tools.ts", "src/builder/memory.ts",
+    "src/builder/prompt.ts", "src/builder/tools.ts",
     "src/builder/session.ts", "src/examiner/prompt.ts",
     "src/examiner/draft.ts", "src/examiner/session.ts", "src/examiner/write.ts",
     "src/examiner/shell.ts", "src/examiner/record.ts", "src/solver/prompt.ts",

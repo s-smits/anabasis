@@ -15,21 +15,19 @@ promoting the harness selected by the promotion rule. These grants are
 owned by `make` in `tools/campaign/harness-builder.ts`, `openTerms` in `tools/campaign/campaign-terms.ts`, and
 `planOf` in `src/campaign/opening.ts`. Passing `--hitl` revokes these grants until `--no-hitl` is
 passed. Any other fault, as well as continuing past the stop rule, requires explicit operator
-approval on each occasion (`--despite`, `--past-stop`).
+approval on each occasion (`--despite`, `--past-stop`). Approval covers only what it explicitly
+names (`"keep going"` grants none; a cycle grant covers runs, pauses, and stack patches). Host
+messages say `"a person"` only for these seven decisions.
 
 ### The harness
 
-The three components of a harness are listed in `AGENTS.md` section 3, and `HARNESS.md` (provided to
-the Builder) illustrates each with a worked example. Executables placed in `.toolchain/` are invoked
-by name from the solver's shell, and a harness whose specification declares a custom tool fails to
-open (`openHarness`). The harness digest excludes `__pycache__` and compiled bytecode
+The Builder can add any number of native solver tools. Each entry in `agent/tools-spec.json` supplies
+a name, description and typed parameters. The solver runs `.toolchain/bin/<name>` with one JSON
+argument under its normal command limits. The same executable is on `PATH` for use in scripts.
+`HARNESS.md` shows a complete declaration. The guide and spec must be regular files in `agent/`.
+The harness digest excludes `__pycache__` and compiled bytecode
 (`src/meta/bundle-layout.ts`); any other modification produces a distinct harness identity, so
-solves recorded under a previous digest do not carry over. Three solver tiers exist: `bareSolver` is the raw `pi-durable` agent with its four coding tools and
-no operating guide or programs (the target external benchmark baseline); `baseStarter` (Starter,
-`src/harness/starter.ts`) adds the minimal revisable `BUILT_AGENTS.md` template (and, paired with
-Builder-only `HARNESS.md`, forms the Starter Pack). Internally, campaigns compare against both and
-every promoted `builtSolver` iteration must at least beat `baseStarter`; externally, transfer is
-measured against `bareSolver`.
+solves recorded under a previous digest do not carry over. Two solver states exist: `bareSolver` === `baseStarter` (`src/harness/starter.ts`, `writeStarter = writeBare`: the raw `pi-durable` agent with its four coding tools and no operating guide or programs; paired with Builder-only `HARNESS.md` it forms the Starter Pack), and `builtSolver` (promoted candidates). Internally, campaigns confirm every promoted `builtSolver` against `baseStarter`; externally, transfer is measured against `bareSolver`.
 
 Increasing the per-solve compute budget narrows the measurable gap between a built harness and the
 starter, because the solver under the starter has more turns to reconstruct domain tooling on its

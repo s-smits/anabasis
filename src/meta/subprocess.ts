@@ -196,15 +196,13 @@ const FORWARDERS = (["SIGHUP", "SIGINT", "SIGTERM"] as const).map((signal) => {
   return [signal, forward] as const;
 });
 
-function holdGroup(id: number): void {
-  LIVE_GROUPS.add(id);
+function listenForInterrupts(): void {
   for (const [signal, forward] of FORWARDERS) {
     if (!runtimeProcess.listeners(signal).includes(forward)) runtimeProcess.on(signal, forward);
   }
 }
 
-function releaseGroup(id: number): void {
-  LIVE_GROUPS.delete(id);
+function releaseIdleListeners(): void {
   if (LIVE_GROUPS.size === 0) for (const [signal, forward] of FORWARDERS) runtimeProcess.off(signal, forward);
 }
 
@@ -216,6 +214,7 @@ export async function runCaptured(
     return { exitCode: null, signal: "ABORT", stdout: "", stderr: "" };
   }
   try {
+    listenForInterrupts();
     const child = capturedSpawn([...cmd], {
       stdin: "ignore",
       stdout: "pipe",
@@ -225,17 +224,23 @@ export async function runCaptured(
       ...keyIfDefined("env", options.env),
       ...keyIfDefined("timeout", options.timeout),
     });
-    const onAbort = (): void => {
-      killProcessGroup(child, "SIGTERM");
+    LIVE_GROUPS.add(child.pid);
+    let stopping: Promise<boolean> | undefined;
+    const reap = (): void => {
+      stopping ??= terminateAndReapProcessGroupId(child.pid);
     };
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-    holdGroup(child.pid);
-    const exited = child.exited.then(async (code) => {
-      options.signal?.removeEventListener("abort", onAbort);
-      await terminateAndReapProcessGroupId(child.pid);
-      releaseGroup(child.pid);
-      return code;
-    });
+    options.signal?.addEventListener("abort", reap, { once: true });
+    const exited = child.exited
+      .then(async (code) => {
+        reap();
+        await stopping;
+        return code;
+      })
+      .finally(() => {
+        options.signal?.removeEventListener("abort", reap);
+        LIVE_GROUPS.delete(child.pid);
+        releaseIdleListeners();
+      });
     const [stdout, stderr, code] = await Promise.all([
       drainBounded(child.stdout, exited),
       drainBounded(child.stderr, exited),
@@ -244,6 +249,7 @@ export async function runCaptured(
     const signal = child.signalCode === null ? null : String(child.signalCode);
     return { exitCode: signal === null ? code : null, signal, stdout, stderr };
   } catch (error) {
+    releaseIdleListeners();
     return { exitCode: null, signal: null, stdout: "", stderr: errorMessage(error) };
   }
 }

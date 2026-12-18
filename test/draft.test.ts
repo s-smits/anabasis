@@ -710,20 +710,23 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     ) =>
       draftCommand([...opened(name, false, REVIEWER), "--session", id, "--tries", tries], sess, referee(fn));
 
-    const hiddenEdited: Draft = {
-      ...PY_HIDDEN_DRAFT,
-      tasks: PY_HIDDEN_DRAFT.tasks.map((t, i) => (i === 0 ? { ...t, hidden: { key: "k0", target: 22 } } : t)),
-      accept: PY_HIDDEN_DRAFT.accept.map((c, i) =>
-        i === 0 ? { ...c, files: [{ path: "result.csv", text: "key,val\nk0,22\n" }] } : c,
-      ),
-    };
     const seenPasses: (readonly unknown[])[] = [];
     const revName = `${STEM}-audit-revision`;
     const revRes = await runAudited(
       revName,
       "d-1",
       "3",
-      putting(PY_HIDDEN_DRAFT, PY_HIDDEN_DRAFT, hiddenEdited),
+      putting(
+        PY_HIDDEN_DRAFT,
+        { ...PY_HIDDEN_DRAFT, baseline: csvControls(7) },
+        {
+          ...PY_HIDDEN_DRAFT,
+          accept: csvControls(10).map((c) => ({
+            ...c,
+            files: [{ path: "result.csv", text: `${c.files[0]?.text ?? ""}kx,1\n` }],
+          })),
+        },
+      ),
       (t) => {
         if (t.pass === 2) {
           expect(t.priorFindings?.[0]).toContain("vacuous-pass on ex-001 [fam-0]");

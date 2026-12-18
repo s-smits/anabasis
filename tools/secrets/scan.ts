@@ -1,12 +1,11 @@
 import { existsSync, readFileSync, statSync } from "../../src/meta/filesystem.ts";
 import { hostTool } from "../../src/meta/host-tool.ts";
 import { keyIfDefined } from "../../src/meta/optional-key.ts";
+import { isPrivateEnvPath } from "../../src/meta/path-segment.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { CAPTURE_MAX_BYTES, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
 import { scanText, type SecretHit, WAIVER } from "./rules.ts";
 
-const ENV_FILE = /(?:^|\/)\.env(?:\.|$)/u;
-const ENV_TEMPLATE = /(?:^|\/)\.env\.(?:[\w-]+\.)?(?:example|sample|template|dist)$/u;
 const SKIP_CONTENT = [/\.lock$/u, /\.min\.js$/u, /\.map$/u];
 
 interface ScanResult {
@@ -20,13 +19,12 @@ const git = (args: string[], cwd?: string): string =>
     maxBuffer: CAPTURE_MAX_BYTES,
   });
 
-export const refusedPath = (path: string): boolean => ENV_FILE.test(path) && !ENV_TEMPLATE.test(path);
 const scannable = (path: string): boolean => !SKIP_CONTENT.some((skip) => skip.test(path));
 
 export function scanAdded(range: readonly string[], cwd?: string): ScanResult {
   const refusedPaths = git(["diff", ...range, "--name-only", "--diff-filter=ACMR"], cwd)
     .split("\n")
-    .filter((path) => path !== "" && refusedPath(path));
+    .filter(isPrivateEnvPath);
   const diff = git(["diff", ...range, "--unified=0", "--no-color", "--diff-filter=ACMR"], cwd);
   const hits: SecretHit[] = [];
   let path = "";
@@ -59,7 +57,7 @@ function scanTree(): ScanResult {
     const text = readFileSync(path, "utf8");
     if (!text.includes("\0")) hits.push(...scanText(path, text));
   }
-  return { hits, refusedPaths: tracked.filter(refusedPath) };
+  return { hits, refusedPaths: tracked.filter(isPrivateEnvPath) };
 }
 
 export function report(hits: SecretHit[], refusedPaths: string[]): string {

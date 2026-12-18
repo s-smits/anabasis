@@ -1,5 +1,5 @@
 import { boundText } from "../../src/meta/bounded-text.ts";
-import { addedLines } from "../../src/meta/git.ts";
+import { addedLines, gitMaybe } from "../../src/meta/git.ts";
 import { resolve } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
@@ -10,7 +10,10 @@ import type { TreeSite } from "./tree-findings.ts";
 const PRINTED = 8;
 const git = (args: readonly string[]): string => runTextSyncOrThrow(["git", ...args]);
 const where = (site: TreeSite): string => `${site.path}${site.line === 0 ? "" : `:${site.line}`}`;
-const answer = (site: TreeSite): string => `bun run not-slop -- answer ${site.id} "<why it is not slop>"`;
+const answer = (site: TreeSite): string =>
+  site.stagedOnly === true
+    ? "Keep the helper private and test its production entry point."
+    : `bun run not-slop -- answer ${site.id} "<why it is not slop>"`;
 
 function changedLines(): Map<string, { lines: Set<number>; added: boolean }> {
   const staged = git(["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"])
@@ -46,8 +49,6 @@ function report(touched: readonly TreeSite[], elsewhere: readonly TreeSite[]): s
         : [`Places: ${site.places.map((p) => `${p.path}:${p.line}–${p.end}`).join(", ")}`, ""]),
       `Why this shape is slop: ${TREE_FINDING_ARGUMENTS[site.kind]}`,
       "",
-      "Not slop? Answer it with a reason a reviewer can check against the code:",
-      "",
       `    ${answer(site)}`,
     ].join("\n"),
   );
@@ -80,16 +81,18 @@ function message(first: TreeSite, touched: readonly TreeSite[], log: string): st
     ...more,
     ...examples,
     `Full report, with why each shape counts as slop: ${log}`,
-    "Judge each site before committing:",
-    "Real: fix it and stage the change.",
-    "Not slop: answer it with a reason a reviewer can check, and stage tools/oxlint/not-slop.tsv;",
-    "the scans then skip that site here and in bun run simplify. Do not change code only to silence one.",
+    "Fix and stage the change. The report lists any sites that accept a reason in tools/oxlint/not-slop.tsv.",
     `  ${answer(first)}`,
   ].join("\n");
 }
 
 const changed = changedLines();
-const sites = treeFindings().filter((site) =>
+const before = new Map(
+  [...changed]
+    .filter(([path]) => /\.[cm]?[jt]sx?$/u.test(path))
+    .map(([path, change]) => [path, change.added ? "" : (gitMaybe(".", "show", `HEAD:${path}`) ?? "")]),
+);
+const sites = treeFindings(".", before).filter((site) =>
   (site.places ?? [site]).some((place) => changed.has(place.path)),
 );
 const touched = sites.filter((site) => touches(site, changed));

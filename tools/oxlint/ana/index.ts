@@ -10,9 +10,12 @@ import { noInlineSlopAnswerRule } from "./rules/no-inline-slop-answer.ts";
 import { noLifetimeOutsideOwnerRule } from "./rules/no-lifetime-outside-owner.ts";
 import { noMathRandomRule } from "./rules/no-math-random.ts";
 import { noReactEffectRule } from "./rules/no-react-effect.ts";
+import { noShortCircuitedAwaitRule } from "./rules/no-short-circuited-await.ts";
 import { noSideEffectInPredicateRule } from "./rules/no-side-effect-in-predicate.ts";
+import { noTimedTestSentinelRule } from "./rules/no-timed-test-sentinel.ts";
 import { noTransposedArgumentRule } from "./rules/no-transposed-argument.ts";
 import { noUnprovenUnknownParameterRule } from "./rules/no-unproven-unknown-parameter.ts";
+import { requireAbortRaceGuardRule } from "./rules/require-abort-race-guard.ts";
 import { requireCapturedJsonRuntimeRule } from "./rules/require-captured-json-runtime.ts";
 import { requireMetaRuntimeImportRule } from "./rules/require-meta-runtime-import.ts";
 
@@ -30,9 +33,12 @@ const anaPlugin = eslintCompatPlugin({
     "no-lifetime-outside-owner": noLifetimeOutsideOwnerRule,
     "no-math-random": noMathRandomRule,
     "no-react-effect": noReactEffectRule,
+    "no-short-circuited-await": noShortCircuitedAwaitRule,
     "no-side-effect-in-predicate": noSideEffectInPredicateRule,
+    "no-timed-test-sentinel": noTimedTestSentinelRule,
     "no-transposed-argument": noTransposedArgumentRule,
     "no-unproven-unknown-parameter": noUnprovenUnknownParameterRule,
+    "require-abort-race-guard": requireAbortRaceGuardRule,
     "require-captured-json-runtime": requireCapturedJsonRuntimeRule,
     "require-meta-runtime-import": requireMetaRuntimeImportRule,
   },

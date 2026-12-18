@@ -187,8 +187,15 @@ export function within(root: string, start: string, depth: number): Set<string> 
   const reached = new Set([start]);
   let layer = [start];
   for (let hop = 0; hop < depth && layer.length > 0; hop += 1) {
-    layer = layer.flatMap((file) => importsOf(root, file)).filter((file) => !reached.has(file));
-    for (const file of layer) reached.add(file);
+    const next = [];
+    for (const file of layer) {
+      for (const dep of importsOf(root, file)) {
+        if (reached.has(dep)) continue;
+        reached.add(dep);
+        next.push(dep);
+      }
+    }
+    layer = next;
   }
   return reached;
 }

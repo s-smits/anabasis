@@ -401,6 +401,7 @@ describe("tree findings and CLI boundaries", () => {
       },
     );
     expect(census.exitCode).toBe(0);
+    expect(census.stdout.toString().trim().split("\n")).toHaveLength(1);
     expect(census.stdout.toString()).toContain("Simplify census: 0 findings");
   });
 });

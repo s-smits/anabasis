@@ -249,7 +249,7 @@ async function converse(
         supplyRun(turn.events, turn.plan) < turn.plan.patience);
     await runSession({
       campaign: context.campaign,
-      setting: context.setting ?? settingAsked(values, recordedSetting(turn.events)),
+      setting: context.setting,
       cap,
       session,
       builder: turn.opening.seats.builder,

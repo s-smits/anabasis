@@ -35,7 +35,7 @@ import { publicView } from "#src/solver/prompt.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
-import { type AskedSetting, PROMOTED, recordedSetting, resolveCheckpoint, settingAsked } from "./campaign.ts";
+import { type AskedSetting, PROMOTED, resolveCheckpoint } from "./campaign.ts";
 import {
   awaitsOperator,
   checkAblationPause,
@@ -68,7 +68,7 @@ export interface CampaignContext {
   readonly seats: Seats;
   readonly held: Seated;
   campaign: Campaign;
-  readonly setting?: AskedSetting | undefined;
+  readonly setting: AskedSetting;
   readonly paid: "paid" | "scripted";
   readonly maxMoves: number;
   used: number;
@@ -96,9 +96,6 @@ const EXAMINED_LABELS = new Map(
 
 const hasExaminerSeat = (context: CampaignContext): boolean =>
   context.seats.seated === solved || context.seats.examine !== undefined;
-
-const settingFor = (context: CampaignContext, events: readonly LogEvent[]): AskedSetting =>
-  context.setting ?? settingAsked(context.values, recordedSetting(events));
 
 const activeExam = (context: CampaignContext) => context.examining ?? null;
 
@@ -181,7 +178,7 @@ function launchBackgroundExamPass(
       : AbortSignal.any([bench.halt.signal, bench.request.kill]);
   const work = runExamine({
     campaign: context.campaign,
-    setting: settingFor(context, passTurn.events),
+    setting: context.setting,
     id: session,
     examiner: run.examiner,
     tasks: run.tasks,
@@ -551,7 +548,7 @@ async function runCompare(
         await runCheckpoint({
           ...built,
           campaign: context.campaign,
-          setting: settingFor(context, turn.events),
+          setting: context.setting,
           seated: context.held,
           kill: signal,
           admitted: () => begin({ ...built.moved, code: named.move.code, why: named.move.why }),

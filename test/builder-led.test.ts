@@ -28,7 +28,7 @@ import { PRACTICE_FAULT } from "../src/builder/tools.ts";
 import { publicView } from "../src/solver/prompt.ts";
 import { campaignTools, releasePendingPractice } from "../tools/campaign/campaign-actions.ts";
 import type { CampaignContext } from "../tools/campaign/campaign-actions.ts";
-import { openCampaign, packNamed, starter } from "../tools/campaign/campaign.ts";
+import { openCampaign, packNamed, settingAsked, starter } from "../tools/campaign/campaign.ts";
 import { flagsOf, HOST, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import type { Seated } from "../tools/campaign/round.ts";
@@ -201,6 +201,7 @@ describe.concurrent("the host's practice release", () => {
       seats,
       held: seats.seated,
       campaign: await openCampaign(packNamed(values)),
+      setting: settingAsked(values, null),
       paid: "scripted",
       maxMoves: 12,
       used: 0,
@@ -594,6 +595,9 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     await runHold(enough, 6);
     expect(said(enough, "steer")[0]).toContain("Campaign facts: 9 held-out tasks, 4 practice tasks.");
     expect(said(enough, "bash")[0]).toMatch(/^\s*4\b/u);
+    expect(of(enough, MOVED, true).filter(({ move }) => move === "examine")).toMatchObject([
+      { code: "tasks", session: "x-1" },
+    ]);
     expect(of(enough, MOVED, true).filter(({ code }) => code === "practice")).toMatchObject([
       { move: "prepare", why: containing("Examiner session x-1 beside the conversation ended") },
     ]);
@@ -1529,6 +1533,7 @@ describe.concurrent("a campaign's endings", () => {
         seats,
         held: seats.seated,
         campaign,
+        setting: settingAsked(values, null),
         paid: "scripted",
         maxMoves: 6,
         used: 0,

@@ -30,6 +30,8 @@ import { judge, solve, startDeadline, timed } from "../src/solver/run.ts";
 import type { DeadlineClock, SolveRequest, SolveRun } from "../src/solver/run.ts";
 import { tool as seatTool, text as toolText } from "../src/tools/answer.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
+import { openHarness } from "../src/harness/open.ts";
+import { materializeToolchain } from "../src/harness/setup.ts";
 import { writeStarter } from "../src/harness/starter.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 
@@ -536,16 +538,38 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
     try {
       await Promise.all(["first", "second", "third", "fourth"].map(run));
       await run("later");
-      const elsewhere = setup([fauxAssistantMessage(fauxToolCall("submit", {}), toolUse)], {
-        harness: request.harness,
+      const built = await materializeToolchain((await openHarness(request.harness)).toolTree, {
         repoRoot: request.repoRoot,
       });
-      const registered = { dir: join(cache, "another-machine"), outputDigest: "0".repeat(64) };
-      expect(await solve({ ...elsewhere.request, toolBuild: registered }, noWait)).toEqual({
-        outcome: "non-result",
-        kind: "moved-files",
-        reason: "toolchain build output changed after condition registration",
-      });
+      const underBuild = (dir: string, outputDigest: string) =>
+        solve(
+          {
+            ...setup(
+              [
+                fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
+                fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+              ],
+              {
+                harness: request.harness,
+                repoRoot: request.repoRoot,
+              },
+            ).request,
+            toolBuild: { dir, outputDigest },
+          },
+          noWait,
+        );
+      const dir = built.buildDir ?? "";
+      expect(await underBuild(dir, built.outputDigest ?? "")).toEqual({ outcome: "pass" });
+      for (const [where, digest] of [
+        [dir, "0".repeat(64)],
+        [join(cache, "another-machine"), built.outputDigest ?? ""],
+      ] as const) {
+        expect(await underBuild(where, digest)).toEqual({
+          outcome: "non-result",
+          kind: "moved-files",
+          reason: "toolchain build output changed after condition registration",
+        });
+      }
     } finally {
       if (before === undefined) delete Bun.env.ANA_TOOLCHAIN_CACHE;
       else Bun.env.ANA_TOOLCHAIN_CACHE = before;

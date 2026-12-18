@@ -26,7 +26,13 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-agy-test-"));
-const LOGINS = ["CLAUDE_CODE_OAUTH_TOKEN2", "ANTHROPIC_API_KEY", "CODEX_AUTH_TOKEN_JSON", "TAVILY_API_KEY"];
+const CLAUDE_TOKENS = [
+  ...new Set([
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    ...Object.keys(runtimeProcess.env).filter((name) => /^CLAUDE_CODE_OAUTH_TOKEN\d+$/u.test(name)),
+  ]),
+];
+const LOGINS = [...CLAUDE_TOKENS, "ANTHROPIC_API_KEY", "CODEX_AUTH_TOKEN_JSON", "TAVILY_API_KEY"];
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });

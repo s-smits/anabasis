@@ -369,20 +369,6 @@ function capReached(
   return overCap || (left !== null && left.dollars < (running + 1) * unit(left.reserve));
 }
 
-export function capStopped(
-  events: readonly LogEvent[],
-  id: string,
-  cap: Cap | undefined,
-  shortCount: number,
-  judgingLeftCount: number,
-): boolean {
-  return (
-    (shortCount > 0 && capReached(events, id, cap, 0)) ||
-    (judgingLeftCount > 0 &&
-      capReached(events, id, cap, Math.min(1, judgingLeftCount - 1), JUDGED_TASK_DOLLARS))
-  );
-}
-
 async function judgeAll(
   request: CheckpointRequest,
   fixed: ComparisonSpec,

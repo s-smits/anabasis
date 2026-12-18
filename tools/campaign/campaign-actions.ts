@@ -387,19 +387,25 @@ async function practiceWaitNotice(
   after: readonly LogEvent[],
   bench: Bench,
 ): Promise<string | null> {
-  const afterDone = endedSolves(practiceRan(after));
-  const drained = afterDone.length - endedSolves(practiceRan(before)).length;
-  const releasedAfter = taskSets(after).released.length;
-  const newTasks = needsStarterCheck(after) ? 0 : releasedAfter - taskSets(before).released.length;
-  if (drained <= 0 && newTasks <= 0) return null;
-  const coverage = drained > 0 ? ` ${(await practiceFeedback(bench, after)).line}` : "";
-  if (drained > 0 && newTasks > 0) {
-    return `In-flight practice solves finished and ${plural(newTasks, "new practice task")} entered shared/practice/ (${String(releasedAfter)} total) while compare waited.${coverage} Review them or call compare again to measure harness/ as it stands.`;
+  const completed = endedSolves(practiceRan(after)).length > endedSolves(practiceRan(before)).length;
+  const total = taskSets(after).released.length;
+  const released = needsStarterCheck(after) ? 0 : total - taskSets(before).released.length;
+  const updates: string[] = [];
+  if (practiceAdvice(after, "builder")) updates.push("Practice advice arrived while compare waited.");
+  if (completed) {
+    updates.push(
+      "In-flight practice solves finished while compare waited.",
+      (await practiceFeedback(bench, after)).line,
+    );
   }
-  if (drained > 0) {
-    return `In-flight practice solves finished while compare waited.${coverage} Review their results or call compare again to measure harness/ as it stands.`;
-  }
-  return `Examiner finished a batch and released ${plural(newTasks, "new practice task")} into shared/practice/ (${String(releasedAfter)} total). Inspect or practise on them, or call compare again to measure harness/ as it stands.`;
+  if (released > 0)
+    updates.push(
+      `Examiner finished a batch and released ${plural(released, "new practice task")} into shared/practice/ (${String(total)} total).`,
+    );
+  if (updates.length === 0) return null;
+  return [...updates, "Review the updates or call compare again to measure harness/ as it stands."]
+    .filter(Boolean)
+    .join(" ");
 }
 
 async function applyPendingPromotions(context: CampaignContext, bench: Bench): Promise<string[]> {
@@ -555,11 +561,6 @@ async function runCompare(
     const { turn, decided } = actionTurn(context);
     if (decided.move === "end") {
       return halt(`The campaign is at its ${decided.ending} gate; no action may start.`);
-    }
-    if (practiceAdvice(turn.events, "builder") !== "") {
-      return text(
-        "Practice advice arrived while compare waited. Consider it or call compare again to measure harness/ as it stands.",
-      );
     }
     const waitingNotice = await practiceWaitNotice(beforeCompare, turn.events, bench);
     if (waitingNotice !== null) return text(waitingNotice);

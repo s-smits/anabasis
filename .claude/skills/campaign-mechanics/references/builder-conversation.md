@@ -14,8 +14,9 @@ more tasks, or compare the frozen candidate. The same conversation receives the 
 across promotions and starter checks. A comparison fixes its held-out draw at launch.
 
 **The Practice Auditor revisits fresh practice after candidate comparisons.** The host starts the
-campaign reviewer in the background. The Builder and Examiner continue. Before the next freeze
-the host waits for that review and returns control if advice arrived while the Builder waited.
+campaign reviewer in the background while the Builder and Examiner continue. Before freezing,
+`compare` waits for outstanding work. One notice covers any advice, completed practice or new
+releases that arrived while it waited. The Builder can revise the harness or call `compare` again.
 The Auditor can inspect passing attempts as well as failures. A later review asks what changed
 since its previous assessment. Pi retains its own conversation and workspace across reviews.
 Antigravity starts with a fresh workspace and the last explicit handover. `send_message` closes the review

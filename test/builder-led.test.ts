@@ -1923,6 +1923,7 @@ describe.concurrent("a campaign's endings", () => {
                 const held = taskSets(read(log)).held[0];
                 if (held === undefined) throw new Error("expected a held task");
                 append(log, "task.state", { version: held, state: "released" });
+                append(log, "referee.practice", { to: "builder", message: "Check units." });
                 append(log, "solve.finished", {
                   solve: "s-in-flight",
                   harness: digest,
@@ -1979,13 +1980,13 @@ describe.concurrent("a campaign's endings", () => {
         const ev = logOf(name);
         expect(ev.findLastIndex(({ kind }) => kind === "solve.finished")).toBeGreaterThan(-1);
         expect(said(name, "practice")[0]).toStartWith("Practice is still running after 0.02 s.");
-        expect(said(name, "compare")[0]).toContain(
-          mode === "edited-in-flight"
-            ? "In-flight practice solves finished and 1 new practice task"
-            : "In-flight practice solves finished while compare waited.",
-        );
+        const notice = said(name, "compare")[0];
+        expect(notice).toContain("In-flight practice solves finished while compare waited.");
         if (mode === "edited-in-flight") {
-          expect(said(name, "compare")[0]).toContain("0 practice solves on these exact bytes");
+          expect(notice).toContain("Practice advice arrived");
+          expect(notice).toContain("1 new practice task");
+          expect(notice).toContain("0 practice solves on these exact bytes");
+          expect(notice?.match(/call compare again/gu)).toHaveLength(1);
           const practised = of(name, "solve.finished")[0]?.harness;
           expect(practised).toBeString();
           expect(of(name, FINISHED)[0]?.harness).toBe(practised);

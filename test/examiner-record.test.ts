@@ -1,14 +1,18 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { wakeMessage } from "../src/examiner/prompt.ts";
-import { taskHistory } from "../src/examiner/record.ts";
+import { reviewsOf, taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
+import { writing } from "../src/examiner/write.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import type { Ending } from "../src/kernel/solve.ts";
+import { mkdtempSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
 import { isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { tmpdir } from "../src/meta/os.ts";
+import { join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
-import { condition, finish, propose, seat } from "./helpers/examiner-seat.ts";
+import { condition, finish, propose, seat, sweep } from "./helpers/examiner-seat.ts";
 
 const TASK_ADMISSION = "task.gate";
 const PROPOSED = "task.proposed";
@@ -17,7 +21,7 @@ const SOLVER = "solver-canary-7f3a";
 const PASS: Ending = { outcome: "pass" };
 const REJECTED: Ending = { outcome: "fail", kind: "rejected" };
 const WALLED: Ending = { outcome: "fail", kind: "wall-ended" };
-const VALID = "a valid answer on record";
+
 const NONE = "no valid answer on record";
 type Told = ReturnType<typeof taskHistory>;
 
@@ -111,11 +115,23 @@ function block(told: Told, word: string): Record<string, string> {
 
 describe("the tasks a writing session hears", () => {
   const log = logged();
-  const tasks = ["some", "none", "every", "unsolved", "practice", "aside", "new", "faulted", "refused"].map(
-    fixture,
-  );
+  const tasks = [
+    "some",
+    "none",
+    "every",
+    "unsolved",
+    "practice",
+    "aside",
+    "new",
+    "faulted",
+    "refused",
+    "earlier",
+  ].map(fixture);
   beforeAll(() => {
     log.hold(tasks.map(({ taskId }) => taskId));
+    log.solved("b-0", "earlier", "h7", [false, false]);
+    log.solved("b-0", "earlier", "h8", [true, true]);
+    log.reported("b-0", ["h7", "h8"], ["earlier"]);
     log.solved("b-1", "some", "h1", [true, false], [7, 1]);
     log.solved("b-1", "some", "h2", [true, true]);
     log.solved("b-1", "none", "h1", [false, false]);
@@ -133,7 +149,7 @@ describe("the tasks a writing session hears", () => {
     log.add(TASK_STATE, { version: "v-refused", state: "refused" });
   });
 
-  it("groups each task under the reference's outcome, with the turns its valid answers took, who won and on which measure, and whether a valid answer is on record", () => {
+  it("groups each task under the reference's outcome, with the turns its valid answers took, and whether a valid answer is on record", () => {
     const told = taskHistory(log.events, tasks);
     const order = [
       "Failed every",
@@ -142,18 +158,19 @@ describe("the tasks a writing session hears", () => {
       "Not yet compared",
       "Awaiting human review",
       "Quarantined",
+      "earlier harnesses",
       "practice",
     ];
     expect(told.groups.map(({ heading }) => order.findIndex((word) => heading.includes(word)))).toEqual([
-      0, 1, 2, 3, 4, 5, 6,
+      0, 1, 2, 3, 4, 5, 6, 7,
     ]);
     const none = block(told, "Failed every");
     expect(Object.keys(none)).toEqual(["none", "unsolved"]);
     for (const [line, facts] of [
-      [none.none, [VALID, "won there by the harness it was compared with on validity"]],
-      [none.unsolved, [NONE, "tied there"]],
-      [block(told, "Passed some").some, ["in 7 turns", "won there by the harness it was compared with"]],
-      [block(told, "Passed every").every, ["in 3, 3 turns", "tied there"]],
+      [none.none, [NONE]],
+      [none.unsolved, [NONE]],
+      [block(told, "Passed some").some, ["in 7 turns"]],
+      [block(told, "Passed every").every, ["in 3, 3 turns"]],
       [block(told, "Not yet compared").new, [NONE]],
       [block(told, "Awaiting human review").aside, [NONE]],
       [block(told, "Quarantined").faulted, []],
@@ -166,6 +183,7 @@ describe("the tasks a writing session hears", () => {
         expect(line).not.toMatch(/valid in (?:every|some|no) solve|not yet compared/u);
     }
     expect(block(told, "practice")).toEqual({ practice: "practice (fixture)" });
+    expect(block(told, "earlier harnesses")).toEqual({ earlier: "earlier (fixture)" });
     expect(JSON.stringify(told)).not.toContain("refused (fixture)");
     expect(JSON.stringify(told)).not.toContain("measured");
   });
@@ -213,7 +231,7 @@ describe("the last comparison the reference stood in", () => {
     return log;
   };
 
-  it("tells its tally from the reference's side, every, some and none of its solves valid, the tasks set aside and its own solves set against each other", () => {
+  it("shows validity and the reference control without the cross-arm tally", () => {
     const log = compared();
     log.reported("c-1", ["h1", "h2"], ["a", "b", "c"], {
       aside: ["d"],
@@ -225,10 +243,9 @@ describe("the last comparison the reference stood in", () => {
     for (const fact of [
       "c-1",
       "scored 3 tasks",
-      "reference won 0, candidate won 1, 2 tied",
-      "Task outcomes: 1 unsolved by both arms; decided on validity (1), code items (0), and judged criteria (0), with 1 tied and 1 excluded pending review.",
-      "1 excluded pending review",
-      "Reference A/A control differed on 2 of 3 tasks, its largest margin 600; 0 of 3 comparison margins were larger.",
+      "Ref validity: 3/6",
+
+      "Ref A/A: 2/3 differed, max 600.",
     ]) {
       expect(told.latestComparison).toContain(fact);
     }
@@ -253,28 +270,24 @@ describe("the last comparison the reference stood in", () => {
     });
     log.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
     const told = taskHistory(log.events, ["a", "b", "c"].map(fixture));
-    expect(told.latestComparison).toContain("reference won 2, candidate won 1, 0 tied");
-    expect(told.latestComparison).toContain(
-      "Task outcomes: 1 unsolved by both arms; decided on validity (1), code items (0), and judged criteria (0), with 1 tied",
-    );
+    expect(told.latestComparison).toContain("Ref validity: 4/6");
+    expect(told.latestComparison).not.toContain("candidate");
     expect(told.latestComparison).not.toContain("differed");
   });
 
-  it("counts the comparison margins larger than any A/A margin of the reference against itself", () => {
+  it("shows reference variation without counting candidate margins", () => {
     const cases = [
-      [[700, 50, -650], 2],
-      [[600, -600, 0], 0],
-      [[601, -601, 599], 2],
+      [700, 50, -650],
+      [600, -600, 0],
+      [601, -601, 599],
     ] as const;
-    for (const [differences, beyond] of cases) {
+    for (const differences of cases) {
       const log = compared();
       log.reported("c-1", ["h1", "h2"], ["a", "b", "c"], {
         differences,
         noise: { differences: [0, 600, -120] },
       });
-      expect(taskHistory(log.events, ["a", "b", "c"].map(fixture)).latestComparison).toContain(
-        `its largest margin 600; ${String(beyond)} of 3 comparison margins were larger.`,
-      );
+      expect(taskHistory(log.events, ["a", "b", "c"].map(fixture)).latestComparison).toContain("max 600.");
     }
   });
 });
@@ -314,7 +327,7 @@ describe("a check ruled at fault on a task", () => {
     log.add("referee.finding", { ...later, ruling: "check-defect", check: "check-later" });
     log.add("referee.finding", { ...later, ruling: "solver-fail", check: null });
     const told = taskHistory(log.events, ["open", "practice", "solver-fail"].map(fixture));
-    const fault = "ruled at fault on an answer to it: ";
+    const fault = "check fault: ";
     expect(block(told, "Not yet compared").open).toEndWith(`; ${fault}check-manifest`);
     expect(block(told, "practice").practice).toBe(`practice (fixture); ${fault}check-unit`);
     expect(block(told, "Not yet compared")["solver-fail"]).not.toContain(fault);
@@ -329,7 +342,7 @@ describe("a check ruled at fault on a task", () => {
     finding("cleared", "check-defect", "check-cleared");
     finding("blamed", "unclear", "check-blamed");
     finding("kept", "check-defect", "check-kept");
-    const fault = "ruled at fault on an answer to it: ";
+    const fault = "check fault: ";
     const named = () => {
       const lines = block(
         taskHistory(log.events, ["cleared", "blamed", "kept"].map(fixture)),
@@ -353,14 +366,15 @@ describe("after a promotion", () => {
     log.hold(["old"]);
     log.refuse("before", "it names no base");
     log.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "g-9" }] });
-    log.hold(["new"]);
+    log.hold(["new", "newer"]);
+    const tasks = ["old", "new", "newer"].map(fixture);
     log.refuse("bent", "it names no base");
     log.refuse("twisted", "it names no base");
     log.refuse("short", "its hidden values are missing");
-    const told = taskHistory(log.events, ["old", "new"].map(fixture));
+    const told = taskHistory(log.events, tasks);
     expect(told.promoted).toContain("g-9");
-    expect(told.promoted).toContain("1 of the 2 tasks");
-    expect(told.promoted).toContain("confirmation comparison against the starter has not run yet");
+    expect(told.promoted).toContain("1/3 listed predate it");
+    expect(told.promoted).toContain("Starter confirmation pending");
     const afterStarter = [
       ...log.events,
       {
@@ -382,22 +396,20 @@ describe("after a promotion", () => {
         },
       },
     ];
-    expect(taskHistory(afterStarter, ["old", "new"].map(fixture)).promoted).not.toContain(
-      "confirmation comparison against the starter has not run yet",
-    );
+    expect(taskHistory(afterStarter, tasks).promoted).not.toContain("Starter confirmation pending");
     expect(told.refused).toEqual([
       "it names no base: bent (fixture), twisted (fixture)",
       "its hidden values are missing: short (fixture)",
     ]);
     const unpromoted = taskHistory(
       log.events.filter(({ kind }) => kind !== "harness.promoted"),
-      ["old", "new"].map(fixture),
+      tasks,
     );
     expect(unpromoted.promoted).toBeNull();
     const at = log.events.findIndex(({ kind }) => kind === "harness.promoted");
-    const woken = taskHistory(log.events, ["old", "new"].map(fixture), at - 1);
+    const woken = taskHistory(log.events, tasks, at - 1);
     expect(woken.promoted).toContain("g-9");
-    expect(taskHistory(log.events, ["old", "new"].map(fixture), at).promoted).toBeNull();
+    expect(taskHistory(log.events, tasks, at).promoted).toBeNull();
     expect(woken.refused).toEqual([]);
   });
 });
@@ -458,6 +470,20 @@ describe("a wake", () => {
     expect(second).not.toContain("run (fixture)");
   });
 
+  it("keeps each comparison's reference measurements when a wake covers repeated tasks", () => {
+    const log = logged();
+    log.hold(["run"]);
+    const since = log.events.length;
+    for (const turns of [20, 5]) {
+      const id = `g-${String(turns)}`;
+      log.solved(id, "run", "h1", [true, true], [turns, turns]);
+      log.solved(id, "run", "h2", [true, true]);
+      log.reported(id, ["h1", "h2"], ["run"]);
+    }
+    const wake = taskHistory(log.events, [fixture("run")], since).latestComparison ?? "";
+    expect(wake.match(/Ref median turns: \d+/gu)).toEqual(["Ref median turns: 20", "Ref median turns: 5"]);
+  });
+
   it("tells a wake every comparison the reference stood in since, and an opening only the last", () => {
     const log = logged();
     log.hold(["run", "mixed"]);
@@ -468,15 +494,12 @@ describe("a wake", () => {
     const tasks = ["run", "mixed"].map(fixture);
     const woken = taskHistory(log.events, tasks, since).latestComparison ?? "";
     const told = woken.split("\n\n");
-    expect(told.map((line) => line.split(" scored")[0])).toEqual([
-      "Reference comparison g-3",
-      "Reference comparison g-5",
-    ]);
-    expect(told[0]).toContain("reference won 0, candidate won 1");
-    expect(told[1]).toContain("reference won 1, candidate won 0");
+    expect(told.map((line) => line.split(" scored")[0])).toEqual(["Comparison g-3", "Comparison g-5"]);
+    expect(woken).not.toContain("candidate");
+
     expect(woken).not.toContain("g-4");
     const opening = taskHistory(log.events, tasks).latestComparison ?? "";
-    expect(opening).toStartWith("Latest reference comparison (g-5) scored 0 tasks: reference ");
+    expect(opening).toStartWith("Latest comparison (g-5) scored 0 tasks.");
     expect(opening).not.toContain("g-3");
   });
 
@@ -500,7 +523,7 @@ describe("a wake", () => {
     const lines = woken.groups.flatMap((group) => group.lines);
     expect(lines.map((line) => line.split(" ")[0])).toEqual(["run"]);
     expect(lines).toEqual(taskHistory(log.events, [fixture("run")]).groups.flatMap((group) => group.lines));
-    expect(lines[0]).toEndWith("; ruled at fault on an answer to it: check-unit");
+    expect(lines[0]).toEndWith("; check fault: check-unit");
     const quiet = taskHistory(log.events, tasks, log.events.length);
     expect(quiet).toMatchObject({
       latestComparison: null,
@@ -543,7 +566,7 @@ describe("the largest family of a comparison the reference stood in", () => {
     log.reported("c-1", ["h1", "h2"], ["a", "b", "c", "d"]);
     const told = taskHistory(log.events, []).latestComparison;
     expect(told).toContain("scored 4 tasks");
-    expect(told).toContain("Largest family: 3 tasks.");
+    expect(told).toContain("Largest family: 3.");
     log.hold(["later"], "wide");
     expect(taskHistory(log.events, []).latestComparison).toBe(told);
   });
@@ -552,11 +575,12 @@ describe("the largest family of a comparison the reference stood in", () => {
 describe("the author's answer to a task", () => {
   it("is told by its best measure beside the reference's, so that a closed gap reads as a fact", () => {
     const log = logged();
-    log.hold(["closed", "open"]);
+    log.hold(["closed", "open", "half"]);
     for (const [version, measure] of [
       ["v-closed", 0.9],
       ["v-closed", 0.95],
       ["v-open", 0.5],
+      ["v-half", 0.8],
     ] as const) {
       log.add("task.feasible", { version, session: "x-1", objective: { measure, direction: "higher" } });
     }
@@ -564,14 +588,19 @@ describe("the author's answer to a task", () => {
     log.solved("c-1", "closed", "h2", [0.25, 0.25]);
     log.solved("c-1", "open", "h1", [false, false]);
     log.solved("c-1", "open", "h2", [false, false]);
-    log.reported("c-1", ["h1", "h2"], ["closed", "open"], { objective: { direction: "higher" } });
-    const told = taskHistory(log.events, ["closed", "open"].map(fixture));
-    expect(block(told, "Passed every").closed).toContain(
-      "measured 0.94, 0.94; the author's answer measured 0.95",
-    );
+    log.solved("c-1", "half", "h1", [0.7, false]);
+    log.solved("c-1", "half", "h2", [false, false]);
+    log.reported("c-1", ["h1", "h2"], ["closed", "open", "half"], {
+      objective: { direction: "higher" },
+      differences: [-0.5, 0.25, 0],
+      noise: { differences: [0.25] },
+    });
+    const told = taskHistory(log.events, ["closed", "open", "half"].map(fixture));
+    expect(block(told, "Passed every").closed).toContain("measured 0.94, 0.94; author 0.95");
+    expect(block(told, "Passed some").half).toContain("measured 0.7; author 0.8");
     expect(JSON.stringify(told)).not.toContain("measured 0.5");
     expect(told.latestComparison).toBe(
-      "Latest reference comparison (c-1) scored 2 tasks: reference won 0, candidate won 0, 2 tied. Largest family: 2 tasks. Task outcomes: 1 unsolved by both arms; decided on validity (0), code items (1), and judged criteria (0), with 0 tied and 0 excluded pending review. Reference validity: 2/4 solves valid (50%; 1/2 tasks passed every attempt). Reference valid solves used median 6.5 turns. Reference code-item mean 0.94 (mean headroom 0.0105263).",
+      "Latest comparison (c-1) scored 3 tasks. Largest family: 3. Ref validity: 3/6 (50%; 1/3 all-pass). Ref code headroom: 2/2. Ref median turns: 9. Ref code mean 0.82 (headroom 0.0677632). Ref A/A: 1/1 differed, max 0.25.",
     );
   });
 });
@@ -582,7 +611,7 @@ describe("a task the reference passed every attempt on", () => {
     log.add("campaign.setting", { modelTurns: 20, minutes: 30, solves: 2 });
     log.hold(["shut", "open"]);
     for (const comparison of ["c-1", "c-2"]) {
-      log.solved(comparison, "shut", "h1", [true, true], [6, 7]);
+      log.solved(comparison, "shut", "h1", [true, true], [7, 6]);
       log.solved(comparison, "shut", "h2", [true, true]);
       log.solved(comparison, "open", "h1", [true, false]);
       log.solved(comparison, "open", "h2", [true, true]);
@@ -591,13 +620,18 @@ describe("a task the reference passed every attempt on", () => {
     const told = taskHistory(log.events, ["shut", "open"].map(fixture));
     expect(block(told, "Passed every").shut).toContain("in 6, 7 of 20 turns");
     expect(block(told, "Passed every").open).toBeUndefined();
-    expect(block(told, "Passed some").open).toBeDefined();
+    expect(block(told, "Passed some").open).toContain("reference passed 2/4 attempts across 2 comparisons");
     expect(told.latestComparison).toBe(
-      "Latest reference comparison (c-2) scored 2 tasks: reference won 0, candidate won 0, 2 tied. Largest family: 2 tasks. Task outcomes: 0 unsolved by both arms; decided on validity (1), code items (0), and judged criteria (0), with 1 tied and 0 excluded pending review. Reference validity: 3/4 solves valid (75%; 1/2 tasks passed every attempt). Reference valid solves used median 7/20 turns (65% of turn budget unused).",
+      "Latest comparison (c-2) scored 2 tasks. Largest family: 2. Ref validity: 3/4 (75%; 1/2 all-pass). Ref median turns: 7/20 (65% unused).",
     );
+    log.solved("c-3", "shut", "h7", [false, false]);
+    log.solved("c-3", "shut", "h8", [false, false]);
+    log.reported("c-3", ["h7", "h8"], ["shut"]);
+    const turns = taskHistory(log.events, [fixture("shut")]).metrics.tasks[0]?.turns;
+    expect(Array.isArray(turns) ? turns.toSorted((a, b) => Number(a) - Number(b)) : turns).toEqual([6, 7]);
   });
 
-  it("tells the median of unsorted turns past the budget as none unused, counts tied carriers, and tells no pace without a valid solve", () => {
+  it("tells the median of unsorted turns past the budget as none unused, and tells no pace without a valid solve", () => {
     const log = logged();
     log.add("campaign.setting", { modelTurns: 20, minutes: 30, solves: 2 });
     log.hold(["valid", "scored"]);
@@ -607,15 +641,15 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("c-1", "scored", "h2", [0.5, 0.5]);
     log.reported("c-1", ["h1", "h2"], ["valid", "scored"], { objective: { direction: "higher" } });
     const told = taskHistory(log.events, ["valid", "scored"].map(fixture)).latestComparison;
-    expect(told).toContain("decided on validity (1), code items (1), and judged criteria (0), with 0 tied");
-    expect(told).toContain("used median 26/20 turns (0% of turn budget unused)");
+    expect(told).not.toContain("Outcomes:");
+    expect(told).toContain("Ref median turns: 26/20 (0% unused)");
     for (const task of ["valid", "scored"]) {
       log.solved("c-2", task, "h1", [false, false]);
       log.solved("c-2", task, "h2", [true, true]);
     }
     log.reported("c-2", ["h1", "h2"], ["valid", "scored"]);
     expect(taskHistory(log.events, ["valid", "scored"].map(fixture)).latestComparison).not.toContain(
-      "used median",
+      "Ref median turns",
     );
   });
 
@@ -673,9 +707,9 @@ describe("a task the reference passed every attempt on", () => {
     );
     expect(block(told, "Failed every").missed).not.toContain("rubric");
     expect(block(told, "Quarantined").broken).toContain(
-      "ruled at fault on an answer to it: objective (calibration), objective (accuracy)",
+      "check fault: objective (calibration), objective (accuracy)",
     );
-    expect(told.latestComparison).toContain("Reference item means: accuracy=0.9, calibration=0.4.");
+    expect(told.latestComparison).toContain("Ref items: accuracy=0.9, calibration=0.4.");
   });
 
   it("shows one current-reference solve as referenceTrace, a valid one where any passed, and no unpromoted Builder candidate solve", () => {
@@ -702,12 +736,11 @@ describe("a task the reference passed every attempt on", () => {
     const told = taskHistory(log.events, [fixture("t1"), fixture("t2")]);
     const [first, second] = told.metrics.tasks;
     expect([first?.referenceTrace, second?.referenceTrace]).toEqual([
-      { valid: true, turns: 3, tools: { bash: 1 }, firstCommands: ["python3 solve.py"] },
+      { valid: true, turns: 3, tools: { bash: 1 } },
       {
         valid: false,
         turns: 6,
         tools: { bash: 6 },
-        firstCommands: [long.slice(0, 120), "two", "three", "four"],
       },
     ]);
     expect([told.metrics.turnBudget, second]).toStrictEqual([
@@ -718,7 +751,6 @@ describe("a task the reference passed every attempt on", () => {
         state: "held",
         outcome: "Not yet compared",
         feasible: true,
-        saturated: false,
         turns: [],
         measures: [],
         bestAuthor: null,
@@ -726,6 +758,7 @@ describe("a task the reference passed every attempt on", () => {
         referenceTrace: second?.referenceTrace ?? null,
       },
     ]);
+    expect(JSON.stringify(told.metrics)).not.toContain("python3 solve.py");
     expect(JSON.stringify([first, second])).not.toContain("SECRET_BUILDER_CMD");
     log.add("harness.promoted", { harness: "h-built", from: "h1", rests: [{ comparison: "g-1" }] });
     log.solved("g-2", "t1", "h-cand2", [true], [1]);
@@ -735,9 +768,8 @@ describe("a task the reference passed every attempt on", () => {
       valid: true,
       turns: 1,
       tools: { bash: 1 },
-      firstCommands: [],
     });
-    expect(afterPromo.metrics.tasks[1]?.referenceTrace).toEqual(second?.referenceTrace);
+    expect(afterPromo.metrics.tasks[1]?.referenceTrace).toBeNull();
     expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("SECRET_BUILDER_CMD");
     expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("UNPROMOTED_CAND2_CMD");
     log.add("verdict", {
@@ -763,7 +795,26 @@ describe("a task the reference passed every attempt on", () => {
     });
   });
 
-  it("tags reference-every tasks with zero code headroom as saturated while leaving open-headroom tasks untagged", () => {
+  it("keeps the task writer's history fixed under candidate successes, code gaps and winner changes", () => {
+    const view = (ref: number, candidate: number | false) => {
+      const log = logged();
+      log.hold(["rank", "none"]);
+      log.solved("g-1", "rank", "h1", [ref, ref]);
+      log.solved("g-1", "rank", "h2", [candidate, candidate]);
+      log.solved("g-1", "none", "h1", [false, false]);
+      log.solved("g-1", "none", "h2", [candidate, candidate]);
+      log.reported("g-1", ["h1", "h2"], ["rank", "none"], {
+        objective: { direction: "higher", scale: "unit" },
+        differences: [candidate === false ? -1000 : (candidate - ref) * 1000, candidate === false ? 0 : 1000],
+      });
+      return taskHistory(log.events, [fixture("rank"), fixture("none")], undefined, 0);
+    };
+    expect(view(0.7, 1)).toEqual(view(0.7, 0.2));
+    expect(view(0.7, false)).toEqual(view(0.7, 1));
+    expect(view(0.8, 1)).not.toEqual(view(0.7, 1));
+  });
+
+  it("shows the reference and author measurements without drawing up a retirement list", () => {
     const log = logged();
     log.hold(["t-sat", "t-open", "t-beaten-author", "t-quiet", "t-split"]);
     log.add("task.feasible", {
@@ -807,20 +858,18 @@ describe("a task the reference passed every attempt on", () => {
       fixture("t-quiet"),
       fixture("t-split"),
     ]);
-    expect(block(told, "Passed every")["t-sat"]).toContain("no code headroom (saturated)");
-    expect(block(told, "Passed every")["t-open"]).not.toContain("no code headroom (saturated)");
-    expect(block(told, "Passed every")["t-beaten-author"]).not.toContain("no code headroom (saturated)");
-    expect(block(told, "Passed every")["t-split"]).toContain("no code headroom (saturated)");
-    expect(told.reviews).toContain("Saturated held tasks ready to retire (2): t-sat, t-split.");
-    expect(told.reviews).toContain(
-      "High-variance held tasks ready to retire (wide reference replicate spread) (1): t-open.",
-    );
+    expect(block(told, "Passed every")["t-sat"]).toContain("measured");
+    expect(block(told, "Passed every")["t-open"]).not.toContain("saturated");
+    expect(block(told, "Passed every")["t-beaten-author"]).toContain("author 0.7");
+    expect(JSON.stringify(told)).not.toContain("saturated");
+    expect(told.reviews ?? "").not.toContain("Saturated held");
+    expect(told.reviews).toContain("High-variance held (1): t-split.");
     expect(told.reviews).not.toContain("t-quiet");
-    log.solved("g-2", "t-quiet", "h1", [0.5, 0.5], [6, 6]);
-    log.solved("g-2", "t-quiet", "h2", [0.7, 0.7], [6, 6]);
-    log.reported("g-2", ["h1", "h2"], ["t-quiet"], {
+    log.solved("g-2", "t-split", "h1", [0.799, 0.799], [6, 6]);
+    log.solved("g-2", "t-split", "h2", [0.799, 0.799], [6, 6]);
+    log.reported("g-2", ["h1", "h2"], ["t-split"], {
       objective: { direction: "higher", scale: "unit" },
-      noise: { differences: [20] },
+      noise: { differences: [0] },
     });
     const afterSecond = taskHistory(log.events, [
       fixture("t-sat"),
@@ -829,9 +878,7 @@ describe("a task the reference passed every attempt on", () => {
       fixture("t-quiet"),
       fixture("t-split"),
     ]);
-    expect(afterSecond.reviews).toContain(
-      "High-variance held tasks ready to retire (wide reference replicate spread) (1): t-open.",
-    );
+    expect(afterSecond.reviews ?? "").not.toContain("High-variance held");
 
     const concLog = logged();
     for (let i = 1; i <= 6; i += 1) {
@@ -846,16 +893,22 @@ describe("a task the reference passed every attempt on", () => {
     concLog.hold(["b-1", "b-2"], "beta");
     concLog.solved("g-2", "c-1", "h1", [true, true]);
     concLog.solved("g-2", "c-1", "h2", [true, true]);
-    concLog.reported("g-2", ["h1", "h2"], ["c-1"]);
-    const concTold = taskHistory(concLog.events, [
+    concLog.solved("g-2", "b-1", "h1", [true, true]);
+    concLog.solved("g-2", "b-1", "h2", [true, true]);
+    concLog.reported("g-2", ["h1", "h2"], ["c-1", "b-1"]);
+    const concTasks = [
       ...Array.from({ length: 6 }, (_, idx) => ({ taskId: `c-${String(idx + 1)}`, family: "alpha" })),
       { taskId: "b-1", family: "beta" },
       { taskId: "b-2", family: "beta" },
-    ]);
-    expect(concTold.reviews).toContain("Saturated on first reference comparison: x-2 had 1/1 saturated.");
-    expect(concTold.reviews).toContain(
-      "Held-pool family concentration: alpha holds 6/8 held tasks across 2 families.",
-    );
+    ];
+    const concTold = taskHistory(concLog.events, concTasks);
+    expect(concTold.reviews ?? "").not.toContain("First-compare saturation");
+    expect(concTold.reviews).toContain("Family concentration: alpha 6/8 (2 families).");
+    concLog.add("harness.promoted", { harness: "h2", from: "h1" });
+    expect(taskHistory(concLog.events, concTasks).reviews).toContain("Family concentration: alpha 6/8");
+    concLog.hold(["b-3"], "beta");
+    const afterPromotion = [...concTasks, { taskId: "b-3", family: "beta" }];
+    expect(taskHistory(concLog.events, afterPromotion).reviews ?? "").not.toContain("Family concentration");
 
     const roomLog = logged();
     roomLog.add(PROPOSED, {
@@ -872,9 +925,7 @@ describe("a task the reference passed every attempt on", () => {
       objective: { quantity: "score", direction: "higher", scale: "unit" },
     });
     const roomTold = taskHistory(roomLog.events, [{ taskId: "r-1", family: "alpha" }]);
-    expect(roomTold.reviews).toContain(
-      "Saturated on first reference comparison: x-2 had 0/1 saturated (mean headroom 0.0108 across 1/1).",
-    );
+    expect(roomTold.latestComparison).toContain("headroom 0.001)");
 
     const promoLog = logged();
     promoLog.add(PROPOSED, {
@@ -885,6 +936,13 @@ describe("a task the reference passed every attempt on", () => {
     });
     promoLog.add(TASK_ADMISSION, { version: "v-p-1", gate: 1, outcome: "passed" });
     promoLog.add("task.feasible", { version: "v-p-1", objective: { measure: 0.7, direction: "higher" } });
+    promoLog.add("comparison.started", {
+      session: "g-1",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      judge: { weights: { code: 1, judge: 1, tieBreak: true } },
+    });
     promoLog.solved("g-1", "p-1", "h1", [0.4, 0.4]);
     promoLog.solved("g-1", "p-1", "h2", [0.7, 0.7]);
     promoLog.add("comparison.reported", {
@@ -898,18 +956,22 @@ describe("a task the reference passed every attempt on", () => {
       versions: ["v-p-1"],
       aside: [],
       scored: { differences: [300] },
-      valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 0 } },
+      valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 1 } },
       objective: { quantity: "score", direction: "higher", scale: "unit" },
     });
     promoLog.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "g-1" }] });
-    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }]);
-    expect(promoTold.latestComparison).toContain("Reference headroom: 0 of 1 task left scoring headroom.");
-    expect(promoTold.latestComparison).toContain("mean headroom 0");
+    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }], undefined, 0);
+    for (const summary of [
+      promoTold.latestComparison,
+      promoTold.metrics.summary,
+      promoTold.wake?.latestComparison,
+    ]) {
+      expect(summary).toContain("Ref code mean 0.7 (headroom 0)");
+      expect(summary).not.toContain("Ref headroom:");
+    }
     expect(promoTold.reviews).toBeNull();
-    expect(promoTold.groups.flatMap((group) => group.lines).join("\n")).toContain(
-      "no code headroom (saturated)",
-    );
-    expect(promoTold.promoted).toContain("challenge the new reference above the level it just solved");
+    expect(promoTold.groups.flatMap((group) => group.lines).join("\n")).not.toContain("saturated");
+    expect(promoTold.promoted).toContain("challenging the new reference");
   });
 
   it("surfaces reference-harness flagged reasons to Examiner while hiding candidate-harness flags", () => {
@@ -923,17 +985,19 @@ describe("a task the reference passed every attempt on", () => {
       log.add("solve.started", { solve, condition: id, comparison: "g-1" });
       log.add("solve.finished", { solve, ending: { outcome: "flagged", reason }, turns: 2 });
     };
-    recordFlag("t-ref-flag", "h1", "s-ref", "Input CSV is missing required column");
+    const missing = "Input CSV is missing required column".padEnd(161, ".");
+    recordFlag("t-ref-flag", "h1", "s-ref", missing);
     recordFlag("t-cand-flag", "h2", "s-cand", "SECRET_CANDIDATE_FLAG_REASON");
     const told = taskHistory(log.events, [fixture("t-ref-flag"), fixture("t-cand-flag")]);
     expect(block(told, "Not yet compared")["t-ref-flag"]).toContain(
-      "flagged malformed by reference: Input CSV is missing required column",
+      `flagged by ref: ${missing.slice(0, 160)}`,
     );
-    expect(block(told, "Not yet compared")["t-cand-flag"]).not.toContain("flagged malformed");
+    expect(block(told, "Not yet compared")["t-ref-flag"]).not.toContain(missing);
+    expect(block(told, "Not yet compared")["t-cand-flag"]).not.toContain("flagged by ref");
     expect(JSON.stringify(told)).not.toContain("SECRET_CANDIDATE_FLAG_REASON");
     expect(told.metrics.tasks[0]).toMatchObject({
       taskId: "t-ref-flag",
-      flaggedReason: "Input CSV is missing required column",
+      flaggedReason: missing.slice(0, 160),
     });
     expect(told.metrics.tasks[1]).not.toHaveProperty("flaggedReason");
   });
@@ -956,8 +1020,11 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("c-2", "fresh-hard", "h2", [true, true], [8, 9]);
     log.reported("c-2", ["h1", "h2"], ["fresh-hard"]);
     const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], undefined, cut);
-    expect(low.wake?.reviews).toContain("Saturated held tasks ready to retire (1): old-sat.");
-    expect(low.wake?.reviews).not.toContain("draft audit");
+    expect(low.wake?.reviews ?? "").not.toContain("Saturated held");
+    expect(low.wake?.reviews ?? "").not.toContain("draft audit");
+    expect(
+      taskHistory(log.events, [fixture("old-sat")], undefined, log.events.length).wake?.reviews,
+    ).toBeNull();
     if (low.wake === undefined) throw new Error("expected wake view");
     expect(wakeMessage(low.wake, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");
 
@@ -969,9 +1036,629 @@ describe("a task the reference passed every attempt on", () => {
     }
     hi.reported("c-1", ["h1", "h2"], ["easy-1", "easy-2"]);
     const highView = taskHistory(hi.events, [fixture("easy-1"), fixture("easy-2")]);
-    expect(highView.latestComparison).toContain(
-      "Reference validity: 4/4 solves valid (100%; 2/2 tasks passed every attempt).",
-    );
+    expect(highView.latestComparison).toContain("Ref validity: 4/4 (100%; 2/2 all-pass).");
     expect(wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");
+  });
+});
+
+describe("Examiner review projection (reviewsOf & reviews.json)", () => {
+  afterAll(sweep);
+  const [CANARY_ANSWER, CANARY_FIND, CANARY_REPLACE] = [
+    "canary-answer-patch-91f8",
+    "canary-find-text-4b2c",
+    "canary-replace-text-7d1e",
+  ];
+  const [HARNESS_OLD, HARNESS_FRESH] = ["h-ref-canary-1111", "h-cand-canary-2222"];
+  const LONG_SUMMARY = "Vacuous pass found on t-1. ".padEnd(601, "x");
+  const solveFor = (
+    log: ReturnType<typeof logged>,
+    id: string,
+    taskId: string,
+    harness: string,
+    opts: { readonly comparison?: string; readonly pass?: boolean } = {},
+  ) => {
+    const { comparison = "c-1", pass = true } = opts;
+    const cond = condition(`v-${taskId}`, harness);
+    const cid = conditionId(cond);
+    log.add("condition.recorded", { id: cid, condition: requireJsonValue(cond) });
+    log.add("solve.started", { solve: id, condition: cid, comparison });
+    log.add("verdict", {
+      solve: id,
+      task: taskId,
+      kind: pass ? "pass" : "fail",
+      answer: { answer: CANARY_ANSWER },
+    });
+    log.add("solve.finished", { solve: id, ending: pass ? PASS : REJECTED, turns: 4 });
+  };
+
+  it("projects pairs, findings, and drafts newest-first while hiding unfinished comparisons and stripped internals", () => {
+    const log = logged();
+    log.hold(["t-1", "t-2"]);
+    solveFor(log, "s-old-1", "t-1", HARNESS_OLD);
+    solveFor(log, "s-fresh-1", "t-1", HARNESS_FRESH);
+    solveFor(log, "s-old-2", "t-1", HARNESS_OLD);
+    solveFor(log, "s-fail-1", "t-2", HARNESS_OLD, { pass: false });
+    solveFor(log, "s-fail-2", "t-2", HARNESS_FRESH, { pass: false });
+    solveFor(log, "s-orphan-reuse", "t-2", HARNESS_FRESH, { pass: false });
+    solveFor(log, "s-open-1", "t-1", HARNESS_OLD, { comparison: "c-open" });
+    solveFor(log, "s-open-2", "t-1", HARNESS_FRESH, { comparison: "c-open" });
+
+    const vote = (clarity: string, clarity_reason: string, holistic: string, holistic_reason: string) => ({
+      clarity,
+      clarity_reason,
+      holistic,
+      holistic_reason,
+    });
+    log.add("referee.call", {
+      reader: "judge-secret-1:ab",
+      tool: "record_vote",
+      isError: false,
+      args: vote("A", "exact error bars", "B", "unsupported extrapolation"),
+    });
+    log.add("referee.call", {
+      reader: "judge-secret-1:ab",
+      tool: "record_vote",
+      isError: true,
+      args: vote("B", "errored vote must be ignored", "B", "errored vote must be ignored"),
+    });
+    log.add("referee.call", {
+      reader: "judge-secret-1:ab",
+      tool: "view_image",
+      isError: false,
+      args: vote("B", "non-vote tool must be ignored", "B", "non-vote tool must be ignored"),
+    });
+    log.add("referee.call", {
+      reader: "judge-secret-1:ba",
+      tool: "record_vote",
+      isError: false,
+      args: vote("B", "sensitivity table", "A", "grounded"),
+    });
+    log.add("referee.pair", {
+      comparison: "c-1",
+      task: "t-1",
+      solve: "s-fresh-1",
+      old: "s-old-1",
+      reader: "judge-secret-1",
+      readers: ["judge-secret-1:ab", "judge-secret-1:ba"],
+      judge: 1,
+      holistic: -1,
+      criteria: { clarity: 1, holistic: -1 },
+      disagreed: [],
+      extracts: { files: 4, empty: 1, faults: 1, truncated: 2 },
+    });
+    log.add("referee.pair", {
+      comparison: "c-1",
+      task: "t-1",
+      solve: "s-old-1",
+      old: "s-old-2",
+      reader: "judge-secret-aa",
+      readers: ["judge-secret-aa:clarity:ab", "judge-secret-aa:clarity:ba"],
+      judge: 0,
+      holistic: 1,
+      criteria: { clarity: 0, holistic: 1 },
+      disagreed: ["clarity"],
+    });
+    log.add("referee.pair", {
+      comparison: "c-1",
+      task: "t-1",
+      solve: "s-fresh-1",
+      old: "s-old-1",
+      reader: "judge-secret-inc",
+      readers: [],
+      swap: "skipped",
+      judge: null,
+      holistic: null,
+    });
+    log.add("referee.pair", {
+      comparison: "c-open",
+      task: "t-1",
+      solve: "s-open-2",
+      old: "s-open-1",
+      reader: "judge-open",
+      readers: [],
+      judge: 1,
+      holistic: 1,
+      criteria: { clarity: 1, holistic: 1 },
+      disagreed: [],
+    });
+    log.add("referee.finding", {
+      solve: "s-open-1",
+      task: "t-1",
+      ruling: "check-defect",
+      check: "check-hidden-unfinished",
+      reason: "unfinished comparison secret",
+    });
+    log.add("referee.finding", {
+      solve: "s-fail-1",
+      task: "t-2",
+      ruling: "check-defect",
+      check: "check-units",
+      reason: "Check rejects valid ISO unit notation allowed by R2.",
+      probeRows: [
+        {
+          id: 1,
+          original: { kind: "fail", blocking: ["check-units"] },
+          changed: { kind: "pass" },
+          moved: ["check-units"],
+          changes: [
+            { path: "$.answer", value: CANARY_ANSWER, edit: { find: CANARY_FIND, replace: CANARY_REPLACE } },
+          ],
+        },
+      ],
+    });
+    log.add("referee.finding", {
+      solve: "s-fail-2",
+      task: "t-2",
+      ruling: "check-defect",
+      check: "check-units",
+      reusedFrom: "s-fail-1",
+      reason: "reused check-defect on check-units from earlier solve s-fail-1 in comparison c-1",
+    });
+    log.add("referee.finding", {
+      solve: "s-orphan-reuse",
+      task: "t-2",
+      ruling: "solver-fail",
+      check: "check-unseen-primary",
+      reusedFrom: "s-missing-primary",
+      reason: "reused earned from unseen primary",
+    });
+    log.add("referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "defects",
+      summary: LONG_SUMMARY,
+      findings: [
+        {
+          kind: "vacuous-pass",
+          task: "t-1",
+          check: "check-units",
+          probe: 1,
+          reason: "Corrupted unit string still passed.",
+        },
+      ],
+      probeRows: [
+        {
+          id: 1,
+          original: { kind: "pass" },
+          changed: { kind: "pass" },
+          moved: [],
+          changes: [{ path: "$.answer", value: CANARY_ANSWER }],
+        },
+      ],
+    });
+    log.add("referee.draft", {
+      session: "d-1",
+      pass: 2,
+      verdict: "skipped",
+      summary: "draft audit skipped: provider timeout",
+      findings: [],
+      probeRows: [],
+    });
+    log.add("comparison.reported", {
+      session: "c-1",
+      reading: "no-step",
+      old: HARNESS_OLD,
+      fresh: HARNESS_FRESH,
+      starter: HARNESS_OLD,
+      solves: 2,
+      setting: settingId(condition("any", "any")),
+      versions: ["v-t-1", "v-t-2"],
+      aside: [],
+      scored: { differences: [0, 0] },
+      noise: null,
+      settled: { labels: { "s-fail-1": "solver-fail" } },
+    });
+
+    const reviews = reviewsOf(log.events);
+    const all = reviews.map(({ text }) => text).join("\n\n");
+    log.add("referee.finding", {
+      solve: "s-fail-1",
+      task: "t-2",
+      ruling: "solver-fail",
+      reusedFrom: "s-fail-2",
+    });
+    expect(reviewsOf(log.events)).toEqual(reviews);
+    expect(reviews).toHaveLength(4);
+    expect(all).not.toMatch(/cross|check-unseen-primary|extracts: 4 files|reused/u);
+    for (const line of [
+      "[pair] c-1 | task=t-1 | mirror |",
+      "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed",
+      "probe #1: fail->pass moved=[check-units]",
+      "[draft] d-1 pass=1 | verdict=defects | probes=1",
+      "[draft] d-1 pass=2 | verdict=skipped",
+      "summary: draft audit skipped",
+    ]) {
+      expect([line, all.includes(line)]).toEqual([line, true]);
+    }
+    expect(all.indexOf("[draft] d-1 pass=2")).toBeLessThan(all.indexOf("[draft] d-1 pass=1"));
+    const pairs = reviews.filter(({ source }) => source === "pair");
+    expect(pairs.map(({ outcomes }) => outcomes.toSorted())).toEqual([["complete", "disagreed", "mirror"]]);
+    const primary = reviews.find(({ source }) => source === "finding");
+    expect(primary?.outcomes.toSorted()).toEqual(["originally-check-defect", "replayed", "solver-fail"]);
+    expect(primary?.text).toContain("Check rejects valid ISO unit notation allowed by R2.");
+    expect(primary?.text).toContain("c-1");
+    const [skipped, audited] = reviews.filter(({ source }) => source === "draft");
+    expect(skipped?.text).not.toContain("probes=");
+    const vacuous = audited?.text
+      .split("\n")
+      .find((line) => line.includes("Corrupted unit string still passed."));
+    expect(vacuous).toContain("probe #1");
+    expect(audited?.text).toContain(LONG_SUMMARY.slice(0, 500));
+    expect(audited?.text).not.toContain(LONG_SUMMARY);
+    for (const forbidden of [
+      CANARY_ANSWER,
+      CANARY_FIND,
+      CANARY_REPLACE,
+      HARNESS_OLD,
+      HARNESS_FRESH,
+      "s-fresh-1",
+      "s-old-1",
+      "s-fail-1",
+      "judge-secret-1",
+      "c-open",
+      "check-hidden-unfinished",
+      "errored vote must be ignored",
+      "exact error bars",
+      "sensitivity table",
+      "non-vote tool must be ignored",
+      "unfinished comparison secret",
+      "provider timeout",
+      ":ab",
+      ":ba",
+    ]) {
+      expect([forbidden, all.includes(forbidden)]).toEqual([forbidden, false]);
+    }
+    log.add("referee.finding", {
+      solve: "s-orphan-without-start",
+      task: "t-2",
+      ruling: "check-defect",
+      check: "check-orphan",
+      reason: "orphan truncated finding",
+    });
+    expect(
+      reviewsOf(log.events)
+        .map(({ text }) => text)
+        .join("\n"),
+    ).not.toContain("check-orphan");
+  });
+
+  it("is byte-identical under stripped-identifier/payload/sign perturbations, summarizes review telemetry, and writes reviews.json", async () => {
+    const build = (v: {
+      sf: string;
+      so: string;
+      hf: string;
+      ho: string;
+      reader: string;
+      patch: string;
+      flip: boolean;
+    }) => {
+      const log = logged();
+      log.hold(["t-1"]);
+      solveFor(log, v.so, "t-1", v.ho);
+      solveFor(log, v.sf, "t-1", v.hf);
+      const sign = v.flip ? -1 : 1;
+      log.add("referee.pair", {
+        comparison: "c-1",
+        task: "t-1",
+        solve: v.sf,
+        old: v.so,
+        reader: v.reader,
+        readers: [`${v.reader}:depth:ab`, `${v.reader}:depth:ba`],
+        judge: sign,
+        holistic: sign,
+        criteria: { depth: sign, holistic: sign },
+        disagreed: [],
+      });
+      log.add("referee.finding", {
+        solve: v.so,
+        task: "t-1",
+        ruling: "solver-fail",
+        rule: "R1",
+        field: "$.answer",
+        reason: "Violates R1.",
+        probeRows: [
+          {
+            id: 1,
+            original: { kind: "fail" },
+            changed: { kind: "pass" },
+            moved: ["check-product"],
+            changes: [{ path: "$.answer", value: v.patch }],
+          },
+        ],
+      });
+      log.reported("c-1", [v.ho, v.hf], ["t-1"]);
+      return JSON.stringify(reviewsOf(log.events));
+    };
+    const base = build({
+      sf: "s-a",
+      so: "s-b",
+      hf: "h-fresh-1",
+      ho: "h-old-1",
+      reader: "judge-1",
+      patch: "one",
+      flip: false,
+    });
+    expect(
+      build({
+        sf: "s-xyz",
+        so: "s-uvw",
+        hf: "h-9",
+        ho: "h-8",
+        reader: "judge-other",
+        patch: "two",
+        flip: true,
+      }),
+    ).toBe(base);
+
+    const log = logged();
+    log.hold(["t-1", "t-skip", "prac"]);
+    log.add(TASK_STATE, { version: "v-prac", state: "released" });
+    for (const id of ["t-1", "t-skip", "prac"]) {
+      solveFor(log, `so-${id}`, id, HARNESS_OLD, { pass: id !== "t-1" });
+      solveFor(log, `sf-${id}`, id, HARNESS_FRESH);
+    }
+    log.add("referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "sound",
+      summary: "ok",
+      findings: [],
+      probeRows: [],
+    });
+    log.add("referee.finding", {
+      solve: "so-t-1",
+      task: "t-1",
+      ruling: "check-defect",
+      check: "check-units",
+      reason: "Off by one.",
+    });
+    log.add("referee.pair", {
+      comparison: "c-1",
+      task: "t-skip",
+      solve: "sf-t-skip",
+      old: "so-t-skip",
+      judge: 0,
+      holistic: 0,
+      criteria: { holistic: 0 },
+      disagreed: [],
+      swap: "skipped",
+    });
+    log.add("referee.pair", {
+      comparison: "c-1",
+      task: "prac",
+      solve: "sf-prac",
+      old: "so-prac",
+      judge: 0.5,
+      holistic: -1,
+      criteria: { clarity: 1, holistic: -1 },
+      disagreed: ["clarity"],
+    });
+    log.add("comparison.reported", {
+      session: "c-1",
+      reading: "check-defects",
+      old: HARNESS_OLD,
+      fresh: HARNESS_FRESH,
+      starter: HARNESS_OLD,
+      solves: 2,
+      setting: settingId(condition("any", "any")),
+      versions: ["v-t-1", "v-t-skip"],
+      aside: ["v-t-1"],
+      scored: { differences: [] },
+      noise: null,
+    });
+    const revOut = reviewsOf(log.events);
+    expect(revOut.map(({ text }) => text).join("\n")).not.toContain("holistic: tie, swap-skipped");
+    const told = taskHistory(log.events, ["t-1", "t-skip", "prac"].map(fixture));
+    expect(told.latestComparison).toBe(
+      "Latest comparison (c-1) scored 0 tasks. Largest family: 0. Stopped on check defects.",
+    );
+    expect(told.reviews).toBe(
+      "reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\nClosed practice families: fixture.",
+    );
+    expect(taskHistory([], []).reviews).toBeNull();
+
+    const s = seat("write", [finish, finish]);
+    append(s.log, "referee.draft", {
+      session: "d-1",
+      pass: 1,
+      verdict: "sound",
+      summary: "All code and judge probes checked out.",
+      findings: [],
+      probeRows: [],
+    });
+    const home = mkdtempSync(join(tmpdir(), "ana-exam-reviews-home-"));
+    try {
+      const mode = writing(s.request, undefined, { home });
+      expect(mode.tools.map(({ name }) => name)).not.toContain("read_reviews");
+      expect(readFileSync(join(home, "reviews.json"), "utf8")).toContain(
+        "All code and judge probes checked out.",
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("reports reference code headroom without exposing cross-arm judge eligibility", () => {
+    const unitObjective = { quantity: "score", direction: "higher", scale: "unit" };
+    const tieBreakJudge = { code: 1, judge: 1, step: 0.05, tieBreak: true };
+    const setting = settingId(condition("any", "any"));
+    const addMixed = (
+      ids: readonly string[],
+      scores: readonly (readonly [readonly (boolean | number)[], readonly (boolean | number)[]])[],
+      opts: { reading?: string; differences?: readonly number[]; promoted?: boolean } = {},
+    ) => {
+      const log = logged();
+      log.hold(ids);
+      log.add("comparison.started", {
+        session: "g-1",
+        old: "h1",
+        fresh: "h2",
+        starter: "h1",
+        judge: { weights: tieBreakJudge },
+      });
+      for (const [at, id] of ids.entries()) {
+        const [oldScores, freshScores] = scores[at] ?? [[], []];
+        log.add("task.feasible", { version: `v-${id}`, objective: { measure: 1, direction: "higher" } });
+        log.solved("g-1", id, "h1", oldScores);
+        log.solved("g-1", id, "h2", freshScores);
+      }
+      log.add("comparison.reported", {
+        session: "g-1",
+        reading: opts.reading ?? "no-step",
+        old: "h1",
+        fresh: "h2",
+        starter: "h1",
+        solves: 2,
+        setting,
+        versions: ids.map((id) => `v-${id}`),
+        aside: [],
+        scored: { differences: [...(opts.differences ?? ids.map(() => 0))] },
+        valid: {
+          old: [0, 0, ids.length],
+          fresh: [0, 0, ids.length],
+          informative: { old: ids.length, fresh: ids.length },
+        },
+        objective: unitObjective,
+      });
+      if (opts.promoted === true) {
+        log.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "g-1" }] });
+      }
+      return taskHistory(log.events, ids.map(fixture));
+    };
+
+    const allSat = addMixed(
+      ["m-1", "m-2"],
+      [
+        [
+          [1, 1],
+          [1, 1],
+        ],
+        [
+          [1, 1],
+          [1, 1],
+        ],
+      ],
+    );
+    expect(allSat.latestComparison).toContain("Ref code headroom: 0/2.");
+    expect(allSat.latestComparison).not.toContain("Ref headroom:");
+
+    const postPromoCodeGap = addMixed(
+      ["m-gap"],
+      [
+        [
+          [0.7, 0.7],
+          [1, 1],
+        ],
+      ],
+      { reading: "step", differences: [300], promoted: true },
+    );
+    expect(postPromoCodeGap.latestComparison).toContain("Ref code headroom: 0/1.");
+    expect(postPromoCodeGap.latestComparison).not.toContain("Ref headroom:");
+
+    const partial = addMixed(
+      ["m-open", "m-sat"],
+      [
+        [
+          [0.8, 0.8],
+          [0.8, 0.8],
+        ],
+        [
+          [1, 1],
+          [1, 1],
+        ],
+      ],
+    );
+    expect(partial.latestComparison).toContain("Ref code headroom: 1/2.");
+
+    const allInvalid = addMixed(
+      ["m-fail"],
+      [
+        [
+          [false, false],
+          [false, false],
+        ],
+      ],
+    );
+    expect(allInvalid.latestComparison).not.toContain("Judge eligible:");
+    expect(allInvalid.latestComparison).not.toContain("Ref code headroom:");
+    expect(allInvalid.latestComparison).not.toContain("Ref headroom:");
+
+    const mixedBoundaries = addMixed(
+      ["m-tol", "m-sub", "m-val", "m-inv"],
+      [
+        [
+          [0.99, 0.99],
+          [0.99, 0.99],
+        ],
+        [
+          [0.991, 0.991],
+          [0.991, 0.991],
+        ],
+        [
+          [0.8, false],
+          [0.8, 0.8],
+        ],
+        [
+          [false, false],
+          [false, false],
+        ],
+      ],
+    );
+    expect(mixedBoundaries.latestComparison).toContain("Ref code headroom: 2/3.");
+
+    const emptyScored = addMixed([], []);
+    expect(emptyScored.latestComparison).not.toContain("headroom:");
+    expect(emptyScored.latestComparison).not.toContain("Judge eligible:");
+
+    const pureLog = logged();
+    pureLog.hold(["c-1"]);
+    pureLog.add("task.feasible", { version: "v-c-1", objective: { measure: 1, direction: "higher" } });
+    pureLog.solved("g-1", "c-1", "h1", [1, 1]);
+    pureLog.solved("g-1", "c-1", "h2", [1, 1]);
+    pureLog.add("comparison.reported", {
+      session: "g-1",
+      reading: "no-step",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      solves: 2,
+      setting,
+      versions: ["v-c-1"],
+      aside: [],
+      scored: { differences: [0] },
+      valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 0, fresh: 0 } },
+      objective: unitObjective,
+    });
+    const pureTold = taskHistory(pureLog.events, [fixture("c-1")]);
+    expect(pureTold.latestComparison).not.toContain("Ref headroom:");
+    expect(pureTold.latestComparison).not.toContain("judge eligible");
+
+    const pureJudgeLog = logged();
+    pureJudgeLog.hold(["j-1"]);
+    pureJudgeLog.add("comparison.started", {
+      session: "g-1",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      judge: { weights: { code: 0, judge: 1, step: 1 } },
+    });
+    pureJudgeLog.solved("g-1", "j-1", "h1", [true, true]);
+    pureJudgeLog.solved("g-1", "j-1", "h2", [true, true]);
+    pureJudgeLog.add("comparison.reported", {
+      session: "g-1",
+      reading: "no-step",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      solves: 2,
+      setting,
+      versions: ["v-j-1"],
+      aside: [],
+      scored: { differences: [0] },
+      valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 1 } },
+    });
+    const pureJudgeTold = taskHistory(pureJudgeLog.events, [fixture("j-1")]);
+    expect(pureJudgeTold.latestComparison).not.toContain("Ref headroom:");
+    expect(pureJudgeTold.latestComparison).not.toContain("judge eligible");
   });
 });

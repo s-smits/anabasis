@@ -60,10 +60,15 @@ export async function examinerShell(shell: CommandSandbox | undefined, enters: s
   const network = await networkReach(shell);
   const engines = installedPrograms(shell.toolTree);
   const hasSeeds = existsSync(join(shell.dirs.home, "seeds"));
+  const hasShared = lstatSync(join(shell.dirs.home, "shared"), { throwIfNoEntry: false })?.isSymbolicLink();
   const seedNote = hasSeeds
     ? " seeds/ holds read-only unlabeled public workspaces for domain realism (author original tasks; never copy tasks verbatim)."
     : "";
-  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer alone runs the checks on an answer.`}${seedNote} Nothing a command starts runs on after it returns. ${enters}.`;
+  const sharedNote =
+    hasShared === true
+      ? " shared/ holds the read-only public contract, resources and released practice tasks."
+      : "";
+  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; try_answer and propose_tasks (with an inline witness) run the checks on an answer.`}${seedNote}${sharedNote} Nothing a command starts runs on after it returns. ${enters}.`;
   return codingTools(shell, ["bash", "read", "write"]).map((each) =>
     each.name === "bash" ? { ...each, description: `${each.description}${sandboxNote}` } : each,
   );

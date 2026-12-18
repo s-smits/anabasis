@@ -12,6 +12,7 @@ import { type EventKind, isReferenceChange, type LogEvent } from "../src/kernel/
 import {
   activePromotionAt,
   comparedAs,
+  effectiveEndedOf,
   endedOf,
   endingOf,
   latestBuilt,
@@ -389,23 +390,26 @@ describe("the folds the table and the operator read", () => {
   it("read a campaign's ending from its last event alone, with an empty reason where it names none", () => {
     const ended = (ending?: string, why?: string) =>
       event("campaign.ended", { ...keyIfDefined("ending", ending), ...keyIfDefined("why", why) });
-    const lasts = [
-      [],
-      [event("campaign.word", { word: "go" })],
-      [ended()],
-      [ended(undefined, "spent")],
-      [ended("budget")],
-      [ended("budget", "spent")],
-    ];
-    for (const before of [[], [ended("stop", "asked")]]) {
-      for (const last of lasts) {
+    for (const [before, prior] of [
+      [[], null],
+      [[ended("stop", "asked")], { ending: "stop", why: "asked" }],
+    ] as const) {
+      for (const [last, expectedStrict, expectedEffective = expectedStrict] of [
+        [[], prior],
+        [[event("campaign.word", { word: "go" })], null, prior],
+        [[event("campaign.word", { word: "pause" }), event("campaign.word", { word: "go" })], null, prior],
+        [[event("campaign.ended", { ending: 1 })], null],
+        [[event("campaign.ended", { ending: "stop", why: false })], { ending: "stop", why: "" }],
+        [[event("build.started", {})], null],
+        [[ended()], null],
+        [[ended(undefined, "spent")], null],
+        [[ended("budget")], { ending: "budget", why: "" }],
+        [[ended("budget", "spent")], { ending: "budget", why: "spent" }],
+      ] as const) {
         const log = [...before, ...last];
-        const { kind, data } = log.at(-1) ?? event("campaign.word", {});
-        const { ending, why } = data;
-        const expected =
-          kind === "campaign.ended" && isString(ending) ? { ending, why: isString(why) ? why : "" } : null;
-        expect(endedOf(log)).toEqual(expected);
-        expect(endingOf(log)).toBe(expected?.ending ?? null);
+        expect(endedOf(log)).toEqual(expectedStrict);
+        expect(effectiveEndedOf(log)).toEqual(expectedEffective);
+        expect(endingOf(log)).toBe(expectedEffective?.ending ?? null);
       }
     }
   });

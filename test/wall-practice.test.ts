@@ -19,6 +19,7 @@ import {
   publicDraw,
   releaseOrder,
 } from "../src/kernel/reports.ts";
+import { ended, practiceRan } from "../src/kernel/solves.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { mkdirSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
@@ -182,6 +183,8 @@ it("reviews only new practice within budget and keeps private reasoning out of h
   ]);
   const review = async (aborted = false) => {
     const events = read(log);
+    const report = lastReports(events).at(-1);
+    if (!report) throw new Error("Missing comparison report");
     await auditPractice({
       log,
       events,
@@ -191,10 +194,10 @@ it("reviews only new practice within budget and keeps private reasoning out of h
       contract: { objective: { quantity: "loss", direction: "lower" } },
       trace,
       comparison: {
-        id: lastReports(events).at(-1)?.session ?? "",
+        id: report.session,
         old: REFERENCE,
         fresh: prompts.length === 0 ? "new" : OTHER,
-        reported: events.length - 1,
+        reported: report.index,
       },
       signal: aborted ? AbortSignal.abort() : new AbortController().signal,
       reviewer: { ...reviewer, effort: "medium" },
@@ -206,8 +209,14 @@ it("reviews only new practice within budget and keeps private reasoning out of h
   const findings = () => read(log).filter(({ kind }) => kind === "referee.practice");
   try {
     append(log, "campaign.opened", { budget: { dollars: 0, reserve: 1 } });
-    for (const { kind, data } of logOf({ reference: ["PP"], other: ["PP"], comparisons: 1, extra: 0 }))
-      append(log, kind, data);
+    const seed = logOf({ reference: ["PP"], other: ["PP"], comparisons: 1, extra: 0 });
+    const peer = ended(practiceRan(seed)).findLast((s) => s.under.harness === REFERENCE)?.id;
+    for (const { kind, data } of seed)
+      append(
+        log,
+        kind,
+        kind === "solve.finished" && data.solve === peer ? { ...data, responseModels: ["m1"] } : data,
+      );
     await review();
     append(log, "campaign.opened", { budget: { dollars: 5, reserve: 1 } });
     await review(true);
@@ -216,7 +225,7 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     append(log, "referee.practice", { cut: true, crash: null, turns: 0 });
     await review();
     expect(findings().at(-1)?.data).toMatchObject({ solves: 4, to: "builder", turns: 1, crash: null });
-    expect(prompts[0]).toContain("other revision h2 · passing reference");
+    expect(prompts[0]).toContain(`other revision h2 · passing reference ${peer} · pass`);
     expect(prompts[0]).not.toContain("compared candidate");
     expect(prompts[0]).toContain("12 to 25% worse");
     expect(prompts[0]).not.toContain("0.87543");
@@ -227,18 +236,24 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     await review();
     expect(findings()).toHaveLength(2);
     for (const { kind, data } of solved(undefined, "p0", OTHER, "P", [1])) {
-      append(log, kind, kind === "solve.finished" ? { ...data, responseModels: ["m1", "m2"] } : data);
+      append(log, kind, kind === "solve.finished" ? { ...data, responseModels: ["m2"] } : data);
     }
     const shorter = conditionOf("p0", OTHER, { wallSeconds: 30 });
     const condition = conditionId(shorter);
     append(log, "condition.recorded", { id: condition, condition: requireJsonValue(shorter) });
     append(log, "solve.started", { solve: "short", condition });
-    append(log, "solve.finished", { solve: "short", ending: { outcome: "pass" } });
+    append(log, "solve.finished", {
+      solve: "short",
+      ending: { outcome: "pass" },
+      responseModels: ["m1", "m2"],
+    });
     append(log, "comparison.reported", { session: "b-2" });
+    for (const { kind, data } of solved(undefined, "p0", REFERENCE, "P", [1])) append(log, kind, data);
     await review();
     expect(findings().at(-1)?.data).toMatchObject({ solves: 2, turns: 1, crash: null });
     expect(prompts[1]?.match(/compared candidate h2 · passing reference/gu)).toHaveLength(1);
-    expect(prompts[1]).toContain("multiple models reported");
+    expect(prompts[1]).toContain(`passing reference ${peer} (multiple models reported)`);
+    expect(prompts[1]).toContain("compared candidate h2 (multiple models reported)");
     expect(prompts[1]).not.toContain("reference h1 · pass");
     expect(delivered).toHaveLength(1);
     expect(practiceAdvice(read(log), "examiner")).toBe("Check assumptions.");

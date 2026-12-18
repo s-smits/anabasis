@@ -594,7 +594,12 @@ describe("release proofs", () => {
   type Outcomes = Readonly<Record<string, string>>;
   interface Campaign {
     readonly emit: (kind: EventKind, data: JsonObject) => void;
-    readonly compare: (session: string, pair: readonly [string, string], outcomes: Outcomes) => void;
+    readonly compare: (
+      session: string,
+      pair: readonly [string, string],
+      outcomes: Outcomes,
+      stopped?: "not-scored" | "check-defects",
+    ) => void;
     readonly promote: (harness: string, from: string) => void;
   }
   interface ProofRun {
@@ -626,7 +631,7 @@ describe("release proofs", () => {
     const emit = (kind: EventKind, data: JsonObject) => {
       recorded.push({ at: new Date(Date.parse(AT) + 2 * recorded.length).toISOString(), kind, data });
     };
-    const compare: Campaign["compare"] = (session, [old, fresh], outcomes) => {
+    const compare: Campaign["compare"] = (session, [old, fresh], outcomes, stopped) => {
       const { events, terms } = roundSolves(session, [old, fresh], outcomes);
       const { setting, solves, versions: tasks } = terms;
       const known = new Set(recorded.map(({ data }) => data.version));
@@ -648,11 +653,15 @@ describe("release proofs", () => {
       const { reading, versions, scored, noise } = compared(recorded, fixed, NO_LABELS);
       emit("comparison.reported", {
         ...started,
-        reading,
-        versions,
         settled: UNSETTLED,
-        scored: { differences: scored.differences },
-        noise: noise === null ? null : { differences: noise.differences, judging: noise.judging },
+        ...(stopped === undefined
+          ? {
+              reading,
+              versions,
+              scored: { differences: scored.differences },
+              noise: noise === null ? null : { differences: noise.differences, judging: noise.judging },
+            }
+          : { reading: stopped, versions: [], scored: null, noise: null }),
       });
     };
     const promote: Campaign["promote"] = (harness, from) => emit("harness.promoted", { harness, from });
@@ -946,13 +955,22 @@ describe("release proofs", () => {
         },
         sound,
       ],
-      "stopped comparison": [
+      "comparison stopped at its cap": [
         {
-          tail: ({ emit }) => {
-            const terms = { session: "g-cap", old: harnessOf(1), fresh: harnessOf(8), starter: STARTER };
-            const { setting } = roundSolves("g-cap", [terms.old, terms.fresh], { "p-1-0": "PP PP" }).terms;
-            emit("comparison.started", { ...terms, setting, level: 0.02, solves: 2, tasks: ["p-1-0"] });
-            emit("comparison.reported", { ...terms, reading: "not-scored", capped: true, scored: null });
+          tail: ({ compare }) =>
+            compare("g-cap", [harnessOf(1), harnessOf(8)], spelled("cap", "FP PP", "PF PP"), "not-scored"),
+        },
+        sound,
+      ],
+      "starter read stopped on check defects, then read again": [
+        {
+          confirmed: 0,
+          tail: ({ compare, promote }) => {
+            compare("g-1a", [harnessOf(0), harnessOf(1)], spelled("p-1", "PF PP"));
+            promote(harnessOf(1), harnessOf(0));
+            const early = { "c-1-0": "PP FF", "c-1-1": "PP FF" };
+            compare("g-1s", [harnessOf(1), STARTER], early, "check-defects");
+            compare("g-2s", [harnessOf(1), STARTER], spelled("c-2", "PP FF"));
           },
         },
         sound,

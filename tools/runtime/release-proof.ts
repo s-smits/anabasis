@@ -96,9 +96,9 @@ function reread(events: readonly LogEvent[]): readonly LogEvent[] {
     ),
   );
   const current = lastReports(events).flatMap(({ session, data }) => {
-    const fixed = fixedIn(events, session);
-    if (fixed === null) return [];
-    const settled = reported(events, session)?.settled ?? null;
+    const [fixed, report] = [fixedIn(events, session), reported(events, session)];
+    if (fixed === null || !report?.scored) return [];
+    const { settled } = report;
     const own =
       settled === null || settled === UNSETTLED
         ? { events, labels: NO_LABELS }

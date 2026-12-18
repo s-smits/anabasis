@@ -1009,6 +1009,40 @@ describe("adversarial draft audit", () => {
   const badDefect = (finding: JsonObject, summary: string) =>
     reviewCall({ verdict: "defects", findings: [{ task: "t-1", ...finding }], summary });
 
+  it("keeps revision defects in the verdict and the next audit after a conclusive probe", async () => {
+    for (const finding of [
+      { kind: "check-defect", check: "span", probe: 1, reason: "valid negative span rejected" },
+      { kind: "coverage-defect", reason: "fabricated supporting values pass" },
+      { kind: "objective-defect", probe: 1, reason: "wrong result earns full credit" },
+      { kind: "vacuous-pass", rule: "R1", probe: 1, reason: "required work is missing" },
+    ] as const) {
+      const revision = setup([
+        writeAnswer({ span: finding.kind === "check-defect" ? -1 : 15, members: [{ area: 3 }] }, TASK.taskId),
+        verifyTask(TASK.taskId),
+        badDefect(finding, finding.reason),
+      ]);
+      const result = await reviewDraft(
+        revision.reader,
+        revision.draftCase({
+          pass: 2,
+          previous: {
+            checks: revision.checks,
+            contract: objectiveContract,
+            tasks: [TASK],
+            summary: finding.reason,
+          },
+          priorTargets: [TASK.taskId],
+          contract: objectiveContract,
+          verify: vacuousVerify,
+        }),
+      );
+      const findings = [{ ...finding, task: TASK.taskId, family: TASK.family }];
+      expect(result.verdict).toBe("defects");
+      expect(result.findings).toEqual(findings);
+      expect(persistedDraftDefects(read(revision.log)).prior).toEqual([{ findings }]);
+    }
+  });
+
   it("enforces Pass 1 probe/rule/item evidence gates, Pass 2 diff & baseline staging, and fail-open skips", async () => {
     const s = setup([
       fauxAssistantMessage(
@@ -1296,49 +1330,6 @@ describe("adversarial draft audit", () => {
     expect(wsPathRes.findings).toMatchObject([
       { kind: "check-defect", task: "t-1", check: "span", probe: 1 },
     ]);
-
-    const pass2Advisory = setup([
-      writeAnswer({ span: 15, members: [{ area: 3 }] }, "t-1"),
-      verifyTask("t-1"),
-      reviewCall({
-        verdict: "defects",
-        findings: [
-          { kind: "objective-defect", task: "t-1", probe: 1, reason: "minor threshold nitpick on pass 2" },
-        ],
-        summary: "minor pass-2 objective tweak",
-      }),
-    ]);
-    const advisoryRes = await reviewDraft(
-      pass2Advisory.reader,
-      pass2Advisory.draftCase({
-        pass: 2,
-        contract: objectiveContract,
-        verify: async () => ({ kind: "pass", objective: 10 }),
-      }),
-    );
-    expect([advisoryRes.verdict, advisoryRes.findings]).toEqual(["sound", []]);
-    const loggedAdv = read(pass2Advisory.log).findLast(({ kind }) => kind === "referee.draft")?.data;
-    expect(loggedAdv?.verdict).toBe("sound");
-    expect(Array.isArray(loggedAdv?.advisory) ? loggedAdv.advisory : []).toHaveLength(1);
-
-    const pass2Vacuous = setup([
-      writeAnswer({ span: 15, members: [{ area: 3 }] }, "t-1"),
-      verifyTask("t-1"),
-      reviewCall({
-        verdict: "defects",
-        findings: [{ kind: "vacuous-pass", task: "t-1", rule: "R1", probe: 1, reason: "still vacuous" }],
-        summary: "still vacuous",
-      }),
-    ]);
-    const vacuousRes = await reviewDraft(
-      pass2Vacuous.reader,
-      pass2Vacuous.draftCase({
-        pass: 2,
-        contract: objectiveContract,
-        verify: async () => ({ kind: "pass", objective: 10 }),
-      }),
-    );
-    expect([vacuousRes.verdict, vacuousRes.findings.length]).toEqual(["defects", 1]);
 
     const pass2Unprobed = setup([
       reviewCall({

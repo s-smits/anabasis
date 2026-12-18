@@ -18,7 +18,7 @@ import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
-import { budgetLine, FAIR, ISOLATION_RULE, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
+import { budgetLine, FAIR, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
 interface DraftedRule {
@@ -249,9 +249,9 @@ const systemPromptOf = (lane: RubricLane): string =>
     "You are the Examiner. Draft the campaign's exam from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
     `## Workspace & Contract
 - ${TASK}
-- Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<relative path>"}\`). Solvers work in \`./\` and call \`submit\`; keep \`rules\` open across the domain's native deliverable formats (multi-sheet \`.xlsx\` workbooks, \`.sqlite\`, \`.ipynb\`, \`.csv\`, figures, and \`.docx\`/\`.pdf\`/\`.md\` documents) rather than narrowing the frozen contract to CSV-only or one fixed filename template.
+- Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<relative path>"}\`). Solvers work in \`./\` and call \`submit\`. Keep the frozen rules open to different deliverables across tasks.
 - Reserve binary \`checks\` and \`code\` rubric items for **computable truth** while the Judge reads extracted sheets, documents, figures, and \`hidden\` references. Never regex-grade prose (\`report.md\`, headings, word counts); keep required outcomes in the public task, shared defaults in \`conventions\`, and task-specific verification facts in \`hidden\`.
-- Cite standards without restating procedures. Draft a broad \`scope\` without listing planted faults or recipes. ${ISOLATION_RULE} ${FAIR}`,
+- Cite standards without restating procedures. Draft a broad \`scope\` without listing planted faults or recipes. ${FAIR}`,
     `## Validity vs. Smooth Objective
 - Comparisons score held-out tasks afresh: validity first, then deterministic objective gaps \`>= ${FLOOR}\` on \`[0, 1]\` (or of the larger measure for scalar objectives); any accompanying judged criterion resolves remaining ties, and qualitative-only objectives use the Judge directly.
 - When choosing rubric items and code weights, imagine three answers to the same task. One is thorough and correct. Another is polished but makes a consequential methodological error. A concise, unconventional third answer meets every requirement as well as the first. Would the two sound answers earn comparable credit and both clearly beat the flawed one? Weigh errors by their consequences for the recipient.

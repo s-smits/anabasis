@@ -24,9 +24,7 @@ export const TASK =
   "A task has a family name naming its distinct structural problem archetype (shared across sibling tasks, not one domain-wide umbrella label), a public input and hidden values. Solvers read family and public input; checks and judged criteria receive hidden values.";
 
 export const FAIR =
-  "Author original tasks from domain principles (web search may verify real standards or APIs; never search for, fetch, or copy tasks from public benchmarks). Checks enforce only published rules, scope, conventions and cited standards, avoiding brittle markup comparisons. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
-
-export const ISOLATION_RULE = "Add no limit or requirement the field itself does not hold.";
+  "Author original tasks from domain principles (web search may verify real standards or APIs; never search for, fetch, or copy tasks from public benchmarks). Require only what the work calls for. Accept equivalent deliverables unless the brief or intended use requires a specific format. Check only published rules, scope, conventions and cited standards. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
 
 export const ORACLE_GROUNDING =
   "Generate tasks forward from exact hidden ground truth (never an ad-hoc or LLM-solved sample) and encode each task's full per-task verification targets in `hidden` (required deliverable paths, intermediate and final tables/sheets/fields, domain invariants, smooth partial-credit error spans, and judge reference anchors) so one frozen check program grades heterogeneous tasks without shrinking to one lowest-common-denominator metric. For noisy or probabilistic quantities, score against the deterministic data-implied conditional reference or average proper scores across conditional draws before linear normalisation.";
@@ -39,9 +37,9 @@ export function systemPrompt(objective?: ObjectiveRule, workspace = false): stri
 - Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\`, \`metrics.json\` (per-task outcomes, turns, item means, saturation flags, and \`referenceTrace\`), \`tasks/<id>.json\`, and \`reviews.json\`.
 - Comparisons score arms afresh: validity first, then deterministic objective gaps \`>= ${floor}\` ${gapBasis(objective)} (with any accompanying judged criterion resolving remaining ties, or direct pairwise judging on qualitative-only objectives). Check defects set tasks aside. Without an objective, valid answers always tie.`,
     `## Task Quality
-- Author realistic, feasible tasks across diverse families and multi-source \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`, varying input and deliverable formats, filenames, conflicting source authority, and silent cross-file anomalies without handing over recipes.
+- Author realistic, feasible tasks across diverse families and multi-source \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`, varying input formats, filenames, source conflicts and cross-file anomalies without giving away the solution.
 - ${ORACLE_GROUNDING} Exercise installed reference engines, populate \`hidden\` verification targets covering every computable deliverable stage and numeric field, and check for leaked hints.
-- ${ISOLATION_RULE} ${FAIR}`,
+- ${FAIR}`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhen the reference scores consistently well, check which decisions the scores distinguish. Vary which constraint determines the answer within the frozen rules. If unsure whether the code distinguishes a plausible mistake, test it with \`try_answer\` on a new instance before admission. After such a probe, supply the correct witness inline (\`answer\`/\`files\`) in \`propose_tasks\`. Otherwise a prior passing witness also works. Retire broken, noisy or saturated tasks via \`retire_tasks\`.`,
   ].join("\n\n");
 }

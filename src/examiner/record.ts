@@ -495,12 +495,7 @@ function refusedLines(
 
 function buildContext(events: readonly LogEvent[]) {
   const [states, pool, allProposals] = [taskStates(events), poolOf(events), proposalsOf(events)];
-  const proposals = new Map(
-    allProposals.flatMap((p) => {
-      const id = p.task?.taskId ?? p.taskId;
-      return id === null ? [] : [[id, p] as const];
-    }),
-  );
+  const proposals = new Map(allProposals.flatMap((p) => (p.taskId === null ? [] : [[p.taskId, p] as const])));
   const pairsCache = new Map<string, Paired[]>();
   const pairsOf = (report: ComparisonReport): Paired[] => {
     const cached = pairsCache.get(report.session) ?? pairsReported(events, report);

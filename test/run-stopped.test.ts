@@ -649,6 +649,18 @@ describe("where a run stands, in one fold every reader shares", () => {
     const trailingWordEvents: LogEvent[] = [
       event(40, "campaign.opened", { domain: "buffer" }),
       event(30, "solve.started", { solve: "s-1", comparison: "g-1" }),
+      event(29, "comparison.started", { session: "g-1", old: "s", fresh: "h1", starter: "s" }),
+      event(28, "harness.promoted", { from: "s", harness: "h1" }),
+      event(27, "comparison.started", { session: "g-2", old: "h1", fresh: "s", starter: "s" }),
+      event(26, "comparison.reported", {
+        session: "g-2",
+        old: "h1",
+        fresh: "s",
+        starter: "s",
+        reading: "no-step",
+        level: 0.02,
+        scored: { wins: 0, losses: 6, ties: 0, differences: [-1, -1, -1, -1, -1, -1] },
+      }),
       event(20, "campaign.ended", { ending: "budget", why: "out of budget" }),
       event(10, "campaign.word", { word: "tasks", count: 5 }),
     ];
@@ -660,6 +672,7 @@ describe("where a run stands, in one fold every reader shares", () => {
       now: NOW,
     });
     expect(firstLook.said.some((line) => line.includes("budget"))).toBe(true);
+    expect(firstLook.status).toContain("1 promoted, 1 confirmed");
     const closedLook = pulse(
       trailingWordRun,
       trailingWordEvents,

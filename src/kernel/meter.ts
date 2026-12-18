@@ -85,6 +85,7 @@ const BILLED_KINDS: readonly EventKind[] = [
   "draft.finished",
   "referee.finding",
   "referee.draft",
+  "referee.practice",
   "referee.brief",
   "referee.pair",
   "diagnosis.recorded",

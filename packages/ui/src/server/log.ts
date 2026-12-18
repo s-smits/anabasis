@@ -73,6 +73,14 @@ const checkerLine: LineFormatter = (data, kind) => {
 
 const EVENT_FORMATTERS = new Map<string, LineFormatter>(
   Object.entries({
+    "referee.practice": (data) => ({
+      group: "campaign",
+      what: joined(
+        "Practice audit",
+        asString(data.to) === null ? "No handover" : `To ${asString(data.to) ?? ""}`,
+        asString(data.crash),
+      ),
+    }),
     "campaign.opened": (data) => {
       const solver = asString(isRecord(data.solver) ? data.solver.model : data.solver);
       const parent = asString(isRecord(data.parent) ? data.parent.campaign : null);

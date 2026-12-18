@@ -1,3 +1,4 @@
+import { practiceAdvice } from "#src/audit/practice.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
@@ -78,6 +79,7 @@ export async function runExamine(input: {
     {
       id,
       mode: "write",
+      practiceAdvice: practiceAdvice(beforeEvents, "examiner"),
       verify: campaign.verify,
       requireWitness,
       budget: {

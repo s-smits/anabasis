@@ -49,7 +49,9 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 
 The Examiner sees per-task reference outcomes. The Builder sees the public contract and released practice specs. Practice feedback includes outcomes, failure kinds, traces, coarse objective bands and paired signs, never raw values. Held-out feedback is aggregate only. The host also supplies limits, budget and task counts.
 
-The task-writing Examiner may also send free-form advice to the active Builder through `send_hint`. This is a one-way exception to Rule 3. Suggest transferable methods or tooling. Omit held-out details, answers, scores, private checks, Judge criteria and Auditor reasoning. Pi Durable queues the hint after the current tool round in the same Builder conversation. The host does not redact the text, so advice can reflect private knowledge. Check the recorded hints before attributing a gain to independent discovery. The Builder cannot reply. No hint goes directly to the Solver.
+The host registers `send_message` only for permitted senders. The task-writing Examiner may send transferable advice to the Builder. This one-way exception to Rule 3 is unredacted and can reflect private knowledge. Check the recorded advice before attributing a gain to independent discovery. Omit held-out details, answers, scores, private checks, Judge criteria and private rulings.
+
+The Practice Auditor can send observations from released practice to the Builder, the Examiner or both. It cannot read either conversation or the private audit. Only an explicit message travels. Neither the Builder nor the Solver has a reply tool.
 
 ## 2. The stance: code owns the conditions, models own the content
 
@@ -93,8 +95,8 @@ Pre-registered comparisons solve both arms afresh on post-promotion epoch tasks 
 ## 8. Rules
 
 1. **Only held-out comparisons decide**—never practice, prose, reviews, or tests.
-2. **Only Examiner authors the exam; nobody coaches it.** Never patch domain rules, checks, tasks, packs, kept harnesses, or logs; fix cross-domain defects.
-3. **Only §1's inputs cross the wall.** With the same explicit hints and budget, perturbing hidden values, checks, `judge` criteria or held-out winners must leave Builder and Solver messages byte-identical. Keep other Examiner messages private and test both directions of the boundary on seat PRs.
+2. **Only the Examiner authors the exam.** Practice feedback can question coverage or fairness. Never patch domain rules, checks, tasks, packs, kept harnesses, or logs; fix cross-domain defects.
+3. **Only §1's inputs cross the wall.** With the same explicit messages and budget, perturbing hidden values, checks, `judge` criteria or held-out winners must leave Builder and Solver messages byte-identical. Keep other Examiner messages private and test both directions of the boundary on seat PRs.
 4. **Pre-register terms before solving; never alter post hoc.** Examiner writes/retires tasks only between comparisons.
 5. **Solve both arms afresh under identical conditions** (no cached comparison solves).
 6. **Single rollouts are weak evidence**; label any single solve shown to an agent.

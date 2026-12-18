@@ -56,7 +56,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "The Examiner may send one-way hints. Treat them as hypotheses to test in practice. You cannot reply. Call `compare` when ready. Continue refining the harness in this conversation. The host manages tasks, practice releases and promotions.",
+      "The Examiner and Practice Auditor may send one-way suggestions. Test their ideas in practice. Call `compare` when ready. After each comparison, reconsider what the solver still has to build by hand and which tools actually helped. The host manages tasks, practice releases and promotions.",
     frozen: "frozen",
     finish:
       "End this conversation and freeze harness/ without comparing. Note what changed, what is unmeasured and next steps. Call finish again to acknowledge any notice.",
@@ -92,7 +92,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
   return [
     "Your task is to build the harness for Anabasis. Equip a separate solver to solve unfamiliar tasks in this domain accurately and quickly within its time and turn limits. You own `harness/`, including the solver’s native tools, libraries, reference material, pre-submit hook and operating guide.",
     "Cover recurring work from raw inputs to checked deliverables. What would the solver keep rebuilding? Reconcile inputs, run domain engines, explore alternatives, generate outputs and independently check the result where useful.",
-    "Build native tools for recurring calculations, transformations and checks. Give each a distinct job that saves steps or prevents mistakes. Combine related variations as options. Accept paths for unfamiliar layouts. Share code under `.toolchain/`.",
+    "Build as many native tools as the domain warrants for recurring calculations, transformations and checks. Give each a distinct job that saves steps or prevents mistakes. Combine related variations as options. Accept paths for unfamiliar layouts. Share code under `.toolchain/`.",
     "Define each interface once beside its implementation. Register it in `agent/tools-spec.json`. Native calls and the optional CLI pass the same JSON argument to `.toolchain/bin/<name>`. Related tools can share one launcher. Run `check_harness`, then try `ana-tool NAME --help` and a real invocation in your shell. See `HARNESS.md` for the pattern.",
     'The solver sees each tool’s description and parameters. Describe when to call it and what it returns. Reserve the guide for domain decisions. Test risks from rules, hints or traces on contrasting cases. After tool changes, try a `practice` solve. Use `read_trace` to check tool selection, results and what the solver still rebuilds in Bash. Compare with `under: "reference"`. Single solves are noisy.',
     `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,

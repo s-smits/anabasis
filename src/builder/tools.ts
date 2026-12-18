@@ -176,7 +176,7 @@ function measuredText(
   return `${overall}${itemBandsText(against, scoresOf(checker))}`;
 }
 
-function usedText(solve: Solve | undefined): string {
+export function usedText(solve: Solve | undefined): string {
   const { start, end } = solve ?? {};
   const limits = limitsIn(start?.limits);
   if (!isNumber(end?.seconds) || !isNumber(end.turns) || limits === null) return "";

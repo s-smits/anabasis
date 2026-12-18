@@ -63,6 +63,7 @@ const EVENT_KINDS = [
   "referee.refused",
   "referee.draft",
   "referee.draft.refused",
+  "referee.practice",
   "referee.brief",
   "referee.pair",
   "diagnosis.recorded",

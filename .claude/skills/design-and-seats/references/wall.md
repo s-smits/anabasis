@@ -11,12 +11,18 @@ practice tasks, their outcomes and traces. The host gives it a coarse band again
 and a paired sign or tally against the reference. Exact scores could allow reconstruction of
 hidden values. Held-out feedback stays aggregate, so the host never names which tasks a candidate won.
 
-The task-writing Examiner can send a free-form hint to the active Builder through `send_hint`.
+The task-writing Examiner can send a free-form hint to the active Builder through `send_message`.
 The host forwards only the explicit hint as a labelled steering input. The Builder has no reply
 tool. Other Examiner messages, tool results and notes stay private. The Examiner sees private
 evidence, so even general advice may influence later evaluations. This exception is deliberate.
 Inspect the recorded hints when interpreting gains.
 
-Hold hint text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion
+The host registers the same Pi tool with a different recipient list for the Practice Auditor.
+It can inspect the public contract and released practice inputs, use the Builder’s `read_trace`
+capability and run `bash`, `read`, `write` and `edit` in its own sandbox. It has no
+access to Examiner deliberations, private rulings, checks or held-out traces. Only its explicit
+handover can reach the Builder or Examiner. Treat it as advice, never as a ruling.
+
+Hold message text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion
 or held-out winner must leave every Builder and Solver message byte-identical. The Solver receives
 no direct hints. See `test/builder-led.test.ts`, `test/builder.test.ts` and `test/wall-practice.test.ts`.

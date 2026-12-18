@@ -29,7 +29,7 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import { basename, dirname, join, relative } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { tavilySearchTools } from "../tools/web-search.ts";
-import type { AuditFinding } from "../audit/auditor.ts";
+import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
 import { networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
 import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
@@ -127,6 +127,7 @@ export interface BuildRequest {
     digest: string,
     kill: AbortSignal,
   ) => Promise<Practised>;
+  readonly practiceReviewer?: AuditorConfig | undefined;
   readonly auditor?:
     | ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>)
     | undefined;

@@ -215,7 +215,11 @@ function sessionFor(spec: AgentSpec) {
     spec.persistence === undefined
       ? new MemoryStorage()
       : openNodeJsonlStorage(spec.persistence.dir, BACKGROUND_CONTEXT);
-  return { home, meter, stops, done, shutdown, sink, models, storage };
+  const agent = {
+    model: { provider: spec.model.provider, modelId: spec.model.id },
+    thinkingLevel: spec.effort,
+  };
+  return { home, meter, stops, done, shutdown, sink, models, storage, agent };
 }
 
 export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
@@ -239,7 +243,7 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
 }
 
 async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor>): Promise<AgentRun> {
-  const { meter, stops, done, shutdown, sink } = session;
+  const { meter, stops, done, shutdown, sink, agent } = session;
   const resumed = (spec.persistence?.offset ?? 0) > 0;
   const halt = Promise.withResolvers<void>();
   let sendSteer: ((content: string) => Promise<void>) | undefined;
@@ -288,7 +292,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       return meter.spent(spec.turns, current ?? durableSpend(await open.usage(BACKGROUND_CONTEXT)));
     });
     const conversation = await harness.root(BACKGROUND_CONTEXT, {
-      agent: { model: { provider: spec.model.provider, modelId: spec.model.id }, thinkingLevel: spec.effort },
+      agent,
       init: async (tx, id) => {
         if (resumed) throw new Error("The recorded conversation is missing.");
         (await tx.doc(ProviderDoc, id)).sessionId = servedByClaude(spec.model.provider)
@@ -296,6 +300,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
           : (spec.cacheSessionId ?? spec.id);
       },
     });
+    if (resumed) await conversation.configure(agent, BACKGROUND_CONTEXT);
     sendSteer = async (content) => {
       try {
         await conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT);

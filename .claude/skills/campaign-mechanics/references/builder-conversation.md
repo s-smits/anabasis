@@ -13,6 +13,16 @@ The Builder calls `compare` from its workspace. The host can release practice, a
 more tasks, or compare the frozen candidate. The same conversation receives the result and continues
 across promotions and starter checks. A comparison fixes its held-out draw at launch.
 
+**The Practice Auditor revisits fresh practice after candidate comparisons.** The host starts the
+campaign reviewer in the background. The Builder and Examiner continue. Before the next freeze
+the host waits for that review and returns control if advice arrived while the Builder waited.
+The Auditor can inspect passing attempts as well as failures. A later review asks what changed
+since its previous assessment. Pi retains its own conversation and workspace across reviews.
+Antigravity starts with a fresh workspace and the last explicit handover. `send_message` closes the review
+and addresses the Builder at the next tool boundary, the Examiner on its next writing request, or
+both by default. A plain response sends nothing. `referee.practice` records the cost and any
+handover. Interrupted reviews without a handover leave the evidence available for another pass.
+
 **The Examiner conversation rests between requests.** Each `examine` call represents one request
 (`conversing`, `tools/campaign/campaign-actions.ts`). Once the request has supplied the needed tasks or
 its `finish` call is accepted, it logs `exam.finished` and suspends without consuming any timer

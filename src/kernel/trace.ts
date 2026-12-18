@@ -96,7 +96,7 @@ const ROLE_ENDS: Readonly<Record<TraceRole, readonly EventKind[]>> = {
   build: ["build.finished"],
   exam: ["exam.finished"],
   draft: ["draft.finished"],
-  referee: [REFEREE_FINDING, "referee.draft", "referee.brief", "referee.pair"],
+  referee: [REFEREE_FINDING, "referee.draft", "referee.practice", "referee.brief", "referee.pair"],
   solve: ["solve.finished"],
 };
 export const sessionIdField = (role: TraceRole): "session" | "solve" | "reader" => SESSION_ID_FIELD[role];
@@ -111,13 +111,12 @@ const TRACE_KINDS = new Map<string, readonly [TraceRole, Traced["part"], string]
     ]),
   ),
 );
-const ROLE_START = new Map<EventKind, TraceRole>(
-  TRACE_ROLES.map((role): [EventKind, TraceRole] => [
-    role === "referee" ? "referee.turn" : `${role}.started`,
-    role,
-  ]),
+const startsOf = (role: TraceRole): readonly EventKind[] =>
+  role === "referee" ? ["referee.turn", "referee.compacted"] : [`${role}.started`];
+const ROLE_START = new Map(
+  TRACE_ROLES.flatMap((role) => startsOf(role).map((kind) => [kind, role] as const)),
 );
-const START_KINDS: readonly EventKind[] = [...ROLE_START.keys()].filter((kind) => kind !== "referee.turn");
+const START_KINDS = [...ROLE_START.keys()].filter((kind) => kind.endsWith(".started"));
 const TURN_KINDS: readonly EventKind[] = TRACE_ROLES.map((role) => traceKind(role, "turn"));
 
 function costOf(usage: JsonValue | undefined): number | null {
@@ -167,7 +166,12 @@ export function traced({ kind, at, data }: LogEvent, index: number): Traced | nu
   return { ...mark, part, billed: usages.reduce<number>((sum, usage) => sum + (costOf(usage) ?? 0), 0) };
 }
 
-const ASKED_KINDS: readonly EventKind[] = [...START_KINDS, REFEREE_FINDING, "referee.draft"];
+const ASKED_KINDS: readonly EventKind[] = [
+  ...START_KINDS,
+  REFEREE_FINDING,
+  "referee.draft",
+  "referee.practice",
+];
 
 export function requestedModels(events: readonly LogEvent[]): Map<string, string> {
   const models = new Map<string, string>();
@@ -315,8 +319,7 @@ function openRoles(events: readonly LogEvent[], last: number) {
   const active = TRACE_ROLES.flatMap((of) => {
     const id = SESSION_ID_FIELD[of];
     const ended = endedForRole(of, id, events, last);
-    const startKind: EventKind = of === "referee" ? "referee.turn" : `${of}.started`;
-    const first = eventsOf(events, startKind).find(
+    const first = eventsOf(events, startsOf(of)).find(
       ({ index, event }) => index <= last && !ended.has(event.data[id]),
     );
     if (first === undefined) return [];

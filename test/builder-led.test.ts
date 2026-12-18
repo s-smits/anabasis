@@ -7,6 +7,9 @@ import { examine } from "../src/examiner/session.ts";
 import { openHarness } from "../src/harness/open.ts";
 import { recordCondition } from "../src/kernel/condition.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
+import { practiceAdvice } from "../src/audit/practice.ts";
+import { practiceRan } from "../src/kernel/solves.ts";
+import { proposalsOf } from "../src/kernel/history.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
   cpSync,
@@ -490,6 +493,120 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(finishes[0]?.text).toContain("Finished.");
   });
 
+  it("reviews passing practice independently and sends optional advice to the same Builder and next Examiner", async () => {
+    const name = `${STEM}-practice-audit`;
+    const log = join(REPO, ".ana", "d2", name, LOG_FILE);
+    const notes = [
+      "Test whether a changed unit upsets the totals.",
+      "Check for an equally sound layout.",
+    ] as const;
+    const seen: string[] = [];
+    const examiner: string[] = [];
+    let builder = "";
+    const continued = Promise.withResolvers<void>();
+    let overlapped = false;
+    const reviewer = scripted([
+      {
+        wait: async (ctx) => {
+          seen.push(capturedJsonStringify(ctx.messages));
+          overlapped = await Promise.race([
+            continued.promise.then(() => true),
+            Bun.sleep(5000).then(() => false),
+          ]);
+          return ["read_trace", { solve: "private-case" }];
+        },
+      },
+      { wait: async () => ["read_trace", { solve: practiceRan(read(log))[0]?.id ?? "" }] },
+      ["write", { path: "notes.txt", content: "Try a second unit." }],
+      ["edit", { path: "notes.txt", edits: [{ oldText: "second unit", newText: "second scale" }] }],
+      [
+        "bash",
+        {
+          command:
+            "set -e; test -s contract.json; ls practice/*.json; if cat ../log.jsonl >/dev/null 2>&1 || (echo bad >contract.json) 2>/dev/null; then exit 1; fi; echo wall-ok",
+        },
+      ],
+      ["send_message", { message: notes[0] }],
+      ["read", { path: "notes.txt" }],
+      {
+        wait: async (ctx) => {
+          seen.push(capturedJsonStringify(ctx.messages));
+          return ["send_message", { to: "examiner", message: notes[1] }];
+        },
+      },
+    ]);
+    const pair: Step = {
+      wait: async () => {
+        const events = read(log);
+        const version = taskSets(events).released[0];
+        return [
+          "practice",
+          { tasks: [proposalsOf(events).find((x) => x.version === version)?.taskId ?? ""] },
+        ];
+      },
+    };
+    const solver = scriptedSeats({ held: { old: "pass", fresh: "pass" }, starter: "pass" }, GRADED_MANY, []);
+    const base = builderScript(solver, [
+      CHANGE_GUIDE,
+      pair,
+      ["compare", {}],
+      {
+        wait: async () => {
+          continued.resolve();
+          return ["compare", {}];
+        },
+      },
+      {
+        wait: async (ctx) => {
+          builder = capturedJsonStringify(ctx.messages);
+          return CHANGE_AGAIN;
+        },
+      },
+      pair,
+      ["compare", {}],
+      ["compare", {}],
+      ...IDLE,
+    ]);
+    await harnessBuilder([...(await prepared(name, MANY)), ...FLAGS, "--moves", "12"], {
+      seated: (c, g) => ({ ...base(c, g), practiceReviewer: { ...reviewer, effort: "medium" } }),
+      examine: (request) =>
+        examine({
+          ...request,
+          ...scripted([
+            {
+              wait: async (ctx) => {
+                examiner.push(capturedJsonStringify(ctx.messages));
+                return proposing(6);
+              },
+            },
+            FINISH_IDLE,
+          ]),
+        }),
+    });
+    const findings = of(name, "referee.practice");
+    expect(findings).toMatchObject([
+      { to: "both", solves: 1, turns: 6, crash: null },
+      { to: "examiner", solves: 1, turns: 2, crash: null },
+    ]);
+    expect(overlapped).toBe(true);
+    expect(said(name, "compare").join(" ")).toContain("Practice advice arrived");
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toContain("Review these released");
+    expect(seen[0]).not.toContain("A live Builder change");
+    expect(seen[1]).toContain("Continue your audit");
+    expect(seen[1]).toContain(notes[0]);
+    expect(seen[1]).toContain("is not a solve");
+    expect(seen[1]).toContain("ending: pass");
+    const calls = of(name, "referee.call");
+    expect(calls.find((call) => call.tool === "bash")?.text).toContain("wall-ok");
+    expect(calls.find((call) => call.tool === "read")?.text).toContain("Try a second scale.");
+    expect(builder).not.toContain("Try a second scale.");
+    expect(builder).toContain(notes[0]);
+    expect(said(name, "steer").join(" ")).toContain(notes[0]);
+    expect(said(name, "steer").join(" ")).not.toContain(notes[1]);
+    expect(examiner.join(" ")).toContain(notes[0]);
+    expect([...examiner, practiceAdvice(read(log), "examiner")].join(" ")).toContain(notes[1]);
+  });
   it("lets Builder practise while Examiner writes, declines unmeasured finish once, and guards practice symlinks", async () => {
     const name = `${STEM}-beside`;
     const log = join(REPO, ".ana", "d2", name, LOG_FILE);
@@ -519,14 +636,14 @@ describe.concurrent("live Builder and Examiner coordination", () => {
         {
           wait: async (context) => {
             received = capturedJsonStringify(context.messages);
-            return ["send_hint", { hint: "Builder reply" }];
+            return ["send_message", { to: "examiner", message: "Builder reply" }];
           },
         },
         {
           wait: async (context) => {
             replyRejected = context.messages.some(
               (message) =>
-                message.role === "toolResult" && message.toolName === "send_hint" && message.isError,
+                message.role === "toolResult" && message.toolName === "send_message" && message.isError,
             );
             return ["finish", { note: "Done." }];
           },
@@ -539,9 +656,10 @@ describe.concurrent("live Builder and Examiner coordination", () => {
             {
               wait: async () => {
                 await practised.promise;
-                return ["send_hint", { hint }];
+                return ["send_message", { to: "builder", message: hint }];
               },
             },
+            ["send_message", { to: "examiner", message: "Invalid recipient" }],
             proposing(2),
             ["finish", { note: "Examiner private note" }],
           ]),
@@ -560,7 +678,10 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(received.split(hint)).toHaveLength(2);
     expect(replyRejected).toBe(true);
     expect(received).not.toContain("Examiner private note");
-    expect(of(name, "exam.call").filter(({ tool }) => tool === "send_hint")).toHaveLength(1);
+    expect(received).not.toContain("Invalid recipient");
+    expect(
+      of(name, "exam.call").filter(({ tool, isError }) => tool === "send_message" && isError === false),
+    ).toHaveLength(1);
     expect(said(name, "steer")).toContain(`Examiner hint (optional):\n${hint}`);
     const finishes = of(name, CALLED).filter(({ tool }) => tool === "finish");
     expect(finishes.slice(0, 2).map(({ isError }) => isError)).toEqual([true, false]);

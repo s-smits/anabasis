@@ -1,3 +1,4 @@
+import { auditPractice, practiceAdvice } from "#src/audit/practice.ts";
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
 import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
@@ -7,7 +8,7 @@ import {
   seedSavedHarnesses,
   snapshot,
 } from "#src/builder/store.ts";
-import { type Bench, endingWith, PRACTICE_FAULT, practiceFeedback } from "#src/builder/tools.ts";
+import { type Bench, endingWith, PRACTICE_FAULT, practiceFeedback, traceTool } from "#src/builder/tools.ts";
 import { Refused, stopRule } from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
@@ -33,6 +34,7 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
 import { publicView } from "#src/solver/prompt.ts";
 import { waitOut } from "#src/solver/run.ts";
+import { sendMessage } from "#src/tools/message.ts";
 import { text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
 import { type AskedSetting, PROMOTED, resolveCheckpoint } from "./campaign.ts";
@@ -76,6 +78,7 @@ export interface CampaignContext {
   failed: { readonly move: string; readonly why: string } | null;
   examining?: { readonly session: string; readonly done: Promise<void>; awaited?: boolean } | null;
   releasing?: Promise<void>;
+  reviewing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
 }
 
@@ -188,7 +191,12 @@ function launchBackgroundExamPass(
         {
           ...request,
           opened: resolve,
-          sendHint: (hint) => bench.steer(`Examiner hint (optional):\n${hint}`),
+          messaging: sendMessage({
+            recipients: ["builder"],
+            description:
+              "Send the Harness Builder a one-way hint when you see a recurring problem a reusable tool or method could solve. Explain the risk and how to recognise it on unfamiliar inputs. Keep task details, answers, scores, private checks and judging criteria out. The Builder cannot reply.",
+            deliver: (_, message) => bench.steer(`Examiner hint (optional):\n${message}`),
+          }),
         },
         wall,
       ),
@@ -425,6 +433,36 @@ async function applyPendingPromotions(context: CampaignContext, bench: Bench): P
   ];
 }
 
+function reviewPendingPractice(context: CampaignContext, bench: Bench) {
+  const reviewer = bench.request.practiceReviewer;
+  if (reviewer === undefined || spent(context, bench)) return;
+  const {
+    turn: { events },
+    decided,
+  } = actionTurn(context);
+  if (decided.move === "end" || decided.move === "promote" || boundedPause(events, context.began)) return;
+  const comparison = comparisonsOf(events).at(-1);
+  if (comparison?.reported == null || starterReads(events).some((each) => each.session === comparison.id))
+    return;
+  context.reviewing = auditPractice({
+    log: context.log,
+    events,
+    comparison,
+    repoRoot: bench.request.repoRoot,
+    otherTrees: bench.request.otherTrees,
+    packRoots: bench.request.packRoots,
+    tasks: bench.tasks,
+    contract: bench.request.contract,
+    reviewer,
+    trace: traceTool(bench),
+    signal: bench.kill,
+    steer: (message) => bench.steer(message),
+  }).catch((error: unknown) => {
+    context.failed = { move: "build", why: errorMessage(error) };
+    bench.halt.abort();
+  });
+}
+
 async function settleCompare(
   context: CampaignContext,
   bench: Bench,
@@ -451,6 +489,7 @@ async function settleCompare(
   } else {
     await releasePendingPractice(context, `comparison ${session} reported`, bench);
     await refreshCampaign(context, bench);
+    if (tallied && starterRead === undefined) reviewPendingPractice(context, bench);
     if (actionTurn(context).decided.move === "examine") {
       examNote = await startBackgroundExaminer(context, bench, signal);
     }
@@ -497,6 +536,7 @@ async function runCompare(
   await bench.within(async () => {
     await topUpForCompare(context, bench, signal);
     await bench.practising;
+    await context.reviewing;
   });
   if (bench.fatal !== null) return text(PRACTICE_FAULT);
   const done = Promise.withResolvers<void>();
@@ -518,6 +558,11 @@ async function runCompare(
     const { turn, decided } = actionTurn(context);
     if (decided.move === "end") {
       return halt(`The campaign is at its ${decided.ending} gate; no action may start.`);
+    }
+    if (practiceAdvice(turn.events, "builder") !== "") {
+      return text(
+        "Practice advice arrived while compare waited. Consider it or call compare again to measure harness/ as it stands.",
+      );
     }
     const waitingNotice = await practiceWaitNotice(beforeCompare, turn.events, bench);
     if (waitingNotice !== null) return text(waitingNotice);
@@ -582,21 +627,35 @@ export function campaignTools(
   opening: "starts-examiner" | "starts-nothing" = "starts-nothing",
 ): NonNullable<BuildRequest["campaign"]> {
   return (bench) => {
+    let comparing = false;
     const compare = endingWith(
       tool({
         name: "compare",
         description:
           "Freeze harness/ and compare it against the current reference on fresh held-out solves. A step advances the reference harness. The host automatically tops up tasks, runs any owed post-promotion starter confirmation, and releases practice tasks.",
         parameters: Type.Object({}),
-        execute: async (_args, _api, execution) => runCompare(context, bench, execution.abortSignal),
+        execute: async (_args, _api, execution) => {
+          if (comparing) return text("A comparison is already in progress.");
+          comparing = true;
+          try {
+            return await runCompare(context, bench, execution.abortSignal);
+          } finally {
+            comparing = false;
+          }
+        },
       }),
       () => statusOf(context, bench, true),
     );
     return {
-      start: async () =>
-        opening === "starts-examiner"
-          ? ((await startBackgroundExaminer(context, bench, undefined)) ?? "")
-          : "",
+      start: async () => {
+        const pending = practiceAdvice(read(context.log, CALL_KINDS), "builder");
+        reviewPendingPractice(context, bench);
+        const start =
+          opening === "starts-examiner" ? await startBackgroundExaminer(context, bench, undefined) : null;
+        return [pending === "" ? null : `Practice Auditor (optional):\n${pending}`, start]
+          .filter(isString)
+          .join("\n\n");
+      },
       tools: [compare],
       waitForProvider: (reason) =>
         bench.within(() =>
@@ -610,6 +669,7 @@ export function campaignTools(
         halted(context, bench);
       },
       closing: async () => {
+        await context.reviewing;
         await examEnded(context, bench);
         await context.examiner?.close();
       },

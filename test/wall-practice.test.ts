@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test";
+import { Type } from "typebox";
+import { auditPractice, practiceAdvice } from "../src/audit/practice.ts";
+import { text, tool } from "../src/tools/answer.ts";
+import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { exactPracticeSummary } from "../src/builder/store.ts";
 import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
@@ -148,6 +152,66 @@ function groups(campaigns: readonly Campaign[]) {
   expect(new Set([...found.keys()].map((key) => key.slice(key.lastIndexOf("{")))).size).toBeGreaterThan(4);
   return [...found.values()];
 }
+
+it("reviews only new practice within budget and keeps private reasoning out of handovers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
+  const log = join(dir, "log.jsonl");
+  const delivered: string[] = [];
+  const trace = tool({
+    name: "read_trace",
+    description: "Unused",
+    parameters: Type.Object({}),
+    execute: async () => text("unused"),
+  });
+  const reviewer = scriptedModel([["send_message", { to: "builder", message: "Check units." }]], 1);
+  const review = async (aborted = false) => {
+    const events = read(log);
+    await auditPractice({
+      log,
+      events,
+      repoRoot: join(import.meta.dir, ".."),
+      tasks: [],
+      trace,
+      comparison: {
+        id: lastReports(events).at(-1)?.session ?? "",
+        old: REFERENCE,
+        reported: events.length - 1,
+      },
+      signal: aborted ? AbortSignal.abort() : new AbortController().signal,
+      reviewer: { ...reviewer, effort: "medium" },
+      steer: async (message) => {
+        delivered.push(message);
+      },
+    });
+  };
+  const findings = () => read(log).filter(({ kind }) => kind === "referee.practice");
+  try {
+    append(log, "campaign.opened", { budget: { dollars: 0, reserve: 1 } });
+    for (const { kind, data } of logOf({ reference: ["PP"], other: ["PP"], comparisons: 1, extra: 0 }))
+      append(log, kind, data);
+    await review();
+    append(log, "campaign.opened", { budget: { dollars: 5, reserve: 1 } });
+    await review(true);
+    expect(findings()).toHaveLength(0);
+    append(log, "referee.practice", { cut: true, crash: null, turns: 0 });
+    await review();
+    expect(findings().at(-1)?.data).toMatchObject({ solves: 4, to: "builder", turns: 1, crash: null });
+    expect(delivered).toEqual(["Practice Auditor (optional):\nCheck units."]);
+    expect(practiceAdvice(read(log), "builder")).toBe("Check units.");
+    expect(practiceAdvice([...read(log), event("build.turn", {})], "builder")).toBe("");
+    expect(practiceAdvice(read(log), "examiner")).toBe("");
+    await review();
+    expect(findings()).toHaveLength(2);
+    for (const { kind, data } of solved(undefined, "p0", OTHER, "P", [1])) append(log, kind, data);
+    append(log, "comparison.reported", { session: "b-2" });
+    await review();
+    expect(findings().at(-1)?.data).toMatchObject({ solves: 1, turns: 1, crash: null });
+    expect(delivered).toHaveLength(1);
+    expect(practiceAdvice(read(log), "examiner")).toBe("");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("what practice tells the Builder", () => {
   for (const extra of [0, 4]) {

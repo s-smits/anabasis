@@ -125,7 +125,7 @@ Marks: `standing`.
 
 Establish the boundaries in force at the run's commit. Use `source.txt`, `wall-audit.txt` and the actual seat inputs. Check whole-family releases against held-out draws and verify fresh solves on both arms. Trace unexpected information to its source and recipient. Distinguish exposure, subsequent use and a demonstrated effect on the reading.
 
-Where `send_hint` exists, distinguish a request, evidence of delivery and a later Builder action. Check the order against work already under way. The one-way channel is permitted. If advice identifies private material or anticipates a later family, identify the affected revisions and qualify claims of independent discovery. Report unauthorised crossings and scored practice as I0. Keep all protected content out of the report.
+For `send_message` (formerly `send_hint`), distinguish the sender, intended recipient, evidence of delivery and later action. Check whether a Practice Auditor suggestion survived a fresh attempt. Check the order against work already under way. The one-way channel is permitted. If advice identifies private material or anticipates a later family, identify the affected revisions and qualify claims of independent discovery. Report unauthorised crossings and scored practice as I0. Keep all protected content out of the report.
 
 Check harness and verifier digests, sandbox boundaries, actual model and effort, network, limits and load across arms, including the reviewer. Look for writes visible to another solve. Use `degradations.txt` and `execution.txt` to separate provider or host non-results from scored failures. Follow retries to their final disposition and count unresolved attempts by arm.
 

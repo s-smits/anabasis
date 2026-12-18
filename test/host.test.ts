@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { resetOf } from "../src/agent/backends/claude.ts";
+import { resetOf, waitableProviderReason } from "../src/kernel/solve.ts";
 import { crashedRun } from "../src/campaign/state.ts";
 import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
 import { append, type LogEvent, read } from "../src/kernel/log.ts";
@@ -10,10 +10,9 @@ import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import type { Kept } from "../tools/campaign/campaign.ts";
 import { waitOut } from "../src/solver/run.ts";
-import { gated, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
+import { gated, HOST, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";
 import type { Campaign, Seats } from "../tools/campaign/round.ts";
 import { seat as examinerSeat, EXAMPLE, sweep } from "./helpers/examiner-seat.ts";
-import { anyOf, present } from "./helpers/matchers.ts";
 
 const NOW = new Date("2026-10-12T12:09:00Z");
 const TASK: TaskPackage = { ...EXAMPLE, ruleIds: [], checks: "" };
@@ -27,18 +26,18 @@ const waits = (log: string) => read(log).filter(({ kind }) => kind === "campaign
 function hostOf(
   load: () => number,
   cores = 4,
-  slept: (count: number) => void = () => {},
+  slept: (count: number, ms: number) => void = () => {},
   now?: () => number,
 ) {
   const sleeps: number[] = [];
   const host: Host = {
     load,
     cores,
-    waitMs: 30_000,
+    waitMs: HOST.waitMs,
     now,
     sleep: async (ms) => {
       sleeps.push(ms);
-      slept(sleeps.length);
+      slept(sleeps.length, ms);
     },
   };
   return { ...host, slept: sleeps };
@@ -142,16 +141,28 @@ describe("load and reserve admission", () => {
     expect(waits(log)).toEqual([]);
   });
 
-  it("waits while the load is over the cores, and puts the wait on record with the load it first read", async () => {
-    const log = logIn("falls");
-    const loads = [12, 9, 6];
-    const host = hostOf(() => loads.shift() ?? 0, 8);
-    const ended = await gate(log, host).solve(TASK, HARNESS, undefined, "g-1");
-    expect(ended).toMatchObject({ ending: { outcome: "pass" } });
-    expect(host.slept).toEqual([30_000, 30_000]);
-    expect(waits(log).map(({ data }) => data)).toEqual([
-      { task: EXAMPLE.taskId, harness: "h1", comparison: "g-1", load: 12, cores: 8, ms: anyOf(Number) },
-    ]);
+  it("starts the solve when load falls or the half-hour wait expires, recording the initial load", async () => {
+    for (const [name, clears, elapsed] of [
+      ["falls", 60_000, 60_000],
+      ["sustained", 1_830_000, 1_800_000],
+    ] as const) {
+      const log = logIn(name);
+      let now = 0;
+      const host = hostOf(
+        () => (now === 0 ? 12 : now < clears ? 9 : 6),
+        8,
+        (_, ms) => {
+          now += ms;
+        },
+        () => now,
+      );
+      const ended = await gate(log, host).solve(TASK, HARNESS, undefined, "g-1");
+      expect(ended).toMatchObject({ ending: { outcome: "pass" } });
+      expect(host.slept).toEqual(Array.from({ length: elapsed / 30_000 }, () => 30_000));
+      expect(waits(log).map(({ data }) => data)).toEqual([
+        { task: EXAMPLE.taskId, harness: "h1", comparison: "g-1", load: 12, cores: 8, ms: elapsed },
+      ]);
+    }
   });
 
   it("reads the load again while a solve waits for a slot, and waits for it before the start", async () => {
@@ -431,29 +442,33 @@ describe("the seats behind the gate", () => {
 
 describe("the provider's named reset", () => {
   it("is read from a clock time in a named zone, from the host's, from a week's date, or from Unix seconds", () => {
-    for (const [message, reset] of [
+    const january = "weekly limit · resets Jan 4 at 8pm (Europe/Amsterdam)";
+    const october = "weekly limit · resets Oct 27 at 9pm (Europe/Amsterdam)";
+    for (const [message, reset, at] of [
       ["You've hit your limit · resets 3:50pm (Europe/Amsterdam)", "2026-10-12T13:50:00.000Z"],
       ["Session limit reached ∙ resets 1am (Europe/Amsterdam)", "2026-10-12T23:00:00.000Z"],
       ["Claude AI usage limit reached|1791811800", "2026-10-12T13:30:00.000Z"],
       ["weekly limit · resets Oct 15 at 9pm (Europe/Amsterdam)", "2026-10-15T19:00:00.000Z"],
-    ]) {
-      expect(resetOf(present(message), NOW)?.toISOString()).toBe(reset);
+      ["limit resets 12am (Europe/Amsterdam)", "2026-10-12T22:00:00.000Z"],
+      ["limit resets 12pm (Europe/Amsterdam)", "2026-10-13T10:00:00.000Z", "2026-10-12T10:00:00Z"],
+      ["limit resets 23:59 (Europe/Amsterdam)", "2026-10-12T21:59:00.000Z"],
+      [january, "2026-01-04T19:00:00.000Z", "2026-07-04T10:00:00Z"],
+      [january, "2027-01-04T19:00:00.000Z", "2026-08-04T10:00:00Z"],
+      [january, "2027-01-04T19:00:00.000Z", "2026-12-28T10:00:00Z"],
+      ["limit resets Nov 1 at 2:15am (America/New_York)", "2026-11-01T07:15:00.000Z"],
+      [january, "2027-01-04T19:00:00.000Z", "2027-01-04T19:00:30Z"],
+      [october, "2026-10-27T20:00:00.000Z", "2026-10-22T10:00:00Z"],
+    ] as const) {
+      const now = at === undefined ? NOW : new Date(at);
+      expect(resetOf(message, now)?.toISOString()).toBe(reset);
+      expect(waitableProviderReason(message, now)).toBe(true);
     }
     expect(resetOf("You've hit your limit · resets 15:50", NOW)).not.toBeNull();
-    const zoned = (message: string, at: string) => resetOf(message, new Date(at))?.toISOString();
-    expect(zoned("weekly limit · resets Jan 4 at 8pm (Europe/Amsterdam)", "2026-12-28T10:00:00Z")).toBe(
-      "2027-01-04T19:00:00.000Z",
-    );
-    expect(zoned("weekly limit · resets Jan 4 at 8pm (Europe/Amsterdam)", "2027-01-04T19:00:30Z")).toBe(
-      "2027-01-04T19:00:00.000Z",
-    );
-    expect(zoned("weekly limit · resets Oct 27 at 9pm (Europe/Amsterdam)", "2026-10-22T10:00:00Z")).toBe(
-      "2026-10-27T20:00:00.000Z",
-    );
     for (const message of [
       "You've hit your limit",
       "socket hang up",
       "limit · resets 3pm (Mars/Olympus)",
+      ...["24:00", "23:60", "Abc 3 at 4pm", "13pm", "0am"].map((clock) => `limit resets ${clock}`),
       "Rate limit reached. Please try again in 3 fortnights.",
       "Please try again in 20s.",
     ]) {
@@ -483,15 +498,12 @@ describe("the provider's named reset", () => {
   it("is waited out to a minute past it and on record, however far on, from what a move threw", async () => {
     const log = logIn("reset");
     const host = hostOf(() => 0);
-    expect(
-      await waitOut(
-        log,
-        new Error("You've hit your limit · resets 3:50pm (Europe/Amsterdam)"),
-        host.sleep,
-        NOW,
-      ),
-    ).toBe(true);
-    expect(await waitOut(log, "Weekly limit reached|1792416600", host.sleep, NOW)).toBe(true);
+    const daily = new Error("You've hit your limit · resets 3:50pm (Europe/Amsterdam)");
+    expect(await waitOut(log, daily, host.sleep, NOW, { solve: "s1" })).toBe(true);
+    const weekly = "Weekly limit reached|1792416600";
+    expect(await waitOut(log, weekly, host.sleep, NOW, { kill: AbortSignal.abort() })).toBe(false);
+    const owners = [{ referee: "r1" }, { exam: "e1" }];
+    for (const owner of owners) expect(await waitOut(log, weekly, host.sleep, NOW, owner)).toBe(true);
     expect(await waitOut(log, "limit reached|1791811800", host.sleep, new Date("2026-10-12T14:00:00Z"))).toBe(
       false,
     );
@@ -499,28 +511,24 @@ describe("the provider's named reset", () => {
     expect(await waitOut(log, null, host.sleep, NOW)).toBe(false);
     const minutes = 101 * 60_000 + 60_000;
     const week = 7 * 86_400_000 + 81 * 60_000 + 60_000;
-    expect(host.slept).toEqual([minutes, week]);
+    expect(host.slept).toEqual([minutes, week, week]);
     expect(waits(log).map(({ data }) => data)).toEqual([
-      { for: "provider", until: "2026-10-12T13:50:00.000Z", ms: minutes },
-      { for: "provider", until: "2026-10-19T13:30:00.000Z", ms: week },
+      { for: "provider", until: "2026-10-12T13:50:00.000Z", ms: minutes, solve: "s1" },
+      ...owners.map((owner) => ({ for: "provider", until: "2026-10-19T13:30:00.000Z", ms: week, ...owner })),
     ]);
     const bareLog = logIn("bare-limit");
     const bareHost = hostOf(() => 0);
-    expect(
-      await waitOut(bareLog, "exceeded the context usage limit of this model", bareHost.sleep, NOW),
-    ).toBe(false);
-    expect(await waitOut(bareLog, "Codex error: The usage limit has been reached", bareHost.sleep, NOW)).toBe(
-      true,
-    );
-    expect(await waitOut(bareLog, "rate_limit_error", bareHost.sleep, NOW)).toBe(true);
-    expect(await waitOut(bareLog, "too many requests", bareHost.sleep, NOW)).toBe(true);
-    expect(await waitOut(bareLog, "Codex error: The usage limit has been reached", bareHost.sleep, NOW)).toBe(
-      false,
-    );
+    const bare = "Codex error: The usage limit has been reached";
+    const context = "exceeded the context usage limit of this model";
+    expect(waitableProviderReason(context, NOW)).toBe(false);
+    expect(await waitOut(bareLog, context, bareHost.sleep, NOW)).toBe(false);
+    for (const reason of [bare, "rate_limit_error", "too many requests"]) {
+      expect(waitableProviderReason(reason, NOW)).toBe(true);
+      expect(await waitOut(bareLog, reason, bareHost.sleep, NOW)).toBe(true);
+    }
+    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(false);
     append(bareLog, "campaign.ended", { ending: "environment", why: "limit" });
-    expect(await waitOut(bareLog, "Codex error: The usage limit has been reached", bareHost.sleep, NOW)).toBe(
-      true,
-    );
+    expect(await waitOut(bareLog, bare, bareHost.sleep, NOW)).toBe(true);
     expect(bareHost.slept).toEqual([5 * 60_000, 10 * 60_000, 20 * 60_000, 5 * 60_000]);
   });
 
@@ -581,36 +589,20 @@ describe("the wait after a session the network failed", () => {
   const crash = (log: string, session: string, said: string) =>
     append(log, "exam.finished", { session, ended: "crashed", crash: said, held: [] });
 
-  it("is a minute after the first crash and five after the second, once a crash, and none before the ending", async () => {
-    const log = logIn("network");
-    const host = hostOf(() => 0);
-    crash(log, "x-1", "getaddrinfo ENOTFOUND api.example.test");
-    append(log, "campaign.waited", { for: "load", ms: 1000 });
-    await waitCrashed(log, host);
-    await waitCrashed(log, host);
-    crash(log, "x-2", "read ECONNRESET");
-    await waitCrashed(log, host);
-    crash(log, "x-3", "connect ETIMEDOUT");
-    await waitCrashed(log, host);
-    expect(host.slept).toEqual([60_000, 300_000]);
-    expect(crashedRun(read(log)).count).toBe(3);
-    expect(waits(log).map(({ data }) => data)).toEqual([
-      { for: "load", ms: 1000 },
-      { for: "network", ms: 60_000 },
-      { for: "network", ms: 300_000 },
-    ]);
-  });
-
   it("is owed where the provider's edge refused the session, and never where its API did", async () => {
     const [edge, api] = [logIn("edge"), logIn("api")];
     const [waited, unwaited] = [hostOf(() => 0), hostOf(() => 0)];
     for (const session of ["x-1", "x-2", "x-3"]) {
       crash(edge, session, "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare");
+      append(edge, "campaign.waited", { for: "load", ms: 1000 });
+      await waitCrashed(edge, waited);
       await waitCrashed(edge, waited);
       crash(api, session, 'API Error: 403 {"error":{"type":"permission_error","message":"credit"}}');
       await waitCrashed(api, unwaited);
     }
     expect(waited.slept).toEqual([60_000, 300_000]);
+    expect(waits(edge).map(({ data }) => data.for)).toEqual(["load", "network", "load", "network", "load"]);
+    expect(crashedRun(read(edge)).count).toBe(3);
     expect(unwaited.slept).toEqual([]);
     expect(waits(api)).toEqual([]);
     expect(crashedRun(read(api)).count).toBe(3);
@@ -619,21 +611,22 @@ describe("the wait after a session the network failed", () => {
   it("polls while paused with a live abort signal until aborted", async () => {
     const log = logIn("paused-signal");
     append(log, "campaign.word", { word: "pause" });
-    const ac = new AbortController();
-    const slept: number[] = [];
-    const waited = await waitPaused(log, 0, 60, {
-      host: {
-        load: () => 0,
-        cores: 1,
-        waitMs: 50,
-        sleep: async (ms) => {
-          slept.push(ms);
-          ac.abort();
-        },
-      },
-      signal: ac.signal,
-    });
-    expect(waited).toBe(true);
-    expect(slept).toEqual([50]);
+    for (const [waitMs, expected] of [
+      [50, 50],
+      [HOST.waitMs, 5000],
+    ] as const) {
+      const ac = new AbortController();
+      const slept: number[] = [];
+      const sleep = async (ms: number) => {
+        if (slept.push(ms) === 1) return;
+        ac.abort();
+        await Bun.sleep(0);
+        throw new Error("pause sleep outlasted cancellation");
+      };
+      expect(await waitPaused(log, 0, 60, { host: { ...HOST, waitMs, sleep }, signal: ac.signal })).toBe(
+        true,
+      );
+      expect(slept).toEqual([expected, expected]);
+    }
   });
 });

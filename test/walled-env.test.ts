@@ -245,4 +245,49 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       }
     });
   });
+
+  it("expands leading $ANA_TOOLCHAIN, $ANA_HARNESS_DOCS, $TMPDIR and $HOME in walled file ops while keeping tool trees read-only and traversal closed", async () => {
+    await withSeat(async (bareEnv, wall, canary) => {
+      const toolTree = join(dirname(canary), ".ana", "d2", "c", "states", "tree-abc");
+      mkdirSync(join(toolTree, "lib"), { recursive: true });
+      mkdirSync(join(toolTree, "docs"), { recursive: true });
+      writeFileSync(join(toolTree, "lib", "mod.py"), "LIB_OK\n");
+      writeFileSync(join(toolTree, "docs", "guide.md"), "DOC_OK\n");
+      expect((await bareEnv.readTextFile("$ANA_TOOLCHAIN/lib/mod.py", context)).ok).toBe(false);
+
+      const env = sandboxedEnv({ ...wall, toolTree });
+      try {
+        for (const [alias, root] of [
+          ["~", wall.dirs.home],
+          ["$HOME", wall.dirs.home],
+          ["${HOME}", wall.dirs.home],
+          ["$TMPDIR", wall.dirs.temp],
+          ["${TMPDIR}", wall.dirs.temp],
+          ["$ANA_TOOLCHAIN", toolTree],
+          ["${ANA_TOOLCHAIN}", toolTree],
+          ["$ANA_HARNESS_DOCS", join(toolTree, "docs")],
+          ["${ANA_HARNESS_DOCS}", join(toolTree, "docs")],
+        ] as const) {
+          expect(value(await env.absolutePath(alias, context))).toBe(root);
+        }
+        expect(value(await env.readTextFile("$ANA_TOOLCHAIN/lib/mod.py", context))).toBe("LIB_OK\n");
+        expect(value(await env.readTextFile("${ANA_TOOLCHAIN}/lib/mod.py", context))).toBe("LIB_OK\n");
+        expect(value(await env.readTextFile("$ANA_HARNESS_DOCS/guide.md", context))).toBe("DOC_OK\n");
+        expect(value(await env.readTextFile("${ANA_HARNESS_DOCS}/guide.md", context))).toBe("DOC_OK\n");
+        value(await env.writeFile("$TMPDIR/note.txt", "TMP_OK\n", context));
+        expect(value(await env.readTextFile("${TMPDIR}/note.txt", context))).toBe("TMP_OK\n");
+        value(await env.writeFile("$HOME/home.txt", "HOME_OK\n", context));
+        expect(value(await env.readTextFile("${HOME}/home.txt", context))).toBe("HOME_OK\n");
+
+        expect((await env.writeFile("$ANA_TOOLCHAIN/escape.py", "bad", context)).ok).toBe(false);
+        expect((await env.writeFile("$ANA_HARNESS_DOCS/escape.md", "bad", context)).ok).toBe(false);
+        expect(existsSync(join(toolTree, "escape.py"))).toBe(false);
+        expect(existsSync(join(toolTree, "docs", "escape.md"))).toBe(false);
+        expect((await env.readTextFile("$ANA_TOOLCHAIN_FAKE/lib/mod.py", context)).ok).toBe(false);
+        expect((await env.readTextFile("$ANA_TOOLCHAIN/../../../../../canary.txt", context)).ok).toBe(false);
+      } finally {
+        await env.cleanup(context);
+      }
+    });
+  });
 });

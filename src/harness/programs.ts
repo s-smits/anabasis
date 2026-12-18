@@ -6,6 +6,8 @@ import {
   TOOL_TREE_DIR,
 } from "../meta/bundle-layout.ts";
 import {
+  accessSync,
+  constants,
   existsSync,
   lstatSync,
   readdirSync,
@@ -18,9 +20,10 @@ import { containsPath } from "../meta/path-containment.ts";
 import { dirname, join, relative } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { nonblankLines, plural } from "../meta/text.ts";
-import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
+import { toolchainSearchDirs, toolTreeEnv } from "../sandbox/isolation.ts";
 import { isBinPath, isLibraryPath, ownFiles } from "./files.ts";
 import { pathsUnder } from "../meta/digest.ts";
+import type { Harness } from "./open.ts";
 
 const HEAD_BYTES = 4096;
 const NUL = String.fromCodePoint(0);
@@ -37,10 +40,21 @@ interface Program {
   readonly account: string | null;
 }
 
-export interface HarnessDoc {
+interface HarnessDoc {
   readonly name: string;
   readonly path: string;
   readonly bytes: number;
+}
+
+export interface HarnessCapabilities {
+  readonly toolCli?: boolean;
+  readonly editable?: boolean;
+  readonly programs: readonly string[];
+  readonly libraries: readonly string[];
+  readonly envScript: boolean;
+  readonly docs: readonly string[];
+  readonly hook: boolean;
+  readonly hasBuild?: boolean;
 }
 
 export interface HarnessInventory {
@@ -60,16 +74,16 @@ export interface HarnessInventory {
 
 function canRun(path: string): boolean {
   try {
-    const entry = statSync(path);
-    return entry.isFile() && (entry.mode & 0o111) !== 0;
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
   } catch {
     return false;
   }
 }
 
-function programsAt(toolTree: string | null) {
+function programsAt(toolTree: string | null, toolBuild: string | null = null) {
   const found = new Map<string, string>();
-  for (const dir of toolTree === null ? [] : toolTreeSearchDirs(toolTree)) {
+  for (const dir of toolchainSearchDirs(toolTree, toolBuild)) {
     for (const name of readdirSync(dir).toSorted(compareCodeUnits)) {
       const path = join(dir, name);
       if (!found.has(name) && canRun(path)) found.set(name, path);
@@ -78,13 +92,17 @@ function programsAt(toolTree: string | null) {
   return found;
 }
 
-export function installedPrograms(toolTree: string | null): string[] {
-  return [...programsAt(toolTree).keys()];
+export function installedPrograms(toolTree: string | null, toolBuild: string | null = null): string[] {
+  return [...programsAt(toolTree, toolBuild).keys()];
 }
 
 export function beforeSubmitHook(toolTree: string | null): string | null {
+  return executableIn(toolTree, "hooks/before_submit");
+}
+
+export function executableIn(toolTree: string | null, path: string): string | null {
   if (toolTree === null) return null;
-  const candidate = join(toolTree, "hooks", "before_submit");
+  const candidate = join(toolTree, path);
   try {
     const treeReal = realpathSync(toolTree);
     const real = realpathSync(candidate);
@@ -190,6 +208,29 @@ export function programsOf(toolTree: string | null): Program[] {
     }
     return { name, at, account };
   });
+}
+
+export function harnessCapabilities(
+  stateDir: string,
+  { toolTree, tools, presets }: Pick<Harness, "toolTree" | "tools" | "presets">,
+  toolBuild: string | null = null,
+): HarnessCapabilities {
+  if (toolTree === null || !existsSync(toolTree)) {
+    return { programs: [], libraries: [], envScript: false, docs: [], hook: false };
+  }
+  const bash = presets.includes("bash");
+  const own = bash ? installedPrograms(toolTree) : [];
+  return {
+    editable:
+      (bash || presets.includes("edit") || presets.includes("write")) && (tools.length > 0 || own.length > 0),
+    toolCli: bash && tools.length > 0,
+    programs: bash && toolBuild !== null ? installedPrograms(toolTree, toolBuild) : own,
+    libraries: tools.length === 0 ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
+    envScript: toolTreeEnv(toolTree) !== undefined,
+    docs: installedDocs(toolTree).map(({ name }) => name),
+    hook: beforeSubmitHook(toolTree) !== null,
+    ...(toolBuild === null ? {} : { hasBuild: true }),
+  };
 }
 
 function textLines(full: string): number {

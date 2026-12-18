@@ -153,9 +153,6 @@ function afterPrefixes(words: readonly Word[]): number {
   return -1;
 }
 
-const firstTarget = (words: readonly Word[], skip = "") =>
-  words.find(({ text }) => !text.startsWith("-") && text !== skip);
-
 interface SegmentResult {
   readonly programs: readonly string[];
   readonly helpOnly: readonly string[];
@@ -238,6 +235,11 @@ function segmentPrograms(all: readonly Word[]): SegmentResult | null {
   if (NO_PROGRAM.has(program)) return EMPTY_SEGMENT;
   if (!NAME.test(program)) return null;
   const rest = words.slice(at + 1);
+  if (first.text === "ana-tool") {
+    const target = rest[0]?.text;
+    if (target === undefined || !NAME.test(target)) return EMPTY_SEGMENT;
+    return seg([target], { helpOnly: hasHelpFlag(rest) ? [target] : [] });
+  }
   if (SHELLS.has(program)) {
     const inline = rest.findIndex(({ text, quoted }) => !quoted && INLINE_FLAG.test(text));
     const body = inline === -1 ? undefined : rest[inline + 1];
@@ -245,7 +247,7 @@ function segmentPrograms(all: readonly Word[]): SegmentResult | null {
       const nested = programsIn(body.text);
       return { ...nested, compound: nested.compound || nested.unattributed > 0 };
     }
-    const targetWord = firstTarget(rest);
+    const targetWord = rest.find(({ text }) => text !== "" && !text.startsWith("-"));
     const target = named(targetWord, program);
     const help = hasHelpFlag(rest);
     return seg([target], {
@@ -306,4 +308,45 @@ export function callPrograms(call: { readonly tool: string; readonly args: JsonV
   if (call.tool !== "bash") return { ...seg([call.tool]), unattributed: 0 };
   const command = asRecord(call.args)?.command;
   return isString(command) ? programsIn(command) : { ...EMPTY_SEGMENT, unattributed: 1 };
+}
+
+interface SolveProgramSummary {
+  readonly name: string;
+  readonly substantiveCalls: number;
+  readonly helpCalls: number;
+  readonly failedCalls: number;
+  readonly ambiguousFailedCalls: number;
+}
+
+export function summarizeSolvePrograms(
+  calls: readonly { readonly tool: string; readonly args: JsonValue; readonly isError: boolean }[],
+  shipped: readonly string[],
+): SolveProgramSummary[] {
+  const counts = new Map(
+    shipped.map((name) => [
+      name,
+      { name, substantiveCalls: 0, helpCalls: 0, failedCalls: 0, ambiguousFailedCalls: 0 },
+    ]),
+  );
+  for (const call of calls) {
+    const parsed = callPrograms(call);
+    const unique = new Set(parsed.programs);
+    const [helpOnly, unshipped] = [new Set(parsed.helpOnly), new Set(parsed.unshipped)];
+    const solo = !parsed.compound && parsed.unattributed === 0 && parsed.programs.length === 1;
+    for (const name of unique) {
+      if (unshipped.has(name)) continue;
+      const entry = counts.get(name);
+      if (entry === undefined) continue;
+      if (helpOnly.has(name)) {
+        entry.helpCalls += 1;
+        continue;
+      }
+      entry.substantiveCalls += 1;
+      if (call.isError) {
+        if (solo) entry.failedCalls += 1;
+        else entry.ambiguousFailedCalls += 1;
+      }
+    }
+  }
+  return [...counts.values()];
 }

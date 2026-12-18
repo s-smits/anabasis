@@ -46,7 +46,7 @@ async function reclaimDead(at: string): Promise<void> {
   const movedHost = move(hostFolder(at), `${tomb}.host`);
   try {
     if (movedRoot !== null) await removeWhole(movedRoot);
-    if (movedHost !== null) await rm(movedHost, { recursive: true, force: true });
+    if (movedHost !== null) await removeWhole(movedHost);
   } finally {
     await rm(movedOwner, { force: true });
   }
@@ -63,7 +63,7 @@ export async function claimRoot(root: string): Promise<ReleaseRoot> {
 
 export async function releaseRoot(root: string): Promise<void> {
   endHolders([root, hostFolder(root)]);
-  await Promise.all([removeWhole(root), rm(hostFolder(root), { recursive: true, force: true })]);
+  await Promise.all([removeWhole(root), removeWhole(hostFolder(root))]);
   await rm(claimOf(root), { force: true });
 }
 
@@ -104,7 +104,7 @@ export async function releaseLeft(
   return left;
 }
 
-async function removeWhole(root: string): Promise<void> {
+export async function removeWhole(root: string): Promise<void> {
   try {
     await rm(root, { recursive: true, force: true });
     return;

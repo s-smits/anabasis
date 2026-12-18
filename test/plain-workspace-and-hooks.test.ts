@@ -367,7 +367,6 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         wallSeconds: 600,
         limits: { shellDefaultSeconds: 60, shellMaxSeconds: 120 },
         ...seededInfo,
-        programs: [],
         workspace: true,
         network: "unreached",
       });

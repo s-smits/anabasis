@@ -116,6 +116,31 @@ describe.concurrent("a solve's walled commands", () => {
             await expect(run(wall, "sleep 5", undefined, 60)).rejects.toThrow("timeout:2");
             await expect(run(wall, `set -m; ${beating("cut")} & wait`)).rejects.toThrow("timeout:1");
             expect(await stillBeats(join(dirs.home, "cut"))).toBe(false);
+
+            const slow = run(
+              wall,
+              'touch "$HOME/ready"; until test -f "$HOME/done"; do sleep 0.01; done; echo slow-done',
+              undefined,
+              2,
+            );
+            const observe = async () => {
+              const fast = await run(
+                wall,
+                `until test -f "$HOME/ready"; do sleep 0.01; done
+                nohup ${beating("overlap")} >/dev/null 2>&1 & pid=$!
+                until test -s "$HOME/overlap"; do sleep 0.01; done
+                kill -0 "$pid" && echo fast-done`,
+                undefined,
+                2,
+              );
+              expect([fast.exitCode, fast.output.trim()]).toEqual([0, "fast-done"]);
+              expect(await stillBeats(join(dirs.home, "overlap"))).toBe(false);
+            };
+            const [slowOut] = await Promise.all([
+              slow,
+              observe().finally(() => writeFileSync(join(dirs.home, "done"), "")),
+            ]);
+            expect([slowOut.exitCode, slowOut.output.trim()]).toEqual([0, "slow-done"]);
           },
           { limits: { shellDefaultSeconds: 1, shellMaxSeconds: 2 } },
         );

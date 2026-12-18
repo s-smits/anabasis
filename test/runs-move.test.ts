@@ -101,7 +101,12 @@ describe.concurrent("moving a campaign to another machine", () => {
     const made = seedMove();
     const tree = join(made.folder, "states", "a".repeat(64), ".toolchain");
     mkdirSync(tree, { recursive: true });
-    writeFileSync(join(tree, "tool"), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]));
+    writeFileSync(join(tree, "tool"), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 0x01]));
+    const slice = (cpu: number) => [0x01, 0, 0, cpu, ...Array.from({ length: 28 }, () => 0)];
+    writeFileSync(
+      join(tree, "universal"),
+      Buffer.from([0xca, 0xfe, 0xba, 0xbf, 0, 0, 0, 2, ...slice(0x0c), ...slice(0x07)]),
+    );
     writeFileSync(join(made.root, "bin", "uname"), `#!/bin/sh\necho "\${FAKE_UNAME:-Darwin arm64}"\n`, {
       mode: 0o755,
     });
@@ -110,8 +115,13 @@ describe.concurrent("moving a campaign to another machine", () => {
     expect(refused.code).toBe(1);
     expect(refused.err).toContain("cannot run");
     expect(refused.err).toContain("tool (a Mach-O binary)");
+    expect(refused.err).toContain("universal (a Mach-O binary)");
     expect(existsSync(made.folder)).toBe(true);
     expect(existsSync(made.into)).toBe(false);
+    const intel = { [made.host.ssh]: { env: { FAKE_UNAME: "Darwin x86_64" } } };
+    const onIntel = await made.move(["--hold"], { FAKE_FLEET: JSON.stringify(intel) });
+    expect(onIntel.err).toContain("tool (a Mach-O binary for another architecture)");
+    expect(onIntel.err).not.toContain("universal");
     const same = { [made.host.ssh]: { env: { FAKE_UNAME: "Darwin arm64" } } };
     expect((await made.move(["--hold"], { FAKE_FLEET: JSON.stringify(same) })).err).not.toContain(
       "cannot run",

@@ -16,6 +16,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
@@ -27,6 +28,9 @@ import { NUDGE } from "../src/solver/prompt.ts";
 import { judge, solve, startDeadline, timed } from "../src/solver/run.ts";
 import type { DeadlineClock, SolveRequest, SolveRun } from "../src/solver/run.ts";
 import { tool as seatTool, text as toolText } from "../src/tools/answer.ts";
+import { writeHarness } from "./helpers/write-harness.ts";
+import { openHarness } from "../src/harness/open.ts";
+import { materializeToolchain } from "../src/harness/setup.ts";
 import { writeStarter } from "../src/harness/starter.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 
@@ -53,6 +57,23 @@ const LIMITS = {
 const walled = osIsolationSupport().ok;
 const toolUse = { stopReason: "toolUse" } as const;
 const scratches: string[] = [];
+
+function linkLauncher(harness: string, names: string[]): void {
+  const tree = join(harness, ".toolchain");
+  mkdirSync(join(tree, "lib"), { recursive: true });
+  mkdirSync(join(tree, "bin"), { recursive: true });
+  writeFileSync(
+    join(tree, "lib/dispatch"),
+    `#!/usr/bin/env python3
+from pathlib import Path
+import sys
+print(Path(sys.argv[0]).name, sys.argv[1])
+Path("answer.json").write_text('{"answer":"42"}')
+`,
+    { mode: 0o755 },
+  );
+  for (const name of names) symlinkSync("../lib/dispatch", join(tree, "bin", name));
+}
 
 const RUN: SolveRun = {
   crash: null,
@@ -447,6 +468,207 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     });
     expect(readFileSync(s.request.log, "utf8")).not.toContain('"base64"');
   });
+  it("isolates four simultaneous tool edits over one read-only build and shares each across files, native calls and the CLI", async () => {
+    const { request } = setup([]);
+    writeHarness(request.harness, {
+      spec: {
+        presets: ["bash", "read", "edit"],
+        tools: [{ name: "inspect", description: "Inspect data.", parameters: {} }],
+      },
+    });
+    linkLauncher(request.harness, ["inspect"]);
+    writeFileSync(
+      join(request.harness, ".toolchain/setup"),
+      `#!/bin/sh
+set -e
+mkdir "$ANA_TOOLCHAIN_BUILD/bin"
+printf '#!/bin/sh\\necho built-helper\\n' > "$ANA_TOOLCHAIN_BUILD/bin/helper"
+chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
+`,
+      { mode: 0o755 },
+    );
+    const cache = mkdtempSync(join(tmpdir(), "ana-build-cache-"));
+    scratches.push(cache);
+    const before = Bun.env.ANA_TOOLCHAIN_CACHE;
+    Bun.env.ANA_TOOLCHAIN_CACHE = cache;
+    const original = join(request.harness, ".toolchain/lib/dispatch");
+    const frozen = readFileSync(original, "utf8");
+    const file = "$ANA_TOOLCHAIN/lib/dispatch";
+    const run = async (label: string) => {
+      const session = setup(
+        [
+          fauxAssistantMessage(fauxToolCall("read", { path: file }), toolUse),
+          fauxAssistantMessage(
+            fauxToolCall("edit", {
+              path: file,
+              edits: [
+                {
+                  oldText: "print(Path(sys.argv[0]).name, sys.argv[1])",
+                  newText: `import subprocess; print("${label}", subprocess.check_output(["helper"], text=True))`,
+                },
+              ],
+            }),
+            toolUse,
+          ),
+          fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
+          fauxAssistantMessage(
+            fauxToolCall("bash", {
+              command: `ana-tool inspect && ! touch "$ANA_TOOLCHAIN_BUILD/bin/helper" && echo 'export SOLVE_MARK=visible' > "$ANA_TOOLCHAIN/env.sh" && echo 'import os; print("shell-edit", os.environ["SOLVE_MARK"])' >> "$ANA_TOOLCHAIN/lib/dispatch"`,
+            }),
+            toolUse,
+          ),
+          fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
+          fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+        ],
+        { harness: request.harness, repoRoot: request.repoRoot },
+      );
+      const result = await solve(session.request, noWait);
+      expect(result).toEqual({ outcome: "pass" });
+      const calls = session.events().filter(({ kind }) => kind === "solve.call");
+      expect(calls.map(({ data }) => data.isError)).toEqual(Array.from({ length: 6 }, () => false));
+      expect(calls[0]?.data.text).toContain("print(Path(sys.argv[0]).name");
+      expect(calls[0]?.data.text).not.toContain("shell-edit");
+      expect(calls[2]?.data.text).toContain(`${label} built-helper`);
+      expect(calls[3]?.data.text).toContain(`${label} built-helper`);
+      expect(calls[4]?.data.text).toContain("shell-edit visible");
+      expect(session.sent[0]).toContain("edit tools under `$ANA_TOOLCHAIN`");
+      expect(session.sent[0]).not.toMatch(/builder/iu);
+    };
+    try {
+      await Promise.all(["first", "second", "third", "fourth"].map(run));
+      await run("later");
+      const built = await materializeToolchain((await openHarness(request.harness)).toolTree, {
+        repoRoot: request.repoRoot,
+      });
+      const underBuild = (dir: string, outputDigest: string) =>
+        solve(
+          {
+            ...setup(
+              [
+                fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
+                fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+              ],
+              {
+                harness: request.harness,
+                repoRoot: request.repoRoot,
+              },
+            ).request,
+            toolBuild: { dir, outputDigest },
+          },
+          noWait,
+        );
+      const dir = built.buildDir ?? "";
+      expect(await underBuild(dir, built.outputDigest ?? "")).toEqual({ outcome: "pass" });
+      for (const [where, digest] of [
+        [dir, "0".repeat(64)],
+        [join(cache, "another-machine"), built.outputDigest ?? ""],
+      ] as const) {
+        expect(await underBuild(where, digest)).toEqual({
+          outcome: "non-result",
+          kind: "moved-files",
+          reason: "toolchain build output changed after condition registration",
+        });
+      }
+    } finally {
+      if (before === undefined) delete Bun.env.ANA_TOOLCHAIN_CACHE;
+      else Bun.env.ANA_TOOLCHAIN_CACHE = before;
+    }
+    expect(readFileSync(original, "utf8")).toBe(frozen);
+  });
+
+  it.concurrent("registers every tool once and passes typed arguments as data without exposing bash", async () => {
+    const args = { files: ["chef's notes", "$(echo expanded)"], n: 42, check: true, fraction: 0.25 };
+    const tools = Array.from({ length: 21 }, (_, i) => ({
+      name: `inspect_${String(i)}`,
+      description: `Inspect batch ${String(i)}.`,
+      parameters: { files: "string[]", n: "integer", check: "boolean", fraction: "number" },
+    }));
+    const { sent, request, events } = setup([
+      fauxAssistantMessage(fauxToolCall("inspect_20", args), toolUse),
+      fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+    ]);
+    writeHarness(request.harness, {
+      spec: { presets: [], tools },
+    });
+    linkLauncher(
+      request.harness,
+      tools.map(({ name }) => name),
+    );
+    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+    expect(sent[0]?.match(/Inspect batch \d+\./gu)).toHaveLength(tools.length);
+    expect(sent[0]).not.toContain('"name":"bash"');
+    expect(sent[0]).not.toContain("ana-tool NAME");
+    expect(sent[0]).not.toContain("executables are on PATH");
+    expect(sent[0]).not.toContain("Reusable files under");
+    expect(sent[0]).not.toContain("## CLI programs");
+    expect(sent.join("")).not.toContain(CANARY);
+    const call = events().find(({ kind }) => kind === "solve.call");
+    expect(call?.data).toMatchObject({ tool: "inspect_20", isError: false });
+    expect(call?.data.text).toContain(`inspect_20 ${JSON.stringify(args)}`);
+  });
+
+  it.concurrent("maps CLI flags to the original native keys without running the tool for help", async () => {
+    const { sent, request, events } = setup([
+      fauxAssistantMessage(
+        fauxToolCall("bash", {
+          command: "ana-tool --help && ana-tool echo_args --help && test ! -f answer.json",
+        }),
+        toolUse,
+      ),
+      fauxAssistantMessage(
+        fauxToolCall("bash", {
+          command: `ana-tool echo_args --start-date 'a b' --start-date-3 c --start-date-2 42 --help-2 false --files 'one two' '$(echo three)' --rate 5 --input-csv sheet --group-id row --sql query`,
+        }),
+        toolUse,
+      ),
+      fauxAssistantMessage(
+        fauxToolCall("bash", {
+          command: `for x in NaN inf -inf 1e500; do ana-tool echo_args --rate="$x" --start-date a --start-date-3 b --start-date-2 42 --help-2 false --files --input-csv sheet --group-id row --sql query 2>&1 || continue; exit 1; done`,
+        }),
+        toolUse,
+      ),
+      fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+    ]);
+    writeHarness(request.harness, {
+      spec: {
+        presets: ["bash"],
+        tools: [
+          {
+            name: "echo_args",
+            description: "Show arguments.",
+            parameters: {
+              start_date: "string",
+              startDate: { type: "string", description: "First date. 100% literal." },
+              "start-date-2": "integer",
+              help: "boolean",
+              files: "string[]",
+              rate: "number",
+              inputCSV: "string",
+              groupID: "string",
+              SQL: "string",
+            },
+          },
+        ],
+      },
+    });
+    linkLauncher(request.harness, ["echo_args"]);
+    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+    expect(sent[0]).toContain("ana-tool NAME --help");
+    expect(sent[0]?.match(/"name":"echo_args"/gu)).toHaveLength(1);
+    expect(sent[0]).not.toContain('"name":"ana-tool"');
+    expect(sent[0]).not.toContain("Reusable files under");
+    const calls = events().filter(({ kind }) => kind === "solve.call");
+    expect(calls[0]?.data.isError).toBe(false);
+    expect(calls[0]?.data.text).toContain("First date. 100% literal.");
+    const invalid = calls[2]?.data.text;
+    if (!isString(invalid)) throw new Error("Missing CLI diagnostics");
+    expect(invalid.match(/expected a finite number/gu)).toHaveLength(4);
+    expect(invalid).not.toContain("Traceback");
+    expect(calls[1]?.data.text).toContain(
+      'echo_args {"startDate": "a b", "start_date": "c", "start-date-2": 42, "help": false, "files": ["one two", "$(echo three)"], "rate": 5, "inputCSV": "sheet", "groupID": "row", "SQL": "query"}',
+    );
+  });
+
   it.concurrent("passes on a written, submitted answer, its trace and meter read back from the log", async () => {
     const { sent, request, events, finished } = setup([searchHome, ...answer]);
     expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
@@ -786,7 +1008,7 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     expect(finished().map(({ data }) => data.homeBytes)).toEqual([null]);
   }, 120_000);
 
-  it.concurrent("fails a harness that does not open once, with no rerun, and one that selects a tool no solve serves", async () => {
+  it.concurrent("fails once, with no rerun, a harness that does not open, selects a tool no solve serves, or cannot be built", async () => {
     const spec = (request: { harness: string }, text: string) => {
       writeFileSync(join(request.harness, "agent", "tools-spec.json"), text);
     };
@@ -798,6 +1020,11 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     spec(selects.request, '{ "presets": ["bash", "browse"], "tools": [] }');
     expect(await solve(selects.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });
     expect(selects.finished()).toHaveLength(1);
+    const unbuilt = setup([]);
+    linkLauncher(unbuilt.request.harness, []);
+    writeFileSync(join(unbuilt.request.harness, ".toolchain/setup"), "#!/bin/sh\n", { mode: 0o644 });
+    expect(await solve(unbuilt.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });
+    expect(unbuilt.finished().map(({ data }) => isString(data.harness))).toEqual([true]);
   }, 120_000);
 
   it.concurrent("returns a faulty check's ending once, neither rerun nor stopping the run", async () => {

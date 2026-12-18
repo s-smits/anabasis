@@ -1,5 +1,10 @@
-import { query } from "@anthropic-ai/claude-agent-sdk";
-import type { EffortLevel, Query, SDKAssistantMessage } from "@anthropic-ai/claude-agent-sdk";
+import {
+  type EffortLevel,
+  type Query,
+  query,
+  type SDKAssistantMessage,
+  type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import {
   type Api,
   type AssistantMessage,
@@ -9,6 +14,7 @@ import {
   envApiKeyAuth,
   getCurrentSystemPrompt,
   getCurrentTools,
+  type Message,
   type Model,
   type Provider,
   type SimpleStreamOptions,
@@ -18,40 +24,48 @@ import {
   type Usage,
 } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
-import { extractAllToolResults } from "../../../vendor/pi-claude-bridge/extract-tool-results.ts";
-import type { McpResult } from "../../../vendor/pi-claude-bridge/extract-tool-results.ts";
+import {
+  extractAllToolResults,
+  type McpResult,
+} from "../../../vendor/pi-claude-bridge/extract-tool-results.ts";
 import { createToolServer } from "../../../vendor/pi-claude-bridge/mcp-server.ts";
-import { makePromptStream, userMessage } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
-import type { PromptStream } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
+import {
+  makePromptStream,
+  type PromptStream,
+  userMessage,
+} from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
 import { updateUsage } from "../../../vendor/pi-claude-bridge/usage.ts";
+import { TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
+import { boundText } from "../../meta/bounded-text.ts";
 import { existsSync, mkdirSync } from "../../meta/filesystem.ts";
-import { asRecord, isString } from "../../meta/json-shape.ts";
+import { asRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { runtimeProcess, warn } from "../../meta/process.ts";
+import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
+import { emptyTurn, usageOf } from "./turn.ts";
 import { errorMessage } from "../../meta/runtime-values.ts";
-import { CLAUDE_PROJECT_DIR, saveTranscript, stageFork } from "./claude-transcript.ts";
-import type { ClaudeFork, ClaudePersist } from "./claude-transcript.ts";
+import {
+  CLAUDE_PROJECT_DIR,
+  type ClaudeFork,
+  type ClaudePersist,
+  saveTranscript,
+  stageFork,
+  stageResume,
+} from "./claude-transcript.ts";
 
 const CLAUDE_PROVIDER = "claude";
 export const CLAUDE_API_PROVIDER = "claude-api";
+const accountSpec = (name: string, holds: string, variable: string) => ({ name, holds, variable });
 const ACCOUNTS = new Map([
   [
     CLAUDE_PROVIDER,
-    {
-      name: "Claude Code (Agent SDK)",
-      holds: "Claude Code OAuth token",
-      variable: "CLAUDE_CODE_OAUTH_TOKEN",
-    },
+    accountSpec("Claude Code (Agent SDK)", "Claude Code OAuth token", "CLAUDE_CODE_OAUTH_TOKEN"),
   ],
   [
     CLAUDE_API_PROVIDER,
-    {
-      name: "Claude Code (Agent SDK), on an API key",
-      holds: "Anthropic API key",
-      variable: "ANTHROPIC_API_KEY",
-    },
+    accountSpec("Claude Code (Agent SDK), on an API key", "Anthropic API key", "ANTHROPIC_API_KEY"),
   ],
 ]);
 const API = "claude-agent-sdk";
@@ -62,13 +76,15 @@ const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
 const QUIET_MS = 30 * 60_000;
-const EFFORTS: Readonly<Partial<Record<ThinkingLevel, EffortLevel>>> = {
-  minimal: "low",
-  low: "low",
-  medium: "medium",
-  high: "high",
-  xhigh: "max",
-};
+const UNFINISHED_NATIVE = "no result before the turn ended";
+type EffortMap = Readonly<Partial<Record<ThinkingLevel, EffortLevel>>>;
+const EFFORTS: EffortMap = { minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "max" };
+
+interface PendingNativeTool {
+  readonly tool: string;
+  readonly args: JsonObject;
+  readonly at: number;
+}
 
 interface Session {
   readonly query: Query;
@@ -77,6 +93,7 @@ interface Session {
   readonly parked: Map<string, (result: McpResult) => void>;
   readonly early: Map<string, McpResult>;
   reading: boolean;
+  resumeAt: number | null;
   readonly quiet: number;
   readonly provider: string;
   readonly persist?: ((sdkSessionId: string) => void) | undefined;
@@ -104,12 +121,11 @@ const sessions = new Map<string, Session>();
 const reads = new Map<string, Promise<BackendSpend | null>>();
 
 export const CLAUDE_COMPACTED = "claude-code-compaction";
+export const CLAUDE_NATIVE_TOOL = "claude-code-native-tool";
 
 type ClaudeCompaction = { readonly window: number } | "off";
 
 export const SWEEP_COMPACT_WINDOW = 300_000;
-
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 export interface ClaudeOptions {
   readonly executable: string;
@@ -137,9 +153,7 @@ export function claudeCompactionMode(compaction: ClaudeCompaction, modelId: stri
   return `autoCompactWindow=${String(compaction.window)}`;
 }
 
-export function servedByClaude(provider: string): boolean {
-  return ACCOUNTS.has(provider);
-}
+export const servedByClaude = (provider: string): boolean => ACCOUNTS.has(provider);
 
 export function claudeExecutable(): string {
   const sdk = dirname(Bun.resolveSync("@anthropic-ai/claude-agent-sdk", import.meta.dir));
@@ -174,6 +188,24 @@ export function claudeProvider(options: ClaudeOptions, id: string = CLAUDE_PROVI
   });
 }
 
+interface TurnRequest {
+  readonly claude: ClaudeOptions;
+  readonly model: Model<Api>;
+  readonly context: TranscriptContext;
+  readonly options: SimpleStreamOptions;
+  readonly turn: AssistantMessage;
+}
+
+interface TurnReader {
+  readonly key: string;
+  readonly session: Session;
+  readonly model: Model<Api>;
+  readonly turn: AssistantMessage;
+  readonly signal: AbortSignal | undefined;
+  readonly spent: Usage[];
+  readonly pending: Map<string, PendingNativeTool>;
+}
+
 function streamClaude(
   claude: ClaudeOptions,
   model: Model<Api>,
@@ -183,7 +215,7 @@ function streamClaude(
   const out = createAssistantMessageEventStream();
   const turn = emptyTurn(model);
   out.push({ type: "start", partial: turn });
-  runTurn(claude, model, context, options ?? {}, turn).then(
+  runTurn({ claude, model, context, options: options ?? {}, turn }).then(
     (reason) => {
       turn.stopReason = reason;
       out.push({ type: "done", reason, message: turn });
@@ -200,83 +232,99 @@ function streamClaude(
   return out;
 }
 
-async function runTurn(
-  claude: ClaudeOptions,
-  model: Model<Api>,
-  context: TranscriptContext,
-  options: SimpleStreamOptions,
-  turn: AssistantMessage,
-): Promise<TurnEnd> {
+type ClaudeImageMedia = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+type UserBlock = Exclude<Parameters<typeof userMessage>[0], string>[number];
+const CLAUDE_IMAGE_MIMES = new Map<string, ClaudeImageMedia>(
+  (["image/jpeg", "image/png", "image/gif", "image/webp"] as const).map((mime) => [mime, mime]),
+);
+const BAD_USER_PART = "the Claude backend opens a query on text or image parts";
+
+function imageBlock(part: {
+  readonly mimeType: string;
+  readonly data: string;
+}): Extract<UserBlock, { type: "image" }> {
+  const mediaType = CLAUDE_IMAGE_MIMES.get(part.mimeType);
+  if (mediaType === undefined || part.data === "") {
+    throw new Error("the Claude backend needs a non-empty jpeg, png, gif, or webp image");
+  }
+  return { type: "image", source: { type: "base64", media_type: mediaType, data: part.data } };
+}
+
+function userContentOf(messages: readonly Message[]): Parameters<typeof userMessage>[0] | null {
+  const blocks = messages.flatMap((message): UserBlock[] => {
+    if (message.role !== "user") return [];
+    if (isString(message.content)) return [{ type: "text", text: message.content }];
+    return message.content.map((part) => {
+      if (part.type === "text") return { type: "text" as const, text: part.text };
+      if (part.type === "image") return imageBlock(part);
+      throw new Error(BAD_USER_PART);
+    });
+  });
+  if (blocks.length === 0) return null;
+  return blocks.every((part) => part.type === "text") ? blocks.map((part) => part.text).join("\n\n") : blocks;
+}
+
+async function pushSteer(
+  session: Session,
+  steer: Parameters<typeof userMessage>[0],
+  hasResults: boolean,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const stop = signal === undefined ? session.abort.signal : AbortSignal.any([signal, session.abort.signal]);
+  if (stop.aborted) throw new Error("the Claude Code request was interrupted");
+  const pushed = session.prompt.push(userMessage(steer, hasResults ? "next" : undefined));
+  pushed.catch(() => undefined);
+  const { promise: stopped, reject } = Promise.withResolvers<never>();
+  const onStop = () => reject(new Error("the Claude Code request was interrupted"));
+  stop.addEventListener("abort", onStop);
+  try {
+    await Promise.race([pushed, stopped]);
+  } finally {
+    stop.removeEventListener("abort", onStop);
+  }
+}
+
+async function runTurn(req: TurnRequest): Promise<TurnEnd> {
+  const { claude, context, options } = req;
   const key = options.sessionId;
   if (key === undefined) throw new Error("the Claude backend needs a sessionId: one per Claude Code query");
   if (options.signal?.aborted === true) throw new Error(`session ${key} was aborted before its turn`);
   if (claude.shutdown?.aborted === true) throw new Error(`session ${key} was shut down before its turn`);
   const { results, stopIdx } = extractAllToolResults(context.messages.map((message) => ({ ...message })));
-  const steers = context.messages.slice(stopIdx + 1).flatMap((message) =>
-    message.role === "user"
-      ? [
-          isString(message.content)
-            ? message.content
-            : message.content
-                .map((part) => {
-                  if (part.type !== "text") throw new Error("the Claude backend opens a query on text alone");
-                  return part.text;
-                })
-                .join("\n\n"),
-        ]
-      : [],
-  );
   let session = sessions.get(key);
   if (session?.reading === true) {
     throw new Error(`session ${key} already has a turn in flight: concurrent seats need distinct sessionIds`);
   }
-  if (results.length > 0) {
-    if (!session) throw new Error(`no live Claude Code query in session ${key} takes these tool results`);
-  } else {
-    if (!session && context.messages.some((message) => message.role === "assistant")) {
-      throw new Error(`no live Claude Code query in session ${key} holds this conversation`);
-    }
-    if (steers.length === 0) throw new Error("the transcript has no user message to open the query with");
-    session ??= open(claude, model, context, options, key);
+  const restoring = session === undefined && stopIdx >= 0;
+  const steer = userContentOf(context.messages.slice(stopIdx + 1));
+  if (restoring && (claude.persist === undefined || claude.fork !== undefined)) {
+    const why = results.length > 0 ? "takes these tool results" : "holds this conversation";
+    throw new Error(`no live Claude Code query in session ${key} ${why}`);
   }
+  if (steer === null && results.length === 0)
+    throw new Error("the transcript has no user message to open the query with");
+  session ??= open(req, key, restoring ? results : undefined);
   session.reading = true;
   try {
-    if (steers.length > 0) {
-      const stop =
-        options.signal === undefined
-          ? session.abort.signal
-          : AbortSignal.any([options.signal, session.abort.signal]);
-      if (stop.aborted) throw new Error("the Claude Code request was interrupted");
-      const pushed = session.prompt.push(
-        userMessage(steers.join("\n\n"), results.length > 0 ? "next" : undefined),
-      );
-      pushed.catch(() => undefined);
-      let onStop: (() => void) | undefined;
-      try {
-        await Promise.race([
-          pushed,
-          new Promise<never>((_resolve, reject) => {
-            onStop = () => reject(new Error("the Claude Code request was interrupted"));
-            stop.addEventListener("abort", onStop, { once: true });
-          }),
-        ]);
-      } finally {
-        if (onStop !== undefined) stop.removeEventListener("abort", onStop);
-      }
+    if (restoring || session.resumeAt !== null) {
+      const next =
+        session.resumeAt === null ? steer : userContentOf(context.messages.slice(session.resumeAt));
+      session.resumeAt = null;
+      await pushSteer(session, next ?? "Continue.", false, options.signal);
+    } else {
+      if (steer !== null) await pushSteer(session, steer, results.length > 0, options.signal);
+      for (const result of results) deliver(session, result);
     }
-    for (const result of results) deliver(session, result);
-    return await readTurn(key, session, model, turn, options.signal);
+    return await readTurn(key, session, req);
   } finally {
     session.reading = false;
   }
 }
 
 function open(
-  claude: ClaudeOptions,
-  model: Model<Api>,
-  context: TranscriptContext,
-  options: SimpleStreamOptions,
+  { claude, model, context, options }: TurnRequest,
   key: string,
+  restore?: readonly McpResult[],
 ): Session {
   const parked = new Map<string, (result: McpResult) => void>();
   const early = new Map<string, McpResult>();
@@ -311,13 +359,27 @@ function open(
       model: LONG_CONTEXT.has(model.id) ? `${model.id}[1m]` : model.id,
       ...keyIfDefined("effort", effort),
       ...keyIfDefined("extraArgs", effort && { "thinking-display": "summarized" }),
-      ...keyIfDefined("resume", staged?.resume),
+      ...keyIfDefined(
+        "resume",
+        restore === undefined || persist === undefined
+          ? staged?.resume
+          : stageResume(
+              configDir,
+              persist,
+              restore.map((result) => ({
+                type: "tool_result",
+                tool_use_id: result.toolCallId,
+                is_error: result.isError,
+                content: result.content.map((part) => (part.type === "image" ? imageBlock(part) : part)),
+              })),
+            ),
+      ),
       ...keysIf(staged !== undefined, () => ({ forkSession: true })),
       ...keyIfDefined("resumeSessionAt", staged?.resumeSessionAt),
       systemPrompt: own,
       tools: claude.webSearch === false ? [] : CLI_TOOLS,
       skills: [],
-      mcpServers: { [SERVER]: createToolServer(SERVER, tools) },
+      ...keysIf(tools.length > 0, () => ({ mcpServers: { [SERVER]: createToolServer(SERVER, tools) } })),
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       strictMcpConfig: true,
@@ -335,6 +397,7 @@ function open(
     parked,
     early,
     reading: false,
+    resumeAt: null,
     quiet: claude.quiet ?? QUIET_MS,
     provider: model.provider,
     ...keyIfDefined(
@@ -403,11 +466,9 @@ function deliver(session: Session, result: McpResult): void {
 async function readTurn(
   key: string,
   session: Session,
-  model: Model<Api>,
-  turn: AssistantMessage,
-  signal: AbortSignal | undefined,
+  { model, turn, options: { signal }, claude, context }: TurnRequest,
 ): Promise<TurnEnd> {
-  const spent: Usage[] = [];
+  const reader: TurnReader = { key, session, model, turn, signal, spent: [], pending: new Map() };
   const interrupt = () => {
     session.query.interrupt().catch(() => close(key, session));
   };
@@ -415,11 +476,12 @@ async function readTurn(
   signal?.addEventListener("abort", interrupt, { once: true });
   if (signal?.aborted === true) interrupt();
   try {
-    return await readMessages(key, session, model, turn, { spent, signal });
+    const end = await readMessages(reader, claude.shutdown === undefined ? null : context.messages.length);
+    saveTurn(session);
+    return end;
   } finally {
     signal?.removeEventListener("abort", interrupt);
-    for (const usage of spent) addUsage(turn.usage, usage);
-    saveTurn(session);
+    for (const usage of reader.spent) addUsage(turn.usage, usage);
   }
 }
 
@@ -432,59 +494,61 @@ function saveTurn({ persist, sdkSessionId }: Session): void {
   }
 }
 
-async function readMessages(
-  key: string,
-  session: Session,
-  model: Model<Api>,
-  turn: AssistantMessage,
-  request: { readonly spent: Usage[]; readonly signal: AbortSignal | undefined },
-): Promise<TurnEnd> {
+async function readMessages(reader: TurnReader, resumeAt: number | null): Promise<TurnEnd> {
+  const { key, session, model, turn, signal, spent } = reader;
   let apiStop: string | null = null;
   let limited = "";
-  for (;;) {
-    const next = await nextMessage(key, session);
-    if (next.done === true) throw new Error("Claude Code ended the query without a result");
-    const message = next.value;
-    if ("session_id" in message && isString(message.session_id)) session.sdkSessionId = message.session_id;
-    if (message.type === "assistant" && message.parent_tool_use_id === null) take(message, model, turn);
-    else if (message.type === "system" && message.subtype === "compact_boundary") {
-      const { pre_tokens: tokensBefore, duration_ms: ms } = message.compact_metadata;
-      const details = { tokensBefore, seconds: ms === undefined ? null : ms / 1000 };
-      turn.diagnostics = [
-        ...(turn.diagnostics ?? []),
-        { type: CLAUDE_COMPACTED, timestamp: Date.now(), details },
-      ];
-    } else if (message.type === "stream_event" && message.event.type === "message_delta") {
-      apiStop = message.event.delta.stop_reason;
-      updateUsage(turn, message.event.usage, model);
-    } else if (
-      message.type === "stream_event" &&
-      message.event.type === "message_stop" &&
-      apiStop === "tool_use"
-    ) {
-      if (request.signal?.aborted !== true && turn.content.some((block) => block.type === "toolCall")) {
-        return "toolUse";
+  try {
+    for (;;) {
+      const next = await nextMessage(key, session);
+      if (next.done === true) throw new Error("Claude Code ended the query without a result");
+      const message = next.value;
+      if ("session_id" in message && isString(message.session_id)) session.sdkSessionId = message.session_id;
+      if (message.type === "assistant" && message.parent_tool_use_id === null) {
+        take(reader, message);
+      } else if (message.type === "user" && message.parent_tool_use_id === null) {
+        takeNativeResults(reader, message);
+      } else if (message.type === "system" && message.subtype === "compact_boundary") {
+        const { pre_tokens: tokensBefore, duration_ms: ms } = message.compact_metadata;
+        pushDiagnostic(turn, CLAUDE_COMPACTED, {
+          tokensBefore,
+          seconds: ms === undefined ? null : ms / 1000,
+        });
+      } else if (message.type === "stream_event" && message.event.type === "message_delta") {
+        apiStop = message.event.delta.stop_reason;
+        updateUsage(turn, message.event.usage, model);
+      } else if (
+        message.type === "stream_event" &&
+        message.event.type === "message_stop" &&
+        apiStop === "tool_use"
+      ) {
+        if (signal?.aborted !== true && turn.content.some((block) => block.type === "toolCall")) {
+          return "toolUse";
+        }
+        spent.push(turn.usage);
+        turn.usage = usageOf();
+      } else if (message.type === "rate_limit_event") {
+        const { status, resetsAt } = message.rate_limit_info;
+        if (status === "rejected" && resetsAt !== undefined) limited = ` (limit reached|${String(resetsAt)})`;
+      } else if (message.type === "result") {
+        reads.set(key, Promise.resolve(claudeSpend(session.provider, message)));
+        if (signal?.aborted === true) throw new Error("the Claude Code request was interrupted");
+        const end = apiStop === null ? undefined : FINAL_STOPS.get(apiStop);
+        if (message.subtype === "success" && !message.is_error && end !== undefined) return end;
+        if (sessions.get(key) !== session) throw new Error("the host closed the query");
+        const detail =
+          message.subtype !== "success"
+            ? `${message.subtype}: ${message.errors.join("; ")}${limited}`
+            : message.is_error
+              ? `${message.result}${limited}`
+              : `the model stopped on ${apiStop ?? "no stop reason"}`;
+        if (waitableProviderReason(detail, new Date())) session.resumeAt = resumeAt;
+        if (session.resumeAt === null) close(key, session);
+        throw new Error(`Claude Code: ${detail}`);
       }
-      request.spent.push(turn.usage);
-      turn.usage = emptyUsage();
-    } else if (message.type === "rate_limit_event") {
-      const { status, resetsAt } = message.rate_limit_info;
-      if (status === "rejected" && resetsAt !== undefined) {
-        limited = ` (limit reached|${String(resetsAt)})`;
-      }
-    } else if (message.type === "result") {
-      reads.set(key, Promise.resolve(claudeSpend(session.provider, message)));
-      if (request.signal?.aborted === true) throw new Error("the Claude Code request was interrupted");
-      const end = apiStop === null ? undefined : FINAL_STOPS.get(apiStop);
-      if (message.subtype === "success" && !message.is_error && end !== undefined) return end;
-      if (sessions.get(key) !== session) throw new Error("the host closed the query");
-      close(key, session);
-      if (message.subtype !== "success") {
-        throw new Error(`Claude Code: ${message.subtype}: ${message.errors.join("; ")}${limited}`);
-      }
-      if (message.is_error) throw new Error(`Claude Code: ${message.result}${limited}`);
-      throw new Error(`Claude Code: the model stopped on ${apiStop ?? "no stop reason"}`);
     }
+  } finally {
+    flushNative(reader);
   }
 }
 
@@ -502,16 +566,60 @@ async function nextMessage(key: string, session: Session) {
 }
 
 function addUsage(into: Usage, usage: Usage): void {
-  into.input += usage.input;
-  into.output += usage.output;
-  into.cacheRead += usage.cacheRead;
-  into.cacheWrite += usage.cacheWrite;
-  into.totalTokens += usage.totalTokens;
+  for (const field of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const) {
+    into[field] += usage[field];
+  }
   if (usage.cacheWrite1h !== undefined) into.cacheWrite1h = (into.cacheWrite1h ?? 0) + usage.cacheWrite1h;
   if (usage.reasoning !== undefined) into.reasoning = (into.reasoning ?? 0) + usage.reasoning;
 }
 
-function take(message: SDKAssistantMessage, model: Model<Api>, turn: AssistantMessage): void {
+function pushDiagnostic(turn: AssistantMessage, type: string, details: JsonObject): void {
+  turn.diagnostics = [...(turn.diagnostics ?? []), { type, timestamp: Date.now(), details }];
+}
+
+function recordNativeTool(
+  turn: AssistantMessage,
+  toolCallId: string,
+  started: PendingNativeTool,
+  extra: JsonObject,
+): void {
+  pushDiagnostic(turn, CLAUDE_NATIVE_TOOL, { toolCallId, tool: started.tool, args: started.args, ...extra });
+}
+
+function takeNativeResults({ pending, turn }: TurnReader, message: SDKUserMessage): void {
+  const { content } = message.message;
+  if (!Array.isArray(content)) return;
+  for (const block of content) {
+    if (block.type !== "tool_result") continue;
+    const started = pending.get(block.tool_use_id);
+    if (started === undefined) continue;
+    pending.delete(block.tool_use_id);
+    const raw = isString(block.content)
+      ? block.content
+      : Array.isArray(block.content)
+        ? block.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+        : "";
+    recordNativeTool(turn, block.tool_use_id, started, {
+      isError: block.is_error === true,
+      text: boundText(raw, TRACE_TEXT_BYTES).text,
+      ms: performance.now() - started.at,
+    });
+  }
+}
+
+function flushNative({ pending, turn }: TurnReader): void {
+  for (const [id, started] of pending) {
+    recordNativeTool(turn, id, started, {
+      isError: false,
+      text: UNFINISHED_NATIVE,
+      ms: null,
+      unfinished: true,
+    });
+  }
+  pending.clear();
+}
+
+function take({ model, turn, pending }: TurnReader, message: SDKAssistantMessage): void {
   if (message.message.model === "<synthetic>") return;
   turn.responseModel = message.message.model;
   for (const block of message.message.content) {
@@ -527,6 +635,8 @@ function take(message: SDKAssistantMessage, model: Model<Api>, turn: AssistantMe
         name: block.name.slice(TOOL_PREFIX.length),
         arguments: args,
       });
+    } else if (block.type === "tool_use") {
+      pending.set(block.id, { tool: block.name, args: asRecord(block.input) ?? {}, at: performance.now() });
     }
   }
   const longWrite = message.message.usage.cache_creation?.ephemeral_1h_input_tokens;
@@ -587,110 +697,5 @@ async function resultAtClose(session: Session): Promise<BackendSpend | null> {
     const next = await Promise.race([session.query.next(), aborted]).catch(() => null);
     if (next === null || next.done === true) return null;
     if (next.value.type === "result") return claudeSpend(session.provider, next.value);
-  }
-}
-
-function emptyTurn(model: Model<Api>): AssistantMessage {
-  return {
-    role: "assistant",
-    content: [],
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
-    usage: emptyUsage(),
-    stopReason: "stop",
-    timestamp: Date.now(),
-  };
-}
-
-function emptyUsage(): Usage {
-  return {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  };
-}
-
-const UNIT_MS = new Map([
-  ["ms", 1],
-  ["s", 1000],
-  ["m", 60_000],
-  ["h", 3_600_000],
-  ["d", 86_400_000],
-]);
-
-function delayOf(text: string, now: Date): Date | null {
-  const seconds = /\b(?:resets_in_seconds|retry-after)"?\s*[:=]\s*(\d+)/iu.exec(text)?.[1];
-  if (seconds !== undefined) return new Date(now.getTime() + Number(seconds) * 1000);
-  const phrase = /\btry again in\s+(?:~|about\s+)?((?:\d+(?:\.\d+)?\s*[a-z]+[\s,]*(?:and\s+)?)+)/iu.exec(
-    text,
-  )?.[1];
-  if (phrase === undefined) return null;
-  let ms = 0;
-  for (const [, amount = "", unitWord = ""] of phrase.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]+)/giu)) {
-    const lower = unitWord.toLowerCase();
-    const unit = UNIT_MS.get(
-      lower === "ms" || lower.startsWith("mil") ? "ms" : lower.startsWith("mi") ? "m" : (lower[0] ?? ""),
-    );
-    if (unit === undefined) return null;
-    ms += Number(amount) * unit;
-  }
-  return new Date(now.getTime() + Math.ceil(ms));
-}
-
-export function resetOf(text: string, now: Date): Date | null {
-  if (!/(?:\b|_)limit(?:\b|_)/iu.test(text)) return null;
-  const iso = /\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\b/u.exec(text)?.[1];
-  if (iso !== undefined) {
-    const at = Date.parse(iso);
-    if (Number.isFinite(at)) return new Date(at);
-  }
-  const unix = /(?:limit reached\||\bresets_at"?\s*[:=]\s*)(\d{10})\b/iu.exec(text)?.[1];
-  if (unix !== undefined) return new Date(Number(unix) * 1000);
-  const delayed = delayOf(text, now);
-  if (delayed !== null) return delayed;
-  const clock =
-    /\breset[s]?\b\D{0,24}?(?:\b([a-z]{3})[a-z]*\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:\(([A-Za-z_]+(?:\/[A-Za-z_+-]+)+)\))?/iu.exec(
-      text,
-    );
-  if (clock === null) return null;
-  const [, named, date, h = "", m = "0", half, zone] = clock;
-  const hour = half === undefined ? Number(h) : (Number(h) % 12) + (half.toLowerCase() === "pm" ? 12 : 0);
-  const dated = named === undefined ? undefined : MONTHS.indexOf(named.toLowerCase());
-  if (dated === -1 || hour > 23 || Number(m) > 59) return null;
-  try {
-    const format = new Intl.DateTimeFormat("en-US", {
-      ...keyIfDefined("timeZone", zone),
-      hourCycle: "h23",
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-      hour: "numeric",
-      minute: "numeric",
-    });
-    const wall = (instant: number) => {
-      const parts = format.formatToParts(instant);
-      const part = (type: string) => Number(parts.find((one) => one.type === type)?.value);
-      const [year, month, day] = [part("year"), part("month") - 1, part("day")];
-      const offset =
-        Date.UTC(year, month, day, part("hour"), part("minute")) - Math.floor(instant / 60_000) * 60_000;
-      return { year, month, day, offset };
-    };
-    const { year, month, day, offset } = wall(now.getTime());
-    const wraps = dated !== undefined && month - dated > 6;
-    const local = Date.UTC(
-      wraps ? year + 1 : year,
-      dated ?? month,
-      dated === undefined ? day : Number(date),
-      hour,
-      Number(m),
-    );
-    const at = local - wall(local - offset).offset;
-    return new Date(at > now.getTime() || dated !== undefined ? at : at + 86_400_000);
-  } catch {
-    return null;
   }
 }

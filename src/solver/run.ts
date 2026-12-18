@@ -1,13 +1,19 @@
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { resetOf } from "../agent/backends/claude.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { append, read } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
-import { Cancellation, checkCouldNotRun, nonRetryableProvider, unanswered } from "../kernel/solve.ts";
+import {
+  Cancellation,
+  checkCouldNotRun,
+  isBareProviderLimit,
+  nonRetryableProvider,
+  resetOf,
+  unanswered,
+} from "../kernel/solve.ts";
 import type { Ending } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/clock.ts";
@@ -21,13 +27,22 @@ import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
 import { BEFORE_SUBMIT, type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
 import { codingTools, selectedCodingTools } from "../tools/coding.ts";
+import { tavilySearchTools } from "../tools/web-search.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-import { networkReach, runSandboxed, sandboxBase, solveDirs, usedSeconds } from "../tools/command.ts";
+import {
+  networkReach,
+  runSandboxed,
+  sandboxBase,
+  solveDirs,
+  solverSandbox,
+  usedSeconds,
+} from "../tools/command.ts";
 import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
+import { materializeToolchain } from "../harness/setup.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
-import { beforeSubmitHook, installedDocs, installedPrograms } from "../harness/programs.ts";
+import { beforeSubmitHook, harnessCapabilities } from "../harness/programs.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
 export interface SolveRequest {
@@ -44,8 +59,10 @@ export interface SolveRequest {
   readonly verify: Verifier;
   readonly log: string;
   readonly repoRoot: string;
+  readonly externalWebSearch?: boolean | undefined;
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
+  readonly toolBuild?: { readonly dir: string; readonly outputDigest: string } | undefined;
   readonly comparison?: string;
   readonly kill?: AbortSignal;
 }
@@ -82,6 +99,7 @@ export interface SolveRun {
   readonly silentSeconds: number;
   readonly turnsEnded: boolean;
   readonly moved: boolean;
+  readonly movedReason?: string | undefined;
   readonly homeBytes: number | null;
   readonly network?: NetworkReach;
 }
@@ -105,8 +123,6 @@ export async function waiting(
   }
 }
 
-const BARE_LIMIT =
-  /\b(?:usage limit has been reached|rate[\s_-]+limit(?:ed|[\s_-]+(?:exceeded|reached|error))|too many requests)\b/iu;
 const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
 
 function consecutiveBareWaits(log: string): number {
@@ -136,16 +152,18 @@ function consecutiveBareWaits(log: string): number {
   return count;
 }
 
+type WaitingSeat = Partial<Readonly<Record<"solve" | "referee" | "exam" | "build", string>>>;
+
 export async function waitOut(
   log: string,
   cause: unknown,
   wait?: (ms: number) => Promise<void>,
   now = new Date(),
-  kill?: AbortSignal,
+  { kill, ...owner }: WaitingSeat & { readonly kill?: AbortSignal } = {},
 ): Promise<boolean> {
   const text = errorMessage(cause);
   const reset = resetOf(text, now);
-  const bare = reset === null && BARE_LIMIT.test(text) && !nonRetryableProvider(text);
+  const bare = reset === null && isBareProviderLimit(text);
   const bareAttempt = bare ? consecutiveBareWaits(log) : 0;
   const bareMs = bare ? BARE_LIMIT_WAITS[bareAttempt] : undefined;
   const until = bareMs === undefined ? reset : new Date(now.getTime() + bareMs);
@@ -161,19 +179,25 @@ export async function waitOut(
     until: until.toISOString(),
     ms,
     ...(bareMs === undefined ? {} : { estimated: true }),
+    ...owner,
   });
   await waiting(ms, kill, wait);
   return true;
 }
 
 export async function solve(request: SolveRequest, wait?: (ms: number) => Promise<void>): Promise<Ending> {
+  const searchTools = tavilySearchTools(request.model.provider, request.externalWebSearch);
   for (let attempt = 1, reruns = 0; ; attempt++) {
-    const ending = await attemptSolve(request, `${request.id}-${String(attempt)}`);
+    const attemptId = `${request.id}-${String(attempt)}`;
+    const ending = await attemptSolve(request, attemptId, searchTools);
     const solveSide = ending.outcome === "non-result" && !checkCouldNotRun(ending);
     if (!solveSide) return ending;
     if (
       ending.kind === "provider" &&
-      (await waitOut(request.log, ending.reason, wait, new Date(), request.kill))
+      (await waitOut(request.log, ending.reason, wait, new Date(), {
+        ...keyIfDefined("kill", request.kill),
+        solve: attemptId,
+      }))
     ) {
       if (request.kill?.aborted === true) return ending;
       continue;
@@ -188,7 +212,11 @@ export async function solve(request: SolveRequest, wait?: (ms: number) => Promis
   }
 }
 
-async function attemptSolve(request: SolveRequest, id: string): Promise<Ending> {
+async function attemptSolve(
+  request: SolveRequest,
+  id: string,
+  searchTools: readonly AgentTool[],
+): Promise<Ending> {
   const { log, model } = request;
   const started = performance.now();
   append(log, "solve.started", {
@@ -202,7 +230,7 @@ async function attemptSolve(request: SolveRequest, id: string): Promise<Ending> 
     cores: availableParallelism(),
     ...keyIfDefined("comparison", request.comparison),
   });
-  const run = await executeSolve(request, id);
+  const run = await executeSolve(request, id, searchTools);
   const [ending] = await Promise.all([judge(request, id, run), run.released]);
   append(request.log, "solve.finished", {
     solve: id,
@@ -225,13 +253,49 @@ async function attemptSolve(request: SolveRequest, id: string): Promise<Ending> 
 }
 
 class BrokenHarness extends Error {}
+class BuildDrift extends Error {}
 const brokenHarness = (error: unknown): never => {
   throw new BrokenHarness(errorMessage(error));
 };
+const buildDrift = (error: unknown): never => {
+  throw new BuildDrift(errorMessage(error));
+};
+
+async function openSolverRuntime(
+  request: SolveRequest,
+  harness: Harness,
+  base: CommandSandbox["base"],
+  dirs: CommandSandbox["dirs"],
+  clock: SolveClock,
+) {
+  const built = await materializeToolchain(harness.toolTree, {
+    repoRoot: request.repoRoot,
+    otherTrees: request.otherTrees,
+    packRoots: request.packRoots,
+    signal: request.kill,
+  }).catch(request.toolBuild !== undefined ? buildDrift : brokenHarness);
+  if (
+    request.toolBuild !== undefined &&
+    (built.buildDir !== request.toolBuild.dir || built.outputDigest !== request.toolBuild.outputDigest)
+  ) {
+    buildDrift(new Error("toolchain build output changed after condition registration"));
+  }
+  const commandSandbox = solverSandbox({
+    base,
+    dirs,
+    toolTree: harness.toolTree,
+    toolBuild: built.buildDir,
+    limits: request.limits,
+    clock,
+  });
+  const capabilities = harnessCapabilities(request.harness, harness, built.buildDir);
+  return { built, commandSandbox, capabilities };
+}
 
 async function executeSolve(
   request: SolveRequest,
   id: string,
+  searchTools: readonly AgentTool[],
 ): Promise<SolveRun & { readonly spent: AgentRun["spent"]; readonly released: Promise<void> }> {
   const { limits } = request;
   const dirs = solveDirs(id);
@@ -246,6 +310,7 @@ async function executeSolve(
   let released: Promise<void> = Promise.resolve();
   let crash: string | null = null;
   let broken: string | null = null;
+  let buildMoved: string | null = null;
   let digest: string | null = null;
   let network: NetworkReach | undefined;
   let prompts = 0;
@@ -257,26 +322,29 @@ async function executeSolve(
       "a solve",
     );
     const seeded = seedHome(dirs.home, request.task, request.resources, request.contract.answerFormat);
+    const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
     const harness = await openHarness(request.harness).catch(brokenHarness);
     digest = harness.digest;
-    const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
-    const commandSandbox: CommandSandbox = { base, dirs, toolTree: harness.toolTree, limits, clock };
+    const { built, commandSandbox, capabilities } = await openSolverRuntime(
+      request,
+      harness,
+      base,
+      dirs,
+      clock,
+    );
     const defined = await Promise.resolve()
-      .then(() => solverTools(request, harness, commandSandbox, desk))
+      .then(() => solverTools(request, harness, commandSandbox, desk, searchTools))
       .catch(brokenHarness);
     network = await networkReach(commandSandbox, {
       ...keyIfDefined("comparison", request.comparison),
     });
-    const docs = installedDocs(harness.toolTree);
     const prompt = systemPrompt({
       home: dirs.home,
       guide: harness.guide,
       wallSeconds: limits.wallSeconds,
       limits,
       ...seeded,
-      programs: installedPrograms(harness.toolTree),
-      docs,
-      ...keyIfDefined("docsDir", harness.toolTree === null ? undefined : join(harness.toolTree, "docs")),
+      capabilities,
       workspace: isWorkspaceContract(request.contract),
       network,
     });
@@ -298,7 +366,9 @@ async function executeSolve(
       opening: firstTurn(request.task, request.resources, isWorkspaceContract(request.contract)),
       tools,
       env,
-      toolTree: harness.toolTree,
+      toolTree: commandSandbox.dirs.overlay ?? commandSandbox.toolTree,
+      toolCliStaging: capabilities.toolCli === true ? dirs.staged : undefined,
+      toolBuild: built.buildDir,
       trace: { log: request.log, of: "solve" },
       turns,
       most: limits.modelTurns,
@@ -317,7 +387,8 @@ async function executeSolve(
     crash = run.thrown;
     spentOn = run.spent;
   } catch (error) {
-    if (error instanceof BrokenHarness) broken = error.message;
+    if (error instanceof BuildDrift) buildMoved = error.message;
+    else if (error instanceof BrokenHarness) broken = error.message;
     else crash = errorMessage(error);
   } finally {
     deadline?.stop();
@@ -338,7 +409,8 @@ async function executeSolve(
     wallEnded: deadline?.signal.aborted ?? false,
     silentSeconds: deadline?.silentSeconds ?? 0,
     turnsEnded: limits.modelTurns !== undefined && turns.length >= limits.modelTurns,
-    moved: treeStamp(request.harness) !== before,
+    moved: treeStamp(request.harness) !== before || buildMoved !== null,
+    ...keyIfDefined("movedReason", buildMoved ?? undefined),
     homeBytes,
     ...keyIfDefined("network", network),
     released,
@@ -410,11 +482,12 @@ export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): Agen
   };
 }
 
-function beforeSubmitRunner(
-  hookPath: string | null,
+export function beforeSubmitRunner(
+  installed: boolean,
   sandbox: CommandSandbox,
 ): ((context: Context) => Promise<string | null>) | undefined {
-  if (hookPath === null) return undefined;
+  if (!installed || sandbox.toolTree === null) return undefined;
+  const hookPath = join(sandbox.toolTree, "hooks/before_submit");
   return async (context) => {
     let out = "";
     try {
@@ -442,15 +515,17 @@ function solverTools(
   harness: Harness,
   sandbox: CommandSandbox,
   desk: Desk,
+  searchTools: readonly AgentTool[],
 ): AgentTool[] {
-  const hook = beforeSubmitRunner(beforeSubmitHook(harness.toolTree), sandbox);
+  const hook = beforeSubmitRunner(beforeSubmitHook(harness.toolTree) !== null, sandbox);
   const digests = seededDigests(
     request.task.publicInput,
     request.resources,
     isWorkspaceContract(request.contract),
   );
   return [
-    ...codingTools(sandbox, selectedCodingTools(harness.presets)),
+    ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),
+    ...searchTools,
     submitTool(desk, request.contract, digests, hook),
   ];
 }
@@ -470,7 +545,7 @@ export async function judge(request: SolveRequest, id: string, run: SolveRun): P
     return {
       outcome: "non-result",
       kind: "moved-files",
-      reason: `${request.harness} changed during the solve`,
+      reason: run.movedReason ?? `${request.harness} changed during the solve`,
     };
   }
   if (run.submitted !== undefined) {

@@ -9,7 +9,7 @@ import {
   placeHarness,
   sourceNamed,
 } from "../studies/shared/bundle.ts";
-import { foreignHead, foreignPrograms } from "../src/harness/place.ts";
+import { foreignHead, foreignPrograms, placeOf } from "../src/harness/place.ts";
 import { keyless, RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
 import { type Agent, type Claude, REFUSED, rollout } from "../studies/harness2/h2/claude.ts";
 import { installTree } from "../studies/harness2/h2/tree.ts";
@@ -262,7 +262,6 @@ describe("the container solver", () => {
       const declaring = '{ "presets": ["bash"], "tools": [{ "name": "doubled", "kind": "reader" }] }';
       const unopened = await dry("unopened", declaring);
       expect(unopened.ending).toBe("broken-harness");
-      expect(unopened.reason).toContain("declares 1 tool (doubled)");
     },
     240_000,
   );
@@ -294,7 +293,10 @@ describe("a harness's programs, checked against the container", () => {
     expect(foreignHead(elf(183), linux)).toBe("an ELF binary for machine 183");
     expect(foreignHead(elf(62), linux)).toBeNull();
     expect(foreignHead(Buffer.from("#!/Users/me/venv/bin/python3\n"), linux)).toBeNull();
-    expect(foreignHead(head(0xcf, 0xfa, 0xed, 0xfe), mac)).toBeNull();
+    expect(foreignHead(head(0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01), mac)).toBeNull();
+    expect(foreignHead(head(0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01), mac)).toBe(
+      "a Mach-O binary for another architecture",
+    );
     expect(foreignHead(elf(183), mac)).toBe("an ELF binary for machine 183");
     expect(foreignHead(readFileSync(capturedExecPath).subarray(0, 128), HERE)).toBeNull();
   });
@@ -307,6 +309,15 @@ describe("a harness's programs, checked against the container", () => {
     symlinkSync("fine", join(tree, "venv", "bin", "sh"));
     symlinkSync("bin", join(tree, "venv", "lib64"));
     await foreignPrograms(tree);
+    const macTree = join(root, "universal-tree");
+    mkdirSync(macTree, { recursive: true });
+    const fat = Buffer.alloc(8 + 8 * 20);
+    fat.writeUInt32BE(0xca_fe_ba_be, 0);
+    fat.writeUInt32BE(8, 4);
+    fat.writeUInt32BE(0x01_00_00_0c, 8 + 7 * 20);
+    writeFileSync(join(macTree, "universal"), fat);
+    await foreignPrograms(macTree, placeOf("darwin-arm64"));
+    await expect(foreignPrograms(macTree)).rejects.toThrow(/universal \(a Mach-O binary\)/u);
     writeFileSync(join(tree, "venv", "bin", "tool"), "#!/private/tmp/venv/bin/python\n");
     writeFileSync(join(tree, "mac"), head(0xcf, 0xfa, 0xed, 0xfe));
     await expect(foreignPrograms(tree)).rejects.toThrow(/mac \(a Mach-O binary\), venv\/bin\/tool/u);

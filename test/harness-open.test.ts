@@ -36,30 +36,60 @@ function written(name: string, harness: Parameters<typeof writeHarness>[1] = PLA
 }
 
 describe("opening a harness", () => {
-  it("opens with its guide and pi's tools as selected, and refuses a spec that declares a tool or lacks a list", async () => {
+  it("opens with its guide and pi's tools as selected, and requires both lists", async () => {
     const opened = await openHarness(
       written("plain", { ...PLAIN, spec: { presets: ["read", "bash"], tools: [] } }),
     );
     expect(opened).toMatchObject({ presets: ["read", "bash"], guide: GUIDE, toolTree: null });
     expect((await openHarness(written("unguided", { spec: PLAIN.spec }))).guide).toBeNull();
-    const declares = written("declares", {
-      ...PLAIN,
-      spec: {
-        presets: ["bash"],
-        tools: [
-          { name: "count_hours", kind: "advisor", description: "Counts." },
-          { name: "record_answer", kind: "artifact-writer", description: "Records the answer." },
-        ],
-      },
-    });
-    await expect(openHarness(declares)).rejects.toThrow(
-      "agent/tools-spec.json declares 2 tools (count_hours, record_answer): a harness gives its solver programs under .toolchain/bin and a guide, and its tools list stays empty",
-    );
     const listless = written("listless");
     writeFileSync(join(listless, "agent", "tools-spec.json"), '{ "presets": ["bash"] }');
     await expect(openHarness(listless)).rejects.toThrow(
       "agent/tools-spec.json needs presets and tools lists",
     );
+  });
+
+  it("requires distinct tools with typed parameters and executable programs inside the tree", async () => {
+    const tool = { name: "count_hours", description: "Count hours.", parameters: { rota: "string" } };
+    const dir = written("declared", {
+      ...PLAIN,
+      programs: { count_hours: "#!/bin/sh\nexit 0\n", "ana-tool": "#!/bin/sh\nexit 0\n" },
+    });
+    for (const tools of [
+      [tool, tool],
+      [{ ...tool, description: " " }],
+      [{ ...tool, parameters: { rota: "unknown" } }],
+      [{ ...tool, parameters: { rota: { type: "string", description: "" } } }],
+      [{ ...tool, parameters: { rota: { type: "string", description: "Path", optional: "true" } } }],
+      [{ ...tool, parameters: { "bad field": "number" } }],
+      ...["ana-tool", "bash", "web_search", "submit", "missing", "../outside", "x$HOME"].map((name) => [
+        { ...tool, name },
+      ]),
+    ]) {
+      writeHarness(dir, { spec: { presets: [], tools } });
+      await expect(openHarness(dir)).rejects.toThrow("agent/tools-spec.json");
+    }
+    writeHarness(dir, { spec: { presets: [], tools: [tool] } });
+    const original = await openHarness(dir);
+    writeHarness(dir, { spec: { presets: [], tools: [{ ...tool, description: "Check hours." }] } });
+    expect((await openHarness(dir)).digest).not.toBe(original.digest);
+    for (const parameters of [
+      { start_date: "integer", startDate: "string" },
+      { startDate: "string", start_date: "integer" },
+    ]) {
+      writeHarness(dir, { spec: { presets: ["bash"], tools: [{ ...tool, parameters }] } });
+      expect((await openHarness(dir)).tools[0]?.parameters).toMatchObject({
+        required: ["startDate", "start_date"],
+      });
+    }
+    const bin = join(dir, ".toolchain/bin/count_hours");
+    for (const mode of [0o644, 0o641]) {
+      chmodSync(bin, mode);
+      await expect(openHarness(dir)).rejects.toThrow("executable");
+    }
+    rmSync(bin);
+    symlinkSync("/bin/sh", bin);
+    await expect(openHarness(dir)).rejects.toThrow("executable");
   });
 
   it("names a harness without a tool as the opener that bundled its tool module named it", async () => {
@@ -81,6 +111,10 @@ describe("opening a harness", () => {
     rmSync(join(guide, "agent", "BUILT_AGENTS.md"));
     symlinkSync(secret, join(guide, "agent", "BUILT_AGENTS.md"));
     await expect(openHarness(guide)).rejects.toThrow("agent/BUILT_AGENTS.md links outside the harness");
+    const internal = written("internal");
+    rmSync(join(internal, "agent", "tools-spec.json"));
+    symlinkSync("BUILT_AGENTS.md", join(internal, "agent", "tools-spec.json"));
+    await expect(openHarness(internal)).rejects.toThrow("regular file");
     const spec = written("linked-spec");
     rmSync(join(spec, "agent", "tools-spec.json"));
     symlinkSync(secret, join(spec, "agent", "tools-spec.json"));
@@ -88,11 +122,18 @@ describe("opening a harness", () => {
   });
 
   it("changes its digest with any file or mode in the tool tree, whatever its times say", async () => {
-    const dir = written("tree");
+    const dir = join(scratchRoot, "tree");
+    mkdirSync(dir);
+    await expect(openHarness(dir)).rejects.toThrow();
     const bin = join(dir, ".toolchain", "bin");
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "tool"), "#!/bin/sh\necho one\n");
     symlinkSync("..", join(bin, "loop"));
+    const treeOnly = await openHarness(dir);
+    expect(treeOnly).toMatchObject({ guide: null, toolTree: join(dir, ".toolchain") });
+    mkdirSync(join(dir, "agent"));
+    expect(await openHarness(dir)).toEqual(treeOnly);
+    writeHarness(dir, PLAIN);
     const digests = [(await openHarness(dir)).digest];
     writeFileSync(join(bin, "tool"), "#!/bin/sh\necho two\n");
     digests.push((await openHarness(dir)).digest);

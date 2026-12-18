@@ -1,4 +1,13 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "#src/meta/filesystem.ts";
+import { isLoginVariable } from "#src/agent/backends/antigravity-auth.ts";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+} from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber } from "#src/meta/json-shape.ts";
@@ -63,6 +72,8 @@ const SWAPS: Readonly<Record<string, string>> = {
   "??": "&&",
 };
 const SCRUB_ENV = new Set([
+  "ANA_LOCAL",
+  "ANA_ANTIGRAVITY_CLI",
   "ANA_HOSTS",
   "EVAL_RUNNER",
   "ANA_RUN_HOSTS",
@@ -72,15 +83,25 @@ const SCRUB_ENV = new Set([
   "REPL_ID",
   "GITHUB_ACTIONS",
 ]);
+const PROVIDER_CLIS = ["agy", "claude", "codex"];
 
-export const cleanLocalTestEnv = (runTmp: string): Record<string, string> => ({
-  ...Object.fromEntries(
-    Object.entries(Bun.env).flatMap(([k, v]) => (v !== undefined && !SCRUB_ENV.has(k) ? [[k, v]] : [])),
-  ),
-  TMPDIR: runTmp,
-  ANA_RUNNER_ACTIVE: "1",
-  ANA_CHECK_HOST: "here",
-});
+export function cleanLocalTestEnv(runTmp: string): Record<string, string> {
+  const bin = join(runTmp, "bin");
+  mkdirSync(bin);
+  for (const cli of PROVIDER_CLIS) symlinkSync("/usr/bin/false", join(bin, cli));
+  return {
+    ...Object.fromEntries(
+      Object.entries(Bun.env).flatMap(([k, v]) =>
+        v !== undefined && !SCRUB_ENV.has(k) && !isLoginVariable(k) ? [[k, v]] : [],
+      ),
+    ),
+    TMPDIR: runTmp,
+    CODEX_HOME: runTmp,
+    PATH: `${bin}:${Bun.env.PATH ?? ""}`,
+    ANA_RUNNER_ACTIVE: "1",
+    ANA_CHECK_HOST: "here",
+  };
+}
 
 export const normRel = (root: string, file: string, realRoot = realpathSync(root)): string => {
   const abs = resolve(realRoot, file);

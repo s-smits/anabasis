@@ -1,13 +1,21 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { callPrograms } from "../kernel/call-programs.ts";
+import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
-import { type LogEvent, read } from "../kernel/log.ts";
+import { settingId } from "../kernel/condition.ts";
+import { eventsOf, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
 import { effectiveRulings, ended, isExcludedRejection, passed, practiceRan } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { traceOf } from "../kernel/trace.ts";
+import { type Call, traced } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
-import { CORRECTNESS_MODEL_DIR, TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
+import {
+  CORRECTNESS_MODEL_DIR,
+  TOOL_HOST_DIR,
+  TOOL_TREE_DIR,
+  TOOL_TREE_ENV,
+  TOOL_TREE_SETUP,
+  TOOLS_SPEC_FILE,
+} from "../meta/bundle-layout.ts";
 import {
   cpSync,
   existsSync,
@@ -22,22 +30,26 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "../meta/filesystem.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
+import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { asRecord, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
+import { pooled } from "../meta/pool.ts";
 import { asError, errorMessage } from "../meta/runtime-values.ts";
-import { countBy } from "../meta/tally.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
-import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../harness/files.ts";
+import { shellQuote, toolCliDir, toolTreeEnv } from "../sandbox/isolation.ts";
+import { formatKeys, isLibraryPath, readHarnessFiles, scanTaskLeaks, toolSpec } from "../harness/files.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
+import { materializeToolchain, setupFault, solverToolsIdentity, toolTreeSetup } from "../harness/setup.ts";
 import { beforeSubmitHook, formatBytes, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { BEFORE_SUBMIT, text, tool } from "../tools/answer.ts";
-import { selectedCodingTools } from "../tools/coding.ts";
+import { CODING_TOOLS, installToolCli, selectedCodingTools } from "../tools/coding.ts";
 import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
 import { short } from "../campaign/move.ts";
 import { namesOf } from "../campaign/names.ts";
@@ -48,7 +60,12 @@ export interface HarnessSnapshot {
 }
 
 export interface Freezing {
-  readonly request: { readonly states: string };
+  readonly request: {
+    readonly states: string;
+    readonly repoRoot?: string | undefined;
+    readonly otherTrees?: readonly string[] | undefined;
+    readonly packRoots?: readonly string[] | undefined;
+  };
   readonly home: string;
   tree: { readonly stamp: string; readonly dir: string } | null;
   opened: HarnessSnapshot | null;
@@ -122,6 +139,10 @@ export function writeProgramsControl(into: string, state: string, digest: string
     throw new Error(`${digest} installed no program, so the control for its programs is the starter itself`);
   }
   writeStarter(into);
+  const tools = asRecord(toolSpec(state))?.tools;
+  if (Array.isArray(tools) && tools.length > 0) {
+    writeFileSync(join(into, TOOLS_SPEC_FILE), capturedJsonStringify({ presets: CODING_TOOLS, tools }));
+  }
   cpSync(tree, join(into, TOOL_TREE_DIR), { recursive: true, verbatimSymlinks: true });
 }
 
@@ -133,7 +154,9 @@ export function refuseNamingHome(dir: string, home: string, under: string): void
     if (stat.isSymbolicLink()) return forms.some((form) => readlinkSync(full).includes(form));
     if (!stat.isFile()) return false;
     const checked =
-      path === TOOL_TREE_ENV || ((stat.mode & 0o111) !== 0 && readHeadSync(full, 2).toString() === "#!");
+      path === TOOL_TREE_ENV ||
+      path === TOOL_TREE_SETUP ||
+      ((stat.mode & 0o111) !== 0 && readHeadSync(full, 2).toString() === "#!");
     if (!checked) return false;
     const bytes = readFileSync(full);
     return forms.some((form) => bytes.includes(form));
@@ -179,6 +202,8 @@ function keptTree(bench: Freezing): string | null {
       const syntax = bashSyntaxFault(envFile);
       if (syntax !== null) throw new Error(`${join(HOME_TOOL_TREE, TOOL_TREE_ENV)}: ${syntax}`);
     }
+    const setupIssue = setupFault(dir);
+    if (setupIssue !== null) throw new Error(`${HOME_TOOL_TREE}/${setupIssue}`);
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
@@ -223,27 +248,69 @@ async function frozen<T>(bench: Freezing, use: (kept: HarnessSnapshot) => T | Pr
   }
 }
 
-function campaignTies(dir: string, files = readHarnessFiles(dir, [], [])): string[] {
+function campaignTies(dir: string, files: ReturnType<typeof readHarnessFiles>): string[] {
   const guideRefs = files.keptHostRefNames;
   return [
     ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
-    ...files.campaignRefFiles.map((file) => `.toolchain/${file}`),
+    ...files.campaignRefFiles.map((file) => (file === "tools" ? TOOLS_SPEC_FILE : `.toolchain/${file}`)),
     ...(guideRefs.length > 0 ? [`the guide (${guideRefs.join(", ")})`] : []),
   ];
 }
 
-function refuseCampaignFiles(dir: string): void {
-  const coupled = campaignTies(dir);
+function refuseNonPortable(dir: string): void {
+  const files = readHarnessFiles(dir, [], []);
+  const coupled = campaignTies(dir, files);
   if (coupled.length > 0) {
     throw new Error(
       `harness/ ties ${coupled.join(", ")} to this campaign, which exported harnesses cannot follow: they meet workspaces without this campaign's task and answer files, so each program takes the files it reads as arguments and the guide names none of them`,
     );
   }
+  if (files.unvendoredFetchers.length > 0) {
+    const named = files.unvendoredFetchers.map((file) => `.toolchain/${file}`).join(", ");
+    throw new Error(
+      `harness/ runs unvendored package fetchers at solve time (${named}): vendor packages into .toolchain/ (for example via a relocatable .venv) instead of invoking uv run --with, uvx, or online pip install inside tool scripts`,
+    );
+  }
 }
 
-export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
-  return await frozen(bench, ({ dir, harness }) => {
-    refuseCampaignFiles(dir);
+export async function resolveSolverTools(
+  harness: { readonly dir: string; readonly digest: string },
+  options: {
+    readonly repoRoot: string;
+    readonly otherTrees?: readonly string[];
+    readonly signal?: AbortSignal;
+  },
+): Promise<{
+  readonly solverTools: string;
+  readonly toolBuild: { readonly dir: string; readonly outputDigest: string } | undefined;
+}> {
+  const toolTree = join(harness.dir, TOOL_TREE_DIR);
+  if (toolTreeSetup(toolTree) === null) return { solverTools: harness.digest, toolBuild: undefined };
+  const built = await materializeToolchain(toolTree, options);
+  return {
+    solverTools: solverToolsIdentity(harness.digest, built),
+    toolBuild:
+      built.buildDir !== null && built.outputDigest !== null
+        ? { dir: built.buildDir, outputDigest: built.outputDigest }
+        : undefined,
+  };
+}
+
+export async function snapshot(bench: Freezing, signal?: AbortSignal): Promise<HarnessSnapshot> {
+  return await frozen(bench, async ({ dir, harness }) => {
+    refuseNonPortable(dir);
+    if (
+      harness.toolTree !== null &&
+      toolTreeSetup(harness.toolTree) !== null &&
+      bench.request.repoRoot !== undefined
+    ) {
+      await materializeToolchain(harness.toolTree, {
+        repoRoot: bench.request.repoRoot,
+        otherTrees: bench.request.otherTrees,
+        packRoots: bench.request.packRoots,
+        ...keyIfDefined("signal", signal),
+      });
+    }
     const kept = join(dirname(dir), harness.digest);
     try {
       renameSync(dir, kept);
@@ -260,13 +327,13 @@ export async function snapshot(bench: Freezing): Promise<HarnessSnapshot> {
 
 export async function harnessNow(bench: Freezing): Promise<string | Error> {
   return await frozen(bench, ({ dir, harness }) => {
-    refuseCampaignFiles(dir);
+    refuseNonPortable(dir);
     return harness.digest;
   }).catch(asError);
 }
 
 interface Checkable extends Freezing {
-  readonly request: { readonly states: string; readonly log: string; readonly contract: Contract };
+  readonly request: Freezing["request"] & { readonly log: string; readonly contract: Contract };
   readonly reference: HarnessSnapshot;
   readonly tasks: readonly { readonly task: PublicTask }[];
   readonly faulty?: ReadonlySet<string>;
@@ -274,68 +341,125 @@ interface Checkable extends Freezing {
 
 type PracticeRecord = { readonly solves: string[]; passed: number };
 
+function referenceAtStart(events: readonly LogEvent[]) {
+  const changes = eventsOf(events, ["build.started", "harness.promoted", "harness.reverted"]).filter(
+    ({ event }, i) => i === 0 || isReferenceChange(event.kind) || isString(event.data.reference),
+  );
+  return (started: number) => {
+    const at = changes.findLast(({ index }) => index < started)?.event.data;
+    return at?.harness ?? at?.reference ?? at?.parent;
+  };
+}
+
 export function practiceRecords(
   events: readonly LogEvent[],
-  focus?: { readonly digest: string; readonly referenceDigest: string | null },
-): {
-  readonly records: Map<string, Map<string, PracticeRecord>>;
-  readonly excluded: number;
-} {
+  digest?: string | null,
+  referenceDigest?: string | null,
+  setting?: string | null,
+) {
   const stands = effectiveRulings(events);
   const records = new Map<string, Map<string, PracticeRecord>>();
+  const referenceAt = referenceAtStart(events);
+  const former = new Set(
+    eventsOf(events, "harness.reverted")
+      .map(({ event }) => event.data.from)
+      .filter(isString),
+  );
+  const candidates = new Map<string, Map<string, PracticeRecord>>();
+  const selected = new Map<string, string>();
+  const history = new Map<string, Map<string, PracticeRecord>>();
+  const states = taskStates(events);
+  const finished = ended(practiceRan(events)).filter(
+    ({ under }) => !states.has(under.task) || states.get(under.task) === "released",
+  );
+  const current = finished.findLast(
+    ({ under }) => under.harness === digest || under.harness === referenceDigest,
+  );
+  const activeUnder = digest === undefined ? undefined : (current ?? finished.at(-1))?.under;
+  const activeSetting = setting ?? (activeUnder === undefined ? null : settingId(activeUnder));
   let excluded = 0;
-  for (const solve of ended(practiceRan(events))) {
+  for (const solve of finished) {
     const { harness, task } = solve.under;
-    if (focus !== undefined && harness !== focus.digest && harness !== focus.referenceDigest) continue;
+    if (activeSetting !== null && settingId(solve.under) !== activeSetting) continue;
     if (solve.ending?.outcome === "non-result") continue;
     const pass = passed(solve);
     if (isExcludedRejection(events, solve, stands) || pass === null) {
-      if (harness === focus?.digest) excluded += 1;
+      if (harness === digest) excluded += 1;
       continue;
     }
-    const forTask = records.get(task) ?? new Map<string, PracticeRecord>();
-    records.set(task, forTask);
-    const held = forTask.get(harness) ?? { solves: [], passed: 0 };
-    held.solves.push(solve.id);
-    if (pass) held.passed += 1;
-    forTask.set(harness, held);
+    const at = referenceAt(solve.started);
+    const add = (index: typeof records) => {
+      const byDigest = index.get(task) ?? new Map<string, PracticeRecord>();
+      const held = byDigest.get(harness) ?? { solves: [], passed: 0 };
+      held.solves.push(solve.id);
+      if (pass) held.passed += 1;
+      byDigest.set(harness, held);
+      index.set(task, byDigest);
+    };
+    add(records);
+    if (harness === referenceDigest) continue;
+    if (at === harness && former.has(harness)) add(history);
+    if (isString(at) && at !== harness) {
+      add(candidates);
+      if (selected.get(task) !== digest || !selected.has(task)) selected.set(task, harness);
+    }
   }
-  return { records, excluded };
+  const candidateFor = (task: string, previous: boolean) => {
+    const key = previous ? selected.get(task) : digest;
+    if (!isString(key)) return null;
+    const record = candidates.get(task)?.get(key);
+    return record === undefined ? null : { digest: key, ...record };
+  };
+  return { records, excluded, finished, candidateFor, history, former, digest, referenceDigest };
+}
+
+function solveCalls(events: readonly LogEvent[], solves: Iterable<string>) {
+  const wanted = new Set(solves);
+  if (wanted.size === 0) return new Map<string, Call[]>();
+  return Map.groupBy(
+    eventsOf(events, "solve.call").flatMap(({ index, event }) => {
+      if (!isString(event.data.solve) || !wanted.has(event.data.solve)) return [];
+      const call = traced(event, index);
+      return call?.part === "call" ? [call] : [];
+    }),
+    (call) => call.id,
+  );
 }
 
 function programUsageLine(
-  events: readonly LogEvent[],
+  callsBySolve: ReadonlyMap<string, readonly Call[]>,
   solves: readonly string[],
   programs: readonly string[],
-): string[] {
-  if (programs.length === 0) return [];
-  if (solves.length === 0) return ["Practice use: no practice on this version."];
-  const runs = solves.map((id) => {
-    const { calls } = traceOf(events, "solve", id);
-    return {
-      called: new Set(calls.flatMap((call) => callPrograms(call).programs)),
-      failed: countBy(
-        calls.flatMap((call) => (call.isError ? [...new Set(callPrograms(call).programs)] : [])),
-        (prog) => prog,
-      ),
-    };
-  });
-  const total = runs.length;
-  const tallies = programs.map((name) => ({
-    name,
-    used: runs.filter(({ called }) => called.has(name)).length,
-    failed: runs.reduce((sum, { failed }) => sum + (failed[name] ?? 0), 0),
-  }));
-  const format = (group: readonly (typeof tallies)[number][]) =>
-    group
-      .map(
-        ({ name, used, failed }) =>
-          `${name} ${String(used)}/${String(total)}${failed === 0 ? "" : ` (${plural(failed, "failed call")})`}`,
-      )
-      .join(", ") || "none";
-  const used = tallies.filter((each) => each.used > 0);
-  const unobserved = tallies.filter((each) => each.used === 0);
-  return [`Practice use: ${format(used)}. No direct call observed: ${format(unobserved)}.`];
+  label = "Practice use",
+): string | null {
+  if (programs.length === 0) return null;
+  if (solves.length === 0)
+    return label === "Practice use" ? "Practice use: no practice on this version." : null;
+  const used: string[] = [];
+  const help: string[] = [];
+  const unseen: string[] = [];
+  const runs = solves.map((id) => summarizeSolvePrograms(callsBySolve.get(id) ?? [], programs));
+  for (const [name, rows] of Map.groupBy(runs.flat(), (row) => row.name)) {
+    const direct = rows.filter((row) => row.substantiveCalls > 0).length;
+    const helped = rows.filter((row) => row.helpCalls > 0).length;
+    const failed = rows.reduce((sum, row) => sum + row.failedCalls, 0);
+    const ambiguous = rows.reduce((sum, row) => sum + row.ambiguousFailedCalls, 0);
+    const notes = [
+      failed > 0 && plural(failed, "failed call"),
+      ambiguous > 0 && plural(ambiguous, "multi-cmd failed call"),
+    ].filter(Boolean);
+    const target = direct > 0 ? used : helped > 0 ? help : unseen;
+    target.push(
+      `${name} ${String(direct || helped)}/${String(solves.length)}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`,
+    );
+  }
+  return [
+    `${label}: ${used.join(", ") || "none"}.`,
+    help.length > 0 && `Help-only: ${help.join(", ")}.`,
+    unseen.length > 0 && `No direct call observed: ${unseen.join(", ")}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function namedTaskIds(
@@ -360,11 +484,15 @@ function formatForeign(tree: string | null): string[] {
   ];
 }
 
-function hookLine(events: readonly LogEvent[], solves: readonly string[], hook: string | null): string[] {
+function hookLine(
+  calls: ReadonlyMap<string, readonly Call[]>,
+  solves: readonly string[],
+  hook: string | null,
+): string[] {
   if (hook === null) return [];
   if (solves.length === 0) return ["Hooks: before_submit (no practice on this version)."];
   const nudged = solves.filter((id) =>
-    traceOf(events, "solve", id).calls.some(
+    (calls.get(id) ?? []).some(
       (call) => call.tool === "submit" && call.text.startsWith(BEFORE_SUBMIT.nudgePrefix),
     ),
   ).length;
@@ -400,78 +528,85 @@ function practiceLeakNotes(
 
 function checkSummary(
   bench: Checkable,
-  harness: Harness,
-  dir: string,
-  runtime: { readonly env: string | null; readonly bins: readonly string[] },
+  checked: {
+    readonly harness: Harness;
+    readonly dir: string;
+    readonly toolBuild?: string | null;
+    readonly env: string | null;
+    readonly bins: readonly string[];
+  },
 ): string {
-  const programs = installedPrograms(harness.toolTree);
+  const { harness, dir, env, bins } = checked;
+  const programs = installedPrograms(harness.toolTree, checked.toolBuild ?? null);
   const hook = beforeSubmitHook(harness.toolTree);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
-  const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], []);
+  const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
+  const info = readHarnessFiles(dir, [...new Set(formatKeys(bench.request.contract.answerFormat))], ruleIds);
+  const libraries = info.written
+    .filter(({ path }) => isLibraryPath(path))
+    .map(({ path }) => path)
+    .toSorted();
+  const envScript = toolTreeEnv(harness.toolTree) !== undefined;
   const ties = campaignTies(dir, info);
+  const guideCoupling = [
+    info.keptRuleIdNames.length > 0 && `rule ids (${info.keptRuleIdNames.join(", ")})`,
+    info.keptFormatKeyNames.length > 0 && `answer keys (${info.keptFormatKeyNames.join(", ")})`,
+  ].filter(isString);
   const faults = [
-    ...(info.hostShebangs > 0 ? [plural(info.hostShebangs, "host-specific shebang")] : []),
-    ...(info.plainBins > 0 ? [`${plural(info.plainBins, "non-executable file")} in bin/ or hooks/`] : []),
-    ...(info.brokenLinks > 0 ? [plural(info.brokenLinks, "broken link")] : []),
-  ];
+    info.hostShebangs > 0 && plural(info.hostShebangs, "host-specific shebang"),
+    info.plainBins > 0 && `${plural(info.plainBins, "non-executable file")} in bin/ or hooks/`,
+    info.brokenLinks > 0 && plural(info.brokenLinks, "broken link"),
+  ].filter(isString);
   const mentions = namedTaskIds(info.written, bench.tasks);
   const leaks = practiceLeakNotes(info.written, bench.tasks);
   const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
-  const practice = practiceRecords(events, {
-    digest: harness.digest,
-    referenceDigest: bench.reference.harness.digest,
-  });
-  const exactSummary = exactPracticeSummary(
-    events,
-    harness.digest,
-    bench.reference.harness.digest,
-    bench.faulty,
-    practice,
-  );
+  const ref = bench.reference.harness.digest;
+  const practice = practiceRecords(events, harness.digest, ref);
+  const exactSummary = exactPracticeSummary(events, harness.digest, ref, bench.faulty, practice);
   const exactSolves = [...practice.records.values()].flatMap(
     (byHarness) => byHarness.get(harness.digest)?.solves ?? [],
   );
+  const calls = solveCalls(events, exactSolves);
   return [
     "The harness opens.",
+    harness.tools.length > 0 &&
+      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Test them with ana-tool <name> --help.`,
     `Programs: ${programs.join(", ") || "none"}.`,
-    ...hookLine(events, exactSolves, hook),
-    ...(docs.length === 0 ? [] : [`Docs: ${docs.join(", ")}.`]),
-    ...programUsageLine(events, exactSolves, programs),
+    (libraries.length > 0 || envScript) &&
+      `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,
+    ...hookLine(calls, exactSolves, hook),
+    docs.length > 0 && `Docs: ${docs.join(", ")}.`,
+    programUsageLine(calls, exactSolves, programs),
     harness.guide === null
       ? "Guide: none."
       : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(Buffer.byteLength(harness.guide, "utf8"))})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
-    ...(runtime.env === null ? [] : [runtime.env]),
-    ...(runtime.bins.length === 0 ? [] : [`Startup check (clean PYTHONPATH): ${runtime.bins.join("; ")}.`]),
+    env,
+    bins.length > 0 && `Startup check (clean PYTHONPATH): ${bins.join("; ")}.`,
     ...formatForeign(harness.toolTree),
-    ...(faults.length > 0 ? [`Tree faults: ${faults.join(", ")}.`] : []),
-    ...(info.unvendoredFetchers.length > 0
-      ? [
-          `Unvendored package fetchers (${info.unvendoredFetchers.join(", ")}): vendor packages into .toolchain/ instead of running uv run --with or pip install at solve time.`,
-        ]
-      : []),
-    ...(info.coupledBins.length > 0
-      ? [
-          `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
-        ]
-      : []),
-    ...(ties.length > 0
-      ? [`Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`]
-      : []),
-    ...(mentions.length > 0 ? [`Names a practice task id: ${mentions.join("; ")}.`] : []),
+    faults.length > 0 && `Tree faults: ${faults.join(", ")}.`,
+    info.unvendoredFetchers.length > 0 &&
+      `Practice and comparisons refuse unvendored package fetchers (${info.unvendoredFetchers.join(", ")}): vendor packages into .toolchain/ instead of running uv run --with, uvx, or online pip install at solve time.`,
+    guideCoupling.length > 0 &&
+      `Advisory (non-blocking): guide names campaign ${guideCoupling.join(" and ")}; keep BUILT_AGENTS.md portable to unseen domain tasks.`,
+    info.coupledBins.length > 0 &&
+      `Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (${info.coupledBins.join(", ")}): exported harnesses run without this exam's schema.`,
+    ties.length > 0 && `Practice and comparisons refuse it: it ties ${ties.join(", ")} to this campaign.`,
+    mentions.length > 0 && `Names a practice task id: ${mentions.join("; ")}.`,
     ...leaks,
     `Digest: ${harness.digest.slice(0, 8)} (${exactSummary}).`,
-  ].join("\n");
+  ]
+    .filter(isString)
+    .join("\n");
 }
 
 export function exactPracticeSummary(
   events: readonly LogEvent[],
   digest: string,
-  referenceDigest: string | null = null,
+  referenceDigest: string | null,
   faulty?: ReadonlySet<string>,
-  precomputed?: ReturnType<typeof practiceRecords>,
+  practice = practiceRecords(events, digest, referenceDigest),
 ): string {
-  const { records, excluded } = precomputed ?? practiceRecords(events, { digest, referenceDigest });
-  const states = taskStates(events);
+  const { records, excluded } = practice;
   const compare = referenceDigest !== null && referenceDigest !== digest;
   let solves = 0;
   let tasks = 0;
@@ -484,7 +619,6 @@ export function exactPracticeSummary(
     if (
       compare &&
       candidate.solves.length >= 2 &&
-      states.get(task) !== "disputed" &&
       faulty?.has(task) !== true &&
       (byHarness.get(referenceDigest)?.solves.length ?? 0) >= 2
     )
@@ -507,82 +641,76 @@ const BIN_SMOKE_TIMEOUT = 5;
 async function checkBinSmoke(
   sandbox: CommandSandbox,
   home: string,
-  toolTree: string | null,
+  { toolTree, tools }: Harness,
   signal?: AbortSignal,
 ): Promise<string[]> {
   const aborted = () => signal?.aborted === true;
   if (toolTree === null || aborted()) return [];
-  const binDir = join(home, HOME_TOOL_TREE, "bin");
-  const bins = existsSync(binDir)
-    ? readdirSync(binDir)
-        .filter((name) => {
-          const stat = lstatSync(join(binDir, name));
-          return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
-        })
-        .toSorted()
-        .slice(0, BIN_SMOKE_CAP)
-        .map((name) => ({
-          label: `bin/${name}`,
-          cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && trap 'rm -rf "$d"' EXIT && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" ${shellQuote(`./harness/.toolchain/bin/${name}`)} --help </dev/null >/dev/null`,
-          timeoutNote: "on --help",
-        }))
-    : [];
-  const targets = [
-    ...bins,
-    ...(beforeSubmitHook(toolTree) === null
-      ? []
-      : [
-          {
-            label: "hooks/before_submit",
-            cmd: `d=$(mktemp -d "$TMPDIR/uv.XXXXXX") && w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$d" "$w"' EXIT && h="$PWD/harness/.toolchain/hooks/before_submit" && (cd "$w" && env -u PYTHONPATH UV_OFFLINE=1 UV_CACHE_DIR="$d" "$h") </dev/null >/dev/null`,
-            timeoutNote: "on empty workspace",
-          },
-        ]),
-  ];
-  const issues: string[] = [];
-  for (const target of targets) {
-    if (aborted()) break;
+  const build = sandbox.toolBuild ?? null;
+  const tree = build === null ? join(home, HOME_TOOL_TREE) : toolTree;
+  const binsIn = (base: string, prefix: string, native: Harness["tools"]) => {
+    const dir = join(base, "bin");
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((name) => {
+        const stat = lstatSync(join(dir, name));
+        return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
+      })
+      .toSorted()
+      .map((name) => ({
+        label: `${prefix}bin/${name}`,
+        path: join(dir, name),
+        arg: native.some((entry) => entry.name === name) ? "{}" : "--help",
+      }));
+  };
+  const targets = [...binsIn(tree, "", tools), ...(build === null ? [] : binsIn(build, "build/", []))].slice(
+    0,
+    BIN_SMOKE_CAP,
+  );
+  const hook = beforeSubmitHook(tree);
+  if (hook !== null) targets.push({ label: "hooks/before_submit", path: hook, arg: "" });
+  const issues = await pooled(targets, 3, async (target): Promise<string | null> => {
+    if (aborted()) return null;
     const chunks: Buffer[] = [];
     try {
-      const { exitCode } = await runSandboxed(sandbox, target.cmd, {
+      const program = shellQuote(target.path);
+      const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${program} ${target.arg}) </dev/null >/dev/null`;
+      const { exitCode } = await runSandboxed(sandbox, cmd, {
         onData: (data) => {
           chunks.push(data);
         },
         timeout: BIN_SMOKE_TIMEOUT,
-        envScript: false,
+        envScript: build !== null,
         ...keyIfDefined("signal", signal),
       });
-      if (exitCode === 0) continue;
+      if (exitCode === 0) return null;
       const out = Buffer.concat(chunks).toString("utf8");
       const line = out
         .split("\n")
         .map((each) => each.trim())
         .find((each) => BIN_SMOKE_ERR_RE.test(each));
-      if (line !== undefined) {
-        issues.push(`${target.label}: ${line.slice(0, 140)}`);
-      } else if (exitCode === 126 || exitCode === 127) {
+      if (line !== undefined) return `${target.label}: ${line.slice(0, 140)}`;
+      if (exitCode === 126 || exitCode === 127) {
         const last =
           out
             .split("\n")
             .findLast((each) => each.trim() !== "")
             ?.trim() ?? `exit ${String(exitCode)}`;
-        issues.push(`${target.label}: ${last.slice(0, 140)}`);
+        return `${target.label}: ${last.slice(0, 140)}`;
       }
+      return null;
     } catch (error) {
-      if (aborted()) break;
+      if (aborted()) return null;
       const msg = errorMessage(error);
       const timed = /^timeout:(\d+)$/u.exec(msg);
-      if (timed === null) {
-        issues.push(`${target.label}: ${msg.slice(0, 140)}`);
-      } else {
-        const secs = Number(timed[1]);
-        if (secs >= BIN_SMOKE_TIMEOUT) {
-          issues.push(`${target.label}: timed out after ${String(secs)}s ${target.timeoutNote}`);
-        }
-      }
+      if (timed === null) return `${target.label}: ${msg.slice(0, 140)}`;
+      const secs = Number(timed[1]);
+      return secs >= BIN_SMOKE_TIMEOUT
+        ? `${target.label}: timed out after ${String(secs)}s on ${target.arg || "empty workspace"}`
+        : null;
     }
-  }
-  return issues;
+  });
+  return issues.filter((issue): issue is string => issue !== null);
 }
 
 async function checkEnvScript(
@@ -590,11 +718,13 @@ async function checkEnvScript(
   toolTree: string | null,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  if (toolTreeEnv(toolTree) === undefined) return null;
+  const envFile = toolTreeEnv(toolTree);
+  if (envFile === undefined) return null;
   const chunks: Buffer[] = [];
   const label = `harness/.toolchain/${TOOL_TREE_ENV}`;
+  const target = sandbox.toolBuild !== undefined && sandbox.toolBuild !== null ? envFile : label;
   try {
-    await runSandboxed(sandbox, `source "${label}"; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`, {
+    await runSandboxed(sandbox, `source ${shellQuote(target)}; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`, {
       onData: (data) => {
         chunks.push(data);
       },
@@ -624,9 +754,26 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
     parameters: Type.Object({}),
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {
-        const env = await checkEnvScript(sandbox, harness.toolTree, context.abortSignal);
-        const bins = await checkBinSmoke(sandbox, bench.home, harness.toolTree, context.abortSignal);
-        return text(checkSummary(bench, harness, dir, { env, bins }));
+        if (harness.tools.length > 0 || existsSync(toolCliDir(sandbox.dirs.staged)))
+          installToolCli(sandbox.dirs.staged, harness.tools);
+        const built =
+          harness.toolTree !== null &&
+          toolTreeSetup(harness.toolTree) !== null &&
+          bench.request.repoRoot !== undefined
+            ? await materializeToolchain(harness.toolTree, {
+                repoRoot: bench.request.repoRoot,
+                otherTrees: bench.request.otherTrees,
+                packRoots: bench.request.packRoots,
+                signal: context.abortSignal,
+              })
+            : null;
+        const checkSandbox =
+          built !== null && built.buildDir !== null
+            ? { ...sandbox, toolTree: harness.toolTree, toolBuild: built.buildDir }
+            : sandbox;
+        const env = await checkEnvScript(checkSandbox, harness.toolTree, context.abortSignal);
+        const bins = await checkBinSmoke(checkSandbox, bench.home, harness, context.abortSignal);
+        return text(checkSummary(bench, { harness, dir, toolBuild: built?.buildDir ?? null, env, bins }));
       }),
   });
 }

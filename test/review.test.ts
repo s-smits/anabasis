@@ -673,9 +673,11 @@ describe("rejection adjudication and host shortcuts", () => {
     ).toMatchObject({ ruling: "solver-fail", rule: "R1", field: SPAN, probes: [3] });
     expect(refusedIn(dual.log)).toHaveLength(3);
 
-    expect(withReplacedField({ span: 12, members: [{ area: 3 }] }, AREA, 7)).toEqual({
+    expect(
+      withReplacedField({ span: 12, members: [{ area: 3 }, { area: 4 }] }, "$.members[1].area", 7),
+    ).toEqual({
       span: 12,
-      members: [{ area: 7 }],
+      members: [{ area: 3 }, { area: 7 }],
     });
   });
 

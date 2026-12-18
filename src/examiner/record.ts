@@ -141,8 +141,7 @@ const makeReview = (
 
 const probeRowsOf = (data: JsonObject) =>
   (Array.isArray(data.probeRows) ? data.probeRows : []).flatMap((raw) => {
-    const row = asRecord(raw);
-    if (row === null) return [];
+    const row = asRecord(raw) ?? {};
     const [moved, id] = [strings(row.moved), asNumber(row.id)];
     const [o, c] = [str(asRecord(row.original)?.kind, "?"), str(asRecord(row.changed)?.kind, "?")];
     const tag = moved.length === 0 ? "" : ` moved=[${moved.join(", ")}]`;

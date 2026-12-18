@@ -780,6 +780,7 @@ describe("the decision table, searched", () => {
         cOld.recorded,
         cFresh.recorded,
         ...solve(`g2-o-${String(index)}`, cOld.id, "g-2", index < 2 ? "pass" : "fail"),
+        ...solve(`g2-n-${String(index)}`, cOld.id, "g-2", index === 1 ? "pass" : "fail"),
         ...solve(`g2-f-${String(index)}`, cFresh.id, "g-2", "fail"),
       ];
     });
@@ -803,6 +804,13 @@ describe("the decision table, searched", () => {
       event("task.state", { version: "old-1", state: "released" }),
       event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
       ...epochTasks.flatMap(heldOut),
+      event("comparison.started", {
+        session: "g-2",
+        old: "h1",
+        fresh: STARTER,
+        starter: STARTER,
+        noise: true,
+      }),
       ...g2Solves,
       event(REPORTED_EVENT, {
         session: "g-2",
@@ -824,7 +832,7 @@ describe("the decision table, searched", () => {
     expect(chosen).toHaveLength(2);
     expect(new Set(chosen).size).toBe(2);
     for (const version of chosen) expect(epochTasks).toContain(version);
-    expect(chosen.map((version) => ["cur-3", "cur-4"].includes(version))).toEqual([true, false]);
+    expect(chosen).toEqual(["cur-1", "cur-2"]);
 
     const report = (session: string, versions: string[]) =>
       event(REPORTED_EVENT, {

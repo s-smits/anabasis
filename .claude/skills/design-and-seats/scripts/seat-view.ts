@@ -78,7 +78,7 @@ export const SEATS = {
       },
       {
         file: "test/examiner-record.test.ts",
-        name: "tells its tally from the reference's side, every, some and none of its solves valid, the tasks set aside and its own solves set against each other",
+        name: "keeps the task writer's history fixed under candidate successes, code gaps and winner changes",
       },
       {
         file: "test/examiner-record.test.ts",

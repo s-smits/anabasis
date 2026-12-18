@@ -449,6 +449,7 @@ function reviewPendingPractice(context: CampaignContext, bench: Bench) {
     packRoots: bench.request.packRoots,
     tasks: bench.tasks,
     sharedDir: bench.sharedDir,
+    contract: bench.request.contract,
     reviewer,
     trace: traceTool(bench),
     signal: bench.kill,

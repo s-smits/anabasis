@@ -725,12 +725,11 @@ describe("a task the reference passed every attempt on", () => {
     const told = taskHistory(log.events, [fixture("t1"), fixture("t2")]);
     const [first, second] = told.metrics.tasks;
     expect([first?.referenceTrace, second?.referenceTrace]).toEqual([
-      { valid: true, turns: 3, tools: { bash: 1 }, firstCommands: ["python3 solve.py"] },
+      { valid: true, turns: 3, tools: { bash: 1 } },
       {
         valid: false,
         turns: 6,
         tools: { bash: 6 },
-        firstCommands: [long.slice(0, 120), "two", "three", "four"],
       },
     ]);
     expect([told.metrics.turnBudget, second]).toStrictEqual([
@@ -749,6 +748,7 @@ describe("a task the reference passed every attempt on", () => {
         referenceTrace: second?.referenceTrace ?? null,
       },
     ]);
+    expect(JSON.stringify(told.metrics)).not.toContain("python3 solve.py");
     expect(JSON.stringify([first, second])).not.toContain("SECRET_BUILDER_CMD");
     log.add("harness.promoted", { harness: "h-built", from: "h1", rests: [{ comparison: "g-1" }] });
     log.solved("g-2", "t1", "h-cand2", [true], [1]);
@@ -758,7 +758,6 @@ describe("a task the reference passed every attempt on", () => {
       valid: true,
       turns: 1,
       tools: { bash: 1 },
-      firstCommands: [],
     });
     expect(afterPromo.metrics.tasks[1]?.referenceTrace).toEqual(second?.referenceTrace);
     expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("SECRET_BUILDER_CMD");

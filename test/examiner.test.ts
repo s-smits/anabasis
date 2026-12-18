@@ -378,7 +378,6 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
       valid: false,
       turns: 2,
       tools: { bash: 1 },
-      firstCommands: ["ls"],
     });
   });
 

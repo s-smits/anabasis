@@ -125,7 +125,10 @@ function bandSize(at: number): string {
   return upper === undefined ? `${percent(lower)}% or more` : `${percent(lower)} to ${percent(upper)}%`;
 }
 
-function againstOf(events: readonly LogEvent[], contract: Contract): (version: string) => Against | null {
+export function againstOf(
+  events: readonly LogEvent[],
+  contract: Pick<Contract, "objective">,
+): (version: string) => Against | null {
   const rule = codeObjective(contract.objective);
   if (rule === undefined) return () => null;
   const codeItems = (rule.items ?? []).map(({ id }) => id);
@@ -161,7 +164,7 @@ function itemBandsText(against: Against, scores: Readonly<Record<string, number>
   return parts.length === 0 ? "" : ` Items (${source}): ${parts.join(", ")}.`;
 }
 
-function measuredText(
+export function measuredText(
   verdicts: ReturnType<typeof verdictsOf>,
   solve: string,
   against: Against | null,

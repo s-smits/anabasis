@@ -419,7 +419,7 @@ function referenceTracesOf(given: {
 }): Map<string, JsonObject> {
   const { events, target, starter, ran, verdicts } = given;
   const passed = (id: string) => verdicts.get(id)?.checker?.kind === "pass";
-  const chosen = new Map<string, { solve: ReturnType<typeof ranUnder>[number]; isStarter: boolean }>();
+  const chosen = new Map<string, ReturnType<typeof ranUnder>[number]>();
   for (const harness of (target === starter ? [starter] : [starter, target]).filter(isString)) {
     const picked = new Map<string, ReturnType<typeof ranUnder>[number]>();
     for (const solve of ran) {
@@ -427,32 +427,27 @@ function referenceTracesOf(given: {
       const held = picked.get(solve.under.task);
       if (held === undefined || passed(solve.id) || !passed(held.id)) picked.set(solve.under.task, solve);
     }
-    for (const [task, solve] of picked) chosen.set(task, { solve, isStarter: harness === starter });
+    for (const [task, solve] of picked) chosen.set(task, solve);
   }
-  const bySolve = new Map([...chosen.values()].map((e) => [e.solve.id, e.isStarter] as const));
-  const [tools, cmds] = [new Map<string, Record<string, number>>(), new Map<string, string[]>()];
+  const bySolve = new Set([...chosen.values()].map((s) => s.id));
+  const tools = new Map<string, Record<string, number>>();
   for (const { kind, data } of events) {
     if (kind !== "solve.call") continue;
     const id = str(data.solve, "");
-    const isStarter = bySolve.get(id);
-    if (isStarter === undefined) continue;
+    if (!bySolve.has(id)) continue;
     const name = str(data.tool);
     const counts = tools.get(id) ?? {};
     counts[name] = (counts[name] ?? 0) + 1;
     tools.set(id, counts);
-    const cmd = isStarter && name === "bash" ? asString(asRecord(data.args)?.command) : null;
-    if (cmd !== null && (cmds.get(id)?.length ?? 0) < 4)
-      pushMap(cmds, id, cmd.replaceAll(/\s+/gu, " ").trim().slice(0, 120));
   }
   const out = new Map<string, JsonObject>();
-  for (const [task, { solve }] of chosen) {
+  for (const [task, solve] of chosen) {
     const files = verdicts.get(solve.id)?.files ?? [];
     const empty = files.filter(({ bytes }) => bytes === 0).length;
     out.set(task, {
       valid: passed(solve.id),
       turns: asNumber(solve.end?.turns),
       tools: tools.get(solve.id) ?? {},
-      firstCommands: cmds.get(solve.id) ?? [],
       ...keyIfDefined("deliveredFiles", files.length > 0 ? files.length : undefined),
       ...keyIfDefined("emptyDeliverables", empty > 0 ? empty : undefined),
     });

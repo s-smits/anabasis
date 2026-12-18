@@ -188,6 +188,7 @@ it("reviews only new practice within budget and keeps private reasoning out of h
       repoRoot: join(import.meta.dir, ".."),
       tasks: [],
       sharedDir,
+      contract: { objective: { quantity: "loss", direction: "lower" } },
       trace,
       comparison: {
         id: lastReports(events).at(-1)?.session ?? "",
@@ -211,11 +212,14 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     append(log, "campaign.opened", { budget: { dollars: 5, reserve: 1 } });
     await review(true);
     expect(findings()).toHaveLength(0);
+    append(log, "task.feasible", { version: "p0", objective: { measure: 0.87543, direction: "lower" } });
     append(log, "referee.practice", { cut: true, crash: null, turns: 0 });
     await review();
     expect(findings().at(-1)?.data).toMatchObject({ solves: 4, to: "builder", turns: 1, crash: null });
     expect(prompts[0]).toContain("other revision h2 · passing reference");
     expect(prompts[0]).not.toContain("compared candidate");
+    expect(prompts[0]).toContain("12 to 25% worse");
+    expect(prompts[0]).not.toContain("0.87543");
     expect(delivered).toEqual(["Practice Auditor (optional):\nCheck units."]);
     expect(practiceAdvice(read(log), "builder")).toBe("Check units.");
     expect(practiceAdvice([...read(log), event("build.turn", {})], "builder")).toBe("");

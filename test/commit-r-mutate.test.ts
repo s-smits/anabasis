@@ -208,7 +208,14 @@ describe("the mutation oracle", () => {
 
     writeFileSync(retry, JSON.stringify({ ...first, killed: { old: null, kept: true } }));
     expect(reportIn("report", retry, "--old", "old").exitCode).toBe(0);
-    const compared = runScript("report", out, "--old", "t");
+    writeFileSync(stale, JSON.stringify({ ...first, line: 3, killed: { old: true, kept: false } }));
+    for (const flags of [[], ["--clusters"], ["--survivors"]]) {
+      const lost = reportIn("report", stale, "--old", "old", ...flags);
+      expect(lost.exitCode).toBe(1);
+      expect(lost.stderr.toString()).toContain("1 stale mutant ID");
+      expect(lost.stdout.toString()).toContain(flags.length === 0 ? "a.ts  0  0  0  0  1" : first.id);
+    }
+    const compared = reportIn("report", out, "--old", "t");
     expect(compared.exitCode).toBe(1);
     expect(compared.stdout.toString().trim()).toBe(
       `file  ON  O-  -N  --  unread\na.ts  0  ${String(onLine(3).length)}  0  ${String(onLine(5).length)}  0`,

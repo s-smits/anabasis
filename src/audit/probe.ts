@@ -532,7 +532,6 @@ export function verifyDirTool(given: {
           ].join("\n"),
         );
       }
-      if (used() === 0 && inFlight === 0) nextId = 0;
       inFlight += 1;
       nextId += 1;
       const id = nextId;

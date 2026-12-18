@@ -940,6 +940,33 @@ describe("rejection adjudication and host shortcuts", () => {
     ).toBe("unclear");
     expect(read(wall.log).at(-1)?.data).toMatchObject({ ruling: "unclear" });
 
+    const retried = setup([
+      writeAnswer({ span: 11, members: [{ area: 3 }] }),
+      verifySingle(),
+      fauxAssistantMessage("", {
+        stopReason: "error",
+        errorMessage: `limit resets at ${new Date(Date.now() + 60_000).toISOString()}`,
+      }),
+      writeAnswer({ span: 10, members: [{ area: 3 }] }),
+      verifySingle(),
+      ruling({ ruling: "check-defect", check: "span", reason: "R1 allows 12.", probes: [1] }),
+    ]);
+    const waits: number[] = [];
+    await auditRejection(
+      {
+        ...retried.reader,
+        sleep: async (ms) => {
+          waits.push(ms);
+        },
+      },
+      retried.fail(),
+    );
+    expect(waits).toHaveLength(1);
+    expect(read(retried.log).findLast((e) => e.kind === FINDING)?.data).toMatchObject({
+      ruling: "check-defect",
+      probeRows: [objectWith({ id: 1, moved: ["span"] })],
+    });
+
     const limit = "the account's session limit is reached";
     const errored = setup([fauxAssistantMessage("", { stopReason: "error", errorMessage: limit })]);
     expect((await auditRejection(errored.reader, errored.fail())).ruling).toBeNull();

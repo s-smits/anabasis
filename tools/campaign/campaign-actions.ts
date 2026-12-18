@@ -194,7 +194,7 @@ function launchBackgroundExamPass(
       ),
     kill,
   }).then(() => refreshCampaign(context, bench));
-  return { session, run, work, onRecord };
+  return { session, run, work, onRecord, held: new Set(taskSets(passTurn.events).held) };
 }
 
 async function startBackgroundExaminer(
@@ -209,13 +209,12 @@ async function startBackgroundExaminer(
   if (needsStarterCheck(turn.events) && decided.move === "compare" && decided.fresh === "starter")
     return null;
 
-  let heldBefore = new Set(taskSets(turn.events).held);
   const beforeCount = read(context.log).length;
-  const first = launchBackgroundExamPass(context, bench, turn, decided);
+  let pass = launchBackgroundExamPass(context, bench, turn, decided);
   try {
-    await Promise.race([first.work, first.onRecord]);
+    await Promise.race([pass.work, pass.onRecord]);
   } catch (error) {
-    if (await waitOut(context.log, error, context.seats.host?.sleep, new Date(), { exam: first.session })) {
+    if (await waitOut(context.log, error, context.seats.host?.sleep, new Date(), { exam: pass.session })) {
       return "The provider's limit ended Examiner, and the host waited it out.";
     }
     if (read(context.log).length <= beforeCount + 1) {
@@ -226,37 +225,31 @@ async function startBackgroundExaminer(
     return "The host could not complete Examiner. The campaign has been stopped.";
   }
   const done = (async () => {
-    let lastSession = first.session;
     try {
-      await first.work;
       for (;;) {
+        await pass.work;
         halted(context, bench);
         await waitCrashed(context.log, context.seats.host);
         if (spent(context, bench)) break;
         const current = actionTurn(context);
-        const nowHeld = taskSets(current.turn.events).held;
-        const previousHeld = heldBefore;
-        const added = nowHeld.some((version) => !previousHeld.has(version));
+        const { events } = current.turn;
+        const { held } = pass;
         if (
-          !added ||
-          boundedPause(current.turn.events, context.began) ||
-          !needsStarterCheck(current.turn.events) ||
-          current.decided.move !== "examine"
-        ) {
+          current.decided.move !== "examine" ||
+          !needsStarterCheck(events) ||
+          boundedPause(events, context.began) ||
+          taskSets(events).held.every((version) => held.has(version))
+        )
           break;
-        }
-        heldBefore = new Set(nowHeld);
-        const next = launchBackgroundExamPass(context, bench, current.turn, current.decided);
-        lastSession = next.session;
-        await next.work;
+        pass = launchBackgroundExamPass(context, bench, current.turn, current.decided);
       }
       await releasePendingPractice(
         context,
-        `Examiner session ${lastSession} beside the conversation ended`,
+        `Examiner session ${pass.session} beside the conversation ended`,
         bench,
       );
     } catch (error) {
-      if (await waitOut(context.log, error, context.seats.host?.sleep, new Date(), { exam: lastSession })) {
+      if (await waitOut(context.log, error, context.seats.host?.sleep, new Date(), { exam: pass.session })) {
         return;
       }
       context.failed = { move: "examine", why: errorMessage(error) };
@@ -269,8 +262,13 @@ async function startBackgroundExaminer(
       }
     }
   })();
-  context.examining = { session: first.session, done };
-  return `Examiner session ${first.session} is writing tasks beside this conversation${first.run.tasks === undefined ? "" : `, stopping once it holds ${plural(first.run.tasks, "task")}`}.`;
+  context.examining = {
+    get session() {
+      return pass.session;
+    },
+    done,
+  };
+  return `Examiner session ${pass.session} is writing tasks beside this conversation${pass.run.tasks === undefined ? "" : `, stopping once it holds ${plural(pass.run.tasks, "task")}`}.`;
 }
 
 export function releasePendingPractice(

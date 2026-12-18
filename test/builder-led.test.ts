@@ -895,9 +895,11 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
               {
                 wait: async () => {
                   await starterWait.promise;
-                  return proposing(20, 20);
+                  return proposing(1, 19);
                 },
               },
+              FINISH_IDLE,
+              proposing(20, 20),
               FINISH_IDLE,
               {
                 wait: async () => {
@@ -921,11 +923,12 @@ describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall",
     expect(conversations).toBe(1);
     expect(
       of(name, EXAM_STARTED)
-        .slice(0, 2)
+        .slice(0, 3)
         .map(({ session, conversation }) => [session, conversation ?? null]),
     ).toEqual([
       ["x-1", null],
       ["x-2", "x-1"],
+      ["x-3", "x-1"],
     ]);
     expect(of(name, "build.compacted")).toMatchObject([{ session: "b-1" }]);
     expect(transcript).toContain("Context compacted. Opening record and limits for this ask:");
@@ -1664,6 +1667,13 @@ describe.concurrent("a campaign's endings", () => {
         const pkg = packages.get(version);
         return pkg === undefined ? [] : [{ version, task: publicView(pkg) }];
       });
+      if (mode === "after-g1-exam") {
+        const previous = packages.get(tasks[0]?.version ?? "");
+        if (previous === undefined) throw new Error("expected a released task");
+        await seats
+          .seated(campaign, { builder: undefined, reference: base.dir })
+          .solve(previous, base, undefined);
+      }
       const firstId = tasks[0]?.task.taskId ?? "";
       const gate = Promise.withResolvers<void>();
       let practiceDone = false;

@@ -32,6 +32,7 @@ export interface AuditorConfig {
   readonly effort: ThinkingLevel;
   readonly models: AgentModels;
   readonly wallSeconds?: number;
+  readonly sleep?: (ms: number) => Promise<void>;
   readonly kill?: AbortSignal;
 }
 
@@ -390,7 +391,7 @@ export async function runAuditSession(given: {
   readonly reader: AuditorConfig;
   readonly system: string;
   readonly opening: string;
-  readonly tools: readonly AgentTool[];
+  readonly tools: () => readonly AgentTool[];
   readonly log: string;
   readonly over: () => boolean;
   readonly most: number;
@@ -437,7 +438,7 @@ export async function runAuditSession(given: {
       effort: reader.effort,
       system,
       opening,
-      tools: tools.map((each) =>
+      tools: tools().map((each) =>
         endingWith(each, () => {
           if (nudgedTurn === turns.length) return "";
           nudgedTurn = turns.length;
@@ -460,7 +461,7 @@ export async function runAuditSession(given: {
       error === null ||
       over() ||
       (spent.billed > 0 && waitedBilled) ||
-      !(await waitOut(log, error, undefined, new Date(), {
+      !(await waitOut(log, error, reader.sleep, new Date(), {
         ...keyIfDefined("kill", reader.kill),
         referee: id,
       })) ||
@@ -498,7 +499,7 @@ export async function runWorkspaceAudit(given: {
         ws.resetWork();
         given.onReset?.();
       },
-      tools: [
+      tools: () => [
         ...ws.tools,
         verifyDirTool({
           cwd: ws.cwd,

@@ -509,7 +509,7 @@ async function voted(
           `Answer B:\n${fenced(b.textFor("B"))}`,
           `Criteria to judge:\n- ${HOLISTIC}: ${focus}`,
         ].join("\n\n"),
-        tools: [
+        tools: () => [
           ...ws.tools,
           tool({
             name: "record_vote",

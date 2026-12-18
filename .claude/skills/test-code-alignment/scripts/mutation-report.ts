@@ -89,7 +89,7 @@ export function report(args: CommandArgs, results: readonly string[]): number {
   };
   const classified = rows.map((row) => {
     const verdict = old === null ? verdictOf(row) : comparison(row, old);
-    if (verdict === "O-" && args.flag("clusters") && !current(row)) return { row, verdict: "unread" };
+    if (verdict === "O-" && !current(row)) return { row, verdict: "unread" };
     if (verdict !== "survived") return { row, verdict };
     return { row, verdict: !current(row) ? "unread" : answered(row) ? "answered" : verdict };
   });

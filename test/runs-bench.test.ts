@@ -859,9 +859,7 @@ async function checkBenchPreview(dir: string) {
   mkdirSync(refused);
   writeFileSync(join(refused, "real.json"), JSON.stringify({ harness: DIGEST, mode: "pi" }));
   symlinkSync("real.json", join(refused, "export.json"));
-  expect((await preview({}, "--harness", DIGEST, "--as", "pi-refused")).err).toContain(
-    "corrupt export (pi-refused: missing or invalid export.json)",
-  );
+  expect(probeStore(dir).badExports).toEqual(["pi-refused: missing or invalid export.json"]);
   rmSync(join(refused, "export.json"));
   for (const [exported, reason] of [
     ["{", "missing or invalid export.json"],
@@ -896,13 +894,10 @@ async function checkBenchPreview(dir: string) {
   append(log, "harness.promoted", { harness: "h3", from: "s" });
   append(log, "harness.reverted", { harness: DIGEST, from: "h3" });
   const contacted = sittingCalls().length;
-  expect(await preview({ name: "jobbench" })).toMatchObject({
-    code: 1,
-    err: containing("jobbench's threshold of 2"),
-  });
+  expect(settingsOf(RUN, benches({ ...STATS, name: "jobbench" })).minPromo).toBe(2);
   expect(await preview({ minPromo: 2 })).toMatchObject({
     code: 1,
-    err: containing("1 retained promotion"),
+    err: containing("1 retained promotion(s), below statbench's threshold of 2"),
   });
   expect(sittingCalls()).toHaveLength(contacted);
   for (const arm of ["pi-aaaaaaaa", "pi-q2"]) {
@@ -912,22 +907,30 @@ async function checkBenchPreview(dir: string) {
   }
   const base = await preview({});
   expect(base.code).toBe(0);
-  expect(base.out).toContain("pi-q2");
+  expect(base.out).toContain("aaaaaaaa is read already as pi-q2");
   expect(sittingCalls().at(-1)?.args.at(-1)).toContain(STATS.name);
   expect(base.out).not.toContain("pi-aaaaaaaa");
   expect(await preview({}, "--baseline", "starter")).toMatchObject({
     code: 0,
     out: containing("pi-aaaaaaaa"),
   });
-  for (const [flags, told] of [
-    [["--as", "base-x"], "reserved baseline prefix"],
-    [["--max-usd", "0"], "--max-usd takes a positive number"],
-    [["--max-usd", "0.5"], "cap $0.5"],
-    [[], "cap $250"],
-  ] as const) {
-    const shown = await preview({}, "--harness", DIGEST, "--as", "pi-fresh", "--login", "3", ...flags);
-    expect(`${shown.out}${shown.err}`).toContain(told);
-  }
+  await expect(bench([RUN, "--max-usd", "0"])).rejects.toThrow("--max-usd takes a positive number");
+  expect(await preview({}, "--harness", DIGEST, "--as", "base-x")).toMatchObject({
+    code: 1,
+    err: containing("reserved baseline prefix"),
+  });
+  const capped = await preview(
+    {},
+    "--harness",
+    DIGEST,
+    "--as",
+    "pi-fresh",
+    "--login",
+    "3",
+    "--max-usd",
+    "0.5",
+  );
+  expect(capped.out).toContain("cap $0.5");
   const [c2, sealed] = [join(dir, "comparisons", "c2"), join(dir, "sealed-professions.json")];
   const terms = (written: JsonObject) => {
     mkdirSync(c2);
@@ -956,10 +959,6 @@ async function checkBenchPreview(dir: string) {
   );
   rmSync(comparisons);
   renameSync(`${comparisons}.kept`, comparisons);
-  expect(await preview({}, "--harness", "promoted")).toMatchObject({
-    code: 0,
-    out: containing("aaaaaaaa is read already as pi-q2"),
-  });
   append(log, "campaign.opened", {
     starter: "s",
     solver: { model: "openai-codex/gpt-6.2-sol", effort: "high" },
@@ -967,13 +966,13 @@ async function checkBenchPreview(dir: string) {
   });
   append(log, "build.checkpoint", { session: "b-9", harness: "b".repeat(64) });
   const solved = await preview({}, "--harness", "latest", "--as", "pi-fresh", "--judge-effort", "low");
+  expect(await preview({}, "--harness", "promoted", "--as", "pi-q2")).toMatchObject({
+    code: 0,
+    out: containing("the store holds pi-q2 already"),
+  });
   expect(solved.out).toContain(`${RUN} bbbbbbbb read outside`);
   expect(solved.out).toContain("on login codex, for ");
   expect(solved.out).toContain(
     "cap $250 --solver 'openai-codex/gpt-6.2-sol' --effort 'high' --external-web-search --judge-effort 'low'\n",
   );
-  expect(await preview({}, "--harness", DIGEST, "--as", "pi-q2")).toMatchObject({
-    code: 0,
-    out: containing("the store holds pi-q2 already"),
-  });
 }

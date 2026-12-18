@@ -17,6 +17,7 @@ import { lastReports } from "../../src/kernel/reports.ts";
 import { effectiveRulings, ranUnder } from "../../src/kernel/solves.ts";
 import { existsSync, realpathSync } from "../../src/meta/filesystem.ts";
 import { isBoolean, isString } from "../../src/meta/json-shape.ts";
+import { keysIf } from "../../src/meta/optional-key.ts";
 import { basename, dirname, join } from "../../src/meta/path.ts";
 import { errorMessage } from "../../src/meta/runtime-values.ts";
 import { hashJsonValue } from "../../src/meta/stable-json.ts";
@@ -95,18 +96,18 @@ function reread(events: readonly LogEvent[]): readonly LogEvent[] {
     ),
   );
   const current = lastReports(events).flatMap(({ session, data }) => {
-    const [fixed, report] = [fixedIn(events, session), reported(events, session)];
-    if (fixed === null || !report?.scored) return [];
-    const { settled } = report;
+    const fixed = fixedIn(events, session);
+    if (fixed === null) return [];
+    const settled = reported(events, session)?.settled ?? null;
     const own =
       settled === null || settled === UNSETTLED
         ? { events, labels: NO_LABELS }
         : wrongAsFailed(events, new Map(Object.entries(settled.labels)), settled.passes);
     const tasks = executedTasks(startOf(events, session), data).filter((task) => !defective.has(task));
     const { reading, versions, scored, noise } = compared(own.events, { ...fixed, tasks }, own.labels);
-    const stands = data.reading === "step" ? reading : (data.reading ?? null);
+    const stands = keysIf(data.reading === "step", () => ({ reading }));
     return [
-      { at: "", kind: "comparison.reported", data: { ...data, reading: stands, versions, scored, noise } },
+      { at: "", kind: "comparison.reported", data: { ...data, ...stands, versions, scored, noise } },
     ] as const;
   });
   return [...events, ...current];

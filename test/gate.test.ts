@@ -925,6 +925,27 @@ describe("release proofs", () => {
         },
         none,
       ],
+      "step that stands on reference passes found wrong": [
+        {
+          promoted: ["PP PP"],
+          settle: (log, recorded) => {
+            const oneEach = new Map(
+              ranUnder(recorded).flatMap(({ id, start, under }) =>
+                start.comparison === "g-1a" && under.harness === harnessOf(0)
+                  ? [[under.task, id] as const]
+                  : [],
+              ),
+            );
+            settleReading(
+              log,
+              "g-1a",
+              new Map(),
+              new Map([...oneEach.values()].map((id) => [id, "wrong"] as const)),
+            );
+          },
+        },
+        sound,
+      ],
       "stopped comparison": [
         {
           tail: ({ emit }) => {

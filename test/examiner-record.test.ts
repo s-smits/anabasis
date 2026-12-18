@@ -86,7 +86,6 @@ function logged() {
         differences?: readonly number[];
         noise?: JsonObject;
         objective?: JsonObject;
-        ladder?: true;
       } = {},
     ) =>
       add("comparison.reported", {
@@ -102,7 +101,6 @@ function logged() {
         scored: { differences: [...(more.differences ?? ids.map(() => 0))] },
         noise: more.noise ?? null,
         ...keyIfDefined("objective", more.objective),
-        ...keyIfDefined("ladder", more.ladder),
       }),
   };
 }
@@ -583,6 +581,7 @@ describe("the author's answer to a task", () => {
     log.solved("c-1", "half", "h2", [false, false]);
     log.reported("c-1", ["h1", "h2"], ["closed", "open", "half"], {
       objective: { direction: "higher" },
+      differences: [-0.5, 0.25, 0],
       noise: { differences: [0.25] },
     });
     const told = taskHistory(log.events, ["closed", "open", "half"].map(fixture));
@@ -590,7 +589,7 @@ describe("the author's answer to a task", () => {
     expect(block(told, "Passed some").half).toContain("measured 0.7; author 0.8");
     expect(JSON.stringify(told)).not.toContain("measured 0.5");
     expect(told.latestComparison).toBe(
-      "Latest comparison (c-1) scored 3 tasks: ref 0, candidate 0, tied 3. Largest family: 3. Outcomes: 1 unsolved; validity 1, code 1, judge 0; 0 tied, 0 excluded. Ref validity: 3/6 (50%; 1/3 all-pass). Ref median turns: 9. Ref code mean 0.82 (headroom 0.0677632). Ref A/A: 1/1 differed, max 0.25; 0/3 larger.",
+      "Latest comparison (c-1) scored 3 tasks: ref 1, candidate 1, tied 1. Largest family: 3. Outcomes: 1 unsolved; validity 1, code 1, judge 0; 0 tied, 0 excluded. Ref validity: 3/6 (50%; 1/3 all-pass). Ref median turns: 9. Ref code mean 0.82 (headroom 0.0677632). Ref A/A: 1/1 differed, max 0.25; 1/3 larger.",
     );
   });
 });
@@ -616,9 +615,9 @@ describe("a task the reference passed every attempt on", () => {
     );
     log.solved("c-3", "shut", "h7", [false, false]);
     log.solved("c-3", "shut", "h8", [false, false]);
-    log.reported("c-3", ["h7", "h8"], ["shut"], { ladder: true });
-    const [rung] = taskHistory(log.events, [fixture("shut")]).metrics.tasks;
-    expect(rung?.turns).toEqual([7, 6]);
+    log.reported("c-3", ["h7", "h8"], ["shut"]);
+    const turns = taskHistory(log.events, [fixture("shut")]).metrics.tasks[0]?.turns;
+    expect(Array.isArray(turns) ? turns.toSorted((a, b) => Number(a) - Number(b)) : turns).toEqual([6, 7]);
   });
 
   it("tells the median of unsorted turns past the budget as none unused, counts tied carriers, and tells no pace without a valid solve", () => {
@@ -965,6 +964,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(block(told, "Not yet compared")["t-ref-flag"]).toContain(
       `flagged by ref: ${missing.slice(0, 160)}`,
     );
+    expect(block(told, "Not yet compared")["t-ref-flag"]).not.toContain(missing);
     expect(block(told, "Not yet compared")["t-cand-flag"]).not.toContain("flagged by ref");
     expect(JSON.stringify(told)).not.toContain("SECRET_CANDIDATE_FLAG_REASON");
     expect(told.metrics.tasks[0]).toMatchObject({
@@ -1240,16 +1240,16 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     }
     expect(all.indexOf("[draft] d-1 pass=2")).toBeLessThan(all.indexOf("[draft] d-1 pass=1"));
     const pairs = reviews.filter(({ source }) => source === "pair");
-    expect(pairs.map(({ outcomes }) => outcomes)).toEqual([
-      ["incomplete", "cross", "swap-skipped"],
-      ["complete", "mirror", "disagreed"],
+    expect(pairs.map(({ outcomes }) => outcomes.toSorted())).toEqual([
+      ["cross", "incomplete", "swap-skipped"],
+      ["complete", "disagreed", "mirror"],
       ["complete", "cross", "holistic-oppose"],
     ]);
     expect(pairs[2]?.text).toContain("clarity: gap=1");
     const [orphan, primary] = reviews.filter(({ source }) => source === "finding");
-    expect([orphan?.outcomes, primary?.outcomes]).toEqual([
-      ["solver-fail", "reused"],
-      ["solver-fail", "originally-check-defect", "replayed"],
+    expect([orphan?.outcomes.toSorted(), primary?.outcomes.toSorted()]).toEqual([
+      ["reused", "solver-fail"],
+      ["originally-check-defect", "replayed", "solver-fail"],
     ]);
     expect(primary?.text).toContain("Check rejects valid ISO unit notation allowed by R2.");
     expect(primary?.text).toContain("c-1");

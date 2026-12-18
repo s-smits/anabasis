@@ -74,12 +74,7 @@ describe.concurrent("placing a fresh campaign", () => {
       expect(result.err).toContain("no host has room");
     }
     expect(
-      made
-        .recorded()
-        .some(
-          ({ tool, args }) =>
-            tool === "ssh" && args.at(-2) === down.ssh && args.at(-1)?.includes("catalogue") === true,
-        ),
+      made.recorded().some(({ tool, args }) => tool === "ssh" && args.at(-1)?.includes("catalogue") === true),
     ).toBe(false);
   });
 

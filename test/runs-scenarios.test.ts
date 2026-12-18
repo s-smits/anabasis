@@ -47,14 +47,6 @@ function campaign(made: ReturnType<typeof fixture>, name: string, tree = join(ma
   return { folder, log, tree };
 }
 
-function catalogue(made: ReturnType<typeof fixture>, packs: readonly string[]) {
-  return packs.map((pack, index) => ({
-    name: `prior-${String(index)}`,
-    path: `${made.root}/prior-${String(index)}/log.jsonl`,
-    project: `${pack}-fresh`,
-  }));
-}
-
 describe.concurrent("fleet workflows", () => {
   it("a local fresh refused after its worktree is made removes that worktree, so the next fresh takes the plain name", async () => {
     const made = fixture();
@@ -104,7 +96,7 @@ describe.concurrent("fleet workflows", () => {
     const env = {
       ANA_LOGINS: LOGINS.join(","),
       ANA_LOGIN_RUNS: "1",
-      FAKE_CATALOGUE: JSON.stringify(catalogue(made, packs)),
+      ANA_RUN_HOSTS: made.host.name,
     };
     const result = await made.runAsync(command, env);
     expect(result.code).toBe(0);
@@ -131,12 +123,15 @@ describe.concurrent("fleet workflows", () => {
   it("a missing login anywhere in a batch prevents every launch after printing the whole plan", async () => {
     const made = fixture();
     const fleet = {
-      [made.host.ssh]: { catalogue: catalogue(made, ["sample"]), loginPresent: "true" },
-      [made.other.ssh]: { catalogue: catalogue(made, ["domain"]), loginPresent: "false" },
+      [made.host.ssh]: { loginPresent: "true" },
+      [made.other.ssh]: { loginPresent: "false" },
     };
     const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "domain", "--yes"], ${READ});`;
     const result = await made.runAsync(command, {
-      ANA_HOSTS: JSON.stringify([made.host, made.other]),
+      ANA_HOSTS: JSON.stringify([
+        { ...made.host, packs: ["sample"] },
+        { ...made.other, packs: ["domain"] },
+      ]),
       ANA_LOGINS: LOGINS.join(","),
       ANA_LOGIN_RUNS: "2",
       FAKE_FLEET: JSON.stringify(fleet),

@@ -188,34 +188,22 @@ describe("the machine a fresh campaign is placed on", () => {
   const [a, b, c] = [host("a"), host("b"), host("c")];
   type Row = Parameters<typeof leastOccupied>[0][number];
 
-  it("takes the login's least used machine, then the least load a core, halved with no run, and never a full one", () => {
-    const loads: Row[] = [
-      { host: a, live: 1, capacity: 2, load: 0.5, familiar: true },
-      { host: b, live: 0, capacity: 2, load: 0.9 },
-      { host: c, live: 1, capacity: 2, load: 0.6 },
+  it("ranks available machines by load per core, then active runs, with missing samples last", () => {
+    const busy = { host: a, live: 1, capacity: 2, load: 0.5 };
+    const idle = { host: b, live: 0, capacity: 2, load: 0.9 };
+    const unknown = { host: c, live: 0, capacity: 2 };
+    const rows: [Row[], Host][] = [
+      [[idle, busy], a],
+      [[unknown, idle, busy], a],
+      [[{ ...busy, live: 2 }, idle], b],
+      [[busy, { ...idle, load: busy.load }], b],
+      [[{ host: a, live: 1, capacity: 2 }, unknown], c],
+      [[{ ...busy, load: 0 }, unknown], a],
     ];
-    const rows: [string, Row[], Host][] = [
-      ["halved", loads, b],
-      ["b carries a run", loads.map((row) => (row.host === b ? { ...row, live: 1 } : row)), a],
-      ["b is full", loads.map((row) => (row.host === b ? { ...row, capacity: 0 } : row)), a],
-      [
-        "the login runs on a",
-        [
-          { host: a, live: 1, capacity: 2, load: 0.1, sameLogin: 1 },
-          { host: b, live: 1, capacity: 2, load: 0.9, sameLogin: 0 },
-        ],
-        b,
-      ],
-      [
-        "a load did not come",
-        [
-          { host: a, live: 1, capacity: 2, load: 0.9, familiar: true },
-          { host: b, live: 1, capacity: 2 },
-        ],
-        a,
-      ],
-    ];
-    for (const [why, given, chosen] of rows) expect([why, leastOccupied(given)]).toEqual([why, chosen]);
+    for (const [given, chosen] of rows) {
+      expect(leastOccupied(given)).toBe(chosen);
+      expect(leastOccupied(given.toReversed())).toBe(chosen);
+    }
     expect(() => leastOccupied([{ host: a, live: 2, capacity: 2, load: 0 }])).toThrow("no host has room");
   });
 });

@@ -26,21 +26,15 @@ import {
 import { launch } from "./manage.ts";
 import { type Live, payerOf, seatFlagsOf } from "./receipt.ts";
 import { everyRun, harnessesOf, HERE, Misused, ownArgs, preparedHost, publishedAt } from "./registry.ts";
-import { asked, localCatalogue, remoteRuns, verbOn } from "./snapshots.ts";
+import { asked, verbOn } from "./snapshots.ts";
 
-interface Occupancy {
-  readonly host: Host | undefined;
-  readonly live: number;
-  readonly capacity: number;
-  readonly familiar?: boolean;
-  readonly sameLogin?: number;
-  readonly load?: number | undefined;
-}
 interface FreshHost {
   readonly host: Host | undefined;
   readonly capacity: number;
-  readonly projects: readonly (string | null)[];
   readonly load?: number | undefined;
+}
+interface Occupancy extends FreshHost {
+  readonly live: number;
 }
 type Values = ReturnType<typeof parsed>["values"];
 interface Planning extends Pick<Values, "login" | "logins"> {
@@ -94,8 +88,6 @@ const LEGACY_NAMED: Readonly<Record<string, { readonly id: string; readonly effo
 const LEVELS = { l: "low", m: "medium", h: "high", x: "xhigh" } as const;
 const SEATS = ["builder", "examiner", "reviewer", "solver"] as const;
 
-const busyness = ({ load = 0, live }: Occupancy): number => (live === 0 ? load / 2 : load);
-
 function loginPool(wanted: string | undefined): string[] {
   const configured = allowedLogins(runtimeProcess.env);
   if (wanted === undefined) return configured;
@@ -117,14 +109,7 @@ const capacityOf = (host: Host | undefined): number => {
 
 export function leastOccupied(rows: readonly Occupancy[]): Host | undefined {
   const open = rows.filter((row) => row.live < row.capacity);
-  const loaded = open.every((row) => row.load !== undefined);
-  const chosen = open.toSorted(
-    (a, b) =>
-      (a.sameLogin ?? 0) - (b.sameLogin ?? 0) ||
-      (loaded ? busyness(a) - busyness(b) : 0) ||
-      Number(b.familiar ?? false) - Number(a.familiar ?? false) ||
-      a.live - b.live,
-  )[0];
+  const chosen = open.toSorted((a, b) => (a.load ?? Infinity) - (b.load ?? Infinity) || a.live - b.live)[0];
   if (chosen === undefined) throw new Error("no host has room for a fresh campaign");
   return chosen.host;
 }
@@ -133,28 +118,18 @@ export const takes = (host: Host | undefined, pack: string): boolean =>
   host?.packs?.includes(pack) ?? !hostsOf().some((one) => one.packs?.includes(pack) === true);
 
 async function freshHosts(unavailable: readonly string[]): Promise<FreshHost[]> {
-  const known = hostsOf().filter((host) => !unavailable.includes(host.name));
-  const [answers, { order }] = await Promise.all([
-    asked(["catalogue"], known),
-    minuteLoads([undefined, ...known], LOAD_WAIT_MS),
-  ]);
-  const loadOf = (host: Host | undefined) => order.find((each) => each.host === host)?.share;
-  return [
-    {
-      host: undefined,
-      capacity: capacityOf(undefined),
-      projects: localCatalogue().map((run) => run.project),
-      load: loadOf(undefined),
-    },
-    ...answers
-      .filter(({ lines }) => lines !== null)
-      .map(({ host, lines }) => ({
-        host,
-        capacity: capacityOf(host),
-        projects: remoteRuns(lines, host).map((run) => run.project),
-        load: loadOf(host),
-      })),
-  ];
+  const known = hostsOf();
+  const allowed = runHostPool(runtimeProcess.env.ANA_RUN_HOSTS, known);
+  const candidates = [undefined, ...known].filter((host) => {
+    const name = host?.name ?? HERE;
+    return !unavailable.includes(name) && (allowed === null || allowed.has(name));
+  });
+  const { order } = await minuteLoads(candidates, LOAD_WAIT_MS);
+  return candidates.map((host) => ({
+    host,
+    capacity: capacityOf(host),
+    load: order.find((each) => each.host === host)?.share,
+  }));
 }
 
 function runHostPool(value: string | undefined, known: readonly Host[]): ReadonlySet<string> | null {
@@ -174,23 +149,15 @@ export async function placeFresh(
   choices?: readonly FreshHost[],
   login?: string,
 ): Promise<Host | undefined> {
-  const allowed = runHostPool(runtimeProcess.env.ANA_RUN_HOSTS, hostsOf());
   const { live: fleet, unavailable } = counted ?? (await freshFleet());
   return leastOccupied(
     (choices ?? (await freshHosts(unavailable))).map((choice) => {
       const name = choice.host?.name ?? HERE;
-      const there = fleet.filter((run) => run.host === name);
-      const open =
-        (allowed === null || allowed.has(name)) &&
-        takes(choice.host, pack) &&
-        fullOn(runtimeProcess.env, login, name, fleet) === null;
+      const open = takes(choice.host, pack) && fullOn(runtimeProcess.env, login, name, fleet) === null;
       return {
-        host: choice.host,
+        ...choice,
         capacity: open ? choice.capacity : 0,
-        live: there.length,
-        familiar: choice.projects.includes(`${pack}-fresh`),
-        sameLogin: login === undefined ? 0 : there.filter((run) => run.login === login).length,
-        load: choice.load,
+        live: fleet.filter((run) => run.host === name).length,
       };
     }),
   );
@@ -391,7 +358,7 @@ async function plan(packs: readonly string[], o: Planning): Promise<Planned[]> {
   const allowed = loginPool(o.logins);
   let readings: ReturnType<typeof readLogins> | undefined;
   const once: typeof readLogins = (wanted, env) => (readings ??= o.read(wanted, env));
-  let choices = o.named === undefined ? await freshHosts(counted.unavailable) : [];
+  const choices = o.named === undefined ? await freshHosts(counted.unavailable) : [];
   const planned: Planned[] = [];
   for (const [index, pack] of packs.entries()) {
     const login =
@@ -405,9 +372,6 @@ async function plan(packs: readonly string[], o: Planning): Promise<Planned[]> {
         : freshHost(pack, fleet, o.named, payer);
     planned.push({ pack, host, login });
     fleet.push({ name: `planned-${String(index)}`, host: host?.name ?? HERE, login: payer ?? null });
-    choices = choices.map((choice) =>
-      choice.host === host ? { ...choice, projects: [...choice.projects, `${pack}-fresh`] } : choice,
-    );
   }
   return planned;
 }

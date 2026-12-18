@@ -442,30 +442,26 @@ export function continuityRows(events: readonly LogEvent[]): string[] {
       : [],
   );
   const promotions = eventsOf(events, "harness.promoted").map(({ index }) => index);
-  const exams = [...Map.groupBy(starts, ({ conversation }) => conversation)].flatMap(([conv, asks]) => {
-    if (asks.length < 2 && asks.every(({ end }) => end === undefined || end.ended === "finished")) {
-      return [];
-    }
+  const exams = [...Map.groupBy(starts, ({ conversation }) => conversation)].map(([conv, asks]) => {
     const [first, last] = [asks[0]?.index ?? 0, asks.at(-1)?.end?.index ?? events.length];
     const crossed = promotions.filter((at) => at > first && at < last).length;
-    const bad =
+    const endings =
       asks
-        .filter(({ end }) => end !== undefined && end.ended !== "finished")
+        .filter(({ end }) => end?.ended !== "finished")
         .map(({ session, end }) => `${session} ${end?.ended ?? "open"}`)
         .join(", ") || "all finished";
-    return [
-      `${asks.at(-1)?.session ?? conv} (exam conversation ${conv}): ${plural(asks.length, "ask")} (${asks.map(({ session }) => session).join(" -> ")}), crossed ${plural(crossed, "promotion")}, ${bad}`,
-    ];
+    return `${asks.at(-1)?.session ?? conv} (exam conversation ${conv}): ${plural(asks.length, "ask")} (${asks.map(({ session }) => session).join(" -> ")}), crossed ${plural(crossed, "promotion")}, ${endings}`;
   });
   const handovers = interruptedBuilds(log).map(
     ({ build, prev, ended }) =>
       `${build.session} (interrupted handover): opened after ${prev.session} (${ended}, ${isNumber(prev.finished?.turns) ? `${String(prev.finished.turns)} turns` : "turns n/a"}) on parent ${build.parent.slice(0, 8) || "-"} (prev parent ${prev.parent.slice(0, 8) || "-"})`,
   );
   return [
-    "continuity: compactions with read_opening recovery (within 3 calls), resting Examiner multi-ask spans, and interrupted Builder handovers",
+    "continuity: compactions with read_opening recovery (within 3 calls), Examiner conversations and interrupted Builder handovers",
     ...compactions,
-    ...(exams.length === 0 ? ["examiner conversations: single-ask and cleanly finished"] : exams),
-    ...(handovers.length === 0 ? ["handovers: every Builder predecessor finished cleanly"] : handovers),
+    ...(exams.length === 0 ? ["examiner conversations: none recorded"] : exams),
+    `Builder sessions: ${String(log.builds.length)}, interrupted handovers: ${String(handovers.length)}`,
+    ...handovers,
   ];
 }
 

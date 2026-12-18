@@ -337,7 +337,7 @@ export function transferRows(events: readonly LogEvent[]): string[] {
             return `${SHORT_COHORT[c]}: prac ${formatTally(prac)} (${winShare(prac)}) vs unprac ${formatTally(unprac)} (${winShare(unprac)})`;
           }).join(" | ")}`,
         ];
-  const buildCalls = callsOf(tracesIn(events), "build");
+  const buildCalls = callsOf(log.traces, "build");
   const practice =
     log.builds.length === 0
       ? ["practice discipline: no Builder session on record"]
@@ -345,21 +345,13 @@ export function transferRows(events: readonly LogEvent[]): string[] {
           ...log.builds.map((b) => {
             const solves = practiceOf(log, b);
             const byTask = Object.values(countBy(solves, (s) => s.version));
-            let [moved, prev] = [0, b.parent];
-            for (const s of solves) {
-              if (s.harness !== "" && s.harness !== prev) {
-                moved += 1;
-              }
-              if (s.harness !== "") {
-                prev = s.harness;
-              }
-            }
+            const digests = new Set(solves.map((s) => s.harness).filter((h) => h !== ""));
             const own = buildCalls.filter(({ id }) => id === b.session);
             const cnt = (n: string) => own.filter(({ tool }) => tool === n).length;
             const leaks = own.filter(
               ({ tool, text: o }) => tool === "practice" && RAW_MEASURE_LEAK_RE.test(o),
             ).length;
-            return `${b.session} practice: ${String(solves.length)} solves across ${String(byTask.length)} tasks (max ${String(byTask.length === 0 ? 0 : Math.max(...byTask))}/task, ${String(moved)} state moves); read_trace ${String(cnt("read_trace"))}, check_harness ${String(cnt("check_harness"))}, preview_harness ${String(cnt("preview_harness"))}${leaks === 0 ? "" : `, ${String(leaks)} raw-measure leaks`}`;
+            return `${b.session} practice: ${String(solves.length)} solves across ${String(byTask.length)} tasks (max ${String(byTask.length === 0 ? 0 : Math.max(...byTask))}/task, ${plural(digests.size, "distinct harness digest")} across all roles); read_trace ${String(cnt("read_trace"))}, check_harness ${String(cnt("check_harness"))}${leaks === 0 ? "" : `, ${String(leaks)} raw-measure leaks`}`;
           }),
           `epoch practice scoping: ${plural(inheritedPracticeReleases(events).length, "pre-promotion task")} released after a promotion`,
         ];

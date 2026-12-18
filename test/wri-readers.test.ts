@@ -2785,7 +2785,8 @@ describe("the hours between two events", () => {
       },
     ];
     expect(nearnessRows(sampleEvents).join("\n")).not.toContain("x-1-001");
-    expect(practiceRows(sampleEvents).join("\n")).toContain("b-1\t3\tp-1\tx-1-003");
+    const recorded = practiceRows(sampleEvents).find((line) => line.includes("b-1\t3\tp-1\tx-1-003"));
+    expect(recorded?.split("\t").slice(-3)).toEqual(["10.0", "2", "0.1000"]);
     const refCond = { ...pracCond, harness: hOld };
     const candCond = { ...pracCond, harness: hFresh };
     const [refCondId, candCondId] = [conditionId(refCond), conditionId(candCond)];
@@ -2850,6 +2851,14 @@ describe("the hours between two events", () => {
     expect(queuedOut).toContain("b-1\t30\tp-ref-2\tx-1-003");
     expect(queuedOut).toContain("b-1\t39\tp-cand-1\tx-1-003");
     expect(queuedOut).toContain("practice calls that started no solve: 0");
+    expect(queuedOut).toContain("seconds\tturns\tbilled");
+    expect(transferRows(queuedPractice).join("\n")).toContain("2 distinct harness digests across all roles");
+    const continuity = continuityRows(queuedPractice).join("\n");
+    expect(continuity).toContain("examiner conversations: none recorded");
+    expect(continuity).toContain("Builder sessions: 1, interrupted handovers: 0");
+    expect(continuityRows([{ at: t0, kind: "exam.started", data: { session: "x-1" } }]).join("\n")).toContain(
+      "x-1 open",
+    );
 
     const edgePractice: LogEvent[] = [
       {

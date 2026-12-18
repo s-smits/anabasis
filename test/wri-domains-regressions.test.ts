@@ -1296,13 +1296,37 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       { at: AT, kind: "solve.finished", data: { solve: "p-1", ending: { outcome: "pass" } } },
     ];
 
+    writeJson(join(hDir, "agent", "tools-spec.json"), {
+      presets: ["bash", "read"],
+      tools: ["active-tool", "flaky-tool", "broken-tool"].map((name) => ({
+        name,
+        description: "Analyse the input.",
+        parameters: {},
+      })),
+    });
+    const native: LogEvent[] = ["active-tool", "flaky-tool", "broken-tool", "dead-tool"].map((tool) => ({
+      at: AT,
+      kind: "solve.call",
+      data: {
+        solve: "p-1",
+        tool,
+        args: { command: "cat ignored.md" },
+        isError: tool === "broken-tool",
+        text: "result",
+      },
+    }));
+    events.splice(-1, 0, ...native);
     const out = callRows(events, statesDir).join("\n");
     expect(out).toContain("toolset: per kept harness and scope (measured solves only)");
     expect(out).toContain(
       `${PROMO_1.slice(0, 8)} (held-out, 3 measured, +1 unmeasured): programs 3/6 ok (ok: active-tool 1/3, flaky-tool 1/3 [err compound 3/3], shipped.py 1/3; error-only: broken-tool 0/3 ok [err solo 1/1]; help-flag-only: probe-tool 1/3; unobserved: dead-tool); before_submit: present (nudged 1/3); docs: 1/3 read, 1 bash-ref (unseen: ignored.md); ad-hoc: 2/3 solves (1 wrote+ran, 2 with 0 ok harness calls)`,
     );
     expect(out).toContain(
-      `${PROMO_1.slice(0, 8)} (practice, 1 measured): programs 1/6 ok (ok: active-tool 1/1; unobserved: broken-tool, dead-tool, flaky-tool, probe-tool, shipped.py); before_submit: present (nudged 0/1); docs: 0/3 read, 0 bash-ref (unseen: ignored.md, ref.md, used.md); ad-hoc: 0/1 solves (0 wrote+ran, 0 with 0 ok harness calls)`,
+      `${PROMO_1.slice(0, 8)} (practice, 1 measured): programs 2/6 ok (ok: active-tool 1/1, flaky-tool 1/1; error-only: broken-tool 0/1 ok [err solo 1/1]; unobserved: dead-tool, probe-tool, shipped.py); before_submit: present (nudged 0/1); docs: 0/3 read, 0 bash-ref (unseen: ignored.md, ref.md, used.md); ad-hoc: 0/1 solves (0 wrote+ran, 0 with 0 ok harness calls)`,
     );
+    writeFileSync(join(hDir, "agent", "tools-spec.json"), "{");
+    const damaged = callRows(events, statesDir).join("\n");
+    expect(damaged).toContain("tool use unmeasured, unreadable tool specification");
+    expect(damaged).not.toContain("unobserved:");
   });
 });

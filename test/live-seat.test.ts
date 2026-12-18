@@ -904,8 +904,31 @@ describe("live-seat draft visibility", () => {
     const hbLog = join(camp, "log.jsonl");
     append(hbLog, "build.started", { session: "b-1", model: "claude/claude-opus-5-5" });
     append(hbLog, "build.turn", { session: "b-1", turn: 1, text: "Checked practice." });
+    append(hbLog, "build.call", {
+      session: "b-1",
+      turn: 1,
+      tool: "steer",
+      isError: false,
+      text: "New evidence.",
+    });
+    append(hbLog, "build.call", {
+      session: "b-1",
+      turn: 1,
+      tool: "compare",
+      isError: false,
+      ms: 200200,
+      text: "No budget for this comparison.",
+    });
     append(hbLog, "exam.started", { session: "x-1", model: "claude/claude-opus-5-5" });
     append(hbLog, "comparison.started", { session: "g-1" });
+    append(hbLog, "exam.turn", { session: "x-1", turn: 1, text: "Separate session." });
+    append(hbLog, "exam.call", {
+      session: "x-1",
+      turn: 1,
+      tool: "finish",
+      isError: false,
+      text: "Private evidence.",
+    });
     const hbDry = await runDebrief({
       log: hbLog,
       from: 0,
@@ -915,16 +938,20 @@ describe("live-seat draft visibility", () => {
       dryRun: true,
     });
     expect([hbDry.seat.seat, hbDry.seat.session]).toEqual(["build", "b-1"]);
+    expect(hbDry.prompt.opening).toContain("steer (host update), compare[200.2s]");
+    expect(hbDry.prompt.opening).toContain("-> compare: No budget for this comparison.");
+    expect(hbDry.prompt.opening).not.toContain("Private evidence.");
+    expect(traceReadingOf(camp, read(hbLog), 0, "b-1").slowCalls).toEqual([]);
     await expect(
       runDebrief({
         log: hbLog,
-        from: 2,
+        from: 4,
         sessionFilter: "b-1",
         target: "Missing",
         stopped: "ended",
         dryRun: true,
       }),
-    ).rejects.toThrow("has no events after event 2");
+    ).rejects.toThrow("has no events after event 4");
 
     const compCamp = join(tmp, "debrief-comp");
     mkdirSync(compCamp, { recursive: true });

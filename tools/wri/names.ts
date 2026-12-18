@@ -7,6 +7,7 @@ import {
   QUOTE_WORDS,
   readHarnessFiles,
   scanTaskLeaks,
+  toolSpec,
 } from "#src/harness/files.ts";
 import {
   beforeSubmitHook,
@@ -368,6 +369,7 @@ type ParsedCall = ReturnType<typeof callPrograms>;
 interface ToolsetMeta {
   readonly programs: readonly string[];
   readonly shipped: ReadonlySet<string>;
+  readonly native: ReadonlySet<string>;
   readonly hook: boolean;
   readonly docs: readonly string[];
 }
@@ -470,6 +472,7 @@ function formatToolsetScope(
 export function toolsetCollector(harnesses: readonly string[], statesDir?: string) {
   if (statesDir === undefined) return null;
   const metaByHarness = new Map<string, ToolsetMeta>();
+  const unreadable: string[] = [];
   for (const harness of harnesses) {
     const tree = join(statesDir, harness, TOOL_TREE_DIR);
     if (!existsSync(tree)) continue;
@@ -479,10 +482,20 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       installedDocs(tree).map(({ name }) => name),
     ];
     if (programs.length > 0 || hook || docs.length > 0) {
-      metaByHarness.set(harness, { programs, shipped: new Set(programs), hook, docs });
+      let tools;
+      try {
+        tools = asRecord(toolSpec(join(statesDir, harness)))?.tools;
+      } catch {
+        unreadable.push(`  ${harness.slice(0, 8)}: tool use unmeasured, unreadable tool specification`);
+        continue;
+      }
+      const native = new Set(
+        Array.isArray(tools) ? tools.map((t) => asRecord(t)?.name).filter(isString) : [],
+      );
+      metaByHarness.set(harness, { programs, shipped: new Set(programs), native, hook, docs });
     }
   }
-  if (metaByHarness.size === 0) return null;
+  if (metaByHarness.size === 0 && unreadable.length === 0) return null;
   const docMatchers = new Map(
     [...new Set([...metaByHarness.values()].flatMap((m) => m.docs))].map((doc) => [doc, docRefRegex(doc)]),
   );
@@ -513,9 +526,10 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       if (c.tool === "read" && !c.isError && isString(args?.path)) {
         for (const doc of meta.docs) if (docReadMatches(args.path, doc)) sig.docsRead.add(doc);
       }
-      if (c.tool !== "bash") return;
-      const cmd = isString(args?.command) ? args.command : "";
-      for (const doc of meta.docs) if (docMatchers.get(doc)?.test(cmd) === true) sig.docsBash.add(doc);
+      if (c.tool === "bash") {
+        const cmd = isString(args?.command) ? args.command : "";
+        for (const doc of meta.docs) if (docMatchers.get(doc)?.test(cmd) === true) sig.docsBash.add(doc);
+      } else if (!meta.native.has(c.tool)) return;
       const [helpSet, unshippedSet] = [new Set(ran.helpOnly), new Set(ran.unshipped)];
       const failed = c.isError || nonzero;
       const solo = !ran.compound && ran.unattributed === 0 && ran.programs.length === 1;
@@ -539,7 +553,7 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       }
     },
     rows(index: Index, sideOf: (s: Solve) => string): string[] {
-      const out: string[] = [];
+      const out = [...unreadable];
       for (const [harness, meta] of metaByHarness) {
         const heldOut = index.solves.filter((s) => s.harness === harness && HELD_OUT_SIDES.has(sideOf(s)));
         const practice = index.solves.filter((s) => s.harness === harness && sideOf(s) === "practice");
@@ -551,7 +565,7 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       return out.length === 0
         ? []
         : [
-            "toolset: per kept harness and scope (measured solves only), shipped .toolchain/bin ok (>=1 zero-exit enclosing call) vs error-only vs help-flag-only vs unobserved with solo/compound error splits, before_submit nudges, confirmed doc reads vs bash refs, and ad-hoc scripting",
+            "toolset: per kept harness and scope (measured solves only), shipped .toolchain/bin ok (>=1 successful native or enclosing shell call) vs error-only vs help-flag-only vs unobserved with solo/compound error splits, before_submit nudges, confirmed doc reads vs bash refs, and ad-hoc scripting",
             ...out,
           ];
     },

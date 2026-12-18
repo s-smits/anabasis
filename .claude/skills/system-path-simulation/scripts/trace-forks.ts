@@ -347,7 +347,11 @@ export function traceReadingOf(
             isError: call.isError,
             ms: call.ms,
             errorHead: call.isError ? errorHeadOf(call.text) : "",
-            note: !call.isError && SIGNAL_TOOLS.has(call.tool) ? noteHeadOf(call.text) : "",
+            note:
+              !call.isError &&
+              (SIGNAL_TOOLS.has(call.tool) || (turn.seat === "build" && WAIT_TOOLS.has(call.tool)))
+                ? noteHeadOf(call.text)
+                : "",
           };
         },
       );
@@ -394,7 +398,9 @@ export const toolLine = (row: ReturnType<typeof traceReadingOf>["rows"][number])
     ? "(text only)"
     : row.tools
         .map((c) => {
-          const flags = [c.isError ? "ERR" : "", isSlow(c) ? secondsText(c.ms) : ""]
+          if (row.seat === "build" && c.tool === "steer") return "steer (host update)";
+          const wait = row.seat === "build" && WAIT_TOOLS.has(c.tool);
+          const flags = [c.isError ? "ERR" : "", wait || isSlow(c) ? secondsText(c.ms) : ""]
             .filter(Boolean)
             .join(" ");
           return flags === "" ? c.tool : `${c.tool}[${flags}]`;

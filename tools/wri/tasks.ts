@@ -17,22 +17,12 @@ import { countBy } from "#src/meta/tally.ts";
 import { hasWholeToken } from "#src/meta/text.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import {
-  type Build,
-  FILE_WRITERS,
-  type Index,
-  indexOf,
-  practiceOf,
-  type Solve,
-  strings,
-  tally,
-} from "./folds.ts";
+import { type Index, indexOf, practiceOf, type Solve, strings, tally } from "./folds.ts";
 import { type AuthorGap, authorGapOf, formatMedianGap, summarizeGaps } from "./pairs.ts";
 import { testedOf } from "./promotion.ts";
 
 export const VALUE_BYTES = 1500;
 const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> [--shape | --rows]\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
-const NAMES_HARNESS = /(?:^|[\s"'=/])(?:harness\/|\.toolchain|agent\/)/u;
 const REFERENCE_HOME = "reference-harness";
 const NOT_RECORDED = "not recorded";
 const SHINGLE = 3;
@@ -247,14 +237,6 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
       ? frozen.map(({ session, reading }) => `compared ${session} (${reading})`).join(", ")
       : "practised-only";
   };
-  const editsBetween = (build: Build, from: number, until: number) => {
-    const cs = build.calls.filter(({ index }) => index > from && index < until);
-    const shell = cs.filter(({ tool, args }) => {
-      const cmd = asRecord(args)?.command;
-      return tool === "bash" && isString(cmd) && NAMES_HARNESS.test(cmd);
-    }).length;
-    return `${String(cs.filter(({ tool }) => FILE_WRITERS.has(tool)).length)} file-tool, ${String(shell)} shell naming the harness`;
-  };
   const ids = new Map(
     proposedTasks(events).map(({ version, taskId }) => [version, taskId ?? version.slice(0, 8)]),
   );
@@ -269,21 +251,12 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
       const calls = practiceCalls.get(build.session) ?? [];
       const answered = new Set<number>();
       const matchCall = practiceCallMatcher(calls, starter, refAt);
-      let previous = build.parent;
       const rows = solves.map((s) => {
         const taskId = ids.get(s.version) ?? s.version.slice(0, 8);
         const call = matchCall(s, taskId);
         if (call !== undefined) {
           answered.add(call.index);
         }
-        const boundary = call !== undefined && call.index < s.index ? call.index : s.index;
-        const before = calls.findLast(({ index }) => index < boundary)?.index ?? build.from;
-        const edits = editsBetween(build, before, boundary);
-        const state =
-          s.harness === ""
-            ? `state not recorded; rests on edit calls alone: ${edits}`
-            : `${s.harness === previous ? "same state" : `state moved from ${previous.slice(0, 8) || "none"}`}; ${edits}`;
-        if (s.harness !== "") previous = s.harness;
         return [
           build.session,
           call?.turn === null || call === undefined ? "-" : String(call.turn),
@@ -293,7 +266,9 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
           roleOf(s),
           s.outcome ?? "unfinished",
           s.kind ?? "-",
-          state,
+          s.seconds > 0 ? s.seconds.toFixed(1) : "-",
+          s.turns ?? "-",
+          s.billed?.toFixed(4) ?? "-",
         ].join("\t");
       });
       return { rows, empty: calls.filter(({ index }) => !answered.has(index)).length, solves };
@@ -302,8 +277,8 @@ export function practiceRows(events: readonly LogEvent[], only: string | null = 
   const inWin = new Set(all.map(({ id }) => id));
   const outside = only === null ? practiceRan(events).filter(({ id }) => !inWin.has(id)).length : 0;
   return [
-    "practice: one row a practice solve of a Builder session (practiceOf), the role its harness held when it started, how it ended, and whether the state moved since the session's previous practice call (from the solves' harness digests; the calls that wrote the harness beside it)",
-    "session\tturn\tsolve\ttask\tharness\trole\toutcome\tkind\tsince the previous practice call",
+    "practice: one row per solve, with the harness actually run. Reference and candidate solves can alternate without an edit.",
+    "session\tturn\tsolve\ttask\tharness\trole\toutcome\tkind\tseconds\tturns\tbilled",
     ...sessions.flatMap(({ rows }) => rows),
     `totals: ${String(all.length)} practice solves; by role ${tally(countBy(all, (s) => roleOf(s).replace(/ \(.*$/u, "")))}`,
     `by role and outcome: ${tally(countBy(all, (s) => `${roleOf(s).replace(/ \(.*$/u, "")} ${s.outcome ?? "unfinished"}`))}`,

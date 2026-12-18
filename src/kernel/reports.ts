@@ -4,8 +4,6 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { countBy, mean } from "../meta/tally.ts";
 import {
-  decidedBy,
-  differenceOf,
   isReferenceSaturated,
   judgeIn,
   minUnanimousTasks,
@@ -14,7 +12,7 @@ import {
   remainingCodeHeadroom,
   splitMirroredAA,
 } from "./compare.ts";
-import type { DecidingFactor, Paired } from "./compare.ts";
+import type { Paired } from "./compare.ts";
 import { settingId } from "./condition.ts";
 import { failWrongPasses, familiesOf, OPENING, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
@@ -36,19 +34,6 @@ export type Outcome =
   | "earlier-reference"
   | "awaiting-review";
 
-export interface TaskOutcome {
-  readonly won: "reference" | "other" | null;
-  readonly by: DecidingFactor | null;
-}
-
-type TaskReading =
-  | { readonly validity: null }
-  | {
-      readonly validity: "all" | "partial" | "none";
-      readonly won: "reference" | "other" | null;
-      readonly by: DecidingFactor | null;
-    };
-
 interface TaskRecord {
   readonly version: string;
   readonly held: boolean;
@@ -56,7 +41,7 @@ interface TaskRecord {
   referenceValidAnswer: boolean;
   best: number | null;
   bestScores: Readonly<Record<string, number>> | null;
-  last: TaskReading | "aside" | null;
+  last: Outcome | null;
 }
 
 export interface Cap {
@@ -121,13 +106,21 @@ export function promoted(events: readonly LogEvent[]): string | null {
   return asString(harness);
 }
 
-export function endedOf(events: readonly LogEvent[]) {
-  const last = events.at(-1);
+function endingAt(last: LogEvent | undefined) {
   if (last?.kind !== "campaign.ended" || !isString(last.data.ending)) return null;
-  return { ending: last.data.ending, why: isString(last.data.why) ? last.data.why : "" };
+  return { ending: last.data.ending, why: asString(last.data.why) ?? "" };
 }
 
-export const endingOf = (events: readonly LogEvent[]): string | null => endedOf(events)?.ending ?? null;
+export function endedOf(events: readonly LogEvent[]) {
+  return endingAt(events.at(-1));
+}
+
+export function effectiveEndedOf(events: readonly LogEvent[]) {
+  return endingAt(events.findLast(({ kind }) => kind !== "campaign.word"));
+}
+
+export const endingOf = (events: readonly LogEvent[]): string | null =>
+  effectiveEndedOf(events)?.ending ?? null;
 
 export function endedData(
   events: readonly LogEvent[],
@@ -175,7 +168,7 @@ export function headroomStatus(
   if (!isNumber(informativeCount) || informativeCount >= floor) return "open";
   const anyValid = (counts: unknown) =>
     Array.isArray(counts) && counts.some((n, at) => at > 0 && isNumber(n) && n > 0);
-  return anyValid(valid?.old) || anyValid(valid?.fresh) ? "saturated" : "unsolvable";
+  return anyValid(valid?.[side]) ? "saturated" : "unsolvable";
 }
 
 export function maxStalledRoundsOf(events: readonly LogEvent[]): number {
@@ -209,7 +202,16 @@ export function pairsReported(
   };
   if (aaOnly || halved) {
     const harness = sides === "fresh" ? fresh : old;
-    return splitMirroredAA(source, versions, { ...shared, harness }, halved ? solves / 2 : solves).pairs;
+    const first = eventsOf(events, REPORTED).find(({ event }) => event.data.session === session)?.event.data
+      .versions;
+    const prior = !aaOnly && Array.isArray(first) ? first.filter(isString) : [];
+    const kept = new Set(versions);
+    return splitMirroredAA(
+      source,
+      [...new Set([...prior, ...versions])],
+      { ...shared, harness },
+      halved ? solves / 2 : solves,
+    ).pairs.filter(({ task }) => kept.has(task));
   }
   return pairArms(source, versions, { ...shared, old, fresh }, solves).pairs;
 }
@@ -322,7 +324,7 @@ function addReportReading(
   const refHarness = side === null ? undefined : data[side];
   for (const task of Array.isArray(data.aside) ? data.aside.filter(isString) : []) {
     const record = recordOf(task);
-    record.last = "aside";
+    record.last = "awaiting-review";
     const own = isString(refHarness) ? (rejectedIn.get(solveKey(session, task, refHarness)) ?? []) : [];
     if (own.some((solve) => rulings.get(solve) !== "solver-fail")) {
       awaiting.delete(task);
@@ -331,17 +333,7 @@ function addReportReading(
   }
   for (const pair of pairsReported(events, report)) {
     const record = recordOf(pair.task);
-    const reading: TaskReading = (() => {
-      if (side === null) return { validity: null };
-      const score = differenceOf(pair);
-      const sign = Math.sign(side === "fresh" ? score : -score);
-      return {
-        validity: validityConsistency(pair[side]),
-        won: sign === 0 ? null : sign === -1 ? "other" : "reference",
-        by: decidedBy(pair),
-      };
-    })();
-    record.last = reading;
+    record.last = side === null ? "earlier-reference" : `reference-${validityConsistency(pair[side])}`;
     awaiting.delete(pair.task);
   }
 }
@@ -383,20 +375,10 @@ export function poolOf(events: readonly LogEvent[]) {
         bestScores === null ? [] : [[version, bestScores] as const],
       ),
     ),
-    outcomes: new Map(records.flatMap(outcomeOf)),
-    standings: new Map(records.flatMap(taskOutcomeOf)),
+    outcomes: new Map(
+      records.flatMap(({ version, last }) => (last === null ? [] : [[version, last] as const])),
+    ),
   };
-}
-
-function outcomeOf({ version, last }: TaskRecord): [string, Outcome][] {
-  if (last === null) return [];
-  if (last === "aside") return [[version, "awaiting-review"]];
-  return [[version, last.validity === null ? "earlier-reference" : `reference-${last.validity}`]];
-}
-
-function taskOutcomeOf({ version, last }: TaskRecord): [string, TaskOutcome][] {
-  if (last === null || last === "aside" || last.validity === null) return [];
-  return [[version, { won: last.won, by: last.by }]];
 }
 
 export function activePromotionAt(events: readonly LogEvent[]): number | null {
@@ -435,11 +417,12 @@ function publicTaskKey(data: JsonObject, version: string): string {
 }
 
 export function publicDraw(events: readonly LogEvent[], versions: readonly string[], seed: string): string[] {
-  const keys = new Map<string, string>();
-  for (const { event } of eventsOf(events, "task.proposed")) {
-    const version = asString(event.data.version);
-    if (version !== null && !keys.has(version)) keys.set(version, publicTaskKey(event.data, version));
-  }
+  const keys = new Map(
+    eventsOf(events, "task.proposed").flatMap(({ event }) => {
+      const version = asString(event.data.version);
+      return version === null ? [] : [[version, publicTaskKey(event.data, version)] as const];
+    }),
+  );
   return [...new Set(versions)]
     .map((version) => {
       const key = keys.get(version) ?? version;
@@ -451,7 +434,6 @@ export function publicDraw(events: readonly LogEvent[], versions: readonly strin
 
 function referenceFailedTasks(events: readonly LogEvent[]): Set<string> {
   const reference = referenceOf(events);
-  if (reference === null) return new Set();
   const rulings = effectiveRulings(events);
   const started = new Map(
     eventsOf(events, STARTED).flatMap(({ event: { data } }) =>
@@ -466,25 +448,10 @@ function referenceFailedTasks(events: readonly LogEvent[]): Set<string> {
     (solve) => asString(solve.start.comparison) ?? "",
   );
   const failed = new Set<string>();
-  for (const { session, index, data } of lastReports(events, "all")) {
-    const { old, fresh, setting, solves } = data;
-    if (
-      (old !== reference && fresh !== reference) ||
-      !isString(setting) ||
-      !isNumber(solves) ||
-      solves <= 0
-    ) {
-      continue;
-    }
-    const required = started.get(session)?.noise === true ? solves * 2 : solves;
+  for (const { session, data } of lastReports(events, "all")) {
+    const required = (started.get(session)?.noise === true ? 2 : 1) * Number(data.solves);
     const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
-    const own = (byComparison.get(session) ?? []).filter(
-      (solve) =>
-        solve.started < index &&
-        solve.finished !== null &&
-        solve.finished < index &&
-        settingId(solve.under) === setting,
-    );
+    const own = (byComparison.get(session) ?? []).filter((solve) => settingId(solve.under) === data.setting);
     for (const [task, list] of Map.groupBy(own, (solve) => solve.under.task)) {
       if (list.some((solve) => isExcludedRejection(events, solve, rulings))) {
         failed.delete(task);

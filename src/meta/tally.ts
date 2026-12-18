@@ -1,10 +1,10 @@
 export function countBy<T>(values: readonly T[], key: (value: T) => string): Record<string, number> {
-  const out: Record<string, number> = {};
+  const counts = new Map<string, number>();
   for (const value of values) {
     const name = key(value);
-    out[name] = (out[name] ?? 0) + 1;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  return out;
+  return Object.fromEntries(counts);
 }
 
 export function median(values: readonly number[]): number | null {

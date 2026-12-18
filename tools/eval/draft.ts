@@ -363,6 +363,7 @@ export async function runDraft(input: {
         ...forked?.seat,
       }),
       log,
+      ...keyIfDefined("externalWebSearch", opening?.externalWebSearch),
       ...keyIfDefined("resumeWith", forked?.resumeWith),
     },
     {

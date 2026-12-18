@@ -655,7 +655,7 @@ describe("a round", () => {
           f2: { frontier: { wins: 2, losses: 0, ties: 0 } },
         },
         overlap: null,
-        valid: { old: [4, 0, 0], fresh: [0, 0, 4], informative: { old: 4, fresh: 0 } },
+        valid: { old: [4, 0, 0], fresh: [0, 0, 4], informative: { old: 0, fresh: 0 } },
         billed: { old: BILLED, fresh: BILLED },
         noise: objectWith({ wins: 0, losses: 0, ties: 4, flips: 0 }),
         counted: null,
@@ -1955,6 +1955,25 @@ describe("a judged comparison", () => {
     expect(quiet).toBeGreaterThanOrEqual(3);
     expect(quiet).toBeLessThan(HELD.length * 3);
     expect(refused).toBeLessThan(quiet);
+  });
+
+  it("uses a single Judge slot when billed retries leave room for only one at a time", async () => {
+    const s = await setup([], () => PASS);
+    for (const [judge, billed] of [
+      [1, 0.5],
+      [null, 1.5],
+    ] as const) {
+      append(s.log, "referee.pair", { comparison: "prior", judge, billed });
+    }
+    const id = "g-one-lane";
+    const fresh = s.paired(id).fresh.digest;
+    const report = await checkpoint({
+      ...s.paired(id, { judge: judging(s.log, fresh) }),
+      concurrency: 2,
+      cap: { dollars: HELD.length * 4 * BILLED + 2.5, reserve: 1 },
+    });
+    expect(report.reading).toBe("step");
+    expect(pairs(s.log)).toBe(HELD.length * 3 + 2);
   });
 
   it("reads a comparison whose last vote spends the budget down, and stops on a kill while judging", async () => {

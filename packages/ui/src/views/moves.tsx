@@ -250,7 +250,7 @@ function sensitivityFacts(seen: Sensitivity): (readonly [string, string])[] {
       ? []
       : ([
           [
-            "Informative tasks",
+            "Tasks with room to improve",
             `${String(informative.old)} reference, ${String(informative.fresh)} candidate`,
           ],
         ] as const)),

@@ -1,3 +1,8 @@
+import { formatComparisonHistory } from "../src/builder/prompt.ts";
+import { stopRule } from "../src/campaign/admission.ts";
+import { comparisonsOf, referenceRoom } from "../src/campaign/state.ts";
+import { campaignOf } from "../src/campaign/summary.ts";
+import { selectComparison } from "../tools/campaign/campaign-terms.ts";
 import { describe, expect, it } from "bun:test";
 import { Type } from "typebox";
 import { auditPractice, practiceAdvice } from "../src/audit/practice.ts";
@@ -6,8 +11,8 @@ import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { exactPracticeSummary } from "../src/builder/store.ts";
 import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
-import { practiceDue } from "../src/campaign/scheduler.ts";
-import { scored } from "../src/kernel/compare.ts";
+import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
+import { judgedPairs, scored } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type Contract, contractHash, publicContractHash } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
@@ -492,7 +497,7 @@ describe("what practice tells the Builder", () => {
     expect(acrossVariants.size).toBe(1);
   });
 
-  it("keeps unpromoted candidate passes out of referenceFeasible and cross-comparison headroom while preserving Examiner feasibility and current-comparison headroom", () => {
+  it("keeps unpromoted candidate passes out of referenceFeasible and cross-comparison headroom while preserving Examiner feasibility", () => {
     const tasks = ["k0", "k1", "k2", "k3"];
     const base: LogEvent[] = [
       event("campaign.opened", { starter: REFERENCE }),
@@ -543,7 +548,7 @@ describe("what practice tells the Builder", () => {
       },
       NO_LABELS,
     );
-    expect(g1.valid.informative).toEqual({ old: 4, fresh: 0 });
+    expect(g1.valid.informative).toEqual({ old: 0, fresh: 0 });
 
     const manualOld: LogEvent[] = [
       ...base,
@@ -685,6 +690,32 @@ describe("what practice tells the Builder", () => {
     }
     expect(draws.size).toBe(1);
     expect(selections.size).toBe(1);
+  });
+
+  it("keeps the starter's current passes out of the promoted reference's feasibility on either arm", () => {
+    const tasks = Array.from({ length: 15 }, (_, i) => String(i));
+    for (const [old, fresh] of [
+      [REFERENCE, OTHER],
+      [OTHER, REFERENCE],
+    ] as const) {
+      for (const win of [0, 5]) {
+        const session = "g-starter";
+        const terms = { old, fresh, starter: REFERENCE, setting: SETTING, solves: 2, level: 0.02, tasks };
+        const events = [
+          event("campaign.opened", { starter: REFERENCE }),
+          event("harness.promoted", { harness: OTHER, from: REFERENCE }),
+          ...tasks.flatMap(heldOut),
+          ...tasks.slice(0, 5).map((version) => event("task.feasible", { version })),
+          event("comparison.started", { session, ...terms }),
+          ...tasks.flatMap((task, i) => [
+            ...solved(session, task, OTHER, i >= 6 ? "PP" : "FF", []),
+            ...solved(session, task, REFERENCE, i === win ? "PP" : "FF", []),
+          ]),
+        ];
+        const result = compared(events, { id: session, ...terms, objective: undefined }, NO_LABELS);
+        expect(result.valid.informative[old === OTHER ? "old" : "fresh"]).toBe(5);
+      }
+    }
   });
 
   it("keeps no-step reference headroom invariant to which reference-failed task an unpromoted candidate solved", () => {
@@ -855,7 +886,7 @@ describe("what practice tells the Builder", () => {
       });
     for (const [rule, judge, votes, win, oldRoom, freshRoom] of [
       [objective, mixed, true, -1, 6, 6],
-      [undefined, judged, true, -1, 4, 4],
+      [undefined, judged, true, -1, 6, 6],
       [undefined, judged, false, -1, 6, 6],
       [objective, undefined, false, 0, 5, 4],
       [objective, undefined, false, 5, 5, 5],
@@ -1083,4 +1114,109 @@ describe("what practice tells the Builder", () => {
       }
     },
   );
+});
+
+it("keeps the Builder route and patience fixed across 448 placements of a single Judge win", () => {
+  const tasks = Array.from({ length: 8 }, (_, i) => String(i));
+  const terms = {
+    old: REFERENCE,
+    fresh: OTHER,
+    starter: REFERENCE,
+    setting: SETTING,
+    solves: 4,
+    level: 0.02,
+    tasks,
+  };
+  const judge = { code: 0, judge: 1, step: 1 };
+  const plan = {
+    patience: 2,
+    unprepared: false,
+    practice: null,
+    wanted: { target: 8, solves: 4, level: 0.02, judged: true },
+    pastStop: null,
+    prompted: false,
+    admits: [],
+    left: null,
+    promotions: null,
+  };
+  const session = "g-judged";
+  const routes = new Set<string>();
+  let cases = 0;
+  for (let mask = 0; mask < 256; mask += 1) {
+    const full = tasks.filter((_, i) => (mask & (1 << i)) !== 0);
+    if (full.length !== 3) continue;
+    const history = [
+      event("campaign.opened", { starter: REFERENCE }),
+      event("checker.read", { contract: "c", checks: "k", faults: [] }),
+      event("contract.frozen", { contract: "c", checks: "k" }),
+      ...tasks.flatMap(heldOut),
+      event("build.checkpoint", { session: "b-1", harness: OTHER }),
+      event("comparison.started", { session, ...terms, judge: { weights: judge } }),
+    ];
+    const ballots = tasks.flatMap((task) => {
+      const outcome = full.includes(task) ? "PPPP" : "PPFF";
+      const arm = (harness: string) => {
+        const events = solved(session, task, harness, outcome, []);
+        history.push(...events);
+        return events.flatMap(({ kind, data }) =>
+          kind === "solve.started" && isString(data.solve) ? [data.solve] : [],
+        );
+      };
+      const ids = { old: arm(REFERENCE), fresh: arm(OTHER) };
+      const passes = outcome.split("").map((letter) => letter === "P");
+      return judgedPairs(`${session}:${task}`, ids, { old: passes, fresh: passes }).map(([f, o], i) => ({
+        task,
+        solve: ids.fresh[f] ?? "",
+        old: ids.old[o] ?? "",
+        positive: i === 0 || !full.includes(task),
+      }));
+    });
+    for (const winner of tasks) {
+      const events = [
+        ...history,
+        ...ballots.map(({ positive, ...pair }) => {
+          const vote = pair.task === winner && positive ? 1 : 0;
+          return event("referee.pair", { comparison: session, ...pair, judge: vote, holistic: vote });
+        }),
+      ];
+      const result = compared(
+        events,
+        { id: session, ...terms, judge, objective: undefined, test: "wilcoxon" },
+        NO_LABELS,
+      );
+      expect(result.scored).toMatchObject({ wins: 1, losses: 0, ties: 7, p: 0.5 });
+      expect(result.scored.differences[tasks.indexOf(winner)]).toBe(250);
+      events.push(
+        event("comparison.reported", {
+          session,
+          ...terms,
+          valid: requireJsonValue(result.valid),
+          scored: requireJsonValue(result.scored),
+          versions: result.versions,
+          reading: result.reading,
+        }),
+      );
+      for (const side of [REFERENCE, OTHER])
+        expect(referenceRoom(comparisonsOf(events), side)?.status).toBe("open");
+      expect(stopRule(events)).toEqual({ sinceStep: 1, stop: false });
+      const decided = nextAction(events, plan);
+      const selection = selectComparison({
+        events,
+        plan,
+        decided,
+        working: "new",
+        reference: REFERENCE,
+        contractHash: () => "public",
+        hasExaminer: true,
+        examiningSession: null,
+      });
+      const summary = formatComparisonHistory(campaignOf(events).steps);
+      expect(decided.move).toBe("build");
+      expect(summary.length).toBeGreaterThan(0);
+      routes.add(JSON.stringify([decided, selection, summary]));
+      cases += 1;
+    }
+  }
+  expect(cases).toBe(448);
+  expect(routes.size).toBe(1);
 });

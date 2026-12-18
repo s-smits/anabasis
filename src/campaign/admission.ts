@@ -40,12 +40,16 @@ function maxJudgePairsPerTask(solves: number): number {
 }
 
 export function judgePairCost(events: readonly LogEvent[]): number {
-  const bills = eventsOf(events, "referee.pair").flatMap(({ event: { data } }) =>
-    isNumber(data.billed) && data.billed > 0 && isNumber(data.judge) ? [data.billed] : [],
-  );
-  return bills.length === 0
-    ? JUDGE_PAIR_PRIOR_DOLLARS
-    : bills.reduce((sum, bill) => sum + bill, 0) / bills.length;
+  let billed = 0;
+  let completed = 0;
+  for (const {
+    event: { data },
+  } of eventsOf(events, "referee.pair")) {
+    if (!isNumber(data.billed) || data.billed <= 0) continue;
+    billed += data.billed;
+    if (isNumber(data.judge)) completed += 1;
+  }
+  return completed === 0 ? JUDGE_PAIR_PRIOR_DOLLARS : billed / completed;
 }
 
 type CompareLimits = Pick<CompareRequest, "target" | "level" | "solves" | "cap" | "pastStop" | "judged">;

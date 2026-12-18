@@ -3,6 +3,8 @@ import {
   admitComparison,
   admitSession,
   billedRate,
+  JUDGE_PAIR_PRIOR_DOLLARS,
+  judgePairCost,
   refusals,
   Refused,
   stopRule,
@@ -69,6 +71,19 @@ const WANTED = {
   builds: false,
   cap: { dollars: 20, reserve: 1 },
 } as const;
+
+it("estimates cost per completed Judge pair including failed attempts in either order", () => {
+  const bill = (billed: number, judge: number | null) => ev("referee.pair", { billed, judge });
+  expect(judgePairCost([bill(3, null)])).toBe(JUDGE_PAIR_PRIOR_DOLLARS);
+  for (const [done, missed] of [
+    [1, 3],
+    [3, 1],
+  ] as const) {
+    const events = [bill(done, 0), bill(missed, null), bill(2, 1)];
+    expect(judgePairCost(events)).toBe(3);
+    expect(judgePairCost(events.toReversed())).toBe(3);
+  }
+});
 
 describe("admission invariants", () => {
   it("pins billedRate, frozen supply, and held vs held-short refusals", () => {

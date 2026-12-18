@@ -375,7 +375,7 @@ async function judgeAll(
   within: {
     readonly kill: AbortSignal;
     readonly faults: string[];
-    readonly open: (laneSize: number) => boolean;
+    readonly open: (laneSize: number) => number;
     readonly going: () => boolean;
   },
 ): Promise<void> {
@@ -398,11 +398,13 @@ async function judgeAll(
       return false;
     }
   };
-  const active = (laneSize: number) => open(laneSize) && fatal === null && silent < SILENT;
   const left = judgingLeft(read(log), fixed);
-  for (let at = 0; at < left.length; at += width) {
-    const lane = left.slice(at, at + width);
-    if (!active(lane.length)) break;
+  for (let at = 0; at < left.length; ) {
+    if (fatal !== null || silent >= SILENT) break;
+    const size = open(Math.min(width, left.length - at));
+    if (size === 0) break;
+    const lane = left.slice(at, at + size);
+    at += size;
     await Promise.all(
       lane.map(({ task, first, second }) =>
         ask(`${first} against ${second}`, () => judge.pair(task, { comparison: id, first, second }, kill)),
@@ -514,9 +516,12 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   };
   const ruleLeft = (stageFixed: ComparisonSpec = fixed) => ruleAll(request, stageFixed, { going, rule });
   const openJudge = (laneSize: number) => {
+    if (!going()) return 0;
     const now = read(log);
-    capped ||= going() && capReached(now, id, cap, Math.max(0, laneSize - 1), judgePairCost(now));
-    return going();
+    const cost = judgePairCost(now);
+    if (laneSize > 1 && !capReached(now, id, cap, laneSize - 1, cost)) return laneSize;
+    capped = capReached(now, id, cap, 0, cost);
+    return capped ? 0 : 1;
   };
   const judgeLeft = (stageFixed: ComparisonSpec = fixed) =>
     judgeAll(request, stageFixed, { kill, faults, open: openJudge, going });

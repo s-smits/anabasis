@@ -452,11 +452,12 @@ function publicTaskKey(data: JsonObject, version: string): string {
 }
 
 export function publicDraw(events: readonly LogEvent[], versions: readonly string[], seed: string): string[] {
-  const keys = new Map<string, string>();
-  for (const { event } of eventsOf(events, "task.proposed")) {
-    const version = asString(event.data.version);
-    if (version !== null && !keys.has(version)) keys.set(version, publicTaskKey(event.data, version));
-  }
+  const keys = new Map(
+    eventsOf(events, "task.proposed").flatMap(({ event }) => {
+      const version = asString(event.data.version);
+      return version === null ? [] : [[version, publicTaskKey(event.data, version)] as const];
+    }),
+  );
   return [...new Set(versions)]
     .map((version) => {
       const key = keys.get(version) ?? version;
@@ -468,7 +469,6 @@ export function publicDraw(events: readonly LogEvent[], versions: readonly strin
 
 function referenceFailedTasks(events: readonly LogEvent[]): Set<string> {
   const reference = referenceOf(events);
-  if (reference === null) return new Set();
   const rulings = effectiveRulings(events);
   const started = new Map(
     eventsOf(events, STARTED).flatMap(({ event: { data } }) =>
@@ -483,18 +483,10 @@ function referenceFailedTasks(events: readonly LogEvent[]): Set<string> {
     (solve) => asString(solve.start.comparison) ?? "",
   );
   const failed = new Set<string>();
-  for (const { session, index, data } of lastReports(events, "all")) {
-    const { setting, solves } = data;
-    if (!isNumber(solves) || solves <= 0) continue;
-    const required = started.get(session)?.noise === true ? solves * 2 : solves;
+  for (const { session, data } of lastReports(events, "all")) {
+    const required = (started.get(session)?.noise === true ? 2 : 1) * Number(data.solves);
     const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
-    const own = (byComparison.get(session) ?? []).filter(
-      (solve) =>
-        solve.started < index &&
-        solve.finished !== null &&
-        solve.finished < index &&
-        settingId(solve.under) === setting,
-    );
+    const own = (byComparison.get(session) ?? []).filter((solve) => settingId(solve.under) === data.setting);
     for (const [task, list] of Map.groupBy(own, (solve) => solve.under.task)) {
       if (list.some((solve) => isExcludedRejection(events, solve, rulings))) {
         failed.delete(task);

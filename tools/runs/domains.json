@@ -1,0 +1,26 @@
+{
+  "buffer": {
+    "pack": "buffer",
+    "prompt": "Design aqueous buffer formulations from a reagent catalogue, where each formulation must reach its stated pH and stay within its stated composition limits."
+  },
+  "esp32": {
+    "pack": "esp32",
+    "prompt": "Build a harness that writes firmware for ESP32, Raspberry Pi Pico and Arduino Uno boards driving sensors, displays, motors and lights over shared I2C, SPI, UART and PWM lines, where the code must compile for the named board with its pinned toolchain.\nRespect each board's pin functions, boot-strapping pins, voltage levels, shared-bus addresses, interrupt and timing budgets and the Uno's 2 KB of RAM, while using as little flash and static RAM as the toolchain's own size report measures."
+  },
+  "job": {
+    "pack": "job",
+    "prompt": "Produce professional work products from a workspace of supplied business records (tables, ledgers, schedules, policies and correspondence). Deliver reconciliations, budgets, variance and forecast tables, compliance checklists and short findings memos. Every figure must be computed from the supplied records, every requested table, column and section must be present, conflicting sources must be resolved by a stated rule, and every conclusion must cite the record it rests on."
+  },
+  "jobstat": {
+    "pack": "jobstat-anabasis-v19",
+    "prompt": "Build a harness for professional statistical workplace analysis across occupations. The agent receives a mixed workspace of data, documents, databases, reference material and instructions, then produces one or more immediately usable artifacts such as spreadsheets, reports, reconciliations, plans or technical files. Source fidelity, reproducible computation and professional conventions all matter. Prose alone is not a substitute for a requested file.\n\nStart from the recipient's question. Show how choices about sources, populations or methods affect conclusions. Supply evidence to assess defensible alternatives.\n\nWorkflow\n- inventory inputs by format and authority, inspect more than the first obvious file and record how tables, identifiers and versions relate\n- use programmatic extraction and calculation for structured data, preserve intermediate counts and assumptions, and reconcile totals before drafting conclusions\n- turn the request into an output manifest with exact paths, sheets, columns and sections where specified. Write viable artifacts early and improve them incrementally\n- reopen every produced file with an independent reader and verify non-empty computed values, formats, evaluated formulas, links, figures and cross-file consistency\n\nHarness\n- encode the occupation's decision procedure, source hierarchy, calculation method, standard deliverable structure and quality-control checks in reusable tools backed by established statistical software\n- distinguish authoritative inputs from derived data and resolve conflicting sources explicitly\n- where clustering, weights or censoring matter, use diagnostics to assess their effect on estimates and uncertainty\n- verify standards, regulations, formulas and current reference values from supplied material or an authorised source. Expose uncertainty when verification is unavailable\n- make every recommendation traceable to a calculation, source location or stated professional rule\n\nEvaluation\nDoes the work account for the relevant sources, establish source-of-truth relationships, show reproducible calculations, satisfy the requested schemas and filenames, and preserve traceability? Do the final files open with consistent values? Can the recipient see which conclusions the evidence supports and what could change them?\n\nBIOSTATISTICIANS — Define cohort, endpoint and denominator. Handle missingness, subgroup size, assumptions and sensitivity. Make statistical work reproducible and cite supplied guidance precisely.\nSTATISTICIANS — Define estimand, population and denominator. Inspect distributions and missingness, use the appropriate model, validate assumptions and provide reproducible tables with uncertainty.\nSOCIAL SCIENCE RESEARCH ASSISTANTS — Define variables and populations, harmonise identifiers and coding, document imputation or exclusions, run reproducible analysis and separate association from causal claim."
+  },
+  "seating": {
+    "pack": "seating",
+    "prompt": "Plan seating for receptions, banquets and conferences. Assign every guest on a roster to a seat at tables of stated shapes and capacities, keeping parties together, keeping guests in conflict apart and matching access and service needs to table features, while maximising the stated guest-affinity score.\nMeet every rule under late changes (guests added or cancelled, a table withdrawn, seats fixed in advance), repair a chart someone else drafted with the fewest guests moved, and order head-table rows where the rules bind neighbouring seats."
+  },
+  "truss": {
+    "pack": "truss",
+    "prompt": "Design lightweight 3D steel trusses around irregular supports and forbidden volumes, choosing joint positions, connectivity and catalogue sections within strict mass limits.\nMeet strength, buckling and deflection requirements under self-weight, reversing wind and asymmetric live loads, including geometric nonlinearity and specified single-member-loss scenarios."
+  }
+}

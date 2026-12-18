@@ -1,12 +1,12 @@
 import { testsBySession } from "#src/campaign/climb.ts";
-import { isAblationPaused, PAUSE, paused, pausePointReached, pauseSince } from "#src/campaign/signal.ts";
+import { isAblationPaused, PAUSE, pausePointReached, reachedPausesSince } from "#src/campaign/signal.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
 import { type EventKind, eventsOf, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
-import { endingOf, lastReports } from "#src/kernel/reports.ts";
-import { solvesIn } from "#src/kernel/solves.ts";
+import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
+import { examinerSessions, type Solve, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
-import { degradations, unfinished } from "#src/kernel/trace.ts";
+import { modelService, unfinished } from "#src/kernel/trace.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
 import { sha256 } from "#src/meta/digest.ts";
@@ -20,9 +20,17 @@ import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
-import { LIMITS } from "../campaign/campaign.ts";
 import { hostsOf } from "./host-config.ts";
-import { lastLaunch, launchedIn, lifeOf, runReason, runState, stateOf, unlaunchedSeed } from "./receipt.ts";
+import {
+  lastLaunch,
+  launchOf,
+  lifeOf,
+  pauseDrainWindowMs,
+  runReason,
+  runState,
+  stateOf,
+  unlaunchedSeed,
+} from "./receipt.ts";
 import type { Life, RunState } from "./receipt.ts";
 import {
   ARCHIVE,
@@ -99,8 +107,11 @@ const ACK_LINE = /^ack ([0-9a-f]+)$/u;
 const count = (log: readonly LogEvent[], kind: EventKind) => log.filter((e) => e.kind === kind).length;
 
 function standing(run: Run, log: readonly LogEvent[]) {
-  const solves = solvesIn(log);
-  const begun = launchedIn(run, log);
+  const allSolves = solvesIn(log);
+  const examIds = examinerSessions(log);
+  const solves = allSolves.filter(({ start }) => !examIds.has(start.comparison));
+  const calSolves = allSolves.filter(({ start }) => examIds.has(start.comparison));
+  const { index: begun, at: begunAt } = launchOf(run, log);
   const start = Math.max(
     0,
     log.findLastIndex(({ kind }) => STARTS.has(kind)),
@@ -114,13 +125,17 @@ function standing(run: Run, log: readonly LogEvent[]) {
   const led = log.some(({ kind }) => kind === "campaign.opened");
   const end: EventKind = led ? ENDED : log[start]?.kind === "exam.started" ? "exam.finished" : run.end;
   const running = solves.filter(({ finished, started }) => finished === null && started >= begun).length;
-  const ended = log.at(-1)?.kind === ENDED || (running === 0 && count(work, end) > 0);
-  return { solves, start, work, end, running, begun, ended };
+  const runningCal = calSolves.filter(
+    ({ finished, started }) => finished === null && started >= begun,
+  ).length;
+  const ended =
+    effectiveEndedOf(log) !== null || (!led && running === 0 && runningCal === 0 && count(work, end) > 0);
+  return { solves, calSolves, start, work, end, running, runningCal, begun, begunAt, ended };
 }
 type Standing = ReturnType<typeof standing>;
 
 function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open: boolean): string {
-  const { work, running, solves, begun } = stand;
+  const { work, running, runningCal, solves, begun } = stand;
   const report = work.findLast(({ kind }) => kind === REPORTED);
   if (!open) return report !== undefined ? `closed, reported ${word(report.data.reading)}` : "closed";
   if (state.kind === "waiting") {
@@ -144,9 +159,16 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
     ).length;
     return `compare ${openComparison}${starter}${expected > 0 ? ` ${String(done)}/${String(expected)}` : ""}`;
   }
-  const seats = unfinished(log.slice(begun))
+  const openSeats = unfinished(log.slice(begun));
+  const auditing = openSeats.some(({ of }) => of === "referee");
+  const seats = openSeats
     .filter(({ of }) => of === "draft" || of === "build" || of === "exam")
-    .map(({ of, id, turns }) => `${of}${isString(id) ? ` ${id}` : ""} turn ${String(turns)}`);
+    .map(({ of, id, turns }) => {
+      const base = `${of}${isString(id) ? ` ${id}` : ""} turn ${String(turns)}`;
+      if (of !== "draft") return base;
+      if (runningCal > 0) return `${base} (calibrating ${String(runningCal)})`;
+      return auditing ? `${base} (auditing)` : base;
+    });
   if (seats.length > 0) return seats.join(" + ");
   if (report !== undefined) return `reported ${word(report.data.reading)}`;
   return running > 0 ? "solving" : "working";
@@ -155,10 +177,12 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
 function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean, now: number): string | null {
   if (isAblationPaused(log)) return "ablation paused";
   if (!open) return null;
-  const minutesSetting = eventsOf(log, "campaign.setting").at(-1)?.event.data.minutes;
-  const wallSeconds =
-    (isNumber(minutesSetting) && minutesSetting > 0 ? minutesSetting : LIMITS.wallSeconds / 60) * 60;
-  const latestReached = pauseSince(log, begun);
+  const windowMs = pauseDrainWindowMs(log);
+  const activeOrdinary = new Set(
+    reachedPausesSince(log, begun)
+      .filter(({ bounded, reached }) => !bounded && now - reached < windowMs)
+      .map(({ event }) => event),
+  );
   for (const { event, index } of eventsOf(log, "campaign.word").toReversed()) {
     if (index < begun) break;
     if (event.data.word !== PAUSE || event.data.after === "ablation") continue;
@@ -172,12 +196,23 @@ function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean,
       }
       continue;
     }
-    if (latestReached !== event || !paused(log, begun, now, wallSeconds)) continue;
+    if (!activeOrdinary.has(event)) continue;
     return after === "next" || (isString(why) && why.includes("--after next"))
       ? "pause armed (next)"
       : "pause armed";
   }
   return null;
+}
+
+function solveCounts(list: readonly Solve[], runningCount: number): string[] {
+  const said = ["pass", "fail", "flagged", "non-result"].flatMap((outcome) => {
+    const n = list.filter(({ ending }) => ending?.outcome === outcome).length;
+    return n === 0 ? [] : [`${String(n)} ${outcome}`];
+  });
+  const unfinishedSolves = list.filter(({ finished }) => finished === null).length;
+  if (runningCount > 0) said.push(`${String(runningCount)} running`);
+  if (unfinishedSolves > runningCount) said.push(`${String(unfinishedSolves - runningCount)} unfinished`);
+  return said;
 }
 
 function status(
@@ -197,15 +232,11 @@ function status(
     readonly pauseLabel: string | null;
   },
 ): string {
-  const { solves } = stand;
-  const said = ["pass", "fail", "flagged", "non-result"].flatMap((outcome) => {
-    const n = solves.filter(({ ending }) => ending?.outcome === outcome).length;
-    return n === 0 ? [] : [`${String(n)} ${outcome}`];
-  });
-  const unfinishedSolves = solves.filter(({ finished }) => finished === null).length;
-  const running = open ? stand.running : 0;
-  if (running > 0) said.push(`${String(running)} running`);
-  if (unfinishedSolves > running) said.push(`${String(unfinishedSolves - running)} unfinished`);
+  const { solves, calSolves } = stand;
+  const calOnly = solves.length === 0 && calSolves.length > 0;
+  const said = calOnly
+    ? solveCounts(calSolves, open ? stand.runningCal : 0)
+    : solveCounts(solves, open ? stand.running : 0);
   const compared = lastReports(log).length;
   if (compared > 0) said.push(`${String(compared)} compared`);
   const promoted = promotionsOf(log);
@@ -216,7 +247,7 @@ function status(
   const last = log.at(-1);
   return [
     `${run.name}${run.seed === true ? " (a seed)" : ""}  ${stage(log, stand, state, open)}`,
-    `solves ${said.join(", ") || "none"}`,
+    `${calOnly ? "cal" : "solves"} ${said.join(", ") || "none"}`,
     ...(pauseLabel === null ? [] : [pauseLabel]),
     dollars(billedAll(log)),
     last === undefined ? "no events" : `${minutes(now - Date.parse(last.at))} since the last event`,
@@ -243,7 +274,7 @@ function troubles(log: readonly LogEvent[], from: number): string[] {
   if (errors.length > 0) {
     lines.push(`⚠ ${plural(errors.length, "failed turn")}: ${[...new Set(errors)].map(short).join("; ")}`);
   }
-  const others = degradations(log, from);
+  const others = modelService(log, from).rows;
   if (others.length > 0) {
     const served = others.reduce((s, r) => s + r.turns, 0);
     lines.push(
@@ -359,9 +390,11 @@ export function pulse(
   { now }: { readonly now: number },
 ): Look {
   const stand = standing(run, log);
-  const state = stateOf(log, life, now, stand.begun);
+  const state = stateOf(log, life, now, stand.begun, stand.begunAt);
   const open = life.writing;
-  const from = before?.lines ?? (log.at(-1)?.kind === ENDED ? log.length - 1 : log.length);
+  const from =
+    before?.lines ??
+    (effectiveEndedOf(log) !== null ? log.findLastIndex(({ kind }) => kind === ENDED) : log.length);
   const climb = climbAt(run.name, log, from);
   const tests = testsBySession(log);
   const events = log.slice(from).map(({ kind, data }, nth) => {
@@ -504,7 +537,6 @@ export async function watch(args: readonly string[]): Promise<void> {
       state: { type: "string", default: ".ana/runs-pulse.json" },
       here: { type: "boolean", default: false },
       ack: { type: "string" },
-      "no-readers": { type: "boolean", default: false },
     },
   });
   const every = values.every === undefined ? null : Number(values.every);
@@ -593,7 +625,7 @@ export async function runsStatus(args: readonly string[]): Promise<void> {
     }
     const log = logEvents(run.path);
     const kept = lastLaunch(run.path);
-    const ending = endingOf(log);
+    const ending = effectiveEndedOf(log)?.ending ?? null;
     const comparing = openComparisons(log);
     const [steps, reads] = [count(log, PROMOTED), lastReports(log).length];
     [promoted, compared] = [promoted + steps, compared + reads];
@@ -608,7 +640,7 @@ export async function runsStatus(args: readonly string[]): Promise<void> {
       open || age > RECENT_MS ? "" : `off status in ${String(Math.ceil((RECENT_MS - age) / HOUR_MS))}h`,
     ];
     const stand = standing(run, log);
-    const state = stateOf(log, { writing: open, kept: false }, now, stand.begun);
+    const state = stateOf(log, { writing: open, kept: false }, now, stand.begun, stand.begunAt);
     const pauseLabel = armedPauseLabel(log, stand.begun, open, now);
     console.log(
       `${status(run, log, { stand, state, open, now, pauseLabel })}\n  ${where.filter(Boolean).join(" · ")}`,

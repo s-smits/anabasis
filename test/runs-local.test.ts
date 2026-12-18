@@ -1,8 +1,10 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { antigravityOptionsOf } from "../src/agent/backends/antigravity.ts";
 import { backends, retryPolicy } from "../src/agent/backends/models.ts";
 import { freezePrices } from "../src/kernel/meter.ts";
+import { sweepOptions } from "../tools/campaign/campaign.ts";
 import {
   chmodSync,
   mkdirSync,
@@ -16,7 +18,7 @@ import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "../src
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
-import { webSearchTool } from "../src/tools/web-search.ts";
+import { tavilySearchTools, webSearchTool } from "../src/tools/web-search.ts";
 
 const REPO = join(import.meta.dir, "..");
 const CLI = join(REPO, "tools/runs/cli.ts");
@@ -148,6 +150,14 @@ beforeAll(() => {
         return Response.json(benchPayload(body));
       }
       if (url.pathname === "/tavily" && body !== null) {
+        if (body.query === "malformed") return new Response("{");
+        if (body.query === "missing") return Response.json({});
+        if (body.query === "scalar") return Response.json({ results: "" });
+        if (body.query === "invalid") return Response.json({ results: [null, {}, { title: " " }] });
+        if (body.query === "partial") {
+          return Response.json({ results: [{ title: "One" }, { url: "Two" }, { content: "Three" }] });
+        }
+        if (body.query === "empty") return Response.json({ results: [] });
         const auth = request.headers.get("authorization");
         if (auth !== "Bearer test-tavily-token") {
           return new Response("unauthorized", { status: 401 });
@@ -422,16 +432,59 @@ describe("runs local CLI exposure and behaviour", () => {
       else runtimeProcess.env.ANA_LOCAL = previous;
     }
 
-    const search = webSearchTool("test-tavily-token", `${baseUrl}/tavily`);
+    const endpoint = `${baseUrl}/tavily`;
     const stubApi = { retainedOutput: () => ({ text: "", truncated: false }) };
     // SAFETY: webSearchTool reads no ToolExecutionApi fields beyond tool()'s retainedOutput fallback.
-    const result = await search.execute(
-      { query: "ring buffer", max_results: 3 },
-      stubApi as unknown as ToolExecutionApi,
-      BACKGROUND_CONTEXT,
-    );
-    const out = result.output?.map((part) => (part.type === "text" ? part.text : "")).join("") ?? "";
-    expect(out).toContain("Lock-Free Ring Buffer");
-    expect(out).toContain("https://example.org/ring-buffer");
+    const api = stubApi as unknown as ToolExecutionApi;
+    const search = (query: string, domains: readonly string[] = [], token = "test-tavily-token") =>
+      webSearchTool(token, endpoint, domains).execute({ query, max_results: 3 }, api, BACKGROUND_CONTEXT);
+    const before = calls.length;
+    expect((await search("  ")).isError).toBe(true);
+    expect(calls).toHaveLength(before);
+    for (const domains of [[], ["hf.co"], ["huggingface.co", "hf.co"]]) {
+      const result = await search(" ring buffer ", domains);
+      expect(result.isError).toBeUndefined();
+      expect(calls.at(-1)?.body?.query).toBe("ring buffer");
+      expect(calls.at(-1)?.body?.exclude_domains).toEqual(domains.length === 0 ? undefined : domains);
+      const out = result.output?.map((part) => (part.type === "text" ? part.text : "")).join("") ?? "";
+      expect(out).toContain("Lock-Free Ring Buffer");
+      expect(out).toContain("https://example.org/ring-buffer");
+    }
+    expect((await search("ring buffer", [], "wrong-token")).isError).toBe(true);
+    expect((await search("empty")).isError).toBeUndefined();
+    const partial = (await search("partial")).output
+      ?.map((part) => (part.type === "text" ? part.text : ""))
+      .join("");
+    for (const value of ["One", "Two", "Three"]) expect(partial).toContain(value);
+    for (const query of ["malformed", "invalid", "missing", "scalar"])
+      expect((await search(query)).isError).toBe(true);
+    expect(sweepOptions().antigravity?.webSearch).toBeUndefined();
+    expect(antigravityOptionsOf(backends(sweepOptions())).webSearch).toBeUndefined();
+    expect(
+      antigravityOptionsOf(backends({ claude: sweepOptions().claude, antigravity: { webSearch: false } }))
+        .webSearch,
+    ).toBe(false);
+
+    const prevTavily = runtimeProcess.env.TAVILY_API_KEY;
+    try {
+      runtimeProcess.env.TAVILY_API_KEY = "test-tavily-token";
+      expect(tavilySearchTools("openai-codex")).toEqual([]);
+      expect(tavilySearchTools("openrouter")).toEqual([]);
+      expect(tavilySearchTools("openai-codex", true).map((t) => t.name)).toEqual(["web_search"]);
+      expect(tavilySearchTools("openrouter", true).map((t) => t.name)).toEqual(["web_search"]);
+      expect(tavilySearchTools("google", true).map((t) => t.name)).toEqual(["web_search"]);
+      expect(tavilySearchTools("claude", true)).toEqual([]);
+      expect(tavilySearchTools("antigravity", true)).toEqual([]);
+      runtimeProcess.env.TAVILY_API_KEY = "   ";
+      expect(() => tavilySearchTools("openai-codex", true)).toThrow(/TAVILY_API_KEY/u);
+      delete runtimeProcess.env.TAVILY_API_KEY;
+      expect(tavilySearchTools("openai-codex")).toEqual([]);
+      expect(tavilySearchTools("claude", true)).toEqual([]);
+      expect(tavilySearchTools("antigravity", true)).toEqual([]);
+      expect(() => tavilySearchTools("openai-codex", true)).toThrow(/TAVILY_API_KEY/u);
+    } finally {
+      if (prevTavily === undefined) delete runtimeProcess.env.TAVILY_API_KEY;
+      else runtimeProcess.env.TAVILY_API_KEY = prevTavily;
+    }
   });
 });

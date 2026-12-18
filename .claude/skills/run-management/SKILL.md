@@ -11,31 +11,36 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 
 | Verb | Purpose | Owner |
 | --- | --- | --- |
-| `fresh <pack>... [--model opus\|sonnet\|gpt\|astra\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--ablation] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
+| `fresh <domain>... [--model opus\|sonnet\|gpt\|astra\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--ablation] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
 | `launch <name> [--login N] [--yes] -- <flags>` | Start new campaign in current worktree | `manage.ts` |
 | `continue <name> [--at <c>] [--login N] [--budget N] [--after <ev>] [--yes] [-- <flags>]` | Resume stopped run from log (or drain at `--after`) | `manage.ts` |
 | `pause <name> [--after <ev>] [--eval] [--yes]` | Stop at clean boundary (`--eval` runs `runs bench --wait`) | `manage.ts` |
-| `keep <name> [--logins <list>] [--wait-hours 0.25] [--yes]` | Rotate logins across provider waits and restart after crashes | `keep.ts` |
+| `keep <name> [--logins <list>] [--wait-hours 0.25] [--yes]` | Rotate logins before the Builder starts or resume an interrupted durable Builder | `keep.ts` |
 | `copy <name> --to <worktree> [--yes]` | Move stopped local run to another worktree (source → `.ana/moved/`) | `move.ts` |
 | `move <name> --to <h> [--from <h>] [--login N] [--after <ev>] [--hold] [--yes] [-- <flags>]` | Pause, rsync, and resume on another host at same commit | `move.ts` |
 | `stop <name>... [--yes]` | Kill campaign process group + keeper and release scratch roots | `manage.ts` |
 | `status [--all]`, `hosts [--all] [--health]`, `on <host> <verb...>` | Fleet summary, host health/load, and remote verb execution | `pulse.ts`, `snapshots.ts` |
 | `usage [N...] [--json]`, `active` | 5h/weekly utilisation and active runs per login | `logins.ts` |
-| `loadwatch [--once \| -s [-w 1m\|5m\|15m] \| --json]` | One-shot fleet load per core for host placement | `load.ts` |
-| `pulse [<part>...] [--every 290] [--state <f>] [--no-readers]`, `alerts [--state <f>]` | Incremental event/reader deltas; one-line cron alerts | `pulse.ts`, `alerts.ts` |
+| `loadwatch [--once \| -s [-w 1m\|5m\|15m] \| --json \| --live [<sec>]]` | Fleet load per core for host placement; `--live` repaints CPU and load bars | `load.ts` |
+| `pulse [<part>...] [--every 290] [--state <f>]`, `alerts [--state <f>]` | Incremental event/trouble deltas; one-line cron alerts | `pulse.ts`, `alerts.ts` |
 | `view <name>`, `source <name> [--holds <c>]...` | State + `decide` recommendation; launch commits & ancestry | `view.ts`, `receipt.ts` |
-| `bench [<run>] [--bench <n>] [--host <h>] [--store <d>] [--as <l>] [--harness <k>] [--login N] [--wait] [--yes]` | Export promoted reference and queue external benchmark read | `bench.ts` |
+| `bench [<run>] [--bench <n>] [--host <h>] [--store <d>] [--as <l>] [--harness <k>] [--login N] [--max-usd <n>] [--wait] [--yes]` | Export promoted reference and queue external benchmark read | `bench.ts` |
 | `sync [--yes \| --check] [--force]`, `fetch [<name>] [--from <h>]`, `retire [--days 1] [--yes]` | Align `ANA_TOOLS`/`ANA_PYTHON`; sync peer logs/stores; archive/clean | `sync.ts`, `move.ts`, `retire.ts` |
 | `replay`, `seed`, `rehearse` | Replay, seed & rehearse ([system-path-simulation](../system-path-simulation/SKILL.md)) | `view.ts`, `manage.ts`, `rehearse.ts` |
 
 ## Start (`fresh` & `launch`)
 
 ```sh
-bun --env-file=<file> run runs fresh <pack> [--ablation] [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
+bun --env-file=<file> run runs fresh <domain> [--ablation] [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
 ```
 
-`fresh` reads `<pack>-prompt.txt` from `ANA_PROMPTS`, defaults to Opus in every seat (`--effort hhmm` Opus/`gpt`, `xxhh` Sonnet/`agy`/`gemini`, `hhhh` else), `\$800` budget, and `20`-turn / `30`-min solve limits (`LIMITS`, `tools/campaign/campaign.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
+`fresh` reads [domains.json](../../../tools/runs/domains.json) at the selected commit. Give each domain a `pack` for the run name and a `prompt` describing the work. The Examiner chooses the scoring rule. Change both fields together for a new revision. Preview without `--yes`. A stale pack or unknown domain stops the batch before dispatch. Host reservations cover domain revisions unless an exact pack is reserved.
+
+Pin a published catalogue with `--at <commit>`. Use `launch` with `--prompt-file` for a custom brief or a revision from before the catalogue. Keep old files available to campaigns whose launch flags name them.
+
+`fresh` defaults to Opus in every seat (`--effort hhmm` Opus/`gpt`, `mmll` `astra`, `xxhh` Sonnet/`agy`/`gemini`, `hhhh` else), `\$800` budget, and solve limits of `24` prompts, `50` model turns and `30` minutes (`LIMITS`, `tools/campaign/campaign.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
 - **Seats:** `--model a,b,c,d` names Builder, Examiner, Auditor, solver in order. Seat strictly the backend the operator named.
+- **Offline peers.** For a new campaign, `fresh` selects only hosts that answered the active-run check. Among eligible hosts it prefers the lowest one-minute load per core. Fewer active runs break ties. Missing samples rank last. A named host must also answer and have room. Shared login limits count responding hosts. The warning lists missing peers, which may still be running work. Resumes and moves retain their gathered-state checks.
 - **Placement & env:** check `runs loadwatch --once` before `fresh`, `continue`, or `move`; launch sequentially. Pass `--env-file=<file>` (+ `--env-file=.env.runs` for `ANA_LOGINS`, `ANA_LOGIN_RUNS`, `ANA_LOGIN_SUBS`, `ANA_HOSTS`, `ANA_KEEP`); never print or copy env files.
 - **Provenance:** after launch, tag `git tag -f run/<first-9-sha> <commit> && git push origin run/<first-9-sha>`.
 
@@ -43,7 +48,7 @@ bun --env-file=<file> run runs fresh <pack> [--ablation] [--model opus] [--login
 
 - **`continue`:** reuses latest receipt flags/login (`--budget` raises cap); refuses `--at` another commit while `openComparisons` is non-empty.
 - **`pause` vs `stop`:** `pause` appends a `PAUSE` word immediately (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` waits until any `needsStarterCheck` read finishes) and is followed by WRI. `stop --yes` kills in-flight processes immediately and belongs solely to the operator (`AGENTS.md` §3).
-- **`keep` & signals:** `keep` rotates logins across waits (`ANA_KEEP=off` disables) and restarts after crashes (`<= 3` without a turn). `tools/campaign/signal.ts --name <name>` sends `--stop "<why>"`, `--budget N`, or `--tasks "<why>"` invisibly to seats. `sync` refuses solver-visible updates on busy hosts without `--force`.
+- **`keep` & signals:** `keep` rotates logins across waits (`ANA_KEEP=off` disables) and restarts after crashes (`<= 3` without a turn) until the campaign’s first `build.started`. After that it leaves the writer in place during waits. If the writer dies, `keep` can restart it only with an open durable Builder. A relaunch resumes that conversation and settles outstanding host work. `tools/campaign/signal.ts --name <name>` sends `--stop "<why>"`, `--budget N`, or `--tasks "<why>"` invisibly to seats. `sync` refuses solver-visible updates on busy hosts without `--force`.
 - **Status reports:** always include per live run: phase/position, ETA from archived runs, armed pauses (`heldBy`), live smart hooks/waiters (and whether they survive session close), and sent signals.
 
 ## When to combine or hand off

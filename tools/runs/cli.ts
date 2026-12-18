@@ -34,8 +34,8 @@ const GROUPS: Record<string, Record<string, Verb>> = {
   "a run's life": {
     fresh: v(
       (a) => import("./fresh.ts").then((m) => m.fresh(a)),
-      "start a measured campaign from a blank project, in a worktree of its own",
-      "bun run runs fresh <pack> [<pack> ...] [--logins <allowed-list>] [--model opus|sonnet|gpt|astra|<provider>/<id>[,<b>,<c>,<d>]] [--effort hhmm] [--login N] [--budget 800] [--at <commit>] [--as <suffix>] [--host <host> | --placed] [--ablation] [--yes] [-- <flags>]",
+      "start a blank project with the domain brief at HEAD or the commit selected by --at",
+      "bun run runs fresh <domain> [<domain> ...] [--logins <allowed-list>] [--model opus|sonnet|gpt|astra|<provider>/<id>[,<b>,<c>,<d>]] [--effort hhmm] [--login N] [--budget 800] [--at <commit>] [--as <suffix>] [--host <host> | --placed] [--ablation] [--external-web-search] [--yes] [-- <flags>]",
     ),
     launch: v(
       (a) => manage().then((m) => m.launch(a)),
@@ -49,7 +49,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     ),
     keep: v(
       (a) => import("./keep.ts").then((m) => m.keep(a)),
-      "attach a keeper, which a run on a numbered login gets by itself, to go on across logins",
+      "rotate logins before the Builder starts and resume an interrupted durable Builder",
       "bun --env-file=<file> run runs keep <name> [--logins 2,3,4] [--wait-hours 0.25] [--yes | --here]",
     ),
     pause: v(
@@ -155,8 +155,8 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     ),
     loadwatch: v(
       (a) => import("./load.ts").then((m) => m.loadwatch(a)),
-      "one-shot fleet load for host placement (1m/5m/15m or --json)",
-      "bun run runs loadwatch [--once | -s|--short [-w 1m|5m|15m] | --json]",
+      "fleet load for host placement (1m/5m/15m, --json, or --live bars)",
+      "bun run runs loadwatch [--once | -s|--short [-w 1m|5m|15m] | --json | --live [<seconds>]]",
     ),
   },
   "handover and simulation": {

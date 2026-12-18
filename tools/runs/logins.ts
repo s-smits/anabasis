@@ -11,7 +11,7 @@ import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime
 import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
@@ -205,14 +205,25 @@ export function startRefusal(
     : fullOn(env, payer, host, others);
 }
 
+export async function freshFleet(target?: string) {
+  const { live, unasked } = await liveEverywhere();
+  if (target !== undefined && unasked.includes(target)) throw new Error(uncounted([target]));
+  if (unasked.length > 0) warn(uncounted(unasked));
+  return { live, unavailable: unasked };
+}
+
 export async function roomToStart(
   payer: string | undefined,
   host: string,
   name: string,
   stands = "nothing was stopped or started",
+  fresh = false,
 ): Promise<void> {
   if (payer === undefined) return;
-  const refused = startRefusal(runtimeProcess.env, payer, host, asGathered(await liveEverywhere()), name);
+  const counted = fresh
+    ? { live: (await freshFleet(host)).live, unasked: [] }
+    : asGathered(await liveEverywhere());
+  const refused = startRefusal(runtimeProcess.env, payer, host, counted, name);
   if (refused !== null) throw new Error(`${name}: ${refused}; ${stands}`);
 }
 

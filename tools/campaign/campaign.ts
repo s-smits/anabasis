@@ -117,7 +117,6 @@ export function sweepOptions(
     },
     antigravity: {
       executable: antigravityExecutable(),
-      webSearch: false,
     },
   };
 }

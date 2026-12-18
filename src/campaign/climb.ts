@@ -482,3 +482,59 @@ export function climbReportData(events: readonly LogEvent[]) {
   const reads = starterReadsFrom(events, entries);
   return { reports, splits, controls, epochs, reads };
 }
+
+function starterDigestsOf(events: readonly LogEvent[]): Set<string> {
+  const sources = [
+    events.find(({ kind }) => kind === "campaign.opened")?.data.starter,
+    starterIn(events),
+    events.find(({ kind }) => kind === "harness.promoted")?.data.from,
+  ];
+  return new Set(sources.filter((value): value is string => isString(value) && value !== ""));
+}
+
+export function standingEpochs(
+  events: readonly LogEvent[],
+  epochs: readonly Epoch[] = epochsOf(events),
+): Epoch[] {
+  const starters = starterDigestsOf(events);
+  const standing: Epoch[] = [];
+  const seenPromoted = new Map<string, Epoch>();
+  for (const epoch of epochs.slice(1)) {
+    if (epoch.reference === "starter" || starters.has(epoch.reference)) {
+      standing.length = 0;
+    } else if (epoch.reverted === true) {
+      const target = standing.findLastIndex(({ reference }) => reference === epoch.reference);
+      if (target >= 0) {
+        standing.length = target + 1;
+      } else {
+        const historical = seenPromoted.get(epoch.reference);
+        if (historical !== undefined) {
+          standing.splice(0, standing.length, historical);
+        } else if (starters.size === 0) {
+          standing.length = 0;
+        } else {
+          throw new Error(`revert target ${epoch.reference.slice(0, 8)} is not in standing chain`);
+        }
+      }
+    } else {
+      standing.push(epoch);
+      seenPromoted.set(epoch.reference, epoch);
+    }
+  }
+  const latest = epochs.at(-1);
+  if (latest !== undefined) {
+    const isStarter = latest.reference === "starter" || starters.has(latest.reference);
+    const unknownStarterRevert = latest.reverted === true && standing.length === 0 && starters.size === 0;
+    if (
+      isStarter
+        ? standing.length > 0
+        : !unknownStarterRevert && standing.at(-1)?.reference !== latest.reference
+    ) {
+      throw new Error(`standing promotions disagree with active reference ${latest.reference}`);
+    }
+  }
+  return standing;
+}
+
+export const retainedPromotedDigests = (events: readonly LogEvent[], epochs?: readonly Epoch[]): string[] =>
+  standingEpochs(events, epochs).map(({ reference }) => reference);

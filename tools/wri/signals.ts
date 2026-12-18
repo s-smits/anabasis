@@ -8,12 +8,13 @@ import { costLine, roleOf, type Span, spansOf, spendOf, unionMs, waitsOf } from 
 import { AT_A_LIMIT, familyConcentration } from "#src/kernel/reports.ts";
 import { isUnderpoweredPool, MIN_POWERED_TASKS } from "#src/kernel/size.ts";
 import { deliverablesSummary } from "#src/kernel/solves.ts";
-import { degradations, isHighToolErrorRate, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
+import { isHighToolErrorRate, modelService, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
 import type { Call, Traced, Turn } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
+import { modelChange, modelSummary } from "../runs/alerts.ts";
 import type { Receipt } from "../runs/receipt.ts";
 import { firstComparisonDelay } from "../runs/view.ts";
 import { inheritedPracticeReleases } from "./climb.ts";
@@ -64,9 +65,9 @@ const WAIT_KINDS = ["provider", "network", "load"] as const;
 
 export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[] {
   const refused = log.of("referee.refused");
-  const last = log.events.length - 1;
+  const lastSubstantive = log.events.findLastIndex(({ kind }) => kind !== "campaign.word");
   const endings = log.events.flatMap(({ kind, data }, i) =>
-    kind === "campaign.ended" && i < last ? [`${text(data.ending)} at event ${String(i)}`] : [],
+    kind === "campaign.ended" && i < lastSubstantive ? [`${text(data.ending)} at event ${String(i)}`] : [],
   );
   const words = log.events.filter(({ kind }) => kind === "campaign.word");
   const saidWord = ({ data }: LogEvent) =>
@@ -442,30 +443,26 @@ export function continuityRows(events: readonly LogEvent[]): string[] {
       : [],
   );
   const promotions = eventsOf(events, "harness.promoted").map(({ index }) => index);
-  const exams = [...Map.groupBy(starts, ({ conversation }) => conversation)].flatMap(([conv, asks]) => {
-    if (asks.length < 2 && asks.every(({ end }) => end === undefined || end.ended === "finished")) {
-      return [];
-    }
+  const exams = [...Map.groupBy(starts, ({ conversation }) => conversation)].map(([conv, asks]) => {
     const [first, last] = [asks[0]?.index ?? 0, asks.at(-1)?.end?.index ?? events.length];
     const crossed = promotions.filter((at) => at > first && at < last).length;
-    const bad =
+    const endings =
       asks
-        .filter(({ end }) => end !== undefined && end.ended !== "finished")
+        .filter(({ end }) => end?.ended !== "finished")
         .map(({ session, end }) => `${session} ${end?.ended ?? "open"}`)
         .join(", ") || "all finished";
-    return [
-      `${asks.at(-1)?.session ?? conv} (exam conversation ${conv}): ${plural(asks.length, "ask")} (${asks.map(({ session }) => session).join(" -> ")}), crossed ${plural(crossed, "promotion")}, ${bad}`,
-    ];
+    return `${asks.at(-1)?.session ?? conv} (exam conversation ${conv}): ${plural(asks.length, "ask")} (${asks.map(({ session }) => session).join(" -> ")}), crossed ${plural(crossed, "promotion")}, ${endings}`;
   });
   const handovers = interruptedBuilds(log).map(
     ({ build, prev, ended }) =>
       `${build.session} (interrupted handover): opened after ${prev.session} (${ended}, ${isNumber(prev.finished?.turns) ? `${String(prev.finished.turns)} turns` : "turns n/a"}) on parent ${build.parent.slice(0, 8) || "-"} (prev parent ${prev.parent.slice(0, 8) || "-"})`,
   );
   return [
-    "continuity: compactions with read_opening recovery (within 3 calls), resting Examiner multi-ask spans, and interrupted Builder handovers",
+    "continuity: compactions with read_opening recovery (within 3 calls), Examiner conversations and interrupted Builder handovers",
     ...compactions,
-    ...(exams.length === 0 ? ["examiner conversations: single-ask and cleanly finished"] : exams),
-    ...(handovers.length === 0 ? ["handovers: every Builder predecessor finished cleanly"] : handovers),
+    ...(exams.length === 0 ? ["examiner conversations: none recorded"] : exams),
+    `Builder sessions: ${String(log.builds.length)}, interrupted handovers: ${String(handovers.length)}`,
+    ...handovers,
   ];
 }
 
@@ -514,6 +511,53 @@ function limitTriggers(log: Index): Trigger[] {
       `outside a comparison: ${share(at, outside.length)} misses at a limit ${of}`,
     ),
   ];
+}
+
+export function modelSignals(log: Index) {
+  const service = modelService(log.events);
+  const summary = modelSummary(service);
+  const name = "SERVED ANOTHER MODEL";
+  const triggers = service.rows.filter((r) => r.seat !== "solve").map((r) => fired(name, modelChange(r)));
+  const bySolve = Map.groupBy(
+    service.rows.filter((r) => r.seat === "solve"),
+    (r) => r.id,
+  );
+  const scored = new Set<string>();
+  const total = bySolve.size;
+  for (const { session, pairs } of log.compared) {
+    const old = pairs().flatMap((p) => p.solves?.old ?? []);
+    const fresh = pairs().flatMap((p) => p.solves?.fresh ?? []);
+    const reference = old.filter((id) => bySolve.has(id)).length;
+    const ids = [...old, ...fresh];
+    const changed = ids.filter((id) => bySolve.has(id));
+    if (changed.length > 0) {
+      const models = changed.flatMap((id) => bySolve.get(id) ?? []);
+      triggers.push(
+        fired(
+          name,
+          `${session}: ${share(changed.length, ids.length)} scored solves (${String(reference)} reference, ${String(changed.length - reference)} candidate), ${tally(countBy(models, (r) => `${r.asked} → ${r.served}`))}`,
+        ),
+      );
+    }
+    for (const id of ids) {
+      scored.add(id);
+      bySolve.delete(id);
+    }
+  }
+  if (scored.size > 0) {
+    const covered = [...scored].filter((id) => service.solves.get(id) === true).length;
+    summary.push(
+      `${share(covered, scored.size)} scored solves with complete model records, ${String(total - bySolve.size)} with a recorded change`,
+    );
+  }
+  if (bySolve.size > 0)
+    triggers.push(
+      fired(
+        name,
+        `${plural(bySolve.size, "solve")} outside scored comparisons, ${tally(countBy([...bySolve.values()].flat(), (r) => `${r.asked} → ${r.served}`))}`,
+      ),
+    );
+  return { summary, triggers };
 }
 
 export function deadlineTriggers(log: Index): Trigger[] {
@@ -581,22 +625,6 @@ export function deadlineTriggers(log: Index): Trigger[] {
       `${session}: ${share(late, tasks.size)} tasks started their harnesses' solves out of turn`,
     );
   });
-  const degraded = degradations(log.events);
-  const servedBy = Map.groupBy(
-    degraded.filter((r) => r.seat === "solve"),
-    (r) => r.id,
-  );
-  const otherModel = results.flatMap(({ session, own, scoring }) => {
-    const other = scoring.filter((s) => servedBy.has(s.id));
-    const under = other.filter((s) => s.harness === own.old).length;
-    const models = other.flatMap((s) => (servedBy.get(s.id) ?? []).map((r) => r.served));
-    return emitIf(
-      other.length > 0,
-      "SERVED ANOTHER MODEL",
-      `${session}: ${share(other.length, scoring.length)} solves, ${String(under)} of them under the reference harness; ${tally(countBy(models, (m) => m))}`,
-    );
-  });
-  const degradedTurns = degraded.reduce((sum, r) => sum + r.turns, 0);
   const middles = loads.flatMap(({ halves }) => halves);
   const [calmest, busiest] = [Math.min(...middles), Math.max(...middles)];
   return [
@@ -604,13 +632,7 @@ export function deadlineTriggers(log: Index): Trigger[] {
     ...deadlineShares,
     ...loaded,
     ...outOfTurn,
-    ...otherModel,
     ...emit([
-      [
-        otherModel.length === 0 && degradedTurns > 0,
-        "SERVED ANOTHER MODEL",
-        `the campaign: ${plural(degradedTurns, "turn")} in ${String(new Set(degraded.map((r) => r.id)).size)} sessions and solves, none a comparison's scored solve; served by ${[...new Set(degraded.map((r) => r.served))].join(", ")}`,
-      ],
       [
         busiest >= LOAD_WORTH_A_LINE && busiest >= calmest * LOAD_MOVED,
         "LOAD MOVED",

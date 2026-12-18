@@ -120,8 +120,9 @@ export function packOf(name: string): string {
   return fresh > 0 ? name.slice(0, fresh) : (name.split("-")[0] ?? name);
 }
 
-export function domainOf(name: string): string {
-  const pack = packOf(name);
+export const domainOf = (name: string): string => domainOfPack(packOf(name));
+
+export function domainOfPack(pack: string): string {
   const base = pack.replace(PACK_REVISION, "");
   return base === "" ? pack : base;
 }

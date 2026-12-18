@@ -1,10 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { handleStreamLine, takeFleetBatch } from "../.claude/skills/test-code-alignment/scripts/fleet.ts";
 import { parseBunVerdict } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
+import { clustersOf } from "../.claude/skills/test-code-alignment/scripts/mutation-report.ts";
 import { planOf } from "../.claude/skills/test-code-alignment/scripts/nightly.ts";
 import {
   indexSuites,
   LEDGER,
+  mutantsOf,
   spawnerGatesFor,
 } from "../.claude/skills/test-code-alignment/scripts/shared.ts";
 import {
@@ -264,25 +266,13 @@ describe("the mutation oracle", () => {
       totals: { functions: 5, entered: 2, unentered: 1, "inline-arrow": 2 },
       unentered: [{ file, line: 3, name: "parent.missed" }],
     });
-    const out = join(root, "nested.jsonl");
-    const ids = runScript("list", tree, file, "--ids").stdout.toString().trim().split("\n");
-    writeFileSync(
-      out,
-      ids
-        .slice(0, 4)
-        .map((id) => JSON.stringify({ id, file, label: id.split(":")[2], line: 2, killed: { t: false } }))
-        .join("\n"),
-    );
-    const grouped = Bun.spawnSync([capturedExecPath, SCRIPT, "report", out, "--clusters"], {
-      ...localPipe(),
-      cwd: tree,
-    });
-    expect(grouped.exitCode).toBe(1);
-    expect(grouped.stdout.toString()).not.toContain("commit-r");
-    expect(grouped.stdout.toString().match(/parent\.\w+:2 {2}2/gu)).toEqual([
-      "parent.left:2  2",
-      "parent.right:2  2",
+    const sites = mutantsOf(tree, file).filter(({ line }) => line === 2);
+    const grouped = clustersOf(tree, sites);
+    expect(grouped.map(({ fn, count, route }) => [fn, count, route])).toEqual([
+      ["parent.left", 2, "review E2E path"],
+      ["parent.right", 2, "review E2E path"],
     ]);
+    expect(clustersOf(tree, sites.toReversed())).toEqual(grouped);
   });
 
   it("tries first, under --stop-at-kill, the suite that has killed on the file, leaving one that never has unread", () => {
@@ -1066,6 +1056,13 @@ describe("the nightly pass", () => {
       "No nearby test: `src/campaign/next.ts`",
     );
     expect(readFileSync(join(state, head5, "report.md"), "utf8")).toContain(`(since ${head.slice(0, 9)})`);
+    put(
+      LEDGER,
+      "path\tlabel\tsource\tkind\treason\nsrc/audit/check.ts\t*\tobsolete\tequivalent\told blanket answer\n",
+    );
+    const refused = commit("invalid exemption");
+    expect(runNightly(tree, state).stderr.toString()).toContain("invalid or duplicate exemption");
+    expect(existsSync(join(state, refused))).toBe(false);
   }, 120_000);
 });
 

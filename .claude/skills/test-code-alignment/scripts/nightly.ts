@@ -145,7 +145,7 @@ function deadlineOf(clock: string | null): number {
 
 type Rows = ReturnType<typeof resultsOf>;
 
-function survivorsOf(tree: string, commit: string, rows: Rows, historical = false) {
+function survivorReader(tree: string, commit: string, historical = false) {
   const sources = new Map<string, string[]>();
   const sourceOf = (file: string, line: number) => {
     const lines = sources.get(file) ?? (gitMaybe(tree, "show", `${commit}:${file}`) ?? "").split("\n");
@@ -157,20 +157,22 @@ function survivorsOf(tree: string, commit: string, rows: Rows, historical = fals
     sourceOf,
     historical ? null : (file) => (existsSync(join(tree, file)) ? mutantsOf(tree, file) : []),
   );
-  return rows.flatMap((row) => {
-    if (verdictOf(row) !== "survived" || answered(row)) return [];
-    const what = `${row.label}  ${sourceOf(row.file, row.line).trim()}`;
-    return [
-      {
-        ...row,
-        key: `${row.file}  ${what}`,
-        detail: `${row.file}:${String(row.line)}  ${what}`,
-      },
-    ];
-  });
+  return (rows: Rows) =>
+    rows.flatMap((row) => {
+      if (verdictOf(row) !== "survived" || answered(row)) return [];
+      const what = `${row.label}  ${sourceOf(row.file, row.line).trim()}`;
+      return [
+        {
+          ...row,
+          key: `${row.file}  ${what}`,
+          detail: `${row.file}:${String(row.line)}  ${what}`,
+        },
+      ];
+    });
 }
 
 function writeReport(pass: {
+  readonly survivors: ReturnType<typeof survivorReader>;
   readonly tree: string;
   readonly state: string;
   readonly here: string;
@@ -184,7 +186,7 @@ function writeReport(pass: {
   const { tree, state, here, head, base, prevFull, jobs, untested, unfinished } = pass;
   const byJob = jobs.map((job) => ({ file: job.file, rows: resultsOf(job.out) }));
   const now = byJob.flatMap(({ rows }) => rows);
-  const openNow = survivorsOf(tree, head, now);
+  const openNow = pass.survivors(now);
   const openByFile = Map.groupBy(openNow, ({ file }) => file);
   const tally = (rows: Rows, kind: string) => rows.filter((row) => verdictOf(row) === kind).length;
   const table = byJob.map(({ file, rows }) => {
@@ -197,7 +199,8 @@ function writeReport(pass: {
   const left = new Map<string, number>();
   if (base === null && prevFull !== null) {
     const before = jobs.flatMap(({ file }) => resultsOf(join(state, prevFull, `${slug(file)}.jsonl`)));
-    for (const { key } of survivorsOf(tree, prevFull, before, true)) left.set(key, (left.get(key) ?? 0) + 1);
+    for (const { key } of survivorReader(tree, prevFull, true)(before))
+      left.set(key, (left.get(key) ?? 0) + 1);
   }
   const added =
     base === null && prevFull === null
@@ -291,6 +294,7 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
       ? null
       : gitMaybe(tree, "rev-parse", "--verify", `${pinned}^{commit}`);
   if (pinned !== null && resolved === null) args.die(`--diff ${pinned}: not a reachable commit in ${tree}`);
+  const survivors = survivorReader(tree, head);
   const [donePath, here] = [join(state, "done.json"), join(state, head)];
   const done = readDone(donePath);
   const stored = done?.commit ?? null;
@@ -359,7 +363,18 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
   });
   const complete = unfinished.length === 0 && untested.length === 0;
   const prevFull = done?.full ?? null;
-  const stats = writeReport({ tree, state, here, head, base, prevFull, jobs, untested, unfinished });
+  const stats = writeReport({
+    tree,
+    state,
+    here,
+    head,
+    base,
+    prevFull,
+    jobs,
+    untested,
+    unfinished,
+    survivors,
+  });
   if (complete && stats.unread === 0 && pinned === null) {
     writeFileSync(
       donePath,

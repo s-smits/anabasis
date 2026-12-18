@@ -42,10 +42,18 @@ export function clustersOf(
         operators: byFrequency(group, (row) => row.label)
           .map(([label, hits]) => `${label} ×${String(hits.length)}`)
           .join(", "),
-        sites: group.toSorted((a, b) => a.line - b.line || compareCodeUnits(a.label, b.label)),
+        sites: group.toSorted(
+          (a, b) => a.line - b.line || compareCodeUnits(a.label, b.label) || compareCodeUnits(a.id, b.id),
+        ),
       }));
     })
-    .toSorted((a, b) => b.count - a.count || compareCodeUnits(a.file, b.file) || a.line - b.line);
+    .toSorted(
+      (a, b) =>
+        b.count - a.count ||
+        compareCodeUnits(a.file, b.file) ||
+        a.line - b.line ||
+        compareCodeUnits(a.fn, b.fn),
+    );
 }
 
 function comparison({ killed }: Result, old: string) {

@@ -653,6 +653,15 @@ describe("report folds over ladder reports, checkpoints, references and release 
       ),
     ).toBe(true);
 
+    for (const family of ["__proto__", "constructor", "toString"]) {
+      expect(familyConcentration([family, "a", family, "b", family, "c"])).toEqual({
+        total: 6,
+        distinct: 4,
+        top: 3,
+        topFamily: family,
+        concentrated: true,
+      });
+    }
     expect(familyConcentration([])).toMatchObject({ topFamily: null, top: 0, concentrated: false });
     expect(familyConcentration(["a", "b", "b", "b", "", null, "a", "b"], 8)).toMatchObject({
       total: 8,

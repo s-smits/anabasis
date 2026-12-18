@@ -3296,7 +3296,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         accept: [{ task: 0, answer: { v: 1 } }],
         reject: [{ task: 0, answer: { v: 0 }, rule: "R1", check: "positive" }],
       };
-      stageExam(examDir, draft);
+      const { checks: stagedChecks } = stageExam(examDir, draft);
       const examLogPath = join(examDir, "log.jsonl");
       const examEvents: LogEvent[] = [
         { at, kind: "campaign.opened", data: { prompt: "demo", starter: h0 } },
@@ -3354,7 +3354,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       ];
       writeFileSync(examLogPath, `${examEvents.map((e) => JSON.stringify(e)).join("\n")}\n`);
       expect(checkRows(examEvents, programOnDisk(examLogPath))[0]).toMatch(
-        /on disk \S+\/exams\/\S+\/checks at [0-9a-f]{8}/u,
+        new RegExp(`on disk ${RegExp.escape(stagedChecks)} at [0-9a-f]{8}`, "u"),
       );
       const ansFile = join(work, "ans.json");
       writeFileSync(ansFile, JSON.stringify({ v: 1 }));

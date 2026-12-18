@@ -3407,7 +3407,9 @@ describe("harness file checks and practice task mentions", () => {
       mkdirSync(join(envDir, "hooks"));
       for (const path of ["hooks/before_submit", "setup.sh"]) {
         writeFileSync(join(envDir, path), "uv run --with numpy python3 check.py\n", { mode: 0o755 });
-        await expect(snapEnv()).rejects.toThrow(/unvendored package fetchers/u);
+        await expect(snapEnv()).rejects.toThrow(
+          `unvendored package fetchers at solve time (.toolchain/${path})`,
+        );
         rmSync(join(envDir, path));
       }
       rmSync(join(envDir, "env.sh"));

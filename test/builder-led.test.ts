@@ -28,7 +28,13 @@ import { PRACTICE_FAULT } from "../src/builder/tools.ts";
 import { publicView } from "../src/solver/prompt.ts";
 import { campaignTools, releasePendingPractice } from "../tools/campaign/campaign-actions.ts";
 import type { CampaignContext } from "../tools/campaign/campaign-actions.ts";
-import { openCampaign, packNamed, settingAsked, starter } from "../tools/campaign/campaign.ts";
+import {
+  openCampaign,
+  packNamed,
+  recordedSetting,
+  settingAsked,
+  starter,
+} from "../tools/campaign/campaign.ts";
 import { flagsOf, HOST, opened, type Seats, turnOf } from "../tools/campaign/campaign-terms.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
 import type { Seated } from "../tools/campaign/round.ts";
@@ -201,7 +207,7 @@ describe.concurrent("the host's practice release", () => {
       seats,
       held: seats.seated,
       campaign: await openCampaign(packNamed(values)),
-      setting: settingAsked(values, null),
+      setting: settingAsked(values, recordedSetting(read(log))),
       paid: "scripted",
       maxMoves: 12,
       used: 0,

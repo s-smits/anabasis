@@ -832,7 +832,11 @@ describe("the decision table, searched", () => {
     expect(chosen).toHaveLength(2);
     expect(new Set(chosen).size).toBe(2);
     for (const version of chosen) expect(epochTasks).toContain(version);
-    expect(chosen).toEqual(["cur-1", "cur-2"]);
+    const firsts = Array.from(
+      { length: 16 },
+      (_, n) => releaseOrder(crossEpoch, pool.frontier, 2, `seed-${String(n)}`)[0]?.[0],
+    );
+    expect(new Set(firsts)).toEqual(new Set(["cur-1", "cur-3", "cur-4"]));
 
     const report = (session: string, versions: string[]) =>
       event(REPORTED_EVENT, {

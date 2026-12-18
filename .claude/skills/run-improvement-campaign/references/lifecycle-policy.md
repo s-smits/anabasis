@@ -1,6 +1,6 @@
 # Lifecycle policy, eviction & release proof bars
 
-Operational thresholds distilled from [decision-record.md](decision-record.md); never expose numeric thresholds to any model seat (`AGENTS.md` §1). Always pause `--after reported` (never directly at `harness.promoted`) so the owed starter confirmation settles first.
+Operational thresholds distilled from [decision-record.md](decision-record.md); never expose numeric thresholds to any model seat (`AGENTS.md` §1). When a pause is authorised, use `--after reported` so the owed starter confirmation settles first. Full runs have no automatic ablation pause.
 
 ## Recovering prior decisions
 
@@ -16,9 +16,9 @@ Act on a recovered decision; ask only when none exists or two conflict. A clean 
 | Point | Default | Exceptions | Record (`decision-record.md`) |
 | --- | --- | --- | --- |
 | Pre-comparison 1 | Continue | None | Promo 1 median `7.8h` |
-| No-step (`0` promos) | Auto-pause at 4 comps (`--ablation`) or `12h` / all-tied trigger; after `>= 2` consecutive `0`-promo runs (`>= 6` comps) trip domain circuit breaker | Abandon early only if superseded by a fix changing what it measures, or demonstrably broken/stalled | `0`-promo runs: median `9.2h`, 2 comps (`<=\$186`); `0/23` drought proved cross-run breaker needed |
+| No-step (`0` promos) | Ablations pause at four candidate comparisons. Review the `12h` and all-tied triggers; after `>= 2` consecutive `0`-promo runs (`>= 6` comps) trip domain circuit breaker | Abandon early only if superseded by a fix changing what it measures, or demonstrably broken/stalled | `0`-promo runs: median `9.2h`, 2 comps (`<=\$186`); `0/23` drought proved cross-run breaker needed |
 | 1st promotion | Backtrack predictions: pause post-starter if key predictions settled; else continue to promo 2 | Patch proof or decisive early falsification pauses after starter confirmation | `21/67` manual stops at 1 promo |
-| 4th comp or 2nd promo, whichever first | Auto-pause via `--ablation`, run WRI2P2, bench `jobstat`, fix, fork | Continue only for named predictions in `deviations.md` that a later epoch must settle | Every 2nd promo landed by comp 4; `1/7` stepped past it |
+| 4th candidate comparison or 2nd retained promotion, whichever first | Ablations pause after any owed starter read. Investigate before deciding on a repair or a separately authorised benchmark | Continue only for named predictions in `deviations.md` that a later epoch must settle | Every 2nd promo landed by comp 4; `1/7` stepped past it |
 | 2nd promotion | Backtrack predictions: pause `--after reported` if settled, run WRI2P2 + bench + fix + fork | Continue up to 5 (log `"2 promotions"` in `deviations.md`) when load-bearing predictions require later epochs or run is the long run | Modal stop (median `14.3h`; `4.1h` post-promo 2) |
 | 3rd–5th promotion | Backtrack at each promo; pause `--after reported` by promo 5 ceiling in routine cycles; bench unscored `jobstat` refs | Operator direction, designated `v1.0` graduation run (exempt from the 5-promo cap), minor-release bar, or confirmed climb within ~`8h` of 6 | `25/49` at 2 reached 3; `12/49` reached 4; `9/49` reached 5 |
 | 6 confirmed | Sustained-depth milestone (`docs/plan.md`, `docs/backlog/v1-bar.md` section 2 item 4): run to natural ending | `v1.0` graduation enforces `4`-cell single-campaign replication (`>= 2` full-and-`post-promotion: gain` promotions/cell, `0` reverts in `release-proof.ts`) + sealed external transfer | `6` runs reached `>= 6` (`32–56h`) |

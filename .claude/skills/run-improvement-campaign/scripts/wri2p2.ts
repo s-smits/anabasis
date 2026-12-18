@@ -297,13 +297,13 @@ function gatesOf(where: Where): Gate[] {
         return faults.length === 0 ? null : [`${at(VETTING)}: ${faults.join("; ")}`];
       }),
     ]),
-    present("plan", PLAN, `keep-or-revert verdict plus 1-2 urgent compartment overhaul plan in ${at(PLAN)}`),
+    present("plan", PLAN, `record the decision and supporting evidence in ${at(PLAN)}`),
     ...only([gate("plan", () => unanswered(where, runs))]),
     gate("implement", () =>
       topPull !== undefined || noPull
         ? null
         : [
-            `land 1-2 stacked compartment PR(s) (or revert PR) at stack top and name them in plan.md as "Pull request: #N" / "Pull requests: #A, #B" (or "Pull request: none — <reason>")`,
+            `record the proposed change in plan.md as "Pull request: #N" / "Pull requests: #A, #B" (or "Pull request: none — <reason>")`,
           ],
     ),
     ...(noPull
@@ -317,8 +317,8 @@ function gatesOf(where: Where): Gate[] {
                     `implement step was passed without a pull request number; record launch forks in ${DEVIATIONS}`,
                   ]
                 : [
-                    `dry-run, write ${join(root, "predictions", "<run>.md")} with precondition-free keep-or-revert bars, then fork at #${String(topPull)}'s head with --ablation`,
-                    `  bun run runs fresh <pack> --ablation --at <#${String(topPull)} head> --as forkedPR${String(topPull)} --yes`,
+                    `check for duplicates, dry-run the approved mode and save predictions before spending. Match ${join(root, "predictions", "<run>.md")} to the receipt`,
+                    `  bun run runs fresh <pack> --at <#${String(topPull)} head> --as forkedPR${String(topPull)} <approved seat, budget and mode flags>`,
                   ],
           ),
           ...only(

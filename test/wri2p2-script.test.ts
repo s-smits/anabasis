@@ -354,6 +354,11 @@ describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed ca
       ].join("\n"),
     );
     writeFileSync(join(dir, "plan.md"), planText);
+    const pending = nextOf(dir, { root, campaigns: [], lengthOf: () => 42, promotionsOf: () => 0 });
+    expect(pending[0]).toStartWith("step: launch");
+    expect(pending.join(" ")).toContain("forkedPR102");
+    expect(pending.join(" ")).not.toMatch(/--yes|--ablation/u);
+
     const fork = "jobstat-fresh-opus-forkedPR102-x";
     writeFileSync(
       join(root, "predictions", `${fork}.md`),

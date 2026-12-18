@@ -687,12 +687,7 @@ async function readDeliveredFile(
   const hit = from === 0 ? visuals.find((each) => each.path === path) : undefined;
   const image = hit === undefined ? null : await prepareImage(hit.bytes, hit.path, bench.request.model);
   if (image !== null) {
-    return {
-      output: [
-        { type: "text" as const, text: exact === undefined ? path : headOf(extract(delivered)).join("\n") },
-        image,
-      ],
-    };
+    return { output: [{ type: "text" as const, text: path }, image] };
   }
   if (exact === undefined) throw new Error(`${solve} has no viewable image ${path}`);
   const refs = visuals.flatMap((each) => (each.path === delivered.path ? [] : [each.path]));

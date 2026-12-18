@@ -10,10 +10,8 @@ import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } fro
 import EXTRACT_PY from "./extract.py" with { type: "text" };
 
 interface Formulas {
-  readonly cachedEvaluated: number;
   readonly uncachedFormula: number;
   readonly formulaError: number;
-  readonly zeroRefFormulaCount: number;
 }
 
 export interface Extracted {
@@ -192,6 +190,7 @@ const IMAGE_EXT = {
   "image/jpeg": "jpg",
   "image/webp": "webp",
   "image/gif": "gif",
+  "image/bmp": "bmp",
 } as const;
 
 function joinedText(value: unknown): string {
@@ -212,8 +211,8 @@ function notebookImages(filePath: string, text: string): { readonly path: string
   });
   return outputs.flatMap(({ i, j, data }) =>
     Object.entries(IMAGE_EXT).flatMap(([mime, ext]) => {
-      const raw = joinedText(data?.[mime]).trim();
-      return raw === ""
+      const raw = joinedText(data?.[mime]).replaceAll(/\s+/gu, "");
+      return raw === "" || raw.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(raw)
         ? []
         : [
             {
@@ -241,7 +240,6 @@ export function answerImages(file: AnswerFile): { readonly path: string; readonl
 const FORMULA_ANOMALIES = [
   ["formulaError", "formula error"],
   ["uncachedFormula", "uncached formula"],
-  ["zeroRefFormulaCount", "zero-ref formula"],
 ] as const;
 
 export function deliverableAnomalies(file: AnswerFile, limits = EXTRACT): string[] {
@@ -269,18 +267,9 @@ export function formatDeliveredFiles(log: string, files: readonly FileManifest[]
     .join(", ");
 }
 
-export function headOf(extracted: Extracted): string[] {
-  const bytes = Buffer.byteLength(extracted.text);
-  const words = extracted.text.split(/\s+/u).filter((word) => word !== "");
-  const numeric = words.filter((word) => /\d/u.test(word)).length;
-  const { formulas, fault } = extracted;
+export function headOf(extracted: Pick<Extracted, "path" | "kind" | "fault">): string[] {
   return [
-    `${extracted.path} (${extracted.kind}, ${String(bytes)} bytes extracted, ${String(words.length)} words, prose to numeric ${numeric === 0 ? "all prose" : (words.length / numeric - 1).toFixed(2)})`,
-    ...(formulas === null
-      ? []
-      : [
-          `formulas: ${String(formulas.cachedEvaluated)} evaluated, ${String(formulas.uncachedFormula)} uncached, ${String(formulas.formulaError)} errors, ${String(formulas.zeroRefFormulaCount)} without a reference`,
-        ]),
-    ...(fault === null ? [] : [`extraction fault: ${fault}`]),
+    `${extracted.path} (${extracted.kind})`,
+    ...(extracted.fault === null ? [] : ["Extraction incomplete."]),
   ];
 }

@@ -916,9 +916,15 @@ describe("rejection adjudication and host shortcuts", () => {
       if (signal?.aborted === true) stop();
       return stopped.promise;
     };
-    expect(
-      (await auditRejection({ ...wall.reader, wallSeconds: 0.25 }, wall.fail({ verify: slow }))).ruling,
-    ).toBeNull();
+    const walled = wall.fail({ verify: slow });
+    append(wall.log, FINDING, {
+      solve: walled.solve,
+      task: walled.task.taskId,
+      ruling: null,
+      error: "overloaded",
+      walled: false,
+    });
+    expect((await auditRejection({ ...wall.reader, wallSeconds: 0.25 }, walled)).ruling).toBeNull();
     expect([runs, signals.at(-1)?.aborted]).toEqual([2, true]);
     expect(read(wall.log).at(-1)?.data).toMatchObject({ walled: true, ruling: null });
     runs = 0;
@@ -2358,6 +2364,15 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
 
     recordSolve("s-1", "g-1", ["span"]);
     defect("s-1", { rule: null, field: null, reason: "check over-strict" });
+    append(log, "solve.started", { solve: "s-fault", condition: cidV1, comparison: "g-1" });
+    append(log, "verdict", {
+      solve: "s-fault",
+      task: task.taskId,
+      answer: "x",
+      kind: "fail",
+      fault: "not JSON",
+    });
+    found("s-fault", { ruling: "solver-fail", check: null, reason: "format", probes: [] });
     recordSolve("s-null-replay", "g-1", ["span"], cidV1);
     found("s-null-replay", { ruling: null, reason: "the replay reached no verdict: timeout", probes: [] });
     recordSolve("s-2", "g-1", ["span"], cidV1);

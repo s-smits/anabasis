@@ -86,6 +86,7 @@ function logged() {
         differences?: readonly number[];
         noise?: JsonObject;
         objective?: JsonObject;
+        ladder?: true;
       } = {},
     ) =>
       add("comparison.reported", {
@@ -101,6 +102,7 @@ function logged() {
         scored: { differences: [...(more.differences ?? ids.map(() => 0))] },
         noise: more.noise ?? null,
         ...keyIfDefined("objective", more.objective),
+        ...keyIfDefined("ladder", more.ladder),
       }),
   };
 }
@@ -115,11 +117,23 @@ function block(told: Told, word: string): Record<string, string> {
 
 describe("the tasks a writing session hears", () => {
   const log = logged();
-  const tasks = ["some", "none", "every", "unsolved", "practice", "aside", "new", "faulted", "refused"].map(
-    fixture,
-  );
+  const tasks = [
+    "some",
+    "none",
+    "every",
+    "unsolved",
+    "practice",
+    "aside",
+    "new",
+    "faulted",
+    "refused",
+    "earlier",
+  ].map(fixture);
   beforeAll(() => {
     log.hold(tasks.map(({ taskId }) => taskId));
+    log.solved("b-0", "earlier", "h7", [false, false]);
+    log.solved("b-0", "earlier", "h8", [true, true]);
+    log.reported("b-0", ["h7", "h8"], ["earlier"]);
     log.solved("b-1", "some", "h1", [true, false], [7, 1]);
     log.solved("b-1", "some", "h2", [true, true]);
     log.solved("b-1", "none", "h1", [false, false]);
@@ -146,10 +160,11 @@ describe("the tasks a writing session hears", () => {
       "Not yet compared",
       "Awaiting human review",
       "Quarantined",
+      "earlier harnesses",
       "practice",
     ];
     expect(told.groups.map(({ heading }) => order.findIndex((word) => heading.includes(word)))).toEqual([
-      0, 1, 2, 3, 4, 5, 6,
+      0, 1, 2, 3, 4, 5, 6, 7,
     ]);
     const none = block(told, "Failed every");
     expect(Object.keys(none)).toEqual(["none", "unsolved"]);
@@ -170,6 +185,7 @@ describe("the tasks a writing session hears", () => {
         expect(line).not.toMatch(/valid in (?:every|some|no) solve|not yet compared/u);
     }
     expect(block(told, "practice")).toEqual({ practice: "practice (fixture)" });
+    expect(block(told, "earlier harnesses")).toEqual({ earlier: "earlier (fixture)" });
     expect(JSON.stringify(told)).not.toContain("refused (fixture)");
     expect(JSON.stringify(told)).not.toContain("measured");
   });
@@ -355,13 +371,14 @@ describe("after a promotion", () => {
     log.hold(["old"]);
     log.refuse("before", "it names no base");
     log.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "g-9" }] });
-    log.hold(["new"]);
+    log.hold(["new", "newer"]);
+    const tasks = ["old", "new", "newer"].map(fixture);
     log.refuse("bent", "it names no base");
     log.refuse("twisted", "it names no base");
     log.refuse("short", "its hidden values are missing");
-    const told = taskHistory(log.events, ["old", "new"].map(fixture));
+    const told = taskHistory(log.events, tasks);
     expect(told.promoted).toContain("g-9");
-    expect(told.promoted).toContain("1/2 listed predate it");
+    expect(told.promoted).toContain("1/3 listed predate it");
     expect(told.promoted).toContain("Starter confirmation pending");
     const afterStarter = [
       ...log.events,
@@ -384,22 +401,20 @@ describe("after a promotion", () => {
         },
       },
     ];
-    expect(taskHistory(afterStarter, ["old", "new"].map(fixture)).promoted).not.toContain(
-      "Starter confirmation pending",
-    );
+    expect(taskHistory(afterStarter, tasks).promoted).not.toContain("Starter confirmation pending");
     expect(told.refused).toEqual([
       "it names no base: bent (fixture), twisted (fixture)",
       "its hidden values are missing: short (fixture)",
     ]);
     const unpromoted = taskHistory(
       log.events.filter(({ kind }) => kind !== "harness.promoted"),
-      ["old", "new"].map(fixture),
+      tasks,
     );
     expect(unpromoted.promoted).toBeNull();
     const at = log.events.findIndex(({ kind }) => kind === "harness.promoted");
-    const woken = taskHistory(log.events, ["old", "new"].map(fixture), at - 1);
+    const woken = taskHistory(log.events, tasks, at - 1);
     expect(woken.promoted).toContain("g-9");
-    expect(taskHistory(log.events, ["old", "new"].map(fixture), at).promoted).toBeNull();
+    expect(taskHistory(log.events, tasks, at).promoted).toBeNull();
     expect(woken.refused).toEqual([]);
   });
 });
@@ -551,11 +566,12 @@ describe("the largest family of a comparison the reference stood in", () => {
 describe("the author's answer to a task", () => {
   it("is told by its best measure beside the reference's, so that a closed gap reads as a fact", () => {
     const log = logged();
-    log.hold(["closed", "open"]);
+    log.hold(["closed", "open", "half"]);
     for (const [version, measure] of [
       ["v-closed", 0.9],
       ["v-closed", 0.95],
       ["v-open", 0.5],
+      ["v-half", 0.8],
     ] as const) {
       log.add("task.feasible", { version, session: "x-1", objective: { measure, direction: "higher" } });
     }
@@ -563,12 +579,18 @@ describe("the author's answer to a task", () => {
     log.solved("c-1", "closed", "h2", [0.25, 0.25]);
     log.solved("c-1", "open", "h1", [false, false]);
     log.solved("c-1", "open", "h2", [false, false]);
-    log.reported("c-1", ["h1", "h2"], ["closed", "open"], { objective: { direction: "higher" } });
-    const told = taskHistory(log.events, ["closed", "open"].map(fixture));
+    log.solved("c-1", "half", "h1", [0.7, false]);
+    log.solved("c-1", "half", "h2", [false, false]);
+    log.reported("c-1", ["h1", "h2"], ["closed", "open", "half"], {
+      objective: { direction: "higher" },
+      noise: { differences: [0.25] },
+    });
+    const told = taskHistory(log.events, ["closed", "open", "half"].map(fixture));
     expect(block(told, "Passed every").closed).toContain("measured 0.94, 0.94; author 0.95");
+    expect(block(told, "Passed some").half).toContain("measured 0.7; author 0.8");
     expect(JSON.stringify(told)).not.toContain("measured 0.5");
     expect(told.latestComparison).toBe(
-      "Latest comparison (c-1) scored 2 tasks: ref 0, candidate 0, tied 2. Largest family: 2. Outcomes: 1 unsolved; validity 0, code 1, judge 0; 0 tied, 0 excluded. Ref validity: 2/4 (50%; 1/2 all-pass). Ref median turns: 6.5. Ref code mean 0.94 (headroom 0.0105263).",
+      "Latest comparison (c-1) scored 3 tasks: ref 0, candidate 0, tied 3. Largest family: 3. Outcomes: 1 unsolved; validity 1, code 1, judge 0; 0 tied, 0 excluded. Ref validity: 3/6 (50%; 1/3 all-pass). Ref median turns: 9. Ref code mean 0.82 (headroom 0.0677632). Ref A/A: 1/1 differed, max 0.25; 0/3 larger.",
     );
   });
 });
@@ -579,7 +601,7 @@ describe("a task the reference passed every attempt on", () => {
     log.add("campaign.setting", { modelTurns: 20, minutes: 30, solves: 2 });
     log.hold(["shut", "open"]);
     for (const comparison of ["c-1", "c-2"]) {
-      log.solved(comparison, "shut", "h1", [true, true], [6, 7]);
+      log.solved(comparison, "shut", "h1", [true, true], [7, 6]);
       log.solved(comparison, "shut", "h2", [true, true]);
       log.solved(comparison, "open", "h1", [true, false]);
       log.solved(comparison, "open", "h2", [true, true]);
@@ -592,6 +614,11 @@ describe("a task the reference passed every attempt on", () => {
     expect(told.latestComparison).toBe(
       "Latest comparison (c-2) scored 2 tasks: ref 0, candidate 0, tied 2. Largest family: 2. Outcomes: 0 unsolved; validity 1, code 0, judge 0; 1 tied, 0 excluded. Ref validity: 3/4 (75%; 1/2 all-pass). Ref median turns: 7/20 (65% unused).",
     );
+    log.solved("c-3", "shut", "h7", [false, false]);
+    log.solved("c-3", "shut", "h8", [false, false]);
+    log.reported("c-3", ["h7", "h8"], ["shut"], { ladder: true });
+    const [rung] = taskHistory(log.events, [fixture("shut")]).metrics.tasks;
+    expect(rung?.turns).toEqual([7, 6]);
   });
 
   it("tells the median of unsorted turns past the budget as none unused, counts tied carriers, and tells no pace without a valid solve", () => {
@@ -839,14 +866,22 @@ describe("a task the reference passed every attempt on", () => {
     concLog.hold(["b-1", "b-2"], "beta");
     concLog.solved("g-2", "c-1", "h1", [true, true]);
     concLog.solved("g-2", "c-1", "h2", [true, true]);
-    concLog.reported("g-2", ["h1", "h2"], ["c-1"]);
-    const concTold = taskHistory(concLog.events, [
+    concLog.solved("g-2", "b-1", "h1", [true, true]);
+    concLog.solved("g-2", "b-1", "h2", [true, true]);
+    concLog.reported("g-2", ["h1", "h2"], ["c-1", "b-1"]);
+    const concTasks = [
       ...Array.from({ length: 6 }, (_, idx) => ({ taskId: `c-${String(idx + 1)}`, family: "alpha" })),
       { taskId: "b-1", family: "beta" },
       { taskId: "b-2", family: "beta" },
-    ]);
+    ];
+    const concTold = taskHistory(concLog.events, concTasks);
     expect(concTold.reviews).toContain("First-compare saturation: x-2 1/1.");
     expect(concTold.reviews).toContain("Family concentration: alpha 6/8 (2 families).");
+    concLog.add("harness.promoted", { harness: "h2", from: "h1" });
+    expect(taskHistory(concLog.events, concTasks).reviews).toContain("Family concentration: alpha 6/8");
+    concLog.hold(["b-3"], "beta");
+    const afterPromotion = [...concTasks, { taskId: "b-3", family: "beta" }];
+    expect(taskHistory(concLog.events, afterPromotion).reviews ?? "").not.toContain("Family concentration");
 
     const roomLog = logged();
     roomLog.add(PROPOSED, {
@@ -923,17 +958,18 @@ describe("a task the reference passed every attempt on", () => {
       log.add("solve.started", { solve, condition: id, comparison: "g-1" });
       log.add("solve.finished", { solve, ending: { outcome: "flagged", reason }, turns: 2 });
     };
-    recordFlag("t-ref-flag", "h1", "s-ref", "Input CSV is missing required column");
+    const missing = "Input CSV is missing required column".padEnd(161, ".");
+    recordFlag("t-ref-flag", "h1", "s-ref", missing);
     recordFlag("t-cand-flag", "h2", "s-cand", "SECRET_CANDIDATE_FLAG_REASON");
     const told = taskHistory(log.events, [fixture("t-ref-flag"), fixture("t-cand-flag")]);
     expect(block(told, "Not yet compared")["t-ref-flag"]).toContain(
-      "flagged by ref: Input CSV is missing required column",
+      `flagged by ref: ${missing.slice(0, 160)}`,
     );
     expect(block(told, "Not yet compared")["t-cand-flag"]).not.toContain("flagged by ref");
     expect(JSON.stringify(told)).not.toContain("SECRET_CANDIDATE_FLAG_REASON");
     expect(told.metrics.tasks[0]).toMatchObject({
       taskId: "t-ref-flag",
-      flaggedReason: "Input CSV is missing required column",
+      flaggedReason: missing.slice(0, 160),
     });
     expect(told.metrics.tasks[1]).not.toHaveProperty("flaggedReason");
   });
@@ -958,6 +994,9 @@ describe("a task the reference passed every attempt on", () => {
     const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], undefined, cut);
     expect(low.wake?.reviews).toContain("Saturated held (1): old-sat.");
     expect(low.wake?.reviews).not.toContain("draft audit");
+    expect(
+      taskHistory(log.events, [fixture("old-sat")], undefined, log.events.length).wake?.reviews,
+    ).toBeNull();
     if (low.wake === undefined) throw new Error("expected wake view");
     expect(wakeMessage(low.wake, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");
 
@@ -982,6 +1021,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     "canary-replace-text-7d1e",
   ];
   const [HARNESS_OLD, HARNESS_FRESH] = ["h-ref-canary-1111", "h-cand-canary-2222"];
+  const LONG_SUMMARY = "Vacuous pass found on t-1. ".padEnd(601, "x");
   const solveFor = (
     log: ReturnType<typeof logged>,
     id: string,
@@ -1066,8 +1106,8 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       reader: "judge-secret-aa",
       readers: ["judge-secret-aa:clarity:ab", "judge-secret-aa:clarity:ba"],
       judge: 0,
-      holistic: 0,
-      criteria: { clarity: 0, holistic: 0 },
+      holistic: 1,
+      criteria: { clarity: 0, holistic: 1 },
       disagreed: ["clarity"],
     });
     log.add("referee.pair", {
@@ -1077,6 +1117,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       old: "s-old-1",
       reader: "judge-secret-inc",
       readers: [],
+      swap: "skipped",
       judge: null,
       holistic: null,
     });
@@ -1137,7 +1178,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       session: "d-1",
       pass: 1,
       verdict: "defects",
-      summary: "Vacuous pass found on t-1.",
+      summary: LONG_SUMMARY,
       findings: [
         {
           kind: "vacuous-pass",
@@ -1198,6 +1239,29 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       expect([line, all.includes(line)]).toEqual([line, true]);
     }
     expect(all.indexOf("[draft] d-1 pass=2")).toBeLessThan(all.indexOf("[draft] d-1 pass=1"));
+    const pairs = reviews.filter(({ source }) => source === "pair");
+    expect(pairs.map(({ outcomes }) => outcomes)).toEqual([
+      ["incomplete", "cross", "swap-skipped"],
+      ["complete", "mirror", "disagreed"],
+      ["complete", "cross", "holistic-oppose"],
+    ]);
+    expect(pairs[2]?.text).toContain("clarity: gap=1");
+    const [orphan, primary] = reviews.filter(({ source }) => source === "finding");
+    expect([orphan?.outcomes, primary?.outcomes]).toEqual([
+      ["solver-fail", "reused"],
+      ["solver-fail", "originally-check-defect", "replayed"],
+    ]);
+    expect(primary?.text).toContain("Check rejects valid ISO unit notation allowed by R2.");
+    expect(primary?.text).toContain("c-1");
+    expect(orphan?.text).not.toMatch(/\(\+\d+ reused\)/u);
+    const [skipped, audited] = reviews.filter(({ source }) => source === "draft");
+    expect(skipped?.text).not.toContain("probes=");
+    const vacuous = audited?.text
+      .split("\n")
+      .find((line) => line.includes("Corrupted unit string still passed."));
+    expect(vacuous).toContain("probe #1");
+    expect(audited?.text).toContain(LONG_SUMMARY.slice(0, 500));
+    expect(audited?.text).not.toContain(LONG_SUMMARY);
     for (const forbidden of [
       CANARY_ANSWER,
       CANARY_FIND,
@@ -1362,7 +1426,9 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const revOut = reviewsOf(log.events);
     expect(revOut.map(({ text }) => text).join("\n")).toContain("holistic: tie, swap-skipped");
     const told = taskHistory(log.events, ["t-1", "t-skip", "prac"].map(fixture));
-    expect(told.latestComparison).toContain("Stopped on check defects.");
+    expect(told.latestComparison).toBe(
+      "Latest comparison (c-1) scored 0 tasks: ref 0, candidate 0, tied 0. Largest family: 0. Outcomes: 0 unsolved; validity 0, code 0, judge 0; 0 tied, 1 excluded. Stopped on check defects.",
+    );
     expect(told.reviews).toBe(
       "reviews.json (newest first): 2 pairs (1 swap-disagreed, 1 swap-skipped, 1 holistic-opposed), 1 finding (1 check-defect), 1 draft audit.\nClosed practice families: fixture.",
     );

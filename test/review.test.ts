@@ -1068,6 +1068,7 @@ describe("adversarial draft audit", () => {
           /\[Turn 1 of 36, \d+:\d{2} of 12:00 used/u.test(data.text),
       ),
     ).toHaveLength(1);
+    expect(JSON.stringify(read(s.log))).toContain("probe 1 of 12: 11 probes left");
     expect([unfinished(read(s.log)), billedBetween(read(s.log), 0) >= 0]).toEqual([[], true]);
     expect(s.sent[0]).toContain("note-1");
     expect(s.sent[0]).toContain("prior-finding-1");

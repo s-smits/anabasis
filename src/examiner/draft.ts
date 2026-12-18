@@ -344,11 +344,9 @@ function controlFaults(draft: Draft): string[] {
       const count = draft.accept.filter(({ task }) => task === index).length;
       return count === 1
         ? []
-        : count === 0
-          ? [`example ${String(index)} has no accept control`]
-          : [
-              `example ${String(index)} has ${String(count)} accept controls, and each example takes exactly one`,
-            ];
+        : [
+            `example ${String(index)} has ${plural(count, "accept control")}, and each example takes exactly one`,
+          ];
     }),
     ...draft.checks.flatMap(({ id }) =>
       draft.reject.some(({ check }) => check === id) ? [] : [`check ${id} has no reject control`],

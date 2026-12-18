@@ -280,10 +280,17 @@ describe("tokenCommandRefusal and CLI guards", () => {
         join(codexHome, "auth.json"),
         JSON.stringify({ tokens: { access_token: jwt, refresh_token: "fake-refresh" } }),
       );
-      const run = runSync([capturedExecPath, join(dir, "tools", "runtime", "setup.ts")], {
-        cwd: dir,
-        env: { ...runtimeProcess.env, BUN_INSTALL_CACHE_DIR: cache, CODEX_HOME: codexHome },
-      });
+      const probe = () =>
+        runSync([capturedExecPath, join(dir, "tools", "runtime", "setup.ts")], {
+          cwd: dir,
+          env: {
+            ...runtimeProcess.env,
+            BUN_INSTALL_CACHE_DIR: cache,
+            CODEX_HOME: codexHome,
+            PATH: `${dir}:${runtimeProcess.env.PATH ?? ""}`,
+          },
+        });
+      const run = probe();
       expect(run.exitCode).toBe(1);
       const output = decodeOutput(run.stdout);
       expect(output).toContain("Dependencies");
@@ -291,6 +298,14 @@ describe("tokenCommandRefusal and CLI guards", () => {
       expect(output).toContain("Codex login");
       expect(output).toContain("ready (ChatGPT login present)");
       expect(output).toContain("bun run setup --apply");
+      if (runtimeProcess.platform === "linux") {
+        for (const help of ["--bind", "--overlay-src"]) {
+          writeFileSync(join(dir, "bwrap"), `#!/bin/sh\necho ${help}\n`, { mode: 0o755 });
+          const checked = decodeOutput(probe().stdout);
+          expect(checked).toContain("Dependencies");
+          expect(checked.includes("install-bubblewrap.sh")).toBe(help === "--bind");
+        }
+      }
       expect(readdirSync(cache)).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

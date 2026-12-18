@@ -1,5 +1,5 @@
 {
-  "roots": ["src", "packages/ui/src"],
+  "roots": ["src", "tools", "packages/ui/src"],
   "exclude": [
     "packages/ui/src/**/*.tsx",
     "packages/ui/src/live.ts",

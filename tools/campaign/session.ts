@@ -7,7 +7,7 @@ export async function sessionCommand(args: readonly string[], seated: Seated = s
   const { session } = values;
   const pack = packNamed(values, " and --session");
   if (session === undefined) throw new Error("name --session, the id the session takes in the log");
-  const { cap, setting, campaign } = await campaignFor(values, pack, seated);
+  const { cap, setting, campaign, reviewer } = await campaignFor(values, pack, seated);
   return runSession({
     campaign,
     setting,
@@ -16,8 +16,7 @@ export async function sessionCommand(args: readonly string[], seated: Seated = s
     parent: values.parent,
     builder:
       values.builder === undefined ? null : { model: values.builder, effort: values["builder-effort"] },
-    reviewer:
-      values.reviewer === undefined ? null : { model: values.reviewer, effort: values["reviewer-effort"] },
+    reviewer,
     minutes: Number(values.minutes),
     turns: Number(values.turns),
     practiceSolves: Number(values["practice-solves"]),

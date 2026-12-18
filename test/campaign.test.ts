@@ -447,8 +447,13 @@ describe("a campaign", () => {
     await expect(checkpointCommand(["--id", "z-8", "--cap", "40", ...flags])).rejects.toThrow(
       "name --reviewer, the Referee that rules each rejection",
     );
-    expect(() => refereeNamed({ reviewer: SERVED }, "paid")).not.toThrow();
-    expect(() => refereeNamed({}, "scripted")).not.toThrow();
+    for (const mode of ["paid", "scripted"] as const) {
+      expect(refereeNamed({ reviewer: SERVED, "reviewer-effort": "medium" }, mode)).toEqual({
+        model: SERVED,
+        effort: "medium",
+      });
+    }
+    expect(refereeNamed({ "reviewer-effort": "high" }, "scripted")).toBeNull();
     expect({ ...SESSION_OPTIONS, ...COMPARISON_OPTIONS }).not.toHaveProperty("budget");
     const campaign = await openCampaign(ARGS);
     expect(read(campaign.log).some(({ data }) => data.session === "z-8")).toBe(false);

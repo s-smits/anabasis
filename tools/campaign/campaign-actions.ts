@@ -333,7 +333,7 @@ async function comparedOf(
   if (decided.move === "compare" && decided.id !== undefined) return { move: decided, note: "" };
   let working: string;
   try {
-    working = (await snapshot(bench, true, signal)).harness.digest;
+    working = (await snapshot(bench, signal)).harness.digest;
   } catch (error) {
     return { refused: `harness/ cannot be compared: ${errorMessage(error)}` };
   }

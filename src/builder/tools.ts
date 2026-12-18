@@ -49,7 +49,9 @@ import {
   type Freezing,
   harnessNow,
   type HarnessSnapshot,
+  lastPractice,
   practiceRecords,
+  practisedSnapshot,
   snapshot,
   solveCalls,
 } from "./store.ts";
@@ -460,20 +462,18 @@ export const PRACTICE_FAULT =
 
 function formatPracticeResults(
   bench: Bench,
-  runCtx: {
-    readonly ran: HarnessSnapshot;
-    readonly under: "harness" | "reference";
-    readonly candidateDigest: string | null;
-  },
+  ran: HarnessSnapshot,
+  under: "harness" | "reference",
   flat: readonly Awaited<ReturnType<typeof practise>>[],
 ): string {
-  const { ran, under, candidateDigest } = runCtx;
   const { request } = bench;
   const events = read(
     request.log,
     (kind) => kind.endsWith(".turn") || (kind.endsWith(".call") && kind !== "solve.call"),
   );
   const refDigest = bench.reference.harness.digest;
+  const candidateDigest =
+    under === "reference" ? lastPractice(events, request.id).digest : ran.harness.digest;
   const roles = [
     [under === "reference" ? null : ran.harness.digest, "this harness"],
     [refDigest, "the reference harness"],
@@ -562,7 +562,7 @@ export function practiceTool(bench: Bench): AgentTool {
       const queued = inFlight > 0;
       inFlight += 1;
       const prior = bench.practising;
-      const freezing = under === "reference" ? null : snapshot(bench, false, bench.kill);
+      const freezing = under === "reference" ? null : snapshot(bench, bench.kill);
       let steerOnFinish = false;
       const run = prior
         .then(async () => {
@@ -571,9 +571,6 @@ export function practiceTool(bench: Bench): AgentTool {
           if (bench.note !== null || bench.kill.aborted) throw new Error("The session has ended.");
           const chosen = choosePracticeTasks(bench, args.tasks);
           const ran = frozen ?? bench.reference;
-          if (frozen !== null) bench.opened = frozen;
-          const candidateDigest =
-            under === "reference" ? (bench.opened?.harness.digest ?? null) : ran.harness.digest;
           const failed = new AbortController();
           const kill = AbortSignal.any([bench.kill, failed.signal]);
           bench.spent += chosen.length;
@@ -614,10 +611,10 @@ export function practiceTool(bench: Bench): AgentTool {
             bench.halt.abort();
             if (results.length === 0)
               throw new Error("No practice solve could start: campaign budget exhausted.");
-            return `${formatPracticeResults(bench, { ran, under, candidateDigest }, results)}\n\nCampaign budget exhausted before ${plural(unstarted, "remaining practice solve")} could start.`;
+            return `${formatPracticeResults(bench, ran, under, results)}\n\nCampaign budget exhausted before ${plural(unstarted, "remaining practice solve")} could start.`;
           }
           if (unstarted > 0) throw new Error("The session has ended.");
-          return formatPracticeResults(bench, { ran, under, candidateDigest }, results);
+          return formatPracticeResults(bench, ran, under, results);
         })
         .finally(() => {
           inFlight -= 1;
@@ -762,7 +759,9 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
     const why = errorMessage(now);
     if (!rememberShown(shown, "broken", why)) return null;
     const { unpractised, practised } = bench.modePrompts.broken;
-    return `${why}. Left so, ${bench.opened === null ? unpractised : practised}. Mend it and call finish again, ${again}.`;
+    const { log, id, states } = bench.request;
+    const fallback = await practisedSnapshot(states, lastPractice(read(log, TRACE_KINDS), id).digest);
+    return `${why}. Left so, ${fallback === null ? unpractised : practised}. Mend it and call finish again, ${again}.`;
   }
   const unreadKey = `${now}@${bench.reference.harness.digest}`;
   const unread = shown.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);

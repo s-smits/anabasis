@@ -15,6 +15,7 @@ import {
   comparisonProgramUsage,
   exactPracticeSummary,
   HOME_TOOL_TREE,
+  lastPractice,
   practiceRecords,
   snapshot,
 } from "../src/builder/store.ts";
@@ -1136,6 +1137,82 @@ describe.concurrent("a Builder session", () => {
     expect(s.ran).toHaveLength(0);
   });
 
+  it("uses the reference at practice time across promotion, reversion and an unfinished solve", async () => {
+    const s = await setup([]);
+    const { log, id } = s.request;
+    const reference = "initial-reference";
+    append(log, "build.started", { session: id, parent: s.digest, reference });
+    const run = (solve: string, harness: string, finished = true) => {
+      const condition = recordCondition(log, s.condition("v1", harness));
+      append(log, SOLVE_STARTED, { solve, condition });
+      if (finished) append(log, SOLVE_FINISHED, { solve, ending: { outcome: "pass" } });
+      return lastPractice(s.events(), id).digest;
+    };
+    expect(run("ref", reference)).toBeNull();
+    expect(run("candidate", "A")).toBe("A");
+    append(log, "harness.promoted", { harness: "A", from: reference });
+    expect(run("after-promotion", "A")).toBe("A");
+    expect(run("next", "B")).toBe("B");
+    expect(run("ref-again", "A")).toBe("B");
+    append(log, "harness.reverted", { harness: reference, from: "A" });
+    expect(run("restored", reference)).toBe("B");
+    expect(run("unfinished", "C", false)).toBe("B");
+    expect(run("candidate-again", "A")).toBe("A");
+  });
+
+  it.each(["probe", "failed solve", "restart", "damaged snapshot"] as const)(
+    "pairs and recovers the last candidate actually practised after a %s",
+    async (mode) => {
+      const practice = call("practice", { tasks: ["t-2"] });
+      const changed = call(WRITE_FILE, { path: GUIDE_PATH, content: "Try a second method.\n" });
+      const s = await setup(
+        [
+          edit,
+          practice,
+          changed,
+          call("probe", {}),
+          ...(mode === "failed solve" ? [practice] : []),
+          ...(mode === "restart"
+            ? [fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" })]
+            : []),
+          call("practice", { under: "reference", tasks: ["t-2"] }),
+          call(WRITE_FILE, { path: "harness/agent/tools-spec.json", content: "{" }),
+          finish,
+          finish,
+        ],
+        mode === "failed solve" ? [{ outcome: "pass" }, { outcome: "fail", kind: "no-answer" }] : [],
+      );
+      const dirs = { ...s, store: join(s.scratch, "pi") };
+      const run = () =>
+        session(s.request, dirs, (bench) => [
+          ...s.walled(bench),
+          tool({
+            name: "probe",
+            description: "Freeze the candidate for a possible comparison.",
+            parameters: Type.Object({}),
+            execute: async () => {
+              const { harness } = await snapshot(bench);
+              if (mode === "damaged snapshot") {
+                const first = s.ran[0];
+                if (first === undefined) throw new Error("Missing practice solve");
+                writeFileSync(join(first.dir, "agent/BUILT_AGENTS.md"), "Different bytes.");
+              }
+              return text(harness.digest);
+            },
+          }),
+        ]);
+      if (mode === "restart") await expect(run()).rejects.toThrow("overloaded");
+      const built = await run();
+      const candidate = s.ran.at(-2)?.digest ?? "";
+      expect(s.ran.at(-1)?.digest).toBe(s.digest);
+      expect(candidate).not.toBe(s.digest);
+      expect(built.harness).toBe(mode === "damaged snapshot" ? null : candidate);
+      const ref = s.of(BUILD_CALL).findLast(({ tool: name }) => name === "practice")?.text;
+      expect(ref).toContain(`Last practised harness ${candidate.slice(0, 8)}: 1 practice solve`);
+      expect(ref).toContain(mode === "failed solve" ? "vs reference: behind" : "Passing solves");
+    },
+  );
+
   it("practises under the reference harness where asked, and is told the record of the harness that ran", async () => {
     const s = await setup([
       edit,
@@ -2043,6 +2120,8 @@ describe.concurrent("a Builder session", () => {
         practice,
         fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }),
         practice,
+        call(WRITE_FILE, { path: "harness/agent/tools-spec.json", content: "{" }),
+        finish,
         finish,
       ],
       [{ outcome: "non-result", kind: "check", reason: "check failed" }],
@@ -2051,13 +2130,13 @@ describe.concurrent("a Builder session", () => {
     await expect(session(s.request, dirs, s.walled)).rejects.toThrow("overloaded");
     expect(s.ran).toHaveLength(1);
     expect(s.of(BUILD_FINISHED)).toEqual([]);
-    await session(s.request, dirs, (bench) => {
-      expect(bench.opened?.harness.digest).toBe(s.ran[0]?.digest);
-      return s.walled(bench);
-    });
+    const resumed = await session(s.request, dirs, s.walled);
+    expect(resumed.harness).toBe(s.ran[0]?.digest ?? "");
     expect(s.ran).toHaveLength(1);
     expect(s.of(BUILD_FINISHED)).toMatchObject([{ practiceSolves: 1, faultyChecks: ["v2"] }]);
-    expect(s.of(BUILD_CALL).at(-2)?.text).toContain("t-2 is no longer a practice task");
+    expect(s.of(BUILD_CALL).findLast(({ tool: name }) => name === "practice")?.text).toContain(
+      "t-2 is no longer a practice task",
+    );
   });
 
   it("takes a task out of practice when its own check could not run", async () => {
@@ -3173,8 +3252,7 @@ describe("harness file checks and practice task mentions", () => {
       const envDir = join(envHome, HOME_TOOL_TREE);
       writeStarter(join(envHome, "harness"));
       mkdirSync(envDir, { recursive: true });
-      const snapEnv = () =>
-        snapshot({ request: { states: envStates }, home: envHome, tree: null, opened: null });
+      const snapEnv = () => snapshot({ request: { states: envStates }, home: envHome, tree: null });
       writeFileSync(join(envDir, "env.sh"), `export PYTHONPATH="${envHome}/lib"\n`);
       await expect(snapEnv()).rejects.toThrow(/name your home/u);
       writeFileSync(join(envDir, "env.sh"), 'export X="unterminated\n');
@@ -3405,7 +3483,7 @@ describe("harness file checks and practice task mentions", () => {
     expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ practiceSolves: 5, crash: null });
   });
 
-  it("returns queued practice in 0 ms, freezes bytes at submission without mutating bench.opened early, and separates provisional tallies", async () => {
+  it("returns queued practice in 0 ms, freezes bytes at submission without changing the last practised revision early, and separates provisional tallies", async () => {
     const refGate = Promise.withResolvers<void>();
     const s = await setup([
       edit,

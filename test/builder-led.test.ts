@@ -1666,7 +1666,17 @@ describe.concurrent("a campaign's endings", () => {
                     FINISH_IDLE,
                   ]
                 : [
-                    ["practice", { tasks: [firstId] }],
+                    {
+                      wait: async () => {
+                        if (mode === "edited-in-flight") {
+                          writeFileSync(
+                            join(dir, "home", "harness", "agent", "BUILT_AGENTS.md"),
+                            "Practise A.\n",
+                          );
+                        }
+                        return ["practice", { tasks: [firstId] }];
+                      },
+                    },
                     {
                       wait: async () => {
                         if (mode === "edited-in-flight") {
@@ -1677,6 +1687,14 @@ describe.concurrent("a campaign's endings", () => {
                         }
                         setTimeout(() => gate.resolve(), 40);
                         return ["compare", {}];
+                      },
+                    },
+                    {
+                      wait: async () => {
+                        if (mode === "edited-in-flight") {
+                          writeFileSync(join(dir, "home", "harness", "agent", "tools-spec.json"), "{");
+                        }
+                        return ["finish", { note: "Keep the last practice." }];
                       },
                     },
                     FINISH_IDLE,
@@ -1781,6 +1799,10 @@ describe.concurrent("a campaign's endings", () => {
         );
         if (mode === "edited-in-flight") {
           expect(said(name, "compare")[0]).toContain("Current harness/ bytes have 0 practice solves");
+          const practised = of(name, "solve.finished")[0]?.harness;
+          expect(practised).toBeString();
+          expect(of(name, FINISHED)[0]?.harness).toBe(practised);
+          expect(of(name, "build.checkpoint")).toHaveLength(0);
         } else {
           expect(said(name, "compare")[0]).not.toContain("Current harness/ bytes have 0 practice solves");
         }

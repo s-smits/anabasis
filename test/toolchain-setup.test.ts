@@ -359,7 +359,6 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
         request: { states, repoRoot: REPO_ROOT },
         home,
         tree: null,
-        opened: null,
       };
       const frozen = await snapshot(bench);
       const { solverTools: toolsId, toolBuild } = await resolveSolverTools(
@@ -385,14 +384,12 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
         join(harnessDir, ".toolchain", "stray-elf"),
         Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 62, 0]),
       );
-      await expect(snapshot({ ...bench, tree: null, opened: null })).rejects.toThrow("compiled binaries");
+      await expect(snapshot({ ...bench, tree: null })).rejects.toThrow("compiled binaries");
       rmSync(join(harnessDir, ".toolchain", "stray-elf"));
 
       writeFileSync(join(harnessDir, ".toolchain", "setup"), "#!/usr/bin/env bash\nexit 17\n");
       chmodSync(join(harnessDir, ".toolchain", "setup"), 0o755);
-      await expect(snapshot({ ...bench, tree: null, opened: null })).rejects.toThrow(
-        "toolchain setup failed",
-      );
+      await expect(snapshot({ ...bench, tree: null })).rejects.toThrow("toolchain setup failed");
 
       const benchTree = join(work, "exported-bench");
       const { harnessDir: benchHarness } = makeNativeHarness(benchTree);
@@ -703,9 +700,7 @@ ln -s /bin/sh "$ANA_TOOLCHAIN_BUILD/bin/sh-link"
               request: { states: slowStates, repoRoot: REPO_ROOT },
               home: slowHome,
               tree: null,
-              opened: null,
             },
-            true,
             ac.signal,
           ),
         ).rejects.toThrow();

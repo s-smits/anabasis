@@ -3,7 +3,7 @@ import type { AgentTool } from "../agent/session.ts";
 import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { settingId } from "../kernel/condition.ts";
-import { eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { eventsOf, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
 import {
   effectiveRulings,
   ended,
@@ -14,7 +14,7 @@ import {
   solvesIn,
 } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { type Call, traced } from "../kernel/trace.ts";
+import { type Call, ownedBy, traced } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import {
   CORRECTNESS_MODEL_DIR,
@@ -76,7 +76,6 @@ export interface Freezing {
   };
   readonly home: string;
   tree: { readonly stamp: string; readonly dir: string } | null;
-  opened: HarnessSnapshot | null;
 }
 
 export const HOME_TOOL_TREE = `harness/${TOOL_TREE_DIR}`;
@@ -304,11 +303,7 @@ export async function resolveSolverTools(
   };
 }
 
-export async function snapshot(
-  bench: Freezing,
-  record = true,
-  signal?: AbortSignal,
-): Promise<HarnessSnapshot> {
+export async function snapshot(bench: Freezing, signal?: AbortSignal): Promise<HarnessSnapshot> {
   return await frozen(bench, async ({ dir, harness }) => {
     refuseNonPortable(dir);
     if (
@@ -329,12 +324,10 @@ export async function snapshot(
     } catch (error) {
       if (!existsSync(kept)) throw error;
     }
-    const snap: HarnessSnapshot = {
+    return {
       dir: kept,
       harness: { ...harness, toolTree: harness.toolTree === null ? null : join(kept, TOOL_TREE_DIR) },
     };
-    if (record) bench.opened = snap;
-    return snap;
   });
 }
 
@@ -353,6 +346,36 @@ interface Checkable extends Freezing {
 }
 
 type PracticeRecord = { readonly solves: string[]; passed: number };
+
+export function lastPractice(events: readonly LogEvent[], id: string) {
+  const owns = ownedBy(events, id);
+  const mine = events.filter((event) => isReferenceChange(event.kind) || owns(event));
+  const runs = practiceRan(mine);
+  const changes = eventsOf(mine, ["build.started", "harness.promoted", "harness.reverted"]);
+  const last = runs.findLast(({ started, finished, under }) => {
+    if (finished === null) return false;
+    const at = changes.findLast(({ index }) => index < started)?.event.data;
+    const reference = at?.harness ?? at?.reference ?? at?.parent;
+    return isString(reference) && under.harness !== reference;
+  });
+  const digest = last?.under.harness ?? null;
+  const kept =
+    last !== undefined &&
+    eventsOf(mine, "build.checkpoint").some(
+      ({ index, event }) => index >= last.started || event.data.harness === digest,
+    );
+  return { runs, digest, kept };
+}
+
+export async function practisedSnapshot(
+  states: string,
+  digest: string | null,
+): Promise<HarnessSnapshot | null> {
+  if (digest === null) return null;
+  const dir = join(states, digest);
+  const harness = await openHarness(dir).catch(() => null);
+  return harness?.digest === digest ? { dir, harness } : null;
+}
 
 export function practiceRecords(
   events: readonly LogEvent[],

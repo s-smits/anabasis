@@ -8,8 +8,7 @@ import type { LogEvent } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
-import { ownedBy } from "../kernel/trace.ts";
-import { ended as endedSolves, practiceRan, solvesIn } from "../kernel/solves.ts";
+import { ended as endedSolves, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import {
@@ -52,6 +51,8 @@ import {
   harnessNow,
   type HarnessSnapshot,
   HOME_TOOL_TREE,
+  lastPractice,
+  practisedSnapshot,
   seedSavedHarnesses,
   snapshot,
 } from "./store.ts";
@@ -164,29 +165,9 @@ export async function practised(request: SolveRequest): Promise<Practised> {
   return { solve: last?.id ?? request.id, ending };
 }
 
-async function lastPractice(events: readonly LogEvent[], id: string, states: string) {
-  const mine = events.filter(ownedBy(events, id));
-  const runs = practiceRan(mine);
-  const earlierHarnesses = new Set(
-    events.flatMap(({ kind, data }) =>
-      kind === BUILD_STARTED ? [data.parent] : isReferenceChange(kind) ? [data.harness] : [],
-    ),
-  );
-  const since = mine.findLastIndex(({ kind }) => kind === "build.checkpoint");
-  const last = runs.findLast(({ under }) => !earlierHarnesses.has(under.harness));
-  if (last === undefined) return { runs, opened: null };
-  const digest = last.under.harness;
-  const dir = join(states, digest);
-  const harness = await openHarness(dir).catch(() => null);
-  const opened = harness?.digest === digest ? { dir, harness } : null;
-  const kept =
-    last.started <= since ||
-    mine.some(({ kind, data }) => kind === "build.checkpoint" && data.harness === digest);
-  return { runs, opened, kept };
-}
-
 export async function keepPractised(log: string, id: string, states: string): Promise<void> {
-  const { opened, kept } = await lastPractice(read(log, TRACE_KINDS), id, states);
+  const { digest, kept } = lastPractice(read(log, TRACE_KINDS), id);
+  const opened = await practisedSnapshot(states, digest);
   if (opened !== null && !kept)
     append(log, "build.checkpoint", { session: id, harness: opened.harness.digest });
 }
@@ -305,7 +286,6 @@ async function makeBench(request: BuildRequest, parent: string, began: number, h
     ...keyIfDefined("staged", staged),
     parent,
     tree: null,
-    opened: null,
     shown: new Map(),
     spent: 0,
     faulty: new Set(),
@@ -375,11 +355,17 @@ export async function session(
   const openingBudget = openingOf(before)?.budget;
   const boundedByBudget =
     request.campaign !== undefined && openingBudget !== null && openingBudget !== undefined;
+  const last = before.findLast(
+    ({ kind, data }) => (kind === "build.turn" || kind === "build.call") && data.activeSeconds !== undefined,
+  )?.data;
+  const since = began - 1000 * (asNumber(last?.activeSeconds) ?? 0);
+  const active = await makeBench(request, parent.digest, since, dirs.home, dirs.staged);
   if (prior === undefined)
     append(log, BUILD_STARTED, {
       ...keyIfDefined("durable", store === undefined ? undefined : true),
       session: request.id,
       parent: parent.digest,
+      reference: active.bench.reference.harness.digest,
       tasks: request.tasks.map(({ version }) => version),
       model: priceKey(model),
       effort: request.effort,
@@ -388,11 +374,6 @@ export async function session(
         ...keyIfDefined("practiceSolves", boundedByBudget ? undefined : practiceSolves),
       },
     });
-  const last = before.findLast(
-    ({ kind, data }) => (kind === "build.turn" || kind === "build.call") && data.activeSeconds !== undefined,
-  )?.data;
-  const since = began - 1000 * (asNumber(last?.activeSeconds) ?? 0);
-  const active = await makeBench(request, parent.digest, since, dirs.home, dirs.staged);
   const persistence =
     store === undefined
       ? undefined
@@ -405,8 +386,7 @@ export async function session(
       active.bench.environmentNotes = notes;
   }
   if (prior !== undefined) {
-    const { runs, opened } = await lastPractice(before, request.id, request.states);
-    active.bench.opened = opened;
+    const { runs } = lastPractice(before, request.id);
     active.bench.spent = runs.length;
     for (const { ending, under } of runs) if (checkCouldNotRun(ending)) active.bench.faulty.add(under.task);
   }
@@ -687,10 +667,10 @@ async function finishSession(
     ...(request.kill === undefined ? [] : [request.kill]),
   ]);
   try {
-    frozen = await snapshot(bench, true, stopSnapshot);
+    frozen = await snapshot(bench, stopSnapshot);
   } catch (error) {
     broken = errorMessage(error);
-    frozen = bench.opened;
+    frozen = await practisedSnapshot(request.states, lastPractice(read(log, TRACE_KINDS), request.id).digest);
   } finally {
     clock.close();
   }

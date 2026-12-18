@@ -713,6 +713,8 @@ describe.concurrent("a Builder session", () => {
     await session({ ...s.request, campaign: () => ({ hook: () => "", tools: [] }) }, s, s.walled);
     const opening = s.of(BUILD_CALL).find(({ tool: name }) => name === READ_FILE)?.text;
     expect(opening).toContain("Public rules of the domain:");
+    expect(opening).toContain(JSON.stringify(s.request.contract.answerFormat));
+    expect(opening).toContain("public/resources/");
     expect(opening).not.toContain(note);
     expect(readFileSync(join(s.request.memory, "b-1", "MEMORY.md"), "utf8")).toContain(note);
   });

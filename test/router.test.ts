@@ -573,8 +573,12 @@ describe.concurrent("which host runs a task", () => {
         const named = await sb.run(["test", "-t", "walled"], { ANA_CHECK_HOST: "all", EVAL_RUNNER });
         expect(named.status, named.stderr).toBe(0);
         expect(named.stderr).not.toContain("again on");
+        const linuxTests = () =>
+          calls(sb.hostHome("fake-linux")).filter((call) => call.args?.startsWith("run test") === true)
+            .length;
+        const before = linuxTests();
         const gone = await sb.run(["test", "test/gone.test.ts"], { ANA_CHECK_HOST: "all", EVAL_RUNNER });
-        expect(gone.status, gone.stderr).toBe(0);
+        expect([gone.status, linuxTests()], gone.stderr).toEqual([0, before]);
         writeFileSync(join(sb.hostHome("fake-linux"), "fail"), "4");
         const failed = await sb.run(["test"], { ANA_CHECK_HOST: "all", EVAL_RUNNER });
         expect(failed.status, failed.stderr).toBe(4);

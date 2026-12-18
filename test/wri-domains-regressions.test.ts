@@ -333,6 +333,8 @@ describe("domain extensions, minPromo gate, and paired arm discovery", () => {
     expect(one.meetsMinPromo).toBe(true);
     expect(one.ablationNeeded).toBe(true);
     expect(one.ablationCommand).toBe("bun run runs bench jobstat-anabasis-v9-fresh-opus");
+    expect(one.store).not.toBeNull();
+    expect(analyzeRegressions(one, syntheticLog([PROMO_1]), join(log, "..")).status).toBe("ablation-needed");
 
     const taskOne = "stats/t1";
     writeBenchArm({
@@ -583,7 +585,19 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       ],
     });
 
-    const events = syntheticLog([PROMO_1, PROMO_2]);
+    const starterCond = conditionOf("t-1", STARTER);
+    const id = conditionId(starterCond);
+    const events: LogEvent[] = [
+      ...syntheticLog([PROMO_1, PROMO_2]),
+      { at: AT, kind: "condition.recorded", data: { id, condition: requireJsonValue(starterCond) } },
+      { at: AT, kind: "solve.started", data: { solve: "s-0", task: "t-1", condition: id } },
+      {
+        at: AT,
+        kind: "solve.call",
+        data: { solve: "s-0", turn: 1, tool: "bash", args: { command: "pystat run" } },
+      },
+      { at: AT, kind: "solve.finished", data: { solve: "s-0", outcome: "passed", harness: STARTER } },
+    ];
     const ready = domainReadinessOf({
       campaign: "jobstat-anabasis-v9-fresh-opus",
       log: join(campaignDir, "log.jsonl"),

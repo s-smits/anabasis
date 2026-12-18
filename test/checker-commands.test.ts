@@ -97,6 +97,11 @@ suite("acceptance and freezing over a drafted exam", () => {
     expect((await accept(ACCEPTED, { admit: "check-nobody" })).said).toMatch(
       /--admit.*check-nobody.*no such check/u,
     );
+    expect((await accept(ACCEPTED, ADMIT, "--freeze")).code).toBe(0);
+    expect((await accept(ACCEPTED, {})).code).toBe(0);
+    expect((await accept(ACCEPTED, {}, "--freeze")).said).toMatch(
+      /fault: check-product.*--admit check-product/u,
+    );
 
     const fault = /Reject control.*ex-001.*check-product.*pass/u;
     expect(mislabelled.said).toMatch(fault);

@@ -1,3 +1,5 @@
+import DOMAINS from "../tools/runs/domains.json" with { type: "json" };
+import { domainOf } from "../tools/runs/registry.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import { treeContent } from "../src/meta/digest.ts";
 import {
@@ -99,6 +101,11 @@ describe("runs bench", () => {
     expect(settingsOf(RUN, benches(local)).runner).toBeUndefined();
     expect(() => settingsOf("other-fresh-opus-builder", ENV)).toThrow(/no benchmark reads pack other/u);
     expect(settingsOf("stats-v2-fresh-opus-builder", ENV).bench).toBe("statbench");
+    for (const [domain, { pack }] of Object.entries(DOMAINS)) {
+      const run = `${pack}-fresh-opus-builder`;
+      expect(domainOf(run)).toBe(domain);
+      expect(settingsOf(run, benches({ ...STATS, packs: [domain] })).bench).toBe("statbench");
+    }
     expect(() => settingsOf("statsx-fresh-opus-builder", ENV)).toThrow(/no benchmark reads pack statsx/u);
     const two = benches(STATS, { ...STATS, name: "second", packs: ["stats", "other"] });
     expect(() => settingsOf(RUN, two)).toThrow(/statbench, second read it; name one with --bench/u);

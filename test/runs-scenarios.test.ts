@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { join } from "../src/meta/path.ts";
+import DOMAINS from "../tools/runs/domains.json" with { type: "json" };
 import { writeReceipt } from "../tools/runs/receipt.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 
@@ -48,10 +49,72 @@ function campaign(made: ReturnType<typeof fixture>, name: string, tree = join(ma
 }
 
 describe.concurrent("fleet workflows", () => {
+  it("resolves fresh domains from the campaign commit and refuses stale packs before dispatch", async () => {
+    const made = fixture();
+    const active = DOMAINS.jobstat.pack;
+    const preview = (name: string, ...args: string[]) =>
+      made.runScriptAsync(CLI, ["fresh", name, "--host", "here", "--model", "gemini", ...args]);
+    for (const name of ["jobstat", active, "esp32"]) {
+      const result = await preview(name);
+      const pack = name === "esp32" ? name : active;
+      expect(result.code).toBe(0);
+      expect(result.out).toContain(`launch ${pack}-fresh-gemini`);
+      expect(result.out).toContain(`--project ${pack}-fresh`);
+      expect(result.out).not.toContain("--prompt-file");
+    }
+    const pin = "jobstat-anabasis-v17";
+    const stale = await made.runScriptAsync(CLI, ["fresh", "esp32", pin, "--yes"]);
+    expect(stale.code).toBe(1);
+    expect(stale.err).toContain(`no domain ${pin}`);
+    expect(
+      made.recorded().some(({ tool, args }) => tool === "ssh" && args.at(-1)?.includes("fresh") === true),
+    ).toBe(false);
+    const commit = "b".repeat(40);
+    const previous = await made.runScriptAsync(CLI, ["fresh", "jobstat", "--at", commit], {
+      FAKE_AT: commit,
+      FAKE_DOMAINS: JSON.stringify({ jobstat: { prompt: pin } }),
+    });
+    expect(previous.err).toContain("runs launch with --prompt-file");
+    expect(made.recorded().some(({ args }) => args.includes(`${commit}:tools/runs/domains.json`))).toBe(true);
+    for (const args of [["--prompt", "other"], ["--prompt-file=other"], ["--project", "other"]]) {
+      const rejected = await preview("jobstat", "--", ...args);
+      expect(rejected.code).toBe(1);
+      expect(rejected.err).toContain("runs launch");
+    }
+  });
+
+  it("passes the exact pinned brief to local and placed Opus campaigns", async () => {
+    const made = fixture();
+    const pack = "jobstat-anabasis-v17";
+    const prompt = "A recipient's brief.\nKeep both lines.";
+    const commit = "b".repeat(40);
+    const result = await made.runAsync(
+      `
+      import { mock } from "bun:test";
+      import { flagsOf } from "REPOSITORY/tools/campaign/campaign-terms.ts";
+      const launched = [];
+      mock.module("REPOSITORY/tools/runs/manage.ts", () => ({ launch: async (args) => {
+        const flags = flagsOf(args.slice(args.indexOf("--") + 1));
+        launched.push([flags.project, flags.prompt]);
+      }}));
+      const { fresh } = await import("REPOSITORY/tools/runs/fresh.ts");
+      const flags = ["--at", "${commit}", "--model", "opus", "--yes"];
+      await fresh(["jobstat", "--host", "here", ...flags]);
+      await fresh(["${pack}", "--placed", ...flags]);
+      console.log(JSON.stringify(launched));`,
+      {
+        FAKE_AT: commit,
+        FAKE_DOMAINS: JSON.stringify({ jobstat: { pack, prompt } }),
+        CLAUDE_CODE_OAUTH_TOKEN: "fixture",
+      },
+    );
+    expect(result.code).toBe(0);
+    const expected = [`${pack}-fresh`, prompt];
+    expect(result.out.trim()).toBe(JSON.stringify([expected, expected]));
+  });
+
   it("a local fresh refused after its worktree is made removes that worktree, so the next fresh takes the plain name", async () => {
     const made = fixture();
-    mkdirSync(join(made.root, "anabasis-prompts"));
-    writeFileSync(join(made.root, "anabasis-prompts", "sample-prompt.txt"), "fixture prompt\n");
     const codexHome = join(made.root, "codex");
     mkdirSync(codexHome);
     const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString(
@@ -64,7 +127,7 @@ describe.concurrent("fleet workflows", () => {
     const fresh = (yes: boolean, extra: readonly string[] = []) =>
       made.runScriptAsync(
         CLI,
-        ["fresh", "sample", "--model", "gpt", "--host", "here", ...extra, ...(yes ? ["--yes"] : [])],
+        ["fresh", "esp32", "--model", "gpt", "--host", "here", ...extra, ...(yes ? ["--yes"] : [])],
         { CODEX_HOME: codexHome },
       );
     const planned = (out: string) => /would make (\S+) at/u.exec(out)?.[1];
@@ -90,7 +153,7 @@ describe.concurrent("fleet workflows", () => {
 
   it("a batch sends its whole remote plan sequentially and stops on any failed launch exit", async () => {
     const made = fixture();
-    const packs = ["sample", "domain"];
+    const packs = ["esp32", "jobstat"];
     const options = ["--ablation", "--external-web-search"];
     const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(${JSON.stringify([...packs, ...options, "--logins", LOGINS.join(","), "--yes"])}, ${READ});`;
     const env = {
@@ -110,6 +173,7 @@ describe.concurrent("fleet workflows", () => {
       });
     const commands = remoteFresh();
     expect(commands).toHaveLength(2);
+    expect(commands[1]).toContain(DOMAINS.jobstat.pack);
     for (const line of commands) for (const option of options) expect(line).toContain(option);
     const failed = await made.runAsync(command, {
       ...env,
@@ -120,25 +184,43 @@ describe.concurrent("fleet workflows", () => {
     expect(remoteFresh()).toHaveLength(3);
   });
 
+  it("gives exact pack reservations priority over domain reservations", async () => {
+    const made = fixture();
+    const pin = DOMAINS.jobstat.pack;
+    for (const [pack, host] of [
+      [pin, "peer"],
+      ["other", "runner"],
+    ] as const) {
+      const plan = await made.runScriptAsync(CLI, ["fresh", "jobstat", "--model", "gemini"], {
+        ANA_HOSTS: JSON.stringify([
+          { ...made.host, packs: ["jobstat"] },
+          { ...made.other, packs: [pack] },
+        ]),
+      });
+      expect(plan.code).toBe(0);
+      expect(plan.out).toContain(`${host}: prepare a detached controller`);
+    }
+  });
+
   it("a missing login anywhere in a batch prevents every launch after printing the whole plan", async () => {
     const made = fixture();
     const fleet = {
       [made.host.ssh]: { loginPresent: "true" },
       [made.other.ssh]: { loginPresent: "false" },
     };
-    const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "domain", "--yes"], ${READ});`;
+    const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["esp32", "truss", "--yes"], ${READ});`;
     const result = await made.runAsync(command, {
       ANA_HOSTS: JSON.stringify([
-        { ...made.host, packs: ["sample"] },
-        { ...made.other, packs: ["domain"] },
+        { ...made.host, packs: ["esp32"] },
+        { ...made.other, packs: ["truss"] },
       ]),
       ANA_LOGINS: LOGINS.join(","),
       ANA_LOGIN_RUNS: "2",
       FAKE_FLEET: JSON.stringify(fleet),
     });
     expect(result.code).toBe(1);
-    expect(result.out).toContain("1. sample -> runner");
-    expect(result.out).toContain("2. domain -> peer");
+    expect(result.out).toContain("1. esp32 -> runner");
+    expect(result.out).toContain("2. truss -> peer");
     expect(result.err).toContain("must be carried to peer first");
     expect(
       made.recorded().some((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true),

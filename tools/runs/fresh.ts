@@ -3,6 +3,8 @@ import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-
 import { ANTIGRAVITY, CODEX } from "#src/agent/backends/models.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree } from "#src/meta/git.ts";
+import { parseJsonAs } from "#src/meta/json-runtime.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -25,7 +27,16 @@ import {
 } from "./logins.ts";
 import { launch } from "./manage.ts";
 import { type Live, payerOf, seatFlagsOf } from "./receipt.ts";
-import { everyRun, harnessesOf, HERE, Misused, ownArgs, preparedHost, publishedAt } from "./registry.ts";
+import {
+  domainOfPack,
+  everyRun,
+  harnessesOf,
+  HERE,
+  Misused,
+  ownArgs,
+  preparedHost,
+  publishedAt,
+} from "./registry.ts";
 import { asked, verbOn } from "./snapshots.ts";
 
 interface FreshHost {
@@ -42,8 +53,11 @@ interface Planning extends Pick<Values, "login" | "logins"> {
   readonly flags: readonly string[];
   readonly read: typeof readLogins;
 }
-interface Planned {
+interface Domain {
   readonly pack: string;
+  readonly prompt: string;
+}
+interface Planned extends Domain {
   readonly host: Host | undefined;
   readonly login: string | undefined;
 }
@@ -114,8 +128,36 @@ export function leastOccupied(rows: readonly Occupancy[]): Host | undefined {
   return chosen.host;
 }
 
-export const takes = (host: Host | undefined, pack: string): boolean =>
-  host?.packs?.includes(pack) ?? !hostsOf().some((one) => one.packs?.includes(pack) === true);
+function domainsAt(here: string, commit: string, names: readonly string[]): Domain[] {
+  const json = gitMaybe(here, "show", `${commit}:tools/runs/domains.json`);
+  if (json === null)
+    throw new Error(`no domain catalogue at ${commit.slice(0, 9)}. Use runs launch with --prompt-file`);
+  const domains = new Map(Object.entries(parseJsonAs<Record<string, Domain>>(json)));
+  return names.map((name) => {
+    const domain = domainOfPack(name);
+    const entry = domains.get(domain);
+    if (
+      !entry ||
+      !isString(entry.pack) ||
+      !isSafePathSegment(entry.pack) ||
+      domainOfPack(entry.pack) !== domain ||
+      !isString(entry.prompt) ||
+      !entry.prompt.trim() ||
+      (name !== entry.pack && name !== domain)
+    ) {
+      throw new Error(
+        `no domain ${name} at ${commit.slice(0, 9)}. Choose ${[...domains.keys()].join(", ")} or use runs launch with --prompt-file`,
+      );
+    }
+    return entry;
+  });
+}
+
+export function takes(host: Host | undefined, pack: string): boolean {
+  const reserved = new Set(hostsOf().flatMap((one) => one.packs ?? []));
+  const key = reserved.has(pack) ? pack : domainOfPack(pack);
+  return host?.packs?.includes(key) ?? !reserved.has(key);
+}
 
 async function freshHosts(unavailable: readonly string[]): Promise<FreshHost[]> {
   const known = hostsOf();
@@ -302,6 +344,9 @@ function preflightSeats(
       "--admit-judge was removed: the Examiner chooses dynamically during d-1, and unattended openings with a first-party reviewer auto-admit judged items",
     );
   }
+  if (more.some((arg) => /^--(?:prompt|prompt-file|project)(?:=|$)/u.test(arg))) {
+    throw new Error("fresh sets the prompt and project from the domain. Use runs launch for custom inputs");
+  }
   const models = Object.values(seatFlagsOf([...seated, ...more]));
   return {
     codex: models.some((m) => m?.startsWith(`${CODEX}/`) === true),
@@ -328,7 +373,9 @@ export async function fresh(args: readonly string[], read: typeof readLogins = r
   }
   if (values.host !== undefined && values.host !== HERE) hostNamed(values.host);
   const named = values.placed ? HERE : values.host;
-  const planned = await plan(positionals, { ...values, named, flags: [...seated, ...more], read });
+  const commit = values.at === "HEAD" ? gitText(here, "rev-parse", "HEAD") : publishedAt(here, values.at);
+  const packs = domainsAt(here, commit, positionals);
+  const planned = await plan(packs, { ...values, named, flags: [...seated, ...more], read });
   if (needs.codex || needs.antigravity) {
     const hosts = new Map(planned.map(({ host }) => [host?.name ?? HERE, host] as const));
     let ready = true;
@@ -339,7 +386,7 @@ export async function fresh(args: readonly string[], read: typeof readLogins = r
     if (!ready) return;
   }
   if (planned.length > 1 && !(await announced(planned, values.yes))) return;
-  const commit = publishedAt(here, values.at);
+  if (values.at === "HEAD") publishedAt(here, commit);
   for (const item of planned) {
     try {
       await startPlanned(item, { ...values, label, seated, more, commit });
@@ -352,7 +399,7 @@ export async function fresh(args: readonly string[], read: typeof readLogins = r
   }
 }
 
-async function plan(packs: readonly string[], o: Planning): Promise<Planned[]> {
+async function plan(packs: readonly Domain[], o: Planning): Promise<Planned[]> {
   const counted = await freshFleet(o.named);
   const fleet = counted.live;
   const allowed = loginPool(o.logins);
@@ -360,7 +407,7 @@ async function plan(packs: readonly string[], o: Planning): Promise<Planned[]> {
   const once: typeof readLogins = (wanted, env) => (readings ??= o.read(wanted, env));
   const choices = o.named === undefined ? await freshHosts(counted.unavailable) : [];
   const planned: Planned[] = [];
-  for (const [index, pack] of packs.entries()) {
+  for (const [index, { pack, prompt }] of packs.entries()) {
     const login =
       o.login !== undefined || billsLogin([], o.flags)
         ? await freshLogin(o.login, fleet, once, allowed)
@@ -370,7 +417,7 @@ async function plan(packs: readonly string[], o: Planning): Promise<Planned[]> {
       o.named === undefined
         ? await placeFresh(pack, counted, choices, payer)
         : freshHost(pack, fleet, o.named, payer);
-    planned.push({ pack, host, login });
+    planned.push({ pack, prompt, host, login });
     fleet.push({ name: `planned-${String(index)}`, host: host?.name ?? HERE, login: payer ?? null });
   }
   return planned;
@@ -428,8 +475,8 @@ async function announced(planned: readonly Planned[], yes: boolean): Promise<boo
 const campaignOptions = (start: Start) =>
   (["ablation", "external-web-search"] as const).flatMap((name) => (start[name] ? [`--${name}`] : []));
 
-async function startPlanned({ pack, host, login }: Planned, start: Start): Promise<void> {
-  if (host === undefined) return await startFresh(pack, login, start);
+async function startPlanned({ pack, prompt, host, login }: Planned, start: Start): Promise<void> {
+  if (host === undefined) return await startFresh({ pack, prompt }, login, start);
   console.log(
     `${host.name}: prepare a detached controller at ${start.commit.slice(0, 9)}, then fresh ${pack}`,
   );
@@ -456,14 +503,9 @@ async function startPlanned({ pack, host, login }: Planned, start: Start): Promi
   ]);
 }
 
-async function startFresh(pack: string, login: string | undefined, start: Start): Promise<void> {
+async function startFresh({ pack, prompt }: Domain, login: string | undefined, start: Start): Promise<void> {
   const here = runtimeProcess.cwd();
   const beside = dirname(mainTree(here));
-  const prompt = join(
-    runtimeProcess.env.ANA_PROMPTS ?? join(beside, "anabasis-prompts"),
-    `${pack}-prompt.txt`,
-  );
-  if (!existsSync(prompt)) throw new Error(`no ${prompt}: a pack's prompt is the operator's to write there`);
   const held = new Set(everyRun().map((run) => run.name));
   const suffix = start.placed
     ? start.as
@@ -478,8 +520,6 @@ async function startFresh(pack: string, login: string | undefined, start: Start)
   const flags = [
     "--project",
     `${pack}-fresh`,
-    "--prompt-file",
-    prompt,
     "--budget",
     start.budget,
     "--handover",
@@ -497,7 +537,15 @@ async function startFresh(pack: string, login: string | undefined, start: Start)
   gitText(here, "worktree", "add", "-q", "--detach", tree, start.commit);
   runtimeProcess.chdir(tree);
   try {
-    await launch([name, ...(login === undefined ? [] : ["--login", login]), "--yes", "--", ...flags]);
+    await launch([
+      name,
+      ...(login === undefined ? [] : ["--login", login]),
+      "--yes",
+      "--",
+      "--prompt",
+      prompt,
+      ...flags,
+    ]);
   } catch (error) {
     runtimeProcess.chdir(here);
     if (!existsSync(join(tree, ".ana", "d2", name))) gitMaybe(here, "worktree", "remove", tree);

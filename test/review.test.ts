@@ -1553,6 +1553,7 @@ describe("adversarial draft audit", () => {
     );
     expect(scalarPromptSeat.sent[0]).toContain("of the larger absolute measure (higher values are worse)");
     expect(scalarPromptSeat.sent[0]).toContain("This campaign has no Judge");
+    expect(scalarPromptSeat.sent[0]).toContain("Challenge any grading formula, even one in the brief");
 
     const mixedContract: Contract = {
       ...CONTRACT,

@@ -249,12 +249,11 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
-const LANE_CHOICE = `Choose the ranking from the work the recipient needs, even when the brief says nothing about judging. Honour any explicit scoring constraints.
-- Imagine two valid answers with the same measurable results. Could an unsupported interpretation, misleading uncertainty or unusable recommendation make one materially worse? If so, include one \`judge\` item. Name the evidence that distinguishes them. If calculation settles every consequential difference, use computation alone.
-- When a material numerical lead should decide, keep the requested scalar \`objective\` in its original units or define weighted \`code\` items. For a Judge on aggregate ties, add one \`judge\` item. Set \`scalarTieBreak: true\` only with a scalar. For example, equally accurate estimates may support very different advice.
-- When the brief leaves ranking open and better judgement can outweigh a numerical lead, let the Judge rank valid work directly. Supply one \`judge\` item without a scoring function. Keep verifiable requirements in checks.`;
+const LANE_CHOICE = `Imagine two valid answers with the same measurable results. Could an unsupported interpretation, misleading uncertainty or unusable recommendation make one materially worse? If so, include one \`judge\` item. Name the evidence that distinguishes them. If calculation settles every consequential difference, use computation alone.
+- When a material numerical lead should decide, use a scalar \`objective\` in its original units or define weighted \`code\` items. For a Judge on aggregate ties, add one \`judge\` item. Set \`scalarTieBreak: true\` only with a scalar. For example, equally accurate estimates may support very different advice.
+- When better judgement can outweigh a numerical lead, let the Judge rank valid work directly. Supply one \`judge\` item without a scoring function. Keep verifiable requirements in checks.`;
 const LANE_CODE =
-  'Scoring lane: this campaign has no judging reviewer; honour any operator-specified objective, otherwise use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
+  'This campaign has no judging reviewer. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
@@ -265,6 +264,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - Reserve binary \`checks\` and \`code\` rubric items for **computable truth** and keep qualitative distinctions grounded in the delivered work. Never regex-grade prose (\`report.md\`, headings, word counts); keep required outcomes in the public task, shared defaults in \`conventions\`, and task-specific verification facts in \`hidden\`.
 - Cite standards without restating procedures. Draft a broad \`scope\` without listing planted faults or recipes. ${FAIR}`,
     `## Ranking valid work
+- You choose how to rank valid answers. Preserve the work the recipient needs, including any quantity they must optimise. Treat a grading formula in the brief as a proposal. A required calculation need not decide which answer is better.
 - Validity comes first. Use binary checks for indispensable, verifiable requirements. Rank degrees of correctness separately. Ignore pairwise gaps below ${FLOOR} of the larger magnitude for a scalar or ${FLOOR} on [0, 1] for weighted \`code\` items. The host combines these pairwise differences before deciding the task.
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
 - Test the ranking mentally. Thorough, sound work and an equally sound unconventional answer should earn comparable credit. Both should clearly beat polished work with a consequential methodological error.

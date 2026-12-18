@@ -41,7 +41,7 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 
 ### Trade-offs to keep in view
 
-- **Grounding & lane choice:** Ground exams and harnesses in OSS engines and multi-file datasets. Unified Rubric supports deterministic `code` (`[0, 1]` items or scalar objective), pure `judge` for open-ended prose, or `code` plus one conditional `tieBreak` `judge` item resolving code ties when consequential qualitative work accompanies computable checks—never fake prose grading with regex parsers.
+- **Grounding and ranking.** Ground exams in OSS engines and multi-file datasets. The brief defines the work. The Examiner chooses how to rank valid answers and the Draft Auditor challenges the measure before freeze. Use `code` for computable distinctions, `judge` when judgement can outweigh a numerical lead, or `tieBreak` for judgement on code ties. Never grade prose by regex.
 - **Validity and headroom.** Binary `valid` separates constrained tasks and sets a floor for open-ended work. Keep `[0, 1]` scores proper and affine on averaged losses. Avoid curves that cap single-draw losses. Measure `baseStarter` headroom empirically. If both arms stay less than `TIE_TOLERANCE` from the ceiling, the measure is saturated. Near the floor, check feasibility and partial credit. Compare paired gaps with A/A spread to assess noise. On mixed exams, practice leaves code ties unresolved. The held-out Judge can still distinguish the work.
 - **Unseen transfer over proxies:** Claim gain only after unseen `written-after` confirmation (`starter-reads.ts`) and blind native-`pi` benchmarks vs `bareSolver` (`runs bench`), across macOS and Linux.
 
@@ -124,6 +124,8 @@ Source order: `log events > log fold > source & tests > printed line > PR text >
 Tests prove paths, not model gain; one OS proves nothing about another's wall; a run speaks only for its commit (`runs source`). Quote denominators, binomial CIs (`0/n`: `≤ 3/n`), looks, and matched active hours; separate **instrument health** from **product outcome**.
 
 ## 10. Runs with a real model
+
+Use `runs fresh <domain>` for the active brief in `tools/runs/domains.json` at the campaign commit. Check the resolved pack in the preview and verify matching opening prompts before comparing runs. Keep external benchmark selection independent.
 
 Live runs spend budget and require explicit operator approval per named run naming the backend (`real-model-runs.md`). Seats run in Seatbelt (macOS) or Bubblewrap (Linux); an unavailable wall is a typed non-result. Launch from a clean dedicated worktree at one published commit (never main; inherited promotions never count), simulate and predict first (`system-path-simulation`), verify reviewer auth on target host for judged runs, never stop a live run to patch it, report every attempt, and never open, print, or copy `--env-file` or `.env*`.
 

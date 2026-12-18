@@ -363,12 +363,15 @@ describe("draft shape and session gate", () => {
 
   it("admits a single weighted code item and rejects an empty rubric on either lane", () => {
     for (const lane of ["code-only", "judged"] as const) {
-      const put = toolOf(
-        drafting(
-          { ...seat("draft", []).request, lane, reading: async () => ({ faults: [], notes: [] }) },
-          async (act) => act(),
-        ),
+      const prompt = "Rank every answer by the number of pages.";
+      const mode = drafting(
+        { ...seat("draft", []).request, prompt, lane, reading: async () => ({ faults: [], notes: [] }) },
+        async (act) => act(),
       );
+      expect(mode.opening).toContain(prompt);
+      expect(mode.system).toContain("Treat a grading formula in the brief as a proposal");
+      expect(mode.system.includes("let the Judge rank valid work directly")).toBe(lane === "judged");
+      const put = toolOf(mode);
       const check = (args: JsonObject): void => {
         validateToolArguments(put, { type: "toolCall", id: "draft", name: put.name, arguments: args });
       };

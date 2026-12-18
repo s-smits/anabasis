@@ -46,7 +46,7 @@ interface SessionBase {
 
 export type Ask = Extract<ExamRequest, { readonly mode: "write" }>;
 
-function withAdvice(prompt: string, request: SessionBase): string {
+export function withAdvice(prompt: string, request: SessionBase): string {
   const advice = request.practiceAdvice?.();
   return hasText(advice) ? `${prompt}\n\nPractice Auditor (optional):\n${advice}` : prompt;
 }

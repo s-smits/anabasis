@@ -37,7 +37,7 @@ Maps PR and prediction labels (`tools/runtime/land.ts`) to canonical lanes:
 | verdicts | 2 | `exam` | drafting, draft audit, checks, verifier grounding, deliverables, freeze/admission |
 | verdicts | 2 | `verdicts` | Auditor rulings, set-asides, hand labels, `settle.ts` |
 | honesty | 3 | `comparison` | terms, pairing, tally, registered test, A/A, reward hacking, judge bias |
-| supply | 4 | `supply` | task authoring, `try_answer`, `retire_tasks`, admission, Examiner inputs |
+| supply | 4 | `supply` | task authoring, `try_answer`, repeat coverage, admission, Examiner inputs |
 | climb | 5 | `harness` | Builder tools/practice/bands, harness contract, export portability, seat prompts |
 | honesty | 6 | `solve` | solve execution, backends, tool friction, limits, non-results, solver prompt |
 | honesty | 6 | `runs` | sandbox wall, Rule 3 wall, network/model parity, launches, compaction, endings |
@@ -85,7 +85,7 @@ Marks: `standing`.
 
 Reproduce each reading with `readings.txt`, `scores.txt`, `pairs.txt` and `replay.txt`. Recover the registered test (Wilcoxon or sign) and level. Check the registered screen prefix and the solve order within each stage. The screen stops on a losing balance without requiring significance. Leave unrun tasks unknown. On completed draws, would unanimous wins on the nonzero task differences have sufficed? Count tasks once. Separate a small draw, exclusions and ties from wins offset by losses.
 
-Separate validity, code and Judge contributions. On mixed exams count code ties eligible for judgement, ballots obtained and final task differences. Recover the recorded tie-break step. Compare the same routes on A/A, including the number of powered controls and uncertainty in the false-positive rate. A quiet control with little power gives weak reassurance. Check whether a few tasks, one family or one batch carried the result.
+Separate validity, code and Judge contributions. On mixed exams count code ties eligible for judgement, ballots obtained and final task differences. When the host still sees room but all judged work ties, how many more revisions did patience buy? Distinguish neutral votes from opposing preferences that cancel and from missing calls. Recover the recorded tie-break step. Compare the same routes on A/A, including the number of powered controls and uncertainty in the false-positive rate. A quiet control with little power gives weak reassurance. Check whether a few tasks, one family or one batch carried the result.
 
 When votes matter, preserve order and pairing. The size summaries cover unanimous preferences with unequal recorded sizes, by total file bytes and separately by bytes in a single Markdown file on each side. Neither measures what the Judge actually saw. Return to `referee.pair` and the registered draw for the full denominator, including first abstentions, disagreements, missing votes and agreement in both orders. Count larger wins among all size-comparable pairs and among decisive ones. Split by arm, order and A/A where recorded. If one arm nearly always writes more, say what remains confounded. Look for informative shorter wins and ties. Did an extra check address a plausible risk in the data, or repeat a settled result?
 

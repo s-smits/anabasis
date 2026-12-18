@@ -4,6 +4,7 @@ import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { climbText } from "../tools/wri/climb.ts";
+import { judgeDecisions } from "../tools/wri/promotion.ts";
 import { overview } from "../tools/wri/read.ts";
 import { practiceRows } from "../tools/wri/tasks.ts";
 import { conditionOf, roundSolves } from "./helpers/logged-round.ts";
@@ -144,6 +145,18 @@ describe("practice feedback in WRI", () => {
     expect(rows.find((r) => r.startsWith("g-2 "))).toContain("1 paired");
   });
 
+  it("excludes missing and partial votes from the count of fully judged ties", () => {
+    const ballots = [0, 1].map((i) => ({ old: i, fresh: i, judge: 0, holistic: 0 }));
+    const pairs = () =>
+      [0, 1, 2].map((n) => ({
+        task: String(n),
+        old: [true, true],
+        fresh: [true, true],
+        judged: { weights: start.judge.weights, votes: ballots.slice(0, n) },
+      }));
+    expect(judgeDecisions({ last: {}, pairs })).toEqual({ judged: 0, total: 3, balloted: 1, tied: 1 });
+  });
+
   it("routes actual Judge decisions to lane 5, keeping ties and starter checks separate", () => {
     const { events, terms } = roundSolves(session, [old, fresh], { held: "P P" });
     const [reference = "", candidate = ""] = events
@@ -172,6 +185,7 @@ describe("practice feedback in WRI", () => {
         event("comparison.started", { ...start, session: "g-2", old: fresh, fresh: old }),
       ];
       const rows = practiceRows(input).join("\n");
+      expect(rows).toContain(`${String(1 - vote)}/1 fully judged tasks ended tied`);
       expect(rows).toContain(`Judge decided ${String(vote)}/1 held-out tasks`);
       expect(rows).toContain("g-2 starter check against reference");
       const triggers = overview(input).triggers.filter((t) => t.name === "JUDGE DECIDED HELD-OUT TASKS");

@@ -618,6 +618,11 @@ async function runCompare(
   }
 }
 
+export function builderAdvice(log: string): string {
+  const pending = practiceAdvice(read(log, CALL_KINDS), "builder");
+  return pending === "" ? "" : `Practice Auditor (optional):\n${pending}`;
+}
+
 export function campaignTools(
   context: CampaignContext,
   opening: "starts-examiner" | "starts-nothing" = "starts-nothing",
@@ -644,13 +649,11 @@ export function campaignTools(
     );
     return {
       start: async () => {
-        const pending = practiceAdvice(read(context.log, CALL_KINDS), "builder");
+        const pending = builderAdvice(context.log);
         reviewPendingPractice(context, bench);
         const start =
           opening === "starts-examiner" ? await startBackgroundExaminer(context, bench, undefined) : null;
-        return [pending === "" ? null : `Practice Auditor (optional):\n${pending}`, start]
-          .filter(isString)
-          .join("\n\n");
+        return [pending, start].filter(Boolean).join("\n\n");
       },
       tools: [compare],
       waitForProvider: (reason) =>

@@ -7,6 +7,7 @@ import { type BuildRequest, practiceDocument } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { namesOf } from "#src/campaign/names.ts";
 import { openingOf } from "#src/campaign/opening.ts";
+import { withAdvice } from "#src/examiner/session.ts";
 import { harnessInventory } from "#src/harness/programs.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
@@ -437,7 +438,9 @@ async function composeBuilder(input: {
   );
   const seconds = Number(parsed.minutes ?? roundMod.SESSION_OPTIONS.minutes.default) * 60;
   const packageOf = roundMod.packaged(campaign);
+  const standalone = "practice-solves" in parsed ? parsed : undefined;
   const request: BuildRequest = {
+    cap: standalone === undefined ? undefined : roundMod.capNamed(standalone, "scripted"),
     id: "session" in parsed ? (asString(parsed.session) ?? "b-prompt") : "b-prompt",
     parent: parent.dir,
     reference: reference.dir,
@@ -457,7 +460,9 @@ async function composeBuilder(input: {
       ...setting.named.limits,
       wallSeconds: seconds,
       turns: Number(parsed.turns ?? roundMod.SESSION_OPTIONS.turns.default),
-      practiceSolves: Number(roundMod.SESSION_OPTIONS["practice-solves"].default),
+      practiceSolves: Number(
+        standalone?.["practice-solves"] ?? roundMod.SESSION_OPTIONS["practice-solves"].default,
+      ),
       ...campMod.commandSeconds(seconds),
     },
     solve: setting.named.limits,
@@ -491,7 +496,8 @@ async function composeBuilder(input: {
       : {}),
   };
   const actorHome = mode === "actor" ? builderHomeSnapshot(request, events) : undefined;
-  return printMode(await builderMod.building(request), log, before, name, actorHome);
+  const preview = opening === null ? undefined : { opening, advice: actionsMod.builderAdvice(log) };
+  return printMode(await builderMod.building(request, preview), log, before, name, actorHome);
 }
 
 export async function composePrompt(input: {
@@ -545,9 +551,10 @@ export async function composePrompt(input: {
       import(join(tree, script)),
       import(join(tree, "src/examiner/write.ts")),
     ])) as [typeof import("#tools/eval/examine.ts"), typeof import("#src/examiner/write.ts")];
-    await examineCommand([...flags, "--name", name], (request) =>
-      show(writing(request, undefined, { home: scratchHome }), request.resumeWith),
-    );
+    await examineCommand([...flags, "--name", name], (request) => {
+      const writer = writing(request, undefined, { home: scratchHome });
+      return show(writer, withAdvice(request.resumeWith ?? writer.opening, request));
+    });
     return 0;
   } finally {
     if (scratchHome !== undefined) rmSync(scratchHome, { recursive: true, force: true });

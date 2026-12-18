@@ -6,6 +6,7 @@ import { short } from "#src/campaign/move.ts";
 import {
   decidedBy,
   differenceOf,
+  expectedVotes,
   isSignificant,
   objectiveScoreDelta,
   pointsOf,
@@ -129,10 +130,18 @@ export function testedOf(report: JsonObject): { differences: number[]; of: (stri
   return tested;
 }
 
-export function judgeDecisions({ last, pairs }: Compared) {
+export function judgeDecisions({ last, pairs }: Pick<Compared, "last" | "pairs">) {
   const tested = new Set(testedOf(last).of);
   const tasks = asRecord(last.frontier) === null ? pairs() : pairs().filter((p) => tested.has(p.task));
-  return { judged: tasks.filter((p) => decidedBy(p) === "judge").length, total: tasks.length };
+  const balloted = tasks.filter(
+    (p) => p.judged !== undefined && p.judged.votes.length > 0 && p.judged.votes.length === expectedVotes(p),
+  );
+  return {
+    judged: tasks.filter((p) => decidedBy(p) === "judge").length,
+    total: tasks.length,
+    balloted: balloted.length,
+    tied: balloted.filter((p) => decidedBy(p) === null).length,
+  };
 }
 
 export function joinedTest(reports: readonly JsonObject[]): number[] {

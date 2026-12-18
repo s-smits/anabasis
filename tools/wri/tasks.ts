@@ -255,11 +255,15 @@ function feedbackRows(log: Index): string[] {
       return [];
     const compared = reported.get(session);
     const decisions = compared && judgeDecisions(compared);
+    const ties =
+      decisions && decisions.balloted > 0
+        ? `. ${String(decisions.tied)}/${String(decisions.balloted)} fully judged tasks ended tied`
+        : "";
     const outcome = !decisions
       ? "No comparison report"
       : decisions.total === 0
         ? "Held-out decisions unmeasured"
-        : `Judge decided ${String(decisions.judged)}/${String(decisions.total)} held-out tasks`;
+        : `Judge decided ${String(decisions.judged)}/${String(decisions.total)} held-out tasks${ties}`;
     if (fresh === data.starter)
       return [`${session} starter check against reference ${old.slice(0, 8)}. ${outcome}.`];
     const previous = starts[n - 1]?.index ?? -1;

@@ -41,7 +41,7 @@ import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
 import { type AgentRun, type AgentSpec, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
 import { claimRoot, endHolders } from "../sandbox/sandbox-root.ts";
-import { budgetLeft, openingOf } from "../campaign/opening.ts";
+import { budgetLeft, type Opening, openingOf } from "../campaign/opening.ts";
 import { short } from "../campaign/move.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
@@ -375,9 +375,10 @@ export function writeOpening(home: string, content: string): void {
   if (home !== "") replaceFile(join(home, "opening.md"), `${content}\n`);
 }
 
-export async function openingFor(bench: Bench): Promise<string> {
+export async function openingFor(bench: Bench, preview?: Used): Promise<string> {
   const { request } = bench;
   const recorded = read(request.log, CALL_KINDS);
+  const used = preview ?? usedAt(bench, 0, 0, recorded);
   const campaign = campaignOf(recorded);
   const { practice, line: working } = await practiceFeedback(bench, recorded);
   const reference = bench.reference.harness.digest;
@@ -403,8 +404,8 @@ export async function openingFor(bench: Bench): Promise<string> {
     listedPractice(recorded, bench.tasks, practice, request.contract),
     {
       ...request.limits,
-      practiceSolves: practiceLeft(bench, recorded),
-      ...(request.campaign !== undefined && budgetLeft(recorded) !== null ? { sharedBudget: true } : {}),
+      practiceSolves: used.practiceLeft,
+      ...(used.dollarsLeft !== undefined ? { sharedBudget: true } : {}),
       solver: request.solver,
       solve: request.solve,
     },
@@ -437,13 +438,31 @@ function builderTools(
   ];
 }
 
-export async function building(request: BuildRequest) {
+function usedAt(
+  bench: Bench,
+  turns: number,
+  seconds: number,
+  events: readonly LogEvent[],
+  opening?: Opening,
+): Used {
+  const remaining = bench.request.campaign === undefined ? null : budgetLeft(events, opening);
+  return {
+    turns,
+    seconds,
+    practiceLeft: practiceLeft(bench, events, remaining),
+    ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
+    ...keyIfDefined("reserve", remaining === null ? undefined : remaining.reserve),
+  };
+}
+
+export async function building(request: BuildRequest, preview?: { opening: Opening; advice: string }) {
   const parent = await openHarness(request.parent);
   const dirs = sessionDirs(request.log, request.id);
   const { bench, clock } = await makeBench(request, parent.digest, 0, dirs.staged);
   clock.close();
   const campaign = request.campaign?.(bench);
-  const first = await openingFor(bench);
+  const used = usedAt(bench, 0, 0, read(request.log, CALL_KINDS), preview?.opening);
+  const first = await openingFor(bench, used);
   const sandbox: CommandSandbox = {
     base: {
       profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
@@ -468,14 +487,9 @@ export async function building(request: BuildRequest) {
   );
   return {
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening: joinSections(first, campaign?.hook()),
+    opening: joinSections(first, preview?.advice, campaign?.hook()),
     tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
-    nudge: continuation(
-      { turns: 0, seconds: 0, practiceLeft: request.limits.practiceSolves },
-      request.limits,
-      workingLine(null, ""),
-      bench.modePrompts,
-    ),
+    nudge: continuation(used, request.limits, workingLine(null, ""), bench.modePrompts),
     finish: bench.modePrompts.finish,
   };
 }
@@ -492,17 +506,13 @@ async function converse(
   const campaign = request.campaign?.(bench);
   const turns: AssistantMessage[] = [];
   const offset = persistence?.offset ?? 0;
-  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used => {
-    const events = request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS);
-    const remaining = campaign === undefined ? null : budgetLeft(events);
-    return {
-      turns: offset + turns.length - (moment === "during-tools" ? 1 : 0),
-      seconds: clock.seconds(),
-      practiceLeft: practiceLeft(bench, events),
-      ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
-      ...keyIfDefined("reserve", remaining === null ? undefined : remaining.reserve),
-    };
-  };
+  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used =>
+    usedAt(
+      bench,
+      offset + turns.length - (moment === "during-tools" ? 1 : 0),
+      clock.seconds(),
+      request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS),
+    );
   let footerSent = false;
   let compacted = false;
   const refreshedOpening = async () => {

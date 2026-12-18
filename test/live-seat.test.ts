@@ -818,6 +818,7 @@ describe("live-seat draft visibility", () => {
     const pack = readPack(staged.bundle);
     const buildLog = join(buildSeed, "log.jsonl");
     writeFileSync(join(buildSeed, "seed.json"), JSON.stringify({ from: "src", events: 2 }));
+    append(buildLog, "campaign.opened", { ...read(draftLog)[0]?.data, budget: { dollars: 99, reserve: 2 } });
     const [pubTask, heldTask] = pack.tasks;
     if (pubTask === undefined || heldTask === undefined) throw new Error("expected 2 staged tasks");
     const pubVer = taskVersion(packageOf(staged.checks, pubTask));
@@ -837,6 +838,8 @@ describe("live-seat draft visibility", () => {
       version: heldVer,
     });
     append(buildLog, "task.gate", { session: "x-1", version: heldVer, gate: 1, outcome: "passed" });
+    append(buildLog, "referee.practice", { to: "examiner", message: "Check competing units." });
+    append(buildLog, "referee.practice", { to: "builder", message: "Check the importer." });
     const beforeBuild = read(buildLog).length;
 
     const examPacket = execTextSync(process.execPath, [
@@ -857,6 +860,8 @@ describe("live-seat draft visibility", () => {
     ]);
     expect(examPacket).toContain("=== HOME SNAPSHOT");
     expect(examPacket).toContain("metrics.json");
+    expect(examPacket).toContain("Practice Auditor (optional):\nCheck competing units.");
+    expect(examPacket).not.toContain("Check the importer.");
     expect(examPacket).toContain("reviews.json");
     expect(examPacket).toContain("=== TOOL propose_tasks");
     expect(examPacket).toContain("=== TOOL bash");
@@ -875,7 +880,16 @@ describe("live-seat draft visibility", () => {
       "tools/campaign/session.ts",
       "--session",
       "b-1",
+      "--practice-solves",
+      "7",
+      "--cap",
+      "10",
+      "--reserve",
+      "3",
     ]);
+    expect(buildPacket).toContain("This session has 3 practice solves");
+    expect(buildPacket).toContain("3 practice solves left");
+    expect(buildPacket).not.toContain("Check competing units.");
     expect(buildPacket).toContain("=== ACTOR SIMULATION BRIEF");
     expect(buildPacket).toContain("=== HOME SNAPSHOT");
     expect(buildPacket).toContain("harness inventory:");
@@ -887,6 +901,30 @@ describe("live-seat draft visibility", () => {
     expect(buildPacket).not.toContain("SECRET_HELD_PROMPT");
     expect(buildPacket).not.toContain("SECRET_HELD_HIDDEN");
     expect(buildPacket).not.toContain("ex-002");
+    expect(read(buildLog)).toHaveLength(beforeBuild);
+
+    const campaignPacket = execTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "actor",
+      "--tree",
+      tree,
+      "--name",
+      "sim-actor-build",
+      "--",
+      "tools/campaign/harness-builder.ts",
+      "--project",
+      "p",
+      "--budget",
+      "10",
+      "--reserve",
+      "3",
+      "--moves",
+      "1",
+    ]);
+    expect(campaignPacket).toContain("This session has up to 3 practice solves");
+    expect(campaignPacket).toContain("$10.00 campaign budget left");
+    expect(campaignPacket).toContain("Practice Auditor (optional):\nCheck the importer.");
+    expect(campaignPacket).not.toContain("Check competing units.");
     expect(read(buildLog)).toHaveLength(beforeBuild);
 
     const removedPairs = spawnTextSync(process.execPath, [

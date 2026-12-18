@@ -9,6 +9,8 @@ bun .claude/skills/system-path-simulation/scripts/live-seat.ts actor \
   --tree <worktree> --name sim-<what> [--model <m> --effort <e>] -- <command> <its flags>
 ```
 
+The packet shows a fresh opening at the selected cut, including pending practice advice for that recipient. It cannot reconstruct a persistent conversation or its next wake. Check those in a live session.
+
 Supported commands: `tools/eval/draft.ts`, `tools/eval/examine.ts`, `tools/campaign/harness-builder.ts`, and `tools/campaign/session.ts`. `actor` prints:
 
 - `=== ACTOR SIMULATION BRIEF`: in-character operating contract (emit concrete JSON tool calls matching `=== SCHEMA`; stay in role until debriefed).

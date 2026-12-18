@@ -310,11 +310,12 @@ function observedObjectiveCeiling(
   return objectiveCeiling(rule, peak);
 }
 
+export const expectedVotes = (pair: Paired): number => Math.min(validCount(pair.old), validCount(pair.fresh));
+
 function needsJudgeVotes(pair: Paired): boolean {
   if (pair.judged === undefined || pair.objective !== undefined) return false;
   const { weights, votes } = pair.judged;
-  const expected = Math.min(validCount(pair.old), validCount(pair.fresh));
-  return votes.length < expected || !isZeroGain(judgedGainTotal(pair, weights, votes));
+  return votes.length < expectedVotes(pair) || !isZeroGain(judgedGainTotal(pair, weights, votes));
 }
 
 function hasHeadroomAgainst(

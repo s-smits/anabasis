@@ -249,8 +249,11 @@ async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot,
   return { task, solve, ending, lines };
 }
 
-export function practiceLeft({ request, spent }: Bench, events: readonly LogEvent[]): number {
-  const left = request.campaign === undefined ? null : budgetLeft(events);
+export function practiceLeft(
+  { request, spent }: Bench,
+  events: readonly LogEvent[],
+  left = request.campaign === undefined ? null : budgetLeft(events),
+): number {
   if (left !== null) return Math.max(0, Math.floor(left.dollars / left.reserve));
   const counted = request.limits.practiceSolves - spent;
   if (request.cap === undefined) return counted;

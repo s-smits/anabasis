@@ -116,25 +116,19 @@ export function reaches(path: string, declared: readonly string[]): boolean {
 }
 
 function patchJsonPath(
-  current: JsonValue,
+  current: JsonValue | undefined,
   tokens: readonly string[],
   value: JsonValue,
-  path: string,
 ): JsonValue {
   const [head, ...rest] = tokens;
   if (head === undefined) return structuredClone(value);
-  if (head.startsWith("[")) {
+  if (Array.isArray(current)) {
     const index = Number(head.slice(1, -1));
-    if (!Array.isArray(current) || index >= current.length) {
-      throw new Error(`${path} array slot missing in current answer`);
-    }
-    return current.with(index, patchJsonPath(current[index] ?? null, rest, value, path));
+    return current.with(index, patchJsonPath(current[index], rest, value));
   }
+  const record = asRecord(current) ?? {};
   const key = head.slice(1);
-  const record = asRecord(current);
-  if (record === null) throw new Error(`${path} parent is not an object in current answer`);
-  if (rest.length === 0) return { ...record, [key]: structuredClone(value) };
-  return { ...record, [key]: patchJsonPath(record[key] ?? null, rest, value, path) };
+  return { ...record, [key]: patchJsonPath(record[key], rest, value) };
 }
 
 export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
@@ -142,7 +136,7 @@ export function withReplacedField(answer: JsonValue, path: string, value: JsonVa
   if (tokens === null || !resolveJsonPath(answer, path).found) {
     throw new Error(`${path} is not an existing field of the answer`);
   }
-  return patchJsonPath(answer, tokens, value, path);
+  return patchJsonPath(answer, tokens, value);
 }
 
 export function formedOnly(contract: Contract, verify: Verifier): Verifier {

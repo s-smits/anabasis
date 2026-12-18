@@ -53,8 +53,6 @@ export interface Plan {
   readonly bun: string;
   readonly bench: string;
   readonly runner: Host | undefined;
-  readonly runnerTree?: string | undefined;
-  readonly runnerBun?: string | undefined;
   readonly store: string;
   readonly sitting: string;
   readonly place: string;
@@ -139,12 +137,7 @@ export function settingsOf(
   };
 }
 
-function runnerExec(
-  runner: Host | undefined,
-  tree?: string,
-  bun?: string,
-): { readonly tree: string; readonly bun: string } {
-  if (tree !== undefined && bun !== undefined) return { tree: shellPath(tree), bun };
+function runnerExec(runner: Host | undefined): { readonly tree: string; readonly bun: string } {
   if (runner === undefined) return { tree: shellPath(runtimeProcess.cwd()), bun: quoted(capturedExecPath) };
   return { tree: shellPath(runner.tree), bun: treeBun(runner.bun) };
 }
@@ -165,7 +158,7 @@ export function stepsOf(plan: Plan): Step[] {
   const stage = `"\${TMPDIR:-/tmp}"/${quoted(`ana-outside-read-${label}-${tag}`)}`;
   const on = (says: string, script: string): Step => ({ says, command: shellOn(runner, script) });
   const piped = (host: Host | undefined, script: string) => shellOn(host, script).map(quoted).join(" ");
-  const exec = runnerExec(runner, plan.runnerTree, plan.runnerBun);
+  const exec = runnerExec(runner);
   const solveFlags = plan.solveFlags ?? "";
   const capFlags = ` --max-usd ${quoted(String(plan.maxUsd ?? DEFAULT_PAIR_CAP_USD))}`;
   const taskEnv =
@@ -223,11 +216,8 @@ export function probed({
   store,
   bench: benchName,
   runner,
-  runnerTree,
-  runnerBun,
-}: Pick<Plan, "sitting" | "store"> &
-  Partial<Pick<Plan, "bench" | "runner" | "runnerTree" | "runnerBun">>): string {
-  const exec = runnerExec(runner, runnerTree, runnerBun);
+}: Pick<Plan, "sitting" | "store"> & Partial<Pick<Plan, "bench" | "runner">>): string {
+  const exec = runnerExec(runner);
   const benchArg = benchName === undefined ? "" : ` ${quoted(benchName)}`;
   return `uname -sm && ${sitting} python || exit; cd ${exec.tree} && ${exec.bun} tools/runs/bench-store.ts probe ${store}${benchArg}`;
 }

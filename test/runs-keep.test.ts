@@ -909,7 +909,7 @@ if (stat !== "" && !stat.startsWith("Z")) console.log(${JSON.stringify(row)});
     expect(alive).toBe(false);
   }, 60_000);
 
-  it("reports gone when a spawned child writes its own launch receipt and exits early", async () => {
+  it("reports gone when a spawned child writes its own launch receipt and exits early, and writing when another launch took the run", async () => {
     const made = fakeHosts();
     fixtures.push(made.root);
     const folder = join(made.main, ".ana", "d2", "early");
@@ -918,27 +918,35 @@ if (stat !== "" && !stat.startsWith("Z")) console.log(${JSON.stringify(row)});
     writeFileSync(join(made.main, "package.json"), '{ "name": "fixture" }\n');
     const log = join(folder, "log.jsonl");
     writeFileSync(log, `${JSON.stringify(event("campaign.opened", { pack: "buffer" }))}\n`);
-    writeFileSync(
-      join(made.main, "tools", "campaign", "harness-builder.ts"),
-      `import { writeFileSync } from "node:fs";
+    for (const [pid, afterMove, code, got] of [
+      ["process.pid", false, 1, "gone"],
+      ["1", true, 0, "writing"],
+    ] as const) {
+      rmSync(join(folder, "launch-run-1.json"), { force: true });
+      writeFileSync(
+        join(made.main, "tools", "campaign", "harness-builder.ts"),
+        `import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 if (!process.argv.includes("--dry-run")) {
+  writeFileSync(${JSON.stringify(join(folder, "env.json"))}, JSON.stringify([process.env.ANA_EXPECTED_LAUNCH, process.env.ANA_AFTER_MOVE ?? ""]));
   writeFileSync(
     join(${JSON.stringify(folder)}, "launch-run-1.json"),
-    JSON.stringify({ at: new Date().toISOString(), pid: process.pid, flags: [], envFile: null, commit: "abc", dirty: false, load: 0, cores: 1 }) + "\\n",
+    JSON.stringify({ at: new Date().toISOString(), pid: ${pid}, flags: [], envFile: null, commit: "abc", dirty: false, load: 0, cores: 1 }) + "\\n",
   );
   process.exit(1);
 }
 `,
-    );
-    const result = await made.runAsync(
-      `import { start } from "REPOSITORY/tools/runs/manage.ts";
+      );
+      const result = await made.runAsync(
+        `import { start } from "REPOSITORY/tools/runs/manage.ts";
 const run = { name: "early", host: "here", tree: ${JSON.stringify(made.main)}, path: ${JSON.stringify(log)} };
-const got = await start(run, ["--project", "p"], { login: undefined, at: undefined, guard: { expectedLaunchAt: null, afterMove: false } });
+const got = await start(run, ["--project", "p"], { login: undefined, at: undefined, guard: { expectedLaunchAt: null, afterMove: ${String(afterMove)} } });
 console.log("STARTED=" + got);`,
-    );
-    expect(result.code).toBe(1);
-    expect(result.out).toContain("STARTED=gone");
+      );
+      expect(result.code).toBe(code);
+      expect(result.out).toContain(`STARTED=${got}`);
+      expect(JSON.parse(readFileSync(join(folder, "env.json"), "utf8"))).toEqual(["", afterMove ? "1" : ""]);
+    }
   }, 30_000);
 });
 

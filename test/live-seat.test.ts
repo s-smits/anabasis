@@ -840,6 +840,7 @@ describe("live-seat draft visibility", () => {
     append(buildLog, "task.gate", { session: "x-1", version: heldVer, gate: 1, outcome: "passed" });
     append(buildLog, "referee.practice", { to: "examiner", message: "Check competing units." });
     append(buildLog, "referee.practice", { to: "builder", message: "Check the importer." });
+    append(buildLog, "campaign.word", { word: "budget", dollars: 10 });
     const beforeBuild = read(buildLog).length;
 
     const examPacket = execTextSync(process.execPath, [
@@ -915,7 +916,7 @@ describe("live-seat draft visibility", () => {
       "--project",
       "p",
       "--budget",
-      "10",
+      "60",
       "--reserve",
       "3",
       "--moves",

@@ -8,12 +8,14 @@ import {
   differenceOf,
   expectedVotes,
   isSignificant,
+  needsTieBreak,
   objectiveScoreDelta,
   pointsOf,
   scoresIn,
   type StepTest,
   testOf,
   TIE_TOLERANCE,
+  validTied,
 } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
@@ -134,7 +136,10 @@ export function judgeDecisions({ last, pairs }: Pick<Compared, "last" | "pairs">
   const tested = new Set(testedOf(last).of);
   const tasks = asRecord(last.frontier) === null ? pairs() : pairs().filter((p) => tested.has(p.task));
   const balloted = tasks.filter(
-    (p) => p.judged !== undefined && p.judged.votes.length > 0 && p.judged.votes.length === expectedVotes(p),
+    (p) =>
+      p.judged !== undefined &&
+      (p.judged.weights.tieBreak === true ? needsTieBreak(p) : validTied(p)) &&
+      p.judged.votes.length === expectedVotes(p),
   );
   return {
     judged: tasks.filter((p) => decidedBy(p) === "judge").length,

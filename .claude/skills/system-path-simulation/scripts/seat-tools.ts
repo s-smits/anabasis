@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { builderAdvice } from "#tools/campaign/campaign-actions.ts";
 import type { CommandArgs } from "#skills/main/cli.ts";
 import { printed } from "#skills/main/print.ts";
 import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
@@ -7,6 +8,7 @@ import { type BuildRequest, practiceDocument } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { namesOf } from "#src/campaign/names.ts";
 import { openingOf } from "#src/campaign/opening.ts";
+import { pendingSignals } from "#src/campaign/signal.ts";
 import { withAdvice } from "#src/examiner/session.ts";
 import { harnessInventory } from "#src/harness/programs.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
@@ -431,7 +433,8 @@ async function composeBuilder(input: {
     ),
     campMod.resolveCheckpoint(campaign, "--reference", campMod.PROMOTED),
   ]);
-  const opening = led === null ? null : termsMod.opened(log, led, "scripted");
+  const budget = pendingSignals(events).filter(({ kind }) => kind === "budget");
+  const opening = led === null ? null : termsMod.opened(log, led, "scripted", budget);
   const externalWebSearch = (opening ?? openingOf(events))?.externalWebSearch;
   const model = campMod.modelNamed(
     asString(parsed.builder) ?? opening?.seats.builder?.model ?? "claude/claude-opus-5-5",
@@ -496,7 +499,7 @@ async function composeBuilder(input: {
       : {}),
   };
   const actorHome = mode === "actor" ? builderHomeSnapshot(request, events) : undefined;
-  const preview = opening === null ? undefined : { opening, advice: actionsMod.builderAdvice(log) };
+  const preview = opening === null ? undefined : { opening, advice: builderAdvice(log) };
   return printMode(await builderMod.building(request, preview), log, before, name, actorHome);
 }
 

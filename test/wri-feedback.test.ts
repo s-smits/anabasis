@@ -154,6 +154,8 @@ describe("practice feedback in WRI", () => {
         fresh: [true, true],
         judged: { weights: start.judge.weights, votes: ballots.slice(0, n) },
       }));
+    const settled = () => pairs().map((pair) => ({ ...pair, old: [true, false] }));
+    expect(judgeDecisions({ last: {}, pairs: settled }).balloted).toBe(0);
     expect(judgeDecisions({ last: {}, pairs })).toEqual({ judged: 0, total: 3, balloted: 1, tied: 1 });
   });
 

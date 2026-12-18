@@ -71,7 +71,8 @@ export const TIE_TOLERANCE = 0.01;
 const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;
 export const JUDGE_STEP = 0.15;
-export const TIE_BREAK_STEP = 0.002;
+export const TIE_BREAK_STEP = 0.05;
+const LEGACY_TIE_BREAK_STEP = 0.002;
 const BOUND_TAIL = 0.05;
 
 function sumOf(values: Iterable<number>): number {
@@ -87,12 +88,22 @@ const isZeroGain = (total: number): boolean => Math.abs(total) <= ZERO_FLOOR;
 export function judgeIn(data: JsonObject): JudgeWeights | undefined {
   const { code, judge, step, tieBreak } = asRecord(asRecord(data.judge)?.weights) ?? {};
   if (!isNumber(code) || !isNumber(judge)) return undefined;
+  const resolvedStep = isNumber(step) ? step : tieBreak === true ? LEGACY_TIE_BREAK_STEP : undefined;
   return {
     code,
     judge,
-    ...keyIfDefined("step", isNumber(step) ? step : undefined),
+    ...keyIfDefined("step", resolvedStep),
     ...keyIfDefined("tieBreak", tieBreak === true ? true : undefined),
   };
+}
+
+type PairSwapStatus = "skipped" | "disagreed" | "consistent";
+
+export function pairSwapStatus(data: JsonObject, item?: string): PairSwapStatus {
+  if (data.swap === "skipped") return "skipped";
+  const disagreed = Array.isArray(data.disagreed) ? data.disagreed.filter(isString) : [];
+  const hit = item === undefined ? disagreed.length > 0 : disagreed.includes(item);
+  return hit ? "disagreed" : "consistent";
 }
 
 function votesIn(events: readonly LogEvent[], comparison: string, upTo: number) {
@@ -182,6 +193,12 @@ export function signTestP(differences: readonly number[]): number {
 
 export function wilcoxonP(differences: readonly number[]): number {
   return signFlipP(signedRanks(differences));
+}
+
+export function isScreenLosing(differences: readonly number[], method: StepTest = "wilcoxon"): boolean {
+  const untied = differences.filter((one) => one !== 0);
+  if (untied.length < 2) return false;
+  return sumOf(method === "sign" ? untied.map(Math.sign) : signedRanks(differences)) < 0;
 }
 
 export function isSignificant(
@@ -293,11 +310,12 @@ function observedObjectiveCeiling(
   return objectiveCeiling(rule, peak);
 }
 
+export const expectedVotes = (pair: Paired): number => Math.min(validCount(pair.old), validCount(pair.fresh));
+
 function needsJudgeVotes(pair: Paired): boolean {
   if (pair.judged === undefined || pair.objective !== undefined) return false;
   const { weights, votes } = pair.judged;
-  const expected = Math.min(validCount(pair.old), validCount(pair.fresh));
-  return votes.length < expected || !isZeroGain(judgedGainTotal(pair, weights, votes));
+  return votes.length < expectedVotes(pair) || !isZeroGain(judgedGainTotal(pair, weights, votes));
 }
 
 function hasHeadroomAgainst(
@@ -320,7 +338,9 @@ export function informative(
 ): boolean {
   const valid = validCount(pair[side]);
   if (valid === 0) return knownValidAnswers.has(pair.task);
-  if (valid < pair[side].length || needsJudgeVotes(pair)) return true;
+  if (valid < pair[side].length || needsJudgeVotes(pair) || pair.judged?.weights.tieBreak === true) {
+    return true;
+  }
   const rule = pair.objective;
   if (rule === undefined) return false;
   const best = bests.get(pair.task);
@@ -372,12 +392,12 @@ export function objectiveScoreDelta(
 ): number {
   if (!isNumber(one) || !isNumber(other)) return 0;
   const delta = rule.direction === "lower" ? other - one : one - other;
-  if (rule.scale === "unit") {
-    const snapped = (Math.sign(delta) * Math.round(Math.abs(delta) * 1e9)) / 1e9;
-    return snapped === 0 ? 0 : snapped;
-  }
   const larger = Math.max(Math.abs(one), Math.abs(other));
-  return larger < ZERO_FLOOR ? 0 : Math.max(-1, Math.min(1, delta / larger));
+  const raw =
+    rule.scale === "unit" ? delta : larger < ZERO_FLOOR ? 0 : Math.max(-1, Math.min(1, delta / larger));
+  const scale = rule.scale === "unit" ? 1e9 : 1e12;
+  const snapped = (Math.sign(raw) * Math.round(Math.abs(raw) * scale)) / scale;
+  return snapped === 0 ? 0 : snapped;
 }
 
 function orderFreeSum(gains: readonly number[]): number {
@@ -422,10 +442,16 @@ function judgedGainTotal(
   );
 }
 
+const roundedCodePoints = (pair: Paired): number =>
+  wholePoints(codeGainTotal(pair) * (POINTS_SCALE / (pair.fresh.length * pair.old.length)));
+
+export function validTied({ fresh, old }: Paired): boolean {
+  const freshValid = validCount(fresh) * old.length;
+  return freshValid > 0 && freshValid === validCount(old) * fresh.length;
+}
+
 export function needsTieBreak(pair: Paired): boolean {
-  if (pair.judged?.weights.tieBreak !== true) return false;
-  const freshValid = validCount(pair.fresh);
-  return freshValid > 0 && freshValid === validCount(pair.old) && isZeroGain(codeGainTotal(pair));
+  return pair.judged?.weights.tieBreak === true && validTied(pair) && roundedCodePoints(pair) === 0;
 }
 
 export function judgedGain(weights: JudgeWeights, code: number, vote?: Vote): number {
@@ -464,7 +490,7 @@ function scoreComponents(pair: Paired) {
   if (validity !== 0) return { validity, objective: 0, judged: null };
   const { weights, votes = [] } = pair.judged ?? {};
   const tieBreak = weights?.tieBreak === true;
-  if (weights !== undefined && votes.length > 0 && (!tieBreak || isZeroGain(codeGainTotal(pair)))) {
+  if (weights !== undefined && votes.length > 0 && (!tieBreak || roundedCodePoints(pair) === 0)) {
     const scale = (freshValid * oldValid * each) / votes.length;
     const raw = judgedGainTotal(pair, weights, votes) * scale;
     const objective = tieBreak ? Math.sign(raw) * Math.max(1, Math.abs(raw)) : raw;

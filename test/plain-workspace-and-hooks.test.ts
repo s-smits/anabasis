@@ -13,7 +13,13 @@ import { checkpoint, frontierOverlap, scoredSet, SCREEN_TASKS } from "../src/cam
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { settleReading } from "../src/campaign/settle.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
-import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
+import {
+  type Draft,
+  draftDeliverableInfo,
+  draftFaults,
+  drafting,
+  isPythonEvaluator,
+} from "../src/examiner/draft.ts";
 import { inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
@@ -53,7 +59,7 @@ class _Scalar:
     def item(self): return self._v
 
 def _load_num(request):
-    p = pathlib.Path(request["dir"]) / "deliverables" / "result.txt"
+    p = pathlib.Path(request["dir"]) / "submitted" / "result.txt"
     if not p.is_file():
         return None
     return float(p.read_text().strip())
@@ -86,6 +92,7 @@ const WORKSPACE_DRAFT: Draft = {
   conventions: "Write a finite non-negative number to result.txt.",
   rules: [{ id: "R1", statement: "Write a non-negative number to result.txt.", source: "spec" }],
   evaluatorLanguage: "python",
+  submittedDir: "submitted",
   checks: [{ id: "check-output", rule: "R1", assertion: "result.txt exists and is non-negative" }],
   evaluator: PY_EVAL,
   objective: {
@@ -116,7 +123,11 @@ const WORKSPACE_DRAFT: Draft = {
     { task: 1, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "20.0\n" }] },
     { task: 2, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "30.0\n" }] },
   ],
-  baseline: [{ task: 0, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "14.0\n" }] }],
+  baseline: [
+    { task: 0, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "14.0\n" }] },
+    { task: 1, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "24.0\n" }] },
+    { task: 2, answer: { files: ["result.txt"] }, files: [{ path: "result.txt", text: "34.0\n" }] },
+  ],
   reject: [
     {
       task: 0,
@@ -908,6 +919,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           hidden,
         })),
         accept_controls: WORKSPACE_DRAFT.accept.map(({ task, files }) => ({ task, files })),
+        baseline_controls: (WORKSPACE_DRAFT.baseline ?? []).map(({ task, files }) => ({ task, files })),
         reject_controls: WORKSPACE_DRAFT.reject.map(({ task, check, files }) => ({ task, check, files })),
       };
       await expect(put.execute(validArgs, DUMMY_API, BACKGROUND_CONTEXT)).rejects.toThrow(
@@ -1041,6 +1053,198 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           expect([slug, lang, res.kind]).toEqual([slug, lang, wantKind]);
           expect("reason" in res ? res.reason : "").toMatch(pattern);
         }
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("stages workspace submissions under request.dir/submitted/<path> verbatim across Python and TypeScript verifiers", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ana-ws-paths-"));
+    try {
+      const wsContract: Contract = {
+        conventions: "Write requested outputs at the stated paths.",
+        rules: [{ id: "R1", statement: "Match required workspace paths and contents." }],
+        scope: "Path round-trip.",
+      };
+      const tsEval = `import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+export const checks = {
+  "check-paths": (req) => {
+    if (existsSync(join(req.dir, "deliverables"))) return { pass: false, detail: "unexpected deliverables mount" };
+    const expected = req.hidden.expected;
+    for (const [rel, want] of Object.entries(expected)) {
+      const got = readFileSync(join(req.dir, "submitted", rel), "utf8");
+      if (got !== want) return { pass: false, detail: rel + " mismatch" };
+    }
+    return true;
+  },
+};
+`;
+      const pyEval = `import pathlib
+def check_paths(req, runtime):
+    if (pathlib.Path(req["dir"]) / "deliverables").exists():
+        return {"pass": False, "detail": "unexpected deliverables mount"}
+    for rel, want in req["hidden"]["expected"].items():
+        p = pathlib.Path(req["dir"]) / "submitted" / rel
+        if not p.is_file() or p.read_text(encoding="utf-8") != want:
+            return {"pass": False, "detail": f"missing or mismatch: {rel}"}
+    return True
+CHECKS = {"check-paths": check_paths}
+`;
+      const brief = JSON.stringify({
+        correctnessContract: "check-program/v1",
+        submittedDir: "submitted",
+        truthChecks: [
+          {
+            id: "check-paths",
+            citedDecisionIds: ["R1"],
+            execution: {
+              families: "all",
+              publicInputPaths: [],
+              artifactPaths: ["$"],
+              filePaths: ["X.txt", "reports/X.txt", "deliverables/X.txt", "deliverables/deliverables/X.txt"],
+              hidden: "whole",
+              evidence: { kind: "authored" },
+            },
+          },
+        ],
+      });
+      const layouts: readonly (readonly [string, Record<string, string>])[] = [
+        ["flat", { "X.txt": "flat-only\n" }],
+        ["reports", { "reports/X.txt": "nested-report\n" }],
+        ["deliverables", { "deliverables/X.txt": "nested-deliverables\n" }],
+        ["double-deliverables", { "deliverables/deliverables/X.txt": "double-nested\n" }],
+        ["simultaneous", { "X.txt": "flat-bytes\n", "deliverables/X.txt": "nested-bytes\n" }],
+      ];
+      const emptyTools = join(root, "tools");
+      mkdirSync(emptyTools, { recursive: true });
+      for (const [lang, file, src] of [
+        ["ts", "evaluator.ts", tsEval],
+        ["py", "evaluator.py", pyEval],
+      ] as const) {
+        const checksDir = join(root, `checks-${lang}`);
+        mkdirSync(checksDir, { recursive: true });
+        writeFileSync(join(checksDir, "brief.json"), brief);
+        writeFileSync(join(checksDir, file), src);
+        const verifyFn = openVerifier({ checks: checksDir, tools: emptyTools });
+        for (const [label, expected] of layouts) {
+          const home = join(root, `solve-${lang}-${label}`);
+          mkdirSync(home, { recursive: true });
+          for (const [rel, body] of Object.entries(expected)) {
+            const full = join(home, rel);
+            mkdirSync(join(full, ".."), { recursive: true });
+            writeFileSync(full, body);
+          }
+          const desk = openDesk();
+          const env = new NodeExecutionEnv({ cwd: home });
+          const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: `c-${label}`, env };
+          // SAFETY: submit reads only `api.env` from the execution API.
+          const sub = await submitTool(desk, wsContract).execute(
+            {},
+            api as ToolExecutionApi,
+            BACKGROUND_CONTEXT,
+          );
+          expect(sub.control?.terminate).toBe(true);
+          expect(desk.files?.map(({ path }) => path)).toEqual(Object.keys(expected).toSorted());
+          const res = await verifyFn(
+            { taskId: `t-${label}`, family: "f", publicInput: {}, hidden: { expected } },
+            desk.submitted ?? {},
+            undefined,
+            desk.files,
+          );
+          expect([lang, label, res]).toEqual([lang, label, { kind: "pass" }]);
+        }
+      }
+
+      const log = join(root, "examiner.jsonl");
+      const drafted = drafting(
+        {
+          id: "d-1",
+          log,
+          prompt: "Test prompt",
+          limits: { wallSeconds: 60, turns: 4, puts: 1 },
+          budget: { modelTurns: 10, minutes: 5, solves: 1 },
+          lane: "judged",
+          reading: async () => ({ faults: [], notes: [] }),
+        },
+        (work) => work(),
+      );
+      expect(drafted.system).toContain("submitted/<path>");
+      expect(drafted.system).not.toContain("deliverables/<path>");
+
+      for (const [evaluator, submittedDir, expected] of [
+        ['Path(req["dir"]) / "submitted" / "x"', "submitted", true],
+        ['Path(req["dir"]) / "submitted/x"', "submitted", true],
+        ['join(req.dir, "submitted", "x")', "submitted", true],
+        ['join(req.dir, "submitted/x")', "submitted", true],
+        ["`${req.dir}/submitted/x`", "submitted", true],
+        ['Path(req["dir"]) / "submitted" / "x"', undefined, false],
+        ['Path(req["dir"]) / "deliverables" / "x"', undefined, true],
+        ["const submitted = artifact.v; return submitted > 0;", "submitted", false],
+        ['const dir = req.dir; return req.artifact["submitted"];', "submitted", false],
+        ['d=req["dir"]\nreturn req["artifact"].get("submitted")', "submitted", false],
+        ['req.artifact["submitted"]', "submitted", false],
+        ['req["artifact"].get("submitted")', "submitted", false],
+        ["return 1/submitted;", "submitted", false],
+        ['req.artifact["submitted"]', undefined, false],
+        ['req["artifact"].get("submitted")', undefined, false],
+        ["return 1/submitted;", undefined, false],
+      ] as const) {
+        expect(
+          draftDeliverableInfo([
+            {
+              at: "2026-12-16T00:00:00.000Z",
+              kind: "exam.drafted",
+              data: {
+                draft: {
+                  domain: "d",
+                  answerFormat: { type: "object" },
+                  ...(submittedDir === undefined ? {} : { submittedDir }),
+                  evaluator,
+                },
+              },
+            },
+          ]).evaluatorUsesFiles,
+        ).toBe(expected);
+      }
+
+      const archivedDraft: Draft = {
+        ...WORKSPACE_DRAFT,
+        evaluator: WORKSPACE_DRAFT.evaluator.replace('"submitted"', '"deliverables"'),
+      };
+      const { submittedDir: _omit, ...legacyDraft } = archivedDraft;
+      const archived = stageExam(join(root, "archived"), legacyDraft);
+      expect(readBrief(archived.checks).submittedDir).toBeUndefined();
+      const archivedVerify = openVerifier({
+        checks: archived.checks,
+        tools: join(archived.bundle, ".toolchain"),
+      });
+      const archivedRes = await archivedVerify(
+        { taskId: "ex-001", family: "f1", publicInput: { lo: 5, hi: 15 }, hidden: { target: 10 } },
+        { files: ["result.txt"] },
+        undefined,
+        [{ path: "result.txt", base64: Buffer.from("10.0\n").toString("base64"), text: "10.0\n" }],
+      );
+      expect(archivedRes.kind).toBe("pass");
+
+      for (const [slug, badValue, wantMsg] of [
+        ["str", "other", 'unsupported submittedDir: "other"'],
+        ["arr", ["submitted"], 'unsupported submittedDir: ["submitted"]'],
+        ["obj", { toString: "x" }, 'unsupported submittedDir: {"toString":"x"}'],
+        ["num", 123, "unsupported submittedDir: 123"],
+      ] as const) {
+        const badDir = join(root, `bad-submitted-dir-${slug}`);
+        mkdirSync(badDir, { recursive: true });
+        writeFileSync(
+          join(badDir, "brief.json"),
+          JSON.stringify({
+            correctnessContract: "check-program/v1",
+            submittedDir: badValue,
+            truthChecks: [],
+          }),
+        );
+        expect(() => openVerifier({ checks: badDir, tools: emptyTools })).toThrow(wantMsg);
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

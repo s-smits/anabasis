@@ -2,7 +2,13 @@ import { refuseNamingHome } from "#src/builder/store.ts";
 import { checkRuleIds, type Draft, draftOf, isPythonEvaluator } from "#src/examiner/draft.ts";
 import { type Control, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
 import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
-import { type Contract, contractHash, type Objective, objectiveLine } from "#src/kernel/contract.ts";
+import {
+  type Contract,
+  contractHash,
+  type Objective,
+  objectiveLine,
+  publicObjective,
+} from "#src/kernel/contract.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { TaskPackage } from "#src/kernel/task.ts";
 import {
@@ -43,7 +49,7 @@ import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
-import { publicResource, type PublicResource } from "#src/tools/answer.ts";
+import { type PublicResource, publicResource } from "#src/tools/answer.ts";
 
 interface Staged {
   readonly bundle: string;
@@ -154,20 +160,7 @@ export function sweepResources(brief: PackBrief): PublicResource[] {
       "public-objective",
       brief.objective === undefined
         ? []
-        : [
-            {
-              ...brief.objective,
-              ...keyIfDefined(
-                "items",
-                brief.objective.items?.map(({ id, weight, kind }) => ({
-                  id,
-                  weight,
-                  ...keyIfDefined("kind", kind),
-                })),
-              ),
-              statement: objectiveLine(brief.objective),
-            },
-          ],
+        : [{ ...publicObjective(brief.objective), statement: objectiveLine(brief.objective) }],
     ],
     [
       "public-validity-rules",
@@ -259,6 +252,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   const hidden = draft.tasks.some((task) => task.hidden !== null) ? "whole" : "none";
   const brief = {
     correctnessContract: CHECK_PROGRAM_CONTRACT,
+    ...keyIfDefined("submittedDir", draft.submittedDir),
     domain: draft.domain,
     scope: draft.scope,
     conventions: draft.conventions,
@@ -313,8 +307,7 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   ] as const) {
     writeFileSync(join(model, file), `${capturedJsonStringify(value, null, 2)}\n`);
   }
-  const evaluatorName = isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE;
-  writeFileSync(join(model, evaluatorName), draft.evaluator);
+  writeFileSync(join(model, isPythonEvaluator(draft) ? EVALUATOR_PY_FILE : EVALUATOR_FILE), draft.evaluator);
   checkProgram(bundle, checks);
   return { bundle, checks };
 }

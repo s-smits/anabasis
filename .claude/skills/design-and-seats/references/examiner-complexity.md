@@ -1,6 +1,6 @@
 # Examiner difficulty calibration (`src/examiner/{difficulty,draft,prompt}.ts`)
 
-A paired comparison has power only on tasks the reference harness solves inconsistently. While Examiner authors every task (`AGENTS.md` §2), durable headroom rests on realistic multi-file datasets and real domain OSS engines installed into drafting `.toolchain/` (`src/examiner/draft.ts`, `tools/campaign/exam.ts:stageTools`) rather than simplified synthetic formulas. These scripts calibrate Examiner's reach scale, worked examples from non-campaign fields, and factual performance observations without hand-editing tasks or checks (rule 2) or exposing numeric targets. Paired live-seat rounds follow [system-path-simulation](../../system-path-simulation/cases/live-seat.md); the reach scale aligns with [whole-run-investigation/references/lanes.md](../../whole-run-investigation/references/lanes.md) (lane 5).
+A consistent reference can still leave room to improve. Inspect validity, code and any qualitative decisions separately, then compare the paired differences with variation across repeats. While Examiner authors every task (`AGENTS.md` §2), durable headroom rests on realistic multi-file datasets and real domain OSS engines installed into drafting `.toolchain/` (`src/examiner/draft.ts`, `tools/campaign/exam.ts:stageTools`) rather than simplified synthetic formulas. These scripts calibrate Examiner's reach scale, worked examples from non-campaign fields, and factual performance observations without hand-editing tasks or checks (rule 2) or exposing numeric targets. Paired live-seat rounds follow [system-path-simulation](../../system-path-simulation/cases/live-seat.md); [WRI lane 4](../../whole-run-investigation/references/lanes.md) checks blind estimates against observed decisions.
 
 ## 1. Diagnose where solvers stop
 
@@ -10,11 +10,11 @@ Use `bun run wri reader aim <run>` and `bun .claude/skills/comparison-reading/sc
 
 | Responsibility | Owner |
 | --- | --- |
-| Reach scale, worked examples, three difficulty mechanisms | `src/examiner/difficulty.ts` (`GRADES`, `FIELDS`, `SOLVER`; `DIFFICULTY_SCALE`, `REACH`) |
+| Reach scale & three difficulty mechanisms | `src/examiner/difficulty.ts` (`GRADES`, `SOLVER`; `DIFFICULTY_SCALE`) |
 | Exam difficulty bounds & rule framing | `src/examiner/draft.ts` |
 | Writing tasks above reference grade | `src/examiner/prompt.ts` ("How hard") |
 
-`test/examiner-ladder.test.ts` enforces alignment with `lanes.md`, excludes examined campaign domains from worked examples, and verifies both drafting and writing prompts carry the scale. Revise worked examples only via blind re-ratings by `>= 2` independent graders (`id<TAB>grade<TAB>place`), rewriting rungs rated below target, flat, or undecidable by the stated engine alone before re-grading fresh.
+`test/draft.test.ts` enforces alignment with `lanes.md`, excludes examined campaign domains from worked examples, and verifies both drafting and writing prompts carry the scale. Revise worked examples only via blind re-ratings by `>= 2` independent graders (`id<TAB>grade<TAB>place`), rewriting rungs rated below target, flat, or undecidable by the stated engine alone before re-grading fresh.
 
 ## 3. Validate via prompt diff, paired seats & fresh campaigns
 

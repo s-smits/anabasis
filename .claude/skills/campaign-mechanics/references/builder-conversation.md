@@ -24,15 +24,13 @@ and addresses the Builder at the next tool boundary, the Examiner on its next wr
 both by default. A plain response sends nothing. `referee.practice` records the cost and any
 handover. Interrupted reviews without a handover leave the evidence available for another pass.
 
-**The Examiner conversation rests between requests.** Each `examine` call represents one request
-(`conversing`, `tools/campaign/campaign-actions.ts`). When the author finishes an ask that added work, it logs `exam.finished` and suspends without consuming any timer
-until the next request arrives. The next request resumes it with only the events reported since it
-last ran (`wakeMessage`, `src/examiner/prompt.ts`), providing neither a target count nor a numeric
-goal. Each request receives fresh turn and proposal limits. The Examiner conversation closes
-together with the Builder conversation (`closing`), on a campaign halt, after a crash or limit
-exhaustion, or on the first request following a promotion (`examineAction`); the subsequent request
-then opens a fresh conversation from the log (`heard`) while preserving its home directory.
-Rehearsals always open each request afresh.
+**The Examiner conversation rests between requests.** An explicit `finish` records `exam.finished`
+and suspends the conversation even if no task was added. The clock stops until the next request.
+The host resumes the same Examiner across promotions, with fresh limits and the changes since its
+last request (`conversing`, `wakeMessage`). The host counts eligible additions as progress towards
+the starter check. Repeated empty requests consume supply patience. The Examiner can close with
+the Builder, on a halt, crash or exhausted limit. A later conversation reads the log and retained
+home. Rehearsals open each request afresh.
 
 **The move table enforces conditions rather than directing the model.** When the move table requires
 a different action from the one the Builder requested, the tool executes the required action and

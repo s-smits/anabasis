@@ -966,6 +966,46 @@ describe("a round", () => {
     expect(s.of(COMPARISON_REPORTED)[0]).toMatchObject({ tasks: 4 });
   });
 
+  it("restores a reference dispute after a cut between the check failure and its disposition", async () => {
+    let first = true;
+    const s = await setup([], () =>
+      first ? { outcome: "non-result", kind: "check", reason: "check failed" } : PASS,
+    );
+    const request = s.paired("g0");
+    await expect(
+      checkpoint({
+        ...request,
+        solve: async (...args) => {
+          await request.solve(...args);
+          throw new Error(STOPS);
+        },
+      }),
+    ).rejects.toThrow(STOPS);
+    first = false;
+    const task = s.asked[0]?.version ?? "";
+    expect((await checkpoint(request)).disputed).toEqual([task]);
+    expect(s.asked.filter(({ version }) => version === task)).toHaveLength(1);
+  });
+
+  it("retains candidate check failures against the defect limit on resume", async () => {
+    const seen = new Set<string>();
+    let interrupted = false;
+    const s = await setup([], (version, side) => {
+      if (seen.size === 1 && !seen.has(version) && !interrupted) {
+        interrupted = true;
+        throw new Error(STOPS);
+      }
+      if (side === "old") return PASS;
+      seen.add(version);
+      return { outcome: "non-result", kind: "check", reason: "check failed" };
+    });
+    const request = s.paired("g0", { defects: 1 });
+    await expect(checkpoint(request)).rejects.toThrow(STOPS);
+    await checkpoint(request);
+    expect(seen.size).toBe(2);
+    expect(s.of(TASK_STATE).filter(({ state }) => state === "disputed")).toEqual([]);
+  });
+
   it("sets a task aside on a rejection not ruled a true fail, and leaves out one whose check could not run", async () => {
     const s = await setup([], (version, side, nth, digest) => {
       if (version === "s2" && side === "fresh") {

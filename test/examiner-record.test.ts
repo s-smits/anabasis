@@ -470,6 +470,20 @@ describe("a wake", () => {
     expect(second).not.toContain("run (fixture)");
   });
 
+  it("keeps each comparison's reference measurements when a wake covers repeated tasks", () => {
+    const log = logged();
+    log.hold(["run"]);
+    const since = log.events.length;
+    for (const turns of [20, 5]) {
+      const id = `g-${String(turns)}`;
+      log.solved(id, "run", "h1", [true, true], [turns, turns]);
+      log.solved(id, "run", "h2", [true, true]);
+      log.reported(id, ["h1", "h2"], ["run"]);
+    }
+    const wake = taskHistory(log.events, [fixture("run")], since).latestComparison ?? "";
+    expect(wake.match(/Ref median turns: \d+/gu)).toEqual(["Ref median turns: 20", "Ref median turns: 5"]);
+  });
+
   it("tells a wake every comparison the reference stood in since, and an opening only the last", () => {
     const log = logged();
     log.hold(["run", "mixed"]);

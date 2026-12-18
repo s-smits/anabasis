@@ -292,8 +292,6 @@ async function releaseOnce(context: CampaignContext, cause: string, bench?: Benc
   if (spent(context, bench)) return false;
   const { turn, decided } = actionTurn(context);
   if (decided.move === "promote" || decided.move === "revert" || decided.move === "end") return false;
-  const comparing = (events: readonly LogEvent[]) =>
-    comparisonsOf(events).some(({ reported }) => reported === null);
   const before = taskSets(turn.events).released.length;
   const selected = practiceDue(
     turn.events,
@@ -303,7 +301,7 @@ async function releaseOnce(context: CampaignContext, cause: string, bench?: Benc
     `${publicContractHash(context.campaign.contract)}:practice`,
   );
   if (selected === null) return false;
-  if ((await prepared(context, selected.to, comparing, selected.picked)) !== 0) {
+  if ((await prepared(context, selected.to, selected.picked)) !== 0) {
     throw new Error("the practice release was refused");
   }
   if (bench !== undefined) await refreshCampaign(context, bench);
@@ -786,7 +784,7 @@ export function formatCampaignStatus(
     headroom === "open"
       ? null
       : headroom === "unsolvable"
-        ? "Last comparison produced no valid answer on either harness; Examiner writes replacement tasks automatically."
+        ? "Last comparison recorded no valid reference answer; Examiner writes fresh tasks automatically."
         : "Last comparison left too little scoring headroom for the reference; Examiner writes fresh tasks automatically.";
   const missingFiles = deliverableNotice(turn.events);
   return [

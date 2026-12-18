@@ -451,6 +451,14 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   let [running, capped] = [0, false];
   const before = read(log);
   const defects = knownDefects(before, id, fixed);
+  const checkFailure = (task: string, harness: string, solve: string) => {
+    defects.add(task);
+    if (harness === fixed.old)
+      dispute(log, id, task, { solve, reason: "its own check could not run on an answer" });
+  };
+  for (const { id: solve, under, ending } of solvesUnder(before, fixed)) {
+    if (checkCouldNotRun(ending)) checkFailure(under.task, under.harness, solve);
+  }
   const going = () => thrown === null && !kill.aborted && !capped && defects.size <= request.defects;
   const quiet = silence(log, id, before.length);
   const rule = async (solve: string, task: string): Promise<void> => {
@@ -465,11 +473,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     const solved = await request.solve(task, under, id, kill);
     const { solve, ending } = solved;
     quiet.note(task, unanswered(log, id, solved), ending);
-    if (checkCouldNotRun(ending)) {
-      defects.add(task);
-      const reason = "its own check could not run on an answer";
-      if (under.digest === fixed.old) dispute(log, id, task, { solve, reason });
-    }
+    if (checkCouldNotRun(ending)) checkFailure(task, under.digest, solve);
     return solved;
   };
   const drain = async (tasks: Job[][]): Promise<void> => {

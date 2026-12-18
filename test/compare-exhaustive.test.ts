@@ -609,7 +609,7 @@ describe("the room a task leaves a harness", () => {
     ).toBe(0);
   });
 
-  it("is room where the reference's side meets the sweep floor for the report level or the count is missing, else none where some solve was valid, else too hard", () => {
+  it("is room where the reference's side meets the sweep floor for the report level or the count is missing, else none where a reference solve was valid, else too hard", () => {
     const triples = [0, 1].flatMap((a) => [0, 1].flatMap((b) => [0, 1].map((c) => [a, b, c])));
     const levels = [undefined, 0, 0.1, 0.02] as const;
     const cases = (["old", "fresh"] as const).flatMap((side) =>
@@ -621,7 +621,7 @@ describe("the room a task leaves a harness", () => {
     );
     for (const { side, level, count, old, fresh } of cases) {
       const counts = { [side === "old" ? "fresh" : "old"]: 6, ...keyIfDefined(side, count) };
-      const someValid = [...old.slice(1), ...fresh.slice(1)].some((n) => n > 0);
+      const someValid = (side === "old" ? old : fresh).slice(1).some((n) => n > 0);
       const floor = level !== undefined && level > 0 && level < 1 ? minUnanimousTasks(level) : 1;
       const expected =
         count === undefined || count >= floor ? "open" : someValid ? "saturated" : "unsolvable";

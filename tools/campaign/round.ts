@@ -483,7 +483,7 @@ function accounted({
   const drew = new Set([...versions, ...aside, ...short, ...disputed, ...withdrawn]).size;
   const left = out.flatMap(([tasks, why]) => (tasks.length === 0 ? [] : [`${String(tasks.length)} ${why}`]));
   return [
-    `scored ${String(versions.length)} of ${plural(drew, "drawn task")}${left.length === 0 ? "" : ` (${left.join(", ")})`}: counts, headroom, and significance test cover the scored tasks`,
+    `scored ${String(versions.length)} of ${plural(drew, "drawn task")}${left.length === 0 ? "" : ` (${left.join(", ")})`}: the test uses scored tasks. Headroom uses complete attempts per arm, capped by scored coverage`,
   ];
 }
 

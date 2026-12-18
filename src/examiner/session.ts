@@ -38,7 +38,7 @@ interface SessionBase {
   readonly externalWebSearch?: boolean | undefined;
   readonly kill?: AbortSignal;
   readonly opened?: () => void;
-  readonly practiceAdvice?: string;
+  readonly practiceAdvice?: () => string;
   readonly messaging?: AgentTool;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
   readonly resumeWith?: string | undefined;
@@ -46,10 +46,10 @@ interface SessionBase {
 
 export type Ask = Extract<ExamRequest, { readonly mode: "write" }>;
 
-const withAdvice = (prompt: string, request: SessionBase) =>
-  hasText(request.practiceAdvice)
-    ? `${prompt}\n\nPractice Auditor (optional):\n${request.practiceAdvice}`
-    : prompt;
+function withAdvice(prompt: string, request: SessionBase): string {
+  const advice = request.practiceAdvice?.();
+  return hasText(advice) ? `${prompt}\n\nPractice Auditor (optional):\n${advice}` : prompt;
+}
 
 type Rest = (ended: "finished" | "supplied") => Promise<string | null>;
 
@@ -128,8 +128,7 @@ function finishTool(
       const notes = environmentNotesOf(args.environment_notes);
       if (notes !== undefined) finish.environmentNotes = notes;
       const reason = mode.supplied?.() === true ? "supplied" : "finished";
-      const resting = mode.result().held.length > 0 && queueRest(reason);
-      return resting ? text("Finished.") : ending(text("Finished."));
+      return queueRest(reason) ? text("Finished.") : ending(text("Finished."));
     },
   });
 }
@@ -246,6 +245,7 @@ async function examining(
     if (runtime !== undefined && mode.kind === "draft") {
       replaceFile(join(runtime.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
     }
+    const initialPrompt = withAdvice(request.resumeWith ?? mode.opening, request);
     start();
     request.opened?.();
     let lastCall: string | undefined;
@@ -290,7 +290,7 @@ async function examining(
       model,
       effort: request.effort,
       system: mode.system,
-      opening: withAdvice(request.resumeWith ?? mode.opening, request),
+      opening: initialPrompt,
       tools,
       ...keyIfDefined("env", env),
       trace: { log, of: mode.kind, as: () => current.id },

@@ -34,7 +34,7 @@ import { sameJsonValue } from "#src/meta/stable-json.ts";
 import { waiting, type WaitingSeat, waitOut } from "#src/solver/run.ts";
 import type { DraftAuditor } from "../eval/draft.ts";
 import { openCampaign, PACK_OPTIONS, packNamed, projectOf, SETTING_OPTIONS } from "./campaign.ts";
-import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
+import { PRACTICE, prepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
 import {
   assertKnownReviewer,
@@ -197,7 +197,7 @@ export interface Seats {
   readonly draft?: Session<"draft"> | undefined;
   readonly audit?: DraftAuditor | null | undefined;
   readonly host?: Host | undefined;
-  readonly prepare?: typeof runPrepare | undefined;
+  readonly prepare?: typeof prepare | undefined;
   readonly unreviewed?: boolean | undefined;
 }
 
@@ -304,14 +304,12 @@ export const moved = (
 export async function prepared(
   { seats, values, campaign }: Pick<Turn, "seats" | "values" | "campaign">,
   practice: number | undefined,
-  heldBack?: (events: readonly LogEvent[]) => boolean,
   picked?: readonly (readonly [string, string])[],
 ): Promise<number> {
-  return (seats.prepare ?? runPrepare)({
+  return (seats.prepare ?? prepare)({
     campaign: campaign ?? (await openCampaign(packNamed(values))),
     practice: practice ?? PRACTICE,
     level: Number(values.level),
-    heldBack,
     picked,
   });
 }
@@ -621,7 +619,7 @@ export function selectComparison(input: {
       if (status !== "open") {
         const why =
           status === "unsolvable"
-            ? "The last comparison produced no valid answer on either harness."
+            ? "The last comparison recorded no valid reference answer."
             : "The last comparison left too little scoring headroom for the reference harness.";
         return { refused: `${why} ${nextStep}`, needsTasks: true };
       }

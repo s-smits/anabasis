@@ -346,7 +346,7 @@ function formatOutcomeLine(
   namedReport: string,
   pairs: readonly Paired[],
 ): string {
-  const { events, reference, answered, budget, pool } = ctx;
+  const { events, reference, byPair, budget, pool } = ctx;
   const side = report.data.fresh === reference ? "fresh" : "old";
   const taskIds = pairs.map(({ task }) => task);
   const largest = familySizes(events, taskIds).sizes[0] ?? 0;
@@ -360,7 +360,7 @@ function formatOutcomeLine(
   const own = side === "old" ? scoresIn(report.data.noise) : [];
   const maxOwn = Math.max(0, ...own.map(Math.abs));
   const ownDiff = own.filter((s) => s !== 0).length;
-  const med = median(pairs.flatMap((p) => answered.get(p.task)?.turns ?? []));
+  const med = median(pairs.flatMap((p) => byPair.get(p)?.turns ?? []));
   const reads = pairs.flatMap((p) => remainingCodeHeadroom(p, side, pool.bests.get(p.task)) ?? []);
   const avg = mean(reads.map((r) => r.mean));
   const headrooms = reads.flatMap((r) => (r.headroom === null ? [] : [r.headroom]));
@@ -369,7 +369,7 @@ function formatOutcomeLine(
     headrooms.length > 0 &&
     `Ref code headroom: ${ratio(headrooms.filter((h) => h >= TIE_TOLERANCE).length, headrooms.length)}.`;
   const itemText = formatScores(
-    meanByItem(pairs.flatMap((p) => Object.entries(answered.get(p.task)?.itemMeans ?? {}))),
+    meanByItem(pairs.flatMap((p) => Object.entries(byPair.get(p)?.itemMeans ?? {}))),
     (id, val) => `${id}=${measured(val)}`,
   );
   const objParts = keep([
@@ -506,13 +506,14 @@ function buildContext(events: readonly LogEvent[]) {
     solves.flatMap(({ id, end }) => (isNumber(end?.turns) ? [[id, end.turns] as const] : [])),
   );
   const answered = new Map<string, TaskSolveStats>();
+  const byPair = new Map<Paired, TaskSolveStats>();
   for (const report of allReports) {
     const side = report.data.fresh === reference ? "fresh" : report.data.old === reference ? "old" : null;
     if (side === null) continue;
     for (const pair of pairsOf(report)) {
       const valid = (pair.solves?.[side] ?? []).filter((_, nth) => pair[side][nth] === true);
       const prior = answered.get(pair.task);
-      answered.set(pair.task, {
+      const stats = {
         comparisons: (prior?.comparisons ?? 0) + 1,
         passed: (prior?.passed ?? 0) + valid.length,
         attempted: (prior?.attempted ?? 0) + pair[side].length,
@@ -520,7 +521,9 @@ function buildContext(events: readonly LogEvent[]) {
         measures: valid.flatMap((s) => objectiveOf(verdicts.get(s)?.checker) ?? []),
         itemMeans: meanByItem(valid.flatMap((s) => Object.entries(scoresOf(verdicts.get(s)?.checker) ?? {}))),
         spread: spreadApart(pair, side),
-      });
+      };
+      answered.set(pair.task, stats);
+      byPair.set(pair, stats);
     }
   }
   const flagTarget = reference ?? starter;
@@ -550,6 +553,7 @@ function buildContext(events: readonly LogEvent[]) {
     reference,
     reports,
     pairsOf,
+    byPair,
     answered,
     faulted,
     flagged,

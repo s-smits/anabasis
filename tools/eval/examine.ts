@@ -79,7 +79,7 @@ export async function runExamine(input: {
     {
       id,
       mode: "write",
-      practiceAdvice: practiceAdvice(beforeEvents, "examiner"),
+      practiceAdvice: () => practiceAdvice(read(campaign.log), "examiner"),
       verify: campaign.verify,
       requireWitness,
       budget: {

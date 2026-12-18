@@ -262,9 +262,18 @@ describe("a campaign", () => {
     }
     await expect(issue("other", "dynamic")).rejects.toThrow("multiple held versions");
     expect(taskSets(read(log)).held).toHaveLength(3);
-    append(log, "task.state", { version: "v1", state: "refused" });
+    append(log, "comparison.started", {
+      session: "legacy",
+      tasks: ["v1"],
+      old: "ref",
+      fresh: "new",
+      ladder: true,
+    });
+    await issue("v1");
     append(log, "comparison.started", { session: "g", tasks: ["v2"], old: "ref", fresh: "new" });
     await expect(issue("other", "dynamic")).rejects.toThrow("unfinished comparison");
+    await runPrepare({ campaign: { ...campaign, log, tasks: [] }, practice: 1, level: 0.02 });
+    expect(taskSets(read(log)).released).toEqual([]);
     expect(taskSets(read(log)).held).toHaveLength(2);
     append(log, "comparison.reported", { session: "g", reading: "no-step", old: "ref", fresh: "new" });
     const lock = join(dirname(log), "campaign.lock");

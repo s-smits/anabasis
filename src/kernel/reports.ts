@@ -168,7 +168,7 @@ export function headroomStatus(
   if (!isNumber(informativeCount) || informativeCount >= floor) return "open";
   const anyValid = (counts: unknown) =>
     Array.isArray(counts) && counts.some((n, at) => at > 0 && isNumber(n) && n > 0);
-  return anyValid(valid?.old) || anyValid(valid?.fresh) ? "saturated" : "unsolvable";
+  return anyValid(valid?.[side]) ? "saturated" : "unsolvable";
 }
 
 export function maxStalledRoundsOf(events: readonly LogEvent[]): number {

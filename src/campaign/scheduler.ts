@@ -10,15 +10,7 @@ import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsStarterCheck, starterAction, tasksByEpoch } from "./climb.ts";
 import { openingOf } from "./opening.ts";
-import {
-  campaignState,
-  crashedRun,
-  heldOut,
-  type Plan,
-  referenceRoom,
-  sessionEnded,
-  sessionInterrupted,
-} from "./state.ts";
+import { campaignState, crashedRun, heldOut, type Plan, referenceRoom, sessionInterrupted } from "./state.ts";
 import { type Ending, type ScheduledAction, short } from "./move.ts";
 import { pendingSignals } from "./signal.ts";
 
@@ -53,8 +45,8 @@ const ROWS: readonly {
       return ended;
     },
   },
-  { code: "tasks", move: tasks },
   { code: "unfinished", move: unfinished },
+  { code: "tasks", move: tasks },
   { code: "step", move: pendingPromotion },
   { code: "revert", move: unconfirmedRevert },
   { code: "no-room", move: noRoom },
@@ -80,7 +72,6 @@ const ROWS: readonly {
 
 const DRAFTS = 3;
 export const CRASHES_IN_A_ROW = DRAFTS;
-const MAX_REPAIR_ATTEMPTS = 2;
 
 const end = (ending: Ending, why: string) => ({ move: "end" as const, ending, why });
 const compare = (why: string, fresh = "latest"): Move => ({
@@ -476,43 +467,24 @@ function pendingPromotion(state: CampaignState): Move | null {
       };
 }
 
-function postPromotionSupply(
-  events: readonly LogEvent[],
-  reference: string | null,
-  owed: boolean,
-  needed: number,
-): Move | null {
+function postPromotionSupply(state: CampaignState, owed: boolean, needed: number): Move | null {
+  const { events, reference } = state;
   const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   if (promotedAt === -1 || events[promotedAt]?.kind === "harness.reverted") return null;
   const since = events.slice(promotedAt);
-  const interrupted = new Set(
-    since
-      .filter((event) => sessionEnded(event) && INTERRUPTED.has(event.data.ended))
-      .map(({ data }) => data.session),
+  const interrupted = new Set(since.filter(sessionInterrupted).map(({ data }) => data.session));
+  const asked = since.some(
+    ({ kind, data }) =>
+      (kind === "exam.started" || kind === "exam.finished") &&
+      isString(data.session) &&
+      !interrupted.has(data.session),
   );
-  const examSessions = new Set(
-    since.flatMap((event) =>
-      (event.kind === "exam.started" || event.kind === "exam.finished") &&
-      !interrupted.has(event.data.session) &&
-      isString(event.data.session)
-        ? [event.data.session]
-        : [],
-    ),
-  );
-  if (examSessions.size === 0) {
-    return {
-      move: "examine",
-      why: `harness ${short(reference ?? "")} was promoted: waking Examiner to write new, harder tasks before re-testing it against the Starter Pack`,
-    };
-  }
   const writtenAfter = heldOutAfter(events, promotedAt);
-  if (owed && writtenAfter < needed && examSessions.size < MAX_REPAIR_ATTEMPTS) {
-    return {
-      move: "examine",
-      why: `harness ${short(reference ?? "")} was promoted with ${plural(writtenAfter, "new task")} (need at least ${String(needed)} new tasks before re-testing against the Starter Pack): waking Examiner for more`,
-    };
-  }
-  return null;
+  if (asked && (!owed || writtenAfter >= needed)) return null;
+  const why = asked
+    ? `harness ${short(reference ?? "")} was promoted with ${plural(writtenAfter, "new task")} (need at least ${String(needed)} new tasks before re-testing against the Starter Pack): waking Examiner for more`
+    : `harness ${short(reference ?? "")} was promoted: waking Examiner to write new, harder tasks before re-testing it against the Starter Pack`;
+  return examine(state, "tasks", why);
 }
 
 function noRoom(state: CampaignState): Move | null {
@@ -527,10 +499,10 @@ function noRoom(state: CampaignState): Move | null {
     return null;
   }
   const { last, side, status } = room;
-  if (status === "open") return postPromotionSupply(events, reference, owed, needed);
+  if (status === "open") return postPromotionSupply(state, owed, needed);
   const why =
     status === "unsolvable"
-      ? `comparison ${last.id} showed no improvement and neither harness produced a valid answer: waking Examiner to write replacement tasks`
+      ? `comparison ${last.id} recorded no valid reference answer: waking Examiner to write new tasks`
       : side === "old"
         ? `comparison ${last.id} left too little scoring headroom for the reference harness: waking Examiner to write new tasks`
         : `harness ${short(reference ?? "")} is the current reference${owed ? " (waiting to be re-tested against the Starter Pack)" : ""} and comparison ${last.id} left too little scoring headroom for it: waking Examiner to write harder tasks`;
@@ -554,7 +526,7 @@ function uncomparedTasks(state: CampaignState): Move | null {
   }
   const whatItLeft = {
     saturated: "left too little scoring headroom",
-    unsolvable: "produced no valid answers on either arm",
+    unsolvable: "recorded no valid reference answer",
     open: null,
   }[headroomStatus(read.report)];
   return whatItLeft === null ? null : compare(`comparison ${read.id} ${whatItLeft}, ${later}`);

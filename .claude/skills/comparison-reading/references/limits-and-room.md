@@ -33,7 +33,7 @@ Each arm's estimate uses its own complete, adjudicated attempts and known feasib
 Partial validity leaves room. With full validity a qualitative contract still allows improvement,
 even after a neutral ballot. A numerical contract uses the witness and attainable objective.
 The count cannot exceed scored coverage. Only the paired reading decides a step.
-Below the floor, distinguish a comparison with no valid answer on either arm from one with too little room.
+Below the floor, distinguish a reference with no valid answer from one with too little room.
 
 ## Improvement patience
 

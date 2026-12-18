@@ -550,14 +550,14 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
 
     const tooHardEvents = lowRoomReport({
       old: [15, 0, 0],
-      fresh: [15, 0, 0],
+      fresh: [0, 0, 15],
       informative: { old: 0, fresh: 0 },
     });
     const tooHardRefusal = pick(tooHardEvents, { plan: noRoomPlan, decided: noRoomMove, working: H2 });
     expect(tooHardRefusal).toMatchObject({ needsTasks: true });
-    expect(refusedOf(tooHardRefusal)).toContain("produced no valid answer on either harness");
+    expect(refusedOf(tooHardRefusal)).toContain("recorded no valid reference answer");
     expect(formatCampaignStatus({ events: tooHardEvents, plan: noRoomPlan }, undefined, AT)).toContain(
-      "Last comparison produced no valid answer on either harness; Examiner writes replacement tasks automatically.",
+      "Last comparison recorded no valid reference answer; Examiner writes fresh tasks automatically.",
     );
 
     const ampleRoomEvents = lowRoomReport({

@@ -1138,20 +1138,15 @@ describe("one Examiner conversation across the host's asks", () => {
     for (const unsaid of ["17", "harder", "wanted"]) expect(told).not.toContain(unsaid);
   });
 
-  it("closes a conversation whose ask finished holding nothing, so the next ask opens afresh", async () => {
-    const s = seat("write", [finish, finish, propose(2), finish]);
-    const rested: string[] = [];
-    const examined = await examine({
-      ...s.request,
-      wanted: 1,
-      rest: async (ask) => {
-        rested.push(ask.ended);
-        return { ...s.request, id: "x-2", wanted: 1 };
-      },
-    });
-    expect(rested).toEqual([]);
-    expect(examined).toMatchObject({ ended: "finished", held: [] });
-    expect(s.of("exam.started").map(({ session }) => session)).toEqual(["x-1"]);
+  it("retains the conversation after an empty ask and accepts new tasks on wake", async () => {
+    const s = seat("write", [finish, propose(2), finish]);
+    const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1 }];
+    await examine({ ...s.request, wanted: 0, rest: async () => asks.shift() ?? null });
+    expect(s.of("exam.finished").map(({ session, ended }) => [session, ended])).toEqual([
+      ["x-1", "finished"],
+      ["x-2", "supplied"],
+    ]);
+    expect(s.of("exam.started")[1]).toMatchObject({ session: "x-2", conversation: "x-1" });
   });
 
   it("writes opening.md with the current ask's record and limits, updating across wakes", async () => {

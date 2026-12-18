@@ -20,8 +20,8 @@ the same authoring family are included; per-family tallies
 are printed alongside the test (`families` in the report, and `promotion-tuner` replays single-task
 family subsampling via `unit=first`), though family tallies do not gate decisions. The draw excludes
 tasks awaiting review and closed practice families (`poolOf`, `src/kernel/reports.ts`). An admitted
-task remains eligible even when its author moves on. An operator can label an unambiguous held
-version infeasible outside an unfinished draw. Earlier retirement events still apply. Sizes live in `SIZE`
+task remains eligible even when its author moves on. An operator can label a held task infeasible by ID or exact
+version outside an unfinished draw. Practice releases wait for all draws to finish. Earlier retirement events still apply. Sizes live in `SIZE`
 (`src/kernel/size.ts`), and every predicate is expressed in terms of all, some, or none of a side's
 solves so that the logic holds for any rollout count.
 

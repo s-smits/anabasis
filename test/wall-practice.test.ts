@@ -262,6 +262,15 @@ it("reviews only new practice within budget and keeps private reasoning out of h
     expect(prompts[1]).not.toContain("reference h1 · pass");
     expect(delivered).toHaveLength(1);
     expect(practiceAdvice(read(log), "examiner")).toBe("Check assumptions.");
+    const started = [...read(log), event("exam.started", { session: "x-1" })];
+    expect(practiceAdvice(started, "examiner")).toBe("Check assumptions.");
+    expect(practiceAdvice([...started, event("exam.turn", { stopReason: "error" })], "examiner")).toBe(
+      "Check assumptions.",
+    );
+    const during = event("referee.practice", { to: "examiner", message: "Later." });
+    expect(practiceAdvice([...started, during, event("exam.turn", { session: "x-1" })], "examiner")).toBe(
+      "Later.",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

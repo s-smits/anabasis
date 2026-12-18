@@ -1,10 +1,11 @@
+import { comparisonsOf } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
-import { append, type EventKind, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { proposalsOf } from "#src/kernel/history.ts";
-import { lastReports, poolOf, releaseOrder } from "#src/kernel/reports.ts";
+import { poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/size.ts";
 import { ranUnder, solvesIn } from "#src/kernel/solves.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
@@ -85,27 +86,30 @@ async function verifyAccepted(
   return true;
 }
 
+function pendingDraws(events: readonly LogEvent[]) {
+  return comparisonsOf(events).flatMap(({ at, report }) => (report === null ? [events[at]?.data.tasks] : []));
+}
+
 function resolveHeld(events: readonly LogEvent[], ids: readonly string[]) {
+  if (ids.length === 0) return new Map<string, string>();
   const held = new Set(taskSets(events).held);
-  const versions = Map.groupBy(
-    proposalsOf(events).filter((task) => held.has(task.version)),
-    (task) => task.taskId,
-  );
-  const reported = new Set(lastReports(events, "all").map(({ session }) => session));
-  const pending = eventsOf(events, "comparison.started").filter(
-    ({ event: { data } }) => !isString(data.session) || !reported.has(data.session),
-  );
-  return [...new Set(ids)].map((taskId) => {
-    const matches = new Set(versions.get(taskId)?.map(({ version }) => version));
-    const [version] = matches;
-    if (version === undefined)
-      throw new Error(`${taskId} is no held-out task of this campaign, and only one is labelled`);
-    if (matches.size !== 1) throw new Error(`${taskId} has multiple held versions. No label was applied.`);
-    if (pending.some(({ event: { data } }) => !Array.isArray(data.tasks) || data.tasks.includes(version))) {
+  const versions = proposalsOf(events).filter((task) => held.has(task.version));
+  const pending = pendingDraws(events);
+  const labels = new Map<string, string>();
+  for (const id of ids) {
+    const matches = versions.filter((task) => task.taskId === id || task.version === id);
+    const [match] = matches;
+    if (match === undefined)
+      throw new Error(`${id} is no held-out task of this campaign, and only one is labelled`);
+    const { version, taskId } = match;
+    if (matches.some((task) => task.version !== version))
+      throw new Error(`${id} has multiple held versions. Specify its exact version. No label was applied.`);
+    if (pending.some((tasks) => !Array.isArray(tasks) || tasks.includes(version))) {
       throw new Error(`${taskId} may be in an unfinished comparison. No label was applied.`);
     }
-    return { taskId, version };
-  });
+    labels.set(version, taskId ?? id);
+  }
+  return labels;
 }
 
 interface PrepareRequest {
@@ -115,12 +119,10 @@ interface PrepareRequest {
   readonly target?: string | undefined;
   readonly infeasible?: readonly string[] | undefined;
   readonly note?: string | undefined;
-  readonly heldBack?: ((events: readonly LogEvent[]) => boolean) | undefined;
   readonly picked?: readonly (readonly [string, string])[] | undefined;
 }
 
 export async function runPrepare(input: PrepareRequest): Promise<number> {
-  if ((input.infeasible?.length ?? 0) === 0) return await prepare(input);
   const { log } = input.campaign;
   return await runLockedCampaign(log, basename(dirname(log)), false, async (acquire) => {
     acquire();
@@ -128,18 +130,18 @@ export async function runPrepare(input: PrepareRequest): Promise<number> {
   });
 }
 
-async function prepare(input: PrepareRequest): Promise<number> {
-  const { campaign, practice, level, infeasible = [], note, heldBack = () => false } = input;
+export async function prepare(input: PrepareRequest): Promise<number> {
+  const { campaign, practice, level, infeasible = [], note } = input;
   if (!Number.isInteger(practice) || practice < 0) {
     throw new Error(`--practice ${String(practice)}: the practice tasks are a whole number`);
   }
   const { log, contract } = campaign;
   let events = read(log, TRACE_KINDS);
-  const labels = infeasible.length === 0 ? [] : resolveHeld(events, infeasible);
+  const labels = resolveHeld(events, infeasible);
   const record: Recorder = (kind, data) => {
     events.push(append(log, kind, data));
   };
-  const [known, fresh] = [taskStates(events), labels.length > 0 ? [] : ungated(campaign, events)];
+  const [known, fresh] = [taskStates(events), labels.size > 0 ? [] : ungated(campaign, events)];
   let refused = 0;
   for (const task of fresh) {
     const version = taskVersion(task);
@@ -158,13 +160,15 @@ async function prepare(input: PrepareRequest): Promise<number> {
     );
   }
   const packages = campaign.packages();
-  if (labels.length === 0 && (await verifyAccepted(campaign, events, packages, record)))
+  if (labels.size === 0 && (await verifyAccepted(campaign, events, packages, record)))
     events = read(log, TRACE_KINDS);
   const [before, currentPool] = [taskSets(events), poolOf(events)];
   const target = targetNamed(input.target ?? String(recordedSetting(events)?.target ?? SIZE.tasks));
   const pool = currentPool.frontier;
   const missing =
-    infeasible.length > 0 || heldBack(events) ? 0 : Math.max(0, practice - before.released.length);
+    infeasible.length > 0 || pendingDraws(events).length > 0
+      ? 0
+      : Math.max(0, practice - before.released.length);
   const poolSet = new Set(pool);
   const limit = Math.min(missing, Math.floor(pool.length / 2));
   const picked =
@@ -182,7 +186,7 @@ async function prepare(input: PrepareRequest): Promise<number> {
       `practice is ${String(missing - picked.length)} short of ${String(practice)}: a release takes whole families up to half of the ${String(pool.length)} held out, so that a comparison has tasks to score`,
     );
   }
-  for (const { taskId, version } of labels) {
+  for (const [version, taskId] of labels) {
     record("task.state", {
       version,
       state: "refused",
@@ -196,10 +200,7 @@ async function prepare(input: PrepareRequest): Promise<number> {
   return 0;
 }
 
-export async function prepareCommand(
-  args: readonly string[],
-  heldBack: (events: readonly LogEvent[]) => boolean = () => false,
-): Promise<number> {
+export async function prepareCommand(args: readonly string[]): Promise<number> {
   const { values } = parseArgs({ args: [...args], options: OPTIONS });
   const practice = Number(values.practice);
   if (!Number.isInteger(practice) || practice < 0) {
@@ -212,7 +213,6 @@ export async function prepareCommand(
     target: values.target,
     infeasible: values.infeasible,
     note: values.note,
-    heldBack,
   });
 }
 

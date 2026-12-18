@@ -542,6 +542,17 @@ describe("the decision table, searched", () => {
       return decided.move === "examine" ? decided.why.split(":")[0] : decided.move;
     };
     const written = Array.from({ length: 12 }, (_, i) => `n-${String(i + 1)}`).flatMap(heldOut);
+    const incremental = [...promoted];
+    for (const [i, version] of heldVersions(written).entries()) {
+      const session = `x-${String(i)}`;
+      expect(nextAction(incremental, plan).move).toBe("examine");
+      incremental.push(
+        event("exam.started", { session }),
+        ...heldOut(version),
+        event("exam.finished", { session, ended: "finished", held: [version] }),
+      );
+    }
+    expect(nextAction(incremental, plan)).toMatchObject({ move: "compare", fresh: "starter" });
     expect([
       woke(promoted),
       woke([

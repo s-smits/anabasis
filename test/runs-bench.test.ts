@@ -496,32 +496,29 @@ describe("runs bench", () => {
     );
     const snap2 = readJudgedStoreSnapshot(storeDir);
     expect(snap2.byArm.get("open-arm")?.[0]?.provenanceFaults).toContain("judge meta cut mismatch");
-    writeConditionLock(storeDir, "open-arm", {
+    const open = {
       arm: "open-arm",
       harness: DIGEST,
       mode: "pi",
       runtime: "pi-durable",
       judgeEffort: "medium",
+    } as const;
+    writeConditionLock(storeDir, "open-arm", open);
+    expect(() => writeConditionLock(storeDir, "open-arm", { ...open, harness: "b".repeat(64) })).toThrow(
+      /condition lock mismatch/u,
+    );
+    expect(() => writeConditionLock(storeDir, "open-arm", { ...open, externalWebSearch: true })).toThrow(
+      /condition lock mismatch on 'externalWebSearch'/u,
+    );
+    expect(writeConditionLock(storeDir, "open-arm", { ...open, rubrics: { t: "h" } }).rubrics).toEqual({
+      t: "h",
     });
-    expect(() =>
-      writeConditionLock(storeDir, "open-arm", {
-        arm: "open-arm",
-        harness: "b".repeat(64),
-        mode: "pi",
-        runtime: "pi-durable",
-        judgeEffort: "medium",
-      }),
-    ).toThrow(/condition lock mismatch/u);
-    expect(() =>
-      writeConditionLock(storeDir, "open-arm", {
-        arm: "open-arm",
-        harness: DIGEST,
-        mode: "pi",
-        runtime: "pi-durable",
-        externalWebSearch: true,
-        judgeEffort: "medium",
-      }),
-    ).toThrow(/condition lock mismatch on 'externalWebSearch'/u);
+    const openLock = join(storeDir, "judged", "open-arm", CONDITION_LOCK_FILE);
+    for (const broken of [{ harness: 1 }, { mode: "codex" }, { runtime: 1 }]) {
+      writeFileSync(openLock, JSON.stringify({ ...open, ...broken }));
+      expect(() => writeConditionLock(storeDir, "open-arm", open)).toThrow(/corrupt \.condition\.json/u);
+    }
+    writeFileSync(openLock, JSON.stringify(open));
     expect(probeStore(storeDir).blindSides).toEqual({ x111111r1: "c1" });
     for (const source of ["opening", "comparison", "promotion", "none"]) {
       const log = join(storeDir, `${source}.jsonl`);
@@ -631,6 +628,8 @@ describe("runs bench", () => {
     writeFileSync(join(dir, "trees", SYNCED_PROGRAMS_ONLY_MARKER), "1\n");
     expect(verifyLocalExport(dir, "pi-cand", DIGEST, "d".repeat(64))).toBeNull();
     expect(verifyLocalExport(dir, "pi-cand", DIGEST, "e".repeat(64))).not.toBeNull();
+    symlinkSync(armTree, join(dir, "trees", "pi-linked"));
+    expect(verifyLocalExport(dir, "pi-linked", DIGEST)).toBe("tree dir is symlink/escaping");
 
     const logDir = join(dir, "dataset", ".harness2-logs");
     mkdirSync(logDir, { recursive: true });
@@ -861,9 +860,16 @@ async function checkBenchPreview(dir: string) {
   rmSync(join(progTree, "harness", "agent", "BUILT_AGENTS.md"));
   const refused = join(dir, "trees", "pi-refused");
   mkdirSync(refused);
+  writeFileSync(join(refused, "real.json"), JSON.stringify({ harness: DIGEST, mode: "pi" }));
+  symlinkSync("real.json", join(refused, "export.json"));
+  expect((await preview({}, "--harness", DIGEST, "--as", "pi-refused")).err).toContain(
+    "corrupt export (pi-refused: missing or invalid export.json)",
+  );
+  rmSync(join(refused, "export.json"));
   for (const [exported, reason] of [
     ["{", "missing or invalid export.json"],
     ['{"mode":"pi"}', "missing or invalid export.json"],
+    [JSON.stringify({ harness: DIGEST, mode: "pi", exportDigest: "0" }), "missing harness/ for exportDigest"],
     [JSON.stringify({ harness: DIGEST, mode: "pi" }), "escaping symlink inside exported tree"],
   ] as const) {
     writeFileSync(join(refused, "export.json"), exported);
@@ -928,13 +934,40 @@ async function checkBenchPreview(dir: string) {
     const shown = await preview({}, "--harness", DIGEST, "--as", "pi-fresh", "--login", "3", ...flags);
     expect(`${shown.out}${shown.err}`).toContain(told);
   }
-  const unsealed = join(dir, "comparisons", "c2");
-  mkdirSync(unsealed);
-  expect(await preview({}, "--harness", DIGEST, "--as", "pi-fresh", "--login", "3")).toMatchObject({
-    code: 1,
-    err: containing("corrupt blind metadata: comparisons/c2/terms.json: missing or symlink"),
-  });
-  rmSync(unsealed, { recursive: true });
+  const [c2, sealed] = [join(dir, "comparisons", "c2"), join(dir, "sealed-professions.json")];
+  const terms = (written: JsonObject) => {
+    mkdirSync(c2);
+    writeFileSync(join(c2, "terms.json"), JSON.stringify(written));
+  };
+  for (const [fault, told] of [
+    [() => mkdirSync(c2), "corrupt blind metadata: comparisons/c2/terms.json: missing or symlink"],
+    [() => writeFileSync(c2, ""), "corrupt blind metadata: comparisons/c2: not a regular directory"],
+    [() => terms({ sides: [] }), "corrupt blind metadata: comparisons/c2/terms.json: invalid terms"],
+    [() => symlinkSync(made.root, sealed), "corrupt blind metadata: sealed-professions.json: symlink"],
+    [
+      () => {
+        terms({ confirm: true, sides: ["base-pi-fresh"], tasks: [] });
+        writeFileSync(join(c2, "unblinded.json"), "{}");
+      },
+      "base-pi-fresh collides with blinded confirmation c2",
+    ],
+  ] as const) {
+    fault();
+    expect(await preview({}, "--harness", DIGEST, "--as", "pi-fresh", "--login", "3")).toMatchObject({
+      code: 1,
+      err: containing(told),
+    });
+    rmSync(c2, { recursive: true, force: true });
+    rmSync(sealed, { force: true });
+  }
+  const comparisons = join(dir, "comparisons");
+  renameSync(comparisons, `${comparisons}.kept`);
+  symlinkSync(made.root, comparisons);
+  expect((await preview({}, "--harness", DIGEST, "--as", "pi-fresh", "--login", "3")).err).toContain(
+    "corrupt blind metadata: comparisons: symlink or escaping path",
+  );
+  rmSync(comparisons);
+  renameSync(`${comparisons}.kept`, comparisons);
   expect(await preview({}, "--harness", "promoted")).toMatchObject({
     code: 0,
     out: containing("aaaaaaaa is read already as pi-q2"),

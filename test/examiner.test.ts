@@ -532,7 +532,15 @@ describe("a session that writes tasks", () => {
     const tool = toolOf(mode, "try_answer");
     const bare = await invoke(tool, "bare", { ...instance(7), answer: GOOD });
     expect(JSON.stringify(bare.output)).toContain("check-product");
-    await invoke(tool, "files", { ...instance(7), answer: GOOD, files: [{ path: "report.md", text: "ok" }] });
+    const carried = await invoke(tool, "files", {
+      ...instance(7),
+      answer: GOOD,
+      files: [
+        { path: "report.md", text: "ok" },
+        { path: "empty.md", text: " " },
+      ],
+    });
+    expect(JSON.stringify(carried.output)).toContain("empty.md (empty extract)");
     await invoke(toolOf(mode, PROPOSE), "propose", { tasks: [instance(7)] });
     expect(mode.result().held).toHaveLength(1);
     expect(s.of("task.feasible")).toMatchObject([{ answer: GOOD }]);
@@ -1499,6 +1507,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(homeTexts[0]).toContain("Ask x-compact: 0 held out, 0 of 4 drafts put to the gate.");
     expect(homeTexts[0]).toContain("opening.md, reviews.json, metrics.json, and tasks/<id>.json");
     expect(homeTexts[0]).not.toContain("## Frozen Contract");
+    expect(homeTexts[0]).not.toContain("Unresolved refused drafts");
     expect(homeTexts[1]).toContain("held out.");
     expect(readFileSync(join(keep, "opening.md"), "utf8")).toContain("## Frozen Contract");
   });

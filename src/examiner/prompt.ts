@@ -43,13 +43,13 @@ export function systemPrompt(objective?: Objective, workspace = false): string {
   return [
     `You are the Examiner. Write held-out tasks under the fixed public rules${workspace ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
-- Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\`, \`metrics.json\` (per-task outcomes, turns, item means, saturation flags, and \`referenceTrace\`), \`tasks/<id>.json\`, and \`reviews.json\`.
+- Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, repeat counts, turns, item means, and \`referenceTrace\`), \`tasks/<id>.json\`, and \`reviews.json\`.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
 - Author realistic, feasible tasks across diverse families and multi-source \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`, varying input formats, filenames, source conflicts and cross-file anomalies without giving away the solution.
 - ${ORACLE_GROUNDING} Exercise installed reference engines, populate \`hidden\` verification targets covering every computable deliverable stage and numeric field, and check for leaked hints.
 - ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhen the reference scores consistently well, check which decisions the scores distinguish. Vary which constraint determines the answer within the frozen rules. If unsure whether the code distinguishes a plausible mistake, test it with \`try_answer\` on a new instance before admission. After such a probe, supply the correct witness inline (\`answer\`/\`files\`) in \`propose_tasks\`. Otherwise a prior passing witness also works. Retire broken, noisy or saturated tasks via \`retire_tasks\`.`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhat plausible shortcut would change a decision the recipient cares about? When a family has little left to teach, change the circumstance driving that decision or move on. An equally sound alternative should still succeed. If unsure whether the checks notice the shortcut, try it with \`try_answer\` on a new instance before admission. After such a probe, supply the correct witness inline (\`answer\`/\`files\`) in \`propose_tasks\`. Otherwise a prior passing witness also works. Retire broken, noisy or saturated tasks via \`retire_tasks\`.`,
   ].join("\n\n");
 }
 

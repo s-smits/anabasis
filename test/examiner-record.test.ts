@@ -21,7 +21,7 @@ const SOLVER = "solver-canary-7f3a";
 const PASS: Ending = { outcome: "pass" };
 const REJECTED: Ending = { outcome: "fail", kind: "rejected" };
 const WALLED: Ending = { outcome: "fail", kind: "wall-ended" };
-const VALID = "a valid answer on record";
+
 const NONE = "no valid answer on record";
 type Told = ReturnType<typeof taskHistory>;
 
@@ -149,7 +149,7 @@ describe("the tasks a writing session hears", () => {
     log.add(TASK_STATE, { version: "v-refused", state: "refused" });
   });
 
-  it("groups each task under the reference's outcome, with the turns its valid answers took, who won and on which measure, and whether a valid answer is on record", () => {
+  it("groups each task under the reference's outcome, with the turns its valid answers took, and whether a valid answer is on record", () => {
     const told = taskHistory(log.events, tasks);
     const order = [
       "Failed every",
@@ -167,10 +167,10 @@ describe("the tasks a writing session hears", () => {
     const none = block(told, "Failed every");
     expect(Object.keys(none)).toEqual(["none", "unsolved"]);
     for (const [line, facts] of [
-      [none.none, [VALID, "won by candidate on validity"]],
-      [none.unsolved, [NONE, "tied"]],
-      [block(told, "Passed some").some, ["in 7 turns", "won by candidate"]],
-      [block(told, "Passed every").every, ["in 3, 3 turns", "tied"]],
+      [none.none, [NONE]],
+      [none.unsolved, [NONE]],
+      [block(told, "Passed some").some, ["in 7 turns"]],
+      [block(told, "Passed every").every, ["in 3, 3 turns"]],
       [block(told, "Not yet compared").new, [NONE]],
       [block(told, "Awaiting human review").aside, [NONE]],
       [block(told, "Quarantined").faulted, []],
@@ -231,7 +231,7 @@ describe("the last comparison the reference stood in", () => {
     return log;
   };
 
-  it("tells its tally from the reference's side, every, some and none of its solves valid, the tasks set aside and its own solves set against each other", () => {
+  it("shows validity and the reference control without the cross-arm tally", () => {
     const log = compared();
     log.reported("c-1", ["h1", "h2"], ["a", "b", "c"], {
       aside: ["d"],
@@ -243,10 +243,9 @@ describe("the last comparison the reference stood in", () => {
     for (const fact of [
       "c-1",
       "scored 3 tasks",
-      "ref 0, candidate 1, tied 2",
-      "Outcomes: 1 unsolved; validity 1, code 0, judge 0; 1 tied, 1 excluded.",
-      "1 excluded",
-      "Ref A/A: 2/3 differed, max 600; 0/3 larger.",
+      "Ref validity: 3/6",
+
+      "Ref A/A: 2/3 differed, max 600.",
     ]) {
       expect(told.latestComparison).toContain(fact);
     }
@@ -271,26 +270,24 @@ describe("the last comparison the reference stood in", () => {
     });
     log.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
     const told = taskHistory(log.events, ["a", "b", "c"].map(fixture));
-    expect(told.latestComparison).toContain("ref 2, candidate 1, tied 0");
-    expect(told.latestComparison).toContain("Outcomes: 1 unsolved; validity 1, code 0, judge 0; 1 tied");
+    expect(told.latestComparison).toContain("Ref validity: 4/6");
+    expect(told.latestComparison).not.toContain("candidate");
     expect(told.latestComparison).not.toContain("differed");
   });
 
-  it("counts the comparison margins larger than any A/A margin of the reference against itself", () => {
+  it("shows reference variation without counting candidate margins", () => {
     const cases = [
-      [[700, 50, -650], 2],
-      [[600, -600, 0], 0],
-      [[601, -601, 599], 2],
+      [700, 50, -650],
+      [600, -600, 0],
+      [601, -601, 599],
     ] as const;
-    for (const [differences, beyond] of cases) {
+    for (const differences of cases) {
       const log = compared();
       log.reported("c-1", ["h1", "h2"], ["a", "b", "c"], {
         differences,
         noise: { differences: [0, 600, -120] },
       });
-      expect(taskHistory(log.events, ["a", "b", "c"].map(fixture)).latestComparison).toContain(
-        `max 600; ${String(beyond)}/3 larger.`,
-      );
+      expect(taskHistory(log.events, ["a", "b", "c"].map(fixture)).latestComparison).toContain("max 600.");
     }
   });
 });
@@ -484,11 +481,11 @@ describe("a wake", () => {
     const woken = taskHistory(log.events, tasks, since).latestComparison ?? "";
     const told = woken.split("\n\n");
     expect(told.map((line) => line.split(" scored")[0])).toEqual(["Comparison g-3", "Comparison g-5"]);
-    expect(told[0]).toContain("ref 0, candidate 1");
-    expect(told[1]).toContain("ref 1, candidate 0");
+    expect(woken).not.toContain("candidate");
+
     expect(woken).not.toContain("g-4");
     const opening = taskHistory(log.events, tasks).latestComparison ?? "";
-    expect(opening).toStartWith("Latest comparison (g-5) scored 0 tasks: ref ");
+    expect(opening).toStartWith("Latest comparison (g-5) scored 0 tasks.");
     expect(opening).not.toContain("g-3");
   });
 
@@ -589,7 +586,7 @@ describe("the author's answer to a task", () => {
     expect(block(told, "Passed some").half).toContain("measured 0.7; author 0.8");
     expect(JSON.stringify(told)).not.toContain("measured 0.5");
     expect(told.latestComparison).toBe(
-      "Latest comparison (c-1) scored 3 tasks: ref 1, candidate 1, tied 1. Largest family: 3. Outcomes: 1 unsolved; validity 1, code 1, judge 0; 0 tied, 0 excluded. Ref validity: 3/6 (50%; 1/3 all-pass). Ref median turns: 9. Ref code mean 0.82 (headroom 0.0677632). Ref A/A: 1/1 differed, max 0.25; 1/3 larger.",
+      "Latest comparison (c-1) scored 3 tasks. Largest family: 3. Ref validity: 3/6 (50%; 1/3 all-pass). Ref code headroom: 2/2. Ref median turns: 9. Ref code mean 0.82 (headroom 0.0677632). Ref A/A: 1/1 differed, max 0.25.",
     );
   });
 });
@@ -609,9 +606,9 @@ describe("a task the reference passed every attempt on", () => {
     const told = taskHistory(log.events, ["shut", "open"].map(fixture));
     expect(block(told, "Passed every").shut).toContain("in 6, 7 of 20 turns");
     expect(block(told, "Passed every").open).toBeUndefined();
-    expect(block(told, "Passed some").open).toBeDefined();
+    expect(block(told, "Passed some").open).toContain("reference passed 2/4 attempts across 2 comparisons");
     expect(told.latestComparison).toBe(
-      "Latest comparison (c-2) scored 2 tasks: ref 0, candidate 0, tied 2. Largest family: 2. Outcomes: 0 unsolved; validity 1, code 0, judge 0; 1 tied, 0 excluded. Ref validity: 3/4 (75%; 1/2 all-pass). Ref median turns: 7/20 (65% unused).",
+      "Latest comparison (c-2) scored 2 tasks. Largest family: 2. Ref validity: 3/4 (75%; 1/2 all-pass). Ref median turns: 7/20 (65% unused).",
     );
     log.solved("c-3", "shut", "h7", [false, false]);
     log.solved("c-3", "shut", "h8", [false, false]);
@@ -620,7 +617,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(Array.isArray(turns) ? turns.toSorted((a, b) => Number(a) - Number(b)) : turns).toEqual([6, 7]);
   });
 
-  it("tells the median of unsorted turns past the budget as none unused, counts tied carriers, and tells no pace without a valid solve", () => {
+  it("tells the median of unsorted turns past the budget as none unused, and tells no pace without a valid solve", () => {
     const log = logged();
     log.add("campaign.setting", { modelTurns: 20, minutes: 30, solves: 2 });
     log.hold(["valid", "scored"]);
@@ -630,7 +627,7 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("c-1", "scored", "h2", [0.5, 0.5]);
     log.reported("c-1", ["h1", "h2"], ["valid", "scored"], { objective: { direction: "higher" } });
     const told = taskHistory(log.events, ["valid", "scored"].map(fixture)).latestComparison;
-    expect(told).toContain("validity 1, code 1, judge 0; 0 tied");
+    expect(told).not.toContain("Outcomes:");
     expect(told).toContain("Ref median turns: 26/20 (0% unused)");
     for (const task of ["valid", "scored"]) {
       log.solved("c-2", task, "h1", [false, false]);
@@ -740,7 +737,6 @@ describe("a task the reference passed every attempt on", () => {
         state: "held",
         outcome: "Not yet compared",
         feasible: true,
-        saturated: false,
         turns: [],
         measures: [],
         bestAuthor: null,
@@ -759,7 +755,7 @@ describe("a task the reference passed every attempt on", () => {
       turns: 1,
       tools: { bash: 1 },
     });
-    expect(afterPromo.metrics.tasks[1]?.referenceTrace).toEqual(second?.referenceTrace);
+    expect(afterPromo.metrics.tasks[1]?.referenceTrace).toBeNull();
     expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("SECRET_BUILDER_CMD");
     expect(JSON.stringify(afterPromo.metrics.tasks)).not.toContain("UNPROMOTED_CAND2_CMD");
     log.add("verdict", {
@@ -785,7 +781,26 @@ describe("a task the reference passed every attempt on", () => {
     });
   });
 
-  it("tags reference-every tasks with zero code headroom as saturated while leaving open-headroom tasks untagged", () => {
+  it("keeps the task writer's history fixed under candidate successes, code gaps and winner changes", () => {
+    const view = (ref: number, candidate: number | false) => {
+      const log = logged();
+      log.hold(["rank", "none"]);
+      log.solved("g-1", "rank", "h1", [ref, ref]);
+      log.solved("g-1", "rank", "h2", [candidate, candidate]);
+      log.solved("g-1", "none", "h1", [false, false]);
+      log.solved("g-1", "none", "h2", [candidate, candidate]);
+      log.reported("g-1", ["h1", "h2"], ["rank", "none"], {
+        objective: { direction: "higher", scale: "unit" },
+        differences: [candidate === false ? -1000 : (candidate - ref) * 1000, candidate === false ? 0 : 1000],
+      });
+      return taskHistory(log.events, [fixture("rank"), fixture("none")], undefined, 0);
+    };
+    expect(view(0.7, 1)).toEqual(view(0.7, 0.2));
+    expect(view(0.7, false)).toEqual(view(0.7, 1));
+    expect(view(0.8, 1)).not.toEqual(view(0.7, 1));
+  });
+
+  it("shows the reference and author measurements without drawing up a retirement list", () => {
     const log = logged();
     log.hold(["t-sat", "t-open", "t-beaten-author", "t-quiet", "t-split"]);
     log.add("task.feasible", {
@@ -829,11 +844,11 @@ describe("a task the reference passed every attempt on", () => {
       fixture("t-quiet"),
       fixture("t-split"),
     ]);
-    expect(block(told, "Passed every")["t-sat"]).toContain("saturated");
+    expect(block(told, "Passed every")["t-sat"]).toContain("measured");
     expect(block(told, "Passed every")["t-open"]).not.toContain("saturated");
-    expect(block(told, "Passed every")["t-beaten-author"]).not.toContain("saturated");
-    expect(block(told, "Passed every")["t-split"]).toContain("saturated");
-    expect(told.reviews).toContain("Saturated held (2): t-sat, t-split.");
+    expect(block(told, "Passed every")["t-beaten-author"]).toContain("author 0.7");
+    expect(JSON.stringify(told)).not.toContain("saturated");
+    expect(told.reviews ?? "").not.toContain("Saturated held");
     expect(told.reviews).toContain("High-variance held (1): t-split.");
     expect(told.reviews).not.toContain("t-quiet");
     log.solved("g-2", "t-split", "h1", [0.799, 0.799], [6, 6]);
@@ -849,7 +864,7 @@ describe("a task the reference passed every attempt on", () => {
       fixture("t-quiet"),
       fixture("t-split"),
     ]);
-    expect(afterSecond.reviews).not.toContain("High-variance held");
+    expect(afterSecond.reviews ?? "").not.toContain("High-variance held");
 
     const concLog = logged();
     for (let i = 1; i <= 6; i += 1) {
@@ -873,7 +888,7 @@ describe("a task the reference passed every attempt on", () => {
       { taskId: "b-2", family: "beta" },
     ];
     const concTold = taskHistory(concLog.events, concTasks);
-    expect(concTold.reviews).toContain("First-compare saturation: x-2 1/1.");
+    expect(concTold.reviews ?? "").not.toContain("First-compare saturation");
     expect(concTold.reviews).toContain("Family concentration: alpha 6/8 (2 families).");
     concLog.add("harness.promoted", { harness: "h2", from: "h1" });
     expect(taskHistory(concLog.events, concTasks).reviews).toContain("Family concentration: alpha 6/8");
@@ -896,7 +911,7 @@ describe("a task the reference passed every attempt on", () => {
       objective: { quantity: "score", direction: "higher", scale: "unit" },
     });
     const roomTold = taskHistory(roomLog.events, [{ taskId: "r-1", family: "alpha" }]);
-    expect(roomTold.reviews).toContain("First-compare saturation: x-2 0/1 (headroom 0.0108, 1/1).");
+    expect(roomTold.latestComparison).toContain("headroom 0.001)");
 
     const promoLog = logged();
     promoLog.add(PROPOSED, {
@@ -941,7 +956,7 @@ describe("a task the reference passed every attempt on", () => {
       expect(summary).not.toContain("Ref headroom:");
     }
     expect(promoTold.reviews).toBeNull();
-    expect(promoTold.groups.flatMap((group) => group.lines).join("\n")).toContain("saturated");
+    expect(promoTold.groups.flatMap((group) => group.lines).join("\n")).not.toContain("saturated");
     expect(promoTold.promoted).toContain("challenging the new reference");
   });
 
@@ -991,8 +1006,8 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("c-2", "fresh-hard", "h2", [true, true], [8, 9]);
     log.reported("c-2", ["h1", "h2"], ["fresh-hard"]);
     const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], undefined, cut);
-    expect(low.wake?.reviews).toContain("Saturated held (1): old-sat.");
-    expect(low.wake?.reviews).not.toContain("draft audit");
+    expect(low.wake?.reviews ?? "").not.toContain("Saturated held");
+    expect(low.wake?.reviews ?? "").not.toContain("draft audit");
     expect(
       taskHistory(log.events, [fixture("old-sat")], undefined, log.events.length).wake?.reviews,
     ).toBeNull();
@@ -1222,14 +1237,18 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
 
     const reviews = reviewsOf(log.events);
     const all = reviews.map(({ text }) => text).join("\n\n");
-    expect(reviews).toHaveLength(7);
+    log.add("referee.finding", {
+      solve: "s-fail-1",
+      task: "t-2",
+      ruling: "solver-fail",
+      reusedFrom: "s-fail-2",
+    });
+    expect(reviewsOf(log.events)).toEqual(reviews);
+    expect(reviews).toHaveLength(4);
+    expect(all).not.toMatch(/cross|check-unseen-primary|extracts: 4 files|reused/u);
     for (const line of [
-      "[pair] c-1 | task=t-1 | cross | judge-gap=1 holistic-gap=1 (opposed)",
-      "check=check-unseen-primary",
-      "extracts: 4 files (1 empty, 1 faults, 2 truncated)",
       "[pair] c-1 | task=t-1 | mirror |",
-      "[pair] c-1 | task=t-1 | cross | incomplete",
-      "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed (+1 reused)",
+      "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed",
       "probe #1: fail->pass moved=[check-units]",
       "[draft] d-1 pass=1 | verdict=defects | probes=1",
       "[draft] d-1 pass=2 | verdict=skipped",
@@ -1239,20 +1258,11 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     }
     expect(all.indexOf("[draft] d-1 pass=2")).toBeLessThan(all.indexOf("[draft] d-1 pass=1"));
     const pairs = reviews.filter(({ source }) => source === "pair");
-    expect(pairs.map(({ outcomes }) => outcomes.toSorted())).toEqual([
-      ["cross", "incomplete", "swap-skipped"],
-      ["complete", "disagreed", "mirror"],
-      ["complete", "cross", "holistic-oppose"],
-    ]);
-    expect(pairs[2]?.text).toContain("clarity: gap=1");
-    const [orphan, primary] = reviews.filter(({ source }) => source === "finding");
-    expect([orphan?.outcomes.toSorted(), primary?.outcomes.toSorted()]).toEqual([
-      ["reused", "solver-fail"],
-      ["originally-check-defect", "replayed", "solver-fail"],
-    ]);
+    expect(pairs.map(({ outcomes }) => outcomes.toSorted())).toEqual([["complete", "disagreed", "mirror"]]);
+    const primary = reviews.find(({ source }) => source === "finding");
+    expect(primary?.outcomes.toSorted()).toEqual(["originally-check-defect", "replayed", "solver-fail"]);
     expect(primary?.text).toContain("Check rejects valid ISO unit notation allowed by R2.");
     expect(primary?.text).toContain("c-1");
-    expect(orphan?.text).not.toMatch(/\(\+\d+ reused\)/u);
     const [skipped, audited] = reviews.filter(({ source }) => source === "draft");
     expect(skipped?.text).not.toContain("probes=");
     const vacuous = audited?.text
@@ -1423,13 +1433,13 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       noise: null,
     });
     const revOut = reviewsOf(log.events);
-    expect(revOut.map(({ text }) => text).join("\n")).toContain("holistic: tie, swap-skipped");
+    expect(revOut.map(({ text }) => text).join("\n")).not.toContain("holistic: tie, swap-skipped");
     const told = taskHistory(log.events, ["t-1", "t-skip", "prac"].map(fixture));
     expect(told.latestComparison).toBe(
-      "Latest comparison (c-1) scored 0 tasks: ref 0, candidate 0, tied 0. Largest family: 0. Outcomes: 0 unsolved; validity 0, code 0, judge 0; 0 tied, 1 excluded. Stopped on check defects.",
+      "Latest comparison (c-1) scored 0 tasks. Largest family: 0. Stopped on check defects.",
     );
     expect(told.reviews).toBe(
-      "reviews.json (newest first): 2 pairs (1 swap-disagreed, 1 swap-skipped, 1 holistic-opposed), 1 finding (1 check-defect), 1 draft audit.\nClosed practice families: fixture.",
+      "reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\nClosed practice families: fixture.",
     );
     expect(taskHistory([], []).reviews).toBeNull();
 
@@ -1454,7 +1464,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     }
   });
 
-  it("splits code headroom and judge eligibility on mixed tie-break comparisons alone", () => {
+  it("reports reference code headroom without exposing cross-arm judge eligibility", () => {
     const unitObjective = { quantity: "score", direction: "higher", scale: "unit" };
     const tieBreakJudge = { code: 1, judge: 1, step: 0.05, tieBreak: true };
     const setting = settingId(condition("any", "any"));
@@ -1515,7 +1525,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
         ],
       ],
     );
-    expect(allSat.latestComparison).toContain("Ref code headroom: 0/2 (judge eligible: 2/2).");
+    expect(allSat.latestComparison).toContain("Ref code headroom: 0/2.");
     expect(allSat.latestComparison).not.toContain("Ref headroom:");
 
     const postPromoCodeGap = addMixed(
@@ -1528,7 +1538,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       ],
       { reading: "step", differences: [300], promoted: true },
     );
-    expect(postPromoCodeGap.latestComparison).toContain("Ref code headroom: 0/1 (judge eligible: 0/1).");
+    expect(postPromoCodeGap.latestComparison).toContain("Ref code headroom: 0/1.");
     expect(postPromoCodeGap.latestComparison).not.toContain("Ref headroom:");
 
     const partial = addMixed(
@@ -1544,7 +1554,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
         ],
       ],
     );
-    expect(partial.latestComparison).toContain("Ref code headroom: 1/2 (judge eligible: 2/2).");
+    expect(partial.latestComparison).toContain("Ref code headroom: 1/2.");
 
     const allInvalid = addMixed(
       ["m-fail"],
@@ -1555,7 +1565,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
         ],
       ],
     );
-    expect(allInvalid.latestComparison).toContain("Judge eligible: 0/1.");
+    expect(allInvalid.latestComparison).not.toContain("Judge eligible:");
     expect(allInvalid.latestComparison).not.toContain("Ref code headroom:");
     expect(allInvalid.latestComparison).not.toContain("Ref headroom:");
 
@@ -1580,7 +1590,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
         ],
       ],
     );
-    expect(mixedBoundaries.latestComparison).toContain("Ref code headroom: 2/3 (judge eligible: 2/4).");
+    expect(mixedBoundaries.latestComparison).toContain("Ref code headroom: 2/3.");
 
     const emptyScored = addMixed([], []);
     expect(emptyScored.latestComparison).not.toContain("headroom:");

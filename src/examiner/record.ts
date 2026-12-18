@@ -1,22 +1,17 @@
 import { needsStarterCheck, starterIn, tasksByEpoch } from "../campaign/climb.ts";
 import {
-  decidedBy,
-  isReferenceSaturated,
-  needsTieBreak,
   type Paired,
   pairSwapStatus,
   remainingCodeHeadroom,
   scoresIn,
   spreadApart,
   TIE_TOLERANCE,
-  unsolved,
 } from "../kernel/compare.ts";
-import { familySizes, OPENING, proposalsOf } from "../kernel/history.ts";
+import { familySizes, proposalsOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
   type ComparisonReport,
   familyConcentration,
-  firstComparisonSaturation,
   lastReports,
   pairsReported,
   poolOf,
@@ -49,7 +44,9 @@ interface TaskSolveStats {
   readonly turns: readonly number[];
   readonly measures: readonly number[];
   readonly itemMeans: Readonly<Record<string, number>>;
-  readonly saturated: boolean;
+  readonly comparisons: number;
+  readonly passed: number;
+  readonly attempted: number;
   readonly spread: boolean;
 }
 export interface HistoryView {
@@ -91,8 +88,6 @@ const BLOCKS = {
   "earlier-reference": "Compared on earlier harnesses",
   practice: "Released for practice",
 } as const;
-const CARRIED = { validity: "on validity", code: "on code items", judge: "on judged criteria" } as const;
-const WON = { reference: "reference", other: "candidate" } as const;
 const INVENTORY = [
   [
     "pair",
@@ -148,7 +143,8 @@ const probeRowsOf = (data: JsonObject) =>
     return [{ id, text: `probe #${id === null ? "?" : String(id)}: ${o}->${c}${tag}` }];
   });
 
-function pairReview(data: JsonObject, kind: "mirror" | "cross"): Review {
+function pairReview(data: JsonObject): Review {
+  const kind = "mirror";
   const { judge, holistic } = data;
   const criteria = asRecord(data.criteria) ?? {};
   const swap = pairSwapStatus(data);
@@ -229,6 +225,7 @@ function draftReview(data: JsonObject): Review {
 }
 
 export function reviewsOf(events: readonly LogEvent[]): Review[] {
+  const reference = referenceOf(events) ?? starterIn(events);
   const reported = new Set(lastReports(events, "all").map(({ session }) => session));
   const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness]));
   const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, asString(start.comparison)]));
@@ -237,9 +234,11 @@ export function reviewsOf(events: readonly LogEvent[]): Review[] {
   for (const {
     event: { data },
   } of eventsOf(events, FINDING)) {
+    if (harnessOf.get(str(data.solve, "")) !== reference) continue;
     const cmp = comparisonOf.get(str(data.solve, ""));
     if (cmp === undefined || (cmp !== null && !reported.has(cmp))) continue;
     const from = asString(data.reusedFrom);
+    if (from !== null && harnessOf.get(from) !== reference) continue;
     if (from === null) {
       primaries.add(str(data.solve, ""));
       shown.add(data);
@@ -253,10 +252,14 @@ export function reviewsOf(events: readonly LogEvent[]): Review[] {
     if (kind === DRAFT) out.push(draftReview(data));
     else if (kind === PAIR && reported.has(str(data.comparison, ""))) {
       const [solve, old] = [asString(data.solve), asString(data.old)];
-      const h = solve === null ? undefined : harnessOf.get(solve);
-      const mirror =
-        solve !== null && old !== null && (solve === old || (h !== undefined && h === harnessOf.get(old)));
-      out.push(pairReview(data, mirror ? "mirror" : "cross"));
+      if (
+        solve !== null &&
+        old !== null &&
+        harnessOf.get(solve) === reference &&
+        harnessOf.get(old) === reference
+      ) {
+        out.push(pairReview(data));
+      }
     } else if (kind === FINDING && shown.has(data)) {
       const solve = str(data.solve, "");
       const [cmp, st, r] = [
@@ -288,18 +291,13 @@ function clausesOf(
   block: keyof typeof BLOCKS,
   { pool, budget }: Pick<RecordContext, "pool" | "budget">,
   version: string,
-  saturated: boolean,
   { turns, measures, itemMeans }: Pick<TaskSolveStats, "turns" | "measures" | "itemMeans"> = EMPTY_ANSWERED,
 ): string[] {
   const asc = (values: readonly number[]) => values.toSorted((a, b) => a - b);
-  const standing = pool.standings.get(version);
-  const won =
-    standing !== undefined &&
-    (standing.won === null
-      ? "tied"
-      : `won by ${WON[standing.won]}${standing.by === null ? "" : ` ${CARRIED[standing.by]}`}`);
   if (block !== "reference-all" && block !== "reference-partial") {
-    return keep([pool.feasible.has(version) ? "a valid answer on record" : "no valid answer on record", won]);
+    return keep([
+      pool.referenceFeasible.has(version) ? "a valid answer on record" : "no valid answer on record",
+    ]);
   }
   const [best, authorItems] = [pool.bests.get(version), pool.bestScores.get(version)];
   const rubric = formatScores(itemMeans, (id, v) =>
@@ -313,8 +311,6 @@ function clausesOf(
     measures.length > 0 && `measured ${asc(measures).map(measured).join(", ")}`,
     rubric !== "" && `rubric ${rubric}`,
     measures.length > 0 && best !== undefined && `author ${measured(best)}`,
-    saturated && "saturated",
-    won,
   ]);
 }
 
@@ -354,34 +350,24 @@ function formatOutcomeLine(
   const side = report.data.fresh === reference ? "fresh" : "old";
   const taskIds = pairs.map(({ task }) => task);
   const largest = familySizes(events, taskIds).sizes[0] ?? 0;
-  const scores = scoresIn(report.data.scored).map((s) => (side === "fresh" ? s : -s));
-  const won = (sign: number) => String(scores.filter((s) => Math.sign(s) === sign).length);
-  const b = { beyond: 0, validity: 0, code: 0, judge: 0, even: 0 };
   let [refPassed, refTotal, refEvery] = [0, 0, 0];
   for (const pair of pairs) {
-    b[unsolved(pair) ? "beyond" : (decidedBy(pair) ?? "even")] += 1;
     const ok = pair[side].filter(Boolean).length;
     refPassed += ok;
     refTotal += pair[side].length;
     if (pair[side].length > 0 && ok === pair[side].length) refEvery += 1;
   }
-  const aside = Array.isArray(report.data.aside) ? report.data.aside.length : 0;
   const own = side === "old" ? scoresIn(report.data.noise) : [];
   const maxOwn = Math.max(0, ...own.map(Math.abs));
   const ownDiff = own.filter((s) => s !== 0).length;
-  const larger = scores.filter((s) => Math.abs(s) > maxOwn).length;
   const med = median(pairs.flatMap((p) => answered.get(p.task)?.turns ?? []));
   const reads = pairs.flatMap((p) => remainingCodeHeadroom(p, side, pool.bests.get(p.task)) ?? []);
   const avg = mean(reads.map((r) => r.mean));
   const headrooms = reads.flatMap((r) => (r.headroom === null ? [] : [r.headroom]));
   const headroom = mean(headrooms);
-  const hasTieBreak = pairs.some((p) => p.judged?.weights.tieBreak === true);
-  const judgeEligible = ratio(pairs.filter(needsTieBreak).length, pairs.length);
   const headroomLine =
-    hasTieBreak &&
-    (headrooms.length > 0
-      ? `Ref code headroom: ${ratio(headrooms.filter((h) => h >= TIE_TOLERANCE).length, headrooms.length)} (judge eligible: ${judgeEligible}).`
-      : `Judge eligible: ${judgeEligible}.`);
+    headrooms.length > 0 &&
+    `Ref code headroom: ${ratio(headrooms.filter((h) => h >= TIE_TOLERANCE).length, headrooms.length)}.`;
   const itemText = formatScores(
     meanByItem(pairs.flatMap((p) => Object.entries(answered.get(p.task)?.itemMeans ?? {}))),
     (id, val) => `${id}=${measured(val)}`,
@@ -396,38 +382,31 @@ function formatOutcomeLine(
       ? ""
       : `/${String(budget)} (${pct(Math.max(0, budget - (med ?? 0)), budget)} unused)`;
   return keep([
-    `${namedReport} scored ${plural(pairs.length, "task")}: ref ${won(1)}, candidate ${won(-1)}, tied ${won(0)}.`,
+    `${namedReport} scored ${plural(pairs.length, "task")}.`,
     `Largest family: ${String(largest)}.`,
-    `Outcomes: ${String(b.beyond)} unsolved; validity ${String(b.validity)}, code ${String(b.code)}, judge ${String(b.judge)}; ${String(b.even)} tied, ${String(aside)} excluded.`,
     refTotal > 0 &&
       `Ref validity: ${ratio(refPassed, refTotal)} (${pct(refPassed, refTotal)}; ${ratio(refEvery, pairs.length)} all-pass).`,
     headroomLine,
     med !== null && `Ref median turns: ${measured(med)}${pace}.`,
     objParts.length > 0 && `${objParts.join("; ")}.`,
     report.data.reading === "check-defects" && "Stopped on check defects.",
-    own.length > 0 &&
-      `Ref A/A: ${ratio(ownDiff, own.length)} differed, max ${measured(maxOwn)}; ${ratio(larger, scores.length)} larger.`,
+    own.length > 0 && `Ref A/A: ${ratio(ownDiff, own.length)} differed, max ${measured(maxOwn)}.`,
   ]).join(" ");
 }
 
 function referenceTracesOf(given: {
   readonly events: readonly LogEvent[];
   readonly target: string | null;
-  readonly starter: string | null;
   readonly ran: ReturnType<typeof ranUnder>;
   readonly verdicts: ReturnType<typeof verdictsOf>;
 }): Map<string, JsonObject> {
-  const { events, target, starter, ran, verdicts } = given;
+  const { events, target, ran, verdicts } = given;
   const passed = (id: string) => verdicts.get(id)?.checker?.kind === "pass";
   const chosen = new Map<string, ReturnType<typeof ranUnder>[number]>();
-  for (const harness of (target === starter ? [starter] : [starter, target]).filter(isString)) {
-    const picked = new Map<string, ReturnType<typeof ranUnder>[number]>();
-    for (const solve of ran) {
-      if (solve.under.harness !== harness || solve.under.side !== "test" || solve.end === null) continue;
-      const held = picked.get(solve.under.task);
-      if (held === undefined || passed(solve.id) || !passed(held.id)) picked.set(solve.under.task, solve);
-    }
-    for (const [task, solve] of picked) chosen.set(task, solve);
+  for (const solve of ran) {
+    if (solve.under.harness !== target || solve.under.side !== "test" || solve.end === null) continue;
+    const held = chosen.get(solve.under.task);
+    if (held === undefined || passed(solve.id) || !passed(held.id)) chosen.set(solve.under.task, solve);
   }
   const bySolve = new Set([...chosen.values()].map((s) => s.id));
   const tools = new Map<string, Record<string, number>>();
@@ -491,13 +470,31 @@ function refusedLines(
 function buildContext(events: readonly LogEvent[]) {
   const [states, pool, allProposals] = [taskStates(events), poolOf(events), proposalsOf(events)];
   const proposals = new Map(allProposals.flatMap((p) => (p.taskId === null ? [] : [[p.taskId, p] as const])));
+  const [reference, starter] = [referenceOf(events), starterIn(events)];
   const pairsCache = new Map<string, Paired[]>();
   const pairsOf = (report: ComparisonReport): Paired[] => {
-    const cached = pairsCache.get(report.session) ?? pairsReported(events, report);
+    const side = report.data.fresh === reference ? "fresh" : "old";
+    const cached =
+      pairsCache.get(report.session) ??
+      pairsReported(events, report).map(({ task, old, fresh, solves, objective }) => ({
+        task,
+        old,
+        fresh,
+        ...keyIfDefined("solves", solves),
+        ...keyIfDefined(
+          "objective",
+          objective === undefined
+            ? undefined
+            : {
+                ...objective,
+                old: side === "old" ? objective.old : [],
+                fresh: side === "fresh" ? objective.fresh : [],
+              },
+        ),
+      }));
     pairsCache.set(report.session, cached);
     return cached;
   };
-  const [reference, starter] = [referenceOf(events), starterIn(events)];
   const [solves, verdicts] = [solvesIn(events), verdictsOf(events)];
   const ran = ranUnder(events, solves);
   const [allReports, reports, stands] = [
@@ -514,12 +511,14 @@ function buildContext(events: readonly LogEvent[]) {
     if (side === null) continue;
     for (const pair of pairsOf(report)) {
       const valid = (pair.solves?.[side] ?? []).filter((_, nth) => pair[side][nth] === true);
+      const prior = answered.get(pair.task);
       answered.set(pair.task, {
+        comparisons: (prior?.comparisons ?? 0) + 1,
+        passed: (prior?.passed ?? 0) + valid.length,
+        attempted: (prior?.attempted ?? 0) + pair[side].length,
         turns: valid.flatMap((s) => took.get(s) ?? []),
         measures: valid.flatMap((s) => objectiveOf(verdicts.get(s)?.checker) ?? []),
         itemMeans: meanByItem(valid.flatMap((s) => Object.entries(scoresOf(verdicts.get(s)?.checker) ?? {}))),
-        saturated:
-          pair.objective !== undefined && isReferenceSaturated(pair, pool.bests.get(pair.task) ?? null, side),
         spread: spreadApart(pair, side),
       });
     }
@@ -540,7 +539,7 @@ function buildContext(events: readonly LogEvent[]) {
   }
   const setting = events.findLast(({ kind }) => kind === "campaign.setting")?.data.modelTurns;
   const faulted = faultedOf(events, stands);
-  const referenceTraces = referenceTracesOf({ events, target: flagTarget, starter, ran, verdicts });
+  const referenceTraces = referenceTracesOf({ events, target: flagTarget, ran, verdicts });
   const budget = isNumber(setting) ? setting : undefined;
   return {
     events,
@@ -568,7 +567,7 @@ function collectTaskRows(
 ) {
   const { proposals, states, pool, answered, faulted, flagged, referenceTraces, calibrated } = ctx;
   const [lines, heldIdByVersion] = [new Map<string, string[]>(), new Map<string, string>()];
-  const [listed, saturatedHeld, heldFamilies]: [string[], string[], string[]] = [[], [], []];
+  const [listed, heldFamilies]: [string[], string[]] = [[], []];
   const metricRows: JsonObject[] = [];
   const frontier = new Set(pool.frontier);
   for (const { taskId, family } of tasks) {
@@ -583,12 +582,7 @@ function collectTaskRows(
       compared?.has(version) === false
     )
       continue;
-    const [ans, fault, flaggedReason, standing] = [
-      answered.get(version),
-      faulted.get(taskId),
-      flagged.get(version),
-      pool.standings.get(version),
-    ];
+    const [ans, fault, flaggedReason] = [answered.get(version), faulted.get(taskId), flagged.get(version)];
     const block: keyof typeof BLOCKS =
       state === "released"
         ? "practice"
@@ -597,14 +591,16 @@ function collectTaskRows(
           : (pool.outcomes.get(version) ?? "new");
     const plain = block === "practice" || block === "earlier-reference" || block === "faulted";
     const heading = BLOCKS[block];
-    const saturated = block === "reference-all" && ans?.saturated === true;
     const line = keep([
       `${taskId} (${family})`,
-      ...(plain ? [] : clausesOf(block, ctx, version, saturated, ans)),
+      ...(plain ? [] : clausesOf(block, ctx, version, ans)),
+      !plain &&
+        ans !== undefined &&
+        ans.comparisons > 1 &&
+        `reference passed ${ratio(ans.passed, ans.attempted)} attempts across ${plural(ans.comparisons, "comparison")}`,
       fault !== undefined && `check fault: ${[...fault].join(", ")}`,
       !plain && flaggedReason !== undefined && `flagged by ref: ${flaggedReason}`,
     ]).join("; ");
-    if (inFrontier && saturated) saturatedHeld.push(taskId);
     if (block !== "practice") listed.push(version);
     pushMap(lines, heading, line);
     metricRows.push({
@@ -612,19 +608,18 @@ function collectTaskRows(
       family,
       state: state ?? UNK,
       outcome: heading,
-      feasible: pool.feasible.has(version),
-      saturated,
+      feasible: pool.referenceFeasible.has(version),
       turns: ans?.turns ?? [],
       measures: ans?.measures ?? [],
       bestAuthor: pool.bests.get(version) ?? null,
       itemMeans: ans?.itemMeans ?? {},
       referenceTrace: referenceTraces.get(version) ?? null,
       ...(fault === undefined ? {} : { faults: [...fault] }),
-      ...(standing === undefined ? {} : { standing: { won: standing.won, by: standing.by } }),
+      ...keyIfDefined("comparisons", ans?.comparisons),
       ...keyIfDefined("flaggedReason", flaggedReason),
     });
   }
-  return { lines, listed, metricRows, saturatedHeld, heldIdByVersion, heldFamilies };
+  return { lines, listed, metricRows, heldIdByVersion, heldFamilies };
 }
 
 function supplyHealthLines(
@@ -632,28 +627,13 @@ function supplyHealthLines(
   collected: ReturnType<typeof collectTaskRows>,
   releasedFamilies: readonly string[],
 ): string[] {
-  const { events, reports, reference, pool, pairsOf } = ctx;
-  const { saturatedHeld, heldIdByVersion, heldFamilies } = collected;
-  const refReports = reference === null ? reports : reports.filter(({ data }) => data.old === reference);
-  const sat = firstComparisonSaturation(
-    events,
-    refReports.map((r) => ({ pairs: pairsOf(r) })),
-    pool.bests,
-  );
-  const byWriter = [...sat.byWriter]
-    .filter(([writer]) => writer !== OPENING)
-    .map(
-      ([w, { saturated, total, meanHeadroom, headroomCount }]) =>
-        `${w} ${ratio(saturated, total)}${meanHeadroom === null ? "" : ` (headroom ${measured(meanHeadroom)}, ${ratio(headroomCount, total)})`}`,
-    );
+  const { pool } = ctx;
+  const { heldIdByVersion, heldFamilies } = collected;
   const highVariance = [...heldIdByVersion].flatMap(([v, id]) =>
     pool.outcomes.get(v) === "reference-all" && ctx.answered.get(v)?.spread === true ? [id] : [],
   );
   const conc = familyConcentration(heldFamilies);
   return keep([
-    byWriter.length > 0 && `First-compare saturation: ${byWriter.join(", ")}.`,
-    saturatedHeld.length > 0 &&
-      `Saturated held (${String(saturatedHeld.length)}): ${saturatedHeld.join(", ")}.`,
     highVariance.length > 0 &&
       `High-variance held (${String(highVariance.length)}): ${highVariance.join(", ")}.`,
     conc.concentrated &&

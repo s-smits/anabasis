@@ -19,8 +19,7 @@ The Examiner's view is assembled in `src/examiner/record.ts` (`buildContext`, `f
 
 - the contract, the operator's brief, the per-solve budget, and public examples;
 - the reference harness's per-task outcomes from the last scored comparison (`poolOf`), the turn
-  counts and objective measures of its valid answers (`buildContext`), and which harness won
-  each task together with the deciding factor (`decidedBy`);
+  counts and objective measures of its valid answers, and how often the same reference passed on repeat appearances (`buildContext`). Cross-arm results stay in the log for investigation.
 - the last comparison in which the reference stood, including how often its own two rollouts
   disagreed in that A/A control (`formatOutcomeLine`), and the identifiers of checks faulted by a
   `check-defect` ruling (`faultedOf`);

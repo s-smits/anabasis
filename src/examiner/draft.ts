@@ -267,7 +267,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - You choose how to rank valid answers. Preserve the work the recipient needs, including any quantity they must optimise. Treat a grading formula in the brief as a proposal. A required calculation need not decide which answer is better.
 - Validity comes first. Use binary checks for indispensable, verifiable requirements. Rank degrees of correctness separately. Ignore pairwise gaps below ${FLOOR} of the larger magnitude for a scalar or ${FLOOR} on [0, 1] for weighted \`code\` items. The host combines these pairwise differences before deciding the task.
 - ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
-- Test the ranking mentally. Thorough, sound work and an equally sound unconventional answer should earn comparable credit. Both should clearly beat polished work with a consequential methodological error.
+- Test the ranking mentally. Thorough, sound work and an equally sound unconventional answer should earn comparable credit. Which plausible mistake would change the recipient’s decision? Make sure a polished answer with that mistake loses.
 - ${ORACLE_GROUNDING} Map averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or wide flat-top deadbands that clamp distinct approximations to \`1.0\`). Never solve a task with a stronger model.`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program

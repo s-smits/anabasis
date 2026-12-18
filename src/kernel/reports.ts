@@ -4,8 +4,6 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { countBy, mean } from "../meta/tally.ts";
 import {
-  decidedBy,
-  differenceOf,
   isReferenceSaturated,
   judgeIn,
   minUnanimousTasks,
@@ -14,7 +12,7 @@ import {
   remainingCodeHeadroom,
   splitMirroredAA,
 } from "./compare.ts";
-import type { DecidingFactor, Paired } from "./compare.ts";
+import type { Paired } from "./compare.ts";
 import { settingId } from "./condition.ts";
 import { failWrongPasses, familiesOf, OPENING, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
@@ -36,19 +34,6 @@ export type Outcome =
   | "earlier-reference"
   | "awaiting-review";
 
-export interface TaskOutcome {
-  readonly won: "reference" | "other" | null;
-  readonly by: DecidingFactor | null;
-}
-
-type TaskReading =
-  | { readonly validity: null }
-  | {
-      readonly validity: "all" | "partial" | "none";
-      readonly won: "reference" | "other" | null;
-      readonly by: DecidingFactor | null;
-    };
-
 interface TaskRecord {
   readonly version: string;
   readonly held: boolean;
@@ -56,7 +41,7 @@ interface TaskRecord {
   referenceValidAnswer: boolean;
   best: number | null;
   bestScores: Readonly<Record<string, number>> | null;
-  last: TaskReading | "aside" | null;
+  last: Outcome | null;
 }
 
 export interface Cap {
@@ -339,7 +324,7 @@ function addReportReading(
   const refHarness = side === null ? undefined : data[side];
   for (const task of Array.isArray(data.aside) ? data.aside.filter(isString) : []) {
     const record = recordOf(task);
-    record.last = "aside";
+    record.last = "awaiting-review";
     const own = isString(refHarness) ? (rejectedIn.get(solveKey(session, task, refHarness)) ?? []) : [];
     if (own.some((solve) => rulings.get(solve) !== "solver-fail")) {
       awaiting.delete(task);
@@ -348,17 +333,7 @@ function addReportReading(
   }
   for (const pair of pairsReported(events, report)) {
     const record = recordOf(pair.task);
-    const reading: TaskReading = (() => {
-      if (side === null) return { validity: null };
-      const score = differenceOf(pair);
-      const sign = Math.sign(side === "fresh" ? score : -score);
-      return {
-        validity: validityConsistency(pair[side]),
-        won: sign === 0 ? null : sign === -1 ? "other" : "reference",
-        by: decidedBy(pair),
-      };
-    })();
-    record.last = reading;
+    record.last = side === null ? "earlier-reference" : `reference-${validityConsistency(pair[side])}`;
     awaiting.delete(pair.task);
   }
 }
@@ -400,20 +375,10 @@ export function poolOf(events: readonly LogEvent[]) {
         bestScores === null ? [] : [[version, bestScores] as const],
       ),
     ),
-    outcomes: new Map(records.flatMap(outcomeOf)),
-    standings: new Map(records.flatMap(taskOutcomeOf)),
+    outcomes: new Map(
+      records.flatMap(({ version, last }) => (last === null ? [] : [[version, last] as const])),
+    ),
   };
-}
-
-function outcomeOf({ version, last }: TaskRecord): [string, Outcome][] {
-  if (last === null) return [];
-  if (last === "aside") return [[version, "awaiting-review"]];
-  return [[version, last.validity === null ? "earlier-reference" : `reference-${last.validity}`]];
-}
-
-function taskOutcomeOf({ version, last }: TaskRecord): [string, TaskOutcome][] {
-  if (last === null || last === "aside" || last.validity === null) return [];
-  return [[version, { won: last.won, by: last.by }]];
 }
 
 export function activePromotionAt(events: readonly LogEvent[]): number | null {

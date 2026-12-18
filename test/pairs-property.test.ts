@@ -549,9 +549,9 @@ describe("report folds over ladder reports, checkpoints, references and release 
       folded.bests.get("m"),
       folded.bestScores.get("m"),
       folded.awaitingReview,
-      poolOf(failedLog).standings.get("f1")?.won,
-      poolOf(singleFamLog).standings.has("sf3"),
-    ]).toEqual([false, 10, { a: 0.5 }, [], "other", false]);
+      poolOf(failedLog).outcomes.get("f1"),
+      poolOf(singleFamLog).outcomes.get("sf3"),
+    ]).toEqual([false, 10, { a: 0.5 }, [], "reference-none", "awaiting-review"]);
 
     for (const [rule, best, expected] of [
       [{ direction: "higher", scale: "unit" }, 0.5, 0.5],

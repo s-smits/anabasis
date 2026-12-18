@@ -753,11 +753,19 @@ describe("the decision table, searched", () => {
   }
 
   it("keeps prior-epoch tasks out of the frontier and releaseOrder's failed half, and caps small batches at half", () => {
-    const solve = (id: string, condition: string, comparison: string, outcome: "pass" | "fail") => [
+    const solve = (
+      id: string,
+      condition: string,
+      comparison: string,
+      outcome: "pass" | "fail" | "rejected",
+    ) => [
       event("solve.started", { solve: id, condition, comparison }),
       event("solve.finished", {
         solve: id,
-        ending: outcome === "pass" ? { outcome: "pass" } : { outcome: "fail", kind: "no-answer" },
+        ending:
+          outcome === "pass"
+            ? { outcome: "pass" }
+            : { outcome: "fail", kind: outcome === "fail" ? "no-answer" : "rejected" },
       }),
     ];
 
@@ -780,7 +788,14 @@ describe("the decision table, searched", () => {
         cOld.recorded,
         cFresh.recorded,
         ...solve(`g2-o-${String(index)}`, cOld.id, "g-2", index < 2 ? "pass" : "fail"),
-        ...solve(`g2-n-${String(index)}`, cOld.id, "g-2", index === 1 ? "pass" : "fail"),
+        ...(index === 3
+          ? []
+          : solve(
+              `g2-n-${String(index)}`,
+              cOld.id,
+              "g-2",
+              index === 1 ? "pass" : index === 2 ? "rejected" : "fail",
+            )),
         ...solve(`g2-f-${String(index)}`, cFresh.id, "g-2", "fail"),
       ];
     });
@@ -836,7 +851,7 @@ describe("the decision table, searched", () => {
       { length: 16 },
       (_, n) => releaseOrder(crossEpoch, pool.frontier, 2, `seed-${String(n)}`)[0]?.[0],
     );
-    expect(new Set(firsts)).toEqual(new Set(["cur-1", "cur-3", "cur-4"]));
+    expect(new Set(firsts)).toEqual(new Set(["cur-2", "cur-3", "cur-4"]));
 
     const report = (session: string, versions: string[]) =>
       event(REPORTED_EVENT, {

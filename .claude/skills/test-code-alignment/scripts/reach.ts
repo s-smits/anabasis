@@ -13,7 +13,6 @@ import {
   statSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { addedLines, gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { dirname, join, relative, resolve } from "#src/meta/path.ts";
@@ -22,12 +21,20 @@ import { pooled } from "#src/meta/pool.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import { byFrequency } from "#src/meta/tally.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { treeFindings } from "#tools/oxlint/tree-findings.ts";
 import { isTestPath } from "#tools/oxlint/tree-ast.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { orphanBlocks } from "./reverse.ts";
-import { cleanLocalTestEnv, functionsOf, indexSuites, parseLcov, productionSpawners } from "./shared.ts";
+import {
+  changedLines,
+  cleanLocalTestEnv,
+  functionsOf,
+  indexSuites,
+  parseLcov,
+  productionSpawners,
+} from "./shared.ts";
 import type { FileCoverage, NamedFunction } from "./shared.ts";
 
 type ReachBucket = "entered" | "answered" | "unentered" | "spawn-only" | "inline-arrow";
@@ -66,8 +73,6 @@ const FALLBACK_CONFIG: ReachConfig = {
 };
 
 const fnKey = (path: string, name: string) => `${path}\0${name}`;
-const pctOf = (entered: number, checkable: number) =>
-  checkable === 0 ? "100.0" : ((entered / checkable) * 100).toFixed(1);
 const compartmentOf = (file: string) =>
   dirname(file)
     .split("/")
@@ -266,14 +271,20 @@ function classifyFunctions(
     if (fileCov === undefined || !fileCov.anyHit) {
       bucket = spawnReachable.has(fn.file) ? "spawn-only" : "unentered";
     } else {
-      const bodyHits = [...fileCov.lines.entries()].filter(([l]) => l >= fn.firstBodyLine && l <= fn.endLine);
-      bucket = bodyHits.some(([, h]) => h > 0)
+      let observed = false;
+      let hit = false;
+      for (let line = fn.firstBodyLine; line <= fn.endLine && !hit; line += 1) {
+        const hits = fileCov.lines.get(line);
+        observed ||= hits !== undefined;
+        hit = (hits ?? 0) > 0;
+      }
+      bucket = hit
         ? "entered"
         : fn.ambiguousSigLine
           ? fileCov.allHit
             ? "entered"
             : "inline-arrow"
-          : bodyHits.length === 0 && fileCov.allHit
+          : !observed && fileCov.allHit
             ? "entered"
             : "unentered";
     }
@@ -298,7 +309,9 @@ function countBuckets(results: readonly FunctionReach[]): Record<ReachBucket, nu
 
 const fmtCounts = (c: Record<ReachBucket, number>) => {
   const ch = c.entered + c.unentered;
-  return `${String(c.entered)}/${String(ch)} (${pctOf(c.entered, ch)}%)`;
+  return ch === 0
+    ? "0/0 (unmeasured)"
+    : `${String(c.entered)}/${String(ch)} (${((c.entered / ch) * 100).toFixed(1)}%)`;
 };
 const fmtDetail = (c: Record<ReachBucket, number>) =>
   `(answered=${String(c.answered)}, unentered=${String(c.unentered)}, spawn-only=${String(c["spawn-only"])}, inline-arrow=${String(c["inline-arrow"])})`;
@@ -313,7 +326,13 @@ function summarize(
   const counts = countBuckets(results);
   const unentered = results.filter(({ bucket }) => bucket === "unentered");
   const inlineArrows = results.filter(({ bucket }) => bucket === "inline-arrow");
-  const compartments = [...new Set(files.map(compartmentOf))].toSorted(compareCodeUnits);
+  const byArea = (area: (file: string) => string) => {
+    const grouped = Map.groupBy(results, ({ fn }) => area(fn.file));
+    return [...new Set(files.map(area))]
+      .map((name) => [name, countBuckets(grouped.get(name) ?? [])] as const)
+      .toSorted(([a, x], [b, y]) => y.unentered - x.unentered || compareCodeUnits(a, b));
+  };
+  const compartments = byArea(compartmentOf);
   const exit = Number(unentered.length + audit.stale.length + audit.redundant.length > 0);
   if (opts.json) {
     const fnRef = ({ fn }: FunctionReach) => ({ file: fn.file, line: fn.declLine, name: fn.name });
@@ -321,12 +340,7 @@ function summarize(
     console.log(
       capturedJsonStringify({
         totals: { functions: results.length, ...counts },
-        compartments: Object.fromEntries(
-          compartments.map((a) => [
-            a,
-            countBuckets(results.filter(({ fn }) => compartmentOf(fn.file) === a)),
-          ]),
-        ),
+        compartments: Object.fromEntries(compartments),
         unentered: unentered.map(fnRef),
         inlineArrows: inlineArrows.map(fnRef),
         stale: audit.stale.map(rowRef),
@@ -346,28 +360,17 @@ function summarize(
     `reach: ${fmtCounts(counts)} checkable functions entered across ${String(files.length)} files ${fmtDetail(counts)}`,
   );
   const areaOf = (f: string) => f.split("/", f.startsWith("packages/") ? 2 : 1).join("/");
-  const roots = [...new Set(files.map(areaOf))];
-  if (roots.length > 1 && files.every((f) => f.includes("/"))) {
-    for (const area of roots) {
-      const c = countBuckets(results.filter(({ fn }) => areaOf(fn.file) === area));
-      console.log(`  ${area}: ${fmtCounts(c)} ${fmtDetail(c)}`);
-    }
-  }
-  if (compartments.length > 1) {
-    const pad = Math.max(...compartments.map((c) => c.length));
-    console.log("\nby compartment:");
-    for (const area of compartments) {
-      const c = countBuckets(results.filter(({ fn }) => compartmentOf(fn.file) === area));
-      const ch = c.entered + c.unentered;
-      console.log(
-        `  ${area.padEnd(pad)}  ${`${String(c.entered)}/${String(ch)}`.padStart(9)} (${`${pctOf(c.entered, ch)}%`.padStart(6)})  ans=${String(c.answered).padStart(2)}  un=${String(c.unentered).padStart(3)}  spawn=${String(c["spawn-only"]).padStart(3)}  arrow=${String(c["inline-arrow"]).padStart(2)}`,
-      );
-    }
+  const roots = byArea(areaOf);
+  for (const [title, groups] of [
+    ["", roots],
+    ["by compartment:", compartments],
+  ] as const) {
+    if (groups.length < 2 || (title === "" && files.some((f) => !f.includes("/")))) continue;
+    if (title !== "") console.log(`\n${title}`);
+    for (const [area, c] of groups) console.log(`  ${area}: ${fmtCounts(c)} ${fmtDetail(c)}`);
   }
   if (unentered.length > 0) {
-    const clusters = [...Map.groupBy(unentered, ({ fn }) => fn.file)].toSorted(
-      ([fa, a], [fb, b]) => b.length - a.length || compareCodeUnits(fa, fb),
-    );
+    const clusters = byFrequency(unentered, ({ fn }) => fn.file);
     console.log(
       `\nunentered clusters (${String(unentered.length)} across ${String(clusters.length)} files):`,
     );
@@ -441,6 +444,18 @@ function suiteGraph(
   return { reach, prodSpawners, spawnedEntries, suiteMap };
 }
 
+const discoverSuites = (root: string, dirs: readonly string[]) =>
+  [...new Set(dirs.flatMap((dir) => walkFiles(root, dir, TEST_FILE_RE)))].toSorted(compareCodeUnits);
+
+export function suiteSelector(root: string) {
+  const tree = realpathSync(root);
+  const index = indexSuites(tree, discoverSuites(tree, readConfig(tree, null).suites));
+  return (file: string) =>
+    Object.fromEntries(
+      index.orderedFor(file).map((path) => [path.replaceAll(/^test\/|\.test\.ts$/gu, ""), [path]]),
+    );
+}
+
 function planReach(
   root: string,
   paths: readonly string[],
@@ -449,16 +464,11 @@ function planReach(
   config: ReachConfig,
 ) {
   const { files: allTargets, prefixes, excluded } = targetFiles(root, paths, config);
-  const diffLines = base === null ? null : addedLines(root, base);
-  const untracked = new Set(
-    base === null
-      ? []
-      : (gitMaybe(root, "ls-files", "--others", "--exclude-standard") ?? "").split("\n").filter(Boolean),
-  );
-  const files = allTargets.filter((f) => diffLines === null || diffLines.has(f) || untracked.has(f));
+  const selectedLines = base === null ? null : changedLines(root, base);
+  const files = allTargets.filter((file) => selectedLines === null || selectedLines.has(file));
   const parsedByFile = new Map(files.map((f) => [f, functionsOf(root, f)] as const));
   const allFunctions = files.flatMap((f) => {
-    const [changed, parsed] = [diffLines?.get(f), parsedByFile.get(f) ?? []];
+    const [changed, parsed] = [selectedLines?.get(f), parsedByFile.get(f) ?? []];
     return changed === undefined
       ? parsed
       : parsed.filter((fn) => [...changed].some((ln) => ln >= fn.declLine && ln <= fn.endLine));
@@ -471,9 +481,7 @@ function planReach(
           if (!statSync(join(root, rel)).isFile()) throw new Error(`--suites target is not a file: ${s}`);
           return rel;
         })
-      : [...new Set(suiteDirs.flatMap((dir) => walkFiles(root, dir, TEST_FILE_RE)))].toSorted(
-          compareCodeUnits,
-        );
+      : discoverSuites(root, suiteDirs);
   const repoFiles =
     paths.length === 0 ? allTargets : [...new Set([...targetFiles(root, [], config).files, ...files])];
   const { prodSpawners, spawnedEntries, suiteMap } = suiteGraph(root, activeSuites, repoFiles, files);
@@ -510,12 +518,6 @@ async function runReach(args: CommandArgs): Promise<number> {
   }
   const root = realpathSync(resolvedTree);
   const base = args.value("diff");
-  if (
-    base !== null &&
-    (base.startsWith("-") || gitMaybe(root, "rev-parse", "--verify", `${base}^{commit}`) === null)
-  ) {
-    return args.die(`invalid --diff base: ${base}`);
-  }
   const timeout = args.int("timeout") ?? 300;
   if (timeout <= 0) return args.die(`--timeout must be positive: ${String(timeout)}`);
   const [lcovPaths, askedSuites, saveTo, configPath] = [
@@ -636,11 +638,9 @@ async function reverseReach(root: string, config: ReachConfig, timeout: number |
   for (const dir of config.suites) {
     if (!existsSync(join(root, dir))) throw new Error(`configured suite path does not exist: ${dir}`);
   }
-  const discover = (dirs: readonly string[]) =>
-    [...new Set(dirs.flatMap((dir) => walkFiles(root, dir, TEST_FILE_RE)))].toSorted(compareCodeUnits);
-  const configured = discover(config.suites);
+  const configured = discoverSuites(root, config.suites);
   if (configured.length === 0) throw new Error("no test suites found in configured suite paths");
-  const suites = discover([...config.suites, "test", "packages/ui/test"]);
+  const suites = discoverSuites(root, [...config.suites, "test", "packages/ui/test"]);
   const targets = new Set(targetFiles(root, [], config).files);
   const dead = new Set(
     treeFindings(root)

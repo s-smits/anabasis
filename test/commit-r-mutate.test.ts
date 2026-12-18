@@ -125,7 +125,7 @@ describe("the mutation oracle", () => {
 
     const reportIn = (...argv: string[]) =>
       Bun.spawnSync([capturedExecPath, SCRIPT, ...argv], { ...localPipe(), cwd: tree });
-    const solo = reportIn("report", out);
+    const solo = reportIn("report", out, out);
     expect(solo.exitCode).toBe(1);
     expect(solo.stdout.toString().trim()).toBe(
       `file  killed  answered  survived  unread\na.ts  ${String(onLine(3).length)}  0  ${String(onLine(5).length)}  0`,
@@ -160,6 +160,18 @@ describe("the mutation oracle", () => {
       (survivors) => reportIn("report", out, "--before", passOf(survivors)).exitCode,
     );
     expect(capped).toEqual([1, 0]);
+    const retry = join(root, "retry.jsonl");
+    const first = onLine(5)[0];
+    if (first === undefined) throw new Error("expected a survivor");
+    const unread = { ...first, killed: { t: null } };
+    writeFileSync(retry, JSON.stringify(unread));
+    const skipped = reportIn("report", out, retry, "--survivors");
+    expect(skipped.exitCode).toBe(1);
+    expect(skipped.stdout.toString().trim()).toBe(first.id);
+    expect(reportIn("report", retry, out).exitCode).toBe(0);
+    const short = passOf(10 * answeredCount - 1);
+    writeFileSync(short, readFileSync(short, "utf8") + JSON.stringify(unread));
+    expect(reportIn("report", out, "--before", short).exitCode).toBe(1);
     const stale = join(root, "stale.jsonl");
     const gone = { id: "a.ts:9999:> -> >=", file: "a.ts", line: 5, label: "> -> >=", killed: { t: false } };
     const goneKilled = { ...gone, id: "a.ts:9998:> -> >=", killed: { t: true } };
@@ -182,12 +194,61 @@ describe("the mutation oracle", () => {
     ]);
     rmSync(join(tree, ".claude"), { recursive: true });
 
+    writeFileSync(retry, JSON.stringify({ ...first, killed: { old: null, kept: true } }));
+    expect(reportIn("report", retry, "--old", "old").exitCode).toBe(0);
     const compared = runScript("report", out, "--old", "t");
     expect(compared.exitCode).toBe(1);
     expect(compared.stdout.toString().trim()).toBe(
       `file  ON  O-  -N  --  unread\na.ts  0  ${String(onLine(3).length)}  0  ${String(onLine(5).length)}  0`,
     );
   }, 60_000);
+
+  it("assigns same-line mutants to their local arrows and reports the unentered one through reach", () => {
+    const tree = join(root, "nested");
+    mkdirSync(tree);
+    const file = "nested.ts";
+    writeFileSync(
+      join(tree, file),
+      [
+        "export function parent(n: number) {",
+        "  const left = () => n > 0, right = () => n < 0;",
+        "  const missed = () => {",
+        "    return n === 0;",
+        "  };",
+        "  return left() || right();",
+        "}",
+        "function independent() {",
+        "  return [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15];",
+        "}",
+      ].join("\n"),
+    );
+    const lcov = join(root, "nested.lcov");
+    writeFileSync(lcov, "SF:nested.ts\nFNF:5\nFNH:4\nDA:2,1\nDA:4,0\nDA:6,1\nDA:9,1\nend_of_record\n");
+    const coverage = runReach(tree, file, "--lcov", lcov, "--json");
+    expect(capturedJsonParse(coverage.stdout.toString())).toMatchObject({
+      totals: { functions: 5, entered: 2, unentered: 1, "inline-arrow": 2 },
+      unentered: [{ file, line: 3, name: "parent.missed" }],
+    });
+    const out = join(root, "nested.jsonl");
+    const ids = runScript("list", tree, file, "--ids").stdout.toString().trim().split("\n");
+    writeFileSync(
+      out,
+      ids
+        .slice(0, 4)
+        .map((id) => JSON.stringify({ id, file, label: id.split(":")[2], line: 2, killed: { t: false } }))
+        .join("\n"),
+    );
+    const grouped = Bun.spawnSync([capturedExecPath, SCRIPT, "report", out, "--clusters"], {
+      ...localPipe(),
+      cwd: tree,
+    });
+    expect(grouped.exitCode).toBe(1);
+    expect(grouped.stdout.toString()).not.toContain("commit-r");
+    expect(grouped.stdout.toString().match(/parent\.\w+:2 {2}2/gu)).toEqual([
+      "parent.left:2  2",
+      "parent.right:2  2",
+    ]);
+  });
 
   it("tries first, under --stop-at-kill, the suite that has killed on the file, leaving one that never has unread", () => {
     const tree = join(root, "order-tree");
@@ -835,6 +896,11 @@ describe("the nightly pass", () => {
     const diffStem = (owner: string) => join(state, head2, `${owner}.diff-${head.slice(0, 9)}`);
     expect(runNightly(tree, state).exitCode).toBe(3);
     const solveRows = rowsOf(`${diffStem("src_kernel_solve")}.jsonl`);
+    const listed = runScript("list", tree, "src/kernel/solve.ts", "--diff", head, "--ids");
+    expect(listed.exitCode).toBe(0);
+    expect(new Set(listed.stdout.toString().trim().split("\n"))).toEqual(
+      new Set(solveRows.map((row) => row.id)),
+    );
     expect(
       new Set(solveRows.map(({ line, killed }) => `${String(line)} ${String(killed["literal-mention"])}`)),
     ).toStrictEqual(new Set(["3 false"]));
@@ -864,6 +930,29 @@ describe("the nightly pass", () => {
       "src/sandbox/extra.ts",
     ]);
     expect(doneOf(state)).toMatchObject({ commit: head2, full: head });
+    const combined = join(root, "auto.jsonl");
+    const auto = (files: string[]) =>
+      runScript(
+        "run",
+        tree,
+        ...files,
+        "--diff",
+        head,
+        "--suites",
+        "auto",
+        "--out",
+        combined,
+        "--local",
+        "1",
+        "--stop-at-kill",
+      );
+    const owners = ["src/kernel/solve.ts", "src/sandbox/extra.ts"];
+    expect(auto(owners).exitCode).toBe(0);
+    const expected = [...solveRows, ...rowsOf(`${diffStem("src_sandbox_extra")}.jsonl`)];
+    expect(new Set(rowsOf(combined).map((row) => row.id))).toEqual(new Set(expected.map((row) => row.id)));
+    expect(auto(owners.slice(0, 1)).stdout.toString()).toContain(
+      `0 mutants run, ${String(solveRows.length)} held`,
+    );
 
     put("src/kernel/untested.ts", "export const orphan = (x: number) => x > 0;\n");
     const head3 = commit("untested only");
@@ -1220,6 +1309,7 @@ describe("deterministic function reachability (reach.ts)", () => {
     const scopedChild = runReach(treeLink, "src/child-worker.ts", "--lcov", lcovA);
     expect(scopedChild.exitCode).toBe(0);
     expect(scopedChild.stdout.toString()).toContain("spawn-only=1");
+    expect(scopedChild.stdout.toString()).toContain("0/0 (unmeasured)");
 
     const merged = runReach(
       treeLink,
@@ -1327,6 +1417,12 @@ describe("deterministic function reachability (reach.ts)", () => {
     ]);
     expect(diffRun.stderr.toString()).toContain("stale answered-reach: src/shapes.ts\tvanishedFn");
 
+    put(
+      "src/shapes.ts",
+      readFileSync(join(tree, "src/shapes.ts"), "utf8").split("export function freshUncalled")[0] ?? "",
+    );
+    const deletion = runReach(treeLink, "--diff", "HEAD", "--lcov", lcovA, "--unentered");
+    expect(deletion.stderr.toString()).toContain("stale answered-reach: src/shapes.ts\tvanishedFn");
     expect(runReach(join(treeLink, "src/shapes.ts")).exitCode).toBe(2);
     expect(runReach(treeLink, "src/nonexistent.ts").exitCode).toBe(2);
     expect(runReach(treeLink, "--suites", "test").exitCode).toBe(2);

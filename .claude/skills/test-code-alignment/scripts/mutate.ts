@@ -32,20 +32,20 @@ import {
   runOrderedSuites,
   saveBaselineStore,
 } from "./local-runner.ts";
+import { suiteSelector } from "./reach.ts";
+import { report } from "./mutation-report.ts";
 import {
-  answeredBy,
+  changedLines,
   collectMutantTasks,
   indexActiveSuites,
-  LEDGER,
   linesOf,
-  mutantsOf,
+  mutantIds,
   normRel,
   orderSuitesForMutant,
   parseLcov,
   type Result,
   resultsOf,
   spawnerGatesFor,
-  survivorClusters,
   verdictOf,
 } from "./shared.ts";
 
@@ -82,7 +82,6 @@ interface LocalContext {
   readonly inflight: Map<string, Promise<void>>;
 }
 
-const ANSWERED_SHARE = 0.1;
 const [SEED_SUITES, WAVE_SUITES] = [2, 6];
 
 function safeNorm(root: string, file: string, realRoot: string): string {
@@ -271,7 +270,7 @@ function createLocalContext(
   settings: Settings,
 ): LocalContext {
   const allSuites = new Map<string, readonly string[]>();
-  for (const { job } of allTasks) {
+  for (const job of new Set(allTasks.map((task) => task.job))) {
     for (const [name, paths] of Object.entries(job.suites)) {
       const existing = allSuites.get(name);
       if (existing !== undefined && existing.join("\0") !== paths.join("\0")) {
@@ -510,22 +509,21 @@ async function runLocalBatch(req: {
 
 export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
   const realRoot = realpathSync(root);
-  const done = new Map<string, Set<string>>();
-  for (const { out, suites } of jobs) {
-    if (out !== "" && !done.has(out)) {
-      const suiteNames = Object.keys(suites);
-      done.set(
-        out,
-        new Set(
-          resultsOf(out)
-            .filter((r) => verdictOf(r) !== "unread" && isCompleteResult(r, suiteNames, settings.stopAtKill))
-            .map(({ id }) => id),
-        ),
-      );
-    }
+  const prior = new Map<string, Map<string, Result>>();
+  for (const { out } of jobs) {
+    if (out !== "" && !prior.has(out)) prior.set(out, new Map(resultsOf(out).map((row) => [row.id, row])));
   }
-  const held = [...done.values()].reduce((sum, ids) => sum + ids.size, 0);
-  const tasks = collectMutantTasks(root, jobs, done);
+  const selected = collectMutantTasks(root, jobs);
+  const tasks = selected.filter(({ job, mutant }) => {
+    const row = prior.get(job.out)?.get(mutant.id);
+    return (
+      row === undefined ||
+      verdictOf(row) === "unread" ||
+      (!settings.stopAtKill && Object.values(row.killed).includes(null)) ||
+      !isCompleteResult(row, Object.keys(job.suites), settings.stopAtKill)
+    );
+  });
+  const held = selected.length - tasks.length;
   if (tasks.length === 0) {
     if (settings.stream === true) console.log("@DONE 0 0");
     return { read: 0, held, unrun: 0 };
@@ -603,101 +601,33 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   }
 }
 
-function report(args: CommandArgs, results: readonly string[]): number {
-  for (const file of results) {
-    if (!existsSync(file)) return args.die(`results file does not exist: ${file}`);
-  }
-  const before = args.value("before");
-  if (before !== null && !existsSync(before)) return args.die(`--before file does not exist: ${before}`);
-  const [old, rows, sources, ids] = [
-    args.value("old"),
-    results.flatMap(resultsOf),
-    new Map<string, string[]>(),
-    new Map<string, Set<string>>(),
-  ];
-  const sourceOf = (f: string) => {
-    if (!sources.has(f)) sources.set(f, existsSync(f) ? readFileSync(f, "utf8").split("\n") : []);
-    return sources.get(f) ?? [];
-  };
-  const ledger = linesOf(LEDGER);
-  const answered = answeredBy(ledger.join("\n"), (f, l) => sourceOf(f)[l - 1] ?? "");
-  const current = ({ file, id }: Result) => {
-    if (!ids.has(file)) ids.set(file, new Set(existsSync(file) ? mutantsOf(".", file).map((m) => m.id) : []));
-    return ids.get(file)?.has(id) === true;
-  };
-  const classify =
-    old === null
-      ? (r: Result) =>
-          verdictOf(r) === "killed"
-            ? "killed"
-            : current(r)
-              ? answered(r)
-                ? "answered"
-                : verdictOf(r)
-              : "unread"
-      : ({ killed }: Result) => {
-          const others = new Set(Object.entries(killed).flatMap(([n, k]) => (n === old ? [] : [k])));
-          const kept = others.has(true);
-          return !kept && (killed[old] === null || killed[old] === undefined || others.has(null))
-            ? "unread"
-            : `${killed[old] === true ? "O" : "-"}${kept ? "N" : "-"}`;
-        };
-  const unanswered = rows.filter((r) => [old === null ? "survived" : "O-", "unread"].includes(classify(r)));
-  const stale = ledger
-    .slice(1)
-    .filter((r) => !sourceOf(r.split("\t")[0] ?? "").some((l) => l.trim() === (r.split("\t")[2] ?? "")));
-  for (const r of stale) {
-    console.error(`ledger row matches no line of its file: ${r.split("\t").slice(0, 3).join("  ")}`);
-  }
-  const found = before === null ? 0 : resultsOf(before).filter((r) => verdictOf(r) !== "killed").length;
-  const answers = rows.filter((r) => classify(r) === "answered").length;
-  const overAnswered = before !== null && answers > found * ANSWERED_SHARE;
-  if (overAnswered) {
-    console.error(
-      `${String(answers)} survivors answered of the ${String(found)} the pass found; fix all but ${String(Math.floor(found * ANSWERED_SHARE))}`,
-    );
-  }
-  const open = Number(unanswered.length + stale.length > 0 || overAnswered);
-  if (args.flag("survivors")) {
-    for (const r of unanswered) console.log(r.id);
-    return open;
-  }
-  if (args.flag("clusters")) {
-    const totals = new Map([...Map.groupBy(rows, (r) => r.file)].map(([f, g]) => [f, g.length] as const));
-    console.log("file  function  survived  route");
-    for (const c of survivorClusters(
-      ".",
-      unanswered.filter((r) => classify(r) !== "unread"),
-      totals,
-    )) {
-      console.log(
-        `${c.file}  ${c.fn}:${String(c.declLine)}  ${String(c.survived)}  ${c.commitR ? "commit-r" : "review E2E path"}`,
-      );
-    }
-    return open;
-  }
-  const cols =
-    old === null ? ["killed", "answered", "survived", "unread"] : ["ON", "O-", "-N", "--", "unread"];
-  console.log(["file", ...cols].join("  "));
-  for (const [f, g] of Map.groupBy(rows, (r) => r.file)) {
-    console.log([f, ...cols.map((k) => String(g.filter((r) => classify(r) === k).length))].join("  "));
-  }
-  return open;
-}
-
 const USAGE = [
-  "usage: mutate.ts list <worktree> <file>...",
-  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <json> [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
+  "usage: mutate.ts list <worktree> <file>... [--ids] [--diff <base>]",
+  "       mutate.ts run <worktree> <file>... --out <jsonl> --suites <json|auto> [--diff <base>] [--fleet] [--exclude <host>]... [--jobs N] [--local N] [--only <ids>] [--stop-at-kill] [--timeout s] [--until <time>] [--clones <prefix>]",
   "       mutate.ts report <jsonl>... [--old <suite>] [--before <jsonl>] [--survivors | --clusters]",
 ].join("\n");
 
 async function runCli(args: CommandArgs): Promise<number | undefined> {
   const [sub = "", first = "", ...rest] = args.positionals;
+  const diff = args.value("diff");
+  if (sub !== "list" && args.flag("ids")) return args.die("--ids requires list");
+  if (diff !== null && (sub === "report" || args.flag("batch-stdin") || args.value("only") !== null))
+    return args.die("--diff needs list or run without --only");
   if (sub === "report") return report(args, [first, ...rest]);
   const batchStdin = args.flag("batch-stdin");
   if (!batchStdin && rest.length === 0) return args.die(USAGE);
+  const changed = diff === null ? null : changedLines(first, diff);
+  const selection = (file: string) =>
+    changed !== null && !changed.has(file) ? new Set<string>() : mutantIds(first, file, changed?.get(file));
+  const real = realpathSync(first);
+  const files = [...new Set(rest.map((file) => safeNorm(first, file, real)))];
   if (sub === "list") {
-    for (const file of rest) console.log(`${file}\t${String(mutantsOf(first, file).length)}`);
+    for (const file of files) {
+      const ids = selection(file);
+      if (args.flag("ids")) {
+        for (const id of ids) console.log(id);
+      } else console.log(`${file}\t${String(ids.size)}`);
+    }
     return;
   }
   if (sub !== "run") return args.die(USAGE);
@@ -738,11 +668,21 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
     }));
   } else {
     const out = args.required("out");
-    const suites = parseJsonAs<Record<string, string[]>>(readFileSync(args.required("suites"), "utf8"));
+    const source = args.required("suites");
+    const suites =
+      source === "auto" ? null : parseJsonAs<Record<string, string[]>>(readFileSync(source, "utf8"));
+    const suitesFor = suites === null ? suiteSelector(first) : () => suites;
     const only = args.value("only");
-    const ids = only === null ? undefined : new Set(linesOf(only));
+    if (only !== null && !existsSync(only)) return args.die(`--only file does not exist: ${only}`);
+    const ids = only === null ? undefined : new Set(linesOf(only).map((id) => id.replace(/^(?:\.\/)+/u, "")));
     clonesPrefix = args.value("clones") ?? out;
-    runJobs = rest.map((file) => ({ file, out, suites, ...keyIfDefined("ids", ids) }));
+    runJobs = files.flatMap((file) => {
+      const selected = changed === null ? ids : selection(file);
+      if (selected?.size === 0) return [];
+      const named = suitesFor(file);
+      if (Object.keys(named).length === 0) return args.die(`no suites for ${file}`);
+      return [{ file, out, suites: named, ...keyIfDefined("ids", selected) }];
+    });
   }
   let ran: Awaited<ReturnType<typeof runMutants>>;
   try {
@@ -781,6 +721,8 @@ if (import.meta.main) {
       name: "mutate",
       usage: USAGE,
       options: {
+        ids: "flag",
+        diff: "text",
         out: "text",
         suites: "text",
         fleet: "flag",

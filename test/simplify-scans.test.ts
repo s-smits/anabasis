@@ -26,8 +26,9 @@ describe("AST structural simplify scans", () => {
         "export function unused(x: number) { return x + 2; }",
         "export function onlyTested(x: number) { return x + 3; }",
         "export function selfAndTested(x: number) { return x + 4; }",
-        "export const usesSelf = () => selfAndTested(1);",
-        "function localFn(x: number) { return x + 5; }",
+        "export const local = 1;",
+        "export const usesSelf = () => selfAndTested(local);",
+        "export function localFn(x: number) { return x + 5; }",
         "function aliasedTestOnly(x: number) { return x + 6; }",
         "export { localFn as aliasedLive, aliasedTestOnly as testAlias };",
         "export default function mainEntry() { return 0; }",
@@ -41,10 +42,11 @@ describe("AST structural simplify scans", () => {
     const findings = deadExports(owned, buildImportGraph(files)).map(
       ({ kind, detail }) => [kind, detail] as const,
     );
-    expect(findings).toHaveLength(3);
-    expect(
-      findings.some(([kind, detail]) => kind === "no-unused-export" && detail.includes("`unused`")),
-    ).toBe(true);
+    expect(findings).toHaveLength(5);
+    const unused = findings.filter(([kind]) => kind === "no-unused-export");
+    expect(unused[0]?.[1]).toContain("`unused` has no references");
+    expect(unused[1]?.[1]).toContain("`local` has local references only");
+    expect(unused[2]?.[1]).toContain("keep the other names");
     expect(
       findings.some(([kind, detail]) => kind === "no-test-only-export" && detail.includes("`onlyTested`")),
     ).toBe(true);

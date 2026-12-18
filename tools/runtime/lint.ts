@@ -1,10 +1,11 @@
+import { byFrequency } from "../../src/meta/tally.ts";
+import { plural } from "../../src/meta/text.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
 import { parseJsonAs } from "../../src/meta/json-runtime.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { runSync, zeroExitText } from "../../src/meta/subprocess.ts";
 import {
   ledgerOnDisk,
-  NOT_SLOP_LEDGER,
   siteExcerpt,
   siteId,
   staleLedgerProblems,
@@ -126,6 +127,7 @@ function rendered(diagnostic: Diagnostic, site: LintSite | null): string {
 }
 
 export function examplesFor(diagnostics: readonly Diagnostic[]): string[] {
+  if (diagnostics.length === 0) return [];
   const examples = ruleExamples();
   const blocks = [...new Set(diagnostics.map(ruleOf))].flatMap((rule) => {
     const pairs = examples.get(rule) ?? [];
@@ -188,29 +190,29 @@ async function main(): Promise<number> {
   const cache = sitesCachePath();
   const sites = unanswered.flatMap(({ site }) => (site === null ? [] : [site]));
   if (cache !== null) await Bun.write(cache, JSON.stringify(sites));
-  const errors = shown.filter(({ diagnostic }) => diagnostic.severity === "error").length;
-  const lines = [
-    ...shown.map(({ diagnostic, site }) => rendered(diagnostic, site)),
-    ...problems,
-    ...examplesFor(shown.map(({ diagnostic }) => diagnostic)),
-    ...(shown.length === 0 ? [] : [`Found ${shown.length - errors} warnings and ${errors} errors.`]),
-    ...(found.length === unanswered.length
-      ? []
-      : [`${found.length - unanswered.length} answered in ${NOT_SLOP_LEDGER}.`]),
-    ...(optional === 0
-      ? []
-      : [
-          `${optional} optional anti-slop and simplify findings not shown; bun run lint -- --strict lists them.`,
-        ]),
-    ...(!strict || sites.length === 0
-      ? []
-      : [
-          'A heuristic finding that is not slop: bun run not-slop -- answer <id> "<why, checkable against the code>".',
-        ]),
+  const groups = byFrequency(shown, ({ diagnostic }) => ruleOf(diagnostic) || diagnostic.severity);
+  const failed = shown.length + problems.length > 0;
+  const code = diagnostics.length === 0 && exitCode !== 0 ? exitCode : Number(failed);
+  const summary = [
+    `lint: ${code === 0 ? "passed" : "failed"}`,
+    plural(shown.length, "diagnostic"),
+    ...groups.map(([rule, rows]) => `${rule} ${String(rows.length)}`),
+    ...(problems.length > 0 ? [plural(problems.length, "ledger problem")] : []),
+    ...(found.length > unanswered.length ? [`${String(found.length - unanswered.length)} answered`] : []),
+    ...(optional > 0 ? [`${String(optional)} optional (use --strict)`] : []),
   ];
-  if (lines.length > 0) console.log(lines.join("\n"));
-  if (diagnostics.length === 0 && exitCode !== 0) return exitCode;
-  return shown.length + problems.length === 0 ? 0 : 1;
+  console.log(
+    [
+      ...groups.flatMap(([, rows]) => rows.map(({ diagnostic, site }) => rendered(diagnostic, site))),
+      ...problems,
+      ...examplesFor(shown.map(({ diagnostic }) => diagnostic)),
+      ...(strict && sites.length > 0
+        ? ['Record a checked exception with bun run not-slop -- answer <id> "<reason>".']
+        : []),
+      summary.join(", "),
+    ].join("\n"),
+  );
+  return code;
 }
 
 if (import.meta.main) runtimeProcess.exit(await main());

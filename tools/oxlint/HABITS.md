@@ -15,7 +15,7 @@ Expands `AGENTS.md` §12. Read before editing code; write idiomatic code from th
 
 - **Always run strict mode**: `bun run lint -- --strict` (or `ANA_LINT_STRICT=1` / `git config ana.lintStrict true`). Plugin findings fail only in strict mode; CI runs strict mode and `main` must stay at zero.
 - Extra args forward to Oxlint. Five plugin rules carry `[fix]` autofixers (`--fix`); `tools/oxlint/FIXER-DECISIONS.md` documents why others only report.
-- Firing rules print before/after example pairs (`meta.docs.examples`, `TREE_FINDING_EXAMPLES` in `tools/oxlint/tree-findings.ts`, checked by `test/rule-examples.test.ts`).
+- Lint groups diagnostics by rule, most frequent first. The last line gives the verdict, counts and any answered or optional findings. Check the exit status before piping output through a filter. Firing rules print before/after example pairs (`meta.docs.examples`, `TREE_FINDING_EXAMPLES` in `tools/oxlint/tree-findings.ts`, checked by `test/rule-examples.test.ts`).
 - **Never disable rules**: add no `"off"` entries in `.oxlintrc.json` and no inline `oxlint-disable` for plugin rules (`ana/no-inline-slop-answer`, which also requires a `-- <reason>` of ≥3 words on core disables).
 - **Every core rule in scope is explicitly decided** in `.oxlintrc.json` or `tools/oxlint/rules-off.tsv` (`off` with rationale), enforced by `test/lint-registry.test.ts`.
 - **False positives** (`tools/oxlint/not-slop-ledger.ts`):
@@ -129,7 +129,7 @@ If a rule cites a moved owner, update the rule in the same change.
 
 | Kind | Resolution |
 | --- | --- |
-| `no-unused-module`, `no-test-only-module`, `no-unused-export`, `no-test-only-export` | Delete dead code + test, drop unused `export` (covers authored roots + `.claude/skills/main/`), or wire into live path |
+| `no-unused-module`, `no-test-only-module`, `no-unused-export`, `no-test-only-export` | Check local references and side effects before deleting a declaration. Drop unused `export` (covers authored roots + `.claude/skills/main/`), or wire into live path |
 | `no-unused-reexport`, `no-superseded-schema-tag` | Delete dead forward or obsolete version branch |
 | `no-stale-reference` | Update backticked path or Markdown link (or cite `<sha>:path` for history); document only live `ANA_*` settings across `AGENTS.md`, `.env*.example`, and `.claude/skills/**/*.md` |
 

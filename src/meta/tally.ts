@@ -7,6 +7,12 @@ export function countBy<T>(values: readonly T[], key: (value: T) => string): Rec
   return out;
 }
 
+export function byFrequency<T, K extends string>(values: readonly T[], key: (value: T) => K) {
+  return [...Map.groupBy(values, key)].toSorted(
+    ([a, left], [b, right]) => right.length - left.length || (a < b ? -1 : 1),
+  );
+}
+
 export function median(values: readonly number[]): number | null {
   if (values.length === 0) return null;
   const sorted = values.toSorted((a, b) => a - b);

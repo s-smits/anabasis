@@ -15,22 +15,16 @@ import {
 import { addedLines, gitMaybe, gitText } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
+import { keysIf } from "#src/meta/optional-key.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { within } from "#tools/runtime/gate.ts";
 import { isCompleteResult } from "./fleet.ts";
+import { clustersOf } from "./mutation-report.ts";
 import { type Job, runMutants } from "./mutate.ts";
-import {
-  answeredBy,
-  indexSuites,
-  LEDGER,
-  mutantsOf,
-  resultsOf,
-  survivorClusters,
-  verdictOf,
-} from "./shared.ts";
+import { suiteSelector } from "./reach.ts";
+import { answeredBy, LEDGER, mutantIds, resultsOf, verdictOf } from "./shared.ts";
 
 const CORE = ["src/kernel/", "src/sandbox/", "src/audit/", "src/campaign/"];
 const SCOPE = CORE.join(",");
@@ -52,8 +46,8 @@ function diffTargets(tree: string, base: string, head: string): Map<string, Set<
       if (!ownerFile(file) || statSync(join(tree, file), { throwIfNoEntry: false })?.isFile() !== true) {
         return [];
       }
-      const ids = mutantsOf(tree, file).flatMap(({ id, line }) => (lines.has(line) ? [id] : []));
-      return ids.length === 0 ? [] : [[file, new Set(ids)] as const];
+      const ids = mutantIds(tree, file, lines);
+      return ids.size === 0 ? [] : [[file, ids] as const];
     }),
   );
 }
@@ -72,34 +66,40 @@ export function planOf(tree: string, here: string, head: string, wanted: string 
       : [...targets.keys()].toSorted(
           (a, b) => (targets.get(a)?.size ?? 0) - (targets.get(b)?.size ?? 0) || compareCodeUnits(a, b),
         );
-  const suiteIndex = indexSuites(tree);
-  const [jobs, untested]: [Job[], [string, number][]] = [[], []];
+  const suitesFor = suiteSelector(tree);
+  const [jobs, untested]: [PlannedJob[], [string, number][]] = [[], []];
   for (const owner of owners) {
-    const ids = targets?.get(owner);
-    const suites = suiteIndex.orderedFor(owner);
-    if (suites.length === 0) {
-      untested.push([owner, ids?.size ?? mutantsOf(tree, owner).length]);
+    const ids = targets?.get(owner) ?? mutantIds(tree, owner);
+    if (ids.size === 0) continue;
+    const named = suitesFor(owner);
+    if (Object.keys(named).length === 0) {
+      untested.push([owner, ids.size]);
       continue;
     }
     const prefix = join(here, stem(owner, base));
-    const named = Object.fromEntries(
-      suites.map((path) => [path.replaceAll(/^test\/|\.test\.ts$/gu, ""), [path]]),
-    );
     writeFileSync(`${prefix}.suites.json`, JSON.stringify(named));
-    if (ids !== undefined) writeFileSync(`${prefix}.ids.txt`, `${[...ids].join("\n")}\n`);
-    jobs.push({ file: owner, out: `${prefix}.jsonl`, suites: named, ...keyIfDefined("ids", ids) });
+    if (targets !== null) writeFileSync(`${prefix}.ids.txt`, `${[...ids].join("\n")}\n`);
+    jobs.push({ file: owner, out: `${prefix}.jsonl`, suites: named, ids });
   }
   return { base, jobs, untested };
 }
 
-function carryForward(tree: string, state: string, head: string, earlier: ReadonlySet<string>, job: Job) {
+type PlannedJob = Job & { readonly ids: ReadonlySet<string> };
+
+function carryForward(
+  tree: string,
+  state: string,
+  head: string,
+  earlier: ReadonlySet<string>,
+  job: PlannedJob,
+) {
+  if (earlier.size === 0 || (earlier.size === 1 && earlier.has(head))) return;
   const reach = new Set(
     [job.file, ...Object.values(job.suites).flat()].flatMap((r) => [
       r,
       ...within(tree, r, Number.POSITIVE_INFINITY),
     ]),
   );
-  const wanted = job.ids ?? new Set(mutantsOf(tree, job.file).map(({ id }) => id));
   const suites = Object.keys(job.suites);
   const have = new Set(
     resultsOf(job.out)
@@ -121,7 +121,7 @@ function carryForward(tree: string, state: string, head: string, earlier: Readon
       .flatMap((f) => resultsOf(join(dir, f)));
     for (const row of rows) {
       if (
-        !wanted.has(row.id) ||
+        !job.ids.has(row.id) ||
         have.has(row.id) ||
         verdictOf(row) === "unread" ||
         !isCompleteResult(row, suites, true)
@@ -158,9 +158,7 @@ function survivorsOf(tree: string, commit: string, rows: Rows) {
     const what = `${row.label}  ${sourceOf(row.file, row.line).trim()}`;
     return [
       {
-        id: row.id,
-        file: row.file,
-        line: row.line,
+        ...row,
         key: `${row.file}  ${what}`,
         detail: `${row.file}:${String(row.line)}  ${what}`,
       },
@@ -213,8 +211,7 @@ function writeReport(pass: {
   );
   if (recheck.length > 0) writeFileSync(idsFile, `${recheck.join("\n")}\n`);
   else rmSync(idsFile, { force: true });
-  const totalsByFile = new Map([...Map.groupBy(now, (r) => r.file)].map(([f, g]) => [f, g.length] as const));
-  const clusters = survivorClusters(tree, openNow, totalsByFile);
+  const clusters = clustersOf(tree, openNow);
   const since = base ?? prevFull;
   const lines = [
     base === null
@@ -239,12 +236,14 @@ function writeReport(pass: {
           "## Survivor clusters",
           "",
           printed(
-            ["file", "function", "survived", "route"],
+            ["file", "function", "survived", "file share", "route", "operators"],
             clusters.map((c) => [
               `\`${c.file}\``,
-              `\`${c.fn}:${String(c.declLine)}\``,
-              String(c.survived),
-              c.commitR ? "commit-r" : "review E2E path",
+              `\`${c.fn}:${String(c.line)}\``,
+              String(c.count),
+              c.share,
+              c.route,
+              c.operators.replaceAll("|", "\\|"),
             ]),
           ),
           "",
@@ -346,28 +345,27 @@ async function nightly(args: CommandArgs, rawTree: string): Promise<number> {
     return 3;
   }
   const unfinished = jobs.flatMap(({ file, out, ids, suites }) => {
-    const wanted = ids ?? new Set(mutantsOf(tree, file).map(({ id }) => id));
     const suiteNames = Object.keys(suites);
     const got = new Set(
       resultsOf(out)
         .filter((row) => verdictOf(row) !== "unread" && isCompleteResult(row, suiteNames, true))
         .map(({ id }) => id),
     );
-    return [...wanted].some((id) => !got.has(id)) ? [file] : [];
+    return [...ids].some((id) => !got.has(id)) ? [file] : [];
   });
-  const complete = unfinished.length === 0;
+  const complete = unfinished.length === 0 && untested.length === 0;
   const prevFull = done?.full ?? null;
   const stats = writeReport({ tree, state, here, head, base, prevFull, jobs, untested, unfinished });
-  if (complete && stats.unread === 0 && pinned === null && untested.length === 0) {
+  if (complete && stats.unread === 0 && pinned === null) {
     writeFileSync(
       donePath,
       JSON.stringify({ scope: SCOPE, commit: head, full: base === null ? head : (prevFull ?? base) }),
     );
   }
   console.log(
-    `${head.slice(0, 9)}: ${String(stats.total)} mutants, ${String(stats.survived)} survived (${String(stats.added)} new), ${String(stats.unread)} unread; ${complete ? "complete" : "resumes next run"}; ${reportPath}`,
+    `${head.slice(0, 9)}: ${String(stats.total)} mutants, ${String(stats.survived)} survived (${String(stats.added)} new), ${String(stats.unread)} unread; ${untested.length > 0 ? `${String(untested.length)} owners lack suites` : complete ? "complete" : "resumes next run"}; ${reportPath}`,
   );
-  return complete && stats.added === 0 && stats.unread === 0 && untested.length === 0 ? 0 : 3;
+  return complete && stats.added === 0 && stats.unread === 0 ? 0 : 3;
 }
 
 if (import.meta.main) {

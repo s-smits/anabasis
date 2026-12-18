@@ -332,20 +332,25 @@ export function deadExports(
     if (isTestPath(path) || fileOptedOut(file)) continue;
     const previous = prior.get(path);
     const known = new Set(previous === undefined ? [] : exportedDecls(previous).map((decl) => decl.name));
-    for (const decl of exportedDecls(file)) {
+    const declarations = exportedDecls(file);
+    for (const decl of declarations) {
       const prod = graph.starProd.has(path) ? 1 : (graph.prodReaders.get(path)?.get(decl.name)?.size ?? 0);
       const tests = graph.starTest.has(path) ? 1 : (graph.testReaders.get(path)?.get(decl.name)?.size ?? 0);
       if (prod > 0) continue;
       const line = lineOf(file, decl.exposure);
+      const used = selfUses(file, decl.node.text, decl.node) > 0;
       if (tests === 0) {
         rows.push({
           kind: "no-unused-export",
           path,
           line,
-          detail: `\`${decl.name}\` is exported and no other module imports it; drop \`export\` or delete it`,
+          detail: declarations.some((other) => other !== decl && other.node === decl.node)
+            ? `\`${decl.name}\` has no importers. Remove only this export and keep the other names.`
+            : used
+              ? `\`${decl.name}\` has local references only. Remove the export and keep the declaration.`
+              : `\`${decl.name}\` has no references. Check for side effects before deleting the declaration.`,
         });
       } else if (decl.role === "callable") {
-        const used = selfUses(file, decl.node.text, decl.node) > 0;
         if (used && (previous === undefined || known.has(decl.name))) continue;
         const testFiles = [...(graph.testReaders.get(path)?.get(decl.name) ?? [])].toSorted();
         const who =

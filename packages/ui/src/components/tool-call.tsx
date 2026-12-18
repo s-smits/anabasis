@@ -24,6 +24,7 @@ export function ToolCallDetail({ call }: { call: ToolCall }): React.JSX.Element 
           <code className="ana-tool-glimpse">{glimpse}</code>
           {call.ms === null ? null : <small>{Math.round(call.ms)} ms</small>}
           {call.isError ? <Badge tone="bad">error</Badge> : null}
+          {!call.isError && call.unfinished ? <Badge tone="warn">unfinished</Badge> : null}
           <span className="ana-caret" aria-hidden>
             ›
           </span>

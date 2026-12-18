@@ -1,7 +1,7 @@
 import { LOG_FILE, read } from "../../../../src/kernel/log.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
 import { closeSync, existsSync, openSync, readSync, statSync } from "../../../../src/meta/filesystem.ts";
-import { basename, join, resolve } from "../../../../src/meta/path.ts";
+import { basename, join } from "../../../../src/meta/path.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
 import {
   CAMPAIGNS,
@@ -86,19 +86,7 @@ function underDirectory(tree: string): Listed {
 
 function inWorktrees(repo: string): Listed {
   try {
-    const listed = readable().filter(isCampaign);
-    const trees = new Set(listed.map((run) => resolve(run.tree)));
-    const issues: Issue[] =
-      listed.length > 0 && !trees.has(resolve(repo))
-        ? [
-            {
-              level: "warning",
-              source: repo,
-              message: "the worktrees listed are not this repository's: the server runs in another checkout",
-            },
-          ]
-        : [];
-    return { runs: listed, issues };
+    return { runs: readable(repo).filter(isCampaign), issues: [] };
   } catch (error) {
     return {
       runs: [],

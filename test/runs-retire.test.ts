@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { builderMemoryBlock, MEMORY_FILE } from "../src/builder/memory.ts";
-import { sessionDirs } from "../src/builder/session.ts";
+import { MEMORY_FILE, sessionDirs } from "../src/builder/session.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   existsSync,
@@ -222,7 +221,9 @@ describe("retiring", () => {
           existsSync(path),
         ),
       ).toEqual([false, false, false, true]);
-      expect(builderMemoryBlock(join(archive, cut, "memory"), ["b-1"])).toContain("Next: widen the sweep.");
+      expect(readFileSync(join(archive, cut, "memory", "b-1", MEMORY_FILE), "utf8")).toContain(
+        "Next: widen the sweep.",
+      );
     } finally {
       await releaseHeld();
       await releaseRoot(dirsOf(cut).root);

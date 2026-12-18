@@ -1,11 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { campaignOf, type CampaignStep, openSteps } from "../src/campaign/summary.ts";
-import {
-  formatComparisonHistory,
-  formatPracticeFailures,
-  formatSessionStart,
-} from "../src/builder/prompt.ts";
+import { formatComparisonHistory, formatPracticeFailures } from "../src/builder/prompt.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { billedAll, billedFor } from "../src/kernel/meter.ts";
@@ -338,7 +334,7 @@ describe("how far a comparison's tasks are independent draws", () => {
   });
 });
 
-describe("practice repair histories", () => {
+describe("practice failure histories", () => {
   it("tracks established practice failures and tells the Builder only its tasks", () => {
     const c = campaign();
     const [open] = c.built("b-1", STARTER, HA, ["fail"]);
@@ -362,95 +358,39 @@ describe("practice repair histories", () => {
         task: "p1",
         harness: HA,
         kind: "rejected",
-        standing: "open",
-        under: null,
       },
     ]);
     c.solved("p1", HB, "pass");
-    expect(fails()[0]).toMatchObject({ standing: "passed-once", under: HB });
     const toldOnce = formatPracticeFailures(fails(), TASKS);
     expect(toldOnce).toHaveLength(1);
-    for (const fact of [open, "t-1", "aaaaaaaa", "fail", "rejected", "open", "passed once", "bbbbbbbb"]) {
+    for (const fact of [open, "t-1", "aaaaaaaa", "fail", "rejected"]) {
       expect(toldOnce[0]).toContain(fact);
     }
     expect(toldOnce[0]).not.toContain("It guessed.");
     expect(formatPracticeFailures(fails(), new Map([["p9", "t-9"]]))).toEqual([]);
     c.solved("p1", HB, "pass");
-    expect(fails()[0]).toMatchObject({ standing: "repaired", under: HB });
-    expect(formatPracticeFailures(fails(), TASKS)[0]).toMatch(/repaired.*bbbbbbbb/u);
+    expect(formatPracticeFailures(fails(), TASKS)).toEqual(toldOnce);
     const again = c.solved("p1", STARTER, "fail");
+    c.solved("p1", STARTER, "pass");
+    c.solved("p1", STARTER, "pass");
     expect(fails()).toMatchObject([
-      { solve: open, standing: "failing-again", under: STARTER },
-      { solve: again, standing: "open", under: null },
+      { solve: open, harness: HA },
+      { solve: again, harness: STARTER },
     ]);
-    expect(fails()[1]).not.toHaveProperty("diagnosis");
-    const toldAgain = formatPracticeFailures(fails(), TASKS);
-    expect(toldAgain).toHaveLength(2);
-    expect(toldAgain[0]).toMatch(/failing again.*00000000/u);
-    for (const fact of [again, "t-1", "00000000", "fail", "rejected", "open"]) {
-      expect(toldAgain[1]).toContain(fact);
-    }
-    c.solved("p1", STARTER, "pass");
-    c.solved("p1", STARTER, "pass");
-    expect(fails()[1]).toMatchObject({ standing: "open" });
+    expect(formatPracticeFailures(fails(), TASKS)).toEqual([
+      ...toldOnce,
+      `- ${again}, t-1, harness 00000000: fail (rejected).`,
+    ]);
   });
 });
 
 describe("the Builder's filter over that reading", () => {
-  it("tells where the starting harness came from, and how the last Builder session ended", () => {
-    const c = campaign();
-    const none = formatSessionStart(campaignOf(c.events()), STARTER, "b-1");
-    expect(none).toMatch(/\b00000000\b.*\bStarter Built Harness\b/u);
-    expect(none).not.toMatch(/\bb-\d/u);
-    c.built("b-1", STARTER, HA, []);
-    c.record("build.started", { session: "b-2", parent: HA, tasks: ["p1"] });
-    c.record("build.finished", { session: "b-2", ended: "crashed", harness: HB, changed: true });
-    const crashed = formatSessionStart(campaignOf(c.events()), HA, "b-3");
-    expect(crashed).toMatch(/\baaaaaaaa\b.*\bb-1\b.*\bb-2\b.*\bcrashed\b/su);
-    expect(crashed).toContain("Its unfinished tree is in kept/bbbbbbbb/.");
-    expect(crashed).not.toContain("reference");
-    c.record("harness.promoted", { harness: HA, from: STARTER, rests: [] });
-    c.record("build.started", { session: "b-3", parent: HA, tasks: ["p1"] });
-    const promoted = formatSessionStart(campaignOf(c.events()), HA, "b-3");
-    expect(promoted).toMatch(/\bb-1\b.*\breference harness\b.*\bb-2\b.*\bcrashed\b/su);
-    expect(promoted).not.toContain("b-3");
-    const behind = formatSessionStart(campaignOf(c.events()), HB, "b-4");
-    expect(behind).toContain("The reference harness is harness aaaaaaaa.");
-  });
-
-  it("names a session cut before its end as the one that left what it last froze", () => {
+  it("keeps the last checkpoint when a crash leaves an unfinished tree", () => {
     const c = campaign();
     c.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
     c.record("build.checkpoint", { session: "b-1", harness: HA });
-    c.record("build.checkpoint", { session: "b-1", harness: HB });
-    const told = formatSessionStart(campaignOf(c.events()), HB, "b-2");
-    expect(told).toMatch(/\bbbbbbbbb\b.*\bb-1\b/u);
-    expect(told).not.toContain("Starter Built Harness");
-    c.record("build.finished", { session: "b-1", ended: "killed", turns: 9, seconds: 60, billed: 1 });
-    const killed = formatSessionStart(campaignOf(c.events()), HB, "b-2");
-    expect(killed).toMatch(/\bbbbbbbbb\b.*\bb-1\b.*\bstopped when the run ended\b/su);
-    expect(killed).toMatch(/\bonly its notes and harness above remain\b/u);
-    expect(killed).not.toContain("Starter Built Harness");
-    const crash = campaign();
-    crash.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
-    crash.record("build.checkpoint", { session: "b-1", harness: HA });
-    crash.record("build.finished", { session: "b-1", ended: "crashed", harness: HB, changed: true });
-    expect(latestBuilt(crash.events())).toBe(HA);
-    const opened = formatSessionStart(campaignOf(crash.events()), HA, "b-2");
-    expect(opened).toMatch(/\baaaaaaaa\b.*\bb-1\b.*\bcrashed\b/su);
-    expect(opened).toContain("Its unfinished tree is in kept/bbbbbbbb/.");
-    expect(opened).not.toContain("Starter Built Harness");
-    const cut = campaign();
-    cut.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
-    cut.record("build.checkpoint", { session: "b-1", harness: HA });
-    cut.record("build.finished", { session: "b-1", ended: "killed", harness: HB, changed: true });
-    expect(formatSessionStart(campaignOf(cut.events()), HA, "b-2")).toContain(
-      "Its unfinished tree is in kept/bbbbbbbb/.",
-    );
-    const same = campaign();
-    same.record("build.started", { session: "b-1", parent: STARTER, tasks: ["p1"] });
-    same.record("build.checkpoint", { session: "b-1", harness: STARTER });
-    expect(formatSessionStart(campaignOf(same.events()), STARTER, "b-2")).toContain("Starter Built Harness");
+    c.record("build.finished", { session: "b-1", ended: "crashed", harness: HB, changed: true });
+    expect(latestBuilt(c.events())).toBe(HA);
   });
 
   it("tells each comparison as its tally and its reading, with no task", () => {

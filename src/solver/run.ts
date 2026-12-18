@@ -152,7 +152,7 @@ function consecutiveBareWaits(log: string): number {
   return count;
 }
 
-type WaitingSeat = Partial<Readonly<Record<"solve" | "referee" | "exam" | "build", string>>>;
+export type WaitingSeat = Partial<Readonly<Record<"solve" | "referee" | "exam" | "build", string>>>;
 
 export async function waitOut(
   log: string,

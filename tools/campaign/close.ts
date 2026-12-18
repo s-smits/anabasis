@@ -12,7 +12,13 @@ import { spreadApart, upperBound } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
-import { type ComparisonReport, endedOf, lastReports, pairsReported, promoted } from "#src/kernel/reports.ts";
+import {
+  type ComparisonReport,
+  effectiveEndedOf,
+  lastReports,
+  pairsReported,
+  promoted,
+} from "#src/kernel/reports.ts";
 import { billedAll, billedBetween, billedParts, costLine, spendOf } from "#src/kernel/meter.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -21,7 +27,7 @@ import { containsPath } from "#src/meta/path-containment.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural, tallyText } from "#src/meta/text.ts";
-import { openHarness } from "#src/harness/open.ts";
+import { BARE_HARNESS_DIGEST, openHarness } from "#src/harness/open.ts";
 import {
   campaignLog,
   openCampaign,
@@ -200,10 +206,10 @@ function comparisonRow(step: Compared, called: Called): string {
 function closingReport(name: string, events: readonly LogEvent[], handed: string, asked?: string): string {
   const { steps, supply } = campaignOf(events);
   const comparisons = steps.filter((step): step is Compared => step.step === "comparison");
-  const ended = endedOf(events);
+  const ended = effectiveEndedOf(events);
   const opening = openingOf(events);
   const setting = recordedSetting(events);
-  const reference = promoted(events);
+  const reference = promoted(events) ?? BARE_HARNESS_DIGEST;
   const called = calledBy(namesOf(events));
   const ruled = { earned: 0, defect: 0, unclear: 0 };
   for (const { rulings } of comparisons) {
@@ -226,20 +232,17 @@ function closingReport(name: string, events: readonly LogEvent[], handed: string
   }
   const authored = unadmitted(events, []);
   const budget = opening?.budget ?? null;
-  const defaulted =
-    reference === null
-      ? "the Starter Built Harness, since no step was promoted"
-      : "the reference harness, promoted as below";
+  const current = reference === BARE_HARNESS_DIGEST ? "the Starter Built Harness" : called(reference);
+  const selection =
+    asked === undefined
+      ? "the reference harness"
+      : `the harness \`--harness ${asked}\` named${reference !== handed ? ", which is not the reference harness" : ""}`;
   return [
     `# ${name}: closing report`,
     ended === null
       ? `The campaign's log names no ending: its last event is \`${events.at(-1)?.kind ?? "none"}\`.`
       : `The campaign ended on its ${ended.ending}: ${ended.why}.`,
-    `It hands over harness ${called(handed)}, in \`harness/\`: ${
-      asked === undefined
-        ? defaulted
-        : `the harness \`--harness ${asked}\` named, ${handed === (reference ?? "") ? "the reference harness" : "which is not the reference harness"}`
-    }. A harness is named by a letter in the order the log first names it, the Starter A, with its digest's first eight characters beside it: a later letter is a later harness, not a better one.`,
+    `It hands over ${selection} as ${called(handed)} in \`harness/\`. The current reference is ${current}. A harness is named by a letter in the order the log first names it, the Starter A, with its digest's first eight characters beside it: a later letter is a later harness, not a better one.`,
     ...(isString(opening?.prompt)
       ? [`It opened from this prompt:\n\n> ${opening.prompt.replaceAll("\n", "\n> ")}`]
       : []),

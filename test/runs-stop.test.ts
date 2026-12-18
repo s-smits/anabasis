@@ -1,12 +1,19 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { keepCutNotes, sessionDirs } from "../src/builder/session.ts";
-import { builderMemoryBlock, MEMORY_FILE } from "../src/builder/memory.ts";
+import { fakeHosts } from "./helpers/fake-hosts.ts";
+import { keepCutNotes, MEMORY_FILE, sessionDirs } from "../src/builder/session.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { endedOf } from "../src/kernel/reports.ts";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { basename, dirname, join } from "../src/meta/path.ts";
-import { capturedSpawn } from "../src/meta/process.ts";
+import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
 import { processGroupExists, runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import type { Run } from "../tools/runs/registry.ts";
 import {
@@ -65,21 +72,70 @@ describe("a stop", () => {
     expect(left({ path: copy, seed: true })).toEqual(["solve-build-sim-r1-b-2", "solve-s-3"]);
   });
 
-  it("keeps a cut Builder's notes for the next session before its home goes", () => {
-    const path = join(root, basename(root), "log.jsonl");
-    const cut = sessionDirs(path, "b-1");
+  it("stop previews both live writers and saves both cut notes before releasing their roots", async () => {
+    const made = fakeHosts();
+    const runs = ["one", "two"].map((suffix) => {
+      const name = `cut-${crypto.randomUUID()}-${suffix}`;
+      const path = join(made.main, ".ana", "d2", name, "log.jsonl");
+      const cut = sessionDirs(path, "b-1");
+      return { name, path, cut };
+    });
+    const children: Bun.Subprocess[] = [];
     try {
-      mkdirSync(dirname(path));
-      append(path, "build.started", { session: "b-1" });
-      expect(unreleasedSandboxes({ path }).map(({ build }) => build)).toEqual(["b-1"]);
-      mkdirSync(cut.home, { recursive: true });
-      writeFileSync(join(cut.home, MEMORY_FILE), "Next: widen the sweep.\n");
-      keepCutNotes(path, "b-1");
-      rmSync(cut.root, { recursive: true, force: true });
-      keepCutNotes(path, "b-1");
-      expect(builderMemoryBlock(join(dirname(path), "memory"), ["b-1"])).toContain("Next: widen the sweep.");
+      const active = runs.map(({ name, path, cut }) => {
+        mkdirSync(dirname(path), { recursive: true });
+        append(path, "campaign.opened", {});
+        append(path, "harness.promoted", { from: "starter", harness: "h1" });
+        append(path, "build.checkpoint", { session: "b-2", harness: "h2" });
+        append(path, "build.started", { session: "b-1" });
+        mkdirSync(cut.home, { recursive: true });
+        writeFileSync(join(cut.home, MEMORY_FILE), name);
+        const child = capturedSpawn(["sleep", "60"], { cwd: made.main, detached: true });
+        children.push(child);
+        return { name, path, cut, child, pid: String(child.pid), before: read(path) };
+      });
+      const table = active.map(({ pid, name }) => [pid, name]);
+      writeFileSync(
+        join(made.root, "bin", "ps"),
+        `#!${capturedExecPath}
+        for (const [pid, name] of ${JSON.stringify(table)}) {
+          try { process.kill(Number(pid), 0); } catch { continue; }
+          console.log(pid, process.argv.at(-1) === "pid=,ppid=" ? "1" : "bun tools/campaign/harness-builder.ts --name " + name);
+        }`,
+      );
+      const stop = (...flags: string[]) =>
+        made.runScriptAsync("tools/runs/cli.ts", ["stop", ...runs.map(({ name }) => name), ...flags], {
+          ANA_TEST_TMPDIR: tmpdir(),
+          FAKE_CWDS: active.map(({ pid }) => `p${pid}\nn${made.main}`).join("\n"),
+        });
+      const preview = await stop();
+      expect(preview.code).toBe(0);
+      for (const { path, cut, pid, before, child } of active) {
+        expect(preview.out).toContain(`pid ${pid}`);
+        expect(child.exitCode).toBeNull();
+        expect(read(path)).toEqual(before);
+        expect(existsSync(join(cut.home, MEMORY_FILE))).toBe(true);
+        expect(existsSync(join(dirname(path), "memory"))).toBe(false);
+      }
+      const stopped = await stop("--yes");
+      expect({ code: stopped.code, err: stopped.err }).toEqual({ code: 0, err: "" });
+      for (const { name, path, cut } of runs) {
+        const events = read(path);
+        expect(endedOf(events)).toEqual({ ending: "stop", why: "runs stop" });
+        expect(events.at(-1)?.data).toMatchObject({ reference: "h1", latest: "h2" });
+        expect(stateOf(events, { writing: false, kept: false }, Date.now())).toEqual({
+          kind: "ended",
+          ending: "stop",
+        });
+        expect(existsSync(cut.root)).toBe(false);
+        keepCutNotes(path, "b-1");
+        expect(readFileSync(join(dirname(path), "memory", "b-1", MEMORY_FILE), "utf8")).toContain(name);
+      }
     } finally {
-      rmSync(cut.root, { recursive: true, force: true });
+      for (const child of children) child.kill();
+      await Promise.all(children.map((child) => child.exited));
+      for (const { cut } of runs) rmSync(cut.root, { recursive: true, force: true });
+      rmSync(made.root, { recursive: true, force: true });
     }
   });
 
@@ -109,7 +165,7 @@ describe("a stop", () => {
     expect(pids.some((pid) => processGroupExists(pid))).toBe(false);
   });
 
-  it("records campaign.ended on direct stop, while preserving pauses, existing endings, and empty logs", () => {
+  it("preserves pauses, existing endings, and empty logs", () => {
     const mk = (name: string): Run => {
       const path = join(root, name, "log.jsonl");
       mkdirSync(dirname(path), { recursive: true });
@@ -122,18 +178,6 @@ describe("a stop", () => {
     const empty = mk("stop-empty");
     expect(recordStop(empty)).toBe(false);
     expect(read(empty.path)).toEqual([]);
-
-    const direct = mk("stop-direct");
-    append(direct.path, "campaign.opened", { project: "p" });
-    append(direct.path, "harness.promoted", { from: "starter", harness: "h1" });
-    append(direct.path, "build.checkpoint", { session: "b-2", harness: "h2" });
-    append(direct.path, "solve.started", { solve: "s-1" });
-    expect(recordStop(direct)).toBe(true);
-    const directEvents = read(direct.path);
-    expect(endedOf(directEvents)).toEqual({ ending: "stop", why: "runs stop" });
-    expect(directEvents.at(-1)?.data).toMatchObject({ reference: "h1", latest: "h2" });
-    expect(stateOf(directEvents, closed, now)).toEqual({ kind: "ended", ending: "stop" });
-    expect(recordStop(direct)).toBe(false);
 
     const paused = mk("stop-paused");
     append(paused.path, "campaign.opened", { project: "p" });

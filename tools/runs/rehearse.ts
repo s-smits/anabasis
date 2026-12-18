@@ -244,7 +244,7 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
               : workspace
                 ? delivered
                 : [...delivered, put(ANSWER_FILE, JSON.stringify(answer))]),
-            ["submit", {}],
+            ...(wanted === "none" ? [] : [["submit", {}] as const]),
           ],
           campaign.limits.turns + 1,
         );
@@ -309,7 +309,7 @@ function scriptedExaminer(
 ): Session<"write"> {
   const answers = answersOf(graded, null);
   let copies = 0;
-  const callsFor = (wanted: number): (readonly [string, JsonObject])[] => {
+  const callsFor = (wanted: number, workspace: boolean): (readonly [string, JsonObject])[] => {
     const own = later.splice(0, wanted);
     const copied: Task[] = [];
     while (own.length + copied.length < wanted && copies < supply && answered.length > 0) {
@@ -322,20 +322,28 @@ function scriptedExaminer(
       });
     }
     const all = [...own, ...copied];
-    const batch = all.map(({ family, publicInput, hidden }) => ({
-      family,
-      public_input: publicInput,
-      hidden: hidden ?? null,
+    const pairs = all.map((task) => ({
+      task,
+      instance: { family: task.family, public_input: task.publicInput, hidden: task.hidden ?? null },
     }));
+    const batch = pairs.map(({ instance }) => instance);
     return [
-      ...all.flatMap((task, index): (readonly [string, JsonObject])[] => {
+      ...pairs.flatMap(({ task, instance }): (readonly [string, JsonObject])[] => {
         const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
         const answer =
           answers.get(contentOf(task))?.pass ?? (isString(source) ? answers.get(source)?.pass : undefined);
-        const instance = batch[index];
-        return instance === undefined || answer === undefined
-          ? []
-          : [["try_answer", { ...instance, answer: answer.answer }]];
+        if (answer === undefined) return [];
+        const files = (answer.files ?? []).map((f) =>
+          f.text !== undefined ? { path: f.path, text: f.text } : { path: f.path, base64: f.base64 },
+        );
+        return [
+          [
+            "try_answer",
+            workspace
+              ? { ...instance, files }
+              : { ...instance, answer: answer.answer, ...(files.length === 0 ? {} : { files }) },
+          ],
+        ];
       }),
       ...(batch.length === 0 ? [] : [["propose_tasks", { tasks: batch }] as const]),
       [
@@ -345,7 +353,7 @@ function scriptedExaminer(
     ];
   };
   return (request, wall) => {
-    const queue = callsFor(request.wanted);
+    const queue = callsFor(request.wanted, isWorkspaceContract(request.contract));
     const pull: FauxResponseFactory = () => {
       const call = queue.shift();
       if (call === undefined) throw new Error("No more faux responses queued");
@@ -359,7 +367,7 @@ function scriptedExaminer(
         : async (examined: Examined) => {
             const ask = await rest(examined);
             if (ask !== null) {
-              queue.splice(0, queue.length, ...callsFor(ask.wanted));
+              queue.splice(0, queue.length, ...callsFor(ask.wanted, isWorkspaceContract(ask.contract)));
               turns.push(...queue.map(() => pull));
             }
             return ask;

@@ -9,24 +9,28 @@ controller change that drops the Builder conversation is a regression. `test/bui
 verifies this execution path without a live model; any empirical gain from continuity itself remains
 unclaimed.
 
-**Nothing blocks the Builder except the Examiner.** Calling `examine` returns immediately while the
-Examiner runs concurrently. A comparison runs alongside the conversation with its held-out task draw
-fixed at launch, so tasks admitted later enter the next comparison; individual solves wait in the
-queue whenever the remaining budget cannot reserve additional concurrent solves (`queued`,
-`tools/campaign/campaign-terms.ts`). Only ending the conversation or issuing a second `examine` call waits for an
-active Examiner. Running comparisons and promotions asynchronously eliminates the substantial idle
-waiting that occurred when those actions blocked the Builder conversation.
+The Builder calls `compare` from its workspace. The host can release practice, ask the Examiner for
+more tasks, or compare the frozen candidate. The same conversation receives the result and continues
+across promotions and starter checks. A comparison fixes its held-out draw at launch.
 
-**The Examiner conversation rests between requests.** Each `examine` call represents one request
-(`conversing`, `tools/campaign/campaign-actions.ts`). Once the request has supplied the needed tasks or
-its `finish` call is accepted, it logs `exam.finished` and suspends without consuming any timer
-until the next request arrives. The next request resumes it with only the events reported since it
-last ran (`wakeMessage`, `src/examiner/prompt.ts`), providing neither a target count nor a numeric
-goal. Each request receives fresh turn and proposal limits. The Examiner conversation closes
-together with the Builder conversation (`closing`), on a campaign halt, after a crash or limit
-exhaustion, or on the first request following a promotion (`examineAction`); the subsequent request
-then opens a fresh conversation from the log (`heard`) while preserving its home directory.
-Rehearsals always open each request afresh.
+**The Practice Auditor revisits fresh practice after candidate comparisons.** The host starts the
+campaign reviewer in the background while the Builder and Examiner continue. Before freezing,
+`compare` waits for outstanding work. One notice covers any advice, completed practice or new
+releases that arrived while it waited. The Builder can revise the harness or call `compare` again.
+The Auditor can inspect passing attempts as well as failures. A later review asks what changed
+since its previous assessment. Pi retains its own conversation and workspace across reviews.
+Antigravity starts with a fresh workspace and the last explicit handover. `send_message` closes the review
+and addresses the Builder at the next tool boundary, the Examiner on its next writing request, or
+both by default. A plain response sends nothing. `referee.practice` records the cost and any
+handover. Interrupted reviews without a handover leave the evidence available for another pass.
+
+**The Examiner conversation rests between requests.** An explicit `finish` records `exam.finished`
+and suspends the conversation even if no task was added. The clock stops until the next request.
+The host resumes the same Examiner across promotions, with fresh limits and the changes since its
+last request (`conversing`, `wakeMessage`). The host counts eligible additions as progress towards
+the starter check. Repeated empty requests consume supply patience. The Examiner can close with
+the Builder, on a halt, crash or exhausted limit. A later conversation reads the log and retained
+home. Rehearsals open each request afresh.
 
 **The move table enforces conditions rather than directing the model.** When the move table requires
 a different action from the one the Builder requested, the tool executes the required action and
@@ -46,11 +50,18 @@ recommendation, and controller rationales never cross to any seat.
 (`build.checkpoint`) without ending the conversation. Session turn limits span the entire
 conversation, whereas the wall-clock deadline tracks only the Builder's active time and pauses while
 a campaign tool runs; otherwise a long comparison hitting the Builder deadline would be misreported
-as a host failure (`Bench.within`, `src/builder/tools.ts`). When a conversation terminates due to
-limits or a restart, a new conversation opens with the saved notes and results.
+as a host failure (`Bench.within`, `src/builder/tools.ts`). A recognised provider wait pauses the clock and resumes the same
+conversation without repeating the opening or the previous tool call.
 
-Because the Builder ends almost every turn with a tool call, messages injected between turns are
-never observed. Standing campaign facts are therefore included in every tool result so that context
-compaction requires no separate signal (`usedLine`, `continuation`, `read_opening`). Manual sessions
+**Compaction and recovery.** The backend compacts in place. The next tool result includes the
+opening record and current limits. A campaign using Pi Durable keeps its conversation in `builder-pi/`
+and its working files in `builder-work/` beside the log. Only the workspace is visible to the Builder.
+A pause or crash leaves `build.started` open. Relaunching the same campaign reopens Pi’s root
+conversation with the recorded limits and the active time through the last logged turn or call.
+Claude also needs the saved SDK transcript. The log and Pi commit separately, so a crash inside
+a tool can leave partial work. A lost conversation after a recorded turn, a missing workspace, or
+an interrupted legacy or Antigravity Builder cannot open a replacement.
+
+Manual sessions
 (`tools/campaign/session.ts`, `round.ts`) omit the campaign tools and use separate prompt texts (`SAID`,
 `src/builder/prompt.ts`).

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { append, read, truncatePartial } from "../src/kernel/log.ts";
+import { append, eachEvent, logIndexOf, read, truncatePartial } from "../src/kernel/log.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
   appendFileSync,
@@ -46,7 +46,10 @@ describe("the log", () => {
     appendFileSync(path, '{"kind":"solve.call","at":"2026-10-30T00:00:00.000Z","data":{}}\n');
     const finished = append(path, "solve.finished", { outcome: "pass" });
     const calls = new Set(["solve.call"] as const);
-    expect(read(path, calls)).toEqual([started, finished]);
+    const kept = read(path, calls);
+    expect(kept).toEqual([started, finished]);
+    expect(kept.map(logIndexOf)).toEqual([0, 3]);
+    eachEvent(path, (event, index) => expect(index).toBe(logIndexOf(event, -1)), calls);
     expect(read(path).map(({ kind }) => kind)).toEqual([
       "solve.started",
       "solve.call",

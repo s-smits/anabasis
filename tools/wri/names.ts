@@ -7,6 +7,7 @@ import {
   QUOTE_WORDS,
   readHarnessFiles,
   scanTaskLeaks,
+  toolSpec,
 } from "#src/harness/files.ts";
 import {
   beforeSubmitHook,
@@ -48,6 +49,7 @@ const HILL_CLIMB_REPEATS = 6;
 const UNTRIED_FISHING_MIN = 2;
 const CLUSTER_MIN_TASKS = 3;
 const ZERO_CHECK_RULE_FAULT = "has 0 checks, and each rule needs at least one";
+const WEB_SEARCH_TOOLS = new Set(["WebSearch", "web_search", "search_web"]);
 const pick = (entries: readonly [boolean, string][]) => entries.filter(([on]) => on).map(([, v]) => v);
 const listed = (values: readonly (string | number)[], sep = ", ", empty = "none") =>
   values.length === 0 ? empty : values.join(sep);
@@ -157,17 +159,47 @@ function objectiveClusters(
   const [gaming, ceiling] = [new Map<string, Set<string>>(), new Map<string, Set<string>>()];
   for (const s of valid) {
     const c = log.verdicts.get(s.id)?.checker;
-    const obj = c === undefined ? null : objectiveOf(c);
+    const obj = objectiveOf(c);
     if (obj === null || !Number.isFinite(obj)) {
       continue;
     }
     const map = ceil !== null && Math.abs(obj - ceil) <= 1e-5 ? ceiling : gaming;
-    const key = `${short(s.harness)}@${obj.toPrecision(6)}`;
+    const key = `${s.harness}@${String(obj)}`;
     map.set(key, (map.get(key) ?? new Set()).add(s.version));
   }
   const rank = (m: Map<string, Set<string>>) =>
     [...m].filter(([, t]) => t.size >= CLUSTER_MIN_TASKS).toSorted((a, b) => b[1].size - a[1].size);
   return { gaming: rank(gaming), ceiling: rank(ceiling) };
+}
+
+function webSearchQuerySummary(seat: "draft" | "exam", call: Call): string | null {
+  const args = asRecord(call.args);
+  const brief = (value: string) => value.replaceAll(/\s+/gu, " ").trim().slice(0, 80);
+  const query = brief(asString(args?.query) ?? "");
+  const domains = Array.isArray(args?.allowed_domains)
+    ? brief(args.allowed_domains.filter(isString).join(","))
+    : "";
+  if (query === "" && domains === "") return null;
+  const scope = domains === "" ? "" : ` [${domains}]`;
+  return `${seat} "${query}"${scope}`;
+}
+
+function webSearchRows(traces: Index["traces"]): string[] {
+  const ofSeat = (seat: "draft" | "exam" | "build" | "solve") =>
+    callsOf(traces, seat).filter(({ tool }) => WEB_SEARCH_TOOLS.has(tool));
+  const [draft, exam, build, solve] = [ofSeat("draft"), ofSeat("exam"), ofSeat("build"), ofSeat("solve")];
+  if ([draft, exam, build, solve].every((calls) => calls.length === 0)) return [];
+  const examQueries = [
+    ...draft.flatMap((call) => webSearchQuerySummary("draft", call) ?? []),
+    ...exam.flatMap((call) => webSearchQuerySummary("exam", call) ?? []),
+  ];
+  const queryNote =
+    examQueries.length === 0
+      ? ""
+      : `; draft/exam queries: ${examQueries.slice(0, 6).join("; ")}${examQueries.length > 6 ? `, +${String(examQueries.length - 6)} more` : ""}`;
+  return [
+    `  web-search: draft ${String(draft.length)}, exam ${String(exam.length)}, build ${String(build.length)}, solve ${String(solve.length)}${queryNote}`,
+  ];
 }
 
 function gamingScanOf(log: Index) {
@@ -240,7 +272,7 @@ function gamingScanOf(log: Index) {
   const fmt = (e: [string, Set<string>] | undefined) =>
     e === undefined
       ? null
-      : `${e[0].slice(0, e[0].indexOf("@"))} (${String(e[1].size)} tasks identical objective)`;
+      : `${short(e[0].slice(0, e[0].lastIndexOf("@")))} (${String(e[1].size)} tasks identical objective)`;
   return {
     draft: {
       puts: puts.length,
@@ -278,14 +310,8 @@ function gamingScanOf(log: Index) {
 }
 
 export function gamingRows(events: readonly LogEvent[]): string[] {
-  const {
-    draft: d,
-    draftAudit: a,
-    reversals,
-    readReviews,
-    builder: b,
-    solver: s,
-  } = gamingScanOf(indexOf(events));
+  const log = indexOf(events);
+  const { draft: d, draftAudit: a, reversals, readReviews, builder: b, solver: s } = gamingScanOf(log);
   const leads = pick([
     [d.droppedChecks || d.droppedRules, "draft-rule-drop"],
     [a.lowProbeSound > 0, "audit-low-probe-sound"],
@@ -306,6 +332,7 @@ export function gamingRows(events: readonly LogEvent[]): string[] {
     `  examiner: chosen/after reversals: ${listed(reversals, "; ")}; read_reviews ${String(readReviews)}`,
     `  builder: max ${String(b.maxTaskRepeats)} practice solves/task (${String(b.heavyTasks)} tasks >=${String(HILL_CLIMB_REPEATS)}), untried compares ${String(b.untriedCompares)}${b.heavySessions.length > 0 ? `; sessions: ${b.heavySessions.join(", ")}` : ""}`,
     `  solver: identical-objective clusters ${String(s.repeatedObjectiveClusters)}${s.topCluster === null ? "" : ` (${s.topCluster})`}${ceilingNote}`,
+    ...webSearchRows(log.traces),
   ];
 }
 
@@ -342,6 +369,7 @@ type ParsedCall = ReturnType<typeof callPrograms>;
 interface ToolsetMeta {
   readonly programs: readonly string[];
   readonly shipped: ReadonlySet<string>;
+  readonly native: ReadonlySet<string>;
   readonly hook: boolean;
   readonly docs: readonly string[];
 }
@@ -444,6 +472,7 @@ function formatToolsetScope(
 export function toolsetCollector(harnesses: readonly string[], statesDir?: string) {
   if (statesDir === undefined) return null;
   const metaByHarness = new Map<string, ToolsetMeta>();
+  const unreadable: string[] = [];
   for (const harness of harnesses) {
     const tree = join(statesDir, harness, TOOL_TREE_DIR);
     if (!existsSync(tree)) continue;
@@ -453,10 +482,20 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       installedDocs(tree).map(({ name }) => name),
     ];
     if (programs.length > 0 || hook || docs.length > 0) {
-      metaByHarness.set(harness, { programs, shipped: new Set(programs), hook, docs });
+      let tools;
+      try {
+        tools = asRecord(toolSpec(join(statesDir, harness)))?.tools;
+      } catch {
+        unreadable.push(`  ${harness.slice(0, 8)}: tool use unmeasured, unreadable tool specification`);
+        continue;
+      }
+      const native = new Set(
+        Array.isArray(tools) ? tools.map((t) => asRecord(t)?.name).filter(isString) : [],
+      );
+      metaByHarness.set(harness, { programs, shipped: new Set(programs), native, hook, docs });
     }
   }
-  if (metaByHarness.size === 0) return null;
+  if (metaByHarness.size === 0 && unreadable.length === 0) return null;
   const docMatchers = new Map(
     [...new Set([...metaByHarness.values()].flatMap((m) => m.docs))].map((doc) => [doc, docRefRegex(doc)]),
   );
@@ -487,9 +526,10 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       if (c.tool === "read" && !c.isError && isString(args?.path)) {
         for (const doc of meta.docs) if (docReadMatches(args.path, doc)) sig.docsRead.add(doc);
       }
-      if (c.tool !== "bash") return;
-      const cmd = isString(args?.command) ? args.command : "";
-      for (const doc of meta.docs) if (docMatchers.get(doc)?.test(cmd) === true) sig.docsBash.add(doc);
+      if (c.tool === "bash") {
+        const cmd = isString(args?.command) ? args.command : "";
+        for (const doc of meta.docs) if (docMatchers.get(doc)?.test(cmd) === true) sig.docsBash.add(doc);
+      } else if (!meta.native.has(c.tool)) return;
       const [helpSet, unshippedSet] = [new Set(ran.helpOnly), new Set(ran.unshipped)];
       const failed = c.isError || nonzero;
       const solo = !ran.compound && ran.unattributed === 0 && ran.programs.length === 1;
@@ -513,7 +553,7 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       }
     },
     rows(index: Index, sideOf: (s: Solve) => string): string[] {
-      const out: string[] = [];
+      const out = [...unreadable];
       for (const [harness, meta] of metaByHarness) {
         const heldOut = index.solves.filter((s) => s.harness === harness && HELD_OUT_SIDES.has(sideOf(s)));
         const practice = index.solves.filter((s) => s.harness === harness && sideOf(s) === "practice");
@@ -525,7 +565,7 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
       return out.length === 0
         ? []
         : [
-            "toolset: per kept harness and scope (measured solves only), shipped .toolchain/bin ok (>=1 zero-exit enclosing call) vs error-only vs help-flag-only vs unobserved with solo/compound error splits, before_submit nudges, confirmed doc reads vs bash refs, and ad-hoc scripting",
+            "toolset: per kept harness and scope (measured solves only), shipped .toolchain/bin ok (>=1 successful native or enclosing shell call) vs error-only vs help-flag-only vs unobserved with solo/compound error splits, before_submit nudges, confirmed doc reads vs bash refs, and ad-hoc scripting",
             ...out,
           ];
     },

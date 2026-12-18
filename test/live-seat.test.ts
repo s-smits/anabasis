@@ -401,37 +401,37 @@ describe("live-seat draft visibility", () => {
       }),
     ];
     writeFileSync(
-      join(camp, CLAUDE_SESSIONS_DIR, "b-1.jsonl"),
+      join(camp, CLAUDE_SESSIONS_DIR, "x-1.jsonl"),
       `${[
         row("user", "u0", { message: { role: "user", content: "Open." } }),
         ...turn(1, "Checking harness before practice", "check_harness"),
         ...turn(2, "Running shell check", "bash"),
-        row("system", "cb-1", { subtype: "compact_boundary" }),
+        row("system", "cx-1", { subtype: "compact_boundary" }),
         ...turn(3, "Ready to compare now", "compare"),
       ].join("\n")}\n`,
     );
     const events: LogEvent[] = [
-      { at: "2026-12-08T00:00:00Z", kind: "build.started", data: { session: "b-1", parent: "aaaa11112222" } },
+      { at: "2026-12-08T00:00:00Z", kind: "exam.started", data: { session: "x-1", parent: "aaaa11112222" } },
       {
         at: "2026-12-08T00:01:00Z",
-        kind: "build.turn",
-        data: { session: "b-1", turn: 1, usage: { cost: { total: 0.1 } } },
+        kind: "exam.turn",
+        data: { session: "x-1", turn: 1, usage: { cost: { total: 0.1 } } },
       },
       {
         at: "2026-12-08T00:01:05Z",
-        kind: "build.call",
-        data: { session: "b-1", turn: 1, tool: "check_harness", isError: false, text: "ok", ms: 200 },
+        kind: "exam.call",
+        data: { session: "x-1", turn: 1, tool: "check_harness", isError: false, text: "ok", ms: 200 },
       },
       {
         at: "2026-12-08T00:02:00Z",
-        kind: "build.turn",
-        data: { session: "b-1", turn: 2, usage: { cost: { total: 0.2 } } },
+        kind: "exam.turn",
+        data: { session: "x-1", turn: 2, usage: { cost: { total: 0.2 } } },
       },
       {
         at: "2026-12-08T00:02:45Z",
-        kind: "build.call",
+        kind: "exam.call",
         data: {
-          session: "b-1",
+          session: "x-1",
           turn: 2,
           tool: "bash",
           isError: true,
@@ -441,27 +441,30 @@ describe("live-seat draft visibility", () => {
       },
       {
         at: "2026-12-08T00:03:00Z",
-        kind: "build.checkpoint",
-        data: { session: "b-1", harness: "bbbb33334444" },
+        kind: "campaign.move",
+        data: { session: "x-1", harness: "bbbb33334444" },
       },
       {
         at: "2026-12-08T00:04:00Z",
-        kind: "build.turn",
-        data: { session: "b-1", turn: 3, usage: { cost: { total: 0.15 } } },
+        kind: "exam.turn",
+        data: { session: "x-1", turn: 3, usage: { cost: { total: 0.15 } } },
       },
       {
         at: "2026-12-08T00:05:00Z",
-        kind: "build.call",
-        data: { session: "b-1", turn: 3, tool: "compare", isError: false, text: "no-step", ms: 600_000 },
+        kind: "exam.call",
+        data: { session: "x-1", turn: 3, tool: "compare", isError: false, text: "no-step", ms: 600_000 },
       },
-      { at: "2026-12-08T00:06:00Z", kind: "build.finished", data: { session: "b-1", ended: "finished" } },
+      { at: "2026-12-08T00:06:00Z", kind: "exam.finished", data: { session: "x-1", ended: "finished" } },
     ];
-    const catalog = forkCatalog(camp, events, "build");
+    const builder: LogEvent[] = [{ at: "", kind: "build.started", data: { session: "b-1" } }];
+    expect(forkCatalog(camp, builder).boundarySessions).toEqual([]);
+    expect(() => resolveCutEvent(camp, builder, "b-1", 1)).toThrow("was not found");
+    const catalog = forkCatalog(camp, events);
     expect(catalog.sessions).toEqual([
       {
-        seat: "build",
-        session: "b-1",
-        root: "b-1",
+        seat: "exam",
+        session: "x-1",
+        root: "x-1",
         turns: 3,
         forkable: 3,
         errors: 1,
@@ -470,27 +473,27 @@ describe("live-seat draft visibility", () => {
         preCompactionUnlockable: 2,
       },
     ]);
-    const cut = resolveCutEvent(camp, events, "b-1", 2);
+    const cut = resolveCutEvent(camp, events, "x-1", 2);
     expect(cut).toMatchObject({
-      seat: "build",
+      seat: "exam",
       cutEvents: 6,
       preCompaction: true,
     });
-    expect(resolveCutEvent(camp, events, "b-1", 3).cutEvents).toBe(8);
+    expect(resolveCutEvent(camp, events, "x-1", 3).cutEvents).toBe(8);
 
-    const beforeTrace = traceReadingOf(camp, events, 0, "b-1");
+    const beforeTrace = traceReadingOf(camp, events, 0, "x-1");
     expect(beforeTrace.totalErrors).toBe(1);
     expect(beforeTrace.slowCalls).toHaveLength(1);
     expect(beforeTrace.slowCalls[0]?.tool).toBe("bash");
     expect(beforeTrace.billed).toBeCloseTo(0.45, 6);
     expect(beforeTrace.rows[0]?.thinking).toContain("Checking harness");
-    const midSession = traceReadingOf(camp, events, 3, "b-1");
+    const midSession = traceReadingOf(camp, events, 3, "x-1");
     expect(midSession.rows[0]?.thinking).toContain("Running shell check");
     expect(midSession.rows[1]?.thinking).toContain("Ready to compare now");
     const afterEvents: LogEvent[] = events.map((e, i) =>
       i === 4 ? { ...e, data: { ...e.data, tool: "read_trace", isError: false, ms: 120 } } : e,
     );
-    const diff = formatTraceDiff("before", beforeTrace, "after", traceReadingOf(camp, afterEvents, 0, "b-1"));
+    const diff = formatTraceDiff("before", beforeTrace, "after", traceReadingOf(camp, afterEvents, 0, "x-1"));
     expect(diff.join("\n")).toContain("first divergence: post-cut turn +2");
   });
 
@@ -815,6 +818,7 @@ describe("live-seat draft visibility", () => {
     const pack = readPack(staged.bundle);
     const buildLog = join(buildSeed, "log.jsonl");
     writeFileSync(join(buildSeed, "seed.json"), JSON.stringify({ from: "src", events: 2 }));
+    append(buildLog, "campaign.opened", { ...read(draftLog)[0]?.data, budget: { dollars: 99, reserve: 2 } });
     const [pubTask, heldTask] = pack.tasks;
     if (pubTask === undefined || heldTask === undefined) throw new Error("expected 2 staged tasks");
     const pubVer = taskVersion(packageOf(staged.checks, pubTask));
@@ -834,6 +838,9 @@ describe("live-seat draft visibility", () => {
       version: heldVer,
     });
     append(buildLog, "task.gate", { session: "x-1", version: heldVer, gate: 1, outcome: "passed" });
+    append(buildLog, "referee.practice", { to: "examiner", message: "Check competing units." });
+    append(buildLog, "referee.practice", { to: "builder", message: "Check the importer." });
+    append(buildLog, "campaign.word", { word: "budget", dollars: 10 });
     const beforeBuild = read(buildLog).length;
 
     const examPacket = execTextSync(process.execPath, [
@@ -854,6 +861,8 @@ describe("live-seat draft visibility", () => {
     ]);
     expect(examPacket).toContain("=== HOME SNAPSHOT");
     expect(examPacket).toContain("metrics.json");
+    expect(examPacket).toContain("Practice Auditor (optional):\nCheck competing units.");
+    expect(examPacket).not.toContain("Check the importer.");
     expect(examPacket).toContain("reviews.json");
     expect(examPacket).toContain("=== TOOL propose_tasks");
     expect(examPacket).toContain("=== TOOL bash");
@@ -872,18 +881,51 @@ describe("live-seat draft visibility", () => {
       "tools/campaign/session.ts",
       "--session",
       "b-1",
+      "--practice-solves",
+      "7",
+      "--cap",
+      "10",
+      "--reserve",
+      "3",
     ]);
+    expect(buildPacket).toContain("This session has 3 practice solves");
+    expect(buildPacket).toContain("3 practice solves left");
+    expect(buildPacket).not.toContain("Check competing units.");
     expect(buildPacket).toContain("=== ACTOR SIMULATION BRIEF");
     expect(buildPacket).toContain("=== HOME SNAPSHOT");
     expect(buildPacket).toContain("harness inventory:");
     expect(buildPacket).toContain("kept/:");
-    expect(buildPacket).toContain("practice/: 1 released task");
+    expect(buildPacket).toContain("shared/practice/: 1 released task");
     expect(buildPacket).toContain("VISIBLE_PRACTICE_TASK");
     expect(buildPacket).not.toContain("outside your wall");
     expect(buildPacket).not.toContain("SECRET_RELEASED_HIDDEN");
     expect(buildPacket).not.toContain("SECRET_HELD_PROMPT");
     expect(buildPacket).not.toContain("SECRET_HELD_HIDDEN");
     expect(buildPacket).not.toContain("ex-002");
+    expect(read(buildLog)).toHaveLength(beforeBuild);
+
+    const campaignPacket = execTextSync(process.execPath, [
+      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      "actor",
+      "--tree",
+      tree,
+      "--name",
+      "sim-actor-build",
+      "--",
+      "tools/campaign/harness-builder.ts",
+      "--project",
+      "p",
+      "--budget",
+      "60",
+      "--reserve",
+      "3",
+      "--moves",
+      "1",
+    ]);
+    expect(campaignPacket).toContain("This session has up to 3 practice solves");
+    expect(campaignPacket).toContain("$10.00 campaign budget left");
+    expect(campaignPacket).toContain("Practice Auditor (optional):\nCheck the importer.");
+    expect(campaignPacket).not.toContain("Check competing units.");
     expect(read(buildLog)).toHaveLength(beforeBuild);
 
     const removedPairs = spawnTextSync(process.execPath, [
@@ -901,8 +943,31 @@ describe("live-seat draft visibility", () => {
     const hbLog = join(camp, "log.jsonl");
     append(hbLog, "build.started", { session: "b-1", model: "claude/claude-opus-5-5" });
     append(hbLog, "build.turn", { session: "b-1", turn: 1, text: "Checked practice." });
+    append(hbLog, "build.call", {
+      session: "b-1",
+      turn: 1,
+      tool: "steer",
+      isError: false,
+      text: "New evidence.",
+    });
+    append(hbLog, "build.call", {
+      session: "b-1",
+      turn: 1,
+      tool: "compare",
+      isError: false,
+      ms: 200200,
+      text: "No budget for this comparison.",
+    });
     append(hbLog, "exam.started", { session: "x-1", model: "claude/claude-opus-5-5" });
     append(hbLog, "comparison.started", { session: "g-1" });
+    append(hbLog, "exam.turn", { session: "x-1", turn: 1, text: "Separate session." });
+    append(hbLog, "exam.call", {
+      session: "x-1",
+      turn: 1,
+      tool: "finish",
+      isError: false,
+      text: "Private evidence.",
+    });
     const hbDry = await runDebrief({
       log: hbLog,
       from: 0,
@@ -912,16 +977,20 @@ describe("live-seat draft visibility", () => {
       dryRun: true,
     });
     expect([hbDry.seat.seat, hbDry.seat.session]).toEqual(["build", "b-1"]);
+    expect(hbDry.prompt.opening).toContain("steer (host update), compare[200.2s]");
+    expect(hbDry.prompt.opening).toContain("-> compare: No budget for this comparison.");
+    expect(hbDry.prompt.opening).not.toContain("Private evidence.");
+    expect(traceReadingOf(camp, read(hbLog), 0, "b-1").slowCalls).toEqual([]);
     await expect(
       runDebrief({
         log: hbLog,
-        from: 2,
+        from: 4,
         sessionFilter: "b-1",
         target: "Missing",
         stopped: "ended",
         dryRun: true,
       }),
-    ).rejects.toThrow("has no events after event 2");
+    ).rejects.toThrow("has no events after event 4");
 
     const compCamp = join(tmp, "debrief-comp");
     mkdirSync(compCamp, { recursive: true });

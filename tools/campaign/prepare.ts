@@ -1,12 +1,16 @@
+import { comparisonsOf } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { proposalsOf } from "#src/kernel/history.ts";
 import { poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/size.ts";
 import { ranUnder, solvesIn } from "#src/kernel/solves.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
+import { runLockedCampaign } from "./lock.ts";
+import { basename, dirname } from "#src/meta/path.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { pooled } from "#src/meta/pool.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -82,26 +86,62 @@ async function verifyAccepted(
   return true;
 }
 
-export async function runPrepare(input: {
+function pendingDraws(events: readonly LogEvent[]) {
+  return comparisonsOf(events).flatMap(({ at, report }) => (report === null ? [events[at]?.data.tasks] : []));
+}
+
+function resolveHeld(events: readonly LogEvent[], ids: readonly string[]) {
+  if (ids.length === 0) return new Map<string, string>();
+  const held = new Set(taskSets(events).held);
+  const versions = proposalsOf(events).filter((task) => held.has(task.version));
+  const pending = pendingDraws(events);
+  const labels = new Map<string, string>();
+  for (const id of ids) {
+    const matches = versions.filter((task) => task.taskId === id || task.version === id);
+    const [match] = matches;
+    if (match === undefined)
+      throw new Error(`${id} is no held-out task of this campaign, and only one is labelled`);
+    const { version, taskId } = match;
+    if (matches.some((task) => task.version !== version))
+      throw new Error(`${id} has multiple held versions. Specify its exact version. No label was applied.`);
+    if (pending.some((tasks) => !Array.isArray(tasks) || tasks.includes(version))) {
+      throw new Error(`${taskId} may be in an unfinished comparison. No label was applied.`);
+    }
+    labels.set(version, taskId ?? id);
+  }
+  return labels;
+}
+
+interface PrepareRequest {
   readonly campaign: Campaign;
   readonly practice: number;
   readonly level: number;
   readonly target?: string | undefined;
   readonly infeasible?: readonly string[] | undefined;
   readonly note?: string | undefined;
-  readonly heldBack?: ((events: readonly LogEvent[]) => boolean) | undefined;
   readonly picked?: readonly (readonly [string, string])[] | undefined;
-}): Promise<number> {
-  const { campaign, practice, level, infeasible = [], note, heldBack = () => false } = input;
+}
+
+export async function runPrepare(input: PrepareRequest): Promise<number> {
+  const { log } = input.campaign;
+  return await runLockedCampaign(log, basename(dirname(log)), false, async (acquire) => {
+    acquire();
+    return await prepare(input);
+  });
+}
+
+export async function prepare(input: PrepareRequest): Promise<number> {
+  const { campaign, practice, level, infeasible = [], note } = input;
   if (!Number.isInteger(practice) || practice < 0) {
     throw new Error(`--practice ${String(practice)}: the practice tasks are a whole number`);
   }
   const { log, contract } = campaign;
   let events = read(log, TRACE_KINDS);
+  const labels = resolveHeld(events, infeasible);
   const record: Recorder = (kind, data) => {
     events.push(append(log, kind, data));
   };
-  const [known, fresh] = [taskStates(events), ungated(campaign, events)];
+  const [known, fresh] = [taskStates(events), labels.size > 0 ? [] : ungated(campaign, events)];
   let refused = 0;
   for (const task of fresh) {
     const version = taskVersion(task);
@@ -120,12 +160,15 @@ export async function runPrepare(input: {
     );
   }
   const packages = campaign.packages();
-  if (await verifyAccepted(campaign, events, packages, record)) events = read(log, TRACE_KINDS);
+  if (labels.size === 0 && (await verifyAccepted(campaign, events, packages, record)))
+    events = read(log, TRACE_KINDS);
   const [before, currentPool] = [taskSets(events), poolOf(events)];
   const target = targetNamed(input.target ?? String(recordedSetting(events)?.target ?? SIZE.tasks));
   const pool = currentPool.frontier;
   const missing =
-    infeasible.length > 0 || heldBack(events) ? 0 : Math.max(0, practice - before.released.length);
+    infeasible.length > 0 || pendingDraws(events).length > 0
+      ? 0
+      : Math.max(0, practice - before.released.length);
   const poolSet = new Set(pool);
   const limit = Math.min(missing, Math.floor(pool.length / 2));
   const picked =
@@ -143,25 +186,13 @@ export async function runPrepare(input: {
       `practice is ${String(missing - picked.length)} short of ${String(practice)}: a release takes whole families up to half of the ${String(pool.length)} held out, so that a comparison has tasks to score`,
     );
   }
-  if (infeasible.length > 0) {
-    const versionById = new Map<string, string>();
-    for (const [version, task] of packages) {
-      if (!versionById.has(task.taskId)) versionById.set(task.taskId, version);
-    }
-    const held = new Set(taskSets(events).held);
-    for (const taskId of infeasible) {
-      const version = versionById.get(taskId);
-      if (version === undefined || !held.has(version)) {
-        throw new Error(`${taskId} is no held-out task of this campaign, and only one is labelled`);
-      }
-      record("task.state", {
-        version,
-        state: "refused",
-        reason: `a person read the task as infeasible${note === undefined ? "" : `: ${note}`}`,
-      });
-      held.delete(version);
-      console.log(`${taskId}: refused as infeasible`);
-    }
+  for (const [version, taskId] of labels) {
+    record("task.state", {
+      version,
+      state: "refused",
+      reason: `a person read the task as infeasible${note === undefined ? "" : `: ${note}`}`,
+    });
+    console.log(`${taskId}: refused as infeasible`);
   }
   const sets = taskSets(events);
   console.log(`${String(sets.held.length)} held out, ${String(sets.released.length)} released for practice`);
@@ -169,10 +200,7 @@ export async function runPrepare(input: {
   return 0;
 }
 
-export async function prepareCommand(
-  args: readonly string[],
-  heldBack: (events: readonly LogEvent[]) => boolean = () => false,
-): Promise<number> {
+export async function prepareCommand(args: readonly string[]): Promise<number> {
   const { values } = parseArgs({ args: [...args], options: OPTIONS });
   const practice = Number(values.practice);
   if (!Number.isInteger(practice) || practice < 0) {
@@ -185,7 +213,6 @@ export async function prepareCommand(
     target: values.target,
     infeasible: values.infeasible,
     note: values.note,
-    heldBack,
   });
 }
 

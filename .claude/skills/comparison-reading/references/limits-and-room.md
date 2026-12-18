@@ -28,10 +28,12 @@ would exceed `--cap`.
 ## Room for improvement
 
 `headroomStatus` (`src/kernel/reports.ts`) classifies the pool as **room** when at least `minUnanimousTasks(level)`
-tasks are informative for the reference (`informative`, falling back to 1 when `level` is absent),
-**too-hard** when no valid answer exists on record for any task, and **none** otherwise. Because the
-superior answer may belong to the reference, the candidate, or the task author, headroom can arise from
-either validity or the declared objective.
+tasks leave room for the reference (the floor is one when the level is absent).
+Each arm's estimate uses its own complete, adjudicated attempts and known feasibility.
+Partial validity leaves room. With full validity a qualitative contract still allows improvement,
+even after a neutral ballot. A numerical contract uses the witness and attainable objective.
+The count cannot exceed scored coverage. Only the paired reading decides a step.
+Below the floor, distinguish a reference with no valid answer from one with too little room.
 
 ## Improvement patience
 

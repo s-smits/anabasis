@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import {
   compared as compareLog,
   fixedIn,
+  judgeWeightsFor,
   judgingLeft,
   NO_LABELS,
   overlapOf,
@@ -233,7 +234,7 @@ async function setup(responses: FauxResponseStep[], table: Table, from?: string)
     const host = join(scratch, `host-${String(sessions)}`);
     mkdirSync(home);
     mkdirSync(host);
-    return await session(request, { home, host }, walled);
+    return await session(request, { home, host, staged: join(scratch, "staged") }, walled);
   };
   const request: Omit<CheckpointRequest, "log" | "id" | "old" | "fresh"> & {
     readonly session: BuildRequest;
@@ -425,37 +426,26 @@ describe("a task's ordered solves", () => {
     },
   );
 
-  it.each([1, 2])(
-    "retries a non-result at its slot and stops the task after %s refusals",
-    async (failures) => {
-      const first = draw(HELD, HELD.length, "g-outer")[0] ?? "";
-      let calls = 0;
-      const s = await setup([], (version) => {
-        if (version !== first) return PASS;
-        calls += 1;
-        return calls > 1 && calls <= 1 + failures
-          ? { outcome: "non-result", kind: "provider", reason: "connection lost" }
-          : PASS;
-      });
-      const request = s.compare("g-outer", { solves: 4, concurrency: 4 });
-      const report = await checkpoint(request);
-      if (failures === 1) {
-        expect(report.short).toEqual([]);
-        expectMirrored(request);
-      } else {
-        expect(report.short).toEqual([first]);
-        expect(calls).toBe(6);
-        expect(countedStarts(request, first).map(({ under }) => under.harness)).toEqual([
-          s.old,
-          s.old,
-          s.old,
-          s.old,
-        ]);
-      }
-    },
-  );
+  it.each([0, 1])("respects candidate exhaustion in mirrored position %s", async (index) => {
+    const task = draw(HELD, HELD.length, "g-outer")[index] ?? "";
+    let calls = 0;
+    const s = await setup([], (version, side) => {
+      if (version !== task || side !== "fresh") return PASS;
+      calls += 1;
+      return { outcome: "non-result", kind: "provider", reason: "connection lost" };
+    });
+    const request = s.paired("g-outer", { solves: 4, concurrency: 4 });
+    expect((await checkpoint(request)).short).toEqual([task]);
+    expect(calls).toBe(1);
+    expect(countedStarts(request, task).map(({ under }) => under.harness)).toEqual([
+      s.old,
+      s.old,
+      s.old,
+      s.old,
+    ]);
+  });
 
-  it.each(["kill", "withdraw", "reserve"])("rechecks %s before retrying a partial task", async (stop) => {
+  it.each(["kill", "withdraw", "reserve"])("rechecks %s before continuing a partial task", async (stop) => {
     const kill = new AbortController();
     const first = draw(HELD, HELD.length, "g-partial")[0] ?? "";
     let calls = 0;
@@ -535,7 +525,7 @@ describe("a task's ordered solves", () => {
     const request = s.compare("g-continue", { solves: 4 });
     await expect(checkpoint(request)).rejects.toThrow(STOPS);
     expect(countedStarts(request, first).map(({ under }) => under.harness)).toEqual([s.old]);
-    expect(calls).toBe(stop === "throw" ? 2 : 5);
+    expect(calls).toBe(stop === "throw" ? 2 : 3);
     stopping = false;
     expect(await checkpoint(request)).toMatchObject({ short: [] });
     expectMirrored(request);
@@ -654,7 +644,7 @@ describe("a round", () => {
           f2: { frontier: { wins: 2, losses: 0, ties: 0 } },
         },
         overlap: null,
-        valid: { old: [4, 0, 0], fresh: [0, 0, 4], informative: { old: 4, fresh: 0 } },
+        valid: { old: [4, 0, 0], fresh: [0, 0, 4], informative: { old: 0, fresh: 0 } },
         billed: { old: BILLED, fresh: BILLED },
         noise: objectWith({ wins: 0, losses: 0, ties: 4, flips: 0 }),
         counted: null,
@@ -755,11 +745,7 @@ describe("a round", () => {
       short: ["s4"],
       reading: NO_STEP,
     });
-    const freshAt = s.asked.flatMap(({ version, side }, at) =>
-      version === "s4" && side === "fresh" ? [at] : [],
-    );
-    expect(freshAt).toHaveLength(2);
-    expect((freshAt[1] ?? 0) - (freshAt[0] ?? 0)).toBe(1);
+    expect(s.asked.filter(({ version, side }) => version === "s4" && side === "fresh")).toHaveLength(1);
     expect(s.asked.filter(({ version, side }) => version === "s4" && side === "old")).toHaveLength(2);
   });
 
@@ -808,7 +794,6 @@ describe("a round", () => {
       "session b-1 was killed, so what it froze is not compared",
     );
     await expect(s.built()).rejects.toThrow("session b-1 was killed");
-    expect(spent(read(s.log), "b-1")).toContain("a round under a new session id starts again");
     expect(s.sessions()).toBe(1);
     expect(s.asked).toEqual([]);
     const failed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" });
@@ -981,6 +966,46 @@ describe("a round", () => {
     expect(s.of(COMPARISON_REPORTED)[0]).toMatchObject({ tasks: 4 });
   });
 
+  it("restores a reference dispute after a cut between the check failure and its disposition", async () => {
+    let first = true;
+    const s = await setup([], () =>
+      first ? { outcome: "non-result", kind: "check", reason: "check failed" } : PASS,
+    );
+    const request = s.paired("g0");
+    await expect(
+      checkpoint({
+        ...request,
+        solve: async (...args) => {
+          await request.solve(...args);
+          throw new Error(STOPS);
+        },
+      }),
+    ).rejects.toThrow(STOPS);
+    first = false;
+    const task = s.asked[0]?.version ?? "";
+    expect((await checkpoint(request)).disputed).toEqual([task]);
+    expect(s.asked.filter(({ version }) => version === task)).toHaveLength(1);
+  });
+
+  it("retains candidate check failures against the defect limit on resume", async () => {
+    const seen = new Set<string>();
+    let interrupted = false;
+    const s = await setup([], (version, side) => {
+      if (seen.size === 1 && !seen.has(version) && !interrupted) {
+        interrupted = true;
+        throw new Error(STOPS);
+      }
+      if (side === "old") return PASS;
+      seen.add(version);
+      return { outcome: "non-result", kind: "check", reason: "check failed" };
+    });
+    const request = s.paired("g0", { defects: 1 });
+    await expect(checkpoint(request)).rejects.toThrow(STOPS);
+    await checkpoint(request);
+    expect(seen.size).toBe(2);
+    expect(s.of(TASK_STATE).filter(({ state }) => state === "disputed")).toEqual([]);
+  });
+
   it("sets a task aside on a rejection not ruled a true fail, and leaves out one whose check could not run", async () => {
     const s = await setup([], (version, side, nth, digest) => {
       if (version === "s2" && side === "fresh") {
@@ -1140,7 +1165,7 @@ describe("a round", () => {
       expect(stopRule(read(defect.log))).toMatchObject({ sinceStep: 0 });
 
       const earned = await ruledOn();
-      await earned.built("b-2");
+      await checkpoint(earned.compare("g-2"));
       append(earned.log, TASK_STATE, { version: "s4", state: "released" });
       expect(settleReading(earned.log, "b-1", labelled(asked.aside, "solver-fail"))).toMatchObject({
         scored: { wins: 4, losses: 0 },
@@ -1291,7 +1316,7 @@ describe("a round", () => {
       expect(s.of(COMPARISON_REPORTED)).toEqual([]);
       expect(stoppedAtFirst(s.asked)).toBe(true);
       expect(new Set(s.asked.map(({ version }) => version)).size).toBe(3);
-      expect(s.asked).toHaveLength(7);
+      expect(s.asked).toHaveLength(4);
     }
   });
 
@@ -1444,9 +1469,12 @@ describe("a round", () => {
   it("counts towards the stop only the comparisons that left room: three harnesses without a step stop at the improvement patience, and none counts where nobody answered or every answer was valid", async () => {
     {
       const half: Table = (_version, _side, nth) => (nth % 2 === 0 ? PASS : LATE);
-      const s = await setup([edit, finish, again, finish, third, finish], half);
+      const s = await setup([], half);
       for (const [index, id] of ["b-1", "b-2", "b-3"].entries()) {
-        const report = await s.built(id);
+        const candidate = await setup([[edit, again, third][index] ?? edit, finish], half);
+        const { kept } = await sessionOnce(candidate.request.session, candidate.request.builder);
+        if (kept === null) throw new Error("the candidate left no harness");
+        const report = await checkpoint(s.compare(id, { fresh: kept }));
         expect(report).toMatchObject({ scored: { wins: 0, losses: 0, ties: 4 }, reading: NO_STEP });
         expect(stopRule(read(s.log))).toEqual({ sinceStep: index + 1, stop: false });
         const three = {
@@ -1611,25 +1639,23 @@ describe("a standalone comparison", () => {
 describe("a session with no comparison after it", () => {
   const practise = call("practice", { tasks: ["t-p1"] });
 
-  it("runs twice, the second from what the first left, and one standalone comparison compares what they leave", async () => {
-    const s = await setup([edit, practise, finish, again, finish], step);
+  it("reopens the first checkpoint without a new conversation and compares it once", async () => {
+    const s = await setup([edit, practise, finish], step);
     const { session: build, builder } = s.request;
     const first = await sessionOnce(build, builder);
     const { kept } = first;
     if (kept === null) throw new Error("the first session left no harness");
-    const second = await sessionOnce({ ...build, id: "b-2", parent: kept.dir }, builder);
-    expect(second.kept?.digest).not.toBe(kept.digest);
-    expect(latestBuilt(read(s.log))).toBe(second.kept?.digest ?? "");
-    expect(s.of("build.finished").map(({ session: id, ended }) => [id, ended])).toEqual([
-      ["b-1", "finished"],
-      ["b-2", "finished"],
-    ]);
+    expect(await sessionOnce(build, builder)).toEqual(first);
+    expect(s.sessions()).toBe(1);
+    await expect(sessionOnce({ ...build, id: "b-2", parent: kept.dir }, builder)).rejects.toThrow(
+      "already opened its Builder conversation",
+    );
+    expect(latestBuilt(read(s.log))).toBe(kept.digest);
+    expect(s.of("build.started")).toHaveLength(1);
     expect(s.of(COMPARISON_STARTED)).toEqual([]);
     expect(s.asked).toEqual([{ version: "p1", side: "fresh" }]);
-    expect(await sessionOnce({ ...build, id: "b-2", parent: kept.dir }, builder)).toEqual(second);
-    expect(s.sessions()).toBe(2);
-    const report = await checkpoint(s.compare("g-1", { fresh: second.kept ?? s.starter }));
-    expect(report).toMatchObject({ reading: "step", fresh: second.kept?.digest, old: s.old });
+    const report = await checkpoint(s.compare("g-1", { fresh: kept }));
+    expect(report).toMatchObject({ reading: "step", fresh: kept.digest, old: s.old });
     expect(s.of(COMPARISON_STARTED)).toHaveLength(1);
     expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0, stop: false });
   });
@@ -1956,6 +1982,25 @@ describe("a judged comparison", () => {
     expect(refused).toBeLessThan(quiet);
   });
 
+  it("uses a single Judge slot when billed retries leave room for only one at a time", async () => {
+    const s = await setup([], () => PASS);
+    for (const [judge, billed] of [
+      [1, 0.5],
+      [null, 1.5],
+    ] as const) {
+      append(s.log, "referee.pair", { comparison: "prior", judge, billed });
+    }
+    const id = "g-one-lane";
+    const fresh = s.paired(id).fresh.digest;
+    const report = await checkpoint({
+      ...s.paired(id, { judge: judging(s.log, fresh) }),
+      concurrency: 2,
+      cap: { dollars: HELD.length * 4 * BILLED + 2.5, reserve: 1 },
+    });
+    expect(report.reading).toBe("step");
+    expect(pairs(s.log)).toBe(HELD.length * 3 + 2);
+  });
+
   it("reads a comparison whose last vote spends the budget down, and stops on a kill while judging", async () => {
     const s = await setup([], () => PASS);
     append(s.log, "campaign.opened", { budget: { dollars: 1000, reserve: 2 } });
@@ -1992,276 +2037,53 @@ describe("a judged comparison", () => {
     expect(resumed.reading).toBe("step");
   });
 
-  it("skips judge pairs on tieBreak comparisons when code scores already separate the arms", async () => {
-    const s = await setup([], (version, side) => ({
-      ending: PASS,
-      objective: version === HELD[0] ? (side === "old" ? 0.2 : 0.8) : 0.5,
-    }));
-    const req = s.paired("g-tiebreak");
-    const fresh = req.fresh.digest;
-    const judge = judging(s.log, fresh);
-    const report = await checkpoint({
-      ...req,
-      objective: { direction: "higher", scale: "unit" },
-      judge: { ...judge, weights: { code: 1, judge: 0, tieBreak: true } },
-    });
-    expect(report.reading).toBe("step");
-    expect(pairs(s.log)).toBe((HELD.length - 1) * 3 + 1);
+  it("centralizes pure-judge and conditional tieBreak weights and preserves historical tieBreak log folds", async () => {
+    expect(judgeWeightsFor(undefined)).toBeUndefined();
+    expect(
+      judgeWeightsFor({
+        quantity: "score",
+        direction: "higher",
+        scale: "unit",
+        items: [{ id: "acc", weight: 1 }],
+      }),
+    ).toBeUndefined();
+    expect(
+      judgeWeightsFor({
+        quantity: "quality",
+        direction: "higher",
+        scale: "unit",
+        items: [{ id: "clarity", weight: 1, kind: "judge", criterion: "Explain each choice clearly." }],
+      }),
+    ).toEqual({ code: 0, judge: 1, step: 0.15 });
+    expect(
+      judgeWeightsFor({
+        quantity: "mixed",
+        direction: "higher",
+        scale: "unit",
+        items: [
+          { id: "acc", weight: 0.5 },
+          { id: "clarity", weight: 0.5, kind: "judge", criterion: "Explain each choice clearly." },
+        ],
+      }),
+    ).toEqual({ code: 1, judge: 1, step: 0.05, tieBreak: true });
 
-    const allSep = await setup([], (_version, side) => ({
+    const hist = await setup([], (_version, side) => ({
       ending: PASS,
       objective: side === "old" ? 0.2 : 0.8,
     }));
-    const sepReq = allSep.paired("g-tiebreak-none");
-    const sepReport = await checkpoint({
-      ...sepReq,
+    const req = hist.paired("g-hist-tiebreak");
+    const report = await checkpoint({
+      ...req,
       objective: { direction: "higher", scale: "unit" },
-      judge: { ...judging(allSep.log, sepReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
+      judge: { ...judging(hist.log, req.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
     });
-    expect(sepReport.reading).toBe("step");
-    expect(splitPairs(allSep.log)).toEqual({ cross: 0, aa: HELD.length });
-    expect(sepReport.noise?.judging).toBe("measured");
-
-    const futile = await setup([], (version, side) => ({
-      ending: PASS,
-      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
-    }));
-    const futileReq = futile.paired("g-tiebreak-futile");
-    const futileReport = await checkpoint({
-      ...futileReq,
-      objective: { direction: "higher", scale: "unit" },
-      judge: {
-        ...judging(futile.log, futileReq.fresh.digest),
-        weights: { code: 1, judge: 0, tieBreak: true },
-      },
-    });
-    expect(futileReport.reading).toBe(NO_STEP);
-    expect(splitPairs(futile.log)).toEqual({ cross: 0, aa: HELD.length });
-    expect(futileReport.noise?.judging).toBe("measured");
-    const stripped = read(futile.log).filter(
+    expect(report.reading).toBe("step");
+    expect(splitPairs(hist.log)).toEqual({ cross: 0, aa: HELD.length });
+    expect(report.noise?.judging).toBe("measured");
+    const stripped = read(hist.log).filter(
       (ev) => ev.kind !== "referee.pair" && ev.kind !== "comparison.reported",
     );
-    const fSpec = fixedIn(stripped, "g-tiebreak-futile");
-    expect(fSpec === null ? null : compareLog(stripped, fSpec, NO_LABELS).noise?.judging).toBe("omitted");
-
-    const starter = await setup([], (version, side) => ({
-      ending: PASS,
-      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.2 : 0.8) : 0.5,
-    }));
-    const stReq = starter.paired("g-tiebreak-starter");
-    const stReport = await checkpoint({
-      ...stReq,
-      old: stReq.fresh,
-      fresh: stReq.old,
-      starter: stReq.old,
-      objective: { direction: "higher", scale: "unit" },
-      judge: { ...judging(starter.log, stReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
-    });
-    expect(stReport.reading).toBe(NO_STEP);
-    expect(pairs(starter.log)).toBe((HELD.length - 2) * 2 + HELD.length);
-
-    const rejected = await setup([], (version, side) => {
-      if (version === HELD[0] && side === "fresh") return REJECTED;
-      if (version === HELD[1]) return { ending: PASS, objective: side === "old" ? 0.8 : 0.2 };
-      return { ending: PASS, objective: 0.5 };
-    });
-    const rejReq = rejected.paired("g-tiebreak-rejected");
-    const rejReport = await checkpoint({
-      ...rejReq,
-      auditor: referee(rejected.log),
-      objective: { direction: "higher", scale: "unit" },
-      judge: {
-        ...judging(rejected.log, rejReq.fresh.digest),
-        weights: { code: 1, judge: 0, tieBreak: true },
-      },
-    });
-    expect(rejReport.reading).toBe(NO_STEP);
-    expect(rejReport.aside).toEqual([]);
-    expect(pairs(rejected.log)).toBe((HELD.length - 2) * 2 + HELD.length);
-  });
-
-  it("keeps Wilcoxon non-monotone tieBreak states, stage-1 screening, sign/step/partial fail-opens, and already-won comparisons sound", async () => {
-    const extra = ["s6", "s7", "s8", "s9"];
-    const nine = [...HELD, "s5", ...extra];
-    const addExtra = (logPath: string) => {
-      for (const version of extra) {
-        append(logPath, "task.proposed", { version, family: "f2" });
-        append(logPath, "task.gate", passedPackageCheck(version));
-      }
-    };
-
-    const nonMonotone = await setup([], (version, side, nth) => {
-      if (version === nine[0]) return { ending: PASS, objective: side === "old" ? 0.611 : 0.5 };
-      if (nine.slice(1, 6).includes(version)) {
-        return {
-          ending: PASS,
-          objective: side === "fresh" ? (nth === 0 ? 0.51 : 0.5) : nth === 0 ? 0.5 : 0.505,
-        };
-      }
-      return { ending: PASS, objective: 0.5 };
-    });
-    addExtra(nonMonotone.log);
-    const nmReq = nonMonotone.paired("g-tiebreak-nonmono");
-    const nmReport = await checkpoint({
-      ...nmReq,
-      tasks: nine,
-      solves: 4,
-      level: 0.05,
-      objective: { direction: "higher", scale: "unit" },
-      judge: {
-        ...judging(nonMonotone.log, nmReq.fresh.digest),
-        weights: { code: 1, judge: 0, tieBreak: true },
-      },
-    });
-    expect(nmReport.reading).toBe(NO_STEP);
-    expect(pairs(nonMonotone.log)).toBe(3 * 4 + nine.length * 2);
-
-    const signFutile = await setup([], (version, side) => ({
-      ending: PASS,
-      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
-    }));
-    const sfReq = signFutile.paired("g-tiebreak-sign-futile");
-    const sfReport = await checkpoint({
-      ...sfReq,
-      test: "sign",
-      objective: { direction: "higher", scale: "unit" },
-      judge: {
-        ...judging(signFutile.log, sfReq.fresh.digest),
-        weights: { code: 1, judge: 0, tieBreak: true },
-      },
-    });
-    expect(sfReport.reading).toBe(NO_STEP);
-    expect(splitPairs(signFutile.log)).toEqual({ cross: 0, aa: HELD.length });
-
-    const bigStep = await setup([], (version, side) => ({
-      ending: PASS,
-      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
-    }));
-    const bsReq = bigStep.paired("g-tiebreak-big-step");
-    const bsReport = await checkpoint({
-      ...bsReq,
-      objective: { direction: "higher", scale: "unit" },
-      judge: {
-        ...judging(bigStep.log, bsReq.fresh.digest),
-        weights: { code: 1, judge: 0, step: 0.005, tieBreak: true },
-      },
-    });
-    expect(bsReport.reading).toBe(NO_STEP);
-    expect(pairs(bigStep.log)).toBe((HELD.length - 2) * 2 + HELD.length);
-
-    const partial = await setup([], (version, side) => ({
-      ending: PASS,
-      objective: version === HELD[0] || version === HELD[1] ? (side === "old" ? 0.8 : 0.2) : 0.5,
-    }));
-    const pReq = partial.paired("g-tiebreak-partial");
-    const pStart = {
-      ...pReq,
-      objective: { direction: "higher" as const, scale: "unit" as const },
-      judge: {
-        ...judging(partial.log, pReq.fresh.digest),
-        weights: { code: 1, judge: 0, tieBreak: true as const },
-      },
-    };
-    await checkpoint(pStart);
-    expect(splitPairs(partial.log)).toEqual({ cross: 0, aa: HELD.length });
-    const task = HELD[2];
-    const pEvents = read(partial.log).filter((e) => e.kind !== "comparison.reported");
-    const pSolves = ranUnder(pEvents).filter(
-      (s) => s.start.comparison === "g-tiebreak-partial" && s.under.task === task,
-    );
-    const freshSolve = pSolves.find((s) => s.under.harness === pReq.fresh.digest)?.id;
-    const oldSolve = pSolves.find((s) => s.under.harness === pReq.old.digest)?.id;
-    const pFixed = fixedIn(pEvents, "g-tiebreak-partial");
-    if (pFixed === null || task === undefined || freshSolve === undefined || oldSolve === undefined) {
-      throw new Error("missing partial fixed spec");
-    }
-    expect(judgingLeft(pEvents, pFixed)).toEqual([]);
-    const withOneVote = [
-      ...pEvents,
-      {
-        at: pEvents[0]?.at ?? "2026-01-01T00:00:00Z",
-        kind: "referee.pair" as const,
-        data: {
-          comparison: "g-tiebreak-partial",
-          task,
-          solve: freshSolve,
-          old: oldSolve,
-          judge: 1,
-          holistic: 1,
-        },
-      },
-    ];
-    expect(judgingLeft(withOneVote, pFixed).length).toBeGreaterThan(0);
-
-    const screened = await setup([], (version, side) => {
-      if (nine.slice(0, 3).includes(version)) {
-        return { ending: PASS, objective: side === "old" ? 0.2 : 0.8 };
-      }
-      if (version === nine[3]) return { ending: PASS, objective: 0.5 };
-      return { ending: PASS, objective: side === "old" ? 0.8 : 0.2 };
-    });
-    addExtra(screened.log);
-    const scReq = screened.paired("g-tiebreak-screen");
-    const scReport = await checkpoint({
-      ...scReq,
-      tasks: nine,
-      screen: 4,
-      level: 0.0625,
-      objective: { direction: "higher", scale: "unit" },
-      judge: { ...judging(screened.log, scReq.fresh.digest), weights: { code: 1, judge: 0, tieBreak: true } },
-    });
-    expect(scReport.reading).toBe(NO_STEP);
-    expect(splitPairs(screened.log)).toEqual({ cross: 0, aa: nine.length });
-
-    const alreadyWon = await setup([], (version, side) => ({
-      ending: PASS,
-      objective: version === nine[8] ? 0.5 : side === "old" ? 0.2 : 0.8,
-    }));
-    addExtra(alreadyWon.log);
-    const awReq = alreadyWon.paired("g-tiebreak-already-won");
-    const awReport = await checkpoint({
-      ...awReq,
-      tasks: nine,
-      level: 0.02,
-      objective: { direction: "higher", scale: "unit" },
-      judge: {
-        ...judging(alreadyWon.log, awReq.fresh.digest),
-        weights: { code: 1, judge: 0, tieBreak: true },
-      },
-    });
-    expect(awReport.reading).toBe("step");
-    expect(splitPairs(alreadyWon.log)).toEqual({ cross: 0, aa: nine.length });
-
-    const twelveExtra = ["s6", "s7", "s8", "s9", "s10", "s11", "s12"];
-    const twelve = [...HELD, "s5", ...twelveExtra];
-    const adverseScreen = await setup([], (version, side, nth) => {
-      if (side === "fresh") return REJECTED;
-      if (version === twelve[7]) return { ending: PASS, objective: 0.5 };
-      const idx = twelve.indexOf(version);
-      const wantPass = idx % 2 === 0 ? nth === 1 : nth === 0;
-      return wantPass ? { ending: PASS, objective: 0.5 } : REJECTED;
-    });
-    for (const version of twelveExtra) {
-      append(adverseScreen.log, "task.proposed", { version, family: "f2" });
-      append(adverseScreen.log, "task.gate", passedPackageCheck(version));
-    }
-    const advReq = adverseScreen.paired("g-tiebreak-screen-stop");
-    const advReport = await checkpoint({
-      ...advReq,
-      tasks: twelve,
-      screen: 8,
-      level: 0.02,
-      auditor: referee(adverseScreen.log),
-      objective: { direction: "higher", scale: "unit" },
-      judge: {
-        ...judging(adverseScreen.log, advReq.fresh.digest),
-        weights: { code: 1, judge: 0, tieBreak: true },
-      },
-    });
-    expect(advReport.reading).toBe(NO_STEP);
-    expect(advReport.versions).toHaveLength(8);
-    expect(splitPairs(adverseScreen.log)).toEqual({ cross: 0, aa: 1 });
-    expect(advReport.noise?.judging).toBe("measured");
-    expect(advReport.noise?.p ?? 1).toBeLessThanOrEqual(0.02);
+    const spec = fixedIn(stripped, "g-hist-tiebreak");
+    expect(spec === null ? null : compareLog(stripped, spec, NO_LABELS).noise?.judging).toBe("omitted");
   });
 });

@@ -2,28 +2,34 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { conditionsOf, type Limits } from "../kernel/condition.ts";
-import type { Contract } from "../kernel/contract.ts";
-import { append, CALL_KINDS, eventsOf, isReferenceChange, read, TRACE_KINDS } from "../kernel/log.ts";
+import { type Contract, publicContract } from "../kernel/contract.ts";
+import { append, CALL_KINDS, isReferenceChange, read, TRACE_KINDS } from "../kernel/log.ts";
 import type { LogEvent } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
-import type { Ending } from "../kernel/solve.ts";
+import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
-import { ownedBy } from "../kernel/trace.ts";
-import { ended as endedSolves, practiceRan, solvesIn } from "../kernel/solves.ts";
+import { ended as endedSolves, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
-import { existsSync, mkdirSync, renameSync, replaceFile, rmSync, writeFileSync } from "../meta/filesystem.ts";
+import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  replaceFile,
+  rmSync,
+  writeFileSync,
+} from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asString, isString } from "../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { basename, dirname, join } from "../meta/path.ts";
-import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { hasText } from "../meta/text.ts";
-import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
-import { servedByClaude } from "../agent/backends/claude.ts";
-import { webSearchTool } from "../tools/web-search.ts";
-import type { AuditFinding } from "../audit/auditor.ts";
-import { networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
+import { tavilySearchTools } from "../tools/web-search.ts";
+import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
+import { linkInput, networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
 import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
@@ -31,30 +37,34 @@ import { openHarness } from "../harness/open.ts";
 import { opened as openedInput, type PublicTask, publicView, taskFiles } from "../solver/prompt.ts";
 import { HARNESS_ACCOUNT } from "../harness/starter.ts";
 import { solve, type SolveRequest } from "../solver/run.ts";
-import { type AgentRun, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
+import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
+import { type AgentRun, type AgentSpec, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
-import { claimRoot } from "../sandbox/sandbox-root.ts";
-import { budgetLeft, openingOf } from "../campaign/opening.ts";
+import { claimRoot, endHolders } from "../sandbox/sandbox-root.ts";
+import { budgetLeft, type Opening, openingOf } from "../campaign/opening.ts";
+import { short } from "../campaign/move.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
+  comparisonProgramUsage,
   copyHarness,
   dropUnlinked,
-  harnessNow,
   type HarnessSnapshot,
   HOME_TOOL_TREE,
+  lastPractice,
+  practisedSnapshot,
   seedSavedHarnesses,
   snapshot,
 } from "./store.ts";
-import { builderMemoryBlock, keepMemory } from "./memory.ts";
+import { retainTextHeadTail } from "../../vendor/claude-mem/text-truncation.ts";
 import {
   continuation,
   firstMessage,
   formatComparisonHistory,
   formatPracticeFailures,
-  formatSessionStart,
   MODE_PROMPTS,
   systemPrompt,
   usedLine,
+  workingLine,
 } from "./prompt.ts";
 import type { Solver, Used } from "./prompt.ts";
 import {
@@ -62,8 +72,8 @@ import {
   COMPACTED_OPENING_CUE,
   endingWith,
   finishTool,
-  hasPractice,
   listedPractice,
+  practiceFeedback,
   practiceLeft,
   practiceTool,
   sandboxedTools,
@@ -107,15 +117,16 @@ export interface BuildRequest {
   readonly models: (home: string, shutdown: AbortSignal, cwd?: string, seat?: string) => Models;
   readonly log: string;
   readonly repoRoot: string;
+  readonly externalWebSearch?: boolean | undefined;
   readonly otherTrees?: readonly string[] | undefined;
   readonly packRoots?: readonly string[] | undefined;
-  readonly resumeWith?: string | undefined;
   readonly practise: (
     task: PracticeTask,
     harness: string,
     digest: string,
     kill: AbortSignal,
   ) => Promise<Practised>;
+  readonly practiceReviewer?: AuditorConfig | undefined;
   readonly auditor?:
     | ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>)
     | undefined;
@@ -128,6 +139,7 @@ export interface BuildRequest {
     readonly halts?: () => void;
     readonly closing?: () => Promise<void>;
     readonly start?: () => Promise<string>;
+    readonly waitForProvider?: (reason: string) => Promise<boolean>;
     readonly unmeasured?: (digest: string) => Promise<string | null>;
   };
 }
@@ -154,80 +166,101 @@ export async function practised(request: SolveRequest): Promise<Practised> {
 }
 
 export async function keepPractised(log: string, id: string, states: string): Promise<void> {
-  const events = read(log, TRACE_KINDS);
-  const mine = events.filter(ownedBy(events, id));
-  const earlierHarnesses = new Set(
-    events.flatMap(({ kind, data }) =>
-      kind === BUILD_STARTED ? [data.parent] : isReferenceChange(kind) ? [data.harness] : [],
-    ),
-  );
-  const since = mine.findLastIndex(({ kind }) => kind === "build.checkpoint");
-  const harness = practiceRan(mine).findLast(
-    ({ started, under }) => started > since && !earlierHarnesses.has(under.harness),
-  )?.under.harness;
-  if (harness === undefined) return;
-  if (mine.some(({ kind, data }) => kind === "build.checkpoint" && data.harness === harness)) return;
+  const { digest, kept } = lastPractice(read(log, TRACE_KINDS), id);
+  const opened = await practisedSnapshot(states, digest);
+  if (opened !== null && !kept)
+    append(log, "build.checkpoint", { session: id, harness: opened.harness.digest });
+}
+
+export const MEMORY_FILE = "MEMORY.md";
+export const MEMORY_LIMIT = 10_000;
+
+function boundedNote(text: string): string {
+  if (text.length <= MEMORY_LIMIT) return text;
+  const room = MEMORY_LIMIT - 40;
+  const { head, tail } = retainTextHeadTail(text, (room * 2) / 3, room / 3);
+  return `${head}\n[${String(text.length - head.length - tail.length)} characters cut here]\n${tail}`;
+}
+
+export function keepMemory(home: string, root: string, id: string): void {
   try {
-    if ((await openHarness(join(states, harness))).digest !== harness) return;
+    const file = join(home, MEMORY_FILE);
+    const target = join(root, id);
+    if (existsSync(target) || lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true) return;
+    const text = readFileSync(file, "utf8").trim();
+    if (text === "") return;
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, MEMORY_FILE), `${boundedNote(text)}\n`);
   } catch {
-    return;
+    // Ignore note persistence failures so a round is never aborted over optional memory.
   }
-  append(log, "build.checkpoint", { session: id, harness });
 }
 
 export function keepCutNotes(log: string, id: string): void {
-  const { home } = sessionDirs(log, id);
-  if (existsSync(home)) keepMemory(home, join(dirname(log), "memory"), id);
+  keepMemory(sessionDirs(log, id).home, join(dirname(log), "memory"), id);
 }
 
-export function layPractice(home: string, tasks: readonly PracticeTask[]): void {
-  const [folder, next, old] = [
-    join(home, "practice"),
-    join(home, ".practice-next"),
-    join(home, ".practice-old"),
-  ];
-  for (const path of [next, old]) rmSync(path, { recursive: true, force: true });
-  mkdirSync(next, { recursive: true });
-  for (const { task } of tasks) {
-    const slug = task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
-    const files = taskFiles(task.publicInput);
-    const shown =
-      files.size === 0
-        ? task
-        : { ...task, publicInput: openedInput(task.publicInput, `practice/${slug}/files`) };
-    writeFileSync(join(next, `${slug}.json`), `${capturedJsonStringify(publicView(shown), null, 2)}\n`);
-    for (const [path, bytes] of files) {
-      const dest = join(next, slug, "files", path);
-      mkdirSync(dirname(dest), { recursive: true });
-      writeFileSync(dest, bytes);
+const practiceSlug = (task: PublicTask) => task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
+
+export function practiceDocument(task: PublicTask) {
+  const files = taskFiles(task.publicInput);
+  const shown =
+    files.size === 0
+      ? task
+      : {
+          ...task,
+          publicInput: openedInput(task.publicInput, `shared/practice/${practiceSlug(task)}/files`),
+        };
+  return { files, json: capturedJsonStringify(publicView(shown), null, 2) };
+}
+
+export function layPractice(
+  { home, sharedDir, tasks }: Pick<Bench, "home" | "sharedDir" | "tasks">,
+  previous: readonly PracticeTask[] = [],
+): void {
+  const into = join(sharedDir, "practice");
+  mkdirSync(into, { recursive: true });
+  const published = new Set(previous.map(({ version }) => version));
+  const stale = new Set(readdirSync(into));
+  const next = join(dirname(sharedDir), ".practice-next");
+  for (const { version, task } of tasks) {
+    const slug = practiceSlug(task);
+    if (slug === "." || slug === ".." || slug === "") throw new Error("Missing practice file name");
+    stale.delete(`${slug}.json`);
+    stale.delete(slug);
+    if (published.has(version)) continue;
+    const { files, json } = practiceDocument(task);
+    if (files.size > 0) {
+      rmSync(next, { recursive: true, force: true });
+      for (const [path, bytes] of files) {
+        const dest = join(next, "files", path);
+        mkdirSync(dirname(dest), { recursive: true });
+        writeFileSync(dest, bytes);
+      }
     }
+    rmSync(join(into, slug), { recursive: true, force: true });
+    if (files.size > 0) renameSync(next, join(into, slug));
+    replaceFile(join(into, `${slug}.json`), `${json}\n`);
   }
-  if (existsSync(folder)) renameSync(folder, old);
-  rmSync(folder, { force: true });
-  renameSync(next, folder);
-  rmSync(old, { recursive: true, force: true });
+  for (const name of stale) rmSync(join(into, name), { recursive: true, force: true });
+  linkInput(join(home, "shared"), sharedDir);
 }
 
-function makeBench(
-  request: BuildRequest,
-  parent: string,
-  reference: HarnessSnapshot,
-  home: string,
-  {
-    clock,
-    halt,
-    end,
-  }: { readonly clock: BuildClock; readonly halt: AbortController; readonly end: AbortController },
-): Bench {
-  return {
+async function makeBench(request: BuildRequest, parent: string, began: number, staged: string, home = "") {
+  const reference = { dir: request.reference, harness: await openHarness(request.reference) };
+  const clock = sessionClock(began, request.limits.wallSeconds);
+  const [halt, end] = [new AbortController(), new AbortController()];
+  const early: string[] = [];
+  const bench: Bench = {
     request,
     modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
     tasks: request.tasks,
     reference,
     home,
+    staged,
+    sharedDir: join(staged, "shared"),
     parent,
     tree: null,
-    opened: null,
     shown: new Map(),
     spent: 0,
     faulty: new Set(),
@@ -240,25 +273,40 @@ function makeBench(
       ...(request.kill === undefined ? [] : [request.kill]),
     ]),
     practising: Promise.resolve(),
-    steer: async () => undefined,
+    steer: async (content) => {
+      early.push(content);
+    },
     fatal: null,
     note: null,
     within: clock.within,
   };
+  return { bench, clock, end, early };
 }
 
 export async function session(
   request: BuildRequest,
-  dirs: Pick<SolveDirs, "home" | "host">,
+  dirs: Pick<SolveDirs, "home" | "host" | "staged"> & { readonly store?: string },
   walled: (bench: Bench) => AgentTool[],
   env?: ExecutionEnv,
 ): Promise<Built> {
-  const { log, limits, model } = request;
+  const { log, model } = request;
+  const searchTools = tavilySearchTools(model.provider, request.externalWebSearch);
   const began = performance.now();
   const parent = await openHarness(request.parent);
-  const before = read(log, TRACE_KINDS);
-  if (before.some(({ kind, data }) => kind === BUILD_STARTED && data.session === request.id)) {
-    throw new Error(`session ${request.id} is in the log already; a session's id names one session`);
+  const { store } = dirs;
+  const before = read(log, (kind) => CALL_KINDS.has(kind) && kind !== "build.call");
+  const prior = before.find(({ kind }) => kind === BUILD_STARTED)?.data;
+  if (
+    prior !== undefined &&
+    (store === undefined ||
+      prior.durable !== true ||
+      prior.session !== request.id ||
+      prior.parent !== parent.digest ||
+      prior.model !== priceKey(model) ||
+      prior.effort !== request.effort ||
+      before.some(({ kind }) => kind === BUILD_FINISHED))
+  ) {
+    throw new Error("This campaign already opened its Builder conversation. The host cannot start another.");
   }
   const states = taskStates(before);
   const exam = request.tasks.find(({ version }) => states.get(version) !== "released");
@@ -267,77 +315,107 @@ export async function session(
       `task ${exam.task.taskId} is ${states.get(exam.version) ?? "not proposed"}, and a Builder practises on released tasks only`,
     );
   }
-  copyHarness(request.parent, join(dirs.home, "harness"));
-  layPractice(dirs.home, request.tasks);
-  writeFileSync(join(dirs.home, "resources.json"), `${capturedJsonStringify(request.resources, null, 2)}\n`);
-  writeFileSync(join(dirs.home, "HARNESS.md"), HARNESS_ACCOUNT);
-  seedSavedHarnesses(dirs.home, request.states, before, parent.digest);
+  const { limits } = request;
+  if (prior === undefined) {
+    copyHarness(request.parent, join(dirs.home, "harness"));
+    writeFileSync(join(dirs.home, "HARNESS.md"), HARNESS_ACCOUNT);
+    seedSavedHarnesses(dirs.home, request.states, before, parent.digest);
+  }
   const { practiceSolves, ...sessionLimits } = limits;
   const openingBudget = openingOf(before)?.budget;
   const boundedByBudget =
     request.campaign !== undefined && openingBudget !== null && openingBudget !== undefined;
-  append(log, BUILD_STARTED, {
-    session: request.id,
-    parent: parent.digest,
-    tasks: request.tasks.map(({ version }) => version),
-    model: priceKey(model),
-    effort: request.effort,
-    limits: {
-      ...sessionLimits,
-      ...keyIfDefined("practiceSolves", boundedByBudget ? undefined : practiceSolves),
-    },
-  });
-  const clock = sessionClock(began, limits.wallSeconds);
-  const [halt, end] = [new AbortController(), new AbortController()];
-  const reference = { dir: request.reference, harness: await openHarness(request.reference) };
-  const bench = makeBench(request, parent.digest, reference, dirs.home, { clock, halt, end });
-  return await converse(bench, { host: dirs.host, clock, end }, walled, env);
+  const last = before.findLast(
+    ({ kind, data }) => (kind === "build.turn" || kind === "build.call") && data.activeSeconds !== undefined,
+  )?.data;
+  const since = began - 1000 * (asNumber(last?.activeSeconds) ?? 0);
+  const active = await makeBench(request, parent.digest, since, dirs.staged, dirs.home);
+  const { sharedDir } = active.bench;
+  mkdirSync(sharedDir, { recursive: true });
+  replaceFile(
+    join(sharedDir, "contract.json"),
+    `${capturedJsonStringify(publicContract(request.contract), null, 2)}\n`,
+  );
+  replaceFile(join(sharedDir, "resources.json"), `${capturedJsonStringify(request.resources, null, 2)}\n`);
+  layPractice(active.bench);
+  if (prior === undefined)
+    append(log, BUILD_STARTED, {
+      ...keyIfDefined("durable", store === undefined ? undefined : true),
+      session: request.id,
+      parent: parent.digest,
+      reference: active.bench.reference.harness.digest,
+      tasks: request.tasks.map(({ version }) => version),
+      model: priceKey(model),
+      effort: request.effort,
+      limits: {
+        ...sessionLimits,
+        ...keyIfDefined("practiceSolves", boundedByBudget ? undefined : practiceSolves),
+      },
+    });
+  const persistence =
+    store === undefined
+      ? undefined
+      : { dir: store, offset: asNumber(last?.turn) ?? 0, elapsed: active.clock.seconds };
+  if (last?.tool === "finish" && last.isError === false) {
+    const args = asRecord(last.args);
+    active.bench.note = asString(args?.note)?.trim() ?? null;
+    const notes = args?.environment_notes;
+    if (Array.isArray(notes) && notes.length > 0 && notes.every(isString))
+      active.bench.environmentNotes = notes;
+  }
+  if (prior !== undefined) {
+    const { runs } = lastPractice(before, request.id);
+    active.bench.spent = runs.length;
+    for (const { ending, under } of runs) if (checkCouldNotRun(ending)) active.bench.faulty.add(under.task);
+  }
+  return await converse(active, dirs.host, persistence, (b) => [...walled(b), ...searchTools], env);
 }
 
 export function writeOpening(home: string, content: string): void {
   if (home !== "") replaceFile(join(home, "opening.md"), `${content}\n`);
 }
 
-export function openingFor(bench: Bench): string {
+export async function openingFor(bench: Bench, preview?: Used): Promise<string> {
   const { request } = bench;
   const recorded = read(request.log, CALL_KINDS);
+  const used = preview ?? usedAt(bench, 0, 0, recorded);
   const campaign = campaignOf(recorded);
-  const began = eventsOf(recorded, BUILD_STARTED).findLast(
-    ({ event: { data } }) => data.session === request.id,
-  )?.index;
-  const prior = began === undefined ? recorded : recorded.slice(0, began);
-  const moved =
-    began !== undefined && recorded.slice(began).some(({ kind }) => isReferenceChange(kind))
-      ? " The reference harness has changed since this conversation began."
-      : "";
+  const { practice, line: working } = await practiceFeedback(bench, recorded);
+  const reference = bench.reference.harness.digest;
+  const change = recorded.findLast(({ kind }) => isReferenceChange(kind));
+  const restored = change?.kind === "harness.reverted" ? "Restored reference" : "Reference";
+  const comparedSteps = campaign.steps.flatMap((step) =>
+    step.step === "comparison" && step.tally !== null ? [step] : [],
+  );
+  const withCalls = comparedSteps.some(({ fresh }) => existsSync(join(request.states, fresh, TOOL_TREE_DIR)))
+    ? read(request.log, (kind) => kind.endsWith(".turn") || (kind.endsWith(".call") && kind !== "solve.call"))
+    : null;
+  const comparisonUsage =
+    withCalls === null
+      ? undefined
+      : new Map(
+          comparedSteps.flatMap(({ id, fresh }) => {
+            const line = comparisonProgramUsage(withCalls, id, fresh, request.states);
+            return line === null ? [] : [[id, line] as const];
+          }),
+        );
   return firstMessage(
     request.contract,
-    listedPractice(
-      recorded,
-      bench.tasks,
-      { parent: bench.parent, reference: bench.reference.harness.digest },
-      request.contract,
-    ),
+    listedPractice(recorded, bench.tasks, practice, request.contract),
     {
       ...request.limits,
-      practiceSolves: practiceLeft(bench, recorded),
-      ...(request.campaign !== undefined && budgetLeft(recorded) !== null ? { sharedBudget: true } : {}),
+      practiceSolves: used.practiceLeft,
+      ...(used.dollarsLeft !== undefined ? { sharedBudget: true } : {}),
       solver: request.solver,
       solve: request.solve,
     },
     {
-      start: `${formatSessionStart(campaign, bench.parent, request.id)}${moved}`,
+      start: `${working} ${restored} ${short(reference)}. Original parent ${short(bench.parent)}.`,
       fails: formatPracticeFailures(
         campaign.fails,
         new Map(bench.tasks.map(({ version, task }) => [version, task.taskId])),
       ),
-      comparisons: formatComparisonHistory(campaign.steps),
-      memory: builderMemoryBlock(
-        request.memory,
-        eventsOf(prior, BUILD_STARTED).flatMap(({ event: { data } }) =>
-          isString(data.session) ? [data.session] : [],
-        ),
-      ),
+      comparisons: formatComparisonHistory(campaign.steps, comparisonUsage),
     },
   );
 }
@@ -351,14 +429,8 @@ function builderTools(
   baseTools: readonly AgentTool[],
   campaign: CampaignHooks | undefined,
 ): AgentTool[] {
-  const tavilyKey = runtimeProcess.env.TAVILY_API_KEY;
   return [
     ...baseTools,
-    ...(!servedByClaude(bench.request.model.provider) &&
-    !servedByAntigravity(bench.request.model.provider) &&
-    hasText(tavilyKey)
-      ? [webSearchTool(tavilyKey)]
-      : []),
     practiceTool(bench),
     traceTool(bench),
     finishTool(bench, campaign?.unmeasured),
@@ -366,19 +438,31 @@ function builderTools(
   ];
 }
 
-export async function building(request: BuildRequest) {
-  const [parent, reference] = await Promise.all([
-    openHarness(request.parent),
-    openHarness(request.reference),
-  ]);
-  const bench = makeBench(request, parent.digest, { dir: request.reference, harness: reference }, "", {
-    clock: sessionClock(0, request.limits.wallSeconds),
-    halt: new AbortController(),
-    end: new AbortController(),
-  });
-  const campaign = request.campaign?.(bench);
-  const first = openingFor(bench);
+function usedAt(
+  bench: Bench,
+  turns: number,
+  seconds: number,
+  events: readonly LogEvent[],
+  opening?: Opening,
+): Used {
+  const remaining = bench.request.campaign === undefined ? null : budgetLeft(events, opening);
+  return {
+    turns,
+    seconds,
+    practiceLeft: practiceLeft(bench, events, remaining),
+    ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
+    ...keyIfDefined("reserve", remaining === null ? undefined : remaining.reserve),
+  };
+}
+
+export async function building(request: BuildRequest, preview?: { opening: Opening; advice: string }) {
+  const parent = await openHarness(request.parent);
   const dirs = sessionDirs(request.log, request.id);
+  const { bench, clock } = await makeBench(request, parent.digest, 0, dirs.staged);
+  clock.close();
+  const campaign = request.campaign?.(bench);
+  const used = usedAt(bench, 0, 0, read(request.log, CALL_KINDS), preview?.opening);
+  const first = await openingFor(bench, used);
   const sandbox: CommandSandbox = {
     base: {
       profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
@@ -393,61 +477,57 @@ export async function building(request: BuildRequest) {
     toolTree: join(dirs.home, HOME_TOOL_TREE),
     limits: request.limits,
   };
-  const tools = builderTools(bench, sandboxedTools(bench, sandbox, "uv"), campaign);
+  const tools = builderTools(
+    bench,
+    [
+      ...sandboxedTools(bench, sandbox, "uv"),
+      ...tavilySearchTools(request.model.provider, request.externalWebSearch),
+    ],
+    campaign,
+  );
   return {
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening: request.resumeWith ?? joinSections(first, campaign?.hook()),
+    opening: joinSections(first, preview?.advice, campaign?.hook()),
     tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
-    nudge: continuation(
-      { turns: 0, seconds: 0, practiceLeft: request.limits.practiceSolves, practised: null },
-      request.limits,
-      parent.digest,
-      bench.modePrompts,
-      "uncounted",
-    ),
+    nudge: continuation(used, request.limits, workingLine(null, ""), bench.modePrompts),
     finish: bench.modePrompts.finish,
   };
 }
 
 async function converse(
-  bench: Bench,
-  { host, clock, end }: { readonly host: string; readonly clock: BuildClock; readonly end: AbortController },
+  { bench, clock, end, early }: Awaited<ReturnType<typeof makeBench>>,
+  host: string,
+  persistence: AgentSpec["persistence"],
   sandboxed: (bench: Bench) => AgentTool[],
   env: ExecutionEnv | undefined,
 ): Promise<Built> {
   const { request } = bench;
   const { log, limits, model } = request;
-  const opening = () => openingFor(bench);
   const campaign = request.campaign?.(bench);
-  const first = opening();
   const turns: AssistantMessage[] = [];
-  const used = async (moment: "during-tools" | "between-turns" = "between-turns"): Promise<Used> => {
-    const events = request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS);
-    const remaining = campaign === undefined ? null : budgetLeft(events);
-    const working = await openHarness(join(bench.home, "harness")).then(
-      ({ digest }) => digest,
-      () => null,
+  const offset = persistence?.offset ?? 0;
+  const used = (moment: "during-tools" | "between-turns" = "between-turns"): Used =>
+    usedAt(
+      bench,
+      offset + turns.length - (moment === "during-tools" ? 1 : 0),
+      clock.seconds(),
+      request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS),
     );
-    return {
-      turns: turns.length - (moment === "during-tools" ? 1 : 0),
-      seconds: clock.seconds(),
-      practiceLeft: practiceLeft(bench, events),
-      practised: working !== null && hasPractice(bench, read(log, TRACE_KINDS), working) ? working : null,
-      ...keyIfDefined("dollarsLeft", remaining === null ? undefined : Math.max(0, remaining.dollars)),
-      ...keyIfDefined("reserve", remaining === null ? undefined : remaining.reserve),
-    };
-  };
   let footerSent = false;
   let compacted = false;
+  const refreshedOpening = async () => {
+    compacted = false;
+    const refreshed = joinSections(await openingFor(bench), campaign?.hook(true));
+    writeOpening(bench.home, refreshed);
+    return joinSections(COMPACTED_OPENING_CUE, refreshed);
+  };
   const footer = async (name: string) => {
     if (footerSent && name !== "compare") return "";
     footerSent = true;
-    const hook = compacted ? campaign?.hook(true) : undefined;
-    const cue = compacted
-      ? `\n\n${COMPACTED_OPENING_CUE}\n\n${joinSections(campaign === undefined ? first : opening(), hook)}`
-      : "";
-    compacted = false;
-    return `${usedLine(await used("during-tools"), limits)}${cue}`;
+    return joinSections(
+      usedLine(used("during-tools"), limits),
+      compacted ? await refreshedOpening() : undefined,
+    );
   };
   const tools = builderTools(bench, sandboxed(bench), campaign).map((each) =>
     endingWith(each, () => footer(each.name)),
@@ -463,8 +543,8 @@ async function converse(
     }
     if (bench.halt.signal.aborted) throw new Error("The session has ended at a bound.");
   };
-  const started = (await campaign?.start?.()) ?? "";
-  const fullOpening = joinSections(first, started, campaign?.hook());
+  const started = bench.note === null ? ((await campaign?.start?.()) ?? "") : "";
+  const fullOpening = joinSections(await openingFor(bench), started, campaign?.hook());
   writeOpening(bench.home, fullOpening);
   const sat = await runAgent({
     models: request.models,
@@ -474,23 +554,28 @@ async function converse(
     model,
     effort: request.effort,
     system: systemPrompt(bench.modePrompts, request.contract.objective),
-    opening: request.resumeWith ?? fullOpening,
+    persistence,
+    opening:
+      offset === 0
+        ? fullOpening
+        : `Continue in the same workspace.\n${fullOpening}\n${usedLine(used(), limits)}`,
     tools,
     ...keyIfDefined("env", env),
+    toolTree: join(bench.home, HOME_TOOL_TREE),
+    toolCliStaging: bench.staged,
     trace: { log, of: "build" },
     before: halted,
+    afterTools: async () => (early.length === 0 ? null : early.splice(0).join("\n\n")),
+    waitForProvider: campaign?.waitForProvider,
     turns,
-    most: limits.turns,
+    most: limits.turns - offset,
     over: () => bench.note !== null || bench.fatal !== null,
     next: async () => {
       await bench.practising;
-      const hook = campaign?.hook(true) ?? "";
-      const harness = await harnessNow(bench);
-      const practice =
-        isString(harness) && hasPractice(bench, read(log, TRACE_KINDS), harness) ? "counted" : "uncounted";
-      return [continuation(await used(), limits, harness, bench.modePrompts, practice), hook]
-        .filter((part) => part !== "")
-        .join("\n\n");
+      if (compacted) return joinSections(await refreshedOpening(), ...early.splice(0));
+      const hook = campaign?.hook(true);
+      const { line } = await practiceFeedback(bench, read(log, TRACE_KINDS));
+      return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...early.splice(0));
     },
     onTurn: () => {
       footerSent = false;
@@ -503,25 +588,64 @@ async function converse(
     },
     stops: [clock.signal, bench.halt.signal, request.kill],
   });
-  if (bench.note === null) end.abort();
-  await bench.practising;
-  clock.close();
-  await campaign?.closing?.();
-  return await finishSession(bench, sat, clock, turns.length);
+  try {
+    if (bench.note === null) end.abort();
+    await bench.practising;
+    await clock.within(async () => {
+      await campaign?.closing?.();
+    });
+    return await finishSession(bench, sat, clock, turns.length + offset, persistence !== undefined);
+  } finally {
+    clock.close();
+  }
 }
 
-async function finishSession(bench: Bench, sat: AgentRun, clock: BuildClock, turns: number): Promise<Built> {
+async function finishSession(
+  bench: Bench,
+  sat: AgentRun,
+  clock: BuildClock,
+  turns: number,
+  resumable: boolean,
+): Promise<Built> {
   const { request } = bench;
   const { log, limits } = request;
   const crash = (sat.cut ? null : sat.thrown) ?? bench.fatal?.message ?? sat.crash;
+  const ending = (): Built["ended"] => {
+    const by: Record<(typeof ENDINGS)[number], boolean> = {
+      finished: bench.note !== null,
+      killed: request.kill?.aborted === true,
+      wall: clock.signal.aborted,
+      crashed: crash !== null,
+      turns: turns >= limits.turns,
+    };
+    return bench.fatal === null ? (ENDINGS.find((reason) => by[reason]) ?? "stopped") : "crashed";
+  };
+  const leftOpen = (ended: Built["ended"]): Built | null => {
+    if (!resumable || (ended !== "crashed" && ended !== "killed" && ended !== "stopped")) return null;
+    if (bench.fatal !== null) throw bench.fatal;
+    if (crash !== null) throw new Error(crash);
+    return { harness: null, dir: null, changed: false, ended };
+  };
+  const open = leftOpen(ending());
+  if (open !== null) return open;
   let frozen: HarnessSnapshot | null;
   let broken: string | null = null;
+  const stopSnapshot = AbortSignal.any([
+    clock.signal,
+    bench.halt.signal,
+    ...(request.kill === undefined ? [] : [request.kill]),
+  ]);
   try {
-    frozen = await snapshot(bench);
+    frozen = await snapshot(bench, stopSnapshot);
   } catch (error) {
     broken = errorMessage(error);
-    frozen = bench.opened;
+    frozen = await practisedSnapshot(request.states, lastPractice(read(log, TRACE_KINDS), request.id).digest);
+  } finally {
+    clock.close();
   }
+  const ended = resumable && broken !== null && request.kill?.aborted === true ? "killed" : ending();
+  const cut = leftOpen(ended);
+  if (cut !== null) return cut;
   if (bench.tree !== null) dropUnlinked(request.states, bench.tree.dir);
   const changed = frozen !== null && frozen.harness.digest !== bench.parent;
   if (frozen !== null && changed) {
@@ -532,15 +656,6 @@ async function finishSession(bench: Bench, sat: AgentRun, clock: BuildClock, tur
       note: bench.note,
     });
   }
-  const by: Record<(typeof ENDINGS)[number], boolean> = {
-    finished: bench.note !== null,
-    killed: request.kill?.aborted === true,
-    wall: clock.signal.aborted,
-    crashed: crash !== null,
-    turns: turns >= limits.turns,
-  };
-  const ended: Built["ended"] =
-    bench.fatal === null ? (ENDINGS.find((reason) => by[reason]) ?? "stopped") : "crashed";
   if (INTERRUPTED.has(ended)) await keepPractised(log, request.id, request.states);
   keepMemory(bench.home, request.memory, request.id);
   append(log, BUILD_FINISHED, {
@@ -551,6 +666,7 @@ async function finishSession(bench: Bench, sat: AgentRun, clock: BuildClock, tur
     broken,
     crash,
     ...sat.spent,
+    turns,
     practiceSolves: bench.spent,
     faultyChecks: [...bench.faulty],
     reviewFaults: bench.faults,
@@ -574,7 +690,7 @@ export function spent(events: readonly LogEvent[], id: string): string | null {
     return `session ${id} started and never finished; a round does not run a second session under one id`;
   }
   return INTERRUPTED.has(ended)
-    ? `session ${id} ${ended === "killed" ? "was killed" : "crashed"}, so what it froze is not compared; a round under a new session id starts again`
+    ? `session ${id} ${ended === "killed" ? "was killed" : "crashed"}, so what it froze is not compared`
     : null;
 }
 
@@ -615,9 +731,24 @@ export function sessionDirs(log: string, id: string): SolveDirs {
 }
 
 export async function build(request: BuildRequest): Promise<Built> {
-  const dirs = sessionDirs(request.log, request.id);
-  const release = await claimRoot(dirs.root);
+  const scratch = sessionDirs(request.log, request.id);
+  const release = await claimRoot(scratch.root);
+  const root = join(dirname(request.log), "builder-work");
   try {
+    const durable = request.campaign !== undefined && !servedByAntigravity(request.model.provider);
+    const dirs = {
+      ...scratch,
+      staged: request.campaign === undefined ? scratch.staged : join(root, "staged"),
+      ...(durable ? { root, home: join(root, "home"), store: join(dirname(request.log), "builder-pi") } : {}),
+    };
+    if (durable) endHolders(root);
+    if (
+      durable &&
+      lstatSync(dirs.home, { throwIfNoEntry: false })?.isDirectory() !== true &&
+      read(request.log, TRACE_KINDS).some(({ kind }) => kind === BUILD_STARTED)
+    ) {
+      throw new Error("The recorded Builder workspace is missing.");
+    }
     const sandbox: CommandSandbox = {
       base: await sandboxBase(
         dirs,
@@ -636,6 +767,7 @@ export async function build(request: BuildRequest): Promise<Built> {
       await env.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
     }
   } finally {
+    if (request.campaign !== undefined) endHolders(root);
     await release();
   }
 }

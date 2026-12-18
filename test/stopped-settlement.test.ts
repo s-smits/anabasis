@@ -4,6 +4,7 @@ import {
   type Report as ComparisonReport,
   coverageOf,
   fixedIn,
+  judgingLeft,
   NOTHING,
   passesIn,
   reported,
@@ -27,7 +28,7 @@ import type { Ending } from "../src/kernel/solve.ts";
 import { taskStates } from "../src/kernel/task.ts";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { asRecord, asString, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
@@ -439,4 +440,127 @@ it("draws and settles the stopped comparison through the blind packet command", 
   const settled = present(reported(read(join(folder, "log.jsonl")), ID));
   unscored(settled);
   expect(settled.settled).toMatchObject({ labelled: 17, restored: [] });
+});
+
+it("refuses settlement when wrongAsFailed re-pairs unjudged valid rollouts, and preserves A/A parity across disputed tasks", () => {
+  const root = mkdtempSync(join(tmpdir(), "ana-settle-judge-aa-"));
+  scratches.push(root);
+  const log = join(root, "log.jsonl");
+  const tasks = Array.from({ length: 8 }, (_, idx) => `t-${String(idx)}`);
+  const setting = settingId(conditionOf("any", "any"));
+  for (const task of tasks) {
+    append(log, "task.proposed", { version: task, family: "fixture" });
+    append(log, "task.gate", { version: task, gate: 1, outcome: "passed" });
+  }
+  const judge = { weights: { code: 0, judge: 1, step: 0.15 }, reviewer: "claude/claude-opus-5-5" };
+  append(log, STARTED, {
+    session: ID,
+    old: "old",
+    fresh: "fresh",
+    starter: "old",
+    setting,
+    tasks,
+    solves: 2,
+    level: 0.02,
+    cap: null,
+    judge,
+  });
+  let seq = 0;
+  for (const [tIdx, task] of tasks.entries()) {
+    for (const side of ["old", "fresh"] as const) {
+      for (let slot = 0; slot < 2; slot += 1) {
+        seq += 1;
+        const solve = `${side}-${String(tIdx)}-${String(slot)}-${String(seq)}`;
+        const condition = recordCondition(log, conditionOf(task, side));
+        append(log, "solve.started", { solve, condition, comparison: ID });
+        append(log, "verdict", {
+          solve,
+          task,
+          kind: tIdx === 0 && side === "fresh" && slot === 0 ? "fail" : "pass",
+          answer: { ok: true },
+          blocking: tIdx === 0 && side === "fresh" && slot === 0 ? ["c1"] : [],
+        });
+        append(log, "solve.finished", {
+          solve,
+          ending:
+            tIdx === 0 && side === "fresh" && slot === 0
+              ? { outcome: "fail", kind: "rejected" }
+              : { outcome: "pass" },
+          billed: 1,
+        });
+        if (tIdx === 0 && side === "fresh" && slot === 0) {
+          append(log, "referee.finding", { solve, ruling: "solver-fail" });
+        }
+      }
+    }
+  }
+  const beforeEvents = read(log);
+  const fixed = present(fixedIn(beforeEvents, ID));
+  const pending = judgingLeft(beforeEvents, fixed);
+  expect(pending).toHaveLength(22);
+  const cross = pending.filter(({ first }) => first.startsWith("fresh-"));
+  expect(cross).toHaveLength(14);
+  for (const pair of pending) {
+    const isMirror = pair.first.startsWith("old-") && pair.second.startsWith("old-");
+    const taskNo = Number(pair.first.split("-")[1]);
+    if (!isMirror) expect(taskNo).not.toBe(0);
+    const sign = isMirror ? -1 : taskNo === 1 ? -1 : taskNo === 7 ? 0 : 1;
+    append(log, "referee.pair", {
+      comparison: ID,
+      task: pair.task,
+      solve: pair.first,
+      old: pair.second,
+      judge: sign,
+      holistic: sign,
+    });
+  }
+  const completeEvents = read(log);
+  expect(judgingLeft(completeEvents, fixed)).toEqual([]);
+  const initial = compared(completeEvents, fixed, new Map());
+  append(log, REPORTED, {
+    session: ID,
+    old: "old",
+    fresh: "fresh",
+    starter: "old",
+    setting,
+    solves: 2,
+    level: 0.02,
+    ...asRecord(initial),
+    disputed: [],
+    capped: false,
+    settled: UNSETTLED,
+  });
+  expect(initial.noise?.wins).toBe(0);
+  expect(initial.noise?.losses).toBe(8);
+
+  const task1Votes = cross.filter(({ task }) => task === "t-1");
+  const wrongFresh = present(task1Votes[0]).first;
+  const wrongOld = present(task1Votes[1]).second;
+  const rejectedSolve = asString(read(log).find((ev) => ev.kind === "referee.finding")?.data.solve) ?? "";
+  expect(() =>
+    settleReading(
+      log,
+      ID,
+      new Map([[rejectedSolve, "check-defect"]]),
+      new Map([
+        [wrongFresh, "wrong"],
+        [wrongOld, "wrong"],
+      ]),
+    ),
+  ).toThrow(/cannot settle: relabelling leaves .* unjudged pair/u);
+  expect(taskStates(read(log)).get("t-0")).not.toBe("disputed");
+
+  const settled = settleReading(
+    log,
+    ID,
+    new Map([[rejectedSolve, "check-defect"]]),
+    new Map([[wrongFresh, "wrong"]]),
+  );
+  expect(settled.disputed).toEqual(["t-0"]);
+  expect(settled.noise?.wins).toBe(0);
+  expect(settled.noise?.losses).toBe(7);
+  const after = read(log);
+  const aaPairs = pairsReported(after, present(lastReports(after).at(-1)), "old");
+  expect(scored(aaPairs).wins).toBe(0);
+  expect(scored(aaPairs).losses).toBe(7);
 });

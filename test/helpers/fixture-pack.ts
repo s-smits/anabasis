@@ -1,4 +1,10 @@
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import type { Draft } from "../../src/examiner/draft.ts";
 import { append, LOG_FILE } from "../../src/kernel/log.ts";
 import { mkdirSync } from "../../src/meta/filesystem.ts";
@@ -20,7 +26,8 @@ const SOLVER = { model: "claude/claude-opus-5-5", effort: "medium" };
 
 export type Step =
   | readonly [string, JsonObject]
-  | { readonly wait: () => Promise<readonly [string, JsonObject]> };
+  | { readonly error: string }
+  | { readonly wait: (context: TranscriptContext) => Promise<readonly [string, JsonObject]> };
 
 export interface FixtureTask {
   readonly taskId: string;
@@ -52,12 +59,14 @@ export function scriptedModel(calls: readonly Step[], asked = 0) {
   });
   faux.setResponses([
     ...calls.map((call) =>
-      "wait" in call
-        ? async () => {
-            const [name, args] = await call.wait();
-            return fauxAssistantMessage(fauxToolCall(name, args), TOOL_USE);
-          }
-        : fauxAssistantMessage(fauxToolCall(call[0], call[1]), TOOL_USE),
+      "error" in call
+        ? fauxAssistantMessage("", { stopReason: "error", errorMessage: call.error })
+        : "wait" in call
+          ? async (context: TranscriptContext) => {
+              const [name, args] = await call.wait(context);
+              return fauxAssistantMessage(fauxToolCall(name, args), TOOL_USE);
+            }
+          : fauxAssistantMessage(fauxToolCall(call[0], call[1]), TOOL_USE),
     ),
     ...Array.from({ length: asked }, () => fauxAssistantMessage("The script holds no further call.")),
   ]);

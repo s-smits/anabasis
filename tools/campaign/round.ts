@@ -2,33 +2,31 @@ import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
-import { predicted, type Report } from "#src/campaign/comparison.ts";
-import type { AgentConfig } from "#src/campaign/opening.ts";
+import { judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
+import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { starterTarget } from "#src/campaign/climb.ts";
 import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
 import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
-import { type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
+import { build, type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
+import { publicView } from "#src/solver/prompt.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
-  JUDGE_STEP,
-  type JudgeWeights,
   type ObjectiveRule,
   scoresIn,
   type StepTest,
   stepTestIn,
   testedSet,
   testOf,
-  TIE_BREAK_STEP,
 } from "#src/kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
-import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds, referenceOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { readBrief } from "#src/kernel/verify.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
@@ -36,7 +34,6 @@ import {
   campaignLog,
   commandSeconds,
   firstRecord,
-  hostSession,
   keepSetting,
   modelNamed,
   openCampaign,
@@ -44,7 +41,6 @@ import {
   PROMOTED,
   recordedSetting,
   resolveCheckpoint,
-  seatFork,
   SETTING_OPTIONS,
   settingAsked,
   starter,
@@ -64,6 +60,7 @@ export interface Seats {
   ) => Promise<Practised>;
   readonly setting: string;
   readonly builder: Pick<BuildRequest, "model" | "models"> | null;
+  readonly practiceReviewer?: AuditorConfig;
   readonly judge?: AuditorConfig;
   readonly paid?: true;
 }
@@ -114,7 +111,7 @@ const trimmed = (flag: string | undefined): string | undefined => {
 };
 
 function objectiveNamed(campaign: Pick<Campaign, "checks">): ObjectiveRule | undefined {
-  const { objective } = readBrief(campaign.checks);
+  const objective = codeObjective(readBrief(campaign.checks).objective);
   return objective === undefined
     ? undefined
     : { direction: objective.direction, ...keyIfDefined("scale", objective.scale) };
@@ -145,6 +142,10 @@ export function packaged(campaign: Campaign): (version: string) => TaskPackage {
     }
     return task;
   };
+}
+
+export function releasedPractice(events: readonly LogEvent[], packageOf: (version: string) => TaskPackage) {
+  return taskSets(events).released.map((version) => ({ version, task: publicView(packageOf(version)) }));
 }
 
 export function capRead(cap: string, reserve: string): Cap {
@@ -324,14 +325,14 @@ export async function runSession(input: {
   readonly turns: number;
   readonly practiceSolves: number;
   readonly pastStop?: string | undefined;
-  readonly fork?: Parameters<typeof seatFork>[3] | undefined;
   readonly seated?: Seated;
   readonly campaignTools?: BuildRequest["campaign"] | undefined;
 }) {
   const { campaign, setting, cap, session, seated = solved } = input;
   const events = read(campaign.log, TRACE_KINDS);
-  const began = events.find(({ kind, data }) => kind === "build.started" && data.session === session)?.data
-    .parent;
+  const prior = events.find(({ kind, data }) => kind === "build.started" && data.session === session)?.data;
+  const began = prior?.parent;
+  const limits = asRecord(prior?.limits);
   const [parent, reference] = await Promise.all([
     resolveCheckpoint(campaign, "--parent", isString(began) ? began : (input.parent ?? "latest")),
     resolveCheckpoint(campaign, "--reference", PROMOTED),
@@ -340,14 +341,14 @@ export async function runSession(input: {
   if (seats.builder === null) throw new Error("name --builder");
   const packageOf = packaged(campaign);
   const reviewers = reviewersNamed(campaign, input.reviewer);
-  const seconds = input.minutes * 60;
-  const baseRequest: BuildRequest = {
+  const seconds = asNumber(limits?.wallSeconds) ?? input.minutes * 60;
+  const request: BuildRequest = {
     id: session,
     parent: parent.dir,
     reference: reference.dir,
     states: campaign.states,
     memory: campaign.memory,
-    tasks: taskSets(events).released.map((version) => ({ version, task: packageOf(version) })),
+    tasks: releasedPractice(events, packageOf),
     contract: campaign.contract,
     resources: campaign.resources,
     ...seats.builder,
@@ -355,31 +356,23 @@ export async function runSession(input: {
     limits: {
       ...setting.named.limits,
       wallSeconds: seconds,
-      turns: input.turns,
-      practiceSolves: input.practiceSolves,
+      turns: asNumber(limits?.turns) ?? input.turns,
+      practiceSolves: asNumber(limits?.practiceSolves) ?? input.practiceSolves,
       ...commandSeconds(seconds),
     },
     solve: setting.named.limits,
     solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
     log: campaign.log,
     repoRoot: campaign.repo,
+    ...keyIfDefined("externalWebSearch", openingOf(events)?.externalWebSearch),
     otherTrees: campaign.trees,
+    practiceReviewer: seats.practiceReviewer ?? reviewers?.practiceReviewer,
     practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
     auditor:
       reviewers === null
         ? undefined
         : (solve, task, kill) => reviewers.auditor(solve, packageOf(task.version), kill),
   };
-  const forked =
-    input.fork === undefined ? null : seatFork(campaign.log, "build", baseRequest.model, input.fork);
-  const request: BuildRequest =
-    forked === null
-      ? baseRequest
-      : {
-          ...baseRequest,
-          models: hostSession({ webSearch: true, cacheTtl: "1h", ...forked.seat }),
-          resumeWith: forked.resumeWith,
-        };
   for (const note of admitSession(campaign.log, {
     id: session,
     wanted: { cap: cap ?? null, pastStop: trimmed(input.pastStop), practiceSolves: input.practiceSolves },
@@ -389,11 +382,11 @@ export async function runSession(input: {
   }
   keepSetting(campaign.log, setting);
   stayAwake();
-  const { kept, broken } = await sessionOnce({
-    ...request,
-    cap,
-    ...keyIfDefined("campaign", input.campaignTools),
-  });
+  if (input.campaignTools !== undefined) {
+    await build({ ...request, cap, campaign: input.campaignTools });
+    return null;
+  }
+  const { kept, broken } = await sessionOnce({ ...request, cap });
   console.log(JSON.stringify({ session, harness: kept?.digest ?? null, broken }, null, 2));
   console.log(
     kept === null
@@ -490,7 +483,7 @@ function accounted({
   const drew = new Set([...versions, ...aside, ...short, ...disputed, ...withdrawn]).size;
   const left = out.flatMap(([tasks, why]) => (tasks.length === 0 ? [] : [`${String(tasks.length)} ${why}`]));
   return [
-    `scored ${String(versions.length)} of ${plural(drew, "drawn task")}${left.length === 0 ? "" : ` (${left.join(", ")})`}: counts, headroom, and significance test cover the scored tasks`,
+    `scored ${String(versions.length)} of ${plural(drew, "drawn task")}${left.length === 0 ? "" : ` (${left.join(", ")})`}: the test uses scored tasks. Headroom uses complete attempts per arm, capped by scored coverage`,
   ];
 }
 
@@ -499,7 +492,7 @@ export function solved(
   { builder }: Parameters<Seated>[1],
 ): ReturnType<Seated> {
   return {
-    builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.builder },
+    builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.seat },
     solve: (task, harness, kill, comparison) =>
       campaign.solveOnce(task, harness, campaign.test, kill, comparison),
     setting: campaign.setting(campaign.test),
@@ -559,11 +552,8 @@ function judgingOf(
   reviewers: Reviewers,
   packageOf: (version: string) => TaskPackage,
 ): Judging | undefined {
-  if (!hasJudge(contract.objective)) return undefined;
-  const weights: JudgeWeights =
-    codeObjective(contract.objective) === undefined
-      ? { code: 0, judge: 1, step: JUDGE_STEP }
-      : { code: 1, judge: 1, step: TIE_BREAK_STEP, tieBreak: true };
+  const weights = judgeWeightsFor(contract.objective);
+  if (weights === undefined) return undefined;
   return {
     weights,
     reviewer: reviewers.reviewer,

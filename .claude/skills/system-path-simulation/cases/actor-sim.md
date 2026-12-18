@@ -9,10 +9,12 @@ bun .claude/skills/system-path-simulation/scripts/live-seat.ts actor \
   --tree <worktree> --name sim-<what> [--model <m> --effort <e>] -- <command> <its flags>
 ```
 
+The packet shows a fresh opening at the selected cut, including pending practice advice for that recipient. It cannot reconstruct a persistent conversation or its next wake. Check those in a live session.
+
 Supported commands: `tools/eval/draft.ts`, `tools/eval/examine.ts`, `tools/campaign/harness-builder.ts`, and `tools/campaign/session.ts`. `actor` prints:
 
 - `=== ACTOR SIMULATION BRIEF`: in-character operating contract (emit concrete JSON tool calls matching `=== SCHEMA`; stay in role until debriefed).
-- `=== HOME SNAPSHOT`: read-only factual view of the seat's own home at the cut (for Builder: parent `harnessInventory`, `BUILT_AGENTS.md`, `kept/`, and released `practice/` task IDs/public inputs only — never held-out tasks or hidden values; for Draft and Examiner: `$HOME` files — including synced `metrics.json`/`reviews.json`/`tasks/` on Examiner — and `seeds/` when `--seed-dir` is set).
+- `=== HOME SNAPSHOT`: read-only factual view of the seat's own home at the cut (for Builder: parent `harnessInventory`, `BUILT_AGENTS.md`, `kept/`, and released `shared/practice/` task IDs/public inputs only — never held-out tasks or hidden values; for Draft and Examiner: `$HOME` files — including synced `metrics.json`/`reviews.json`/`tasks/` on Examiner — and `seeds/` when `--seed-dir` is set).
 - Exact verbatim `=== SYSTEM`, `=== OPENING`, `=== TOOL`/`=== SCHEMA` (including `bash`/`read`/`write`/`finish` and `from_file` on Draft and Examiner), `=== NUDGE`, and `=== FINISH`.
 
 For a `before` vs `after` comparison, render two independent packets from the `before` and `after` worktrees on matching `sim-<what>-before` / `sim-<what>-after` seeds and spawn two separate blinded subagents in parallel.

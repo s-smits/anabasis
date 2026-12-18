@@ -1,9 +1,18 @@
+import { formatComparisonHistory } from "../src/builder/prompt.ts";
+import { stopRule } from "../src/campaign/admission.ts";
+import { comparisonsOf, referenceRoom } from "../src/campaign/state.ts";
+import { campaignOf } from "../src/campaign/summary.ts";
+import { selectComparison } from "../tools/campaign/campaign-terms.ts";
 import { describe, expect, it } from "bun:test";
+import { Type } from "typebox";
+import { auditPractice, practiceAdvice } from "../src/audit/practice.ts";
+import { text, tool } from "../src/tools/answer.ts";
+import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { exactPracticeSummary } from "../src/builder/store.ts";
 import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
-import { practiceDue } from "../src/campaign/scheduler.ts";
-import { scored } from "../src/kernel/compare.ts";
+import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
+import { judgedPairs, scored } from "../src/kernel/compare.ts";
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type Contract, contractHash, publicContractHash } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
@@ -15,10 +24,11 @@ import {
   publicDraw,
   releaseOrder,
 } from "../src/kernel/reports.ts";
+import { ended, practiceRan } from "../src/kernel/solves.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
-import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
+import { mkdirSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
-import { keysIf } from "../src/meta/optional-key.ts";
+import { keyIfDefined, keysIf } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
@@ -50,7 +60,7 @@ const heldOut = (version: string) => [
 
 let solves = 0;
 function solved(
-  session: string,
+  session: string | undefined,
   task: string,
   harness: string,
   outcome: string,
@@ -65,31 +75,7 @@ function solved(
       const solve = `s-${String(solves)}`;
       const passed = letter === "P";
       return [
-        event("solve.started", { solve, condition: id, comparison: session }),
-        event("solve.finished", {
-          solve,
-          ending: passed ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" },
-        }),
-        ...(passed
-          ? [event("verdict", { solve, kind: "pass", answer: {}, objective: measures[at] ?? 1 })]
-          : []),
-        ...(letter === "F" ? [event("referee.finding", { solve, ruling: "solver-fail" })] : []),
-      ];
-    }),
-  ];
-}
-
-function practiceSolved(task: string, harness: string, outcome: string, measures: readonly number[]) {
-  const condition = conditionOf(task, harness);
-  const id = conditionId(condition);
-  return [
-    event("condition.recorded", { id, condition: requireJsonValue(condition) }),
-    ...outcome.split("").flatMap((letter, at) => {
-      solves += 1;
-      const solve = `s-${String(solves)}`;
-      const passed = letter === "P";
-      return [
-        event("solve.started", { solve, condition: id }),
+        event("solve.started", { solve, condition: id, ...keyIfDefined("comparison", session) }),
         event("solve.finished", {
           solve,
           ending: passed ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" },
@@ -108,8 +94,8 @@ function logOf({ reference, other, measures, comparisons, extra }: Campaign): Lo
   return [
     ...heldOut("p0"),
     event("task.state", { version: "p0", state: "released" }),
-    ...practiceSolved("p0", REFERENCE, "PP", [1, 1]),
-    ...practiceSolved("p0", OTHER, "PP", [1, 1]),
+    ...solved(undefined, "p0", REFERENCE, "PP", [1, 1]),
+    ...solved(undefined, "p0", OTHER, "PP", [1, 1]),
     ...[...TASKS, ...extras].flatMap(heldOut),
     ...Array.from({ length: comparisons }, (_, at) => `b-${String(at + 1)}`).flatMap((session) => [
       ...TASKS.flatMap((task, at) => [
@@ -172,6 +158,123 @@ function groups(campaigns: readonly Campaign[]) {
   expect(new Set([...found.keys()].map((key) => key.slice(key.lastIndexOf("{")))).size).toBeGreaterThan(4);
   return [...found.values()];
 }
+
+it("reviews only new practice within budget and keeps private reasoning out of handovers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
+  const log = join(dir, "log.jsonl");
+  const sharedDir = join(dir, "shared");
+  mkdirSync(sharedDir);
+  const delivered: string[] = [];
+  const trace = tool({
+    name: "read_trace",
+    description: "Unused",
+    parameters: Type.Object({}),
+    execute: async () => text("unused"),
+  });
+  const prompts: string[] = [];
+  const reviewer = scriptedModel([
+    {
+      wait: async (ctx) => {
+        prompts.push(JSON.stringify(ctx.messages.at(-1)));
+        return ["send_message", { to: "builder", message: "Check units." }];
+      },
+    },
+    {
+      wait: async (ctx) => {
+        prompts.push(JSON.stringify(ctx.messages.at(-1)));
+        return ["send_message", { to: "examiner", message: "Check assumptions." }];
+      },
+    },
+  ]);
+  const review = async (aborted = false) => {
+    const events = read(log);
+    const report = lastReports(events).at(-1);
+    if (!report) throw new Error("Missing comparison report");
+    await auditPractice({
+      log,
+      events,
+      repoRoot: join(import.meta.dir, ".."),
+      tasks: [],
+      sharedDir,
+      contract: { objective: { quantity: "loss", direction: "lower" } },
+      trace,
+      comparison: {
+        id: report.session,
+        old: REFERENCE,
+        fresh: prompts.length === 0 ? "new" : OTHER,
+        reported: report.index,
+      },
+      signal: aborted ? AbortSignal.abort() : new AbortController().signal,
+      reviewer: { ...reviewer, effort: "medium" },
+      steer: async (message) => {
+        delivered.push(message);
+      },
+    });
+  };
+  const findings = () => read(log).filter(({ kind }) => kind === "referee.practice");
+  try {
+    append(log, "campaign.opened", { budget: { dollars: 0, reserve: 1 } });
+    const seed = logOf({ reference: ["PP"], other: ["PP"], comparisons: 1, extra: 0 });
+    const peer = ended(practiceRan(seed)).findLast((s) => s.under.harness === REFERENCE)?.id;
+    for (const { kind, data } of seed)
+      append(
+        log,
+        kind,
+        kind === "solve.finished" && data.solve === peer ? { ...data, responseModels: ["m1"] } : data,
+      );
+    await review();
+    append(log, "campaign.opened", { budget: { dollars: 5, reserve: 1 } });
+    await review(true);
+    expect(findings()).toHaveLength(0);
+    append(log, "task.feasible", { version: "p0", objective: { measure: 0.87543, direction: "lower" } });
+    append(log, "referee.practice", { cut: true, crash: null, turns: 0 });
+    await review();
+    expect(findings().at(-1)?.data).toMatchObject({ solves: 4, to: "builder", turns: 1, crash: null });
+    expect(prompts[0]).toContain(`other revision h2 · passing reference ${peer} · pass`);
+    expect(prompts[0]).not.toContain("compared candidate");
+    expect(prompts[0]).toContain("12 to 25% worse");
+    expect(prompts[0]).not.toContain("0.87543");
+    expect(delivered).toEqual(["Practice Auditor (optional):\nCheck units."]);
+    expect(practiceAdvice(read(log), "builder")).toBe("Check units.");
+    expect(practiceAdvice([...read(log), event("build.turn", {})], "builder")).toBe("");
+    expect(practiceAdvice(read(log), "examiner")).toBe("");
+    await review();
+    expect(findings()).toHaveLength(2);
+    for (const { kind, data } of solved(undefined, "p0", OTHER, "P", [1])) {
+      append(log, kind, kind === "solve.finished" ? { ...data, responseModels: ["m2"] } : data);
+    }
+    const shorter = conditionOf("p0", OTHER, { wallSeconds: 30 });
+    const condition = conditionId(shorter);
+    append(log, "condition.recorded", { id: condition, condition: requireJsonValue(shorter) });
+    append(log, "solve.started", { solve: "short", condition });
+    append(log, "solve.finished", {
+      solve: "short",
+      ending: { outcome: "pass" },
+      responseModels: ["m1", "m2"],
+    });
+    append(log, "comparison.reported", { session: "b-2" });
+    for (const { kind, data } of solved(undefined, "p0", REFERENCE, "P", [1])) append(log, kind, data);
+    await review();
+    expect(findings().at(-1)?.data).toMatchObject({ solves: 2, turns: 1, crash: null });
+    expect(prompts[1]?.match(/compared candidate h2 · passing reference/gu)).toHaveLength(1);
+    expect(prompts[1]).toContain(`passing reference ${peer} (multiple models reported)`);
+    expect(prompts[1]).toContain("compared candidate h2 (multiple models reported)");
+    expect(prompts[1]).not.toContain("reference h1 · pass");
+    expect(delivered).toHaveLength(1);
+    expect(practiceAdvice(read(log), "examiner")).toBe("Check assumptions.");
+    const started = [...read(log), event("exam.started", { session: "x-1" })];
+    expect(practiceAdvice(started, "examiner")).toBe("Check assumptions.");
+    expect(practiceAdvice([...started, event("exam.turn", { stopReason: "error" })], "examiner")).toBe(
+      "Check assumptions.",
+    );
+    const during = event("referee.practice", { to: "examiner", message: "Later." });
+    expect(practiceAdvice([...started, during, event("exam.turn", { session: "x-1" })], "examiner")).toBe(
+      "Later.",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("what practice tells the Builder", () => {
   for (const extra of [0, 4]) {
@@ -403,7 +506,7 @@ describe("what practice tells the Builder", () => {
     expect(acrossVariants.size).toBe(1);
   });
 
-  it("keeps unpromoted candidate passes out of referenceFeasible and cross-comparison headroom while preserving Examiner feasibility and current-comparison headroom", () => {
+  it("keeps unpromoted candidate passes out of referenceFeasible and cross-comparison headroom while preserving Examiner feasibility", () => {
     const tasks = ["k0", "k1", "k2", "k3"];
     const base: LogEvent[] = [
       event("campaign.opened", { starter: REFERENCE }),
@@ -454,7 +557,7 @@ describe("what practice tells the Builder", () => {
       },
       NO_LABELS,
     );
-    expect(g1.valid.informative).toEqual({ old: 4, fresh: 0 });
+    expect(g1.valid.informative).toEqual({ old: 0, fresh: 0 });
 
     const manualOld: LogEvent[] = [
       ...base,
@@ -598,8 +701,43 @@ describe("what practice tells the Builder", () => {
     expect(selections.size).toBe(1);
   });
 
+  it("keeps the starter's current passes out of the promoted reference's feasibility on either arm", () => {
+    const tasks = Array.from({ length: 15 }, (_, i) => String(i));
+    for (const [old, fresh] of [
+      [REFERENCE, OTHER],
+      [OTHER, REFERENCE],
+    ] as const) {
+      for (const win of [0, 5]) {
+        const session = "g-starter";
+        const terms = { old, fresh, starter: REFERENCE, setting: SETTING, solves: 2, level: 0.02, tasks };
+        const events = [
+          event("campaign.opened", { starter: REFERENCE }),
+          event("harness.promoted", { harness: OTHER, from: REFERENCE }),
+          ...tasks.flatMap(heldOut),
+          ...tasks.slice(0, 5).map((version) => event("task.feasible", { version })),
+          event("comparison.started", { session, ...terms }),
+          ...tasks.flatMap((task, i) => [
+            ...solved(session, task, OTHER, i >= 6 ? "PP" : "FF", []),
+            ...solved(session, task, REFERENCE, i === win ? "PP" : "FF", []),
+          ]),
+        ];
+        const result = compared(events, { id: session, ...terms, objective: undefined }, NO_LABELS);
+        expect(result.valid.informative[old === OTHER ? "old" : "fresh"]).toBe(5);
+      }
+    }
+  });
+
   it("keeps no-step reference headroom invariant to which reference-failed task an unpromoted candidate solved", () => {
     const tasks = Array.from({ length: 10 }, (_, i) => `h-${String(i)}`);
+    const spec = {
+      old: REFERENCE,
+      fresh: OTHER,
+      starter: REFERENCE,
+      setting: SETTING,
+      solves: 2,
+      level: 0.02,
+      tasks,
+    };
     const build = (candidateWonIndex: number) => {
       const events: LogEvent[] = [
         event("campaign.opened", { starter: REFERENCE }),
@@ -607,13 +745,7 @@ describe("what practice tells the Builder", () => {
         ...tasks.slice(0, 5).map((version) => event("task.feasible", { version })),
         event("comparison.started", {
           session: "g-1",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
         }),
         ...tasks.flatMap((task, index) => [
           ...solved("g-1", task, REFERENCE, index >= 6 ? "PP" : "FF", []),
@@ -624,13 +756,7 @@ describe("what practice tells the Builder", () => {
         events,
         {
           id: "g-1",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
           objective: undefined,
         },
         NO_LABELS,
@@ -656,13 +782,7 @@ describe("what practice tells the Builder", () => {
         ...tasks.slice(0, 6).map((version) => event("task.feasible", { version })),
         event("comparison.started", {
           session: "g-aside",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
         }),
         ...tasks.flatMap((task, index) => {
           const ref = solved("g-aside", task, REFERENCE, index >= 7 ? "PP" : "FF", []);
@@ -691,13 +811,7 @@ describe("what practice tells the Builder", () => {
         events,
         {
           id: "g-aside",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
           objective: undefined,
         },
         NO_LABELS,
@@ -719,13 +833,7 @@ describe("what practice tells the Builder", () => {
         ...tasks.slice(0, 6).map((version) => event("task.feasible", { version })),
         event("comparison.started", {
           session: "g-settle",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
         }),
         ...tasks.flatMap((task, index) => [
           ...solved("g-settle", task, REFERENCE, index >= 7 ? "PP" : "FF", []),
@@ -749,13 +857,7 @@ describe("what practice tells the Builder", () => {
         events,
         {
           id: "g-settle",
-          old: REFERENCE,
-          fresh: OTHER,
-          starter: REFERENCE,
-          setting: SETTING,
-          solves: 2,
-          level: 0.02,
-          tasks,
+          ...spec,
           objective: undefined,
         },
         NO_LABELS,
@@ -769,17 +871,73 @@ describe("what practice tells the Builder", () => {
     expect(afterDispute.valid.informative.old).toBe(5);
     expect(headroomStatus({ level: 0.02, valid: requireJsonValue(beforeDispute.valid) })).toBe("saturated");
     expect(headroomStatus({ level: 0.02, valid: requireJsonValue(afterDispute.valid) })).toBe("saturated");
+
+    const tieTasks = tasks.slice(0, 6);
+    const common = { ...spec, solves: 1, tasks: tieTasks };
+    const objective = { direction: "higher", scale: "unit" } as const;
+    const judged = { code: 0, judge: 1 };
+    const mixed = { code: 1, judge: 1, step: 0.002, tieBreak: true } as const;
+    const outcomes = (votes: boolean, win: number) =>
+      tieTasks.flatMap((task, idx) => {
+        const ref = solved("g-tie", task, REFERENCE, "P", [0.5]);
+        const old = `s-${String(solves)}`;
+        const fresh = solved("g-tie", task, OTHER, "P", [idx === win ? 1 : 0.5]);
+        const solve = `s-${String(solves)}`;
+        const vote = (idx % 3) - 1;
+        const pair = event("referee.pair", {
+          comparison: "g-tie",
+          solve,
+          old,
+          judge: vote,
+          holistic: vote,
+        });
+        return votes ? [...ref, ...fresh, pair] : [...ref, ...fresh];
+      });
+    for (const [rule, judge, votes, win, oldRoom, freshRoom] of [
+      [objective, mixed, true, -1, 6, 6],
+      [undefined, judged, true, -1, 6, 6],
+      [undefined, judged, false, -1, 6, 6],
+      [objective, undefined, false, 0, 5, 4],
+      [objective, undefined, false, 5, 5, 5],
+    ] as const) {
+      const events = [
+        event("campaign.opened", { starter: REFERENCE }),
+        ...tieTasks.flatMap(heldOut),
+        ...tieTasks
+          .slice(0, 5)
+          .map((version) =>
+            event("task.feasible", { version, objective: { direction: "higher", measure: 1 } }),
+          ),
+        event("comparison.started", {
+          session: "g-tie",
+          ...common,
+          ...keyIfDefined("objective", rule),
+          ...(judge === undefined ? {} : { judge: { weights: judge } }),
+        }),
+        ...outcomes(votes, win),
+      ];
+      const report = compared(
+        events,
+        { id: "g-tie", ...common, objective: rule, judge, test: "wilcoxon" },
+        NO_LABELS,
+      );
+      expect(report.reading).toBe("no-step");
+      expect(report.valid.informative).toEqual({ old: oldRoom, fresh: freshRoom });
+      expect(headroomStatus({ level: common.level, valid: requireJsonValue(report.valid) })).toBe(
+        oldRoom === 6 ? "open" : "saturated",
+      );
+    }
   });
 
   it.each(["check", "sandbox-crash", "provider"] as const)(
-    "preserves reference solves, tail termination, and public execution order when a candidate retry terminates on %s",
-    async (retryEnd) => {
-      const dir = mkdtempSync(join(tmpdir(), `ana-wall-retry-${retryEnd}-`));
+    "preserves reference solves, tail termination, and public execution order when a candidate solve ends in %s",
+    async (terminalKind) => {
+      const dir = mkdtempSync(join(tmpdir(), `ana-wall-retry-${terminalKind}-`));
       try {
         const selections = new Set<string>();
         const headrooms = new Set<string>();
         for (let variant = 0; variant < 6; variant += 1) {
-          const log = join(dir, `run-${retryEnd}-${String(variant)}.jsonl`);
+          const log = join(dir, `run-${terminalKind}-${String(variant)}.jsonl`);
           const contract: Contract = {
             conventions: "plain workspace",
             scope: "score valid answers",
@@ -811,13 +969,13 @@ describe("what practice tells the Builder", () => {
           const drawn = scoredSet(read(log), 8, pubSeed).tasks;
           const targetTask = drawn[0] ?? "";
           const partnerTask = drawn[2] ?? "";
-          if (retryEnd === "provider") append(log, "task.feasible", { version: targetTask });
+          if (terminalKind === "provider") append(log, "task.feasible", { version: targetTask });
           let targetFreshAttempts = 0;
           let partnerFreshAttempts = 0;
           let targetOldCount = 0;
           let partnerOldCount = 0;
           let seq = 0;
-          const swapFault = retryEnd === "provider" && variant % 2 === 1;
+          const swapFault = terminalKind === "provider" && variant % 2 === 1;
           const checkTask = swapFault ? partnerTask : targetTask;
           const providerTask = swapFault ? targetTask : partnerTask;
           const report = await checkpoint({
@@ -835,7 +993,7 @@ describe("what practice tells the Builder", () => {
             screen: 6,
             solve: async (version, harness, comparison) => {
               seq += 1;
-              const solveId = `sr-${retryEnd}-${String(variant)}-${String(seq)}`;
+              const solveId = `sr-${terminalKind}-${String(variant)}-${String(seq)}`;
               const cond = conditionOf(version, harness.digest);
               const cid = conditionId(cond);
               append(log, "condition.recorded", { id: cid, condition: requireJsonValue(cond) });
@@ -846,20 +1004,21 @@ describe("what practice tells the Builder", () => {
                 outcome: "fail",
                 kind: "no-answer",
               };
-              if (retryEnd === "provider" && harness.digest === OTHER && version === checkTask) {
+              if (terminalKind === "provider" && harness.digest === OTHER && version === checkTask) {
                 ending = { outcome: "non-result", kind: "check", reason: "faulty private check" };
-              } else if (retryEnd === "provider" && harness.digest === OTHER && version === providerTask) {
+              } else if (
+                terminalKind === "provider" &&
+                harness.digest === OTHER &&
+                version === providerTask
+              ) {
                 partnerFreshAttempts += 1;
                 ending =
                   partnerFreshAttempts === 1
                     ? { outcome: "fail", kind: "no-answer" }
                     : { outcome: "non-result", kind: "provider", reason: "WebSocket closed 1000" };
-              } else if (retryEnd !== "provider" && version === targetTask && harness.digest === OTHER) {
+              } else if (terminalKind !== "provider" && version === targetTask && harness.digest === OTHER) {
                 targetFreshAttempts += 1;
-                ending =
-                  targetFreshAttempts === 1
-                    ? { outcome: "non-result", kind: "sandbox-crash", reason: "crash" }
-                    : { outcome: "non-result", kind: retryEnd, reason: retryEnd };
+                ending = { outcome: "non-result", kind: terminalKind, reason: terminalKind };
               } else if (version === targetTask && harness.digest === REFERENCE) {
                 targetOldCount += 1;
               } else if (version === partnerTask && harness.digest === REFERENCE) {
@@ -875,11 +1034,12 @@ describe("what practice tells the Builder", () => {
               return { solve: solveId, ending };
             },
           });
+          if (terminalKind !== "provider") expect(targetFreshAttempts).toBe(1);
           expect(targetOldCount).toBe(2);
           expect(partnerOldCount).toBe(2);
           expect(report.valid).not.toBeNull();
           if (report.valid === null) throw new Error("expected valid summary");
-          if (retryEnd === "provider") expect(report.valid.informative.old).toBe(1);
+          if (terminalKind === "provider") expect(report.valid.informative.old).toBe(1);
           headrooms.add(
             JSON.stringify({
               informative: report.valid.informative.old,
@@ -897,7 +1057,7 @@ describe("what practice tells the Builder", () => {
         expect(selections.size).toBe(1);
         expect(headrooms.size).toBe(1);
 
-        if (retryEnd === "provider") {
+        if (terminalKind === "provider") {
           for (const swap of [false, true]) {
             const log = join(dir, `tail-${String(swap)}.jsonl`);
             append(log, "campaign.opened", { starter: REFERENCE });
@@ -965,4 +1125,109 @@ describe("what practice tells the Builder", () => {
       }
     },
   );
+});
+
+it("keeps the Builder route and patience fixed across 448 placements of a single Judge win", () => {
+  const tasks = Array.from({ length: 8 }, (_, i) => String(i));
+  const terms = {
+    old: REFERENCE,
+    fresh: OTHER,
+    starter: REFERENCE,
+    setting: SETTING,
+    solves: 4,
+    level: 0.02,
+    tasks,
+  };
+  const judge = { code: 0, judge: 1, step: 1 };
+  const plan = {
+    patience: 2,
+    unprepared: false,
+    practice: null,
+    wanted: { target: 8, solves: 4, level: 0.02, judged: true },
+    pastStop: null,
+    prompted: false,
+    admits: [],
+    left: null,
+    promotions: null,
+  };
+  const session = "g-judged";
+  const routes = new Set<string>();
+  let cases = 0;
+  for (let mask = 0; mask < 256; mask += 1) {
+    const full = tasks.filter((_, i) => (mask & (1 << i)) !== 0);
+    if (full.length !== 3) continue;
+    const history = [
+      event("campaign.opened", { starter: REFERENCE }),
+      event("checker.read", { contract: "c", checks: "k", faults: [] }),
+      event("contract.frozen", { contract: "c", checks: "k" }),
+      ...tasks.flatMap(heldOut),
+      event("build.checkpoint", { session: "b-1", harness: OTHER }),
+      event("comparison.started", { session, ...terms, judge: { weights: judge } }),
+    ];
+    const ballots = tasks.flatMap((task) => {
+      const outcome = full.includes(task) ? "PPPP" : "PPFF";
+      const arm = (harness: string) => {
+        const events = solved(session, task, harness, outcome, []);
+        history.push(...events);
+        return events.flatMap(({ kind, data }) =>
+          kind === "solve.started" && isString(data.solve) ? [data.solve] : [],
+        );
+      };
+      const ids = { old: arm(REFERENCE), fresh: arm(OTHER) };
+      const passes = outcome.split("").map((letter) => letter === "P");
+      return judgedPairs(`${session}:${task}`, ids, { old: passes, fresh: passes }).map(([f, o], i) => ({
+        task,
+        solve: ids.fresh[f] ?? "",
+        old: ids.old[o] ?? "",
+        positive: i === 0 || !full.includes(task),
+      }));
+    });
+    for (const winner of tasks) {
+      const events = [
+        ...history,
+        ...ballots.map(({ positive, ...pair }) => {
+          const vote = pair.task === winner && positive ? 1 : 0;
+          return event("referee.pair", { comparison: session, ...pair, judge: vote, holistic: vote });
+        }),
+      ];
+      const result = compared(
+        events,
+        { id: session, ...terms, judge, objective: undefined, test: "wilcoxon" },
+        NO_LABELS,
+      );
+      expect(result.scored).toMatchObject({ wins: 1, losses: 0, ties: 7, p: 0.5 });
+      expect(result.scored.differences[tasks.indexOf(winner)]).toBe(250);
+      events.push(
+        event("comparison.reported", {
+          session,
+          ...terms,
+          valid: requireJsonValue(result.valid),
+          scored: requireJsonValue(result.scored),
+          versions: result.versions,
+          reading: result.reading,
+        }),
+      );
+      for (const side of [REFERENCE, OTHER])
+        expect(referenceRoom(comparisonsOf(events), side)?.status).toBe("open");
+      expect(stopRule(events)).toEqual({ sinceStep: 1, stop: false });
+      const decided = nextAction(events, plan);
+      const selection = selectComparison({
+        events,
+        plan,
+        decided,
+        working: "new",
+        reference: REFERENCE,
+        contractHash: () => "public",
+        hasExaminer: true,
+        examiningSession: null,
+      });
+      const summary = formatComparisonHistory(campaignOf(events).steps);
+      expect(decided.move).toBe("build");
+      expect(summary.length).toBeGreaterThan(0);
+      routes.add(JSON.stringify([decided, selection, summary]));
+      cases += 1;
+    }
+  }
+  expect(cases).toBe(448);
+  expect(routes.size).toBe(1);
 });

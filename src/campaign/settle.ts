@@ -2,6 +2,7 @@ import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
 import { ranUnder } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { asRecord } from "../meta/json-shape.ts";
+import { plural } from "../meta/text.ts";
 import type { PassLabel } from "../audit/agreement.ts";
 import type { Ruling } from "../audit/auditor.ts";
 import {
@@ -9,6 +10,7 @@ import {
   compared,
   coverageOf,
   fixedIn,
+  judgingLeft,
   passesIn,
   reported,
   REPORTED,
@@ -77,6 +79,18 @@ export function settleReading(
   const versionOf = new Map(ranUnder(before).map((solve) => [solve.id, solve.under.task] as const));
   const defects = [...labels].flatMap(([solve, label]) => (label === CHECK_DEFECT ? [solve] : []));
   const reason = "a person labelled the rejection a check defect";
+  const screened = last.screened === true;
+  const effective =
+    screened && fixed.screen !== undefined ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) } : fixed;
+  if (report.scored !== null) {
+    const preview = wrongAsFailed(before, labels, Object.fromEntries(passes));
+    const missing = judgingLeft(preview.events, effective, preview.labels);
+    if (missing.length > 0) {
+      throw new Error(
+        `comparison ${id} cannot settle: relabelling leaves ${plural(missing.length, "unjudged pair")}`,
+      );
+    }
+  }
   const disputed = defects.flatMap((solve) => {
     const version = versionOf.get(solve) ?? "";
     return dispute(log, id, version, { solve, reason }) ? [version] : [];
@@ -86,9 +100,6 @@ export function settleReading(
     labels,
     Object.fromEntries(passes),
   );
-  const screened = last.screened === true;
-  const effective =
-    screened && fixed.screen !== undefined ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) } : fixed;
   const raw =
     report.scored === null
       ? restopped(report, failed.events, effective, failed.labels)

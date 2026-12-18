@@ -49,8 +49,8 @@ bun run runs rehearse --name sim-<what> [--id g-sim --new latest]
 | --- | --- | --- | --- |
 | Draft | `--before d-1`, fresh seed, or `cut` | `tools/eval/draft.ts --session d-1 [--tries 6] [--fork-from <id> --at-turn <k>]` | `read`, `trace`, `compare`, `debrief`, `prompt`, `actor` |
 | Examiner | `--before x-<n>` or `cut` | `tools/eval/examine.ts --session x-<n> [--fork-from <id> --at-turn <k>]` | `read`, `trace`, `compare`, `debrief`, `prompt`, `actor` |
-| Builder (current) | `--before b-1` or `cut` | `tools/campaign/harness-builder.ts --moves 1 [--fork-from b-1 --at-turn <k>]` | `read`, `trace`, `compare`, `debrief`, `prompt`, `actor` |
-| Builder (standalone) | `--before b-<n>` | `tools/campaign/session.ts --session b-<n> [--practice-solves 4] [--minutes 45]` | `read`, `trace`, `compare`, `debrief`, `prompt`, `actor` |
+| Builder (current) | `--before b-1` | `tools/campaign/harness-builder.ts --moves 1` | `read`, `trace`, `compare`, `debrief`, `prompt`, `actor` |
+| Builder (standalone) | `--before b-1` | `tools/campaign/session.ts --session b-1 [--practice-solves 4] [--minutes 45]` | `read`, `trace`, `compare`, `debrief`, `prompt`, `actor` |
 | Comparison | `--before g-<n>` | `tools/campaign/checkpoint.ts --id g-<n> --new latest` | `read`, `trace`, `debrief`, comparison report |
 
 ## Verdict and reporting

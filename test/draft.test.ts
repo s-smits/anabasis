@@ -8,6 +8,7 @@ import {
   draftInstrumentDigest,
 } from "../src/audit/draft-audit.ts";
 import { supplyOf } from "../src/campaign/admission.ts";
+import { judgeWeightsFor } from "../src/campaign/comparison.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { DIFFICULTY_SCALE, GRADES } from "../src/examiner/difficulty.ts";
 import {
@@ -71,6 +72,7 @@ import {
   toolOf,
   WALL,
 } from "./helpers/examiner-seat.ts";
+import { present } from "./helpers/matchers.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
@@ -434,6 +436,7 @@ describe("draft shape and session gate", () => {
         const frozen = draftOf(read(seatDraft.log))?.objective;
         expect(frozen).toStrictEqual(objective);
         expect(codeObjective(frozen)).toEqual(numerical ? OBJECTIVE : undefined);
+        expect(judgeWeightsFor(frozen)?.tieBreak === true).toBe(numerical);
         if (!frozen) throw new Error("expected a frozen objective");
         expect(objectiveLine(frozen).includes("on code ties")).toBe(numerical);
         expect(JSON.stringify(publicObjective(frozen))).not.toContain(judgeItem.criterion);
@@ -1037,6 +1040,18 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       0,
       2 * packControls(reopened.bundle).length + reopened.tasks.length,
     ]);
+    append(log, "campaign.opened", { solver: { model: SOLVER, effort: "high" }, externalWebSearch: true });
+    const searchable = await open();
+    const task = present(searchable.packages().values().next().value);
+    const harness = { digest: "starter", dir: root };
+    const faux = { ...searchable.test, ...scriptedModel([]) };
+    expect(
+      [
+        reopened.conditionOf(task, harness, faux),
+        searchable.conditionOf(task, harness, faux),
+        searchable.conditionOf(task, harness, searchable.test),
+      ].map((c) => c.externalWebSearch),
+    ).toEqual([undefined, true, undefined]);
     await expect(draftCommand([...args, "--session", "d-3"], putting(SOUND))).rejects.toThrow(
       "already has a frozen exam",
     );

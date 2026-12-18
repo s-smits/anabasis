@@ -15,40 +15,26 @@ import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, type Plan, sessionInterrupted } from "#src/campaign/state.ts";
+import { comparisonsOf, crashedRun, type Plan, referenceRoom, sessionEnded } from "#src/campaign/state.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, eachEvent, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, CALL_KINDS, eachEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import {
-  type Cap,
-  lastReports,
-  latestBuilt,
-  MAX_STALLED_ROUNDS,
-  referenceOf,
-  headroomStatus as reportHeadroomStatus,
-} from "#src/kernel/reports.ts";
-import { SIZE } from "#src/kernel/size.ts";
+import { type Cap, latestBuilt, MAX_STALLED_ROUNDS, poolOf, referenceOf } from "#src/kernel/reports.ts";
+import { poweredFloor, SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { dirname, resolve } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { sameJsonValue } from "#src/meta/stable-json.ts";
-import { waiting, waitOut } from "#src/solver/run.ts";
+import { waiting, type WaitingSeat, waitOut } from "#src/solver/run.ts";
 import type { DraftAuditor } from "../eval/draft.ts";
-import {
-  FORK_OPTIONS,
-  openCampaign,
-  PACK_OPTIONS,
-  packNamed,
-  projectOf,
-  SETTING_OPTIONS,
-} from "./campaign.ts";
-import { PRACTICE, runPrepare, ungated } from "./prepare.ts";
+import { openCampaign, PACK_OPTIONS, packNamed, projectOf, SETTING_OPTIONS } from "./campaign.ts";
+import { PRACTICE, prepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
 import {
   assertKnownReviewer,
@@ -76,7 +62,7 @@ export const HOST: Host = {
 
 const LOOKS = 60;
 const PAUSE_POLL_MS = 5000;
-const NETWORK_WAITS_MS = [60_000, 300_000];
+const NETWORK_WAITS_MS = [60_000, 300_000] as const;
 const NETWORK =
   /\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|ConnectionRefused|FailedToOpenSocket|Cloudflare)\b/u;
 const WAITED = "campaign.waited";
@@ -111,11 +97,6 @@ export function gated(
       ...seats,
       solve: async (task, harness, kill, comparison) => {
         kill?.throwIfAborted();
-        if (inFlight(log) > 0 && !affords(log, 1)) {
-          console.log(
-            `a solve of ${task.taskId} waits for the campaign's reserve while others are in flight`,
-          );
-        }
         let [looks, load, ms] = [0, 0, 0];
         for (;;) {
           const [now, flown] = [loaded || looks >= LOOKS ? 0 : host.load(), inFlight(log)];
@@ -152,20 +133,29 @@ export function gated(
   };
 }
 
+export function crashedSeat(events: readonly LogEvent[]): WaitingSeat {
+  const last = events.findLast((event) => sessionEnded(event) && event.data.ended === "crashed");
+  const session = asString(last?.data.session);
+  return session === null ? {} : { [last?.kind === "build.finished" ? "build" : "exam"]: session };
+}
+
 export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
   const events = read(log, CALL_KINDS);
+  const seat = crashedSeat(events);
   const { count, crash } = crashedRun(events);
-  if ((await waitOut(log, crash, host.sleep)) || crash === null || !NETWORK.test(crash)) return;
+  if ((await waitOut(log, crash, host.sleep, new Date(), seat)) || crash === null || !NETWORK.test(crash)) {
+    return;
+  }
   if (count === 0 || count >= CRASHES_IN_A_ROW) return;
   const ended = events.findLastIndex(
     ({ kind }) => kind === "exam.finished" || kind === "build.finished" || kind === "draft.finished",
   );
   if (events.slice(ended + 1).some(({ kind, data }) => kind === WAITED && data.for === "network")) return;
-  const ms = NETWORK_WAITS_MS[Math.min(count, NETWORK_WAITS_MS.length) - 1] ?? 0;
+  const ms = count === 1 ? NETWORK_WAITS_MS[0] : NETWORK_WAITS_MS[1];
   console.log(
     `the network failed the last session: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,
   );
-  append(log, WAITED, { for: "network", ms });
+  append(log, WAITED, { for: "network", ms, ...seat });
   await waiting(ms, undefined, host.sleep);
 }
 
@@ -203,10 +193,11 @@ export async function waitPaused(
 export interface Seats {
   readonly seated: Seated;
   readonly examine?: Session<"write"> | undefined;
+  readonly onExamWait?: () => void;
   readonly draft?: Session<"draft"> | undefined;
   readonly audit?: DraftAuditor | null | undefined;
   readonly host?: Host | undefined;
-  readonly prepare?: typeof runPrepare | undefined;
+  readonly prepare?: typeof prepare | undefined;
   readonly unreviewed?: boolean | undefined;
 }
 
@@ -285,13 +276,11 @@ const FLAG_SPECS = {
     { type: "boolean" } as const,
     "the operator in the loop: freezing, admitting and promoting wait for the operator's word; kept until --no-hitl",
   ],
-  "past-stop": [COMPARISON_OPTIONS["past-stop"], "the operator's reason to go on past the stop rule, logged"],
-  "fork-from": [
-    FORK_OPTIONS["fork-from"],
-    "simulation seed only: Builder session or Claude .jsonl transcript to fork from",
+  "external-web-search": [
+    { type: "boolean" } as const,
+    "Tavily web_search for non-Claude/Antigravity seats (needs TAVILY_API_KEY); kept once set",
   ],
-  "at-turn": [FORK_OPTIONS["at-turn"], "simulation seed only: 1-based complete assistant turn to fork at"],
-  nudge: [FORK_OPTIONS.nudge, "simulation seed only: opening message sent into the forked Builder"],
+  "past-stop": [COMPARISON_OPTIONS["past-stop"], "the operator's reason to go on past the stop rule, logged"],
 } as const;
 
 type FlagOptions = { [K in keyof typeof FLAG_SPECS]: (typeof FLAG_SPECS)[K][0] };
@@ -302,7 +291,6 @@ const OPTIONS = Object.fromEntries(
 
 const OPENED = "campaign.opened";
 export const MOVED = "campaign.move";
-export const IDLE = 3;
 export const LED = "led";
 export const CHOSE = "the Builder's own move in its campaign conversation";
 const SCRIPTED = "claude/claude-opus-5-5";
@@ -316,14 +304,12 @@ export const moved = (
 export async function prepared(
   { seats, values, campaign }: Pick<Turn, "seats" | "values" | "campaign">,
   practice: number | undefined,
-  heldBack?: (events: readonly LogEvent[]) => boolean,
   picked?: readonly (readonly [string, string])[],
 ): Promise<number> {
-  return (seats.prepare ?? runPrepare)({
+  return (seats.prepare ?? prepare)({
     campaign: campaign ?? (await openCampaign(packNamed(values))),
     practice: practice ?? PRACTICE,
-    level: Number(values.level ?? COMPARISON_OPTIONS.level.default),
-    heldBack,
+    level: Number(values.level),
     picked,
   });
 }
@@ -398,6 +384,7 @@ function openingRecord(opening: Opening): JsonObject {
     ),
     ...keyIfDefined("attended", opening.attended || undefined),
     ...keyIfDefined("judged", opening.judged || undefined),
+    ...keyIfDefined("externalWebSearch", opening.externalWebSearch),
     ...keyIfDefined("prompt", opening.prompt ?? undefined),
     ...keyIfDefined("seedDir", opening.seedDir),
     ...keyIfDefined("solver", opening.solver === null ? undefined : { ...opening.solver }),
@@ -458,6 +445,16 @@ export function opened(
     );
   }
   const attended = values.hitl ?? was?.attended ?? false;
+  const externalWebSearch = values["external-web-search"] ?? was?.externalWebSearch ?? false;
+  if (
+    was !== null &&
+    externalWebSearch !== (was.externalWebSearch === true) &&
+    events.some(({ kind }) => kind === STARTED || kind === "solve.started")
+  ) {
+    throw new Error(
+      `--${externalWebSearch ? "" : "no-"}external-web-search: solves already began; changing it mid-campaign breaks comparability`,
+    );
+  }
   const judged = !attended && resolvedSeats.reviewer !== null && knownReviewer(resolvedSeats.reviewer.model);
   const rawSeed = values["seed-dir"] ?? was?.seedDir;
   const seedDir = rawSeed === undefined ? undefined : resolve(rawSeed);
@@ -471,6 +468,7 @@ export function opened(
     seats: resolvedSeats,
     attended,
     judged,
+    ...(externalWebSearch ? { externalWebSearch: true as const } : {}),
     prompt,
     ...keyIfDefined("seedDir", seedDir),
     solver,
@@ -509,20 +507,6 @@ export function opened(
     });
   }
   return opening;
-}
-
-export function idleOf(events: readonly LogEvent[]): number {
-  const since = events.slice((eventsOf(events, "campaign.ended").at(-1)?.index ?? -1) + 1);
-  const counts = new Map<string, number>();
-  for (const { data } of since) {
-    if (isString(data.session)) counts.set(data.session, (counts.get(data.session) ?? 0) + 1);
-  }
-  const cut = new Set([
-    ...since.filter(sessionInterrupted).map(({ data }) => data.session),
-    ...[...counts].flatMap(([session, seen]) => (seen === 1 ? [session] : [])),
-  ]);
-  const moves = since.flatMap(({ kind, data }) => (kind === MOVED && !cut.has(data.session) ? [data] : []));
-  return moves.length - 1 - moves.findLastIndex(({ move }) => move !== "build");
 }
 
 export function nextId(events: readonly LogEvent[], prefix: string): string {
@@ -570,9 +554,11 @@ export function headroomStatus(
   events: readonly LogEvent[],
   reference = referenceOf(events) ?? starterIn(events),
 ): "saturated" | "unsolvable" | "open" {
-  const last = lastReports(events).findLast(({ data }) => data.old === reference || data.fresh === reference);
-  if (last === undefined) return "open";
-  return reportHeadroomStatus(last.data, last.data.old === reference ? "old" : "fresh");
+  return referenceRoom(comparisonsOf(events), reference)?.status ?? "open";
+}
+
+export function shortOfTasks(events: readonly LogEvent[], { wanted }: Plan): boolean {
+  return poolOf(events).frontier.length < poweredFloor(wanted.level, wanted.target);
 }
 
 export function selectComparison(input: {
@@ -585,7 +571,7 @@ export function selectComparison(input: {
   readonly hasExaminer: boolean;
   readonly examiningSession: string | null;
 }):
-  | { readonly move: CompareMove; readonly froze?: string; readonly note: string }
+  | { readonly move: CompareMove; readonly froze?: string; readonly note: string; readonly needsTasks?: true }
   | { readonly refused: string; readonly needsTasks?: true } {
   const { events, plan, decided, working, reference, hasExaminer, examiningSession } = input;
   const latest = latestBuilt(events);
@@ -599,29 +585,31 @@ export function selectComparison(input: {
       needsTasks: true,
     };
   }
-  if (working === reference) {
-    return decided.move === "compare"
-      ? {
-          move: decided,
-          note: `harness/ is the reference harness, so the ${decided.fresh} harness was read against it.`,
-        }
-      : { refused: "harness/ is the reference harness: there is nothing to compare until it changes." };
+  const scheduled =
+    decided.move === "compare" &&
+    (working === reference ||
+      decided.fresh === "starter" ||
+      (decided.fresh === "latest" && working === latest));
+  if (!scheduled && working === reference) {
+    return { refused: "harness/ is the reference harness: there is nothing to compare until it changes." };
   }
-  if (decided.move === "compare" && decided.fresh === "starter") {
-    return {
-      move: decided,
-      note: "The table's comparison of the starter ran first: compare reads harness/ next.",
-    };
-  }
-  if (decided.move === "compare" && decided.fresh === "latest" && working === latest) {
-    return { move: decided, note: "" };
-  }
-  if (readAgainst(events, working, reference)) {
+  if (!scheduled && readAgainst(events, working, reference)) {
     return {
       refused: `harness/ is harness ${short(working)}, which a comparison has read against the reference, and nothing in it has changed since: there is nothing new to compare. Between equal harnesses one comparison reads a step as often as its level, and a harness changed in little draws that chance again.`,
     };
   }
-  if (hasExaminer && supplyRun(events, plan) < plan.patience) {
+  const mayAsk = hasExaminer && supplyRun(events, plan) < plan.patience;
+  const supply = mayAsk && shortOfTasks(events, plan) ? { needsTasks: true as const } : {};
+  if (scheduled) {
+    const note =
+      working === reference
+        ? `harness/ is the reference harness, so the ${decided.fresh} harness was read against it.`
+        : decided.fresh === "starter"
+          ? "The table's comparison of the starter ran first: compare reads harness/ next."
+          : "";
+    return { move: decided, note, ...supply };
+  }
+  if (mayAsk) {
     const nextStep =
       examiningSession === null
         ? "Fresh tasks are needed before comparing another candidate."
@@ -631,7 +619,7 @@ export function selectComparison(input: {
       if (status !== "open") {
         const why =
           status === "unsolvable"
-            ? "The last comparison produced no valid answer on either harness."
+            ? "The last comparison recorded no valid reference answer."
             : "The last comparison left too little scoring headroom for the reference harness.";
         return { refused: `${why} ${nextStep}`, needsTasks: true };
       }
@@ -647,6 +635,7 @@ export function selectComparison(input: {
   return {
     move: { move: "compare", code: LED, fresh: working, reference: "promoted", why: CHOSE },
     note: "",
+    ...supply,
     ...keyIfDefined("froze", working === latest ? undefined : working),
   };
 }
@@ -657,10 +646,7 @@ export function comparisonOf(decided: CompareMove, turn: Turn) {
   const session = decided.id ?? nextId(events, "g");
   const start = decided.id === undefined ? null : (startOf(events, decided.id) ?? {});
   const startCap = asRecord(start?.cap);
-  const level =
-    start !== null && isNumber(start.level)
-      ? start.level
-      : Number(values.level ?? COMPARISON_OPTIONS.level.default);
+  const level = start !== null && isNumber(start.level) ? start.level : Number(values.level);
   const cap: Cap | undefined =
     start === null
       ? sharedCap
@@ -703,7 +689,7 @@ export function turnOf({ log, values, opening, seats, held, campaign }: TurnSour
       events,
       {
         unprepared: campaign !== null && ungated(campaign, events).length > 0,
-        level: Number(values.level ?? COMPARISON_OPTIONS.level.default),
+        level: Number(values.level),
         target: values.target === undefined ? undefined : Number(values.target),
         pastStop: values["past-stop"],
         admits: (values.admit ?? "").split(",").flatMap((id) => (id.trim() === "" ? [] : [id.trim()])),

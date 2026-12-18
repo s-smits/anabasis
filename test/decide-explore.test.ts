@@ -542,6 +542,17 @@ describe("the decision table, searched", () => {
       return decided.move === "examine" ? decided.why.split(":")[0] : decided.move;
     };
     const written = Array.from({ length: 12 }, (_, i) => `n-${String(i + 1)}`).flatMap(heldOut);
+    const incremental = [...promoted];
+    for (const [i, version] of heldVersions(written).entries()) {
+      const session = `x-${String(i)}`;
+      expect(nextAction(incremental, plan).move).toBe("examine");
+      incremental.push(
+        event("exam.started", { session }),
+        ...heldOut(version),
+        event("exam.finished", { session, ended: "finished", held: [version] }),
+      );
+    }
+    expect(nextAction(incremental, plan)).toMatchObject({ move: "compare", fresh: "starter" });
     expect([
       woke(promoted),
       woke([
@@ -753,11 +764,19 @@ describe("the decision table, searched", () => {
   }
 
   it("keeps prior-epoch tasks out of the frontier and releaseOrder's failed half, and caps small batches at half", () => {
-    const solve = (id: string, condition: string, comparison: string, outcome: "pass" | "fail") => [
+    const solve = (
+      id: string,
+      condition: string,
+      comparison: string,
+      outcome: "pass" | "fail" | "rejected",
+    ) => [
       event("solve.started", { solve: id, condition, comparison }),
       event("solve.finished", {
         solve: id,
-        ending: outcome === "pass" ? { outcome: "pass" } : { outcome: "fail", kind: "no-answer" },
+        ending:
+          outcome === "pass"
+            ? { outcome: "pass" }
+            : { outcome: "fail", kind: outcome === "fail" ? "no-answer" : "rejected" },
       }),
     ];
 
@@ -779,7 +798,15 @@ describe("the decision table, searched", () => {
       return [
         cOld.recorded,
         cFresh.recorded,
-        ...solve(`g2-o-${String(index)}`, cOld.id, "g-2", "fail"),
+        ...solve(`g2-o-${String(index)}`, cOld.id, "g-2", index < 2 ? "pass" : "fail"),
+        ...(index === 3
+          ? []
+          : solve(
+              `g2-n-${String(index)}`,
+              cOld.id,
+              "g-2",
+              index === 1 ? "pass" : index === 2 ? "rejected" : "fail",
+            )),
         ...solve(`g2-f-${String(index)}`, cFresh.id, "g-2", "fail"),
       ];
     });
@@ -803,6 +830,13 @@ describe("the decision table, searched", () => {
       event("task.state", { version: "old-1", state: "released" }),
       event(PROMOTED_EVENT, { harness: "h1", from: STARTER, rests: [] }),
       ...epochTasks.flatMap(heldOut),
+      event("comparison.started", {
+        session: "g-2",
+        old: "h1",
+        fresh: STARTER,
+        starter: STARTER,
+        noise: true,
+      }),
       ...g2Solves,
       event(REPORTED_EVENT, {
         session: "g-2",
@@ -824,6 +858,11 @@ describe("the decision table, searched", () => {
     expect(chosen).toHaveLength(2);
     expect(new Set(chosen).size).toBe(2);
     for (const version of chosen) expect(epochTasks).toContain(version);
+    const firsts = Array.from(
+      { length: 16 },
+      (_, n) => releaseOrder(crossEpoch, pool.frontier, 2, `seed-${String(n)}`)[0]?.[0],
+    );
+    expect(new Set(firsts)).toEqual(new Set(["cur-2", "cur-3", "cur-4"]));
 
     const report = (session: string, versions: string[]) =>
       event(REPORTED_EVENT, {

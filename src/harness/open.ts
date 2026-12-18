@@ -41,6 +41,12 @@ function harnessDigestFromSnapshot(snapshot: HarnessSnapshot): string {
   });
 }
 
+export const BARE_HARNESS_DIGEST = harnessDigestFromSnapshot({
+  spec: DEFAULT_SPEC,
+  guide: null,
+  tree: null,
+});
+
 const PARAMETER_TYPES = new Map<string, TSchema>([
   ["string", Type.String()],
   ["number", Type.Number()],

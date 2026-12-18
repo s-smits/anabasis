@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
+import { hold, release } from "../src/meta/holder.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { latestBuilt, MAX_STALLED_ROUNDS, promoted } from "../src/kernel/reports.ts";
 import { sizeLines } from "../src/kernel/size.ts";
@@ -23,7 +24,7 @@ import { runtimeProcess } from "../src/meta/process.ts";
 import { errorMessage } from "../src/meta/runtime-values.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { JUDGED_TASK_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
+import { JUDGE_PAIR_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
 import {
   codeOf,
   FOLLOWED,
@@ -37,7 +38,7 @@ import {
 import { gitText } from "../src/meta/git.ts";
 import { checkpointCommand } from "../tools/campaign/checkpoint.ts";
 import { importCommand } from "../tools/campaign/import.ts";
-import { prepareCommand, ungated } from "../tools/campaign/prepare.ts";
+import { prepareCommand, runPrepare, ungated } from "../tools/campaign/prepare.ts";
 import { promoteCommand } from "../tools/campaign/promote.ts";
 import {
   capNamed,
@@ -239,6 +240,51 @@ describe("a campaign", () => {
     expect(await prepare("--target", "3")).toBe(
       ["6 held out, 2 released for practice", ...sizeLines(3, ASKED.level)].join("\n"),
     );
+  });
+
+  it("requires a unique active version outside unfinished draws before applying any operator labels", async () => {
+    const campaign = await openCampaign(ARGS);
+    const log = join(root, "infeasible.jsonl");
+    const issue = (...ids: string[]) =>
+      runPrepare({ campaign: { ...campaign, log, tasks: [] }, practice: 0, level: 0.02, infeasible: ids });
+    for (const [taskId, version] of [
+      ["dynamic", "v1"],
+      ["dynamic", "v2"],
+      ["other", "v3"],
+    ] as const) {
+      append(log, "task.proposed", {
+        version,
+        taskId,
+        session: "x-1",
+        task: { taskId, family: "family", publicInput: {}, hidden: null },
+      });
+      append(log, "task.gate", { version, gate: 1, outcome: "passed" });
+    }
+    await expect(issue("other", "dynamic")).rejects.toThrow("multiple held versions");
+    expect(taskSets(read(log)).held).toHaveLength(3);
+    append(log, "comparison.started", {
+      session: "legacy",
+      tasks: ["v1"],
+      old: "ref",
+      fresh: "new",
+      ladder: true,
+    });
+    await issue("v1");
+    append(log, "comparison.started", { session: "g", tasks: ["v2"], old: "ref", fresh: "new" });
+    await expect(issue("other", "dynamic")).rejects.toThrow("unfinished comparison");
+    await runPrepare({ campaign: { ...campaign, log, tasks: [] }, practice: 1, level: 0.02 });
+    expect(taskSets(read(log)).released).toEqual([]);
+    expect(taskSets(read(log)).held).toHaveLength(2);
+    append(log, "comparison.reported", { session: "g", reading: "no-step", old: "ref", fresh: "new" });
+    const lock = join(dirname(log), "campaign.lock");
+    expect(hold(lock)).toBe(true);
+    try {
+      await expect(issue("dynamic")).rejects.toThrow("already held");
+    } finally {
+      release(lock);
+    }
+    await issue("dynamic");
+    expect(taskSets(read(log)).held).toEqual(["v3"]);
   });
 
   it("takes a person's label of a held-out task as infeasible, and refuses it", async () => {
@@ -492,6 +538,13 @@ describe("a campaign", () => {
     });
     await expect(sessionCommand(flags, seats)).rejects.toThrow("name --builder");
     const named = ["--id", "z-3", "--reference", "starter", "--new", "starter", ...flags.slice(0, -4)];
+    const lock = join(dirname(campaign.log), "campaign.lock");
+    expect(hold(lock)).toBe(true);
+    try {
+      await expect(checkpointCommand(named, seats)).rejects.toThrow("already held");
+    } finally {
+      release(lock);
+    }
     await expect(checkpointCommand(named, seats)).rejects.toThrow("there is nothing to compare");
     expect(against).toEqual([join(campaign.states, digest), least.dir]);
     await promote("--harness", "starter", "--yes");
@@ -584,12 +637,17 @@ describe("a campaign", () => {
 
 describe("the judged comparison's reserve", () => {
   it("adds its judging to the test's price, so a cap the solves alone fit refuses a judged comparison", () => {
-    for (const solves of [1, 2, 3, 4]) {
+    for (const [solves, pairsPerTask] of [
+      [1, 1],
+      [2, 3],
+      [3, 3],
+      [4, 6],
+    ] as const) {
       for (const held of [6, 12, 30]) {
         const supply = { held, awaiting: 0, released: 0, faults: 0, frozen: true, billed: 1 };
         const scored = Math.min(12, held);
         const solvesPrice = 2 * scored * solves;
-        const judging = JUDGED_TASK_DOLLARS * scored * Math.max(1, solves / 2);
+        const judging = pairsPerTask * JUDGE_PAIR_PRIOR_DOLLARS * scored;
         const short = (judged: boolean, dollars: number) =>
           refusals(
             { ...supply, stop: stopRule([]) },

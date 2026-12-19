@@ -26,8 +26,9 @@ describe("AST structural simplify scans", () => {
         "export function unused(x: number) { return x + 2; }",
         "export function onlyTested(x: number) { return x + 3; }",
         "export function selfAndTested(x: number) { return x + 4; }",
-        "export const usesSelf = () => selfAndTested(1);",
-        "function localFn(x: number) { return x + 5; }",
+        "export const local = 1;",
+        "export const usesSelf = () => selfAndTested(local);",
+        "export function localFn(x: number) { return x + 5; }",
         "function aliasedTestOnly(x: number) { return x + 6; }",
         "export { localFn as aliasedLive, aliasedTestOnly as testAlias };",
         "export default function mainEntry() { return 0; }",
@@ -41,10 +42,11 @@ describe("AST structural simplify scans", () => {
     const findings = deadExports(owned, buildImportGraph(files)).map(
       ({ kind, detail }) => [kind, detail] as const,
     );
-    expect(findings).toHaveLength(3);
-    expect(
-      findings.some(([kind, detail]) => kind === "no-unused-export" && detail.includes("`unused`")),
-    ).toBe(true);
+    expect(findings).toHaveLength(5);
+    const unused = findings.filter(([kind]) => kind === "no-unused-export");
+    expect(unused[0]?.[1]).toContain("`unused` has no references");
+    expect(unused[1]?.[1]).toContain("`local` has local references only");
+    expect(unused[2]?.[1]).toContain("keep the other names");
     expect(
       findings.some(([kind, detail]) => kind === "no-test-only-export" && detail.includes("`onlyTested`")),
     ).toBe(true);
@@ -76,7 +78,14 @@ const SLOP_FILES = {
     "  return 2;",
     "}",
   ],
-  "tools/b.ts": ["export function readRows(): number {", "  return 1;", "}"],
+  "tools/b.ts": [
+    "export function readRows(): number {",
+    "  return existing() + internal();",
+    "}",
+    "function internal() { return 1; }",
+    "export function existing() { return 2; }",
+  ],
+  "tools/b.test.ts": ['import { internal, existing } from "./b.ts";', "console.log(internal(), existing());"],
 };
 const slopRoot = mkdtempSync(join(tmpdir(), "ana-staged-slop-"));
 const slopTemplate = join(slopRoot, "template");
@@ -92,16 +101,16 @@ gitAt(slopTemplate, "add", "-A");
 gitAt(slopTemplate, "commit", "-qm", "base");
 afterAll(() => rmSync(slopRoot, { recursive: true, force: true }));
 
-type Place = readonly [path: string, line: number];
+type Place = readonly [path: string, line: number, replacement?: string];
 interface Change {
   staged?: readonly Place[];
   unstaged?: readonly Place[];
   added?: string;
 }
 
-function touch(root: string, [path, line]: Place): void {
+function touch(root: string, [path, line, replacement]: Place): void {
   const lines = readFileSync(join(root, path), "utf8").split("\n");
-  lines[line - 1] = `${lines[line - 1]} `;
+  lines[line - 1] = replacement ?? `${lines[line - 1]} `;
   writeFileSync(join(root, path), lines.join("\n"));
 }
 
@@ -116,6 +125,7 @@ function stagedSlop({ staged = [], unstaged = [], added }: Change) {
   const report = join(gitAt(root, "rev-parse", "--absolute-git-dir"), "ana", "slop-report.md");
   return {
     status,
+    canAnswer: stderr.includes("bun run not-slop -- answer"),
     sites: [...stderr.matchAll(/^ {2}\d+\. (\S+) (\S+) \[/gmu)].map(([, kind, where]) => `${kind} ${where}`),
     tally: existsSync(report) ? readFileSync(report, "utf8").split("\n")[2] : null,
   };
@@ -123,12 +133,33 @@ function stagedSlop({ staged = [], unstaged = [], added }: Change) {
 
 const tallyOf = (elsewhere: number): string =>
   `1 sites touch the lines this commit changes; ${elsewhere} more sit elsewhere in the files it stages.`;
-const CLEAN = { status: 0, sites: [], tally: null };
-const EXPORT_LINE = { status: 1, sites: ["no-unused-export tools/a.ts:3"], tally: tallyOf(1) };
+const CLEAN = { status: 0, canAnswer: false, sites: [], tally: null };
+const EXPORT_LINE = {
+  status: 1,
+  canAnswer: true,
+  sites: ["no-unused-export tools/a.ts:3"],
+  tally: tallyOf(1),
+};
 
 describe("the pre-commit slop gate over a fixture repository's staged lines", () => {
   it.each([
     ["nothing staged", {}, CLEAN],
+    ["edits inside a previously exposed helper", { staged: [["tools/b.ts", 5]] }, CLEAN],
+    [
+      "a private helper exposed only to tests",
+      { staged: [["tools/b.ts", 4, "export function internal() { return 1; }"]] },
+      { status: 1, canAnswer: false, sites: ["no-test-only-export tools/b.ts:4"], tally: tallyOf(0) },
+    ],
+    [
+      "a default assignment exposed only to tests",
+      {
+        staged: [
+          ["tools/b.ts", 6, "export default internal;"],
+          ["tools/b.test.ts", 1, 'import internal, { existing } from "./b.ts";'],
+        ],
+      },
+      { status: 1, canAnswer: false, sites: ["no-test-only-export tools/b.ts:6"], tally: tallyOf(0) },
+    ],
     ["an unused export's own line", { staged: [["tools/a.ts", 3]] }, EXPORT_LINE],
     ["only the line after it", { staged: [["tools/a.ts", 4]] }, CLEAN],
     ["the export's line changed but unstaged", { unstaged: [["tools/a.ts", 3]] }, CLEAN],
@@ -140,7 +171,7 @@ describe("the pre-commit slop gate over a fixture repository's staged lines", ()
     [
       "a new file nothing imports",
       { added: "tools/d.ts" },
-      { status: 1, sites: ["no-unused-module tools/d.ts"], tally: tallyOf(0) },
+      { status: 1, canAnswer: true, sites: ["no-unused-module tools/d.ts"], tally: tallyOf(0) },
     ],
   ] satisfies [string, Change, ReturnType<typeof stagedSlop>][])("%s", (_name, change, expected) => {
     expect(stagedSlop(change)).toEqual(expected);

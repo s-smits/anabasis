@@ -26,7 +26,7 @@ interface MutableImportGraph {
 
 interface ExportedDecl {
   readonly name: string;
-  readonly localName: string;
+  readonly exposure: ts.Node;
   readonly node: ts.Identifier;
   readonly role: "callable" | "other";
 }
@@ -228,9 +228,15 @@ export function buildImportGraph(parsed: ReadonlyMap<string, ts.SourceFile>): Im
 const fileOptedOut = (file: ts.SourceFile): boolean =>
   OPTED_OUT.test(file.text.slice(0, file.statements[0]?.getStart(file)));
 
-function localExportAliases(file: ts.SourceFile): Map<string, string[]> {
-  const aliases = new Map<string, string[]>();
+function localExportAliases(file: ts.SourceFile) {
+  const aliases = new Map<string, { name: string; exposure: ts.Node }[]>();
+  const add = (local: string, name: string, exposure: ts.Node) =>
+    aliases.set(local, [...(aliases.get(local) ?? []), { name, exposure }]);
   for (const statement of file.statements) {
+    if (ts.isExportAssignment(statement) && statement.isExportEquals !== true) {
+      const value = bare(statement.expression);
+      if (ts.isIdentifier(value)) add(value.text, "default", statement);
+    }
     if (
       !ts.isExportDeclaration(statement) ||
       statement.moduleSpecifier !== undefined ||
@@ -241,7 +247,7 @@ function localExportAliases(file: ts.SourceFile): Map<string, string[]> {
     }
     for (const el of statement.exportClause.elements) {
       const local = (el.propertyName ?? el.name).text;
-      aliases.set(local, [...(aliases.get(local) ?? []), el.name.text]);
+      add(local, el.name.text, el.name);
     }
   }
   return aliases;
@@ -256,11 +262,12 @@ function exportedDecls(file: ts.SourceFile): ExportedDecl[] {
     visibility: "direct" | "default" | "aliased",
     role: "callable" | "other",
   ): void => {
-    const direct = visibility === "default" ? ["default"] : visibility === "direct" ? [node.text] : [];
-    for (const exportedName of [...direct, ...(aliases.get(node.text) ?? [])]) {
+    const name = visibility === "default" ? "default" : node.text;
+    const direct = visibility === "aliased" ? [] : [{ name, exposure: node }];
+    for (const { name: exportedName, exposure } of [...direct, ...(aliases.get(node.text) ?? [])]) {
       if (seen.has(exportedName)) continue;
       seen.add(exportedName);
-      out.push({ name: exportedName, localName: node.text, node, role });
+      out.push({ name: exportedName, exposure, node, role });
     }
   };
   for (const statement of file.statements) {
@@ -302,6 +309,7 @@ function selfUses(file: ts.SourceFile, name: string, declNode: ts.Identifier): n
       const { parent } = node;
       const ignored =
         ts.isExportSpecifier(parent) ||
+        ts.isExportAssignment(parent) ||
         (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
         (ts.isPropertyAssignment(parent) && parent.name === node) ||
         (ts.isPropertySignature(parent) && parent.name === node);
@@ -313,23 +321,37 @@ function selfUses(file: ts.SourceFile, name: string, declNode: ts.Identifier): n
   return count;
 }
 
-export function deadExports(owned: ReadonlyMap<string, ts.SourceFile>, graph: ImportGraph): TreeFinding[] {
+export function deadExports(
+  owned: ReadonlyMap<string, ts.SourceFile>,
+  graph: ImportGraph,
+  before?: ReadonlyMap<string, string>,
+): TreeFinding[] {
   const rows: TreeFinding[] = [];
+  const prior = parsedSources(before ?? new Map());
   for (const [path, file] of owned) {
     if (isTestPath(path) || fileOptedOut(file)) continue;
-    for (const decl of exportedDecls(file)) {
+    const previous = prior.get(path);
+    const known = new Set(previous === undefined ? [] : exportedDecls(previous).map((decl) => decl.name));
+    const declarations = exportedDecls(file);
+    for (const decl of declarations) {
       const prod = graph.starProd.has(path) ? 1 : (graph.prodReaders.get(path)?.get(decl.name)?.size ?? 0);
       const tests = graph.starTest.has(path) ? 1 : (graph.testReaders.get(path)?.get(decl.name)?.size ?? 0);
       if (prod > 0) continue;
-      const line = lineOf(file, decl.node);
+      const line = lineOf(file, decl.exposure);
+      const used = selfUses(file, decl.node.text, decl.node) > 0;
       if (tests === 0) {
         rows.push({
           kind: "no-unused-export",
           path,
           line,
-          detail: `\`${decl.name}\` is exported and no other module imports it; drop \`export\` or delete it`,
+          detail: declarations.some((other) => other !== decl && other.node === decl.node)
+            ? `\`${decl.name}\` has no importers. Remove only this export and keep the other names.`
+            : used
+              ? `\`${decl.name}\` has local references only. Remove the export and keep the declaration.`
+              : `\`${decl.name}\` has no references. Check for side effects before deleting the declaration.`,
         });
-      } else if (decl.role === "callable" && selfUses(file, decl.localName, decl.node) === 0) {
+      } else if (decl.role === "callable") {
+        if (used && (previous === undefined || known.has(decl.name))) continue;
         const testFiles = [...(graph.testReaders.get(path)?.get(decl.name) ?? [])].toSorted();
         const who =
           testFiles.length === 1
@@ -339,9 +361,10 @@ export function deadExports(owned: ReadonlyMap<string, ts.SourceFile>, graph: Im
               : `${String(tests)} test files`;
         rows.push({
           kind: "no-test-only-export",
+          stagedOnly: used,
           path,
           line,
-          detail: `\`${decl.name}\` is unused in its own module and imported only by ${who}`,
+          detail: `\`${decl.name}\` ${used ? "is newly exposed to" : "is unused in its own module and imported only by"} ${who}`,
         });
       }
     }

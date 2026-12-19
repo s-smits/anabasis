@@ -275,15 +275,15 @@ export const BEFORE_SUBMIT = {
     return shown === "" ? `hook exited with status ${String(exitCode ?? "unknown")}` : shown;
   },
   gate: (beforeSubmit: ((context: Context) => Promise<string | null>) | undefined) => {
-    let nudges = 0;
+    const warnings = new Set<string>();
     return async (context: Context): Promise<ToolExecutionResult | null> => {
-      if (beforeSubmit === undefined || nudges >= MAX_HOOK_NUDGES) return null;
+      if (beforeSubmit === undefined || warnings.size >= MAX_HOOK_NUDGES) return null;
       const notice = await beforeSubmit(context);
       if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
-      if (notice === null) return null;
-      nudges += 1;
+      if (notice === null || warnings.has(notice)) return null;
+      warnings.add(notice);
       return text(
-        `${BEFORE_SUBMIT.nudgePrefix} (check ${String(nudges)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
+        `${BEFORE_SUBMIT.nudgePrefix} (check ${String(warnings.size)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
       );
     };
   },

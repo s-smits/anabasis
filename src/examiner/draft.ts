@@ -249,7 +249,7 @@ type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 
-const LANE_CHOICE = `Imagine two valid answers with the same measurable results. Could an unsupported interpretation, misleading uncertainty or unusable recommendation make one materially worse? If so, include one \`judge\` item. Name the evidence that distinguishes them. If calculation settles every consequential difference, use computation alone.
+const LANE_CHOICE = `Imagine two valid answers with the same measurable results. Could an unsupported interpretation, misleading uncertainty or unusable recommendation make one materially worse? If so, include one \`judge\` item. Name the evidence that distinguishes them and why it matters to the recipient. If calculation settles every consequential difference, use computation alone.
 - When a material numerical lead should decide, use a scalar \`objective\` in its original units or define weighted \`code\` items. For a Judge on aggregate ties, add one \`judge\` item. Set \`scalarTieBreak: true\` only with a scalar. For example, equally accurate estimates may support very different advice.
 - When better judgement can outweigh a numerical lead, let the Judge rank valid work directly. Supply one \`judge\` item without a scoring function. Keep verifiable requirements in checks.`;
 const LANE_CODE =

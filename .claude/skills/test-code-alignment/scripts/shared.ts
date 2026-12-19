@@ -8,11 +8,10 @@ import {
   statSync,
   symlinkSync,
 } from "#src/meta/filesystem.ts";
-import { mainTree } from "#src/meta/git.ts";
+import { addedLines, gitMaybe, gitOutput, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
 import { parseLiterals, SPAWN_HINT_RE } from "./reverse.ts";
@@ -31,19 +30,12 @@ interface Mutant {
 export interface NamedFunction {
   readonly file: string;
   readonly name: string;
+  readonly start: number;
+  readonly end: number;
   readonly declLine: number;
   readonly firstBodyLine: number;
   readonly endLine: number;
   readonly ambiguousSigLine: boolean;
-}
-interface SurvivorCluster {
-  readonly file: string;
-  readonly fn: string;
-  readonly declLine: number;
-  readonly survived: number;
-  readonly fileSurvived: number;
-  readonly fileTotal: number;
-  readonly commitR: boolean;
 }
 export interface FileCoverage {
   readonly lines: Map<number, number>;
@@ -119,7 +111,7 @@ export function parseLcov(root: string, texts: readonly string[]): Map<string, F
     let [fnf, fnh, sawFnh, daHit] = [0, 0, false, false];
     const finish = () => {
       if (cur === undefined) return;
-      if (fnf > 0 && fnh >= fnf) cur.allHit = true;
+      if (fnf > 0 && fnh === fnf) cur.allHit = true;
       if (!sawFnh && daHit) cur.anyHit = true;
     };
     for (const raw of text.split("\n")) {
@@ -330,7 +322,7 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
               : 3;
       };
       const affinity = (test: string) => Math.min(...targets.map((target) => affinityOf(target, test)));
-      let matched = tests.filter((s) => {
+      const matched = tests.filter((s) => {
         const lit = parsed.get(s);
         return targets.some(
           (target) =>
@@ -339,13 +331,6 @@ export function indexSuites(rawRoot: string, explicitSuites?: readonly string[])
               (mentionsPath(lit, target) || lit.codeChunks.some((chunk) => hasEmbeddedPath(chunk, target)))),
         );
       });
-      const parent = dirname(owner);
-      if (matched.length === 0 && parent.includes("/")) {
-        matched = tests.filter((s) => {
-          const lit = parsed.get(s);
-          return lit !== undefined && (hasTail(lit.strings, parent) || hasTail(lit.joinedPaths, parent));
-        });
-      }
       const sorted = matched.toSorted((a, b) => {
         const near = affinity(a) - affinity(b);
         if (near !== 0) return near;
@@ -425,6 +410,8 @@ export function functionsOf(root: string, file: string): NamedFunction[] {
     found.push({
       file,
       name,
+      start: decl.getStart(tree),
+      end: body.getEnd(),
       declLine: lineOf(tree, decl.getStart(tree)),
       firstBodyLine: lineOf(tree, (body.statements[0] ?? body).getStart(tree)),
       endLine: lineOf(tree, body.getEnd()),
@@ -434,7 +421,13 @@ export function functionsOf(root: string, file: string): NamedFunction[] {
     if (expr === undefined) return false;
     const init = unwrapInit(expr);
     if (!ts.isArrowFunction(init) && !ts.isFunctionExpression(init)) return false;
-    found.push({ file, name, ...arrowSpan(tree, decl, init) });
+    found.push({
+      file,
+      name,
+      start: decl.getStart(tree),
+      end: init.getEnd(),
+      ...arrowSpan(tree, decl, init),
+    });
     ts.forEachChild(init, (c) => visit(c, cls, name));
     return true;
   };
@@ -461,9 +454,17 @@ export function functionsOf(root: string, file: string): NamedFunction[] {
       ) {
         return;
       }
-    } else if (ts.isVariableStatement(node) && node.parent === tree) {
+    } else if (ts.isVariableStatement(node)) {
       for (const decl of node.declarationList.declarations) {
-        if (!ts.isIdentifier(decl.name) || !pushInit(decl.name.text, decl, decl.initializer, cls)) {
+        if (
+          !ts.isIdentifier(decl.name) ||
+          !pushInit(
+            scope === null ? decl.name.text : `${scope}.${decl.name.text}`,
+            decl,
+            decl.initializer,
+            cls,
+          )
+        ) {
           ts.forEachChild(decl, (c) => visit(c, cls, scope));
         }
       }
@@ -472,33 +473,9 @@ export function functionsOf(root: string, file: string): NamedFunction[] {
     ts.forEachChild(node, (c) => visit(c, cls, scope));
   }
   visit(tree, null, null);
-  return found;
-}
-
-export function survivorClusters(
-  root: string,
-  survived: readonly { readonly file: string; readonly line: number }[],
-  totalsByFile: ReadonlyMap<string, number>,
-): SurvivorCluster[] {
-  const out: SurvivorCluster[] = [];
-  for (const [file, rows] of Map.groupBy(survived, (row) => row.file)) {
-    const fns = existsSync(join(root, file)) ? functionsOf(root, file) : [];
-    const ownerOf = (line: number) =>
-      fns
-        .filter((fn) => line >= fn.declLine && line <= fn.endLine)
-        .toSorted((a, b) => a.endLine - a.declLine - (b.endLine - b.declLine))[0];
-    const fileTotal = totalsByFile.get(file) ?? rows.length;
-    for (const [fn, group] of Map.groupBy(rows, (row) => ownerOf(row.line)?.name ?? "<module>")) {
-      const declLine = Math.min(...group.map((row) => ownerOf(row.line)?.declLine ?? row.line));
-      const commitR =
-        group.length >= 5 ||
-        rows.length >= 10 ||
-        (rows.length >= 2 && fileTotal > 0 && rows.length / fileTotal >= 0.2);
-      out.push({ file, fn, declLine, survived: group.length, fileSurvived: rows.length, fileTotal, commitR });
-    }
-  }
-  return out.toSorted(
-    (a, b) => b.survived - a.survived || compareCodeUnits(a.file, b.file) || a.declLine - b.declLine,
+  const names = Map.groupBy(found, (fn) => fn.name);
+  return found.map((fn) =>
+    names.get(fn.name)?.length === 1 ? fn : { ...fn, name: `${fn.name}@${String(fn.start)}` },
   );
 }
 
@@ -627,7 +604,7 @@ export function mutantsOf(root: string, file: string): Mutant[] {
     readFileSync(join(root, file), "utf8"),
     ts.ScriptTarget.Latest,
     true,
-    ts.ScriptKind.TS,
+    scriptKindOf(file),
   );
   const fnConsts = privateFnOnlyConsts(tree);
   const found: Mutant[] = [];
@@ -703,9 +680,28 @@ export function indexActiveSuites(
   return { staticReach, spawners };
 }
 
+export function changedLines(root: string, base: string) {
+  if (base.startsWith("-") || gitMaybe(root, "rev-parse", "--verify", `${base}^{commit}`) === null) {
+    throw new Error(`invalid --diff base: ${base}`);
+  }
+  const lines: Map<string, Set<number> | undefined> = addedLines(root, "--no-renames", "--relative", base);
+  for (const file of gitOutput(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0")) {
+    if (file !== "") lines.set(file, undefined);
+  }
+  return lines;
+}
+
+export function mutantIds(root: string, file: string, lines?: ReadonlySet<number>) {
+  return new Set(
+    mutantsOf(root, file)
+      .filter((m) => lines === undefined || lines.has(m.line))
+      .map((m) => m.id),
+  );
+}
+
 export function collectMutantTasks<
   J extends { readonly file: string; readonly out: string; readonly ids?: ReadonlySet<string> },
->(root: string, jobs: readonly J[], done: ReadonlyMap<string, ReadonlySet<string>>) {
+>(root: string, jobs: readonly J[]) {
   return jobs.flatMap((job) => {
     const mutants = mutantsOf(root, job.file);
     const wanted = [...(job.ids ?? [])].filter((id) => id.startsWith(`${job.file}:`));
@@ -716,9 +712,7 @@ export function collectMutantTasks<
         `stale --only IDs in ${job.file}: ${String(stale)}/${String(wanted.length)} matched no current mutant (code moved since recorded)`,
       );
     }
-    return mutants
-      .filter(({ id }) => done.get(job.out)?.has(id) !== true && (job.ids?.has(id) ?? true))
-      .map((mutant) => ({ mutant, job }));
+    return mutants.filter(({ id }) => job.ids?.has(id) ?? true).map((mutant) => ({ mutant, job }));
   });
 }
 
@@ -761,11 +755,13 @@ export interface Result {
 export const LEDGER = ".claude/skills/test-code-alignment/answered-survivors.tsv";
 export const linesOf = (path: string) =>
   existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
-export function resultsOf(path: string): Result[] {
+export function resultsOf(...paths: readonly string[]): Result[] {
   const byId = new Map<string, Result>();
-  for (const line of linesOf(path)) {
-    const row = parseJsonAs<Result>(line);
-    byId.set(row.id, row);
+  for (const path of paths) {
+    for (const line of linesOf(path)) {
+      const row = parseJsonAs<Result>(line);
+      byId.set(row.id, row);
+    }
   }
   return [...byId.values()];
 }
@@ -775,8 +771,43 @@ export function verdictOf({ killed }: Result): "killed" | "survived" | "unread" 
   return vs.includes(true) ? "killed" : vs.length > 0 && vs.every((v) => v === false) ? "survived" : "unread";
 }
 
-export function answeredBy(ledger: string, sourceOf: (file: string, line: number) => string) {
-  const rows = new Set(ledger.split("\n").map((r) => r.split("\t").slice(0, 3).join("\t")));
-  return ({ file, line, label }: Result) =>
-    [label, "*"].some((k) => rows.has([file, k, sourceOf(file, line).trim()].join("\t")));
+export function answeredBy(
+  ledger: string,
+  sourceOf: (file: string, line: number) => string,
+  current: ((file: string) => Iterable<Pick<Result, "label" | "line">>) | null,
+) {
+  const rows = new Set<string>();
+  const stale: string[] = [];
+  const [header, ...lines] = ledger.split(/\r?\n/u);
+  if (ledger && header !== "path\tlabel\tsource\tkind\treason") throw new Error(`${LEDGER}: invalid header`);
+  for (const line of lines) {
+    if (!line) continue;
+    const parts = line.split("\t");
+    const [file = "", label, source, kind] = parts;
+    const key = parts.slice(0, 3).join("\t");
+    if (
+      parts.length !== 5 ||
+      parts.some((field) => !field.trim()) ||
+      (kind !== "equivalent" && kind !== "presentation" && kind !== "unit-only") ||
+      (current !== null && label === "*") ||
+      rows.has(key)
+    )
+      throw new Error(`${LEDGER}: invalid or duplicate exemption: ${key}`);
+    rows.add(key);
+    if (current !== null) {
+      const sites = [...current(file)].filter(
+        (m) => m.label === label && sourceOf(file, m.line).trim() === source,
+      );
+      if (sites.length !== 1)
+        stale.push(`ledger row must match exactly one current mutant: ${parts.slice(0, 3).join("  ")}`);
+    }
+  }
+  if (stale.length > 0) throw new Error(stale.join("\n"));
+  return ({ file, line, label }: Result) => {
+    const source = sourceOf(file, line).trim();
+    return (
+      rows.has([file, label, source].join("\t")) ||
+      (current === null && rows.has([file, "*", source].join("\t")))
+    );
+  };
 }

@@ -117,17 +117,7 @@ function objectiveNamed(campaign: Pick<Campaign, "checks">): ObjectiveRule | und
     : { direction: objective.direction, ...keyIfDefined("scale", objective.scale) };
 }
 
-function reviewersNamed(
-  campaign: Campaign,
-  given: AgentConfig | null | { readonly reviewer?: string | undefined; readonly "reviewer-effort": string },
-): Reviewers | null {
-  if (given === null) return null;
-  const seat =
-    "model" in given
-      ? given
-      : given.reviewer === undefined
-        ? null
-        : { model: given.reviewer, effort: given["reviewer-effort"] };
+function reviewersNamed(campaign: Campaign, seat: AgentConfig | null): Reviewers | null {
   return seat === null
     ? null
     : campaign.reviewers(campaign.reader(modelNamed(seat.model), effortNamed(seat.effort)));
@@ -170,12 +160,12 @@ export function capNamed(
 }
 
 export function refereeNamed(
-  values: { readonly reviewer?: string | undefined },
+  values: { readonly reviewer?: string | undefined; readonly "reviewer-effort": string },
   seats: "paid" | "scripted",
-): void {
-  if (values.reviewer === undefined && seats === "paid") {
-    throw new Error("name --reviewer, the Referee that rules each rejection before it counts");
-  }
+): AgentConfig | null {
+  if (values.reviewer !== undefined) return { model: values.reviewer, effort: values["reviewer-effort"] };
+  if (seats === "scripted") return null;
+  throw new Error("name --reviewer, the Referee that rules each rejection before it counts");
 }
 
 export async function campaignFor(
@@ -187,7 +177,7 @@ export async function campaignFor(
 ) {
   const seats = seated === solved ? "paid" : "scripted";
   const cap = capNamed(values, seats);
-  refereeNamed(values, seats);
+  const reviewer = refereeNamed(values, seats);
   const setting = settingAsked(values, recordedSetting(read(campaignLog(pack.name), TRACE_KINDS)));
   const campaign = await openCampaign({ ...pack, ...setting.named });
   const unrecorded =
@@ -202,7 +192,7 @@ export async function campaignFor(
         )
       : undefined;
   if (unrecorded !== undefined) throw new Error(unrecorded);
-  return { cap, setting, campaign };
+  return { cap, setting, campaign, reviewer };
 }
 
 export async function runCheckpoint(input: {

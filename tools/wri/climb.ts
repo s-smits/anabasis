@@ -589,7 +589,7 @@ export function callRows(events: readonly LogEvent[], statesDir?: string): strin
     s.outcome === "pass" ? "pass" : ["fail", "flagged"].includes(s.outcome ?? "") ? "fail" : "non-result";
   const harnesses = [...new Set(index.solves.map(({ harness }) => harness))];
   const toolset = toolsetCollector(harnesses, statesDir);
-  const rows = new Map<string, { solves: Set<string>; calls: number; erred: number; nonzero: number }>();
+  const rows = new Map<string, { solves: Set<Solve>; calls: number; erred: number; nonzero: number }>();
   let [unattributed, bash] = [0, 0];
   for (const c of index.traces) {
     if (c.seat !== "solve" || c.part !== "call") continue;
@@ -603,7 +603,7 @@ export function callRows(events: readonly LogEvent[], statesDir?: string): strin
     for (const prog of new Set(ran.programs)) {
       const key = `${s.harness}\0${sideOf(s)}\0${prog}`;
       const r = rows.get(key) ?? { solves: new Set(), calls: 0, erred: 0, nonzero: 0 };
-      r.solves.add(c.id);
+      r.solves.add(s);
       r.calls += 1;
       r.erred += c.isError ? 1 : 0;
       r.nonzero += nonzero ? 1 : 0;
@@ -624,10 +624,7 @@ export function callRows(events: readonly LogEvent[], statesDir?: string): strin
     })
     .map(([key, r]) => {
       const [harness = "", side = "", prog = ""] = key.split("\0");
-      const ends = Map.groupBy(
-        [...r.solves].flatMap((id) => index.solveById.get(id) ?? []),
-        endOf,
-      );
+      const ends = Map.groupBy(r.solves, endOf);
       const cnt = (e: ReturnType<typeof endOf>) => String(ends.get(e)?.length ?? 0);
       return [
         harness.slice(0, 8),

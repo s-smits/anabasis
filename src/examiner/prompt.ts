@@ -1,5 +1,5 @@
-import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
-import { type Contract, objectiveLine } from "../kernel/contract.ts";
+import { gapBasis, TIE_TOLERANCE } from "../kernel/compare.ts";
+import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
@@ -24,24 +24,31 @@ export const TASK =
   "A task has a family name naming its distinct structural problem archetype (shared across sibling tasks, not one domain-wide umbrella label), a public input and hidden values. Solvers read family and public input; checks and judged criteria receive hidden values.";
 
 export const FAIR =
-  "Author original tasks from domain principles; never search for, fetch, or copy tasks from public benchmarks. Checks enforce only published rules, scope, conventions and cited standards, avoiding brittle markup comparisons. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
-
-export const ISOLATION_RULE = "Add no limit or requirement the field itself does not hold.";
+  "Author original tasks from domain principles (web search may verify real standards or APIs; never search for, fetch, or copy tasks from public benchmarks). Require only what the work calls for. Accept equivalent deliverables unless the brief or intended use requires a specific format. Check only published rules, scope, conventions and cited standards. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
 
 export const ORACLE_GROUNDING =
-  "When grading uncertainty, intervals, or covariance against a reference distribution, derive reference uncertainty from observed data under honest prior and model uncertainty rather than centring priors on secret generating parameters or fixing unknown variance components.";
+  "Generate tasks forward from exact hidden ground truth (never an ad-hoc or LLM-solved sample) and encode each task's full per-task verification targets in `hidden` (required deliverable paths, intermediate and final tables/sheets/fields, domain invariants, smooth partial-credit error spans, and judge reference anchors) so one frozen check program grades heterogeneous tasks without shrinking to one lowest-common-denominator metric. When scoring noisy or probabilistic quantities numerically, use the deterministic data-implied conditional reference or average proper scores across conditional draws before linear normalisation.";
 
-export function systemPrompt(objective?: ObjectiveRule, workspace = false): string {
-  const floor = `${String(TIE_TOLERANCE * 100)}%`;
+function ranking(objective?: Objective): string {
+  if (!objective) return "Without an objective, valid answers always tie.";
+  const code = codeObjective(objective);
+  const scope =
+    "Give the Judge task-specific evidence in `hidden` to distinguish a sound alternative from a plausible but unsupported conclusion.";
+  if (!code) return `The Judge compares valid work directly. ${scope}`;
+  const rule = `The numerical comparison ignores gaps below ${String(TIE_TOLERANCE * 100)}% ${gapBasis(code)}.`;
+  return hasJudge(objective) ? `${rule} The Judge resolves aggregate ties. ${scope}` : `${rule} Ties stand.`;
+}
+
+export function systemPrompt(objective?: Objective, workspace = false): string {
   return [
     `You are the Examiner. Write held-out tasks under the fixed public rules${workspace ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
-- Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\` (contract, latest comparison, supply health), \`metrics.json\` (per-task outcomes, turns, item means, saturation flags, and \`referenceTrace\`), \`tasks/<id>.json\` (existing tasks and drafts), and \`reviews.json\` (reported Auditor, draft-audit, and pairwise review observations, newest first).
-- Comparisons score arms afresh: validity first, then objective gaps \`>= ${floor}\` ${gapBasis(objective)} (deterministic \`code\` items, with judged criteria breaking valid code ties or standing alone in pure-prose domains). Check defects set tasks aside. Without an objective, valid answers always tie.`,
+- Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, repeat counts, turns, item means, and \`referenceTrace\`), \`tasks/<id>.json\`, and \`reviews.json\`.
+- Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
-- Author realistic, feasible tasks across diverse families and varied multi-source files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\`, using \`from_file\` for generated or binary files) seeded into \`./\`—mixing formats, conflicting source authority, and silent cross-file anomalies rather than one uniform template, stating practitioner goals without handing over recipes or textbook methods.
-- Generate tasks forward from underlying hidden truth (latent parameters, held-out outcomes, or domain invariants—never your own sample estimate), exercising installed reference engines and demanding regimes. ${ORACLE_GROUNDING} Confirm feasibility with \`try_answer\` or exact forward construction, zero hint leaks, and file consistency.
-- ${ISOLATION_RULE} ${FAIR}`,
+- Author realistic, feasible tasks across diverse families and multi-source \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`, varying input formats, filenames, source conflicts and cross-file anomalies without giving away the solution.
+- ${ORACLE_GROUNDING} Exercise installed reference engines, populate \`hidden\` verification targets covering every computable deliverable stage and numeric field, and check for leaked hints.
+- ${FAIR}`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nBefore writing, inspect \`metrics.json\`, \`opening.md\`, \`reviews.json\`, and \`tasks/<id>.json\`. When reference validity is high or headroom narrows, retire broken, high-variance, or ceiling-saturated tasks via \`retire_tasks\` and author deeper specialist regimes rather than rescaling constants. Generate 4–6 diverse candidate tasks at once in scripts (using \`from_file\`), verify them with \`try_answer\` (multiple calls per turn allowed), and admit them together via batched \`propose_tasks\` calls until it reports \`Target met\`.`,
   ].join("\n\n");
 }
@@ -79,7 +86,7 @@ export function firstMessage(
             `**Objective:** ${objectiveLine(contract.objective, "exam")}${
               contract.objective.items === undefined
                 ? ""
-                : " Set any task-specific rubric targets in `hidden`."
+                : " Put task-specific reference facts in `hidden` and make every required outcome clear in the public task."
             }`,
           ]),
       `**Rules:**\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,

@@ -644,7 +644,6 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
             {
               id: "clarity",
               kind: "judge",
-              weight: 1,
               criterion: "Which answer explains the multiplication more clearly and concisely?",
             },
           ],

@@ -5,6 +5,8 @@ export const AGENT_DIR = "agent/";
 export const EVALUATOR_FILE = "evaluator.ts";
 export const EVALUATOR_PY_FILE = "evaluator.py";
 
+export const INSTRUCTION_FILE = "INSTRUCTION.md";
+
 export const GUIDE_FILE = "BUILT_AGENTS.md";
 
 export const CHECK_BRIEF = "brief.json";

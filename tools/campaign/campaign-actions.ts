@@ -190,7 +190,7 @@ function launchBackgroundExamPass(
           messaging: sendMessage({
             recipients: ["builder"],
             description:
-              "Send the Harness Builder a one-way hint when you see a recurring problem a reusable tool or method could solve. Explain the risk and how to recognise it on unfamiliar inputs. Keep task details, answers, scores, private checks and judging criteria out. The Builder cannot reply.",
+              "Send the Harness Builder a transferable observation about a recurring risk and how to recognise it. Could you give the same advice from the public contract or released practice alone? Omit distinctive examples from unreleased work, answers, scores, private checks and judging criteria. The Builder cannot reply.",
             deliver: (_, message) => bench.steer(`Examiner hint (optional):\n${message}`),
           }),
         },

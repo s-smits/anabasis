@@ -18,6 +18,9 @@ export interface Degradation {
   readonly turns: number;
   readonly first: string;
   readonly last: string;
+  readonly longest: number;
+  readonly startTurn: number | null;
+  readonly admitted: number;
 }
 
 interface Unfinished {
@@ -96,7 +99,7 @@ const ROLE_ENDS: Readonly<Record<TraceRole, readonly EventKind[]>> = {
   build: ["build.finished"],
   exam: ["exam.finished"],
   draft: ["draft.finished"],
-  referee: [REFEREE_FINDING, "referee.draft", "referee.brief", "referee.pair"],
+  referee: [REFEREE_FINDING, "referee.draft", "referee.practice", "referee.brief", "referee.pair"],
   solve: ["solve.finished"],
 };
 export const sessionIdField = (role: TraceRole): "session" | "solve" | "reader" => SESSION_ID_FIELD[role];
@@ -111,14 +114,12 @@ const TRACE_KINDS = new Map<string, readonly [TraceRole, Traced["part"], string]
     ]),
   ),
 );
-const ROLE_START = new Map<EventKind, TraceRole>(
-  TRACE_ROLES.map((role): [EventKind, TraceRole] => [
-    role === "referee" ? "referee.turn" : `${role}.started`,
-    role,
-  ]),
+const startsOf = (role: TraceRole): readonly EventKind[] =>
+  role === "referee" ? ["referee.turn", "referee.compacted"] : [`${role}.started`];
+const ROLE_START = new Map(
+  TRACE_ROLES.flatMap((role) => startsOf(role).map((kind) => [kind, role] as const)),
 );
-const START_KINDS: readonly EventKind[] = [...ROLE_START.keys()].filter((kind) => kind !== "referee.turn");
-const TURN_KINDS: readonly EventKind[] = TRACE_ROLES.map((role) => traceKind(role, "turn"));
+const START_KINDS = [...ROLE_START.keys()].filter((kind) => kind.endsWith(".started"));
 
 function costOf(usage: JsonValue | undefined): number | null {
   const total = asRecord(asRecord(usage)?.cost)?.total;
@@ -167,7 +168,12 @@ export function traced({ kind, at, data }: LogEvent, index: number): Traced | nu
   return { ...mark, part, billed: usages.reduce<number>((sum, usage) => sum + (costOf(usage) ?? 0), 0) };
 }
 
-const ASKED_KINDS: readonly EventKind[] = [...START_KINDS, REFEREE_FINDING, "referee.draft"];
+const ASKED_KINDS: readonly EventKind[] = [
+  ...START_KINDS,
+  REFEREE_FINDING,
+  "referee.draft",
+  "referee.practice",
+];
 
 export function requestedModels(events: readonly LogEvent[]): Map<string, string> {
   const models = new Map<string, string>();
@@ -183,25 +189,87 @@ export function requestedModels(events: readonly LogEvent[]): Map<string, string
 export const sameServedModel = (served: string, wanted: string): boolean =>
   served === wanted || served.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/u, "") === wanted;
 
-export function degradations(events: readonly LogEvent[], from = 0): Degradation[] {
-  const asked = requestedModels(events);
-  const openings = eventsOf(events, "campaign.opened").flatMap(({ index, event: { data } }) => {
-    const model = asRecord(asRecord(data.seats)?.reviewer)?.model;
-    return isString(model) ? [{ index, model }] : [];
-  });
+const readerIds = (data: JsonObject): string[] =>
+  [data.reader, ...(Array.isArray(data.readers) ? data.readers : [])].filter(isString);
+
+function reviewerRequests(events: readonly LogEvent[]) {
+  const models = new Map<string, string>();
+  for (const {
+    event: { data },
+  } of eventsOf(events, ROLE_ENDS.referee)) {
+    if (!isString(data.model)) continue;
+    for (const id of readerIds(data)) models.set(id, data.model);
+  }
+  return models;
+}
+
+export function modelService(events: readonly LogEvent[], from = 0) {
+  const reviews = reviewerRequests(events);
+  const asked = new Map<string, string>();
+  let reviewer: string | undefined;
+  const solves = new Map<string, boolean>();
   const rows = new Map<string, Degradation>();
-  for (const { index, event } of eventsOf(events, TURN_KINDS)) {
+  const active = new Map<string, { key: string; turn: number | null; length: number }>();
+  const checked = new Map<TraceRole, number>();
+  const unserved: TraceRole[] = [];
+  let unknown = 0;
+  let admitted: ReturnType<typeof admissionsOf> | undefined;
+  for (const [index, event] of events.entries()) {
+    const { kind, data } = event;
+    if (kind === "campaign.opened") {
+      const model = asRecord(asRecord(data.seats)?.reviewer)?.model;
+      reviewer = isString(model) ? model : undefined;
+      continue;
+    }
+    const role = ROLE_START.get(kind);
+    if (role !== undefined && role !== "referee") {
+      const session = `${role}/${textOf(data[sessionIdField(role)])}`;
+      active.delete(session);
+      if (isString(data.model)) asked.set(session, data.model);
+      else asked.delete(session);
+      continue;
+    }
     if (index < from) continue;
+    if (event.kind === "task.proposed" || event.kind === "exam.finished") {
+      const session = `exam/${textOf(event.data.session)}`;
+      const owner = active.get(session);
+      if (event.kind === "exam.finished") active.delete(session);
+      else if (owner !== undefined) {
+        const row = rows.get(owner.key);
+        admitted ??= admissionsOf(events);
+        if (row && admitted.get(textOf(event.data.version)) === true)
+          rows.set(owner.key, { ...row, admitted: row.admitted + 1 });
+      }
+      continue;
+    }
+    if (!event.kind.endsWith(".turn")) continue;
     const each = traced(event, index);
-    if (each?.part !== "turn" || each.model === null) continue;
-    const seat =
-      asked.get(each.id) ??
-      (each.seat === "referee" ? openings.findLast((opening) => opening.index <= index)?.model : undefined);
-    if (seat === undefined) continue;
+    if (each?.part !== "turn") continue;
+    const session = `${each.seat}/${each.id}`;
+    const previous = active.get(session);
+    active.delete(session);
+    if (each.stopReason === "error") {
+      unserved.push(each.seat);
+      continue;
+    }
+    const seat = each.seat === "referee" ? (reviews.get(each.id) ?? reviewer) : asked.get(session);
+    if (each.seat === "solve" && solves.get(each.id) !== false)
+      solves.set(each.id, seat !== undefined && each.model !== null);
+    if (each.model === null) continue;
+    if (seat === undefined) {
+      unknown += 1;
+      continue;
+    }
+    checked.set(each.seat, (checked.get(each.seat) ?? 0) + 1);
     const wanted = seat.slice(seat.indexOf("/") + 1);
     if (sameServedModel(each.model, wanted)) continue;
-    const key = `${each.id}\u0000${each.model}`;
+    const key = `${session}\u0000${seat}\u0000${each.model}`;
     const was = rows.get(key);
+    const length =
+      previous?.key === key && previous.turn !== null && each.turn === previous.turn + 1
+        ? previous.length + 1
+        : 1;
+    active.set(session, { key, turn: each.turn, length });
     rows.set(key, {
       seat: each.seat,
       id: each.id,
@@ -210,16 +278,18 @@ export function degradations(events: readonly LogEvent[], from = 0): Degradation
       turns: (was?.turns ?? 0) + 1,
       first: was?.first ?? each.at,
       last: each.at,
+      longest: each.turn === null || was?.longest === 0 ? 0 : Math.max(length, was?.longest ?? 0),
+      startTurn:
+        was !== undefined && was.longest >= length
+          ? was.startTurn
+          : each.turn === null
+            ? null
+            : each.turn - length + 1,
+      admitted: was?.admitted ?? 0,
     });
   }
-  return [...rows.values()];
+  return { rows: [...rows.values()], checked, solves, unserved, unknown };
 }
-
-export const unservedTurns = (events: readonly LogEvent[]): Turn[] =>
-  eventsOf(events, TURN_KINDS).flatMap(({ index, event }) => {
-    const each = traced(event, index);
-    return each?.part === "turn" && each.model === null && each.stopReason === "error" ? [each] : [];
-  });
 
 export function tracesIn(events: readonly LogEvent[]): Traced[] {
   const out: Traced[] = [];
@@ -300,9 +370,6 @@ export function callText(calls: readonly Call[], number: number): string {
   ].join("\n");
 }
 
-const readerIds = (data: JsonObject): string[] =>
-  [data.reader, ...(Array.isArray(data.readers) ? data.readers : [])].filter(isString);
-
 const endedForRole = (of: TraceRole, id: string, events: readonly LogEvent[], last: number) =>
   new Set<JsonValue | undefined>(
     eventsOf(events, ROLE_ENDS[of]).flatMap(({ index, event }) =>
@@ -315,8 +382,7 @@ function openRoles(events: readonly LogEvent[], last: number) {
   const active = TRACE_ROLES.flatMap((of) => {
     const id = SESSION_ID_FIELD[of];
     const ended = endedForRole(of, id, events, last);
-    const startKind: EventKind = of === "referee" ? "referee.turn" : `${of}.started`;
-    const first = eventsOf(events, startKind).find(
+    const first = eventsOf(events, startsOf(of)).find(
       ({ index, event }) => index <= last && !ended.has(event.data[id]),
     );
     if (first === undefined) return [];

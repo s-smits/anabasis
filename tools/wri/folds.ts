@@ -244,6 +244,8 @@ export interface Index {
   readonly events: readonly LogEvent[];
   readonly conditions: ReadonlyMap<string, Condition>;
   readonly solves: readonly Solve[];
+  readonly starts: ReadonlyMap<string, JsonObject>;
+  readonly solveById: ReadonlyMap<string, Solve>;
   readonly traces: readonly Traced[];
   readonly verdicts: ReadonlyMap<string, Judged>;
   readonly rulings: ReadonlyMap<string, JsonObject>;
@@ -305,14 +307,15 @@ const placeIn = (own: JsonObject | undefined, harness: string | undefined): stri
           ? "new"
           : null;
 
+export const emptyReport = (data: JsonObject) =>
+  data.scored === null && Array.isArray(data.versions) && data.versions.length === 0;
+
 function solvesOf(
   events: readonly LogEvent[],
   traces: readonly Traced[],
   conditions: ReadonlyMap<string, Condition>,
-): Solve[] {
-  const begun = new Map(
-    eventsOf(events, COMPARISON_STARTED).map(({ event: { data } }) => [data.session, data] as const),
-  );
+  starts: Index["starts"],
+): Map<string, Solve> {
   const tries = examinerSessions(events);
   const solves = new Map(
     solvesIn(events).map(({ id, started, condition: named, ending, start, end }): [string, Solve] => {
@@ -349,7 +352,7 @@ function solvesOf(
           prompts: asNumber(end?.prompts),
           billed: asNumber(end?.billed),
           role:
-            placeIn(begun.get(start.comparison), cond?.harness) ??
+            placeIn(isString(start.comparison) ? starts.get(start.comparison) : undefined, cond?.harness) ??
             (tries.has(start.comparison) ? "try" : null),
         },
       ];
@@ -366,7 +369,7 @@ function solvesOf(
     }
     solve.errors += call.isError ? 1 : 0;
   }
-  return [...solves.values()];
+  return solves;
 }
 
 function buildsOf(events: readonly LogEvent[], traces: readonly Traced[]): Build[] {
@@ -456,7 +459,11 @@ export function indexOf(events: readonly LogEvent[]): Index {
   const of = (kind: LogEvent["kind"]) => eventsOf(events, kind).map(({ event }) => event.data);
   const { states, held, released } = taskSets(events);
   const traces = tracesIn(events);
-  const solves = solvesOf(events, traces, conditions);
+  const starts = new Map(
+    of(COMPARISON_STARTED).flatMap((data) => (isString(data.session) ? [[data.session, data] as const] : [])),
+  );
+  const solveById = solvesOf(events, traces, conditions, starts);
+  const solves = [...solveById.values()];
   const builds = buildsOf(events, traces);
   const compared = comparedOf(events, { solves, builds });
   for (const { own, scoring } of compared) {
@@ -469,7 +476,9 @@ export function indexOf(events: readonly LogEvent[]): Index {
   const built: Index = {
     events,
     conditions,
+    starts,
     solves,
+    solveById,
     traces,
     verdicts: verdictsOf(events),
     rulings: new Map(of("referee.finding").map((data) => [text(data.solve), data] as const)),

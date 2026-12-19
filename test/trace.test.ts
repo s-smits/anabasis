@@ -188,8 +188,9 @@ describe("a trace", () => {
   it("reads and bills Referee traces until their finding ends the same reading", () => {
     const log = join(home, "referee.jsonl");
     const sink = traceSink(log, "referee", "r-1", () => 1);
-    sink.turn(fauxAssistantMessage("A ruling."));
     append(log, "referee.compacted", { reader: "r-1", usages: [{ cost: { total: 0.5 } }] });
+    expect(unfinished(read(log))).toMatchObject([{ of: "referee", turns: 0, dollars: 0.5 }]);
+    sink.turn(fauxAssistantMessage("A ruling."));
     sink.turn(fauxAssistantMessage("Confirmed."));
     expect(traceOf(read(log), "referee", "r-1").turns).toHaveLength(2);
     expect(unfinished(read(log))).toMatchObject([{ of: "referee", id: "r-1", turns: 2, dollars: 0.5 }]);

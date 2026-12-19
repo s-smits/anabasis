@@ -7,7 +7,7 @@ const fixtures: string[] = [];
 const LOGIN = String(100);
 const OTHER = String(101);
 const FRESH =
-  'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "--host", "runner", "--login", process.env.FAKE_LOGIN!, "--yes"]);';
+  'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["truss", "--host", "runner", "--login", process.env.FAKE_LOGIN!, "--yes"]);';
 
 afterAll(() => {
   for (const root of fixtures) rmSync(root, { recursive: true, force: true });
@@ -33,6 +33,76 @@ describe.concurrent("placing a fresh campaign", () => {
     expect(
       made.recorded().some((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true),
     ).toBe(false);
+  });
+
+  it("places on a responding host without counting a silent peer as free or vetoing the fleet", async () => {
+    const made = fixture();
+    const down = { ...made.host, ssh: "fake-down", name: "down" };
+    const env = {
+      ANA_HOSTS: JSON.stringify([down, made.host]),
+      ANA_RUN_HOSTS: "down,runner",
+      ANA_LOGIN_RUNS: "1",
+      FAKE_FLEET: JSON.stringify({ [down.ssh]: { offline: true } }),
+    };
+    const run = (host?: string, active: string[] = []) =>
+      made.runScriptAsync(
+        "tools/runs/cli.ts",
+        ["fresh", "truss", "--login", LOGIN, ...(host === undefined ? [] : ["--host", host])],
+        {
+          ...env,
+          FAKE_ACTIVE: JSON.stringify(active.map((login, i) => ({ name: String(i), login, host: "runner" }))),
+        },
+      );
+    const [auto, named, offline, busy, full, fullNamed] = await Promise.all([
+      run(),
+      run("runner"),
+      run("down"),
+      run(undefined, [LOGIN]),
+      run(undefined, [OTHER, OTHER]),
+      run("runner", [OTHER, OTHER]),
+    ]);
+    for (const result of [auto, named]) {
+      expect(result.code).toBe(0);
+      expect(result.out).toContain("runner: prepare a detached controller");
+      expect(result.err).toContain("not counted on down");
+    }
+    expect(offline.err).toContain("not counted on down");
+    expect(offline.code).toBe(1);
+    expect(busy.err).toContain("live-run cap");
+    for (const result of [full, fullNamed]) {
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("no host has room");
+    }
+    expect(
+      made.recorded().some(({ tool, args }) => tool === "ssh" && args.at(-1)?.includes("catalogue") === true),
+    ).toBe(false);
+  });
+
+  it("checks a new writer against live replies while an existing run still needs recovery evidence", async () => {
+    const made = fixture();
+    const env = {
+      FAKE_OFFLINE: "1",
+      [`CLAUDE_CODE_OAUTH_TOKEN${LOGIN}`]: "fixture",
+    };
+    const result = await made.runAsync(
+      `
+      import { mkdirSync,writeFileSync } from "node:fs"
+      import { checkStart } from "REPOSITORY/tools/runs/manage.ts"
+      import { campaignOf } from "REPOSITORY/tools/runs/registry.ts"
+      const run=campaignOf(process.cwd(),"sample")
+      mkdirSync("tools/campaign",{recursive:true})
+      writeFileSync("tools/campaign/harness-builder.ts",'console.log("checked writer")')
+      const check=()=>checkStart(run,["--model","claude/claude-opus-5-5"],{login:"${LOGIN}",at:undefined})
+      await check()
+      mkdirSync(".ana/d2/sample",{recursive:true})
+      writeFileSync(run.path,"")
+      await check()
+    `,
+      env,
+    );
+    expect(result.out).toContain("checked writer");
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("not counted on runner");
   });
 
   it("asks only for a remote login's presence and refuses a missing key before launch preparation", async () => {
@@ -81,11 +151,11 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
       LOGIN
     }"))?.name ?? "here");`;
     const gpt =
-      'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "--host", "runner", "--model", "gpt"]);';
+      'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["truss", "--host", "runner", "--model", "gpt"]);';
     const there = { FAKE_ACTIVE: JSON.stringify([{ name: "gpt-there", login: "codex", host: "x" }]) };
     const reserved = { ANA_HOSTS: JSON.stringify([{ ...made.host, packs: ["sample"] }]) };
     const mixed =
-      'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "--host", "runner", "--", "--solver", "openai-codex/gpt-6.1-sol"]);';
+      'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["truss", "--host", "runner", "--", "--solver", "openai-codex/gpt-6.1-sol"]);';
     const plain = { ...there, CLAUDE_CODE_OAUTH_TOKEN: "fixture" };
     const [r1, r2, named, r4, r5, r6, r7] = await Promise.all([
       made.runAsync(place, reserved),
@@ -125,9 +195,9 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
   it("checks Codex auth readiness without printing secrets", async () => {
     const codexFixture = fixture();
     const localCodex =
-      'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "--host", "here", "--model", "opus,opus,gpt,opus"]);';
+      'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["truss", "--host", "here", "--model", "opus,opus,gpt,opus"]);';
     const remoteCodex =
-      'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "--host", "runner", "--model", "gpt"]);';
+      'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["truss", "--host", "runner", "--model", "gpt"]);';
     const missingHome = join(codexFixture.root, "no-codex-home");
     const agyEnv = { ANA_ANTIGRAVITY_CLI: join(codexFixture.root, "no-agy-bin") };
     const [missingLocalDry, missingRemoteDry, unknownRemoteDry, codexCli, removedFlag, agyDry, agyCli] =
@@ -139,7 +209,7 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
           CODEX_HOME: missingHome,
         }),
         codexFixture.runAsync(
-          'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["sample", "--host", "runner", "--", "--admit-judge"]);',
+          'import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["truss", "--host", "runner", "--", "--admit-judge"]);',
         ),
         codexFixture.runAsync(localCodex.replace("opus,opus,gpt,opus", "agy"), agyEnv),
         codexFixture.runScriptAsync("tools/runs/cli.ts", ["active", "--here", "--antigravity"], agyEnv),
@@ -193,11 +263,12 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
     expect(empty.err).toContain('ANA_RUN_HOSTS takes "all" or configured host names');
   });
 
-  it("seats the standard gpt and astra aliases on gpt-6.2-sol and gpt-6.3-astra with hhmm effort", async () => {
+  it("seats the standard gpt, astra, and legacy gpt-6.2-astra aliases with their default efforts", async () => {
     const { seats } = await import("../tools/runs/fresh.ts");
-    for (const [alias, id] of [
-      ["gpt", "openai-codex/gpt-6.2-sol"],
-      ["astra", "openai-codex/gpt-6.3-astra"],
+    for (const [alias, id, efforts] of [
+      ["gpt", "openai-codex/gpt-6.2-sol", ["high", "high", "medium", "medium"]],
+      ["astra", "openai-codex/gpt-6.3-astra", ["medium", "medium", "low", "low"]],
+      ["gpt-6.2-astra", "openai-codex/gpt-6.2-astra", ["high", "high", "medium", "medium"]],
     ] as const) {
       expect(seats(alias, undefined)).toEqual({
         label: alias,
@@ -205,19 +276,19 @@ console.log(await freshLogin(process.env.FAKE_LOGIN, [], said("fetch failed")));
           "--builder",
           id,
           "--builder-effort",
-          "high",
+          efforts[0],
           "--examiner",
           id,
           "--examiner-effort",
-          "high",
+          efforts[1],
           "--reviewer",
           id,
           "--reviewer-effort",
-          "medium",
+          efforts[2],
           "--solver",
           id,
           "--solver-effort",
-          "medium",
+          efforts[3],
         ],
       });
     }

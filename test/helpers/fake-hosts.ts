@@ -64,7 +64,8 @@ if (args.includes("fetch")) {
   if (moving !== undefined) (await import(process.env.FAKE_REPO + "/src/kernel/log.ts")).append(moving, "comparison.started", { session: "g-2" });
   process.exit(process.env.FAKE_FETCH_FAIL === "1" ? 1 : 0);
 }
-if (args.includes("merge-base") || args.includes("for-each-ref")) console.log(process.env.FAKE_ANCESTOR ?? process.env.FAKE_COMMIT);
+if (args.includes("show") && args.at(-1)?.endsWith(":tools/runs/domains.json")) console.log(fake("FAKE_DOMAINS") ?? readFileSync(process.env.FAKE_REPO + "/tools/runs/domains.json","utf8"));
+else if (args.includes("merge-base") || args.includes("for-each-ref")) console.log(process.env.FAKE_ANCESTOR ?? process.env.FAKE_COMMIT);
 else if (args.includes("rev-parse")) console.log(args.includes("--git-common-dir") ? process.env.FAKE_GIT : args.includes("--show-toplevel") ? process.env.FAKE_MAIN : args.includes("--verify") && process.env.FAKE_AT !== undefined ? process.env.FAKE_AT : args.includes("-C") ? process.env.FAKE_COMMIT : process.env.FAKE_REMOTE_COMMIT ?? process.env.FAKE_COMMIT);
 else if (args.includes("status")) console.log(fake("FAKE_DIRTY") ?? "");
 else if (args.includes("branch")) console.log(process.env.FAKE_UNPUBLISHED === "1" ? "" : "origin/main");

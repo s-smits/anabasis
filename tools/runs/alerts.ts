@@ -1,6 +1,6 @@
 import { type Static, Type } from "typebox";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { type Degradation, degradations, TRACE_ROLES, tracesIn, unservedTurns } from "#src/kernel/trace.ts";
+import { type Degradation, modelService, TRACE_ROLES } from "#src/kernel/trace.ts";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -11,7 +11,7 @@ import { plural } from "#src/meta/text.ts";
 import { keeperActed } from "./keep.ts";
 import { keepsItself } from "./manage.ts";
 import { onStatus } from "./pulse.ts";
-import { lastLaunch, runState, type RunState } from "./receipt.ts";
+import { effectiveEndedOf, lastLaunch, runState, type RunState } from "./receipt.ts";
 import {
   archived,
   archiveOf,
@@ -37,6 +37,7 @@ export interface Row {
   readonly kept: readonly string[];
   readonly paused: boolean;
   readonly endings: readonly string[];
+  readonly endingStands?: boolean;
 }
 
 export interface HostRows {
@@ -83,6 +84,7 @@ const HOST_ROW = Type.Unsafe<Row>(
     kept: Type.Array(Type.Unknown()),
     paused: Type.Boolean(),
     endings: Type.Array(Type.String()),
+    endingStands: Type.Optional(Type.Boolean()),
     promotions: Type.Array(HOST_PROMOTION),
   }),
 );
@@ -96,15 +98,17 @@ function rowOf(run: Run, running: readonly Running[], now: number): Row {
   const events = logEvents(run.path);
   const file = keeperLogPath(run);
   const state = runState(run, events, running, now);
+  const lastEvent = events.findLast(({ kind }) => kind !== "campaign.word") ?? events.at(-1);
   return {
     name: run.name,
     promotions: promotionsOf(events),
     state,
     owed: keepsItself(runtimeProcess.env, lastLaunch(run.path)?.login),
-    lastAt: events.at(-1)?.at ?? null,
+    lastAt: lastEvent?.at ?? null,
     kept: existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(keeperActed) : [],
     paused: state.kind === "stopped" && state.pause !== undefined,
     endings: events.flatMap(({ kind, data }) => (kind === ENDED ? [word(data.ending)] : [])),
+    endingStands: effectiveEndedOf(events) !== null,
   };
 }
 
@@ -158,7 +162,11 @@ function newsOf(row: Row, now: Seen, seen: Seen | undefined): string[] {
   const gap = now.gap === seen?.gap ? null : now.gap;
   const fresh = now.ending === null || now.ending === seen?.ending ? [] : [now.ending];
   const gained = seen?.endings === undefined ? fresh : row.endings.slice(seen.endings);
-  const stands = now.ending === null ? -1 : gained.length - 1;
+  const endsStanding = row.endingStands ?? now.ending !== null;
+  const quietSince =
+    row.state.kind === "quiet" && Number.isFinite(row.state.since)
+      ? new Date(row.state.since).toISOString()
+      : (row.lastAt ?? "its start");
   return [
     ...(seen === undefined ? first : climbed(row, seen).map(({ line }) => line)),
     ...row.kept
@@ -166,9 +174,11 @@ function newsOf(row: Row, now: Seen, seen: Seen | undefined): string[] {
       .map((line) => `keeper: ${line.replace(`${row.name}: `, "")}`),
     ...(gap === null ? [] : [gap]),
     ...(now.quiet && seen?.quiet !== true
-      ? [`quiet: no new event since ${row.lastAt ?? "its start"}, and no login limit waited on`]
+      ? [`quiet: no new event since ${quietSince}, and no login limit waited on`]
       : []),
-    ...gained.map((said, at) => `ended ${said}${at === stands ? "" : ", and went on"}`),
+    ...gained.map(
+      (said, at) => `ended ${said}${endsStanding && at === gained.length - 1 ? "" : ", and went on"}`,
+    ),
   ];
 }
 
@@ -270,7 +280,7 @@ export function recordDegradations(brought: readonly string[], repo: string, now
     .filter((run) => isCampaign(run) && existsSync(run.path) && now - statSync(run.path).mtimeMs < RECENT_MS)
     .map((run) => run.path);
   return [...new Set([...brought, ...own])].flatMap((path) => {
-    const rows = degradations(logEvents(path));
+    const rows = modelService(logEvents(path)).rows;
     const text = recordOf(rows);
     const name = basename(dirname(path));
     const file = archiveOf(repo, "degradations", `${name}.tsv`);
@@ -284,22 +294,52 @@ export function recordDegradations(brought: readonly string[], repo: string, now
   });
 }
 
-export function degradationLines(events: readonly LogEvent[]): string[] {
-  const rows = degradations(events);
-  const unserved = unservedTurns(events);
-  const named = tracesIn(events).filter((each) => each.part === "turn" && each.model !== null);
-  const unservedBySeat = Object.entries(countBy(unserved, ({ seat }) => seat))
+export function modelSummary({
+  rows,
+  checked,
+  unserved,
+  unknown,
+}: ReturnType<typeof modelService>): string[] {
+  const total = rows.reduce((sum, row) => sum + row.turns, 0);
+  const known = [...checked.values()].reduce((sum, n) => sum + n, 0);
+  const unservedBySeat = Object.entries(countBy(unserved, (seat) => seat))
     .map(([seat, count]) => `${seat} ${String(count)}`)
     .join(", ");
-  const unservedLines =
+  const lines =
     unserved.length === 0
       ? []
       : [
-          `${String(unserved.length)} of ${String(named.length + unserved.length)} turns went unserved (${unservedBySeat})`,
+          `${String(unserved.length)} of ${String(known + unknown + unserved.length)} turns went unserved (${unservedBySeat})`,
         ];
-  const all = `all ${String(named.length)} turns naming a model were served as their seat asked`;
-  if (rows.length === 0) return [...unservedLines, all];
-  const total = rows.reduce((sum, row) => sum + row.turns, 0);
+  if (unknown > 0) lines.push(`No requested model recorded for ${plural(unknown, "turn")} naming a model`);
+  if (total === 0)
+    return known === 0
+      ? lines
+      : [...lines, `all ${String(known)} turns naming a model were served as their seat asked`];
+  return [
+    `${String(total)} of ${String(known)} turns naming a model were served by another than their seat asked for`,
+    ...lines,
+  ];
+}
+
+export function modelChange(row: Degradation): string {
+  const span = row.startTurn === null ? "" : ` from turn ${String(row.startTurn)}`;
+  const length =
+    row.longest === 0
+      ? `${plural(row.turns, "turn")}, incomplete numbering`
+      : row.longest === row.turns
+        ? `${plural(row.turns, row.turns === 1 ? "turn" : "consecutive turn")}${span}`
+        : `${plural(row.turns, "turn")}, longest stretch ${String(row.longest)}${span}`;
+  const tasks =
+    row.seat === "exam" ? `, ${plural(row.admitted, "admitted task")} proposed during these turns` : "";
+  return `${row.seat} ${row.id}: ${row.asked} → ${row.served}, ${length}${tasks}`;
+}
+
+export function degradationLines(events: readonly LogEvent[]): string[] {
+  const service = modelService(events);
+  const { rows, checked } = service;
+  const summary = modelSummary(service);
+  if (rows.length === 0) return summary;
   const comparisonOf = new Map(
     events.flatMap(({ kind, data }) =>
       kind === "solve.started" && isString(data.solve) && isString(data.comparison)
@@ -312,7 +352,7 @@ export function degradationLines(events: readonly LogEvent[]): string[] {
     return own.length === 0
       ? []
       : [
-          `  ${seat}: ${String(own.reduce((s, r) => s + r.turns, 0))} of ${String(named.filter((e) => e.seat === seat).length)} turns; ${whichDegraded(own)}`,
+          `  ${seat}: ${String(own.reduce((s, r) => s + r.turns, 0))} of ${String(checked.get(seat) ?? 0)} turns; ${whichDegraded(own)}`,
         ];
   });
   const solves = [...new Set(rows.flatMap((row) => (row.seat === "solve" ? [row.id] : [])))];
@@ -320,14 +360,10 @@ export function degradationLines(events: readonly LogEvent[]): string[] {
     countBy(solves, (solve) => comparisonOf.get(solve) ?? "no comparison or Examiner"),
   ).map(([under, count]) => `  solves under ${under}: ${String(count)} served another model`);
   return [
-    `${String(total)} of ${String(named.length)} turns naming a model were served by another than their seat asked for`,
-    ...unservedLines,
+    ...summary,
     ...seats,
     ...compared,
-    ...rows.map(
-      (row) =>
-        `  ${row.seat} ${row.id}: ${String(row.turns)} turns, ${row.served} for ${row.asked}, ${row.first} to ${row.last}`,
-    ),
+    ...rows.map((row) => `  ${modelChange(row)}, ${row.first} to ${row.last}`),
   ];
 }
 

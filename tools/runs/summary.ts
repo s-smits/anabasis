@@ -1,4 +1,4 @@
-import { climbReportData } from "#src/campaign/climb.ts";
+import { climbReportData, retainedPromotedDigests, standingEpochs } from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import {
@@ -10,7 +10,7 @@ import {
   testOf,
 } from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { endingOf, lastReports } from "#src/kernel/reports.ts";
+import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
 import { comparisonFloor, minSignificantTallies, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
@@ -56,20 +56,25 @@ const cost = (data: JsonObject) =>
 
 export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)): string {
   const settled = asRecord(data.settled);
+  const scored = asRecord(data.scored);
+  const tally =
+    scored !== null && isNumber(scored.wins) && isNumber(scored.losses) && isNumber(scored.ties)
+      ? ` ${String(scored.wins)}-${String(scored.losses)}-${String(scored.ties)}`
+      : "";
   const aside = sized(data.aside);
   const level = isNumber(data.level) ? data.level : 0.02;
   let head: string;
   if (settled !== null) {
-    head = `◆ manually adjudicated as ${word(data.reading)}: ${word(settled.labelled)} labelled, ${word(settled.defects)} check defects`;
+    head = `◆ manually adjudicated as ${word(data.reading)}${tally}: ${word(settled.labelled)} labelled, ${word(settled.defects)} check defects`;
   } else if (data.capped === true) {
-    head = `⚠ reported ${word(data.reading)}: budget cap cut ${asRecord(data.scored) === null ? "comparison short" : "starter solves short (test retained)"}`;
+    head = `⚠ reported ${word(data.reading)}${tally}: budget cap cut ${scored === null ? "comparison short" : "starter solves short (test retained)"}`;
   } else if (aside > 0) {
     const counted = asRecord(data.counted);
     const flips =
       data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level, method);
-    head = `⚠ reported ${word(data.reading)} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
+    head = `⚠ reported ${word(data.reading)}${tally} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
   } else {
-    head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}`;
+    head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}${tally}`;
   }
   const informative = asRecord(asRecord(data.valid)?.informative)?.old;
   const floor = comparisonFloor(level);
@@ -103,6 +108,29 @@ function startLine(data: JsonObject): string {
   return `${minSignificantTallies(tasks, data.level).length === 0 ? "⚠" : "·"} ${terms.join(", ")}: ${sizeLines(tasks, data.level)[0] ?? ""}`;
 }
 
+function draftCallLine(data: JsonObject): string | null {
+  if (
+    data.tool !== "draft_exam" ||
+    !isString(data.text) ||
+    !data.text.startsWith("The draft does not stand.")
+  ) {
+    return null;
+  }
+  const session = word(data.session);
+  const headroom =
+    /\[headroom\] Unaided baseStarter already matched or saturated accept controls on (\d+\/\d+)/u.exec(
+      data.text,
+    );
+  if (headroom !== null) {
+    return `⚠ draft ${session} headroom blocked (${headroom[1] ?? "?"} saturated)`;
+  }
+  const first = data.text
+    .split("\n")
+    .find((line) => line.startsWith("- "))
+    ?.slice(2);
+  return `⚠ draft ${session} refused: ${short(first ?? data.text)}`;
+}
+
 export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => string | null>> = {
   "exam.drafted": (d) => {
     const draft = asRecord(d.draft);
@@ -117,6 +145,7 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   "contract.frozen": (d) =>
     `${isNumber(d.faults) && d.faults > 0 ? `⚠ contract frozen despite ${plural(d.faults, "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,
   "draft.started": (d) => `· draft ${word(d.session)} started on ${word(d.model)}`,
+  "draft.call": draftCallLine,
   "draft.finished": (d) => `◆ draft ${word(d.session)} ended (${word(d.ended)})${cost(d)}`,
   "build.started": (d) => `· build ${word(d.session)} started on ${word(d.model)}`,
   "exam.started": (d) => `· exam ${word(d.session)} started on ${word(d.model)}`,
@@ -132,6 +161,8 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   },
   "harness.version": (d) =>
     `· harness ${word(d.version).slice(0, DIGEST_CHARS)}${short(d.note) === "" ? "" : `: ${short(d.note)}`}`,
+  "harness.reverted": (d) =>
+    `⚠ harness reverted to ${word(d.harness).slice(0, DIGEST_CHARS)} (from ${word(d.from).slice(0, DIGEST_CHARS)})`,
   "solve.finished": (d) => {
     const ending = asRecord(d.ending);
     return ending?.outcome === "non-result" && ending.cancelledBy !== "admission"
@@ -148,8 +179,11 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
     d.ruling === "check-defect" || d.ruling === "unclear"
       ? `⚠ Referee ruled ${word(d.ruling)} on ${word(d.task)}: ${short(d.reason)}`
       : `· Referee on ${word(d.task)}: ${short(d.reason)}`,
+  "referee.refused": (d) => `⚠ Referee refused on ${word(d.task)}: ${short(d.why ?? d.reason)}`,
   "referee.draft": (d) =>
     `${d.verdict === "sound" ? "◆" : "⚠"} Referee audited draft ${word(d.session)} (${word(d.verdict)}): ${short(d.summary)}`,
+  "referee.draft.refused": (d) =>
+    `⚠ Referee draft audit refused on ${word(d.session)}: ${short(d.why ?? d.reason)}`,
   "comparison.started": startLine,
   [REPORTED]: reportLine,
 };
@@ -158,22 +192,19 @@ export function promotionsOf(
   events: readonly LogEvent[],
   climb: ReturnType<typeof climbReportData> = climbReportData(events),
 ): Promotion[] {
-  const { epochs, reads } = climb;
-  const standing: typeof epochs = [];
-  for (const epoch of epochs.slice(1)) {
-    if (epoch.reverted === true) standing.pop();
-    else standing.push(epoch);
-  }
-  return standing.map(({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
-    const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
-    return {
-      digest: reference.slice(0, DIGEST_CHARS),
-      read:
-        session === null || tally === null
-          ? null
-          : { session, tally, confirmed: confirmed === true, ...keyIfDefined("writtenAfter", after) },
-    };
-  });
+  const { reads } = climb;
+  return standingEpochs(events, climb.epochs).map(
+    ({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
+      const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
+      return {
+        digest: reference.slice(0, DIGEST_CHARS),
+        read:
+          session === null || tally === null
+            ? null
+            : { session, tally, confirmed: confirmed === true, ...keyIfDefined("writtenAfter", after) },
+      };
+    },
+  );
 }
 
 export function climbed(
@@ -242,17 +273,15 @@ export function progressOf<Run extends { readonly live: boolean }>(
 ): Run & Progress {
   const opened = Date.parse(events[0]?.at ?? "");
   const reported = lastReports(events);
-  const promoted = eventsOf(events, PROMOTED).length;
-  const reverted = eventsOf(events, "harness.reverted").length;
   return {
     ...seen,
-    promotions: Math.max(0, promoted - reverted),
+    promotions: retainedPromotedDigests(events).length,
     compared: reported.length,
     allTied: reported.some(({ data }) => {
       const scored = asRecord(data.scored);
       return data.reading !== "not-scored" && scored?.wins === 0 && scored.losses === 0;
     }),
-    ending: endingOf(events),
+    ending: effectiveEndedOf(events)?.ending ?? null,
     ablationPaused: isAblationPaused(events),
     hours: Number.isNaN(opened)
       ? 0

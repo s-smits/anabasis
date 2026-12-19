@@ -205,6 +205,10 @@ describe("going on with a campaign", () => {
         expect(words(log)).toEqual([]);
       }),
     );
+    const passed = pointed([], () => "");
+    await passed.go();
+    expect(await passed.ended()).toBe(true);
+    expect(words(passed.log).map(({ word }) => word)).toEqual(["pause"]);
   });
 
   it("refuses a second waiter on one run, which could start again a run the first had stopped", async () => {

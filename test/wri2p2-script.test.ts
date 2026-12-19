@@ -623,10 +623,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
 
     const waitingEvents = [
       ...afterExamAndCompare,
-      event(1.7, "campaign.waited", {
-        for: "provider",
-        until: at(5),
-      }),
+      event(1.7, "campaign.waited", { for: "provider", ms: 3.3 * HOUR, build: "b-1" }),
     ];
     expect(pulse(run, waitingEvents, liveLife, undefined, { now: OPENED + 2 * HOUR }).status).toContain(
       "camp-stage  waiting for provider until 2026-11-04T05:00Z",

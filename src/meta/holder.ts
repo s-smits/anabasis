@@ -54,16 +54,19 @@ export function holderOf(file: string): { readonly pid: number; readonly note: s
 
 export const held = (file: string): boolean => holderOf(file) !== null;
 
-export function hold(file: string, note = ""): boolean {
+export const hold = (file: string, note = ""): boolean => take(file, note) !== null;
+
+export function take(file: string, note = ""): string | null {
   const mine = ownRecord();
-  if (mine === "") return false;
+  if (mine === "") return null;
   const guard = openSync(dirname(file), "r");
   try {
     lockExclusiveSync(guard);
-    if (held(file)) return false;
+    if (held(file)) return null;
+    const replaced = recordIn(file);
     rmSync(file, { force: true });
     symlinkSync([mine, ...(note === "" ? [] : [note])].join(" "), file);
-    return true;
+    return replaced;
   } finally {
     closeSync(guard);
   }

@@ -1141,7 +1141,7 @@ describe("adversarial draft audit", () => {
       answer: { span: 5, members: [{ area: 1 }] },
       files: textFiles([
         { path: "results.csv", text: "a,b\n0,0\n" },
-        { path: "baseline-only.txt", text: "extra" },
+        { path: "baseline-only.txt", text: "baseline-content" },
       ]),
       refusedBy: null,
       baseline: true as const,
@@ -1160,10 +1160,13 @@ describe("adversarial draft audit", () => {
       fauxAssistantMessage(
         [
           fauxToolCall("read", { path: "case/changes.diff" }),
+          fauxToolCall("read", { path: "case/t-1/baseline-1/deliverables/baseline-only.txt" }),
+          fauxToolCall("read", { path: "case/t-1/reject-2/answer.json" }),
           fauxToolCall("read", { path: "case/t-1/input/inputs/big.csv", offset: 1200, limit: 10 }),
         ],
         TOOL_USE,
       ),
+      callTool("write", { path: "case/t-1/input/inputs/big.csv", content: "local edit" }),
       writeAnswer({ span: 15, members: [{ area: 3 }] }, "t-1"),
       verifyTask("t-1"),
       reviewCall({ verdict: "sound", findings: [], summary: "verified revision" }),
@@ -1174,7 +1177,12 @@ describe("adversarial draft audit", () => {
         pass: 2,
         contract: objectiveContract,
         tasks: [{ ...TASK, publicInput: { files: [{ path: "inputs/big.csv", text: bigCsv }] } }, task2],
-        controls: [baselineControl, { ...CONTROL, files: csvFiles }, control2],
+        controls: [
+          baselineControl,
+          { ...CONTROL, files: csvFiles },
+          { ...CONTROL, answer: { span: 99 }, refusedBy: "span" },
+          control2,
+        ],
         priorFindings: ["independent check audit (vacuous-pass on t-1 [beam], probe #1): prior hole"],
         previous: {
           checks: pass2.checks,
@@ -1196,7 +1204,10 @@ describe("adversarial draft audit", () => {
     expect(pass2Res.verdict).toBe("sound");
     expect(refusedIn(pass2.log, "referee.draft.refused")).toHaveLength(0);
     expect(pass2.sent[0]).toContain("case/changes.diff");
+    expect(pass2.sent[0]).toContain("reject-2 (expected refusal by span)");
     expect(pass2.sent[0]).not.toContain("baseline-only.txt");
+    expect(pass2.sent[1]).toContain("baseline-content");
+    expect(pass2.sent[1]).toContain(String.raw`\"span\":99`);
     expect(pass2.sent[0]).not.toContain(bigTail);
     expect(pass2.sent[0]?.length ?? 0).toBeLessThan(8000);
     expect(pass2.sent[1]).toContain("Prior audit summary: prior pass found hole");
@@ -2326,7 +2337,7 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
         ]).toEqual([true, true]);
         let out = "";
         const ran = await ws.env.exec(
-          "eng-demo",
+          "echo scratch > case/checks/brief.json && echo local > case/task.json && eng-demo",
           {
             cwd: ws.cwd,
             onOutput: (chunk) => {
@@ -2336,6 +2347,8 @@ describe("audit deliverable staging, engine mounts, and exact-byte replicate reu
           BACKGROUND_CONTEXT,
         );
         expect(ran.ok && out.trim()).toBe("engine-ok");
+        expect(readFileSync(join(ws.cwd, "case/checks/brief.json"), "utf8")).toBe("scratch\n");
+        expect(readFileSync(join(engineChecks, "brief.json"), "utf8")).toContain("check-eng");
       },
     );
   });

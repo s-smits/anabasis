@@ -226,7 +226,7 @@ const RUNTIME_SYMLINK_ROOTS = [
   "/System/Library/Frameworks",
 ] as const;
 
-function allowedExternalSymlinkTarget(target: string, forbidden: readonly string[]): boolean {
+export function allowedExternalSymlinkTarget(target: string, forbidden: readonly string[]): boolean {
   if (forbidden.some((root) => containsPath(target, root))) return false;
   const allowed = [...RUNTIME_SYMLINK_ROOTS, ...darwinToolchainInstallRoots()];
   return allowed.some((root) => existsSync(root) && containsPath(target, realpathSync(root)));

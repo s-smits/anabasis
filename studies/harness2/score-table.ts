@@ -3,45 +3,118 @@ import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime
 import { asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { conditionOf, criteriaOfDetails, formatCriteria, solverTierOf } from "#tools/runs/bench.ts";
+import { isContainedRealDir, isContainedRegularFile } from "#src/meta/path-containment.ts";
+import {
+  CONDITION_LOCK_FILE,
+  readBlindRegistry,
+  withheldConfirmationFor,
+} from "#tools/runs/bench-contract.ts";
+import {
+  conditionOf,
+  type CriteriaCount,
+  criteriaOfDetails,
+  formatCriteria,
+  hasOneBefore,
+  isTerminalSolverOutcome,
+  JOBBENCH_FAIR_TASKS,
+  JOBBENCH_TASKS,
+  solverTierOf,
+} from "#tools/runs/bench-store.ts";
 
-export const hasOneBefore = (task: string): boolean => !task.endsWith("/task1");
-export const fair = (tasks: readonly string[]): string[] => tasks.filter(hasOneBefore);
-export const tasksOf = (named: string | undefined, otherwise: readonly string[]): string[] =>
-  named === undefined
-    ? [...otherwise]
-    : named
-        .split(",")
-        .map((task) => task.trim())
-        .filter((task) => task !== "");
+export function fair(tasks: readonly string[]): string[] {
+  const canonical = new Set(JOBBENCH_TASKS);
+  if (tasks.length === JOBBENCH_TASKS.length && tasks.every((t) => canonical.has(t))) {
+    return [...JOBBENCH_FAIR_TASKS];
+  }
+  return tasks.filter(hasOneBefore);
+}
+
+export function tasksOf(named: string | undefined, otherwise: readonly string[]): string[] {
+  const list =
+    named === undefined
+      ? [...otherwise]
+      : named
+          .split(",")
+          .map((task) => task.trim())
+          .filter((task) => task !== "");
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  for (const task of list) {
+    if (seen.has(task)) duplicates.push(task);
+    else seen.add(task);
+  }
+  if (duplicates.length > 0) {
+    throw new Error(`duplicate task id(s): ${[...new Set(duplicates)].join(", ")}`);
+  }
+  return list;
+}
+
+export function redactBlindText(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const secret of [...new Set(secrets)]
+    .filter((s) => s.length >= 3)
+    .toSorted((a, b) => b.length - a.length)) {
+    out = out.replaceAll(secret, "[redacted]");
+  }
+  return out;
+}
+
 export const field = (value: JsonValue | undefined, ...keys: string[]): JsonValue | undefined => {
   let at = value;
   for (const key of keys) at = isRecord(at) ? at[key] : undefined;
   return at;
 };
+
 export const readJson = (path: string): JsonValue =>
   existsSync(path) ? capturedJsonParse(readFileSync(path, "utf8")) : null;
+
 export const text = (value: JsonValue | undefined): string =>
   isString(value) ? value : value === undefined ? "" : capturedJsonStringify(value);
 
+function assertUnblindedArms(shown: readonly string[], blind: ReturnType<typeof readBlindRegistry>): void {
+  if (new Set(shown).size !== shown.length) throw new Error("--name lists the same arm more than once");
+  for (const arm of shown) {
+    const withheld = withheldConfirmationFor(blind, arm);
+    if (withheld !== null) {
+      throw new Error(`${arm} is withheld while confirmation ${withheld} remains blinded`);
+    }
+  }
+}
+
 function recordsOf(out: string, shown: readonly string[] | undefined): JsonObject[] {
+  const blind = readBlindRegistry(out);
+  if (shown !== undefined) assertUnblindedArms(shown, blind);
   const root = join(out, "judged");
-  return (shown ?? (existsSync(root) ? readdirSync(root) : [])).flatMap((arm) =>
-    readdirSync(join(root, arm)).flatMap((name) => {
-      const record = readJson(join(root, arm, name));
-      return isRecord(record) ? [record] : [];
-    }),
-  );
+  if (!isContainedRealDir(out, root)) return [];
+  const arms = (
+    shown ??
+    readdirSync(root, { withFileTypes: true })
+      .filter((e) => !e.isSymbolicLink() && e.isDirectory())
+      .map((e) => e.name)
+  ).filter((arm) => withheldConfirmationFor(blind, arm) === null);
+  return arms.flatMap((arm) => {
+    const dir = join(root, arm);
+    if (!isContainedRealDir(root, dir)) return [];
+    return readdirSync(dir)
+      .filter((name) => name.endsWith(".json") && name !== CONDITION_LOCK_FILE)
+      .flatMap((name) => {
+        const full = join(dir, name);
+        if (!isContainedRegularFile(dir, full)) return [];
+        const record = readJson(full);
+        return isRecord(record) ? [record] : [];
+      });
+  });
 }
 
 const cuts = (record: JsonObject | undefined): number => (Array.isArray(record?.cut) ? record.cut.length : 0);
+const isScoredRow = (record: JsonObject | undefined): boolean =>
+  record?.delivered !== false || isTerminalSolverOutcome(record.terminalOutcome);
 
 const uncutOf = (tasks: readonly string[], records: readonly JsonObject[]): string[] =>
   fair(tasks).filter(
     (task) =>
       !records.some(
-        (record) =>
-          record.task === task && record.delivered !== false && (record.cut === null || cuts(record) > 0),
+        (record) => record.task === task && isScoredRow(record) && (record.cut === null || cuts(record) > 0),
       ),
   );
 
@@ -52,9 +125,7 @@ const armTag = (arm: string, held: readonly JsonObject[]): string => {
   const runtimes = [...new Set(held.map(conditionOf))].toSorted();
   const buildOfValue = field(held[0]?.build, "of");
   const tier = solverTierOf({ arm, buildOf: asString(buildOfValue) });
-  const cutTasks = held.filter(
-    (row) => row.delivered !== false && (row.cut === null || cuts(row) > 0),
-  ).length;
+  const cutTasks = held.filter((row) => isScoredRow(row) && (row.cut === null || cuts(row) > 0)).length;
   const peekTasks = held.filter((row) => Array.isArray(row.peeked) && row.peeked.length > 0).length;
   const undelivered = held.filter((row) => row.delivered === false).length;
   return [
@@ -67,6 +138,7 @@ const armTag = (arm: string, held: readonly JsonObject[]): string => {
 };
 
 export function spread(out: string, shown: readonly string[]): void {
+  assertUnblindedArms(shown, readBlindRegistry(out));
   const store = recordsOf(out, undefined);
   const byKey = indexRecords(store);
   const rowOf = (label: string, task: string) => byKey.get(`${label}\0${task}`);
@@ -133,8 +205,8 @@ export function table(out: string, named: string | undefined, shown: readonly st
   const tasks = tasksOf(named, [...new Set(records.map((record) => text(record.task)))].toSorted());
   const width = Math.max(10, ...arms.map((arm) => arm.length));
   const [uncut, dataset] = [uncutOf(tasks, records), join(out, "dataset")];
-  const detailTotals = new Map<string, readonly [number | null, number | null]>();
-  const rowCriteria = (row: JsonObject): readonly [number | null, number | null] => {
+  const detailTotals = new Map<string, CriteriaCount>();
+  const rowCriteria = (row: JsonObject): CriteriaCount => {
     if (isNumber(row.criteriaPassed) && isNumber(row.criteriaTotal)) {
       return [row.criteriaPassed, row.criteriaTotal];
     }
@@ -146,13 +218,7 @@ export function table(out: string, named: string | undefined, shown: readonly st
     detailTotals.set(key, totals);
     return totals;
   };
-  const criteria = (rows: readonly JsonObject[]): string =>
-    formatCriteria(
-      rows.map((row) => {
-        const [criteriaPassed, criteriaTotal] = rowCriteria(row);
-        return { criteriaPassed, criteriaTotal };
-      }),
-    );
+  const criteria = (rows: readonly JsonObject[]): string => formatCriteria(rows.map(rowCriteria));
   for (const [title, set] of [
     ["all", tasks],
     ["fair", fair(tasks)],

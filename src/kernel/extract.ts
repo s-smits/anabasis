@@ -273,3 +273,14 @@ export function headOf(extracted: Pick<Extracted, "path" | "kind" | "fault">): s
     ...(extracted.fault === null ? [] : ["Extraction incomplete."]),
   ];
 }
+
+export function fairCapLengths(sizes: readonly number[], budget: number): number {
+  let left = Math.max(0, budget);
+  const sorted = [...sizes].toSorted((a, b) => a - b);
+  for (const [index, size] of sorted.entries()) {
+    const share = Math.floor(left / (sorted.length - index));
+    if (size > share) return share;
+    left -= size;
+  }
+  return budget;
+}

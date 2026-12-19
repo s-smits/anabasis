@@ -76,6 +76,12 @@ export function lastReports(
   return [...found.values()];
 }
 
+export function requireBetweenDraws(events: readonly LogEvent[]): void {
+  const reported = new Set(lastReports(events).map((row) => row.session));
+  if (startedComparisons(events).some((id) => !reported.has(id)))
+    throw new Error("Wait for the registered comparison to finish.");
+}
+
 export function startedComparisons(events: readonly LogEvent[]): string[] {
   const seen = new Set<string>();
   for (const { event } of eventsOf(events, STARTED)) {

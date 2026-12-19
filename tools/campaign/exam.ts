@@ -312,10 +312,16 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
   return { bundle, checks };
 }
 
-export async function draftReading(dir: string, draft: Draft, width: number, sourceHome?: string) {
+export async function draftReading(
+  dir: string,
+  draft: Draft,
+  width: number,
+  sourceHome?: string,
+  pinnedBundle?: string,
+) {
   try {
     const { bundle, checks } = stageExam(dir, draft, sourceHome);
-    const tools = join(bundle, ".toolchain");
+    const tools = join(pinnedBundle ?? bundle, ".toolchain");
     const verify = openVerifier({ checks, tools });
     const captured = verify.identity;
     if (captured === undefined) throw new Error("verifier missing captured instrument identity");
@@ -332,12 +338,19 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
       throw new Error("check program changed while opening verifier");
     }
     const reading = await readChecker({
-      verify,
+      verify:
+        pinnedBundle === undefined
+          ? verify
+          : async (...args) => {
+              const verdict = await verify(...args);
+              if (verdict.kind === "non-result") throw new Error(verdict.reason);
+              return verdict;
+            },
       brief,
       contract,
       tasks: pack.tasks,
       controls,
-      found: toolOnPath(bundle),
+      found: toolOnPath(pinnedBundle ?? bundle),
       width,
     });
     const afterChecks = hashJsonValue(checkProgramVersion(checks));

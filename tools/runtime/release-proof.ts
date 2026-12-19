@@ -74,6 +74,8 @@ function familyOf(events: readonly LogEvent[], opening: Opening) {
 }
 
 function examFault(events: readonly LogEvent[]): string | null {
+  if (events.some((e) => e.kind === "checker.admitted"))
+    return "scripted checker extensions are outside release evidence";
   const checker = frozenChecker(events);
   if (checker === null) return "exam checker was never frozen";
   const at = events.findLastIndex(({ kind }) => kind === "contract.frozen");

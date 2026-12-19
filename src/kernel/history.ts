@@ -46,6 +46,7 @@ export function proposalsOf(events: readonly LogEvent[]): Proposal[] {
                 family: task.family,
                 publicInput: task.publicInput ?? null,
                 hidden: task.hidden ?? null,
+                ...(isString(data.checker) ? { checker: data.checker } : {}),
                 ...pastRubric(task.rubric),
               }
             : null,

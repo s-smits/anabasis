@@ -22,6 +22,7 @@ const EVENT_KINDS = [
   "campaign.waited",
   "campaign.ended",
   "checker.read",
+  "checker.admitted",
   "contract.frozen",
   "condition.recorded",
   "harness.version",

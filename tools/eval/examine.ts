@@ -1,3 +1,4 @@
+import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { practiceAdvice } from "#src/audit/practice.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
@@ -53,6 +54,7 @@ export async function runExamine(input: {
   readonly fork?: Parameters<typeof seatFork>[3] | undefined;
   readonly session?: Session<"write"> | undefined;
   readonly requireWitness?: boolean | undefined;
+  readonly checkerReviewer?: AuditorConfig;
   readonly kill?: AbortSignal | undefined;
 }): Promise<void> {
   const {
@@ -65,6 +67,7 @@ export async function runExamine(input: {
     minutes = Number(EXAMINE_OPTIONS.minutes.default),
     turns = Number(EXAMINE_OPTIONS.turns.default),
     session = examine,
+    checkerReviewer,
     requireWitness = input.session === undefined,
     kill,
   } = input;
@@ -81,6 +84,7 @@ export async function runExamine(input: {
       mode: "write",
       practiceAdvice: () => practiceAdvice(read(campaign.log), "examiner"),
       verify: campaign.verify,
+      ...keyIfDefined("admitChecker", checkerReviewer && campaign.admit.bind(null, checkerReviewer, REPO)),
       requireWitness,
       budget: {
         modelTurns: setting.named.limits.modelTurns ?? null,

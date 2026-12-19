@@ -9,7 +9,8 @@ import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { practiceRan, verdictsOf } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
-import { openVerifier, spelled, type Task } from "#src/kernel/verify.ts";
+import { taskCheckers } from "#tools/campaign/checkers.ts";
+import { spelled, type Task } from "#src/kernel/verify.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { resolveJsonPath } from "#src/meta/json-evidence.ts";
@@ -349,15 +350,17 @@ export async function grade(options: GradeOptions): Promise<number> {
     throw new Error("--set changes one answer, not a folder");
   }
   const events = read(options.log);
-  const tasks = new Map<string, Task>(
-    [...writtenTasks(events), ...readPack(staged.bundle).tasks].map((t) => [t.taskId, t]),
-  );
-  const answerFormat = draftOf(events)?.answerFormat;
-  const verify = openVerifier({
-    checks: staged.checks,
-    tools: join(staged.bundle, ".toolchain"),
+  const draft = draftOf(events);
+  if (!draft) throw new Error("Missing draft");
+  const { answerFormat } = draft;
+  const { verify, tasks: examples } = taskCheckers({
+    ...staged,
+    log: options.log,
+    events,
+    draft,
     packRoots: [staged.bundle],
   });
+  const tasks = new Map<string, Task>([...writtenTasks(events), ...examples].map((t) => [t.taskId, t]));
   const judged = async (task: Task, answer: JsonValue, files?: readonly AnswerFile[]) => {
     const fault = answerFormatFault(answerFormat, answer);
     return fault === null ? spelled(await verify(task, answer, undefined, files)) : `fail format: ${fault}`;

@@ -278,26 +278,34 @@ function takeSlot(folder: string, count: number): Slot | null {
 
 async function slotAmong(
   queues: readonly Queue[],
-  order: "ranked" | "least-busy" = "ranked",
+  live?: ReadonlySet<Place>,
 ): Promise<{ place: Place; slot: Slot }> {
   for (const { folder } of queues) mkdirSync(folder, { recursive: true });
-  const named = queues.map(({ place }) => place?.ssh ?? "local").join(" or ");
   const limit = setting("ANA_RUNNER_QUEUE_WAIT", 2400);
-  for (let waited = 0; ; waited++) {
+  let waited = 0;
+  for (;;) {
     const ordered =
-      order === "least-busy"
-        ? queues.toSorted(
-            (a, b) => busyCount(a.folder, a.count) / a.count - busyCount(b.folder, b.count) / b.count,
-          )
-        : queues;
+      live === undefined
+        ? queues
+        : queues
+            .filter(({ place }) => live.has(place))
+            .toSorted(
+              (a, b) => busyCount(a.folder, a.count) / a.count - busyCount(b.folder, b.count) / b.count,
+            );
+    if (ordered.length === 0) throw new Refusal("no host remains for this chunk", EXIT.noVerdict);
     for (const { place, folder, count } of ordered) {
       const slot = takeSlot(folder, count);
       if (slot !== null) return { place, slot };
     }
-    if (waited >= limit) {
-      throw new Refusal(`waited ${String(limit)}s for a slot on ${named}; no task started`, EXIT.noSlot);
+    const ours = [...heldByThisRunner].some((path) => ordered.some(({ folder }) => dirname(path) === folder));
+    if (!ours) {
+      const named = ordered.map(({ place }) => place?.ssh ?? "local").join(" or ");
+      if (waited >= limit) {
+        throw new Refusal(`waited ${String(limit)}s for a slot on ${named}; no task started`, EXIT.noSlot);
+      }
+      waited++;
+      if (waited % 15 === 0) say(`waiting for a slot on ${named} (${String(waited)}s)`);
     }
-    if (waited % 15 === 14) say(`waiting for a slot on ${named} (${String(waited + 1)}s)`);
     await Bun.sleep(1000);
   }
 }
@@ -498,6 +506,7 @@ function shardChunks(
   files: readonly string[],
   store: string,
   places: readonly Place[],
+  slots: number,
 ): { files: string[]; weight: number }[] {
   const running = new Set(places.map((host) => host?.name ?? ownName()));
   const means = Object.entries(timesOf(store)).flatMap(([place, each]) => (running.has(place) ? [each] : []));
@@ -509,7 +518,6 @@ function shardChunks(
   const median = known.toSorted((a, b) => a - b)[Math.floor(known.length / 2)] ?? 1;
   const weight = (file: string): number => meanOf(file) ?? median;
   const total = files.reduce((sum, file) => sum + weight(file), 0);
-  const slots = places.reduce((sum, host) => sum + slotCapacity(host), 0);
   const byTime = known.length === 0 ? files.length : Math.max(1, Math.floor(total / LEAST_CHUNK_MS));
   const count = Math.min(files.length, 2 * slots, byTime);
   const chunks: { files: string[]; weight: number }[] = Array.from({ length: count }, () => ({
@@ -548,8 +556,8 @@ async function sharded(
     gitText(job.root, "rev-parse", "--path-format=absolute", "--git-common-dir"),
     "ana-test-times.json",
   );
-  const chunks = shardChunks(files, store, places);
   const slots = places.reduce((sum, host) => sum + slotCapacity(host), 0);
+  const chunks = shardChunks(files, store, places, slots);
   const onLinux =
     linux === null
       ? []
@@ -592,27 +600,30 @@ async function sharded(
     }
     return status;
   };
-  let live = [...places];
+  const live = new Set([...places, ...(linux === null ? [] : [linux])]);
+  const queues = places.map(queueOf);
   const [{ unrun }] = await Promise.all([
     spread([{ slots }], chunks, {
       run: async (chunk) => {
-        while (live.length > 0) {
-          const seat = await slotAmong(live.map(queueOf), "least-busy");
+        while (queues.some(({ place }) => live.has(place))) {
+          const seat = await slotAmong(queues, live);
           if (!NO_VERDICT.has(await once(seat, chunk.files))) return "done";
-          live = live.filter((each) => each !== seat.place);
+          live.delete(seat.place);
         }
         return "elsewhere";
       },
     }),
     linux === null || onLinux.length === 0
       ? null
-      : slotAmong([queueOf(linux)]).then(
-          (seat) => once(seat, onLinux),
-          (error: unknown) => {
-            if (!(error instanceof Refusal)) throw error;
+      : (async () => {
+          try {
+            const seat = await slotAmong([queueOf(linux)], live);
+            if (NO_VERDICT.has(await once(seat, onLinux))) live.delete(linux);
+          } catch (error) {
+            if (!(error instanceof Refusal) || !NO_VERDICT.has(error.code)) throw error;
             say(`${error.message}; the other chunks' verdicts stand`);
-          },
-        ),
+          }
+        })(),
   ]);
   if (unrun.length > 0) {
     say(`all: ${String(unrun.length)} chunks found no place that gave a verdict`);

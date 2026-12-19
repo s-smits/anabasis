@@ -398,7 +398,7 @@ async function waitFor(check: () => boolean, seconds = 20): Promise<void> {
 
 async function routedCase(args: readonly string[], cwd = templateSource) {
   const sb = makeCase();
-  const result = await sb.run(args, {}, cwd);
+  const result = await sb.run(args, { ANA_HOSTS: "[]" }, cwd);
   expect(result.status, result.stderr).toBe(0);
   return { queued: existsSync(join(sb.tmp, "ana-runner", "local")), pinned: sb.pinned, ...lastCall(sb.home) };
 }
@@ -573,8 +573,12 @@ describe.concurrent("which host runs a task", () => {
         const named = await sb.run(["test", "-t", "walled"], { ANA_CHECK_HOST: "all", EVAL_RUNNER });
         expect(named.status, named.stderr).toBe(0);
         expect(named.stderr).not.toContain("again on");
+        const linuxTests = () =>
+          calls(sb.hostHome("fake-linux")).filter((call) => call.args?.startsWith("run test") === true)
+            .length;
+        const before = linuxTests();
         const gone = await sb.run(["test", "test/gone.test.ts"], { ANA_CHECK_HOST: "all", EVAL_RUNNER });
-        expect(gone.status, gone.stderr).toBe(0);
+        expect([gone.status, linuxTests()], gone.stderr).toEqual([0, before]);
         writeFileSync(join(sb.hostHome("fake-linux"), "fail"), "4");
         const failed = await sb.run(["test"], { ANA_CHECK_HOST: "all", EVAL_RUNNER });
         expect(failed.status, failed.stderr).toBe(4);
@@ -583,6 +587,32 @@ describe.concurrent("which host runs a task", () => {
         const unread = await sb.run(["test"], { ANA_CHECK_HOST: "all", EVAL_RUNNER });
         expect(unread.status, unread.stderr).toBe(0);
         expect(unread.stderr).toContain("all: no verdict from zbook on 2 files");
+      })(),
+      (async () => {
+        const sb = setUp("idle", 0, "Linux");
+        const hosts = JSON.stringify([
+          { name: "zbook", ssh: "fake-linux", tree: "~/anabasis", bun: "~/.bun/bin/bun", checks: 1 },
+        ]);
+        const refused = await sb.run(["test"], {
+          ANA_CHECK_HOST: "all",
+          ANA_HOSTS: hosts,
+          ANA_RUNNER_MIN_FREE_GB: "invalid",
+          EVAL_RUNNER,
+        });
+        expect([
+          refused.status,
+          calls(sb.home).some((call) => call.args?.startsWith("run test") === true),
+          linuxRan(sb),
+        ]).toEqual([2, true, []]);
+        mkdirSync(join(sb.queueOf("fake-linux"), "slot-1", String(runtimeProcess.pid)), { recursive: true });
+        const busy = await sb.run(["test"], {
+          ANA_CHECK_HOST: "all",
+          ANA_HOSTS: hosts,
+          ANA_RUNNER_QUEUE_WAIT: "0",
+          EVAL_RUNNER,
+        });
+        expect(busy.status).toBe(0);
+        expect(busy.stderr).toContain("waited 0s for a slot on fake-linux; no task started");
       })(),
       ...[
         ["an arm holds the lock: pid 1", 0, "Linux"],
@@ -773,7 +803,39 @@ describe.concurrent("which host runs a task", () => {
     ]);
   });
 
-  it("splits the test task under all over the places under half load, each file once, runs one with a name pattern whole, takes a named folder as its test files and refuses one with none, puts the chunk of a place that drops or cannot start a new program elsewhere, and passes over a place whose slots others hold", async () => {
+  it.each([0, 69])("shares the only free slot while its host gives a verdict (exit %i)", async (status) => {
+    const sb = makeCase({ copySource: true });
+    const files = ["test/a.test.ts", "test/b.test.ts", "test/c.test.ts"];
+    mkdirSync(join(sb.source, "test"), { recursive: true });
+    for (const file of files) writeFileSync(join(sb.source, file), "");
+    sb.loaded("fake-mac", 2, 0);
+    sb.loaded("fake-linux", 4, 0, "Linux");
+    writeFileSync(join(sb.source, "test/c.test.ts"), ["osIsolationSupport", "()"].join(""));
+    const hold = (place: string, slot: number): void => {
+      mkdirSync(join(sb.queueOf(place), `slot-${String(slot)}`, String(runtimeProcess.pid)), {
+        recursive: true,
+      });
+    };
+    hold("local", 1);
+    hold("fake-mac", 1);
+    hold("fake-mac", 2);
+    const remote = sb.hostHome("fake-linux");
+    writeFileSync(join(remote, "fail"), String(status));
+    const run = () => sb.run(["test"], { ANA_CHECK_HOST: "all", ANA_RUNNER_QUEUE_WAIT: "0" });
+    const result = await run();
+    expect(result.status, result.stderr).toBe(status === 0 ? 0 : 75);
+    hold("fake-linux", 1);
+    expect((await run()).status).toBe(75);
+    const sent = calls(remote)
+      .map(({ args }) => args ?? "")
+      .toSorted();
+    if (status === 0) expect(sent).toEqual([...files, "test/c.test.ts"].map((file) => `run test ${file}`));
+    else expect(sent).toHaveLength(1);
+    expect(calls(sb.hostHome("fake-mac"))).toEqual([]);
+    expect(calls(sb.home)).toEqual([]);
+  });
+
+  it("splits the test task under all over the places under half load, each file once, runs one with a name pattern whole, takes a named folder as its test files and refuses one with none, puts the chunk of a place that drops or cannot start a new program elsewhere", async () => {
     const FILES = ["a", "b", "c", "d", "e"].map((name) => `test/${name}.test.ts`);
     const ranAt = (at: string): string[] =>
       calls(at).flatMap((call) =>
@@ -818,21 +880,6 @@ describe.concurrent("which host runs a task", () => {
         expect(ranAt(sb.hostHome("fake-mac"))).toEqual([]);
         expect(heldIn(sb.queueOf("fake-mac"))).toEqual([]);
       }),
-      (async () => {
-        const sb = makeCase({ copySource: true });
-        mkdirSync(join(sb.source, "test"), { recursive: true });
-        for (const file of FILES) writeFileSync(join(sb.source, file), "");
-        sb.loaded("fake-mac", 2, 0);
-        sb.loaded("fake-linux", 4, 0);
-        const queue = sb.queueOf("fake-mac");
-        mkdirSync(queue, { recursive: true });
-        for (const slot of ["slot-1", "slot-2"]) symlinkSync(String(runtimeProcess.pid), join(queue, slot));
-        const result = await sb.run(["test"], { ANA_CHECK_HOST: "all", ANA_RUNNER_QUEUE_WAIT: "30" });
-        expect(result.status, result.stderr).toBe(0);
-        expect(result.stderr).not.toContain("no verdict");
-        expect(everywhere(sb)).toEqual(FILES);
-        expect(ranAt(sb.hostHome("fake-mac"))).toEqual([]);
-      })(),
       (async () => {
         const sb = makeCase({ copySource: true });
         const ui = ["packages/ui/test/a.test.ts", "packages/ui/test/deep/b.test.ts"];
@@ -915,6 +962,21 @@ describe.concurrent("which host runs a task", () => {
         const unwritten = await sb.run(["test"], here);
         expect(unwritten.status, unwritten.stderr).toBe(0);
         expect(learned(sb)).toEqual(kept);
+        for (const [ms, chunks] of [
+          [9999, 1],
+          [10_000, 2],
+        ] as const) {
+          const times = meansOf([
+            ["a", 10_000],
+            ["b", 10_000],
+            ["c", 10_000],
+            ["e", ms],
+          ]);
+          writeFileSync(join(sb.source, ".git", "ana-test-times.json"), JSON.stringify({ [MACHINE]: times }));
+          const boundary = await sb.run(["test"], here);
+          expect(boundary.status, boundary.stderr).toBe(0);
+          expect(boundary.stderr).toContain(`4 test files in ${String(chunks)} chunks`);
+        }
       })(),
       (async () => {
         const sb = makeCase({ copySource: true });
@@ -1182,6 +1244,13 @@ describe.concurrent("what reaches the host", () => {
     commit(sb.source, "third");
     expect((await sb.run(["test"], { ANA_CHECK_HOST: "m1" })).status).toBe(0);
     expect(git(target, "rev-parse", "HEAD")).toBe(git(sb.source, "rev-parse", "HEAD"));
+  });
+
+  it("reuses a clean checkout, translates paths and resends after an unstaged edit", async () => {
+    const sb = makeCase({ copySource: true });
+    const target = sb.slot("fake-mac", 1);
+    expect((await sb.run(["test"], { ANA_CHECK_HOST: "m1" })).status).toBe(0);
+    expect(git(target, "rev-parse", "HEAD")).toBe(git(sb.source, "rev-parse", "HEAD"));
 
     sb.fresh();
     const reused = await sb.run(
@@ -1243,10 +1312,11 @@ describe.concurrent("the connections to a host", () => {
   });
 
   it("retries a dropped connection before the task, and starts nothing on a host that does not answer, reads no free space, or lacks room", async () => {
-    const refusals: [string | null, Record<string, string>, number][] = [
-      ["down", {}, 3],
-      ["garbled", {}, 1],
-      [null, { ANA_RUNNER_MIN_FREE_GB: "1000000" }, 1],
+    const refusals: [string | null, Record<string, string>, number, number][] = [
+      ["down", {}, 3, 69],
+      ["garbled", {}, 1, 69],
+      [null, { ANA_RUNNER_MIN_FREE_GB: "1000000" }, 1, 69],
+      [null, { ANA_RUNNER_MIN_FREE_GB: "invalid" }, 1, 2],
     ];
     await Promise.all([
       (async () => {
@@ -1257,14 +1327,14 @@ describe.concurrent("the connections to a host", () => {
         expect(sb.connections().filter((each) => each.how === "dropped")).toHaveLength(1);
         expect(readFileSync(join(sb.slot("fake-mac", 1), "retried"), "utf8")).toBe("after a dropped push");
       })(),
-      ...refusals.map(async ([state, extra, tries]) => {
+      ...refusals.map(async ([state, extra, tries, status]) => {
         const sb = makeCase();
         const edited = join(sb.slot("fake-mac", 1), "edited");
         mkdirSync(join(edited, ".."), { recursive: true });
         writeFileSync(edited, "untouched");
         if (state !== null) writeFileSync(join(sb.hostHome("fake-mac"), state), "");
         const refused = await sb.run(["test"], { ANA_CHECK_HOST: "m1", ...extra });
-        expect(refused.status, state ?? "room").toBe(69);
+        expect(refused.status, state ?? "room").toBe(status);
         expect(sb.connections(), state ?? "room").toHaveLength(tries);
         expect(readFileSync(edited, "utf8")).toBe("untouched");
         expect(calls(sb.hostHome("fake-mac"))).toEqual([]);

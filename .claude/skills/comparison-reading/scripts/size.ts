@@ -6,6 +6,7 @@ import { scoredSet } from "#src/campaign/round.ts";
 import { compareRequestOf } from "#src/campaign/state.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import {
+  DEFAULT_LEVEL,
   isSignificant,
   minDetectableWinRate,
   minUnanimousTasks,
@@ -107,7 +108,7 @@ if (import.meta.main) {
       );
       return;
     }
-    const lv = level ?? 0.02;
+    const lv = level ?? DEFAULT_LEVEL;
     const untied = args.int("untied") ?? SIZE.tasks;
     if (untied < 0) args.die("--untied must not be negative");
     const scores = numbersIn(args.value("scores"), "scores");

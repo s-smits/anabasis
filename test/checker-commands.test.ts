@@ -234,7 +234,7 @@ suite("rehearsal over a drafted exam", () => {
     expect(of("solve.started")).toEqual([]);
     expect(of("campaign.setting")).toHaveLength(1);
 
-    const compared = await rehearse("--id", "g-1", "--new", "latest");
+    const compared = await rehearse("--id", "g-1", "--new", "latest", "--level", "0.02");
     expect(compared.code).toBe(0);
     expect(of("comparison.reported")).toMatchObject([
       { session: "g-1", fresh: one?.harness, reading: "no-step", scored: { wins: 1, losses: 0, ties: 0 } },

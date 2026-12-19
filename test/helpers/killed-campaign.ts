@@ -1,5 +1,7 @@
 import { examine } from "../../src/examiner/session.ts";
+import { DEFAULT_LEVEL } from "../../src/kernel/compare.ts";
 import { read } from "../../src/kernel/log.ts";
+import { comparisonFloor } from "../../src/kernel/size.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
 import { dirname, join } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
@@ -10,7 +12,7 @@ import { scriptedSeats } from "../../tools/runs/rehearse.ts";
 import { fixtureTasks, gradedOf, layOutPack, OPENED_FROM, scriptedModel } from "./fixture-pack.ts";
 
 export const PACK_TASKS = fixtureTasks(16);
-const WRITTEN = 8;
+const WRITTEN = comparisonFloor(DEFAULT_LEVEL);
 const baseOf = (id: string): number => 1000 * Number(id.replaceAll(/\D/gu, ""));
 
 const written = Array.from({ length: 12 * WRITTEN }, (_, index) => {
@@ -84,7 +86,7 @@ if (import.meta.main) {
       "--practice",
       "2",
       "--target",
-      "8",
+      String(WRITTEN),
       "--patience",
       "1",
       "--moves",

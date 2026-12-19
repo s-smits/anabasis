@@ -5,10 +5,9 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
-  renameSync,
   rm,
 } from "../meta/filesystem.ts";
-import { held, hold, recordIn } from "../meta/holder.ts";
+import { held, hold, recordIn, release, take } from "../meta/holder.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { processTable } from "../meta/process-table.ts";
@@ -19,51 +18,33 @@ export const hostFolder = (root: string): string => `${root}.host`;
 
 const claimOf = (root: string): string => `${root}.owner`;
 
-export function claim(root: string): void {
-  hold(claimOf(root));
-}
+export const claim = (root: string): boolean => hold(claimOf(root));
 
 export const claimed = (root: string): boolean => held(claimOf(root));
 
-let reclaimSeq = 0;
-
-async function reclaimDead(at: string): Promise<void> {
-  const owner = claimOf(at);
-  if (recordIn(owner) === "" || claimed(at)) return;
-  const tomb = `${at}.reclaiming-${String(runtimeProcess.pid)}-${String((reclaimSeq += 1))}`;
-  const move = (from: string, to: string): string | null => {
-    try {
-      renameSync(from, to);
-      return to;
-    } catch {
-      return null;
-    }
-  };
-  const movedOwner = move(owner, `${tomb}.owner`);
-  if (movedOwner === null) return;
-  endHolders([at, hostFolder(at)]);
-  const movedRoot = move(at, tomb);
-  const movedHost = move(hostFolder(at), `${tomb}.host`);
-  try {
-    if (movedRoot !== null) await removeWhole(movedRoot);
-    if (movedHost !== null) await removeWhole(movedHost);
-  } finally {
-    await rm(movedOwner, { force: true });
-  }
+async function clear(root: string): Promise<void> {
+  endHolders([root, hostFolder(root)]);
+  await Promise.all([removeWhole(root), removeWhole(hostFolder(root))]);
 }
 
 export async function claimRoot(root: string): Promise<ReleaseRoot> {
   const at = resolve(root);
   mkdirSync(dirname(at), { recursive: true });
-  await reclaimDead(at);
-  mkdirSync(at, { mode: 0o700 });
-  claim(at);
+  const unclaimed = recordIn(claimOf(at)) === "" && existsSync(at);
+  const replaced = unclaimed ? null : take(claimOf(at));
+  if (replaced === null) throw new Error(`EEXIST: ${at} is not free to claim`);
+  if (replaced !== "") await clear(at);
+  try {
+    mkdirSync(at, { mode: 0o700 });
+  } catch (error) {
+    release(claimOf(at));
+    throw error;
+  }
   return () => releaseRoot(at);
 }
 
 export async function releaseRoot(root: string): Promise<void> {
-  endHolders([root, hostFolder(root)]);
-  await Promise.all([removeWhole(root), removeWhole(hostFolder(root))]);
+  await clear(root);
   await rm(claimOf(root), { force: true });
 }
 
@@ -94,6 +75,7 @@ export async function releaseLeft(
       try {
         if (spared.has(root)) continue;
         if (recordIn(claimOf(root)) === "" ? latestWrite(root) >= unclaimedBefore : claimed(root)) continue;
+        if (act === "release" && !claim(root)) continue;
         if (act === "release") await releaseRoot(root);
         left.push(root);
       } catch {

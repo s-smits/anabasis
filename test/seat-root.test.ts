@@ -343,6 +343,61 @@ describe("what a seat left", () => {
     }
   }, 20_000);
 
+  it.each(["claimRoot(root)", 'releaseLeft([parent], 0, "release")'])(
+    "stays with the process that claims it while a late %s still reads its old claimant as gone",
+    async (call) => {
+      const { parent, root } = unclaimed();
+      const home = join(root, "home");
+      const checked = join(parent, "checked");
+      const gone = claimant(root);
+      await ready(() => existsSync(home));
+      gone.kill("SIGKILL");
+      await gone.exited;
+      rmSync(home, { recursive: true });
+      const source = [
+        `const { claimRoot, releaseLeft } = await import(${quoted(import.meta.dir, "..", "src", "sandbox", "sandbox-root.ts")});`,
+        `const { existsSync, writeFileSync } = await import(${quoted(import.meta.dir, "..", "src", "meta", "filesystem.ts")});`,
+        `const [parent, root] = [${JSON.stringify(parent)}, ${JSON.stringify(root)}];`,
+        "const { spawnSync } = Bun;",
+        "Bun.spawnSync = (options) => {",
+        "  const result = spawnSync(options);",
+        `  if (options.cmd.includes("${String(gone.pid)}") && !existsSync(${JSON.stringify(checked)})) {`,
+        `    writeFileSync(${JSON.stringify(checked)}, "");`,
+        "    const until = performance.now() + 1500;",
+        `    while (!existsSync(${JSON.stringify(home)}) && performance.now() < until) Bun.sleepSync(5);`,
+        "  }",
+        "  return result;",
+        "};",
+        `await ${call};`,
+      ];
+      const late = Bun.spawn([capturedExecPath, "-e", source.join("\n")], {
+        stdio: ["ignore", "ignore", "inherit"],
+      });
+      await ready(() => existsSync(checked));
+      const next = claimant(root);
+      try {
+        expect(await late.exited).toBe(0);
+        await ready(() => next.exitCode === 1 || (existsSync(home) && claimed(root)));
+      } finally {
+        next.kill("SIGKILL");
+        await next.exited;
+        rmSync(parent, { recursive: true, force: true });
+      }
+    },
+    20_000,
+  );
+
+  it("refuses a root nobody has claimed without writing a claim beside it, even for a moment", async () => {
+    const { parent, root } = unclaimed();
+    mkdirSync(join(root, "home"), { recursive: true });
+    aged(1, parent);
+    const before = lstatSync(parent).mtimeMs;
+    await expect(claimRoot(root)).rejects.toThrow("EEXIST");
+    expect([existsSync(join(root, "home")), there(claimOf(root))]).toEqual([true, false]);
+    expect(lstatSync(parent).mtimeMs).toBe(before);
+    rmSync(parent, { recursive: true, force: true });
+  });
+
   it("takes an unclaimed root only once nothing has written it since the bound, and none it is told to spare", async () => {
     const parent = mkdtempSync(join(tmpdir(), "ana-seat-root-"));
     const at = (name: string) => join(parent, name);

@@ -183,7 +183,10 @@ describe("the campaign's executing Bun and opening guards", () => {
       flagsOf(["--name", "terms", "--project", PROJECT, ...OPENED_FROM, "--budget", "100", ...more]);
     expect(() => opened(reviewerLog, termFlags(), "paid")).toThrow("--reviewer");
     expect(read(reviewerLog)).toEqual([]);
-    expect(opened(reviewerLog, termFlags(), "scripted")).toMatchObject({ seats: { reviewer: null } });
+    expect(opened(reviewerLog, termFlags(), "scripted")).toMatchObject({
+      seats: { reviewer: null },
+      terms: { level: "0.03" },
+    });
     expect(() => opened(reviewerLog, termFlags(), "paid")).toThrow("--reviewer");
     const model = "claude/claude-opus-5-5";
     expect(opened(reviewerLog, termFlags("--reviewer", model), "paid").seats.reviewer?.model).toBe(model);
@@ -429,7 +432,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     );
     expect(of(name, MOVED).filter(({ load }) => load !== undefined)).toEqual([]);
     for (const made of of(name, MOVED).filter(({ move }) => move === "compare")) {
-      expect(made).toMatchObject({ level: 0.02 });
+      expect(made).toMatchObject({ level: 0.03 });
     }
     const [first] = of(name, "comparison.reported");
     expect(first).toMatchObject({

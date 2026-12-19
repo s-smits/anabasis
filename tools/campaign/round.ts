@@ -12,6 +12,7 @@ import { publicView } from "#src/solver/prompt.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
+  DEFAULT_LEVEL,
   type ObjectiveRule,
   scoresIn,
   type StepTest,
@@ -75,7 +76,7 @@ export const COMPARISON_OPTIONS = {
   reviewer: { type: "string" },
   "reviewer-effort": { type: "string", default: "high" },
   target: { type: "string" },
-  level: { type: "string", default: "0.02" },
+  level: { type: "string", default: String(DEFAULT_LEVEL) },
   defects: { type: "string", default: "3" },
   cap: { type: "string" },
   reserve: { type: "string", default: "3" },

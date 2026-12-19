@@ -67,6 +67,7 @@ interface PairScope {
 
 const DETECTION_CHANCE = 0.8;
 export const UNMEASURED = "unmeasured" as const;
+export const DEFAULT_LEVEL = 0.03;
 export const TIE_TOLERANCE = 0.01;
 const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;

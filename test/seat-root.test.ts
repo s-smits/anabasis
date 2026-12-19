@@ -234,7 +234,7 @@ describe("a seat's root", () => {
         host: hostFolder(root),
       };
       const base = await sandboxBase(dirs, { repoRoot: resolve(import.meta.dir, "..") }, "seat-root-test");
-      const seat = Bun.spawn(["/bin/sh", "-c", "/bin/sleep 60; true"], {
+      const seat = Bun.spawn(["/bin/sh", "-c", "while :; do /bin/sleep 60; done"], {
         cwd: dirs.home,
         stdio: ["ignore", "ignore", "ignore"],
       });

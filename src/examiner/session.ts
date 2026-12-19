@@ -17,6 +17,7 @@ import { join } from "../meta/path.ts";
 import { hasText, plural } from "../meta/text.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
+import { tavilySearchTools } from "../tools/web-search.ts";
 import { drafting } from "./draft.ts";
 import { type ExaminerRuntime, type ExaminerSandbox, examinerShell, inExaminerSandbox } from "./shell.ts";
 import { writing } from "./write.ts";
@@ -34,13 +35,21 @@ interface SessionBase {
   };
   readonly models: (home: string, shutdown: AbortSignal, cwd?: string, seat?: string) => Models;
   readonly log: string;
+  readonly externalWebSearch?: boolean | undefined;
   readonly kill?: AbortSignal;
   readonly opened?: () => void;
+  readonly practiceAdvice?: () => string;
+  readonly messaging?: AgentTool;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
   readonly resumeWith?: string | undefined;
 }
 
 export type Ask = Extract<ExamRequest, { readonly mode: "write" }>;
+
+export function withAdvice(prompt: string, request: SessionBase): string {
+  const advice = request.practiceAdvice?.();
+  return hasText(advice) ? `${prompt}\n\nPractice Auditor (optional):\n${advice}` : prompt;
+}
 
 type Rest = (ended: "finished" | "supplied") => Promise<string | null>;
 
@@ -65,14 +74,14 @@ interface Mode {
   readonly kind: "exam" | "draft";
   readonly system: string;
   readonly opening: string;
+  readonly compacted?: () => string;
   readonly started: JsonObject;
   readonly tools: readonly AgentTool[];
   readonly enters: string;
   readonly nudge: string;
   readonly finish: string;
-  readonly done: () => "stands" | "supplied" | null;
+  readonly done: () => "stands" | null;
   readonly supplied?: () => boolean;
-  readonly onTurn?: () => void;
   readonly counted: () => JsonObject;
   readonly result: () => Omit<Examined, "ended">;
   readonly ask?: (next: Ask) => string;
@@ -91,15 +100,13 @@ function withinBudget(log: string, spent: AbortController): boolean {
   return false;
 }
 
-function guardAsk(each: AgentTool, stopped: () => string | null, onDone?: () => void): AgentTool {
+function guardAsk(each: AgentTool, stopped: () => string | null): AgentTool {
   return {
     ...each,
     execute: async (args, api, context) => {
       const reason = stopped();
       if (reason !== null) return { ...text(reason), isError: true };
-      const out = await each.execute(args, api, context);
-      if (out.kind === undefined) onDone?.();
-      return out;
+      return await each.execute(args, api, context);
     },
   };
 }
@@ -121,8 +128,7 @@ function finishTool(
       const notes = environmentNotesOf(args.environment_notes);
       if (notes !== undefined) finish.environmentNotes = notes;
       const reason = mode.supplied?.() === true ? "supplied" : "finished";
-      const resting = mode.result().held.length > 0 && queueRest(reason);
-      return resting ? text("Finished.") : ending(text("Finished."));
+      return queueRest(reason) ? text("Finished.") : ending(text("Finished."));
     },
   });
 }
@@ -131,6 +137,7 @@ async function examining(
   request: SessionBase,
   modeOf: (stop: AbortSignal, within: Clock["within"]) => Mode,
   runtime: ExaminerRuntime | undefined,
+  searchTools: readonly AgentTool[],
 ): Promise<Examined> {
   let began = runtime?.began ?? performance.now();
   const spent = new AbortController();
@@ -210,6 +217,10 @@ async function examining(
       });
       runtime?.keep(current.id);
       const closed = AbortSignal.any([spent.signal, caller.signal]);
+      if (closed.aborted) {
+        rested = result;
+        return null;
+      }
       const next = await Promise.race([
         request.rest(result),
         new Promise<null>((resolve) => {
@@ -226,7 +237,7 @@ async function examining(
       finish.note = null;
       delete finish.environmentNotes;
       clock = clocked();
-      const woken = asking(next);
+      const woken = withAdvice(asking(next), next);
       start();
       next.opened?.();
       return woken;
@@ -234,6 +245,7 @@ async function examining(
     if (runtime !== undefined && mode.kind === "draft") {
       replaceFile(join(runtime.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
     }
+    const initialPrompt = withAdvice(request.resumeWith ?? mode.opening, request);
     start();
     request.opened?.();
     let lastCall: string | undefined;
@@ -242,7 +254,9 @@ async function examining(
       const minutes = `${String(Math.floor(clock.seconds() / 60))} of ${plural(Math.round(current.limits.wallSeconds / 60), "minute")}`;
       const putsLeft = Math.max(0, current.limits.puts - mode.result().puts);
       const putsUnit = mode.kind === "draft" ? "draft" : "proposal";
-      const opening = compacted ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.opening}` : "";
+      const opening = compacted
+        ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.compacted?.() ?? mode.opening}`
+        : "";
       compacted = false;
       return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${opening}`;
     };
@@ -260,11 +274,11 @@ async function examining(
       }
       return null;
     };
-    const onDone = () => {
-      if (mode.done() === "supplied") queueRest("supplied");
-    };
+    const messages = mode.kind === "exam" && request.messaging !== undefined ? [request.messaging] : [];
     const tools = [
-      ...[...mode.tools, ...shell].map((each) => guardAsk(endingWith(each, used), stopReason, onDone)),
+      ...[...mode.tools, ...shell, ...searchTools, ...messages].map((each) =>
+        guardAsk(endingWith(each, used), stopReason),
+      ),
       guardAsk(finishTool(mode, finish, queueRest), stopReason),
     ];
     let running = 0;
@@ -276,7 +290,7 @@ async function examining(
       model,
       effort: request.effort,
       system: mode.system,
-      opening: request.resumeWith ?? mode.opening,
+      opening: initialPrompt,
       tools,
       ...keyIfDefined("env", env),
       trace: { log, of: mode.kind, as: () => current.id },
@@ -285,8 +299,8 @@ async function examining(
       },
       turns,
       over: () => {
+        if (pendingRest !== null) return false;
         if (rested !== null || finish.note !== null) return true;
-        if (mode.done() === "supplied" && canRest()) return false;
         return mode.done() !== null || turns.length - from >= current.limits.turns;
       },
       afterTools: async () => {
@@ -297,14 +311,10 @@ async function examining(
       },
       next: async () => {
         if (rested !== null || finish.note !== null) return null;
-        if (mode.done() === "supplied") return canRest() ? await rest("supplied") : null;
         if (mode.done() !== null || turns.length - from >= current.limits.turns) return null;
-        return mode.supplied?.() === true
-          ? "Target met. Call finish (or retire_tasks if any saturated or broken tasks remain)."
-          : `You have not called finish. ${mode.nudge}, or call finish.`;
+        return `You have not called finish. ${mode.nudge}, or call finish.`;
       },
       onTurn: (message) => {
-        mode.onTurn?.();
         if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id)) {
           drifted = true;
         }
@@ -355,6 +365,7 @@ export async function examine(request: ExamRequest, sandbox?: ExaminerSandbox): 
   if (examinerSessions(read(request.log, TRACE_KINDS)).has(request.id)) {
     throw new Error(`session ${request.id} is in the log already; a session's id names one session`);
   }
+  const searchTools = tavilySearchTools(request.model.provider, request.externalWebSearch);
   const runSession = async (runtime?: ExaminerRuntime) =>
     examining(
       request,
@@ -363,6 +374,7 @@ export async function examine(request: ExamRequest, sandbox?: ExaminerSandbox): 
           ? drafting(request, within, runtime?.shell.dirs.home)
           : writing(request, runtime, { stop, within, home: runtime?.shell.dirs.home }),
       runtime,
+      searchTools,
     );
   if (sandbox === undefined) return await runSession();
   const scoped = request.mode === "draft" ? { ...sandbox, engines: undefined } : sandbox;

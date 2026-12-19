@@ -1,11 +1,14 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { createAssistantMessageEventStream, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { FauxResponseStep } from "@earendil-works/pi-ai";
+import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { type Ask, examine } from "../src/examiner/session.ts";
 import { EXAMINER_HOMES, examinerDirs, inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
+import { DELIVERABLES } from "../src/kernel/answer-files.ts";
+import { conditionId } from "../src/kernel/condition.ts";
 import { writtenTasks } from "../src/kernel/history.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { billedAll } from "../src/kernel/meter.ts";
@@ -16,14 +19,20 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
+import { requireJsonValue } from "../src/meta/stable-json.ts";
 import {
   bash,
   call,
@@ -47,9 +56,6 @@ import {
   withFirstTurnCompaction,
 } from "./helpers/examiner-seat.ts";
 import { containing, present } from "./helpers/matchers.ts";
-import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { conditionId } from "../src/kernel/condition.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
 
 const CALLED = "exam.call";
 const TASK_ADMISSION = "task.gate";
@@ -64,7 +70,6 @@ const ENTERS = {
     "A draft enters the exam through draft_exam, and .toolchain/ in your home is frozen beside it for declared verifier tools; nothing else in your home enters the exam",
   write: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
 } as const;
-const TOOL_USE = { stopReason: "toolUse" } as const;
 const verify: Verifier = async (_task, answer) =>
   asRecord(answer)?.answer === "42" ? { kind: "pass" } : { kind: "fail", blocking: ["check-product"] };
 const DEFAULT_HIDDEN: JsonValue = { seed: 1 };
@@ -372,7 +377,6 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
       valid: false,
       turns: 2,
       tools: { bash: 1 },
-      firstCommands: ["ls"],
     });
   });
 
@@ -398,7 +402,7 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     const wrap = seat("write", [
       propose(2),
       fauxAssistantMessage("taking notes"),
-      fauxAssistantMessage("still wrapping up"),
+      finish,
       propose(3),
       finish,
     ]);
@@ -464,7 +468,7 @@ function admissionSaid(text: JsonValue | undefined): (string | number | null)[][
     if (said === null) {
       return line === "" ||
         line.endsWith("put to the gate in this session.") ||
-        line.startsWith("Target not yet met;") ||
+        line.startsWith("Target not yet met.") ||
         line.startsWith("Draft limit reached ")
         ? []
         : [["", "", null]];
@@ -526,7 +530,15 @@ describe("a session that writes tasks", () => {
     const tool = toolOf(mode, "try_answer");
     const bare = await invoke(tool, "bare", { ...instance(7), answer: GOOD });
     expect(JSON.stringify(bare.output)).toContain("check-product");
-    await invoke(tool, "files", { ...instance(7), answer: GOOD, files: [{ path: "report.md", text: "ok" }] });
+    const carried = await invoke(tool, "files", {
+      ...instance(7),
+      answer: GOOD,
+      files: [
+        { path: "report.md", text: "ok" },
+        { path: "empty.md", text: " " },
+      ],
+    });
+    expect(JSON.stringify(carried.output)).toContain("empty.md (empty extract)");
     await invoke(toolOf(mode, PROPOSE), "propose", { tasks: [instance(7)] });
     expect(mode.result().held).toHaveLength(1);
     expect(s.of("task.feasible")).toMatchObject([{ answer: GOOD }]);
@@ -620,77 +632,15 @@ describe("a session that writes tasks", () => {
     }
   });
 
-  it("allows soft wrap-up after hitting target so Examiner can retire tasks or finish cleanly", async () => {
-    const both = fauxAssistantMessage(
-      [
-        fauxToolCall(PROPOSE, { tasks: [instance(2), instance(3)] }),
-        fauxToolCall(PROPOSE, { tasks: [instance(11)] }),
-      ],
-      TOOL_USE,
-    );
-    const s = seat("write", [both, finish]);
-    const examined = await examine({ ...s.request, wanted: 2 });
-    expect(examined).toMatchObject({ ended: "supplied", puts: 2 });
-    expect(examined.held).toHaveLength(2);
-    expect(JSON.stringify(s.of(CALLED)[0])).toContain("Target met");
-    expect(JSON.stringify(s.of(CALLED)[1])).toContain("Target already met");
-    expect(s.of("exam.turn")).toHaveLength(2);
-
-    const partial = seat("write", [propose(2), finish]);
-    await examine({ ...partial.request, wanted: 5 });
-    expect(JSON.stringify(partial.of(CALLED)[0])).toContain("Target not yet met;");
-    expect(JSON.stringify(partial.of(CALLED)[0])).not.toContain("of 5");
-
-    const capped = seat("write", [propose(2), finish]);
-    await examine({ ...capped.request, wanted: 5, limits: { ...capped.request.limits, puts: 1 } });
-    expect(JSON.stringify(capped.of(CALLED)[0])).toContain("Draft limit reached");
-
-    const swap = seat("write", [
-      propose(2),
-      call("retire_tasks", { tasks: ["t-sat"], reason: "saturated" }),
-      propose(3),
-      finish,
-    ]);
-    append(swap.log, "task.proposed", {
-      version: "v-sat",
-      taskId: "t-sat",
-      task: { taskId: "t-sat", family: "fixture", publicInput: {} },
-    });
-    append(swap.log, TASK_ADMISSION, { version: "v-sat", gate: 1, outcome: "passed" });
-    append(swap.log, "task.state", { version: "v-sat", state: "held" });
-    const swapped = await examine({ ...swap.request, wanted: 1 });
-    expect(swapped.ended).toBe("supplied");
-    expect(swapped.held).toHaveLength(2);
-
-    const linger = seat("write", [propose(2), propose(3), propose(4), finish]);
-    const autoClosed = await examine({ ...linger.request, wanted: 1 });
-    expect(autoClosed.ended).toBe("supplied");
-    expect(autoClosed.held).toHaveLength(1);
-    expect(linger.of("exam.turn")).toHaveLength(3);
-
-    const short = seat("write", [propose(1), finish]);
-    expect(await examine(short.request)).toMatchObject({ ended: "finished", puts: 1 });
-    expect(short.of("exam.turn")).toHaveLength(2);
-
-    const fullBatch = seat("write", [
-      call("retire_tasks", { tasks: ["t-old"], reason: "saturated" }),
-      call(PROPOSE, { tasks: Array.from({ length: 20 }, (_, i) => instance(i + 20)) }),
-      finish,
-    ]);
-    append(fullBatch.log, "task.proposed", {
-      version: "v-old",
-      taskId: "t-old",
-      task: { taskId: "t-old", family: "fixture", publicInput: {} },
-    });
-    append(fullBatch.log, TASK_ADMISSION, { version: "v-old", gate: 1, outcome: "passed" });
-    append(fullBatch.log, "task.state", { version: "v-old", state: "held" });
-    const batchExam = await examine({
-      ...fullBatch.request,
-      wanted: 20,
-      limits: { ...fullBatch.request.limits, puts: 36 },
-    });
-    expect(batchExam.ended).toBe("supplied");
-    expect(batchExam.held).toHaveLength(20);
+  it("lets the author finish early or add useful work beyond the shortage within the same draft limit", async () => {
+    for (const wanted of [0, 1, 7]) {
+      const s = seat("write", [propose(2), propose(3), finish]);
+      const examined = await examine({ ...s.request, wanted });
+      expect(examined.held).toHaveLength(2);
+      expect(examined.ended).toBe(wanted === 1 ? "supplied" : "finished");
+      expect(s.of("exam.turn")).toHaveLength(3);
+      expect(JSON.stringify(s.of(CALLED))).not.toMatch(/target met|target not yet met|replacement credit/iu);
+    }
   });
 
   it("runs the checks on an instance with an answer of its own, and keeps of a pass only that the instance has a valid answer", async () => {
@@ -858,7 +808,7 @@ describe("a session that writes tasks", () => {
     expect(solvesIn(read(s.log))).toEqual([]);
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
     const mode = writing({ ...s.request, id: "x-2", verify }, undefined);
-    expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "retire_tasks", "try_answer"]);
+    expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "try_answer"]);
     expect(mode.tools[0]?.description).toContain("No solver is put to it there.");
     for (const unsaid of [
       "try_task",
@@ -898,7 +848,7 @@ describe("a session that writes tasks", () => {
     for (const unsaid of ["314", "1,373", "you hear nothing more of it", "## What you put"]) {
       expect(mode.system).not.toContain(unsaid);
     }
-    expect(mode.finish).toContain("for the log");
+    expect(mode.finish).toContain("private note to the operator");
   });
 
   it("runs in its shell the engine a check names, from where it lies, and no other program of its tree", async () => {
@@ -945,143 +895,187 @@ describe("a session that writes tasks", () => {
     expect(s.sent[0]).not.toContain("solver-x");
   });
 
-  it("retires active held-out tasks, scored or not and this session's own, via retire_tasks and tells the frontier left", async () => {
-    const s = seat("write", [
-      propose(2),
-      call("retire_tasks", {
-        tasks: ["t-easy", "t-unscored", "t-missing", "t-drawn", "x-1-001"],
-        reason: "trivial 1.0 ceiling",
+  it("keeps an admitted task eligible when the Examiner reports a defect privately at finish", async () => {
+    const note = "x-1-001 has a reproducible defect in the supplied unit.";
+    const s = seat("write", [propose(2), call("finish", { note })]);
+    const result = await examine({ ...s.request, wanted: 1 });
+    expect(s.of("exam.finished")).toMatchObject([{ note }]);
+    expect(s.of("task.state")).toEqual([]);
+    expect(result.held).toHaveLength(1);
+    expect(writing(s.request, undefined).tools.some((tool) => tool.name === "retire_tasks")).toBe(false);
+  });
+
+  it("verifies inline witnesses in propose_tasks under final taskId with parity, retry safety, and no target leak", async () => {
+    const legacy = seat("write", []);
+    const seenIds: string[] = [];
+    const legacyMode = writing(
+      {
+        ...legacy.request,
+        wanted: 5,
+        contract: { ...legacy.request.contract, objective: { quantity: "score", direction: "higher" } },
+        requireWitness: true,
+        verify: async (task, answer) => {
+          seenIds.push(task.taskId);
+          const v = await verify(task, answer);
+          return v.kind === "pass" ? { kind: "pass", objective: 0.85 } : v;
+        },
+      },
+      undefined,
+    );
+    const badAndGood = await invoke(toolOf(legacyMode, PROPOSE), "legacy-batch", {
+      tasks: [{ ...instance(7), answer: "not-an-object" }, { ...instance(7), answer: GOOD }, instance(8)],
+    });
+    const batchText = JSON.stringify(badAndGood.output);
+    expect([
+      batchText.includes("does not follow the answer format"),
+      batchText.includes(`${legacy.request.id}-001: held out.`),
+      batchText.includes("Run a passing try_answer on this task before calling propose_tasks."),
+      batchText.includes("1 of 4 drafts put to the gate"),
+      batchText.includes("of 5"),
+    ]).toEqual([true, true, true, true, false]);
+    expect(seenIds).toEqual([`${legacy.request.id}-001`]);
+    expect(legacyMode.result().puts).toBe(1);
+    expect(legacyMode.result().held).toEqual([legacy.versionOf(`${legacy.request.id}-001`, 7)]);
+    expect(legacy.of(PROPOSED)).toEqual([
+      {
+        version: legacy.versionOf(`${legacy.request.id}-001`, 7),
+        taskId: `${legacy.request.id}-001`,
+        session: legacy.request.id,
+        task: {
+          taskId: `${legacy.request.id}-001`,
+          family: "fixture",
+          publicInput: { base: 7 },
+          hidden: { seed: 1 },
+        },
+      },
+    ]);
+    expect(legacy.of("task.feasible")).toMatchObject([
+      {
+        version: legacy.versionOf(`${legacy.request.id}-001`, 7),
+        answer: GOOD,
+        objective: { quantity: "score", direction: "higher", measure: 0.85 },
+      },
+    ]);
+
+    const wsHome = realpathSync(mkdtempSync(join(tmpdir(), "ana-inline-ws-")));
+    try {
+      writeFileSync(join(wsHome, "report.md"), "# inline witness report\n");
+      const ws = seat("write", []);
+      const { answerFormat: _ws, ...wsContract } = ws.request.contract;
+      let transient = true;
+      const wsMode = writing(
+        {
+          ...ws.request,
+          wanted: 4,
+          contract: wsContract,
+          requireWitness: true,
+          verify: async (task, _answer, _signal, files) => {
+            if (task.taskId.endsWith("-001") && transient) {
+              transient = false;
+              return { kind: "non-result", reason: "busy" };
+            }
+            if (task.taskId.endsWith("-002")) return { kind: "fail", blocking: ["check-product"] };
+            return files?.[0]?.text === "# inline witness report\n"
+              ? { kind: "pass" }
+              : { kind: "fail", blocking: ["check-product"] };
+          },
+        },
+        undefined,
+        { home: wsHome },
+      );
+      const wsPropose = toolOf(wsMode, PROPOSE);
+      const prepared = wsPropose.prepareArguments?.({
+        tasks: [
+          { ...instance(9), answer: GOOD },
+          { ...instance(9), files: [{ path: "../escape.md", text: "bad" }] },
+          { ...instance(9), files: [{ path: "report.md", text: { from_file: "report.md" } }] },
+          { ...instance(10), files: [{ path: "report.md", text: { from_file: "report.md" } }] },
+        ],
+      });
+      // SAFETY: prepared arguments for propose_tasks.
+      const firstRun = JSON.stringify((await invoke(wsPropose, "ws-1", prepared as JsonObject)).output);
+      expect([
+        firstRun.includes("Plain workspace exams submit files only"),
+        firstRun.includes("invalid answer file path"),
+        firstRun.includes(`${ws.request.id}-001: verifier unavailable (busy)`),
+        firstRun.includes(`${ws.request.id}-002: refused: author witness failed`),
+        wsMode.counted().proposed,
+      ]).toEqual([true, true, true, true, 2]);
+      const retried = JSON.stringify((await invoke(wsPropose, "ws-2", { tasks: [instance(9)] })).output);
+      expect([
+        retried.includes(`${ws.request.id}-001: held out.`),
+        wsMode.counted().proposed,
+        ws.of("task.feasible").length,
+      ]).toEqual([true, 2, 1]);
+    } finally {
+      rmSync(wsHome, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks planted inline witnesses across a batch in either order without poisoning from failed witnesses", async () => {
+    const planted = { answer: "42", unit: "N" };
+    const failing = { answer: "99", unit: "N" };
+    for (const reverse of [false, true]) {
+      const s = seat("write", []);
+      const mode = writing({ ...s.request, limits: { ...s.request.limits, puts: 10 }, verify }, undefined);
+      const clean = { family: "fixture", public_input: { base: 7 }, hidden: { seed: 1 }, answer: planted };
+      const leaker = { family: "fixture", public_input: { base: 8, leak: planted }, hidden: { seed: 1 } };
+      const selfPlanter = {
+        family: "fixture",
+        public_input: { base: 9 },
+        hidden: { seed: 1, leak: planted },
+        answer: planted,
+      };
+      const badWitness = {
+        family: "fixture",
+        public_input: { base: 10 },
+        hidden: { seed: 1 },
+        answer: failing,
+      };
+      const innocent = { family: "fixture", public_input: { base: 11, note: failing }, hidden: { seed: 1 } };
+      const tasks = reverse
+        ? [leaker, clean, selfPlanter, innocent, badWitness]
+        : [clean, leaker, selfPlanter, badWitness, innocent];
+      const out = await invoke(toolOf(mode, PROPOSE), "batch", { tasks });
+      const rows = admissionSaid(out.output?.[0]?.type === "text" ? out.output[0].text : undefined);
+      expect(rows.map(([, outcome]) => outcome)).toEqual(
+        reverse
+          ? ["refused", "held out", "refused", "held out", "refused"]
+          : ["held out", "refused", "refused", "refused", "held out"],
+      );
+      expect(mode.result().held).toHaveLength(2);
+    }
+
+    const ws = seat("write", []);
+    const { answerFormat: _ws, ...wsContract } = ws.request.contract;
+    const wsMode = writing(
+      { ...ws.request, contract: wsContract, verify: async () => ({ kind: "pass" as const }) },
+      undefined,
+    );
+    const shortText = "short-ok";
+    const longText = "inline-planted-workspace-payload-".repeat(3);
+    const wsReply = JSON.stringify(
+      await invoke(toolOf(wsMode, PROPOSE), "ws-planted", {
+        tasks: [
+          { family: "fixture", public_input: { base: 1, leak: longText }, hidden: null },
+          { family: "fixture", public_input: { base: 2, hint: shortText }, hidden: null },
+          {
+            family: "fixture",
+            public_input: { base: 3 },
+            hidden: null,
+            files: [
+              { path: "small.txt", text: shortText },
+              { path: "full.txt", text: longText },
+            ],
+          },
+        ],
       }),
-      propose(3),
-      finish,
-      finish,
-    ]);
-    const hold = (id: string, version: string) => {
-      append(s.log, "task.proposed", {
-        version,
-        taskId: id,
-        task: { taskId: id, family: "fixture", publicInput: {} },
-      });
-      append(s.log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
-      append(s.log, "task.state", { version, state: "held" });
-    };
-    for (const [id, version] of [
-      ["t-easy", "v-easy"],
-      ["t-unscored", "v-unscored"],
-      ["t-drawn", "v-drawn"],
-    ] as const) {
-      hold(id, version);
-    }
-    append(s.log, "comparison.started", {
-      session: "g-2",
-      old: "h1",
-      fresh: "h2",
-      starter: "h1",
-      setting: "set-1",
-      solves: 1,
-      level: 0.05,
-      tasks: ["v-drawn"],
-    });
-    append(s.log, "comparison.reported", {
-      session: "g-1",
-      old: "h1",
-      fresh: "h2",
-      starter: "h1",
-      setting: "set-1",
-      reading: "no-step",
-      versions: ["v-easy"],
-      scored: { differences: [0] },
-    });
-    expect(await examine({ ...s.request, wanted: 2 })).toMatchObject({
-      ended: "finished",
-      held: [s.versionOf("x-1-002", 3)],
-    });
-    const retiredCall = s.of(CALLED).find(({ tool }) => tool === "retire_tasks");
-    expect(retiredCall?.text).toContain("Retired 3 tasks: t-easy, t-unscored, x-1-001.");
-    expect(retiredCall?.text).toContain("Skipped t-missing: unknown task.");
-    expect(retiredCall?.text).toContain("Skipped t-drawn: drawn into a comparison still running.");
-    expect(retiredCall?.text).toMatch(/\n\d+ active frontier tasks? remain\.$/u);
-    const states = s.of("task.state").filter(({ state }) => state === "refused");
-    expect(states).toHaveLength(3);
-    expect(states[0]).toMatchObject({ by: "examiner", reason: "trivial 1.0 ceiling" });
-  });
-
-  it("tells the frontier left after a retirement, with no bound or directive", async () => {
-    const told: string[] = [];
-    const refused: boolean[][] = [];
-    for (const held of [10, 42]) {
-      const s = seat("write", [
-        call("retire_tasks", { tasks: [""], reason: "" }),
-        call("retire_tasks", { tasks: ["u"], reason: "e" }),
-        call("retire_tasks", { tasks: ["t-0"], reason: "easy" }),
-        propose(1),
-        finish,
-      ]);
-      const versions = Array.from({ length: held }, (_, at) => `v-${String(at)}`);
-      for (const [at, version] of versions.entries()) {
-        const taskId = `t-${String(at)}`;
-        append(s.log, "task.proposed", {
-          version,
-          taskId,
-          task: { taskId, family: "fixture", publicInput: {} },
-        });
-        append(s.log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
-        append(s.log, "task.state", { version, state: "held" });
-      }
-      append(s.log, "comparison.reported", {
-        session: "g-1",
-        old: "h1",
-        fresh: "h2",
-        starter: "h1",
-        setting: "set-1",
-        reading: "no-step",
-        versions: ["v-0"],
-        scored: { differences: [0] },
-      });
-      await examine({ ...s.request, wanted: 1 });
-      const retires = s.of(CALLED).filter(({ tool }) => tool === "retire_tasks");
-      refused.push(retires.map(({ isError }) => isError === true));
-      const text = retires.at(-1)?.text;
-      told.push((isString(text) ? text : "").split("\n").at(-1) ?? "");
-    }
-    expect(told).toEqual(["9 active frontier tasks remain.", "41 active frontier tasks remain."]);
-    expect(new Set(refused.map((each) => each.join(",")))).toEqual(new Set(["true,false,false"]));
-  });
-
-  it("credits same-epoch prior-session retirements toward replacement supply up to limits.puts", async () => {
-    const seedTask = (log: string, version: string, taskId: string) => {
-      append(log, "task.proposed", { version, taskId, task: { taskId, family: "fixture", publicInput: {} } });
-      append(log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
-      append(log, "task.state", { version, state: "held" });
-    };
-    const sameEpoch = seat("write", [
-      call("retire_tasks", { tasks: ["t-prev", "t-prev2"], reason: "no headroom" }),
-      propose(1),
-      propose(2),
-      propose(3),
-      finish,
-    ]);
-    seedTask(sameEpoch.log, "v-prev", "t-prev");
-    seedTask(sameEpoch.log, "v-prev2", "t-prev2");
-    const replaced = await examine({
-      ...sameEpoch.request,
-      wanted: 1,
-      limits: { ...sameEpoch.request.limits, puts: 2 },
-    });
-    expect(replaced.ended).toBe("supplied");
-    expect(replaced.held).toHaveLength(2);
-
-    const priorEpoch = seat("write", [
-      call("retire_tasks", { tasks: ["t-old"], reason: "no headroom" }),
-      propose(1),
-      propose(2),
-      finish,
-    ]);
-    seedTask(priorEpoch.log, "v-old", "t-old");
-    append(priorEpoch.log, "harness.promoted", { harness: "h2", from: "h1" });
-    const unchanged = await examine({ ...priorEpoch.request, wanted: 1 });
-    expect(unchanged.ended).toBe("supplied");
-    expect(unchanged.held).toHaveLength(1);
+    );
+    expect([
+      wsReply.includes("-001: refused: it carries, whole, an answer that passed try_answer"),
+      wsReply.includes("-002: held out."),
+      wsReply.includes("-003: held out."),
+    ]).toEqual([true, true, true]);
   });
 });
 
@@ -1144,20 +1138,15 @@ describe("one Examiner conversation across the host's asks", () => {
     for (const unsaid of ["17", "harder", "wanted"]) expect(told).not.toContain(unsaid);
   });
 
-  it("closes a conversation whose ask finished holding nothing, so the next ask opens afresh", async () => {
-    const s = seat("write", [finish, finish, propose(2), finish]);
-    const rested: string[] = [];
-    const examined = await examine({
-      ...s.request,
-      wanted: 1,
-      rest: async (ask) => {
-        rested.push(ask.ended);
-        return { ...s.request, id: "x-2", wanted: 1 };
-      },
-    });
-    expect(rested).toEqual([]);
-    expect(examined).toMatchObject({ ended: "finished", held: [] });
-    expect(s.of("exam.started").map(({ session }) => session)).toEqual(["x-1"]);
+  it("retains the conversation after an empty ask and accepts new tasks on wake", async () => {
+    const s = seat("write", [finish, propose(2), finish]);
+    const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1 }];
+    await examine({ ...s.request, wanted: 0, rest: async () => asks.shift() ?? null });
+    expect(s.of("exam.finished").map(({ session, ended }) => [session, ended])).toEqual([
+      ["x-1", "finished"],
+      ["x-2", "supplied"],
+    ]);
+    expect(s.of("exam.started")[1]).toMatchObject({ session: "x-2", conversation: "x-1" });
   });
 
   it("writes opening.md with the current ask's record and limits, updating across wakes", async () => {
@@ -1226,6 +1215,31 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(next.sent[0]).toContain("x-1-001 (fixture)");
   });
 
+  it("closes a supplied ask without waiting for another when cancelled at the home snapshot", async () => {
+    const s = seat("write", [propose(2), finish]);
+    const kill = new AbortController();
+    let waits = 0;
+    const result = await examine(
+      {
+        ...s.request,
+        get id() {
+          if (s.of("exam.finished").length > 0) kill.abort();
+          return s.request.id;
+        },
+        kill: kill.signal,
+        wanted: 1,
+        rest: async () => {
+          waits += 1;
+          return null;
+        },
+      },
+      { ...WALL, keep: join(dirname(s.log), "rest-home") },
+    );
+    expect(existsSync(join(dirname(s.log), EXAMINER_HOMES, `${s.request.id}.json`))).toBe(true);
+    expect([kill.signal.aborted, result.ended, waits]).toEqual([true, "supplied", 0]);
+    expect(s.of("exam.finished")).toHaveLength(1);
+  });
+
   it("honours a later ask's own kill signal when waking a resting conversation", async () => {
     const firstKill = new AbortController();
     const secondKill = new AbortController();
@@ -1292,7 +1306,10 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(existsSync(join(keep, "tasks", "pending.json"))).toBe(true);
     const homeTexts = withHome.of(CALLED).map(({ text }) => (isString(text) ? text : ""));
     expect(homeTexts[0]).toContain(cue);
-    expect(homeTexts[0]).toContain("## Frozen Contract");
+    expect(homeTexts[0]).toContain("Ask x-compact: 0 held out, 0 of 4 drafts put to the gate.");
+    expect(homeTexts[0]).toContain("opening.md, reviews.json, metrics.json, and tasks/<id>.json");
+    expect(homeTexts[0]).not.toContain("## Frozen Contract");
+    expect(homeTexts[0]).not.toContain("Unresolved refused drafts");
     expect(homeTexts[1]).toContain("held out.");
     expect(readFileSync(join(keep, "opening.md"), "utf8")).toContain("## Frozen Contract");
   });
@@ -1323,7 +1340,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(isNumber(finishCall?.ms) && finishCall.ms < 60).toBe(true);
   });
 
-  it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes read_opening on hold and retire", async () => {
+  it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes the opening without losing earlier tasks", async () => {
     const withServed = (
       models: ReturnType<ReturnType<typeof seat>["request"]["models"]>,
       served: readonly string[],
@@ -1386,7 +1403,7 @@ describe("one Examiner conversation across the host's asks", () => {
     const retiring = seat("write", [
       propose(2),
       bash("cat opening.md"),
-      call("retire_tasks", { tasks: ["t-stale"], reason: "redundant" }),
+      propose(3),
       bash("cat opening.md"),
       finish,
     ]);
@@ -1407,10 +1424,11 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(reads).toHaveLength(2);
     expect(reads[0]).toContain("t-stale");
     expect(reads[0]).toContain("x-1-001");
-    expect(reads[1]).not.toContain("t-stale");
+    expect(reads[1]).toContain("t-stale");
+    expect(reads[1]).toContain("x-1-002");
   });
 
-  it("preserves bash structuredOutput when wrap-up auto-rests into a new ask and stops trailing bash calls cleanly", async () => {
+  it("preserves bash structuredOutput before the Examiner explicitly finishes an ask", async () => {
     const multiWrapBash = fauxAssistantMessage(
       [
         fauxToolCall("bash", { command: "echo wrap-final" }),
@@ -1418,7 +1436,7 @@ describe("one Examiner conversation across the host's asks", () => {
       ],
       { stopReason: "toolUse" },
     );
-    const s = seat("write", [propose(2), bash("echo wrap-1"), multiWrapBash, propose(3), finish]);
+    const s = seat("write", [propose(2), bash("echo wrap-1"), multiWrapBash, finish, propose(3), finish]);
     const asks: Ask[] = [{ ...s.request, id: "x-2", wanted: 1 }];
     const examined = await examine(
       {
@@ -1433,5 +1451,262 @@ describe("one Examiner conversation across the host's asks", () => {
       ["x-1", "supplied", null],
       ["x-2", "supplied", null],
     ]);
+  });
+
+  it("resolves from_file arguments safely, blocks planted workspace deliverables, and enforces requireWitness retry-safe admission", async () => {
+    const spelled = (base: number) => {
+      const { family, public_input, hidden } = instance(base);
+      return { family, public_input, hidden };
+    };
+    const [home, outside] = [
+      realpathSync(mkdtempSync(join(tmpdir(), "ana-from-file-"))),
+      realpathSync(mkdtempSync(join(tmpdir(), "ana-from-file-out-"))),
+    ];
+    try {
+      const answer = { answer: "49", unit: "N" };
+      const large = {
+        ...spelled(7),
+        public_input: { base: 7, rows: Array.from({ length: 1000 }, (_, n) => n * 1.5) },
+      };
+      const files = [{ path: "out/report.md", text: "x".repeat(60_000) }];
+      const rawBin = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
+      writeFileSync(join(home, "task.json"), JSON.stringify(large));
+      writeFileSync(join(home, "files.json"), JSON.stringify(files));
+      writeFileSync(
+        join(home, "misshapen.json"),
+        JSON.stringify([{ name: "out/report.md", body: "y".repeat(60_000) }]),
+      );
+      writeFileSync(join(home, "chart.png"), rawBin);
+      writeFileSync(join(home, "data.csv"), "a,b\n1,2\n");
+      writeFileSync(join(home, "design.json"), '{"joints":[[0,0,0]]}');
+      writeFileSync(join(home, "literal.json"), '{"from_file":"loop.json"}');
+      writeFileSync(
+        join(home, "public.json"),
+        JSON.stringify({
+          files: [
+            { path: "data.csv", text: { from_file: "data.csv" } },
+            { path: "design.json", text: { from_file: "design.json" } },
+            { path: "literal.json", text: { from_file: "literal.json" } },
+            { path: "chart.png", base64: { from_file: "chart.png" } },
+          ],
+        }),
+      );
+      writeFileSync(join(home, "loop.json"), JSON.stringify({ from_file: "loop.json" }));
+      writeFileSync(join(home, "broken.json"), "{ not json");
+      mkdirSync(join(home, "folder.json"));
+      writeFileSync(join(home, "large.json"), `"${"x".repeat(DELIVERABLES.bytes)}"`);
+      writeFileSync(join(home, "dataset.json"), `"${"x".repeat(5_000_000)}"`);
+      writeFileSync(join(outside, "task.json"), JSON.stringify(large));
+      symlinkSync(join(outside, "task.json"), join(home, "linked.json"));
+
+      const trying = (at: string | null = home) =>
+        toolOf(
+          writing(
+            { ...seat("write", []).request, verify: async () => ({ kind: "pass" as const }) },
+            undefined,
+            { home: at ?? undefined },
+          ),
+          "try_answer",
+        );
+      const prepared = (args: JsonObject, at: string | null = home) => trying(at).prepareArguments?.(args);
+      const tool = trying();
+      const check = (args: JsonObject): void => {
+        validateToolArguments(tool, { type: "toolCall", id: "", name: tool.name, arguments: args });
+      };
+
+      const byFile = { ...large, answer, files: { from_file: "files.json" } };
+      expect(() => check(byFile)).toThrow("files");
+      const filled = prepared(byFile);
+      expect(filled).toMatchObject({ files });
+      // SAFETY: prepared arguments of a JSON-object tool call.
+      expect(() => check(filled as JsonObject)).not.toThrow();
+      expect(
+        prepared({ ...large, answer, files: [{ path: "chart.png", base64: { from_file: "chart.png" } }] }),
+      ).toMatchObject({
+        files: [{ path: "chart.png", base64: rawBin.toString("base64") }],
+      });
+      expect(prepared({ ...large, public_input: { from_file: "public.json" }, answer })).toMatchObject({
+        public_input: {
+          files: [
+            { path: "data.csv", text: "a,b\n1,2\n" },
+            { path: "design.json", text: '{"joints":[[0,0,0]]}' },
+            { path: "literal.json", text: '{"from_file":"loop.json"}' },
+            { path: "chart.png", base64: rawBin.toString("base64") },
+          ],
+        },
+      });
+      expect(() =>
+        prepared({
+          ...large,
+          answer,
+          files: [{ path: "design.json", text: { from_file: { text: "design.json" } } }],
+        }),
+      ).toThrow("from_file must be a relative path string");
+      expect(prepared({ ...large, answer: { from_file: "task.json", extra: 1 } })).toMatchObject({
+        answer: { from_file: "task.json", extra: 1 },
+      });
+      expect(() => prepared({ ...large, answer: { from_file: "loop.json" } })).toThrow("4 files deep");
+      expect(() => prepared({ ...large, answer: { from_file: "dataset.json" } })).not.toThrow();
+      let refusal = "";
+      try {
+        prepared({ ...large, answer, files: { from_file: "misshapen.json" } });
+      } catch (error) {
+        refusal = String(error);
+      }
+      expect([refusal.includes("files.0.path"), refusal.includes("yyyy"), refusal.length < 2000]).toEqual([
+        true,
+        false,
+        true,
+      ]);
+      for (const [path, why] of [
+        ["../outside.json", "outside your home"],
+        [join(outside, "task.json"), "outside your home"],
+        ["linked.json", "links outside your home"],
+        ["absent.json", "no such file"],
+        ["folder.json", "not a regular file"],
+        ["large.json", `over the ${String(DELIVERABLES.bytes)}-byte limit`],
+        ["broken.json", "not valid JSON"],
+      ] as const) {
+        expect(() => prepared({ ...large, answer: { from_file: path } })).toThrow(why);
+      }
+      expect(() => prepared({ ...large, answer: { from_file: "task.json" } }, null)).toThrow("no home");
+      expect([
+        trying().description.includes("from_file"),
+        trying(null).description.includes("from_file"),
+      ]).toEqual([true, false]);
+    } finally {
+      for (const dir of [home, outside]) rmSync(dir, { recursive: true, force: true });
+    }
+
+    const s = seat("write", []);
+    const { answerFormat: _ws, ...wsContract } = s.request.contract;
+    const mode = writing(
+      { ...s.request, contract: wsContract, verify: async () => ({ kind: "pass" as const }) },
+      undefined,
+    );
+    const shortText = "short-ok";
+    const longText = "planted-solution-payload-".repeat(4);
+    const longBin = Buffer.alloc(72, 0xab).toString("base64");
+    await invoke(toolOf(mode, "try_answer"), "t1", {
+      ...spelled(11),
+      files: [
+        { path: "small.txt", text: shortText },
+        { path: "full.txt", text: longText },
+        { path: "blob.bin", base64: longBin },
+      ],
+    });
+    const reply = JSON.stringify(
+      await invoke(toolOf(mode, PROPOSE), "p1", {
+        tasks: [
+          { ...spelled(12), public_input: { base: 12, hint: shortText } },
+          { ...spelled(13), public_input: { base: 13, leak: longText } },
+          { ...spelled(14), hidden: { leak: longBin } },
+        ],
+      }),
+    );
+    expect([
+      reply.includes("-001: held out."),
+      reply.includes("-002: refused: it carries, whole, an answer that passed try_answer"),
+      reply.includes("-003: refused: it carries, whole, an answer that passed try_answer"),
+    ]).toEqual([true, true, true]);
+
+    let [verifyCalls, transient] = [0, true];
+    const strictSeat = seat("write", []);
+    const witnessed = writing(
+      {
+        ...strictSeat.request,
+        contract: wsContract,
+        requireWitness: true,
+        verify: async (task) => {
+          verifyCalls += 1;
+          if (task.taskId.endsWith("-001") && transient) {
+            transient = false;
+            return { kind: "non-result" as const, reason: "busy" };
+          }
+          return task.taskId.endsWith("-002")
+            ? { kind: "fail" as const, blocking: ["check-product"] }
+            : { kind: "pass" as const };
+        },
+      },
+      undefined,
+    );
+    const [wTry, wPropose] = [toolOf(witnessed, "try_answer"), toolOf(witnessed, PROPOSE)];
+    expect(JSON.stringify(await invoke(wPropose, "p-raw", { tasks: [spelled(20)] }))).toContain(
+      "Run a passing try_answer on this task before calling propose_tasks.",
+    );
+    expect(witnessed.counted().proposed).toBe(0);
+
+    const taskOk = { family: "fixture", public_input: { base: 22 }, hidden: { target: 1.4 } };
+    const sampleFiles = [{ path: "summary.csv", text: "model,est\nprimary,1.42\n" }];
+    await invoke(wTry, "t-ok", { ...taskOk, files: sampleFiles });
+    const dupBatch = JSON.stringify(await invoke(wPropose, "p-dup-retry", { tasks: [taskOk, taskOk] }));
+    expect([
+      dupBatch.includes("verifier unavailable (busy); retry propose_tasks"),
+      dupBatch.includes("An instance proposed before was not taken again."),
+      strictSeat.of(PROPOSED).length,
+      witnessed.counted().proposed,
+    ]).toEqual([true, true, 0, 1]);
+
+    const retried = JSON.stringify(await invoke(wPropose, "p-retry-ok", { tasks: [taskOk] }));
+    expect([
+      retried.includes(`${strictSeat.request.id}-001: held out.`),
+      witnessed.counted().proposed,
+      strictSeat.of(PROPOSED).length,
+      strictSeat.of("task.feasible").length,
+    ]).toEqual([true, 1, 1, 1]);
+
+    const taskBad = { family: "fixture", public_input: { base: 23 }, hidden: { target: 2 } };
+    await invoke(wTry, "t-bad", { ...taskBad, files: sampleFiles });
+    const failedFinal = JSON.stringify(await invoke(wPropose, "p-bad", { tasks: [taskBad] }));
+    expect([
+      failedFinal.includes(`${strictSeat.request.id}-002: refused: author witness failed`),
+      witnessed.counted().held.length,
+      witnessed.counted().refused.length,
+      verifyCalls >= 5,
+    ]).toEqual([true, 1, 1, true]);
+  });
+
+  it("mounts optional sharedDir read-only in the Examiner sandbox and excludes it from home snapshots", async () => {
+    const sharedDir = realpathSync(mkdtempSync(join(tmpdir(), "ana-exam-pub-")));
+    const keep = realpathSync(mkdtempSync(join(tmpdir(), "ana-exam-pub-keep-")));
+    try {
+      mkdirSync(join(keep, "shared"));
+      writeFileSync(join(keep, "shared", "private.txt"), "draft notes");
+      mkdirSync(join(sharedDir, "practice"), { recursive: true });
+      writeFileSync(join(sharedDir, "contract.json"), '{"scope":"public-test"}\n');
+      writeFileSync(join(sharedDir, "practice", "t-1.json"), '{"taskId":"t-1"}\n');
+      const s = seat("write", [
+        bash(
+          [
+            'cat "$HOME/shared/contract.json"',
+            'cat "$HOME/shared/practice/t-1.json"',
+            '(echo x > "$HOME/shared/contract.json") 2>/dev/null && echo c-wrote || echo c-denied',
+            '(echo x > "$HOME/shared/evil.txt") 2>/dev/null && echo new-wrote || echo new-denied',
+          ].join("\n"),
+        ),
+        call("read", { path: "shared/contract.json" }),
+        call("write", { path: "shared/contract.json", content: "tamper" }),
+        finish,
+      ]);
+      await examine(s.request, { ...WALL, keep, sharedDir });
+      expect(s.of(CALLED).find(({ tool }) => tool === "read")?.text).toContain("public-test");
+      expect(s.of(CALLED).find(({ tool }) => tool === "write")?.isError).toBe(true);
+      const out = s.of(CALLED).find(({ tool }) => tool === "bash")?.text;
+      expect(isString(out) ? out.trim().split("\n") : []).toEqual([
+        '{"scope":"public-test"}',
+        '{"taskId":"t-1"}',
+        "c-denied",
+        "new-denied",
+      ]);
+      expect(s.sent[0]).toContain("shared/ holds the read-only public contract");
+      expect(existsSync(join(keep, "shared"))).toBe(false);
+      const saved = readdirSync(keep).find((name) => name.startsWith("shared.local-"));
+      expect(readFileSync(join(keep, saved ?? "", "private.txt"), "utf8")).toBe("draft notes");
+      expect(readFileSync(join(sharedDir, "contract.json"), "utf8")).toBe('{"scope":"public-test"}\n');
+      expect(existsSync(join(sharedDir, "evil.txt"))).toBe(false);
+    } finally {
+      rmSync(sharedDir, { recursive: true, force: true });
+      rmSync(keep, { recursive: true, force: true });
+    }
   });
 });

@@ -352,6 +352,16 @@ describe("the pairs a comparison reads from its log", () => {
     const [validReport] = lastReports(validLog);
     if (validReport === undefined) throw new Error("expected report");
     expect(pairsReported(validLog, validReport)).toHaveLength(1);
+    const amended = validLog.toSpliced(
+      -1,
+      0,
+      event("comparison.reported", { session: COMPARISON, scored: null }),
+    );
+    const [latest] = lastReports(amended);
+    if (latest === undefined) throw new Error("expected amended report");
+    for (const arm of ["old", "fresh"] as const) {
+      expect(pairsReported(amended, latest, arm)).toEqual(pairsReported(validLog, validReport, arm));
+    }
     for (const bad of [
       { ...validReport.data, scored: null },
       { ...validReport.data, old: 1 },
@@ -539,9 +549,9 @@ describe("report folds over ladder reports, checkpoints, references and release 
       folded.bests.get("m"),
       folded.bestScores.get("m"),
       folded.awaitingReview,
-      poolOf(failedLog).standings.get("f1")?.won,
-      poolOf(singleFamLog).standings.has("sf3"),
-    ]).toEqual([false, 10, { a: 0.5 }, [], "other", false]);
+      poolOf(failedLog).outcomes.get("f1"),
+      poolOf(singleFamLog).outcomes.get("sf3"),
+    ]).toEqual([false, 10, { a: 0.5 }, [], "reference-none", "awaiting-review"]);
 
     for (const [rule, best, expected] of [
       [{ direction: "higher", scale: "unit" }, 0.5, 0.5],
@@ -643,6 +653,15 @@ describe("report folds over ladder reports, checkpoints, references and release 
       ),
     ).toBe(true);
 
+    for (const family of ["__proto__", "constructor", "toString"]) {
+      expect(familyConcentration([family, "a", family, "b", family, "c"])).toEqual({
+        total: 6,
+        distinct: 4,
+        top: 3,
+        topFamily: family,
+        concentrated: true,
+      });
+    }
     expect(familyConcentration([])).toMatchObject({ topFamily: null, top: 0, concentrated: false });
     expect(familyConcentration(["a", "b", "b", "b", "", null, "a", "b"], 8)).toMatchObject({
       total: 8,

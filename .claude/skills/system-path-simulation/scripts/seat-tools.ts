@@ -7,6 +7,8 @@ import type { BuildRequest } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { namesOf } from "#src/campaign/names.ts";
 import { openingOf } from "#src/campaign/opening.ts";
+import { pendingSignals } from "#src/campaign/signal.ts";
+import { withAdvice } from "#src/examiner/session.ts";
 import { harnessInventory } from "#src/harness/programs.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
@@ -439,7 +441,8 @@ async function composeBuilder(input: {
     ),
     campMod.resolveCheckpoint(campaign, "--reference", campMod.PROMOTED),
   ]);
-  const opening = led === null ? null : termsMod.opened(log, led, "scripted");
+  const budget = pendingSignals(events).filter(({ kind }) => kind === "budget");
+  const opening = led === null ? null : termsMod.opened(log, led, "scripted", budget);
   const model = campMod.modelNamed(
     asString(parsed.builder) ?? opening?.seats.builder?.model ?? "claude/claude-opus-5-5",
   );
@@ -558,9 +561,10 @@ export async function composePrompt(input: {
       import(join(tree, script)),
       import(join(tree, "src/examiner/write.ts")),
     ])) as [typeof import("#tools/eval/examine.ts"), typeof import("#src/examiner/write.ts")];
-    await examineCommand([...flags, "--name", name], (request) =>
-      show(writing(request, undefined, { home: scratchHome }), request.resumeWith),
-    );
+    await examineCommand([...flags, "--name", name], (request) => {
+      const writer = writing(request, undefined, { home: scratchHome });
+      return show(writer, withAdvice(request.resumeWith ?? writer.opening, request));
+    });
     return 0;
   } finally {
     if (scratchHome !== undefined) rmSync(scratchHome, { recursive: true, force: true });

@@ -24,7 +24,7 @@ export const TASK =
   "A task has a family name naming its distinct structural problem archetype (shared across sibling tasks, not one domain-wide umbrella label), a public input and hidden values. Solvers read family and public input; checks and judged criteria receive hidden values.";
 
 export const FAIR =
-  "Author original tasks from domain principles (web search may verify real standards or APIs; never search for, fetch, or copy tasks from public benchmarks). Check only published rules, scope, conventions and cited standards. Define required outputs once in the public brief or template and check against that definition. Specify exact files, sheets or fields only when essential. Otherwise accept equivalent work. Derive intermediate quantities inside the checker unless the recipient needs them delivered. For each task, verify a complete answer with only the requested outputs. If a correct answer fails, revise the task or, before freeze, the checker. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
+  "Author original tasks from domain principles (web search may verify real standards or APIs; never search for, fetch, or copy tasks from public benchmarks). Check only published rules, scope, conventions and cited standards. Define required outputs once in the public brief or template and check against that definition. Specify exact files, sheets or fields only when essential. Otherwise accept equivalent work. Derive intermediate quantities inside the checker unless the recipient needs them delivered. Cross-check decisive results independently against the public inputs. For each task, verify a complete answer with only the requested outputs. If a correct answer fails, revise the task or, before freeze, the checker. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
 
 export const ORACLE_GROUNDING =
   "Generate tasks forward from exact ground truth (never an ad-hoc or LLM-solved sample). Keep expected values for every computable stage and numeric field, domain invariants, smooth partial-credit scales and Judge references in `hidden`. When scoring noisy or probabilistic quantities numerically, use the deterministic data-implied conditional reference or average proper scores across conditional draws before linear normalisation.";
@@ -33,7 +33,7 @@ function ranking(objective?: Objective): string {
   if (!objective) return "Without an objective, valid answers always tie.";
   const code = codeObjective(objective);
   const scope =
-    "Give the Judge task-specific evidence in `hidden` to distinguish a sound alternative from a plausible but unsupported conclusion.";
+    "In `hidden`, identify the evidence that supports a decision and where a different conclusion would be defensible.";
   if (!code) return `The Judge compares valid work directly. ${scope}`;
   const rule = `The numerical comparison ignores gaps below ${String(TIE_TOLERANCE * 100)}% ${gapBasis(code)}.`;
   return hasJudge(objective) ? `${rule} The Judge resolves aggregate ties. ${scope}` : `${rule} Ties stand.`;

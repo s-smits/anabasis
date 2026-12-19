@@ -2,7 +2,7 @@ import { isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { INLINE_INPUT_BYTES, opened, seededPath, taskFiles } from "../kernel/task.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { GUIDE_FILE } from "../meta/bundle-layout.ts";
+import { GUIDE_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -40,7 +40,6 @@ export interface SolvePromptContext {
 }
 
 export const NUDGE = "Finish the task with the available tools, then submit your answer.";
-const INSTRUCTION_FILE = "INSTRUCTION.md";
 const LISTED_CAPABILITIES = 20;
 const INSTRUCTION_KEYS = ["instruction", "prompt", "brief", "task"] as const;
 
@@ -125,7 +124,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
       : []),
     ...(capabilities.toolCli === true
       ? [
-          "Call tools directly or from Bash with `ana-tool NAME --field value` (`ana-tool NAME --help` for flags).",
+          "Call tools directly or from Bash with `ana-tool NAME --field value`. Use `ana-tool --help` to find tools and `ana-tool NAME --help` for flags.",
         ]
       : capabilities.programs.length > 0
         ? ["Harness executables are on PATH. You can also use them in scripts and pipelines."]
@@ -154,7 +153,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
       : [`## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}.`]),
     ...(capabilities.hook
       ? [
-          "## Pre-submit verification hook\n`submit` runs `$ANA_TOOLCHAIN/hooks/before_submit` (up to 2 nudges on failure).",
+          "## Pre-submit verification hook\n`submit` runs `$ANA_TOOLCHAIN/hooks/before_submit` (up to 2 distinct warnings).",
         ]
       : []),
   ];

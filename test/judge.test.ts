@@ -316,12 +316,25 @@ describe("the pairwise judge", () => {
     await judgePair(crowded.reader, {
       log: crowded.log,
       comparison: "g-crowded",
-      task: { ...TASK, family: "family-".repeat(100) },
+      task: {
+        ...TASK,
+        family: "family-".repeat(100),
+        publicInput: {
+          files: [
+            { path: "INSTRUCTION.md", text: "Choose the safest crossing." },
+            { path: "rows.csv", text: "raw-data-only" },
+          ],
+        },
+      },
       contract: wsContract,
       first: "s-crowded",
       second: "s-weak",
     });
+    expect(crowded.sent).toHaveLength(2);
     for (const shown of crowded.sent) {
+      expect(shown).toContain("Choose the safest crossing.");
+      expect(shown.indexOf("Choose the safest crossing.")).toBeLessThan(shown.indexOf(CANARY));
+      expect(shown).not.toContain("raw-data-only");
       for (let i = 0; i < 5; i += 1) expect(shown).toContain(`- f${String(i)}.txt — case/`);
       expect(shown).toContain("-answer.json)");
       for (const slot of ["A", "B"]) expect(shown).toContain(`case/${slot}-embedded/`);

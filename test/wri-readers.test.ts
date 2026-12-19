@@ -2552,7 +2552,7 @@ describe("the hours between two events", () => {
       }),
     ];
     expect(scoreRows(logEvents).join("\n")).toContain(
-      "cross-arm unanimous 1/2 (50.0%), larger wins by total bytes 1/1 (100.0%), by single .md bytes 1/1 (100.0%)",
+      "cross-arm unanimous 1/2 (50.0%), larger wins by total bytes 1/1 (100.0%), by single .md bytes 1/1 (100.0%); new arm wins when its .md is longer 1/1 (100.0%), shorter 0/0",
     );
     expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge preferences (1 completed pairs");
     const sizes = logEvents.map(({ at, kind, data }) => {

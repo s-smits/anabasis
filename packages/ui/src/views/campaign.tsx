@@ -37,7 +37,7 @@ const MOVE_WORD = {
   accept: "Audit the checker",
   prepare: "Prepare & release practice tasks",
   examine: "Examiner session",
-  build: "Builder session",
+  build: "Builder conversation",
   compare: "Comparison",
   promote: "Promotion",
   revert: "Revert reference",
@@ -403,7 +403,7 @@ function Readouts({ reading }: { reading: CampaignReading }) {
             nextMove === null
               ? "the decision table could not be asked"
               : reasonOf(
-                  `${nextMove.why}${open}${reading.attended ? (ATTENDED_WAITS.get(nextMove.move) ?? "") : ""}${advised ? "; the Builder leads this campaign and may make another move" : ""}`,
+                  `${nextMove.why}${open}${reading.attended ? (ATTENDED_WAITS.get(nextMove.move) ?? "") : ""}${advised ? "; the same Builder can continue across comparisons and promotions" : ""}`,
                 )
           }
           tone={nextMove?.move === "end" ? "warn" : "neutral"}

@@ -354,6 +354,14 @@ describe("what the Campaign pane reads off its comparisons", () => {
     expect(signals[1]).toMatchObject({ key: "g-2", net: 0, noiseUntied: 0, noiseBand: [0, 0], quiet: true });
     expect(signals[2]).toMatchObject({ key: "g-3", net: 3, noiseUntied: 10, noiseBand: [-10, 10] });
     expect(signals[3]).toMatchObject({ key: "g-4", net: 3, noiseUntied: null, noiseBand: null });
+    const omittedNoise = signalRows([
+      {
+        ...balancedNoiseBar,
+        id: "g-omitted",
+        noise: balancedNoiseBar.noise === null ? null : { ...balancedNoiseBar.noise, judging: "omitted" },
+      },
+    ]);
+    expect(omittedNoise[0]).toMatchObject({ key: "g-omitted", noiseUntied: null, noiseBand: null });
 
     for (let max = 0; max <= 50; max += 1) {
       const ticks = symmetricTicks(max);
@@ -436,12 +444,20 @@ describe("what the Campaign pane reads off its comparisons", () => {
       { move: "g-1", label: "B, C", toStarter: true },
     ]);
   });
-  test("partitions harness files into Guide, Tools, Programs, Library, Docs, Toolchain, and Other", () => {
-    expect(PART_NAMES).toEqual(["Guide", "Tools", "Programs", "Library", "Docs", "Toolchain", "Other"]);
+  test("groups tool definitions separately from their executable programs", () => {
+    expect(PART_NAMES).toEqual([
+      "Guide",
+      "Tool definitions",
+      "Programs",
+      "Library",
+      "Docs",
+      "Toolchain",
+      "Other",
+    ]);
     const cases: readonly (readonly [string, string])[] = [
       ["agent/BUILT_AGENTS.md", "Guide"],
-      ["agent/tools-spec.json", "Tools"],
-      ["agent/tools.ts", "Tools"],
+      ["agent/tools-spec.json", "Tool definitions"],
+      ["agent/tools.ts", "Tool definitions"],
       [".toolchain/bin/stat-scan", "Programs"],
       [".toolchain/lib/pkg/core.py", "Library"],
       [".toolchain/docs/methods.md", "Docs"],

@@ -107,6 +107,7 @@ export interface ComparisonBar {
   readonly kind: "candidate" | "repeat" | "control";
   readonly repeats: string | null;
   readonly setting: string | null;
+  readonly test?: "sign" | "wilcoxon";
   readonly level: number;
   readonly tasks: number;
   readonly tally: Tally | null;
@@ -124,6 +125,7 @@ export interface ComparisonBar {
     readonly p: number;
     readonly scores: readonly number[];
     readonly flips: number | null;
+    readonly judging?: "none" | "measured" | "omitted";
   } | null;
   readonly carried: { readonly won: Carried; readonly lost: Carried } | null;
   readonly rulings: Rulings;
@@ -233,7 +235,7 @@ export type Turn = Pick<TracedTurn, "index" | "text" | "stopReason" | "error" | 
   readonly turn: number;
 };
 
-export type ToolCall = Pick<TracedCall, "index" | "tool" | "args" | "isError" | "ms"> & {
+export type ToolCall = Pick<TracedCall, "index" | "tool" | "args" | "isError" | "unfinished" | "ms"> & {
   readonly seq: number;
   readonly turn: number;
   readonly result: string | null;

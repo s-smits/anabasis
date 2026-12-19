@@ -24,7 +24,7 @@ For a `before` vs `after` comparison, render two independent packets from the `b
 Spawn a fresh read-only subagent (`research` or read-only `self`) given **only** the `live-seat.ts actor` output — never the PR diff, commit message, hypothesis, or repository source (`P1`, `P6`):
 
 - Instruct it to act strictly as the seat for Turn 1: write its reasoning and emit concrete JSON tool call(s) matching `=== SCHEMA`.
-- Supply realistic host tool results back via `send_message` (computed read-only from the staged seed/home, verifier, or schema validator — never coaching the seat), stepping 3–6 turns or until it calls `finish` / `compare` / `draft_exam` / `propose_tasks`.
+- Supply realistic host tool results back via `send_message` (computed read-only from the staged seed/home, verifier, or schema validator — never coaching the seat), stepping 3–6 turns or until it calls `finish` / `compare` / `draft_exam` / `update_taskset`.
 - Record concrete behavioural signals: schema errors on Turn 1, missed home files, unnecessary polling/retries, tool-loop traps, or incentive pulls toward shortcuts.
 
 ## 3. Phase 2 — Unblinded in-context debrief (1 turn, same subagent)

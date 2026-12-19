@@ -26,6 +26,7 @@ export const TRIGGER_AT = { firstPromotion: 1, ceilingPromotions: 5, hours: 12 }
 export const DRIVER = ".claude/skills/run-improvement-campaign/scripts/wri2p2.ts";
 
 export interface Promotion {
+  readonly incumbentOnly?: true;
   readonly digest: string;
   readonly read: {
     readonly session: string;
@@ -194,10 +195,11 @@ export function promotionsOf(
 ): Promotion[] {
   const { reads } = climb;
   return standingEpochs(events, climb.epochs).map(
-    ({ reference, starter_read: session, starter_tally: tally, confirmed }) => {
+    ({ reference, starter_read: session, starter_tally: tally, confirmed, incumbentOnly }) => {
       const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
       return {
         digest: reference.slice(0, DIGEST_CHARS),
+        ...keyIfDefined("incumbentOnly", incumbentOnly),
         read:
           session === null || tally === null
             ? null
@@ -211,14 +213,14 @@ export function climbed(
   row: { readonly name: string; readonly promotions: readonly Promotion[] },
   seen: { readonly promotions: number; readonly reads: readonly string[] },
 ): { line: string; look: boolean }[] {
-  const lines = row.promotions.flatMap(({ digest, read }, at) => {
+  const lines = row.promotions.flatMap(({ digest, read, incumbentOnly }, at) => {
     const nth = String(at + 1);
     const promoted =
       at < seen.promotions
         ? []
         : [
             {
-              line: `promotion ${nth}, harness ${digest}${read === null ? " (waiting for Starter Pack check on fresh tasks before pausing)" : ""}`,
+              line: `promotion ${nth}, harness ${digest}${incumbentOnly === true ? " (fresh incumbent comparison)" : read === null ? " (waiting for Starter Pack check on fresh tasks before pausing)" : ""}`,
               look: false,
             },
           ];

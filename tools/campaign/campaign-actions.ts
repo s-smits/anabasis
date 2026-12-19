@@ -24,7 +24,13 @@ import { publicContractHash } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { billedParts } from "#src/kernel/meter.ts";
-import { promoted as lastPromoted, maxStalledRoundsOf, poolOf } from "#src/kernel/reports.ts";
+import {
+  freshIncumbent,
+  promoted as lastPromoted,
+  maxStalledRoundsOf,
+  pendingDecision,
+  poolOf,
+} from "#src/kernel/reports.ts";
 import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate, taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
@@ -240,7 +246,7 @@ async function startBackgroundExaminer(
         const { held } = pass;
         if (
           current.decided.move !== "examine" ||
-          !needsStarterCheck(events) ||
+          (!needsStarterCheck(events) && pendingDecision(events) === null) ||
           boundedPause(events, context.began) ||
           taskSets(events).held.every((version) => held.has(version))
         )
@@ -322,20 +328,22 @@ async function comparedOf(
   decided: ScheduledAction,
   signal?: AbortSignal,
 ): Promise<ReturnType<typeof selectComparison>> {
-  if (decided.move === "compare" && decided.id !== undefined) return { move: decided, note: "" };
+  if (decided.move === "compare" && (decided.id !== undefined || decided.code === "decision"))
+    return { move: decided, note: "" };
+  if (decided.code === "decision")
+    return { refused: "The frozen candidate awaits newly written tasks.", needsTasks: true };
   let working: string;
   try {
     working = (await snapshot(bench, signal)).harness.digest;
   } catch (error) {
     return { refused: `harness/ cannot be compared: ${errorMessage(error)}` };
   }
-  const reference = (await resolveCheckpoint(context.campaign, "--reference", PROMOTED)).digest;
   return selectComparison({
     events,
     plan,
     decided,
     working,
-    reference,
+    reference: bench.reference.harness.digest,
     contractHash: () => publicContractHash(context.campaign.contract),
     hasExaminer: hasExaminerSeat(context),
     examiningSession: activeExam(context)?.session ?? null,
@@ -346,8 +354,10 @@ async function topUpForCompare(
   context: CampaignContext,
   bench: Bench,
   signal: AbortSignal | undefined,
-): Promise<void> {
+  before: readonly LogEvent[],
+): Promise<string | undefined> {
   await bench.practising;
+  await context.reviewing;
   const probe = async () => {
     if (signal?.aborted === true || context.failed !== null || bench.fatal !== null) return null;
     const reading = actionTurn(context);
@@ -355,7 +365,18 @@ async function topUpForCompare(
     if (decided.move === "end" || (decided.move === "compare" && decided.id !== undefined)) return null;
     return { ...reading, named: await comparedOf(context, bench, reading.turn, decided, signal) };
   };
-  if (activeExam(context) !== null) {
+  if (freshIncumbent(before) && pendingDecision(before) === null) {
+    await examEnded(context, bench);
+    const checked = await probe();
+    if (checked === null || !("move" in checked.named)) return;
+    const notice = await practiceWaitNotice(before, checked.turn.events, bench);
+    if (notice !== null) return notice;
+    append(context.log, "build.checkpoint", {
+      session: bench.request.id,
+      harness: checked.named.move.fresh,
+      incumbent: bench.reference.harness.digest,
+    });
+  } else if (activeExam(context) !== null) {
     const checked = await probe();
     if (checked === null) return;
     const { turn, decided, named } = checked;
@@ -534,11 +555,8 @@ async function runCompare(
   const aborted = () => signal?.aborted === true;
   if (aborted()) return text("The campaign has been stopped by the host.");
   const beforeCompare = read(context.log, TRACE_KINDS);
-  await bench.within(async () => {
-    await topUpForCompare(context, bench, signal);
-    await bench.practising;
-    await context.reviewing;
-  });
+  const notice = await bench.within(() => topUpForCompare(context, bench, signal, beforeCompare));
+  if (notice !== undefined) return text(notice);
   if (bench.fatal !== null) return text(PRACTICE_FAULT);
   const done = Promise.withResolvers<void>();
   const previous = context.releasing;
@@ -560,8 +578,10 @@ async function runCompare(
     if (decided.move === "end") {
       return halt(`The campaign is at its ${decided.ending} gate; no action may start.`);
     }
-    const waitingNotice = await practiceWaitNotice(beforeCompare, turn.events, bench);
-    if (waitingNotice !== null) return text(waitingNotice);
+    if (!freshIncumbent(turn.events)) {
+      const waitingNotice = await practiceWaitNotice(beforeCompare, turn.events, bench);
+      if (waitingNotice !== null) return text(waitingNotice);
+    }
     if (pendingSignals(turn.events).some(({ kind }) => kind === "tasks")) {
       return text("Other tasks are requested before another comparison, and none could be written.");
     }
@@ -633,7 +653,7 @@ export function campaignTools(
       tool({
         name: "compare",
         description:
-          "Freeze harness/ and compare it against the current reference on fresh held-out solves. A step advances the reference harness. The host automatically tops up tasks, runs any owed post-promotion starter confirmation, and releases practice tasks.",
+          "Freeze harness/ against the incumbent. Both harnesses solve newly written tasks. One comparison decides whether the candidate replaces the incumbent.",
         parameters: Type.Object({}),
         execute: async (_args, _api, execution) => {
           if (comparing) return text("A comparison is already in progress.");
@@ -772,17 +792,16 @@ export function formatCampaignStatus(
   const pool = poolOf(turn.events);
   const frontier = pool.frontier.length;
   const tallies = formatComparisonHistory(campaignOf(turn.events).steps);
+  const fresh = freshIncumbent(turn.events);
   const starterNotice = needsStarterCheck(turn.events)
     ? "Promoted reference awaits its starter comparison on post-promotion tasks (run first by the next compare). New practice releases wait for this check."
     : null;
+  const showPool = !fresh && writing === undefined && starterNotice === null;
   const thinPool =
-    writing === undefined && starterNotice === null && isUnderpoweredPool(frontier, turn.plan.wanted.target)
+    showPool && isUnderpoweredPool(frontier, turn.plan.wanted.target)
       ? `Scorable frontier pool is thin (${plural(frontier, "task")}); Examiner tops it up automatically.`
       : null;
-  const headroom =
-    writing === undefined && starterNotice === null && thinPool === null
-      ? headroomStatus(turn.events)
-      : "open";
+  const headroom = showPool && thinPool === null ? headroomStatus(turn.events) : "open";
   const lowHeadroom =
     headroom === "open"
       ? null
@@ -802,7 +821,7 @@ export function formatCampaignStatus(
           `Campaign budget: ${turn.plan.left.dollars.toFixed(2)} dollars left; ${String(turn.plan.left.reserve)} reserved for a solve.`,
         ]),
     tallies.length === 0
-      ? `No comparison has a tally yet.${firstFacts(turn.plan, pool.released)}`
+      ? `No comparison has a tally yet.${fresh ? "" : firstFacts(turn.plan, pool.released)}`
       : `${plural(tallies.length, "comparison")} with a tally; the last:\n${tallies.at(-1) ?? ""}`,
     ...examinedLines(turn.events, writing, now),
     ...spentLines(turn),

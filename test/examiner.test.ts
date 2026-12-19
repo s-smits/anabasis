@@ -13,6 +13,7 @@ import { writtenTasks } from "../src/kernel/history.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { billedAll } from "../src/kernel/meter.ts";
 import { solvesIn } from "../src/kernel/solves.ts";
+import { taskSets } from "../src/kernel/task.ts";
 import type { Verifier } from "../src/kernel/verify.ts";
 import { sha256OfFile } from "../src/meta/digest.ts";
 import {
@@ -62,13 +63,13 @@ const TASK_ADMISSION = "task.gate";
 const PROPOSED = "task.proposed";
 const TASK_STATE = "task.state";
 const EXAM_FINISHED = "exam.finished";
-const PROPOSE = "propose_tasks";
+const PROPOSE = "update_taskset";
 const SOLVER = "solver-canary-7f3a";
 const GOOD = { answer: "42", unit: "N" };
 const ENTERS = {
   draft:
     "A draft enters the exam through draft_exam, and .toolchain/ in your home is frozen beside it for declared verifier tools; nothing else in your home enters the exam",
-  write: "Nothing in your home enters the exam: a task enters it through propose_tasks alone",
+  write: "Nothing in your home enters the exam: a task enters it through update_taskset alone",
 } as const;
 const verify: Verifier = async (_task, answer) =>
   asRecord(answer)?.answer === "42" ? { kind: "pass" } : { kind: "fail", blocking: ["check-product"] };
@@ -494,7 +495,7 @@ describe("a session that writes tasks", () => {
         said?.type === "text" ? /Instance reference: (\w+)\./u.exec(said.text)?.[1] : undefined;
       expect(reference).toBeDefined();
       const put = toolOf(mode, PROPOSE);
-      const unknown = await invoke(put, "unknown", { tasks: [{ reference: "missing" }] });
+      const unknown = await invoke(put, "unknown", { add: [{ reference: "missing" }] });
       expect(unknown.output).toEqual([
         {
           type: "text",
@@ -504,16 +505,16 @@ describe("a session that writes tasks", () => {
       expect(mode.result().puts).toBe(0);
       expect(s.of(PROPOSED)).toHaveLength(0);
       await invoke(put, "propose", {
-        tasks: [byReference ? { reference: String(reference) } : instance(7)],
+        add: [byReference ? { reference: String(reference) } : instance(7)],
       });
       expect(mode.result().held).toHaveLength(1);
       expect(s.of("task.feasible")).toMatchObject([{ answer: GOOD }]);
       results.push(s.of(PROPOSED));
-      await invoke(put, "duplicate", { tasks: [instance(7), { reference: String(reference) }] });
+      await invoke(put, "duplicate", { add: [instance(7), { reference: String(reference) }] });
       expect(mode.result().puts).toBe(1);
       const next = writing({ ...s.request, id: "x-2", verify }, undefined);
       const expired = await invoke(toolOf(next), "expired", {
-        tasks: [{ reference: String(reference) }],
+        add: [{ reference: String(reference) }],
       });
       expect(expired.output).toEqual([{ type: "text", text: containing("Known references: none") }]);
     }
@@ -539,7 +540,7 @@ describe("a session that writes tasks", () => {
       ],
     });
     expect(JSON.stringify(carried.output)).toContain("empty.md (empty extract)");
-    await invoke(toolOf(mode, PROPOSE), "propose", { tasks: [instance(7)] });
+    await invoke(toolOf(mode, PROPOSE), "propose", { add: [instance(7)] });
     expect(mode.result().held).toHaveLength(1);
     expect(s.of("task.feasible")).toMatchObject([{ answer: GOOD }]);
 
@@ -562,7 +563,7 @@ describe("a session that writes tasks", () => {
       const tryFn = toolOf(scoredMode, "try_answer");
       await invoke(tryFn, "specialist", { ...instance(7), answer: { answer: "best", unit: "N" } });
       await invoke(tryFn, "naive", { ...instance(7), answer: { answer: "worse", unit: "N" } });
-      await invoke(toolOf(scoredMode, PROPOSE), "propose", { tasks: [instance(7)] });
+      await invoke(toolOf(scoredMode, PROPOSE), "propose", { add: [instance(7)] });
       expect(scoredSeat.of("task.feasible")).toMatchObject([
         { answer: { answer: "best", unit: "N" }, objective: { measure: best } },
       ]);
@@ -625,7 +626,7 @@ describe("a session that writes tasks", () => {
     expect(next.sent[0]).toMatch(
       /held to 3 turns of the solver's own[^.]*, and 8 minutes, and a comparison solves each task 2 times under each harness\./u,
     );
-    expect(next.sent[0]).toContain("it is no target of yours");
+    expect(next.sent[0]).toContain("Allow room for the full job and independent verification");
     expect(next.sent[0]).toContain("x-1-001 (fixture)");
     for (const unsaid of ["said at its finish", NOTE, "graded", "by its author"]) {
       expect(next.sent[0]).not.toContain(unsaid);
@@ -650,7 +651,7 @@ describe("a session that writes tasks", () => {
       tried(9, GOOD, '{"seed": 1}'),
       tried(10),
       call(PROPOSE, {
-        tasks: [...[7, 8, 9].map(instance), { ...instance(10), hidden: '{"seed": 1}' }],
+        add: [...[7, 8, 9].map(instance), { ...instance(10), hidden: '{"seed": 1}' }],
       }),
       finish,
       finish,
@@ -722,7 +723,7 @@ describe("a session that writes tasks", () => {
       tried(2),
       tried(2, { answer: "42.0", unit: "N" }),
       call(PROPOSE, {
-        tasks: [
+        add: [
           { family: "fixture", public_input: { base: 2 }, hidden: { seed: 1, witness: planted } },
           { family: "fixture", public_input: { base: 3, given: [planted] }, hidden: { seed: 1 } },
           instance(2),
@@ -757,7 +758,7 @@ describe("a session that writes tasks", () => {
         answer: GOOD,
       }),
       call(PROPOSE, {
-        tasks: [
+        add: [
           { family: "closed-fam", public_input: { base: 2 }, hidden: { seed: 1 } },
           { family: "fresh-fam", public_input: { base: 3 }, hidden: { seed: 1 } },
         ],
@@ -780,13 +781,54 @@ describe("a session that writes tasks", () => {
     expect(examined.held).toHaveLength(1);
   });
 
+  it("edits a task set from JSON, releasing whole families and preserving earlier work on refusal", async () => {
+    const s = seat("write", []);
+    const home = dirname(s.log);
+    const mode = writing({ ...s.request, limits: { ...s.request.limits, puts: 40 } }, undefined, { home });
+    const update = toolOf(mode);
+    append(s.log, "campaign.opened", { freshIncumbent: true });
+    const add = Array.from({ length: 31 }, (_, i) => ({
+      ...instance(i + 10),
+      family: i < 2 ? "siblings" : `family-${String(i)}`,
+    }));
+    for (const count of [29, 30, 31]) {
+      const result = await invoke(update, "add", {
+        add: count === 29 ? add.slice(0, 29) : [add[count - 1] ?? instance(77)],
+      });
+      expect(JSON.stringify(result.output).includes("soft limit")).toBe(count >= 30);
+      expect(taskSets(read(s.log)).held).toHaveLength(count);
+    }
+    const before = taskSets(read(s.log));
+    for (const invalid of [{ remove: ["unknown"] }, { remove: ["x-1-002"], practice: ["x-1-001"] }]) {
+      await expect(invoke(update, "invalid", invalid)).rejects.toThrow();
+    }
+    await invoke(update, "failed", { add: [instance(null)], remove: ["x-1-003"], practice: ["x-1-001"] });
+    expect(taskSets(read(s.log)).held).toEqual(before.held);
+    writeFileSync(
+      join(home, "update.json"),
+      JSON.stringify({ add: [instance(99)], remove: ["x-1-003"], practice: ["x-1-001"] }),
+    );
+    await invoke(update, "edit", { from_file: "update.json" });
+    const after = taskSets(read(s.log));
+    expect(after.released).toEqual(before.held.slice(0, 2));
+    expect(after.held).toEqual([...before.held.slice(3), s.versionOf("x-1-033", 99)]);
+    expect(mode.result().held).toEqual([...after.held]);
+    await expect(invoke(update, "released", { remove: ["x-1-001"] })).rejects.toThrow("is released");
+    append(s.log, "task.state", { version: s.versionOf("x-1-033", 99), state: "disputed" });
+    await expect(invoke(update, "disputed", { remove: ["x-1-033"] })).rejects.toThrow("is disputed");
+    const locked = taskSets(read(s.log));
+    append(s.log, "comparison.started", { session: "g-1" });
+    await expect(invoke(update, "locked", { remove: ["x-1-004"] })).rejects.toThrow("registered comparison");
+    expect(taskSets(read(s.log))).toEqual(locked);
+  });
+
   it("writes a draft of this session into tasks/ once the gate has read it", async () => {
     const s = seat("write", []);
     append(s.log, "exam.started", { session: s.request.id });
     const home = join(dirname(s.log), "draft-home");
     mkdirSync(home);
     const mode = writing(s.request, undefined, { home });
-    await invoke(toolOf(mode), "put", { tasks: [instance(2)] });
+    await invoke(toolOf(mode), "put", { add: [instance(2)] });
     const [draft] = writtenTasks(read(s.log));
     if (draft === undefined) throw new Error("the draft was not written");
     expect(mode.result().held).toEqual([s.versionOf(draft.taskId, 2)]);
@@ -809,7 +851,7 @@ describe("a session that writes tasks", () => {
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
     const mode = writing({ ...s.request, id: "x-2", verify }, undefined);
     expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "try_answer"]);
-    expect(mode.tools[0]?.description).toContain("No solver is put to it there.");
+    expect(mode.tools[0]?.description).toContain("Admission runs no Solver.");
     for (const unsaid of [
       "try_task",
       "solved by the reference harness",
@@ -835,7 +877,7 @@ describe("a session that writes tasks", () => {
     });
     append(s.log, TASK_STATE, { version, state: "refused", session: "x-1" });
     const next = writing({ ...s.request, id: "x-2", tasks: [] }, undefined);
-    await invoke(toolOf(next), "again", { tasks: [instance(7)] });
+    await invoke(toolOf(next), "again", { add: [instance(7)] });
     expect(next.result().puts).toBe(0);
     expect(next.opening).not.toContain("gate not measured");
   });
@@ -905,7 +947,7 @@ describe("a session that writes tasks", () => {
     expect(writing(s.request, undefined).tools.some((tool) => tool.name === "retire_tasks")).toBe(false);
   });
 
-  it("verifies inline witnesses in propose_tasks under final taskId with parity, retry safety, and no target leak", async () => {
+  it("verifies inline witnesses in update_taskset under final taskId with parity, retry safety, and no target leak", async () => {
     const legacy = seat("write", []);
     const seenIds: string[] = [];
     const legacyMode = writing(
@@ -923,13 +965,13 @@ describe("a session that writes tasks", () => {
       undefined,
     );
     const badAndGood = await invoke(toolOf(legacyMode, PROPOSE), "legacy-batch", {
-      tasks: [{ ...instance(7), answer: "not-an-object" }, { ...instance(7), answer: GOOD }, instance(8)],
+      add: [{ ...instance(7), answer: "not-an-object" }, { ...instance(7), answer: GOOD }, instance(8)],
     });
     const batchText = JSON.stringify(badAndGood.output);
     expect([
       batchText.includes("does not follow the answer format"),
       batchText.includes(`${legacy.request.id}-001: held out.`),
-      batchText.includes("Run a passing try_answer on this task before calling propose_tasks."),
+      batchText.includes("Run a passing try_answer on this task before calling update_taskset."),
       batchText.includes("1 of 4 drafts put to the gate"),
       batchText.includes("of 5"),
     ]).toEqual([true, true, true, true, false]);
@@ -985,14 +1027,14 @@ describe("a session that writes tasks", () => {
       );
       const wsPropose = toolOf(wsMode, PROPOSE);
       const prepared = wsPropose.prepareArguments?.({
-        tasks: [
+        add: [
           { ...instance(9), answer: GOOD },
           { ...instance(9), files: [{ path: "../escape.md", text: "bad" }] },
           { ...instance(9), files: [{ path: "report.md", text: { from_file: "report.md" } }] },
           { ...instance(10), files: [{ path: "report.md", text: { from_file: "report.md" } }] },
         ],
       });
-      // SAFETY: prepared arguments for propose_tasks.
+      // SAFETY: prepared arguments for update_taskset.
       const firstRun = JSON.stringify((await invoke(wsPropose, "ws-1", prepared as JsonObject)).output);
       expect([
         firstRun.includes("Plain workspace exams submit files only"),
@@ -1001,7 +1043,7 @@ describe("a session that writes tasks", () => {
         firstRun.includes(`${ws.request.id}-002: refused: author witness failed`),
         wsMode.counted().proposed,
       ]).toEqual([true, true, true, true, 2]);
-      const retried = JSON.stringify((await invoke(wsPropose, "ws-2", { tasks: [instance(9)] })).output);
+      const retried = JSON.stringify((await invoke(wsPropose, "ws-2", { add: [instance(9)] })).output);
       expect([
         retried.includes(`${ws.request.id}-001: held out.`),
         wsMode.counted().proposed,
@@ -1036,7 +1078,7 @@ describe("a session that writes tasks", () => {
       const tasks = reverse
         ? [leaker, clean, selfPlanter, innocent, badWitness]
         : [clean, leaker, selfPlanter, badWitness, innocent];
-      const out = await invoke(toolOf(mode, PROPOSE), "batch", { tasks });
+      const out = await invoke(toolOf(mode, PROPOSE), "batch", { add: tasks });
       const rows = admissionSaid(out.output?.[0]?.type === "text" ? out.output[0].text : undefined);
       expect(rows.map(([, outcome]) => outcome)).toEqual(
         reverse
@@ -1056,7 +1098,7 @@ describe("a session that writes tasks", () => {
     const longText = "inline-planted-workspace-payload-".repeat(3);
     const wsReply = JSON.stringify(
       await invoke(toolOf(wsMode, PROPOSE), "ws-planted", {
-        tasks: [
+        add: [
           { family: "fixture", public_input: { base: 1, leak: longText }, hidden: null },
           { family: "fixture", public_input: { base: 2, hint: shortText }, hidden: null },
           {
@@ -1262,7 +1304,7 @@ describe("one Examiner conversation across the host's asks", () => {
 
   it("delivers the ask opening record once on the first post-compaction turn and skips trailing calls on a new ask", async () => {
     const multiFinishThenTrailing = fauxAssistantMessage(
-      [fauxToolCall("finish", { note: NOTE }), fauxToolCall(PROPOSE, { tasks: [instance(4)] })],
+      [fauxToolCall("finish", { note: NOTE }), fauxToolCall(PROPOSE, { add: [instance(4)] })],
       { stopReason: "toolUse" },
     );
     const s = seat("write", [propose(2), propose(5), propose(3), multiFinishThenTrailing, finish]);
@@ -1288,7 +1330,7 @@ describe("one Examiner conversation across the host's asks", () => {
     mkdirSync(keep, { recursive: true });
     mkdirSync(outsideDir, { recursive: true });
     symlinkSync(outsideDir, join(keep, "tasks"));
-    const draftJson = JSON.stringify({ tasks: [instance(2)] });
+    const draftJson = JSON.stringify({ add: [instance(2)] });
     const withHome = seat("write", [
       bash(`cat <<'EOF' > tasks/pending.json\n${draftJson}\nEOF`),
       fauxAssistantMessage([fauxToolCall(PROPOSE, { from_file: "tasks/pending.json" })], {
@@ -1316,7 +1358,7 @@ describe("one Examiner conversation across the host's asks", () => {
 
   it("skips trailing calls in a multi-tool turn when rest closes the conversation", async () => {
     const multiFinishThenTrailing = fauxAssistantMessage(
-      [fauxToolCall("finish", { note: NOTE }), fauxToolCall(PROPOSE, { tasks: [instance(3)] })],
+      [fauxToolCall("finish", { note: NOTE }), fauxToolCall(PROPOSE, { add: [instance(3)] })],
       { stopReason: "toolUse" },
     );
     const s = seat("write", [propose(2), multiFinishThenTrailing]);
@@ -1587,17 +1629,19 @@ describe("one Examiner conversation across the host's asks", () => {
     const shortText = "short-ok";
     const longText = "planted-solution-payload-".repeat(4);
     const longBin = Buffer.alloc(72, 0xab).toString("base64");
-    await invoke(toolOf(mode, "try_answer"), "t1", {
+    const preview = await invoke(toolOf(mode, "try_answer"), "t1", {
       ...spelled(11),
+      hidden: { reference: longText },
       files: [
         { path: "small.txt", text: shortText },
         { path: "full.txt", text: longText },
         { path: "blob.bin", base64: longBin },
       ],
     });
+    expect(JSON.stringify(preview.output)).toContain("The gate would refuse this instance: it carries");
     const reply = JSON.stringify(
       await invoke(toolOf(mode, PROPOSE), "p1", {
-        tasks: [
+        add: [
           { ...spelled(12), public_input: { base: 12, hint: shortText } },
           { ...spelled(13), public_input: { base: 13, leak: longText } },
           { ...spelled(14), hidden: { leak: longBin } },
@@ -1631,23 +1675,23 @@ describe("one Examiner conversation across the host's asks", () => {
       undefined,
     );
     const [wTry, wPropose] = [toolOf(witnessed, "try_answer"), toolOf(witnessed, PROPOSE)];
-    expect(JSON.stringify(await invoke(wPropose, "p-raw", { tasks: [spelled(20)] }))).toContain(
-      "Run a passing try_answer on this task before calling propose_tasks.",
+    expect(JSON.stringify(await invoke(wPropose, "p-raw", { add: [spelled(20)] }))).toContain(
+      "Run a passing try_answer on this task before calling update_taskset.",
     );
     expect(witnessed.counted().proposed).toBe(0);
 
     const taskOk = { family: "fixture", public_input: { base: 22 }, hidden: { target: 1.4 } };
     const sampleFiles = [{ path: "summary.csv", text: "model,est\nprimary,1.42\n" }];
     await invoke(wTry, "t-ok", { ...taskOk, files: sampleFiles });
-    const dupBatch = JSON.stringify(await invoke(wPropose, "p-dup-retry", { tasks: [taskOk, taskOk] }));
+    const dupBatch = JSON.stringify(await invoke(wPropose, "p-dup-retry", { add: [taskOk, taskOk] }));
     expect([
-      dupBatch.includes("verifier unavailable (busy); retry propose_tasks"),
+      dupBatch.includes("verifier unavailable (busy); retry update_taskset"),
       dupBatch.includes("An instance proposed before was not taken again."),
       strictSeat.of(PROPOSED).length,
       witnessed.counted().proposed,
     ]).toEqual([true, true, 0, 1]);
 
-    const retried = JSON.stringify(await invoke(wPropose, "p-retry-ok", { tasks: [taskOk] }));
+    const retried = JSON.stringify(await invoke(wPropose, "p-retry-ok", { add: [taskOk] }));
     expect([
       retried.includes(`${strictSeat.request.id}-001: held out.`),
       witnessed.counted().proposed,
@@ -1657,7 +1701,7 @@ describe("one Examiner conversation across the host's asks", () => {
 
     const taskBad = { family: "fixture", public_input: { base: 23 }, hidden: { target: 2 } };
     await invoke(wTry, "t-bad", { ...taskBad, files: sampleFiles });
-    const failedFinal = JSON.stringify(await invoke(wPropose, "p-bad", { tasks: [taskBad] }));
+    const failedFinal = JSON.stringify(await invoke(wPropose, "p-bad", { add: [taskBad] }));
     expect([
       failedFinal.includes(`${strictSeat.request.id}-002: refused: author witness failed`),
       witnessed.counted().held.length,

@@ -60,8 +60,12 @@ function percent(chance: number): string {
   return chance < 0.1 ? `${(100 * chance).toFixed(1)}%` : `${String(Math.round(100 * chance))}%`;
 }
 
-function starterClause({ reference, starter_tally: tally, confirmed }: Epoch, starter?: StarterRead): string {
+function starterClause(
+  { reference, starter_tally: tally, confirmed, incumbentOnly }: Epoch,
+  starter?: StarterRead,
+): string {
   if (reference === "starter") return "";
+  if (incumbentOnly === true) return ", incumbent comparison";
   if (tally === null) return ", waiting for Starter Pack check";
   const step = confirmed === true ? "confirmed against Starter Pack" : "no step";
   const afterWriters = new Set(
@@ -175,7 +179,9 @@ export function barLines(events: readonly LogEvent[], climb = climbReportData(ev
       ? `- Baseline A/A control: ${judgedNote || "no split-arm starter comparison recorded yet"}. Observational only.`
       : `- Baseline A/A control: ${plural(splitsRead.length, "split-arm starter comparison")}, ${controlCounts(splitsRead)}, ${String(splitsRead.filter((control) => control.tied).length)} tied every task${judgedNote === "" ? "" : `; ${judgedNote}`}. Used by honesty where the reference A/A is unpowered; observational otherwise.`;
   return [
-    `- Climb: ${plural(climbed.length, "promotion")}${reverts === 0 ? "" : ` (${plural(reverts, "revert")})`}, ${String(confirmed.length)} confirmed (milestone: ${String(MILESTONE.promotions)})${confirmedReads.length === 0 ? "" : ` (${aloneOf(confirmedReads)})`}; ${String(climbed.length - confirmed.length - unread)} failed Starter Pack check, ${String(unread)} awaiting Starter Pack check.`,
+    epochs.some((epoch) => epoch.incumbentOnly === true)
+      ? `- Climb: ${plural(climbed.length, "promotion")} against the incumbent. Independent transfer is unmeasured here.`
+      : `- Climb: ${plural(climbed.length, "promotion")}${reverts === 0 ? "" : ` (${plural(reverts, "revert")})`}, ${String(confirmed.length)} confirmed (milestone: ${String(MILESTONE.promotions)})${confirmedReads.length === 0 ? "" : ` (${aloneOf(confirmedReads)})`}; ${String(climbed.length - confirmed.length - unread)} failed Starter Pack check, ${String(unread)} awaiting Starter Pack check.`,
     `- Honesty: ${plural(controls.length, "A/A control")}; ${controlCounts(controls)}${substituted === 0 ? "" : ` (${plural(substituted, "starter split-arm fallback")} where reference was unpowered)`}.${tied === 0 ? "" : ` ${String(tied)} of them tied every task (identical reference outcomes across rollouts, unpowered).`} Observational; the bar pools a release's.`,
     starterNoise,
     repeatLine(events, reports),

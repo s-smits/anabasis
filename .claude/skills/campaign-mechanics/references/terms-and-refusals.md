@@ -7,11 +7,12 @@ Expands `AGENTS.md` §6 (recorded terms, practice release, refusals, defaults). 
 
 ## Practice release
 
-Triggered after comparisons/promotions (`practiceDue`, `src/campaign/scheduler.ts`) and executed by host (`releasePendingPractice`, `tools/campaign/campaign-actions.ts`) on task admission, Examiner finish, Builder opening with fresh admissions, and non-promoting readings (releasing 1 task if none were newly admitted). Never releases while a comparison is unreported; draws from the frontier, which excludes tasks doubted by a reference rejection (`poolOf`). Priority order (`releaseOrder`, `src/kernel/reports.ts`):
-1. Half (rounded down, counting already released) of tasks leaving headroom on the reference's last reading;
-2. Remaining tasks in deterministic hash order (passing tasks still expose the objective).
+New Examiner campaigns record `freshIncumbent` at opening. The Examiner chooses practice via
+`update_taskset`. Naming one held task releases its whole family permanently. Only public inputs
+become practice. The Builder can inspect its own practice solves. Held-out traces remain private.
+An open comparison locks the task set. The 30-task reminder is advisory.
 
-Inspects reference solves only, so candidate wins never influence practice selection (rule 3). Pre-release comparison solves stay exam-side; Builder sees only its own practice solves (`practiceRan`, `src/kernel/solves.ts`).
+Older openings and static packs retain the host selection in `practiceDue` and `releaseOrder`.
 
 ## Move refusals
 

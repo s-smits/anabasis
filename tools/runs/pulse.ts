@@ -242,7 +242,11 @@ function status(
   const promoted = promotionsOf(log);
   if (promoted.length > 0) {
     const confirmed = promoted.filter(({ read }) => read?.confirmed === true).length;
-    said.push(`${String(promoted.length)} promoted, ${String(confirmed)} confirmed`);
+    said.push(
+      promoted.some((p) => p.incumbentOnly === true)
+        ? `${String(promoted.length)} promoted`
+        : `${String(promoted.length)} promoted, ${String(confirmed)} confirmed`,
+    );
   }
   const last = log.at(-1);
   return [

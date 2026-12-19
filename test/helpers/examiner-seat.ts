@@ -89,7 +89,7 @@ export const instance = (base: number | null) => ({
   public_input: base === null ? null : { base },
   hidden: { seed: 1 },
 });
-export const propose = (...bases: (number | null)[]) => call("propose_tasks", { tasks: bases.map(instance) });
+export const propose = (...bases: (number | null)[]) => call("update_taskset", { add: bases.map(instance) });
 export const draftArgs = (draft: Draft): JsonObject => ({
   domain: draft.domain,
   scope: draft.scope,

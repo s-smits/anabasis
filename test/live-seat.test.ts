@@ -864,7 +864,7 @@ describe("live-seat draft visibility", () => {
     expect(examPacket).toContain("Practice Auditor (optional):\nCheck competing units.");
     expect(examPacket).not.toContain("Check the importer.");
     expect(examPacket).toContain("reviews.json");
-    expect(examPacket).toContain("=== TOOL propose_tasks");
+    expect(examPacket).toContain("=== TOOL update_taskset");
     expect(examPacket).toContain("=== TOOL bash");
     expect(examPacket).toContain("=== TOOL finish");
     expect(existsSync(join(buildSeed, "examiner-home"))).toBe(false);
@@ -964,7 +964,7 @@ describe("live-seat draft visibility", () => {
     append(hbLog, "exam.call", {
       session: "x-1",
       turn: 1,
-      tool: "finish",
+      tool: "update_taskset",
       isError: false,
       text: "Private evidence.",
     });
@@ -981,6 +981,7 @@ describe("live-seat draft visibility", () => {
     expect(hbDry.prompt.opening).toContain("-> compare: No budget for this comparison.");
     expect(hbDry.prompt.opening).not.toContain("Private evidence.");
     expect(traceReadingOf(camp, read(hbLog), 0, "b-1").slowCalls).toEqual([]);
+    expect(traceReadingOf(camp, read(hbLog), 0, "x-1").rows[0]?.tools[0]?.note).toBe("Private evidence.");
     await expect(
       runDebrief({
         log: hbLog,

@@ -21,7 +21,7 @@ export const promotionsIn = once((log): Promotion[] => {
   const bars = barsIn(log);
   return epochsIn(log)
     .slice(1)
-    .map(({ reference: harness, from: index, starter_tally: againstStarter, confirmed }) => {
+    .map(({ reference: harness, from: index, starter_tally: againstStarter, confirmed, incumbentOnly }) => {
       const data = events[index]?.data ?? {};
       return {
         harness,
@@ -31,6 +31,7 @@ export const promotionsIn = once((log): Promotion[] => {
         toStarter: harness === starter,
         againstStarter,
         confirmed: confirmed === true,
+        ...(incumbentOnly === true ? { incumbentOnly } : {}),
         at: events[index]?.at ?? "",
         index,
         afterComparison: bars.findLast((bar) => bar.move < index)?.id ?? null,

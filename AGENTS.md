@@ -34,7 +34,7 @@ From a domain prompt alone—no external tasks or grades—Anabasis builds a por
 
 Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-factors.md`):
 - **Task supply** *(precondition)*: informative held-out gradient (`src/kernel/compare.ts`); frontier clears `comparisonFloor` (`src/kernel/size.ts`).
-- **1. Climb:** promotions/campaign (`src/campaign/climb.ts`), confirmed when an epoch's first starter read beats `baseStarter` (unseen `written-after` splits test generalisation); never expose targets to seats.
+- **1. Climb:** promotions/campaign (`src/campaign/climb.ts`) against the incumbent. Keep historical starter confirmations separate; never expose targets to seats.
 - **2. False-positive rate:** embedded A/A control; 95% exact bound `≤ 2×` level on powered A/As pooled per release.
 - **3. Audit accuracy:** Auditor rulings (`src/audit/`); on `≥ 30` blind labels (`≥ 8` defects), `≥ 3/4` detection and `≤ 1/10` voided `solver-fail`.
 - **4. Economy:** list-price dollars and active hours/promotion (`tools/campaign/close.ts`, `src/kernel/meter.ts`).
@@ -43,7 +43,7 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 
 - **Grounding and ranking.** Ground exams in OSS engines and multi-file datasets. The brief defines the work. The Examiner chooses how to rank valid answers and the Draft Auditor challenges the measure before freeze. Use `code` for computable distinctions, `judge` when judgement can outweigh a numerical lead, or `tieBreak` for judgement on code ties. Never grade prose by regex.
 - **Validity and headroom.** Binary `valid` separates constrained tasks and sets a floor for open-ended work. Keep `[0, 1]` scores proper and affine on averaged losses. Avoid curves that cap single-draw losses. Measure `baseStarter` headroom empirically. If both arms stay less than `TIE_TOLERANCE` from the ceiling, the measure is saturated. Near the floor, check feasibility and partial credit. Compare paired gaps with A/A spread to assess noise. On mixed exams, practice leaves code ties unresolved. The held-out Judge can still distinguish the work.
-- **Unseen transfer over proxies:** Claim gain only after unseen `written-after` confirmation (`starter-reads.ts`) and blind native-`pi` benchmarks vs `bareSolver` (`runs bench`), across macOS and Linux.
+- **Unseen transfer over proxies:** Check unseen work separately (`starter-reads.ts` for historical epochs). Claim transfer only with blind native-`pi` benchmarks vs `bareSolver` (`runs bench`), across macOS and Linux.
 
 ### Two sides and the isolation boundary
 
@@ -78,7 +78,7 @@ Seven decisions belong strictly to the operator (`operator-and-harness.md`): (1)
 
 ## 4. The Harness Builder
 
-One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; host auto-runs one persistent Examiner (`tools/campaign/campaign-actions.ts`), pauses Builder's clock during host work, and owns stops, practice releases, promotions, and hidden `nextAction` (`src/campaign/scheduler.ts`). Three invariants: comparisons test frozen digests promoted via `isSignificant`; unchanged harnesses re-compare only when `scheduler.ts` asks; refused moves append nothing except `build.checkpoint` frozen for `compare` (`campaign-mechanics`).
+One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; host auto-runs one persistent Examiner (`tools/campaign/campaign-actions.ts`), pauses Builder's clock during host work, and owns stops, promotions, and hidden `nextAction` (`src/campaign/scheduler.ts`). Three invariants: comparisons test frozen digests promoted via `isSignificant`; unchanged harnesses re-compare only when `scheduler.ts` asks; refused moves append nothing except `build.checkpoint` frozen for `compare` (`campaign-mechanics`).
 
 ## 5. The log
 
@@ -86,11 +86,11 @@ One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; h
 
 ## 6. A campaign's commands
 
-`tools/campaign/harness-builder.ts` runs unattended to typed endings (`Ending`, `src/campaign/move.ts`); steer via `tools/campaign/signal.ts`. Practice releases whole families from reference solves only, up to half the frontier while holding `poweredFloor` (or `comparisonFloor` when untargeted). Moves clear admission and stop rules before appending (`campaign-mechanics`).
+`tools/campaign/harness-builder.ts` runs unattended to typed endings (`Ending`, `src/campaign/move.ts`); steer via `tools/campaign/signal.ts`. In new Examiner campaigns, `update_taskset` admits additions, discards named tasks privately and releases whole families for practice. At 30 held tasks the Examiner gets advice. Only the Examiner chooses what to remove. Moves clear admission and stop rules before appending (`campaign-mechanics`).
 
 ## 7. How a comparison is read
 
-Pre-registered comparisons solve both arms afresh on post-promotion epoch tasks with rank-aligned two-stage `screened` early-stop (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then code objective (`[0, 1]` items or scalar, breaking code ties via unanimous swapped `tieBreak` judge at `±TIE_BREAK_STEP` = `±50` max) or unanimous swapped pure-judge (`±1000`; call 2 skipped on call-1 `neither`). Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields the reading beside an embedded A/A control; stalled rounds with headroom or reverts trigger `stopRule`.
+New Examiner campaigns freeze the challenger and incumbent, register newly proposed tasks and solve both arms afresh. One test at the opening level (default 0.05) decides promotion. Historical openings and static packs retain their screening and starter checks (`comparison-reading`). Outcomes (`src/kernel/solve.ts`) split into valid pass, failure, excluded (unruled/`check-defect`/`unclear`), and retried non-result (excluded from denominators). Scoring (`src/kernel/compare.ts`, unweighted, cost unscored) ranks validity first, then code objective (`[0, 1]` items or scalar, breaking code ties via unanimous swapped `tieBreak` judge at `±TIE_BREAK_STEP` = `±50` max) or unanimous swapped pure-judge (`±1000`; call 2 skipped on call-1 `neither`). Exact one-sided paired Wilcoxon signed-rank (`isSignificant`) yields the reading beside an embedded A/A control; stalled rounds with headroom or reverts trigger `stopRule`.
 
 ## 8. Rules
 
@@ -117,7 +117,7 @@ Source order: `log events > log fold > source & tests > printed line > PR text >
 
 | Claim | Required evidence |
 | --- | --- |
-| Step / no step | Reading with condition & `N` (step needs unseen confirmation; no-step never proves equivalence) |
+| Step / no step | Reading with condition & `N` (a step alone cannot establish transfer and no-step cannot establish equivalence) |
 | Mechanism / refusal | Live log event or refusal text (proves trigger alone, not gain) |
 | Harness attribution | Ablation against `programs-of:<digest>` |
 

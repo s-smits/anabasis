@@ -345,7 +345,7 @@ function scriptedExaminer(
           ],
         ];
       }),
-      ...(batch.length === 0 ? [] : [["propose_tasks", { tasks: batch }] as const]),
+      ...(batch.length === 0 ? [] : [["update_taskset", { add: batch }] as const]),
       [
         "finish",
         { note: batch.length === 0 ? "The source holds no further task." : "The source's next tasks." },

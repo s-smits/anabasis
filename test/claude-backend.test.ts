@@ -13,7 +13,8 @@ import {
   servedByClaude,
   SWEEP_COMPACT_WINDOW,
 } from "../src/agent/backends/claude.ts";
-import { CLAUDE_PROJECT_DIR } from "../src/agent/backends/claude-transcript.ts";
+import { CLAUDE_PROJECT_DIR, transcriptTurns } from "../src/agent/backends/claude-transcript.ts";
+import { sendMessage } from "../src/tools/message.ts";
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import type { Spent } from "../src/kernel/meter.ts";
@@ -978,8 +979,92 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "ok" }] },
     }),
     row("attachment", "att-1"),
-    assistant("a2-text", "msg_2", [{ type: "text", text: "Done." }]),
+    assistant("00000000-0000-4000-8000-000000000038", "msg_2", [{ type: "text", text: "Done." }]),
   ].join("\n")}\n`;
+
+  it("resumes after delayed Claude writes across consecutive handovers and a silent review", async () => {
+    const dir = mkdtempSync(join(root, "handover-"));
+    const seat = "practice-auditor";
+    const delivered: string[] = [];
+    for (const offset of [0, 1, 2, 3]) {
+      const home = mkdtempSync(join(dir, "model-"));
+      const id = `note-${String(offset)}`;
+      const input = { message: id };
+      const silent = offset === 2;
+      const block = silent
+        ? { type: "text", text: "No further findings." }
+        : { type: "tool_use", id, name: "mcp__custom-tools__send_message", input };
+      const call = {
+        type: "assistant",
+        uuid: id,
+        sessionId: sid,
+        message: { id, model: haiku.id, content: [block], usage: {} },
+      };
+      const stream = (type: string, delta?: JsonObject) =>
+        JSON.stringify({ type: "stream_event", session_id: sid, event: { type, delta, usage: {} } });
+      writeFileSync(
+        join(home, "replay.jsonl"),
+        [
+          JSON.stringify({ ...call, parent_tool_use_id: null, session_id: sid }),
+          stream("message_delta", { stop_reason: silent ? "end_turn" : "tool_use" }),
+          stream("message_stop"),
+          JSON.stringify({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            session_id: sid,
+            modelUsage: {},
+            total_cost_usd: 0,
+          }),
+          "",
+        ].join("\n"),
+      );
+      writeFileSync(join(home, "delayed.jsonl"), `${JSON.stringify(call)}\n`);
+      const send = sendMessage({
+        recipients: ["both"],
+        description: "Finish the audit",
+        finish: true,
+        deliver: (_to, message) => {
+          delivered.push(message);
+        },
+      });
+      const result = await runAgent({
+        id: seat,
+        home,
+        models: (_, shutdown) =>
+          modelsWith(
+            claudeProvider({
+              home,
+              executable,
+              shutdown,
+              compaction: "off",
+              persist: { dir, seat },
+            }),
+          ),
+        persistence: { dir: join(dir, "pi"), offset, elapsed: () => 0 },
+        model: haiku,
+        effort: "medium",
+        system: "Review practice.",
+        opening: `Review ${id}`,
+        tools: [send],
+        turns: [],
+        stops: [],
+        over: () => delivered.includes(id),
+      });
+      expect(result.crash).toBeNull();
+      const saved = transcriptTurns(readFileSync(join(dir, `${seat}.jsonl`), "utf8"));
+      expect(saved.turns.map((t) => t.open)).toEqual([
+        ...Array.from({ length: offset }, () => []),
+        silent ? [] : [id],
+      ]);
+      expect(saved.lines.filter((line) => line.includes('"tool_result"'))).toHaveLength(
+        delivered.length - Number(!silent),
+      );
+      expect(saved.lines.join("")).not.toContain("the query was closed");
+      expect(flag(readLaunch(home), "--resume")).toBe(offset === 0 ? undefined : sid);
+    }
+    expect(delivered).toEqual(["note-0", "note-1", "note-3"]);
+  });
 
   it("persists under CLAUDE_CODE_PROJECT_DIR_NAME, forks cleanly, and never masks turns on save failure", async () => {
     const withSid = (raw: string) => raw.replaceAll(/"session_id":"[^"]+"/gu, `"session_id":"${sid}"`);
@@ -1063,6 +1148,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       } finally {
         interrupted.shutdown.abort();
       }
+      writeFileSync(join(pending.home, "delayed.jsonl"), `${transcript.trim().split("\n").at(-1)}\n`);
       const result = await pending.turn(history);
       expect(result.stopReason).toBe("stop");
       expect(asRecord(pending.launched().stdin.find((line) => line.type === "user")?.message)?.content).toBe(
@@ -1072,7 +1158,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
         join(pending.home, "claude-config", "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`),
         "utf8",
       );
-      expect(capturedJsonParse(staged.trim().split("\n").at(-1) ?? "")).toMatchObject({
+      expect(capturedJsonParse(staged.trim().split("\n").at(-2) ?? "")).toMatchObject({
         type: "user",
         sessionId: sid,
         parentUuid: "a1-tool",
@@ -1124,7 +1210,8 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
     );
     const forkedProject = join(forked.home, "claude-config", "projects", CLAUDE_PROJECT_DIR);
     mkdirSync(forkedProject, { recursive: true });
-    writeFileSync(join(forkedProject, `${childSid}.jsonl`), "child-transcript\n");
+    const childTranscript = transcript.replaceAll(sid, childSid);
+    writeFileSync(join(forkedProject, `${childSid}.jsonl`), childTranscript);
     try {
       await forked.turn([{ role: "user", content: "Try non-uniform constraints.", timestamp: 0 }]);
       const launch = forked.launched();
@@ -1133,7 +1220,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       expect(launch.argv).not.toContain("--no-session-persistence");
       expect(launch.env.CLAUDE_CODE_PROJECT_DIR_NAME).toBe(CLAUDE_PROJECT_DIR);
       expect(existsSync(join(forkedProject, `${sid}.jsonl`))).toBe(true);
-      expect(readFileSync(join(persistDir, "x-fork.jsonl"), "utf8")).toBe("child-transcript\n");
+      expect(readFileSync(join(persistDir, "x-fork.jsonl"), "utf8")).toBe(childTranscript);
       expect(asRecord(launch.stdin.find((line) => line.type === "user")?.message)?.content).toBe(
         "Try non-uniform constraints.",
       );

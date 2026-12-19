@@ -2875,7 +2875,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     );
     const checked = s.of(BUILD_CALL)[0]?.text;
     expect(checked).toContain("The harness opens.");
-    expect(checked).toContain("engine");
+    expect(checked).toContain("Solver tools: engine. Definitions:");
     expect(checked).not.toContain("Startup check");
   }, 60_000);
 

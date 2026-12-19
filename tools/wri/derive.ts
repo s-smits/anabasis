@@ -256,8 +256,10 @@ export const READERS: readonly Reader[] = [
     "each epoch's billed dollars by role, active vs wall hours, billing residual, unpriced compactions, and $/promotion",
     ({ events }) => epochSpendLines(events),
   ),
-  inProc("nearness", "word 3-gram Jaccard overlap between each task and earlier ones", ({ events }) =>
-    nearnessRows(events),
+  inProc(
+    "nearness",
+    "repeated exam briefs, shared draws and practice overlap with later held-out tasks",
+    ({ events }) => nearnessRows(events),
   ),
   inProc(
     "names",

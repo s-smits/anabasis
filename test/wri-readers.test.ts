@@ -2664,6 +2664,74 @@ describe("the hours between two events", () => {
     expect(exec).toContain("$0.20/solve");
   });
 
+  it("ranks shared public decisions only on draws after completed practice, even if a target was later retired", () => {
+    const at = "2026-12-10T10:00:00.000Z";
+    const condition = { ...conditionOf("source", "ref"), side: "test" as const };
+    const id = conditionId(condition);
+    const task = (version: string, family = version, text = "Compare adjusted outcomes"): LogEvent => ({
+      at,
+      kind: "task.proposed",
+      data: {
+        version,
+        taskId: version,
+        task: {
+          taskId: version,
+          family,
+          publicInput: { files: [{ path: "INSTRUCTION.md", text }] },
+          hidden: "Compare adjusted outcomes",
+        },
+      },
+    });
+    const draw = (session: string, ...tasks: string[]): LogEvent => ({
+      at,
+      kind: "comparison.started",
+      data: { session, tasks },
+    });
+    const history: LogEvent[] = [
+      task("source"),
+      task("prior"),
+      task("earlier"),
+      task("same", "source"),
+      { at, kind: "task.state", data: { version: "source", state: "released" } },
+      { at, kind: CONDITION_RECORDED, data: { id, condition: requireJsonValue(condition) } },
+      { at, kind: "solve.started", data: { solve: "s", condition: id } },
+      draw("early", "earlier", "prior"),
+      { at, kind: "solve.finished", data: { solve: "s", outcome: "pass" } },
+      task("later"),
+      task("other", "different", "Plan delivery routes"),
+      draw("next", "prior", "same", "later", "other"),
+      { at, kind: "task.state", data: { version: "prior", state: "refused" } },
+    ];
+    const ranked = nearnessRows(history);
+    expect(ranked.slice(2, 4)).toEqual([
+      "source\tprior\tnext\talready proposed\t1.000",
+      "source\tlater\tnext\tafter release\t1.000",
+    ]);
+    const unpractised = nearnessRows(history.filter((e) => e.kind !== "solve.finished"));
+    expect(unpractised.slice(2)).toEqual(ranked.slice(4));
+    expect(unpractised).toContain(
+      "source,prior,earlier,same,later\tearly=prior,earlier next=prior,same,later",
+    );
+    const text = "Select the route that delivers the vaccine on time at least cost";
+    const duplicates = nearnessRows([
+      task("a", "route", text),
+      task("b", "route", text.replace("the route", "the\n route")),
+      task("c", "delivery", text),
+      task("d", "route", `${text} today`),
+      task("e", "delivery", text),
+      { at, kind: "task.gate", data: { version: "e", gate: 1, outcome: "refused" } },
+      draw("one", "a", "b", "d"),
+      draw("two", "c"),
+    ]);
+    expect(duplicates).toContain("a,b,c\tone=a,b");
+    expect(duplicates).toContain("d\ta,b,c\t0.909");
+    expect(duplicates.join("\n")).not.toContain("vaccine");
+    const prefix = "Long brief ".repeat(7000);
+    expect(
+      nearnessRows([task("one", "route", `${prefix}A`), task("two", "route", `${prefix}B`)])[2],
+    ).toContain("0 clusters");
+  });
+
   it("filters check-defect FLIPS and refused nearness versions, counts open untried compares, attributes async practice turns, and reads snapshot source receipts", async () => {
     const t0 = "2026-12-10T10:00:00.000Z";
     const t1 = "2026-12-10T10:01:00.000Z";

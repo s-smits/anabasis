@@ -124,7 +124,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
       : []),
     ...(capabilities.toolCli === true
       ? [
-          "Call tools directly or from Bash with `ana-tool NAME --field value`. Use `ana-tool --help` to find tools and `ana-tool NAME --help` for flags.",
+          "Call tools directly or from Bash with `ana-tool NAME --field value`. See `ana-tool --help` for tools or `ana-tool NAME --help` for flags. Reuse library functions in scripts when you need intermediate results.",
         ]
       : capabilities.programs.length > 0
         ? ["Harness executables are on PATH. You can also use them in scripts and pipelines."]
@@ -153,7 +153,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
       : [`## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}.`]),
     ...(capabilities.hook
       ? [
-          "## Pre-submit verification hook\n`submit` runs `$ANA_TOOLCHAIN/hooks/before_submit` (up to 2 distinct warnings).",
+          "## Pre-submit verification hook\n`submit` runs `$ANA_TOOLCHAIN/hooks/before_submit` (up to 2 distinct warnings). Check the requested files yourself. A hook can miss a defect or flag unrelated work.",
         ]
       : []),
   ];
@@ -236,7 +236,7 @@ export const publicView = ({ taskId, family, publicInput }: PublicTask): PublicT
   publicInput,
 });
 
-export { opened, taskFiles };
+export { opened, taskFiles, workspaceInstruction };
 
 export function firstTurn(
   task: PublicTask,

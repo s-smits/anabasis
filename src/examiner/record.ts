@@ -12,13 +12,16 @@ import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import {
   type ComparisonReport,
   familyConcentration,
+  freshIncumbent,
   lastReports,
   pairsReported,
+  pendingDecision,
   poolOf,
   referenceOf,
   releasedFamiliesOf,
 } from "../kernel/reports.ts";
 import { effectiveRulings, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
+import { SIZE } from "../kernel/size.ts";
 import { taskStates } from "../kernel/task.ts";
 import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
@@ -50,6 +53,7 @@ interface TaskSolveStats {
   readonly spread: boolean;
 }
 export interface HistoryView {
+  readonly health: string;
   readonly latestComparison: string | null;
   readonly reviews: string | null;
   readonly metrics: {
@@ -546,6 +550,7 @@ function buildContext(events: readonly LogEvent[]) {
   const budget = isNumber(setting) ? setting : undefined;
   return {
     events,
+    drawing: pendingDecision(events) !== null,
     allProposals,
     proposals,
     states,
@@ -579,7 +584,7 @@ function collectTaskRows(
     const state = states.get(version);
     const inFrontier = state === "held" && frontier.has(version);
     if (inFrontier || (frontier.size === 0 && state === "held")) heldFamilies.push(family);
-    if (inFrontier) heldIdByVersion.set(version, taskId);
+    if (inFrontier || (ctx.drawing && state === "held")) heldIdByVersion.set(version, taskId);
     if (
       state === "refused" ||
       (state === undefined && calibrated.has(taskId)) ||
@@ -611,6 +616,7 @@ function collectTaskRows(
       taskId,
       family,
       state: state ?? UNK,
+      ...keyIfDefined("inDrawPool", ctx.drawing ? inFrontier : undefined),
       outcome: heading,
       feasible: pool.referenceFeasible.has(version),
       turns: ans?.turns ?? [],
@@ -629,7 +635,7 @@ function collectTaskRows(
 function supplyHealthLines(
   ctx: RecordContext,
   collected: ReturnType<typeof collectTaskRows>,
-  releasedFamilies: readonly string[],
+  events: readonly LogEvent[],
 ): string[] {
   const { pool } = ctx;
   const { heldIdByVersion, heldFamilies } = collected;
@@ -637,13 +643,33 @@ function supplyHealthLines(
     pool.outcomes.get(v) === "reference-all" && ctx.answered.get(v)?.spread === true ? [id] : [],
   );
   const conc = familyConcentration(heldFamilies);
+  const repeated = [...heldIdByVersion].flatMap(([v, id]) => {
+    const row = ctx.answered.get(v);
+    return row !== undefined && row.comparisons > 1 && row.attempted > 0 && row.passed === row.attempted
+      ? [`${id} (${String(row.comparisons)})`]
+      : [];
+  });
+  const active = pool.held;
+  const review = active >= 30;
+  const target = asNumber(eventsOf(events, "campaign.setting").at(-1)?.event.data.target) ?? SIZE.tasks;
+  const unscored = [...ctx.states].filter(([v, state]) => state === "held" && !pool.outcomes.has(v)).length;
+  const current = freshIncumbent(events);
   return keep([
+    (current || review) &&
+      `${String(active)} held, ${String(unscored)} without a recorded outcome, ${String(pool.released)} in practice.`,
+    current &&
+      (!ctx.drawing
+        ? "Choose useful practice families. The next comparison needs tasks written after the candidate freezes."
+        : `${String(pool.frontier.length)} of ${plural(target, "new task")} ready. Write fresh instances for this comparison. Both harnesses solve the first ${String(target)} held in proposal order. Surplus tasks cannot enter a later draw.`),
+    review &&
+      "30 is a soft limit. Consider releasing useful practice or removing redundant cases. Keep more if they cover distinct risks.",
+    repeated.length > 0 &&
+      `Reference passed every attempt (comparisons): ${repeated.join(", ")}. Check for remaining differences in quality.`,
     highVariance.length > 0 &&
       `High-variance held (${String(highVariance.length)}): ${highVariance.join(", ")}.`,
     conc.concentrated &&
       conc.topFamily !== null &&
       `Family concentration: ${conc.topFamily} ${ratio(conc.top, conc.total)} (${String(conc.distinct)} ${conc.distinct === 1 ? "family" : "families"}).`,
-    releasedFamilies.length > 0 && `Closed practice families: ${releasedFamilies.join(", ")}.`,
   ]);
 }
 
@@ -672,14 +698,17 @@ export function taskHistory(
     const latestComparison =
       selected.map((r) => formatOutcomeLine(ctx, r, labelOf(r.session), pairsOf(r))).join("\n\n") || null;
     const active = cut === undefined || latestComparison !== null;
+    const health = supplyHealthLines(ctx, full ?? collected, events).join("\n");
     const reviews =
       keep([
         active && formatReviewInventory(reviewList, cut !== undefined),
-        ...(active ? supplyHealthLines(ctx, full ?? collected, releasedFamilies) : []),
+        (active || freshIncumbent(events)) && health !== "" && health,
+        active && releasedFamilies.length > 0 && `Closed practice families: ${releasedFamilies.join(", ")}.`,
       ]).join("\n") || null;
     return {
       latestComparison,
       reviews,
+      health,
       metrics: {
         activeFrontier: pool.frontier.length,
         turnBudget: budget ?? null,

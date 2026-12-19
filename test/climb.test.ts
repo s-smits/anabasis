@@ -157,7 +157,7 @@ describe("the climb", () => {
           return examine({
             ...request,
             ...scriptedModel([
-              ["propose_tasks", { tasks }],
+              ["update_taskset", { add: tasks }],
               ["finish", { note: `Bases ${ABOVE.map((above) => strength + above).join(", ")}.` }],
             ]),
           });

@@ -74,12 +74,28 @@ const TASK_EVENT_CACHE = new WeakMap<
   { readonly length: number; readonly last: LogEvent | undefined; readonly list: readonly TaskEvent[] }
 >();
 
+export function releasedVersions(data: JsonObject): readonly string[] {
+  if (data.state !== "released") return [];
+  return stateVersions(data);
+}
+
+function stateVersions(data: JsonObject): readonly string[] {
+  if (isString(data.version)) return [data.version];
+  if (!Array.isArray(data.versions) || data.versions.length === 0 || !data.versions.every(isString))
+    throw new Error("A task state change needs task versions");
+  return data.versions;
+}
+
 function taskEventsOf(events: readonly LogEvent[]): readonly TaskEvent[] {
   const [last, cached] = [events.at(-1), TASK_EVENT_CACHE.get(events)];
   if (cached?.length === events.length && cached.last === last) return cached.list;
   const list: TaskEvent[] = [];
   for (const [index, event] of events.entries()) {
-    if (foldsEvent(event.kind)) list.push({ index, event });
+    if (event.kind === "task.state" && event.data.versions !== undefined) {
+      for (const version of stateVersions(event.data)) {
+        list.push({ index, event: { ...event, data: { ...event.data, version } } });
+      }
+    } else if (foldsEvent(event.kind)) list.push({ index, event });
   }
   TASK_EVENT_CACHE.set(events, { length: events.length, last, list });
   return list;

@@ -1,9 +1,10 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
-import { admitComparison, admitSession, stopRule } from "#src/campaign/admission.ts";
-import { judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
+import { admitComparison, admitSession, Refused, stopRule } from "#src/campaign/admission.ts";
+import { fixedIn, judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
+import { comparisonsOf } from "#src/campaign/state.ts";
 import { starterTarget } from "#src/campaign/climb.ts";
 import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
 import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
@@ -23,7 +24,15 @@ import {
 import { codeObjective, type Contract, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
 import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
-import { type Cap, capHolds, publicDraw, referenceOf } from "#src/kernel/reports.ts";
+import {
+  type Cap,
+  capHolds,
+  freshIncumbent,
+  pendingDecision,
+  poolOf,
+  publicDraw,
+  referenceOf,
+} from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { readBrief } from "#src/kernel/verify.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
@@ -236,16 +245,39 @@ export async function runCheckpoint(input: {
     isStarterRead && old.digest === referenceOf(trace)
       ? starterTarget(trace, input.level, setting.target, judged)
       : setting.target;
-  const { tasks } = scoredSet(trace, effectiveTarget, publicContractHash(campaign.contract));
+  const fixed = fixedIn(trace, id);
+  const freshOnly = freshIncumbent(trace);
+  const tasks =
+    fixed?.tasks ??
+    (freshOnly
+      ? poolOf(trace).frontier.slice(0, effectiveTarget)
+      : scoredSet(trace, effectiveTarget, publicContractHash(campaign.contract)).tasks);
+  if (fixed === null && freshOnly) {
+    const pending = pendingDecision(trace);
+    if (comparisonsOf(trace).some((row) => row.report === null))
+      throw new Refused("Resume the registered comparison first.");
+    if (
+      pending?.old !== old.digest ||
+      pending.fresh !== candidate.digest ||
+      old.digest !== (referenceOf(trace) ?? starterKept.digest) ||
+      isStarterRead ||
+      tasks.length < setting.target
+    )
+      throw new Refused("The decision needs the frozen pair and a full draw of newly authored tasks.");
+    if (input.level !== Number(openingOf(trace)?.terms.level ?? DEFAULT_LEVEL))
+      throw new Refused("Use the promotion level fixed at campaign opening.");
+  }
   const screen =
-    !isStarterRead && tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2 ? SCREEN_TASKS : undefined;
+    !freshOnly && !isStarterRead && tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2
+      ? SCREEN_TASKS
+      : undefined;
   const request: CheckpointRequest = {
     log: campaign.log,
     id,
     old,
     fresh: candidate,
     starter: starterKept,
-    tasks: screen === undefined ? tasks : publicDraw(trace, tasks, id),
+    tasks: fixed?.tasks ?? (screen === undefined ? tasks : publicDraw(trace, tasks, id)),
     solves: setting.solves,
     level: input.level,
     objective: objectiveNamed(campaign),

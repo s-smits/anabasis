@@ -37,7 +37,7 @@ import {
 } from "../kernel/compare.ts";
 import type { ObjectiveRule, Paired } from "../kernel/compare.ts";
 import { poolOf } from "../kernel/reports.ts";
-import { taskStates } from "../kernel/task.ts";
+import { releasedVersions, taskStates } from "../kernel/task.ts";
 import { clockText, SECOND_MS } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asString, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
@@ -724,8 +724,8 @@ export function traceTool(bench: Bench): AgentTool {
       const released =
         ran !== undefined &&
         (versions.has(ran.under.task) ||
-          eventsOf(events, "task.state").some(
-            ({ event: { data } }) => data.state === "released" && data.version === ran.under.task,
+          eventsOf(events, "task.state").some(({ event: { data } }) =>
+            releasedVersions(data).includes(ran.under.task),
           ));
       if (ran === undefined || !released) {
         throw new Error(`${args.solve} is not a solve of one of this session's practice tasks`);

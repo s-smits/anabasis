@@ -142,6 +142,7 @@ export interface ComparisonBar {
 }
 
 export interface Promotion {
+  readonly incumbentOnly?: true;
   readonly harness: string;
   readonly rests: ReturnType<typeof comparedAs>;
   readonly despite: string | null;

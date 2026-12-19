@@ -22,7 +22,14 @@ import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import { append, CALL_KINDS, eachEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { type Cap, latestBuilt, MAX_STALLED_ROUNDS, poolOf, referenceOf } from "#src/kernel/reports.ts";
+import {
+  type Cap,
+  freshIncumbent,
+  latestBuilt,
+  MAX_STALLED_ROUNDS,
+  poolOf,
+  referenceOf,
+} from "#src/kernel/reports.ts";
 import { poweredFloor, SIZE } from "#src/kernel/size.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { asRecord, asString, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
@@ -261,7 +268,7 @@ const FLAG_SPECS = {
   ],
   minutes: [STR, "a Builder conversation's deadline in minutes of its own time (1440)"],
   turns: [STR, "a Builder conversation's session turn limit (300)"],
-  practice: [STR, "practice tasks released after each reading or promotion, at most half of what is held"],
+  practice: [STR, "initial practice guidance for the Examiner (whole families)"],
   admit: [
     STR,
     "author-computed checks admitted by name under --hitl (judged items use tools/eval/accept.ts --admit-judge)",
@@ -377,8 +384,9 @@ function resolvePrompt(
   return prompt;
 }
 
-function openingRecord(opening: Opening): JsonObject {
+function openingRecord(opening: Opening, fresh: boolean): JsonObject {
   return {
+    ...keyIfDefined("freshIncumbent", fresh || undefined),
     project: opening.project,
     budget: opening.budget === null ? null : { ...opening.budget },
     patience: opening.patience,
@@ -500,7 +508,10 @@ export function opened(
   if (cap !== undefined && cap !== "none") {
     counted(Number(cap), `--promotions ${cap}: the promotions before the campaign ends`);
   }
-  const record = openingRecord(opening);
+  const record = openingRecord(
+    opening,
+    was === null ? resolvedSeats.examiner !== null : freshIncumbent(events),
+  );
   const { answers: _heard, led: _led, ...kept } = events.findLast(({ kind }) => kind === OPENED)?.data ?? {};
   if (!values["dry-run"] && (heard.length > 0 || !sameJsonValue(kept, record))) {
     mkdirSync(dirname(log), { recursive: true });
@@ -596,6 +607,8 @@ export function selectComparison(input: {
   if (!scheduled && working === reference) {
     return { refused: "harness/ is the reference harness: there is nothing to compare until it changes." };
   }
+  if (freshIncumbent(events) && working === starterIn(events))
+    return { refused: "The Starter Pack is the original baseline. Change harness/ before comparing." };
   if (!scheduled && readAgainst(events, working, reference)) {
     return {
       refused: `harness/ is harness ${short(working)}, which a comparison has read against the reference, and nothing in it has changed since: there is nothing new to compare. Between equal harnesses one comparison reads a step as often as its level, and a harness changed in little draws that chance again.`,
@@ -627,7 +640,9 @@ export function selectComparison(input: {
         return { refused: `${why} ${nextStep}`, needsTasks: true };
       }
     }
-    const repeat = frontierOverlap(events, plan.wanted.target, input.contractHash(), reference);
+    const repeat = freshIncumbent(events)
+      ? null
+      : frontierOverlap(events, plan.wanted.target, input.contractHash(), reference);
     if (repeat !== null && repeat.ratio >= OVERLAP_LIMIT) {
       return {
         refused: `This comparison would draw ${String(repeat.overlap)} of ${String(repeat.total)} frontier tasks (${String(Math.round(repeat.ratio * 100))}%) already scored in comparison ${repeat.priorSession}. ${nextStep}`,

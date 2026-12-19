@@ -5,7 +5,7 @@ import { textFiles } from "#src/kernel/answer-files.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { proposalsOf } from "#src/kernel/history.ts";
-import { poolOf, releaseOrder } from "#src/kernel/reports.ts";
+import { freshIncumbent, poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/size.ts";
 import { ranUnder, solvesIn } from "#src/kernel/solves.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
@@ -166,7 +166,7 @@ export async function prepare(input: PrepareRequest): Promise<number> {
   const target = targetNamed(input.target ?? String(recordedSetting(events)?.target ?? SIZE.tasks));
   const pool = currentPool.frontier;
   const missing =
-    infeasible.length > 0 || pendingDraws(events).length > 0
+    freshIncumbent(events) || infeasible.length > 0 || pendingDraws(events).length > 0
       ? 0
       : Math.max(0, practice - before.released.length);
   const poolSet = new Set(pool);

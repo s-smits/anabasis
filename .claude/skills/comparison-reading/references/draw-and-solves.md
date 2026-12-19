@@ -13,21 +13,16 @@ first solve launches; resuming a comparison refuses any change to these terms.
 
 ## The scored draw
 
-The draw (`poolOf`) selects `--target` held-out tasks, prioritising the newest epoch first and,
-within an epoch, tasks admitted since the previous comparison started followed by fewer prior
-non-ladder draws ascending, ordered deterministically by the contract's hash. Sibling tasks from
-the same authoring family are included; per-family tallies
-are printed alongside the test (`families` in the report, and `promotion-tuner` replays single-task
-family subsampling via `unit=first`), though family tallies do not gate decisions. The draw excludes
-tasks awaiting review and closed practice families (`poolOf`, `src/kernel/reports.ts`). An admitted
-task remains eligible even when its author moves on. An operator can label a held task infeasible by ID or exact
-version outside an unfinished draw. Practice releases wait for all draws to finish. Earlier retirement events still apply. Sizes live in `SIZE`
-(`src/kernel/size.ts`), and every predicate is expressed in terms of all, some, or none of a side's
-solves so that the logic holds for any rollout count.
+In new Examiner campaigns, `build.checkpoint` pins the challenger and incumbent. The Examiner
+writes the next draw under the frozen contract. Register the first `--target` admitted held tasks
+proposed after that checkpoint in log order. Exclude closed practice families and tasks awaiting
+review. Checkpoint order establishes when a proposal entered the system. It cannot establish when
+the Examiner first conceived it or independence from earlier families.
 
-`scoredSet` draws only frontier tasks, written since the active promotion, so no read of a
-reference (its starter read included) scores a task a step chose. Reports keep a `retained` field
-(`unmeasured` since) so logs from when a retained share was drawn stay readable.
+Both arms run afresh. One completed test decides promotion. The default one-sided level is 0.05.
+There is no loss screen or subsequent starter check on this path. Retained tasks stay available for
+review, practice release and private removal. Older openings and static packs use the epoch draw
+in `scoredSet` and retain their original screening and confirmation rules.
 
 ## Fresh solves
 

@@ -65,7 +65,7 @@ if (import.meta.main) {
           {
             wait: async () => {
               while (existsSync(join(root, `${name}.hold`))) await Bun.sleep(5);
-              return ["propose_tasks", { tasks }];
+              return ["update_taskset", { add: tasks }];
             },
           },
           ["finish", { note }],

@@ -352,7 +352,9 @@ function Readouts({ reading }: { reading: CampaignReading }) {
   const promoted =
     last === undefined
       ? "no promotion yet"
-      : `${plural(promotions.length, "promotion")}, ${String(promotions.filter((each) => each.confirmed).length)} confirmed against the starter${last.despite === null && !last.toStarter ? "" : lastWay}`;
+      : last.incumbentOnly === true
+        ? `${plural(promotions.length, "promotion")} against the incumbent`
+        : `${plural(promotions.length, "promotion")}, ${String(promotions.filter((each) => each.confirmed).length)} confirmed against the starter${last.despite === null && !last.toStarter ? "" : lastWay}`;
   const { lastReading } = row;
   const lastBar = reading.comparisons.find((bar) => bar.id === lastReading?.id);
   const beside =

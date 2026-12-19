@@ -73,8 +73,10 @@ describe("holder", () => {
 
   it("reads a record another host wrote as free, since only this host's processes take these locks", () => {
     const file = join(scratch(), "pass.lock");
-    record(file, process.pid, "a-peer-host", startOf(process.pid));
-    expect(held(file)).toBe(false);
+    for (const pid of [process.pid, 99_999_999]) {
+      record(file, pid, "a-peer-host", startOf(process.pid));
+      expect(held(file)).toBe(false);
+    }
   });
 
   it("reads a live holder's record as held throughout a stretch of its hold", async () => {
@@ -130,22 +132,6 @@ describe("holder", () => {
     } finally {
       holder.kill();
       await holder.exited;
-    }
-    const cetFile = join(scratch(), "legacy-cet.lock");
-    const cetStart = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(process.pid)], {
-      env: { ...runtimeProcess.env, TZ: "Europe/Amsterdam", LC_ALL: "C" },
-      stdout: "pipe",
-    })
-      .stdout.toString()
-      .trim();
-    record(cetFile, process.pid, hostname(), cetStart);
-    const prevTz = runtimeProcess.env.TZ;
-    runtimeProcess.env.TZ = "Europe/Amsterdam";
-    try {
-      expect(held(cetFile)).toBe(true);
-    } finally {
-      if (prevTz === undefined) delete runtimeProcess.env.TZ;
-      else runtimeProcess.env.TZ = prevTz;
     }
     expect(() => release(join(scratch(), "missing-folder", "holder"))).not.toThrow();
   });

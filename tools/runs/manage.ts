@@ -42,7 +42,7 @@ import {
   runTextSyncOrThrow,
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
-import { releaseRoot } from "#src/sandbox/sandbox-root.ts";
+import { claim, releaseRoot } from "#src/sandbox/sandbox-root.ts";
 import { solveDirs, type SolveDirs } from "#src/tools/command.ts";
 import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
 import { rawLocalForRoot } from "./host-config.ts";
@@ -212,6 +212,7 @@ export async function release(
   for (const { root, build } of left) {
     try {
       if (build !== null) keepCutNotes(run.path, build);
+      if (!claim(root)) throw new Error(`${root} is not free to claim`);
       await releaseRoot(root);
     } catch (error) {
       kept += 1;

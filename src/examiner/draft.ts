@@ -153,7 +153,7 @@ const rubricItemsSchema = (lane: RubricLane) =>
     ? Type.Array(Type.Union([RUBRIC_ITEM_CODE, RUBRIC_ITEM_JUDGE]), {
         minItems: 1,
         description:
-          'Use "higher" for weighted code items or a Judge alone. For a scalar with a Judge, keep its original direction and set scalarTieBreak. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters). Reserve holistic and objective for the host.',
+          'Set objective.quantity and objective.direction with items. Use "higher" for weighted code or a Judge alone. For a scalar with a Judge, keep its direction and set scalarTieBreak. One unweighted judge item names the consequential distinction in a private, single-line criterion (20-220 characters). Reserve holistic and objective for the host.',
       })
     : Type.Array(RUBRIC_ITEM_CODE, {
         minItems: 1,
@@ -262,7 +262,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - ${TASK}
 - Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with input files under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<relative path>"}\`). Solvers work in \`./\` and call \`submit\`. Design the checker around the full job. Never shrink it to the fields easiest to grade. Use contrasting examples and controls to show that the contract can assess the distinct jobs in the brief. Where a working file is essential, a summary of its numbers alone should fail. Keep paths and formats task-specific unless the brief fixes them.
 - When one artefact and a computation or simulation settle quality, require just that artefact. Omit extra reports and the Judge.
-- Reserve binary \`checks\` and \`code\` rubric items for **computable truth** and keep qualitative distinctions grounded in the delivered work. Never regex-grade prose (\`report.md\`, headings, word counts); keep required outcomes in the public task, shared defaults in \`conventions\`, and task-specific verification facts in \`hidden\`.
+- Reserve binary \`checks\` and \`code\` rubric items for **computable truth** and keep qualitative distinctions grounded in the delivered work. Verify that required files exist and are non-empty, including reports. Never regex-grade prose. Keep required outcomes in the public task, shared defaults in \`conventions\`, and task-specific verification facts in \`hidden\`.
 - Cite standards without restating procedures. Draft a broad \`scope\` without listing planted faults or recipes. ${FAIR}`,
     `## Ranking valid work
 - You choose how to rank valid answers. Preserve the work the recipient needs, including any quantity they must optimise. Treat a grading formula in the brief as a proposal. A required calculation need not decide which answer is better.
@@ -272,10 +272,10 @@ const systemPromptOf = (lane: RubricLane): string =>
 - ${ORACLE_GROUNDING} Map averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or wide flat-top deadbands that clamp distinct approximations to \`1.0\`). Never solve a task with a stronger model.`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
-- Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`) defining \`CHECKS\`/\`def check(check_id, request, runtime)\` (\`bool\` or \`{"pass": bool, "detail": str}\`) and \`SCORES\`/\`def score(item_id, request, runtime)\` in \`[0, 1]\` (or \`def objective(request, runtime)\` for scalar); TypeScript (\`checks\`, \`scores\` / \`objective\`) remains supported.
+- Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`) defining \`def check(check_id, request, runtime)\` (\`bool\` or \`{"pass": bool, "detail": str}\`) and \`def score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`def objective(request, runtime)\`. Named \`CHECKS\` and \`SCORES\` entries take precedence over \`check\` and \`score\` respectively. TypeScript (\`checks\`, \`scores\` / \`objective\`) remains supported.
 - Use one interpreter for per-task \`hidden\` targets. Reopen submitted files in their actual formats and verify the relationships that make them useful.
 - For numerical ranking, score binding decisions explicitly and scale continuous errors smoothly by consequence. Count an error once across dependent outputs.
-- Resolve deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\` and install OSS engines or simulators into relocatable \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Each check runs independently (including on empty or missing-file workspaces) and must guard missing files to return \`{"pass": False, "detail": ...}\` cleanly rather than raising.`,
+- Resolve deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\` and install OSS engines or simulators into relocatable \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Each check runs independently. Handle missing files and undefined calculations in the active entry. Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example and >= 1 \`reject_controls\` entry per check.
 - For quantitative objectives, make a plausible wrong decision the first \`baseline_controls\` entry. Carry the mistake through the dependent work. Check that the answer stays valid and loses on the total beyond the tie band against the same example's accepted answer. On higher-is-better unit scales include a baseline strictly inside \`(0.05, 0.95)\` for each example with baselines.

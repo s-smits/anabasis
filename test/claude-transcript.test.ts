@@ -3,6 +3,7 @@ import {
   CLAUDE_PROJECT_DIR,
   saveTranscript,
   stageFork,
+  stageResume,
   transcriptTurns,
 } from "../src/agent/backends/claude-transcript.ts";
 import {
@@ -133,7 +134,7 @@ describe.concurrent("Claude transcript forks and saves", () => {
     mkdirSync(join(config, "projects", CLAUDE_PROJECT_DIR), {
       recursive: true,
     });
-    writeFileSync(join(config, "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`), "kept\n");
+    writeFileSync(join(config, "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`), transcript);
     writeFileSync(join(config, "projects", "escape.jsonl"), "secret\n");
     const out = join(root, "saved");
     const cases: readonly [string, string, boolean][] = [
@@ -143,9 +144,26 @@ describe.concurrent("Claude transcript forks and saves", () => {
       ["x-none", "22222222-2222-3333-4444-555555555555", false],
     ];
     for (const [seat, session, saved] of cases) {
-      saveTranscript(config, { dir: out, seat }, session);
+      saveTranscript(config, { dir: out, seat }, session, "a3-open", ["tu_orphan"]);
       expect(existsSync(join(out, `${seat}.jsonl`))).toBe(saved);
     }
-    expect(readFileSync(join(out, "x-1.jsonl"), "utf8")).toBe("kept\n");
+    expect(readFileSync(join(out, "x-1.jsonl"), "utf8")).toBe(transcript);
+  });
+
+  it("keeps the previous checkpoint until every pending tool is on disk", () => {
+    const config = mkdtempSync(join(root, "checkpoint-"));
+    const project = join(config, "projects", CLAUDE_PROJECT_DIR);
+    const persist = { dir: config, seat: "audit" };
+    const saved = join(config, "audit.jsonl");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(saved, "previous");
+    writeFileSync(join(project, `${sid}.jsonl`), transcript);
+    for (const ids of [["other"], ["tu_orphan", "other"]]) {
+      expect(saveTranscript(config, persist, sid, "a3-open", ids)).toBe(false);
+      expect(readFileSync(saved, "utf8")).toBe("previous");
+    }
+    expect(saveTranscript(config, persist, sid, "a3-open", ["tu_orphan"])).toBe(true);
+    expect(() => stageResume(config, persist, [{ tool_use_id: "other" }])).toThrow("disagree");
+    expect(() => stageResume(config, persist, [])).toThrow("Missing results");
   });
 });

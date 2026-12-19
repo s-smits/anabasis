@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import type { Api, AssistantMessage, Message, Model, ThinkingLevel } from "@earendil-works/pi-ai";
-import { createModels, normalizeContext } from "@earendil-works/pi-ai";
+import { calculateCost, createModels, normalizeContext } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
   CLAUDE_COMPACTED,
@@ -513,6 +513,10 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
         cacheWrite1h: 10_188,
         reasoning: 43,
       });
+      const expected = calculateCost(haiku, { ...out.usage, cost: { ...EMPTY_COST } });
+      for (const field of ["input", "output", "cacheRead", "cacheWrite", "total"] as const) {
+        expect(out.usage.cost[field]).toBeCloseTo(expected[field], 12);
+      }
     } finally {
       compacted.shutdown.abort();
     }

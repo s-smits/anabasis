@@ -628,7 +628,7 @@ function checkSummary(
   return [
     "The harness opens.",
     harness.tools.length > 0 &&
-      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Test them with ana-tool <name> --help.`,
+      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Definitions: ${formatBytes(Buffer.byteLength(capturedJsonStringify(harness.tools)))} of JSON. Test with ana-tool <name> --help.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${libraries.slice(0, 8).join(", ") || "none"}${libraries.length > 8 ? `, +${String(libraries.length - 8)} more` : ""}${envScript ? " (env.sh auto-sourced)" : ""}.`,

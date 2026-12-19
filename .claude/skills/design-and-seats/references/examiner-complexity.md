@@ -10,9 +10,9 @@ Use `bun run wri reader aim <run>` and `bun .claude/skills/comparison-reading/sc
 
 | Responsibility | Owner |
 | --- | --- |
-| Reach scale & three difficulty mechanisms | `src/examiner/difficulty.ts` (`GRADES`, `SOLVER`; `DIFFICULTY_SCALE`) |
+| Reach scale and three illustrations of depth | `src/examiner/difficulty.ts` (`GRADES`, `FIELDS`, `DIFFICULTY_SCALE`) |
 | Exam difficulty bounds & rule framing | `src/examiner/draft.ts` |
-| Writing tasks above reference grade | `src/examiner/prompt.ts` ("How hard") |
+| Task writing and comparison feedback | `src/examiner/prompt.ts` |
 
 `test/draft.test.ts` enforces alignment with `lanes.md`, excludes examined campaign domains from worked examples, and verifies both drafting and writing prompts carry the scale. Revise worked examples only via blind re-ratings by `>= 2` independent graders (`id<TAB>grade<TAB>place`), rewriting rungs rated below target, flat, or undecidable by the stated engine alone before re-grading fresh.
 

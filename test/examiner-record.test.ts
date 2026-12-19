@@ -600,7 +600,7 @@ describe("the author's answer to a task", () => {
     expect(block(told, "Passed some").half).toContain("measured 0.7; author 0.8");
     expect(JSON.stringify(told)).not.toContain("measured 0.5");
     expect(told.latestComparison).toBe(
-      "Latest comparison (c-1) scored 3 tasks. Largest family: 3. Ref validity: 3/6 (50%; 1/3 all-pass). Ref code headroom: 2/2. Ref median turns: 9. Ref code mean 0.82 (headroom 0.0677632). Ref A/A: 1/1 differed, max 0.25.",
+      "Latest comparison (c-1) scored 3 tasks. Named families seen once in this draw: 0/1. Largest family: 3. Ref validity: 3/6 (50%; 1/3 all-pass). Ref code headroom: 2/2. Ref median turns: 9. Ref code mean 0.82 (headroom 0.0677632). Ref A/A: 1/1 differed, max 0.25.",
     );
   });
 });
@@ -622,7 +622,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(block(told, "Passed every").open).toBeUndefined();
     expect(block(told, "Passed some").open).toContain("reference passed 2/4 attempts across 2 comparisons");
     expect(told.latestComparison).toBe(
-      "Latest comparison (c-2) scored 2 tasks. Largest family: 2. Ref validity: 3/4 (75%; 1/2 all-pass). Ref median turns: 7/20 (65% unused).",
+      "Latest comparison (c-2) scored 2 tasks. Named families seen once in this draw: 0/1. Largest family: 2. Ref validity: 3/4 (75%; 1/2 all-pass). Ref median turns: 7/20 (65% unused).",
     );
     log.solved("c-3", "shut", "h7", [false, false]);
     log.solved("c-3", "shut", "h8", [false, false]);
@@ -1029,15 +1029,19 @@ describe("a task the reference passed every attempt on", () => {
     expect(wakeMessage(low.wake, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");
 
     const hi = logged();
-    hi.hold(["easy-1", "easy-2"]);
+    hi.hold(["easy-1"]);
+    hi.hold(["easy-2"], "contrast");
     for (const task of ["easy-1", "easy-2"]) {
       hi.solved("c-1", task, "h1", [true, true], [3, 4]);
       hi.solved("c-1", task, "h2", [true, true], [3, 4]);
     }
     hi.reported("c-1", ["h1", "h2"], ["easy-1", "easy-2"]);
-    const highView = taskHistory(hi.events, [fixture("easy-1"), fixture("easy-2")]);
+    const highView = taskHistory(hi.events, [fixture("easy-1"), { taskId: "easy-2", family: "contrast" }]);
     expect(highView.latestComparison).toContain("Ref validity: 4/4 (100%; 2/2 all-pass).");
-    expect(wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");
+    const next = wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 });
+    expect(next).toContain("Named families seen once in this draw: 2/2");
+    expect(next).toContain("what it actually had to decide");
+    expect(next).not.toContain(">80%");
   });
 });
 
@@ -1449,9 +1453,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const revOut = reviewsOf(log.events);
     expect(revOut.map(({ text }) => text).join("\n")).not.toContain("holistic: tie, swap-skipped");
     const told = taskHistory(log.events, ["t-1", "t-skip", "prac"].map(fixture));
-    expect(told.latestComparison).toBe(
-      "Latest comparison (c-1) scored 0 tasks. Largest family: 0. Stopped on check defects.",
-    );
+    expect(told.latestComparison).toBe("Latest comparison (c-1) scored 0 tasks. Stopped on check defects.");
     expect(told.reviews).toBe(
       "reviews.json (newest first): 1 finding (1 check-defect), 1 draft audit.\nClosed practice families: fixture.",
     );

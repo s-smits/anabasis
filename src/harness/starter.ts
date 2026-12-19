@@ -10,7 +10,7 @@ const CHECKER = "check-rota";
 
 const TOOL = {
   name: CHECKER,
-  description: "Check scheduled hours against individual limits. Report hours and any excess per person.",
+  description: "Check shift coverage and individual hour limits. Report hours and any excess per person.",
   parameters: {
     rota: { type: "string", description: "Path to JSON assignments with staff and shift IDs." },
     limits: { type: "string", description: "Path to JSON staff limits and shift lengths in hours." },
@@ -24,12 +24,33 @@ const TOOL = {
 
 export const EXAMPLE = {
   spec: { presets: [...CODING_TOOLS], tools: [TOOL] },
+  env: 'export PYTHONPATH="$ANA_TOOLCHAIN/lib${PYTHONPATH:+:$PYTHONPATH}"',
+  libraries: {
+    "rota.py": `from collections import Counter
+
+def assess(rota, limits):
+    hours = {s["id"]: s["hours"] for s in limits["shifts"]}
+    caps = {p["id"]: p["maxHours"] for p in limits["staff"]}
+    used, uncovered = Counter(), set(hours)
+    for row in rota["assignments"]:
+        person, shift = row["staff"], row["shift"]
+        if person not in caps:
+            raise ValueError(f"unknown staff member {person}")
+        used[person] += hours[shift]
+        uncovered.discard(shift)
+    if uncovered:
+        raise ValueError(f"uncovered shifts: {sorted(uncovered)}")
+    return {p: (used[p], cap) for p, cap in caps.items()}
+`,
+  },
   programs: {
     [CHECKER]: `#!/usr/bin/env python3
 import json, sys
-from collections import Counter
 from decimal import Decimal
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from rota import assess
 
 spec = json.loads(r'''${capturedJsonStringify(TOOL, null, 2)}''')
 
@@ -44,30 +65,23 @@ try:
         raise ValueError("violations must be true or false")
     limits = json.loads(Path(args["limits"]).read_text(), parse_float=Decimal)
     rota = json.loads(Path(args["rota"]).read_text())
-    hours = {s["id"]: s["hours"] for s in limits["shifts"]}
-    caps = {p["id"]: p["maxHours"] for p in limits["staff"]}
-    used = Counter()
-    for row in rota["assignments"]:
-        person = row["staff"]
-        if person not in caps:
-            raise ValueError(f"unknown staff member {person}")
-        used[person] += hours[row["shift"]]
+    results = assess(rota, limits)
 except (OSError, ValueError, KeyError, TypeError) as error:
     print(f"Invalid rota or limits: {error}", file=sys.stderr)
     sys.exit(2)
 
-for person, cap in caps.items():
-    over = used[person] - cap
+for person, (hours, cap) in results.items():
+    over = hours - cap
     if violations and over <= 0:
         continue
     state = f"over by {over}" if over > 0 else "ok"
-    print(f"{person}: {used[person]} of {cap} hours, {state}")
-sys.exit(any(used[p] > cap for p, cap in caps.items()))
+    print(f"{person}: {hours} of {cap} hours, {state}")
+sys.exit(any(hours > cap for hours, cap in results.values()))
 `,
   },
   guide: `# Operating Guide
 
-Count hours from the stated shift lengths. A rota can meet every individual limit and still leave a required shift uncovered. Check both conditions on the final assignments.
+For repeated comparisons, \`from rota import assess\` gives you each person’s hours and limit from parsed rota and limits objects. Count hours from the stated shift lengths. A rota can meet every individual limit and still leave a required shift uncovered. Check both conditions on the final assignments.
 `,
 };
 
@@ -77,27 +91,33 @@ You own everything under \`harness/\`. Each solve starts fresh with the task, yo
 
 ## Designing a domain toolkit
 
-Look for operations that survive a change of task. For example, a scheduling solver might repeatedly join staff and shift files, construct a feasible rota, compare staffing costs and repair constraint violations. One tool could generate and check several alternatives in a batch. A separate checker would also help the solver revise a hand-edited rota. Share the input readers, and check the actual output file independently of the generator.
+Choose the interface that saves work. A script comparing rotas needs the hours for each person. A solver checking a finished rota needs a clear explanation of any violation. Both can call the same function. Keep results usable in memory or write bulky outputs to a caller-supplied path.
 
-Make the common case one call. If two tools answer the same question, combine them with options. Return the comparison or failed rows that guide the next decision. Write bulky results to a caller-supplied path.
+For example, save this as \`.toolchain/lib/rota.py\`. The inputs are parsed objects and the return value can feed a report or the next calculation.
+
+\`\`\`python
+${EXAMPLE.libraries["rota.py"].trimEnd()}
+\`\`\`
+
+Test imports from a fresh workspace, including package dependencies. For this example, put \`${EXAMPLE.env}\` in \`.toolchain/env.sh\`. If a module is useful directly, give a short working import in the guide or docs. Internal files need no registration.
 
 ## Registering a native tool
 
 Work from \`harness/\`. Each entry in \`agent/tools-spec.json\` names an executable at \`.toolchain/bin/<name>\`. It receives one JSON argument in the solver's workspace under shell limits.
 
-When you register tools, the solver sees their interfaces instead of a separate list of programs and libraries. Related tools can share one launcher. For example, put the executable in \`.toolchain/lib/dispatch\` and link each tool name to it, e.g. \`ln -s ../lib/dispatch .toolchain/bin/score-plan\`. Dispatch on the invoked filename (\`Path(sys.argv[0]).name\` in Python) before resolving links. Keep build scripts outside \`bin/\`.
+Each registered interface takes context on every solve. Related tools can share a launcher. Keep build scripts outside \`bin/\`.
 
 Derive the manifest from the implementation’s schema or argument parser. Describe when to use each tool, what it returns and any units or defaults. The example emits its definition with \`--spec\`.
 
 With Bash enabled, Anabasis generates \`ana-tool NAME --field value\` and help from the same parameters. Implement only the JSON entry point. For example, \`startDate\` becomes \`--start-date\`. Check \`--help\` for numbered flags when names collide. A boolean flag alone means true, or pass \`true\` or \`false\` explicitly. For a string list use one flag followed by several values. Omitted optional fields stay absent.
 
-For example, write \`.toolchain/bin/${CHECKER}\` as follows.
+Save this adapter as \`.toolchain/bin/${CHECKER}\`. It reopens the finished files independently of the generator.
 
 \`\`\`python
 ${EXAMPLE.programs[CHECKER].trimEnd()}
 \`\`\`
 
-Make the file executable. Generate the manifest from your tools, listing each executable once in the command below. This example keeps the four coding presets and registers one tool. Try it with local fixtures, including an over-limit rota and an unknown shift.
+Create the directories you use and make the file executable. Generate the manifest from your tools, listing each executable once in the command below. This example keeps the four coding presets and registers one tool. Try it with local fixtures, including an over-limit rota and an unknown shift.
 
 \`\`\`sh
 chmod +x .toolchain/bin/${CHECKER}
@@ -116,11 +136,16 @@ Use distinct names of up to 64 letters, digits, underscores or hyphens, starting
 
 ## Other components
 
-- \`agent/BUILT_AGENTS.md\` is an optional operating guide. Include only domain decisions the solver might otherwise miss. Tool descriptions already appear with their parameters. Leave out tool catalogues and routine setup steps.
+- \`agent/BUILT_AGENTS.md\` is an optional operating guide. Include the domain decisions and non-obvious entry points the solver needs. Leave out tool catalogues and routine setup steps.
 - Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
 - Compile native dependencies with an executable \`.toolchain/setup\`. Write its outputs to \`$ANA_TOOLCHAIN_BUILD\`. They are cached per machine and read-only in solves, with \`$ANA_TOOLCHAIN_BUILD/bin\` on PATH. Keep \`.toolchain/\` itself free of compiled binaries. Your own shell has no build directory, so test programs that need it with \`check_harness\` and practice.
 - Place reference notes in \`.toolchain/docs/\`. The solver can read them on demand via \`$ANA_HARNESS_DOCS\`.
-- An executable \`.toolchain/hooks/before_submit\` can check deliverables before submission (30 s, up to two distinct warnings). Find outputs without assuming flat \`./\` layout. On failure, print a concise correction and exit nonzero.
+
+## Checking the delivery
+
+An optional executable \`.toolchain/hooks/before_submit\` can pause submission for up to two distinct warnings (30 s per check). Reuse the same checks as the explicit tool. Identify the requested outputs without assuming flat \`./\` layout. Open each supported file with a reader for its format. Check what the recipient needs, such as a working formula or agreement between a table and its source.
+
+Exit nonzero only for a specific defect you can explain and the solver can fix. Leave ambiguous targets, downloads and scratch files alone. A format you cannot read is unverified. Test that damaging a required part changes the verdict while adding unrelated files does not.
 
 ## Workspace layout & portability
 

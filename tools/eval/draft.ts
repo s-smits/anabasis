@@ -357,7 +357,6 @@ export async function runDraft(input: {
       effort: examiner.effort as ThinkingLevel,
       limits: { wallSeconds: minutes * 60, turns, puts: tries },
       models: hostSession({
-        webSearch: false,
         cacheTtl: "1h",
         persistDir: join(dirname(log), CLAUDE_SESSIONS_DIR),
         ...forked?.seat,

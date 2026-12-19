@@ -19,7 +19,7 @@ import { solvesIn } from "#src/kernel/solves.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { plural } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { sideGap } from "#tools/wri/pairs.ts";
+import { formatGapCell, sideGap } from "#tools/wri/pairs.ts";
 
 interface StepCount {
   readonly free: number;
@@ -195,13 +195,10 @@ function taskLines(
             return ending === "pass" && valid[at] === false ? "pass settled wrong" : ending;
           })
           .join(",");
-  const ratio = (pair: StarterRead["rows"][number]["pair"], of: "old" | "fresh") => {
-    if (pair.objective === undefined) return "-";
-    const found = sideGap([pair], of, bests).ratio;
-    return found === null ? "-" : found.toFixed(2);
-  };
+  const gapText = (pair: StarterRead["rows"][number]["pair"], of: "old" | "fresh") =>
+    pair.objective === undefined ? "-" : formatGapCell(sideGap([pair], of, bests));
   return [
-    `  ${each.session} by task: task, cohort, writer, reference solves, starter solves, reference against starter, reference/best, starter/best`,
+    `  ${each.session} by task: task, cohort, writer, reference solves, starter solves, reference against starter, reference vs best, starter vs best`,
     ...each.rows.map(({ task, cohort, writer, margin, pair }) =>
       [
         `   ${task.slice(0, 8)}`,
@@ -210,8 +207,8 @@ function taskLines(
         side(pair.solves?.old, pair.old),
         side(pair.solves?.fresh, pair.fresh),
         signedPoints(margin),
-        ratio(pair, "old"),
-        ratio(pair, "fresh"),
+        gapText(pair, "old"),
+        gapText(pair, "fresh"),
       ].join("  "),
     ),
   ];

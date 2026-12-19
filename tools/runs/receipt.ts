@@ -445,6 +445,9 @@ function readLaunchSnapshot(
   return { index: at === -1 ? events.length : at, at: parsed };
 }
 
+export const launchIndexOf = (log: string, events: readonly LogEvent[]): number =>
+  readLaunchSnapshot(log, events).index;
+
 export const launchOf = (
   run: Run,
   events: readonly LogEvent[],

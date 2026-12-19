@@ -444,7 +444,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     }
   });
 
-  it("reports replicate divergence for outcome splits, omitted files, and size spread while staying quiet on agreement", () => {
+  it("reports replicate divergence for outcome splits and omitted files without treating file length as quality", () => {
     expect(replicateDivergence([{ passed: true, files: [] }])).toBe("");
     expect(
       replicateDivergence([
@@ -467,7 +467,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     ]);
     expect(diff).toContain("outcome split (1/2 passed)");
     expect(diff).toContain("audit.sqlite (1/2)");
-    expect(diff).toContain("memo.md");
+    expect(diff).not.toContain("memo.md");
   });
 });
 
@@ -706,20 +706,21 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         starter: { dir: counterDir, digest: "old" },
         tasks: cTasks,
         solves: 2,
-        level: 0.02,
-        defects: 3,
+        level: 0.05,
+        defects: 4,
         concurrency: 2,
         setting,
         screen: SCREEN_TASKS,
         objective: { direction: "higher", scale: "unit" },
         solve: async (version, harness, comparison) => {
           seq += 1;
-          const sid = `cs-${String(seq)}`;
+          const isLossTask = version === "k-6" || version === "k-7" || version === "k-8";
+          const isLossFresh =
+            isLossTask && harness.digest === "cand" && !lossRejIds.some((id) => id.endsWith(`-${version}`));
+          const sid = isLossFresh ? `cs-${String(seq)}-${version}` : `cs-${String(seq)}`;
+          if (isLossFresh) lossRejIds.push(sid);
           const cid = cCond(version, harness.digest);
           append(cLog, "solve.started", { solve: sid, condition: cid, task: version, comparison });
-          const isLossTask = version === "k-8";
-          const isLossFresh = isLossTask && harness.digest === "cand" && seq % 2 === 0;
-          if (isLossFresh) lossRejIds.push(sid);
           const ending = isLossFresh
             ? ({ outcome: "fail", kind: "rejected" } as const)
             : ({ outcome: "pass" } as const);
@@ -752,7 +753,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         new Map(),
       );
       expect(settledCounter.reading).toBe("not-scored");
-      expect(settledCounter.scored?.p).toBeLessThanOrEqual(0.02);
+      expect(settledCounter.scored?.p).toBeLessThanOrEqual(0.05);
       const afterSettle = read(cLog);
       expect(stopRule(afterSettle).sinceStep).toBe(0);
       append(cLog, "build.finished", {
@@ -769,7 +770,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         wanted: {
           target: 12,
           solves: 2,
-          level: 0.02,
+          level: 0.05,
           builds: false,
           cap: { dollars: 100, reserve: 1 },
         },

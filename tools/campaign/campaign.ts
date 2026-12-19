@@ -130,7 +130,7 @@ export function modelNamed(name: string): Model<Api> {
 
 export function seatFork(
   log: string,
-  seat: "exam" | "draft" | "build",
+  seat: "exam" | "draft",
   model: Model<Api>,
   flags: {
     readonly "fork-from"?: string | undefined;
@@ -454,6 +454,10 @@ export async function openCampaign(args: CampaignArgs) {
       const prompt = openingOf(read(written, TRACE_KINDS))?.prompt ?? undefined;
       const sandbox = { repoRoot: REPO, otherTrees: trees, engines: { checks, tools } };
       return {
+        practiceReviewer: {
+          ...reader,
+          models: hostSession({ cacheTtl: "5m", webSearch: false, persistDir }),
+        },
         auditor: (solve: string, task: TaskPackage, kill: AbortSignal) =>
           auditRejection(
             { ...reader, kill },
@@ -469,8 +473,7 @@ export async function openCampaign(args: CampaignArgs) {
       effort,
       models: hostSession({ webSearch: false, cacheTtl: "5m" }),
     }),
-    builder: hostSession({ webSearch: true, cacheTtl: "1h", persistDir }),
-    examiner: hostSession({ webSearch: false, cacheTtl: "1h", persistDir }),
+    seat: hostSession({ cacheTtl: "1h", persistDir }),
   };
 }
 
@@ -536,7 +539,7 @@ export async function resolveCheckpoint(
 }
 
 export function hostSession(seat: {
-  readonly webSearch: boolean;
+  readonly webSearch?: false;
   readonly cacheTtl: "5m" | "1h";
   readonly persistDir?: string | undefined;
   readonly fork?: ClaudeFork | undefined;
@@ -561,8 +564,6 @@ export function hostSession(seat: {
     });
   };
 }
-
-export const examinerSession = hostSession({ webSearch: false, cacheTtl: "1h" });
 
 export function stayAwake(): void {
   if (runtimeProcess.platform === "darwin") {

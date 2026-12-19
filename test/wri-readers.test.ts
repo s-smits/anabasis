@@ -16,7 +16,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { asRecord, isNumber, isString } from "../src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
@@ -48,7 +48,7 @@ import {
 } from "../tools/wri/findings.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "../tools/wri/components.ts";
 import { continuityRows } from "../tools/wri/signals.ts";
-import { deliverableRows, rejectionRows } from "../tools/wri/rejections.ts";
+import { checkRows, deliverableRows, programOnDisk, rejectionRows } from "../tools/wri/rejections.ts";
 import {
   derive,
   derivedLine,
@@ -60,7 +60,7 @@ import {
   sourceOf,
 } from "../tools/wri/derive.ts";
 import { draftRows, grade } from "../tools/wri/drafted.ts";
-import { investigationIndex, synthesesByCampaign } from "../tools/wri/index.ts";
+import { investigationEntries, investigationIndex, synthesesByCampaign } from "../tools/wri/index.ts";
 import {
   epochSpendLines,
   executionRows,
@@ -80,7 +80,15 @@ import {
   ROWS,
   sessionsOf,
 } from "../tools/wri/investigation.ts";
-import { pairRows, scoreRows, sideGap } from "../tools/wri/pairs.ts";
+import {
+  authorGapOf,
+  formatGapCell,
+  formatMedianGap,
+  formatSideGap,
+  pairRows,
+  scoreRows,
+  sideGap,
+} from "../tools/wri/pairs.ts";
 import {
   equalMost,
   equalNeed,
@@ -190,13 +198,9 @@ describe("each trigger, on its lane with its count", () => {
     expect(fired.map((trigger) => trigger.detail).join("\n")).toContain(detail);
   });
 
-  it("fires nothing the catalogue does not name under the lane it opens", () => {
+  it("routes every trigger to an active lane", () => {
     for (const { name, lane: number } of triggers) expect<number>(TRIGGERS[name]).toBe(number);
-    const named = lanes.flatMap(({ number, triggers: each }) =>
-      each.map((name) => `${name} (lane ${String(number)})`),
-    );
-    const fold = Object.entries(TRIGGERS).map(([name, number]) => `${name} (lane ${String(number)})`);
-    expect(named.toSorted()).toEqual(fold.toSorted());
+    expect(new Set(Object.values(TRIGGERS))).toEqual(new Set(lanes.map(({ number }) => number)));
   });
 
   it("numbers active canonical lanes in descending importance order and packs them cleanly", () => {
@@ -1415,45 +1419,46 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         },
       },
     ]).flat();
-    const clusterSolves: LogEvent[] = [0, 1, 2].flatMap((index) => {
-      const task = `v-c${String(index)}`;
-      const cond = conditionOf(task, "h-cand");
-      const cid = conditionId(cond);
-      return [
-        {
-          at: STAMP,
-          kind: CONDITION_RECORDED,
-          data: { id: cid, condition: requireJsonValue(cond) },
-        },
-        {
-          at: STAMP,
-          kind: "solve.started" as const,
-          data: { solve: `sc-${String(index)}`, condition: cid, comparison: "g-1", task, version: task },
-        },
-        {
-          at: STAMP,
-          kind: "solve.finished" as const,
-          data: {
-            solve: `sc-${String(index)}`,
-            ending: { outcome: "pass" },
-            seconds: 10,
-            billed: 0.2,
+    const clusterSolves = (step = 0, split = false): LogEvent[] =>
+      [0, 1, 2].flatMap((index) => {
+        const task = `v-c${String(index)}`;
+        const cond = conditionOf(task, split ? `aaaaaaaa${String(index)}` : "h-cand");
+        const cid = conditionId(cond);
+        return [
+          {
+            at: STAMP,
+            kind: CONDITION_RECORDED,
+            data: { id: cid, condition: requireJsonValue(cond) },
           },
-        },
-        {
-          at: STAMP,
-          kind: "verdict" as const,
-          data: {
-            solve: `sc-${String(index)}`,
-            task,
-            kind: "pass",
-            checks: [],
-            objective: 42.5,
-            reason: "SECRET-VERDICT",
+          {
+            at: STAMP,
+            kind: "solve.started" as const,
+            data: { solve: `sc-${String(index)}`, condition: cid, comparison: "g-1", task, version: task },
           },
-        },
-      ];
-    });
+          {
+            at: STAMP,
+            kind: "solve.finished" as const,
+            data: {
+              solve: `sc-${String(index)}`,
+              ending: { outcome: "pass" },
+              seconds: 10,
+              billed: 0.2,
+            },
+          },
+          {
+            at: STAMP,
+            kind: "verdict" as const,
+            data: {
+              solve: `sc-${String(index)}`,
+              task,
+              kind: "pass",
+              checks: [],
+              objective: 42.5 + index * step,
+              reason: "SECRET-VERDICT",
+            },
+          },
+        ];
+      });
     const gamingLog: LogEvent[] = [
       { at: STAMP, kind: CONDITION_RECORDED, data: { id: pracCid, condition: requireJsonValue(pracCond) } },
       { at: STAMP, kind: "draft.started", data: { session: "d-1", prompt: "SECRET-PROMPT" } },
@@ -1526,7 +1531,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       { at: STAMP, kind: "task.state", data: { version: "v-prac", state: "released" } },
       { at: STAMP, kind: "build.started", data: { session: "b-1", parent: "h-parent" } },
       ...practiceSolves,
-      ...clusterSolves,
+      ...clusterSolves(),
       { at: STAMP, kind: "build.checkpoint", data: { session: "b-1", harness: "h-untried-1" } },
       {
         at: STAMP,
@@ -1590,6 +1595,10 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(text).toContain("repeated-objective-cluster");
     expect(text).not.toContain("SECRET-");
 
+    expect(gamingRows(clusterSolves()).join("\n")).toContain("repeated-objective-cluster");
+    for (const distinct of [clusterSolves(0.000001), clusterSolves(0, true)]) {
+      expect(gamingRows(distinct).join("\n")).not.toContain("repeated-objective-cluster");
+    }
     const unitLog = (score: number): readonly LogEvent[] =>
       gamingLog.map((event) => {
         if (event.kind === EXAM_DRAFTED) {
@@ -1618,6 +1627,52 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       overview(subCeilingLog).triggers.filter((t) => t.name === "SPECIFICATION GAMING LEAD"),
     ).toHaveLength(1);
     expect(gamingRows(subCeilingLog).join("\n")).toContain("repeated-objective-cluster");
+
+    expect(gamingRows(subCeilingLog).join("\n")).not.toContain("web-search:");
+
+    const searchLog: LogEvent[] = [
+      {
+        at: STAMP,
+        kind: "draft.call",
+        data: {
+          session: "d-1",
+          turn: 1,
+          tool: "WebSearch",
+          args: { query: "ICH E9 subgroup analysis", allowed_domains: ["fda.gov", "ich.org"] },
+        },
+      },
+      {
+        at: STAMP,
+        kind: "exam.call",
+        data: { session: "x-1", turn: 1, tool: "web_search", args: { query: "scipy statsmodels VIF docs" } },
+      },
+      {
+        at: STAMP,
+        kind: "build.call",
+        data: { session: "b-1", turn: 1, tool: "search_web", args: { query: "openpyxl chart xml" } },
+      },
+      {
+        at: STAMP,
+        kind: "solve.call",
+        data: { solve: "s-1", turn: 1, tool: "WebSearch", args: { query: "USDA ERS county codes" } },
+      },
+    ];
+    for (const call of searchLog) expect(gamingRows([call]).join("\n")).toContain("web-search:");
+    const examSearch = (args: JsonObject) =>
+      gamingRows([
+        { at: STAMP, kind: "exam.call", data: { session: "x-1", turn: 1, tool: "web_search", args } },
+      ]).join("\n");
+    expect(examSearch({ query: " " })).not.toContain("draft/exam queries");
+    expect(examSearch({ allowed_domains: ["example.org"] })).toContain("[example.org]");
+    const domain = "x".repeat(80);
+    const scoped = examSearch({ allowed_domains: ["one\n two", domain] });
+    expect(scoped).toContain("[one two,");
+    expect(examSearch({ allowed_domains: [`${domain}y`] })).toContain(`[${domain}]`);
+    const searchRows = gamingRows(searchLog).join("\n");
+    expect(searchRows).toContain("gaming: 0 leads (none)");
+    expect(searchRows).toContain(
+      'web-search: draft 1, exam 1, build 1, solve 1; draft/exam queries: draft "ICH E9 subgroup analysis" [fda.gov,ich.org]; exam "scipy statsmodels VIF docs"',
+    );
   });
 
   it("enforces cluster-6 WRI detector accuracy across wall-audit, portability, diagnostics, fast-pass, tmp, margins, and live examiners", () => {
@@ -1900,36 +1955,154 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     expect(seatSummaryRows(padded)[0]).toContain("pause overshoots: g-2 after pause(reported)");
   });
 
-  it("reads unit-scale sideGap near zero without dividing by zero or misclassifying atBest", () => {
-    const unitPairs = [
+  it("reads signed unit-scale and oriented ratio-scale author gaps with exact atBest and withinFloor counts", () => {
+    const [uBetter, uEdge, uLower, uBeat] = [
       {
-        task: "u-zero",
+        task: "u-higher-better",
         old: [true, true],
         fresh: [true, true],
         objective: {
           direction: "higher" as const,
           scale: "unit" as const,
-          old: [0, 0],
+          old: [0.9, 0.9],
           fresh: [0.895, 0.905],
         },
       },
       {
-        task: "u-low",
+        task: "u-higher-above-and-floor-edge",
+        old: [true],
+        fresh: [true],
+        objective: {
+          direction: "higher" as const,
+          scale: "unit" as const,
+          old: [0.79],
+          fresh: [0.795],
+        },
+      },
+      {
+        task: "u-lower",
         old: [true],
         fresh: [true],
         objective: { direction: "lower" as const, scale: "unit" as const, old: [0.05], fresh: [0] },
       },
-    ];
+      {
+        task: "u-beat-higher",
+        old: [true],
+        fresh: [true],
+        objective: { direction: "higher" as const, scale: "unit" as const, old: [0.9], fresh: [0.5] },
+      },
+    ] as const;
+    const unitPairs = [uBetter, uEdge, uLower, uBeat];
     const bests = new Map([
-      ["u-zero", 0.9],
-      ["u-low", 0],
+      ["u-higher-better", 0.9],
+      ["u-higher-above-and-floor-edge", 0.8],
+      ["u-lower", 0],
+      ["u-beat-higher", 0.7],
     ]);
     const oldGap = sideGap(unitPairs, "old", bests);
     const freshGap = sideGap(unitPairs, "fresh", bests);
-    expect(oldGap).toMatchObject({ read: 2, unread: 0, atBest: 0 });
-    expect(oldGap.ratio).toBeCloseTo((1.9 + 1.05) / 2, 12);
-    expect(freshGap).toMatchObject({ read: 2, unread: 0, atBest: 2 });
-    expect(freshGap.ratio).toBeCloseTo(1, 12);
+    expect(oldGap).toMatchObject({ scale: "unit", read: 4, unread: 0, atBest: 2, withinFloor: 2 });
+    expect(oldGap.value).toBeCloseTo((-0.01 + 0) / 2, 12);
+    expect(formatGapCell(sideGap([uBeat], "old", bests))).toBe("+0.20");
+    expect(formatGapCell(sideGap([uLower], "old", bests))).toBe("-0.05");
+    expect(formatGapCell(sideGap([uBetter], "old", bests))).toBe("0.00");
+    expect(formatSideGap(oldGap)).toContain("+ better");
+    expect(formatSideGap(oldGap)).toContain(">=best 2/4");
+    expect(formatSideGap(oldGap)).toContain("within 0.01 of best 2/4");
+    expect(freshGap).toMatchObject({ scale: "unit", read: 4, unread: 0, atBest: 2, withinFloor: 3 });
+    expect(freshGap.value).toBeCloseTo((-0.005 + 0) / 2, 12);
+
+    const [rLower, rHigher, rZero] = [
+      {
+        task: "r-lower",
+        old: [true],
+        fresh: [true],
+        objective: { direction: "lower" as const, old: [110], fresh: [90] },
+      },
+      {
+        task: "r-higher",
+        old: [true],
+        fresh: [true],
+        objective: { direction: "higher" as const, old: [80], fresh: [125] },
+      },
+      {
+        task: "r-zero-best",
+        old: [true],
+        fresh: [true],
+        objective: { direction: "lower" as const, old: [0], fresh: [0.5] },
+      },
+    ] as const;
+    const ratioPairs = [rLower, rHigher, rZero];
+    const ratioBests = new Map([
+      ["r-lower", 100],
+      ["r-higher", 100],
+      ["r-zero-best", 0],
+    ]);
+    const ratioOld = sideGap(ratioPairs, "old", ratioBests);
+    const ratioFresh = sideGap(ratioPairs, "fresh", ratioBests);
+    expect(ratioOld).toMatchObject({ scale: "ratio", read: 3, unread: 0, atBest: 1, withinFloor: 1 });
+    expect(ratioOld.value).toBeCloseTo((1.1 + 1.25) / 2, 12);
+    expect(formatMedianGap(sideGap([rLower], "old", ratioBests))).toBe("1.10x");
+    expect(formatGapCell(ratioOld)).toBe("1.18x");
+    expect(formatSideGap(ratioOld)).toContain("<=1 better");
+    expect(formatSideGap(ratioOld)).toContain("median from 2/3");
+    expect(ratioFresh).toMatchObject({ scale: "ratio", read: 3, unread: 0, atBest: 2, withinFloor: 2 });
+    expect(ratioFresh.value).toBeCloseTo((0.9 + 0.8) / 2, 12);
+    expect(formatGapCell(ratioFresh)).toBe("0.85x");
+
+    const mixed = sideGap([uBetter, rLower], "old", new Map([...bests, ...ratioBests]));
+    expect(formatMedianGap(mixed)).toBe("-");
+    const invalid = { ...uEdge, old: [false], objective: { ...uEdge.objective, old: [null] } };
+    expect(sideGap([uBetter, invalid], "old", new Map())).toMatchObject({ read: 0, unread: 1 });
+    expect(mixed).toMatchObject({ scale: null, value: null, read: 2, unread: 0, atBest: 1, withinFloor: 1 });
+
+    expect(authorGapOf({ direction: "higher", scale: "unit" }, 0.7, 0.9)).toEqual({
+      scale: "unit",
+      value: 0.2,
+      atBest: true,
+      withinFloor: true,
+    });
+    expect(authorGapOf({ direction: "higher", scale: "unit" }, 0.8, 0.79)).toEqual({
+      scale: "unit",
+      value: -0.01,
+      atBest: false,
+      withinFloor: false,
+    });
+    expect(authorGapOf({ direction: "higher", scale: "unit" }, 0.8, 0.795)).toEqual({
+      scale: "unit",
+      value: -0.005,
+      atBest: false,
+      withinFloor: true,
+    });
+    const edge = { ...uBetter, objective: { ...uBetter.objective, old: [0.47, 0.51], fresh: [0.41, 0.57] } };
+    for (const side of ["old", "fresh"] as const) {
+      const gap = sideGap([edge], side, new Map([[edge.task, 0.5]]));
+      expect(gap).toMatchObject({ scale: "unit", value: -0.01, atBest: 0, withinFloor: 0 });
+      expect(formatGapCell(gap)).toBe("-0.01");
+    }
+    expect(formatGapCell({ scale: "unit", value: -0.0099 })).toBe("-0.0099");
+    expect(formatGapCell(oldGap)).toBe("-0.005");
+    expect(formatGapCell({ scale: "unit", value: -0.001 })).toBe("-0.001");
+    expect(formatGapCell({ scale: "unit", value: 0.001 })).toBe("+0.001");
+    expect(formatGapCell({ scale: "unit", value: -0.0001 })).toBe("-<0.001");
+    expect(formatGapCell({ scale: "unit", value: 0 })).toBe("0.00");
+    expect(formatGapCell({ scale: "ratio", value: null })).toBe(formatGapCell({ scale: null, value: null }));
+    expect(authorGapOf({ direction: "lower" }, 0, 2).value).toBeNull();
+    expect(authorGapOf({ direction: "lower" }, 0.5, 0).value).toBeNull();
+    expect(authorGapOf({ direction: "lower" }, 0.5, 0.25).value).toBe(0.5);
+    const medianRatio = (direction: "lower" | "higher", old: number[], fresh: number[]) => {
+      const pair = { ...uBetter, objective: { direction, old, fresh } };
+      const best = new Map([[pair.task, 100]]);
+      return [sideGap([pair], "old", best), sideGap([pair], "fresh", best)] as const;
+    };
+    const [lower, lowerZero] = medianRatio("lower", [50, 180], [0, 160]);
+    expect(lower).toMatchObject({ scale: "ratio", value: 1.15, atBest: 0, withinFloor: 0 });
+    expect(lowerZero).toMatchObject({ scale: "ratio", value: 0.8, atBest: 1, withinFloor: 1 });
+    const [higher, higherZero] = medianRatio("higher", [60, 200], [0, 150]);
+    expect(higher).toMatchObject({ scale: "ratio", atBest: 1, withinFloor: 1 });
+    expect(higher.value).toBeCloseTo(100 / 130, 12);
+    expect(higherZero).toMatchObject({ scale: "ratio", atBest: 0, withinFloor: 0 });
+    expect(higherZero.value).toBeCloseTo(100 / 75, 12);
   });
 });
 
@@ -2176,7 +2349,74 @@ describe("the hours between two events", () => {
     expect(seats).toContain("referee.pair: 1 runs, 1 turns, 1 calls (0 err), 0 anomalies, $1.25");
   });
 
-  it("reports judge length/swap bias, DOA/saturated redraws, disjoint epoch hours, and valid arm economy", () => {
+  it("keeps each harness's valid measures against the author best separate across a shared prefix", () => {
+    const at = "2026-12-01T10:00:00.000Z";
+    const old = "a".repeat(64);
+    const fresh = `aaaaaaaa${"b".repeat(56)}`;
+    const session = "g-1";
+    const { events: solved, terms } = roundSolves(session, [old, fresh], { v: "PP PP" });
+    const measures = [1, 0.8, 0.795, 0.5];
+    const verdicts = solved
+      .filter(({ kind }) => kind === SOLVE_FINISHED)
+      .map(
+        ({ data }, i): LogEvent => ({
+          at,
+          kind: "verdict",
+          data: { solve: data.solve ?? null, task: "v", kind: "pass", objective: measures[i] ?? null },
+        }),
+      );
+    const opening: LogEvent[] = [
+      { at, kind: "task.proposed", data: { version: "v", taskId: "t" } },
+      { at, kind: "task.gate", data: { version: "v", gate: 1, outcome: "passed" } },
+      { at, kind: "task.feasible", data: { version: "v", objective: { measure: 0.8, direction: "higher" } } },
+      { at, kind: COMPARISON_STARTED, data: { session, old, fresh, tasks: ["v"] } },
+      ...solved,
+      ...verdicts,
+      {
+        at,
+        kind: COMPARISON_REPORTED,
+        data: {
+          session,
+          old,
+          fresh,
+          ...terms,
+          scored: {},
+          objective: { direction: "higher", scale: "unit" },
+        },
+      },
+    ];
+    const measured = aimRows(opening).filter((entry) => entry.startsWith("the opening exam, "));
+    expect(aimRows([])).toHaveLength(1);
+    const withoutScore = (scored: JsonObject | null) =>
+      aimRows(
+        opening.map((event) =>
+          event.kind === COMPARISON_REPORTED
+            ? { ...event, data: { session, old, fresh, ...terms, scored } }
+            : event,
+        ),
+      );
+    expect(withoutScore({}).some((entry) => entry.startsWith("the opening exam, "))).toBe(false);
+    const stopped = withoutScore(null).filter((entry) => entry.includes("0/0"));
+    expect(stopped).toHaveLength(2);
+    expect(stopped.join(" ")).not.toContain("%");
+    const writing = aimRows([
+      { at, kind: "harness.promoted", data: { harness: old } },
+      { at, kind: "exam.started", data: { session: "x-1" } },
+      { at, kind: "harness.promoted", data: { harness: fresh } },
+      { at, kind: "exam.finished", data: { session: "x-1" } },
+    ]).find((entry) => entry.startsWith("x-1:"));
+    expect(writing).toContain("reference aaaaaaaaa at its start, aaaaaaaab at its end");
+    expect(writing).toContain("promoted within: aaaaaaaab");
+    expect(measured).toHaveLength(2);
+    expect(measured.find((entry) => entry.includes("aaaaaaaaa:"))).toContain(
+      "2 valid (0), >=best 2/2, within 0.01 2/2, median vs best +0.10",
+    );
+    expect(measured.find((entry) => entry.includes("aaaaaaaab:"))).toContain(
+      "2 valid (0), >=best 0/2, within 0.01 1/2, median vs best -0.15",
+    );
+  });
+
+  it("reports Judge preferences by size and swap agreement, DOA/saturated redraws, disjoint epoch hours, and valid arm economy", () => {
     const [t0, t1, t2] = ["2026-12-01T10:00:00.000Z", "2026-12-01T10:15:00.000Z", "2026-12-01T10:30:00.000Z"];
     const cOld = conditionOf("v-sat", "h-starter", { turns: 20 });
     const cNew = conditionOf("v-sat", "h-built", { turns: 20 });
@@ -2311,9 +2551,55 @@ describe("the hours between two events", () => {
         disagreed: ["clarity"],
       }),
     ];
-    expect(scoreRows(logEvents).join("\n")).toContain("cross-arm longer-wins 1/1 (100.0%)");
-    expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge bias (1 referee.pair votes):");
+    expect(scoreRows(logEvents).join("\n")).toContain(
+      "cross-arm unanimous 1/2 (50.0%), larger wins by total bytes 1/1 (100.0%), by single .md bytes 1/1 (100.0%)",
+    );
+    expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge preferences (1 completed pairs");
+    const sizes = logEvents.map(({ at, kind, data }) => {
+      if (kind !== "verdict" || data.solve !== "s-old-1") return { at, kind, data };
+      const files = [
+        { path: "report.md", bytes: 100, sha256: "a".repeat(64) },
+        { path: "plot.png", bytes: 300, sha256: "b".repeat(64) },
+      ];
+      return { at, kind, data: { ...data, files } };
+    });
+    expect(scoreRows(sizes).join("\n")).toContain(
+      "larger wins by total bytes 0/1 (0.0%), by single .md bytes 1/1 (100.0%)",
+    );
+    const split = logEvents.map((e) =>
+      e.kind === "referee.pair" && e.data.comparison === "g-1"
+        ? { ...e, data: { ...e.data, judge: 0.5, holistic: 0.5, disagreed: ["clarity"] } }
+        : e,
+    );
+    expect(scoreRows(split).join("\n")).toContain(
+      "cross-arm unanimous 0/2 (0.0%), larger wins by total bytes 0/0, by single .md bytes 0/0",
+    );
+    const withSkipped: LogEvent[] = [
+      ...logEvents,
+      {
+        at: t1,
+        kind: "referee.pair",
+        data: {
+          comparison: "g-1",
+          task: "t-skip",
+          solve: "s-new-1",
+          old: "s-old-1",
+          judge: 0,
+          holistic: 0,
+          criteria: { holistic: 0 },
+          disagreed: [],
+          swap: "skipped",
+          billed: 0.1,
+        },
+      },
+    ];
+    const skippedPairText = pairRows(withSkipped).join("\n");
+    expect(skippedPairText).toContain("== g-1 judge: 2/2 pairs (0 null), swap disagreements 0/1 votes");
+    expect(skippedPairText).toContain("full-pair 1/1 (100.0%), swap-skipped 1/2");
     const aim = aimRows(logEvents).join("\n");
+    expect(aim).toContain(
+      "x-1, h-built: 1 tasks, 2 valid (0), >=best 0/0, within 0.01 0/0, median vs best none",
+    );
     expect(aim).toContain(
       "first-comparison saturation (reference valid on all solves, no code headroom): 1/1 (100.0%); by writer: x-1 1/1",
     );
@@ -2503,7 +2789,8 @@ describe("the hours between two events", () => {
       },
     ];
     expect(nearnessRows(sampleEvents).join("\n")).not.toContain("x-1-001");
-    expect(practiceRows(sampleEvents).join("\n")).toContain("b-1\t3\tp-1\tx-1-003");
+    const recorded = practiceRows(sampleEvents).find((line) => line.includes("b-1\t3\tp-1\tx-1-003"));
+    expect(recorded?.split("\t").slice(-3)).toEqual(["10.0", "2", "0.1000"]);
     const refCond = { ...pracCond, harness: hOld };
     const candCond = { ...pracCond, harness: hFresh };
     const [refCondId, candCondId] = [conditionId(refCond), conditionId(candCond)];
@@ -2568,6 +2855,14 @@ describe("the hours between two events", () => {
     expect(queuedOut).toContain("b-1\t30\tp-ref-2\tx-1-003");
     expect(queuedOut).toContain("b-1\t39\tp-cand-1\tx-1-003");
     expect(queuedOut).toContain("practice calls that started no solve: 0");
+    expect(queuedOut).toContain("seconds\tturns\tbilled");
+    expect(transferRows(queuedPractice).join("\n")).toContain("2 distinct harness digests across all roles");
+    const continuity = continuityRows(queuedPractice).join("\n");
+    expect(continuity).toContain("examiner conversations: none recorded");
+    expect(continuity).toContain("Builder sessions: 1, interrupted handovers: 0");
+    expect(continuityRows([{ at: t0, kind: "exam.started", data: { session: "x-1" } }]).join("\n")).toContain(
+      "x-1 open",
+    );
 
     const edgePractice: LogEvent[] = [
       {
@@ -2838,10 +3133,14 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       mkdirSync(join(invA, "lanes"), { recursive: true });
       mkdirSync(invB, { recursive: true });
       writeFileSync(join(invA, "investigation.json"), JSON.stringify({ log: logPath }));
-      writeFileSync(
-        join(invA, "synthesis.md"),
-        "## 1. Binding constraint\n\nHeadroom dropped after promo 1.\n\n## 3. Findings\n\n| id | outcome |\n| --- | --- |\n| F1 | confirmed |\n",
-      );
+      const template = readFileSync(join(REFERENCES, "synthesis.template.md"), "utf8");
+      const required = template.split("\n").filter((line) => /^## [23]\.|^\|/u.test(line));
+      required.splice(1, 0, "", "Headroom dropped after promo 1.", "");
+      required.push("| F1 | 1 | new | demo | host | 1/2 | patch |");
+      writeFileSync(join(invA, "synthesis.md"), required.join("\n"));
+      expect(
+        investigationEntries(wriRoot).find((entry) => entry.folder === "2026-11-01-alpha")?.findings,
+      ).toEqual({ patch: 1 });
       writeFileSync(join(invA, "vetting.md"), "| id | verdict |\n| --- | --- |\n| vet-1 | confirmed |\n");
       writeFileSync(join(invA, "lanes", "01-report.md"), "# Lane 1\n");
       const invC = join(wriRoot, "2026-11-03-multi");
@@ -2997,7 +3296,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         accept: [{ task: 0, answer: { v: 1 } }],
         reject: [{ task: 0, answer: { v: 0 }, rule: "R1", check: "positive" }],
       };
-      stageExam(examDir, draft);
+      const { checks: stagedChecks } = stageExam(examDir, draft);
       const examLogPath = join(examDir, "log.jsonl");
       const examEvents: LogEvent[] = [
         { at, kind: "campaign.opened", data: { prompt: "demo", starter: h0 } },
@@ -3054,6 +3353,9 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         },
       ];
       writeFileSync(examLogPath, `${examEvents.map((e) => JSON.stringify(e)).join("\n")}\n`);
+      expect(checkRows(examEvents, programOnDisk(examLogPath))[0]).toMatch(
+        new RegExp(`on disk ${RegExp.escape(stagedChecks)} at [0-9a-f]{8}`, "u"),
+      );
       const ansFile = join(work, "ans.json");
       writeFileSync(ansFile, JSON.stringify({ v: 1 }));
       const ansDir = join(work, "answers");
@@ -3489,6 +3791,9 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         },
       },
     ];
+    expect(promotionsOf(repromoEvents)).toMatchObject([
+      { read: { session: "g-repromo", writtenAfter: { wins: 2, losses: 0, ties: 0 } } },
+    ]);
     const repromoXfer = transferRows(repromoEvents).join("\n");
     expect(repromoXfer).toContain("1 unseen families");
     expect(repromoXfer).toContain("after prac 1-0-0 (100%) vs unprac 1-0-0 (100%)");

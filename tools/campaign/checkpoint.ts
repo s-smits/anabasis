@@ -1,5 +1,6 @@
 import type { Report } from "#src/campaign/comparison.ts";
 import { parseArgs } from "#src/meta/process.ts";
+import { runLockedCampaign } from "./lock.ts";
 import { PACK_OPTIONS, packNamed, SETTING_OPTIONS } from "./campaign.ts";
 import { campaignFor, COMPARISON_OPTIONS, runCheckpoint, type Seated, solved } from "./round.ts";
 
@@ -17,20 +18,23 @@ export async function checkpointCommand(args: readonly string[], seated: Seated 
   const pack = packNamed(values, " and --id");
   if (id === undefined) throw new Error("name --id, the id the comparison takes in the log");
   const { cap, setting, campaign } = await campaignFor(values, pack, seated);
-  return runCheckpoint({
-    campaign,
-    setting,
-    cap,
-    id,
-    reference: values.reference,
-    fresh: values.new,
-    level: Number(values.level),
-    defects: Number(values.defects),
-    reviewer:
-      values.reviewer === undefined ? null : { model: values.reviewer, effort: values["reviewer-effort"] },
-    predict: values.predict,
-    pastStop: values["past-stop"],
-    seated,
+  return await runLockedCampaign(campaign.log, pack.name, false, async (acquire) => {
+    acquire();
+    return await runCheckpoint({
+      campaign,
+      setting,
+      cap,
+      id,
+      reference: values.reference,
+      fresh: values.new,
+      level: Number(values.level),
+      defects: Number(values.defects),
+      reviewer:
+        values.reviewer === undefined ? null : { model: values.reviewer, effort: values["reviewer-effort"] },
+      predict: values.predict,
+      pastStop: values["past-stop"],
+      seated,
+    });
   });
 }
 

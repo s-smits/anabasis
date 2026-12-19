@@ -993,7 +993,7 @@ describe("a campaign against its bars", () => {
     expect(drawJudged).toContain("next comparison at target 20: 20 frontier tasks");
     expect(drawJudged).toContain("refused cap-short");
     expect(campaignState(judgedLog, planAt(80)).refused.has("cap-short")).toBe(true);
-    expect(campaignState(judgedLog, planAt(110)).refused.has("cap-short")).toBe(false);
+    expect(campaignState(judgedLog, planAt(125)).refused.has("cap-short")).toBe(false);
     expect(
       campaignState(unjudgedLog, {
         ...planAt(80),
@@ -1002,8 +1002,8 @@ describe("a campaign against its bars", () => {
     ).toBe(true);
     expect(
       campaignState(unjudgedLog, {
-        ...planAt(110),
-        wanted: { ...planAt(110).wanted, judged: true },
+        ...planAt(125),
+        wanted: { ...planAt(125).wanted, judged: true },
       }).refused.has("cap-short"),
     ).toBe(false);
   });

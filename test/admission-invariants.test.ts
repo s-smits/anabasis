@@ -3,6 +3,8 @@ import {
   admitComparison,
   admitSession,
   billedRate,
+  JUDGE_PAIR_PRIOR_DOLLARS,
+  judgePairCost,
   refusals,
   Refused,
   stopRule,
@@ -69,6 +71,19 @@ const WANTED = {
   builds: false,
   cap: { dollars: 20, reserve: 1 },
 } as const;
+
+it("estimates cost per completed Judge pair including failed attempts in either order", () => {
+  const bill = (billed: number, judge: number | null) => ev("referee.pair", { billed, judge });
+  expect(judgePairCost([bill(3, null)])).toBe(JUDGE_PAIR_PRIOR_DOLLARS);
+  for (const [done, missed] of [
+    [1, 3],
+    [3, 1],
+  ] as const) {
+    const events = [bill(done, 0), bill(missed, null), bill(2, 1)];
+    expect(judgePairCost(events)).toBe(3);
+    expect(judgePairCost(events.toReversed())).toBe(3);
+  }
+});
 
 describe("admission invariants", () => {
   it("pins billedRate, frozen supply, and held vs held-short refusals", () => {
@@ -149,16 +164,25 @@ describe("admission invariants", () => {
     expect(exactNotes.some((n) => n.includes("only as retained tasks"))).toBe(false);
     expect(exactNotes.some((n) => n.includes("continuing past the patience stop rule"))).toBe(false);
 
-    const shortJudgedNotes = admitComparison(baseLog, {
-      id: "g-short",
-      wanted: { ...WANTED, judged: true, builds: true, cap: { dollars: 1, reserve: 1 } },
-      seats: "paid",
-      own: () => {},
-    });
-    expect(shortJudgedNotes.some((n) => n.includes("0 solves guaranteed beside ~$9.00 for judging"))).toBe(
-      true,
-    );
-    expect(shortJudgedNotes.some((n) => n.includes("no task is released"))).toBe(true);
+    const observedPairLog = writeLog("comp-obs-pair", [
+      ...baseEvents,
+      ev("referee.pair", { comparison: "g-0", solve: "s-1", old: "s-2", judge: 1, billed: 1.2 }),
+      ev("referee.pair", { comparison: "g-0", solve: "s-3", old: "s-4", judge: null, billed: 0 }),
+    ]);
+    for (const [logPath, id, judged, needle] of [
+      [baseLog, "g-short", true, "0 solves guaranteed beside ~$4.50 for judging"],
+      [baseLog, "g-short-tb", "tie-break", "0 solves guaranteed beside ~$4.50 for judging"],
+      [observedPairLog, "g-short-obs", "tie-break", "0 solves guaranteed beside ~$7.20 for judging"],
+    ] as const) {
+      const notes = admitComparison(logPath, {
+        id,
+        wanted: { ...WANTED, judged, builds: true, cap: { dollars: 1, reserve: 1 } },
+        seats: "paid",
+        own: () => {},
+      });
+      expect(notes.some((n) => n.includes(needle))).toBe(true);
+      expect(notes.some((n) => n.includes("no task is released"))).toBe(true);
+    }
 
     const oneShortNotes = admitComparison(baseLog, {
       id: "g-11",

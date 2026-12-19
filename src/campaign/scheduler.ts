@@ -3,14 +3,14 @@ import { minUnanimousTasks } from "../kernel/compare.ts";
 import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { headroomStatus, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
-import { comparisonFloor, EXAMINE_BATCH, poweredFloor } from "../kernel/size.ts";
+import { comparisonFloor, poweredFloor } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
 import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsStarterCheck, starterAction, tasksByEpoch } from "./climb.ts";
 import { openingOf } from "./opening.ts";
-import { campaignState, crashedRun, heldOut, type Plan, sessionEnded, sessionInterrupted } from "./state.ts";
+import { campaignState, crashedRun, heldOut, type Plan, referenceRoom, sessionInterrupted } from "./state.ts";
 import { type Ending, type ScheduledAction, short } from "./move.ts";
 import { pendingSignals } from "./signal.ts";
 
@@ -45,8 +45,8 @@ const ROWS: readonly {
       return ended;
     },
   },
-  { code: "tasks", move: tasks },
   { code: "unfinished", move: unfinished },
+  { code: "tasks", move: tasks },
   { code: "step", move: pendingPromotion },
   { code: "revert", move: unconfirmedRevert },
   { code: "no-room", move: noRoom },
@@ -72,7 +72,6 @@ const ROWS: readonly {
 
 const DRAFTS = 3;
 export const CRASHES_IN_A_ROW = DRAFTS;
-const MAX_REPAIR_ATTEMPTS = 2;
 
 const end = (ending: Ending, why: string) => ({ move: "end" as const, ending, why });
 const compare = (why: string, fresh = "latest"): Move => ({
@@ -99,7 +98,7 @@ export function unpromoted(events: readonly LogEvent[], plan: Plan, harness: str
 }
 
 function heldOutAfter(events: readonly LogEvent[], after: number): number {
-  const held = new Set(taskSets(events).held);
+  const held = new Set(poolOf(events).frontier);
   return tasksByEpoch(events.slice(after + 1))
     .flat()
     .filter((version) => held.has(version)).length;
@@ -126,6 +125,7 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
   const gatedAt = new Map(
     events.flatMap(({ kind, data }, at) => (kind === "task.gate" ? [[data.version, at] as const] : [])),
   );
+  const eligible = new Set([...poolOf(events).frontier, ...taskSets(events).released]);
   const examined = events.flatMap((event, at) => {
     if (event.kind !== "exam.finished") return [];
     const wrote = heldOut(event.data);
@@ -134,7 +134,8 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
       ...held.map((version) => (isString(version) ? (gatedAt.get(version) ?? at) : at)),
     );
     const passed = wrote ? lastGate < read : sessionInterrupted(event);
-    return passed ? [] : [{ at, id: null, gain: wrote }];
+    const gain = held.some((version) => isString(version) && eligible.has(version));
+    return passed ? [] : [{ at, id: null, gain }];
   });
   const readings = [...compared, ...examined].toSorted((one, other) => one.at - other.at);
   return readings.slice(readings.findLastIndex(({ gain }) => gain) + 1);
@@ -386,9 +387,7 @@ function tasks(state: CampaignState): Move | null {
 }
 
 export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
-  const owed = shortBy(campaignState(events, plan));
-  const batch = owed === 0 ? EXAMINE_BATCH : Math.max(owed, minUnanimousTasks(plan.wanted.level));
-  return Math.min(batch, EXAMINE_BATCH);
+  return shortBy(campaignState(events, plan));
 }
 
 function shortBy({ plan, supply, all, events }: CampaignState): number {
@@ -468,62 +467,42 @@ function pendingPromotion(state: CampaignState): Move | null {
       };
 }
 
-function postPromotionSupply(
-  events: readonly LogEvent[],
-  reference: string | null,
-  owed: boolean,
-  needed: number,
-): Move | null {
+function postPromotionSupply(state: CampaignState, owed: boolean, needed: number): Move | null {
+  const { events, reference } = state;
   const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   if (promotedAt === -1 || events[promotedAt]?.kind === "harness.reverted") return null;
   const since = events.slice(promotedAt);
-  const interrupted = new Set(
-    since
-      .filter((event) => sessionEnded(event) && INTERRUPTED.has(event.data.ended))
-      .map(({ data }) => data.session),
+  const interrupted = new Set(since.filter(sessionInterrupted).map(({ data }) => data.session));
+  const asked = since.some(
+    ({ kind, data }) =>
+      (kind === "exam.started" || kind === "exam.finished") &&
+      isString(data.session) &&
+      !interrupted.has(data.session),
   );
-  const examSessions = new Set(
-    since.flatMap((event) =>
-      (event.kind === "exam.started" || event.kind === "exam.finished") &&
-      !interrupted.has(event.data.session) &&
-      isString(event.data.session)
-        ? [event.data.session]
-        : [],
-    ),
-  );
-  if (examSessions.size === 0) {
-    return {
-      move: "examine",
-      why: `harness ${short(reference ?? "")} was promoted: waking Examiner to write new, harder tasks before re-testing it against the Starter Pack`,
-    };
-  }
   const writtenAfter = heldOutAfter(events, promotedAt);
-  if (owed && writtenAfter < needed && examSessions.size < MAX_REPAIR_ATTEMPTS) {
-    return {
-      move: "examine",
-      why: `harness ${short(reference ?? "")} was promoted with ${plural(writtenAfter, "new task")} (need at least ${String(needed)} new tasks before re-testing against the Starter Pack): waking Examiner for more`,
-    };
-  }
-  return null;
+  if (asked && (!owed || writtenAfter >= needed)) return null;
+  const why = asked
+    ? `harness ${short(reference ?? "")} was promoted with ${plural(writtenAfter, "new task")} (need at least ${String(needed)} new tasks before re-testing against the Starter Pack): waking Examiner for more`
+    : `harness ${short(reference ?? "")} was promoted: waking Examiner to write new, harder tasks before re-testing it against the Starter Pack`;
+  return examine(state, "tasks", why);
 }
 
 function noRoom(state: CampaignState): Move | null {
   const { reports, reference, events } = state;
-  const last = reports.findLast(({ old, fresh }) => old === reference || fresh === reference);
+  const room = referenceRoom(reports, reference);
   const owed = needsStarterCheck(events);
   const needed = poweredFloor(state.plan.wanted.level, state.plan.wanted.target);
   if (
-    last === undefined ||
-    enoughWrittenSince(state, last, owed ? needed : minUnanimousTasks(state.plan.wanted.level))
+    room === null ||
+    enoughWrittenSince(state, room.last, owed ? needed : minUnanimousTasks(state.plan.wanted.level))
   ) {
     return null;
   }
-  const side = last.old === reference ? "old" : "fresh";
-  const status = headroomStatus(last.report, side);
-  if (status === "open") return postPromotionSupply(events, reference, owed, needed);
+  const { last, side, status } = room;
+  if (status === "open") return postPromotionSupply(state, owed, needed);
   const why =
     status === "unsolvable"
-      ? `comparison ${last.id} showed no improvement and neither harness produced a valid answer: waking Examiner to write replacement tasks`
+      ? `comparison ${last.id} recorded no valid reference answer: waking Examiner to write new tasks`
       : side === "old"
         ? `comparison ${last.id} left too little scoring headroom for the reference harness: waking Examiner to write new tasks`
         : `harness ${short(reference ?? "")} is the current reference${owed ? " (waiting to be re-tested against the Starter Pack)" : ""} and comparison ${last.id} left too little scoring headroom for it: waking Examiner to write harder tasks`;
@@ -547,7 +526,7 @@ function uncomparedTasks(state: CampaignState): Move | null {
   }
   const whatItLeft = {
     saturated: "left too little scoring headroom",
-    unsolvable: "produced no valid answers on either arm",
+    unsolvable: "recorded no valid reference answer",
     open: null,
   }[headroomStatus(read.report)];
   return whatItLeft === null ? null : compare(`comparison ${read.id} ${whatItLeft}, ${later}`);

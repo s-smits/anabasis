@@ -19,10 +19,9 @@ non-ladder draws ascending, ordered deterministically by the contract's hash. Si
 the same authoring family are included; per-family tallies
 are printed alongside the test (`families` in the report, and `promotion-tuner` replays single-task
 family subsampling via `unit=first`), though family tallies do not gate decisions. The draw excludes
-doubted tasks (`poolOf`, `src/kernel/reports.ts`) and tasks the Examiner retired (`retire_tasks`,
-`src/examiner/write.ts`); retiring easy tasks is the Examiner's judgement rather than a host
-threshold. A task leaves the reference room whenever any recorded answer beats one of the
-reference's answers by at least `TIE_TOLERANCE` (`objectiveScoreDelta` / `informative`). Sizes live in `SIZE`
+tasks awaiting review and closed practice families (`poolOf`, `src/kernel/reports.ts`). An admitted
+task remains eligible even when its author moves on. An operator can label a held task infeasible by ID or exact
+version outside an unfinished draw. Practice releases wait for all draws to finish. Earlier retirement events still apply. Sizes live in `SIZE`
 (`src/kernel/size.ts`), and every predicate is expressed in terms of all, some, or none of a side's
 solves so that the logic holds for any rollout count.
 
@@ -34,8 +33,9 @@ reference (its starter read included) scores a task a step chose. Reports keep a
 
 Workers process whole tasks in hashed order, mirroring which harness runs first within each task
 (`round.ts`). Mirroring balances execution order, though it does not control for transient host load
-or cache state. A non-result receives one retry in the same slot; a second non-result leaves that
-task incomplete. A solve enters a comparison only if its start event explicitly references that
+or cache state. The Solver handles transient failures with up to three reruns. After exhaustion
+the task stays incomplete for that invocation. Remaining reference solves can still run after
+candidate exhaustion. A solve enters a comparison only if its start event explicitly references that
 comparison: the experimental condition hashes host code that can change between comparisons, and
 reusing frozen reference solves across comparisons would introduce correlated bias into every
 subsequent reading (rule 5).

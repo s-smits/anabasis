@@ -4,14 +4,18 @@ import { epochsOf as epochsRead, starterReads, type TaskCohort } from "#src/camp
 import { validTotals } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/move.ts";
 import {
+  decidedBy,
   differenceOf,
+  expectedVotes,
   isSignificant,
+  needsTieBreak,
   objectiveScoreDelta,
   pointsOf,
   scoresIn,
   type StepTest,
   testOf,
   TIE_TOLERANCE,
+  validTied,
 } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
@@ -126,6 +130,23 @@ export function testedOf(report: JsonObject): { differences: number[]; of: (stri
     tested.of.push(...diffs.map((_, i) => named[i]));
   }
   return tested;
+}
+
+export function judgeDecisions({ last, pairs }: Pick<Compared, "last" | "pairs">) {
+  const tested = new Set(testedOf(last).of);
+  const tasks = asRecord(last.frontier) === null ? pairs() : pairs().filter((p) => tested.has(p.task));
+  const balloted = tasks.filter(
+    (p) =>
+      p.judged !== undefined &&
+      (p.judged.weights.tieBreak === true ? needsTieBreak(p) : validTied(p)) &&
+      p.judged.votes.length === expectedVotes(p),
+  );
+  return {
+    judged: tasks.filter((p) => decidedBy(p) === "judge").length,
+    total: tasks.length,
+    balloted: balloted.length,
+    tied: balloted.filter((p) => decidedBy(p) === null).length,
+  };
 }
 
 export function joinedTest(reports: readonly JsonObject[]): number[] {

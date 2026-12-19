@@ -11,13 +11,13 @@ Expands `AGENTS.md` §4–6: Builder-led loop, append-only log, experimental con
 | --- | --- | --- |
 | 4. The Harness Builder | [references/builder-conversation.md](references/builder-conversation.md) | Single Builder conversation, campaign tools, recorded moves (`led`), host promotions/releases, clock |
 | 5. The log | [references/the-log.md](references/the-log.md) | Log events, experimental conditions, pure state folds, add/read rules |
-| 6. Campaign commands | [references/campaign-command.md](references/campaign-command.md) | Manual commands, opening from a prompt, endings (`idleOf`, `crashedRun`), operator signals |
+| 6. Campaign commands | [references/campaign-command.md](references/campaign-command.md) | Manual commands, opening from a prompt, endings (`converse`, `crashedRun`), operator signals |
 | 6. Terms & refusals | [references/terms-and-refusals.md](references/terms-and-refusals.md) | Opening terms and settings, practice release, admission refusals, code defaults |
 
 ## Diagnostics & ideas
 
 Use existing production readers rather than duplicate dump scripts (output stays exam-side and untracked):
-- **Endings & stop counters:** `bun run runs view <name>` and `bun run wri read --log <name>` report recorded `campaign.ended` events, budget, patience, supply run, crashes, idle count, refusals, signals, and `nextAction`.
+- **Endings & stop counters:** `bun run runs view <name>` and `bun run wri read --log <name>` report recorded `campaign.ended` events, budget, patience, supply run, crashes, refusals, signals, and `nextAction`.
 - **Solve settings & parity:** `bun run runs source <name>` and `bun run wri reader wall-audit --log <name>` report commits, host/verifier digests, and network parity.
 - **Cost & reserve outliers:** `table.ts --rows cost` and `bun run wri reader epoch-spend --log <name>` break down spend by role and epoch; when debugging turn-vs-bill spikes, check per-seat `billed/turns`, `10x`-median outlier turns, and solves exceeding `--reserve`.
 

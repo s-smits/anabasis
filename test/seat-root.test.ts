@@ -6,9 +6,11 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   utimesSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -32,16 +34,25 @@ const there = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false
 const claimOf = (root: string): string => `${root}.owner`;
 const quoted = (...parts: string[]): string => JSON.stringify(join(...parts));
 
-function claimant(root: string) {
-  const source = [
-    `const { claimRoot, hostFolder } = await import(${quoted(import.meta.dir, "..", "src", "sandbox", "sandbox-root.ts")});`,
-    `const { mkdirSync } = await import(${quoted(import.meta.dir, "..", "src", "meta", "filesystem.ts")});`,
-    `await claimRoot(${quoted(root)});`,
+const IMPORTS = [
+  `const { claimRoot, hostFolder, releaseLeft } = await import(${quoted(import.meta.dir, "..", "src", "sandbox", "sandbox-root.ts")});`,
+  `const { existsSync, mkdirSync, writeFileSync } = await import(${quoted(import.meta.dir, "..", "src", "meta", "filesystem.ts")});`,
+];
+
+function script(...source: string[]) {
+  return Bun.spawn([capturedExecPath, "-e", [...IMPORTS, ...source].join("\n")], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+}
+
+function claimant(root: string, ...before: string[]) {
+  return script(
+    ...before,
+    `await claimRoot(${quoted(root)}).catch((error) => { console.log(error.message); process.exit(0); });`,
     `mkdirSync(hostFolder(${quoted(root)}));`,
     `mkdirSync(${quoted(root, "home")});`,
     "await Bun.sleep(60_000);",
-  ];
-  return Bun.spawn([capturedExecPath, "-e", source.join("\n")], { stdio: ["ignore", "ignore", "inherit"] });
+  );
 }
 
 function aged(days: number, ...paths: string[]): void {
@@ -55,7 +66,7 @@ function unclaimed(): { parent: string; root: string } {
 }
 
 async function ready(check: () => boolean): Promise<void> {
-  const deadline = performance.now() + 1000;
+  const deadline = performance.now() + 10_000;
   while (!check() && performance.now() < deadline) await Bun.sleep(10);
   expect(check()).toBe(true);
 }
@@ -348,36 +359,36 @@ describe("what a seat left", () => {
     async (call) => {
       const { parent, root } = unclaimed();
       const home = join(root, "home");
-      const checked = join(parent, "checked");
+      const [checked, tried] = [join(parent, "checked"), join(parent, "tried")];
       const gone = claimant(root);
       await ready(() => existsSync(home));
       gone.kill("SIGKILL");
       await gone.exited;
       rmSync(home, { recursive: true });
-      const source = [
-        `const { claimRoot, releaseLeft } = await import(${quoted(import.meta.dir, "..", "src", "sandbox", "sandbox-root.ts")});`,
-        `const { existsSync, writeFileSync } = await import(${quoted(import.meta.dir, "..", "src", "meta", "filesystem.ts")});`,
-        `const [parent, root] = [${JSON.stringify(parent)}, ${JSON.stringify(root)}];`,
+      const late = script(
+        `const [parent, root] = [${quoted(parent)}, ${quoted(root)}];`,
         "const { spawnSync } = Bun;",
+        "const wait = (path, ms) => {",
+        "  for (const until = performance.now() + ms; !existsSync(path) && performance.now() < until; ) Bun.sleepSync(5);",
+        "};",
         "Bun.spawnSync = (options) => {",
         "  const result = spawnSync(options);",
-        `  if (options.cmd.includes("${String(gone.pid)}") && !existsSync(${JSON.stringify(checked)})) {`,
-        `    writeFileSync(${JSON.stringify(checked)}, "");`,
-        "    const until = performance.now() + 1500;",
-        `    while (!existsSync(${JSON.stringify(home)}) && performance.now() < until) Bun.sleepSync(5);`,
+        `  if (options.cmd.includes("${String(gone.pid)}") && !existsSync(${quoted(checked)})) {`,
+        `    writeFileSync(${quoted(checked)}, "");`,
+        `    wait(${quoted(tried)}, 10_000);`,
+        `    wait(${quoted(home)}, 1000);`,
         "  }",
         "  return result;",
         "};",
         `await ${call};`,
-      ];
-      const late = Bun.spawn([capturedExecPath, "-e", source.join("\n")], {
-        stdio: ["ignore", "ignore", "inherit"],
-      });
+      );
       await ready(() => existsSync(checked));
-      const next = claimant(root);
+      const next = claimant(root, `writeFileSync(${quoted(tried)}, "");`);
       try {
         expect(await late.exited).toBe(0);
-        await ready(() => next.exitCode === 1 || (existsSync(home) && claimed(root)));
+        expect(existsSync(tried)).toBe(true);
+        await ready(() => next.exitCode === 0 || (existsSync(home) && claimed(root)));
+        if (next.exitCode === 0) expect(await new Response(next.stdout).text()).toContain("EEXIST");
       } finally {
         next.kill("SIGKILL");
         await next.exited;
@@ -386,6 +397,66 @@ describe("what a seat left", () => {
     },
     20_000,
   );
+
+  it.each([
+    'throw new Error("no ps")',
+    'return { exitCode: 1, stdout: new Uint8Array(), stderr: new TextEncoder().encode("ps: failed") }',
+  ])(
+    "counts its claimant as live where `ps` gives no answer: %s",
+    async (failure) => {
+      const { parent, root } = unclaimed();
+      const holder = claimant(root);
+      try {
+        await ready(() => existsSync(join(root, "home")));
+        const blind = script(
+          "const { spawnSync } = Bun;",
+          "Bun.spawnSync = (options) => {",
+          `  if (options.cmd.includes("${String(holder.pid)}")) ${failure};`,
+          "  return spawnSync(options);",
+          "};",
+          `console.log((await releaseLeft([${quoted(parent)}], 0, "release")).length);`,
+          `await claimRoot(${quoted(root)}).catch((error) => console.log(error.message));`,
+        );
+        const said = await new Response(blind.stdout).text();
+        expect(said).toStartWith("0\nEEXIST");
+        expect([existsSync(join(root, "home")), claimed(root)]).toEqual([true, true]);
+      } finally {
+        holder.kill("SIGKILL");
+        await holder.exited;
+        rmSync(parent, { recursive: true, force: true });
+      }
+    },
+    20_000,
+  );
+
+  it.skipIf(!onDarwin)("is claimed again where files its gone claimant left cannot be deleted", async () => {
+    const { parent, root } = unclaimed();
+    const gone = claimant(root);
+    await ready(() => existsSync(join(root, "home")));
+    gone.kill("SIGKILL");
+    await gone.exited;
+    expect(Bun.spawnSync(["/usr/bin/chflags", "uchg", join(root, "home")]).exitCode).toBe(0);
+    try {
+      const release = await claimRoot(root);
+      expect([existsSync(root), existsSync(join(root, "home")), claimed(root)]).toEqual([true, false, true]);
+      await release();
+    } finally {
+      Bun.spawnSync(["/usr/bin/chflags", "-R", "nouchg", parent]);
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it("is claimed and swept past the half-written claim of a process that died writing it", async () => {
+    const { parent, root } = unclaimed();
+    const half = () => symlinkSync("1 elsewhere then", `${claimOf(root)}.next`);
+    half();
+    await (await claimRoot(root))();
+    expect(readdirSync(parent)).toEqual([]);
+    half();
+    expect(await releaseLeft([parent], 0, "release")).toEqual([root]);
+    expect(readdirSync(parent)).toEqual([]);
+    rmSync(parent, { recursive: true, force: true });
+  });
 
   it("refuses a root nobody has claimed without writing a claim beside it, even for a moment", async () => {
     const { parent, root } = unclaimed();

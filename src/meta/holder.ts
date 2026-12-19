@@ -4,6 +4,7 @@ import {
   lockExclusiveSync,
   openSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
 } from "./filesystem.ts";
@@ -14,9 +15,11 @@ import { decodeOutput, runSync } from "./subprocess.ts";
 
 const own = new Map<number, string>();
 
-function recordOf(pid: number, tz: "utc" | "ambient" = "utc"): string {
+function recordOf(pid: number, tz: "utc" | "ambient" = "utc"): string | null {
   const env = tz === "utc" ? { ...runtimeProcess.env, TZ: "UTC", LC_ALL: "C" } : runtimeProcess.env;
-  const start = decodeOutput(runSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)], { env }).stdout).trim();
+  const { exitCode, stdout, stderr } = runSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)], { env });
+  if (exitCode !== 0 && (exitCode !== 1 || stderr.length > 0)) return null;
+  const start = decodeOutput(stdout).trim();
   return start === "" ? "" : `${String(pid)} ${hostname()} ${start}`;
 }
 
@@ -24,7 +27,7 @@ function ownRecord(): string {
   const { pid } = runtimeProcess;
   const cached = own.get(pid);
   if (cached !== undefined && cached !== "") return cached;
-  const record = recordOf(pid);
+  const record = recordOf(pid) ?? "";
   if (record !== "") own.set(pid, record);
   return record;
 }
@@ -44,11 +47,11 @@ export function holderOf(file: string): { readonly pid: number; readonly note: s
   const record = recordIn(file);
   if (record === "") return null;
   const pid = Number.parseInt(record, 10);
-  const utc = recordOf(pid, "utc");
-  if (utc === "") return null;
-  if (matchesRecord(record, utc)) return { pid, note: record.slice(utc.length + 1) };
-  const ambient = recordOf(pid, "ambient");
-  if (matchesRecord(record, ambient)) return { pid, note: record.slice(ambient.length + 1) };
+  for (const tz of ["utc", "ambient"] as const) {
+    const live = recordOf(pid, tz);
+    if (live === null) return record.startsWith(`${String(pid)} ${hostname()} `) ? { pid, note: "" } : null;
+    if (matchesRecord(record, live)) return { pid, note: record.slice(live.length + 1) };
+  }
   return null;
 }
 
@@ -64,8 +67,10 @@ export function take(file: string, note = ""): string | null {
     lockExclusiveSync(guard);
     if (held(file)) return null;
     const replaced = recordIn(file);
-    rmSync(file, { force: true });
-    symlinkSync([mine, ...(note === "" ? [] : [note])].join(" "), file);
+    const written = `${file}.next`;
+    rmSync(written, { force: true });
+    symlinkSync([mine, ...(note === "" ? [] : [note])].join(" "), written);
+    renameSync(written, file);
     return replaced;
   } finally {
     closeSync(guard);

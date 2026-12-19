@@ -96,8 +96,7 @@ interface Session {
   resumeAt: number | null;
   readonly quiet: number;
   readonly provider: string;
-  readonly persist?: ((sdkSessionId: string) => void) | undefined;
-  sdkSessionId?: string | undefined;
+  readonly persist?: ((message: SDKAssistantMessage, pending: readonly string[]) => boolean) | undefined;
 }
 
 type TurnEnd = Extract<StopReason, "stop" | "length" | "toolUse">;
@@ -197,6 +196,7 @@ interface TurnRequest {
 }
 
 interface TurnReader {
+  last?: SDKAssistantMessage;
   readonly key: string;
   readonly session: Session;
   readonly model: Model<Api>;
@@ -403,9 +403,9 @@ function open(
     ...keyIfDefined(
       "persist",
       persist &&
-        ((id: string) => {
-          if (id !== staged?.resume) saveTranscript(configDir, persist, id);
-        }),
+        ((message: SDKAssistantMessage, pending: readonly string[]) =>
+          message.session_id === staged?.resume ||
+          saveTranscript(configDir, persist, message.session_id, message.uuid, pending)),
     ),
   };
   sessions.set(key, session);
@@ -477,7 +477,7 @@ async function readTurn(
   if (signal?.aborted === true) interrupt();
   try {
     const end = await readMessages(reader, claude.shutdown === undefined ? null : context.messages.length);
-    saveTurn(session);
+    await saveTurn(reader);
     return end;
   } finally {
     signal?.removeEventListener("abort", interrupt);
@@ -485,11 +485,19 @@ async function readTurn(
   }
 }
 
-function saveTurn({ persist, sdkSessionId }: Session): void {
-  if (persist === undefined || sdkSessionId === undefined) return;
+async function saveTurn({ session, last, turn, signal }: TurnReader): Promise<void> {
+  if (!session.persist || !last) return;
+  const pending = turn.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []));
+  const deadline = performance.now() + 2000;
   try {
-    persist(sdkSessionId);
+    while (!session.persist(last, pending)) {
+      if (session.abort.signal.aborted || signal?.aborted === true)
+        throw new Error("the Claude Code request was interrupted");
+      if (performance.now() >= deadline) throw new Error("Claude did not persist the last turn");
+      await Bun.sleep(25);
+    }
   } catch (error) {
+    if (pending.length > 0) throw error;
     warn(`Claude transcript save skipped: ${errorMessage(error)}`);
   }
 }
@@ -503,7 +511,6 @@ async function readMessages(reader: TurnReader, resumeAt: number | null): Promis
       const next = await nextMessage(key, session);
       if (next.done === true) throw new Error("Claude Code ended the query without a result");
       const message = next.value;
-      if ("session_id" in message && isString(message.session_id)) session.sdkSessionId = message.session_id;
       if (message.type === "assistant" && message.parent_tool_use_id === null) {
         take(reader, message);
       } else if (message.type === "user" && message.parent_tool_use_id === null) {
@@ -619,8 +626,10 @@ function flushNative({ pending, turn }: TurnReader): void {
   pending.clear();
 }
 
-function take({ model, turn, pending }: TurnReader, message: SDKAssistantMessage): void {
+function take(reader: TurnReader, message: SDKAssistantMessage): void {
   if (message.message.model === "<synthetic>") return;
+  const { model, turn, pending } = reader;
+  reader.last = message;
   turn.responseModel = message.message.model;
   for (const block of message.message.content) {
     if (block.type === "text") turn.content.push({ type: "text", text: block.text });

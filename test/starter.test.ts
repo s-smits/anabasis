@@ -63,6 +63,8 @@ describe("the Starter and its worked harness", () => {
     expect(starter.guide).toBeNull();
     expect(HARNESS_ACCOUNT).toContain(`\`\`\`markdown\n${EXAMPLE.guide.trimEnd()}\n\`\`\``);
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.programs["check-rota"]);
+    expect(HARNESS_ACCOUNT).toContain(EXAMPLE.libraries["rota.py"]);
+    expect(HARNESS_ACCOUNT).toContain(EXAMPLE.env);
     expect(HARNESS_ACCOUNT).toContain("ana-tool check-rota --help");
     expect(HARNESS_ACCOUNT).toContain("chmod +x .toolchain/bin/check-rota");
     expect(HARNESS_ACCOUNT).toContain("without assuming flat `./` layout");
@@ -126,6 +128,7 @@ describe("the Starter and its worked harness", () => {
             },
           },
         });
+        expect(JSON.stringify(checker.parameters)).not.toContain("~optional");
         const execute = async (tool: AgentTool, args: Record<string, string | boolean>) => {
           const chunks: string[] = [];
           const api: Pick<
@@ -158,6 +161,23 @@ describe("the Starter and its worked harness", () => {
         );
         const run = async (rota: string, extra = {}) =>
           execute(checker, { rota, limits: "limits.json", ...extra });
+        const imported = await execute(shell, {
+          command: `cd public && python3 - <<'PY'
+import json
+from rota import assess
+from pathlib import Path
+load = lambda name: json.loads(Path("..", name).read_text())
+print(sum(hours for hours, cap in assess(load("rota.json"), load("limits.json")).values()))
+PY`,
+        });
+        expect(said(imported).trim()).toBe("14");
+        writeFileSync(join(dirs.home, "public", "unrelated.json"), "{");
+        writeFileSync(
+          join(dirs.home, "gap.json"),
+          JSON.stringify({ assignments: WITHIN.assignments.slice(0, 1) }),
+        );
+        expect(said(await run("gap.json"))).toContain("uncovered shifts");
+        expect(await cli("--rota gap.json --limits limits.json")).toContain("uncovered shifts");
         const within = "ann: 8 of 12 hours, ok\nbo: 6 of 8 hours, ok\n";
         expect(readHarnessFiles(example, [], []).campaignRefFiles).toEqual([]);
         expect(said(await run("rota.json"))).toContain(within);

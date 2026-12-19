@@ -82,6 +82,10 @@ describe("opening a harness", () => {
         required: ["startDate", "start_date"],
       });
     }
+    for (const parameters of [{}, { rota: { type: "string", description: "Path", optional: true } }]) {
+      writeHarness(dir, { spec: { presets: [], tools: [{ ...tool, parameters }] } });
+      expect((await openHarness(dir)).tools[0]?.parameters).not.toHaveProperty("required");
+    }
     const bin = join(dir, ".toolchain/bin/count_hours");
     for (const mode of [0o644, 0o641]) {
       chmodSync(bin, mode);

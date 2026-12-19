@@ -21,10 +21,10 @@ export interface CheckRow {
 type SessionLimits = Parameters<typeof firstMessage>[3];
 
 export const TASK =
-  "Solvers see the family and public input. Checks and judged criteria also see hidden values. Name families by the underlying problem. Reuse a held family for new cases where the same skill applies but different evidence changes the right decision. A new topic alone does not make a new family.";
+  "Solvers see the family and public input. Checks and judged criteria also see hidden values. Name families by the underlying problem. Deepen a held family when the same skill applies. Change the evidence so the old shortcut fails or a different decision is justified. A new topic alone does not make a new family. Once released, leave that work in practice even under a different name.";
 
 export const FAIR =
-  "Author original tasks from domain principles (web search may verify real standards or APIs; never search for, fetch, or copy tasks from public benchmarks). Check only published rules, scope, conventions and cited standards. Define required outputs once in the public brief or template and check against that definition. Specify exact files, sheets or fields only when essential. Otherwise accept equivalent work. Derive intermediate quantities inside the checker unless the recipient needs them delivered. Cross-check decisive results independently against the public inputs. For each task, verify a complete answer with only the requested outputs. If a correct answer fails, revise the task or, before freeze, the checker. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
+  "Author original tasks from domain principles (web search may verify real standards or APIs; never search for, fetch, or copy tasks from public benchmarks). Check only published rules, scope, conventions and cited standards. Define required outputs once in the public brief or template and check against that definition. Ask for the work product the recipient will use. Specify exact files, sheets or fields only when essential. Otherwise accept equivalent work. Derive intermediate quantities inside the checker unless the recipient needs them delivered. Cross-check decisive results independently against the public inputs. For each task, verify a complete answer with only the requested outputs. If a correct answer fails, revise the task or, before freeze, the checker. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
 
 export const ORACLE_GROUNDING =
   "Generate tasks forward from exact ground truth (never an ad-hoc or LLM-solved sample). Keep expected values for computable stages and fields, invariants, partial-credit scales and evidence for the Judge in `hidden`. Submit complete answers separately as witnesses. When scoring noisy or probabilistic quantities numerically, use the deterministic data-implied conditional reference or average proper scores across conditional draws before linear normalisation.";
@@ -46,15 +46,15 @@ export function systemPrompt(objective?: Objective, workspace = false): string {
 - Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, repeat counts, turns, item means, and \`referenceTrace\`), \`tasks/<id>.json\`, and \`reviews.json\`.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
-- Author realistic tasks with multi-source \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`, varying input formats, filenames, source conflicts and cross-file anomalies without giving away the solution.
+- Stage realistic inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`. Where the work draws on several sources, vary which ones conflict and what depends on resolving them.
 - ${ORACLE_GROUNDING} Exercise installed reference engines and check for leaked hints.
 - ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhen the reference repeatedly succeeds with one short script, check what the brief decided for it. If the work has become routine, let a conflicting source or a fragile assumption change the downstream decision. A fast, complete solution is fine. Would a plausible shortcut still score as well? If unsure, try it with \`try_answer\` on a new instance before admission. After such a probe, supply the correct witness inline (\`answer\`/\`files\`) in \`update_taskset\`. Otherwise a prior passing witness also works. Keep distinctive challenges. Release whole families for practice only when done testing them. Retire flawed or redundant tasks. Batch changes in \`update_taskset\`. After a promotion, cover a range of decisions the new reference has yet to face. Call \`finish\` when further cases would repeat the same test.`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nReview the breadth of the brief across the batch. Which important kind of work is still missing? Would a plausible shortcut still score as well? If unsure, try it with \`try_answer\` on a new instance before admission. After such a probe, supply the correct witness inline (\`answer\`/\`files\`) in \`update_taskset\`. Otherwise a prior passing witness also works. Keep distinctive challenges. Release whole families for practice only when done testing them. Retire flawed or redundant tasks. Batch changes in \`update_taskset\`. After a promotion, cover a range of decisions the new reference has yet to face. Call \`finish\` when further cases would repeat the same test.`,
   ].join("\n\n");
 }
 
 export function budgetLine({ modelTurns, minutes, solves }: SolveBudget): string {
-  return `Every solve of a task is held to ${modelTurns === null ? "no fixed number of the solver's own turns" : `${plural(modelTurns, "turn")} of the solver's own`}, a turn being one reply with the tool calls in it, and ${plural(minutes, "minute")}, and a comparison solves each task ${plural(solves, "time")} under each harness. Allow room for the full job and independent verification. Speed alone tells you little about difficulty.`;
+  return `Every solve of a task is held to ${modelTurns === null ? "no fixed number of the solver's own turns" : `${plural(modelTurns, "turn")} of the solver's own`}, a turn being one reply with the tool calls in it, and ${plural(minutes, "minute")}, and a comparison solves each task ${plural(solves, "time")} under each harness. Allow room for the full job and independent verification.`;
 }
 
 const limitsLine = (limits: SessionLimits, lead: string) =>
@@ -64,6 +64,10 @@ const grouped = (groups: HistoryView["groups"]) =>
   groups
     .map(({ heading, lines }) => `${heading}:\n${lines.map((line) => `- ${line}`).join("\n")}`)
     .join("\n\n");
+
+function comparisonFeedback(report: string): string {
+  return `${report}\nWhen the reference repeatedly earns full credit, inspect what it actually had to decide. Did it solve the full job efficiently, or did the brief give away the method or let it skip essential work? Challenge any shortcut in the next cases.`;
+}
 
 export function firstMessage(
   contract: Contract,
@@ -96,7 +100,9 @@ export function firstMessage(
         : `**Answer schema:** ${capturedJsonStringify(contract.answerFormat)}`,
       ...(budget === null ? [] : [budgetLine(budget)]),
     ].join("\n"),
-    ...(tasks.latestComparison === null ? [] : [`## Latest Comparison\n${tasks.latestComparison}`]),
+    ...(tasks.latestComparison === null
+      ? []
+      : [`## Latest Comparison\n${comparisonFeedback(tasks.latestComparison)}`]),
     ...(tasks.reviews === null ? [] : [`## Review Observations\n${tasks.reviews}`]),
     tasks.groups.length === 0
       ? "## Current Exam\nNo tasks yet."
@@ -112,7 +118,9 @@ export function firstMessage(
 export function wakeMessage(tasks: HistoryView, limits: SessionLimits): string {
   return [
     "The host asks for more tasks under the same exam.",
-    tasks.latestComparison ?? "New request. No comparison has reported since the previous request.",
+    tasks.latestComparison === null
+      ? "New request. No comparison has reported since the previous request."
+      : comparisonFeedback(tasks.latestComparison),
     tasks.reviews,
     tasks.groups.length === 0 ? null : `Newly compared tasks:\n${grouped(tasks.groups)}`,
     tasks.promoted,

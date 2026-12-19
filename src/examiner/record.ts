@@ -353,7 +353,7 @@ function formatOutcomeLine(
   const { events, reference, byPair, budget, pool } = ctx;
   const side = report.data.fresh === reference ? "fresh" : "old";
   const taskIds = pairs.map(({ task }) => task);
-  const largest = familySizes(events, taskIds).sizes[0] ?? 0;
+  const { sizes } = familySizes(events, taskIds);
   let [refPassed, refTotal, refEvery] = [0, 0, 0];
   for (const pair of pairs) {
     const ok = pair[side].filter(Boolean).length;
@@ -387,7 +387,8 @@ function formatOutcomeLine(
       : `/${String(budget)} (${pct(Math.max(0, budget - (med ?? 0)), budget)} unused)`;
   return keep([
     `${namedReport} scored ${plural(pairs.length, "task")}.`,
-    `Largest family: ${String(largest)}.`,
+    sizes.length > 0 &&
+      `Named families seen once in this draw: ${ratio(sizes.filter((size) => size === 1).length, sizes.length)}. Largest family: ${String(sizes[0])}.`,
     refTotal > 0 &&
       `Ref validity: ${ratio(refPassed, refTotal)} (${pct(refPassed, refTotal)}; ${ratio(refEvery, pairs.length)} all-pass).`,
     headroomLine,

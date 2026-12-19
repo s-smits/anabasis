@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/holder.ts";
 import { append, read } from "../src/kernel/log.ts";
-import { latestBuilt, MAX_STALLED_ROUNDS, promoted } from "../src/kernel/reports.ts";
+import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
+import { latestBuilt, promoted } from "../src/kernel/reports.ts";
 import { sizeLines } from "../src/kernel/size.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { GUIDE_FILE, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
@@ -66,7 +67,6 @@ const STARTER_DRAW = `${NAME}-starter-draw`;
 const PROVEN = `${NAME}-proven`;
 const UNPROVEN = `${NAME}-unproven`;
 const UNRECORDED = `${NAME}-unrecorded`;
-const ASKED = { level: 0.02, patience: MAX_STALLED_ROUNDS };
 const TASKS = fixtureTasks(7);
 const PACK = ["--name", NAME];
 const folderOf = (name: string) => join(REPO, ".ana", "d2", name);
@@ -217,7 +217,7 @@ describe("a campaign", () => {
     expect(ungated(campaign, read(campaign.log)).map((task) => task.taskId)).toEqual(
       TASKS.map((task) => task.taskId),
     );
-    const summary = ["6 held out, 2 released for practice", ...sizeLines(6, ASKED.level)].join("\n");
+    const summary = ["6 held out, 2 released for practice", ...sizeLines(6, DEFAULT_LEVEL)].join("\n");
     const [proposed, ...lines] = (await prepare()).split("\n");
     expect(proposed).toBe("7 of the pack's tasks proposed: 7 held out, 0 refused");
     expect(lines[0]).toBe(
@@ -238,7 +238,7 @@ describe("a campaign", () => {
     expect(await prepare()).toBe(summary);
     expect(read(campaign.log)).toHaveLength(events);
     expect(await prepare("--target", "3")).toBe(
-      ["6 held out, 2 released for practice", ...sizeLines(3, ASKED.level)].join("\n"),
+      ["6 held out, 2 released for practice", ...sizeLines(3, DEFAULT_LEVEL)].join("\n"),
     );
   });
 

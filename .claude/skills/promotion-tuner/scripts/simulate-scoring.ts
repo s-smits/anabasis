@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
+  DEFAULT_LEVEL,
   isSignificant,
   JUDGE_STEP,
   judgedPairs,
@@ -19,7 +20,7 @@ const USAGE = `usage:
 --trials  comparisons drawn per scenario and step, 5000 by default
 --tasks   tasks a comparison scores, 24 by default
 --solves  solves an arm per task, 2 by default
---level   the one-sided level a step reads at, 0.02 by default
+--level   the one-sided level a step reads at, ${String(DEFAULT_LEVEL)} by default
 --bias    the judge's slot-1 primacy, in the latent units a vote reads, 0.3 by default
 --mode    mixed-exam scoring mode: tiebreak (production default) or weighted (legacy blend)
 --test    paired step test: wilcoxon (default) or sign
@@ -178,7 +179,7 @@ function main(args: CommandArgs): number {
   const trials = args.int("trials") ?? 5000;
   const tasks = args.int("tasks") ?? 24;
   const solves = args.int("solves") ?? 2;
-  const level = args.number("level") ?? 0.02;
+  const level = args.number("level") ?? DEFAULT_LEVEL;
   if (!(level > 0 && level < 1)) args.die("--level must be a number between 0 and 1");
   const modeRaw = args.value("mode") ?? "tiebreak";
   if (modeRaw !== "tiebreak" && modeRaw !== "weighted") args.die("--mode must be tiebreak or weighted");

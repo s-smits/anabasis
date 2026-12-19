@@ -10,6 +10,7 @@ import { hasText } from "../../meta/text.ts";
 export const ANTIGRAVITY_PROVIDER = "antigravity";
 const CLI_ENV = "ANA_ANTIGRAVITY_CLI";
 const USAGE_TIMEOUT_MS = 10_000;
+const LOGIN_VARIABLE = /_(?:KEY|OAUTH_TOKEN\d*|AUTH_TOKEN_JSON)$/u;
 
 export type AntigravityAuthState = "ready" | "unauthenticated" | "missing" | "invalid";
 
@@ -36,12 +37,31 @@ export function parseJsonObject(text: string): JsonObject | null {
   }
 }
 
-function readAntigravityUsage(executable: string | null): {
+export const isLoginVariable = (name: string): boolean => LOGIN_VARIABLE.test(name);
+
+export function antigravityEnv(
+  overrides?: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const inherited = Object.entries(runtimeProcess.env).filter(([name]) => !isLoginVariable(name));
+  return Object.fromEntries(
+    Object.entries({ ...Object.fromEntries(inherited), ...overrides }).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
+  );
+}
+
+function readAntigravityUsage(
+  executable: string | null,
+  env?: Parameters<typeof antigravityEnv>[0],
+): {
   readonly state: AntigravityAuthState;
   readonly groups: readonly JsonObject[];
 } {
   if (executable === null) return { state: "missing", groups: [] };
-  const result = runSync([executable, "usage", "--json"], { timeout: USAGE_TIMEOUT_MS });
+  const result = runSync([executable, "usage", "--json"], {
+    env: antigravityEnv(env),
+    timeout: USAGE_TIMEOUT_MS,
+  });
   const stdout = decodeOutput(result.stdout).trim();
   const stderr = decodeOutput(result.stderr).trim();
   if (result.exitCode === null && /not found|ENOENT|cannot find/iu.test(stderr)) {
@@ -67,8 +87,12 @@ export function antigravityAuthStatus(executable?: string | null): AntigravityAu
   return readAntigravityUsage(antigravityExecutable(executable)).state;
 }
 
-export function antigravityDepletedResetUnix(modelId: string, executable: string): number | null {
-  const read = readAntigravityUsage(executable);
+export function antigravityDepletedResetUnix(
+  modelId: string,
+  executable: string,
+  env?: Parameters<typeof antigravityEnv>[0],
+): number | null {
+  const read = readAntigravityUsage(executable, env);
   if (read.state !== "ready") return null;
   const pattern = antigravityVendor(modelId) === "anthropic" ? /claude|gpt/iu : /gemini/iu;
   const latest = read.groups

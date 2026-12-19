@@ -34,24 +34,26 @@ import {
   writeFileSync,
 } from "../../meta/filesystem.ts";
 import { capturedJsonStringify } from "../../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, type JsonObject } from "../../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isObject, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { join } from "../../meta/path.ts";
-import { capturedSpawn, runtimeProcess } from "../../meta/process.ts";
+import { capturedSpawn } from "../../meta/process.ts";
 import { errorMessage } from "../../meta/runtime-values.ts";
 import { decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
-import { toolTreeEnv, toolTreeSearchDirs } from "../../sandbox/isolation.ts";
+import { toolchainSearchDirs, toolCliDir, toolTreeEnv } from "../../sandbox/isolation.ts";
+import { emptyTurn, usageOf } from "./turn.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
 import {
   ANTIGRAVITY_PROVIDER,
   antigravityAuthStatus,
   antigravityDepletedResetUnix,
+  antigravityEnv,
   antigravityExecutable,
   parseJsonObject,
   stageAntigravityHome,
 } from "./antigravity-auth.ts";
-import { resetOf } from "./claude.ts";
+import { resetOf } from "../../kernel/solve.ts";
 
 const API = "antigravity-cli";
 const SERVER = "anabasis";
@@ -120,22 +122,14 @@ function modelSlug(model: Pick<Model<Api>, "id" | "thinkingLevelMap">, effort: T
   return `${model.id}-${level}`;
 }
 
-function annotateLimitReset(message: string, modelId: string, executable: string): string {
+function annotateLimitReset(
+  message: string,
+  { seat, options }: AntigravitySeatContext,
+  executable: string,
+): string {
   if (!/limit|quota|rate|429/iu.test(message) || resetOf(message, new Date()) !== null) return message;
-  const resetUnix = antigravityDepletedResetUnix(modelId, executable);
+  const resetUnix = antigravityDepletedResetUnix(seat.model.id, executable, options.env);
   return resetUnix === null ? message : `${message} (limit reached|${String(resetUnix)})`;
-}
-
-function usageOf(input = 0, output = 0, cacheRead = 0, reasoning = 0): Usage {
-  return {
-    input,
-    output,
-    cacheRead,
-    cacheWrite: 0,
-    totalTokens: input + output + cacheRead,
-    ...keysIf(reasoning > 0, () => ({ reasoning })),
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  };
 }
 
 function parseUsage(value: unknown): Usage | null {
@@ -165,20 +159,6 @@ function diffUsage(total: Usage, recorded: Usage): Usage {
     Math.max(0, total.cacheRead - recorded.cacheRead),
     Math.max(0, (total.reasoning ?? 0) - (recorded.reasoning ?? 0)),
   );
-}
-
-function emptyTurn(model: Model<Api>, responseModel?: string): AssistantMessage {
-  return {
-    role: "assistant",
-    content: [],
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
-    ...keyIfDefined("responseModel", responseModel),
-    usage: usageOf(),
-    stopReason: "stop",
-    timestamp: Date.now(),
-  };
 }
 
 function rejectRawStream(model: Model<Api>): AssistantMessageEventStream {
@@ -257,15 +237,15 @@ async function executeDomainTool(
     }),
   };
   try {
-    const validated = asRecord(
-      validateToolArguments(
-        { name: tool.name, description: tool.description, parameters: tool.parameters },
-        call,
-      ),
+    const prepared =
+      tool.prepareArguments === undefined ? args : (asRecord(tool.prepareArguments(args)) ?? args);
+    const validated: unknown = validateToolArguments(
+      { name: tool.name, description: tool.description, parameters: tool.parameters },
+      { ...call, arguments: prepared },
     );
     // SAFETY: Anabasis host domain tools read only `env`, `callId`, `output`, `retainedOutput`, `diagnostic`, and `agent`.
     const result = await tool.execute(
-      validated ?? args,
+      validated,
       api as ToolExecutionApi,
       withAbortSignal(run.shutdown, BACKGROUND_CONTEXT),
     );
@@ -362,7 +342,6 @@ function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolR
 function stageWorkspace(
   workDir: string,
   system: string,
-  domainTools: readonly ToolRegistration[],
   mcp: ReturnType<typeof startMcpBridge> | null,
 ): () => void {
   mkdirSync(workDir, { recursive: true });
@@ -376,13 +355,9 @@ function stageWorkspace(
   const mcpFile = join(dirs[0], "mcp_config.json");
   const priorMcp = existsSync(mcpFile) ? readFileSync(mcpFile, "utf8") : null;
   mkdirSync(dirs[2], { recursive: true });
-  const toolNote =
-    domainTools.length === 0
-      ? ""
-      : `\n\nHost domain tools are served on MCP server \`${SERVER}\`: ${domainTools.map((each) => `\`${each.name}\``).join(", ")}. Invoke them through MCP when the prompt calls for those actions.`;
   writeFileSync(
     agentFile,
-    `---\nname: ${AGENT_NAME}\ndescription: Anabasis seat instructions\n---\n${system.trimEnd()}${toolNote}\n`,
+    `---\nname: ${AGENT_NAME}\ndescription: Anabasis seat instructions\n---\n${system.trimEnd()}\n`,
   );
   if (mcp !== null) {
     const base = parseJsonObject(priorMcp ?? "") ?? {};
@@ -423,13 +398,13 @@ function spawnAntigravity(
   isolatedHome: string | null,
 ) {
   const { seat, options } = run;
-  const names = new Set(seat.tools.map((each) => each.name));
+  const names = new Set(seat.tools.filter((each) => !domainTools.includes(each)).map((each) => each.name));
   const hasWrite = names.has("write") || names.has("edit");
   const deny = [
     ...(names.has("bash") ? [] : ["command(*)"]),
     ...(hasWrite ? [] : ["write_file(*)"]),
     ...(names.has("read") ? [] : ["read_file(*)"]),
-    ...(options.webSearch === true ? [] : ["read_url(*)", "execute_url(*)", "download_url(*)"]),
+    ...(options.webSearch === false ? ["read_url(*)", "execute_url(*)", "download_url(*)"] : []),
   ];
   const settings = capturedJsonStringify({
     ...keysIf(hasWrite, () => ({ agentMode: "accept-edits" })),
@@ -444,19 +419,25 @@ function spawnAntigravity(
       ...keysIf(deny.length > 0, () => ({ deny })),
     },
   });
-  const env = Object.fromEntries(
-    Object.entries({
-      ...runtimeProcess.env,
-      ...(isolatedHome === null ? {} : { HOME: isolatedHome }),
-      ...options.env,
-    }).filter((entry): entry is [string, string] => entry[1] !== undefined),
-  );
-  if (seat.toolTree !== undefined && seat.toolTree !== null) {
-    const bins = toolTreeSearchDirs(seat.toolTree);
-    if (bins.length > 0) env.PATH = [...bins, ...(hasText(env.PATH) ? [env.PATH] : [])].join(":");
-    const envScript = toolTreeEnv(seat.toolTree);
+  const env = antigravityEnv({
+    ...(isolatedHome === null ? {} : { HOME: isolatedHome }),
+    ...options.env,
+  });
+  const toolTree = asString(seat.toolTree);
+  const toolBuild = toolTree === null ? null : (seat.toolBuild ?? null);
+  const cli = toolTree === null || seat.toolCliStaging === undefined ? null : toolCliDir(seat.toolCliStaging);
+  const bins = toolchainSearchDirs(toolTree, toolBuild);
+  if (cli !== null) {
+    mkdirSync(cli, { recursive: true });
+    bins.unshift(cli);
+  }
+  if (bins.length > 0) env.PATH = [...bins, ...(hasText(env.PATH) ? [env.PATH] : [])].join(":");
+  if (toolTree !== null) {
+    env.ANA_TOOLCHAIN = toolTree;
+    const envScript = toolTreeEnv(toolTree);
     if (envScript !== undefined) env.BASH_ENV = envScript;
   }
+  if (toolBuild !== null) env.ANA_TOOLCHAIN_BUILD = toolBuild;
   return capturedSpawn(
     [
       executable,
@@ -472,7 +453,9 @@ function spawnAntigravity(
       "--disable-slash-commands",
       "--settings",
       settings,
-      ...(seat.toolTree !== undefined && seat.toolTree !== null ? ["--add-dir", seat.toolTree] : []),
+      ...(toolTree !== null ? ["--add-dir", toolTree] : []),
+      ...(cli !== null ? ["--add-dir", cli] : []),
+      ...(toolBuild !== null ? ["--add-dir", toolBuild] : []),
     ],
     { cwd: run.workDir, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: true },
   );
@@ -592,9 +575,12 @@ async function handleStepUpdate(state: StreamState, update: JsonObject): Promise
 async function handleResult(state: StreamState, result: JsonObject): Promise<boolean> {
   const { run } = state;
   const { seat } = run;
+  const stopped = () => state.over() || run.shutdown.aborted;
+  let retry = false;
   const status = asString(result.status) ?? "ERROR";
   const total = parseUsage(result.usage);
   const residual = total === null ? null : diffUsage(total, state.recorded);
+  const used = residual !== null && residual.totalTokens + (residual.reasoning ?? 0) > 0;
   if (status !== "SUCCESS" || !state.turnRecorded) {
     const turn = emptyTurn(seat.model, state.servedModel);
     if (status === "SUCCESS") {
@@ -605,17 +591,25 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
       turn.stopReason = run.stops.some((stop) => stop.aborted) ? "aborted" : "error";
       turn.errorMessage = annotateLimitReset(
         hasText(raw) ? raw : `Antigravity CLI ended with status ${status}`,
-        seat.model.id,
+        run,
         state.executable,
       );
     }
-    if (residual !== null) {
+    if (used) {
       addUsage(state.recorded, residual);
       turn.usage = residual;
+      recordTurn(state, turn);
     }
-    recordTurn(state, turn);
-    if (status !== "SUCCESS") return false;
-  } else if (residual !== null && residual.totalTokens + (residual.reasoning ?? 0) > 0) {
+    retry =
+      turn.stopReason === "error" &&
+      !stopped() &&
+      (await seat.waitForProvider?.(turn.errorMessage ?? "")) === true;
+    if (!used && !retry) recordTurn(state, turn);
+    if (!retry && status !== "SUCCESS") {
+      await state.endStdin();
+      return false;
+    }
+  } else if (used) {
     const last = seat.turns.at(-1);
     if (last !== undefined) {
       addUsage(state.recorded, residual);
@@ -624,8 +618,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
     }
   }
   state.turnRecorded = false;
-  const stopped = () => state.over() || run.shutdown.aborted;
-  const wake = stopped() ? null : await seat.afterTools?.();
+  const wake = retry ? "Continue." : stopped() ? null : await seat.afterTools?.();
   const nextPrompt = wake ?? (stopped() ? null : await seat.next?.());
   if (nextPrompt === undefined || nextPrompt === null || stopped()) {
     await state.endStdin();
@@ -640,10 +633,10 @@ async function readFrames(
   reader: ReturnType<typeof createLineReader>,
   state: StreamState,
   quietMs: number,
-): Promise<void> {
+): Promise<boolean> {
   for (;;) {
     const line = await reader.nextLine(quietMs, state.run.shutdown);
-    if (line === null) return;
+    if (line === null) return false;
     const frame = parseJsonObject(line.trim());
     const event = asString(frame?.event);
     if (event === "init") {
@@ -654,10 +647,10 @@ async function readFrames(
       }
     } else if (event === "step_update") {
       const update = asRecord(frame?.step_update);
-      if (update !== null && !(await handleStepUpdate(state, update))) return;
+      if (update !== null && !(await handleStepUpdate(state, update))) return true;
     } else if (event === "result") {
       const result = asRecord(frame?.result);
-      if (result !== null && !(await handleResult(state, result))) return;
+      if (result !== null && !(await handleResult(state, result))) return true;
     }
   }
 }
@@ -669,9 +662,12 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     const thrown = "Antigravity CLI (`agy`) not found on PATH: install it or set ANA_ANTIGRAVITY_CLI";
     return { cut: false, thrown, crash: thrown, spent: run.meter.spent(seat.turns, null) };
   }
-  const domainTools = seat.tools.filter((each) => !CODING_TOOLS.has(each.name));
+  const domainTools =
+    isObject(seat.toolTree) || (seat.env !== undefined && seat.trace?.of !== "solve")
+      ? seat.tools
+      : seat.tools.filter((each) => !CODING_TOOLS.has(each.name));
   const mcp = domainTools.length > 0 ? startMcpBridge(run, domainTools) : null;
-  const unstage = stageWorkspace(run.workDir, seat.system, domainTools, mcp);
+  const unstage = stageWorkspace(run.workDir, seat.system, mcp);
   const isolated = run.options.env?.HOME === undefined ? stageAntigravityHome() : null;
   const over = () =>
     seat.over?.() === true ||
@@ -720,7 +716,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
         }
       });
       await writePrompt(seat.opening);
-      await readFrames(
+      const completed = await readFrames(
         reader,
         {
           run,
@@ -739,20 +735,19 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
       );
       const [code, stderr] = await Promise.all([proc.exited, stderrPromise]);
       if (
-        code !== 0 &&
+        (!completed || code !== 0) &&
         !run.stops.some((stop) => stop.aborted) &&
         !over() &&
         seat.turns.at(-1)?.stopReason !== "error"
       ) {
-        const detail = hasText(stderr)
-          ? `Antigravity CLI exited ${String(code)}: ${stderr}`
-          : `Antigravity CLI exited ${String(code)}`;
-        thrown = annotateLimitReset(detail, seat.model.id, executable);
+        const exit = code === 0 ? "before a result" : String(code);
+        const detail = `Antigravity CLI exited ${exit}${hasText(stderr) ? `: ${stderr}` : ""}`;
+        thrown = annotateLimitReset(detail, run, executable);
       }
     }
   } catch (error) {
     if (!run.stops.some((stop) => stop.aborted)) {
-      thrown ??= annotateLimitReset(errorMessage(error), seat.model.id, executable);
+      thrown ??= annotateLimitReset(errorMessage(error), run, executable);
     }
   } finally {
     run.shutdown.removeEventListener("abort", onShutdown);

@@ -66,7 +66,7 @@ const WALL_DETAIL = {
   passed: "passed (test/walled-env.test.ts)",
   darwin: "macOS Seatbelt (run --apply to test)",
   "linux-ready": "Linux bubblewrap ready (run --apply to test)",
-  "missing-bwrap": "missing bubblewrap (bwrap not on PATH)",
+  "missing-bwrap": "missing bubblewrap with overlay support",
   "apparmor-restricted":
     "AppArmor blocks unprivileged userns (kernel.apparmor_restrict_unprivileged_userns=1)",
   unsupported: "unsupported OS (Anabasis requires macOS or Linux)",
@@ -228,7 +228,7 @@ export function assessSetup(probe: SetupProbe): SetupReport {
     ...(!bunOk && probe.bunPin !== null
       ? [`Install pinned Bun: curl -fsSL https://bun.com/install | bash -s "bun-v${probe.bunPin}"`]
       : []),
-    ...(probe.wall === "missing-bwrap" ? ["Install bubblewrap: sudo apt-get install -y bubblewrap"] : []),
+    ...(probe.wall === "missing-bwrap" ? ["Install bubblewrap: sh tools/runtime/install-bubblewrap.sh"] : []),
     ...(probe.wall === "apparmor-restricted"
       ? ["Allow unprivileged userns: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"]
       : []),
@@ -282,7 +282,7 @@ function probeSandbox(platform: string, wallCheck: "untested" | "passed"): WallS
   if (wallCheck === "passed") return "passed";
   if (platform === "darwin") return "darwin";
   if (platform !== "linux") return "unsupported";
-  if (Bun.which("bwrap") === null) return "missing-bwrap";
+  if (zeroExitText(runSync(["bwrap", "--help"]))?.includes("--overlay-src") !== true) return "missing-bwrap";
   return zeroExitText(runSync(["sysctl", "-n", "kernel.apparmor_restrict_unprivileged_userns"])) === "1"
     ? "apparmor-restricted"
     : "linux-ready";

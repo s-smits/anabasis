@@ -1845,7 +1845,7 @@ describe.concurrent("a Builder session", () => {
     },
   );
 
-  it("freezes no harness that declares a tool of its own, and shows the Builder no path of the host's", async () => {
+  it("refuses an incomplete tool declaration, and shows the Builder no path of the host's", async () => {
     const declaring = '{ "presets": ["bash"], "tools": [{ "name": "scale_base", "kind": "reader" }] }\n';
     const s = await setup([
       call(WRITE_FILE, { path: "harness/agent/tools-spec.json", content: declaring }),
@@ -1854,7 +1854,7 @@ describe.concurrent("a Builder session", () => {
     ]);
     const built = await session(s.request, s, s.walled);
     expect(JSON.stringify(s.of(BUILD_CALL)[1])).toContain(
-      "the harness does not open: agent/tools-spec.json declares 1 tool (scale_base)",
+      "the harness does not open: agent/tools-spec.json needs a description and parameters for scale_base",
     );
     expect(built).toMatchObject({ harness: null, changed: false });
     expect(s.ran).toEqual([]);
@@ -2483,7 +2483,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toMatch(
-      /The harness opens\.\\nPrograms: greet, hello, real\.\\nPractice use: no practice on this version\.\\nGuide: 2 lines \(\d+ B\)\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
+      /The harness opens\.\\nPrograms: greet, hello, real\.\\nLibraries: lib\/helper\.py, lib\/inspect\.py \(env\.sh auto-sourced\)\.\\nPractice use: no practice on this version\.\\nGuide: 2 lines \(\d+ B\)\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
     );
     expect(calls[8]).toMatch(/Digest: [0-9a-f]{8} \(0 practice solves on these exact bytes\)\./u);
     expect(calls[8]).not.toContain("Names a practice task id:");
@@ -2532,7 +2532,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         install("silent-127", String.raw`#!/bin/sh\nexit 127\n`),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py"',
+            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md"',
         }),
         call("check_harness", {}),
         call("bash", {
@@ -2623,7 +2623,12 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(checked?.text).toContain(
       "Advisory (non-blocking in campaign; stripped on external export): programs parsing campaign answer keys (bin/late, lib/helper.py): exported harnesses run without this exam's schema.",
     );
-    expect(checked?.text).toContain("Unvendored package fetchers (bin/offline-fetch):");
+    expect(checked?.text).toContain(
+      "Practice and comparisons refuse unvendored package fetchers (bin/offline-fetch):",
+    );
+    expect(checked?.text).toContain(
+      "Advisory (non-blocking): guide names campaign rule ids (R1) and answer keys (cohortSummary); keep BUILT_AGENTS.md portable to unseen domain tasks.",
+    );
     expect(checked?.text).not.toContain("bin/run");
     expect(emptied?.text).toContain("Programs: none.");
     expect(emptied?.text).toContain(

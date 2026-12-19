@@ -1,4 +1,4 @@
-import { resetOf } from "#src/agent/backends/claude.ts";
+import { resetOf } from "#src/kernel/solve.ts";
 import { executedTasks } from "#src/campaign/comparison.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import { short } from "#src/campaign/move.ts";

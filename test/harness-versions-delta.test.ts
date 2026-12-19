@@ -15,8 +15,7 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { openHarness } from "../src/harness/open.ts";
-import { writeStarter } from "../src/harness/starter.ts";
-import { EXAMPLE_HARNESS } from "./helpers/example-harness.ts";
+import { EXAMPLE, writeStarter } from "../src/harness/starter.ts";
 import { diffOf } from "../tools/wri/trajectory.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
@@ -38,13 +37,13 @@ async function keep(write: (dir: string) => void): Promise<string> {
 
 const starter = await keep(writeStarter);
 const child = await keep((dir) =>
-  writeHarness(dir, { ...EXAMPLE_HARNESS, guide: "Use the checker.\nRead the task.\n" }),
+  writeHarness(dir, { ...EXAMPLE, guide: "Use the checker.\nRead the task.\n" }),
 );
 const grand = await keep((dir) => {
   writeHarness(dir, {
-    ...EXAMPLE_HARNESS,
+    ...EXAMPLE,
     guide: "Use the checker.\nRead the task twice.\n",
-    programs: { ...EXAMPLE_HARNESS.programs, "plan-shifts": "#!/bin/sh\necho planned\n" },
+    programs: { ...EXAMPLE.programs, "plan-shifts": "#!/bin/sh\necho planned\n" },
   });
   mkdirSync(join(dir, ".toolchain", "bin", "__pycache__"), { recursive: true });
   writeFileSync(join(dir, ".toolchain", "bin", "__pycache__", "cache.pyc"), "bytes");

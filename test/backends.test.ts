@@ -3,7 +3,8 @@ import { fauxProvider } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { antigravityAuthStatus, antigravityVendor } from "../src/agent/backends/antigravity-auth.ts";
-import { claudeExecutable, resetOf } from "../src/agent/backends/claude.ts";
+import { claudeExecutable } from "../src/agent/backends/claude.ts";
+import { resetOf } from "../src/kernel/solve.ts";
 import { CODEX_AUTH_ENV, codexAuthStatus, codexCredential } from "../src/agent/backends/codex-auth.ts";
 import {
   type BackendOptions,

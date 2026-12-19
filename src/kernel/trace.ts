@@ -6,6 +6,7 @@ import { proposalsOf } from "./history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { admissionsOf } from "./task.ts";
 
+export const TRACE_TEXT_BYTES = 64 * 1024;
 export const TRACE_ROLES = ["build", "exam", "draft", "referee", "solve"] as const;
 export type TraceRole = (typeof TRACE_ROLES)[number];
 
@@ -58,6 +59,7 @@ export interface Call extends Mark {
   readonly tool: string;
   readonly args: JsonValue;
   readonly isError: boolean;
+  readonly unfinished: boolean;
   readonly text: string;
   readonly ms: number | null;
 }
@@ -147,7 +149,7 @@ export function traced({ kind, at, data }: LogEvent, index: number): Traced | nu
     };
   }
   if (part === "call") {
-    const { toolCallId, turn, tool, args, isError, text, ms } = data;
+    const { toolCallId, turn, tool, args, isError, unfinished: open, text, ms } = data;
     return {
       ...mark,
       part,
@@ -156,6 +158,7 @@ export function traced({ kind, at, data }: LogEvent, index: number): Traced | nu
       tool: textOf(tool),
       args: args ?? null,
       isError: isError === true,
+      unfinished: open === true,
       text: textOf(text),
       ms: orNull(ms, isNumber),
     };
@@ -275,7 +278,10 @@ export function callList(calls: readonly Call[]): string {
         const command = asRecord(call.args)?.command;
         const preview = collapse(isString(command) ? command : capturedJsonStringify(call.args));
         const line = preview.length > ARGUMENT_HEAD ? `${preview.slice(0, ARGUMENT_HEAD)}...` : preview;
-        return `${String(index + 1)} ${call.tool}${call.isError ? " failed" : ""} ${callSize(call)}: ${line}`;
+        const status = call.unfinished
+          ? " (unfinished)"
+          : `${call.isError ? " failed" : ""} ${callSize(call)}`;
+        return `${String(index + 1)} ${call.tool}${status}: ${line}`;
       })
       .join("\n") || "no tool call recorded"
   );
@@ -284,8 +290,11 @@ export function callList(calls: readonly Call[]): string {
 export function callText(calls: readonly Call[], number: number): string {
   const call = calls[Math.floor(number) - 1];
   if (call === undefined) throw new Error(`the solve recorded ${String(calls.length)} tool calls`);
+  const head = call.unfinished
+    ? `call ${String(Math.floor(number))} unfinished ${call.tool}`
+    : `call ${String(Math.floor(number))} ${call.isError ? "failed" : "completed"} ${call.tool} ${callSize(call)}`;
   return [
-    `call ${String(Math.floor(number))} ${call.isError ? "failed" : "completed"} ${call.tool} ${callSize(call)}`,
+    head,
     `arguments: ${capturedJsonStringify(call.args)}`,
     `result: ${call.text || "(no result recorded)"}`,
   ].join("\n");

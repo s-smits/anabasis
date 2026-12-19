@@ -116,7 +116,7 @@ describe("assessSetup over the bounded prerequisite state space", () => {
     expect(linuxMissing.ready).toBe(false);
     const rendered = formatReport(linuxMissing);
     expect(rendered).toContain('curl -fsSL https://bun.com/install | bash -s "bun-v1.4.5"');
-    expect(rendered).toContain("sudo apt-get install -y bubblewrap");
+    expect(rendered).toContain("sh tools/runtime/install-bubblewrap.sh");
     expect(rendered).toContain("bun run setup --apply");
     expect(rendered).toContain("bun run setup --token");
 

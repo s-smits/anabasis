@@ -31,7 +31,7 @@ import { isSafePathSegment } from "../meta/path-segment.ts";
 import { runtimeProcess, warn } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
-import { inExamSandbox, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
+import { inExamSandbox, linkInput, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
 import type { CommandSandbox, ExaminerSandboxPolicy, SolveDirs } from "../tools/command.ts";
 import { codingTools } from "../tools/coding.ts";
 import { installedPrograms } from "../harness/programs.ts";
@@ -42,6 +42,7 @@ const FROM_FILE =
 export interface ExaminerSandbox extends ExaminerSandboxPolicy {
   readonly keep?: string | undefined;
   readonly seedDir?: string | undefined;
+  readonly sharedDir?: string | undefined;
 }
 
 export interface ExaminerRuntime {
@@ -77,26 +78,31 @@ export async function inExaminerSandbox<T>(
 ): Promise<T> {
   const began = performance.now();
   const dirs = examinerDirs(log, id);
-  const { keep, seedDir } = sandbox;
-  const resolvedSeeds = seedDir === undefined ? undefined : realpathSync(seedDir);
+  const { keep, seedDir, sharedDir } = sandbox;
+  const readonlyLinks = [
+    ...(seedDir === undefined ? [] : ([["seeds", realpathSync(seedDir)]] as const)),
+    ...(sharedDir === undefined ? [] : ([["shared", realpathSync(sharedDir)]] as const)),
+  ];
   const policy: ExaminerSandboxPolicy =
-    resolvedSeeds === undefined
+    readonlyLinks.length === 0
       ? sandbox
-      : { ...sandbox, readAllowRoots: [...(sandbox.readAllowRoots ?? []), resolvedSeeds] };
+      : {
+          ...sandbox,
+          readAllowRoots: [...(sandbox.readAllowRoots ?? []), ...readonlyLinks.map(([, target]) => target)],
+        };
   return inExamSandbox(
     { dirs, sandbox: policy, who: "an Examiner", limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 } },
     async ({ shell, pinned }) => {
       const { home } = dirs;
       const carry = { recursive: true, verbatimSymlinks: true } as const;
       if (keep !== undefined && existsSync(keep)) cpSync(keep, home, carry);
-      const seedLink = join(home, "seeds");
-      if (resolvedSeeds !== undefined) {
-        rmSync(seedLink, { recursive: true, force: true });
-        symlinkSync(resolvedSeeds, seedLink);
-      }
+      const linkReadonly = () => {
+        for (const [name, target] of readonlyLinks) linkInput(join(home, name), target);
+      };
+      linkReadonly();
       const kept = (sessionId: string) => {
         if (keep === undefined) return;
-        if (resolvedSeeds !== undefined) rmSync(seedLink, { force: true });
+        for (const [name] of readonlyLinks) linkInput(join(home, name), null);
         rmSync(keep, { recursive: true, force: true });
         cpSync(home, keep, carry);
         try {
@@ -104,7 +110,7 @@ export async function inExaminerSandbox<T>(
         } catch (error) {
           warn(`examiner home snapshot skipped for ${sessionId}: ${errorMessage(error)}`);
         }
-        if (resolvedSeeds !== undefined) symlinkSync(resolvedSeeds, seedLink);
+        linkReadonly();
       };
       const result = await run({ shell, pinned, began, keep: kept });
       const ended = read(log, (kind) => kind !== "exam.finished" && kind !== "draft.finished").at(-1)?.data;
@@ -213,7 +219,6 @@ const SKIP_DIRS: ReadonlySet<string> = new Set([
   ".local",
   ".matplotlib",
   "Library",
-  "seeds",
 ]);
 
 const isPrivateName = (name: string): boolean =>

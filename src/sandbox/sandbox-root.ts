@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rm,
 } from "../meta/filesystem.ts";
 import { held, hold, recordIn, release, take } from "../meta/holder.ts";
@@ -22,9 +23,12 @@ export const claim = (root: string): boolean => hold(claimOf(root));
 
 export const claimed = (root: string): boolean => held(claimOf(root));
 
-async function clear(root: string): Promise<void> {
+async function clearAbandoned(root: string): Promise<void> {
   endHolders([root, hostFolder(root)]);
-  await Promise.all([removeWhole(root), removeWhole(hostFolder(root))]);
+  const aside = `${root}.left-${crypto.randomUUID()}`;
+  if (existsSync(root)) renameSync(root, aside);
+  if (existsSync(hostFolder(root))) renameSync(hostFolder(root), hostFolder(aside));
+  await Promise.allSettled([removeWhole(aside), removeWhole(hostFolder(aside))]);
 }
 
 export async function claimRoot(root: string): Promise<ReleaseRoot> {
@@ -33,7 +37,7 @@ export async function claimRoot(root: string): Promise<ReleaseRoot> {
   const unclaimed = recordIn(claimOf(at)) === "" && existsSync(at);
   const replaced = unclaimed ? null : take(claimOf(at));
   if (replaced === null) throw new Error(`EEXIST: ${at} is not free to claim`);
-  if (replaced !== "") await clear(at);
+  if (replaced !== "") await clearAbandoned(at);
   try {
     mkdirSync(at, { mode: 0o700 });
   } catch (error) {
@@ -44,7 +48,8 @@ export async function claimRoot(root: string): Promise<ReleaseRoot> {
 }
 
 export async function releaseRoot(root: string): Promise<void> {
-  await clear(root);
+  endHolders([root, hostFolder(root)]);
+  await Promise.all([removeWhole(root), removeWhole(hostFolder(root))]);
   await rm(claimOf(root), { force: true });
 }
 
@@ -69,7 +74,7 @@ export async function releaseLeft(
   const left: string[] = [];
   for (const parent of parents.filter(existsSync)) {
     const roots = new Set(
-      readdirSync(parent).map((name) => join(parent, name.replace(/\.(?:host|owner)$/u, ""))),
+      readdirSync(parent).map((name) => join(parent, name.replace(/\.(?:host|owner|owner\.next)$/u, ""))),
     );
     for (const root of roots) {
       try {

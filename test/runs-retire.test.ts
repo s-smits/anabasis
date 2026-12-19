@@ -19,6 +19,8 @@ import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
 
 import { RUNNER_SLOTS } from "../tools/runs/host-config.ts";
+import { release } from "../tools/runs/manage.ts";
+import { runs } from "../tools/runs/registry.ts";
 import { archiveIdle, releaseScratch, retireUnused, trashIdleSlots } from "../tools/runs/retire.ts";
 import type { Sweep } from "../tools/runs/retire.ts";
 import { arrayWith } from "./helpers/matchers.ts";
@@ -215,6 +217,10 @@ describe("retiring", () => {
         true,
         false,
       ]);
+      const live = runs(main).filter(({ name }) => name === held);
+      expect(live).toHaveLength(1);
+      for (const run of live) await release(run, [], "release", [{ ...dirsOf(held), build: "b-1" }]);
+      expect(existsSync(dirsOf(held).root)).toBe(true);
       await sweeping(2, true);
       expect(
         [dirsOf(cut).root, dirsOf(cut).host, join(parent, "cell-left"), dirsOf(held).root].map((path) =>

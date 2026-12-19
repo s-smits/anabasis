@@ -315,10 +315,11 @@ describe("what a seat left", () => {
       holder.kill("SIGKILL");
       await holder.exited;
       mkdirSync(join(root, "tmp"));
+      symlinkSync("half written", `${claimOf(root)}.next`);
       expect(await releaseLeft([parent], 0, "describe")).toEqual([root]);
       expect(existsSync(join(root, "home"))).toBe(true);
       expect(await releaseLeft([parent], 0, "release")).toEqual([root]);
-      expect([root, hostFolder(root), claimOf(root)].map(there)).toEqual([false, false, false]);
+      expect(readdirSync(parent)).toEqual([]);
     } finally {
       holder.kill("SIGKILL");
       await holder.exited;
@@ -326,7 +327,7 @@ describe("what a seat left", () => {
     }
   }, 20_000);
 
-  it("is released by the next claim of it once its claimant is gone, and refused to it while that process lives", async () => {
+  it("is released by the next claim of it once its claimant is gone, whatever cannot be deleted in it, and refused to it while that process lives", async () => {
     const { parent, root } = unclaimed();
     const holder = claimant(root);
     try {
@@ -335,6 +336,10 @@ describe("what a seat left", () => {
       expect(existsSync(join(root, "home"))).toBe(true);
       holder.kill("SIGKILL");
       await holder.exited;
+      symlinkSync("half written", `${claimOf(root)}.next`);
+      if (onDarwin) {
+        expect(Bun.spawnSync(["/usr/bin/chflags", "uchg", join(root, "home")]).exitCode).toBe(0);
+      }
       const raced = await Promise.allSettled([claimRoot(root), claimRoot(root)]);
       const won = raced.flatMap((each) => (each.status === "fulfilled" ? [each.value] : []));
       const lost = raced.flatMap((each) => (each.status === "rejected" ? [String(each.reason)] : []));
@@ -347,16 +352,21 @@ describe("what a seat left", () => {
         true,
       ]);
       await won[0]?.();
+      expect(readdirSync(parent).filter((name) => name.endsWith(".owner"))).toHaveLength(onDarwin ? 1 : 0);
     } finally {
       holder.kill("SIGKILL");
       await holder.exited;
+      if (onDarwin) Bun.spawnSync(["/usr/bin/chflags", "-R", "nouchg", parent]);
       rmSync(parent, { recursive: true, force: true });
     }
   }, 20_000);
 
-  it.each(["claimRoot(root)", 'releaseLeft([parent], 0, "release")'])(
+  it.each([
+    ["claimRoot(root)", 1000],
+    ['releaseLeft([parent], 0, "release")', 10_000],
+  ])(
     "stays with the process that claims it while a late %s still reads its old claimant as gone",
-    async (call) => {
+    async (call, patience) => {
       const { parent, root } = unclaimed();
       const home = join(root, "home");
       const [checked, tried] = [join(parent, "checked"), join(parent, "tried")];
@@ -376,7 +386,7 @@ describe("what a seat left", () => {
         `  if (options.cmd.includes("${String(gone.pid)}") && !existsSync(${quoted(checked)})) {`,
         `    writeFileSync(${quoted(checked)}, "");`,
         `    wait(${quoted(tried)}, 10_000);`,
-        `    wait(${quoted(home)}, 1000);`,
+        `    wait(${quoted(home)}, ${String(patience)});`,
         "  }",
         "  return result;",
         "};",
@@ -428,35 +438,6 @@ describe("what a seat left", () => {
     },
     20_000,
   );
-
-  it.skipIf(!onDarwin)("is claimed again where files its gone claimant left cannot be deleted", async () => {
-    const { parent, root } = unclaimed();
-    const gone = claimant(root);
-    await ready(() => existsSync(join(root, "home")));
-    gone.kill("SIGKILL");
-    await gone.exited;
-    expect(Bun.spawnSync(["/usr/bin/chflags", "uchg", join(root, "home")]).exitCode).toBe(0);
-    try {
-      const release = await claimRoot(root);
-      expect([existsSync(root), existsSync(join(root, "home")), claimed(root)]).toEqual([true, false, true]);
-      await release();
-    } finally {
-      Bun.spawnSync(["/usr/bin/chflags", "-R", "nouchg", parent]);
-      rmSync(parent, { recursive: true, force: true });
-    }
-  });
-
-  it("is claimed and swept past the half-written claim of a process that died writing it", async () => {
-    const { parent, root } = unclaimed();
-    const half = () => symlinkSync("1 elsewhere then", `${claimOf(root)}.next`);
-    half();
-    await (await claimRoot(root))();
-    expect(readdirSync(parent)).toEqual([]);
-    half();
-    expect(await releaseLeft([parent], 0, "release")).toEqual([root]);
-    expect(readdirSync(parent)).toEqual([]);
-    rmSync(parent, { recursive: true, force: true });
-  });
 
   it("refuses a root nobody has claimed without writing a claim beside it, even for a moment", async () => {
     const { parent, root } = unclaimed();

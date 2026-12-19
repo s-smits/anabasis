@@ -26,9 +26,10 @@ export const claimed = (root: string): boolean => held(claimOf(root));
 async function clearAbandoned(root: string): Promise<void> {
   endHolders([root, hostFolder(root)]);
   const aside = `${root}.left-${crypto.randomUUID()}`;
+  claim(aside);
   if (existsSync(root)) renameSync(root, aside);
   if (existsSync(hostFolder(root))) renameSync(hostFolder(root), hostFolder(aside));
-  await Promise.allSettled([removeWhole(aside), removeWhole(hostFolder(aside))]);
+  await releaseRoot(aside).catch(() => undefined);
 }
 
 export async function claimRoot(root: string): Promise<ReleaseRoot> {

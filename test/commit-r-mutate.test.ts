@@ -14,6 +14,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -26,7 +27,7 @@ import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { capturedExecPath, processAnswers } from "../src/meta/process.ts";
+import { capturedExecPath, processAnswers, runtimeProcess } from "../src/meta/process.ts";
 import { runCaptured } from "../src/meta/subprocess.ts";
 import { snapshotTree } from "../tools/runs/host-config.ts";
 
@@ -335,6 +336,7 @@ describe("the mutation oracle", () => {
       }),
     );
     const out = join(root, "batch-out.jsonl");
+    const scratch = mkdtempSync(join(root, "test-scratch-"));
     const run = Bun.spawnSync(
       [
         capturedExecPath,
@@ -354,6 +356,7 @@ describe("the mutation oracle", () => {
         env: {
           ...Bun.env,
           ANA_CHECK_HOST: "here",
+          ANA_TEST_TMPDIR: scratch,
           EVAL_RUNNER: "invalid-ambient",
           CLAUDE_CODE_OAUTH_TOKEN3: "ambient",
           CODEX_AUTH_TOKEN_JSON: "ambient",
@@ -364,7 +367,8 @@ describe("the mutation oracle", () => {
       },
     );
     expect(run.exitCode).toBe(0);
-    expect(existsSync(`${out}.clone-1`)).toBe(true);
+    expect(existsSync(`${out}.clone-1`)).toBe(runtimeProcess.platform !== "linux");
+    if (runtimeProcess.platform === "linux") expect(readdirSync(join(scratch, "ana-test-suite"))).toEqual([]);
     const byLabel = Object.fromEntries(rowsOf(out).map(({ label, killed }) => [label, killed]));
     expect(byLabel["> -> >="]?.t2).toBe(true);
     expect(byLabel["1 -> 2"]).toStrictEqual({ p1: false, p2: false, t1: false, t2: false, t3: false });

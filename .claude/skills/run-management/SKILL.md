@@ -28,6 +28,8 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `sync [--yes \| --check] [--force]`, `fetch [<name>] [--from <h>]`, `retire [--days 1] [--yes]` | Align `ANA_TOOLS`/`ANA_PYTHON`; sync peer logs/stores; archive/clean | `sync.ts`, `move.ts`, `retire.ts` |
 | `replay`, `seed`, `rehearse` | Replay, seed & rehearse ([system-path-simulation](../system-path-simulation/SKILL.md)) | `view.ts`, `manage.ts`, `rehearse.ts` |
 
+Linux `retire` keeps Git branches and worktrees. It checks the mutation worker cache alongside test scratch and runner slots. After seven idle days it previews clean workers with matching clones and baselines for the Trash. `--yes` moves them. A live lock, active process, changed checkout or unrecognised sibling keeps the group. `--days` applies to campaigns only.
+
 ## Start (`fresh` & `launch`)
 
 ```sh

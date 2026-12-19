@@ -5,7 +5,6 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -20,11 +19,13 @@ import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { containsPath } from "#src/meta/path-containment.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { isCompleteResult, type LocalBatchOutcome, runFleetMutants } from "./fleet.ts";
 import {
   type BaselineStore,
   loadBaselineStore,
+  mutationScratch,
   prepareClones,
   readBatchStdin,
   resetOwnedClone,
@@ -64,6 +65,7 @@ interface Settings {
   readonly seconds: number;
   readonly deadline: number;
   readonly clones: string;
+  readonly temporaryClones?: boolean;
   readonly baselineCache?: string | undefined;
   readonly reuseCommit?: string | undefined;
   readonly stream?: boolean | undefined;
@@ -101,7 +103,8 @@ async function runBaselineGroup(
 ): Promise<void> {
   if (group.length === 0 || Date.now() >= settings.deadline) return;
   const solo = group.length === 1;
-  const covDir = withCov ? mkdtempSync(join(tmpdir(), "ana-mutate-lcov-")) : null;
+  const coverage = withCov ? await mutationScratch("lcov") : null;
+  const covDir = coverage?.path ?? null;
   const flags = covDir === null ? [] : ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${covDir}`];
   const t0 = Date.now();
   try {
@@ -144,7 +147,7 @@ async function runBaselineGroup(
       return;
     }
   } finally {
-    if (covDir !== null) rmSync(covDir, { recursive: true, force: true });
+    await coverage?.release();
   }
   for (const entry of group) await runBaselineGroup(ctx, clone, [entry], withCov, settings);
 }
@@ -534,7 +537,8 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     else appendFileSync(job.out, `${line}\n`);
   };
   let cloneLock: string | null = null;
-  const openLocal = (workers: number): LocalContext => {
+  let scratch: Awaited<ReturnType<typeof mutationScratch>> | undefined;
+  const openLocal = async (workers: number): Promise<LocalContext> => {
     if (cloneLock === null) {
       const lock = `${settings.clones}.ana-mutate.lock`;
       const lockSt = lstatSync(lock, { throwIfNoEntry: false });
@@ -546,8 +550,10 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         throw new Error(`clone prefix is held by another mutation run: ${settings.clones}`);
       }
       cloneLock = lock;
+      if (settings.temporaryClones === true) scratch = await mutationScratch("workers");
     }
-    return createLocalContext(root, realRoot, tasks, workers, settings);
+    const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");
+    return createLocalContext(root, realRoot, tasks, workers, { ...settings, clones });
   };
   const defaultLocal = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2)));
   try {
@@ -566,7 +572,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         exclude: settings.exclude,
         recordResult,
         runLocal: async (batch) => {
-          localCtx ??= openLocal(localWorkers);
+          localCtx ??= await openLocal(localWorkers);
           const fullBatch = batch.flatMap(({ mutant }) => {
             const hit = taskById.get(mutant.id);
             return hit === undefined ? [] : [hit];
@@ -587,7 +593,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     if (requested <= 0) throw new Error("no local workers available (--local must be positive)");
     const outcome = await runLocalBatch({
       root,
-      ctx: openLocal(requested),
+      ctx: await openLocal(requested),
       batch: tasks,
       settings,
       isolateBaselineFail: settings.stream === true,
@@ -598,6 +604,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     return { read: outcome.completed.size, held, unrun };
   } finally {
     if (cloneLock !== null) release(cloneLock);
+    await scratch?.release();
   }
 }
 
@@ -695,6 +702,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
       seconds,
       deadline,
       clones: clonesPrefix,
+      temporaryClones: runtimeProcess.platform === "linux" && args.value("clones") === null,
       baselineCache: args.value("baseline-cache") ?? undefined,
       reuseCommit,
       stream,

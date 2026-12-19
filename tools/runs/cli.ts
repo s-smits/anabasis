@@ -74,7 +74,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     ),
     retire: v(
       (a) => import("./retire.ts").then((m) => m.retire(a)),
-      "archive idle campaigns and delete unused worktrees, here and on every host",
+      "archive idle campaigns and clean worker scratch, pruning unused worktrees and branches outside Linux",
       "bun --env-file=.env.runs run runs retire [--days 1] [--yes]",
     ),
   },

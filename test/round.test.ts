@@ -592,7 +592,8 @@ describe("a task's ordered solves", () => {
       const s2Req = s2.paired(`g-s2-resume-${target}`, { tasks: tasks12, screen: 8, solves: 2, level: 0.02 });
       await expect(checkpoint(s2Req)).rejects.toThrow(STOPS);
       resumedRun = true;
-      const done = await checkpoint(s2Req);
+      const done = await checkpoint({ ...s2Req, tasks: tasks12.toReversed() });
+      expect(done.versions).toEqual(tasks12);
       expect(done.short).toEqual([]);
       expect(done.reading).toBe(NO_STEP);
       expect(done.scored).toMatchObject({ wins: 6, losses: 1, ties: 5 });

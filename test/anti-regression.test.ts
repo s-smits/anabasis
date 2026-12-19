@@ -84,8 +84,9 @@ interface FixtureOpts {
   readonly secondCommit?: string;
   readonly noReceipt?: boolean;
   readonly project?: string;
-  readonly family?: "claude" | "openai-codex";
+  readonly family?: "claude" | "openai-codex" | "antigravity";
   readonly modelOverride?: string;
+  readonly efforts?: readonly [string, string, string, string];
   readonly baseIso?: string;
   readonly dirty?: boolean | "omit";
   readonly seed?: boolean;
@@ -123,8 +124,14 @@ function makeCampaignLog(dir: string, opts: FixtureOpts): string {
       ? Date.parse(opts.baseIso)
       : Date.parse("2026-12-10T00:00:00.000Z") + uniqueOffset * 1000;
   const family = opts.family ?? "claude";
-  const model =
-    opts.modelOverride ?? (family === "claude" ? "claude/claude-opus-5-5" : "openai-codex/gpt-6.2-sol");
+  const defaultModel =
+    family === "claude"
+      ? "claude/claude-opus-5-5"
+      : family === "openai-codex"
+        ? "openai-codex/gpt-6.3-astra"
+        : "antigravity/gemini-4-neon";
+  const model = opts.modelOverride ?? defaultModel;
+  const eff = opts.efforts ?? ["high", "high", "medium", "medium"];
   const events: LogEvent[] = [];
   const emit = (minutes: number, kind: EventKind, data: JsonObject) =>
     events.push({ at: isoAt(t0, minutes), kind, data });
@@ -138,11 +145,11 @@ function makeCampaignLog(dir: string, opts: FixtureOpts): string {
     project: opts.project ?? "buffer-fresh",
     prompt: "buffer test prompt",
     ...(opts.seedDir !== undefined ? { seedDir: opts.seedDir } : {}),
-    solver: seat("medium"),
-    seats: { builder: seat("high"), examiner: seat("high"), reviewer: seat("medium") },
+    solver: seat(eff[3]),
+    seats: { builder: seat(eff[0]), examiner: seat(eff[1]), reviewer: seat(eff[2]) },
   });
   emit(1, "campaign.setting", {
-    solver: opts.nullSettingSolver === true ? null : seat("medium"),
+    solver: opts.nullSettingSolver === true ? null : seat(eff[3]),
     minutes: 30,
     modelTurns: 50,
     target: 20,
@@ -154,7 +161,7 @@ function makeCampaignLog(dir: string, opts: FixtureOpts): string {
     verdict: "sound",
     instrumentDigest: digest,
     model,
-    effort: "medium",
+    effort: eff[2],
   });
   emit(3, "exam.drafted", { session: "d-1", draft: { checks: [{ id: "c0" }] } });
   const hashes = { contract: "c-hash", checks: "k-hash", tools: "t-hash" };
@@ -204,7 +211,7 @@ function makeCampaignLog(dir: string, opts: FixtureOpts): string {
         ...cond,
         ...hashes,
         model,
-        effort: "medium",
+        effort: eff[3],
         verifierTools: "t-hash",
         prices: { [model]: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
       };
@@ -230,6 +237,8 @@ function makeCampaignLog(dir: string, opts: FixtureOpts): string {
         emit(minuteStart + 10, ev.kind, {
           ...ev.data,
           condition: idMap.get(ev.data.condition) ?? ev.data.condition,
+          model,
+          effort: eff[3],
         });
       } else {
         emit(minuteStart + 15, ev.kind, ev.data);
@@ -242,7 +251,7 @@ function makeCampaignLog(dir: string, opts: FixtureOpts): string {
             solve: ev.data.solve,
             ruling: "solver-fail",
             model,
-            effort: "medium",
+            effort: eff[2],
           });
         }
       }
@@ -867,8 +876,22 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
     expect(claudeOnly.lines.find((l) => l.family === "openai-codex")?.ok).toBe(false);
     expect(claudeOnly.selectedLines[0]).toContain("selected-canary-rejected · buffer-stale");
     expect(claudeOnly.selectedLines[1]).toContain("selected-canary-rejected · buffer-bad-receipt");
-    expect(bufferCanaryStatus(HEAD_SHA, [cleanClaude, cleanCodex]).lines.every((l) => l.ok)).toBe(true);
+    const cleanAgy = c("buffer-agy-clean", {
+      commit: HEAD_SHA,
+      family: "antigravity",
+      efforts: ["medium", "medium", "medium", "medium"],
+    });
+    const multiFamily = bufferCanaryStatus(HEAD_SHA, [cleanClaude, cleanCodex, cleanAgy]);
+    expect(multiFamily.lines.every((l) => l.ok)).toBe(true);
+    expect(multiFamily.lines.map((l) => l.family)).toEqual(["claude", "openai-codex", "antigravity"]);
 
+    const symlinkToCleanDir = join(dir, "a-symlink-clean");
+    mkdirSync(symlinkToCleanDir, { recursive: true });
+    writeFileSync(
+      join(symlinkToCleanDir, "launch-run-1.json"),
+      JSON.stringify({ at: "2026-12-10T00:00:00.000Z", commit: HEAD_SHA, dirty: false }),
+    );
+    symlinkSync(cleanClaude.path, join(symlinkToCleanDir, "log.jsonl"));
     const beforeDir = treeDigest(dir);
     const proofs = [
       "buffer-bad-receipt",
@@ -876,9 +899,19 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       "buffer-corrupt-proof",
       "buffer-non-run-receipt",
       symlinkLog.path,
+      join(symlinkToCleanDir, "log.jsonl"),
       "buffer-codex-clean",
     ].flatMap((p) => ["--proof", p]);
-    const baseCli = ["--runs", dir, "--since", "2026-12-01", "--log", "buffer-claude-clean"];
+    const baseCli = [
+      "--runs",
+      dir,
+      "--since",
+      "2026-12-01",
+      "--log",
+      "buffer-claude-clean",
+      "--log",
+      join(symlinkToCleanDir, "log.jsonl"),
+    ];
     const ran = runSnap([
       ...baseCli,
       "--baseline",
@@ -892,10 +925,13 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
     const stdout = decodeOutput(ran.stdout);
     expect(ran.exitCode, decodeOutput(ran.stderr)).toBe(0);
     for (const want of [
+      "ok · release-proof · openai-codex (openai-codex/gpt-6.3-astra",
       "release-proof ·",
-      "unreadable launch receipt",
-      "missing valid 40-char commit SHA",
-      "unreadable log",
+      "selected-canary-rejected · a-symlink-clean: log.jsonl resolves outside its run directory",
+      "resolves outside its run directory",
+      "buffer-bad-receipt/log.jsonl: malformed proof data",
+      "buffer-missing-commit/log.jsonl: launch commits are not stack top",
+      "buffer-corrupt-proof/log.jsonl: malformed proof data",
       "launch-run receipts must form a complete sequence starting at run-1",
       "ok · selected Buffer canary (claude)",
     ]) {
@@ -915,7 +951,7 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       ["--head", "", "--tag", ""],
       ["--log", ""],
       ["--domain", ""],
-      ["--waive-proof", "   ", "--head", HEAD_SHA, "--tag", "v0.16.1"],
+      ["--waive-proof", "reason", "--head", HEAD_SHA, "--tag", "v0.16.1"],
       ["--since", ""],
       ["--tag", "v0.16.1"],
       ["--head", "nonexistent-ref-xyz"],

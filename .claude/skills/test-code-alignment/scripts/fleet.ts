@@ -14,6 +14,7 @@ import {
   configuredRuntime,
   type Host,
   hostsFor,
+  MUTATION_RUNS,
   ownName,
   quoted,
   shellPath,
@@ -64,7 +65,6 @@ interface LocalWorker {
 
 type Worker = LocalWorker | RemoteWorker;
 
-const CACHE_DIR = ".cache/ana-mutate";
 const MIN_FREE_KIB = 3 * 1024 * 1024;
 const SETUP_TIMEOUT_MS = 25_000;
 const READY_TIMEOUT_MS = 120_000;
@@ -87,7 +87,7 @@ const cleanupRemoteDir = (host: Host, relDir: string) =>
   runCaptured(
     remoteSsh(
       host,
-      `rm -rf "$HOME/${relDir}" "$HOME/${relDir}-clones"* "$HOME/${relDir}-baselines.json" "$HOME/${relDir}.probe"`,
+      `rm -rf "$HOME/${relDir}-clones"* "$HOME/${relDir}-baselines.json" "$HOME/${relDir}.probe" && rm -rf "$HOME/${relDir}"`,
     ),
     { timeout: 15_000 },
   ).catch(() => undefined);
@@ -169,7 +169,7 @@ async function prepareRemote(req: {
   readonly runTag: string;
 }): Promise<RemoteWorker | null> {
   const { host, root, commit, pin, benches, runTag } = req;
-  const relDir = `${CACHE_DIR}/runs/${runTag}`;
+  const relDir = `${MUTATION_RUNS}/${runTag}`;
   const setup = await runCaptured(remoteSsh(host, setupScript(host, relDir, pin, benches)), {
     timeout: SETUP_TIMEOUT_MS,
   });

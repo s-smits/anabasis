@@ -7,12 +7,13 @@ import {
   keptRepublish,
   pairs,
   planConsolidation,
+  planLine,
   pushArgs,
-  replayedHeads,
   republish,
 } from "#skills/stack-pr/scripts/republish.ts";
 import { follow, hazards, targetOf } from "#tools/runtime/follow.ts";
-import { firstStack, offMain, type Pull, stackHolding } from "#tools/runtime/pulls.ts";
+import { stackNotes } from "#skills/stack-pr/scripts/stack.ts";
+import { firstStack, type Pull, stackHolding } from "#tools/runtime/pulls.ts";
 import {
   existsSync,
   mkdirSync,
@@ -220,13 +221,13 @@ describe("republishing a consolidated stack", () => {
       (args) => {
         asked.push(args.join(" "));
         return capturedJsonStringify([
-          { number: 7, open: true, pull_requests: [{ number: 1, state: "open", head: { ref: "a" } }] },
+          [{ number: 7, open: true, pull_requests: [{ number: 1, state: "open", head: { ref: "a" } }] }],
         ]);
       },
       "dry-run",
     );
     expect([sha(up, "a"), sha(up, "b")], "a dry run must leave the heads unchanged").toStrictEqual([a0, b0]);
-    expect(asked).toStrictEqual(["api repos/{owner}/{repo}/stacks"]);
+    expect(asked).toStrictEqual(["api --paginate --slurp repos/{owner}/{repo}/stacks?per_page=100"]);
     expect(said).toStrictEqual([
       "gh 'stack' 'unstack' '7'",
       "gh 'pr' 'edit' '1' '--base' 'main'",
@@ -265,7 +266,7 @@ describe("republishing a consolidated stack", () => {
     const said = republish(co, plan, "no-verify", (args) => {
       if (sha(up, "a") === a1 && !asked.includes("git push")) asked.push("git push");
       asked.push(args.join(" "));
-      return args[0] === "api" ? capturedJsonStringify(stacks) : "";
+      return args[0] === "api" ? capturedJsonStringify([stacks]) : "";
     });
     expect(said).toContain(
       `git ${pushArgs(plan, "no-verify")
@@ -277,7 +278,7 @@ describe("republishing a consolidated stack", () => {
       asked,
       "heads must be pushed only after unstacking, retargeting survivors, and closing absorbed pull requests without retargeting them to main",
     ).toStrictEqual([
-      "api repos/{owner}/{repo}/stacks",
+      "api --paginate --slurp repos/{owner}/{repo}/stacks?per_page=100",
       "stack unstack 7",
       "pr edit 1 --base main",
       "pr edit 2 --base main",
@@ -302,13 +303,16 @@ describe("republishing a consolidated stack", () => {
         return answer(args);
       }),
     ).toThrow("cut short");
-    expect(asked).toStrictEqual(["api repos/{owner}/{repo}/stacks", "pr edit 1 --base main"]);
+    expect(asked).toStrictEqual([
+      "api --paginate --slurp repos/{owner}/{repo}/stacks?per_page=100",
+      "pr edit 1 --base main",
+    ]);
     const kept = keptRepublish(co);
     expect(kept?.plan).toStrictEqual(plan);
     asked.length = 0;
     republish(co, kept?.plan ?? plan, kept?.verify ?? "verify", answer);
     expect(asked).toStrictEqual([
-      "api repos/{owner}/{repo}/stacks",
+      "api --paginate --slurp repos/{owner}/{repo}/stacks?per_page=100",
       "pr edit 1 --base main",
       "pr edit 2 --base a",
       `pr close 3 --comment Closed when the stack was consolidated: this change is now part of #2 at ${b1.slice(0, 9)}.`,
@@ -372,10 +376,16 @@ describe("replaying a stack onto main once what it stood on landed", () => {
     { ...pull(2, "b", "a"), headRefOid: b },
   ];
 
+  const replayedHeads = (pulls: readonly Pull[]) =>
+    new Map(planLine(co, pulls, "main", [2], "replay").moves.map((move) => [move.pull.number, move.to]));
   it("names a head for every pull request, each on main and in its old order, with its commits' trees", () => {
-    expect(offMain(co, line, "main").join("\n")).toContain("off main: #1 stands on lower");
-    expect(offMain(co, line, "main").join("\n")).toContain("republish.ts --onto-main 2 --yes");
-    const heads = replayedHeads(co, line, "main");
+    expect(stackNotes(co, line, "main", sha("origin/main"), []).join("\n")).toContain(
+      "off main: #1 stands on lower",
+    );
+    expect(stackNotes(co, line, "main", sha("origin/main"), []).join("\n")).toContain(
+      "republish.ts --onto-main 2",
+    );
+    const heads = replayedHeads(line);
     const [a1, b1] = [heads.get(1) ?? "", heads.get(2) ?? ""];
     expect(gitText(co, "rev-parse", `${a1}^`)).toBe(sha("origin/main"));
     expect(gitText(co, "rev-parse", `${b1}^`)).toBe(a1);
@@ -392,18 +402,18 @@ describe("replaying a stack onto main once what it stood on landed", () => {
   });
 
   it("keeps a chain that already holds main, and refuses one that conflicts with it", () => {
-    const heads = replayedHeads(co, line, "main");
+    const heads = replayedHeads(line);
     const settled = line.map((each, index) => ({
       ...each,
       baseRefName: index === 0 ? "main" : each.baseRefName,
       headRefOid: heads.get(each.number) ?? "",
     }));
-    expect(replayedHeads(co, settled, "main")).toStrictEqual(heads);
-    expect(offMain(co, settled, "main"), "a stack on main that holds it is not said").toStrictEqual([]);
+    expect(replayedHeads(settled)).toStrictEqual(heads);
+    expect(stackNotes(co, settled, "main", sha("origin/main"), []).at(-1)).toContain("--link 2");
     step("a.txt", "a, written on main\n");
     git(co, "push", "-q", "origin", "HEAD:refs/heads/main");
     git(co, "fetch", "-q", "origin");
-    expect(() => replayedHeads(co, line, "main")).toThrow("does not replay cleanly");
+    expect(() => replayedHeads(line)).toThrow("does not replay cleanly");
   });
 
   it("finds the open stack holding a pull request, and refuses one on none", () => {

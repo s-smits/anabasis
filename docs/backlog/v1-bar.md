@@ -1,348 +1,70 @@
-# The v1.0 bar, against the goals the operator has set
+# The v1.0 bar and the Harness² parity equation
 
-Status: planned. The table is in the system-audit skill ("The pillars and the v1.0 bar"), each
-row's value is in `docs/plan.md` ("The v1.0 bar, now"), and this file holds the reasons and the
-record behind every threshold still proposed. Every threshold is a proposal until the operator sets
-it; the wording around them is not. Rewritten on 20 November 2026 from the triages of 7 and 16
-November and two outside reviews of that day, each claim checked against the tree and the record.
-The dated records and the history below are kept as they were written.
+Status: reconciled against `349` archived campaigns (`257` promotions, `118` starter reads) and `23` JobBench benchmark arms. The authoritative 9-pillar table lives in `.claude/skills/system-audit/SKILL.md` ("Pillars & v1.0 bar"), current measurements live in `docs/plan.md` ("The v1.0 bar, now"), and this document records the transfer theory, threshold rationales, reconciled code discrepancies, and operator decisions gating `v1.0`. Every unset threshold remains a proposal until set by the operator (`AGENTS.md`, section 3) and blocks `v1.0` graduation until settled.
 
-## The question
+## 1. The Harness² parity equation: query floor (`Q*`) vs selection mechanics (`M`)
 
-Are the rows a v1.0 release must meet still the ones the operator's long-term goals need, are their
-thresholds set where the record says they can tell anything, and does anything print them, so that
-the release cycle stays aimed at them?
+Anabasis's central external test is reaching parity with Harness² on JobBench without ever seeing a benchmark task, workspace, or rubric during build (`P1`). External transfer gain decomposes into a product of two terms:
 
-## Decisions and proposals, by row
+```text
+External Transfer Gain = Structural Overlap(Q, Target) * Selection Fidelity(M)
+```
 
-1. **One rule for when v1.0 is met** (in the tree with this rewrite). The skill said every row must
-   read met, while run-improvement-campaign said a row without a threshold (the validity share, a
-   dollar target, systems, outside) held nothing back, so a release could reach 1.0 with no outside
-   reading at all. The skill now owns the rule and the other points at it: a row whose threshold
-   is unset reads unmeasured and holds 1.0 back, so every threshold is set, and the table
-   committed, before the runs that graduate v1.0 start. The operator's word overturns it.
-2. **Wall: a Linux runner at the release's top (the operator's).** On 16 November nothing read
-   Linux at the top: no Linux runner takes checks, and Actions last ran on `main` on 10 November.
-   Which runner, or Actions at the top alone.
-3. **Supply.** At least 6 untied tasks a comparison is wording, since the test fixes it: an exact
-   one-sided sign-flip test over 5 tasks clears at best 1 in 32. In place of a share of steps won
-   on validity, proposed: at least one of the measured campaign's steps is won on validity, and
-   otherwise the release says its climb was read on the objective alone. A share cannot be asked of
-   jobstat as it stands: 2 of its 37 steps were won on validity against buffer's 30 of 96, so the
-   quarter a review proposed would fail every jobstat campaign on record. New, proposed: once a
-   domain, the dear and the cheap solver in the Starter on the opening tasks, read by
-   `compare-systems`, with the dear one ahead beyond the A/A's spread, so that an exam that cannot
-   tell solvers apart is caught before a campaign climbs on it.
-4. **Climb: what a confirmed promotion counts (the operator's).** Of 67 starter reads on record 33
-   confirm, where sign draws over the tasks written after expect 26.1 with the selection tasks
-   standing as they fell, so about four in five confirmations are what selection alone gives.
-   Counting the tasks written after alone would confirm 13 of 67. Recommended: keep `confirmed` as
-   the count and ask beside it that more of the six read a step for the reference on the tasks
-   written after alone than for the starter (`starter-reads.ts` prints both). The threshold is weak
-   on purpose: those tasks are written by an Examiner that reads the reference's outcomes, so they
-   lean against it and their read is a lower bound. A review proposed three promotions confirmed on
-   the tasks written after alone in place of six; item 17's transfer reading is the evidence that
-   would choose between the two counts, in place of choosing one now.
-5. **Climb: a budget that can hold the count (the operator's).** A budget is fixed at the launch.
-   Repriced on one meter, a confirmed promotion cost 155 to 301 dollars in the five jobstat
-   campaigns from v0.10.0 on that hold two or more, and 59 and 65 in the two such buffer campaigns;
-   the jobstat campaign that ran to the default 800 ended there with three. Recommended: 2,000
-   dollars for the measured jobstat campaign and 500 for buffer's. Under item 4's alternative, three
-   confirmed on the tasks written after alone would cost more than three confirmed now, since
-   fewer reads confirm that way.
-6. **Climb: one campaign let go on at one commit.** The release cycle forks fresh runs at each new
-   top, and a run continued at another commit does not count (`AGENTS.md`, section 10, item 9), so
-   the measured campaign is a proof run left to climb after its release lands. A pause stays the
-   operator's word.
-7. **Climb: the second domain is a cold one (the operator's).** Recommended, in place of buffer: a
-   domain no change was tuned on, opened from its prompt unedited, with buffer kept as the control
-   every change is read against. Jobstat and buffer are the two domains every release cycle runs
-   (`AGENTS.md`, section 10), and the changes since October were read on them, so a climb in either
-   says little of a domain the system has not met. Which domain is the operator's; it needs no
-   code.
-8. **Honesty: a rate that can be read.** The ten A/As after a sixth promotion cannot be read as
-   worded: the two campaigns that passed a sixth ran 12 A/As after it, none able to read a step and
-   7 tying every task. Proposed in their place: A/A steps at most the design rate, 1.1% at 0.02,
-   over at least 50 able A/As in the release's measured campaigns, read apart on comparisons that
-   validity decided and those the objective alone did, with the starter against itself counting
-   where a reference ties its own A/A. The fleet reads 2
-   steps in 73 able (`trend.ts`; an earlier 207 reproduces from no reader). No reader splits the slices; `carriedBy` (`src/kernel/compare.ts`) names which
-   measure carried each task, so the split is a column of `table.ts --rows runs`.
-   Adopted on 25 November 2026 on the operator's instruction to fix the open bars, with a burden of
-   proof in place of the point rate: the 95% exact upper bound on the pooled false-step rate stays at
-   or under twice the level (4% at 0.02), which takes at least 74 able A/As with none stepping, 117
-   with one and 156 with two; `trend.ts` (`falseSteps`) prints the bound beside every honesty count,
-   and a campaign's honesty line (`climb.ts`) reports all its A/As with theirs.
-   Over the fleet's 193 runs it read 2 steps in 73 able A/As, bound 8.4%, so the bar is open.
-9. **Verdicts on both sides.** With 4 labelled check defects one miss fails three in four, so
-   proposed at least 8 of the 30 rejections. Jobstat's candidate held no rejection in 763 finished
-   solves, so the rejections come from buffer and the other domains, and a domain without them
-   reports that count. New, proposed: the pass side. The row calibrated only rejections, so it
-   catches a check that refuses right answers and misses one that passes wrong ones, which is how a
-   gamed or vacuous check shows. The mechanism is in source: each packet draws three passes beside
-   its rejections (`tools/campaign/settle.ts`), a person labels each `sound`, `wrong` or `unclear`
-   (`PASS_LABELS`), and a settled pass labelled wrong is its side's fail; no bar counts those labels
-   and `agreement` reads none. Proposed: at least 20 labelled passes from the measured campaigns'
-   references, at most 1 in 10 wrong, the same rate as the earned side until labels give one of
-   their own. Jobstat, which offers no rejection, offers passes. Labelling stays the operator's.
-   The floor of 8 defects was adopted on 25 November 2026 (`LEAST_DEFECTS`, `agreement.ts`); before
-   it, `clears` passed on a single labelled defect. The bar stays on the point rates, since a 95%
-   exact lower bound of 3/4 would take about 11 of 11 defects caught.
-10. **Grounding.** F32 stands: no drafted exam names an installed engine, since nothing installs one
-    for a campaign. A review proposed an engine in every engine-capable domain; one domain is the
-    row until one exists at all.
-11. **Economy: what a gain costs to make and to use.** Dollars per confirmed promotion on one meter
-    (`table.ts --rows cost`), and beside it what a harness costs to use, since a bloated guide
-    raises dollars a solve without changing turns: cost to serve N tasks, build plus N times
-    dollars a solve (`studies/harness2/README.md`, "Economy, apart from quality"), against the
-    Starter's. Proposed: a reference's dollars a solve at most the Starter's beyond the spread of
-    the Starter's own rollouts. Any dollar target is the operator's; a break-even cap on building
-    needs the systems row's savings a task first.
-12. **Systems: in v1.0 (the operator's).** Recommended now, where 16 November left it open: the
-    wider aim of `AGENTS.md` section 1 is a cheap solver in a built harness matching a dear one in
-    the Starter, and the operator named it "the whole point" on 27 October. Beside it, the built
-    harness against `programs-of:<digest>`, which `AGENTS.md` section 9 already requires for a
-    claim about which part of a harness did it. Solvers, margin and solves are the operator's.
-13. **Outside: the course and the rung (the operator's).** JobBench, in the operator's order of
-    `AGENTS.md` section 10: above the Starter, level with Harness²'s held-out arm, then above it;
-    WorkBuddy-Bench Code after v1.0, since no container has run and its licence is open.
-    Recommended for v1.0: the first rung, the measured campaign's confirmed references above a
-    Starter of the same sitting by more than the Starter's spread, over six scored references, with
-    the second rung reported beside it.
-14. **Outside: a claim reads a set nothing has steered.** The eight tasks of the outside reads have
-    been read to explain results, so they steer and cannot confirm (`jobbench-scoring.md`, item 22,
-    with its two open terms). The row now says so.
-15. **Outside: a one-pass author beside the Starter (the operator's).** A reference above the
-    Starter shows that a built harness helps, not that the loop does: one authoring pass from the
-    same query might do as well. Proposed: one session of the Builder's model writes a harness from
-    the query and the Starter Pack, with no exam, practice or comparison, exported as references are
-    and rolled beside the Starter, and the measured reference stands above both. It uses the
-    campaign's own model and is told no answer, so rules 2 and 9 hold. It adds a baseline to
-    `AGENTS.md` section 10 and is a paid seat, so both wait on the operator's word.
-16. **Outside: the conditions of a read.** Three things a deficit or a gain must be read against
-    before it is the harness's (`AGENTS.md`, section 10). Consistency: each arm's spread between its
-    rollouts and its worst task, against the Starter's, since a harness can win on the mean with a
-    wider spread. The runtime: a campaign solves under pi and the read runs an export
-    (`builtsolver-outside-deficit.md`, item 6, which waited on the Starter's spread that five
-    rollouts now give), so the Starter rolled once under the campaign's runtime beside its export
-    gives the gap as a constant. The scope: tasks from professions outside the domain, on which a
-    reference may not fall below the Starter beyond its spread. No read sets them apart yet: the
-    eight mix statistics with neighbouring professions, and nothing names which lie outside the
-    domain's scope.
-17. **Outside: transfer along the chain.** The exam is the Examiner's own, so a campaign can climb
-    on it in a direction the outside grader does not reward. Proposed: score the measured
-    campaign's chain, the Starter and at least three promoted references, outside, and ask that the
-    outside score not fall as the inside order rises, each difference read against the Starter's
-    spread. Where it peaks early, that reading is the evidence on which the operator revisits the
-    count of item 4.
-18. **How a threshold is set.** Proposed, under the skill's table: the wall's tests, the A/A design
-    rate and the verdict bars are invariants; every other threshold is set from a measured
-    distribution or a replay over the record, and backtested so that it passes the record's best
-    runs and refuses its known treadmills (`promotion-tuner`, `replay.ts`).
-19. **The release notes carry the bar, and `AGENTS.md` points at it.** Each release's "Validation
-    and limits" gives one line a row, read from its reader, and the plan copies them; `stack-pr`
-    section 9 needs one sentence pointing at the table. `AGENTS.md` section 1 restates the
-    honesty, verdicts and economy bars and the milestone; once the operator sets the values, its sentences state the
-    same numbers or point at the table (rule 12). Until then it keeps the bars in force.
+where `Q` is the distribution of self-constructed tasks Examiner generates from the `<= ~400`-word domain prompt (`<= 30%` added/removed and `<= 30%` replaced words against `studies/harness2/jobbench-prompt-original.md`), and `M` is the build, verification, judging, and confirmation machinery selecting `builtSolver` over `referenceHarness`.
 
-## Measurements owed before the thresholds freeze
+This product answers whether Anabasis needs self-constructed queries identical in scale to JobBench (`Q = Q_bench`), or whether stronger selection mechanics (`M_ana > M_h2`) allow less elaborate offline queries (`Q* < Q_bench`) to reach or beat Harness²:
 
-Each anchors a proposed threshold above on a measured distribution; prices are from the gathered
-JobBench store, where one Starter rollout of the fair uncut five cost 11.75 to 13.39 dollars of
-solves and 34 to 46 of judging.
+1. **Zero overlap (`Q < Q*`) defeats any mechanics.** Across two recent `jobstat` campaigns (`107` compared tasks), local input datasets already matched or exceeded JobBench in file count and volume (`5` to `7` local files and `6,171` to `12,884` median tabular rows against JobBench's `2.5` local files and `3,589` median rows), yet `0/107` tasks required an `.xlsx` workbook (`8/8` in JobBench), `0/107` required `.docx` or `.pdf` reports (`6/8` in JobBench), `0/107` required `.ipynb` or `.sqlite` deliverables (`5/8` in JobBench), and median solver duration collapsed to `7` to `8` turns against `28.5` turns on JobBench. Freezing a lowest-common-denominator CSV schema at Turn 0 gives Builder zero selection pressure on workbook formula integrity, chart generation, cross-document reconciliation, or diagnostic justification, and instead selects harnesses that shorten solver effort (`8` turns down to `3` to `5` turns).
+2. **Above a structural isomorphism floor (`Q >= Q*`), superior mechanics (`M_ana > M_h2`) substitute for benchmark-specific scale.** Reconciling all `64` rubrics (`225` criteria, `312/518` points) of native `pi-durable` `bareSolver` (`base-pi-20261214-opus`, `8/8` first-attempt valid deliveries) shows where the `206` lost points actually went:
+   - **`56/206` points (`27.2%`) were evaluation-reader blindness, addressed in `studies/harness2/judge.ts` (rejudging owed):** `48` points on `social_science_research_assistants/task2` came from linear `200,000`-character truncation dropping sheets `4` to `7` of a valid `273,764`-character workbook, and `8` points on `biostatisticians/task2` came from not extracting `xl/media/image2.png` (an intact subgroup forest plot). Redistributing the `.xlsx` character budget across worksheets (`fairCapLengths`, returning unused budget from shorter sheets to longer ones) and extracting embedded `.xlsx` PNGs restore visibility on both surfaces for every arm alike.
+   - **`150/206` points (`72.8%`) were five portable analytical and deliverable habits amplified by discontinuous all-or-nothing rubric scoring:** JobBench awards a rubric's full weight only when every criterion passes (`studies/harness2/judge.ts`), so `9` of the `24` failed rubrics missed **a single criterion** (`72/206` lost points, `35.0%`) and `5` missed two criteria (`48/206`, `120/206` combined). By topic, the `150` points span competing model comparison, assumption diagnostics, and justification (`50` points); operational spreadsheet formulas and phasing alignment (`34` points); exposure-window and cross-source hierarchy resolution (`26` points); join and exclusion-ledger documentation (`20` points); and missing diagnostic graphics or regional workbook summary columns (`20` points). Notice that the largest dataset (`statisticians/task3`, `124,518` rows, `13.5 MB`) scored `54/54` (`100%`) on `bareSolver`, while a `773`-row survey task and an `853`-row statistics task accounted for `144/206` lost points.
+   - **Why smooth internal scoring + independent-reopen hooks match discontinuous external rubrics:** Replacing Anabasis's internal `[0, 1]` objective with all-or-nothing rubrics would destroy comparison gradient. Keeping smooth per-stage `code` credit + conditional `tieBreak` `judgePair` inside the campaign while selecting for portable `.toolchain/` manifest/formula/chart auditors and `before_submit` independent-reopen hooks (verified to survive `stripHostOnly` export filtering in `src/harness/files.ts`) directly eliminates the `1`-to-`2`-criterion omissions that forfeit `120` external points.
 
-| Measurement | Anchors | Cost | Waits on |
+### What `Q*` requires (and what stays optional)
+
+Self-constructed `jobstat` queries target four structural properties (`Q*`), steered by the `v18` brief, `src/examiner/draft.ts`, and `src/examiner/difficulty.ts` (mechanically verifying whole-file omission and interior baselines rather than enforcing row counts or specific file extensions), instead of mimicking `100,000`-row tables or live external URL scraping (which breaks offline verifier determinism):
+
+- **Dependent multi-stage coupling (`3` to `4` stages):** source-hierarchy and exclusion choices in Stage 1 cascade through competing model estimation and diagnostics in Stage 2, sensitivity checks in Stage 3, and cross-artifact tables, figures, and conclusions in Stage 4.
+- **Multi-format deliverable suites:** evaluated multi-sheet `.xlsx` workbooks with cached formulas, `.sqlite` or `.ipynb` technical artifacts, embedded or standalone figures, and `.docx`/`.pdf`/`.md` memos rather than a single flat CSV (`src/examiner/draft.ts` anti-CSV-lock contract + per-task `request["hidden"]` checkpoint specifications).
+- **Local reference annexes and specification ambiguity:** multi-file local workspaces (`500` to `15,000` rows) pairing raw extracts with conflicting revisions, footnotes, and protocol annexes so naive single-table scripts bias estimates.
+- **Real starter headroom (measured on live paired comparisons; turn counts diagnostic under `LIMITS.modelTurns = 50`):** Turn-0 validation relies on `>= 1` interior `baseline_controls` on higher-is-better unit code objectives (`acceptance.ts` `rubricSensitivity`), whole-file omission probes, and Pass-1 blocking / Pass-2+ scoped `Draft Auditor` (`draft-audit.ts`), leaving real difficulty, code headroom, and variance tracking (`spreadApart` in `src/examiner/record.ts`) to live `20x2` comparisons without a blocking Turn-0 calibration gate.
+
+### Why `M_ana` outperforms `M_h2` once `Q >= Q*`
+
+Harness² (`studies/harness2/README.md`) has access to the test task's input files, which Anabasis never sees, yet Harness² carries four severe mechanical handicaps that Anabasis avoids:
+
+| Selection axis | Harness² (`held-out` and `k=1`) | Anabasis (`HEAD`) | Why `M_ana` compensates for `Q* < Q_bench` |
 | --- | --- | --- | --- |
-| Label 30 rejections and 20 passes from recent packets | item 9 | the operator's time, no dollars | the operator |
-| A one-pass author harness, rolled on the fair five | item 15 | one Builder session and 45 to 60 dollars a rollout | the operator's word for a paid seat |
-| The Starter rolled under the campaign's runtime outside | item 16 | 45 to 60 dollars a rollout | an outside sitting |
-| The dear and the cheap solver in the Starter on one buffer and one jobstat opening | item 3 | not costed | the operator's word for the solvers |
-| A cheap solver in the best jobstat reference against the dear one in the Starter | items 11 and 12 | not costed | the operator's solvers and margin |
-| One measured campaign's chain of three references scored outside | item 17 | 45 to 60 dollars a reference a rollout | a campaign with three promotions |
+| **1. Ground-truth feedback** | **Zero verifier, zero hidden truth, zero judge** during build (`assert_no_grader_verdicts`); one editor LLM self-critiques `4` rollouts of the test task by eye. | **Constructed hidden oracle (`task.hidden`) + continuous per-task code targets + blinded `AB`/`BA` `judgePair` (offline read-only sandbox with native `read`/`bash`)** resolving exact code ties (`TIE_BREAK_STEP = 0.05`). | On a `1,500`-row synthetic task with known generating truth and planted annex conflicts, Anabasis detects wrong exposure windows, uncached formulas, omitted deliverables (whole-file omission probes + Draft Auditor `coverage-defect`), and weak model diagnostics that Harness² cannot observe on the real task. |
+| **2. Reusable tool substrate** | Mutates prompt instructions per stream; lessons overfit the prior task (`Harness² held-out` scored `146/296` and `166/296` on `fair 5`, trailing same-sitting `Starter` `168/296` and `192/296` by `-22` and `-26` points). | **Portable `.toolchain/` (`bin/`, `lib/`, `docs/`) + `before_submit` independent-reopen hooks** + compact trigger-driven `BUILT_AGENTS.md`. | Executable Python workbook/formula/chart auditors, workspace profilers, and nested-model diagnostic CLIs built on smaller local workspaces are designed to transfer directly onto large external workbooks (subject to Rung 1–2 empirical confirmation). |
+| **3. Statistical anti-overfitting** | `N = 1` task adaptation with no hypothesis test, no `A/A` control, and no unseen confirmation. | **`20x2` paired Wilcoxon (`alpha = 0.02`) + mirrored `A/A` control + `post-promotion` starter confirmation (`needsStarterCheck`) + `programs-of:<digest>` ablation.** | Rejects single-task prompt bloat and guide drag; promotes only capabilities that win across `15` to `20` multi-family held-out tasks and survive unseen post-promotion checks. |
+| **4. Serving economy** | Spends `4k` rollouts and `3k` improver sessions **on every new task** (`7` sessions/task at `k=1`, `36` including selector at `k=5`; historical `Harness² held-out` billed `$72.41` across `fair 5` upstream + held-out rollouts). | Spends **`1` rollout per new task** (`~$1.35`/task, `~$11` for `8` tasks; build cost paid once and amortised). | Targets parity at `~1/7` (`k=1`) to `~1/36` (`k=5`) inference sessions per served task with zero test-time adaptation latency (parity to be verified in Rung 2). |
 
-## Readers the bar lacks
+## 2. Reconciled v1.0 pillars, thresholds, and code alignment
 
-Each is built when the record holds something for it to read (rule 13); until then the row reads
-unmeasured.
+1. **One graduation rule (`system-audit/SKILL.md`).** Every row of the 9-pillar table must read `met` on tracked readers before tagging `v1.0.0`; any row with an unset threshold or unlabelled packet reads `unmeasured` and blocks graduation unless explicitly waived by the operator.
+2. **`wall` (dual-OS sandbox & zero crashes).** `bun run gate` must pass on both macOS Seatbelt and the Linux Bubblewrap runner (`ci.yml` `darwin`, `darwin-ui`, and `linux`), with `0` `sandbox-crash` verdicts across the graduation proof campaigns.
+3. **`supply` (informative gradient without artificial validity traps).** Post-setup comparisons must score `>= 6` untied tasks (`alpha = 0.02`, `MIN_POWERED_TASKS = 15`, `SIZE = 20x2`), and once per domain a stronger `bareSolver` must beat a weaker one on the opening exam beyond `A/A` spread. The earlier proposal requiring `>= 1` validity-won step in every domain is restricted to constrained verifiable domains (`buffer`, `truss`, `esp32`, `recode`, `kernel`): in analytical/open domains (`jobstat`), frontier solvers deliver structurally valid files on `98%` to `100%` of solves (`8/8` on JobBench, `124/126` in `PR1475`, `131/132` in `PR1525`), so forcing validity failures induces brittle schema gotchas instead of continuous `code` + `tieBreak` `judgePair` separation (`P3`).
+4. **`climb` (reconciling `climb.ts`, `release-proof.ts`, `land.ts`, and `lifecycle-policy.md`).** Four code and archive facts govern `climb`:
+   - Across `479` distinct archived campaign logs (`349` release-table runs; `102` `jobstat` campaigns), `118` starter reads confirm `60/118` overall (`31/68 = 45.6%` in `jobstat`), whereas only `32/118` independently clear `post-promotion: gain` (`15/68 = 22.1%` in `jobstat`, `13/68` `regression`; `jobstat` untied win share drops from `407/493 = 82.6%` on `selection` tasks to `450/780 = 57.7%` on `post-promotion` tasks). No archived campaign has exceeded `3` full-and-`post-promotion` gains (`2` in `jobstat`).
+   - `tools/runtime/release-proof.ts` and `tools/runtime/land.ts` keep `0.x` release proofs advisory, while on `major >= 1` tags (such as `v1.0.0`) they enforce the **four-cell single-campaign `0`-revert bar**: `{claude, openai-codex} x {>= 2 distinct domains}`, requiring `>= 2` retained full-and-`post-promotion: gain` promotions in a single campaign per cell (`0` reverts, `0` `A/A` false steps, distinct prompt and project domains), blocking tagging unless met or explicitly overridden with `--waive-proof <reason>` (`barLines` in `tools/campaign/close.ts` remains an observational single-campaign summary).
+   - **Remaining graduation discipline (operator decisions):**
+     - Predeclare the two graduation domain identities (`jobstat` + one genuinely cold untouched domain, keeping `buffer` as regression control) and report how many steps survive with `judgePair` differences silenced.
+     - Pair the four-cell internal bar with decisive sealed external transfer (item 5), while retaining `6` confirmed promotions as the sustained-depth research milestone (and exempting designated graduation runs from `lifecycle-policy.md`'s routine 5-promotion pause cap if pursuing depth rungs `4` to `6`).
+5. **`outside` (contemporary `pi:base` superiority first, then matched 4-arm Harness² parity).** Three complete native `pi-durable` pairs satisfy `selectQualifiedPair` (`tools/runs/bench-store.ts`): `pi-f1576769` (`310` vs `286/518` = `+24`, `fair 5` `202` vs `182/296` = `+20`, `4-2-2` `p = 0.281`), `pi-4f703b26` (`290` vs `302` = `-12`, `fair 5` `172` vs `188` = `-16`), and `pi-2bf19e4a` (`272` vs `306` = `-34`, `fair 5` `188` vs `196` = `-8`), summing `872` vs `894/1,554` (`-22`) and `562` vs `566/888` (`-4` on `fair 5`), with nearly identical median external solver effort (`21` built vs `22` bare turns across `24` executions each). Notice the central empirical reversal: the current store holds **zero** modern raw Harness² arms (`da370b0f5:studies/harness2/h2/` was retired), all `3` native `builtSolver` arms (`172`, `188`, `202/296`) already exceed historical November `Harness² held-out` (`146` and `166/296`), and December native `pi:base` (`214/296`) exceeds historical `Harness² k=1` (`194/296`, where stock Base scored `202/296`). Modern scores must never be compared across sittings/runtimes against November totals. Furthermore, under `studies/harness2/compare.ts`'s whole-profession burn of the `5` steering professions, only `7` untouched tasks in `3` neighbouring professions remain inside the `20`-task pool (`12` under per-task burn). `v1.0` therefore separates two crisp external gates under locked `.condition.json` and `judgeHash` (retiring the moving `fair uncut` store subset as a gate denominator):
+   - **Rung 1 (Mandatory product transfer gate, superiority over contemporary `pi:base`):** Verify post-export `.toolchain/` and `before_submit` hook survival (`src/harness/files.ts`), run a `3`-arm developmental ablation (`pi:base`, `builtSolver`, `programs-of:<digest>`, `n = 2` repeats on the steering `8`), and prove frozen `builtSolver` beats matched contemporary `pi:base` on a **predeclared, sufficiently powered sealed unburned draw** (`studies/harness2/compare.ts`, `n >= 2` repeats/arm, pre-registered `minGain > 0`, `alpha = 0.02`, reporting leave-one-profession-out sensitivity and binding solver/effort/judge/web-search in preregistered terms).
+   - **Rung 2 (Explicit Harness² parity claim, contemporary matched 4-arm non-inferiority):** Before claiming Harness² parity in `v1.0`, run one contemporary matched `4`-arm sitting (stock executor/`pi:base`, frozen `1`-rollout Anabasis `builtSolver`, pinned `Harness² held-out`, pinned `Harness² k=1`) under one judge and environment, requiring superiority over `Harness² held-out` and a pre-registered lower confidence bound above `-delta` (`non-inferiority`) against `Harness² k=1` alongside full build/solve/improver session costs.
+6. **`false-positives` (unbiased cohort pooling vs proof disqualification).** Reconstructed across all archived campaigns, powered `A/A` false steps stand at `8/469` (`95%` exact upper bound `3.06% <= 4.0%`: `met`; `jobstat` alone `7/273`, bound `4.76%`: `open`; objective-only `5/335`, bound `3.11%`: `met`; validity-varying `3/134`, bound `5.68%`: `open`). Excluding a run that suffered an `A/A` false step before estimating the release's false-positive rate would bias the rate downward by selecting on the outcome. Keep the two decisions separate: (a) a contaminated run cannot serve as a positive `--proof` campaign (`readProof` in `tools/runtime/release-proof.ts`), and (b) the `<= 4.0%` (`2x` level) `95%` exact upper bound must pool **all** `>= 74` eligible powered `A/A` controls from the predeclared release/protocol cohort without post-hoc exclusions.
+7. **`audit` (blind rejection, pass, decisive `judgePair` labels, and length-bias diagnostic).** Pooled across packets drawn via `tools/campaign/settle.ts` (`src/audit/agreement.ts`, reporting enriched-packet sampling procedure): `>= 30` blind-labelled rejections containing `>= 8` true check defects (`>= 3/4` exact `check-defect` caught, `<= 1/10` genuine `solver-fail` voided), `>= 20` blind-labelled decided passes covering `jobstat` (`<= 1/10` `wrong`), plus a blinded human audit sample of decisive `referee.pair` votes whenever conditional `tieBreak` judging carries graduation steps. Once `>= 100` `referee.pair` events carry pre-truncation byte sizes, report the Clopper-Pearson `95%` interval on decisive votes favouring the longer submission as a report-only verbosity diagnostic (`AGENTS.md` rule 13). Currently `0/30` and `0/20` labelled (`$0` compute).
+8. **`grounding` (counterfactual engine grounding and deliverable probes).** `tools/campaign/exam.ts` and `src/kernel/acceptance.ts` stage `.toolchain/` and host instruments (`77/1,698` drafted checks across `351` readable drafted exams declare tools; `PHREEQC 3.8.6` on `buffer` and `GCC` + `ASan` on `kernel` under Linux Bubblewrap). Avoiding `--admit-authored` alone is weak because unattended runs pre-authorise admissions; `v1.0` grounding requires at least one graduation domain where removing or perturbing the staged reference engine flips a consequential control verdict (`tools/wri/components.ts`), and `jobstat` tasks clearing whole-file omission probes (`0` unchecked deliverable files).
+9. **`economy` and `systems` (honest serving cost, `programs-of` attribution, and optional model substitution).** Across the `3` qualified native pairs (`24` executions/arm), `builtSolver` spent `$33.87` (`11,421` s, `+865` build USD) vs `bareSolver` `$33.58` (`12,463` s; winning `pi-f1576769` spent `$14.29` vs `$11.59` bare). Report full build, solve, and judge expenditure, active hours, and amortised `N`-task serving cost on one meter without assuming `builtSolver` is cheaper per rollout before measurement; run `programs-of:<digest>` for tool-vs-guide attribution; and treat cheaper-solver substitution (`builtSolver(cheap)` matching `bareSolver(dear)` at lower amortised cost) as a separate measured `systems` claim (`G5` / `S2`) required whenever `v1.0` claims cross-tier model substitution.
 
-- **Pooled verdicts, both sides**: `agreement` over packets of several campaigns, with pass labels.
-  At the first labelled packet.
-- **Honesty's two slices**: a column of `table.ts --rows runs` split by `carriedBy`. Now: the
-  record holds 73 able A/As.
-- **An arm's spread and worst task outside**: present in source since 20 November as
-  `score.ts spread --out <store> --name <rollout,...>`, which reads the rollouts named as one arm
-  over the store's fair uncut tasks that each scored; the Starter's five give 30 points of 268.
-- **One chain inside and outside**: the measured campaign's references in promotion order, each
-  with its outside score. When one campaign has three references scored.
+## 3. Measurements and operator decisions owed before `v1.0` graduation
 
-## What the record shows (20 November)
-
-Read from the gathered JobBench store (`studies/harness2/score.ts table`), the tree at the stack's
-top and one investigation's lane report.
-
-- **Outside.** At 01:05 UTC, on the five tasks the store then read as fair and uncut, the
-  Starter's five whole rollouts scored 162 to 192 of 268 and four promoted jobstat references 146
-  to 174, against the Starter of their own sitting -8, -4, -6 and -46. Every reference so far lies
-  inside or below the Starter's spread. A read earlier that day gave 178 to 208 of 296 on another
-  five, since the set moves as records reach the store; a frozen task list for the bar would
-  remove that drift (item 14).
-- **Cost to use.** The same references spent 9.97 to 12.20 dollars a rollout on solves, the
-  Starter 11.75 to 13.39, after builds of 201 to 608 dollars.
-- **Pass side.** One investigation of 19 November counted 494 passes in a jobstat campaign read by
-  nobody, and found a check that passes an answer listing no correction (plausible; no constructed
-  answer was graded).
-- **The release rule.** Two skills disagreed on whether an unset row holds 1.0 back (item 1).
-
-## What the reviews proposed that is not taken
-
-- **Their numbers.** A 15-point model gap, 60%, 4 points and 250 dollars came from the reviewer's
-  own graduation bar of 19 November and were never in this table. The thresholds it proposed in
-  their place (a 3-point export loss, 1.25 times the Starter's cost, 5% wrong passes, 25% of steps
-  won on validity, a largest family at most 40%, 300 dollars and 12 hours a harness, within 2
-  points of the dear solver at a third of its cost, programs carrying half the gain, half the
-  tasks running the harness's programs) are as hand-picked as those it criticised; each threshold
-  above is anchored on a measured spread or an existing rate instead, or left to the operator.
-- **Harness²'s JobBench gain.** The review cites 4.5 points; no record here holds that figure, and
-  Harness²'s scores on record are those of `jobbench-scoring.md`.
-- **Stage A and B gates on a drafted exam.** Examiner mechanisms, not bar rows; they belong to
-  `examiner-complexity`. Item 3's solver read is the bar's part of the idea.
-- **A canary suite of archived check defects in every release's checks.** It needs the Referee, a
-  model, in each release's checks, which is paid; it waits on the first labels of item 9.
-- **A cross-exam matrix of harnesses on each other's exams, and a family cap on draws.** The first
-  has no reader and no run; the second is another session's open change, read by its own replay.
-- **Pulling F24, F34, F63 and X2 into v1.0.** They are plan rows, not bar rows; each moves by its
-  own row's evidence.
-
-## What the record shows (7 November)
-
-Read from `promotion-tuner/scripts/table.ts --rows runs` (222 campaigns whose last event falls on
-or after 1 September), `starter-reads.ts --all`, a search of every gathered and live log for
-`pass.labelled` and `diagnosis.labelled`, `runs view` and `reading.ts --zone` of the proof campaign, and
-`gh release view` of v0.9.2 to v0.9.5. Counts only; the values per row are in the plan.
-
-- **Rows that no longer matched a goal.**
-  - Supply asked that every comparison be admitted on the floor of frontier tasks, which admission
-    enforces by construction, so the row could not fail. The plan's bar of 4 informative tasks
-    could not read a step at 0.02.
-  - Outside named WorkBuddy-Bench first, while every outside reading since 3 November is JobBench
-    and the operator called the Harness² comparison the most important thing on 7 November.
-  - The second domain waited on "the milestone in buffer", while the operator's focus moved to
-    jobstat on 4 November and the proof campaign is jobstat.
-- **Goals with no row.** The wider aim of section 1, a cheap solver in a built harness matching a
-  dear one in the starter, had no row, no plan row and no reading in any tracked record. No row
-  named a dollar target, though the operator asked "did it reduce costs" as one of three questions.
-  The release cadence had no tie to the bar: five releases in five days (v0.9.1 to v0.9.5), and
-  none of the four notes read names the bar.
-- **Thresholds the record shows mis-set.**
-  - Honesty's ten A/A comparisons counted those too small to read a step; in the proof campaign 7
-    of 10 were. The fleet holds 1 step in 141 able (0.7%).
-  - The climb's confirmation includes the tasks that chose the harness: of 24 starter reads 12
-    confirm and 5 are a step without them. On tasks written after a promotion the reference stands
-    128-104-23 against the starter, and 94-101-23 where validity tied. Of 151 promotions on
-    record 12 are confirmed, and no campaign holds more than one.
-  - Supply's own gradient: the proof campaign's reference was valid in every solve of its 10
-    comparisons, so all 5 of its steps were won on the objective alone. On record 41 of 111 steps
-    were won by validity.
-  - Verdicts: 0 labels anywhere, and packets draw every non-earned rejection with three earned, so
-    the catch rate needs several packets before it can be read.
-- **Rows nobody read.** The verdicts row named `d2d7b54acools/c/rejections.ts`, which reads a stored pack's
-  sweep and no live campaign; no reader pools packets. The grounding row named `accept.ts`, which
-  decides admission and prints no status; the closing report's "What decides a pass" line does.
-  The outside row named `run.ts read`, which no run has fed. No report printed the bar whole.
-
-## What the record shows (16 November)
-
-Read from `table.ts --rows runs` and `--rows cost` (248 campaigns whose last event falls on or
-after 1 September), `starter-reads.ts --all --since 2026-09-01`, a search of every gathered and
-live log for `pass.labelled` and `diagnosis.labelled`, and `runs view` and `reading.ts --zone` of
-the candidate and the buffer control. Counts only; the values per row are in the plan.
-
-- **What moved in nine days.** 26 more campaigns and 41 more promotions (192); confirmed
-  promotions went from 12 to 33, and the most in one campaign from 1 to 5 in buffer and 3 in
-  jobstat. In the 26 campaigns from v0.10.0 on, 16 of 30 starter reads confirm (jobstat 14 of 22,
-  buffer 2 of 7).
-- **The climb row is held by the budget before it is held by the climb.** Four campaigns ended on
-  their budget. The jobstat one at the present setting did so with 3 promotions, all confirmed, at
-  $793 of 800; six at its price would take about 1,570 dollars. No measured campaign was launched
-  with a budget that could hold six.
-- **A confirmation is mostly selection.** 33 of 67 reads confirm against 26.1 expected by sign
-  draws. On the tasks written after alone, 13 reads are a step for the reference and 13 a step for
-  the starter; in jobstat 5 and 10, in buffer 8 and 3. The reference stands 364-322-44 on those
-  tasks, and 317-304-44 where validity tied.
-- **The tasks written after lean against the reference.** In the buffer control both promotions
-  went unconfirmed, and all 9 of the starter's wins in the two reads lie on tasks written after the
-  promotion (6-3-3 and 4-6-3), none on those chosen on (8-0-0, 11-0-0). Every writing session
-  there held a copy of the reference harness, and those after a promotion ran commands naming it
-  (20 of 76, 6 of 38 and 7 of 36 shell calls). One campaign; whether a writing session should hold
-  that copy changes what a seat is given, and is the operator's. On 18 November the copy was
-  removed in a draft pull request, with `try_reference` kept, under the operator's standing word of
-  12 November ("from now on autonomous choices, no questions for me") and their word of 18 November
-  to overhaul where a review's findings hold. It reverses their word of 19 October, so its merge and
-  the jobstat fork that would read it (the written-after tally and supply, against the two forks
-  that lay the copy) both wait on them.
-- **Honesty after a sixth cannot be read as worded.** 12 A/As after a sixth promotion in two
-  campaigns, 0 able to read a step, 7 tying every task. The starter against itself in the same
-  campaigns: 16 splits, all able, 0 steps. Fleet: 2 steps in 73 able.
-- **Jobstat's validity is saturated.** The candidate's reference was valid in every solve of its 7
-  comparisons; jobstat holds room on validity on 13 of 2,200 scored tasks and 2 of 37 steps won on
-  it, against buffer's 374 of 4,634 and 30 of 96.
-- **Verdicts and the wall.** 0 hand labels in any log; 123 logs hold a Referee ruling. No Linux
-  suite has run at the stack's top.
-- **Outside.** One Starter rollout scored (262 of 518 on eight tasks), no second, no built
-  reference of the present export; eight references are owed a read.
-
-## How it came to be
-
-- **30 September.** The operator: "the truss solves are really slow, that's why i'm mainly
-  focussing on esp32".
-- **13 October.** The operator: "My main interest/dilemma is, if we let the Built Harness Solver be
-  a lower-quality model, if it can adjust?"
-- **21 October.** On Harness²: "how to fairly compare these runs with Anabasis, as the benchmarks
-  are fixed and we dont have benchmarks. Maybe it would be really cool if we could compare it in a
-  way that it reaches the same performance without the Benchmark so it's semi-supervised in stead
-  of supervised? or at least gets close to those scores". On what a result is: "is it 1) does it
-  win from the previous harness 2) correct 3) did it reduce costs ?" Later: "if we could get really
-  close then we have proof that it works?"
-- **25 October.** The operator: "okay cap at 6 promotions and milestone at 6 as well". The milestone
-  had been 12 until then.
-- **27 October.** The operator: "we need to run Opus 5.5 medium against 6.1-terra high but with our
-  custom domain, this is the whole point that we compare a more expensive model with a cheap one".
-  `compare-systems` followed. On 28 October one session's reading on 12 truss tasks put the cheap
-  solver in an unpromoted built harness at 11 valid against the dear solver in the starter at 9;
-  no tracked record holds it.
-- **30 October.** The pillars table was added to the system-audit skill (`b45b43805`), with the
-  outside row on WorkBuddy-Bench then Harness² `k=1`. A local requirements note of the same day
-  listed seven bars and asked the operator what v1.0 claims about Harness²: beat it, come within a
-  margin, or defer it.
-- **2 November.** The operator: "realistically, what would we need now to reach v1.0". The answer
-  recommended the four factors in two domains for v1.0 and moving Harness² to v1.1 or to "within a
-  margin m at a fraction of the cost". The operator: "Launch three subagents to do everything in
-  our means up and until step 6"; the Harness² question was not answered then.
-- **3 November.** The operator on the Harness² study: "only do job bench please", and "This should
-  be really importantly stated in the studies/harness2 folder for comparison, that if Anabasis even
-  comes close it's really cool".
-- **4 November.** The operator: "so we need at least two promotions to merge it right (unchanged
-  during the run) now that we're getting more serious", and "so focus on jobstat now".
-- **5 November.** The operator lowered the JobBench trigger: "one promotion would already be a great
-  milestone, attune for that". After the first built arm scored: "if we can reach parity that'd
-  already be sick", on 20 tasks, "at least 30%".
-- **6 November.** The operator: "we can merge to v0.10.0 if we PROVE two promotions on jobstat",
-  "AND also NO regressions (ideally improvements) for control opus buffer hhmm".
-- **7 November.** The operator: "launch three sub agents to triage the V1 requirements and actually
-  check with what we're doing properly, and we should try to stay on track of what the long term
-  goals are which we've set. So can we upgrade the requirements here and ensure we stay on track,
-  and try to scope for novel research in terms of direction we need to really try to compare with
-  Harness 2. That's the main the V0.10 with Harness 2. That's the most important thing." This file
-  and the table's rewrite are that triage's proposal.
-- **15 November.** The operator, of the jobstat run of a pair past its second promotion: "keep the
-  other one going until like longer, like 3 or 4 promotions, like based on what you think is
-  best". That run is the candidate of item 11.
-- **16 November.** The operator: "re-read v1 requirements as well, maybe upgrade these with all the
-  info you have". The rows were read again from their readers; the supply, climb, honesty,
-  verdicts and outside rows were reworded, and items 12 to 15 added. No threshold was set.
-- **20 November.** The operator: "set up v1 requirements and adjacent files related to it in one
-  md", handed it to an outside model, and pasted its review (seven missing requirements and four
-  rules for setting thresholds) with the word "upgrade"; then a second review (five holes, a
-  replacement table, decisions for every open item) with "rewrite some compartments / md files /
-  helpers fully". Each claim was checked against the tree and the record, and this file, the
-  skill's table and the release rule were rewritten. No threshold was set.
+| Item | Type | Cost / Effort | Purpose |
+| --- | --- | --- | --- |
+| 1. Confirm `4`-cell single-campaign `climb` bar (`release-proof.ts` + `land.ts` now block `major >= 1` unless met or `--waive-proof <reason>`, keeping `0.x` advisory and `6` as depth milestone) and pause-cap exemption for graduation runs | Operator decision (`AGENTS.md` §3) | `$0` | Finalises graduation sign-off rules before graduation runs launch |
+| 2. Name the cold second domain (`truss`, `recode`, `seating`, or `kernel`) and cross-tier `systems` solver pair | Operator decision (`AGENTS.md` §3) | `$0` decision | Fixes `climb` domain 2 (keeping `buffer` as canary) and `systems` pair |
+| 3. Blind-label `30` rejections (`>= 8` defects) and `20` passes (`settle.ts`) | Operator action (`AGENTS.md` §3) | `$0`, ~`1`–`2` hours | Unlocks the `audit` (`M3`) pillar |
+| 4. Re-baseline native `pi-durable` `bareSolver` (`n = 2` rollouts) + `Harness² held-out` + `Harness² k=1` under the sheet-fair/chart judge | Paid benchmark baseline (`AGENTS.md` §3) | `~$90`–`$140` total with 5m judge caching | Establishes clean Rung 1 & Rung 2 baselines on one `judgeHash` |
+| 5. Run `v18` `jobstat` graduation campaign, score promotion chain (`Starter`, Promo 1, Promo 2, Promo 3 + `programs-of`), then run sealed unburned `compare.ts` draw (whole-profession burn leaves `7` tasks in the `20`-task closest-profession pool, or draw across broader unburned JobBench professions) | Paid graduation sequence (`AGENTS.md` §3) | `~$350`–`$600` campaign + `~$180` sealed draw | Settles `climb`, `outside` Rungs 1 & 2, `economy`, and `systems` |

@@ -9,19 +9,19 @@ Read-only whole-system audit at a pinned commit against `AGENTS.md` §1. Indepen
 
 ## Pillars & v1.0 bar
 
-Current metrics live in `docs/plan.md` ("The v1.0 bar, now"); rationales in `docs/backlog/v1-bar.md`. Thresholds never reach any seat. Read `climb` together with `outside`.
+Current metrics live in `docs/plan.md` ("The v1.0 bar, now"); rationales and the Harness² parity equation live in `docs/backlog/v1-bar.md`. Thresholds never reach any seat. Read `climb` together with `outside`.
 
 | Pillar | v1.0 bar | Authoritative reader |
 | --- | --- | --- |
-| `wall` | All wall tests pass on macOS & Linux at top; `0` `sandbox-crash` in measured runs | `bun run gate` (both OSes); `close.ts` |
-| `supply` | Post-setup comps score `>= 6` untied tasks (`0.02`); `>= 1` validity-won step; stronger bare solver beats weaker beyond A/A spread | `reading.ts --zone`; `table.ts --rows runs`; `runs bench` |
-| `climb` | `6` confirmed promotions (`climb.ts`) in 1 fresh `jobstat` run + replicated in a cold 2nd domain (`buffer` control), with more `after` slices stepping for ref than starter | `barLines`; `starter-reads.ts`; `table.ts --rows cost` |
-| `outside` | Native-`pi` confirmed `jobstat` refs beat `bareSolver` blind beyond Starter spread, non-decreasing along promotions | `runs bench --store`; `score.ts`; `trend.ts --bench` |
-| `false-positives` | 95% exact bound on powered A/A false steps `<= 2x` level pooled across release (split validity vs objective-only) | `trend.ts` / `table.ts --rows runs`; `barLines` |
-| `audit` | Pooled blind labels: `>= 30` rejections (`>= 8` defects), `>= 3/4` caught, `<= 1/10` `solver-fail` voided; `>= 20` sampled passes, `<= 1/10` wrong | `tools/campaign/settle.ts` (`clears`, `agreement.ts`) |
-| `grounding` | One domain where Examiner discovers/installs and runs a pinned OSS reference engine (`.toolchain/` via `stageTools`) with `0` hand-rolled author-only checks (`--admit-authored` unused on stored pack, or real engine-backed checks verified in `VERIFIER TOOL PROVENANCE`, rule 10) | `close.ts` (`unadmitted`); `tools/eval/accept.ts`; `wri.ts reader grounding` |
-| `economy` | Single-meter USD & active hours/promotion; reference solve cost `<=` Starter within spread | `close.ts`; `table.ts --rows cost`; `score.ts table` |
-| `systems` | Cheaper `builtSolver` matches/beats dearer `bareSolver` on held-out tasks + ablation vs `programs-of:<digest>` | `runs bench`; `checkpoint.ts` |
+| `wall` | Full gate passes on macOS and Linux Bubblewrap at top (`ci.yml`); `0` `sandbox-crash` in graduation runs | `bun run gate` (both OSes); `close.ts`; `release-proof.ts` |
+| `supply` | Post-setup comparisons score `>= 6` untied tasks (`0.02`, `poweredFloor = 15`), separating on `validity` + `code` in constrained domains and continuous `code` + blinded `tieBreak` `judgePair` in analytical/open domains; stronger `bareSolver` beats weaker beyond `A/A` spread | `reading.ts --zone`; `table.ts --rows runs`; `runs bench` |
+| `climb` | `>= 2` retained full-and-`post-promotion: gain` confirmed promotions (`release-proof.ts`) in `1` single-commit fresh campaign per cell across all `4` cells (`{claude, openai-codex} x {jobstat, predeclared cold 2nd domain}`, `buffer` regression control, `0` reverts; `6` confirmations retained as sustained-depth milestone, reporting steps surviving with `judgePair` silenced) | `tools/campaign/close.ts` (`barLines`); `starter-reads.ts`; `release-proof.ts` |
+| `outside` | Native `pi-durable` JobBench (per-sheet `.xlsx` split + embedded-chart judge): **(1)** frozen `jobstat` `builtSolver` (verified post-export hook/tool survival) beats matched contemporary `pi:base` (`bareSolver`) on a sealed `n >= 2` unburned draw (`compare.ts`, `0.02`, `minGain > 0`), backed by `3`-arm `programs-of` developmental ablation; **(2)** for the `Harness²` parity claim, a contemporary matched `4`-arm sitting beats `Harness² held-out` and clears pre-registered non-inferiority (`lower bound > -delta`) against `Harness² k=1` at `1` rollout/task | `runs bench`; `studies/harness2/score.ts`; `studies/harness2/compare.ts`; `trend.ts --bench` |
+| `false-positives` | `0` `A/A` false steps in graduation proof runs (`release-proof.ts`) and `95%` exact upper bound `<= 2x` level (`4.0%` at `0.02`) pooled over all `>= 74` eligible powered `A/A`s in the predeclared protocol cohort *before* outcome-based proof exclusions (split `validity` vs `objective`/`judge`) | `table.ts --rows releases`; `trend.ts`; `tools/campaign/close.ts` (`barLines`) |
+| `audit` | Pooled blind labels: `>= 30` rejections (`>= 8` `check-defect`), `>= 3/4` exact `check-defect` caught, `<= 1/10` `solver-fail` voided; `>= 20` sampled passes (covering `jobstat`), `<= 1/10` wrong; plus blinded human audit sample of decisive `judgePair` votes when `tieBreak` carries graduation steps | `tools/campaign/settle.ts` (`clears`, `agreement.ts`) |
+| `grounding` | At least one verifiable domain executes a consequential staged OSS/host engine (`stageTools`, counterfactual verdict change on engine removal, `0` unadmitted instruments), and analytical/mixed exams check deliverables against per-task `hidden` targets (`rubricSensitivity`, `[unchecked-file:*]`, `coverage-defect`) | `tools/campaign/close.ts` (`unadmitted`); `acceptance.ts`; `wri.ts reader grounding` |
+| `economy` | Single-meter USD and active hours/promotion; external `builtSolver` per-task solve USD `<= bareSolver` within baseline spread, with `N`-task serving break-even reported against `Harness² k=1` | `close.ts`; `table.ts --rows cost`; `studies/harness2/score.ts` |
+| `systems` | Cheaper solver or lower-effort `builtSolver` matches or beats dearer `bareSolver` on held-out tasks + `programs-of:<digest>` ablation isolating executable `.toolchain/` contribution from `BUILT_AGENTS.md` | `runs bench`; `tools/campaign/checkpoint.ts` |
 
 ## Lenses & procedure (`.ana/wri/<date>-<subject>-audit-<round>/`)
 

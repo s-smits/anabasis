@@ -6,7 +6,6 @@ import { examine, type Session } from "#src/examiner/session.ts";
 import { read } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/size.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
-import { readBrief } from "#src/kernel/verify.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
@@ -92,9 +91,9 @@ export async function runExamine(input: {
         solves: setting.solves,
       },
       contract: campaign.contract,
-      checks: readBrief(campaign.checks).truthChecks.map((check, index) => ({
+      checks: campaign.brief.truthChecks.map((check) => ({
         id: check.id,
-        assertion: campaign.brief.truthChecks[index]?.assertion ?? "",
+        assertion: check.assertion ?? "",
         families: check.execution.families,
       })),
       tasks: [...campaign.packages()].flatMap(([version, task]) =>

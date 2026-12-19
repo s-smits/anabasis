@@ -2,6 +2,7 @@ import { examine } from "../src/examiner/session.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { openCampaign, settingAsked } from "../tools/campaign/campaign.ts";
 import { runExamine } from "../tools/eval/examine.ts";
+import { checkRows, programOnDisk } from "../tools/wri/rejections.ts";
 import { grade } from "../tools/wri/drafted.ts";
 import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
 import { recordCondition, settingId } from "../src/kernel/condition.ts";
@@ -28,8 +29,7 @@ import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { basename, dirname, join } from "../src/meta/path.ts";
 import { publicView } from "../src/solver/prompt.ts";
-import { taskCheckers } from "../tools/campaign/checkers.ts";
-import { contractOf, readPack, stageExam } from "../tools/campaign/exam.ts";
+import { contractOf, readPack, stageExam, taskCheckers } from "../tools/campaign/exam.ts";
 import { call, failed, finish, invoke, REPO, SOUND, toolOf } from "./helpers/examiner-seat.ts";
 import { present } from "./helpers/matchers.ts";
 
@@ -119,26 +119,24 @@ function fixture({
   });
   const reopen = (events = read(log)) => taskCheckers({ ...staged, draft, log, events });
   const route = reopen();
-  const desk = writing(
-    {
-      id: "x-1",
-      log,
-      limits: { wallSeconds: 300, turns: 10, puts: 30 },
-      contract,
-      checks: [],
-      tasks,
-      wanted: 8,
-      budget: null,
-      verify: route.verify,
-      pack: route.pack,
-      requireWitness: true,
-      admitChecker: (source, signal) => route.admit(reader, REPO, source, signal),
-    },
-    undefined,
-  );
+  const terms: Parameters<typeof writing>[0] = {
+    id: "x-1",
+    log,
+    limits: { wallSeconds: 300, turns: 10, puts: 30 },
+    contract,
+    checks: [],
+    tasks,
+    wanted: 8,
+    budget: null,
+    verify: route.verify,
+    pack: route.pack,
+    requireWitness: true,
+    admitChecker: (source, signal) => route.admit(reader, REPO, source, signal),
+  };
+  const desk = writing(terms, undefined);
   const ask = async (args: JsonObject, name = "update_taskset") =>
     JSON.stringify(await invoke(toolOf(desk, name), "test", args));
-  return { dir, log, route, ask, reopen, tasks };
+  return { dir, log, route, ask, reopen, tasks, desk, terms };
 }
 
 it("admits a fourth method through update_taskset and reopens both programmes", async () => {
@@ -174,6 +172,23 @@ it("admits a fourth method through update_taskset and reopens both programmes", 
       expect((await replay.verify(instance, { answer: String(correct) + suffix })).kind).toBe(expected);
     }
   }
+  expect(read(log).filter((e) => e.kind === "referee.draft")).toHaveLength(1);
+});
+
+it("uses the current verifier and admission after the Examiner wakes", async () => {
+  const { desk, terms, ask, reopen, log } = fixture();
+  const next = reopen();
+  desk.ask({
+    ...terms,
+    id: "x-2",
+    pack: next.pack,
+    verify: next.verify,
+    admitChecker: next.admit.bind(null, scripted(), REPO),
+  });
+  expect(await ask({ add: [proposed(16)], checker: extension })).toContain("held out");
+  const checker = present(proposalsOf(read(log))[0]?.task?.checker);
+  expect(await ask({ ...proposed(17), checker }, "try_answer")).toContain("passed");
+  expect(await ask({ add: [sample(17)], checker: extension })).toContain("held out");
   expect(read(log).filter((e) => e.kind === "referee.draft")).toHaveLength(1);
 });
 
@@ -263,6 +278,10 @@ it("keeps checker changes out of a registered draw and resumes both arms with th
   });
   expect((await checkpoint(draw("first"))).scored).toEqual(resumed.scored);
   expect(calls).toBe(64);
+  const history = read(log);
+  const digest = present(proposalsOf(history).find((p) => p.task?.checker !== undefined)?.task?.checker);
+  const rows = checkRows(history, programOnDisk(log));
+  expect(rows.join("\n")).toContain(`${digest.slice(0, 8)} 32`);
 }, 30000);
 
 it("fails closed on absent approval, failed controls, an unknown selector or changed rules", async () => {
@@ -310,6 +329,7 @@ it("rejects a one-byte change on disk and requires the original audit on replay"
   const file = join(route.pack(task).checks, EVALUATOR_FILE);
   writeFileSync(file, `${extension.evaluator} `);
   expect(() => route.pack(task)).toThrow("changed");
+  expect(() => route.packages()).toThrow("changed");
   expect(() => reopen()).toThrow("changed");
 });
 

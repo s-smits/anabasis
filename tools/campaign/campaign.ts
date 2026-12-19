@@ -26,7 +26,6 @@ import { departure } from "#src/kernel/acceptance.ts";
 import { recordCondition, settingId } from "#src/kernel/condition.ts";
 import type { Condition, Limits, Setting } from "#src/kernel/condition.ts";
 import { type Contract, contractHash } from "#src/kernel/contract.ts";
-import { writtenTasks } from "#src/kernel/history.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
@@ -56,8 +55,7 @@ import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue, sameJsonValue } from "#src/meta/stable-json.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
 import { SEED_FILE } from "../runs/registry.ts";
-import { taskCheckers } from "./checkers.ts";
-import { stageExam, sweepResources } from "./exam.ts";
+import { stageExam, sweepResources, taskCheckers } from "./exam.ts";
 
 interface CampaignArgs {
   readonly name: string;
@@ -384,7 +382,7 @@ export async function openCampaign(args: CampaignArgs) {
   const { bundle, checks } = stageExam(dir, draft);
   const tools = join(bundle, ".toolchain");
   const trees = worktreesOf(REPO);
-  const { verify, pack, admit, brief, tasks, contract, checker } = taskCheckers({
+  const { verify, pack, packages, admit, brief, tasks, contract, checker } = taskCheckers({
     log,
     draft,
     bundle,
@@ -403,13 +401,6 @@ export async function openCampaign(args: CampaignArgs) {
     limits,
     externalWebSearch,
   });
-  const packages = (): Map<string, TaskPackage> =>
-    new Map(
-      [...tasks, ...writtenTasks(read(log, TRACE_KINDS))].map((task) => {
-        const packaged = pack(task);
-        return [taskVersion(packaged), packaged];
-      }),
-    );
   const written = args.trial ?? log;
   const persistDir = join(dirname(log), CLAUDE_SESSIONS_DIR);
   const solveOnce = makeSolveOnce({

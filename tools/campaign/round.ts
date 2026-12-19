@@ -34,7 +34,6 @@ import {
   referenceOf,
 } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
-import { readBrief } from "#src/kernel/verify.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asNumber, asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -120,8 +119,8 @@ const trimmed = (flag: string | undefined): string | undefined => {
   return said === "" ? undefined : said;
 };
 
-function objectiveNamed(campaign: Pick<Campaign, "checks">): ObjectiveRule | undefined {
-  const objective = codeObjective(readBrief(campaign.checks).objective);
+function objectiveNamed(contract: Contract): ObjectiveRule | undefined {
+  const objective = codeObjective(contract.objective);
   return objective === undefined
     ? undefined
     : { direction: objective.direction, ...keyIfDefined("scale", objective.scale) };
@@ -280,7 +279,7 @@ export async function runCheckpoint(input: {
     tasks: fixed?.tasks ?? (screen === undefined ? tasks : publicDraw(trace, tasks, id)),
     solves: setting.solves,
     level: input.level,
-    objective: objectiveNamed(campaign),
+    objective: objectiveNamed(campaign.contract),
     defects: input.defects,
     cap,
     prediction: trimmed(input.predict),

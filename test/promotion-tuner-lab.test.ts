@@ -131,6 +131,20 @@ describe("knobs at today's values", () => {
     expect(
       isScreenedOut(screened, [win, win, ...Array.from({ length: 6 }, () => tie), loss, loss, loss, loss]),
     ).toBe(false);
+    expect(
+      isScreenedOut(
+        screened,
+        Array.from({ length: 12 }, () => tie),
+        [50, 50, 50, 50, 50, 50, 50, -500, 0, 0, 0, 0],
+      ),
+    ).toBe(false);
+    expect(
+      isScreenedOut(
+        screened,
+        Array.from({ length: 12 }, () => tie),
+        [500, -50, -50, -50, -50, -50, 0, 0, 0, 0, 0, 0],
+      ),
+    ).toBe(true);
 
     const scaleAttack: Task = {
       task: "attack",

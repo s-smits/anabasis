@@ -1,6 +1,7 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
 import { SCREEN_MIN_TASKS } from "#src/campaign/round.ts";
 import {
+  isScreenLosing,
   isSignificant,
   JUDGE_STEP,
   objectiveScoreDelta,
@@ -314,12 +315,6 @@ function resourceGain(knobs: Knobs, fresh: number | null, old: number | null): n
   return Math.max(-1, Math.min(1, ratio));
 }
 
-function sumOf(values: readonly number[]): number {
-  let total = 0;
-  for (const one of values) total += one;
-  return total;
-}
-
 function pairedForJudge(task: Task, mode: Knobs["judge"]): Paired {
   const base = paired(task);
   if (mode === "tree" || base.judged === undefined) return base;
@@ -462,12 +457,12 @@ export function isScreenedOut(
   mechanism: Mechanism,
   tasks: readonly Task[],
   scores: readonly number[] = tasks.map(mechanism.score),
+  method: StepTest = "wilcoxon",
 ): boolean {
   const screen = mechanism.screen;
   if (screen === undefined || screen === null || screen <= 0) return false;
   if (tasks.length <= screen || tasks.length < SCREEN_MIN_TASKS) return false;
-  const stage1 = scores.slice(0, screen);
-  return stage1.filter((one) => one !== 0).length >= 2 && sumOf(stage1) < 0;
+  return isScreenLosing(scores.slice(0, screen), method);
 }
 
 function readOf(mechanism: Mechanism, tasks: readonly Task[], level: number, method?: StepTest) {
@@ -478,7 +473,7 @@ function readOf(mechanism: Mechanism, tasks: readonly Task[], level: number, met
   const scores = tasks.map(mechanism.score);
   return {
     scores,
-    screened: isScreenedOut(mechanism, tasks, scores),
+    screened: isScreenedOut(mechanism, tasks, scores, method),
     up: test(scores, level, tasks, method),
     down: test(
       scores.map((o) => -o),
@@ -546,8 +541,8 @@ function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Co
   const ratio = (resource: Resource) =>
     median([...steps].flatMap(({ tasks }) => ratioOf(tasks, resource) ?? [])) ?? null;
   let [dollars, seconds, screened] = [0, 0, 0];
-  for (const { tasks } of candidates) {
-    const cut = isScreenedOut(mechanism, tasks);
+  for (const { tasks, test } of candidates) {
+    const cut = isScreenedOut(mechanism, tasks, undefined, test);
     if (cut) screened += 1;
     const ran = cut && mechanism.screen != null ? tasks.slice(0, mechanism.screen) : tasks;
     for (const { old, fresh } of ran) {

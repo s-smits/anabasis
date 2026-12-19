@@ -43,6 +43,10 @@ describe("the lane guard", () => {
       "bun run runs fresh jobstat --yes",
       "bun run runs continue jobstat",
       "bun tools/wri/wri.ts lanes --out /a --agents 4",
+      "bun tools/wri/wri.ts debrief --out /a",
+      "bun tools/wri/wri debrief --out /a",
+      "npm run wri -- debrief --out /a",
+      "node --run wri -- debrief --out /a",
       "git commit -m x",
       "cp /tmp/x /a/.ana/d2/run/states/abc",
       "echo x >> /a/.ana/d2/run/log.jsonl",
@@ -256,6 +260,7 @@ describe("the lane guard", () => {
     }
     expect(bash(`bun .claude/skills/run-improvement-campaign/scripts/wri2p2.ts next ${WRI}`)).toBeNull();
     expect(bash("bun tools/wri/wri.ts climb --log /a/.ana/d2/r/log.jsonl")).toBeNull();
+    expect(bash("bun tools/wri/collect.ts open r1")).toBeNull();
     expect(bash(`bun tools/wri/wri.ts report --out ${WRI} --lanes 7`)).toBeNull();
   });
 

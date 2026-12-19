@@ -11,6 +11,7 @@ import {
   realpathSync,
   renameSync,
   replaceFile,
+  rm,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -25,6 +26,8 @@ import { containsPath } from "#src/meta/path-containment.ts";
 import { isPrivateEnvPath } from "#src/meta/path-segment.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
+import { SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
+import { claimRoot } from "#src/sandbox/sandbox-root.ts";
 import { PER_TEST_WALL_MS } from "#tools/runtime/test-suite.ts";
 import { cleanLocalTestEnv, type FileCoverage } from "./shared.ts";
 
@@ -74,6 +77,18 @@ interface TestLimits {
   readonly times?: ReadonlyMap<string, number>;
 }
 
+export async function mutationScratch(kind: string) {
+  if (runtimeProcess.platform === "linux") {
+    if (lstatSync(SUITE_SCRATCH_ROOT, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+      throw new Error("refusing symlinked test scratch");
+    }
+    const path = join(SUITE_SCRATCH_ROOT, `ana-mutate-${kind}-${crypto.randomUUID()}`);
+    return { path, release: await claimRoot(path) };
+  }
+  const path = mkdtempSync(join(tmpdir(), `ana-mutate-${kind}-`));
+  return { path, release: () => rm(path, { recursive: true, force: true }) };
+}
+
 export async function runBunTest(
   cwd: string,
   group: SuiteGroup,
@@ -90,7 +105,7 @@ export async function runBunTest(
     remaining,
     limits.times === undefined ? Infinity : 30 + Math.ceil(estimate / 100),
   );
-  const runTmp = mkdtempSync(join(tmpdir(), "ana-mutate-tmp-"));
+  const runTmp = await mutationScratch("tmp");
   try {
     const argv = [
       capturedExecPath,
@@ -103,7 +118,7 @@ export async function runBunTest(
     ];
     const ran = await runCaptured(argv, {
       cwd,
-      env: cleanLocalTestEnv(runTmp),
+      env: cleanLocalTestEnv(runTmp.path),
       timeout: seconds * 1000,
       ...keyIfDefined("signal", limits.signal),
     });
@@ -112,7 +127,7 @@ export async function runBunTest(
       stderr: ran.stderr,
     };
   } finally {
-    rmSync(runTmp, { recursive: true, force: true });
+    await runTmp.release();
   }
 }
 

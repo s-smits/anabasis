@@ -15,6 +15,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import {
   capturedFiles,
+  DELIVERABLES,
   fileRowBytes,
   keepAnswerFiles,
   manifestOf,
@@ -136,6 +137,9 @@ describe("submit", () => {
   });
   it("refuses paths leaving the folder even in a malformed capture or manifest", () => {
     expect(capturedFiles([{ path: "a".repeat(255), base64: "eA==" }])).toHaveLength(1);
+    const full = (bytes: number) => [{ path: "full.bin", base64: Buffer.alloc(bytes).toString("base64") }];
+    expect(capturedFiles(full(DELIVERABLES.bytes))).toHaveLength(1);
+    expect(() => capturedFiles(full(DELIVERABLES.bytes + 1))).toThrow(/bounds/u);
     for (const path of [
       "../answer.json",
       "/answer.json",

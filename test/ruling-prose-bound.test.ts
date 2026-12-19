@@ -144,6 +144,9 @@ describe("ruling prose", () => {
       expect(s.calls[1]?.data.isError).toBe(false);
       const refused = s.events.filter(({ kind }) => kind === "referee.refused");
       expect(refused).toHaveLength(1);
+      const reader = s.events.find(({ kind }) => kind === "referee.finding")?.data.reader;
+      expect(reader).toBeString();
+      expect(refused[0]?.data.reader).toBe(reader);
       expect(refused[0]?.data).toMatchObject({ asked, why: containing("a solver-fail ruling") });
       expect(s.events.findIndex(({ kind }) => kind === "referee.refused")).toBeLessThan(
         s.events.findIndex(({ kind }) => kind === "referee.finding"),

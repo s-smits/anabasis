@@ -1385,7 +1385,7 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
     ]);
 
     const quietLog = join(root, `native-quiet-${String((seq += 1))}.jsonl`);
-    const quietBox = sandbox({ compaction: "off", quiet: 120 }, "claude", TEXT, () => `${openSearch}\n`);
+    const quietBox = sandbox({ compaction: "off", quiet: 1000 }, "claude", TEXT, () => `${openSearch}\n`);
     try {
       await runAgent({
         models: () => modelsWith(quietBox.provider),

@@ -13,7 +13,7 @@ import {
 import type { Paired, StepTest, Tally } from "../kernel/compare.ts";
 import { OPENING, writersOf } from "../kernel/history.ts";
 import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
-import { type ComparisonReport, lastReports, pairsReported } from "../kernel/reports.ts";
+import { type ComparisonReport, freshIncumbent, lastReports, pairsReported } from "../kernel/reports.ts";
 import { heldAtGate } from "../kernel/task.ts";
 import { poweredFloor } from "../kernel/size.ts";
 import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
@@ -46,6 +46,7 @@ export interface Epoch {
   readonly tasks: readonly string[];
   readonly sessions: number;
   readonly comparisons: readonly { readonly id: string; readonly reading: string }[];
+  readonly incumbentOnly?: true;
   readonly starter_tally: Tally | null;
   readonly starter_read: string | null;
   readonly confirmed: boolean | null;
@@ -138,7 +139,13 @@ export const epochsOf = (events: readonly LogEvent[]): Epoch[] =>
   epochsWithReports(events, lastReports(events)).map(({ epoch }) => epoch);
 
 export function starterAction(last: Epoch | undefined): "check" | "revert" | null {
-  if (last === undefined || last.reference === "starter" || last.confirmed === true) return null;
+  if (
+    last === undefined ||
+    last.incumbentOnly === true ||
+    last.reference === "starter" ||
+    last.confirmed === true
+  )
+    return null;
   if (last.starter_tally === null) return "check";
   return last.confirmed === false ? "revert" : null;
 }
@@ -189,6 +196,7 @@ function epochsWithReports(
       sessions: sessions.size,
       comparisons,
       ...starterCheck,
+      ...keysIf(freshIncumbent(events) && !isStarter, () => ({ incumbentOnly: true as const })),
       ...keysIf(reverted, () => ({ reverted: true })),
       falsePromotion: falsePromotionOf(own, controls, { reference: referenceDigest, starter }),
     };

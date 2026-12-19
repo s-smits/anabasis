@@ -10,6 +10,7 @@ import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
 import { practiceAdvice } from "../src/audit/practice.ts";
 import { practiceRan } from "../src/kernel/solves.ts";
 import { proposalsOf } from "../src/kernel/history.ts";
+import { pendingDecision, poolOf } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
   cpSync,
@@ -45,7 +46,14 @@ import { settleCommand } from "../tools/campaign/settle.ts";
 import { wordCommand } from "../tools/campaign/signal.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
 import { withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
-import { fixtureTasks, gradedOf, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
+import {
+  fixtureDraft,
+  fixtureTasks,
+  gradedOf,
+  layOutPack,
+  OPENED_FROM,
+  scriptedModel,
+} from "./helpers/fixture-pack.ts";
 import type { FixtureTask, Step } from "./helpers/fixture-pack.ts";
 import { containing, present } from "./helpers/matchers.ts";
 
@@ -181,9 +189,9 @@ const said = (name: string, tool: string): string[] =>
   of(name, CALLED).flatMap((call) => (call.tool === tool && isString(call.text) ? [call.text] : []));
 
 const proposing = (count: number, from = 0): readonly [string, JsonObject] => [
-  "propose_tasks",
+  "update_taskset",
   {
-    tasks: Array.from({ length: count }, (_, n) => ({
+    add: Array.from({ length: count }, (_, n) => ({
       family: `written-${String(n + from)}`,
       public_input: { base: 2, rehearsal_copy: { of: "ex-001", n: n + from } },
       hidden: null,
@@ -995,6 +1003,117 @@ describe.concurrent("live Builder and Examiner coordination", () => {
 
 describe.concurrent("promotion, starter reads, operator words, and Rule 3 wall", () => {
   const passing = () => confirming(GRADED_MANY);
+
+  it("lets the Examiner choose practice and promotes B then C only on new incumbent draws", async () => {
+    const name = `${STEM}-incumbent`;
+    names.push(name);
+    const log = join(REPO, ".ana", "d2", name, LOG_FILE);
+    const flags = [
+      "--name",
+      name,
+      "--project",
+      PROJECT,
+      ...OPENED_FROM,
+      "--admit",
+      "check-product",
+      "--examiner",
+      "claude/claude-opus-5-5",
+      "--target",
+      "12",
+      "--practice",
+      "1",
+      "--promotions",
+      "2",
+    ];
+    opened(log, flagsOf(flags), "scripted");
+    writeFileSync(join(REPO, ".ana", "d2", name, "seed.json"), JSON.stringify({ from: null, events: 0 }));
+    append(log, "exam.drafted", {
+      session: "d-1",
+      draft: parseJsonAs<JsonObject>(capturedJsonStringify(fixtureDraft(MANY))),
+    });
+    append(log, "campaign.word", { word: "tasks" });
+    const pick: Step = ["update_taskset", { practice: ["ex-002"] }];
+    const ending = await harnessBuilder(flags, {
+      seated: builderScript(winning(GRADED_MANY), [
+        CHANGE_GUIDE,
+        ...COMPARE_UNTRIED,
+        ...COMPARE_UNTRIED,
+        CHANGE_AGAIN,
+        ...COMPARE_UNTRIED,
+        ...IDLE,
+      ]),
+      examine: (request, wall) =>
+        examine(
+          {
+            ...request,
+            ...scripted([pick, FINISH_IDLE, proposing(12, 20), FINISH_IDLE, proposing(12, 40), FINISH_IDLE]),
+            rest: request.rest,
+          },
+          wall,
+        ),
+    });
+    expect(pendingSignals(logOf(name))).toEqual([]);
+    const [b, c] = of(name, COMPARED);
+    expect(of(name, COMPARED).map((row) => [row.screen, row.level])).toEqual([
+      [undefined, 0.05],
+      [undefined, 0.05],
+    ]);
+    expect(ending).toMatchObject({ ending: "operator" });
+    const releases = of(name, "task.state").filter((row) => row.state === "released");
+    expect(releases).toHaveLength(1);
+    expect(releases[0]?.session).toBe("x-1");
+    expect(releases[0]?.versions).toEqual([
+      proposalsOf(logOf(name)).find((task) => task.family === "fixture-2")?.version ?? null,
+    ]);
+    expect(c?.old).toBe(b?.fresh);
+    expect(b?.old).not.toBe(c?.old);
+    const events = logOf(name);
+    const plan = {
+      patience: 1,
+      unprepared: false,
+      practice: 1,
+      wanted: { target: 12, level: 0.05, solves: 2 },
+      pastStop: null,
+      prompted: true,
+      admits: ["check-product"],
+      left: null,
+      promotions: 2,
+    };
+    for (const draw of [b, c]) {
+      const start = events.findIndex(({ kind, data }) => kind === COMPARED && data.session === draw?.session);
+      const before = events.slice(0, start);
+      const frozen = present(pendingDecision(before), "a pinned pair");
+      expect(frozen).toMatchObject({ old: draw?.old, fresh: draw?.fresh });
+      const waiting = before.slice(0, frozen.after + 1);
+      expect(poolOf(waiting).frontier).toEqual([]);
+      expect(nextAction(waiting, plan)).toMatchObject({ move: "examine", code: "decision" });
+      expect(nextAction(before, plan)).toMatchObject({
+        move: "compare",
+        fresh: draw?.fresh,
+        reference: draw?.old,
+      });
+      expect(nextAction(events.slice(0, start + 1), plan)).toMatchObject({
+        move: "compare",
+        id: draw?.session,
+        code: "unfinished",
+      });
+    }
+    expect(pendingDecision(events)).toBeNull();
+    expect(of(name, "harness.promoted").map((row) => row.harness)).toEqual([b?.fresh, c?.fresh]);
+    expect(of(name, "harness.reverted")).toHaveLength(0);
+    expect(of(name, "build.started")).toHaveLength(1);
+    for (const [row, session] of [
+      [b, "x-2"],
+      [c, "x-3"],
+    ] as const) {
+      const ids = of(name, "task.proposed")
+        .filter((task) => task.session === session)
+        .map((task) => task.version)
+        .filter(isString);
+      expect(ids).toHaveLength(12);
+      expect(new Set(Array.isArray(row?.tasks) ? row.tasks : [])).toEqual(new Set(ids));
+    }
+  });
 
   it("climbs A->B->C in one conversation: wakes resting Examiner, waits before starter read, refreshes kept/, and runs candidate next", async () => {
     const name = `${STEM}-climb-full`;

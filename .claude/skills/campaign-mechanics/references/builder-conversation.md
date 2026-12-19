@@ -9,9 +9,9 @@ controller change that drops the Builder conversation is a regression. `test/bui
 verifies this execution path without a live model; any empirical gain from continuity itself remains
 unclaimed.
 
-The Builder calls `compare` from its workspace. The host can release practice, ask the Examiner for
-more tasks, or compare the frozen candidate. The same conversation receives the result and continues
-across promotions and starter checks. A comparison fixes its held-out draw at launch.
+The Builder calls `compare` from its workspace. The host freezes the pair, asks the Examiner
+for new tasks and registers the held-out draw before any solves. The Examiner chooses practice.
+The same Builder conversation receives the result and continues across promotions.
 
 **The Practice Auditor revisits fresh practice after candidate comparisons.** The host starts the
 campaign reviewer in the background while the Builder and Examiner continue. Before freezing,
@@ -28,7 +28,7 @@ handover. Interrupted reviews without a handover leave the evidence available fo
 and suspends the conversation even if no task was added. The clock stops until the next request.
 The host resumes the same Examiner across promotions, with fresh limits and the changes since its
 last request (`conversing`, `wakeMessage`). The host counts eligible additions as progress towards
-the starter check. Repeated empty requests consume supply patience. The Examiner can close with
+the next comparison. Repeated empty requests consume supply patience. The Examiner can close with
 the Builder, on a halt, crash or exhausted limit. A later conversation reads the log and retained
 home. Rehearsals open each request afresh.
 
@@ -36,8 +36,7 @@ home. Rehearsals open each request afresh.
 a different action from the one the Builder requested, the tool executes the required action and
 reports what it ran (`comparedOf`), preserving the three invariants in `AGENTS.md` section 4. The
 host promotes a winning candidate as soon as its comparison reports a step (`promoteOwed`), or waits
-for `promote.ts` under `--hitl`, and starts the post-promotion Examiner session specified by the
-table.
+for `promote.ts` under `--hitl`.
 
 **Recorded moves.** Starting a move appends `campaign.move` to the log, tagged with the move table's
 row and reason when it matches the table, or `led` when the Builder initiated a different action

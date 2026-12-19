@@ -13,7 +13,7 @@ import { type Traced, tracesIn } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
 import { effectiveRulings, examinerSessions, practiceRan, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import type { Judged } from "#src/kernel/solves.ts";
-import { heldAtGate, taskSets } from "#src/kernel/task.ts";
+import { heldAtGate, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
 import { CHECK_DEFECT, STARTED as COMPARISON_STARTED, REPORTED } from "#src/campaign/comparison.ts";
 import type { CampaignStep } from "#src/campaign/summary.ts";
@@ -653,7 +653,7 @@ export function taskTriggers(log: Index): Trigger[] {
   const [out, late] = [new Set<string>(), new Set<string>()];
   for (const { event } of eventsOf(log.events, ["task.state", COMPARISON_STARTED])) {
     if (event.kind === "task.state" && event.data.state === "released") {
-      out.add(text(event.data.version));
+      for (const version of releasedVersions(event.data)) out.add(version);
     } else if (event.kind === COMPARISON_STARTED) {
       for (const t of strings(event.data.tasks)) {
         if (out.has(t)) late.add(t);

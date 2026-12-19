@@ -15,10 +15,10 @@ import {
 import type { Paired } from "./compare.ts";
 import { settingId } from "./condition.ts";
 import { failWrongPasses, familiesOf, OPENING, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
-import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
+import { type EventKind, eventsOf, isReferenceChange, type LogEvent } from "./log.ts";
 import { effectiveRulings, isExcludedRejection, passed, ranUnder, rejected } from "./solves.ts";
 import { validityConsistency } from "./size.ts";
-import { taskSets } from "./task.ts";
+import { releasedVersions, taskSets } from "./task.ts";
 import { validScores } from "./verify.ts";
 
 export interface ComparisonReport {
@@ -341,16 +341,43 @@ function addReportReading(
 export function releasedFamiliesOf(events: readonly LogEvent[], families = familiesOf(events)): Set<string> {
   const released = new Set<string>();
   for (const { event } of eventsOf(events, "task.state")) {
-    if (event.data.state !== "released" || !isString(event.data.version)) continue;
-    const family = families.get(event.data.version);
-    if (isString(family) && family !== "") released.add(family);
+    for (const version of releasedVersions(event.data)) {
+      const family = families.get(version);
+      if (isString(family) && family !== "") released.add(family);
+    }
   }
   return released;
 }
 
+export const freshIncumbent = (events: readonly LogEvent[]): boolean =>
+  eventsOf(events, "campaign.opened").at(-1)?.event.data.freshIncumbent === true;
+
+export function pendingDecision(events: readonly LogEvent[]) {
+  const marker = eventsOf(events, "build.checkpoint").findLast(({ event }) => isString(event.data.incumbent));
+  if (marker === undefined) return null;
+  const { incumbent, harness } = marker.event.data;
+  if (!isString(incumbent) || !isString(harness)) return null;
+  if (
+    events
+      .slice(marker.index + 1)
+      .some(
+        ({ kind, data }) =>
+          isReferenceChange(kind) || (kind === REPORTED && data.old === incumbent && data.fresh === harness),
+      )
+  )
+    return null;
+  return { after: marker.index, old: incumbent, fresh: harness };
+}
+
 export function poolOf(events: readonly LogEvent[]) {
   const { records, awaitingReview, held, released } = taskRecords(events);
-  const prior = new Set(beforePromotion(events).held);
+  const pending = pendingDecision(events);
+  const prior = new Set(freshIncumbent(events) ? [] : beforePromotion(events).held);
+  if (pending !== null) {
+    for (const { index, event } of eventsOf(events, "task.proposed")) {
+      if (index <= pending.after && isString(event.data.version)) prior.add(event.data.version);
+    }
+  }
   const awaitingReviewSet = new Set(awaitingReview);
   const families = familiesOf(events);
   const releasedFamilies = releasedFamiliesOf(events, families);
@@ -358,12 +385,11 @@ export function poolOf(events: readonly LogEvent[]) {
     const family = families.get(task);
     return isString(family) && releasedFamilies.has(family);
   };
+  const eligible = held.filter((task) => !awaitingReviewSet.has(task) && !inReleasedFamily(task));
   return {
     held: held.length,
     released: released.length,
-    frontier: held.filter(
-      (task) => !prior.has(task) && !awaitingReviewSet.has(task) && !inReleasedFamily(task),
-    ),
+    frontier: eligible.filter((task) => !prior.has(task)),
     awaitingReview,
     feasible: new Set(records.flatMap(({ version, validAnswer }) => (validAnswer ? [version] : []))),
     referenceFeasible: new Set(

@@ -1,7 +1,14 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { minUnanimousTasks } from "../kernel/compare.ts";
 import { isReferenceChange, type LogEvent } from "../kernel/log.ts";
-import { headroomStatus, INTERRUPTED, poolOf, releaseOrder } from "../kernel/reports.ts";
+import {
+  freshIncumbent,
+  headroomStatus,
+  INTERRUPTED,
+  pendingDecision,
+  poolOf,
+  releaseOrder,
+} from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { comparisonFloor, poweredFloor } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
@@ -46,6 +53,7 @@ const ROWS: readonly {
     },
   },
   { code: "unfinished", move: unfinished },
+  { code: "decision", move: decision },
   { code: "tasks", move: tasks },
   { code: "step", move: pendingPromotion },
   { code: "revert", move: unconfirmedRevert },
@@ -137,7 +145,11 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
     const gain = held.some((version) => isString(version) && eligible.has(version));
     return passed ? [] : [{ at, id: null, gain }];
   });
-  const readings = [...compared, ...examined].toSorted((one, other) => one.at - other.at);
+  const frozen = pendingDecision(events);
+  const readings =
+    frozen === null
+      ? [...compared, ...examined].toSorted((one, other) => one.at - other.at)
+      : examined.filter(({ at }) => at > frozen.after);
   return readings.slice(readings.findLastIndex(({ gain }) => gain) + 1);
 }
 
@@ -344,6 +356,34 @@ function bound(state: CampaignState): Move | null {
     : null;
 }
 
+function requestedTasks(state: CampaignState): Move | null {
+  const asked = pendingSignals(state.events).find(({ kind }) => kind === "tasks");
+  if (asked !== undefined && pendingPromotion(state) === null) {
+    return {
+      move: "examine",
+      why: `operator requested new tasks${asked.why === "" ? "" : `: ${asked.why}`}`,
+      answers: [asked.at],
+    };
+  }
+  return null;
+}
+
+function decision(state: CampaignState): Move | null {
+  const pair = pendingDecision(state.events);
+  if (pair === null) return null;
+  const asked = requestedTasks(state);
+  if (asked !== null) return asked;
+  const missing = shortBy(state);
+  return missing > 0
+    ? examine(state, "tasks", `write ${plural(missing, "new task")} for the frozen candidate and incumbent`)
+    : {
+        move: "compare",
+        fresh: pair.fresh,
+        reference: pair.old,
+        why: "decide promotion on newly written tasks",
+      };
+}
+
 function tasks(state: CampaignState): Move | null {
   const { events, plan, supply, all, waiting } = state;
   if (plan.unprepared) {
@@ -356,6 +396,14 @@ function tasks(state: CampaignState): Move | null {
     return examine(state, "tasks", "no evaluation tasks exist yet");
   }
   if (
+    freshIncumbent(events) &&
+    supply.released === 0 &&
+    (plan.practice ?? 0) > 0 &&
+    all.length === 0 &&
+    !events.some(({ kind }) => kind === "exam.finished")
+  )
+    return examine(state, "tasks", "Examiner chooses the first practice families");
+  if (
     supply.released === 0 &&
     supply.held >= 2 &&
     practiceDue(events, plan.practice, plan.wanted.level, plan.wanted.target) !== null
@@ -365,15 +413,9 @@ function tasks(state: CampaignState): Move | null {
       why: "no practice tasks have been released yet: releasing initial practice tasks",
     };
   }
-  const asked = pendingSignals(events).find(({ kind }) => kind === "tasks");
-  if (asked !== undefined && pendingPromotion(state) === null) {
-    return {
-      move: "examine",
-      why: `operator requested new tasks${asked.why === "" ? "" : `: ${asked.why}`}`,
-      answers: [asked.at],
-    };
-  }
-  const missing = all.length > 0 ? 0 : shortBy(state);
+  const asked = requestedTasks(state);
+  if (asked !== null) return asked;
+  const missing = all.length > 0 || freshIncumbent(events) ? 0 : shortBy(state);
   if (missing === 0) return null;
   const notYetCompared =
     waiting === null
@@ -392,6 +434,11 @@ export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
 
 function shortBy({ plan, supply, all, events }: CampaignState): number {
   const promoted = events.findLastIndex(({ kind }) => isReferenceChange(kind));
+  if (freshIncumbent(events)) {
+    return pendingDecision(events) === null
+      ? Math.max(0, (plan.practice ?? 0) - supply.released)
+      : Math.max(0, plan.wanted.target - supply.held);
+  }
   if (needsStarterCheck(events)) {
     return Math.max(0, plan.wanted.target - heldOutAfter(events, promoted));
   }
@@ -428,7 +475,8 @@ function readStep({ events, reports, reference, starter }: CampaignState, harnes
         fresh === harness &&
         old === reference &&
         report.reading === "step" &&
-        report.screened !== true,
+        report.screened !== true &&
+        (!freshIncumbent(events) || report.capped !== true),
     )
   );
 }
@@ -489,6 +537,7 @@ function postPromotionSupply(state: CampaignState, owed: boolean, needed: number
 
 function noRoom(state: CampaignState): Move | null {
   const { reports, reference, events } = state;
+  if (freshIncumbent(events)) return null;
   const room = referenceRoom(reports, reference);
   const owed = needsStarterCheck(events);
   const needed = poweredFloor(state.plan.wanted.level, state.plan.wanted.target);
@@ -519,7 +568,8 @@ function uncomparedTasks(state: CampaignState): Move | null {
       "starter",
     );
   }
-  if (waiting === null || read === null || !enoughWrittenSince(state, read)) return null;
+  if (freshIncumbent(events) || waiting === null || read === null || !enoughWrittenSince(state, read))
+    return null;
   const later = "and Examiner added new tasks since";
   if (read.report.reading === "not-scored") {
     return compare(`comparison ${read.id} scored no tasks, ${later}`);
@@ -564,7 +614,7 @@ export function practiceDue(
   readonly said: string;
   readonly picked: readonly (readonly [string, string])[];
 } | null {
-  if (practice === null) return null;
+  if (practice === null || freshIncumbent(events)) return null;
   if (starterAction(epochsOf(events).at(-1)) !== null) return null;
   const sets = taskSets(events);
   const released = sets.released.length;

@@ -385,7 +385,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
         examine({
           ...request,
           ...scripted([
-            ["propose_tasks", { tasks: written }],
+            ["update_taskset", { add: written }],
             ["finish", { note: "Ten more." }],
           ]),
         }),

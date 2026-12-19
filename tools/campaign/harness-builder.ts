@@ -8,7 +8,7 @@ import { keepCutNotes, keepPractised } from "#src/builder/session.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
 import { append, type LogEvent, read } from "#src/kernel/log.ts";
-import { endedData, endedOf, poolOf } from "#src/kernel/reports.ts";
+import { endedData, endedOf, pendingDecision, poolOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/size.ts";
@@ -431,7 +431,10 @@ function launchSupersededAction(name: string, log: string): ScheduledAction | nu
 function needsBuilder(requested: ScheduledAction, events: readonly LogEvent[]): boolean {
   return (
     requested.move === "build" ||
-    (requested.move === "examine" && requested.answers === undefined && !needsStarterCheck(events))
+    (requested.move === "examine" &&
+      requested.answers === undefined &&
+      !needsStarterCheck(events) &&
+      pendingDecision(events) === null)
   );
 }
 

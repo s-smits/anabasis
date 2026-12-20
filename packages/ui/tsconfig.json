@@ -13,6 +13,10 @@
     "noUnusedParameters": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
+    "paths": {
+      "#src/*": ["../../src/*"],
+      "#tools/*": ["../../tools/*"]
+    },
     "lib": ["ES2025", "DOM", "DOM.Iterable"],
     "types": ["bun"],
     "noEmit": true

@@ -1,13 +1,13 @@
-import { toLabel } from "../../../../src/campaign/comparison.ts";
-import { campaignOf, type CampaignStep } from "../../../../src/campaign/summary.ts";
-import { practiceRan, proposalsOf, ranUnder, rejected, solvesIn } from "../../../../src/kernel/solves.ts";
-import { LOG_FILE, type LogEvent, readLog } from "../../../../src/kernel/log.ts";
-import { lastReports, poolOf } from "../../../../src/kernel/reports.ts";
-import { sha256 } from "../../../../src/meta/digest.ts";
-import { existsSync, statSync } from "../../../../src/meta/filesystem.ts";
-import { isString } from "../../../../src/meta/json-shape.ts";
-import { basename, join } from "../../../../src/meta/path.ts";
-import { errorMessage } from "../../../../src/meta/process.ts";
+import { toLabel } from "#src/campaign/comparison.ts";
+import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
+import { practiceRan, proposalsOf, ranUnder, rejected, solvesIn } from "#src/kernel/solves.ts";
+import { LOG_FILE, type LogEvent, readLog } from "#src/kernel/log.ts";
+import { lastReports, poolOf } from "#src/kernel/reports.ts";
+import { sha256 } from "#src/meta/digest.ts";
+import { existsSync, statSync } from "#src/meta/filesystem.ts";
+import { isString } from "#src/meta/json-shape.ts";
+import { basename, join } from "#src/meta/path.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import {
   CAMPAIGNS,
   campaignsIn,
@@ -16,7 +16,7 @@ import {
   readable,
   type Run,
   writers,
-} from "../../../../tools/runs/registry.ts";
+} from "#tools/runs/registry.ts";
 import type { AnswerOf, Endpoint, Issue, Query, Rulings, Tier, Withheld } from "../models.ts";
 
 export interface Log {

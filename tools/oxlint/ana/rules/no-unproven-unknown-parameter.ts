@@ -6,8 +6,8 @@ import {
   functionParameterTypeAnnotation,
   isNode,
   nodeFields,
-} from "../../anti-slop/shared.ts";
-import type { RuleExample } from "../../rule-examples.ts";
+} from "#tools/oxlint/anti-slop/shared.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { containsUnknownType } from "../shared.ts";
 
 type Parameter = ESTree.ParamPattern;

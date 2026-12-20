@@ -1,5 +1,5 @@
-import { runtimeProcess } from "../../src/meta/process.ts";
-import { solveIsolationPolicy } from "../../src/sandbox/isolation.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { solveIsolationPolicy } from "#src/sandbox/isolation.ts";
 
 const darwin = runtimeProcess.platform === "darwin";
 

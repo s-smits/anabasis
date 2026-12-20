@@ -1,4 +1,4 @@
-import { climbReportData } from "../../src/campaign/climb.ts";
+import { climbReportData } from "#src/campaign/climb.ts";
 import {
   compared,
   executedTasks,
@@ -8,21 +8,21 @@ import {
   startOf,
   UNSETTLED,
   wrongAsFailed,
-} from "../../src/campaign/comparison.ts";
-import { type Opening, openingOf } from "../../src/campaign/opening.ts";
-import { unaudited } from "../../src/campaign/scheduler.ts";
-import { admittedExtensions } from "../../src/examiner/draft.ts";
-import { checkerDigest, frozenChecker, unadmitted } from "../../src/kernel/acceptance.ts";
-import { CALL_KINDS, eventsOf, LOG_FILE, type LogEvent, readCompact } from "../../src/kernel/log.ts";
-import { freshIncumbent, lastReports } from "../../src/kernel/reports.ts";
-import { effectiveRulings, ranUnder } from "../../src/kernel/solves.ts";
-import { modelService, sameServedModel } from "../../src/kernel/trace.ts";
-import { existsSync, realpathSync } from "../../src/meta/filesystem.ts";
-import { asArray, asStrings, isBoolean, isString, keysIf } from "../../src/meta/json-shape.ts";
-import { basename, dirname, join } from "../../src/meta/path.ts";
-import { errorMessage } from "../../src/meta/process.ts";
-import { hashJsonValue } from "../../src/meta/digest.ts";
-import { plural } from "../../src/meta/text.ts";
+} from "#src/campaign/comparison.ts";
+import { type Opening, openingOf } from "#src/campaign/opening.ts";
+import { unaudited } from "#src/campaign/scheduler.ts";
+import { admittedExtensions } from "#src/examiner/draft.ts";
+import { checkerDigest, frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
+import { CALL_KINDS, eventsOf, LOG_FILE, type LogEvent, readCompact } from "#src/kernel/log.ts";
+import { freshIncumbent, lastReports } from "#src/kernel/reports.ts";
+import { effectiveRulings, ranUnder } from "#src/kernel/solves.ts";
+import { modelService, sameServedModel } from "#src/kernel/trace.ts";
+import { existsSync, realpathSync } from "#src/meta/filesystem.ts";
+import { asArray, asStrings, isBoolean, isString, keysIf } from "#src/meta/json-shape.ts";
+import { basename, dirname, join } from "#src/meta/path.ts";
+import { errorMessage } from "#src/meta/process.ts";
+import { hashJsonValue } from "#src/meta/digest.ts";
+import { plural } from "#src/meta/text.ts";
 import { parseReceiptTimestamp, receipts } from "../runs/receipt.ts";
 import { domainOf, SEED_FILE } from "../runs/registry.ts";
 import { short } from "./gate.ts";

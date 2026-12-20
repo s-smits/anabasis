@@ -1,7 +1,7 @@
 // no fix
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import { isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
-import type { RuleExample } from "../../rule-examples.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { inlineFunctionArgument, isTestFile } from "../shared.ts";
 
 function isResolveCall(statement: ESTree.Statement, resolveName: string): boolean {

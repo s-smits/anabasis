@@ -10,7 +10,7 @@ import {
   type XAxisTickContentProps,
   YAxis,
 } from "recharts";
-import { keyIfDefined } from "../../../../../src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
 import type { ComparisonBar, Outcome, Promotion } from "../../models.ts";
 import {
   carriedText,

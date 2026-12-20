@@ -1,6 +1,6 @@
 import { SyntaxKind } from "typescript/unstable/ast";
 import { computeLineStarts, createScanner } from "typescript/unstable/ast/scanner";
-import { AGENTS_MD } from "../../src/meta/bundle-layout.ts";
+import { AGENTS_MD } from "#src/meta/bundle-layout.ts";
 import {
   containsPath,
   existsSync,
@@ -9,11 +9,11 @@ import {
   readFileSync,
   realpathSync,
   statSync,
-} from "../../src/meta/filesystem.ts";
-import { gitMaybe, gitOutput } from "../../src/meta/git.ts";
-import { dirname, isAbsolute, join, relative, resolve } from "../../src/meta/path.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
-import { nonblankLines } from "../../src/meta/text.ts";
+} from "#src/meta/filesystem.ts";
+import { gitMaybe, gitOutput } from "#src/meta/git.ts";
+import { dirname, isAbsolute, join, relative, resolve } from "#src/meta/path.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { nonblankLines } from "#src/meta/text.ts";
 import { importsOf } from "../runtime/gate.ts";
 import sourcePolicy from "./source-policy.json" with { type: "json" };
 

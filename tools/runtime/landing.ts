@@ -1,7 +1,7 @@
-import { decodeOutput, hold, holderOf, release, runSync } from "../../src/meta/subprocess.ts";
-import { join } from "../../src/meta/path.ts";
-import { errorMessage, runtimeProcess } from "../../src/meta/process.ts";
-import { plural, textOr } from "../../src/meta/text.ts";
+import { decodeOutput, hold, holderOf, release, runSync } from "#src/meta/subprocess.ts";
+import { join } from "#src/meta/path.ts";
+import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import { plural, textOr } from "#src/meta/text.ts";
 import { benchesForRoot, checkPlaces, namedPlaces, type Place } from "../runs/host-config.ts";
 import {
   git,

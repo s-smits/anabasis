@@ -1,6 +1,6 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import { resolveVariable } from "../../anti-slop/shared.ts";
-import type { RuleExample } from "../../rule-examples.ts";
+import { resolveVariable } from "#tools/oxlint/anti-slop/shared.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { importTracker, isOneArgumentCall, isOneOf } from "../shared.ts";
 
 const OWNER = "src/meta/json-shape.ts";

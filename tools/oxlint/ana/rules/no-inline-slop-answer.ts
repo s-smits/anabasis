@@ -1,7 +1,7 @@
 // no fix
 import { defineRule } from "@oxlint/plugins";
-import { hasMinWords } from "../../comment-ratchet.ts";
-import type { RuleExample } from "../../rule-examples.ts";
+import { hasMinWords } from "#tools/oxlint/comment-ratchet.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 
 const DIRECTIVE =
   /^\s*(?:oxlint|eslint)-disable(?:-next-line|-line)?(?:\s+(?<rules>(?!--\s).*?))?(?:\s+--\s+(?<reason>.*))?\s*$/su;

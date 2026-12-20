@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { keyIfDefined } from "../../../../src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
 
 export function Filters({ children }: { children: ReactNode }): React.JSX.Element {
   return <div className="ana-filters">{children}</div>;

@@ -11,7 +11,7 @@ import {
   TOKEN_HEADER,
 } from "./models.ts";
 import { useRoute } from "./route.ts";
-import { asRecord, isRecord, isString, keyIfDefined } from "../../../src/meta/json-shape.ts";
+import { asRecord, isRecord, isString, keyIfDefined } from "#src/meta/json-shape.ts";
 
 function poll(read: () => Promise<void>, intervalMs: number): () => void {
   let stopped = false;

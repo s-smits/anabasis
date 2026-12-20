@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "../../../src/meta/filesystem.ts";
-import { tmpdir } from "../../../src/meta/os.ts";
-import { join } from "../../../src/meta/path.ts";
-import { parseJsonAs } from "../../../src/meta/json-runtime.ts";
+import { mkdtempSync, realpathSync, rmSync } from "#src/meta/filesystem.ts";
+import { tmpdir } from "#src/meta/os.ts";
+import { join } from "#src/meta/path.ts";
+import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { type AnswerOf, type ApiError, type Endpoint, type Query, TOKEN_HEADER } from "../src/models.ts";
 import { handleApiRequest, type ServerOptions } from "../src/server/api.ts";
 import { answersOver, type Fixture, writeFixtureCampaign } from "./fixture-campaign.ts";

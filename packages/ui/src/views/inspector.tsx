@@ -1,13 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import {
-  AGENT_DIR,
-  BYTECODE,
-  GUIDE_FILE,
-  TOOL_TREE_DIR,
-  TOOLS_SPEC_FILE,
-} from "../../../../src/meta/bundle-layout.ts";
-import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
-import { hasText, plural } from "../../../../src/meta/text.ts";
+import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "#src/meta/bundle-layout.ts";
+import { isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { hasText, plural } from "#src/meta/text.ts";
 import { AnswerIssues, Badge, Button, Callout, harnessLabel, RecordView } from "../components/primitives.tsx";
 import { ExamSide } from "../components/table.tsx";
 import { type Of, useEvent, useHarness, useHarnessDiff, useHarnessFile, useHeld, useLate } from "../live.ts";

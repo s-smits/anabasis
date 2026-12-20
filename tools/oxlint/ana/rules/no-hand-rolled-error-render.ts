@@ -1,5 +1,5 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import type { RuleExample } from "../../rule-examples.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { importTracker, isOneArgumentCall, isOneOf, isUnder } from "../shared.ts";
 
 const OWNER = "src/meta/process.ts";

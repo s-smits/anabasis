@@ -1,7 +1,7 @@
 // no fix
 import { defineRule, type ESTree, type SourceCode } from "@oxlint/plugins";
-import { isTestFile } from "../../ana/shared.ts";
-import type { RuleExample } from "../../rule-examples.ts";
+import { isTestFile } from "#tools/oxlint/ana/shared.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { resolveVariable } from "../shared.ts";
 
 const MODULE_MOCK_METHODS = new Set(["doMock", "mock", "unstable_mockModule"]);

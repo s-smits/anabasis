@@ -2,7 +2,7 @@ import type { ESTree, Fix, Fixer } from "@oxlint/plugins";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { dirname, join, relative, sep } from "#src/meta/path.ts";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "#src/meta/path.ts";
 import config from "../../../.oxlintrc.json" with { type: "json" };
 
 type Callable = ESTree.Function | ESTree.ArrowFunctionExpression;
@@ -20,7 +20,21 @@ const RELATIVE_ONLY = config.rules["anti-slop/prefer-subpath-import"].flatMap((e
   entry instanceof Object ? entry.relativeOnly : [],
 );
 
+function repoRootOf(directory: string): string | null {
+  let at = directory;
+  for (;;) {
+    if (existsSync(join(at, ".git")) || existsSync(join(at, ".oxlintrc.json"))) return at;
+    const parent = dirname(at);
+    if (parent === at) return null;
+    at = parent;
+  }
+}
+
 function repoRelative(filename: string): string {
+  if (isAbsolute(filename)) {
+    const root = repoRootOf(dirname(filename));
+    if (root !== null) return relative(root, filename).split(sep).join("/");
+  }
   const posix = filename.replaceAll("\\", "/").replace(/^.*\/\.claude\/worktrees\/[^/]+\//u, "/");
   let earliest = -1;
   for (const root of ROOTS) {
@@ -49,37 +63,100 @@ interface Alias {
 }
 
 interface PackageScope {
-  readonly root: string;
-  readonly aliases: readonly Alias[];
+  readonly repoRoot: string;
+  readonly aliases: readonly Alias[] | null;
 }
 
 const KEY = /^(#[^*]*)\*$/u;
-const TARGET = /^\.\/([^*]*)\*$/u;
-const CLIMB = /^(?:\.\.\/){3,}/u;
+const IMPORT_TARGET = /^\.\/([^*]*)\*$/u;
+const PATH_TARGET = /^([^*]*)\*$/u;
+const CLIMB = /^(?:\.\.\/){2,}/u;
 const scopes = new Map<string, PackageScope | null>();
 
-function aliasesOf(manifestText: string): Alias[] {
-  const imports = asRecord(asRecord(capturedJsonParse(manifestText))?.imports);
+function resolvedTree(base: string, target: string): string {
+  const path = resolve(base, target).split(sep).join("/");
+  return path.endsWith("/") ? path : `${path}/`;
+}
+
+function importsAliasesOf(root: string, manifestText: string): Alias[] | null {
+  let parsed: unknown;
+  try {
+    parsed = capturedJsonParse(manifestText);
+  } catch {
+    return null;
+  }
+  const imports = asRecord(asRecord(parsed)?.imports);
   if (imports === null) return [];
-  return Object.entries(imports)
-    .flatMap(([key, target]) => {
-      const prefix = KEY.exec(key)?.[1];
-      const tree = isString(target) ? TARGET.exec(target)?.[1] : undefined;
-      return prefix === undefined || tree === undefined ? [] : [{ prefix, tree }];
-    })
-    .toSorted((a, b) => b.tree.length - a.tree.length);
+  return Object.entries(imports).flatMap(([key, target]) => {
+    const prefix = KEY.exec(key)?.[1];
+    const stem = isString(target) ? IMPORT_TARGET.exec(target)?.[1] : undefined;
+    return prefix === undefined || stem === undefined ? [] : [{ prefix, tree: resolvedTree(root, stem) }];
+  });
+}
+
+function tsconfigAliasesOf(tsconfigDir: string): Alias[] | null {
+  const tsconfig = join(tsconfigDir, "tsconfig.json");
+  let parsed: unknown;
+  try {
+    parsed = Bun.JSONC.parse(readFileSync(tsconfig, "utf8"));
+  } catch {
+    return null;
+  }
+  const rootRecord = asRecord(parsed);
+  if (rootRecord === null || rootRecord.extends !== undefined) return null;
+  const compilerOptions = asRecord(rootRecord.compilerOptions);
+  const paths = asRecord(compilerOptions?.paths);
+  if (paths === null) return [];
+  const base = isString(compilerOptions?.baseUrl)
+    ? resolve(tsconfigDir, compilerOptions.baseUrl)
+    : tsconfigDir;
+  return Object.entries(paths).flatMap(([key, targets]) => {
+    const prefix = KEY.exec(key)?.[1];
+    if (prefix === undefined || !Array.isArray(targets)) return [];
+    return targets.flatMap((entry) => {
+      const stem = isString(entry) ? PATH_TARGET.exec(entry)?.[1] : undefined;
+      return stem === undefined ? [] : [{ prefix, tree: resolvedTree(base, stem) }];
+    });
+  });
+}
+
+function nearestManifestDir(directory: string): string | null {
+  let at = directory;
+  for (;;) {
+    if (existsSync(join(at, "package.json"))) return at;
+    const parent = dirname(at);
+    if (parent === at) return null;
+    at = parent;
+  }
+}
+
+function nearestTsconfigDir(directory: string, stopAt: string): string | null {
+  let at = directory;
+  for (;;) {
+    if (existsSync(join(at, "tsconfig.json"))) return at;
+    if (at === stopAt) return null;
+    const parent = dirname(at);
+    if (parent === at) return null;
+    at = parent;
+  }
 }
 
 function scopeOf(directory: string): PackageScope | null {
   const known = scopes.get(directory);
   if (known !== undefined) return known;
-  const manifest = join(directory, "package.json");
-  const parent = dirname(directory);
-  const scope = existsSync(manifest)
-    ? { root: directory, aliases: aliasesOf(readFileSync(manifest, "utf8")) }
-    : parent === directory
+  const pkgDir = nearestManifestDir(directory);
+  if (pkgDir === null) {
+    scopes.set(directory, null);
+    return null;
+  }
+  const manifestAliases = importsAliasesOf(pkgDir, readFileSync(join(pkgDir, "package.json"), "utf8"));
+  const tsconfigDir = nearestTsconfigDir(directory, pkgDir);
+  const tsconfigAliases = tsconfigDir === null ? [] : tsconfigAliasesOf(tsconfigDir);
+  const aliases =
+    manifestAliases === null || tsconfigAliases === null
       ? null
-      : scopeOf(parent);
+      : [...manifestAliases, ...tsconfigAliases].toSorted((a, b) => b.tree.length - a.tree.length);
+  const scope: PackageScope = { repoRoot: repoRootOf(pkgDir) ?? pkgDir, aliases };
   scopes.set(directory, scope);
   return scope;
 }
@@ -91,20 +168,18 @@ export function subpathAlias(
 ): string | null {
   if (!CLIMB.test(specifier)) return null;
   const scope = scopeOf(dirname(filename));
-  if (scope === null || scope.aliases.length === 0) return null;
-  const from = relative(scope.root, filename).split(sep).join("/");
+  if (scope === null || scope.aliases === null || scope.aliases.length === 0) return null;
+  const from = relative(scope.repoRoot, filename).split(sep).join("/");
   if (relativeOnly.some((tree) => from.startsWith(tree.endsWith("/") ? tree : `${tree}/`))) return null;
-  const target = from.split("/").slice(0, -1);
-  for (const segment of specifier.split("/")) {
-    if (segment === "..") {
-      if (target.pop() === undefined) return null;
-    } else if (segment !== ".") {
-      target.push(segment);
-    }
-  }
-  const path = target.join("/");
-  const alias = scope.aliases.find(({ tree }) => path.startsWith(tree));
-  return alias === undefined ? null : alias.prefix + path.slice(alias.tree.length);
+  const resolved = resolve(dirname(filename), specifier).split(sep).join("/");
+  const alias = scope.aliases.find(({ tree }) => resolved.startsWith(tree));
+  if (alias === undefined) return null;
+  const candidate = alias.prefix + resolved.slice(alias.tree.length);
+  const unambiguous = scope.aliases.every(
+    (other) =>
+      !candidate.startsWith(other.prefix) || other.tree + candidate.slice(other.prefix.length) === resolved,
+  );
+  return unambiguous ? candidate : null;
 }
 
 export function importSpecifier(filename: string, target: string): string {

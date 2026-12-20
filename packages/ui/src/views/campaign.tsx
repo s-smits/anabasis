@@ -1,5 +1,5 @@
 import { type KeyboardEvent, useCallback } from "react";
-import { type ScheduledAction, short } from "../../../../src/campaign/move.ts";
+import type { ScheduledAction } from "../../../../src/campaign/move.ts";
 import { plural } from "../../../../src/meta/text.ts";
 import { ComparisonsChart } from "../components/charts/comparisons.tsx";
 import { EfficiencyChart, HeadroomChart, SignalChart } from "../components/charts/diagnostics.tsx";
@@ -232,7 +232,7 @@ function Detail({
 function Face({ card, names }: { card: HarnessCard; names: Names }) {
   const last = card.comparedIn.at(-1);
   const letter = card.digest === null ? undefined : names[card.digest];
-  const name = card.by === "starter" ? STARTER_NAME : (letter ?? short(card.digest ?? ""));
+  const name = card.by === "starter" ? STARTER_NAME : (letter ?? (card.digest ?? "").slice(0, 8));
   const uncompared = card.by === "starter" ? "the first reference" : `kept ${time(card.at)}`;
   const roles = [
     card.reference ? (
@@ -257,7 +257,7 @@ function Face({ card, names }: { card: HarnessCard; names: Names }) {
       >
         {name}
         {card.digest === null || (letter === undefined && card.by !== "starter") ? null : (
-          <span className="ana-harness-hash">{short(card.digest)}</span>
+          <span className="ana-harness-hash">{card.digest.slice(0, 8)}</span>
         )}
       </span>
       <span className="ana-harness-roles">{roles}</span>

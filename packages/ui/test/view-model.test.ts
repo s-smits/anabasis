@@ -28,9 +28,18 @@ import {
   symmetricTicks,
   tallyText,
 } from "../src/views/campaign-data.ts";
-import { ago, bytes, duration, money, percent, seconds, standing, time } from "../src/views/format.ts";
-import { PART_NAMES, partOf } from "../src/views/harness-parts.tsx";
-import { OUTCOMES } from "../src/views/outcome.ts";
+import {
+  ago,
+  bytes,
+  duration,
+  money,
+  OUTCOMES,
+  percent,
+  seconds,
+  standing,
+  time,
+} from "../src/views/format.ts";
+import { PART_NAMES, partOf } from "../src/views/inspector.tsx";
 
 const NONE: Outcomes = { won: 0, lost: 0, tiedEvery: 0, tiedSome: 0, tiedNone: 0, aside: 0 };
 

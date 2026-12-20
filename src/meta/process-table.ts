@@ -1,14 +1,6 @@
 import { dlopen, FFIType } from "bun:ffi";
 import { runtimeProcess } from "./process.ts";
 
-interface ProcessRow {
-  readonly pid: number;
-  readonly ppid: number;
-  readonly pgid: number;
-  readonly cwd: string | null;
-  readonly program: string | null;
-}
-
 const PROC_ALL_PIDS = 1;
 const PROC_RUID_ONLY = 5;
 const VNODE_PATH_INFO = 9;
@@ -54,7 +46,7 @@ function listedPids(lib: ReturnType<typeof openLibproc>): Int32Array {
   }
 }
 
-export function processTable(): ProcessRow[] {
+export function processTable() {
   libproc ??= openLibproc();
   const lib = libproc;
   const info = new Uint8Array(VNODE_PATH_INFO_BYTES);

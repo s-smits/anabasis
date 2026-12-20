@@ -10,6 +10,7 @@ import type { BashToolInput, ImageProcessor } from "@earendil-works/pi-durable/t
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
+import { CODING_TOOLS } from "../meta/bundle-layout.ts";
 import { asRecord, type JsonObject } from "../meta/json-shape.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { mkdirSync, replaceFile, writeFileSync } from "../meta/filesystem.ts";
@@ -19,7 +20,7 @@ import { shellQuote, toolCliDir } from "../sandbox/isolation.ts";
 import { asError } from "../meta/runtime-values.ts";
 import { type CommandSandbox, heldSeconds } from "./command.ts";
 
-export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;
+export { CODING_TOOLS };
 export type ProgramTool = Pick<AgentTool, "name" | "description" | "parameters">;
 type CodingTool = (typeof CODING_TOOLS)[number];
 

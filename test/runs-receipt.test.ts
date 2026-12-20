@@ -6,7 +6,7 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { runTextSyncOrThrow, terminateAndReapProcessGroupId } from "../src/meta/subprocess.ts";
 import { append, read, TRACE_KINDS } from "../src/kernel/log.ts";
-import { activePauseSince, launchIndexOf, launchRun, ranWith, writeReceipt } from "../tools/runs/receipt.ts";
+import { activePauseSince, launchOf, launchRun, ranWith, writeReceipt } from "../tools/runs/receipt.ts";
 import { localCatalogue } from "../tools/runs/snapshots.ts";
 import { source } from "../tools/runs/view.ts";
 
@@ -168,17 +168,17 @@ describe("a launched run", () => {
     const now = Date.parse("2026-12-20T00:00:30.000Z");
     const full = read(log);
     const filtered = read(log, TRACE_KINDS);
-    expect(activePauseSince(full, launchIndexOf(log, full), now)).toBeNull();
-    expect(activePauseSince(filtered, launchIndexOf(log, filtered), now)).toBeNull();
+    expect(activePauseSince(full, launchOf(log, full).index, now)).toBeNull();
+    expect(activePauseSince(filtered, launchOf(log, filtered).index, now)).toBeNull();
 
     append(log, "campaign.word", { word: "pause", why: "after relaunch" });
     const fullAfter = read(log);
     const filteredAfter = read(log, TRACE_KINDS);
-    expect(activePauseSince(fullAfter, launchIndexOf(log, fullAfter), Date.now())?.event.data.why).toBe(
+    expect(activePauseSince(fullAfter, launchOf(log, fullAfter).index, Date.now())?.event.data.why).toBe(
       "after relaunch",
     );
     expect(
-      activePauseSince(filteredAfter, launchIndexOf(log, filteredAfter), Date.now())?.event.data.why,
+      activePauseSince(filteredAfter, launchOf(log, filteredAfter).index, Date.now())?.event.data.why,
     ).toBe("after relaunch");
 
     const prev = process.cwd();

@@ -8,6 +8,7 @@ import { isString } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { hasText } from "#src/meta/text.ts";
 import { modelNamed } from "../campaign/campaign.ts";
 import { hostNamed, hostsOf, localClusterForRoot, ownName, rawLocalForRoot, RUN_CAP } from "./host-config.ts";
 import type { Host } from "./host-config.ts";
@@ -18,6 +19,7 @@ import {
   billsLogin,
   freshFleet,
   fullOn,
+  loginPresent,
   noLogin,
   plainOnly,
   readLogins,
@@ -39,34 +41,26 @@ import {
 } from "./registry.ts";
 import { asked, verbOn } from "./snapshots.ts";
 
-interface FreshHost {
+type FreshHost = {
   readonly host: Host | undefined;
   readonly capacity: number;
   readonly load?: number | undefined;
-}
-interface Occupancy extends FreshHost {
-  readonly live: number;
-}
+};
+type Occupancy = FreshHost & { readonly live: number };
 type Values = ReturnType<typeof parsed>["values"];
-interface Planning extends Pick<Values, "login" | "logins"> {
+type Planning = Pick<Values, "login" | "logins"> & {
   readonly named: string | undefined;
   readonly flags: readonly string[];
   readonly read: typeof readLogins;
-}
-interface Domain {
-  readonly pack: string;
-  readonly prompt: string;
-}
-interface Planned extends Domain {
-  readonly host: Host | undefined;
-  readonly login: string | undefined;
-}
-interface Start extends Values {
+};
+type Domain = { readonly pack: string; readonly prompt: string };
+type Planned = Domain & { readonly host: Host | undefined; readonly login: string | undefined };
+type Start = Values & {
   readonly label: string;
   readonly seated: readonly string[];
   readonly more: readonly string[];
   readonly commit: string;
-}
+};
 
 const LOAD_WAIT_MS = 5000;
 const CLI_AUTH = {
@@ -176,7 +170,7 @@ async function freshHosts(unavailable: readonly string[]): Promise<FreshHost[]> 
 
 function runHostPool(value: string | undefined, known: readonly Host[]): ReadonlySet<string> | null {
   const trimmed = value?.trim();
-  if (trimmed === undefined || trimmed === "" || trimmed === "all") return null;
+  if (!hasText(trimmed) || trimmed === "all") return null;
   const valid = new Set([HERE, ...known.map((host) => host.name)]);
   const chosen = trimmed.split(",").map((name) => name.trim());
   if (chosen.some((name) => name === "" || !valid.has(name))) {
@@ -236,16 +230,6 @@ export async function freshLogin(
     throw new Error(noLogin(env, allowed) ?? "no allowed login has room for a fresh campaign");
   }
   return chosen;
-}
-
-export async function loginPresent(host: Host, login: string): Promise<boolean> {
-  const [result] = await asked(["active", "--here", "--login", login], [host]);
-  if (result?.lines === null || result === undefined) {
-    throw new Error(`${host.name}: cannot check login presence`);
-  }
-  const answer = result.lines.join("\n");
-  if (answer !== "true" && answer !== "false") throw new Error(`${host.name}: invalid login presence answer`);
-  return answer === "true";
 }
 
 export function freshHost(

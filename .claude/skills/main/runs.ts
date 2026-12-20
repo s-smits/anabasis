@@ -1,8 +1,6 @@
-import { backends } from "#src/agent/backends/models.ts";
-import { climbReportData, starterIn } from "#src/campaign/climb.ts";
+import { climbReportData, starterIn, validityOf } from "#src/campaign/climb.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { draftObjectiveOf, openingOf, recordedSetting } from "#src/campaign/opening.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import type { Tally } from "#src/kernel/compare.ts";
@@ -14,19 +12,25 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { activeClockOf, billedBetween, sessionMeter } from "#src/kernel/meter.ts";
+import { activeClockOf, billedBetween, overloadOf, sessionMeter } from "#src/kernel/meter.ts";
 import { endingOf, firstComparisonSaturation, lastReports, pairsReported } from "#src/kernel/reports.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
-import { asRecord, asString, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonValue,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { dirname, join, relative, sep } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { median } from "#src/meta/tally.ts";
-import { validityOf } from "#tools/campaign/close.ts";
-import { modelNamed, recordedSetting, sweepOptions } from "#tools/campaign/campaign.ts";
 import { parseReceiptTimestamp, ranWith, receipts } from "#tools/runs/receipt.ts";
 import { campaignOriginKey, domainOf, packOf, SEED_FILE } from "#tools/runs/registry.ts";
 import { promotionsOf } from "#tools/runs/summary.ts";
@@ -34,7 +38,6 @@ import { firstComparisonDelay } from "#tools/runs/view.ts";
 import { campaignLogs, canonicalPath, type Found, rehearsed } from "./logs.ts";
 import { MISSING } from "./print.ts";
 import { summed } from "./stats.ts";
-import { overloadOf } from "./time.ts";
 
 const TURN_KINDS: readonly EventKind[] = [...TRACE_KINDS].filter((kind) => !CALL_KINDS.has(kind));
 const LIVE_MS = 2 * HOUR_MS;
@@ -155,9 +158,9 @@ function releasesOf(repo: string): { name: string; at: number }[] {
 }
 
 function judgedLabel(events: readonly LogEvent[], opening: ReturnType<typeof openingOf>): string {
-  const draft = draftOf(events);
+  const drafted = draftObjectiveOf(events);
   const judged =
-    draft === null ? opening?.judged === true : hasJudge(draft.objective) && frozenChecker(events) !== null;
+    drafted !== undefined ? hasJudge(drafted) && frozenChecker(events) !== null : opening?.judged === true;
   if (!judged) return "";
   const reviewer = opening?.seats.reviewer ?? null;
   return reviewer === null ? " judged" : ` judged(${reviewer.model.replace(/^claude\//u, "")})`;
@@ -230,23 +233,26 @@ function validitySteps(events: readonly LogEvent[], comparisons: ReturnType<type
   return lastReports(events).map(({ session, data }) => {
     const valid = asRecord(data.valid);
     const points = asRecord(data.points);
-    const fresh = freshBy.get(session) ?? (isString(data.fresh) ? data.fresh : "");
+    const fresh = freshBy.get(session) ?? textOf(data.fresh);
     return {
       fresh,
       reading: asString(data.reading),
-      valid: Array.isArray(valid?.old) ? { old: valid.old.map((each) => (isNumber(each) ? each : 0)) } : null,
+      valid: Array.isArray(valid?.old) ? { old: valid.old.map((each) => numberOf(each)) } : null,
       points: isNumber(points?.validity) ? { validity: points.validity } : null,
     };
   });
 }
 
-function meters(): (name: string) => Meter {
+async function meters(): Promise<(name: string) => Meter> {
+  const [{ backends }, { modelNamed, sweepOptions }] = await Promise.all([
+    import("#src/agent/backends/models.ts"),
+    import("#tools/campaign/campaign.ts"),
+  ]);
   const held = new Map<string, Meter>();
-  let models: ReturnType<typeof backends> | undefined;
+  const models = backends(sweepOptions());
   return (name) => {
     const found = held.get(name);
     if (found !== undefined) return found;
-    models ??= backends(sweepOptions());
     const meter = sessionMeter(modelNamed(name));
     meter.catalogue(models);
     held.set(name, meter);
@@ -320,19 +326,27 @@ function cutOf(logged: readonly LogEvent[], { until, age = Infinity, activeAge =
   return { events, last, moment: Math.min(now, aged) };
 }
 
+const HARNESS_KINDS: readonly EventKind[] = [
+  "build.checkpoint",
+  "build.finished",
+  "harness.promoted",
+  "harness.version",
+  "comparison.started",
+];
+
 function harnessesOf(events: readonly LogEvent[]) {
   const starter = starterIn(events);
   const seen = new Set<string>();
   let latest: string | null = null;
-  for (const { kind, data } of events) {
+  for (const {
+    event: { kind, data },
+  } of eventsOf(events, HARNESS_KINDS)) {
     const raw =
-      kind === "build.checkpoint" || kind === "build.finished" || kind === "harness.promoted"
-        ? [data.harness]
-        : kind === "harness.version"
-          ? [data.version]
-          : kind === "comparison.started"
-            ? [data.fresh, data.old]
-            : [];
+      kind === "harness.version"
+        ? [data.version]
+        : kind === "comparison.started"
+          ? [data.fresh, data.old]
+          : [data.harness];
     for (const digest of raw) {
       if (isString(digest) && digest !== "" && digest !== starter) {
         seen.add(digest);
@@ -406,7 +420,7 @@ function runOf(
     const { harness } = events[at]?.data ?? {};
     return {
       nth: nth + 1,
-      harness: isString(harness) ? harness : "",
+      harness: textOf(harness),
       confirmed: (opened?.starter_tally ?? null) === null ? null : opened?.confirmed === true,
       elapsed: hours(now - first),
       active: activeAt(now),
@@ -508,7 +522,7 @@ export function runFromEvents(
 export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full") {
   const { home, names = [], has = [], holds = [], repo, until, localOnly = false } = asked;
   const tags = releasesOf(repo);
-  const meterOf = mode === "full" ? meters() : null;
+  const meterOf = mode === "full" ? await meters() : null;
   const skipped: string[] = [];
   const runs: Run[] = [];
   const logOf = new Map<Run, Found>();
@@ -519,7 +533,7 @@ export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full")
     const key = `${found.path}\0${String(age)}`;
     const cached = cutCache.get(key);
     if (cached !== undefined) return cached;
-    const cut = runOf(found, readCompact(found.path, null), tags, meterOf, { until, age }) ?? run;
+    const cut = runOf(found, readCompact(found.path, CALL_KINDS), tags, meterOf, { until, age }) ?? run;
     cutCache.set(key, cut);
     return cut;
   };
@@ -534,7 +548,7 @@ export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full")
     const found = parts.length === 3 ? { ...entry, path, archived: parts[0] ?? "here" } : { ...entry, path };
     if (has.length + holds.length > 0 && !ranWith(found.path, repo, { has, holds })) continue;
     try {
-      const run = runOf(found, readCompact(found.path, null), tags, meterOf, { until });
+      const run = runOf(found, readCompact(found.path, CALL_KINDS), tags, meterOf, { until });
       if (run === null) continue;
       runs.push(run);
       logOf.set(run, found);

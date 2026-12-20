@@ -1,4 +1,4 @@
-import { isRecord, type JsonValue } from "./json-shape.ts";
+import { asRecord, isRecord, type JsonValue } from "./json-shape.ts";
 
 interface ResolveJsonPathResult {
   found: boolean;
@@ -26,4 +26,44 @@ export function resolveJsonPath(root: JsonValue, path: string): ResolveJsonPathR
     } else return { found: false, value: undefined };
   }
   return { found: true, value };
+}
+
+export function resolveJsonPointer(root: JsonValue | undefined, pointer: string): JsonValue | undefined {
+  if (pointer === "") return root;
+  if (!pointer.startsWith("/")) return undefined;
+  let value: JsonValue | undefined = root;
+  for (const raw of pointer.slice(1).split("/")) {
+    const token = raw.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (Array.isArray(value)) {
+      const idx = /^(?:0|[1-9]\d*)$/u.test(token) ? Number(token) : -1;
+      if (idx < 0 || idx >= value.length) return undefined;
+      value = value[idx];
+    } else if (isRecord(value) && Object.hasOwn(value, token)) value = value[token];
+    else return undefined;
+  }
+  return value;
+}
+
+function patchJsonPath(
+  current: JsonValue | undefined,
+  tokens: readonly string[],
+  value: JsonValue,
+): JsonValue {
+  const [head, ...rest] = tokens;
+  if (head === undefined) return structuredClone(value);
+  if (Array.isArray(current)) {
+    const index = Number(head.slice(1, -1));
+    return current.with(index, patchJsonPath(current[index], rest, value));
+  }
+  const record = asRecord(current) ?? {};
+  const key = head.slice(1);
+  return { ...record, [key]: patchJsonPath(record[key], rest, value) };
+}
+
+export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
+  const tokens = jsonPathTokens(path);
+  if (tokens === null || !resolveJsonPath(answer, path).found) {
+    throw new Error(`${path} is not an existing field of the answer`);
+  }
+  return patchJsonPath(answer, tokens, value);
 }

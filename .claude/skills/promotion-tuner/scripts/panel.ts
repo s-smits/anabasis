@@ -1,11 +1,11 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
-import { SCREEN_MIN_TASKS } from "#src/campaign/round.ts";
 import {
   isScreenLosing,
   isSignificant,
   JUDGE_STEP,
   objectiveScoreDelta,
   pointsOf,
+  SCREEN_MIN_TASKS,
   signFlipP,
   signTestP,
   TIE_BREAK_STEP,
@@ -469,7 +469,7 @@ export function isScreenedOut(
   method: StepTest = "wilcoxon",
 ): boolean {
   const screen = mechanism.screen;
-  if (screen === undefined || screen === null || screen <= 0) return false;
+  if (screen == null || screen <= 0) return false;
   if (tasks.length <= screen || tasks.length < SCREEN_MIN_TASKS) return false;
   return isScreenLosing(scores.slice(0, screen), method);
 }

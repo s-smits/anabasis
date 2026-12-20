@@ -1,15 +1,9 @@
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
-import {
-  type Api,
-  type AssistantMessage,
-  calculateCost,
-  type Model,
-  type Models,
-  type Usage,
-} from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, Models, Usage } from "@earendil-works/pi-ai";
+import { calculateCost } from "@earendil-works/pi-ai/models";
 import type { UsageState } from "@earendil-works/pi-durable";
 import { HOUR_MS, MINUTE_MS } from "../meta/clock.ts";
-import { asString, isNumber, isString } from "../meta/json-shape.ts";
+import { asNumber, asString, isNumber, isString, memoByArray, numberOf, textOf } from "../meta/json-shape.ts";
 import { mean, median } from "../meta/tally.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { examinerSessions } from "./solves.ts";
@@ -50,12 +44,6 @@ interface Parts {
 const FIELDS = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h", "dollars"] as const;
 const NO_TOKENS: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
 const NONE: Spend = { ...NO_TOKENS, dollars: 0 };
-interface PartsCache {
-  readonly length: number;
-  readonly last: LogEvent | undefined;
-  readonly map: Map<string, Parts>;
-}
-const PARTS_CACHE = new WeakMap<readonly LogEvent[], PartsCache>();
 
 export const NOTHING_SPENT: Spent = { turns: 0, tokens: NO_TOKENS, billed: 0, reportedCost: null };
 
@@ -269,8 +257,7 @@ export function sessionMeter(model: Model<Api>) {
 
 export const roleOf = (kind: string): string | undefined => ROLES.get(kind.split(".")[0] ?? "");
 
-const billedOn = ({ kind, data }: LogEvent) =>
-  kind !== BUILD_STARTED && isNumber(data.billed) ? data.billed : null;
+const billedOn = ({ kind, data }: LogEvent) => (kind === BUILD_STARTED ? null : asNumber(data.billed));
 
 export function billedAll(events: readonly LogEvent[], upTo = events.length - 1): number {
   if (upTo < 0) return 0;
@@ -308,9 +295,7 @@ export function billedFor(events: readonly LogEvent[], id: string): number {
   return span + comparison;
 }
 
-function billedIndex(events: readonly LogEvent[]): Map<string, Parts> {
-  const [last, cached] = [events.at(-1), PARTS_CACHE.get(events)];
-  if (cached?.length === events.length && cached.last === last) return cached.map;
+const billedIndex = memoByArray((events: readonly LogEvent[]): Map<string, Parts> => {
   const [owners, map, active] = [ownersOf(events), new Map<string, Parts>(), new Set<string>()];
   const add = (id: string, key: keyof Parts, dollars: number) => {
     const held = map.get(id) ?? { session: 0, span: 0, comparison: 0 };
@@ -355,26 +340,30 @@ function billedIndex(events: readonly LogEvent[]): Map<string, Parts> {
       add(owner.by, owner.asked ? "comparison" : "session", dollars);
     }
   }
-  PARTS_CACHE.set(events, { length: events.length, last, map });
   return map;
-}
+});
 
 export function billedParts(events: readonly LogEvent[], id: string): Readonly<Parts> {
   return { ...(billedIndex(events).get(id) ?? { session: 0, span: 0, comparison: 0 }) };
 }
 
-export function spendOf(events: readonly LogEvent[]): [string, number][] {
-  const [sessions, owners, billed] = [examinerSessions(events), ownersOf(events), new Map<string, number>()];
+export function spendOf(events: readonly LogEvent[], upTo = events.length - 1): [string, number][] {
+  if (upTo < 0) return [];
+  const [sessions, owners, billed] = [
+    examinerSessions(events, upTo),
+    ownersOf(events),
+    new Map<string, number>(),
+  ];
   const add = (kind: string, solve: unknown, dollars: number) => {
     const base = roleOf(kind);
     const owner = isString(solve) ? owners.get(solve) : undefined;
     const role = base === "solver" && owner?.asked === true && sessions.has(owner.by) ? "examiner" : base;
     if (role !== undefined) billed.set(role, (billed.get(role) ?? 0) + dollars);
   };
-  for (const { event } of eventsOf(events, BILLED_KINDS)) {
+  for (const { event } of eventsOf(events, BILLED_KINDS, upTo)) {
     add(event.kind, event.data.solve, billedOn(event) ?? 0);
   }
-  for (const { of, id, dollars } of unfinished(events)) add(of, id, dollars);
+  for (const { of, id, dollars } of unfinished(events, upTo)) add(of, id, dollars);
   return ROLE_ORDER.flatMap((role): [string, number][] =>
     billed.has(role) ? [[role, billed.get(role) ?? 0]] : [],
   ).toSorted(([, a], [, b]) => b - a);
@@ -424,14 +413,14 @@ export function spansOf(events: readonly LogEvent[]): Span[] {
     }
     const part = SPAN_STARTS.get(kind);
     if (part !== undefined) {
-      const id = isString(data.session) ? data.session : "";
+      const id = textOf(data.session);
       const key = `${kind}:${id}`;
       if (!open.has(key)) open.set(key, { part, id, from: time });
       continue;
     }
     const start = SPAN_ENDS.get(kind);
     if (start !== undefined) {
-      close(`${start}:${isString(data.session) ? data.session : ""}`, time);
+      close(`${start}:${textOf(data.session)}`, time);
       continue;
     }
     const cut = [...open].filter(([, span]) => span.part === "comparisons");
@@ -486,7 +475,7 @@ export function overloadOf(events: readonly LogEvent[]): (from: number, to: numb
   const waits = waitsOf(events);
   let cores: number | undefined;
   const samples = eventsOf(events, LOAD_SCAN_KINDS).flatMap(({ event: { at, data } }) => {
-    if (isNumber(data.cores) && data.cores > 0) cores = data.cores;
+    if (numberOf(data.cores) > 0) cores = numberOf(data.cores);
     const load = Array.isArray(data.load) ? data.load[0] : data.load;
     return isNumber(load) && cores !== undefined
       ? [{ at: Date.parse(at), unserved: Math.max(0, 1 - cores / load) }]

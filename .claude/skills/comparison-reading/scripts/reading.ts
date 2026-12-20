@@ -3,7 +3,7 @@ import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.t
 import { namedLogs } from "#skills/main/logs.ts";
 import { formatTally } from "#skills/main/print.ts";
 import { billedRate } from "#src/campaign/admission.ts";
-import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
+import { type Called, calledBy, namesOf } from "#src/campaign/move.ts";
 import {
   decidedBy,
   isSignificant,
@@ -15,15 +15,25 @@ import {
   UNMEASURED,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
-import type { Paired, StepTest, Tally } from "#src/kernel/compare.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import type { Paired, Tally } from "#src/kernel/compare.ts";
+import { CALL_KINDS, eventsOf, type LogEvent, readCompact } from "#src/kernel/log.ts";
 import { headroomStatus, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
-import { asNumber, asRecord, asString, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
+import {
+  asArray,
+  asNumber,
+  asRecord,
+  asString,
+  isBoolean,
+  isNumber,
+  isString,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { percent } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { formatSideGap, sideGap, type SideGap } from "#tools/wri/pairs.ts";
+import { formatSideGap, sideGap } from "#tools/wri/pairs.ts";
 import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/promotion.ts";
 
 const USAGE = `usage:
@@ -36,62 +46,11 @@ const ZONE_HEADER =
   "campaign\tcomparison\tkind\tepoch\treading\ttasks\tref_none\tref_some\tref_all\tref_valid_share\tuntied_validity\tuntied_objective\ttied\tuntied_share\taa_untied\taa_share";
 
 type Tested = Tally & { readonly p: number };
-interface Start {
-  readonly data: JsonObject;
-  readonly rate: number | null;
-}
-type Zone = Readonly<
-  Record<
-    "tasks" | "none" | "some" | "all" | "valid" | "solves" | "validity" | "code" | "judge" | "tied",
-    number
-  >
->;
-interface Row {
-  readonly session: string;
-  readonly reading: string;
-  readonly old: string;
-  readonly fresh: string | null;
-  readonly level: number;
-  readonly test: StepTest;
-  readonly screened: boolean;
-  readonly solves: number | null;
-  readonly scored:
-    | (Tested & { readonly detectable: number | null | undefined; readonly falseRate: number | null })
-    | null;
-  readonly unbilled: Tested | null;
-  readonly frontier: Tested | null;
-  readonly retained: Tested | typeof UNMEASURED | null;
-  readonly aa:
-    | (Tally & { readonly flips: number | null; readonly omitted: boolean; readonly step: boolean })
-    | null;
-  readonly reverse: number | null;
-  readonly margin: { readonly spare: number } | { readonly short: number | null } | null;
-  readonly need: {
-    readonly losses: number;
-    readonly wins: number | null;
-    readonly untied: number;
-    readonly most: { readonly wins: number; readonly losses: number } | null;
-  } | null;
-  readonly cap: {
-    readonly dollars: number | null;
-    readonly reserve: number | null;
-    readonly solves: number | null;
-    readonly rate: number | null;
-    readonly cost: number | null;
-    readonly capped: boolean | null;
-  };
-  readonly room: "saturated" | "unsolvable" | "open";
-  readonly tallied: number;
-  readonly apart: Readonly<Record<(typeof APART)[number], number>>;
-  readonly reread: "step" | "no-step" | null;
-  readonly kind: "starter" | "candidate";
-  readonly epoch: number;
-  readonly zone: Zone | null;
-  readonly gap: { readonly old: SideGap; readonly fresh: SideGap } | null;
-}
+type Start = { readonly data: JsonObject; readonly rate: number | null };
+type Row = ReturnType<typeof rowsOf>[number];
 
 const numbers = (v: JsonValue | undefined) => (Array.isArray(v) && v.every(isNumber) ? v : null);
-const count = (v: JsonValue | undefined) => (Array.isArray(v) ? v.length : 0);
+const count = (v: JsonValue | undefined) => asArray(v).length;
 const pOf = (p: number) => (p < 0.0001 ? p.toExponential(1) : p.toFixed(4));
 const dollars = (v: number | null) => (v === null ? NOT_RECORDED : `$${v.toFixed(2)}`);
 const share = (part: number, whole: number) => (whole === 0 ? "" : (part / whole).toFixed(2));
@@ -104,13 +63,8 @@ function testedIn(value: JsonValue | undefined): Tested | null {
     : null;
 }
 
-function rowOf(
-  session: string,
-  data: JsonObject,
-  level: number | null,
-  start?: Start,
-): Omit<Row, "zone" | "gap" | "epoch"> {
-  const at = level ?? (isNumber(data.level) ? data.level : 0);
+function rowOf(session: string, data: JsonObject, level: number | null, start?: Start) {
+  const at = level ?? numberOf(data.level);
   const method = stepTestIn(start?.data);
   const pFor = (values: readonly number[]) => (method === "sign" ? signTestP(values) : wilcoxonP(values));
   const scored = asRecord(data.scored);
@@ -131,8 +85,8 @@ function rowOf(
   const rate = start?.rate ?? null;
   return {
     session,
-    reading: isString(data.reading) ? data.reading : "unknown",
-    old: isString(data.old) ? data.old : "",
+    reading: textOf(data.reading, "unknown"),
+    old: textOf(data.old),
     fresh: asString(data.fresh),
     level: at,
     test: method,
@@ -191,14 +145,14 @@ function rowOf(
     },
     reread: Array.isArray(scored?.differences)
       ? isSignificant(scoresIn(data.scored), at, method)
-        ? "step"
-        : "no-step"
+        ? ("step" as const)
+        : ("no-step" as const)
       : null,
-    kind: data.fresh === data.starter ? "starter" : "candidate",
+    kind: data.fresh === data.starter ? ("starter" as const) : ("candidate" as const),
   };
 }
 
-function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>): Pick<Row, "zone" | "gap"> {
+function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>) {
   const gap = pairs.some(({ objective }) => objective !== undefined)
     ? { old: sideGap(pairs, "old", bests), fresh: sideGap(pairs, "fresh", bests) }
     : null;
@@ -225,17 +179,17 @@ function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>):
   return { zone, gap };
 }
 
-function rowsOf(events: readonly LogEvent[], level: number | null, only: string | null): Row[] {
+function rowsOf(events: readonly LogEvent[], level: number | null, only: string | null) {
   const solves = ended(solvesIn(events));
   const starts = new Map(
-    events.flatMap(({ kind, data }, at): [string, Start][] =>
-      kind === "comparison.started" && isString(data.session)
+    eventsOf(events, "comparison.started").flatMap(({ index: at, event: { data } }): [string, Start][] =>
+      isString(data.session)
         ? [[data.session, { data, rate: billedRate(solves.filter(({ finished }) => finished < at)) }]]
         : [],
     ),
   );
   const { bests } = poolOf(events);
-  const promoted = events.flatMap(({ kind }, at) => (kind === "harness.promoted" ? [at] : []));
+  const promoted = eventsOf(events, "harness.promoted").map(({ index }) => index);
   return lastReports(events)
     .filter(({ session }) => only === null || session === only)
     .map((report) => ({
@@ -263,7 +217,7 @@ function rowLines(row: Row, called: Called): string[] {
           ? "no step with every loss turned to a win"
           : `${String(margin.short)} of its largest losses turned to wins read a step`;
   const most =
-    need?.most === null || need === null
+    need?.most == null
       ? `${String(need?.untied)} untied tasks read no step even all won`
       : `${String(need.untied)} untied tasks read a step at most at ${String(need.most.wins)}-${String(need.most.losses)}`;
   const rereadLine =
@@ -327,7 +281,11 @@ if (import.meta.main) {
       if (args.flag("zone")) {
         console.log(ZONE_HEADER);
         for (const { name, path } of await namedLogs(args.positionals)) {
-          for (const { session, kind, epoch, reading, zone: z, aa } of rowsOf(read(path), null, null)) {
+          for (const { session, kind, epoch, reading, zone: z, aa } of rowsOf(
+            readCompact(path, CALL_KINDS),
+            null,
+            null,
+          )) {
             if (z === null) continue;
             const aaUntied = aa === null || aa.omitted ? null : aa.wins + aa.losses;
             console.log(
@@ -359,7 +317,7 @@ if (import.meta.main) {
       const level = args.number("level");
       if (level !== null && !(level > 0 && level < 1)) args.die("--level must be a number between 0 and 1");
       const only = args.value("comparison");
-      const events = read(await logAcross(args.positionals[0] ?? ""));
+      const events = readCompact(await logAcross(args.positionals[0] ?? ""), CALL_KINDS);
       const rows = rowsOf(events, level, only);
       if (only !== null && rows.length === 0) {
         throw new CommandFailure(`no comparison ${only} reported in this log`);

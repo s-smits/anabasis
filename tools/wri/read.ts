@@ -394,7 +394,7 @@ const apart = (cut: string, open: string) =>
 
 function solveTriggers(log: Index, steps: readonly CampaignStep[]): Trigger[] {
   const done = log.solves.filter((s) => s.outcome !== null);
-  const unended = steps.flatMap((s) => (s.step === "examiner" && s.ended === null ? [s] : []));
+  const unended = steps.filter((s) => s.step === "examiner" && s.ended === null);
   const ids = (cut: boolean) => unended.flatMap((s) => (s.cut === cut ? [s.id] : [])).join(", ");
   const { cut, open } = unendedSolves(log);
   const non = done.filter((s) => s.outcome === "non-result" && s.cancelledBy !== "admission");

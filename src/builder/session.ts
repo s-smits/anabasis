@@ -3,11 +3,11 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { conditionsOf, type Limits } from "../kernel/condition.ts";
 import { type Contract, publicContract } from "../kernel/contract.ts";
-import { append, CALL_KINDS, isReferenceChange, read, TRACE_KINDS } from "../kernel/log.ts";
+import { append, CALL_KINDS, isReferenceChange, read, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import type { LogEvent } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
-import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
+import { type Cap, INTERRUPTED, spent } from "../kernel/reports.ts";
 import { ended as endedSolves, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
@@ -16,20 +16,28 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   renameSync,
   replaceFile,
   rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isString } from "../meta/json-shape.ts";
+import { asRecord, asString, isString, numberOf } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { basename, dirname, join } from "../meta/path.ts";
+import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { tavilySearchTools } from "../tools/web-search.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
-import { linkInput, networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
+import {
+  keepCutNotes,
+  keepMemory,
+  linkInput,
+  MEMORY_FILE,
+  MEMORY_LIMIT,
+  networkReach,
+  sandboxBase,
+  sessionDirs,
+} from "../tools/command.ts";
 import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
@@ -55,7 +63,6 @@ import {
   seedSavedHarnesses,
   snapshot,
 } from "./store.ts";
-import { retainTextHeadTail } from "../../vendor/claude-mem/text-truncation.ts";
 import {
   continuation,
   firstMessage,
@@ -155,7 +162,7 @@ const ENDINGS = ["finished", "killed", "wall", "crashed", "turns"] as const;
 
 export async function practised(request: SolveRequest): Promise<Practised> {
   const ending = await solve(request);
-  const events = read(request.log, TRACE_KINDS);
+  const events = readCompact(request.log, TRACE_KINDS);
   const last = endedSolves(solvesIn(events).filter(({ id }) => id.startsWith(`${request.id}-`))).at(-1);
   const named = conditionsOf(events).get(request.condition)?.harness;
   const opened = last?.end.harness;
@@ -166,39 +173,13 @@ export async function practised(request: SolveRequest): Promise<Practised> {
 }
 
 export async function keepPractised(log: string, id: string, states: string): Promise<void> {
-  const { digest, kept } = lastPractice(read(log, TRACE_KINDS), id);
+  const { digest, kept } = lastPractice(readCompact(log, TRACE_KINDS), id);
   const opened = await practisedSnapshot(states, digest);
   if (opened !== null && !kept)
     append(log, "build.checkpoint", { session: id, harness: opened.harness.digest });
 }
 
-export const MEMORY_FILE = "MEMORY.md";
-export const MEMORY_LIMIT = 10_000;
-
-function boundedNote(text: string): string {
-  if (text.length <= MEMORY_LIMIT) return text;
-  const room = MEMORY_LIMIT - 40;
-  const { head, tail } = retainTextHeadTail(text, (room * 2) / 3, room / 3);
-  return `${head}\n[${String(text.length - head.length - tail.length)} characters cut here]\n${tail}`;
-}
-
-export function keepMemory(home: string, root: string, id: string): void {
-  try {
-    const file = join(home, MEMORY_FILE);
-    const target = join(root, id);
-    if (existsSync(target) || lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true) return;
-    const text = readFileSync(file, "utf8").trim();
-    if (text === "") return;
-    mkdirSync(target, { recursive: true });
-    writeFileSync(join(target, MEMORY_FILE), `${boundedNote(text)}\n`);
-  } catch {
-    // Ignore note persistence failures so a round is never aborted over optional memory.
-  }
-}
-
-export function keepCutNotes(log: string, id: string): void {
-  keepMemory(sessionDirs(log, id).home, join(dirname(log), "memory"), id);
-}
+export { keepCutNotes, keepMemory, MEMORY_FILE, MEMORY_LIMIT, sessionDirs, spent };
 
 const practiceSlug = (task: PublicTask) => task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
 
@@ -323,12 +304,11 @@ export async function session(
   }
   const { practiceSolves, ...sessionLimits } = limits;
   const openingBudget = openingOf(before)?.budget;
-  const boundedByBudget =
-    request.campaign !== undefined && openingBudget !== null && openingBudget !== undefined;
+  const boundedByBudget = request.campaign !== undefined && openingBudget != null;
   const last = before.findLast(
     ({ kind, data }) => (kind === "build.turn" || kind === "build.call") && data.activeSeconds !== undefined,
   )?.data;
-  const since = began - 1000 * (asNumber(last?.activeSeconds) ?? 0);
+  const since = began - 1000 * numberOf(last?.activeSeconds);
   const active = await makeBench(request, parent.digest, since, dirs.staged, dirs.home);
   const { sharedDir } = active.bench;
   mkdirSync(sharedDir, { recursive: true });
@@ -355,7 +335,7 @@ export async function session(
   const persistence =
     store === undefined
       ? undefined
-      : { dir: store, offset: asNumber(last?.turn) ?? 0, elapsed: active.clock.seconds };
+      : { dir: store, offset: numberOf(last?.turn), elapsed: active.clock.seconds };
   if (last?.tool === "finish" && last.isError === false) {
     const args = asRecord(last.args);
     active.bench.note = asString(args?.note)?.trim() ?? null;
@@ -377,7 +357,7 @@ export function writeOpening(home: string, content: string): void {
 
 export async function openingFor(bench: Bench, preview?: Used): Promise<string> {
   const { request } = bench;
-  const recorded = read(request.log, CALL_KINDS);
+  const recorded = readCompact(request.log, CALL_KINDS);
   const used = preview ?? usedAt(bench, 0, 0, recorded);
   const campaign = campaignOf(recorded);
   const { practice, line: working } = await practiceFeedback(bench, recorded);
@@ -461,7 +441,7 @@ export async function building(request: BuildRequest, preview?: { opening: Openi
   const { bench, clock } = await makeBench(request, parent.digest, 0, dirs.staged);
   clock.close();
   const campaign = request.campaign?.(bench);
-  const used = usedAt(bench, 0, 0, read(request.log, CALL_KINDS), preview?.opening);
+  const used = usedAt(bench, 0, 0, readCompact(request.log, CALL_KINDS), preview?.opening);
   const first = await openingFor(bench, used);
   const sandbox: CommandSandbox = {
     base: {
@@ -511,7 +491,7 @@ async function converse(
       bench,
       offset + turns.length - (moment === "during-tools" ? 1 : 0),
       clock.seconds(),
-      request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS),
+      request.cap === undefined && campaign === undefined ? [] : readCompact(log, CALL_KINDS),
     );
   let footerSent = false;
   let compacted = false;
@@ -537,7 +517,7 @@ async function converse(
     if (
       campaign === undefined &&
       request.cap !== undefined &&
-      billedParts(read(log, CALL_KINDS), request.id).session >= request.cap.dollars
+      billedParts(readCompact(log, CALL_KINDS), request.id).session >= request.cap.dollars
     ) {
       bench.halt.abort();
     }
@@ -574,7 +554,7 @@ async function converse(
       await bench.practising;
       if (compacted) return joinSections(await refreshedOpening(), ...early.splice(0));
       const hook = campaign?.hook(true);
-      const { line } = await practiceFeedback(bench, read(log, TRACE_KINDS));
+      const { line } = await practiceFeedback(bench, readCompact(log, TRACE_KINDS));
       return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...early.splice(0));
     },
     onTurn: () => {
@@ -621,7 +601,7 @@ async function finishSession(
     return bench.fatal === null ? (ENDINGS.find((reason) => by[reason]) ?? "stopped") : "crashed";
   };
   const leftOpen = (ended: Built["ended"]): Built | null => {
-    if (!resumable || (ended !== "crashed" && ended !== "killed" && ended !== "stopped")) return null;
+    if (!resumable || !["crashed", "killed", "stopped"].includes(ended)) return null;
     if (bench.fatal !== null) throw bench.fatal;
     if (crash !== null) throw new Error(crash);
     return { harness: null, dir: null, changed: false, ended };
@@ -639,7 +619,10 @@ async function finishSession(
     frozen = await snapshot(bench, stopSnapshot);
   } catch (error) {
     broken = errorMessage(error);
-    frozen = await practisedSnapshot(request.states, lastPractice(read(log, TRACE_KINDS), request.id).digest);
+    frozen = await practisedSnapshot(
+      request.states,
+      lastPractice(readCompact(log, TRACE_KINDS), request.id).digest,
+    );
   } finally {
     clock.close();
   }
@@ -682,18 +665,6 @@ async function finishSession(
   };
 }
 
-export function spent(events: readonly LogEvent[], id: string): string | null {
-  const mine = events.filter(({ data }) => data.session === id);
-  if (!mine.some(({ kind }) => kind === BUILD_STARTED)) return null;
-  const ended = mine.findLast(({ kind }) => kind === BUILD_FINISHED)?.data.ended;
-  if (ended === undefined) {
-    return `session ${id} started and never finished; a round does not run a second session under one id`;
-  }
-  return INTERRUPTED.has(ended)
-    ? `session ${id} ${ended === "killed" ? "was killed" : "crashed"}, so what it froze is not compared`
-    : null;
-}
-
 async function left(events: readonly LogEvent[], request: BuildRequest, parent: string) {
   const mine = events.filter(({ data }) => data.session === request.id);
   const started = mine.find(({ kind }) => kind === BUILD_STARTED)?.data;
@@ -718,16 +689,12 @@ export async function sessionOnce(
   builder?: (request: BuildRequest) => Promise<Built>,
 ) {
   const parent = (await openHarness(request.parent)).digest;
-  if ((await left(read(request.log, TRACE_KINDS), request, parent)) === undefined) {
+  if ((await left(readCompact(request.log, TRACE_KINDS), request, parent)) === undefined) {
     await (builder ?? build)(request);
   }
-  const built = await left(read(request.log, TRACE_KINDS), request, parent);
+  const built = await left(readCompact(request.log, TRACE_KINDS), request, parent);
   if (built === undefined) throw new Error(`session ${request.id} ran and left no record in the log`);
   return built;
-}
-
-export function sessionDirs(log: string, id: string): SolveDirs {
-  return solveDirs(`build-${basename(dirname(log))}-${id}`);
 }
 
 export async function build(request: BuildRequest): Promise<Built> {
@@ -745,7 +712,7 @@ export async function build(request: BuildRequest): Promise<Built> {
     if (
       durable &&
       lstatSync(dirs.home, { throwIfNoEntry: false })?.isDirectory() !== true &&
-      read(request.log, TRACE_KINDS).some(({ kind }) => kind === BUILD_STARTED)
+      readCompact(request.log, TRACE_KINDS).some(({ kind }) => kind === BUILD_STARTED)
     ) {
       throw new Error("The recorded Builder workspace is missing.");
     }

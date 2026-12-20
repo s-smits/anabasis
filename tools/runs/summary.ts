@@ -1,4 +1,10 @@
-import { climbReportData, retainedPromotedDigests, standingEpochs } from "#src/campaign/climb.ts";
+import {
+  type climbReportData,
+  epochsOf,
+  retainedPromotedDigests,
+  standingEpochs,
+  starterReads,
+} from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import {
@@ -13,7 +19,16 @@ import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
 import { comparisonFloor, minSignificantTallies, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import {
+  asArray,
+  asRecord,
+  isBoolean,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  numberOf,
+} from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 
@@ -51,7 +66,7 @@ export const dollars = (value: number): string => `$${value.toFixed(2)}`;
 export const short = (value: unknown) =>
   isString(value) ? value.replaceAll(/\s+/gu, " ").slice(0, 160) : "";
 export const word = (value: unknown): string => (isString(value) || isNumber(value) ? String(value) : "?");
-const sized = (value: unknown) => (Array.isArray(value) ? value.length : 0);
+const sized = (value: JsonValue | undefined) => asArray(value).length;
 const cost = (data: JsonObject) =>
   `${isNumber(data.seconds) ? ` in ${minutes(data.seconds * 1000)}` : ""}${isNumber(data.billed) ? `, ${dollars(data.billed)}` : ""}`;
 
@@ -60,7 +75,7 @@ export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)
     asRecord(data.settled),
     asRecord(data.scored),
     sized(data.aside),
-    isNumber(data.level) ? data.level : 0.02,
+    numberOf(data.level, 0.02),
   ];
   const tally =
     scored !== null && isNumber(scored.wins) && isNumber(scored.losses) && isNumber(scored.ties)
@@ -150,7 +165,7 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
     return `${faults > 0 ? `⚠ checker admitted with ${plural(faults, "fault")}` : "◆ checker admitted"} ${word(d.digest).slice(0, DIGEST_CHARS)} (${word(d.language)}): ${plural(sized(d.checks), "check")}, ${String(sized(d.admitted))} admitted, ${word(d.controls)} controls`;
   },
   "contract.frozen": (d) =>
-    `${isNumber(d.faults) && d.faults > 0 ? `⚠ contract frozen despite ${plural(d.faults, "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,
+    `${numberOf(d.faults) > 0 ? `⚠ contract frozen despite ${plural(numberOf(d.faults), "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,
   "draft.started": (d) => `· draft ${word(d.session)} started on ${word(d.model)}`,
   "draft.call": draftCallLine,
   "draft.finished": (d) => `◆ draft ${word(d.session)} ended (${word(d.ended)})${cost(d)}`,
@@ -195,12 +210,23 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   [REPORTED]: reportLine,
 };
 
-export function promotionsOf(
+function promotionsAt(
   events: readonly LogEvent[],
-  climb: ReturnType<typeof climbReportData> = climbReportData(events),
+  upTo = events.length - 1,
+  climb: ReturnType<typeof climbReportData> | null = null,
 ): Promotion[] {
-  const { reads } = climb;
-  return standingEpochs(events, climb.epochs).map(
+  const standing = standingEpochs(
+    events,
+    climb === null ? epochsOf(events, false, upTo) : climb.epochs,
+    upTo,
+  );
+  const reads =
+    climb !== null
+      ? climb.reads
+      : standing.some((epoch) => epoch.starter_read !== null)
+        ? starterReads(events, upTo)
+        : [];
+  return standing.map(
     ({ reference, starter_read: session, starter_tally: tally, confirmed, incumbentOnly }) => {
       const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
       return {
@@ -214,6 +240,11 @@ export function promotionsOf(
     },
   );
 }
+
+export const promotionsOf = (
+  events: readonly LogEvent[],
+  climb: ReturnType<typeof climbReportData> | null = null,
+): Promotion[] => promotionsAt(events, events.length - 1, climb);
 
 export function climbed(
   row: { readonly name: string; readonly promotions: readonly Promotion[] },
@@ -258,9 +289,9 @@ export function climbAt(name: string, log: readonly LogEvent[], from: number): M
     event: { kind },
   } of eventsOf(log, [PROMOTED, "harness.reverted", REPORTED])) {
     if (at < from) continue;
-    before ??= promotionsOf(log.slice(0, at));
+    before ??= promotionsAt(log, at - 1);
     if (kind === REPORTED && before.length === 0) continue;
-    const promotions = promotionsOf(log.slice(0, at + 1));
+    const promotions = promotionsAt(log, at);
     const reads = before.flatMap(({ read }) => (read === null ? [] : [read.session]));
     const lines = climbed({ name, promotions }, { promotions: before.length, reads });
     if (lines.length > 0)

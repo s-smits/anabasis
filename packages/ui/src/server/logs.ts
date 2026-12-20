@@ -1,6 +1,12 @@
-import { CALL_KINDS, LOG_FILE, readCompact } from "../../../../src/kernel/log.ts";
+import { toLabel } from "../../../../src/campaign/comparison.ts";
+import { campaignOf, type CampaignStep } from "../../../../src/campaign/summary.ts";
+import { proposalsOf } from "../../../../src/kernel/history.ts";
+import { LOG_FILE, type LogEvent, readCompact } from "../../../../src/kernel/log.ts";
+import { lastReports, poolOf } from "../../../../src/kernel/reports.ts";
+import { practiceRan, ranUnder, rejected, solvesIn } from "../../../../src/kernel/solves.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
 import { closeSync, existsSync, openSync, readSync, statSync } from "../../../../src/meta/filesystem.ts";
+import { isString } from "../../../../src/meta/json-shape.ts";
 import { basename, join } from "../../../../src/meta/path.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
 import {
@@ -12,58 +18,105 @@ import {
   type Run,
   writers,
 } from "../../../../tools/runs/registry.ts";
-import type { Issue } from "../models.ts";
-import { type Reading, Unanswerable } from "./context.ts";
-import type { Log } from "./folds.ts";
+import type { AnswerOf, Endpoint, Issue, Query, Rulings, Tier, Withheld } from "../models.ts";
+
+export interface Log {
+  readonly events: readonly LogEvent[];
+}
+
+export function once<T>(make: (log: Log) => T): (log: Log) => T {
+  const kept = new WeakMap<Log, { readonly value: T }>();
+  return (log) => {
+    const found = kept.get(log);
+    if (found !== undefined) return found.value;
+    const value = make(log);
+    kept.set(log, { value });
+    return value;
+  };
+}
+
+export const campaignIn = once(({ events }) => campaignOf(events));
+export const reportsIn = once(({ events }) => lastReports(events));
+export const ranIn = once(({ events }) => ranUnder(events));
+export const practiceIn = once(({ events }) => new Set(practiceRan(events).map(({ id }) => id)));
+export const proposalsIn = once(({ events }) => proposalsOf(events));
+export const poolIn = once(({ events }) => poolOf(events));
+const reportedIdsIn = once((log) => new Set(reportsIn(log).map(({ session }) => session)));
+const unsettledIn = once(
+  (log) =>
+    new Set(
+      reportsIn(log).flatMap(({ session, data }) =>
+        (data.settled ?? null) === null ? toLabel(log.events, session).aside : [],
+      ),
+    ),
+);
+const unreportedIn = once((log) => {
+  const reports = reportedIdsIn(log);
+  return new Set(
+    solvesIn(log.events).flatMap(({ id, start }) =>
+      isString(start.comparison) && !reports.has(start.comparison) ? [id] : [],
+    ),
+  );
+});
+const withheldComparisonsIn = once((log) => {
+  const [unreported, unsettled] = [unreportedIn(log), unsettledIn(log)];
+  return new Set(
+    ranIn(log).flatMap(({ id: solve, start: { comparison: id }, ending }) =>
+      isString(id) && rejected(ending) && (unreported.has(solve) || unsettled.has(solve)) ? [id] : [],
+    ),
+  );
+});
+export const rulingWithheld = (log: Log, solve: string): Withheld =>
+  unreportedIn(log).has(solve) ? "report" : unsettledIn(log).has(solve) ? "label" : null;
+export const unsettledCount = (log: Log): number => unsettledIn(log).size;
+export function rulingsOf(log: Log, step: Extract<CampaignStep, { readonly step: "comparison" }>): Rulings {
+  const { rulings: kinds } = step;
+  return !reportedIdsIn(log).has(step.id) || withheldComparisonsIn(log).has(step.id)
+    ? { withheld: true, ruled: kinds["solver-fail"] + kinds["check-defect"] + kinds.unclear }
+    : { withheld: false, kinds };
+}
+
+export const examTier = (tier: Tier): boolean => tier === "exam";
+export type Trees = "worktrees" | "directory";
+
+export interface Reading {
+  readonly repo: string;
+  readonly trees: Trees;
+  readonly tier: Tier;
+  readonly now?: (() => number) | undefined;
+}
+
+export type Handler<Name extends Endpoint> = (reading: Reading, query: Query<Name>) => AnswerOf<Name>;
+
+export class Unanswerable extends Error {
+  readonly status: 400 | 404;
+  constructor(status: 400 | 404, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export interface Found extends Run {
   readonly key: string;
   readonly label: string;
 }
 
-interface Loaded {
-  readonly log: Log | null;
-  readonly issues: readonly Issue[];
-}
-
 export type Process = "open" | "closed";
-
-interface Listed {
-  readonly runs: readonly Run[];
-  readonly issues: readonly Issue[];
-}
-
-interface Looked {
+type Loaded = { readonly log: Log | null; readonly issues: readonly Issue[] };
+type Listed = { readonly runs: readonly Run[]; readonly issues: readonly Issue[] };
+type Looked = {
   readonly at: number;
   readonly where: string;
   readonly found: readonly Found[];
   readonly issues: readonly Issue[];
-}
-
-interface Scanned {
-  readonly at: number;
-  readonly running: ReturnType<typeof processes> | null;
-}
-
-interface Opened {
-  readonly found: Found;
-  readonly log: Log;
-  readonly issues: readonly Issue[];
-}
-
-interface Kept {
-  readonly size: number;
-  readonly mtimeMs: number;
-  readonly loaded: Loaded;
-}
-
+};
 const LOOK_MS = 2000;
-const NEWLINE = 0x0a;
 const KEEP = 4;
+const NEWLINE = 0x0a;
 
-const kept = new Map<string, Kept>();
+const kept = new Map<string, { readonly size: number; readonly mtimeMs: number; readonly loaded: Loaded }>();
 let looked: Looked | null = null;
-let scanned: Scanned | null = null;
+let scanned: { readonly at: number; readonly running: ReturnType<typeof processes> | null } | null = null;
 
 export const sourceOf = ({ label, name }: Pick<Found, "label" | "name">): string =>
   `${label}/${CAMPAIGNS}/${name}/${LOG_FILE}`;
@@ -176,21 +229,18 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
   }
   let fresh: Loaded;
   try {
-    const isTorn = torn(found.path, size);
-    const events = readCompact(found.path, use === "list" ? CALL_KINDS : null);
-    fresh = isTorn
-      ? {
-          log: { events },
-          issues: [
-            {
-              level: "warning",
-              source,
-              message:
-                "the last line is torn: an append in flight, or one a crash cut. It is read without that line",
-            },
-          ],
-        }
-      : { log: { events }, issues: [] };
+    const events = readCompact(found.path, null);
+    const issues: Issue[] = torn(found.path, size)
+      ? [
+          {
+            level: "warning",
+            source,
+            message:
+              "the last line is torn: an append in flight, or one a crash cut. It is read without that line",
+          },
+        ]
+      : [];
+    fresh = { log: { events }, issues };
   } catch (error) {
     fresh = { log: null, issues: [{ level: "error", source, message: errorMessage(error) }] };
   }
@@ -200,7 +250,7 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
   return fresh;
 }
 
-export function campaignAt(reading: Reading, key: string): Opened {
+export function campaignAt(reading: Reading, key: string) {
   const found = campaignsFound(reading).found.find((each) => each.key === key);
   if (found === undefined) throw new Unanswerable(404, `no campaign ${key} here`);
   const { log, issues } = loaded(found);

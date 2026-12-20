@@ -46,7 +46,7 @@ import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
-import { asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asString, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
@@ -111,7 +111,8 @@ const failMove = (c: CampaignContext, b: Bench, move: string, error: unknown) =>
   c.failed = { move, why: errorMessage(error) };
   b.halt.abort();
 };
-const isEndingMove = (m: ScheduledAction["move"]) => m === "end" || m === "promote" || m === "revert";
+const ENDING_MOVES: ReadonlySet<ScheduledAction["move"]> = new Set(["end", "promote", "revert"]);
+const isEndingMove = (m: ScheduledAction["move"]) => ENDING_MOVES.has(m);
 
 function releaseView(c: CampaignContext, ev: readonly LogEvent[]) {
   const { held, released } = taskSets(ev);
@@ -159,7 +160,7 @@ const statusOf = (c: CampaignContext, b: Bench, omit = false) =>
 
 async function refreshCampaign(c: CampaignContext, b: Bench): Promise<void> {
   const { campaign } = c;
-  const events = read(campaign.log, TRACE_KINDS);
+  const events = readCompact(campaign.log, TRACE_KINDS);
   const tasks = releasedPractice(events, packaged(campaign));
   layPractice({ home: b.home, sharedDir: b.sharedDir, tasks }, b.tasks);
   b.tasks = tasks;
@@ -186,7 +187,7 @@ async function releaseSpentPractice(c: CampaignContext, b: Bench, id: string, si
   const decidedAfter = ({ kind, data }: LogEvent) =>
     kind === "build.checkpoint" ||
     kind === "comparison.started" ||
-    (kind === "exam.finished" && !["crashed", "killed", "stopped"].includes(asString(data.ended) ?? ""));
+    (kind === "exam.finished" && !["crashed", "killed", "stopped"].includes(textOf(data.ended)));
   if (reportedAt === undefined || ev.slice(reportedAt + 1).some(decidedAfter)) return null;
   const { held, released, packageOf, releasedFamilies } = releaseView(c, ev);
   const heldSet = new Set(held);
@@ -218,7 +219,7 @@ async function practiceWaitNotice(before: readonly LogEvent[], after: readonly L
 }
 
 function unreleasedHintLeak(c: CampaignContext, message: string): string | null {
-  const { held, released, packageOf, releasedFamilies } = releaseView(c, read(c.log, TRACE_KINDS));
+  const { held, released, packageOf, releasedFamilies } = releaseView(c, readCompact(c.log, TRACE_KINDS));
   const relSet = new Set(released);
   const unreleased = held.flatMap((v) => (relSet.has(v) ? [] : [{ version: v, ...packageOf(v) }]));
   const hit = scanTaskLeaks(
@@ -362,7 +363,9 @@ export function releasePendingPractice(c: CampaignContext, cause: string, b?: Be
     if (isEndingMove(decided.move) || boundedPause(ev, c.began)) return false;
     const before = taskSets(ev).released.length;
     const seed = publicContractHash(c.campaign.contract);
-    const sel = practiceDue(ev, plan.practice, plan.wanted.level, plan.wanted.target, `${seed}:practice`);
+    const due = (list: readonly LogEvent[]) =>
+      practiceDue(list, plan.practice, plan.wanted.level, plan.wanted.target, `${seed}:practice`);
+    const sel = due(ev) === null ? null : due(read(c.log, TRACE_KINDS));
     if (sel === null) return false;
     if ((await prepared(c, sel.to, sel.picked)) !== 0) throw new Error("the practice release was refused");
     if (b !== undefined) await refreshCampaign(c, b);
@@ -452,7 +455,8 @@ async function topUpForCompare(
     if (started === null) return;
     await examEnded(c, b);
     const { events } = turnOf(c);
-    const ended = events.slice(ev0.length).findLast(({ kind }) => kind === "exam.finished")?.data.ended;
+    const ended = eventsOf(events, "exam.finished").findLast(({ index }) => index >= ev0.length)?.event.data
+      .ended;
     if (ended === undefined || boundedPause(events, c.began)) return;
     if (!poolOf(events).frontier.some((v) => !frontier.includes(v))) {
       if (ended === "crashed") continue;
@@ -516,10 +520,13 @@ function reviewPendingPractice(c: CampaignContext, b: Bench) {
     starterReads(events).some((e) => e.session === comparison.id)
   )
     return;
+  const full = readCompact(c.log, null);
+  const comp = comparisonsOf(full).at(-1);
+  if (comp?.reported == null) return;
   c.reviewing = auditPractice({
     log: c.log,
-    events,
-    comparison,
+    events: full,
+    comparison: comp,
     repoRoot,
     otherTrees,
     packRoots,
@@ -540,7 +547,7 @@ async function settleCompare(
   note: string,
   signal: AbortSignal | undefined,
 ) {
-  const ev = read(c.log, COMPARE_SKIP);
+  const ev = readCompact(c.log, COMPARE_SKIP);
   const step = campaignOf(ev).steps.findLast((e) => e.id === id);
   const tallied = isTalliedComparison(step);
   const starterRead = starterReads(ev).find((e) => e.session === id);

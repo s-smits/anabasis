@@ -1,9 +1,9 @@
-import { withReplacedField } from "#src/audit/probe.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import { type Draft, DRAFT_NOTES_HEADING, draftFaults, draftOf } from "#src/examiner/draft.ts";
+import { DRAFT_NOTES_HEADING, draftOf, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
+import { type Draft, draftFaults } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
 import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";
-import { answerFormatFault, objectiveLine } from "#src/kernel/contract.ts";
+import { answerFormatFault } from "#src/kernel/answer-schema.ts";
+import { objectiveLine } from "#src/kernel/contract.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { practiceRan, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
@@ -12,14 +12,23 @@ import { callsOf } from "#src/kernel/trace.ts";
 import { spelled, type Task } from "#src/kernel/verify.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { resolveJsonPath } from "#src/meta/json-evidence.ts";
+import { resolveJsonPath, withReplacedField } from "#src/meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, type JsonValue, typeName } from "#src/meta/json-shape.ts";
+import {
+  asArray,
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonValue,
+  textOf,
+  typeName,
+} from "#src/meta/json-shape.ts";
 import { join, sep } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { plural } from "#src/meta/text.ts";
-import { contractOf, readPack, stagedExamOf, taskCheckers } from "#tools/campaign/exam.ts";
+import { contractOf, readPack, taskCheckers } from "#tools/campaign/exam.ts";
 import { archiveOf } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { WRI } from "./findings.ts";
@@ -67,7 +76,7 @@ export function draftRows(events: readonly LogEvent[]): string[] {
   const checkLine =
     reading === undefined
       ? `checks: checker reading ${NOT_RECORDED}`
-      : `checks: ${String(Array.isArray(reading.data.rows) ? reading.data.rows.length : 0)} read, ${String(authored.length)} decided by their author; frozen with ${admitted === null ? `admissions ${NOT_RECORDED}` : `${String(admitted.length)} admitted (${admitted.join(", ") || "none"})`}${left.length === 0 ? "" : `; author-decided and not admitted: ${left.join(", ")}`}`;
+      : `checks: ${String(asArray(reading.data.rows).length)} read, ${String(authored.length)} decided by their author; frozen with ${admitted === null ? `admissions ${NOT_RECORDED}` : `${String(admitted.length)} admitted (${admitted.join(", ") || "none"})`}${left.length === 0 ? "" : `; author-decided and not admitted: ${left.join(", ")}`}`;
   const sessions = eventsOf(events, "draft.finished").flatMap(({ event: { data } }) => {
     if (!isString(data.session)) return [];
     const cnt = (v: unknown, u: string) => (isNumber(v) ? plural(v, u) : `${u}s ${NOT_RECORDED}`);
@@ -93,7 +102,7 @@ export function draftRows(events: readonly LogEvent[]): string[] {
       ];
     });
     return [
-      `${data.session}: ended ${isString(data.ended) ? data.ended : NOT_RECORDED} after ${spent.join(", ")}${isString(data.crash) ? `; crash: ${clip(data.crash)}` : ""}`,
+      `${data.session}: ended ${textOf(data.ended, NOT_RECORDED)} after ${spent.join(", ")}${isString(data.crash) ? `; crash: ${clip(data.crash)}` : ""}`,
       ...puts,
     ];
   });
@@ -110,7 +119,7 @@ export function draftRows(events: readonly LogEvent[]): string[] {
     ...(draft === null
       ? ["standing draft: none"]
       : [
-          standingRow(draft, isString(drafted) ? drafted : "?"),
+          standingRow(draft, textOf(drafted, "?")),
           `shape faults in the standing draft (under current rules): ${draftFaults(draft).map(clip).join("; ") || "none"}`,
         ]),
     checkLine,

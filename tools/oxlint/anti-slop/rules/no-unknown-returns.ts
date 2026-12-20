@@ -56,7 +56,7 @@ export const noUnknownReturnsRule = defineRule({
 
     const checkReturnType = (node: FunctionWithReturnType) => {
       const annotation = node.returnType;
-      if (annotation !== null && annotation !== undefined && resolvesToUnknown(annotation.typeAnnotation)) {
+      if (annotation != null && resolvesToUnknown(annotation.typeAnnotation)) {
         context.report({ node: annotation.typeAnnotation, messageId: "unknownReturn" });
       }
     };

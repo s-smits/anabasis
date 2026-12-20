@@ -1,8 +1,7 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
-import { practiceRecords, referenceAtStart } from "#src/builder/store.ts";
 import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { draftOf } from "#src/campaign/opening.ts";
 import {
   isReferenceSaturated,
   judgeIn,
@@ -12,23 +11,29 @@ import {
 } from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
-import { firstComparisonSaturation, lastReports, poolOf } from "#src/kernel/reports.ts";
+import {
+  firstComparisonSaturation,
+  lastReports,
+  poolOf,
+  practiceRecords,
+  referenceAtStart,
+} from "#src/kernel/reports.ts";
 import { ended, practiceRan } from "#src/kernel/solves.ts";
-import { admissionsOf, releasedVersions, taskSets } from "#src/kernel/task.ts";
+import { admissionsOf, exampleId, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isRecord, isString, textOf } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { hasWholeToken, plural } from "#src/meta/text.ts";
 import { workspaceInstruction } from "#src/solver/prompt.ts";
-import { exampleId } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { type Index, indexOf, practiceOf, type Solve, strings, tally } from "./folds.ts";
 import { type AuthorGap, authorGapOf, formatMedianGap, observedTasks, summarizeGaps } from "./pairs.ts";
 import { judgeDecisions, testedOf } from "./promotion.ts";
 
 export const VALUE_BYTES = 1500;
+const TO_TARGETS = new Set(["both", "builder", "examiner"]);
 const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> [--shape | --rows]\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
 const REFERENCE_HOME = "reference-harness";
 const NOT_RECORDED = "not recorded";
@@ -59,16 +64,14 @@ function addLabel(groups: Map<string, string[]>, key: string, label: string) {
 
 function taskGroups(events: readonly LogEvent[]) {
   const reports = new Map(lastReports(events).map((r) => [r.session, r]));
-  const scored = new Map<string, string[]>();
-  const executed = new Map<string, string[]>();
+  const [scored, executed] = [new Map<string, string[]>(), new Map<string, string[]>()];
   for (const {
     event: { data: start },
   } of eventsOf(events, "comparison.started")) {
-    const { session } = start;
-    if (!isString(session) || !Array.isArray(start.tasks)) continue;
-    const last = reports.get(session);
+    const last =
+      isString(start.session) && Array.isArray(start.tasks) ? reports.get(start.session) : undefined;
     if (!last) continue;
-    const report = last.data;
+    const { data: report, session } = last;
     const ran = observedTasks(events, start, last);
     const named = testedOf(report).of.filter(isString);
     const tested =
@@ -88,8 +91,7 @@ function taskGroups(events: readonly LogEvent[]) {
     practice: [],
   };
   for (const task of proposedTasks(events)) {
-    const rated = scored.get(task.version);
-    const ran = executed.get(task.version);
+    const [rated, ran] = [scored.get(task.version), executed.get(task.version)];
     if (rated) groups.scored.push({ task, where: `scored in ${rated.join(", ")}` });
     else if (ran) groups.executed.push({ task, where: `executed, not scored in ${ran.join(", ")}` });
     else if (released.has(task.version)) groups.practice.push({ task, where: "practised, never scored" });
@@ -219,7 +221,7 @@ function practiceAudits(log: Index) {
     if (!reviews) return ["  no practice audit recorded"];
     return reviews.map(({ index, event: { data } }) => {
       const seen = new Set(
-        (reads.get(asString(data.reader) ?? "") ?? [])
+        (reads.get(textOf(data.reader)) ?? [])
           .filter((r) => r.index > start && r.index < index)
           .map((r) => r.solve),
       );
@@ -238,42 +240,47 @@ function practiceAudits(log: Index) {
 
 function feedbackRows(log: Index): string[] {
   const { events } = log;
-  const freezes = eventsOf(events, "build.checkpoint");
-  const reviews = practiceAudits(log);
+  const [freezes, reviews, starts] = [
+    eventsOf(events, "build.checkpoint"),
+    practiceAudits(log),
+    eventsOf(events, "comparison.started"),
+  ];
   const reported = new Map(log.compared.map((c) => [c.session, c]));
-  const starts = eventsOf(events, "comparison.started");
   const rows = starts.flatMap(({ index, event: { data } }, n) => {
-    const { session, fresh, old } = data;
+    const [session, fresh, old] = [asString(data.session), asString(data.fresh), asString(data.old)];
     if (
-      !isString(session) ||
-      !isString(fresh) ||
-      !isString(old) ||
+      session === null ||
+      fresh === null ||
+      old === null ||
       fresh === old ||
       data.noise === true ||
       data.ladder === true
     )
       return [];
     const compared = reported.get(session);
-    const decisions = compared && judgeDecisions(compared);
+    const d = compared && judgeDecisions(compared);
     const ties =
-      decisions && decisions.balloted > 0
-        ? `. ${String(decisions.tied)}/${String(decisions.balloted)} fully judged tasks ended tied`
-        : "";
-    const outcome = !decisions
+      d && d.balloted > 0 ? `. ${String(d.tied)}/${String(d.balloted)} fully judged tasks ended tied` : "";
+    const outcome = !d
       ? "No comparison report"
-      : decisions.total === 0
+      : d.total === 0
         ? "Held-out decisions unmeasured"
-        : `Judge decided ${String(decisions.judged)}/${String(decisions.total)} held-out tasks${ties}`;
+        : `Judge decided ${String(d.judged)}/${String(d.total)} held-out tasks${ties}`;
     if (fresh === data.starter)
       return [`${session} starter check against reference ${old.slice(0, 8)}. ${outcome}.`];
-    const previous = starts[n - 1]?.index ?? -1;
+    const prev = starts[n - 1]?.index ?? -1;
     const checkpoint = freezes.findLast(
-      (c) => c.index > previous && c.index < index && c.event.data.harness === fresh,
+      (c) => c.index > prev && c.index < index && c.event.data.harness === fresh,
     );
     const cut = checkpoint?.index ?? index;
-    const setting = asString(data.setting ?? compared?.last.setting);
-    const { records } = practiceRecords(events.slice(0, cut), fresh, old, setting);
-    const groups = [...records.values()];
+    const groups = [
+      ...practiceRecords(
+        events.slice(0, cut),
+        fresh,
+        old,
+        asString(data.setting ?? compared?.last.setting),
+      ).records.values(),
+    ];
     const candidate = groups.filter((r) => r.has(fresh));
     const earlier = groups.filter((r) => r.has(old) && [...r.keys()].some((h) => h !== old && h !== fresh));
     const paired = candidate.filter((r) => r.has(old));
@@ -284,9 +291,7 @@ function feedbackRows(log: Index): string[] {
     const scope =
       judgeIn(data) === undefined
         ? ""
-        : objectiveRuleIn(data) === undefined
-          ? " Practice tests validity only."
-          : " Practice tests validity and code only.";
+        : ` Practice tests validity${objectiveRuleIn(data) === undefined ? "" : " and code"} only.`;
     return [
       `${session} reference ${old.slice(0, 8)}, candidate ${fresh.slice(0, 8)} before ${checkpoint ? "freeze" : "start"} @${String(cut)}: ${plural(candidate.length, "candidate task")}, ${String(paired.length)} paired, ${String(passing.length)} with passes on both arms. Reference paired with other revisions on ${plural(earlier.length, "task")}. ${outcome}.${scope}`,
       ...reviews(session, index, passing),
@@ -302,36 +307,36 @@ function feedbackRows(log: Index): string[] {
 function handoverRows(log: Index): string[] {
   const { events, traces } = log;
   const freezes = eventsOf(events, "build.checkpoint");
-  const messages = events.flatMap(({ kind, data }, index) => {
-    if (kind === "build.call" && data.tool === "steer")
+  const messages = eventsOf(events, ["build.call", "exam.call", "referee.practice"]).flatMap(
+    ({ index, event: { kind, data } }) => {
+      if (kind === "build.call")
+        return data.tool === "steer"
+          ? [
+              `@${String(index)} Builder steering ${data.isError === true ? "refused" : data.isError === false ? "accepted" : "unknown"}`,
+            ]
+          : [];
+      const hint =
+        kind === "exam.call" &&
+        (data.tool === "send_message" || data.tool === "send_hint") &&
+        data.isError === false &&
+        data.unfinished !== true;
+      const audit = kind === "referee.practice" && textOf(data.message).trim() !== "";
+      if (!hint && !audit) return [];
+      const rawTo = textOf(data.to);
+      const to = hint ? "builder" : TO_TARGETS.has(rawTo) ? rawTo : "unknown";
+      const stamp = `@${String(index)} ${hint ? "Examiner" : "Practice Auditor"} to ${to}`;
+      if (to === "examiner" || to === "unknown") return [stamp];
+      const freeze = freezes.find((c) => c.index > index)?.index;
+      const before = freeze ?? events.length;
+      const turns = traces.some(
+        (t) => t.seat === "build" && t.part === "turn" && t.index > index && t.index < before,
+      );
+      const attempts = log.solves.filter((s) => s.role === "practice" && s.index > index && s.index < before);
       return [
-        `@${String(index)} Builder steering ${data.isError === true ? "refused" : data.isError === false ? "accepted" : "unknown"}`,
+        `${stamp} before ${freeze === undefined ? "log end" : `freeze @${String(freeze)}`}: later Builder turn ${turns ? "yes" : "no"}, ${plural(attempts.length, "practice start")}`,
       ];
-    const hint =
-      kind === "exam.call" &&
-      (data.tool === "send_message" || data.tool === "send_hint") &&
-      data.isError === false &&
-      data.unfinished !== true;
-    const audit = kind === "referee.practice" && isString(data.message) && data.message.trim() !== "";
-    if (!hint && !audit) return [];
-    const to = hint
-      ? "builder"
-      : data.to === "both" || data.to === "builder" || data.to === "examiner"
-        ? data.to
-        : "unknown";
-    const source = hint ? "Examiner" : "Practice Auditor";
-    const stamp = `@${String(index)} ${source} to ${to}`;
-    if (to === "examiner" || to === "unknown") return [stamp];
-    const freeze = freezes.find((c) => c.index > index)?.index;
-    const before = freeze ?? events.length;
-    const turns = traces.some(
-      (t) => t.seat === "build" && t.part === "turn" && t.index > index && t.index < before,
-    );
-    const attempts = log.solves.filter((s) => s.role === "practice" && s.index > index && s.index < before);
-    return [
-      `${stamp} before ${freeze === undefined ? "log end" : `freeze @${String(freeze)}`}: later Builder turn ${turns ? "yes" : "no"}, ${plural(attempts.length, "practice start")}`,
-    ];
-  });
+    },
+  );
   return [
     "Recorded sends and Builder steering. Event indices start at zero. Steering includes unrelated updates. Later activity establishes neither delivery nor use.",
     ...(messages.length > 0 ? messages : ["none recorded"]),
@@ -419,16 +424,6 @@ function harnessLabels(digests: Set<string>) {
     `${digest.slice(0, width)}${digest === starter ? " starter" : ""}`;
 }
 
-interface MeasuredRow {
-  readonly writer: string;
-  readonly harness: string;
-  readonly tasks: Set<string>;
-  readonly comps: Set<string>;
-  valid: number;
-  invalid: number;
-  readonly gaps: AuthorGap[];
-}
-
 function aimMeasuredAndSaturation(
   log: Index,
   reported: readonly {
@@ -440,21 +435,28 @@ function aimMeasuredAndSaturation(
   labelOf: ReturnType<typeof harnessLabels>,
 ): string[] {
   const [writers, bests] = [writersOf(log.events), poolOf(log.events).bests];
-  const rows = new Map<string, MeasuredRow>();
+  const rows = new Map<
+    string,
+    {
+      readonly writer: string;
+      readonly harness: string;
+      readonly tasks: Set<string>;
+      readonly comps: Set<string>;
+      valid: number;
+      invalid: number;
+      readonly gaps: AuthorGap[];
+    }
+  >();
   for (const { session, data, pairs } of reported) {
     const starter = asString(data.starter);
     for (const pair of pairs) {
-      if (pair.objective === undefined) {
-        continue;
-      }
+      if (pair.objective === undefined) continue;
       const [writer, best] = [writers.get(pair.task) ?? OPENING, bests.get(pair.task) ?? null];
       for (const side of ["old", "fresh"] as const) {
         const digest = asString(data[side]);
-        if (digest === null) {
-          continue;
-        }
+        if (digest === null) continue;
         const key = capturedJsonStringify([writer, digest, digest === starter]);
-        const row: MeasuredRow = rows.get(key) ?? {
+        const row = rows.get(key) ?? {
           writer,
           harness: labelOf(digest, starter),
           tasks: new Set(),
@@ -470,9 +472,8 @@ function aimMeasuredAndSaturation(
         row.valid += valid;
         row.invalid += pair[side].length - valid;
         if (best === null) continue;
-        for (const measure of pair.objective[side].filter(isNumber)) {
+        for (const measure of pair.objective[side].filter(isNumber))
           row.gaps.push(authorGapOf(pair.objective, best, measure));
-        }
       }
     }
   }
@@ -490,12 +491,12 @@ function aimMeasuredAndSaturation(
               return `${r.writer}, ${r.harness}: ${String(r.tasks.size)} tasks, ${String(r.valid)} valid (${String(r.invalid)}), >=best ${String(gap.atBest)}/${String(gap.read)}, within ${String(TIE_TOLERANCE)} ${String(gap.withinFloor)}/${String(gap.read)}, median vs best ${med === "-" ? "none" : med}, in ${[...r.comps].join(" ")}`;
             }),
         ];
-  if (reported.length === 0) {
-    return table;
-  }
-  const saturation = firstComparisonSaturation(log.events, reported, bests);
-  const taskIdByVersion = taskIds(log.events);
-  const judgeByCompTask = new Map<string, number>();
+  if (reported.length === 0) return table;
+  const [saturation, taskIdByVersion, judgeByCompTask] = [
+    firstComparisonSaturation(log.events, reported, bests),
+    taskIds(log.events),
+    new Map<string, number>(),
+  ];
   for (const d of log.of("referee.pair")) {
     if (isString(d.comparison) && isString(d.task) && isNumber(d.billed)) {
       const k = `${d.comparison}:${d.task}`;
@@ -505,7 +506,7 @@ function aimMeasuredAndSaturation(
   const prevSat = new Set<string>();
   let [totalDraws, satRedraws, solveBilled, judgeBilled] = [0, 0, 0, 0];
   for (const { session, data, pairs } of reported) {
-    const ref = asString(data.old) ?? "";
+    const ref = textOf(data.old);
     for (const pair of pairs) {
       totalDraws += 1;
       const key = `${ref}:${pair.task}`;
@@ -516,13 +517,9 @@ function aimMeasuredAndSaturation(
           0,
         );
         const tid = taskIdByVersion.get(pair.task);
-        if (tid !== undefined) {
-          judgeBilled += judgeByCompTask.get(`${session}:${tid}`) ?? 0;
-        }
+        if (tid !== undefined) judgeBilled += judgeByCompTask.get(`${session}:${tid}`) ?? 0;
       }
-      if (isReferenceSaturated(pair, bests.get(pair.task) ?? null)) {
-        prevSat.add(key);
-      }
+      if (isReferenceSaturated(pair, bests.get(pair.task) ?? null)) prevSat.add(key);
     }
   }
   const pct = (n: number, d: number) => (d === 0 ? "n/a" : `${((100 * n) / d).toFixed(1)}%`);
@@ -548,7 +545,7 @@ export function aimRows(events: readonly LogEvent[]): string[] {
     return ["aim: the log holds no Examiner writing session"];
   }
   const [epochs, admitted, proposalsBy, calls] = [
-    epochsOf(events),
+    epochsOf(events, false),
     new Set(tasksByEpoch(events).flat()),
     Map.groupBy(proposalsOf(events), ({ session }) => session),
     callsOf(log.traces, "exam"),
@@ -603,7 +600,7 @@ export function aimRows(events: readonly LogEvent[]): string[] {
       ({ args }) => (asString(args) ?? asString(asRecord(args)?.command))?.includes(REFERENCE_HOME) === true,
     ).length;
     return [
-      `${session}: ${asString(data.conversation) === null ? "opens a conversation" : `continues ${asString(data.conversation) ?? ""}`}; lines ${String(index + 1)} to ${endRow === undefined ? "open" : `${String(endRow.index + 1)} (${asString(endRow.data.ended) ?? NOT_RECORDED})`}; reference ${refAt(index)} at its start, ${endRow === undefined ? "no end on record" : `${refAt(endRow.index)} at its end`}; ${promWithin.length === 0 ? "none promoted within" : `promoted within: ${promWithin.join(", ")}`}; last report before it: ${reports.findLast((e) => e.index < index)?.value ?? "none"}`,
+      `${session}: ${asString(data.conversation) === null ? "opens a conversation" : `continues ${textOf(data.conversation)}`}; lines ${String(index + 1)} to ${endRow === undefined ? "open" : `${String(endRow.index + 1)} (${textOf(endRow.data.ended, NOT_RECORDED)})`}; reference ${refAt(index)} at its start, ${endRow === undefined ? "no end on record" : `${refAt(endRow.index)} at its end`}; ${promWithin.length === 0 ? "none promoted within" : `promoted within: ${promWithin.join(", ")}`}; last report before it: ${reports.findLast((e) => e.index < index)?.value ?? "none"}`,
       `  reference copy in its home: ${String(data.referenceHome === true)}; tries solved: ${
         Object.entries(tries)
           .map(([h, n]) => `${String(n)} under ${labelOf(h, starter)}`)
@@ -763,7 +760,7 @@ async function main(args: CommandArgs): Promise<number> {
   if (args.flag("rows")) {
     const [starter, name] = [starterIn(events), campaignName(log)];
     const versions = [
-      ...new Set(events.flatMap(({ kind, data }) => (kind === "comparison.started" ? [data.fresh] : []))),
+      ...new Set(eventsOf(events, "comparison.started").map(({ event }) => event.data.fresh)),
     ].filter((d): d is string => isString(d) && d !== starter);
     console.log(
       [

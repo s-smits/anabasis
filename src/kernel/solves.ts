@@ -1,4 +1,13 @@
-import { asNumber, asRecord, asString, isString, recordOf } from "../meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  asStrings,
+  isString,
+  memoByArray,
+  recordOf,
+  textOf,
+} from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { DELIVERABLES, type FileManifest, manifestOf } from "./answer-files.ts";
@@ -40,7 +49,7 @@ export interface Judged {
 
 const EXAMINER_STARTS = ["exam.started", "draft.started"] as const;
 
-export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
+function computeSolves(events: readonly LogEvent[], upTo: number, comparison?: string): Solve[] {
   const solves = new Map<string, Solve>();
   for (const {
     index,
@@ -51,7 +60,7 @@ export function solvesIn(events: readonly LogEvent[], upTo = events.length, comp
       id: data.solve,
       started: index,
       finished: null,
-      condition: asString(data.condition) ?? "",
+      condition: textOf(data.condition),
       ending: null,
       start: data,
       end: null,
@@ -67,6 +76,14 @@ export function solvesIn(events: readonly LogEvent[], upTo = events.length, comp
     }
   }
   return [...solves.values()];
+}
+
+const allSolves = memoByArray((events: readonly LogEvent[]) => computeSolves(events, events.length));
+
+export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
+  return upTo >= events.length && comparison === undefined
+    ? allSolves(events).slice()
+    : computeSolves(events, upTo, comparison);
 }
 
 export function examinerSessions(
@@ -203,7 +220,7 @@ export function verdictsOf(events: readonly LogEvent[]): Map<string, Judged> {
       task: asString(data.task),
       answer: data.answer,
       ...keyIfDefined("files", data.files === undefined ? undefined : manifestOf(data.files)),
-      kind: asString(data.kind) ?? "",
+      kind: textOf(data.kind),
       fault: asString(data.fault),
       checker: checkerVerdict(data),
     });
@@ -220,7 +237,7 @@ export function checkerVerdict(data: JsonObject): VerifyResult | null {
     };
   }
   if (data.kind === "fail") {
-    const blocking = Array.isArray(data.blocking) ? data.blocking.filter(isString) : [];
+    const blocking = asStrings(data.blocking);
     return blocking.length === 0
       ? null
       : { kind: "fail", blocking, ...keyIfDefined("details", recordOf(data.details, asString) ?? undefined) };
@@ -230,18 +247,7 @@ export function checkerVerdict(data: JsonObject): VerifyResult | null {
     : null;
 }
 
-interface DeliverablesSummary {
-  readonly verdicts: number;
-  readonly withFiles: number;
-  readonly totalFiles: number;
-  readonly maxBytes: number;
-  readonly atBound: number;
-}
-
-export function deliverablesSummary(
-  events: readonly LogEvent[],
-  solveIds?: ReadonlySet<string>,
-): DeliverablesSummary {
+export function deliverablesSummary(events: readonly LogEvent[], solveIds?: ReadonlySet<string>) {
   let [verdicts, withFiles, totalFiles, maxBytes, atBound] = [0, 0, 0, 0, 0];
   for (const {
     event: { data },

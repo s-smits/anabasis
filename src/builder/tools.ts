@@ -1,6 +1,14 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  eventsOf,
+  type LogEvent,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import { limitsIn } from "../kernel/condition.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
@@ -40,7 +48,7 @@ import { poolOf } from "../kernel/reports.ts";
 import { releasedVersions, taskStates } from "../kernel/task.ts";
 import { clockText, SECOND_MS } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonValue, numberOf } from "../meta/json-shape.ts";
 import { short } from "../campaign/move.ts";
 import { pooled } from "../meta/pool.ts";
 import { mean } from "../meta/tally.ts";
@@ -112,7 +120,7 @@ const PAGE_BYTES = 16 * 1024;
 export const PRACTICE_WAIT_SECONDS = 290;
 export const PRACTICE_FAULT =
   "A practice solve could not be run, which is the host's fault and not the harness's. The session ends here.";
-export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
+export { COMPACTED_OPENING_CUE } from "../campaign/opening.ts";
 
 function bandSize(at: number): string {
   const [lower, upper] = [BAND_EDGES[at] ?? TIE_TOLERANCE, BAND_EDGES[at + 1]];
@@ -175,7 +183,7 @@ export function usedText(solve: Solve | undefined): string {
   if (!isNumber(end?.seconds) || !isNumber(end.turns) || limits === null) return "";
   const given = limits.modelTurns === undefined ? "" : ` of ${String(limits.modelTurns)}`;
   const tokens = asRecord(end.tokens);
-  const n = (v: JsonValue | undefined) => (isNumber(v) ? v : 0);
+  const n = (v: JsonValue | undefined) => numberOf(v);
   const counted =
     tokens === null
       ? ""
@@ -224,7 +232,7 @@ async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot,
       return null;
     });
     if (finding?.ruling === "check-defect") {
-      if (taskStates(read(request.log, TRACE_KINDS)).get(task.version) === "released") {
+      if (taskStates(readCompact(request.log, TRACE_KINDS)).get(task.version) === "released") {
         append(request.log, "task.state", {
           version: task.version,
           state: "disputed",
@@ -454,7 +462,7 @@ function choosePracticeTasks(bench: Bench, requested: readonly string[]) {
       `${unknown} is not one of this session's practice tasks: ${[...offered.keys()].join(", ")}`,
     );
   const chosen = requested.flatMap((id) => offered.get(id) ?? []);
-  const asked = read(bench.request.log, CALL_KINDS);
+  const asked = readCompact(bench.request.log, CALL_KINDS);
   const states = taskStates(asked);
   const closed = chosen.find(
     ({ version }) => states.get(version) !== "released" || bench.faulty.has(version),
@@ -522,7 +530,9 @@ async function formatPracticeResults(
     return [header, ...(record === "" ? [] : [record]), ...lines].join("\n");
   });
   const budgetEvents =
-    request.cap === undefined && request.campaign === undefined ? events : read(request.log, CALL_KINDS);
+    request.cap === undefined && request.campaign === undefined
+      ? events
+      : readCompact(request.log, CALL_KINDS);
   const after = practiceLeft(bench, budgetEvents);
   const shared = request.campaign !== undefined && budgetLeft(budgetEvents) !== null;
   const leftLine =
@@ -574,7 +584,7 @@ export function practiceTool(bench: Bench): AgentTool {
             request.campaign !== undefined
               ? solvesInFlight(request.log) === 0 && !affords(request.log, 1)
               : request.cap !== undefined &&
-                billedParts(read(request.log, CALL_KINDS), request.id).session +
+                billedParts(readCompact(request.log, CALL_KINDS), request.id).session +
                   request.cap.reserve * (active + 1) >
                   request.cap.dollars;
           const solved = await pooled(chosen, request.limits.concurrency, async (task) => {
@@ -741,7 +751,7 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
     const why = errorMessage(now);
     if (!rememberShown(bench.shown, "broken", why)) return null;
     const { log, id, states } = bench.request;
-    const fallback = await practisedSnapshot(states, lastPractice(read(log, TRACE_KINDS), id).digest);
+    const fallback = await practisedSnapshot(states, lastPractice(readCompact(log, TRACE_KINDS), id).digest);
     const { unpractised, practised } = bench.modePrompts.broken;
     return `${why}. Left so, ${fallback === null ? unpractised : practised}. Mend it and call finish again, or call finish again to end the session as it is.`;
   }

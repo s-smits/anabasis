@@ -1,4 +1,4 @@
-import { asRecord, isString } from "#src/meta/json-shape.ts";
+import { asRecord, textOf } from "#src/meta/json-shape.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hasText } from "#src/meta/text.ts";
 import { type Host, rawLocalForRoot } from "./host-config.ts";
@@ -255,10 +255,8 @@ function unknown(word: string): string {
 const helpOf = (verb: string, { says, usage }: Verb): string =>
   [`${verb}: ${says}`, ...usage.map((l) => `  ${l}`)].join("\n");
 
-const misuse = (error: Error): boolean => {
-  const code = asRecord(error)?.code;
-  return error instanceof Misused || (isString(code) && code.startsWith("ERR_PARSE_ARGS"));
-};
+const misuse = (error: Error): boolean =>
+  error instanceof Misused || textOf(asRecord(error)?.code).startsWith("ERR_PARSE_ARGS");
 const refusal = (error: unknown): error is Error =>
   error instanceof Error && (error.constructor === Error || misuse(error));
 

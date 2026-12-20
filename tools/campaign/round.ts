@@ -21,7 +21,7 @@ import {
   testOf,
 } from "#src/kernel/compare.ts";
 import { codeObjective, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
-import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import {
   type Cap,
@@ -34,9 +34,9 @@ import {
 import { poweredFloor } from "#src/kernel/size.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
-import { asNumber, asRecord, isString } from "#src/meta/json-shape.ts";
+import { asRecord, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { plural } from "#src/meta/text.ts";
+import { hasText, plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
 import {
   campaignLog,
@@ -115,7 +115,7 @@ type Apart = "versions" | "aside" | "short" | "disputed" | "withdrawn";
 const effortNamed = (flag: string) => flag as ThinkingLevel;
 const trimmed = (flag: string | undefined) => {
   const clean = flag?.trim();
-  return clean === undefined || clean === "" ? undefined : clean;
+  return hasText(clean) ? clean : undefined;
 };
 const reviewersNamed = (campaign: Campaign, seat: AgentConfig | null): Reviewers | null =>
   seat === null
@@ -183,7 +183,7 @@ export async function campaignFor(
   const seats = seated === solved ? "paid" : "scripted";
   const cap = capNamed(values, seats);
   const reviewer = refereeNamed(values, seats);
-  const setting = settingAsked(values, recordedSetting(read(campaignLog(pack.name), TRACE_KINDS)));
+  const setting = settingAsked(values, recordedSetting(readCompact(campaignLog(pack.name), TRACE_KINDS)));
   const campaign = await openCampaign({ ...pack, ...setting.named });
   const unrecorded =
     seats === "paid"
@@ -193,7 +193,7 @@ export async function campaignFor(
             solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
             limits: setting.named.limits,
           },
-          solverLast(read(campaign.log, TRACE_KINDS)),
+          solverLast(readCompact(campaign.log, TRACE_KINDS)),
         )
       : undefined;
   if (unrecorded !== undefined) throw new Error(unrecorded);
@@ -330,7 +330,7 @@ export async function runCheckpoint(input: {
   keepSetting(campaign.log, setting);
   stayAwake();
   const report = await checkpoint(request);
-  const events = read(campaign.log, TRACE_KINDS);
+  const events = readCompact(campaign.log, TRACE_KINDS);
   const started = eventsOf(events, "comparison.started").findLast(({ event }) => event.data.session === id);
   const said = predicted(events, id);
   console.log(JSON.stringify(report, null, 2));
@@ -360,19 +360,20 @@ export async function runSession(input: {
   readonly campaignTools?: BuildRequest["campaign"] | undefined;
 }) {
   const { campaign, setting, cap, session, seated = solved } = input;
-  const events = read(campaign.log, TRACE_KINDS);
-  const prior = events.find(({ kind, data }) => kind === "build.started" && data.session === session)?.data;
+  const events = readCompact(campaign.log, TRACE_KINDS);
+  const prior = eventsOf(events, "build.started").find(({ event }) => event.data.session === session)?.event
+    .data;
   const began = prior?.parent;
   const limits = asRecord(prior?.limits);
   const [parent, reference] = await Promise.all([
-    resolveCheckpoint(campaign, "--parent", isString(began) ? began : (input.parent ?? "latest")),
+    resolveCheckpoint(campaign, "--parent", textOf(began, input.parent ?? "latest")),
     resolveCheckpoint(campaign, "--reference", PROMOTED),
   ]);
   const seats = seated(campaign, { builder: input.builder?.model, reference: reference.dir });
   if (seats.builder === null) throw new Error("name --builder");
   const packageOf = packaged(campaign);
   const reviewers = reviewersNamed(campaign, input.reviewer);
-  const seconds = asNumber(limits?.wallSeconds) ?? input.minutes * 60;
+  const seconds = numberOf(limits?.wallSeconds, input.minutes * 60);
   const request: BuildRequest = {
     id: session,
     parent: parent.dir,
@@ -387,8 +388,8 @@ export async function runSession(input: {
     limits: {
       ...setting.named.limits,
       wallSeconds: seconds,
-      turns: asNumber(limits?.turns) ?? input.turns,
-      practiceSolves: asNumber(limits?.practiceSolves) ?? input.practiceSolves,
+      turns: numberOf(limits?.turns, input.turns),
+      practiceSolves: numberOf(limits?.practiceSolves, input.practiceSolves),
       ...commandSeconds(seconds),
     },
     solve: setting.named.limits,
@@ -429,8 +430,7 @@ export async function runSession(input: {
 
 const rounded = (share: number) => String(Math.round(1000 * share) / 1000);
 const percent = (share: number) => `${String(Math.round(100 * share))}%`;
-const detectText = (share: number | null | undefined) =>
-  share === null || share === undefined ? "none" : percent(share);
+const detectText = (share: number | null | undefined) => (share == null ? "none" : percent(share));
 
 export function reportLines(
   report: Pick<Report, "valid" | "objective" | "frontier" | "noise"> &

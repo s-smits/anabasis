@@ -1,4 +1,4 @@
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
@@ -25,7 +25,6 @@ import type { Started, StartGuard } from "./manage.ts";
 import {
   effectiveEndedOf,
   GOES_ON,
-  launchedIn,
   launchOf,
   lifeOf,
   type Live,
@@ -39,27 +38,25 @@ import { keepers, logEvents, Misused, processes, type Run, runNamed, writers } f
 
 export type Turn = "watch" | "move" | "continue" | "done";
 
-interface LaunchRef {
+type LaunchRef = {
   readonly at: string | null;
   readonly pid: number | null;
   readonly login: string | undefined;
   readonly flags: readonly string[];
-}
-
-interface MoveSnapshot {
+};
+type MoveSnapshot = {
   readonly turn: Turn;
   readonly launch: LaunchRef;
   readonly waitUntil: number | null;
   readonly pids: readonly number[] | null;
-}
-
-interface TurnContext {
+};
+type TurnContext = {
   readonly events: readonly LogEvent[];
   readonly flags: readonly string[];
   readonly launched: number;
   readonly now: number;
   readonly waitMs: number;
-}
+};
 
 const sameLaunch = (a: LaunchRef, b: LaunchRef): boolean =>
   a.at === b.at && a.pid === b.pid && a.login === b.login;
@@ -111,9 +108,10 @@ function refusalOnClaudeLogin(events: readonly LogEvent[], why: string, flags: r
   if (/disabled Claude subscription access/u.test(why)) return true;
   const asked = requestedModels(events);
   const models = seatModels(events, flags);
-  const endedAt = events.findLastIndex(({ kind }) => kind === "campaign.ended");
-  for (const event of (endedAt === -1 ? events : events.slice(0, endedAt)).toReversed()) {
-    if (event.kind === "campaign.ended") break;
+  const endedAt = eventsOf(events, "campaign.ended").at(-1)?.index ?? -1;
+  for (let i = (endedAt === -1 ? events.length : endedAt) - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event === undefined || event.kind === "campaign.ended") break;
     const err = event.data.error;
     if (!event.kind.endsWith(".turn") || !isString(err) || !nonRetryableProvider(err) || !why.includes(err)) {
       continue;
@@ -126,7 +124,9 @@ function refusalOnClaudeLogin(events: readonly LogEvent[], why: string, flags: r
 }
 
 const turnsIn = (events: readonly LogEvent[]): number =>
-  events.filter(({ kind, data }) => kind.endsWith(".turn") && data.stopReason !== "error").length;
+  eventsOf(events, ["build.turn", "exam.turn", "draft.turn", "solve.turn", "referee.turn"]).filter(
+    ({ event }) => event.data.stopReason !== "error",
+  ).length;
 
 function claudeWaitUntil({ events, flags, launched, now, waitMs }: TurnContext): number | null {
   if (!billsLogin(events, flags)) return null;
@@ -136,7 +136,7 @@ function claudeWaitUntil({ events, flags, launched, now, waitMs }: TurnContext):
     const model = asked.get(id) ?? models[role];
     return model === undefined || model.startsWith("claude/");
   };
-  const waits = standingWaits(events.slice(launched))
+  const waits = standingWaits(events, launched)
     .filter(
       ({ wait, owner }) =>
         wait.for === "provider" && wait.until - now > waitMs && owner !== null && isClaudeOwner(owner),
@@ -149,7 +149,7 @@ function keeperTurnOf(
   state: RunState,
   ctx: TurnContext,
 ): { readonly turn: Turn; readonly moveUntil: number | null } {
-  const builder = ctx.events.findLast(({ kind }) => kind === "build.started" || kind === "build.finished");
+  const builder = eventsOf(ctx.events, ["build.started", "build.finished"]).at(-1)?.event;
   if (state.kind !== "waiting" || state.draining === true) {
     const turn = turnOf(state, ctx.now, ctx.waitMs);
     return {
@@ -217,11 +217,6 @@ export async function roomFor(
   return { logins: room(readings, logins, new Set([...out, ...over, ...unread])), why: reasons.join("; ") };
 }
 
-export const keeperActed = (line: string): boolean =>
-  /: (?:move|continue) (?:on login|without a login)|; left waiting$|(?:no seat took a model turn|non-retryable provider refusal[^:]*): kept no longer$/u.test(
-    line,
-  );
-
 const doneLine = (name: string, state: RunState): string =>
   state.kind === "ended"
     ? `${name} ended on ${state.ending}: kept no longer`
@@ -230,8 +225,8 @@ const doneLine = (name: string, state: RunState): string =>
       : `${name} lost its Builder conversation: kept no longer`;
 
 const stopWordCount = (events: readonly LogEvent[]): number =>
-  events.filter(
-    ({ kind, data }) => kind === "campaign.word" && (data.word === "stop" || data.word === "pause"),
+  eventsOf(events, "campaign.word").filter(
+    ({ event: { data } }) => data.word === "stop" || data.word === "pause",
   ).length;
 
 const moveActive = (
@@ -415,7 +410,7 @@ async function keepGoing(run: Run, pool: () => Promise<readonly string[]>, waitM
       const life = lifeOf(run, running);
       return stateOf(events, afterMove ? { ...life, afterMove: true } : life, now, index, at);
     },
-    launched: (events) => launchedIn(run, events),
+    launched: (events) => launchOf(run, events).index,
     last: () => {
       const { at, pid, login, flags } = lastRun(run);
       return { at, pid, login, flags };

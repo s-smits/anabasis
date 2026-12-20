@@ -1,10 +1,35 @@
-import { memo, useMemo } from "react";
-import { Area, Bar, CartesianGrid, ComposedChart, Rectangle, ReferenceLine, XAxis, YAxis } from "recharts";
+import { type ComponentProps, memo, useId, useMemo } from "react";
+import {
+  Area,
+  Bar,
+  CartesianGrid,
+  Tooltip as ChartTooltip,
+  ComposedChart,
+  Rectangle,
+  ReferenceLine,
+  ResponsiveContainer,
+  XAxis,
+  YAxis,
+} from "recharts";
 import type { BarShapeProps } from "recharts";
 import type { Move, Promotion, RoleSpend, SpendPoint } from "../../models.ts";
 import { promotionSpendMarks, spendRoles } from "../../views/campaign-data.ts";
 import { money, time } from "../../views/format.ts";
-import { ChartContainer, ChartTooltip } from "../ui/chart.tsx";
+
+export { ChartTooltip };
+
+export function ChartContainer({
+  children,
+}: {
+  children: ComponentProps<typeof ResponsiveContainer>["children"];
+}): React.JSX.Element {
+  const id = useId();
+  return (
+    <div data-slot="chart" data-chart={id} className="ana-climb-chart">
+      <ResponsiveContainer initialDimension={{ width: 900, height: 360 }}>{children}</ResponsiveContainer>
+    </div>
+  );
+}
 
 const ACCENT = "var(--ana-accent)";
 const BORDER = "var(--ana-border)";
@@ -69,7 +94,7 @@ export const SpendChart = memo(function SpendChart({
   const roles = useMemo(() => spendRoles(spendByRole), [spendByRole]);
   const marks = useMemo(() => promotionSpendMarks(spend, promotions, names), [spend, promotions, names]);
   const openAt = (index: number | string | null | undefined) => {
-    if (index === null || index === undefined || index === "") return;
+    if (index == null || index === "") return;
     const point = spend[Number(index)];
     if (point !== undefined) onOpen(point.moveIndex);
   };

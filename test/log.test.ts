@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import { asRecord } from "../src/meta/json-shape.ts";
 import {
   append,
   countLogLines,
@@ -8,10 +9,11 @@ import {
   readCompact,
   readEventAt,
   readFirstOfKind,
-  stripCompactEvent,
   TRACE_KINDS,
   truncatePartial,
 } from "../src/kernel/log.ts";
+import { lastReports, publicDraw } from "../src/kernel/reports.ts";
+import { solvesIn } from "../src/kernel/solves.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
   appendFileSync,
@@ -336,7 +338,11 @@ describe("the log", () => {
       `{"at":"2026-12-20T00:00:04.000Z","kind":"task.proposed","data":{"version":"v5","task":{"taskId":"t5","family":"hid-first","hidden":{"secret":1},"publicInput":{"blob":"${medium}"}}}}`,
     ];
     writeFileSync(path, `${rows.join("\n")}\n`);
-    const full = read(path).map(stripCompactEvent);
+    const full = read(path).map((ev) => {
+      const { task, ...rest } = ev.data;
+      const { publicInput: _p, hidden: _h, ...restTask } = asRecord(task) ?? {};
+      return { ...ev, data: { ...rest, task: restTask } };
+    });
     const compact = readCompact(path, TRACE_KINDS);
     expect(compact).toEqual(full);
     const first = compact[0];
@@ -352,6 +358,12 @@ describe("the log", () => {
       `{"at":"2026-12-20T00:00:00.000Z","kind":"task.proposed","data":{"version":"vb","task":{"taskId":"tb","family":"f","publicInput":BROKEN${"x".repeat(3000)}}}}\n`,
     );
     expect(() => readCompact(broken, TRACE_KINDS)).toThrow("is not a log event");
+    const brokenBalanced = fresh();
+    writeFileSync(
+      brokenBalanced,
+      `{"at":"2026-12-20T00:00:00.000Z","kind":"task.proposed","data":{"version":"vb","task":{"taskId":"tb","family":"f","publicInput":{bad:"${"x".repeat(3000)}"}}}}\n`,
+    );
+    expect(() => eachEvent(brokenBalanced, () => {})).toThrow("is not a log event");
 
     const edited = fresh();
     const head = `${JSON.stringify({ at: "2026-12-20T00:00:00.000Z", kind: "campaign.word", data: { word: "head", pad: "a".repeat(35_000) } })}\n`;
@@ -371,5 +383,39 @@ describe("the log", () => {
     await Bun.sleep(20);
     writeFileSync(editedPartial, `${head}${midB}${tail}${partial}`);
     expect(readCompact(editedPartial, TRACE_KINDS)[1]?.data.word).toBe("hold");
+
+    const editedGrow = fresh();
+    const nextLine = `${JSON.stringify({ at: "2026-12-20T00:00:04.000Z", kind: "campaign.word", data: { word: "tail2" } })}\n`;
+    writeFileSync(editedGrow, `${head}${midA}${tail}`);
+    expect(readCompact(editedGrow, TRACE_KINDS)[1]?.data.word).toBe("stop");
+    await Bun.sleep(20);
+    writeFileSync(editedGrow, `${head}${midB}${tail}${nextLine}`);
+    expect(readCompact(editedGrow, TRACE_KINDS)[1]?.data.word).toBe("hold");
+
+    const drawPath = fresh();
+    const big = "b".repeat(4000);
+    for (const [version, publicInput] of [
+      ["v-small-1", { n: 1 }],
+      ["v-small-2", { n: 2 }],
+      ["v-big-1", { n: 1, pad: big }],
+      ["v-big-2", { n: 2, pad: big }],
+    ] as const) {
+      append(drawPath, "task.proposed", {
+        version,
+        task: { taskId: "same-id", family: "same-fam", publicInput },
+      });
+    }
+    const versions = ["v-small-1", "v-small-2", "v-big-1", "v-big-2"];
+    expect(publicDraw(readCompact(drawPath, TRACE_KINDS), versions, "seed")).toEqual(
+      publicDraw(read(drawPath), versions, "seed"),
+    );
+
+    append(drawPath, "comparison.reported", { session: "g-1" });
+    append(drawPath, "solve.started", { solve: "s-1", task: "v-small-1", harness: "h-1" });
+    const memoEvents = read(drawPath);
+    expect(lastReports(memoEvents).pop()).toBeDefined();
+    expect(lastReports(memoEvents)).toHaveLength(1);
+    expect(solvesIn(memoEvents).pop()).toBeDefined();
+    expect(solvesIn(memoEvents)).toHaveLength(1);
   });
 });

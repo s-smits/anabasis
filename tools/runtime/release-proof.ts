@@ -9,7 +9,7 @@ import {
   UNSETTLED,
   wrongAsFailed,
 } from "../../src/campaign/comparison.ts";
-import { type Opening, openingOf } from "../../src/campaign/opening.ts";
+import { checkerExtensionFault, type Opening, openingOf } from "../../src/campaign/opening.ts";
 import { unaudited } from "../../src/campaign/scheduler.ts";
 import { checkerDigest, frozenChecker, unadmitted } from "../../src/kernel/acceptance.ts";
 import { eventsOf, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
@@ -17,13 +17,12 @@ import { freshIncumbent, lastReports } from "../../src/kernel/reports.ts";
 import { effectiveRulings, ranUnder } from "../../src/kernel/solves.ts";
 import { modelService, sameServedModel } from "../../src/kernel/trace.ts";
 import { existsSync, realpathSync } from "../../src/meta/filesystem.ts";
-import { isBoolean, isString } from "../../src/meta/json-shape.ts";
+import { asArray, asStrings, isBoolean, isString } from "../../src/meta/json-shape.ts";
 import { keysIf } from "../../src/meta/optional-key.ts";
 import { basename, dirname, join } from "../../src/meta/path.ts";
 import { errorMessage } from "../../src/meta/runtime-values.ts";
 import { hashJsonValue } from "../../src/meta/stable-json.ts";
 import { plural } from "../../src/meta/text.ts";
-import { checkerExtensionFault } from "../campaign/exam.ts";
 import { parseReceiptTimestamp, receipts } from "../runs/receipt.ts";
 import { domainOf, SEED_FILE } from "../runs/registry.ts";
 import { short } from "./gate.ts";
@@ -74,7 +73,7 @@ function familyOf(events: readonly LogEvent[], opening: Opening) {
   const seats = seatsOf(opening).filter((seat) => seat !== null);
   if (seats.length < 4) return { reason: "missing seat record(s) in campaign.opened" };
   const opened = eventsOf(events, "campaign.opened").flatMap(({ index }) => {
-    const one = openingOf(events.slice(0, index + 1));
+    const one = openingOf(events, index);
     return one === null ? [] : [seatsOf(one)];
   });
   const ran = [
@@ -102,14 +101,16 @@ function familyOf(events: readonly LogEvent[], opening: Opening) {
 function examFault(events: readonly LogEvent[]): string | null {
   const checker = frozenChecker(events);
   if (checker === null) return "exam checker was never frozen";
-  const at = events.findLastIndex(({ kind }) => kind === "contract.frozen");
+  const at = eventsOf(events, "contract.frozen").at(-1)?.index ?? -1;
   const { faults, despite, admitted } = events[at]?.data ?? {};
   if (faults !== undefined || despite !== undefined) return "contract was frozen despite faults";
-  const later = eventsOf(events.slice(at), "checker.read").flatMap(({ event: { data } }) => data.faults);
+  const later = eventsOf(events, "checker.read").flatMap(({ index, event: { data } }) =>
+    index >= at ? [data.faults] : [],
+  );
   if (later.length > 0) return "the frozen exam read faulty later";
   const unsound = unaudited(events, checkerDigest(checker), true);
   if (unsound !== null) return unsound;
-  const [before, kept] = [events.slice(0, at), Array.isArray(admitted) ? admitted : []];
+  const [before, kept] = [events.slice(0, at), asArray(admitted)];
   const bad = [...unadmitted(before, kept, "author"), ...unadmitted(before, kept, "judge")];
   return bad.length > 0
     ? `unadmitted instrument(s): ${bad.join(", ")}`
@@ -232,7 +233,7 @@ function summarizeProof(
             checkpoints.findLast(
               ({ index: i, event }) => i > prevPromoAt && i < compStart && event.data.harness === f,
             )?.index ?? -1;
-          const scored = Array.isArray(versions) ? versions.filter(isString) : [];
+          const scored = asStrings(versions);
           return (
             ckptAt !== -1 && scored.length > 0 && scored.every((v) => (proposedAt.get(v) ?? -1) > ckptAt)
           );

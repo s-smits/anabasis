@@ -1,4 +1,4 @@
-import { Callout, Section } from "../components/layout.tsx";
+import { Callout, Section } from "../components/primitives.tsx";
 import { type Column, Table } from "../components/table.tsx";
 import { detailsOf, useLog } from "../live.ts";
 import type { CampaignReading, Tier, TimelineGroup, TimelineRow } from "../models.ts";

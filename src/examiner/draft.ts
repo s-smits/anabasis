@@ -2,8 +2,8 @@ import { type Static, Type } from "typebox";
 import { foreignTreeFiles } from "../harness/place.ts";
 import { type AnswerFile, type ControlFile, textFiles } from "../kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "../kernel/compare.ts";
+import { answerFormatFault } from "../kernel/answer-schema.ts";
 import {
-  answerFormatFault,
   codeObjective,
   type Contract,
   hasJudge,
@@ -12,11 +12,11 @@ import {
   rubricFaults,
   type RubricItem,
 } from "../kernel/contract.ts";
-import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { append } from "../kernel/log.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
-import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
+import { asRecord, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
@@ -27,6 +27,13 @@ import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import { budgetLine, FAIR, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
+import {
+  checkerFields,
+  DRAFT_NOTES_HEADING,
+  draftDeliverableInfo,
+  draftExpectsDeliverables,
+  draftOf,
+} from "../campaign/opening.ts";
 import { fromHome } from "./shell.ts";
 
 interface DraftControl {
@@ -150,7 +157,7 @@ export const CHECKER_EXTENSION = Type.Object(
   { ...CHECKER_FIELDS, tasks: Type.Array(Type.Object(TASK_FIELDS), { minItems: 2 }) },
   { additionalProperties: false },
 );
-type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
+export type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
 
 const DRAFT_COMMON = {
   domain: nonEmpty("Domain name."),
@@ -446,31 +453,6 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
   return [...faults, ...controlFaults(draft)];
 }
 
-export function checkerFields(args: CheckerExtension) {
-  const controlOf = ({ task, answer, files }: DraftArgs["accept_controls"][number]): DraftControl => ({
-    task,
-    // SAFETY: a tool's arguments are JSON the provider parsed.
-    answer:
-      answer === undefined
-        ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
-        : (answer as JsonValue),
-    ...keyIfDefined("files", files),
-  });
-  return {
-    evaluator: isString(args.evaluator) ? args.evaluator : "",
-    tasks: args.tasks.map(({ family, public_input, hidden }) => ({
-      family,
-      // SAFETY: draft_exam task public_input and hidden are JSON values resolved by fromHome.
-      publicInput: public_input as JsonValue,
-      // SAFETY: draft_exam task hidden field is a JSON value resolved by fromHome above.
-      hidden: decodedJsonText((hidden ?? null) as JsonValue),
-    })),
-    accept: args.accept_controls.map(controlOf),
-    ...keyIfDefined("baseline", args.baseline_controls?.map(controlOf)),
-    reject: args.reject_controls.map((row) => ({ ...controlOf(row), check: row.check })),
-  };
-}
-
 function draftedFrom(args: DraftArgs): Draft {
   const { quantity, direction, items, tools, scalarTieBreak } = args.objective;
   const rubric: readonly RubricItem[] | undefined = items?.map((item) =>
@@ -511,42 +493,7 @@ function draftedFrom(args: DraftArgs): Draft {
   };
 }
 
-const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b|workspace\b/u;
-const SUBMITTED_CODE_RE =
-  /(?:["'}`]\s*\/\s*["']?submitted\b|(?:\bdir["']?\]|\.dir\b)\)?\s*(?:,|\/)\s*["']submitted["'/])/u;
-
-export function draftDeliverableInfo(events: readonly LogEvent[]) {
-  const draft = asRecord(events.findLast(({ kind }) => kind === "exam.drafted")?.data.draft);
-  const countFiles = (list: unknown) =>
-    Array.isArray(list)
-      ? list.filter((e) => {
-          const files = asRecord(e)?.files;
-          return Array.isArray(files) && files.length > 0;
-        }).length
-      : 0;
-  return {
-    evaluatorUsesFiles:
-      draft !== null &&
-      ((isString(draft.domain) && draft.answerFormat === undefined) ||
-        (isString(draft.evaluator) &&
-          (DELIVERABLE_CODE_RE.test(draft.evaluator) ||
-            (draft.submittedDir === "submitted" && SUBMITTED_CODE_RE.test(draft.evaluator))))),
-    acceptWithFiles: countFiles(draft?.accept),
-    rejectWithFiles: countFiles(draft?.reject),
-  };
-}
-
-export function draftExpectsDeliverables(events: readonly LogEvent[]): boolean {
-  const info = draftDeliverableInfo(events);
-  return info.evaluatorUsesFiles || info.acceptWithFiles > 0 || info.rejectWithFiles > 0;
-}
-
-export function draftOf(events: readonly LogEvent[]): Draft | null {
-  const draft = asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft);
-  return draft === null ? null : parseJsonAs<Draft>(draft);
-}
-
-export const DRAFT_NOTES_HEADING = "Notes, which refuse nothing alone:";
+export { DRAFT_NOTES_HEADING, draftDeliverableInfo, draftExpectsDeliverables, draftOf };
 
 export function drafting(
   terms: DraftingTerms,
@@ -648,7 +595,7 @@ export interface Witness {
   readonly files?: readonly AnswerFile[];
 }
 
-export type PreparedWitness =
+type PreparedWitness =
   | { readonly ok: true; readonly witness: Witness }
   | { readonly ok: false; readonly reason: string };
 

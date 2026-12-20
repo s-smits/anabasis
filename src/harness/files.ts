@@ -1,5 +1,6 @@
 import {
   AGENT_DIR,
+  CODING_TOOLS,
   GUIDE_FILE,
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
@@ -16,11 +17,41 @@ import {
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { containsPath } from "../meta/path-containment.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { basename, dirname, join, relative } from "../meta/path.ts";
+import { hashJsonValue } from "../meta/stable-json.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
-import { portableGuide } from "./starter.ts";
+
+const HOST_ONLY_LINE = /(?:^|\r?\n)#{1,6}[ \t]+Validity and score[ \t]*(?:#+[ \t]*)?(?=\r?\n|$)/iu;
+
+const NO_TOOLS_MODULE =
+  "// @bun\n\nvar createDomainHarness = () => ({\n  tools: []\n});\nexport {\n  createDomainHarness\n};\n";
+export const DEFAULT_SPEC = { presets: [...CODING_TOOLS], tools: [] };
+
+export interface HarnessSnapshot {
+  readonly spec: JsonValue;
+  readonly guide: string | null;
+  readonly tree:
+    | readonly { readonly path: string; readonly mode: number; readonly content: string | null }[]
+    | null;
+}
+
+export function harnessDigestFromSnapshot(snapshot: HarnessSnapshot): string {
+  return hashJsonValue({
+    module: NO_TOOLS_MODULE,
+    spec: snapshot.spec,
+    guide: snapshot.guide,
+    tree: snapshot.tree,
+  });
+}
+
+export const BARE_HARNESS_DIGEST = harnessDigestFromSnapshot({ spec: DEFAULT_SPEC, guide: null, tree: null });
+
+export function portableGuide(guide: string): string {
+  const match = HOST_ONLY_LINE.exec(guide);
+  return match === null ? guide : guide.slice(0, match.index);
+}
 
 const INSTALLED =
   /(?:^|\/)(?:site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(?:\/|$)/u;
@@ -231,7 +262,7 @@ export function unknownToolSpecKeys(dir: string): string[] {
   if (!Array.isArray(tools)) return [];
   return tools.flatMap((entry) => {
     const rec = asRecord(entry);
-    const name = isString(rec?.name) ? rec.name : "";
+    const name = textOf(rec?.name);
     return Object.entries(asRecord(rec?.parameters) ?? {}).flatMap(([field, kind]) => {
       const extra = Object.keys(asRecord(kind) ?? {}).filter((key) => !PARAMETER_KEYS.has(key));
       return extra.length === 0 ? [] : [`${name}.${field}: ${extra.join(", ")}`];

@@ -3,13 +3,21 @@ import { epochsOf } from "#src/campaign/climb.ts";
 import { startOf } from "#src/campaign/comparison.ts";
 import { judgeIn, objectiveRuleIn, type Paired, type StepTest, stepTestIn } from "#src/kernel/compare.ts";
 import { familiesOf } from "#src/kernel/history.ts";
-import { type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { type ComparisonReport, lastReports, pairsReported } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asNumber, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import {
+  asNumber,
+  asStrings,
+  isNumber,
+  isString,
+  type JsonObject,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -152,9 +160,9 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
   const opened = Date.parse(events[0]?.at ?? "");
   const reports = lastReports(events);
   const families = familiesOf(events);
-  const epochs = epochsOf(events);
-  const promotions = events.flatMap(({ kind, data }, index) =>
-    kind === "harness.promoted" && isString(data.harness) ? [{ index, harness: data.harness }] : [],
+  const epochs = epochsOf(events, false);
+  const promotions = eventsOf(events, "harness.promoted").flatMap(({ index, event: { data } }) =>
+    isString(data.harness) ? [{ index, harness: data.harness }] : [],
   );
   return reports.flatMap((report, at): Comparison[] => {
     const { old, fresh, reading, level } = report.data;
@@ -162,7 +170,7 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
     if (pairs.length === 0 || !isString(old) || !isString(fresh)) return [];
     const start = startOf(events, report.session) ?? {};
     const test = stepTestIn(start);
-    const retained = new Set(Array.isArray(start.retained) ? start.retained.filter(isString) : []);
+    const retained = new Set(asStrings(start.retained));
     const of = (pair: Paired) => taskOf(pair, retained, finished, families);
     const next = epochs.find(({ from }) => from > report.index);
     return [
@@ -174,10 +182,10 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
         kind: readsStarter(events, report) ? "starter" : old === fresh ? "noise" : "candidate",
         old,
         fresh,
-        level: asNumber(level) ?? 0,
+        level: numberOf(level),
         ...keyIfDefined("test", test === "sign" ? ("sign" as const) : undefined),
         ...keyIfDefined("screened", report.data.screened === true ? (true as const) : undefined),
-        reading: isString(reading) ? reading : "",
+        reading: textOf(reading),
         tasks: pairs.map(of),
         aa: pairsReported(events, report, "old").map(of),
         after: {

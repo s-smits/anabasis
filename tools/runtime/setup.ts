@@ -153,7 +153,7 @@ export function tokenCommandRefusal(terminal: "tty" | "non-tty", env: Env): stri
 
 export function assessSetup(probe: SetupProbe): SetupReport {
   const bunOk = probe.bunPin !== null && probe.bunVersion === probe.bunPin;
-  const wallOk = probe.wall === "darwin" || probe.wall === "linux-ready" || probe.wall === "passed";
+  const wallOk = ["darwin", "linux-ready", "passed"].includes(probe.wall);
   const depsOk = probe.deps === "ok";
   const hasClaude = probe.claudeOAuth.length > 0;
   const hasCodex = probe.codexAuth === "ready" || probe.codexAuth === "expired";
@@ -404,7 +404,7 @@ async function configureToken(root: string): Promise<number> {
   const authCode = await runStep([binary, "setup-token"], root);
   if (authCode !== 0) return authCode;
   const token = await readHiddenToken();
-  if (token === null || token === "") {
+  if (!hasText(token)) {
     console.error("No token saved; .env was not modified.");
     return 1;
   }

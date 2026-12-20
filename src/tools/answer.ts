@@ -4,8 +4,16 @@ import { defineTool } from "@earendil-works/pi-durable";
 import type { ToolExecutionApi, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type TSchema, Type } from "typebox";
-import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
-import { ANSWER_FILE, capturedFiles, DELIVERABLES, isReservedWorkspacePath } from "../kernel/answer-files.ts";
+import { answerFormatFault } from "../kernel/answer-schema.ts";
+import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import {
+  ANSWER_FILE,
+  ANSWER_FORMAT_FILE,
+  BEFORE_SUBMIT_NUDGE_PREFIX,
+  capturedFiles,
+  DELIVERABLES,
+  isReservedWorkspacePath,
+} from "../kernel/answer-files.ts";
 import type { AnswerFile } from "../kernel/answer-files.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
@@ -31,7 +39,6 @@ export interface Desk {
 }
 
 export { ANSWER_FILE };
-export const ANSWER_FORMAT_FILE = "public/answer-format.json";
 const ANSWER_MAX_BYTES = 1024 * 1024;
 const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
 const SKIP_DIRS = new Set(
@@ -233,7 +240,7 @@ const BEFORE_SUBMIT_SECONDS = 30;
 export const BEFORE_SUBMIT = {
   seconds: BEFORE_SUBMIT_SECONDS,
   bytes: 4096,
-  nudgePrefix: "Submit paused by harness before_submit hook",
+  nudgePrefix: BEFORE_SUBMIT_NUDGE_PREFIX,
   format: (exitCode: number | null, output: string): string | null => {
     if (exitCode === 0) return null;
     const { shown } = boundText(output.trim(), BEFORE_SUBMIT.bytes);

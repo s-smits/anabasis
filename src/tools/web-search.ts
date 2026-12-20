@@ -3,7 +3,7 @@ import { usesExternalWebSearch } from "../agent/backends/models.ts";
 import type { AgentTool } from "../agent/session.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString } from "../meta/json-shape.ts";
+import { asRecord, isString, textOf } from "../meta/json-shape.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hasText } from "../meta/text.ts";
@@ -75,8 +75,8 @@ export function webSearchTool(
         const formatted = items.flatMap((entry, index) => {
           const item = asRecord(entry);
           if (item === null) return [];
-          const title = isString(item.title) ? item.title.trim() : "";
-          const url = isString(item.url) ? item.url.trim() : "";
+          const title = textOf(item.title).trim();
+          const url = textOf(item.url).trim();
           const content = isString(item.content)
             ? boundText(item.content.replaceAll(/\s+/gu, " ").trim(), MAX_SNIPPET_BYTES, "head").text
             : "";

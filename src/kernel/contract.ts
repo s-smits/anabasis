@@ -1,8 +1,5 @@
-import type { TSchema } from "typebox";
-import { Compile } from "typebox/compile";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 
 const RUBRIC_ITEM_ID = /^[a-z][a-z0-9-]*$/u;
@@ -82,7 +79,7 @@ export function rubricFaults(objective: Objective | undefined, checkIds: readonl
       Object.hasOwn(Object.prototype, item.id) ||
       RESERVED_RUBRIC_IDS.has(item.id)
     ) {
-      faults.push(`objective.items names an invalid item ${isString(item.id) ? item.id : ""}`);
+      faults.push(`objective.items names an invalid item ${textOf(item.id)}`);
       continue;
     }
     if (seen.has(item.id)) faults.push(`objective.items names ${item.id} twice`);
@@ -127,7 +124,9 @@ export function objectiveLine(objective: Objective, reader: "exam" | "build" = "
 }
 
 function validateContractIdentity(contract: Contract): void {
-  if (contract.answerFormat !== undefined) answerSchema(contract.answerFormat);
+  if (contract.answerFormat !== undefined && !isString(asRecord(contract.answerFormat)?.type)) {
+    throw new Error("the contract's answer format is not a JSON Schema with a type");
+  }
   const ids = contract.rules.map((rule) => rule.id);
   const twice = ids.find((id, index) => ids.indexOf(id) !== index);
   if (twice !== undefined) throw new Error(`the contract names rule ${twice} twice`);
@@ -162,33 +161,4 @@ export function publicContract({ objective, ...contract }: Contract) {
 export function publicContractHash(contract: Contract): string {
   validateContractIdentity(contract);
   return hashJsonValue(publicContract(contract));
-}
-
-const COMPILED = new WeakMap<object, ReturnType<typeof Compile>>();
-
-export function answerFormatFault(answerFormat: Contract["answerFormat"], answer: JsonValue): string | null {
-  if (answerFormat === undefined) return null;
-  const schema = answerSchema(answerFormat);
-  try {
-    let format = COMPILED.get(schema);
-    if (format === undefined) {
-      format = Compile(schema);
-      COMPILED.set(schema, format);
-    }
-    if (format.Check(answer)) return null;
-    return format
-      .Errors(answer)
-      .map((fault) => `${fault.instancePath || "/"}: ${fault.message}`)
-      .join("; ");
-  } catch (error) {
-    return errorMessage(error);
-  }
-}
-
-function answerSchema(answerFormat: Contract["answerFormat"]): TSchema {
-  if (!isString(asRecord(answerFormat)?.type)) {
-    throw new Error("the contract's answer format is not a JSON Schema with a type");
-  }
-  // SAFETY: a JSON Schema, which TypeBox's checker reads as it does its own.
-  return answerFormat as TSchema;
 }

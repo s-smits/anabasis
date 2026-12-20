@@ -2,7 +2,15 @@ import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-l
 import { sha256 } from "../meta/digest.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  memoByArray,
+  textOf,
+} from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
@@ -22,6 +30,8 @@ export interface TaskPackage extends Task {
   readonly ruleIds: readonly string[];
   readonly checks: string;
 }
+
+export const exampleId = (index: number): string => `ex-${String(index + 1).padStart(3, "0")}`;
 
 interface Passed {
   readonly outcome: "passed";
@@ -70,10 +80,6 @@ interface TaskEvent {
   readonly index: number;
   readonly event: LogEvent;
 }
-const TASK_EVENT_CACHE = new WeakMap<
-  readonly LogEvent[],
-  { readonly length: number; readonly last: LogEvent | undefined; readonly list: readonly TaskEvent[] }
->();
 
 export function releasedVersions(data: JsonObject): readonly string[] {
   if (data.state !== "released") return [];
@@ -87,9 +93,7 @@ function stateVersions(data: JsonObject): readonly string[] {
   return data.versions;
 }
 
-function taskEventsOf(events: readonly LogEvent[]): readonly TaskEvent[] {
-  const [last, cached] = [events.at(-1), TASK_EVENT_CACHE.get(events)];
-  if (cached?.length === events.length && cached.last === last) return cached.list;
+const taskEventsOf = memoByArray((events: readonly LogEvent[]): readonly TaskEvent[] => {
   const list: TaskEvent[] = [];
   for (const [index, event] of events.entries()) {
     if (event.kind === "task.state" && event.data.versions !== undefined) {
@@ -98,9 +102,8 @@ function taskEventsOf(events: readonly LogEvent[]): readonly TaskEvent[] {
       }
     } else if (foldsEvent(event.kind)) list.push({ index, event });
   }
-  TASK_EVENT_CACHE.set(events, { length: events.length, last, list });
   return list;
-}
+});
 
 export function seededPath(path: string, filesDir = ""): string {
   if (filesDir !== "") return `${filesDir}/${path}`;
@@ -127,7 +130,7 @@ function scanPublicFiles(publicInput: JsonValue): {
   let total = 0;
   for (const [index, each] of raw.entries()) {
     const row = asRecord(each);
-    const path = row !== null && isString(row.path) ? row.path : null;
+    const path = asString(row?.path);
     if (path === null || row === null) {
       fault ??= "publicInput.files entry (unnamed) has an invalid path or unreadable content";
       continue;
@@ -342,7 +345,7 @@ function admit(task: Folded, data: JsonObject): string | null {
 }
 
 function move(task: Folded, data: JsonObject): string | null {
-  const named = isString(data.state) ? data.state : "";
+  const named = textOf(data.state);
   const to = ONCE_HELD.has(named) ? "held" : TASK_STATES.find((state) => state === named);
   const from = task.state;
   if (to === undefined || (to === "held" ? from !== "held" : !NEXT[from].includes(to))) {

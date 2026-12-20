@@ -28,7 +28,8 @@ import { readChecker } from "../src/kernel/acceptance.ts";
 import { isSignificant, signTestP, testOf } from "../src/kernel/compare.ts";
 import { lastReports, pairsReported, publicDraw } from "../src/kernel/reports.ts";
 import { recordCondition, settingId } from "../src/kernel/condition.ts";
-import { answerFormatFault, contractHash, isWorkspaceContract } from "../src/kernel/contract.ts";
+import { answerFormatFault } from "../src/kernel/answer-schema.ts";
+import { contractHash, isWorkspaceContract } from "../src/kernel/contract.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { openVerifier, readBrief } from "../src/kernel/verify.ts";
@@ -1133,6 +1134,13 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           "utf8-bom",
           `export const checks = { "check-ok": async (_req, rt) => { const r = await rt.tools.run({ toolId: "emit-bom" }); return r.stdout === "A\\r\\n"; } };\n`,
           `def _c(req, rt):\n    r = rt.tools.run({"toolId": "emit-bom"})\n    return r["stdout"] == "A\\r\\n"\nCHECKS = {"check-ok": _c}\n`,
+          "pass",
+          /^$/u,
+        ],
+        [
+          "wrapped-1arg",
+          `export const checks = { "check-ok": (_req) => true };\n`,
+          `import functools\ndef _one(req):\n    return True\n@functools.wraps(_one)\ndef _wrapped(*args, **kwargs):\n    return _one(*args, **kwargs)\nCHECKS = {"check-ok": _wrapped}\n`,
           "pass",
           /^$/u,
         ],

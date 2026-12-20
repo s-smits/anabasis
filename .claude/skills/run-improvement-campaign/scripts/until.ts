@@ -2,23 +2,19 @@
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
 import { isAblationPaused } from "#src/campaign/signal.ts";
-import { type EventKind, isKind, type LogEvent } from "#src/kernel/log.ts";
+import { type EventKind, eventsOf, isKind, type LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf } from "#src/kernel/reports.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { PROMOTED, REPORTED, TRIGGER_AT } from "#tools/runs/summary.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 
-interface BoundSpec {
-  readonly kind: EventKind;
-  readonly target: number | "next";
-}
-
-interface Wait {
+type BoundSpec = { readonly kind: EventKind; readonly target: number | "next" };
+type Wait = {
   readonly bound: { readonly kind: EventKind; readonly count: number } | null;
   readonly hours: number | null;
   readonly say: string | null;
-}
+};
 
 const POLL_MS = 30_000;
 const MAX_READ_FAILS = 10;
@@ -37,8 +33,8 @@ function boundOf(text: string): BoundSpec {
 
 function untilLine(name: string, events: readonly LogEvent[], wait: Wait, now: number): string | null {
   const { bound, hours, say } = wait;
-  const count = events.filter(({ kind }) => kind === bound?.kind).length;
-  const opened = events.find(({ kind }) => kind === "campaign.opened")?.at;
+  const count = bound === null ? 0 : eventsOf(events, bound.kind).length;
+  const opened = eventsOf(events, "campaign.opened")[0]?.event.at;
   const since = opened === undefined ? null : (now - Date.parse(opened)) / HOUR_MS;
   const ablationPaused = isAblationPaused(events);
   const why = [
@@ -50,8 +46,8 @@ function untilLine(name: string, events: readonly LogEvent[], wait: Wait, now: n
       : null,
   ].find((reason) => reason !== null);
   if (why === undefined) return null;
-  const promos = events.filter(({ kind }) => kind === PROMOTED).length;
-  const compared = events.filter(({ kind }) => kind === REPORTED).length;
+  const promos = eventsOf(events, PROMOTED).length;
+  const compared = eventsOf(events, REPORTED).length;
   const counted = bound === null ? "" : `; ${String(count)} ${bound.kind}`;
   const summary = ` (${String(promos)} promoted in ${String(compared)} compared, ${String(events.length)} events)`;
   const raw = since === null ? "no opening in the log" : `${since.toFixed(1)} raw hours since it opened`;
@@ -94,7 +90,7 @@ if (import.meta.main) {
       if (state === null || state.events.length === 0) {
         throw new CommandFailure(`${log} holds no readable event`);
       }
-      const initial = spec === null ? 0 : state.events.filter(({ kind }) => kind === spec.kind).length;
+      const initial = spec === null ? 0 : eventsOf(state.events, spec.kind).length;
       const bound =
         spec === null ? null : { kind: spec.kind, count: spec.target === "next" ? initial + 1 : spec.target };
       const wait: Wait = { bound, hours, say: args.value("say") };

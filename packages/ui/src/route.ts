@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { type CampaignReading, TOKEN_PARAMETER } from "./models.ts";
 import { keysIf } from "../../../src/meta/optional-key.ts";
+import { hasText } from "../../../src/meta/text.ts";
 
 export type Pane = "campaign" | "moves" | "tasks" | "log";
 
@@ -124,7 +125,7 @@ export function routeOf(search: string): Route {
   const query = new URLSearchParams(search);
   const named = (key: (typeof KEYS)[number]) => {
     const value = query.get(key);
-    return value === null || value === "" ? null : value;
+    return hasText(value) ? value : null;
   };
   const place = (key: "move" | "event") => {
     const value = Number(named(key) ?? Number.NaN);

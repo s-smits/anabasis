@@ -2,7 +2,8 @@ import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earen
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Limits } from "../kernel/condition.ts";
-import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { answerFormatFault } from "../kernel/answer-schema.ts";
+import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { type AnswerFile, DELIVERABLES, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { append, CALL_KINDS, readCompact } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
@@ -18,7 +19,7 @@ import type { Ending } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/clock.ts";
 import { lstatSync } from "../meta/filesystem.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, asStrings, isString, type JsonValue, numberOf } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { join } from "../meta/path.ts";
@@ -123,8 +124,8 @@ function consecutiveBareWaits(log: string): number {
       (kind === "comparison.reported" && isString(data.session)) ||
       (kind === "referee.draft" && data.verdict !== "skipped") ||
       (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
-      (isNumber(data.billed) && data.billed > 0) ||
-      (isNumber(asRecord(data.usage)?.totalTokens) && Number(asRecord(data.usage)?.totalTokens) > 0)
+      numberOf(data.billed) > 0 ||
+      numberOf(asRecord(data.usage)?.totalTokens) > 0
     ) {
       break;
     }
@@ -224,7 +225,7 @@ async function attemptSolve(
           ...(turn.responseModel === undefined ? [] : [turn.responseModel]),
           ...(turn.diagnostics ?? []).flatMap((d) => {
             const models = d.type === CLAUDE_RESPONSE_MODELS ? asRecord(d.details)?.models : undefined;
-            return Array.isArray(models) ? models.filter(isString) : [];
+            return asStrings(models);
           }),
         ]),
       ),

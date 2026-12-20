@@ -38,14 +38,6 @@ function oxlintCommentDisabled(): readonly Bun.Glob[] {
   });
 }
 
-interface CommentSpan {
-  readonly pos: number;
-  readonly end: number;
-  readonly kind: ts.SyntaxKind;
-  readonly insideEmptyCatch: boolean;
-  readonly insideEmptyJsx: boolean;
-}
-
 interface NonExemptComment {
   readonly pos: number;
   readonly end: number;
@@ -63,7 +55,7 @@ interface FileAudit {
   readonly shedLines: number;
 }
 
-function collectComments(path: string, text: string): CommentSpan[] {
+function collectComments(path: string, text: string) {
   const scriptKind = path.endsWith(".tsx") || path.endsWith(".jsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sourceFile = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind);
   const emptyCatches: { readonly start: number; readonly end: number }[] = [];

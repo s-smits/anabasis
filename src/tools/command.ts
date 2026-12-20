@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { Limits } from "../kernel/condition.ts";
 import { type Engine, engineReadRoots, pinnedEngines, type VerifierTree } from "../kernel/verify.ts";
 import {
@@ -17,12 +17,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { join, resolve } from "../meta/path.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { claimRoot, endHolders, hostFolder } from "../sandbox/sandbox-root.ts";
+import { claimRoot, endHolders } from "../sandbox/sandbox-root.ts";
 import {
   commandIsolationPolicy,
   shellQuote,
@@ -30,8 +29,18 @@ import {
   toolTreeEnv,
 } from "../sandbox/isolation.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
+import {
+  keepCutNotes,
+  keepMemory,
+  MEMORY_FILE,
+  MEMORY_LIMIT,
+  sessionDirs,
+  type SolveDirs,
+  solveDirs,
+} from "../sandbox/policy.ts";
 import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
+
+export { keepCutNotes, keepMemory, MEMORY_FILE, MEMORY_LIMIT, sessionDirs, solveDirs, type SolveDirs };
 
 export function linkInput(link: string, target: string | null): void {
   const prior = lstatSync(link, { throwIfNoEntry: false });
@@ -40,15 +49,6 @@ export function linkInput(link: string, target: string | null): void {
     rmSync(link);
   } else if (prior !== undefined) renameSync(link, `${link}.local-${crypto.randomUUID()}`);
   if (target !== null) symlinkSync(target, link);
-}
-
-export interface SolveDirs {
-  readonly root: string;
-  readonly home: string;
-  readonly temp: string;
-  readonly staged: string;
-  readonly host: string;
-  readonly overlay?: ToolOverlay;
 }
 
 type ShellLimits = Pick<Limits, "shellDefaultSeconds" | "shellMaxSeconds">;
@@ -111,7 +111,11 @@ interface SandboxOptions {
   readonly toolBuildWrite?: string | undefined;
 }
 
-const SHELL = new NodeExecutionEnv({ cwd: "/", shellPath: "/bin/sh", shellEnv: {} });
+let shellPromise: Promise<NodeExecutionEnv> | undefined;
+const shellEnv = (): Promise<NodeExecutionEnv> =>
+  (shellPromise ??= import("@earendil-works/pi-durable/env/node").then(
+    ({ NodeExecutionEnv: Env }) => new Env({ cwd: "/", shellPath: "/bin/sh", shellEnv: {} }),
+  ));
 let runSeq = 0;
 const activeRuns = new Map<string, number>();
 
@@ -137,17 +141,6 @@ export function heldSeconds(
   return left > 0 && left < seconds
     ? { asked, seconds: left, nearEnd: true }
     : { asked, seconds, nearEnd: false };
-}
-
-export function solveDirs(id: string): SolveDirs {
-  const root = join(BUILT_COMMAND_SCRATCH_ROOT, `solve-${id}`);
-  return {
-    root,
-    home: join(root, "home"),
-    temp: join(root, "tmp"),
-    staged: join(root, "staged"),
-    host: hostFolder(root),
-  };
 }
 
 export function solverSandbox(sandbox: CommandSandbox): CommandSandbox {
@@ -369,7 +362,7 @@ export async function runSandboxed(
         : `w=$(mktemp -d "$TMPDIR/in.XXXXXX") || exit\ncp -R ${shellQuote(into)}/. "$w" && cd "$w" && {\n${command}\n}\ns=$?\ncd / && rm -rf "$w"\nexit $s`;
     const staged = stageCommandIsolation(policy, profileFile, line);
     const seconds = options.bound ?? heldSeconds(options.timeout, sandbox).seconds;
-    const result = await SHELL.exec(
+    const result = await (await shellEnv()).exec(
       `echo $$ > ${shellQuote(leader)}\n${staged}`,
       {
         cwd: options.cwd ?? dirs.home,

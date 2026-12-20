@@ -13,7 +13,6 @@ import {
   NEW_FUNCTION_CEILING,
   sourceTextFindings,
 } from "../tools/loc/source-policy.ts";
-import { scanTokens } from "../tools/loc/token-facts.ts";
 
 const checks = (text: string): string[] =>
   sourceTextFindings("src/example.ts", text).map((finding) => finding.check);
@@ -69,17 +68,22 @@ describe("source policy", () => {
   });
 
   it("reads string literals and calls past comments and a regex holding `#`, and counts nonblank lines", () => {
-    const facts = scanTokens(
+    const found = sourceTextFindings(
+      "src/example.ts",
       '// "held" in a comment\ntype T = "artifact" | "clarification";\nfunction go() { accept(bytes); }\nconst s = `tpl-word`;\n',
-    );
-    expect(facts.literals.has("held")).toBe(false);
-    expect(facts.literals.has("clarification")).toBe(true);
-    expect(facts.literals.has("tpl-word")).toBe(true);
-    expect(facts.calls.has("accept")).toBe(true);
-    expect(facts.calls.has("go")).toBe(false);
-    const hashed = scanTokens('const c = /##/;\nfunction after() { seen("late"); }\n');
-    expect(hashed.calls.has("seen")).toBe(true);
-    expect(hashed.literals.has("late")).toBe(true);
+      { literals: new Set(["held", "clarification", "tpl-word"]), calls: new Set(["accept", "go"]) },
+    ).map((f) => `${f.check}:${f.detail}`);
+    expect(found).toEqual([
+      'literal-cut:reintroduces "clarification"',
+      'literal-cut:reintroduces "tpl-word"',
+      "call-cut:reintroduces accept()",
+    ]);
+    const hashed = sourceTextFindings(
+      "src/example.ts",
+      'const c = /##/;\nfunction after() { seen("late"); }\n',
+      { literals: new Set(["late"]), calls: new Set(["seen"]) },
+    ).map((f) => `${f.check}:${f.detail}`);
+    expect(hashed).toEqual(['literal-cut:reintroduces "late"', "call-cut:reintroduces seen()"]);
     expect(nonblankLines("a\n\n  \nb\n")).toBe(2);
   });
 

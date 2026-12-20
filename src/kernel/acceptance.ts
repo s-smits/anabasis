@@ -10,15 +10,18 @@
 //   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[baseline-item:*]`, `[binary:*]`, `[ceiling:*]`, `[unprobed:*]`)
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
-import { Pointer } from "typebox/value";
+import { resolveJsonPointer } from "../meta/json-evidence.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
   asRecord,
   asString,
+  asStrings,
   isNumber,
   isString,
   type JsonObject,
   type JsonValue,
+  numberOf,
+  textOf,
   typeName,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -29,14 +32,7 @@ import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
-import {
-  answerFormatFault,
-  codeObjective,
-  type Contract,
-  contractHash,
-  hasJudge,
-  isWorkspaceContract,
-} from "./contract.ts";
+import { codeObjective, type Contract, contractHash, hasJudge, isWorkspaceContract } from "./contract.ts";
 import { deliverableAnomalies } from "./extract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
 import {
@@ -149,12 +145,11 @@ type SmallestFn = (inner: JsonValue | undefined) => JsonValue;
 const DO_NOTHING_BY_TYPE: Readonly<Record<string, (held: JsonObject, smallest: SmallestFn) => JsonValue>> = {
   object: (held, smallest) => {
     const props = asRecord(held.properties) ?? {};
-    const req = Array.isArray(held.required) ? held.required.filter(isString) : [];
+    const req = asStrings(held.required);
     return Object.fromEntries(req.map((name) => [name, smallest(props[name])]));
   },
-  array: (held, smallest) =>
-    Array.from({ length: isNumber(held.minItems) ? held.minItems : 0 }, () => smallest(held.items)),
-  string: (held) => "x".repeat(isNumber(held.minLength) ? held.minLength : 0),
+  array: (held, smallest) => Array.from({ length: numberOf(held.minItems) }, () => smallest(held.items)),
+  string: (held) => "x".repeat(numberOf(held.minLength)),
   number: (held) =>
     isNumber(held.minimum) ? held.minimum : isNumber(held.exclusiveMinimum) ? held.exclusiveMinimum + 1 : 0,
   boolean: () => false,
@@ -172,14 +167,17 @@ function doNothingAnswer(
   if (isString(held.$ref) && held.$ref.startsWith("#")) {
     return following.includes(held.$ref)
       ? null
-      : doNothingAnswer(asRecord(Pointer.Get(root, held.$ref.slice(1))), root, [...following, held.$ref]);
+      : doNothingAnswer(asRecord(resolveJsonPointer(root, held.$ref.slice(1))), root, [
+          ...following,
+          held.$ref,
+        ]);
   }
   if (held.const !== undefined) return held.const;
   if (Array.isArray(held.enum)) return held.enum[0] ?? null;
   const choice = [held.anyOf, held.oneOf].find((options) => Array.isArray(options));
   if (Array.isArray(choice)) return smallest(choice[0]);
   const rawType = Array.isArray(held.type) ? held.type[0] : held.type;
-  const kind = rawType === "integer" ? "number" : isString(rawType) ? rawType : "";
+  const kind = rawType === "integer" ? "number" : textOf(rawType);
   return DO_NOTHING_BY_TYPE[kind]?.(held, smallest) ?? null;
 }
 
@@ -375,15 +373,19 @@ export async function probeWitnessFiles(input: {
       retry: null,
       notes: [],
     };
-  const notes: string[] = [];
-  for (const probe of singleFileOmissions(witness, true)) {
-    const res = await verify(task, probe.answer ?? witness.answer, signal, probe.files);
-    if (res.kind === "non-result") return { fault: null, retry: res.reason, notes: [] };
-    if (stillPasses(res))
-      notes.push(
-        `[unchecked-file:${task.taskId}:${probe.omittedPath}] Removing ${probe.omittedPath} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
-      );
-  }
+  const probed = await pooled(singleFileOmissions(witness, true), 4, async (probe) => ({
+    probe,
+    res: await verify(task, probe.answer ?? witness.answer, signal, probe.files),
+  }));
+  const nonResult = probed.find(({ res }) => res.kind === "non-result");
+  if (nonResult?.res.kind === "non-result") return { fault: null, retry: nonResult.res.reason, notes: [] };
+  const notes = probed.flatMap(({ probe, res }) =>
+    stillPasses(res)
+      ? [
+          `[unchecked-file:${task.taskId}:${probe.omittedPath}] Removing ${probe.omittedPath} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
+        ]
+      : [],
+  );
   return { fault: null, retry: null, notes };
 }
 
@@ -714,7 +716,11 @@ export async function readChecker(given: Read) {
   const idle: JsonValue = isWorkspaceContract(given.contract)
     ? { files: [] }
     : doNothingAnswer(given.contract.answerFormat);
-  const unformed = answerFormatFault(given.contract.answerFormat, idle);
+  const { answerFormat } = given.contract;
+  const unformed =
+    answerFormat === undefined
+      ? null
+      : (await import("./answer-schema.ts")).answerFormatFault(answerFormat, idle);
   const rejected =
     unformed === null
       ? await pooled(tasks, width, async (task) => ({

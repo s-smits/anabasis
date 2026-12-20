@@ -8,7 +8,7 @@ import {
   TIE_TOLERANCE,
 } from "../kernel/compare.ts";
 import { familySizes, proposalsOf } from "../kernel/history.ts";
-import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
+import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import {
   type ComparisonReport,
   familyConcentration,
@@ -26,13 +26,17 @@ import { taskStates } from "../kernel/task.ts";
 import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import {
+  asArray,
   asNumber,
   asRecord,
   asString,
+  asStrings,
   isNumber,
   isString,
   type JsonObject,
+  type JsonValue,
   recordOf,
+  textOf,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { mean, median } from "../meta/tally.ts";
@@ -97,13 +101,13 @@ const INVENTORY = [
 ] as const;
 
 export const measured = (m: number): string => String(Number(m.toPrecision(6)));
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isString) : []);
+const strings = (v: unknown): string[] => asStrings(v);
 const keep = (items: readonly (string | false | null | undefined)[]): string[] => items.filter(isString);
 const fmt = (v: number): string => String(Number(Math.abs(v).toPrecision(4)));
 const ratio = (a: number, b: number): string => `${String(a)}/${String(b)}`;
 const pct = (a: number, b: number): string => `${String(Math.round((a / b) * 100))}%`;
-const clip = (v: unknown): string => boundText(asString(v) ?? "", 600).shown;
-const str = (v: unknown, fallback: string = UNK): string => asString(v) ?? fallback;
+const clip = (v: JsonValue | undefined): string => boundText(textOf(v), 600).shown;
+const str = (v: JsonValue | undefined, fallback: string = UNK): string => textOf(v, fallback);
 const named = (row: JsonObject, keys: readonly string[]): string[] =>
   keys.flatMap((k) => (isString(row[k]) ? [`${k}=${row[k]}`] : []));
 const relation = (s: unknown, h: unknown): "aligned" | "opposed" | "tie" | null =>
@@ -135,7 +139,7 @@ const makeReview = (
 });
 
 const probeRowsOf = (data: JsonObject) =>
-  (Array.isArray(data.probeRows) ? data.probeRows : []).map((raw) => {
+  asArray(data.probeRows).map((raw) => {
     const row = asRecord(raw) ?? {};
     const [moved, id] = [strings(row.moved), asNumber(row.id)];
     const [o, c] = [str(asRecord(row.original)?.kind, "?"), str(asRecord(row.changed)?.kind, "?")];
@@ -209,7 +213,7 @@ function draftReview(data: JsonObject): Review {
   const verdict = str(data.verdict);
   const probeRows = probeRowsOf(data);
   const probes = new Map(probeRows.flatMap((p) => (p.id === null ? [] : [[p.id, p.text] as const])));
-  const findings = (Array.isArray(data.findings) ? data.findings : []).map((value) => {
+  const findings = asArray(data.findings).map((value) => {
     const one = asRecord(value) ?? {};
     const probe = isNumber(one.probe) ? probes.get(one.probe) : undefined;
     const head = [str(one.kind, "defect"), ...named(one, ["task", "rule", "check", "item"])].join(" ");
@@ -436,7 +440,7 @@ function buildContext(events: readonly LogEvent[]) {
       byPair.set(pair, stats);
     }
   }
-  const setting = events.findLast(({ kind }) => kind === "campaign.setting")?.data.modelTurns;
+  const setting = eventsOf(events, "campaign.setting").at(-1)?.event.data.modelTurns;
   return {
     events,
     drawing: pendingDecision(events) !== null,
@@ -520,7 +524,7 @@ function collectTaskRows(
         : state === "disputed"
           ? "faulted"
           : (pool.outcomes.get(version) ?? "new");
-    const plain = block === "practice" || block === "earlier-reference" || block === "faulted";
+    const plain = ["practice", "earlier-reference", "faulted"].includes(block);
     const heading = BLOCKS[block];
     const line = keep([
       `${taskId} (${family})`,
@@ -603,7 +607,7 @@ export function taskHistory(
 ): HistoryView & { readonly wake?: HistoryView } {
   const ctx = buildContext(events);
   const { allProposals, pool, reference, reports: currentReports, pairsOf, budget } = ctx;
-  const since = events.findLastIndex(({ kind }) => isReferenceChange(kind));
+  const since = eventsOf(events, ["harness.promoted", "harness.reverted"]).at(-1)?.index ?? -1;
   const reviewList = precomputedReviews ?? reviewsOf(events);
   const releasedFamilies = [...releasedFamiliesOf(events)].toSorted();
   const full = after === undefined ? collectTaskRows(ctx, tasks, null) : undefined;
@@ -653,7 +657,7 @@ export function taskHistory(
     const promotion = cut === undefined || since > cut ? events[since] : undefined;
     let promoted: string | null = null;
     if (promotion !== undefined) {
-      const under = new Set(tasksByEpoch(events.slice(since)).flat());
+      const under = new Set(tasksByEpoch(events, since).flat());
       const before = collected.listed.filter((v) => !under.has(v)).length;
       const on = Array.isArray(promotion.data.rests)
         ? asRecord(promotion.data.rests[0])?.comparison

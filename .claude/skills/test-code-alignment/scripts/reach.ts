@@ -1,6 +1,4 @@
 #!/usr/bin/env bun
-import { type Static, Type } from "typebox";
-import { Value } from "typebox/value";
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
   existsSync,
@@ -14,6 +12,7 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { containsPath, posixContainsPath } from "#src/meta/path-containment.ts";
@@ -56,17 +55,27 @@ const SOURCE_FILE_RE = /\.[cm]?tsx?$/u;
 const ANSWER_KINDS = new Set(["spawn-boundary", "live-only", "os-only"]);
 const ENTRYPOINT_RE = /^#!|\bimport\.meta\.main\b|\b(?:Bun|runtimeProcess)\.argv\b|\beslintCompatPlugin\b/u;
 
-const NON_EMPTY = Type.String({ pattern: "\\S" });
-const REACH_CONFIG = Type.Object(
-  {
-    roots: Type.Array(NON_EMPTY, { minItems: 1 }),
-    exclude: Type.Optional(Type.Array(NON_EMPTY)),
-    suites: Type.Optional(Type.Array(NON_EMPTY, { minItems: 1 })),
-  },
-  { additionalProperties: false },
-);
-type ReachConfig = Required<Static<typeof REACH_CONFIG>>;
+interface ReachConfig {
+  readonly roots: readonly string[];
+  readonly exclude: readonly string[];
+  readonly suites: readonly string[];
+}
 const FALLBACK_CONFIG: ReachConfig = { roots: ["src"], exclude: [], suites: ["test"] };
+const REACH_CONFIG_KEYS = new Set(["roots", "exclude", "suites"]);
+const nonBlankStrings = (value: unknown, min = 0): readonly string[] | null => {
+  if (!Array.isArray(value) || value.length < min) return null;
+  const out = value.filter((v): v is string => isString(v) && /\S/u.test(v));
+  return out.length === value.length ? out : null;
+};
+
+function parseReachConfig(raw: unknown): ReachConfig | null {
+  const rec = asRecord(raw);
+  if (rec === null || Object.keys(rec).some((k) => !REACH_CONFIG_KEYS.has(k))) return null;
+  const roots = nonBlankStrings(rec.roots, 1);
+  const exclude = rec.exclude === undefined ? [] : nonBlankStrings(rec.exclude);
+  const suites = rec.suites === undefined ? FALLBACK_CONFIG.suites : nonBlankStrings(rec.suites, 1);
+  return roots !== null && exclude !== null && suites !== null ? { roots, exclude, suites } : null;
+}
 
 const fnKey = (path: string, name: string) => `${path}\0${name}`;
 const compartmentOf = (file: string) =>
@@ -93,17 +102,17 @@ function readConfig(root: string, customPath: string | null): ReachConfig {
   const file = customPath === null ? join(root, CONFIG_FILE) : resolve(customPath);
   const present = existsSync(file) && statSync(file).isFile();
   if (!present && customPath !== null) throw new Error(`reach config is not a readable file: ${customPath}`);
-  const parsed = present ? capturedJsonParse(readFileSync(file, "utf8")) : FALLBACK_CONFIG;
-  if (!Value.Check(REACH_CONFIG, parsed)) throw new Error(`invalid reach config: ${file}`);
+  const parsed = present ? parseReachConfig(capturedJsonParse(readFileSync(file, "utf8"))) : FALLBACK_CONFIG;
+  if (parsed === null) throw new Error(`invalid reach config: ${file}`);
   return {
     roots: parsed.roots.map(rel),
-    exclude: (parsed.exclude ?? []).map((p) =>
+    exclude: parsed.exclude.map((p) =>
       p
         .trim()
         .replaceAll("\\", "/")
         .replace(/^(?:\.\/)+/u, ""),
     ),
-    suites: (parsed.suites ?? FALLBACK_CONFIG.suites).map(rel),
+    suites: parsed.suites.map(rel),
   };
 }
 
@@ -118,7 +127,7 @@ function walkFiles(root: string, rel: string, match: RegExp): string[] {
   return readdirSync(real, { withFileTypes: true })
     .toSorted((a, b) => compareCodeUnits(a.name, b.name))
     .flatMap((e) => {
-      if (e.name === "node_modules" || e.name === ".git" || e.name === "dist") return [];
+      if (["node_modules", ".git", "dist"].includes(e.name)) return [];
       const child = rel === "" ? e.name : `${rel}/${e.name}`;
       return e.isDirectory() ? walkFiles(root, child, match) : e.isFile() && match.test(child) ? [child] : [];
     });

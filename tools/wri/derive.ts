@@ -3,7 +3,7 @@ import { printed } from "#skills/main/print.ts";
 import { readingLines } from "#skills/comparison-reading/scripts/reading.ts";
 import { starterLines } from "#skills/comparison-reading/scripts/starter-reads.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { type LogEvent, TRACE_KINDS } from "#src/kernel/log.ts";
+import { type LogEvent, read as readFullLog, TRACE_KINDS } from "#src/kernel/log.ts";
 import {
   existsSync,
   mkdirSync,
@@ -14,7 +14,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asStrings, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { pooled } from "#src/meta/pool.ts";
@@ -23,12 +23,10 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { degradationLines } from "#tools/runs/alerts.ts";
-import { hostOf } from "#tools/runs/manage.ts";
 import { receipts, sources } from "#tools/runs/receipt.ts";
-import { atCommit, logEvents } from "#tools/runs/registry.ts";
+import { atCommit, hostOf } from "#tools/runs/registry.ts";
 import { callRows, climbText, epochSpendLines, executionRows, transferRows } from "./climb.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "./components.ts";
-import { draftRows } from "./drafted.ts";
 import { indexOf } from "./folds.ts";
 import { WRI } from "./index.ts";
 import { gamingRows, nameRows, portabilityRows } from "./names.ts";
@@ -58,10 +56,10 @@ interface About {
 }
 
 type Reader =
-  | (About & { readonly read: (parsed: Parsed) => readonly string[] })
+  | (About & { readonly read: (parsed: Parsed) => readonly string[] | Promise<readonly string[]> })
   | (About & { readonly args: (log: string, repo: string) => readonly string[] });
 
-export interface Derived {
+interface Derived {
   readonly name: string;
   readonly dir: string;
   readonly ran: boolean;
@@ -80,11 +78,11 @@ const ENV_KEYS = [
   "ANA_SEMANTICS_THREADS",
 ] as const;
 
-const inProc = (name: string, answers: string, read: (p: Parsed) => readonly string[]): Reader => ({
-  name,
-  answers,
-  read,
-});
+const inProc = (
+  name: string,
+  answers: string,
+  read: (p: Parsed) => readonly string[] | Promise<readonly string[]>,
+): Reader => ({ name, answers, read });
 
 function hostLine(log: string, events: readonly LogEvent[], repo: string): string {
   const last = lastHost(events);
@@ -214,7 +212,7 @@ export const READERS: readonly Reader[] = [
   inProc(
     "drafted",
     "how the exam was drafted: each draft and its faults, the standing draft's counts, admitted checks",
-    ({ events }) => draftRows(events),
+    async ({ events }) => (await import("./drafted.ts")).draftRows(events),
   ),
   inProc(
     "draft-audit",
@@ -292,7 +290,8 @@ export function sourceOf(log: string, repo: string): Source {
     parsed: () =>
       (once ??= (() => {
         const { size } = Bun.file(log);
-        const events = logEvents(log);
+        if (!existsSync(log)) throw new Error(`no log at ${log}`);
+        const events = readFullLog(log);
         return { log, repo, events, quiet: events.filter(({ kind }) => !TRACE_KINDS.has(kind)), size };
       })()),
   };
@@ -323,7 +322,7 @@ export async function readerOutput(
   }
   try {
     const parsed = source.parsed();
-    return { text: `${reader.read(parsed).join("\n")}\n`, ok: true, cut: false, size: parsed.size };
+    return { text: `${(await reader.read(parsed)).join("\n")}\n`, ok: true, cut: false, size: parsed.size };
   } catch (error) {
     const stack = error instanceof Error ? `${error.stack ?? ""}\n` : "";
     return {
@@ -345,12 +344,7 @@ function kept(dir: string): { stamp: string; failed: string[] } | null {
     return null;
   }
   const manifest = asRecord(capturedJsonParse(readFileSync(file, "utf8")));
-  return isString(manifest?.stamp)
-    ? {
-        stamp: manifest.stamp,
-        failed: Array.isArray(manifest.failed) ? manifest.failed.filter(isString) : [],
-      }
-    : null;
+  return isString(manifest?.stamp) ? { stamp: manifest.stamp, failed: asStrings(manifest.failed) } : null;
 }
 
 export async function derive(

@@ -1,13 +1,12 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { short } from "#src/campaign/move.ts";
-import { DIGEST, namesOf } from "#src/campaign/names.ts";
+import { DIGEST, namesOf, short } from "#src/campaign/move.ts";
 import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { pathsUnder, treeContent } from "#src/meta/digest.ts";
 import { formatHarnessInventory, harnessInventory, type HarnessInventory } from "#src/harness/programs.ts";
 import { writeStarter } from "#src/harness/starter.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOLS_SPEC_FILE } from "#src/meta/bundle-layout.ts";
 import {
   existsSync,
@@ -143,24 +142,20 @@ function measured(steps: readonly CampaignStep[], digest: string) {
 }
 
 function turnsOf(events: readonly LogEvent[], digest: string): string | null {
-  const at = events.findIndex(
-    ({ kind, data }) =>
+  const hit = eventsOf(events, ["build.checkpoint", "harness.version"]).find(
+    ({ event: { kind, data } }) =>
       (kind === "build.checkpoint" && data.harness === digest) ||
       (kind === "harness.version" && data.version === digest),
   );
-  const session = events[at]?.data.session;
-  if (!isString(session)) return null;
-  const from = events
-    .slice(0, at)
-    .findLastIndex(
-      ({ kind, data }) =>
-        data.session === session && (kind === "build.checkpoint" || kind === "build.started"),
-    );
-  const turns = events
-    .slice(from + 1, at)
-    .flatMap(({ kind, data }) =>
-      kind === "build.turn" && data.session === session && isNumber(data.turn) ? [data.turn] : [],
-    );
+  const session = hit?.event.data.session;
+  if (hit === undefined || !isString(session)) return null;
+  const from =
+    eventsOf(events, ["build.checkpoint", "build.started"]).findLast(
+      ({ index, event: { data } }) => index < hit.index && data.session === session,
+    )?.index ?? -1;
+  const turns = eventsOf(events, "build.turn").flatMap(({ index, event: { data } }) =>
+    index > from && index < hit.index && data.session === session && isNumber(data.turn) ? [data.turn] : [],
+  );
   return turns.length === 0
     ? null
     : `${session}{${String(Math.min(...turns))}-${String(Math.max(...turns))}}`;
@@ -192,8 +187,8 @@ async function versionsOf(keeping: Keeping, detail: "opened" | "named" = "opened
           ...(digest === (reference ?? starter) ? ["reference"] : []),
           ...(digest === (latest ?? starter) ? ["latest"] : []),
         ],
-        promoted: events.flatMap(({ at, kind, data }) =>
-          kind === "harness.promoted" && data.harness === digest ? [at] : [],
+        promoted: eventsOf(events, "harness.promoted").flatMap(({ event: { at, data } }) =>
+          data.harness === digest ? [at] : [],
         ),
         ...measured(steps, digest),
         parts: kept && whole ? await partsOf(dir) : null,
@@ -408,7 +403,7 @@ async function main(args: CommandArgs): Promise<number> {
   };
   const child = await named("--diff", asked);
   const parent = args.value("against") ?? versions.find((v) => v.digest === child.digest)?.parent;
-  if (parent === null || parent === undefined) {
+  if (parent == null) {
     return args.die(
       `${short(child.digest)} has no parent on record; name the harness to read it against with --against`,
     );

@@ -1,7 +1,14 @@
 import { testsBySession } from "#src/campaign/climb.ts";
 import { isAblationPaused, PAUSE, pausePointReached, reachedPausesSince } from "#src/campaign/signal.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
-import { type EventKind, eventsOf, type LogEvent, logIndexAt, read as readEvents } from "#src/kernel/log.ts";
+import {
+  type EventKind,
+  eventsOf,
+  type LogEvent,
+  logIndexAt,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
 import { examinerSessions, type Solve, solvesIn } from "#src/kernel/solves.ts";
@@ -13,7 +20,7 @@ import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, readFileSync, rmSync, statfsSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isNumber, isString } from "#src/meta/json-shape.ts";
+import { isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
@@ -97,46 +104,37 @@ interface Memory {
 const RECENT_MS = DAY_MS;
 const NEWEST = 3;
 const GIB = 2 ** 30;
-const BEGAN = "comparison.started";
-const STARTS: ReadonlySet<string> = new Set(["draft.started", "build.started", "exam.started", BEGAN]);
+const BEGAN: EventKind = "comparison.started";
+const START_KINDS: readonly EventKind[] = ["draft.started", "build.started", "exam.started", BEGAN];
 const LOAD_WAIT_MS = 15 * 60_000;
 const GATE_REFUSAL_BURST = 3;
 const PEERS_MS = 33_000;
 const ACK_LINE = /^ack ([0-9a-f]+)$/u;
 
-const count = (log: readonly LogEvent[], kind: EventKind) => log.filter((e) => e.kind === kind).length;
+const count = (log: readonly LogEvent[], kind: EventKind) => eventsOf(log, kind).length;
 
 function standing(run: Run, log: readonly LogEvent[]) {
-  const allSolves = solvesIn(log);
   const examIds = examinerSessions(log);
-  const solves = allSolves.filter(({ start }) => !examIds.has(start.comparison));
-  const calSolves = allSolves.filter(({ start }) => examIds.has(start.comparison));
+  const [solves, calSolves]: [Solve[], Solve[]] = [[], []];
+  for (const s of solvesIn(log)) (examIds.has(s.start.comparison) ? calSolves : solves).push(s);
   const { index: begun, at: begunAt } = launchOf(run, log);
-  const start = Math.max(
-    0,
-    log.findLastIndex(({ kind }) => STARTS.has(kind)),
-  );
-  const work = log.slice(
-    Math.max(
-      start,
-      log.findLastIndex(({ kind }) => kind === "solve.started"),
-    ),
-  );
-  const led = log.some(({ kind }) => kind === "campaign.opened");
+  const start = eventsOf(log, START_KINDS).at(-1)?.index ?? 0;
+  const workStart = Math.max(start, eventsOf(log, "solve.started").at(-1)?.index ?? 0);
+  const led = eventsOf(log, "campaign.opened").length > 0;
   const end: EventKind = led ? ENDED : log[start]?.kind === "exam.started" ? "exam.finished" : run.end;
-  const running = solves.filter(({ finished, started }) => finished === null && started >= begun).length;
-  const runningCal = calSolves.filter(
-    ({ finished, started }) => finished === null && started >= begun,
-  ).length;
-  const ended =
-    effectiveEndedOf(log) !== null || (!led && running === 0 && runningCal === 0 && count(work, end) > 0);
-  return { solves, calSolves, start, work, end, running, runningCal, begun, begunAt, ended };
+  const active = (list: readonly Solve[]) =>
+    list.filter(({ finished, started }) => finished === null && started >= begun).length;
+  const [running, runningCal] = [active(solves), active(calSolves)];
+  const hasEnd = eventsOf(log, end).some(({ index }) => index >= workStart);
+  const ended = effectiveEndedOf(log) !== null || (!led && running === 0 && runningCal === 0 && hasEnd);
+  return { solves, calSolves, start, workStart, end, running, runningCal, begun, begunAt, ended };
 }
 type Standing = ReturnType<typeof standing>;
 
 function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open: boolean): string {
-  const { work, running, runningCal, solves, begun } = stand;
-  const report = work.findLast(({ kind }) => kind === REPORTED);
+  const { workStart, running, runningCal, solves, begun } = stand;
+  const lastRep = eventsOf(log, REPORTED).at(-1);
+  const report = lastRep !== undefined && lastRep.index >= workStart ? lastRep.event : undefined;
   if (!open) return report !== undefined ? `closed, reported ${word(report.data.reading)}` : "closed";
   if (state.kind === "waiting") {
     const until = Number.isFinite(state.wait.until)
@@ -159,19 +157,22 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
     ).length;
     return `compare ${openComparison}${starter}${expected > 0 ? ` ${String(done)}/${String(expected)}` : ""}`;
   }
-  const openSeats = unfinished(log.slice(begun));
+  const openSeats = unfinished(log, log.length - 1, begun);
   const auditing = openSeats.some(({ of }) => of === "referee");
   const seats = openSeats
-    .filter(({ of }) => of === "draft" || of === "build" || of === "exam")
+    .filter(({ of }) => ["draft", "build", "exam"].includes(of))
     .map(({ of, id, turns }) => {
       const base = `${of}${isString(id) ? ` ${id}` : ""} turn ${String(turns)}`;
-      if (of !== "draft") return base;
-      if (runningCal > 0) return `${base} (calibrating ${String(runningCal)})`;
-      return auditing ? `${base} (auditing)` : base;
+      return of !== "draft"
+        ? base
+        : runningCal > 0
+          ? `${base} (calibrating ${String(runningCal)})`
+          : auditing
+            ? `${base} (auditing)`
+            : base;
     });
   if (seats.length > 0) return seats.join(" + ");
-  if (report !== undefined) return `reported ${word(report.data.reading)}`;
-  return running > 0 ? "solving" : "working";
+  return report !== undefined ? `reported ${word(report.data.reading)}` : running > 0 ? "solving" : "working";
 }
 
 function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean, now: number): string | null {
@@ -197,9 +198,7 @@ function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean,
       continue;
     }
     if (!activeOrdinary.has(event)) continue;
-    return after === "next" || (isString(why) && why.includes("--after next"))
-      ? "pause armed (next)"
-      : "pause armed";
+    return after === "next" || textOf(why).includes("--after next") ? "pause armed (next)" : "pause armed";
   }
   return null;
 }
@@ -259,25 +258,36 @@ function status(
 }
 
 function troubles(log: readonly LogEvent[], from: number): string[] {
-  const fresh = log.slice(from);
+  const [loaded, errors, compacted, notes]: [LogEvent["data"][], string[], LogEvent[], string[]] = [
+    [],
+    [],
+    [],
+    [],
+  ];
+  let refused = 0;
+  for (let i = from; i < log.length; i += 1) {
+    const e = log[i];
+    if (e === undefined) continue;
+    const { kind, data } = e;
+    if (kind === "campaign.waited" && !isString(data.for) && isNumber(data.ms) && data.ms > LOAD_WAIT_MS)
+      loaded.push(data);
+    else if (kind.endsWith(".turn") && isString(data.error)) errors.push(data.error);
+    else if (kind.endsWith(".compacted")) compacted.push(e);
+    else if (kind === "task.gate" && !heldAtGate(data.outcome)) refused += 1;
+    if (Array.isArray(data.environmentNotes)) {
+      const seat = kind.split(".")[0] ?? "seat";
+      for (const note of data.environmentNotes) if (isString(note)) notes.push(`${seat}: ${short(note)}`);
+    }
+  }
   const lines: string[] = [];
-  const loaded = fresh.flatMap(({ kind, data }) =>
-    kind === "campaign.waited" && !isString(data.for) && isNumber(data.ms) && data.ms > LOAD_WAIT_MS
-      ? [data]
-      : [],
-  );
   const longest = loaded.toSorted((a, b) => Number(b.ms) - Number(a.ms))[0];
   if (longest !== undefined) {
     lines.push(
       `⚠ ${plural(loaded.length, "solve")} waited over ${minutes(LOAD_WAIT_MS)} for the load, the longest ${minutes(Number(longest.ms))} at load ${isNumber(longest.load) ? longest.load.toFixed(1) : "?"} on ${word(longest.cores)} cores`,
     );
   }
-  const errors = fresh.flatMap((e) =>
-    e.kind.endsWith(".turn") && isString(e.data.error) ? [e.data.error] : [],
-  );
-  if (errors.length > 0) {
+  if (errors.length > 0)
     lines.push(`⚠ ${plural(errors.length, "failed turn")}: ${[...new Set(errors)].map(short).join("; ")}`);
-  }
   const others = modelService(log, from).rows;
   if (others.length > 0) {
     const served = others.reduce((s, r) => s + r.turns, 0);
@@ -285,51 +295,40 @@ function troubles(log: readonly LogEvent[], from: number): string[] {
       `⚠ ${plural(served, "turn")} served by another model: ${[...new Set(others.map((r) => `${r.served} for ${r.asked}`))].join("; ")}`,
     );
   }
-  const compacted = fresh.filter(({ kind }) => kind.endsWith(".compacted"));
   if (compacted.length > 0) {
     const bySeat = Map.groupBy(compacted, ({ kind }) => kind.split(".")[0] ?? "seat");
-    const erred = compacted.some(({ data }) => isString(data.error));
     const parts = [...bySeat].map(([seat, list]) => `${seat} ×${String(list.length)}`);
-    lines.push(`${erred ? "⚠" : "◆"} compacted: ${parts.join(", ")}`);
+    lines.push(
+      `${compacted.some(({ data }) => isString(data.error)) ? "⚠" : "◆"} compacted: ${parts.join(", ")}`,
+    );
   }
-  const notes = fresh.flatMap(({ kind, data }) =>
-    Array.isArray(data.environmentNotes)
-      ? data.environmentNotes
-          .filter(isString)
-          .map((note) => `${kind.split(".")[0] ?? "seat"}: ${short(note)}`)
-      : [],
-  );
-  for (const note of [...new Set(notes)].slice(0, 3)) {
-    lines.push(`⚠ environment note (${note})`);
-  }
-  const refused = fresh.filter(({ kind, data }) => kind === "task.gate" && !heldAtGate(data.outcome)).length;
-  if (refused >= GATE_REFUSAL_BURST) {
-    lines.push(`⚠ ${plural(refused, "task")} refused at gate`);
-  }
+  for (const note of [...new Set(notes)].slice(0, 3)) lines.push(`⚠ environment note (${note})`);
+  if (refused >= GATE_REFUSAL_BURST) lines.push(`⚠ ${plural(refused, "task")} refused at gate`);
   return lines;
 }
 
-function harnessFootprintLines(runPath: string, fresh: readonly LogEvent[]): string[] {
-  const digests = [
-    ...new Set(
-      fresh.flatMap(({ kind, data }) =>
-        (kind === "build.finished" && data.changed === true) || kind === PROMOTED
-          ? isString(data.harness)
-            ? [data.harness]
-            : []
-          : [],
-      ),
-    ),
-  ];
+function harnessFootprintLines(runPath: string, log: readonly LogEvent[], from: number): string[] {
+  const digests = new Set<string>();
+  for (let i = from; i < log.length; i += 1) {
+    const e = log[i];
+    if (
+      e !== undefined &&
+      ((e.kind === "build.finished" && e.data.changed === true) || e.kind === PROMOTED) &&
+      isString(e.data.harness)
+    )
+      digests.add(e.data.harness);
+  }
   const statesDir = join(dirname(runPath), "states");
-  return digests.flatMap((digest) => {
+  return [...digests].flatMap((digest) => {
     if (!isSafePathSegment(digest)) return [];
     const tree = join(statesDir, digest, TOOL_TREE_DIR);
     if (!existsSync(tree)) return [];
     try {
-      const programs = installedPrograms(tree);
-      const hook = beforeSubmitHook(tree) !== null;
-      const docs = installedDocs(tree);
+      const [programs, hook, docs] = [
+        installedPrograms(tree),
+        beforeSubmitHook(tree) !== null,
+        installedDocs(tree),
+      ];
       return [
         `◆ harness ${digest.slice(0, 8)} footprint: ${plural(programs.length, "program")}${hook ? ", before_submit" : ""}${docs.length > 0 ? `, ${plural(docs.length, "doc")}` : ""}`,
       ];
@@ -386,6 +385,29 @@ function dueNotice(
   };
 }
 
+function eventLines(
+  log: readonly LogEvent[],
+  from: number,
+  climb: ReadonlyMap<number, string[]>,
+  tests: ReadonlyMap<string, ReturnType<typeof testsBySession> extends Map<string, infer V> ? V : never>,
+) {
+  const out: { readonly line: string | null; readonly below: readonly string[] }[] = [];
+  for (let i = from; i < log.length; i += 1) {
+    const entry = log[i];
+    if (entry === undefined) continue;
+    const { kind, data } = entry;
+    const climbed = climb.get(i) ?? [];
+    const line =
+      kind === PROMOTED
+        ? (climbed[0] ?? null)
+        : kind === REPORTED
+          ? reportLine(data, isString(data.session) ? tests.get(data.session) : undefined)
+          : (EVENT_FORMATTERS[kind]?.(data) ?? null);
+    out.push({ line, below: kind === PROMOTED ? climbed.slice(1) : climbed });
+  }
+  return out;
+}
+
 export function pulse(
   run: Run,
   log: readonly LogEvent[],
@@ -399,22 +421,11 @@ export function pulse(
   const from =
     before?.lines ??
     (effectiveEndedOf(log) !== null ? log.findLastIndex(({ kind }) => kind === ENDED) : log.length);
-  const climb = climbAt(run.name, log, from);
-  const tests = testsBySession(log);
-  const events = log.slice(from).map(({ kind, data }, nth) => {
-    const climbed = climb.get(from + nth) ?? [];
-    const line =
-      kind === PROMOTED
-        ? (climbed[0] ?? null)
-        : kind === REPORTED
-          ? reportLine(data, isString(data.session) ? tests.get(data.session) : undefined)
-          : (EVENT_FORMATTERS[kind]?.(data) ?? null);
-    return { line, below: kind === PROMOTED ? climbed.slice(1) : climbed };
-  });
+  const events = eventLines(log, from, climbAt(run.name, log, from), testsBySession(log));
   const pauseLabel = armedPauseLabel(log, stand.begun, open, now);
   const lines = [
     ...troubles(log, from),
-    ...harnessFootprintLines(run.path, log.slice(from)),
+    ...harnessFootprintLines(run.path, log, from),
     ...(before !== undefined && pauseLabel !== null && pauseLabel !== before.pause
       ? [`· ${pauseLabel}`]
       : []),
@@ -432,8 +443,8 @@ export function pulse(
   ];
   const read = isCampaign(run) && run.seed !== true;
   const due = read ? dueNotice(run.name, open || life.kept, log, before, now) : null;
-  if (due?.line !== null && due?.line !== undefined) lines.push(due.line);
-  const waits = read && open && before?.heldOff !== true && !log.some(({ kind }) => kind === BEGAN);
+  if (due?.line != null) lines.push(due.line);
+  const waits = read && open && before?.heldOff !== true && eventsOf(log, BEGAN).length === 0;
   const delay = waits ? firstComparisonDelay(log) : null;
   if (delay?.long === true) {
     lines.push(`⚠ first comparison admissible for ${delay.hours.toFixed(2)} h without starting`);
@@ -656,7 +667,7 @@ export async function runsStatus(args: readonly string[]): Promise<void> {
     .toSorted((a, b) => b.at - a.at)
     .slice(0, NEWEST)
     .map(({ run, at }) => {
-      const steps = readEvents(run.path, (k) => k !== PROMOTED).length;
+      const steps = eventsOf(readCompact(run.path, TRACE_KINDS), PROMOTED).length;
       return [
         run.name,
         `${String(Math.floor((now - at) / DAY_MS))}d`,

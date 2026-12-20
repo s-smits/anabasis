@@ -1,5 +1,5 @@
 import { pointsOf, scoresIn, testOf } from "../kernel/compare.ts";
-import type { DecidingFactor, Measures, Tally } from "../kernel/compare.ts";
+import type { Tally } from "../kernel/compare.ts";
 import { proposalsOf } from "../kernel/history.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { INTERRUPTED, lastReports, latestBuilt, pairsReported, promoted } from "../kernel/reports.ts";
@@ -17,7 +17,7 @@ import {
   solvesIn,
 } from "../kernel/solves.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
-import { asNumber, asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { countBy, mean } from "../meta/tally.ts";
 import { type Supply, supplyOf } from "./admission.ts";
 import type { Ruling } from "../audit/auditor.ts";
@@ -30,72 +30,16 @@ export type PracticeFail = {
   readonly kind: string | null;
 };
 
-interface SoFar {
-  readonly ended: string | null;
-  readonly cut: boolean;
-  readonly turns: number;
-  readonly last: string;
-}
-
-interface Examined extends SoFar {
-  readonly step: "examiner";
-  readonly id: string;
-  readonly proposed: number;
-  readonly held: number;
-  readonly refused: number;
-  readonly billed: number;
-}
-
-interface Built extends SoFar {
-  readonly step: "builder";
-  readonly id: string;
-  readonly parent: string | null;
-  readonly harness: string | null;
-  readonly unfinished: string | null;
-  readonly changed: boolean;
-  readonly practiceSolves: number;
-  readonly until: number;
-  readonly fails: number;
-  readonly billed: number;
-}
-
 export interface SideMean {
   readonly seconds: number | null;
   readonly billed: number;
   readonly turns: number;
 }
 
-interface Compared {
-  readonly step: "comparison";
-  readonly id: string;
-  readonly old: string;
-  readonly fresh: string;
-  readonly tasks: number;
-  readonly solves: number;
-  readonly level: number;
-  readonly cap: number | null;
-  readonly modelTurns: number | null;
-  readonly reading: string | null;
-  readonly vetoed: boolean;
-  readonly screened: boolean;
-  readonly tally: Tally | null;
-  readonly validity: number | null;
-  readonly valid: { readonly old: readonly number[]; readonly fresh: readonly number[] } | null;
-  readonly points: Measures | null;
-  readonly carried: Readonly<Record<DecidingFactor, readonly [number, number]>> | null;
-  readonly candidateFails: Readonly<Record<string, number>>;
-  readonly means: { readonly old: SideMean; readonly fresh: SideMean } | null;
-  readonly aside: number;
-  readonly grain: { readonly largest: number; readonly of: number } | null;
-  readonly repeat: { readonly with: string; readonly tasks: number } | null;
-  readonly rulings: Readonly<Record<Ruling, number>>;
-  readonly billed: number;
-  readonly cut: boolean;
-  readonly begun: number;
-  readonly solved: number;
-}
-
-export type CampaignStep = Examined | Built | Compared;
+export type CampaignStep =
+  | ReturnType<typeof examStep>
+  | ReturnType<typeof buildStep>
+  | ReturnType<typeof compared>;
 
 const TALLIED_READINGS: ReadonlySet<string> = new Set([
   "step",
@@ -108,7 +52,7 @@ const TALLIED_READINGS: ReadonlySet<string> = new Set([
 
 export const isTalliedComparison = (
   step: CampaignStep | undefined,
-): step is Compared & { readonly tally: Tally; readonly reading: string } =>
+): step is ReturnType<typeof compared> & { readonly tally: Tally; readonly reading: string } =>
   step?.step === "comparison" && step.tally !== null && TALLIED_READINGS.has(step.reading ?? "");
 
 export interface Campaign {
@@ -159,7 +103,6 @@ function sharedOf(events: readonly LogEvent[]) {
   };
 }
 
-const count = (value: unknown): number => (isNumber(value) ? value : 0);
 const listed = (value: unknown): number => (Array.isArray(value) ? value.length : 0);
 
 export function nextBound(events: readonly LogEvent[], index: number): number {
@@ -170,7 +113,7 @@ export function nextBound(events: readonly LogEvent[], index: number): number {
 }
 
 function soFar(events: readonly LogEvent[], index: number, seat: "exam" | "build", shared: Shared) {
-  const id = asString(events[index]?.data.session) ?? "";
+  const id = textOf(events[index]?.data.session);
   const closed = shared.finished[seat].get(id)?.find(({ index: at }) => at > index);
   const nextAfter = (list: readonly { readonly index: number }[]) =>
     list.find(({ index: at }) => at > index)?.index ?? events.length;
@@ -181,12 +124,7 @@ function soFar(events: readonly LogEvent[], index: number, seat: "exam" | "build
     ({ index: at }) => at >= index && at < endAt,
   ).length;
   if (closed !== undefined) {
-    const read: SoFar = {
-      ended: asString(closed.event.data.ended),
-      cut: false,
-      turns,
-      last: closed.event.at,
-    };
+    const read = { ended: asString(closed.event.data.ended), cut: false, turns, last: closed.event.at };
     const window: readonly LogEvent[] = [];
     return { read, end: closed.event.data, until, endAt, window, billed: 0 };
   }
@@ -194,7 +132,7 @@ function soFar(events: readonly LogEvent[], index: number, seat: "exam" | "build
   const last =
     window.findLast(({ kind, data }) => kind.startsWith(`${seat}.`) && data.session === id)?.at ?? "";
   return {
-    read: { ended: null, cut: past < events.length, turns, last } satisfies SoFar,
+    read: { ended: null, cut: past < events.length, turns, last },
     end: undefined,
     until,
     endAt,
@@ -221,30 +159,21 @@ function practiceFails(
 }
 
 function reportFields(report: ReturnType<typeof reported>) {
-  if (report === null) {
-    return {
-      reading: null,
-      vetoed: false,
-      tally: null,
-      valid: null,
-      points: null,
-      carried: null,
-      aside: 0,
-      grain: null,
-    };
-  }
-  const { reading, points, carried, aside, valid, families, scored: raw } = report;
+  const raw = report?.scored ?? null;
   const scored = raw !== null && "unbilled" in raw ? testOf(scoresIn(raw)) : raw;
-  const sizes = families && Object.values(families).map(({ frontier: f }) => f.wins + f.losses + f.ties);
+  const sizes =
+    report?.families == null
+      ? null
+      : Object.values(report.families).map(({ frontier: f }) => f.wins + f.losses + f.ties);
   return {
-    reading,
+    reading: report?.reading ?? null,
     vetoed: raw?.vetoed === true,
-    tally: scored && { wins: scored.wins, losses: scored.losses, ties: scored.ties },
-    valid: valid && { old: valid.old, fresh: valid.fresh },
-    points,
-    carried,
-    aside: aside.length,
-    grain: sizes && { largest: Math.max(0, ...sizes), of: sizes.reduce((a, b) => a + b, 0) },
+    tally: scored === null ? null : { wins: scored.wins, losses: scored.losses, ties: scored.ties },
+    valid: report?.valid == null ? null : { old: report.valid.old, fresh: report.valid.fresh },
+    points: report?.points ?? null,
+    carried: report?.carried ?? null,
+    aside: report?.aside.length ?? 0,
+    grain: sizes === null ? null : { largest: Math.max(0, ...sizes), of: sizes.reduce((a, b) => a + b, 0) },
   };
 }
 
@@ -263,7 +192,7 @@ function rulingCounts(
 function candidateFailKinds(solves: readonly Ran[], fresh: string): Readonly<Record<string, number>> {
   return countBy(
     solves.filter(({ under, ending }) => under.harness === fresh && ending?.outcome === "fail"),
-    ({ ending }) => asString(ending?.kind) ?? "fail",
+    ({ ending }) => textOf(ending?.kind, "fail"),
   );
 }
 
@@ -285,7 +214,7 @@ function sideMeanOf(solves: readonly Ran[], harness: string): SideMean | null {
   };
 }
 
-function compared(events: readonly LogEvent[], id: string, shared: Shared, began: number): Compared {
+function compared(events: readonly LogEvent[], id: string, shared: Shared, began: number) {
   const report = reported(events, id);
   const last = shared.reports.get(id);
   const start = events[began]?.data ?? last?.data ?? {};
@@ -296,23 +225,23 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
   const pairs = last === undefined ? [] : pairsReported(events, last);
   const fixed = fixedIn(events, id);
   const repeat = fixed === null ? null : overlapOf(events, fixed);
-  const old = asString(start.old) ?? "";
-  const fresh = asString(start.fresh) ?? "";
+  const old = textOf(start.old);
+  const fresh = textOf(start.fresh);
   const ran = ranUnder(events, solves);
   const [oldMean, freshMean] = [sideMeanOf(ran, old), sideMeanOf(ran, fresh)];
   const executed = Array.isArray(start.tasks)
     ? executedTasks(start, last?.data).length
     : last?.data.screened === true && isNumber(last.data.tasks)
       ? last.data.tasks
-      : count(start.tasks);
+      : numberOf(start.tasks);
   return {
-    step: "comparison",
+    step: "comparison" as const,
     id,
     old,
     fresh,
     tasks: executed,
-    solves: count(start.solves),
-    level: count(start.level),
+    solves: numberOf(start.solves),
+    level: numberOf(start.level),
     cap: asNumber(dollars),
     modelTurns: asNumber(told),
     ...reportFields(report),
@@ -329,7 +258,7 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
   };
 }
 
-function examStep(events: readonly LogEvent[], index: number, id: string, shared: Shared): Examined {
+function examStep(events: readonly LogEvent[], index: number, id: string, shared: Shared) {
   const { read, end, window, billed } = soFar(events, index, "exam", shared);
   const proposed =
     end === undefined
@@ -344,15 +273,15 @@ function examStep(events: readonly LogEvent[], index: number, id: string, shared
           billed,
         }
       : {
-          proposed: count(end.proposed),
+          proposed: numberOf(end.proposed),
           held: listed(end.held),
           refused: listed(end.refused),
-          billed: count(end.billed) + billedParts(events, id).comparison,
+          billed: numberOf(end.billed) + billedParts(events, id).comparison,
         };
-  return { step: "examiner", id, ...read, ...counts };
+  return { step: "examiner" as const, id, ...read, ...counts };
 }
 
-function buildStep(events: readonly LogEvent[], index: number, id: string, shared: Shared): Built {
+function buildStep(events: readonly LogEvent[], index: number, id: string, shared: Shared) {
   const { read, end, until, endAt, billed } = soFar(events, index, "build", shared);
   const within = ({ started }: { readonly started: number }) => started > index && started < until;
   const frozen = shared.checkpoints.get(id)?.findLast(({ index: at }) => at >= index && at < endAt)?.event;
@@ -360,7 +289,7 @@ function buildStep(events: readonly LogEvent[], index: number, id: string, share
   const named = interrupted ? null : asString(end?.harness);
   const [harness, parent] = [named ?? asString(frozen?.data.harness), asString(events[index]?.data.parent)];
   return {
-    step: "builder",
+    step: "builder" as const,
     id,
     ...read,
     parent,

@@ -9,7 +9,7 @@ import { lastReports } from "#src/kernel/reports.ts";
 import { ownersOf, tracesIn, type Turn } from "#src/kernel/trace.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import { mkdirSync, writeFileSync } from "#src/meta/filesystem.ts";
-import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import { dirname } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
@@ -146,7 +146,7 @@ function comparisonHostSummary(events: readonly LogEvent[], scope: ReadonlySet<s
       ...(noise?.judging === "omitted" ? ["A/A judging omitted"] : []),
       `test=${stepTestIn(start)}`,
     ];
-    return `Host comparison ${session}: ${asString(data.reading) ?? "unknown"}${tally}${flags.length === 0 ? "" : ` (${flags.join(", ")})`}`;
+    return `Host comparison ${session}: ${textOf(data.reading, "unknown")}${tally}${flags.length === 0 ? "" : ` (${flags.join(", ")})`}`;
   });
 }
 

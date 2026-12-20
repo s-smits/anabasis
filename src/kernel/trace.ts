@@ -1,5 +1,5 @@
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import { asArray, asNumber, asRecord, asString, isNumber, isString, textOf } from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { proposalsOf } from "./history.ts";
@@ -126,7 +126,6 @@ function costOf(usage: JsonValue | undefined): number | null {
   return asNumber(total);
 }
 
-const textOf = (value: JsonValue | undefined) => (isString(value) ? value : "");
 const orNull = <T>(value: JsonValue | undefined, is: (value: unknown) => value is T) =>
   is(value) ? value : null;
 
@@ -164,7 +163,7 @@ export function traced({ kind, at, data }: LogEvent, index: number): Traced | nu
       ms: orNull(ms, isNumber),
     };
   }
-  const usages = Array.isArray(data.usages) ? data.usages : [];
+  const usages = asArray(data.usages);
   return { ...mark, part, billed: usages.reduce<number>((sum, usage) => sum + (costOf(usage) ?? 0), 0) };
 }
 
@@ -189,8 +188,7 @@ export function requestedModels(events: readonly LogEvent[]): Map<string, string
 export const sameServedModel = (served: string, wanted: string): boolean =>
   served === wanted || served.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/u, "") === wanted;
 
-const readerIds = (data: JsonObject): string[] =>
-  [data.reader, ...(Array.isArray(data.readers) ? data.readers : [])].filter(isString);
+const readerIds = (data: JsonObject): string[] => [data.reader, ...asArray(data.readers)].filter(isString);
 
 function reviewerRequests(events: readonly LogEvent[]) {
   const models = new Map<string, string>();
@@ -370,20 +368,30 @@ export function callText(calls: readonly Call[], number: number): string {
   ].join("\n");
 }
 
-const endedForRole = (of: TraceRole, id: string, events: readonly LogEvent[], last: number) =>
+const endedForRole = (
+  of: TraceRole,
+  id: string,
+  events: readonly LogEvent[],
+  minStart: number,
+  last: number,
+) =>
   new Set<JsonValue | undefined>(
     eventsOf(events, ROLE_ENDS[of]).flatMap(({ index, event }) =>
-      index > last ? [] : of === "referee" ? [event.data[id], ...readerIds(event.data)] : [event.data[id]],
+      index < minStart || index > last
+        ? []
+        : of === "referee"
+          ? [event.data[id], ...readerIds(event.data)]
+          : [event.data[id]],
     ),
   );
 
-function openRoles(events: readonly LogEvent[], last: number) {
+function openRoles(events: readonly LogEvent[], minStart: number, last: number) {
   let from = last + 1;
   const active = TRACE_ROLES.flatMap((of) => {
     const id = SESSION_ID_FIELD[of];
-    const ended = endedForRole(of, id, events, last);
+    const ended = endedForRole(of, id, events, minStart, last);
     const first = eventsOf(events, startsOf(of)).find(
-      ({ index, event }) => index <= last && !ended.has(event.data[id]),
+      ({ index, event }) => index >= minStart && index <= last && !ended.has(event.data[id]),
     );
     if (first === undefined) return [];
     if (first.index < from) from = first.index;
@@ -392,10 +400,14 @@ function openRoles(events: readonly LogEvent[], last: number) {
   return { active, from };
 }
 
-export function unfinished(events: readonly LogEvent[], upTo = events.length - 1): Unfinished[] {
+export function unfinished(
+  events: readonly LogEvent[],
+  upTo = events.length - 1,
+  minStart = 0,
+): Unfinished[] {
   const last = Math.min(upTo, events.length - 1);
-  if (last < 0) return [];
-  const { active, from } = openRoles(events, last);
+  if (last < minStart) return [];
+  const { active, from } = openRoles(events, minStart, last);
   if (active.length === 0) return [];
   for (let index = from; index <= last; index += 1) {
     const event = events[index];

@@ -2,7 +2,7 @@ import { campaignLabel } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/print.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { CALL_KINDS, LOG_FILE, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { CALL_KINDS, LOG_FILE, type LogEvent, read, readCompact } from "#src/kernel/log.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
@@ -10,17 +10,14 @@ import { dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runSync } from "#src/meta/subprocess.ts";
-import { plural } from "#src/meta/text.ts";
-import { hostOf, snapshotCampaign } from "../runs/manage.ts";
+import { hasText, plural } from "#src/meta/text.ts";
 import { receipts, stillRunning } from "../runs/receipt.ts";
-import { isCampaign, processes, readable, type Running, treeAt } from "../runs/registry.ts";
+import { hostOf, isCampaign, processes, readable, type Running, treeAt } from "../runs/registry.ts";
 import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";
-import { debriefsSummaryOf, INACTIVE, parseDebriefRoles, planDebriefs, runWriDebrief } from "./debrief.ts";
 import {
   derive,
-  type Derived,
   derivedLine,
   derivedMap,
   derivedOf,
@@ -31,7 +28,6 @@ import {
   READERS,
   sourceOf,
 } from "./derive.ts";
-import { grade } from "./drafted.ts";
 import {
   catalogueText,
   findingsLedger,
@@ -66,44 +62,44 @@ import { overview } from "./read.ts";
 import { analyzeRegressions, formatRegressionReport } from "./regressions.ts";
 import { domainReadinessOf, formatDomainCheck } from "./trajectory.ts";
 
-const REPO = resolve(import.meta.dir, "..", "..");
-const REGRESSIONS = "regressions.txt";
+const [REPO, REGRESSIONS] = [resolve(import.meta.dir, "..", ".."), "regressions.txt"];
 const USAGE =
   "usage: bun run wri check | regressions | read | climb | backtrack | start | lanes | collect | report | record | debrief | synthesis | findings | grade | derive | reader | index";
-
+const STR = { type: "string" } as const;
+const BOOL = { type: "boolean" } as const;
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    log: { type: "string" },
-    domain: { type: "string" },
-    out: { type: "string" },
-    root: { type: "string" },
-    lanes: { type: "string" },
-    agents: { type: "string" },
-    high: { type: "string" },
-    regroup: { type: "boolean" },
-    "min-promo": { type: "string" },
-    bench: { type: "string" },
-    arm: { type: "string" },
-    "with-evals": { type: "boolean" },
-    task: { type: "string" },
-    answer: { type: "string" },
-    solve: { type: "string" },
+    log: STR,
+    domain: STR,
+    out: STR,
+    root: STR,
+    lanes: STR,
+    agents: STR,
+    high: STR,
+    regroup: BOOL,
+    "min-promo": STR,
+    bench: STR,
+    arm: STR,
+    "with-evals": BOOL,
+    task: STR,
+    answer: STR,
+    solve: STR,
     set: { type: "string", multiple: true },
-    answers: { type: "string" },
-    roles: { type: "string" },
-    model: { type: "string" },
-    effort: { type: "string" },
-    login: { type: "string" },
-    question: { type: "string" },
-    "dry-run": { type: "boolean" },
-    all: { type: "boolean" },
-    verbose: { type: "boolean" },
-    force: { type: "boolean" },
-    snapshot: { type: "boolean" },
-    window: { type: "string" },
-    until: { type: "string" },
-    help: { type: "boolean" },
+    answers: STR,
+    roles: STR,
+    model: STR,
+    effort: STR,
+    login: STR,
+    question: STR,
+    "dry-run": BOOL,
+    all: BOOL,
+    verbose: BOOL,
+    force: BOOL,
+    snapshot: BOOL,
+    window: STR,
+    until: STR,
+    help: BOOL,
   },
 });
 
@@ -117,30 +113,30 @@ const resolvedLogs = await Promise.all(
 const nameOf = (log: string, logs: readonly string[] = resolvedLogs) => campaignLabel(log, logs);
 const promptPath = (out: string, lane: number) => join(out, "lanes", `${stem(lane)}-prompt.md`);
 const climbOf = (logs: readonly string[]) =>
-  climbText(logs.map((log) => ({ name: nameOf(log), events: readCompact(log, CALL_KINDS) })));
+  climbText(
+    logs.map((log) => ({
+      name: nameOf(log),
+      events: logs.length > 1 ? read(log) : readCompact(log, CALL_KINDS),
+    })),
+  );
 
 function oneLog(): string {
   const [log] = resolvedLogs;
-  if (log === undefined || resolvedLogs.length !== 1) {
-    throw new Error("name one --log");
-  }
+  if (log === undefined || resolvedLogs.length !== 1) throw new Error("name one --log");
   return log;
 }
 
 function needed(name: "log" | "out"): string {
   const value = name === "log" ? namedLogs || undefined : values.out;
-  if (value === undefined) {
-    throw new Error(`name --${name}`);
-  }
+  if (value === undefined) throw new Error(`name --${name}`);
   return value;
 }
 
-async function derived(logs: readonly string[]): Promise<{ done: Derived[]; line: string }> {
+async function derived(logs: readonly string[]) {
   const root = derivedOf(REPO);
-  const done: Derived[] = [];
-  for (const log of logs) {
+  const done = [];
+  for (const log of logs)
     done.push(await derive(log, { root, repo: REPO, force: values.force === true, readers: READERS }));
-  }
   return { done, line: derivedLine(done, root) };
 }
 
@@ -154,15 +150,17 @@ function liveOf(logs: readonly string[], running: readonly Running[]): string[] 
 
 function refuseRunning(logs: readonly string[], running = processes()): void {
   const live = liveOf(logs, running);
-  if (live.length === 0) {
-    return;
-  }
+  if (live.length === 0) return;
   throw new Error(
     `${live.map((l) => nameOf(l)).join(", ")} may still write its log: pass --snapshot to read a frozen copy while it runs, or stop it first (\`bun run runs stop <name> --yes\`), so every lane reads one log`,
   );
 }
 
-function readinessOf(campaign: string, log: string, events: readonly LogEvent[] = read(log)) {
+function readinessOf(
+  campaign: string,
+  log: string,
+  events: readonly LogEvent[] = readCompact(log, CALL_KINDS),
+) {
   const raw = values["min-promo"];
   const minPromo = raw === undefined ? undefined : Number(raw);
   if (minPromo !== undefined && (!Number.isSafeInteger(minPromo) || minPromo < 0)) {
@@ -183,7 +181,7 @@ function readinessOf(campaign: string, log: string, events: readonly LogEvent[] 
 function formatRegressionsFor(
   entries: readonly {
     readonly log: string;
-    readonly events?: readonly LogEvent[];
+    readonly events: readonly LogEvent[] | null;
     readonly readiness: ReturnType<typeof readinessOf>;
   }[],
 ): string | null {
@@ -197,11 +195,14 @@ function formatRegressionsFor(
         .join("\n\n");
 }
 
-function allLanesFor(catalogue: string, campaigns: readonly Campaign[]): Lane[] {
+function allLanesFor(
+  catalogue: string,
+  campaigns: readonly (Campaign & { readonly events: readonly LogEvent[] })[],
+): Lane[] {
   const merged = [...lanesOf(catalogue)];
   const seen = new Set(merged.map((l) => l.number));
-  for (const { name, log } of campaigns) {
-    for (const lane of readinessOf(name, log).customLanes) {
+  for (const { name, log, events } of campaigns) {
+    for (const lane of readinessOf(name, log, events).customLanes) {
       if (!seen.has(lane.number)) {
         seen.add(lane.number);
         merged.push(lane);
@@ -216,10 +217,9 @@ function opened() {
   const { logs } = parseJsonAs<{ logs: string[] }>(readFileSync(join(out, INVESTIGATION), "utf8"));
   const campaigns = logs.map((stored) => {
     const log = existsSync(stored) ? stored : movedTo(stored, readable(REPO).filter(isCampaign));
-    if (log !== stored) {
-      console.log(`${nameOf(stored, logs)}: its stored log is gone, read from ${log}`);
-    }
-    return { name: nameOf(stored, logs), log, overview: overview(read(log), receipts(log)) };
+    if (log !== stored) console.log(`${nameOf(stored, logs)}: its stored log is gone, read from ${log}`);
+    const events = read(log);
+    return { name: nameOf(stored, logs), log, events, overview: overview(events, receipts(log)) };
   });
   let shared = readFileSync(join(out, SHARED), "utf8");
   for (const [i, { log }] of campaigns.entries()) shared = shared.replaceAll(logs[i] ?? log, log);
@@ -229,20 +229,17 @@ function opened() {
 async function start(): Promise<number> {
   needed("log");
   const out = resolve(needed("out"));
-  if (existsSync(join(out, SHARED))) {
-    throw new Error(`${out} already holds ${SHARED}`);
-  }
-  if (new Set(resolvedLogs.map((l) => nameOf(l))).size < resolvedLogs.length) {
+  if (existsSync(join(out, SHARED))) throw new Error(`${out} already holds ${SHARED}`);
+  if (new Set(resolvedLogs.map((l) => nameOf(l))).size < resolvedLogs.length)
     throw new Error("--log names a log twice");
-  }
   const running = processes();
   const live = new Set(liveOf(resolvedLogs, running));
+  const snapshotCampaign =
+    values.snapshot === true ? (await import("../runs/manage.ts")).snapshotCampaign : null;
   const logs =
-    values.snapshot === true
+    snapshotCampaign !== null
       ? resolvedLogs.map((log) => {
-          if (!live.has(log)) {
-            return log;
-          }
+          if (!live.has(log)) return log;
           const to = join(out, "snapshot", nameOf(log));
           const { events } = snapshotCampaign(dirname(log), to);
           console.log(`${nameOf(log)}: froze ${String(events)} events into ${to}`);
@@ -251,34 +248,35 @@ async function start(): Promise<number> {
       : resolvedLogs;
   refuseRunning(logs, running);
   mkdirSync(join(out, "lanes"), { recursive: true });
-  const { done, line } = await derived(logs);
-  const eventsByLog = new Map(logs.map((log) => [log, read(log)] as const));
-  const here = hostOf(REPO);
-  const trees = logs.flatMap((log) => {
+  const [{ done, line }, here] = [await derived(logs), hostOf(REPO)];
+  const rows = logs.map((log) => {
+    const events = read(log);
+    return {
+      log,
+      events,
+      text: overviewText(log, events, REPO),
+      readiness: readinessOf(nameOf(log, logs), log, events),
+    };
+  });
+  const trees = rows.flatMap(({ log, events }) => {
     const commit = receipts(log).at(-1)?.commit;
-    const events = eventsByLog.get(log) ?? [];
     const tree = commit === undefined || lastHost(events) === here ? null : treeAt(REPO, commit);
     return tree === null
       ? []
       : [`- ${nameOf(log)}: last launch checked out at \`${tree}\` (\`cd ${tree} && bun tools/...\`).`];
   });
-  const texts = logs.map((log) => overviewText(log, eventsByLog.get(log) ?? [], REPO));
-  const readinessList = logs.map((log) => {
-    const events = eventsByLog.get(log) ?? [];
-    return { log, events, readiness: readinessOf(nameOf(log, logs), log, events) };
-  });
-  const evalReport = formatRegressionsFor(readinessList);
+  const evalReport = formatRegressionsFor(rows);
   const regressionsFile = join(out, REGRESSIONS);
   const campaigns = [
     printed(
       ["campaign", "log", "events", "checkout"],
-      logs.map((l) => [nameOf(l), `\`${l}\``, String(eventsByLog.get(l)?.length ?? 0), `\`${REPO}\``]),
+      rows.map(({ log, events }) => [nameOf(log), `\`${log}\``, String(events.length), `\`${REPO}\``]),
     ),
     "",
-    ...texts.map((t, i) =>
+    ...rows.map(({ log, text: t }) =>
       logs.length === 1
         ? (t.trim().split("\n").at(-1) ?? "")
-        : `- ${nameOf(logs[i] ?? "")}: ${t.trim().split("\n").at(-1) ?? ""}`,
+        : `- ${nameOf(log)}: ${t.trim().split("\n").at(-1) ?? ""}`,
     ),
     "",
     ...(trees.length > 0 ? [...trees, ""] : []),
@@ -289,13 +287,11 @@ async function start(): Promise<number> {
   ].join("\n");
   const text =
     logs.length === 1
-      ? texts.join("")
-      : texts.map((e, i) => `## ${nameOf(logs[i] ?? "")}\n\n${e}`).join("\n");
+      ? rows.map((r) => r.text).join("")
+      : rows.map((r) => `## ${nameOf(r.log)}\n\n${r.text}`).join("\n");
   writeFileSync(join(out, OVERVIEW), text);
   writeFileSync(join(out, INVESTIGATION), `${JSON.stringify({ logs }, null, 2)}\n`);
-  if (evalReport !== null) {
-    writeFileSync(regressionsFile, `${evalReport}\n`);
-  }
+  if (evalReport !== null) writeFileSync(regressionsFile, `${evalReport}\n`);
   writeFileSync(
     join(out, SHARED),
     readFileSync(join(REFERENCES, "shared-instructions.template.md"), "utf8")
@@ -306,9 +302,7 @@ async function start(): Promise<number> {
   );
   console.log(text);
   console.log(line);
-  for (const { readiness } of readinessList) {
-    console.log(formatDomainCheck(readiness));
-  }
+  for (const { readiness } of rows) console.log(formatDomainCheck(readiness));
   console.log(`wrote ${join(out, SHARED)}: write its three blank sections, then run lanes`);
   return 0;
 }
@@ -317,9 +311,7 @@ function lanes(): number {
   const { out, shared, campaigns } = opened();
   refuseRunning(campaigns.map(({ log }) => log));
   const blank = blankSections(shared);
-  if (blank.length > 0) {
-    throw new Error(`write these sections of ${SHARED} first: ${blank.join(", ")}`);
-  }
+  if (blank.length > 0) throw new Error(`write these sections of ${SHARED} first: ${blank.join(", ")}`);
   const catalogue = catalogueText();
   const owners = ownersOf(catalogue);
   const { open, isolated, waiting } = selected(
@@ -336,12 +328,11 @@ function lanes(): number {
   const launched = asked.filter((l) => !kept.includes(l));
   const built = launched.filter((l) => !existsSync(promptPath(out, l.number)));
   const promos = campaigns.map(
-    ({ log }) => epochsOf(readCompact(log, TRACE_KINDS)).filter(({ promoted }) => promoted !== null).length,
+    ({ events }) => epochsOf(events, false).filter(({ promoted }) => promoted !== null).length,
   );
   const count = values.agents === undefined ? Math.max(2, 1 + Math.max(0, ...promos)) : Number(values.agents);
-  if (!Number.isInteger(count) || count < 1) {
+  if (!Number.isInteger(count) || count < 1)
     throw new Error(`--agents ${String(values.agents)}: name a whole number from 1`);
-  }
   mkdirSync(join(out, "lanes"), { recursive: true });
   const parts = {
     shared,
@@ -352,9 +343,7 @@ function lanes(): number {
   };
   const every = `${sharedPrompt(parts)}\n`;
   const common = join(out, "lanes", `shared-${hashJsonValue(every).slice(0, 8)}.md`);
-  if (built.some((l) => !l.isolated && !l.blind)) {
-    writeFileSync(common, every);
-  }
+  if (built.some((l) => !l.isolated && !l.blind)) writeFileSync(common, every);
   const climb = campaigns.length > 1 ? climbOf(campaigns.map(({ log }) => log)) : "";
   for (const lane of built) {
     writeFileSync(
@@ -401,9 +390,7 @@ function lanes(): number {
       `session ${s?.name ?? ""}: lanes ${g.map((l) => l.number).join(", ")}, weight ${weightOf(g).toFixed(1)}${s !== undefined && "effort" in s ? `, ${s.effort} effort` : ""}`,
     );
   }
-  for (const l of kept) {
-    console.log(`lane ${String(l.number)}: built before, kept`);
-  }
+  for (const l of kept) console.log(`lane ${String(l.number)}: built before, kept`);
   for (const l of waiting) {
     console.log(
       `lane ${String(l.number)} has its trigger and runs alone: read what it waits on, then build it with --lanes ${String(l.number)}`,
@@ -458,8 +445,7 @@ function collect(): number {
 
 function record(): number {
   const inv = opened();
-  const path = join(inv.out, RECORD);
-  const decoder = new TextDecoder();
+  const [path, decoder] = [join(inv.out, RECORD), new TextDecoder()];
   const { text, failed } = recordWith(
     existsSync(path) ? readFileSync(path, "utf8") : "",
     inv.campaigns.map(({ name }) => name),
@@ -483,21 +469,26 @@ function record(): number {
 
 async function synthesis(): Promise<number> {
   const inv = opened();
-  const { reports, unframed } = collected(inv);
-  const path = join(inv.out, "synthesis-prompt.md");
+  const [{ reports, unframed }, path, regFile] = [
+    collected(inv),
+    join(inv.out, "synthesis-prompt.md"),
+    join(inv.out, REGRESSIONS),
+  ];
   const history = (
     await backtrackForLogs(
       inv.campaigns.map(({ log }) => log),
       REPO,
     )
   ).join("\n");
-  const regFile = join(inv.out, REGRESSIONS);
   const fresh = formatRegressionsFor(
-    inv.campaigns.map(({ name, log }) => ({ log, readiness: readinessOf(name, log) })),
+    inv.campaigns.map(({ name, log, events }) => ({
+      log,
+      events,
+      readiness: readinessOf(name, log, events),
+    })),
   );
-  if (fresh !== null) {
-    writeFileSync(regFile, `${fresh}\n`);
-  }
+  if (fresh !== null) writeFileSync(regFile, `${fresh}\n`);
+  const { debriefsSummaryOf } = await import("./debrief.ts");
   writeFileSync(
     path,
     filled(readFileSync(join(REFERENCES, "synthesis.template.md"), "utf8"), {
@@ -517,39 +508,34 @@ async function synthesis(): Promise<number> {
     }),
   );
   const gaps = reports.filter(({ state }) => state !== "ok").map(({ lane }) => lane);
-  if (gaps.length > 0) {
-    console.log(`rendered over gaps: lane ${gaps.join(", ")}`);
-  }
+  if (gaps.length > 0) console.log(`rendered over gaps: lane ${gaps.join(", ")}`);
   console.log(`One line to hand the session: Read \`${path}\` and do exactly what it says.`);
   return 0;
 }
 
 async function debrief(): Promise<number> {
   const out = resolve(needed("out"));
-  let campaigns: { name: string; log: string }[];
-  if (resolvedLogs.length > 0) {
-    campaigns = resolvedLogs.map((log) => ({ name: nameOf(log), log }));
-    if (existsSync(join(out, INVESTIGATION))) {
-      const allowed = new Set(opened().campaigns.map(({ log }) => resolve(log)));
-      const foreign = campaigns.find(({ log }) => !allowed.has(resolve(log)));
-      if (foreign !== undefined) {
-        throw new Error(
-          `--log ${foreign.name} is not part of the investigation at ${out}; use a fresh --out or omit --log`,
-        );
-      }
+  const campaigns =
+    resolvedLogs.length > 0
+      ? resolvedLogs.map((log) => ({ name: nameOf(log), log }))
+      : opened().campaigns.map(({ name, log }) => ({ name, log }));
+  if (resolvedLogs.length > 0 && existsSync(join(out, INVESTIGATION))) {
+    const allowed = new Set(opened().campaigns.map(({ log }) => resolve(log)));
+    const foreign = campaigns.find(({ log }) => !allowed.has(resolve(log)));
+    if (foreign !== undefined) {
+      throw new Error(
+        `--log ${foreign.name} is not part of the investigation at ${out}; use a fresh --out or omit --log`,
+      );
     }
-  } else {
-    campaigns = opened().campaigns.map(({ name, log }) => ({ name, log }));
   }
-  if (new Set(campaigns.map(({ name }) => name)).size < campaigns.length) {
+  if (new Set(campaigns.map(({ name }) => name)).size < campaigns.length)
     throw new Error("--log names a log twice");
-  }
   refuseRunning(campaigns.map(({ log }) => log));
-  const roles = parseDebriefRoles(values.roles);
+  const { INACTIVE, parseDebriefRoles, planDebriefs, runWriDebrief } = await import("./debrief.ts");
   const input = {
     campaigns,
     out,
-    roles,
+    roles: parseDebriefRoles(values.roles),
     modelOverride: values.model,
     effort: values.effort,
     login: values.login,
@@ -570,13 +556,6 @@ async function debrief(): Promise<number> {
   return entries.some(({ status }) => status === "failed") ? 1 : 0;
 }
 
-function runCheckVerb(): number {
-  needed("log");
-  const list = resolvedLogs.map((l) => readinessOf(nameOf(l), l));
-  console.log(list.map(formatDomainCheck).join("\n\n"));
-  return Number(list.some((r) => r.ablationNeeded));
-}
-
 async function main(): Promise<number> {
   const [verb] = positionals;
   if (values.help === true) {
@@ -584,7 +563,12 @@ async function main(): Promise<number> {
     return 0;
   }
   const handlers: Record<string, () => Promise<number> | number> = {
-    check: runCheckVerb,
+    check: () => {
+      needed("log");
+      const list = resolvedLogs.map((l) => readinessOf(nameOf(l), l));
+      console.log(list.map(formatDomainCheck).join("\n\n"));
+      return Number(list.some((r) => r.ablationNeeded));
+    },
     regressions: () => {
       needed("log");
       const reports = resolvedLogs.map((l) => {
@@ -601,15 +585,13 @@ async function main(): Promise<number> {
     },
     reader: async () => {
       const reader = READERS.find((e) => e.name === positionals[1]);
-      if (reader === undefined) {
-        throw new Error(`name a reader: ${READERS.map((e) => e.name).join(", ")}`);
-      }
+      if (reader === undefined) throw new Error(`name a reader: ${READERS.map((e) => e.name).join(", ")}`);
       const { text, ok } = await readerOutput(reader, sourceOf(oneLog(), REPO));
       runtimeProcess.stdout.write(text);
       return ok ? 0 : 1;
     },
-    grade: () =>
-      grade({
+    grade: async () =>
+      (await import("./drafted.ts")).grade({
         log: oneLog(),
         task: values.task,
         answer: values.answer,
@@ -624,13 +606,9 @@ async function main(): Promise<number> {
               .filter((r) => isCampaign(r) && r.seed !== true)
               .map(({ path }) => path)
           : resolvedLogs;
-      if (logs.length === 0) {
-        throw new Error("name --log or --all");
-      }
+      if (logs.length === 0) throw new Error("name --log or --all");
       const { done, line } = await derived(logs);
-      if (values.verbose === true) {
-        console.log(derivedText(done));
-      }
+      if (values.verbose === true) console.log(derivedText(done));
       console.log(line);
       return done.some(({ failed }) => failed.length > 0) ? 1 : 0;
     },
@@ -658,7 +636,7 @@ async function main(): Promise<number> {
       return 0;
     },
     backtrack: async () => {
-      if (values.domain !== undefined && values.domain !== "") {
+      if (hasText(values.domain)) {
         console.log((await backtrackForDomain(values.domain, REPO)).join("\n"));
         return 0;
       }
@@ -687,18 +665,14 @@ async function main(): Promise<number> {
     synthesis,
   };
   const step = verb === undefined ? undefined : handlers[verb];
-  if (step === undefined) {
-    throw new Error(USAGE);
-  }
+  if (step === undefined) throw new Error(USAGE);
   return await step();
 }
 
 try {
   runtimeProcess.exitCode = await main();
 } catch (error) {
-  if (!(error instanceof Error) || error.constructor !== Error) {
-    throw error;
-  }
+  if (!(error instanceof Error) || error.constructor !== Error) throw error;
   console.error(error.message);
   runtimeProcess.exitCode = 2;
 }

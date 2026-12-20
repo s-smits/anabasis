@@ -2,12 +2,12 @@ import { campaignName, canonicalPath, type Found, isInsideRoot } from "#skills/m
 import { formatTally, MISSING } from "#skills/main/print.ts";
 import { runFromEvents, totalActiveHours } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
-import { openingOf } from "#src/campaign/opening.ts";
+import { readOpeningProject } from "#src/campaign/opening.ts";
 import { isAblationPaused } from "#src/campaign/signal.ts";
 import { eventsOf, LOG_FILE, read, readFirstOfKind } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { existsSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { asRecord, asString, isBoolean, isString } from "#src/meta/json-shape.ts";
+import { asArray, asRecord, asString, isBoolean, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
@@ -140,9 +140,9 @@ export function zeroAaBound(controls: number): string {
 }
 
 export function originKeyOf(logPath: string): string | null {
-  const open = eventsOf(read(canonicalPath(logPath)), "campaign.opened")[0];
-  if (open === undefined) return null;
-  return campaignOriginKey(open.event.at, asString(open.event.data.project));
+  const open = readFirstOfKind(canonicalPath(logPath), "campaign.opened");
+  if (open === null) return null;
+  return campaignOriginKey(open.at, asString(open.data.project));
 }
 
 export function domainConflictOf(run: {
@@ -450,10 +450,7 @@ function validateBufferCanary(name: string, path: string, headSha: string) {
   }
   const settled = endingOf(events) !== null || isAblationPaused(events);
   if (!settled) return { ok: false as const, reason: "unsettled (no campaign.ended or ablation pause)" };
-  const scored = reports.filter(({ data }) => {
-    const differences = asRecord(data.scored)?.differences;
-    return Array.isArray(differences) && differences.length > 0;
-  }).length;
+  const scored = reports.filter(({ data }) => asArray(asRecord(data.scored)?.differences).length > 0).length;
   if (scored === 0) return { ok: false as const, reason: "0 scored comparisons" };
   const after = summed(reads.map(({ cohorts }) => cohorts["post-promotion"].whole));
   const confirmed = reads.filter(({ confirmed: ok }) => ok).length;
@@ -467,10 +464,7 @@ function validateBufferCanary(name: string, path: string, headSha: string) {
 
 function openingProjectOf(path: string): string | null {
   try {
-    const opened = readFirstOfKind(path, "campaign.opened");
-    const first = opened === null ? null : (openingOf([opened])?.project ?? null);
-    if (first !== null || opened === null) return first;
-    return openingOf(read(path, (k) => k !== "campaign.opened"))?.project ?? null;
+    return readOpeningProject(path);
   } catch {
     return null;
   }

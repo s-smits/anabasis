@@ -1,15 +1,28 @@
 import { type TSchema, Type } from "typebox";
-import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "../meta/bundle-layout.ts";
+import {
+  AGENT_DIR,
+  BYTECODE,
+  CODING_TOOLS,
+  GUIDE_FILE,
+  TOOL_TREE_DIR,
+  TOOLS_SPEC_FILE,
+} from "../meta/bundle-layout.ts";
 import { entryContent, stampOf, statEntries, type treeContent } from "../meta/digest.ts";
 import { existsSync, lstatSync, realpathSync, statSync } from "../meta/filesystem.ts";
 import { asRecord, isBoolean, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keysIf } from "../meta/optional-key.ts";
 import { join, resolve } from "../meta/path.ts";
-import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
-import { CODING_TOOLS, type ProgramTool } from "../tools/coding.ts";
-import { agentPath, toolSpec } from "./files.ts";
+import { compareCodeUnits } from "../meta/stable-json.ts";
+import type { ProgramTool } from "../tools/coding.ts";
+import {
+  agentPath,
+  DEFAULT_SPEC,
+  harnessDigestFromSnapshot,
+  type HarnessSnapshot,
+  portableGuide,
+  toolSpec,
+} from "./files.ts";
 import { executableIn } from "./programs.ts";
-import { portableGuide } from "./starter.ts";
 
 export interface Harness {
   readonly guide: string | null;
@@ -19,30 +32,8 @@ export interface Harness {
   readonly digest: string;
 }
 
-const NO_TOOLS_MODULE =
-  "// @bun\n\nvar createDomainHarness = () => ({\n  tools: []\n});\nexport {\n  createDomainHarness\n};\n";
-const DEFAULT_SPEC = { presets: [...CODING_TOOLS], tools: [] };
 const RACY_MS = 2000;
 const TREES = new Map<string, { stamp: string; content: ReturnType<typeof treeContent> }>();
-
-interface HarnessSnapshot {
-  readonly spec: JsonValue;
-  readonly guide: string | null;
-  readonly tree:
-    | readonly { readonly path: string; readonly mode: number; readonly content: string | null }[]
-    | null;
-}
-
-function harnessDigestFromSnapshot(snapshot: HarnessSnapshot): string {
-  return hashJsonValue({
-    module: NO_TOOLS_MODULE,
-    spec: snapshot.spec,
-    guide: snapshot.guide,
-    tree: snapshot.tree,
-  });
-}
-
-export const BARE_HARNESS_DIGEST = harnessDigestFromSnapshot({ spec: DEFAULT_SPEC, guide: null, tree: null });
 
 const PARAMETER_TYPES = new Map<string, TSchema>([
   ["string", Type.String()],

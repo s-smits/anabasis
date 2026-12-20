@@ -1,4 +1,3 @@
-import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import {
@@ -9,10 +8,9 @@ import {
   pauseWaitMs,
   pendingAfterReport,
 } from "#src/campaign/signal.ts";
-import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { append, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
-import { endedData, lastReports } from "#src/kernel/reports.ts";
+import { append, eventsOf, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { endedData, lastReports, spent } from "#src/kernel/reports.ts";
 import { examinerSessions } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { unfinished } from "#src/kernel/trace.ts";
@@ -42,17 +40,25 @@ import {
   runTextSyncOrThrow,
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
+import {
+  EXAMINER_HOMES,
+  examinerDirs,
+  keepCutNotes,
+  restoreHome,
+  sessionDirs,
+  type SolveDirs,
+  solveDirs,
+} from "#src/sandbox/policy.ts";
 import { claim, releaseRoot } from "#src/sandbox/sandbox-root.ts";
-import { solveDirs, type SolveDirs } from "#src/tools/command.ts";
-import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
+import { LIMITS, recordedSetting } from "#src/campaign/opening.ts";
 import { rawLocalForRoot } from "./host-config.ts";
-import { allowedLogins, type Env, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
+import { type Env, keepsItself, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import {
   activePauseSince,
   effectiveEndedOf,
   GOES_ON,
   lastLaunch,
-  launchedIn,
+  launchOf,
   launchRun,
   payerOf,
   receipts,
@@ -65,6 +71,7 @@ import {
   DRAFT,
   everyRun,
   flagOf,
+  hostOf,
   installAt,
   isCampaign,
   keeperLogPath,
@@ -101,11 +108,7 @@ export interface StartGuard {
   readonly expectedLaunchAt: string | null;
   readonly afterMove: boolean;
 }
-
-interface SeedCut {
-  readonly before?: string | undefined;
-  readonly events?: string | undefined;
-}
+type SeedCut = { readonly before?: string | undefined; readonly events?: string | undefined };
 
 export function family(table: string, pid: number): number[] {
   const started = new Map<number, number[]>();
@@ -121,7 +124,8 @@ export function family(table: string, pid: number): number[] {
 export function unreleasedSandboxes(
   run: Pick<Run, "path" | "seed">,
 ): (SolveDirs & { readonly build: string | null })[] {
-  const events = logEvents(run.path).slice(run.seed === true ? seedCut(dirname(run.path)) : 0);
+  const all = logEvents(run.path);
+  const events = run.seed === true ? all.slice(seedCut(dirname(run.path))) : all;
   const seats = unfinished(events).flatMap<SolveDirs & { readonly build: string | null }>(({ of, id }) => {
     if (!isString(id)) return [];
     return of === "solve"
@@ -187,7 +191,7 @@ export function recordStop(run: Run, now = Date.now()): boolean {
   if (
     events.length === 0 ||
     effectiveEndedOf(events) !== null ||
-    activePauseSince(events, launchedIn(run, events), now, true) !== null
+    activePauseSince(events, launchOf(run, events).index, now, true) !== null
   ) {
     return false;
   }
@@ -300,13 +304,17 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
     `one more ${kinds.join(" or ")}, past ${String(base)}`,
   );
   if (after === "next") return [...more, ...held(open.has("solve"), "its open solves")];
-  const led = events.slice(events.findLastIndex(({ kind }) => kind === "build.started"));
+  const ledAt = eventsOf(events, "build.started").at(-1)?.index ?? -1;
+  const ledStart = ledAt < 0 ? Math.max(0, events.length - 1) : ledAt;
   return [
     ...more,
     ...(after === "reported" ? pendingAfterReport(events) : []),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
-    ...held(!unfinished(led).every(({ of }) => of === "build"), "the open solve or Referee reading"),
+    ...held(
+      !unfinished(events, events.length - 1, ledStart).every(({ of }) => of === "build"),
+      "the open solve or Referee reading",
+    ),
   ];
 }
 
@@ -410,7 +418,7 @@ function launchSuperseded(run: Run, guard: StartGuard | null, ownPid: number | n
     return true;
   }
   const latest = logEvents(run.path);
-  return activePauseSince(latest, launchedIn(run, latest), Date.now(), guard.afterMove) !== null;
+  return activePauseSince(latest, launchOf(run, latest).index, Date.now(), guard.afterMove) !== null;
 }
 
 export async function start(
@@ -506,9 +514,6 @@ export function leaveKeeper(run: Run, logins: readonly string[] | undefined, wai
   child.unref();
   console.log(`${run.name}: kept by pid ${String(child.pid)}; ${out}`);
 }
-
-export const keepsItself = (env: Env, login: string | undefined): boolean =>
-  env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
 
 async function launchRunKeeper(
   run: Run,
@@ -685,17 +690,13 @@ export function treeAsRan(from: string, cut: SeedCut, repo: string): string {
   );
 }
 
-export function hostOf(tree: string): string | undefined {
-  return ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
-    ? codeOf(tree).host
-    : undefined;
-}
-
 function seedPointsOf(events: readonly LogEvent[]): string[] {
-  const starterReads = new Set<unknown>(epochsOf(events).flatMap(({ starter_read }) => starter_read ?? []));
+  const starterReads = new Set<unknown>(
+    epochsOf(events, false).flatMap(({ starter_read }) => starter_read ?? []),
+  );
   const reports = new Map(lastReports(events).map((report) => [report.index, report.data.reading]));
   const solveOf = new Map(
-    events.flatMap(({ kind, data }) => (kind === "referee.finding" ? [[data.reader, data.solve]] : [])),
+    eventsOf(events, "referee.finding").map(({ event: { data } }) => [data.reader, data.solve] as const),
   );
   const readers = new Set<unknown>();
   return events.flatMap(({ kind, data }, index) => {
@@ -716,7 +717,7 @@ function seedPointsOf(events: readonly LogEvent[]): string[] {
 
 export function codeLine(tree: string, folder: string): string {
   const here = hostOf(tree);
-  const ran = lastHost(read(join(folder, LOG_FILE)));
+  const ran = lastHost(readCompact(join(folder, LOG_FILE), TRACE_KINDS));
   if (here === undefined) return `code: ${tree} holds no host code to read`;
   if (ran === undefined) return `code: ${here.slice(0, 8)} here; the seed records no condition by its cut`;
   return `code: ${here.slice(0, 8)} here, ${ran === here ? "the code" : `not the ${ran.slice(0, 8)}`} its source ran at the cut`;
@@ -741,13 +742,13 @@ export function seedCampaign(from: string, to: string, cut: SeedCut) {
       }
     };
     for (const part of ["exams", "states"]) copy(part);
-    const events = read(join(to, LOG_FILE));
-    for (const { kind, data } of events) {
-      if (kind === "build.started" && isString(data.session)) copy(join("memory", data.session));
+    const events = readCompact(join(to, LOG_FILE), TRACE_KINDS);
+    for (const { event } of eventsOf(events, "build.started")) {
+      if (isString(event.data.session)) copy(join("memory", event.data.session));
     }
-    const last = events.findLast(
-      ({ kind, data }) => SEED_HOME_ENDS.has(kind) && !(data.ended === "crashed" && Number(data.running) > 0),
-    )?.data.session;
+    const last = eventsOf(events, ["exam.finished", "draft.finished"]).findLast(
+      ({ event: { data } }) => !(data.ended === "crashed" && Number(data.running) > 0),
+    )?.event.data.session;
     const restored =
       isString(last) && restoreHome(join(from, EXAMINER_HOMES), last, join(to, "examiner-home"));
     if (

@@ -10,7 +10,7 @@ import {
 } from "../kernel/reports.ts";
 import { countedSolves, ended } from "../kernel/solves.ts";
 import { comparisonFloor, sizeLines } from "../kernel/size.ts";
-import { isNumber } from "../meta/json-shape.ts";
+import { asArray, isNumber } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 
 export interface Supply {
@@ -111,8 +111,7 @@ export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop
     return data !== undefined &&
       data.fresh !== data.starter &&
       data.reading !== "not-scored" &&
-      Array.isArray(data.versions) &&
-      data.versions.length > 0 &&
+      asArray(data.versions).length > 0 &&
       (data.reading === "step" || headroomStatus(data) === "open")
       ? [data]
       : [];

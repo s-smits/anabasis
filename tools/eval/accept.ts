@@ -148,7 +148,7 @@ function resolveAdmittedSet(
   }
   const reviewer = openingOf(events)?.seats.reviewer;
   const touchesJudge = opts.judge === true || [...admitted].some((id) => judgedIds.has(id));
-  if (touchesJudge && hasJudge(campaign.contract.objective) && reviewer !== null && reviewer !== undefined) {
+  if (touchesJudge && hasJudge(campaign.contract.objective) && reviewer != null) {
     assertKnownReviewer(reviewer.model, "--admit-judge: ");
   }
   const frozenNow = frozenChecker(events);
@@ -185,7 +185,7 @@ export async function runAccept(campaign: Campaign, opts: AcceptOpts): Promise<n
       throw new Error("--freeze refused: exam instrument changed since verifier opened");
     }
     const reviewer = openingOf(events)?.seats.reviewer;
-    const auditError = unaudited(events, before, reviewer !== null && reviewer !== undefined);
+    const auditError = unaudited(events, before, reviewer != null);
     if (auditError !== null) {
       throw new Error(`--freeze refused: the drafted exam has an unaudited draft failure (${auditError})`);
     }

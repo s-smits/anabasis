@@ -26,7 +26,7 @@ import {
 import { durableSpend, type Ledger, minus } from "../../kernel/meter.ts";
 import { resetOf } from "../../kernel/solve.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
+import { asRecord, isString, type JsonObject, numberOf } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { hasText } from "../../meta/text.ts";
 import { ANTIGRAVITY_PROVIDER, servedByAntigravity } from "./antigravity-auth.ts";
@@ -123,10 +123,10 @@ function codexEventResetAt(data: JsonObject | null): number | undefined {
   if (data === null) return undefined;
   for (const source of [data, asRecord(data.error), asRecord(asRecord(data.response)?.error)]) {
     if (source === null) continue;
-    if (isNumber(source.resets_at) && source.resets_at > 0) return Math.floor(source.resets_at);
-    if (isNumber(source.resets_in_seconds) && source.resets_in_seconds > 0) {
-      return Math.ceil(Date.now() / 1000 + source.resets_in_seconds);
-    }
+    const resetAt = numberOf(source.resets_at);
+    if (resetAt > 0) return Math.floor(resetAt);
+    const resetIn = numberOf(source.resets_in_seconds);
+    if (resetIn > 0) return Math.ceil(Date.now() / 1000 + resetIn);
   }
   return undefined;
 }
@@ -382,9 +382,7 @@ export function openrouter(): Provider<"anthropic-messages" | "openai-completion
   };
 }
 
-export function usesExternalWebSearch(provider: string): boolean {
-  return !servedByClaude(provider) && !servedByAntigravity(provider);
-}
+export { usesExternalWebSearch } from "./antigravity-auth.ts";
 
 export function compactionPolicy(model: Pick<Model<Api>, "provider" | "contextWindow">): CompactionPolicy {
   return {

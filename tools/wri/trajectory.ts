@@ -1,5 +1,5 @@
 import { openingOf } from "#src/campaign/opening.ts";
-import { DIGEST } from "#src/campaign/names.ts";
+import { DIGEST } from "#src/campaign/move.ts";
 import { ownFiles } from "#src/harness/files.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { practiceRan } from "#src/kernel/solves.ts";
@@ -7,7 +7,7 @@ import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
@@ -21,7 +21,6 @@ import {
   type PairedBenchArm,
   readJudgedStore,
   selectQualifiedPair,
-  type SolverTier,
 } from "../runs/bench-store.ts";
 import { type Bench, benchesForRoot } from "../runs/host-config.ts";
 import { domainOf, packOf, recordsHere } from "../runs/registry.ts";
@@ -33,7 +32,7 @@ export const DEFAULT_MIN_PROMO = 1;
 const MIN_CUSTOM_LANE = 21;
 const MAX_CUSTOM_LANE = 99;
 
-const unrecorded = (value: JsonValue | undefined): string => (isString(value) ? value : "unrecorded");
+const unrecorded = (value: JsonValue | undefined): string => textOf(value, "unrecorded");
 
 export function writtenIn(state: string): Map<string, string> {
   const { root, paths } = ownFiles(state);
@@ -130,37 +129,7 @@ export function madeOf(events: readonly LogEvent[], digest: string, starter: str
   };
 }
 
-interface PairedArm {
-  readonly arm: string;
-  readonly baselineArm: string;
-  readonly builtTier: SolverTier;
-  readonly baselineTier: SolverTier;
-  readonly harness: string;
-  readonly runtime: string;
-  readonly tasks: number;
-}
-
-export interface DomainReadiness {
-  readonly campaign: string;
-  readonly log: string;
-  readonly pack: string;
-  readonly domain: string;
-  readonly promotions: number;
-  readonly minPromo: number;
-  readonly meetsMinPromo: boolean;
-  readonly evalsActive: boolean;
-  readonly promotedDigests: readonly string[];
-  readonly bench: Bench | null;
-  readonly inferredBench: string | null;
-  readonly store: string | null;
-  readonly pairedArm: PairedArm | null;
-  readonly qualifiedPair: PairedBenchArm | null;
-  readonly diagnosticArm: PairedArm | null;
-  readonly extensionDirs: readonly string[];
-  readonly customLanes: readonly Lane[];
-  readonly ablationNeeded: boolean;
-  readonly ablationCommand: string | null;
-}
+export type DomainReadiness = ReturnType<typeof domainReadinessOf>;
 
 interface ReadinessOptions {
   readonly campaign: string;
@@ -225,7 +194,7 @@ function readCustomLanes(dir: string, seen: Set<number>): Lane[] {
   return parsed;
 }
 
-function toPairedSummary(pair: PairedBenchArm | null): PairedArm | null {
+function toPairedSummary(pair: PairedBenchArm | null) {
   return pair === null
     ? null
     : {
@@ -239,7 +208,7 @@ function toPairedSummary(pair: PairedBenchArm | null): PairedArm | null {
       };
 }
 
-export function domainReadinessOf(options: ReadinessOptions): DomainReadiness {
+export function domainReadinessOf(options: ReadinessOptions) {
   const { campaign, log, events, repo } = options;
   const [pack, domain] = [packOf(campaign), domainOf(campaign)];
   const extRoot = options.extensionsRoot ?? join(mainTree(repo), DOMAIN_EXTENSIONS_DIR);
@@ -346,17 +315,17 @@ export function formatDomainCheck(r: DomainReadiness): string {
       : r.inferredBench !== null
         ? `${r.inferredBench} (inferred; unconfigured in EVAL_RUNNER, store: ${r.store ?? "none"})`
         : "none configured in EVAL_RUNNER";
+  const armText = (a: NonNullable<DomainReadiness["pairedArm"]>) =>
+    `${a.arm} (${a.builtTier}) vs ${a.baselineArm} (${a.baselineTier}, ${a.runtime}, harness ${a.harness.slice(0, 8)}, ${String(a.tasks)} tasks)`;
   return [
     `campaign: ${r.campaign}`,
     `domain: ${r.domain} (pack: ${r.pack})`,
     `promotions: ${String(r.promotions)} (minPromo: ${String(r.minPromo)} — ${r.meetsMinPromo ? "met" : "below threshold"})`,
     `benchmark: ${benchLine}`,
-    `paired external arm: ${r.pairedArm === null ? "none found" : `${r.pairedArm.arm} (${r.pairedArm.builtTier}) vs ${r.pairedArm.baselineArm} (${r.pairedArm.baselineTier}, ${r.pairedArm.runtime}, harness ${r.pairedArm.harness.slice(0, 8)}, ${String(r.pairedArm.tasks)} tasks)`}`,
+    `paired external arm: ${r.pairedArm === null ? "none found" : armText(r.pairedArm)}`,
     ...(r.diagnosticArm === null
       ? []
-      : [
-          `diagnostic external arm (non-qualifying): ${r.diagnosticArm.arm} (${r.diagnosticArm.builtTier}) vs ${r.diagnosticArm.baselineArm} (${r.diagnosticArm.baselineTier}, ${r.diagnosticArm.runtime}, harness ${r.diagnosticArm.harness.slice(0, 8)}, ${String(r.diagnosticArm.tasks)} tasks)`,
-        ]),
+      : [`diagnostic external arm (non-qualifying): ${armText(r.diagnosticArm)}`]),
     `domain extensions: ${r.extensionDirs.length === 0 ? `none (optional gitignored path: ${DOMAIN_EXTENSIONS_DIR}/${r.domain}/)` : r.extensionDirs.join(", ")}`,
     `custom lanes active: ${r.customLanes.map((l) => `${String(l.number)} (${l.title})`).join(", ") || "none"}`,
     ...(r.ablationCommand === null ? [] : [`next (ablate first): ${r.ablationCommand}`]),

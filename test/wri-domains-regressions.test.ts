@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { BARE_HARNESS_DIGEST, openHarness } from "../src/harness/open.ts";
+import { BARE_HARNESS_DIGEST } from "../src/harness/files.ts";
+import { openHarness } from "../src/harness/open.ts";
 import { writeBare } from "../src/harness/starter.ts";
 import { callPrograms, summarizeSolvePrograms } from "../src/kernel/call-programs.ts";
 import { conditionId } from "../src/kernel/condition.ts";

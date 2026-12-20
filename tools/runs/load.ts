@@ -13,7 +13,7 @@ interface Sample {
 interface Reading extends Sample {
   readonly busy: number;
 }
-export type LiveState = Reading | "connecting" | "unreachable";
+type LiveState = Reading | "connecting" | "unreachable";
 type Verdict = "skip" | "more" | "done";
 
 const WINDOWS = { "1m": 0, "5m": 1, "15m": 2 } as const;

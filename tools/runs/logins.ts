@@ -1,5 +1,3 @@
-import { type Static, Type } from "typebox";
-import { Value } from "typebox/value";
 import { antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
@@ -8,14 +6,23 @@ import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import {
+  asArray,
+  asNumber,
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
-import { type Bench, benchesOf, shellOn, shellPath } from "./host-config.ts";
+import { type Bench, benchesOf, type Host, shellOn, shellPath } from "./host-config.ts";
 import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
 import { archived, HERE, isCampaign, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
@@ -61,40 +68,58 @@ const SUBS: Readonly<Record<"claude" | "codex" | "antigravity", Readonly<Record<
 };
 const HOST_PAYERS: ReadonlySet<string> = new Set([CODEX, ANTIGRAVITY]);
 const FLAG = { type: "boolean", default: false } as const;
-const LOGIN_MAP = Type.Record(
-  Type.String(),
-  Type.Object(
-    {
-      sub: Type.Optional(Type.String()),
-      runs: Type.Optional(Type.Integer({ minimum: 0 })),
-      account: Type.Optional(Type.String()),
-    },
-    { additionalProperties: false },
-  ),
-);
-const LOGIN_DOC = Type.Object(
-  { active: LOGIN_MAP, inactive: Type.Optional(LOGIN_MAP) },
-  { additionalProperties: false },
-);
-const loginId = (k: string): string | null =>
-  /^(?:claude)?(\d+)$/iu.exec(k.trim())?.[1] ??
-  (HOST_PAYERS.has(k.trim().toLowerCase()) ? k.trim().toLowerCase() : null);
+const LOGIN_KEYS: ReadonlySet<string> = new Set(["sub", "runs", "account"]);
+const DOC_KEYS: ReadonlySet<string> = new Set(["active", "inactive"]);
+interface LoginEntry {
+  readonly sub: string | null;
+  readonly runs: number | null;
+  readonly account: string | null;
+  readonly on: boolean;
+}
+const loginId = (k: string): string | null => {
+  const trimmed = k.trim();
+  const low = trimmed.toLowerCase();
+  return /^(?:claude)?(\d+)$/iu.exec(trimmed)?.[1] ?? (HOST_PAYERS.has(low) ? low : null);
+};
+
+function parseLoginGroup(raw: JsonValue | undefined, on: boolean): (readonly [string, LoginEntry])[] | null {
+  const rec = asRecord(raw);
+  if (rec === null) return null;
+  const rows: (readonly [string, LoginEntry])[] = [];
+  for (const [k, item] of Object.entries(rec)) {
+    const e = asRecord(item);
+    const badRuns = e?.runs !== undefined && (!isNumber(e.runs) || !Number.isInteger(e.runs) || e.runs < 0);
+    if (
+      e === null ||
+      Object.keys(e).some((field) => !LOGIN_KEYS.has(field)) ||
+      [e.sub, e.account].some((v) => v !== undefined && !isString(v)) ||
+      badRuns
+    )
+      return null;
+    rows.push([k, { sub: asString(e.sub), runs: asNumber(e.runs), account: asString(e.account), on }]);
+  }
+  return rows;
+}
 
 function loginTable(env: Env) {
   const raw = env.ANA_LOGINS?.trim();
   if (raw === undefined || !raw.startsWith("{")) return null;
-  const doc = capturedJsonParse(raw);
-  if (!Value.Check(LOGIN_DOC, doc)) throw new Error("invalid ANA_LOGINS JSON (.env.runs.example)");
-  const map = new Map<string, Static<typeof LOGIN_MAP>[string] & { readonly on: boolean }>();
-  for (const [on, group] of [
-    [true, doc.active],
-    [false, doc.inactive ?? {}],
-  ] as const) {
-    for (const [k, v] of Object.entries(group)) {
-      const id = loginId(k);
-      if (id === null || map.has(id)) throw new Error(`invalid ANA_LOGINS key: ${k}`);
-      map.set(id, { ...v, on });
-    }
+  const doc = asRecord(capturedJsonParse(raw));
+  const enabled = doc === null ? null : parseLoginGroup(doc.active, true);
+  const disabled = doc?.inactive === undefined ? [] : parseLoginGroup(doc.inactive, false);
+  if (
+    doc === null ||
+    Object.keys(doc).some((k) => !DOC_KEYS.has(k)) ||
+    enabled === null ||
+    disabled === null
+  ) {
+    throw new Error("invalid ANA_LOGINS JSON (.env.runs.example)");
+  }
+  const map = new Map<string, LoginEntry>();
+  for (const [k, v] of [...enabled, ...disabled]) {
+    const id = loginId(k);
+    if (id === null || map.has(id)) throw new Error(`invalid ANA_LOGINS key: ${k}`);
+    map.set(id, v);
   }
   return map;
 }
@@ -123,6 +148,9 @@ export const allowedLogins = (env: Env): string[] => {
   );
 };
 
+export const keepsItself = (env: Env, login: string | undefined): boolean =>
+  env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
+
 export const plainOnly = (env: Env): boolean => allowedLogins(env).length === 0 && hasText(env[TOKEN]);
 
 export function seatModels(events: readonly LogEvent[], flags: readonly string[]) {
@@ -141,7 +169,7 @@ export function seatModels(events: readonly LogEvent[], flags: readonly string[]
 }
 
 export const billsLogin = (events: readonly LogEvent[], flags: readonly string[]): boolean =>
-  Object.values(seatModels(events, flags)).some((m) => isString(m) && m.startsWith("claude/"));
+  Object.values(seatModels(events, flags)).some((m) => textOf(m).startsWith("claude/"));
 
 const valueOf = (list: string | undefined, login: string): string | undefined =>
   (list ?? "")
@@ -158,8 +186,9 @@ function subOf(env: Env, login: string): { readonly sub: string; readonly runs: 
 
 export function capOf(env: Env, login: string): string | null {
   const entries = (env.ANA_LOGIN_RUNS ?? "").split(",").map((e) => e.trim().split(":"));
+  const tableRuns = loginTable(env)?.get(login)?.runs;
   const own =
-    loginTable(env)?.get(login)?.runs?.toString() ??
+    (tableRuns == null ? undefined : String(tableRuns)) ??
     entries.find(([w, m]) => w === login && m !== undefined)?.[1] ??
     subOf(env, login)?.runs;
   if (HOST_PAYERS.has(login)) return own ?? "1";
@@ -237,7 +266,7 @@ function oauthNotes(body: JsonObject): string[] {
     const { pct } = windowOf(body[key]);
     return pct === null ? [] : [`${label} week ${String(Math.round(pct))}%`];
   });
-  for (const entry of Array.isArray(body.limits) ? body.limits : []) {
+  for (const entry of asArray(body.limits)) {
     const limit = asRecord(entry);
     const model = asRecord(asRecord(limit?.scope)?.model)?.display_name;
     if (isString(model) && isNumber(limit?.percent)) {
@@ -247,9 +276,8 @@ function oauthNotes(body: JsonObject): string[] {
   }
   const extra = asRecord(body.extra_usage);
   if (extra?.is_enabled === true) {
-    notes.push(
-      `extra usage ${String(isNumber(extra.used_credits) ? extra.used_credits : 0)}/${isNumber(extra.monthly_limit) ? String(extra.monthly_limit) : "?"} ${isString(extra.currency) ? extra.currency : ""}`.trim(),
-    );
+    const lim = isNumber(extra.monthly_limit) ? String(extra.monthly_limit) : "?";
+    notes.push(`extra usage ${String(numberOf(extra.used_credits))}/${lim} ${textOf(extra.currency)}`.trim());
   }
   return notes;
 }
@@ -266,11 +294,10 @@ async function viaOAuthUsage(token: string, agent: string): Promise<Read | { rea
     },
   });
   if (res.status === 401) return { error: "OAuth request unauthorized: the token needs a new login" };
-  if (res.status === 429) {
+  if (res.status === 429)
     return {
       error: `the usage endpoint is rate limited (Retry-After ${res.headers.get("retry-after") ?? "?"})`,
     };
-  }
   if (!res.ok) {
     const code = /"error_code":"([^"]+)"/u.exec(await res.text())?.[1];
     return { error: `OAuth error: HTTP ${String(res.status)}${code === undefined ? "" : ` – ${code}`}` };
@@ -303,28 +330,24 @@ async function viaRateLimitHeaders(token: string, agent: string): Promise<Read |
     }),
   });
   const header = (k: string) => res.headers.get(`anthropic-ratelimit-unified-${k}`);
-  if (header("5h-utilization") === null && header("7d-utilization") === null) {
+  if (header("5h-utilization") === null && header("7d-utilization") === null)
     return {
       error: `messages HTTP ${String(res.status)}, no rate-limit headers${res.status === 401 ? " (token revoked or expired)" : ""}`,
     };
-  }
   const win = (k: string): Window => {
     const [used, reset, status] = [header(`${k}-utilization`), header(`${k}-reset`), header(`${k}-status`)];
-    const w: Window = {
-      pct: used === null ? null : Number(used) * 100,
-      resetsAt:
-        reset === null ? null : /^\d+$/u.test(reset) ? new Date(Number(reset) * 1000).toISOString() : reset,
-    };
-    return status === null ? w : { ...w, status };
+    const resetsAt =
+      reset === null ? null : /^\d+$/u.test(reset) ? new Date(Number(reset) * 1000).toISOString() : reset;
+    const base: Window = { pct: used === null ? null : Number(used) * 100, resetsAt };
+    return status === null ? base : { ...base, status };
   };
   return { via: "ratelimit-headers", fiveHour: win("5h"), sevenDay: win("7d"), notes: [] };
 }
 
 function planned(reading: Reading, env: Env): Reading {
   const five = "error" in reading ? null : reading.fiveHour;
-  return five?.pct === null &&
-    five.resetsAt === null &&
-    five.status === undefined &&
+  return five !== null &&
+    [five.pct, five.resetsAt, five.status].every((v) => v == null) &&
     subOf(env, reading.login)?.sub === "ultra"
     ? { ...reading, fiveHour: null }
     : reading;
@@ -667,4 +690,12 @@ function spanOf(mins: number): string {
 }
 export function clock(at: number): string {
   return new Date(at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+export async function loginPresent(host: Host, login: string): Promise<boolean> {
+  const [result] = await asked(["active", "--here", "--login", login], [host]);
+  if (result?.lines == null) throw new Error(`${host.name}: cannot check login presence`);
+  const answer = result.lines.join("\n");
+  if (answer !== "true" && answer !== "false") throw new Error(`${host.name}: invalid login presence answer`);
+  return answer === "true";
 }

@@ -1,3 +1,6 @@
+import { SyntaxKind } from "typescript/unstable/ast";
+import { computeLineStarts, createScanner } from "typescript/unstable/ast/scanner";
+import { AGENTS_MD } from "../../src/meta/bundle-layout.ts";
 import {
   existsSync,
   lstatSync,
@@ -13,12 +16,111 @@ import { runtimeProcess } from "../../src/meta/process.ts";
 import { nonblankLines } from "../../src/meta/text.ts";
 import { importsOf } from "../runtime/gate.ts";
 import sourcePolicy from "./source-policy.json" with { type: "json" };
-import { scanTokens } from "./token-facts.ts";
+
+interface TokenFacts {
+  literals: Set<string>;
+  calls: Set<string>;
+  worstFunction: { lines: number; name: string };
+  functionCount: number;
+  spans: { name: string; start: number; end: number }[];
+}
+
+const LITERAL_KINDS = new Set<SyntaxKind>([
+  SyntaxKind.StringLiteral,
+  SyntaxKind.NoSubstitutionTemplateLiteral,
+  SyntaxKind.TemplateHead,
+  SyntaxKind.TemplateMiddle,
+  SyntaxKind.TemplateTail,
+]);
+
+function lineOf(lineStarts: number[], pos: number): number {
+  let [lo, hi] = [0, lineStarts.length - 1];
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((lineStarts[mid] ?? 0) <= pos) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo + 1;
+}
+
+function scanTokens(text: string): TokenFacts {
+  const scanner = createScanner(true, undefined, text);
+  const lineStarts = computeLineStarts(text);
+  const [literals, calls] = [new Set<string>(), new Set<string>()];
+  const spans: { name: string; start: number; end: number }[] = [];
+  const open: { startLine: number; depth: number; name: string }[] = [];
+  const templateStack: number[] = [];
+  let worst = { lines: 0, name: "" };
+  let [functionCount, braceDepth, parenDepth, lastEnd] = [0, 0, 0, -1];
+  let [prevKind, prevPrevKind] = [SyntaxKind.Unknown, SyntaxKind.Unknown];
+  let [prevIdentifier, lastNamedIdentifier] = ["", "<anonymous>"];
+  let pending: { startLine: number; parenDepth: number; name: string } | null = null;
+  for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
+    const end = scanner.getTokenEnd();
+    if (end === lastEnd) {
+      scanner.resetTokenState(end + 1);
+      continue;
+    }
+    lastEnd = end;
+    if (kind === SyntaxKind.TemplateHead) templateStack.push(braceDepth);
+    if (
+      kind === SyntaxKind.CloseBraceToken &&
+      templateStack.length > 0 &&
+      braceDepth === templateStack.at(-1)
+    ) {
+      kind = scanner.reScanTemplateToken(false);
+      if (kind === SyntaxKind.TemplateTail) templateStack.pop();
+    }
+    if (LITERAL_KINDS.has(kind)) literals.add(scanner.getTokenValue());
+    if (kind === SyntaxKind.Identifier) {
+      prevIdentifier = scanner.getTokenText();
+      lastNamedIdentifier = prevIdentifier;
+      if (pending && prevKind === SyntaxKind.FunctionKeyword) pending.name = prevIdentifier;
+    }
+    if (kind === SyntaxKind.OpenParenToken) {
+      if (prevKind === SyntaxKind.Identifier && prevPrevKind !== SyntaxKind.FunctionKeyword)
+        calls.add(prevIdentifier);
+      parenDepth += 1;
+    } else if (kind === SyntaxKind.CloseParenToken) parenDepth -= 1;
+    if (kind === SyntaxKind.FunctionKeyword || kind === SyntaxKind.EqualsGreaterThanToken) {
+      pending = {
+        startLine: lineOf(lineStarts, scanner.getTokenStart()),
+        parenDepth,
+        name: lastNamedIdentifier,
+      };
+    } else if (
+      pending &&
+      kind !== SyntaxKind.OpenBraceToken &&
+      prevKind === SyntaxKind.EqualsGreaterThanToken
+    ) {
+      pending = null;
+    }
+    if (kind === SyntaxKind.OpenBraceToken) {
+      braceDepth += 1;
+      if (pending?.parenDepth === parenDepth) {
+        open.push({ startLine: pending.startLine, depth: braceDepth, name: pending.name });
+        pending = null;
+      }
+    } else if (kind === SyntaxKind.CloseBraceToken) {
+      const top = open.at(-1);
+      if (top?.depth === braceDepth) {
+        open.pop();
+        functionCount += 1;
+        const endLine = lineOf(lineStarts, scanner.getTokenStart());
+        spans.push({ name: top.name, start: top.startLine, end: endLine });
+        const lines = endLine - top.startLine + 1;
+        if (lines > worst.lines) worst = { lines, name: `${top.name}@${top.startLine}` };
+      }
+      braceDepth -= 1;
+    }
+    [prevPrevKind, prevKind] = [prevKind, kind];
+  }
+  return { literals, calls, worstFunction: worst, functionCount, spans };
+}
 
 export const NEW_FILE_CEILING = 800;
 export const NEW_FUNCTION_CEILING = 115;
 export const AGENTS_MD_BYTE_CEILING = 24_000;
-export const AGENTS_MD = "AGENTS.md";
 
 const SOURCE_ROOTS = ["src", "tools", "vendor", ".claude/skills"] as const;
 const PRODUCTION_ROOTS = ["src", "vendor", "packages", "tools"] as const;
@@ -210,7 +312,12 @@ export function corpus(
   return files;
 }
 
-function sizeFindings(path: string, text: string, copiedLimit?: number): SourcePolicyFinding[] {
+function sizeFindings(
+  path: string,
+  text: string,
+  copiedLimit = copiedFileLimits[path],
+  facts: TokenFacts | null = null,
+): SourcePolicyFinding[] {
   const findings: SourcePolicyFinding[] = [];
   if (path === AGENTS_MD) {
     const bytes = Buffer.byteLength(text, "utf8");
@@ -228,7 +335,7 @@ function sizeFindings(path: string, text: string, copiedLimit?: number): SourceP
     findings.push({ check: "file-size", path, detail: `${lines} nonblank lines exceeds ${fileLimit}` });
   }
   if (copiedLimit === undefined && /\.tsx?$/u.test(path)) {
-    const worst = scanTokens(text).worstFunction;
+    const worst = (facts ?? scanTokens(text)).worstFunction;
     if (worst.lines > NEW_FUNCTION_CEILING) {
       findings.push({
         check: "function-size",
@@ -240,23 +347,25 @@ function sizeFindings(path: string, text: string, copiedLimit?: number): SourceP
   return findings;
 }
 
-function cutFindings(path: string, text: string): SourcePolicyFinding[] {
-  if (!/\.tsx?$/u.test(path)) return [];
-  const facts = scanTokens(text);
-  return [
-    ...[...refusedLiterals].flatMap((literal) =>
-      facts.literals.has(literal)
-        ? [{ check: "literal-cut" as const, path, detail: `reintroduces ${JSON.stringify(literal)}` }]
-        : [],
-    ),
-    ...[...refusedCalls].flatMap((call) =>
-      facts.calls.has(call) ? [{ check: "call-cut" as const, path, detail: `reintroduces ${call}()` }] : [],
-    ),
-  ];
-}
+const DEFAULT_CUTS = { literals: refusedLiterals, calls: refusedCalls };
 
-export function sourceTextFindings(path: string, text: string): SourcePolicyFinding[] {
-  return [...sizeFindings(path, text, copiedFileLimits[path]), ...cutFindings(path, text)];
+export function sourceTextFindings(
+  path: string,
+  text: string,
+  cuts: { readonly literals: ReadonlySet<string>; readonly calls: ReadonlySet<string> } = DEFAULT_CUTS,
+): SourcePolicyFinding[] {
+  const { literals, calls } = cuts;
+  const copied = copiedFileLimits[path];
+  const needsTokens = /\.tsx?$/u.test(path) && (copied === undefined || literals.size > 0 || calls.size > 0);
+  const facts = needsTokens ? scanTokens(text) : null;
+  const findings = sizeFindings(path, text, copied, facts);
+  if (facts === null) return findings;
+  for (const literal of literals)
+    if (facts.literals.has(literal))
+      findings.push({ check: "literal-cut", path, detail: `reintroduces ${JSON.stringify(literal)}` });
+  for (const call of calls)
+    if (facts.calls.has(call)) findings.push({ check: "call-cut", path, detail: `reintroduces ${call}()` });
+  return findings;
 }
 
 function staleCopyLimits(read: (path: string) => string | null): SourcePolicyFinding[] {

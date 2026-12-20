@@ -13,47 +13,23 @@ import { type HostPython, PYTHON_PROBE, pythonIn } from "./receipt.ts";
 import { HERE } from "./registry.ts";
 import { carriedTo, scriptOn } from "./snapshots.ts";
 
-interface Machine {
-  readonly name: string;
-  readonly host: Host | undefined;
-}
-interface Pin {
-  readonly version: string;
-  readonly packages: readonly string[];
-}
-interface Tool {
-  readonly name: string;
-  readonly version: string;
-  readonly read: string;
-  readonly install: string | undefined;
-  readonly seats: boolean;
-}
-interface Options {
+type Machine = { readonly name: string; readonly host: Host | undefined };
+type Pin = { readonly version: string; readonly packages: readonly string[] };
+type Tool = ReturnType<typeof toolsOf>[number];
+type Options = {
   readonly pin: Pin | null;
   readonly tools: readonly Tool[];
   readonly force: boolean;
   readonly hosts: readonly Host[];
-}
-interface Facts {
-  readonly pythonPath: string;
-  readonly python: HostPython | null;
-  readonly uv: string;
-  readonly runner: string | null;
-  readonly tools: readonly string[];
-}
-interface Finding {
+};
+type Facts = NonNullable<ReturnType<typeof factsIn>>;
+type Finding = {
   readonly line: string;
   readonly seats: boolean;
   readonly blocked: string | null;
   readonly apply: () => Promise<number> | number;
-}
-type Held = Finding & { readonly under: string | null; readonly refused: string | null };
-interface Plan {
-  readonly machine: Machine;
-  readonly facts: Facts | null;
-  readonly findings: readonly Held[];
-  readonly notes: readonly string[];
-}
+};
+type Plan = Awaited<ReturnType<typeof planned>>[number];
 
 const MARK = "ana-sync-facts";
 const USERS = ["/usr/local", "/opt/homebrew", "/opt/zerobrew"];
@@ -74,7 +50,7 @@ const INSTALL = "tools/runtime/router/install.ts";
 const TREE = join(import.meta.dir, "..", "..");
 const SHOWN = 6;
 
-function toolsOf(text: string): Tool[] {
+function toolsOf(text: string) {
   if (text.trim() === "") return [];
   if (scanText("ANA_TOOLS", text).length > 0) throw new Error("ANA_TOOLS holds what looks like a credential");
   let parsed: unknown;
@@ -120,7 +96,7 @@ const probeOf = (tools: readonly Tool[]) =>
     ...tools.map(({ read, seats }) => lineOf(`sh -c ${quoted(read)}`, seats ? "$wall" : "$tool")),
   ].join("\n");
 
-function factsIn(stdout: string, tools: readonly Tool[]): Facts | null {
+function factsIn(stdout: string, tools: readonly Tool[]) {
   const lines = stdout.split("\n");
   const at = lines.lastIndexOf(MARK);
   if (at === -1) return null;
@@ -151,7 +127,7 @@ const versionsIn = (line: string): readonly string[] => line.match(/\d(?:[\w.+-]
 const heldLine = (name: string, line: string) =>
   line === "" ? `${name} absent` : `${name} ${versionsIn(line)[0] ?? line.slice(0, 40)}`;
 
-const toolFindings = (machine: Machine, facts: Facts, tools: readonly Tool[]): Finding[] =>
+const toolFindings = (machine: Machine, facts: Facts, tools: readonly Tool[]) =>
   tools.flatMap((tool, index) => {
     const line = facts.tools[index] ?? "";
     if (machine.host?.exclude?.includes(tool.name) === true || versionsIn(line).includes(tool.version)) {
@@ -281,7 +257,7 @@ function held(
   machine: Machine,
   live: Awaited<ReturnType<typeof liveEverywhere>> | null,
   force: boolean,
-): Held {
+) {
   const running = live?.live.filter((run) => run.host === machine.name) ?? [];
   const uncounted = live === null || live.unasked.includes(machine.name);
   const holding = uncounted
@@ -296,14 +272,14 @@ function held(
   };
 }
 
-async function planned(machines: readonly Machine[], options: Options): Promise<Plan[]> {
+async function planned(machines: readonly Machine[], options: Options) {
   const read = await Promise.all(machines.map((machine) => factsOf(machine, options.tools)));
   const everyone = read.filter((facts) => facts !== null);
   const here = read[machines.findIndex(({ host }) => host === undefined)]?.python ?? null;
   const reference = options.pin !== null && pythonLacks(here, options.pin) === null ? here : null;
   const found = machines.map((machine, index) => {
     const facts = read[index];
-    if (facts === null || facts === undefined) return [];
+    if (facts == null) return [];
     return [
       ...toolFindings(machine, facts, options.tools),
       pythonFinding(machine, facts, options.pin, reference),
@@ -360,7 +336,7 @@ export async function outOfStep(
     if (refused === null) await change();
   }
   const [after] = mode === "apply" ? await planned(machine, options) : [plan];
-  if (after?.facts === null || after === undefined) return [`${name} did not answer`];
+  if (after?.facts == null) return [`${name} did not answer`];
   return after.findings.filter(({ seats }) => seats).map(({ line }) => line);
 }
 

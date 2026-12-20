@@ -9,15 +9,7 @@ import { canonicalRoots, closedHome, userTempRules } from "./policy.ts";
 
 type OsIsolationRuntime = DarwinSeatbeltRuntime & LinuxBwrapRuntime;
 
-interface OsIsolationSupport {
-  ok: boolean;
-  reason: string | null;
-  mechanismId: string;
-  mechanismPath: string;
-  mechanismDigest: string | null;
-}
-
-export function osIsolationSupport(runtime: OsIsolationRuntime = {}): OsIsolationSupport {
+export function osIsolationSupport(runtime: OsIsolationRuntime = {}) {
   const platform = runtime.platform ?? runtimeProcess.platform;
   if (platform === "darwin") return { mechanismId: DARWIN_SEATBELT_ID, ...darwinSeatbeltSupport(runtime) };
   if (platform === "linux") return { mechanismId: LINUX_BWRAP_ID, ...linuxBwrapSupport(runtime) };

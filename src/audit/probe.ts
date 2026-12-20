@@ -6,7 +6,8 @@ import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { type AnswerFile, capturedFiles, DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
-import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { answerFormatFault } from "../kernel/answer-schema.ts";
+import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
 import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import {
@@ -28,9 +29,9 @@ import {
   statSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { jsonPathTokens, resolveJsonPath } from "../meta/json-evidence.ts";
+import { jsonPathTokens } from "../meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
@@ -110,30 +111,6 @@ export function reaches(path: string, declared: readonly string[]): boolean {
       return tokens !== null && probed.length >= tokens.length && tokens.every((t, i) => t === probed[i]);
     })
   );
-}
-
-function patchJsonPath(
-  current: JsonValue | undefined,
-  tokens: readonly string[],
-  value: JsonValue,
-): JsonValue {
-  const [head, ...rest] = tokens;
-  if (head === undefined) return structuredClone(value);
-  if (Array.isArray(current)) {
-    const index = Number(head.slice(1, -1));
-    return current.with(index, patchJsonPath(current[index], rest, value));
-  }
-  const record = asRecord(current) ?? {};
-  const key = head.slice(1);
-  return { ...record, [key]: patchJsonPath(record[key], rest, value) };
-}
-
-export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
-  const tokens = jsonPathTokens(path);
-  if (tokens === null || !resolveJsonPath(answer, path).found) {
-    throw new Error(`${path} is not an existing field of the answer`);
-  }
-  return patchJsonPath(answer, tokens, value);
 }
 
 export function formedOnly(contract: Contract, verify: Verifier): Verifier {
@@ -493,7 +470,7 @@ export function verifyDirTool(given: {
     execute: async (args, _api, context) => {
       if (used() + inFlight >= budget) throw new Error(`at most ${String(budget)} probes per review`);
       const rawTask = "task" in args ? args.task : undefined;
-      const slot = singleSlot ? soleSlot : isString(rawTask) ? rawTask : "";
+      const slot = singleSlot ? soleSlot : textOf(rawTask);
       const target = bySlot.get(slot);
       if (target === undefined) {
         throw new Error(`unknown task ${slot}; choose one of ${[...bySlot.keys()].join(", ")}`);

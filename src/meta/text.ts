@@ -1,15 +1,17 @@
 const TOKEN_CHAR = /[A-Za-z0-9_-]/u;
 
 export function hasText(value: string | null | undefined): value is string {
-  return value !== null && value !== undefined && value !== "";
+  return value != null && value !== "";
 }
 
 export const nonblankLines = (body: string): number =>
   body.split("\n").filter((line) => line.trim() !== "").length;
 
-export function plural(count: number, noun: string): string {
-  return `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
+export function plural(count: number, noun: string, many = `${noun}s`): string {
+  return `${String(count)} ${count === 1 ? noun : many}`;
 }
+
+export const share = (part: number, whole: number): string => `${String(part)} of ${String(whole)}`;
 
 export function tallyText({
   wins,

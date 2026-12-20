@@ -1,11 +1,9 @@
 import { type ReactNode, useState } from "react";
 import { plural, tallyText } from "../../../../src/meta/text.ts";
-import { ExamSide } from "../components/exam-side.tsx";
-import { Section } from "../components/layout.tsx";
-import { Badge, Button, Card, Disclosure, HashValue } from "../components/primitives.tsx";
-import { type Column, Table } from "../components/table.tsx";
+import { Badge, Button, Card, Disclosure, HashValue, Section } from "../components/primitives.tsx";
+import { type Column, ExamSide, Table } from "../components/table.tsx";
 import { Trace } from "../components/trace.tsx";
-import { detailsOf, type Live, useMove, useSolve } from "../live.ts";
+import { detailsOf, type Live, useMove, useSolve, useWaited } from "../live.ts";
 import {
   type CampaignReading,
   type ComparisonBar,
@@ -19,15 +17,12 @@ import {
   type SolveRow,
 } from "../models.ts";
 import { type Navigation, type PaneProps, useKept } from "../route.ts";
-import { useWaited } from "../waited.ts";
 import { carriedText, leftOutText, moveTitle, pText } from "./campaign-data.ts";
 import { AnswerIssues, DetailHead, endingOf, enter, harnessLabel, Pending, useDrill } from "./drill.tsx";
-import { duration, money, percent, time } from "./format.ts";
+import { duration, money, OUTCOMES, percent, time } from "./format.ts";
 import { HarnessFiles } from "./inspector.tsx";
 import { kindOf, MovesList, standingOf } from "./moves-list.tsx";
-import { OUTCOMES } from "./outcome.ts";
-import { rulingLabel, RulingsCell, SolveTable } from "./solve-rows.tsx";
-import { SolveAnswerView } from "./solve.tsx";
+import { rulingLabel, RulingsCell, SolveAnswerView, SolveTable } from "./solve.tsx";
 
 type Level = 0 | 1 | 2;
 

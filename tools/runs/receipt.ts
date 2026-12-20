@@ -1,8 +1,13 @@
-import { Type } from "typebox";
-import { Value } from "typebox/value";
 import { AGENT_ROLES } from "#src/campaign/opening.ts";
 import { pauseWaitMs, pendingSignals, reachedPausesSince } from "#src/campaign/signal.ts";
-import { eventsOf, type LogEvent, logIndexAt, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import {
+  type EventKind,
+  eventsOf,
+  type LogEvent,
+  logIndexAt,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { effectiveEndedOf } from "#src/kernel/reports.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import {
@@ -16,7 +21,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { containsPath } from "#src/meta/path-containment.ts";
@@ -71,12 +76,14 @@ function goesOn(owner: WaitOwner | null, event: LogEvent): boolean {
     return true;
   return owner.role === "reviewer"
     ? data.reader === owner.id
-    : kind === "solve.started" && solveOf(asString(data.solve) ?? "") === solveOf(owner.id);
+    : kind === "solve.started" && solveOf(textOf(data.solve)) === solveOf(owner.id);
 }
 
-export function standingWaits(launchEvents: readonly LogEvent[]): StandingWait[] {
+export function standingWaits(events: readonly LogEvent[], from = 0): StandingWait[] {
   let waits: StandingWait[] = [];
-  for (const event of launchEvents) {
+  for (let i = from; i < events.length; i += 1) {
+    const event = events[i];
+    if (event === undefined) continue;
     const { at, kind, data } = event;
     if (kind === "campaign.word" || kind.endsWith(".call")) continue;
     if (kind.endsWith(".turn") && data.stopReason === "error") continue;
@@ -88,8 +95,8 @@ export function standingWaits(launchEvents: readonly LogEvent[]): StandingWait[]
   return waits;
 }
 
-const standingWait = (launchEvents: readonly LogEvent[]): Wait | null =>
-  standingWaits(launchEvents)
+const standingWait = (events: readonly LogEvent[], from: number): Wait | null =>
+  standingWaits(events, from)
     .map(({ wait }) => wait)
     .toSorted((a, b) => a.until - b.until)
     .at(-1) ?? null;
@@ -358,13 +365,6 @@ const QUIET_MS = 20 * 60_000;
 const SEAT_OPTIONS = Object.fromEntries(
   [...AGENT_ROLES, "solver"].map((name) => [name, { type: "string" as const }]),
 );
-const LIVE_SCHEMA = Type.Array(
-  Type.Object({
-    name: Type.String(),
-    login: Type.Union([Type.String(), Type.Null()]),
-    unwritten: Type.Optional(Type.Unknown()),
-  }),
-);
 
 export async function stderrTail(log: string): Promise<string | null> {
   const folder = dirname(log);
@@ -404,13 +404,16 @@ export const stillRunning = (run: Run, running: readonly Running[]): boolean => 
 };
 
 const DEFAULT_WALL_SECONDS = 1800;
-
-const RESUMED_PHASE_KINDS = new Set(["build.started", "exam.started", "comparison.started", "draft.started"]);
+const RESUMED_PHASE_KINDS: readonly EventKind[] = [
+  "build.started",
+  "exam.started",
+  "comparison.started",
+  "draft.started",
+];
 
 export function pauseDrainWindowMs(events: readonly LogEvent[]): number {
-  const minutes = eventsOf(events, "campaign.setting").at(-1)?.event.data.minutes;
-  const wallSeconds = isNumber(minutes) && minutes > 0 ? minutes * 60 : DEFAULT_WALL_SECONDS;
-  return pauseWaitMs(wallSeconds) + 60_000;
+  const minutes = numberOf(eventsOf(events, "campaign.setting").at(-1)?.event.data.minutes);
+  return pauseWaitMs(minutes > 0 ? minutes * 60 : DEFAULT_WALL_SECONDS) + 60_000;
 }
 
 export function activePauseSince(
@@ -421,25 +424,29 @@ export function activePauseSince(
 ) {
   const windowMs = pauseDrainWindowMs(events);
   const hasStop = pendingSignals(events).some(({ kind }) => kind === "stop");
+  const resumedPhases = eventsOf(events, RESUMED_PHASE_KINDS);
   for (const found of reachedPausesSince(events, logIndexAt(events, launched))) {
     if (found.bounded) {
-      if (hasStop) continue;
-      const resumed = events.slice(found.reachedIndex + 1).some(({ kind }) => RESUMED_PHASE_KINDS.has(kind));
-      if (!resumed) return found;
+      if (!hasStop && !resumedPhases.some(({ index }) => index > found.reachedIndex)) return found;
       continue;
     }
     if (now - found.reached < windowMs) return found;
     if (writing) continue;
     const expiry = found.reached + windowMs;
-    const newerWork = events
-      .slice(launched)
-      .some(
-        ({ kind, at }) =>
-          kind !== "campaign.word" &&
-          kind !== "campaign.ended" &&
-          !TRACE_KINDS.has(kind) &&
-          Date.parse(at) >= expiry,
-      );
+    let newerWork = false;
+    for (let i = launched; i < events.length; i += 1) {
+      const ev = events[i];
+      if (
+        ev !== undefined &&
+        ev.kind !== "campaign.word" &&
+        ev.kind !== "campaign.ended" &&
+        !TRACE_KINDS.has(ev.kind) &&
+        Date.parse(ev.at) >= expiry
+      ) {
+        newerWork = true;
+        break;
+      }
+    }
     if (!newerWork) return found;
   }
   return null;
@@ -457,17 +464,13 @@ export function stateOf(
     const ending = effectiveEndedOf(events)?.ending ?? null;
     const pause = ending === null || ending === GOES_ON ? reached?.event : undefined;
     if (pause !== undefined) {
-      return {
-        kind: "stopped",
-        pause: { at: pause.at, why: isString(pause.data.why) ? pause.data.why : "a pause" },
-      };
+      return { kind: "stopped", pause: { at: pause.at, why: textOf(pause.data.why, "a pause") } };
     }
     if (life.kept && ending === GOES_ON) return { kind: "kept", ending };
     if (life.kept && ending === null) return { kind: "kept" };
     return ending === null ? { kind: "stopped" } : { kind: "ended", ending };
   }
-  const launchEvents = events.slice(launched);
-  const wait = standingWait(launchEvents);
+  const wait = standingWait(events, launched);
   const drainingPause = reached?.bounded === true && reached.immediate !== true;
   const waitDuringBoundedPause = drainingPause && wait !== null;
   if ((reached === null || waitDuringBoundedPause) && wait !== null && wait.until > now) {
@@ -478,47 +481,41 @@ export function stateOf(
       ...(waitDuringBoundedPause ? { draining: true as const } : {}),
     };
   }
-  const lastActivity = launchEvents.findLast(({ kind }) => kind !== "campaign.word");
+  let lastActivity: LogEvent | undefined;
+  for (let i = events.length - 1; i >= launched; i -= 1) {
+    if (events[i]?.kind !== "campaign.word") {
+      lastActivity = events[i];
+      break;
+    }
+  }
   const activityAt =
     lastActivity !== undefined
       ? Date.parse(lastActivity.at)
-      : (launchedAt ?? Date.parse(launchEvents.at(-1)?.at ?? ""));
-  const waitGrace =
+      : (launchedAt ?? Date.parse((launched < events.length ? events.at(-1)?.at : undefined) ?? ""));
+  const grace =
     wait === null
-      ? []
-      : [
-          reached !== null && !waitDuringBoundedPause
-            ? reached.reached
-            : wait.until <= now
-              ? wait.until
-              : Number.NaN,
-        ].filter(Number.isFinite);
-  const since = Math.max(activityAt, ...waitGrace);
+      ? Number.NaN
+      : reached !== null && !waitDuringBoundedPause
+        ? reached.reached
+        : wait.until <= now
+          ? wait.until
+          : Number.NaN;
+  const since = Number.isFinite(grace) ? Math.max(activityAt, grace) : activityAt;
   return now - since > QUIET_MS
     ? { kind: "quiet", kept: life.kept, since }
     : { kind: "live", kept: life.kept };
 }
 
-function readLaunchSnapshot(
-  log: string,
+export function launchOf(
+  source: string | Run,
   events: readonly LogEvent[],
 ): { readonly index: number; readonly at: number | undefined } {
-  const kept = lastLaunch(log);
+  const kept = lastLaunch(isString(source) ? source : source.path);
   const parsed = kept === undefined ? null : parseReceiptTimestamp(kept.at);
   if (parsed === null) return { index: 0, at: undefined };
   const at = events.findIndex((event) => Date.parse(event.at) >= parsed);
   return { index: at === -1 ? events.length : at, at: parsed };
 }
-
-export const launchIndexOf = (log: string, events: readonly LogEvent[]): number =>
-  readLaunchSnapshot(log, events).index;
-
-export const launchOf = (
-  run: Run,
-  events: readonly LogEvent[],
-): { readonly index: number; readonly at: number | undefined } => readLaunchSnapshot(run.path, events);
-
-export const launchedIn = (run: Run, events: readonly LogEvent[]): number => launchOf(run, events).index;
 
 export const runState = (
   run: Run,
@@ -587,7 +584,7 @@ export function liveHere(host = "here", running = processes(), found = runs()): 
     .flatMap((run) => {
       const { writing, kept } = lifeOf(run, running);
       if (!writing && !kept) return [];
-      if (!writing && runState(run, read(run.path, TRACE_KINDS), running).kind !== "kept") return [];
+      if (!writing && runState(run, readCompact(run.path, TRACE_KINDS), running).kind !== "kept") return [];
       const launch = lastLaunch(run.path);
       return [
         {
@@ -610,13 +607,19 @@ export function liveOf(host: string, lines: readonly string[] | null): Live[] | 
   if (lines === null) return null;
   try {
     const value = capturedJsonParse(lines.join("\n"));
-    if (!Value.Check(LIVE_SCHEMA, value)) return null;
-    return value.map(({ name, login, unwritten }) => ({
-      name,
-      login,
-      host,
-      ...keysIf(unwritten === true, () => ({ unwritten: true as const })),
-    }));
+    if (!Array.isArray(value)) return null;
+    const out: Live[] = [];
+    for (const item of value) {
+      const rec = asRecord(item);
+      if (rec === null || !isString(rec.name) || (rec.login !== null && !isString(rec.login))) return null;
+      out.push({
+        name: rec.name,
+        login: rec.login,
+        host,
+        ...keysIf(rec.unwritten === true, () => ({ unwritten: true as const })),
+      });
+    }
+    return out;
   } catch {
     return null;
   }

@@ -39,7 +39,7 @@ import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
 import { sessionIdField, TRACE_TEXT_BYTES, traceKind, type TraceRole } from "../kernel/trace.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { Cancellation, waitableProviderReason } from "../kernel/solve.ts";
-import { asNumber, asRecord, asString, isString, type JsonObject } from "../meta/json-shape.ts";
+import { asNumber, asRecord, isString, type JsonObject, textOf } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
@@ -178,7 +178,7 @@ export function traceSink(
           tool: row.tool,
           args: asRecord(row.args) ?? {},
           isError: row.isError === true,
-          text: boundText(isString(row.text) ? row.text : "", TRACE_TEXT_BYTES).text,
+          text: boundText(textOf(row.text), TRACE_TEXT_BYTES).text,
           ms: asNumber(row.ms),
           ...keyIfDefined("unfinished", row.unfinished === true ? true : undefined),
         });
@@ -322,7 +322,7 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
         continue;
       }
       if (status.reason !== "model_error") break;
-      const reason = last?.errorMessage ?? asString(status.detail) ?? "the model run failed";
+      const reason = last?.errorMessage ?? textOf(status.detail, "the model run failed");
       if (shutdown.aborted || frame.thrown !== null || (await spec.waitForProvider?.(reason)) !== true) {
         if (last?.stopReason !== "error") frame.fail(new Error(reason));
         break;
@@ -464,7 +464,7 @@ function sessionHooks(
         afterTools: async (_assistant, _results, _api, context) => {
           try {
             const wake = await spec.afterTools?.();
-            if (wake !== undefined && wake !== null && !shutdown.aborted) {
+            if (wake != null && !shutdown.aborted) {
               await steer()?.(wake);
             }
             if (over()) await fence(context, halt);
@@ -478,9 +478,7 @@ function sessionHooks(
           if (over()) return;
           try {
             const nextPrompt = await spec.next?.();
-            return nextPrompt === undefined || nextPrompt === null
-              ? undefined
-              : { kind: "continue", continue: nextPrompt };
+            return nextPrompt == null ? undefined : { kind: "continue", continue: nextPrompt };
           } catch (error) {
             frame.fail(error);
             await fence(context, halt);

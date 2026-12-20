@@ -7,7 +7,16 @@ import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { deliverableAnomalies } from "../kernel/extract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
-import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  type EventKind,
+  eventsOf,
+  type LogEvent,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import {
   canonicalFamily,
   pendingDecision,
@@ -65,10 +74,7 @@ interface Terms {
   readonly requireWitness?: boolean | undefined;
 }
 
-interface TriedTask {
-  readonly instance: Task;
-  readonly best?: Witness & { readonly measure: number | null };
-}
+type TriedTask = { readonly instance: Task; readonly best?: Witness & { readonly measure: number | null } };
 
 interface Desk {
   request: Terms;
@@ -89,11 +95,11 @@ interface Desk {
   readonly home: string | undefined;
 }
 
-interface Lent {
+type Lent = {
   readonly stop?: AbortSignal;
   readonly within?: Desk["within"];
   readonly home?: string | undefined;
-}
+};
 
 const TASK_ADMISSION = "task.gate";
 const SPELLED = {
@@ -542,7 +548,7 @@ function updateTaskset(desk: Desk): AgentTool {
             ),
           );
           signal.throwIfAborted();
-          if (extensions) requireBetweenDraws(read(log, OPENING_KINDS));
+          if (extensions) requireBetweenDraws(readCompact(log, TRACE_KINDS));
         } catch (error) {
           for (const entry of instances) {
             if (isString(entry)) continue;
@@ -796,7 +802,7 @@ export function writing(
       Object.assign(desk, { request: next, proposed: 0, issued: 0, held: [], refused: [] });
       const events = read(next.log, OPENING_KINDS);
       if (pendingDecision(events) !== null) desk.tried.clear();
-      const since = events.findLastIndex(({ kind }) => kind === "exam.started");
+      const since = eventsOf(events, "exam.started").at(-1)?.index ?? -1;
       askSince = since;
       const { opening, wake } = openedOn(next, events, since);
       told = opening;

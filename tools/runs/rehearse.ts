@@ -5,20 +5,19 @@ import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
 import { isWorkspaceContract } from "#src/kernel/contract.ts";
-import { DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
+import { ANSWER_FILE, DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { proposalsOf } from "#src/kernel/history.ts";
-import { LOG_FILE, read } from "#src/kernel/log.ts";
+import { eventsOf, LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { examinerSessions, verdictsOf } from "#src/kernel/solves.ts";
 import type { Task } from "#src/kernel/verify.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isFunction, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isFunction, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
-import { ANSWER_FILE } from "#src/tools/answer.ts";
 import { selectedCodingTools } from "#src/tools/coding.ts";
 import { campaignLog, starter } from "../campaign/campaign.ts";
 import { checkpointCommand } from "../campaign/checkpoint.ts";
@@ -100,7 +99,7 @@ function scripted(calls: readonly (readonly [string, JsonObject] | FauxResponseF
     faux.appendResponses([answer]);
     if (
       context.messages.some(
-        ({ role, content }) => role === "system" && isString(content) && content.startsWith(SUMMARISER),
+        ({ role, content }) => role === "system" && textOf(content).startsWith(SUMMARISER),
       )
     ) {
       return fauxAssistantMessage("A scripted session holds nothing to summarise.");
@@ -205,7 +204,7 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
       setting: campaign.setting({ ...campaign.test, ...scripted([], 0) }),
       solve: async (task, harness, kill, comparison) => {
         const side = await sideOf(harness.dir);
-        const wanted = examinerSessions(read(campaign.log)).has(comparison)
+        const wanted = examinerSessions(readCompact(campaign.log, TRACE_KINDS)).has(comparison)
           ? script.held.old
           : { old: script.held.old, new: script.held.fresh, starter: script.starter }[side];
         const copied = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
@@ -291,10 +290,10 @@ function draftedSource(name: string) {
       ? [{ taskId: content, answer, files: readAnswerFiles(sourceLog, files ?? []), refusedBy: null }]
       : [];
   });
-  const logEvents = read(log);
+  const logEvents = readCompact(log, TRACE_KINDS);
   const admitted = new Set(
-    logEvents.flatMap(({ kind, data }) =>
-      kind === "checker.admitted" && isString(data.digest) ? [data.digest] : [],
+    eventsOf(logEvents, "checker.admitted").flatMap(({ event: { data } }) =>
+      isString(data.digest) ? [data.digest] : [],
     ),
   );
   const unsupported = proposals.find(({ task }) => task?.checker !== undefined && !admitted.has(task.checker))

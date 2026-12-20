@@ -1,9 +1,7 @@
-import { type Static, type TSchema, Type } from "typebox";
-import { Value } from "typebox/value";
 import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
-import { openingOf } from "#src/campaign/opening.ts";
+import { readOpeningProject } from "#src/campaign/opening.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
-import { LOG_FILE, read, readFirstOfKind, truncatePartial } from "#src/kernel/log.ts";
+import { LOG_FILE, truncatePartial } from "#src/kernel/log.ts";
 import {
   cloneFile,
   existsSync,
@@ -16,7 +14,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { hold, release } from "#src/meta/holder.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asNumber, type JsonValue } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, isBoolean, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, isAbsolute, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
@@ -122,17 +120,6 @@ const RECORD = [
   `--include=/${SEED_FILE}`,
   "--exclude=/*",
 ];
-const CATALOGUE = Type.Array(
-  Type.Object({
-    name: Type.String(),
-    path: Type.String(),
-    project: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-    open: Type.Boolean(),
-    kept: Type.Optional(Type.Unknown()),
-    stderr: Type.Union([Type.String(), Type.Null()]),
-    bytes: Type.Optional(Type.Unknown()),
-  }),
-);
 const AT_ONCE = 6;
 const WAIT_MS = 200;
 const HOST_MS = 30_000;
@@ -141,12 +128,7 @@ const PREPARED_HOST_MS = 180_000;
 const packagedOf = (printed: string): Set<string> =>
   new Set(printed === "" ? [] : parseJsonAs<string[]>(printed));
 
-const entryOf = ({ name, path }: Run) => {
-  const opened = readFirstOfKind(path, "campaign.opened");
-  const first = opened === null ? null : (openingOf([opened])?.project ?? null);
-  if (first !== null || opened === null) return { name, path, project: first };
-  return { name, path, project: openingOf(read(path, (k) => k !== "campaign.opened"))?.project ?? null };
-};
+const entryOf = ({ name, path }: Run) => ({ name, path, project: readOpeningProject(path) });
 
 export async function catalogue(): Promise<void> {
   const running = processes();
@@ -165,29 +147,47 @@ export async function catalogue(): Promise<void> {
 export const localCatalogue = (): { name: string; path: string; project: string | null }[] =>
   originals().map(entryOf);
 
-export function remoteRuns(lines: readonly string[] | null, host: Host): RemoteRun[] {
+function parseCatalogue(raw: JsonValue): RemoteRun[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: RemoteRun[] = [];
+  for (const item of raw) {
+    const rec = asRecord(item);
+    if (
+      rec === null ||
+      !isString(rec.name) ||
+      !isString(rec.path) ||
+      !isBoolean(rec.open) ||
+      (rec.project != null && !isString(rec.project)) ||
+      (rec.stderr !== null && !isString(rec.stderr))
+    )
+      return null;
+    out.push({
+      name: rec.name,
+      path: rec.path,
+      project: rec.project ?? null,
+      open: rec.open,
+      kept: rec.kept === true,
+      stderr: rec.stderr,
+      bytes: asNumber(rec.bytes),
+    });
+  }
+  return out;
+}
+
+function remoteRuns(lines: readonly string[] | null, host: Host): RemoteRun[] {
   if (lines === null) throw new Error(`${host.name}: no campaign catalogue; copies were not refreshed`);
-  const said = answerOf(CATALOGUE, lines);
+  const said = answerOf(parseCatalogue, lines);
   if (said === null) throw new Error(`${host.name}: invalid campaign catalogue`);
-  return said.map(({ name, path, project, open, kept, stderr, bytes }) => {
+  for (const { name, path } of said) {
     if (
       !isSafePathSegment(name) ||
       !isAbsolute(path) ||
       !path.endsWith(`/${name}/${LOG_FILE}`) ||
       path.includes("\n")
-    ) {
+    )
       throw new Error(`${host.name}: campaign path does not name its log`);
-    }
-    return {
-      name,
-      path,
-      project: project ?? null,
-      open,
-      kept: kept === true,
-      stderr,
-      bytes: asNumber(bytes),
-    };
-  });
+  }
+  return said;
 }
 
 const isArchived = (run: RemoteRun): boolean =>
@@ -580,12 +580,13 @@ export function holds(names: readonly string[]): void {
   for (const name of names.filter((one) => here.has(one))) console.log(name);
 }
 
-export function answerOf<S extends TSchema>(schema: S, lines: readonly string[] | null): Static<S> | null;
-export function answerOf(schema: TSchema, lines: readonly string[] | null): JsonValue | null {
+export function answerOf<T>(
+  parse: (value: JsonValue) => T | null,
+  lines: readonly string[] | null,
+): T | null {
   if (lines === null) return null;
   try {
-    const value = capturedJsonParse(lines.join("\n"));
-    return Value.Check(schema, value) ? value : null;
+    return parse(capturedJsonParse(lines.join("\n")));
   } catch {
     return null;
   }

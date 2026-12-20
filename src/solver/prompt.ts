@@ -1,4 +1,4 @@
-import { isReservedWorkspacePath } from "../kernel/answer-files.ts";
+import { ANSWER_FILE, ANSWER_FORMAT_FILE, isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { INLINE_INPUT_BYTES, opened, seededPath, taskFiles } from "../kernel/task.ts";
 import { boundText } from "../meta/bounded-text.ts";
@@ -9,7 +9,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { basename, dirname, join } from "../meta/path.ts";
 import { plural } from "../meta/text.ts";
-import { ANSWER_FILE, ANSWER_FORMAT_FILE, type PublicResource } from "../tools/answer.ts";
+import type { PublicResource } from "../tools/answer.ts";
 import { INSTALLER_NOTE, type NetworkReach, reserveSeconds } from "../tools/command.ts";
 import type { HarnessCapabilities } from "../harness/programs.ts";
 

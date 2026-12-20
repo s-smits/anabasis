@@ -40,13 +40,7 @@ function isGuardExpression(node: ESTree.Node): boolean {
     if (parent.type === "IfStatement" && parent.test === cur) return true;
     if (parent.type === "ConditionalExpression" && parent.test === cur) return true;
     if (parent.type === "LogicalExpression" && parent.left === cur) return true;
-    if (
-      parent.type === "UnaryExpression" ||
-      parent.type === "BinaryExpression" ||
-      parent.type === "LogicalExpression"
-    ) {
-      continue;
-    }
+    if (["UnaryExpression", "BinaryExpression", "LogicalExpression"].includes(parent.type)) continue;
     return false;
   }
   return false;

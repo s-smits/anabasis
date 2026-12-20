@@ -2,20 +2,26 @@ import { backends } from "#src/agent/backends/models.ts";
 import { needsStarterCheck } from "#src/campaign/climb.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/move.ts";
-import { AGENT_ROLES, type Opening, openingOf } from "#src/campaign/opening.ts";
+import { AGENT_ROLES, draftRecord, type Opening, openingOf } from "#src/campaign/opening.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { keepCutNotes, keepPractised } from "#src/builder/session.ts";
-import { draftOf } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
-import { append, type LogEvent, read } from "#src/kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  countLogLines,
+  eventsOf,
+  type LogEvent,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { endedData, endedOf, pendingDecision, poolOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/size.ts";
 import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
-import { runLockedCampaign } from "./lock.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, asString, asStrings, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
@@ -29,7 +35,7 @@ import {
   activePauseSince,
   hostPython,
   lastLaunch,
-  launchIndexOf,
+  launchOf,
   nextRun,
   writeReceipt,
 } from "../runs/receipt.ts";
@@ -45,6 +51,7 @@ import {
   packNamed,
   recordedSetting,
   REPO,
+  runLockedCampaign,
   settingAsked,
   sweepOptions,
   treeFault,
@@ -83,7 +90,7 @@ type Made = Extract<
 >;
 
 async function goesOn(log: string, from: number, error: Error, host: Seats["host"]): Promise<boolean> {
-  const seat = crashedSeat(read(log).slice(from));
+  const seat = crashedSeat(readCompact(log, null).slice(from));
   if (await waitOut(log, error, host?.sleep, new Date(), seat)) return true;
   const crashed = Object.keys(seat).length > 0;
   if (crashed) await waitCrashed(log, host);
@@ -164,8 +171,8 @@ function examLines(
 ): string[] {
   if (ending !== "exam") return [];
   const nameFlag = `--name ${name}`;
-  const faulted = events.findLast(({ kind }) => kind === "checker.read")?.data.faults;
-  const found = Array.isArray(faulted) ? faulted.filter(isString) : [];
+  const faulted = eventsOf(events, "checker.read").at(-1)?.event.data.faults;
+  const found = asStrings(faulted);
   const authored = unadmitted(events, undefined, "author");
   const judged = unadmitted(events, undefined, "judge");
   return [
@@ -186,8 +193,8 @@ function examLines(
 }
 
 export async function endCut(log: string): Promise<void> {
-  const events = read(log);
-  const builder = events.find(({ kind }) => kind === "build.started")?.data;
+  const events = readCompact(log, null);
+  const builder = eventsOf(events, "build.started")[0]?.event.data;
   for (const { of, session, ...spent } of cutSessions(events)) {
     if (of === "build") {
       if (builder?.durable === true && builder.session === session) continue;
@@ -205,7 +212,7 @@ async function closeOut(
   campaign: Campaign | null,
   decided: Extract<ScheduledAction, { move: "end" }>,
 ): Promise<void> {
-  const events = read(log);
+  const events = readCompact(log, CALL_KINDS);
   if (decided.answers !== undefined || endedOf(events)?.ending !== decided.ending) {
     append(
       log,
@@ -262,7 +269,7 @@ async function converse(
       campaignTools: campaignTools(context, startExaminer ? "starts-examiner" : "starts-nothing"),
     });
   } catch (error) {
-    const failed = read(log).findLast(
+    const failed = readCompact(log, TRACE_KINDS).findLast(
       ({ kind, data }) => (kind === "build.started" || kind === "build.finished") && data.session === session,
     );
     if ((failed?.data.ended === "crashed" || failed?.data.durable === true) && context.failed === null) {
@@ -292,7 +299,7 @@ function failedBuilder(why: string) {
 }
 
 function builderEnding(events: readonly LogEvent[]) {
-  const last = events.findLast(({ kind }) => kind === "build.started" || kind === "build.finished");
+  const last = eventsOf(events, ["build.started", "build.finished"]).at(-1)?.event;
   if (last === undefined || (last.kind === "build.started" && last.data.durable === true)) return;
   const { ended } = last.data;
   if (ended === "crashed" || ended === "killed" || last.kind === "build.started")
@@ -305,7 +312,7 @@ function builderEnding(events: readonly LogEvent[]) {
 }
 
 function settingOf(log: string, given: Values): AskedSetting {
-  const events = read(log);
+  const events = readCompact(log, CALL_KINDS);
   const recorded = recordedSetting(events);
   const solver = recorded === null ? openingOf(events)?.solver : undefined;
   const asked = settingAsked(
@@ -358,12 +365,12 @@ async function runMade(
   const { name, log, from, setting } = ctx;
   try {
     await make(decided, turn, name, log, setting);
-    if (read(log).length <= from + 1) {
+    if (countLogLines(log) <= from + 1) {
       throw new Error(`the move changed nothing in ${log}: made again it would change nothing again`);
     }
   } catch (error) {
     if (await goesOn(log, from, asError(error), turn.seats.host)) return null;
-    if (read(log).length > from) {
+    if (countLogLines(log) > from) {
       append(log, ENDED, { ending: "environment", why: errorMessage(error), move: decided.move });
     }
     throw error;
@@ -415,8 +422,8 @@ function launchSupersededAction(name: string, log: string): ScheduledAction | nu
   const expectedLaunch = runtimeProcess.env.ANA_EXPECTED_LAUNCH;
   if (expectedLaunch === undefined) return null;
   const currentLaunch = lastLaunch(log)?.at ?? "";
-  const currentEvents = existsSync(log) ? read(log) : [];
-  const launched = launchIndexOf(log, currentEvents);
+  const currentEvents = existsSync(log) ? readCompact(log, null) : [];
+  const launched = launchOf(log, currentEvents).index;
   if (
     currentLaunch === expectedLaunch &&
     activePauseSince(currentEvents, launched, Date.now(), runtimeProcess.env.ANA_AFTER_MOVE === "1") === null
@@ -465,21 +472,21 @@ export async function harnessBuilder(
     const setting = settingOf(log, given);
     await served(preview, paid, given.solver);
     let opening = opened(log, given, paid);
-    const began = read(log).length;
+    const began = countLogLines(log);
     if (paid === "paid" && !given["dry-run"]) keepReceipt(log, args);
     if (!given["dry-run"]) await endCut(log);
     const values: Values = { ...given, ...opening.terms };
     const held = queued({ ...seats, loaded: values.loaded }, log, began);
     let last: ScheduledAction["move"] | null = null;
     for (let made = 0; ; ) {
-      let events = read(log);
+      let events = readCompact(log, CALL_KINDS);
       const totals = pendingSignals(events).filter(({ kind }) => kind === "budget");
       if (totals.length > 0) {
         opening = opened(log, values, paid, totals);
-        events = read(log);
+        events = readCompact(log, CALL_KINDS);
       }
       campaign ??=
-        draftOf(events) === null ? null : await openCampaign({ ...packNamed(values), ...setting.named });
+        draftRecord(events) === null ? null : await openCampaign({ ...packNamed(values), ...setting.named });
       const shared = { log, values, opening, seats, held };
       const turn = turnOf({ ...shared, campaign });
       const { plan } = turn;
@@ -487,7 +494,7 @@ export async function harnessBuilder(
         checkSize(plan.wanted, paid);
         if (!values["dry-run"]) keepSetting(log, setting);
       }
-      const from = read(log).length;
+      const from = countLogLines(log);
       const requested = nextAction(events, plan);
       const active = made < most && !values["dry-run"];
       const pausable = !active || !["end", "promote", "revert"].includes(requested.move);

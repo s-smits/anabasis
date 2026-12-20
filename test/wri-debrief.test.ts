@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { snapshotHome } from "../src/examiner/shell.ts";
+import { snapshotHome } from "../src/sandbox/policy.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   chmodSync,

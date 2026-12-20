@@ -1,10 +1,11 @@
 import { type Static, Type } from "typebox";
+import { draftContentDigest } from "../campaign/opening.ts";
 import { checkerDigest, type Control, liveChecker } from "../kernel/acceptance.ts";
 import type { AnswerFile } from "../kernel/answer-files.ts";
 import { gapBasis, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, isWorkspaceContract } from "../kernel/contract.ts";
 import { extract } from "../kernel/extract.ts";
-import { append, type LogEvent } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
 import {
   blockingOf,
   objectiveOf,
@@ -19,7 +20,6 @@ import { boundText } from "../meta/bounded-text.ts";
 import { asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type AuditorConfig, REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
@@ -65,17 +65,6 @@ type RecordedReview = Omit<DraftAuditFinding, "probes" | "instrumentDigest">;
 export const draftInstrumentDigest = (contract: Contract, tree: VerifierTree): string =>
   checkerDigest(liveChecker(contract, tree));
 
-export const draftContentDigest = (
-  instrument: string,
-  tasks: readonly Task[],
-  controls: readonly Control[],
-): string =>
-  hashJsonValue({
-    instrument,
-    tasks,
-    accept: controls.filter((c) => c.refusedBy === null && c.baseline !== true),
-  });
-
 export function persistedDraftDefects(
   events: readonly LogEvent[],
   session?: string,
@@ -83,7 +72,7 @@ export function persistedDraftDefects(
 ) {
   const reset = events.findLastIndex(({ kind, data }, i) => {
     const lastAudit =
-      kind === "exam.drafted" ? events.slice(0, i).findLast((e) => e.kind === "referee.draft") : undefined;
+      kind === "exam.drafted" ? eventsOf(events, "referee.draft", i - 1).at(-1)?.event : undefined;
     const cleanDraft =
       kind === "exam.drafted" && !(lastAudit?.data.verdict === "skipped" && isString(lastAudit.data.error));
     return kind === "contract.frozen" || (kind === "referee.draft" && data.verdict === "sound") || cleanDraft;
@@ -96,7 +85,10 @@ export function persistedDraftDefects(
   const earlier = new Set<string>();
   const ids = new Map(tasks.map((task) => [taskContentDigest(task), task.taskId]));
   let standing: string | null = null;
-  for (const { kind, data } of events.slice(reset + 1)) {
+  for (let i = reset + 1; i < events.length; i += 1) {
+    const ev = events[i];
+    if (ev === undefined) continue;
+    const { kind, data } = ev;
     if (kind === "exam.drafted") standing = asString(data.session);
     if (kind !== "referee.draft" || (data.verdict === "skipped" && isString(data.error))) continue;
     if (data.session !== standing && (session === undefined || data.session === session)) sessionAudits += 1;

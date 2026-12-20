@@ -520,10 +520,13 @@ function reviewPendingPractice(c: CampaignContext, b: Bench) {
     starterReads(events).some((e) => e.session === comparison.id)
   )
     return;
+  const full = readCompact(c.log, null);
+  const comp = comparisonsOf(full).at(-1);
+  if (comp?.reported == null) return;
   c.reviewing = auditPractice({
     log: c.log,
-    events,
-    comparison,
+    events: full,
+    comparison: comp,
     repoRoot,
     otherTrees,
     packRoots,

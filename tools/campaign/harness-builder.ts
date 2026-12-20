@@ -193,7 +193,7 @@ function examLines(
 }
 
 export async function endCut(log: string): Promise<void> {
-  const events = readCompact(log, CALL_KINDS);
+  const events = readCompact(log, null);
   const builder = eventsOf(events, "build.started")[0]?.event.data;
   for (const { of, session, ...spent } of cutSessions(events)) {
     if (of === "build") {

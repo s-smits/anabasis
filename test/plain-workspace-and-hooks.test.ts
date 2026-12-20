@@ -1137,6 +1137,13 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           "pass",
           /^$/u,
         ],
+        [
+          "wrapped-1arg",
+          `export const checks = { "check-ok": (_req) => true };\n`,
+          `import functools\ndef _one(req):\n    return True\n@functools.wraps(_one)\ndef _wrapped(*args, **kwargs):\n    return _one(*args, **kwargs)\nCHECKS = {"check-ok": _wrapped}\n`,
+          "pass",
+          /^$/u,
+        ],
       ];
       for (const [slug, tsSrc, pySrc, wantKind, pattern] of parityCases) {
         for (const [lang, file, src] of [

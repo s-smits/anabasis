@@ -13,7 +13,7 @@ import {
   textOf,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
+import { compareCodeUnits } from "../meta/stable-json.ts";
 import { countBy, mean } from "../meta/tally.ts";
 import {
   isReferenceSaturated,
@@ -27,7 +27,7 @@ import {
 import type { Paired } from "./compare.ts";
 import { settingId } from "./condition.ts";
 import { failWrongPasses, familiesOf, OPENING, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
-import { type EventKind, eventsOf, isReferenceChange, type LogEvent } from "./log.ts";
+import { type EventKind, eventsOf, isReferenceChange, type LogEvent, publicTaskKey } from "./log.ts";
 import {
   effectiveRulings,
   ended,
@@ -109,7 +109,7 @@ export function lastReports(
   upTo = events.length - 1,
 ): ComparisonReport[] {
   return read === "current" && upTo >= events.length - 1
-    ? currentReports(events)
+    ? currentReports(events).slice()
     : computeLastReports(events, read, upTo);
 }
 
@@ -466,27 +466,6 @@ export function activePromotionAt(events: readonly LogEvent[], upTo = events.len
 function beforePromotion(events: readonly LogEvent[]) {
   const at = activePromotionAt(events);
   return at === null ? { states: new Map(), held: [], released: [] } : taskSets(events, at);
-}
-
-const PUBLIC_TASK_KEYS = new WeakMap<LogEvent, string>();
-
-function publicTaskKey(event: LogEvent, version: string): string {
-  const cached = PUBLIC_TASK_KEYS.get(event);
-  if (cached !== undefined) return cached;
-  const { data } = event;
-  const task = asRecord(data.task);
-  const taskId = asString(task?.taskId) ?? asString(data.taskId);
-  const family = asString(task?.family) ?? asString(data.family);
-  const key =
-    taskId === null
-      ? version
-      : hashJsonValue({
-          taskId,
-          ...(family === null ? {} : { family }),
-          ...(task?.publicInput === undefined ? {} : { publicInput: task.publicInput }),
-        });
-  PUBLIC_TASK_KEYS.set(event, key);
-  return key;
 }
 
 export function publicDraw(events: readonly LogEvent[], versions: readonly string[], seed: string): string[] {

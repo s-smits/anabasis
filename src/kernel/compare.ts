@@ -409,14 +409,16 @@ const codeGain = (pair: Paired, f: number, o: number): number =>
     ? 0
     : objectiveScoreDelta(pair.objective, pair.objective.fresh[f], pair.objective.old[o]);
 
-function codeGainTotal(pair: Paired): number {
-  if (pair.objective === undefined) return 0;
+export function codeGains(pair: Paired): number[] {
+  if (pair.objective === undefined) return [];
   const gains: number[] = [];
   for (const [f, okF] of pair.fresh.entries())
     for (const [o, okO] of pair.old.entries())
       if (okF && okO) gains.push(applyGapTolerance(codeGain(pair, f, o)));
-  return orderFreeSum(gains);
+  return gains;
 }
+
+const codeGainTotal = (pair: Paired) => orderFreeSum(codeGains(pair));
 
 function judgedGainTotal(
   pair: Paired,

@@ -13,6 +13,7 @@ import {
   wrongPasses,
 } from "../kernel/solves.ts";
 import {
+  codeGains,
   decidedBy,
   type DecidingFactor,
   expectedVotes,
@@ -492,8 +493,8 @@ function hasMaterialRegression(pairs: readonly Paired[]): boolean {
   for (const { judged: _judged, ...pair } of pairs) {
     const { validity, objective } = pointsOf(pair);
     const delta = wholePoints(validity);
-    if (delta === 0) code.push(wholePoints(objective));
-    else valid.push(delta);
+    if (delta !== 0) valid.push(delta);
+    else if (objective >= 0 || codeGains(pair).every((gain) => gain < 0)) code.push(wholePoints(objective));
   }
   return regressed(valid) || regressed(code);
 }

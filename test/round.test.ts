@@ -2079,6 +2079,39 @@ describe("a judged comparison", () => {
     expect(spec === null ? null : compareLog(stripped, spec, NO_LABELS).noise?.judging).toBe("omitted");
   });
 
+  it("counts every numerical loss but only vetoes losses across every valid pairing", async () => {
+    const tasks = Array.from({ length: 20 }, (_, i) => `loss-${String(i)}`);
+    for (const direction of ["higher", "lower"] as const) {
+      for (const repeated of [false, true]) {
+        const run = await setup([], (version, side, nth) => {
+          const i = tasks.indexOf(version);
+          if (i >= 15 || (i === 0 && nth === 1)) return LATE;
+          const gap = i === 0 || (i === 1 && (nth === 0 || repeated)) ? 0.01 : 0;
+          const score = side === "fresh" ? 0.8 - gap : 0.8;
+          const value = i === 2 && side === "old" && nth === 1 ? 0.85 : score;
+          return { ending: PASS, objective: direction === "higher" ? value : 1 - value };
+        });
+        admitTasks(run.log, tasks);
+        const req = run.paired("g-loss", {
+          tasks,
+          test: "sign",
+          level: 0.05,
+          objective: { direction, scale: "unit" },
+        });
+        const report = await checkpoint({
+          ...req,
+          judge: {
+            ...judging(run.log, req.fresh.digest),
+            weights: { code: 1, judge: 1, step: 0.05, tieBreak: true },
+          },
+        });
+        expect(report.scored).toMatchObject({ wins: 12, losses: 3, ties: 5, p: 0.017578125 });
+        expect(report.scored?.vetoed === true).toBe(repeated);
+        expect(report.reading).toBe(repeated ? NO_STEP : "step");
+      }
+    }
+  });
+
   it("skips Stage-1 A/A judging on futility stops and runs full A/A judging on Stage 2 using the pre-registered test", async () => {
     const stopped = await runTwenty("g-s1-stop", "old");
     expect([stopped.report.reading, stopped.report.versions.length, stopped.report.noise?.judging]).toEqual([

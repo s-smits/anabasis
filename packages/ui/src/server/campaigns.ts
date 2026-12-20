@@ -3,7 +3,7 @@ import { epochsOf } from "../../../../src/campaign/climb.ts";
 import { reported } from "../../../../src/campaign/comparison.ts";
 import { decidedLine, type ScheduledAction } from "../../../../src/campaign/move.ts";
 import { namesOf } from "../../../../src/campaign/names.ts";
-import { budgetLeft, openingOf } from "../../../../src/campaign/opening.ts";
+import { budgetLeft, openingOf, recordedSetting } from "../../../../src/campaign/opening.ts";
 import { openSteps } from "../../../../src/campaign/summary.ts";
 import { isStepResult } from "../../../../src/kernel/compare.ts";
 import { eventsOf } from "../../../../src/kernel/log.ts";
@@ -13,7 +13,6 @@ import { passed } from "../../../../src/kernel/solves.ts";
 import { asString, isString } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
-import { recordedSetting } from "../../../../tools/campaign/campaign.ts";
 import { decidedOn } from "../../../../tools/runs/view.ts";
 import type {
   CampaignList,

@@ -1,8 +1,6 @@
-import { backends } from "#src/agent/backends/models.ts";
-import { climbReportData, starterIn } from "#src/campaign/climb.ts";
+import { climbReportData, starterIn, validityOf } from "#src/campaign/climb.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { draftObjectiveOf, openingOf, recordedSetting } from "#src/campaign/opening.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import type { Tally } from "#src/kernel/compare.ts";
@@ -25,8 +23,6 @@ import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { dirname, join, relative, sep } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { median } from "#src/meta/tally.ts";
-import { validityOf } from "#tools/campaign/close.ts";
-import { modelNamed, recordedSetting, sweepOptions } from "#tools/campaign/campaign.ts";
 import { parseReceiptTimestamp, ranWith, receipts } from "#tools/runs/receipt.ts";
 import { campaignOriginKey, domainOf, packOf, SEED_FILE } from "#tools/runs/registry.ts";
 import { promotionsOf } from "#tools/runs/summary.ts";
@@ -155,16 +151,9 @@ function releasesOf(repo: string): { name: string; at: number }[] {
 }
 
 function judgedLabel(events: readonly LogEvent[], opening: ReturnType<typeof openingOf>): string {
-  const draft = draftOf(events);
-  const items = asRecord(
-    asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft)?.objective,
-  )?.items;
+  const drafted = draftObjectiveOf(events);
   const judged =
-    draft !== null
-      ? hasJudge(draft.objective) && frozenChecker(events) !== null
-      : Array.isArray(items)
-        ? items.some((item) => asRecord(item)?.kind === "judge") && frozenChecker(events) !== null
-        : opening?.judged === true;
+    drafted !== undefined ? hasJudge(drafted) && frozenChecker(events) !== null : opening?.judged === true;
   if (!judged) return "";
   const reviewer = opening?.seats.reviewer ?? null;
   return reviewer === null ? " judged" : ` judged(${reviewer.model.replace(/^claude\//u, "")})`;
@@ -247,13 +236,16 @@ function validitySteps(events: readonly LogEvent[], comparisons: ReturnType<type
   });
 }
 
-function meters(): (name: string) => Meter {
+async function meters(): Promise<(name: string) => Meter> {
+  const [{ backends }, { modelNamed, sweepOptions }] = await Promise.all([
+    import("#src/agent/backends/models.ts"),
+    import("#tools/campaign/campaign.ts"),
+  ]);
   const held = new Map<string, Meter>();
-  let models: ReturnType<typeof backends> | undefined;
+  const models = backends(sweepOptions());
   return (name) => {
     const found = held.get(name);
     if (found !== undefined) return found;
-    models ??= backends(sweepOptions());
     const meter = sessionMeter(modelNamed(name));
     meter.catalogue(models);
     held.set(name, meter);
@@ -515,7 +507,7 @@ export function runFromEvents(
 export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full") {
   const { home, names = [], has = [], holds = [], repo, until, localOnly = false } = asked;
   const tags = releasesOf(repo);
-  const meterOf = mode === "full" ? meters() : null;
+  const meterOf = mode === "full" ? await meters() : null;
   const skipped: string[] = [];
   const runs: Run[] = [];
   const logOf = new Map<Run, Found>();

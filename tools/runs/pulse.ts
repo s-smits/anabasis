@@ -104,46 +104,37 @@ interface Memory {
 const RECENT_MS = DAY_MS;
 const NEWEST = 3;
 const GIB = 2 ** 30;
-const BEGAN = "comparison.started";
-const STARTS: ReadonlySet<string> = new Set(["draft.started", "build.started", "exam.started", BEGAN]);
+const BEGAN: EventKind = "comparison.started";
+const START_KINDS: readonly EventKind[] = ["draft.started", "build.started", "exam.started", BEGAN];
 const LOAD_WAIT_MS = 15 * 60_000;
 const GATE_REFUSAL_BURST = 3;
 const PEERS_MS = 33_000;
 const ACK_LINE = /^ack ([0-9a-f]+)$/u;
 
-const count = (log: readonly LogEvent[], kind: EventKind) => log.filter((e) => e.kind === kind).length;
+const count = (log: readonly LogEvent[], kind: EventKind) => eventsOf(log, kind).length;
 
 function standing(run: Run, log: readonly LogEvent[]) {
-  const allSolves = solvesIn(log);
   const examIds = examinerSessions(log);
-  const solves = allSolves.filter(({ start }) => !examIds.has(start.comparison));
-  const calSolves = allSolves.filter(({ start }) => examIds.has(start.comparison));
+  const [solves, calSolves]: [Solve[], Solve[]] = [[], []];
+  for (const s of solvesIn(log)) (examIds.has(s.start.comparison) ? calSolves : solves).push(s);
   const { index: begun, at: begunAt } = launchOf(run, log);
-  const start = Math.max(
-    0,
-    log.findLastIndex(({ kind }) => STARTS.has(kind)),
-  );
-  const work = log.slice(
-    Math.max(
-      start,
-      log.findLastIndex(({ kind }) => kind === "solve.started"),
-    ),
-  );
-  const led = log.some(({ kind }) => kind === "campaign.opened");
+  const start = eventsOf(log, START_KINDS).at(-1)?.index ?? 0;
+  const workStart = Math.max(start, eventsOf(log, "solve.started").at(-1)?.index ?? 0);
+  const led = eventsOf(log, "campaign.opened").length > 0;
   const end: EventKind = led ? ENDED : log[start]?.kind === "exam.started" ? "exam.finished" : run.end;
-  const running = solves.filter(({ finished, started }) => finished === null && started >= begun).length;
-  const runningCal = calSolves.filter(
-    ({ finished, started }) => finished === null && started >= begun,
-  ).length;
-  const ended =
-    effectiveEndedOf(log) !== null || (!led && running === 0 && runningCal === 0 && count(work, end) > 0);
-  return { solves, calSolves, start, work, end, running, runningCal, begun, begunAt, ended };
+  const active = (list: readonly Solve[]) =>
+    list.filter(({ finished, started }) => finished === null && started >= begun).length;
+  const [running, runningCal] = [active(solves), active(calSolves)];
+  const hasEnd = eventsOf(log, end).some(({ index }) => index >= workStart);
+  const ended = effectiveEndedOf(log) !== null || (!led && running === 0 && runningCal === 0 && hasEnd);
+  return { solves, calSolves, start, workStart, end, running, runningCal, begun, begunAt, ended };
 }
 type Standing = ReturnType<typeof standing>;
 
 function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open: boolean): string {
-  const { work, running, runningCal, solves, begun } = stand;
-  const report = work.findLast(({ kind }) => kind === REPORTED);
+  const { workStart, running, runningCal, solves, begun } = stand;
+  const lastRep = eventsOf(log, REPORTED).at(-1);
+  const report = lastRep !== undefined && lastRep.index >= workStart ? lastRep.event : undefined;
   if (!open) return report !== undefined ? `closed, reported ${word(report.data.reading)}` : "closed";
   if (state.kind === "waiting") {
     const until = Number.isFinite(state.wait.until)
@@ -172,13 +163,16 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
     .filter(({ of }) => of === "draft" || of === "build" || of === "exam")
     .map(({ of, id, turns }) => {
       const base = `${of}${isString(id) ? ` ${id}` : ""} turn ${String(turns)}`;
-      if (of !== "draft") return base;
-      if (runningCal > 0) return `${base} (calibrating ${String(runningCal)})`;
-      return auditing ? `${base} (auditing)` : base;
+      return of !== "draft"
+        ? base
+        : runningCal > 0
+          ? `${base} (calibrating ${String(runningCal)})`
+          : auditing
+            ? `${base} (auditing)`
+            : base;
     });
   if (seats.length > 0) return seats.join(" + ");
-  if (report !== undefined) return `reported ${word(report.data.reading)}`;
-  return running > 0 ? "solving" : "working";
+  return report !== undefined ? `reported ${word(report.data.reading)}` : running > 0 ? "solving" : "working";
 }
 
 function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean, now: number): string | null {
@@ -440,7 +434,7 @@ export function pulse(
   const read = isCampaign(run) && run.seed !== true;
   const due = read ? dueNotice(run.name, open || life.kept, log, before, now) : null;
   if (due?.line !== null && due?.line !== undefined) lines.push(due.line);
-  const waits = read && open && before?.heldOff !== true && !log.some(({ kind }) => kind === BEGAN);
+  const waits = read && open && before?.heldOff !== true && eventsOf(log, BEGAN).length === 0;
   const delay = waits ? firstComparisonDelay(log) : null;
   if (delay?.long === true) {
     lines.push(`⚠ first comparison admissible for ${delay.hours.toFixed(2)} h without starting`);

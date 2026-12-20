@@ -1,16 +1,93 @@
+import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useRef } from "react";
 import { ExamSide } from "../components/exam-side.tsx";
-import { Badge } from "../components/primitives.tsx";
+import { Callout } from "../components/layout.tsx";
+import { Badge, Button } from "../components/primitives.tsx";
 import { RecordView } from "../components/record.tsx";
 import { type Of, useEvent, useHarnessDiff, useHarnessFile } from "../live.ts";
-import { useMemo } from "react";
-import type { CampaignReading, HarnessDiff, HarnessFile, Tier } from "../models.ts";
+import type { CampaignReading, FileContent, HarnessDiff, HarnessFile, Tier } from "../models.ts";
 import type { Navigation } from "../route.ts";
+import { useHeld, useLate } from "../waited.ts";
 import { AnswerIssues, harnessLabel } from "./drill.tsx";
-import { FileInspector } from "./file-inspector.tsx";
 import { bytes, time } from "./format.ts";
 import { useBuildFiles, useHarnessFiles } from "./harness-parts.tsx";
-import { useHeld, useLate } from "../waited.ts";
-import { plural } from "../../../../src/meta/text.ts";
+import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
+import { hasText, plural } from "../../../../src/meta/text.ts";
+
+interface InspectorPayload {
+  readonly content: FileContent;
+  readonly value: JsonValue;
+  readonly truncated: boolean;
+  readonly bytes: number | null;
+}
+
+function FileInspector({
+  label,
+  path,
+  payload,
+  loading,
+  error,
+  onClose,
+  children,
+}: {
+  label: string;
+  path: string;
+  payload: InspectorPayload | null;
+  loading: boolean;
+  error: string | null;
+  onClose: () => void;
+  children?: ReactNode;
+}): React.JSX.Element {
+  const origin = useRef<Element | null>(null);
+  const pane = useCallback((element: HTMLElement) => {
+    origin.current = document.activeElement;
+    element.focus({ preventScroll: true });
+    return () => {
+      const back = origin.current;
+      const held = element.contains(document.activeElement) || document.activeElement === document.body;
+      if (back instanceof HTMLElement && back.isConnected && held) back.focus({ preventScroll: true });
+    };
+  }, []);
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      event.preventDefault();
+      onClose();
+    }
+  };
+  return (
+    <aside
+      ref={pane}
+      tabIndex={-1}
+      className="ana-inspector"
+      aria-label={label}
+      aria-busy={loading}
+      onKeyDown={onKeyDown}
+    >
+      <div className="ana-inspector-head">
+        <div>
+          <span>{label}</span>
+          <strong>{path}</strong>
+        </div>
+        <Button onClick={onClose}>Close</Button>
+      </div>
+      {hasText(error) ? <Callout tone="bad">{error}</Callout> : null}
+      {children}
+      {payload === null ? null : (
+        <>
+          <div className="ana-record-meta">
+            <span>{payload.content}</span>
+            {payload.bytes === null ? null : <span>{bytes(payload.bytes)}</span>}
+            {payload.truncated ? <Badge tone="warn">truncated</Badge> : null}
+          </div>
+          {isString(payload.value) ? (
+            <pre className="ana-file-content">{payload.value}</pre>
+          ) : (
+            <RecordView key={path} value={payload.value} />
+          )}
+        </>
+      )}
+    </aside>
+  );
+}
 
 interface DiffLine {
   readonly kind: "hunk" | "add" | "remove" | "same" | "note";

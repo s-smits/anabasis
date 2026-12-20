@@ -1,5 +1,5 @@
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { LOG_FILE, type LogEvent, readCompact } from "#src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, readCompact, readFirstOfKind } from "#src/kernel/log.ts";
 import { lastReports, startedComparisons } from "#src/kernel/reports.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import {
@@ -260,11 +260,14 @@ export function promptOpeningOf(
   if (!existsSync(path)) return null;
   const raw = readHeadSync(path, PROMPT_HEAD_BYTES).toString("utf8");
   const nl = raw.indexOf("\n");
-  const line = nl === -1 ? (wholeLines(path).split("\n", 1)[0] ?? "") : raw.slice(0, nl);
-  if (line === "") return null;
   try {
-    const first = parseJsonAs<{ at?: string; kind?: string; data?: { prompt?: unknown } }>(line);
-    if (first.kind !== "campaign.opened" || !isString(first.data?.prompt)) return null;
+    const first =
+      nl !== -1
+        ? parseJsonAs<{ at?: string; kind?: string; data?: { prompt?: unknown } }>(raw.slice(0, nl))
+        : raw.slice(0, 128).includes('"kind":"campaign.opened"')
+          ? readFirstOfKind(path, "campaign.opened")
+          : null;
+    if (first === null || first.kind !== "campaign.opened" || !isString(first.data?.prompt)) return null;
     const opened = Date.parse(first.at ?? "");
     return { opened: Number.isNaN(opened) ? 0 : opened, promptHash: sha256(first.data.prompt) };
   } catch {

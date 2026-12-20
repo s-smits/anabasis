@@ -2,18 +2,15 @@ import { backends } from "#src/agent/backends/models.ts";
 import { needsStarterCheck } from "#src/campaign/climb.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/move.ts";
-import { AGENT_ROLES, type Opening, openingOf } from "#src/campaign/opening.ts";
+import { AGENT_ROLES, draftRecord, type Opening, openingOf } from "#src/campaign/opening.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { keepCutNotes, keepPractised } from "#src/builder/session.ts";
-import { draftOf } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
 import {
   append,
   CALL_KINDS,
   countLogLines,
-  eventsOf,
   type LogEvent,
-  read,
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
@@ -38,7 +35,7 @@ import {
   activePauseSince,
   hostPython,
   lastLaunch,
-  launchIndexOf,
+  launchOf,
   nextRun,
   writeReceipt,
 } from "../runs/receipt.ts";
@@ -425,7 +422,7 @@ function launchSupersededAction(name: string, log: string): ScheduledAction | nu
   if (expectedLaunch === undefined) return null;
   const currentLaunch = lastLaunch(log)?.at ?? "";
   const currentEvents = existsSync(log) ? readCompact(log, null) : [];
-  const launched = launchIndexOf(log, currentEvents);
+  const launched = launchOf(log, currentEvents).index;
   if (
     currentLaunch === expectedLaunch &&
     activePauseSince(currentEvents, launched, Date.now(), runtimeProcess.env.ANA_AFTER_MOVE === "1") === null
@@ -488,9 +485,7 @@ export async function harnessBuilder(
         events = readCompact(log, CALL_KINDS);
       }
       campaign ??=
-        eventsOf(events, "exam.drafted").length === 0 || draftOf(read(log, TRACE_KINDS)) === null
-          ? null
-          : await openCampaign({ ...packNamed(values), ...setting.named });
+        draftRecord(events) === null ? null : await openCampaign({ ...packNamed(values), ...setting.named });
       const shared = { log, values, opening, seats, held };
       const turn = turnOf({ ...shared, campaign });
       const { plan } = turn;

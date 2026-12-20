@@ -1,13 +1,70 @@
-import { draftOf } from "../examiner/draft.ts";
-import { codeObjective, hasJudge } from "../kernel/contract.ts";
+import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
+import type { Limits } from "../kernel/condition.ts";
 import { CALL_KINDS, eventsOf, type LogEvent, readCompact } from "../kernel/log.ts";
 import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
 import { SIZE } from "../kernel/size.ts";
 import { unadmitted } from "../kernel/acceptance.ts";
+import { parseJsonAs } from "../meta/json-runtime.ts";
 import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import type { Plan } from "./state.ts";
+
+export interface Recorded {
+  readonly solver: { readonly model: string; readonly effort: string; readonly window?: number } | null;
+  readonly minutes: number;
+  readonly modelTurns: number | null;
+  readonly target: number;
+  readonly solves: number;
+}
+
+export const LIMITS = {
+  wallSeconds: 1800,
+  modelTurns: 50,
+  turns: 24,
+  shellDefaultSeconds: 300,
+  shellMaxSeconds: 900,
+  concurrency: 4,
+} as const satisfies Limits;
+
+const SETTING = "campaign.setting";
+
+export const draftRecord = (events: readonly LogEvent[]): JsonObject | null =>
+  asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft);
+
+export const draftObjectiveOf = (events: readonly LogEvent[]): Objective | undefined => {
+  const obj = asRecord(draftRecord(events)?.objective);
+  return obj === null ? undefined : parseJsonAs<Objective>(obj);
+};
+
+export function recordedSetting(events: readonly LogEvent[]): Recorded | null {
+  const { solver, minutes, turns, modelTurns, target, solves } =
+    eventsOf(events, SETTING).at(-1)?.event.data ?? {};
+  const by = asRecord(solver);
+  if (isNumber(turns) && turns !== LIMITS.turns)
+    throw new Error(
+      `the campaign's setting was recorded with ${String(turns)} prompts a solve, and this source gives every solve ${String(LIMITS.turns)}: no tally on record speaks for it. Run it from the commit it was recorded at`,
+    );
+  if (!isNumber(minutes) || !isNumber(target) || (modelTurns !== null && !isNumber(modelTurns))) return null;
+  const hasSolver =
+    isString(by?.model) && isString(by.effort) && (by.window === undefined || isNumber(by.window));
+  if (solver !== null && !hasSolver) return null;
+  const lastSolves = eventsOf(events, "comparison.started").at(-1)?.event.data.solves;
+  return {
+    solver:
+      isString(by?.model) && isString(by.effort)
+        ? {
+            model: by.model,
+            effort: by.effort,
+            ...keyIfDefined("window", isNumber(by.window) ? by.window : undefined),
+          }
+        : null,
+    minutes,
+    modelTurns,
+    target,
+    solves: isNumber(solves) ? solves : isNumber(lastSolves) ? lastSolves : SIZE.solves,
+  };
+}
 
 export interface AgentConfig {
   readonly model: string;
@@ -31,7 +88,6 @@ export const TERMS = ["level", "minutes", "turns", "practice", "promotions"] as 
 export type Terms = Readonly<Partial<Record<(typeof TERMS)[number], string>>>;
 
 export const AGENT_ROLES = ["builder", "examiner", "reviewer"] as const;
-const SETTING = "campaign.setting";
 const FLYING = new Map<string, number>();
 
 export function inFlight(log: string): number {
@@ -119,7 +175,7 @@ export function planOf(
   const cap = Number(opening?.terms.promotions);
   const autoAuthor = opening?.attended === true ? [] : unadmitted(events, undefined, "author");
   const autoJudge = opening?.judged === true ? unadmitted(events, undefined, "judge") : [];
-  const draftedObj = draftOf(events)?.objective;
+  const draftedObj = draftObjectiveOf(events);
   const judgedMode = !hasJudge(draftedObj)
     ? undefined
     : codeObjective(draftedObj) === undefined

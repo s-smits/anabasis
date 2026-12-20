@@ -1,11 +1,11 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
-import { SCREEN_MIN_TASKS } from "#src/campaign/round.ts";
 import {
   isScreenLosing,
   isSignificant,
   JUDGE_STEP,
   objectiveScoreDelta,
   pointsOf,
+  SCREEN_MIN_TASKS,
   signFlipP,
   signTestP,
   TIE_BREAK_STEP,

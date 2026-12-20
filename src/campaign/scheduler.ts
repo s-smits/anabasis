@@ -13,10 +13,9 @@ import { nonRetryableProvider } from "../kernel/solve.ts";
 import { comparisonFloor, poweredFloor } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { isNumber, isString } from "../meta/json-shape.ts";
-import { draftOf } from "../examiner/draft.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsStarterCheck, starterAction, tasksByEpoch } from "./climb.ts";
-import { openingOf } from "./opening.ts";
+import { draftRecord, openingOf } from "./opening.ts";
 import { campaignState, crashedRun, heldOut, type Plan, referenceRoom, sessionInterrupted } from "./state.ts";
 import { type Ending, type ScheduledAction, short } from "./move.ts";
 import { pendingSignals } from "./signal.ts";
@@ -181,7 +180,7 @@ function stop({ events, plan }: CampaignState): Move | null {
 
 function exam(state: CampaignState): Move | null {
   const { events, plan, supply, refused } = state;
-  if (plan.prompted && draftOf(events) === null) return bound(state) ?? drafting(events);
+  if (plan.prompted && draftRecord(events) === null) return bound(state) ?? drafting(events);
   if (supply.frozen) return null;
   if (refused.has("unread") || supply.faults === 0) {
     const reviewer = openingOf(events)?.seats.reviewer;

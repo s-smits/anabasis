@@ -5,6 +5,8 @@ import {
   affords,
   AGENT_ROLES,
   BudgetExhausted,
+  draftObjectiveOf,
+  draftRecord,
   flying,
   inFlight,
   openingOf,
@@ -16,7 +18,6 @@ import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
 import { comparisonsOf, crashedRun, type Plan, referenceRoom, sessionEnded } from "#src/campaign/state.ts";
-import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
@@ -366,7 +367,7 @@ function resolvePrompt(
   const prompt = given ?? was?.prompt ?? null;
   if (prompt === null)
     throw new Error(`give the prompt the campaign opens from with --prompt: ${log} holds none`);
-  if (was !== null && was.prompt !== prompt && draftOf(events) !== null)
+  if (was !== null && was.prompt !== prompt && draftRecord(events) !== null)
     throw new Error(
       "the campaign's exam was drafted from another prompt than this command gives: a prompt names one campaign, and another takes a name of its own",
     );
@@ -471,7 +472,7 @@ export function opened(
   if (seats === "paid") {
     if (resolvedSeats.reviewer === null)
       throw new Error("name --reviewer: a paid campaign needs a Referee to rule its rejections");
-    if (frozenChecker(events) !== null && hasJudge(draftOf(events)?.objective))
+    if (frozenChecker(events) !== null && hasJudge(draftObjectiveOf(events)))
       assertKnownReviewer(resolvedSeats.reviewer.model);
   }
   counted(

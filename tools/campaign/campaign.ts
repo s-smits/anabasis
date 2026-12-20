@@ -14,9 +14,9 @@ import { type AuditorConfig, auditRejection } from "#src/audit/auditor.ts";
 import { judgePair, type PairRequest } from "#src/audit/judge.ts";
 import { practised, type Practised } from "#src/builder/session.ts";
 import { resolveSolverTools, writeProgramsControl } from "#src/builder/store.ts";
-import { comparisonToolsPinner, STARTED } from "#src/campaign/comparison.ts";
+import { comparisonToolsPinner } from "#src/campaign/comparison.ts";
 import { DIGEST, namesOf } from "#src/campaign/names.ts";
-import { type Opening, openingOf } from "#src/campaign/opening.ts";
+import { LIMITS, type Opening, openingOf, type Recorded, recordedSetting } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
@@ -29,7 +29,6 @@ import { type Contract, contractHash } from "#src/kernel/contract.ts";
 import {
   append,
   CALL_KINDS,
-  eventsOf,
   LOG_FILE,
   type LogEvent,
   read,
@@ -55,7 +54,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, worktrees } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { homedir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
@@ -83,14 +82,7 @@ type Solver = {
 };
 
 export const PROMOTED = "promoted";
-export const LIMITS = {
-  wallSeconds: 1800,
-  modelTurns: 50,
-  turns: 24,
-  shellDefaultSeconds: 300,
-  shellMaxSeconds: 900,
-  concurrency: 4,
-} as const satisfies Limits;
+export { LIMITS, type Recorded, recordedSetting };
 export const REPO = resolve(import.meta.dir, "..", "..");
 export const FOLLOWED = "ana-followed";
 export const PACK_OPTIONS = { name: { type: "string" } } as const;
@@ -564,14 +556,6 @@ export function projectOf(log: string, named: string | undefined, was: Opening |
   return project;
 }
 
-export interface Recorded {
-  readonly solver: { readonly model: string; readonly effort: string; readonly window?: number } | null;
-  readonly minutes: number;
-  readonly modelTurns: number | null;
-  readonly target: number;
-  readonly solves: number;
-}
-
 type SettingFlags = Readonly<Partial<Record<keyof typeof SETTING_OPTIONS | "target", string | undefined>>>;
 
 export interface AskedSetting {
@@ -679,35 +663,6 @@ export function settingNamed(values: SettingFlags): AskedSetting["named"] {
       ...commandSeconds(wallSeconds),
       ...keyIfDefined("modelTurns", modelTurns),
     },
-  };
-}
-
-export function recordedSetting(events: readonly LogEvent[]): Recorded | null {
-  const { solver, minutes, turns, modelTurns, target, solves } =
-    eventsOf(events, SETTING_KIND).at(-1)?.event.data ?? {};
-  const by = asRecord(solver);
-  if (isNumber(turns) && turns !== LIMITS.turns)
-    throw new Error(
-      `the campaign's setting was recorded with ${String(turns)} prompts a solve, and this source gives every solve ${String(LIMITS.turns)}: no tally on record speaks for it. Run it from the commit it was recorded at`,
-    );
-  if (!isNumber(minutes) || !isNumber(target) || (modelTurns !== null && !isNumber(modelTurns))) return null;
-  const hasSolver =
-    isString(by?.model) && isString(by.effort) && (by.window === undefined || isNumber(by.window));
-  if (solver !== null && !hasSolver) return null;
-  const lastSolves = eventsOf(events, STARTED).at(-1)?.event.data.solves;
-  return {
-    solver:
-      isString(by?.model) && isString(by.effort)
-        ? {
-            model: by.model,
-            effort: by.effort,
-            ...keyIfDefined("window", isNumber(by.window) ? by.window : undefined),
-          }
-        : null,
-    minutes,
-    modelTurns,
-    target,
-    solves: isNumber(solves) ? solves : isNumber(lastSolves) ? lastSolves : SIZE.solves,
   };
 }
 

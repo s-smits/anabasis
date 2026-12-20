@@ -52,7 +52,7 @@ import {
   effectiveEndedOf,
   GOES_ON,
   lastLaunch,
-  launchedIn,
+  launchOf,
   launchRun,
   payerOf,
   receipts,
@@ -187,7 +187,7 @@ export function recordStop(run: Run, now = Date.now()): boolean {
   if (
     events.length === 0 ||
     effectiveEndedOf(events) !== null ||
-    activePauseSince(events, launchedIn(run, events), now, true) !== null
+    activePauseSince(events, launchOf(run, events).index, now, true) !== null
   ) {
     return false;
   }
@@ -410,7 +410,7 @@ function launchSuperseded(run: Run, guard: StartGuard | null, ownPid: number | n
     return true;
   }
   const latest = logEvents(run.path);
-  return activePauseSince(latest, launchedIn(run, latest), Date.now(), guard.afterMove) !== null;
+  return activePauseSince(latest, launchOf(run, latest).index, Date.now(), guard.afterMove) !== null;
 }
 
 export async function start(

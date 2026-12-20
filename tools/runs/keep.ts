@@ -25,7 +25,6 @@ import type { Started, StartGuard } from "./manage.ts";
 import {
   effectiveEndedOf,
   GOES_ON,
-  launchedIn,
   launchOf,
   lifeOf,
   type Live,
@@ -415,7 +414,7 @@ async function keepGoing(run: Run, pool: () => Promise<readonly string[]>, waitM
       const life = lifeOf(run, running);
       return stateOf(events, afterMove ? { ...life, afterMove: true } : life, now, index, at);
     },
-    launched: (events) => launchedIn(run, events),
+    launched: (events) => launchOf(run, events).index,
     last: () => {
       const { at, pid, login, flags } = lastRun(run);
       return { at, pid, login, flags };

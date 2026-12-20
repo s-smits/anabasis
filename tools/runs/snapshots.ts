@@ -1,7 +1,7 @@
 import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
-import { openingOf } from "#src/campaign/opening.ts";
+import { readOpeningProject } from "#src/campaign/opening.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
-import { LOG_FILE, read, readFirstOfKind, truncatePartial } from "#src/kernel/log.ts";
+import { LOG_FILE, truncatePartial } from "#src/kernel/log.ts";
 import {
   cloneFile,
   existsSync,
@@ -128,12 +128,7 @@ const PREPARED_HOST_MS = 180_000;
 const packagedOf = (printed: string): Set<string> =>
   new Set(printed === "" ? [] : parseJsonAs<string[]>(printed));
 
-const entryOf = ({ name, path }: Run) => {
-  const opened = readFirstOfKind(path, "campaign.opened");
-  const first = opened === null ? null : (openingOf([opened])?.project ?? null);
-  if (first !== null || opened === null) return { name, path, project: first };
-  return { name, path, project: openingOf(read(path, (k) => k !== "campaign.opened"))?.project ?? null };
-};
+const entryOf = ({ name, path }: Run) => ({ name, path, project: readOpeningProject(path) });
 
 export async function catalogue(): Promise<void> {
   const running = processes();

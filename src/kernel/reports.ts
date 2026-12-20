@@ -1,5 +1,13 @@
 import { sha256 } from "../meta/digest.ts";
-import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  asStrings,
+  isNumber,
+  isString,
+  type JsonObject,
+  memoByArray,
+} from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { countBy, mean } from "../meta/tally.ts";
@@ -71,19 +79,34 @@ export function capHolds({ dollars, reserve }: Cap): boolean {
   return Number.isFinite(dollars) && dollars > 0 && Number.isFinite(reserve) && reserve > 0;
 }
 
-export function lastReports(
+function computeLastReports(
   events: readonly LogEvent[],
-  read: "all" | "current" = "current",
+  read: "all" | "current",
+  upTo: number,
 ): ComparisonReport[] {
   const found = new Map<string, ComparisonReport>();
   for (const {
     index,
     event: { data },
-  } of eventsOf(events, REPORTED)) {
+  } of eventsOf(events, REPORTED, upTo)) {
     if (!isString(data.session) || (data.ladder === true && read !== "all")) continue;
     found.set(data.session, { session: data.session, index: found.get(data.session)?.index ?? index, data });
   }
   return [...found.values()];
+}
+
+const currentReports = memoByArray((events: readonly LogEvent[]) =>
+  computeLastReports(events, "current", events.length - 1),
+);
+
+export function lastReports(
+  events: readonly LogEvent[],
+  read: "all" | "current" = "current",
+  upTo = events.length - 1,
+): ComparisonReport[] {
+  return read === "current" && upTo >= events.length - 1
+    ? currentReports(events)
+    : computeLastReports(events, read, upTo);
 }
 
 export const startedComparisons = (events: readonly LogEvent[]): string[] => [
@@ -118,8 +141,8 @@ export function latestBuilt(events: readonly LogEvent[]): string | null {
   return asString(left);
 }
 
-export const promoted = (events: readonly LogEvent[]): string | null =>
-  asString(eventsOf(events, REFERENCE_KINDS).at(-1)?.event.data.harness);
+export const promoted = (events: readonly LogEvent[], upTo = events.length - 1): string | null =>
+  asString(eventsOf(events, REFERENCE_KINDS, upTo).at(-1)?.event.data.harness);
 
 const endingAt = (last: LogEvent | undefined) =>
   last?.kind === "campaign.ended" && isString(last.data.ending)
@@ -147,18 +170,19 @@ export const endedData = (
   ...keyIfDefined("answers", answers === undefined ? undefined : [...answers]),
 });
 
-export function referenceOf(events: readonly LogEvent[]): string | null {
-  const current = promoted(events);
+export function referenceOf(events: readonly LogEvent[], upTo = events.length - 1): string | null {
+  const current = promoted(events, upTo);
   if (current !== null) return current;
-  const reports = lastReports(events);
+  const reports = lastReports(events, "current", upTo);
   return asString(reports.map(({ data }) => data.starter).find(isString) ?? reports[0]?.data.old);
 }
 
 export function comparedAs(
   events: readonly LogEvent[],
   harness: string,
+  upTo = events.length - 1,
 ): { comparison: string; against: string; reading: string }[] {
-  return lastReports(events).flatMap(({ session, data }) =>
+  return lastReports(events, "current", upTo).flatMap(({ session, data }) =>
     data.fresh === harness && isString(data.old) && isString(data.reading)
       ? [{ comparison: session, against: data.old, reading: data.reading }]
       : [],
@@ -197,7 +221,7 @@ export function pairsReported(
   const aaOnly = started?.noise === true;
   const halved = sides !== "both" && !aaOnly;
   if ((sides === "fresh" && aaOnly) || (halved && solves % 2 !== 0)) return [];
-  const versions = Array.isArray(data.versions) ? data.versions.filter(isString) : [];
+  const versions = asStrings(data.versions);
   const wrong = wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {});
   const source = failWrongPasses(events, wrong);
   const shared = {
@@ -211,7 +235,7 @@ export function pairsReported(
     const harness = sides === "fresh" ? fresh : old;
     const first = eventsOf(events, REPORTED).find(({ event }) => event.data.session === session)?.event.data
       .versions;
-    const prior = !aaOnly && Array.isArray(first) ? first.filter(isString) : [];
+    const prior = aaOnly ? [] : asStrings(first);
     const kept = new Set(versions);
     return splitMirroredAA(
       source,
@@ -329,7 +353,7 @@ function addReportReading(
   const { reference, rulings, recordOf, rejectedIn, awaiting } = ctx;
   const side = data.fresh === reference ? "fresh" : data.old === reference ? "old" : null;
   const refHarness = side === null ? undefined : data[side];
-  for (const task of Array.isArray(data.aside) ? data.aside.filter(isString) : []) {
+  for (const task of asStrings(data.aside)) {
     const record = recordOf(task);
     record.last = "awaiting-review";
     const own = isString(refHarness) ? (rejectedIn.get(solveKey(session, task, refHarness)) ?? []) : [];
@@ -347,9 +371,13 @@ function addReportReading(
 
 export const canonicalFamily = (family: string): string => family.trim().toLowerCase();
 
-export function releasedFamiliesOf(events: readonly LogEvent[], families = familiesOf(events)): Set<string> {
+export function releasedFamiliesOf(
+  events: readonly LogEvent[],
+  families = familiesOf(events),
+  upTo = events.length - 1,
+): Set<string> {
   const released = new Set<string>();
-  for (const { event } of eventsOf(events, "task.state")) {
+  for (const { event } of eventsOf(events, "task.state", upTo)) {
     for (const version of releasedVersions(event.data)) {
       const family = families.get(version);
       if (isString(family) && family !== "") released.add(family);
@@ -358,8 +386,8 @@ export function releasedFamiliesOf(events: readonly LogEvent[], families = famil
   return released;
 }
 
-export const freshIncumbent = (events: readonly LogEvent[]): boolean =>
-  eventsOf(events, "campaign.opened").at(-1)?.event.data.freshIncumbent === true;
+export const freshIncumbent = (events: readonly LogEvent[], upTo = events.length - 1): boolean =>
+  eventsOf(events, "campaign.opened", upTo).at(-1)?.event.data.freshIncumbent === true;
 
 export function pendingDecision(events: readonly LogEvent[]) {
   const marker = eventsOf(events, "build.checkpoint").findLast(({ event }) => isString(event.data.incumbent));
@@ -367,18 +395,17 @@ export function pendingDecision(events: readonly LogEvent[]) {
   const { incumbent, harness } = marker.event.data;
   if (!isString(incumbent) || !isString(harness)) return null;
   if (
-    events
-      .slice(marker.index + 1)
-      .some(
-        ({ kind, data }) =>
-          isReferenceChange(kind) || (kind === REPORTED && data.old === incumbent && data.fresh === harness),
-      )
+    eventsOf(events, [...REFERENCE_KINDS, REPORTED]).some(
+      ({ index, event: { kind, data } }) =>
+        index > marker.index &&
+        (isReferenceChange(kind) || (kind === REPORTED && data.old === incumbent && data.fresh === harness)),
+    )
   )
     return null;
   return { after: marker.index, old: incumbent, fresh: harness };
 }
 
-export function poolOf(events: readonly LogEvent[]) {
+export const poolOf = memoByArray((events: readonly LogEvent[]) => {
   const { records, awaitingReview, held, released } = taskRecords(events);
   const pending = pendingDecision(events);
   const prior = new Set(freshIncumbent(events) ? [] : beforePromotion(events).held);
@@ -414,15 +441,15 @@ export function poolOf(events: readonly LogEvent[]) {
       records.flatMap(({ version, last }) => (last === null ? [] : [[version, last] as const])),
     ),
   };
-}
+});
 
-export function activePromotionAt(events: readonly LogEvent[]): number | null {
+export function activePromotionAt(events: readonly LogEvent[], upTo = events.length - 1): number | null {
   const installed = new Map<string, number>();
   let current: number | null = null;
   for (const {
     index,
     event: { kind, data },
-  } of eventsOf(events, REFERENCE_KINDS)) {
+  } of eventsOf(events, REFERENCE_KINDS, upTo)) {
     if (!isString(data.harness)) continue;
     if (kind === REVERTED) {
       current = installed.get(data.harness) ?? null;

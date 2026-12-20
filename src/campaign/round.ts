@@ -118,7 +118,7 @@ const UNCOMPARED: ReadonlySet<string> = new Set([
 export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
   const isScoredStart = ({ kind, data }: LogEvent) => kind === STARTED && data.ladder !== true;
   const began = events.findLastIndex(isScoredStart);
-  const since = new Set(tasksByEpoch(events.slice(began + 1)).flat());
+  const since = new Set(tasksByEpoch(events, began + 1).flat());
   const bySession = new Map(lastReports(events).map((report) => [report.session, report.data]));
   const drawCounts = new Map<string, number>();
   for (const { data } of events.filter(isScoredStart)) {
@@ -131,7 +131,7 @@ export function scoredSet(events: readonly LogEvent[], target: number, contract:
     freshIncumbent(events) && pendingDecision(events) === null
       ? events.findLastIndex(({ kind }) => isReferenceChange(kind))
       : -1;
-  const postPromo = refAt >= 0 ? new Set(tasksByEpoch(events.slice(refAt + 1)).flat()) : null;
+  const postPromo = refAt >= 0 ? new Set(tasksByEpoch(events, refAt + 1).flat()) : null;
   const held = new Set(poolOf(events).frontier.filter((v) => postPromo === null || postPromo.has(v)));
   const count = Math.min(target, held.size);
   const rank = (version: string) => (since.has(version) ? -1 : (drawCounts.get(version) ?? 0));

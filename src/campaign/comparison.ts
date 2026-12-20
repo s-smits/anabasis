@@ -48,7 +48,7 @@ import { taskSets, taskStates } from "../kernel/task.ts";
 import { objectiveOf } from "../kernel/verify.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import { asRecord, asString, asStrings, isNumber, isString } from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { mean, median } from "../meta/tally.ts";
 import type { PassLabel } from "../audit/agreement.ts";
@@ -385,7 +385,7 @@ function scoredPairs(all: readonly LogEvent[], fixed: ComparisonSpec, labels: La
   const kept = new Set(pairs.map(({ task }) => task));
   const firstVersions = eventsOf(events, REPORTED).find(({ event }) => event.data.session === fixed.id)?.event
     .data.versions;
-  const prior = Array.isArray(firstVersions) ? firstVersions.filter(isString) : [];
+  const prior = asStrings(firstVersions);
   const halves =
     fixed.solves % 2 !== 0
       ? []
@@ -406,7 +406,7 @@ export function judgeWeightsFor(objective: Objective | undefined): JudgeWeights 
 }
 
 export function executedTasks(start: JsonObject | undefined, report?: JsonObject): string[] {
-  const tasks = Array.isArray(start?.tasks) ? start.tasks.filter(isString) : [];
+  const tasks = asStrings(start?.tasks);
   if (report?.screened !== true) return tasks;
   const limit = isNumber(start?.screen) ? start.screen : isNumber(report.tasks) ? report.tasks : tasks.length;
   return tasks.slice(0, limit);
@@ -636,7 +636,7 @@ export function fixedIn(events: readonly LogEvent[], id: string): ComparisonSpec
         setting,
         solves,
         level,
-        tasks: Array.isArray(tasks) ? tasks.filter(isString) : [],
+        tasks: asStrings(tasks),
         objective: objectiveRuleIn(start),
         judge: judgeIn(start),
         ...keyIfDefined("screen", isNumber(start.screen) ? start.screen : undefined),

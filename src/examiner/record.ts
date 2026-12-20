@@ -653,7 +653,7 @@ export function taskHistory(
     const promotion = cut === undefined || since > cut ? events[since] : undefined;
     let promoted: string | null = null;
     if (promotion !== undefined) {
-      const under = new Set(tasksByEpoch(events.slice(since)).flat());
+      const under = new Set(tasksByEpoch(events, since).flat());
       const before = collected.listed.filter((v) => !under.has(v)).length;
       const on = Array.isArray(promotion.data.rests)
         ? asRecord(promotion.data.rests[0])?.comparison

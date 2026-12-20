@@ -324,7 +324,7 @@ function lanes(): number {
   const launched = asked.filter((l) => !kept.includes(l));
   const built = launched.filter((l) => !existsSync(promptPath(out, l.number)));
   const promos = campaigns.map(
-    ({ events }) => epochsOf(events).filter(({ promoted }) => promoted !== null).length,
+    ({ events }) => epochsOf(events, false).filter(({ promoted }) => promoted !== null).length,
   );
   const count = values.agents === undefined ? Math.max(2, 1 + Math.max(0, ...promos)) : Number(values.agents);
   if (!Number.isInteger(count) || count < 1)

@@ -11,10 +11,18 @@ import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
 import { CHECK_DEFECT, STARTED as COMPARISON_STARTED, REPORTED } from "#src/campaign/comparison.ts";
 import type { CampaignStep } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
-import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  asStrings,
+  isNumber,
+  isString,
+  memoByArray,
+} from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
+import { plural, share } from "#src/meta/text.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
 
 export const FILE_WRITERS: ReadonlySet<string> = new Set(["write", "edit", "write_file"]);
@@ -186,8 +194,8 @@ export const text = (value: JsonValue | undefined): string => (isString(value) ?
 export const count = (value: JsonValue | undefined): number => (isNumber(value) ? value : 0);
 export const items = (value: JsonValue | undefined): readonly JsonValue[] =>
   Array.isArray(value) ? value : [];
-export const strings = (value: JsonValue | undefined): string[] => items(value).filter(isString);
-export const share = (part: number, whole: number): string => `${String(part)} of ${String(whole)}`;
+export const strings = asStrings;
+export { share };
 export const percent = (part: number): string => `${(part * 100).toFixed(1)}%`;
 export const fired = (name: TriggerName, detail: string): Trigger => ({ lane: TRIGGERS[name], name, detail });
 export const emitIf = (holds: boolean, name: TriggerName, detail: string): Trigger[] =>
@@ -408,15 +416,7 @@ function buildIndex(events: readonly LogEvent[]) {
 }
 
 export type Index = ReturnType<typeof buildIndex>;
-const INDEX_CACHE = new WeakMap<readonly LogEvent[], Index>();
-
-export function indexOf(events: readonly LogEvent[]): Index {
-  const cached = INDEX_CACHE.get(events);
-  if (cached !== undefined) return cached;
-  const built = buildIndex(events);
-  INDEX_CACHE.set(events, built);
-  return built;
-}
+export const indexOf = memoByArray(buildIndex);
 
 export function admittedCost(log: Index, steps: readonly CampaignStep[]): string[] {
   const admitted = steps.reduce((sum, s) => sum + (s.step === "examiner" ? s.held : 0), 0);

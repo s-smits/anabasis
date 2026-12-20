@@ -248,7 +248,7 @@ const coreIn = once((log) => {
         .map(
           ({ reference: harness, from: index, starter_tally: againstStarter, confirmed, incumbentOnly }) => ({
             harness,
-            rests: comparedAs(events.slice(0, index), harness),
+            rests: comparedAs(events, harness, index - 1),
             despite: asString(events[index]?.data.despite),
             toStarter: harness === starter,
             againstStarter,

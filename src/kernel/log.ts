@@ -18,6 +18,7 @@ import {
   isString,
   type JsonObject,
   type JsonValue,
+  memoByArray,
 } from "../meta/json-shape.ts";
 import { foldsEvent, taskStates } from "./task.ts";
 
@@ -136,15 +137,15 @@ const CACHE_TAGS = new Map<KindFilter | null, string>([
   [CALL_KINDS, "c"],
   [NON_FOLD_KINDS, "f"],
 ]);
-const BY_KIND = new WeakMap<
-  readonly LogEvent[],
-  {
-    readonly length: number;
-    readonly last: LogEvent | undefined;
-    readonly map: Map<EventKind, IndexedEvent[]>;
-    readonly multi: Map<readonly EventKind[], IndexedEvent[]>;
+const indexByKind = memoByArray((events: readonly LogEvent[]) => {
+  const map = new Map<EventKind, IndexedEvent[]>();
+  for (const [index, event] of events.entries()) {
+    const list = map.get(event.kind);
+    if (list === undefined) map.set(event.kind, [{ index, event }]);
+    else list.push({ index, event });
   }
->();
+  return { map, multi: new Map<readonly EventKind[], IndexedEvent[]>() };
+});
 const ORIGINAL_INDEX = new WeakMap<LogEvent, number>();
 const TAIL_CACHE = new Map<string, TailEntry>();
 const [SCRATCH, CHECK_BUF] = [Buffer.allocUnsafe(CHUNK), Buffer.allocUnsafe(FP_BYTES)];
@@ -556,18 +557,7 @@ export function eventsOf(
   kinds: EventKind | readonly EventKind[],
   upTo = events.length - 1,
 ): readonly IndexedEvent[] {
-  const last = events.at(-1);
-  let cached = BY_KIND.get(events);
-  if (cached?.length !== events.length || cached.last !== last) {
-    const map = new Map<EventKind, IndexedEvent[]>();
-    for (const [index, event] of events.entries()) {
-      const list = map.get(event.kind);
-      if (list === undefined) map.set(event.kind, [{ index, event }]);
-      else list.push({ index, event });
-    }
-    cached = { length: events.length, last, map, multi: new Map() };
-    BY_KIND.set(events, cached);
-  }
+  const cached = indexByKind(events);
   let list: IndexedEvent[];
   if (isString(kinds)) list = cached.map.get(kinds) ?? [];
   else {

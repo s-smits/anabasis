@@ -30,7 +30,7 @@ import {
 } from "#src/kernel/reports.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ended, type Judged, passed, type Ran, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
-import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asNumber, asNumbers, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
 import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
@@ -711,7 +711,7 @@ function reportedScoreLines(
   const noiseRec = asRecord(data.noise);
   const noiseOmitted = noiseRec?.judging === "omitted";
   const noise = noiseRec?.differences;
-  const noted = Array.isArray(noise) ? noise.filter(isNumber) : [];
+  const noted = asNumbers(noise);
   const aaSummary = noiseOmitted ? "judging omitted; code-only" : formatTestSummary(data.noise, method);
   const step = isSignificant(recorded, level, method);
   const repeat = repeatLine(pairs, ctx.verdicts);

@@ -1,4 +1,4 @@
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
@@ -110,9 +110,10 @@ function refusalOnClaudeLogin(events: readonly LogEvent[], why: string, flags: r
   if (/disabled Claude subscription access/u.test(why)) return true;
   const asked = requestedModels(events);
   const models = seatModels(events, flags);
-  const endedAt = events.findLastIndex(({ kind }) => kind === "campaign.ended");
-  for (const event of (endedAt === -1 ? events : events.slice(0, endedAt)).toReversed()) {
-    if (event.kind === "campaign.ended") break;
+  const endedAt = eventsOf(events, "campaign.ended").at(-1)?.index ?? -1;
+  for (let i = (endedAt === -1 ? events.length : endedAt) - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event === undefined || event.kind === "campaign.ended") break;
     const err = event.data.error;
     if (!event.kind.endsWith(".turn") || !isString(err) || !nonRetryableProvider(err) || !why.includes(err)) {
       continue;

@@ -2,7 +2,7 @@ import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-l
 import { sha256 } from "../meta/digest.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonObject, type JsonValue, memoByArray } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
@@ -72,10 +72,6 @@ interface TaskEvent {
   readonly index: number;
   readonly event: LogEvent;
 }
-const TASK_EVENT_CACHE = new WeakMap<
-  readonly LogEvent[],
-  { readonly length: number; readonly last: LogEvent | undefined; readonly list: readonly TaskEvent[] }
->();
 
 export function releasedVersions(data: JsonObject): readonly string[] {
   if (data.state !== "released") return [];
@@ -89,9 +85,7 @@ function stateVersions(data: JsonObject): readonly string[] {
   return data.versions;
 }
 
-function taskEventsOf(events: readonly LogEvent[]): readonly TaskEvent[] {
-  const [last, cached] = [events.at(-1), TASK_EVENT_CACHE.get(events)];
-  if (cached?.length === events.length && cached.last === last) return cached.list;
+const taskEventsOf = memoByArray((events: readonly LogEvent[]): readonly TaskEvent[] => {
   const list: TaskEvent[] = [];
   for (const [index, event] of events.entries()) {
     if (event.kind === "task.state" && event.data.versions !== undefined) {
@@ -100,9 +94,8 @@ function taskEventsOf(events: readonly LogEvent[]): readonly TaskEvent[] {
       }
     } else if (foldsEvent(event.kind)) list.push({ index, event });
   }
-  TASK_EVENT_CACHE.set(events, { length: events.length, last, list });
   return list;
-}
+});
 
 export function seededPath(path: string, filesDir = ""): string {
   if (filesDir !== "") return `${filesDir}/${path}`;

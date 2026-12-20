@@ -1,46 +1,57 @@
-import { decidedLine, type ScheduledAction } from "../../../../src/campaign/move.ts";
-import { openSteps } from "../../../../src/campaign/summary.ts";
+import { stopRule } from "../../../../src/campaign/admission.ts";
+import { epochsOf } from "../../../../src/campaign/climb.ts";
 import { reported } from "../../../../src/campaign/comparison.ts";
+import { decidedLine, type ScheduledAction } from "../../../../src/campaign/move.ts";
 import { namesOf } from "../../../../src/campaign/names.ts";
-import { budgetLeft } from "../../../../src/campaign/opening.ts";
+import { budgetLeft, openingOf } from "../../../../src/campaign/opening.ts";
+import { openSteps } from "../../../../src/campaign/summary.ts";
 import { isStepResult } from "../../../../src/kernel/compare.ts";
-import { effectiveEndedOf, maxStalledRoundsOf } from "../../../../src/kernel/reports.ts";
-import { billedAll, billedParts } from "../../../../src/kernel/meter.ts";
+import { eventsOf } from "../../../../src/kernel/log.ts";
+import { billedAll, billedParts, spendOf } from "../../../../src/kernel/meter.ts";
+import { comparedAs, effectiveEndedOf, maxStalledRoundsOf } from "../../../../src/kernel/reports.ts";
+import { passed } from "../../../../src/kernel/solves.ts";
+import { asString, isString } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
 import { recordedSetting } from "../../../../tools/campaign/campaign.ts";
 import { decidedOn } from "../../../../tools/runs/view.ts";
-import {
-  type CampaignList,
-  type CampaignReading,
-  type CampaignRow,
-  type Counters,
-  type Issue,
-  type NextMove,
-  NO_PROJECT,
-  type Query,
-  type ShownEnding,
-  type Tier,
+import type {
+  CampaignList,
+  CampaignReading,
+  CampaignRow,
+  HarnessCard,
+  Issue,
+  Query,
+  ShownEnding,
+  Tier,
 } from "../models.ts";
-import type { Reading } from "./context.ts";
+import { NO_PROJECT } from "../models.ts";
 import {
-  awaitingReviewIn,
+  campaignAt,
   campaignIn,
-  epochsIn,
+  campaignsFound,
+  examTier,
+  type Found,
+  loaded,
   type Log,
   once,
-  openingIn,
+  poolIn,
+  practiceIn,
+  type Process,
+  ranIn,
+  type Reading,
   reportsIn,
-  stopIn,
+  sourceOf,
+  stampOf,
   unsettledCount,
-} from "./folds.ts";
-import { harnessesIn, promotionsIn, spendByRoleIn, spendIn } from "./lineage.ts";
-import { campaignAt, campaignsFound, loaded, sourceOf, stampOf, writing } from "./logs.ts";
-import type { Found, Process } from "./logs.ts";
-import { barsIn, movesIn, starterIn, steppedOf } from "./moves.ts";
-import { examTier } from "./trace.ts";
+  writing,
+} from "./logs.ts";
+import { barsIn, endOf, movesIn, starterIn, steppedOf } from "./moves.ts";
 
-const WORDED: ReadonlySet<ShownEnding> = new Set([
+const PUBLIC_ENDINGS: ReadonlySet<string> = new Set(
+  "budget,stop,exam,no-room,operator,control,finished".split(","),
+);
+const SHOWN_ENDINGS: readonly ShownEnding[] = [
   "budget",
   "stop",
   "exam",
@@ -48,26 +59,123 @@ const WORDED: ReadonlySet<ShownEnding> = new Set([
   "operator",
   "control",
   "finished",
-]);
-const ENDINGS: readonly ShownEnding[] = [...WORDED, "environment", "revise"];
-const ENVIRONMENT_WITHHELD = "withheld in the default tier: it quotes the error that ended a session";
+  "environment",
+  "revise",
+];
+const WITHHELD_ENV = "withheld in the default tier: it quotes the error that ended a session";
 
-const reasonSaid = (ending: ShownEnding, tier: Tier): boolean => examTier(tier) || WORDED.has(ending);
+const showsEndingWhy = (ending: ShownEnding, tier: Tier): boolean =>
+  examTier(tier) || PUBLIC_ENDINGS.has(ending);
 
-function endingOf(log: Log): { readonly ending: ShownEnding; readonly why: string } | null {
-  const ended = effectiveEndedOf(log.events);
-  const ending = ENDINGS.find((each) => each === ended?.ending);
-  return ended === null || ending === undefined ? null : { ending, why: ended.why };
-}
+const tryRead = <T>(read: () => T, label: string, fallback: T) => {
+  try {
+    return { value: read(), issue: null };
+  } catch (error) {
+    return {
+      value: fallback,
+      issue: label === "" ? errorMessage(error) : `${label}: ${errorMessage(error)}`,
+    };
+  }
+};
+
+export const harnessesIn = once((log): HarnessCard[] => {
+  const [campaign, starter, practice, bars, moves] = [
+    campaignIn(log),
+    starterIn(log),
+    practiceIn(log),
+    barsIn(log),
+    movesIn(log),
+  ];
+  const reference = campaign.reference ?? starter;
+  const builders = moves.filter((m) => m.step === "builder");
+  const parents = new Map(builders.map((m) => [m.id, m.parent] as const));
+  const broken = new Map(
+    eventsOf(log.events, "build.finished").flatMap(({ event: { data } }) =>
+      isString(data.session) ? [[data.session, asString(data.broken)] as const] : [],
+    ),
+  );
+  const practiceBy = new Map<string | null, { passed: number; solves: number }>();
+  for (const solve of ranIn(log)) {
+    const ok = practice.has(solve.id) ? passed(solve) : null;
+    if (ok === null) continue;
+    const tally = practiceBy.get(solve.under.harness) ?? { passed: 0, solves: 0 };
+    tally.solves += 1;
+    if (ok) tally.passed += 1;
+    practiceBy.set(solve.under.harness, tally);
+  }
+  const comparedBy = Map.groupBy(bars, (bar) => bar.fresh);
+  type Kept = Pick<HarnessCard, "parent" | "session" | "at" | "by"> & {
+    readonly digest: string;
+    readonly index: number;
+  };
+  const kept: Kept[] = [];
+  for (const m of builders) {
+    if (m.changed && m.harness !== null)
+      kept.push({
+        digest: m.harness,
+        parent: m.parent,
+        session: m.id,
+        at: m.endedAt,
+        index: endOf(log, m),
+        by: "session",
+      });
+  }
+  for (const {
+    index,
+    event: { kind, data, at },
+  } of eventsOf(log.events, ["harness.imported", "build.checkpoint"])) {
+    if (!isString(data.harness)) continue;
+    if (kind === "harness.imported")
+      kept.push({ digest: data.harness, parent: null, session: null, at, index, by: "imported" });
+    else if (isString(data.session))
+      kept.push({
+        digest: data.harness,
+        parent: parents.get(data.session) ?? null,
+        session: data.session,
+        at,
+        index,
+        by: "frozen",
+      });
+  }
+  const unique = new Map<string, Kept>();
+  for (const one of kept.toSorted((a, b) => a.index - b.index))
+    if (!unique.has(one.digest)) unique.set(one.digest, one);
+  const card = (one: Kept | null, digest: string | null): HarnessCard => ({
+    digest,
+    parent: one?.parent ?? null,
+    session: one?.session ?? null,
+    at: one?.at ?? null,
+    by: one === null ? "starter" : one.by,
+    reference: digest === null ? campaign.reference === null : digest === reference,
+    latest: digest !== null && digest === campaign.latest,
+    broken:
+      one !== null && one.by !== "frozen" && one.session !== null ? (broken.get(one.session) ?? null) : null,
+    practice: practiceBy.get(digest) ?? { passed: 0, solves: 0 },
+    comparedIn:
+      digest === null
+        ? []
+        : (comparedBy.get(digest) ?? []).map(({ id, move, old: against, tally, reading }) => ({
+            id,
+            move,
+            against,
+            tally,
+            reading,
+          })),
+  });
+  return [
+    card(null, starter),
+    ...[...unique.values()].flatMap((one) => (one.digest === starter ? [] : [card(one, one.digest)])),
+  ];
+});
 
 export const factsIn = once((log) => {
   const { events } = log;
-  const opening = openingIn(log);
-  const last = reportsIn(log).at(-1);
+  const [opening, last, ended] = [openingOf(events), reportsIn(log).at(-1), effectiveEndedOf(events)];
+  const ending = SHOWN_ENDINGS.find((each) => each === ended?.ending);
   const report = last === undefined ? null : reported(events, last.session);
   return {
     project: opening?.project ?? NO_PROJECT,
-    ending: endingOf(log),
+    ending: ended === null || ending === undefined ? null : { ending, why: ended.why },
     lastEventAt: events.at(-1)?.at ?? null,
     lastReading:
       last === undefined || report === null
@@ -83,97 +191,104 @@ export const factsIn = once((log) => {
   };
 });
 
-export function campaignRow(
+export const campaignRow = (
   found: Found,
   { project, ending, opened: _opened, ...facts }: ReturnType<typeof factsIn>,
   { process, tier }: { readonly process: Process | null; readonly tier: Tier },
-): CampaignRow {
-  const status = ending === null ? "open" : "ended";
-  const said = ending !== null && reasonSaid(ending.ending, tier);
-  return {
-    key: found.key,
-    name: found.name,
-    tree: found.label,
-    project,
-    status: process === "open" ? "running" : status,
-    ending:
-      ending === null
-        ? null
-        : { ending: ending.ending, ...keyIfDefined("why", said ? ending.why : undefined) },
-    ...facts,
-  };
-}
-
-const nextIn = once((log) => {
-  try {
-    return { decided: decidedOn(log.events), issue: null };
-  } catch (error) {
-    return { decided: null, issue: `the decision table could not be asked: ${errorMessage(error)}` };
-  }
+): CampaignRow => ({
+  key: found.key,
+  name: found.name,
+  tree: found.label,
+  project,
+  status: process === "open" ? "running" : ending === null ? "open" : "ended",
+  ending:
+    ending === null
+      ? null
+      : {
+          ending: ending.ending,
+          ...keyIfDefined("why", showsEndingWhy(ending.ending, tier) ? ending.why : undefined),
+        },
+  ...facts,
 });
-
-function nextShown(decided: ScheduledAction, tier: Tier): NextMove {
-  const shown =
-    decided.move === "end" && !reasonSaid(decided.ending, tier)
-      ? { ...decided, why: ENVIRONMENT_WITHHELD }
-      : decided;
-  return { ...shown, line: decidedLine(shown) };
-}
-
-const solverIn = once((log) => {
-  try {
-    const setting = recordedSetting(log.events);
-    return {
-      solver: setting?.solver ?? openingIn(log)?.solver ?? null,
-      target: setting?.target ?? null,
-      issue: null,
-    };
-  } catch (error) {
-    return {
-      solver: openingIn(log)?.solver ?? null,
-      target: null,
-      issue: `the setting does not read: ${errorMessage(error)}`,
-    };
-  }
-});
-
-function runwayIn(log: Log): Counters["runway"] {
-  const left = budgetLeft(log.events);
-  const last = reportsIn(log).findLast(({ data }) => data.capped !== true);
-  if (left === null || last === undefined) return null;
-  const each = billedParts(log.events, last.session).comparison;
-  return { left: left.dollars, each, comparison: last.session };
-}
 
 const coreIn = once((log) => {
-  const [campaign, bars, opening] = [campaignIn(log), barsIn(log), openingIn(log)];
-  const measuredControls = bars.filter(({ noise }) => noise !== null && noise.judging !== "omitted");
+  const { events } = log;
+  const [campaign, bars, opening, moves, starter, epochs] = [
+    campaignIn(log),
+    barsIn(log),
+    openingOf(events),
+    movesIn(log),
+    starterIn(log),
+    epochsOf(events),
+  ];
+  const [left, lastFull] = [budgetLeft(events), reportsIn(log).findLast(({ data }) => data.capped !== true)];
+  const controls = bars.filter(({ noise }) => noise !== null && noise.judging !== "omitted");
+  const next = tryRead<ScheduledAction | null>(
+    () => decidedOn(events),
+    "the decision table could not be asked",
+    null,
+  );
+  const setting = tryRead(() => recordedSetting(events), "the setting does not read", null);
   return {
-    prompt: opening?.prompt ?? null,
-    terms: opening?.terms ?? {},
-    attended: opening?.attended ?? false,
-    supply: { ...campaign.supply, awaitingReview: awaitingReviewIn(log).size },
-    reference: campaign.reference,
-    starter: starterIn(log),
-    names: Object.fromEntries(namesOf(log.events)),
-    open: openSteps(campaign.steps),
-    moves: movesIn(log),
-    comparisons: bars,
-    promotions: promotionsIn(log),
-    harnesses: harnessesIn(log),
-    spend: spendIn(log),
-    spendByRole: spendByRoleIn(log),
-    counters: {
-      withoutGain: stopIn(log).sinceStep,
-      patience: maxStalledRoundsOf(log.events),
-      labels: { rejections: unsettledCount(log) },
-      controls: measuredControls.length,
-      controlSteps: measuredControls.filter(
-        ({ noise, level, test }) =>
-          noise !== null && isStepResult(noise.scores, level, noise.test ?? test, noise.vetoed === true),
-      ).length,
-      risk: epochsIn(log).at(-1)?.falsePromotion ?? null,
-      runway: runwayIn(log),
+    next,
+    setting,
+    opening,
+    body: {
+      prompt: opening?.prompt ?? null,
+      terms: opening?.terms ?? {},
+      attended: opening?.attended ?? false,
+      supply: { ...campaign.supply, awaitingReview: new Set(poolIn(log).awaitingReview).size },
+      reference: campaign.reference,
+      starter,
+      names: Object.fromEntries(namesOf(events)),
+      open: openSteps(campaign.steps),
+      moves,
+      comparisons: bars,
+      promotions: epochs
+        .slice(1)
+        .map(
+          ({ reference: harness, from: index, starter_tally: againstStarter, confirmed, incumbentOnly }) => ({
+            harness,
+            rests: comparedAs(events.slice(0, index), harness),
+            despite: asString(events[index]?.data.despite),
+            toStarter: harness === starter,
+            againstStarter,
+            confirmed: confirmed === true,
+            ...(incumbentOnly === true ? { incumbentOnly } : {}),
+            at: events[index]?.at ?? "",
+            index,
+            afterComparison: bars.findLast((bar) => bar.move < index)?.id ?? null,
+          }),
+        ),
+      harnesses: harnessesIn(log),
+      spend: moves
+        .map((m) => ({ move: m.id, moveIndex: m.index, step: m.step, billed: m.billed, end: endOf(log, m) }))
+        .toSorted((a, b) => a.end - b.end)
+        .map(({ end, ...rest }) => ({
+          at: events[end]?.at ?? "",
+          ...rest,
+          cumulative: billedAll(events, end),
+        })),
+      spendByRole: spendOf(events).map(([role, dollars]) => ({ role, dollars })),
+      counters: {
+        withoutGain: stopRule(events).sinceStep,
+        patience: maxStalledRoundsOf(events),
+        labels: { rejections: unsettledCount(log) },
+        controls: controls.length,
+        controlSteps: controls.filter(
+          ({ noise, level, test }) =>
+            noise !== null && isStepResult(noise.scores, level, noise.test ?? test, noise.vetoed === true),
+        ).length,
+        risk: epochs.at(-1)?.falsePromotion ?? null,
+        runway:
+          left === null || lastFull === undefined
+            ? null
+            : {
+                left: left.dollars,
+                each: billedParts(events, lastFull.session).comparison,
+                comparison: lastFull.session,
+              },
+      },
     },
   };
 });
@@ -187,29 +302,27 @@ export function campaignReading(
     issues,
   }: { readonly row: CampaignRow; readonly tier: Tier; readonly issues: readonly Issue[] },
 ): CampaignReading {
-  const source = sourceOf(found);
-  const { decided, issue } = nextIn(log);
-  const solver = solverIn(log);
-  const opening = openingIn(log);
-  const said: Issue[] = [
-    ...issues,
-    ...[issue, solver.issue].flatMap((message): Issue[] =>
-      message === null ? [] : [{ level: "warning", source, message }],
-    ),
-  ];
+  const [source, { next, setting, opening, body }] = [sourceOf(found), coreIn(log)];
+  const warnings: Issue[] = [next.issue, setting.issue].flatMap((message): Issue[] =>
+    message === null ? [] : [{ level: "warning", source, message }],
+  );
+  const shown =
+    next.value?.move === "end" && !showsEndingWhy(next.value.ending, tier)
+      ? { ...next.value, why: WITHHELD_ENV }
+      : next.value;
   return {
     tier,
-    issues: said,
+    issues: [...issues, ...warnings],
     row,
-    ...coreIn(log),
+    ...body,
     seats: {
       builder: opening?.seats.builder ?? null,
       examiner: opening?.seats.examiner ?? null,
       reviewer: opening?.seats.reviewer ?? null,
-      solver: solver.solver,
+      solver: setting.value?.solver ?? opening?.solver ?? null,
     },
-    target: solver.target,
-    nextMove: decided === null ? null : nextShown(decided, tier),
+    target: setting.value?.target ?? null,
+    nextMove: shown === null ? null : { ...shown, line: decidedLine(shown) },
   };
 }
 
@@ -218,24 +331,17 @@ interface Listed {
   readonly facts: ReturnType<typeof factsIn> | null;
   readonly issues: readonly Issue[];
 }
-
 const listed = new Map<string, Listed>();
 
 function factsOf(found: Found): { readonly read: boolean; readonly listing: Listed } {
-  const stamp = stampOf(found);
-  const was = listed.get(found.path);
+  const [stamp, was] = [stampOf(found), listed.get(found.path)];
   if (was !== undefined && stamp !== null && was.stamp === stamp) return { read: false, listing: was };
   const { log, issues } = loaded(found, "list");
-  let listing: Listed;
-  try {
-    listing = { stamp, facts: log === null ? null : factsIn(log), issues };
-  } catch (error) {
-    listing = {
-      stamp,
-      facts: null,
-      issues: [{ level: "error", source: sourceOf(found), message: errorMessage(error) }],
-    };
-  }
+  const got = tryRead(() => (log === null ? null : factsIn(log)), "", null);
+  const listing: Listed =
+    got.issue === null
+      ? { stamp, facts: got.value, issues }
+      : { stamp, facts: null, issues: [{ level: "error", source: sourceOf(found), message: got.issue }] };
   listed.set(found.path, listing);
   return { read: true, listing };
 }
@@ -250,7 +356,7 @@ export function campaignsAnswer(reading: Reading, _query: Query<"campaigns">): C
   for (const path of listed.keys()) if (!paths.has(path)) listed.delete(path);
   const issues: Issue[] = [...looked];
   let unlisted = false;
-  const rows = found.flatMap((each): { readonly row: CampaignRow; readonly opened: string }[] => {
+  const rows = found.flatMap((each) => {
     const { facts, issues: read } = factsOf(each).listing;
     issues.push(...read);
     if (facts === null) return [];
@@ -268,7 +374,7 @@ export function campaignsAnswer(reading: Reading, _query: Query<"campaigns">): C
   return {
     tier: reading.tier,
     issues,
-    campaigns: rows.toSorted((one, other) => other.opened.localeCompare(one.opened)).map(({ row }) => row),
+    campaigns: rows.toSorted((a, b) => b.opened.localeCompare(a.opened)).map(({ row }) => row),
   };
 }
 

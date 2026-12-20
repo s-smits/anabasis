@@ -375,15 +375,19 @@ export async function probeWitnessFiles(input: {
       retry: null,
       notes: [],
     };
-  const notes: string[] = [];
-  for (const probe of singleFileOmissions(witness, true)) {
-    const res = await verify(task, probe.answer ?? witness.answer, signal, probe.files);
-    if (res.kind === "non-result") return { fault: null, retry: res.reason, notes: [] };
-    if (stillPasses(res))
-      notes.push(
-        `[unchecked-file:${task.taskId}:${probe.omittedPath}] Removing ${probe.omittedPath} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
-      );
-  }
+  const probed = await pooled(singleFileOmissions(witness, true), 4, async (probe) => ({
+    probe,
+    res: await verify(task, probe.answer ?? witness.answer, signal, probe.files),
+  }));
+  const nonResult = probed.find(({ res }) => res.kind === "non-result");
+  if (nonResult?.res.kind === "non-result") return { fault: null, retry: nonResult.res.reason, notes: [] };
+  const notes = probed.flatMap(({ probe, res }) =>
+    stillPasses(res)
+      ? [
+          `[unchecked-file:${task.taskId}:${probe.omittedPath}] Removing ${probe.omittedPath} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
+        ]
+      : [],
+  );
   return { fault: null, retry: null, notes };
 }
 

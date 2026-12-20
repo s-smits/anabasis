@@ -13,7 +13,7 @@ import {
 import type { Split, StarterRead, TaskCohort } from "#src/campaign/climb.ts";
 import { calledBy, namesOf } from "#src/campaign/names.ts";
 import { isSignificant, signedRanks, type StepTest, type Tally, testOf } from "#src/kernel/compare.ts";
-import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -279,7 +279,7 @@ if (import.meta.main) {
       const rows = args.flag("tasks") ? "tasks" : "reads";
       if (args.flag("all") === named.length > 0) args.die("name one campaign or more, or pass --all");
       if (named.length === 1) {
-        console.log(starterLines(read(await logAcross(named[0] ?? ""), TRACE_KINDS), rows).join("\n"));
+        console.log(starterLines(readCompact(await logAcross(named[0] ?? ""), TRACE_KINDS), rows).join("\n"));
         return;
       }
       const part = args.value("name") ?? "";
@@ -291,7 +291,7 @@ if (import.meta.main) {
       const campaigns = new Set<string>();
       const lines: string[] = [];
       for (const { name, path } of logs) {
-        const events = read(path, TRACE_KINDS);
+        const events = readCompact(path, TRACE_KINDS);
         if (args.flag("all") && rehearsed(events)) continue;
         const own = starterReads(events).filter(({ key }) => !kept.has(key));
         for (const each of own) kept.set(each.key, each);

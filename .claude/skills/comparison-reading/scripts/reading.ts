@@ -16,7 +16,7 @@ import {
   wilcoxonP,
 } from "#src/kernel/compare.ts";
 import type { Paired, StepTest, Tally } from "#src/kernel/compare.ts";
-import { type LogEvent, read } from "#src/kernel/log.ts";
+import { CALL_KINDS, type LogEvent, readCompact } from "#src/kernel/log.ts";
 import { headroomStatus, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
 import { asNumber, asRecord, asString, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
@@ -327,7 +327,11 @@ if (import.meta.main) {
       if (args.flag("zone")) {
         console.log(ZONE_HEADER);
         for (const { name, path } of await namedLogs(args.positionals)) {
-          for (const { session, kind, epoch, reading, zone: z, aa } of rowsOf(read(path), null, null)) {
+          for (const { session, kind, epoch, reading, zone: z, aa } of rowsOf(
+            readCompact(path, CALL_KINDS),
+            null,
+            null,
+          )) {
             if (z === null) continue;
             const aaUntied = aa === null || aa.omitted ? null : aa.wins + aa.losses;
             console.log(
@@ -359,7 +363,7 @@ if (import.meta.main) {
       const level = args.number("level");
       if (level !== null && !(level > 0 && level < 1)) args.die("--level must be a number between 0 and 1");
       const only = args.value("comparison");
-      const events = read(await logAcross(args.positionals[0] ?? ""));
+      const events = readCompact(await logAcross(args.positionals[0] ?? ""), CALL_KINDS);
       const rows = rowsOf(events, level, only);
       if (only !== null && rows.length === 0) {
         throw new CommandFailure(`no comparison ${only} reported in this log`);

@@ -26,7 +26,6 @@ import {
   countLogLines,
   eachEvent,
   eventsOf,
-  read,
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
@@ -649,7 +648,7 @@ export function comparisonOf(decided: CompareMove, turn: Turn) {
 }
 
 export function turnOf({ log, values, opening, seats, held, campaign }: TurnSource): Turn {
-  const events = read(log, CALL_KINDS);
+  const events = readCompact(log, CALL_KINDS);
   const admits = (values.admit ?? "")
     .split(",")
     .map((id) => id.trim())

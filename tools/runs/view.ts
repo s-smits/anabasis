@@ -10,7 +10,7 @@ import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/pro
 import { conditionsOf } from "#src/kernel/condition.ts";
 import { DEFAULT_LEVEL } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { eachEvent, eventsOf, readCompact, stripCompactEvent, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
 import { poweredFloor, SIZE } from "#src/kernel/size.ts";
@@ -266,16 +266,12 @@ export function firstComparisonDelay(events: readonly LogEvent[]) {
 }
 
 function replayed(path: string): string {
-  let total = 0;
-  const events: LogEvent[] = [];
-  eachEvent(path, (event) => {
-    total += 1;
-    if (!TRACE_KINDS.has(event.kind)) events.push(stripCompactEvent(event));
-  });
+  const all = readCompact(path, null);
+  const events = all.filter((event) => !TRACE_KINDS.has(event.kind));
   const sets = taskSets(events);
   const revised = eventsOf(events, "exam.revised").at(-1)?.event.data.kind;
   return [
-    `${String(total)} events`,
+    `${String(all.length)} events`,
     `${String(conditionsOf(events).size)} conditions`,
     `${String(sets.held.length)} held out, ${String(sets.released.length)} released`,
     `${String(writtenTasks(events).length)} written by a session`,

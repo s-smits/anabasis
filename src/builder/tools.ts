@@ -1,6 +1,14 @@
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
-import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  eventsOf,
+  type LogEvent,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import { limitsIn } from "../kernel/condition.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
@@ -224,7 +232,7 @@ async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot,
       return null;
     });
     if (finding?.ruling === "check-defect") {
-      if (taskStates(read(request.log, TRACE_KINDS)).get(task.version) === "released") {
+      if (taskStates(readCompact(request.log, TRACE_KINDS)).get(task.version) === "released") {
         append(request.log, "task.state", {
           version: task.version,
           state: "disputed",
@@ -454,7 +462,7 @@ function choosePracticeTasks(bench: Bench, requested: readonly string[]) {
       `${unknown} is not one of this session's practice tasks: ${[...offered.keys()].join(", ")}`,
     );
   const chosen = requested.flatMap((id) => offered.get(id) ?? []);
-  const asked = read(bench.request.log, CALL_KINDS);
+  const asked = readCompact(bench.request.log, CALL_KINDS);
   const states = taskStates(asked);
   const closed = chosen.find(
     ({ version }) => states.get(version) !== "released" || bench.faulty.has(version),
@@ -522,7 +530,9 @@ async function formatPracticeResults(
     return [header, ...(record === "" ? [] : [record]), ...lines].join("\n");
   });
   const budgetEvents =
-    request.cap === undefined && request.campaign === undefined ? events : read(request.log, CALL_KINDS);
+    request.cap === undefined && request.campaign === undefined
+      ? events
+      : readCompact(request.log, CALL_KINDS);
   const after = practiceLeft(bench, budgetEvents);
   const shared = request.campaign !== undefined && budgetLeft(budgetEvents) !== null;
   const leftLine =
@@ -574,7 +584,7 @@ export function practiceTool(bench: Bench): AgentTool {
             request.campaign !== undefined
               ? solvesInFlight(request.log) === 0 && !affords(request.log, 1)
               : request.cap !== undefined &&
-                billedParts(read(request.log, CALL_KINDS), request.id).session +
+                billedParts(readCompact(request.log, CALL_KINDS), request.id).session +
                   request.cap.reserve * (active + 1) >
                   request.cap.dollars;
           const solved = await pooled(chosen, request.limits.concurrency, async (task) => {
@@ -741,7 +751,7 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
     const why = errorMessage(now);
     if (!rememberShown(bench.shown, "broken", why)) return null;
     const { log, id, states } = bench.request;
-    const fallback = await practisedSnapshot(states, lastPractice(read(log, TRACE_KINDS), id).digest);
+    const fallback = await practisedSnapshot(states, lastPractice(readCompact(log, TRACE_KINDS), id).digest);
     const { unpractised, practised } = bench.modePrompts.broken;
     return `${why}. Left so, ${fallback === null ? unpractised : practised}. Mend it and call finish again, or call finish again to end the session as it is.`;
   }

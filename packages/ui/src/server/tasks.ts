@@ -1,6 +1,7 @@
 import { fixedIn, reported } from "../../../../src/campaign/comparison.ts";
-import { readEventAt } from "../../../../src/kernel/log.ts";
+import { eventsOf, readEventAt } from "../../../../src/kernel/log.ts";
 import { passed } from "../../../../src/kernel/solves.ts";
+import { taskSets } from "../../../../src/kernel/task.ts";
 import { asRecord, isString } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import type {
@@ -13,44 +14,47 @@ import type {
   TaskLeftOut,
   TaskRow,
 } from "../models.ts";
-import { type Reading, Unanswerable } from "./context.ts";
-import { drawsIn, once, proposalsIn, ranIn, setsIn } from "./folds.ts";
-import { campaignAt } from "./logs.ts";
+import {
+  campaignAt,
+  examTier,
+  once,
+  poolIn,
+  proposalsIn,
+  ranIn,
+  type Reading,
+  Unanswerable,
+} from "./logs.ts";
+import { solveRow } from "./move.ts";
 import { barsIn, outcomeOf, ownSolves, pairsIn, shareOf } from "./moves.ts";
-import { examTier, solveRow } from "./trace.ts";
 
 const proposedIn = once(
   ({ events }) =>
     new Map(
-      events.flatMap(({ kind, data, at }) =>
-        kind === "task.proposed" && isString(data.version) ? [[data.version, at] as const] : [],
+      eventsOf(events, "task.proposed").flatMap(({ index, event: { at, data } }) =>
+        isString(data.version) ? [[data.version, { at, index }] as const] : [],
       ),
     ),
 );
 
 const rowsIn = once((log): TaskRow[] => {
-  const { states } = setsIn(log);
-  const proposed = proposedIn(log);
-  const draws = drawsIn(log);
+  const { states } = taskSets(log.events);
+  const [proposed, { frontier, awaitingReview }] = [proposedIn(log), poolIn(log)];
+  const [front, review] = [new Set(frontier), new Set(awaitingReview)];
   return proposalsIn(log).map(({ version, taskId }) => ({
     version,
     id: taskId,
     state: states.get(version) ?? "held",
-    draw: draws.get(version) ?? null,
-    proposedAt: proposed.get(version) ?? null,
+    draw: front.has(version)
+      ? { place: "frontier" }
+      : review.has(version)
+        ? { place: "awaitingReview" }
+        : null,
+    proposedAt: proposed.get(version)?.at ?? null,
   }));
 });
 
 const rowByVersionIn = once((log) => new Map(rowsIn(log).map((row) => [row.version, row])));
 const taskByVersionIn = once((log) => new Map(proposalsIn(log).map(({ version, task }) => [version, task])));
-const proposedIndexIn = once(
-  ({ events }) =>
-    new Map(
-      events.flatMap(({ kind, data }, index) =>
-        kind === "task.proposed" && isString(data.version) ? [[data.version, index] as const] : [],
-      ),
-    ),
-);
 const ranByTaskIn = once((log) => Map.groupBy(ranIn(log), ({ under }) => under.task));
 
 const LEFT_OUT = ["disputed", "short", "withdrawn"] as const satisfies readonly (keyof LeftOut)[];
@@ -122,7 +126,7 @@ export function taskAnswer(reading: Reading, query: Query<"task">): TaskDetail {
     });
   }
   const solves = (ranByTaskIn(log).get(query.id) ?? []).map((solve) => solveRow(log, solve, tier));
-  const fullIndex = shown && task !== null ? proposedIndexIn(log).get(query.id) : undefined;
+  const fullIndex = shown && task !== null ? proposedIn(log).get(query.id)?.index : undefined;
   const fullTask = fullIndex === undefined ? null : asRecord(readEventAt(found.path, fullIndex)?.data.task);
   return {
     tier,

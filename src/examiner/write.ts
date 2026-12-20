@@ -7,7 +7,16 @@ import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { deliverableAnomalies } from "../kernel/extract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
-import { append, CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  type EventKind,
+  eventsOf,
+  type LogEvent,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import {
   canonicalFamily,
   pendingDecision,
@@ -542,7 +551,7 @@ function updateTaskset(desk: Desk): AgentTool {
             ),
           );
           signal.throwIfAborted();
-          if (extensions) requireBetweenDraws(read(log, OPENING_KINDS));
+          if (extensions) requireBetweenDraws(readCompact(log, TRACE_KINDS));
         } catch (error) {
           for (const entry of instances) {
             if (isString(entry)) continue;

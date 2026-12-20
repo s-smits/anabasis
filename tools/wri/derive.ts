@@ -3,7 +3,7 @@ import { printed } from "#skills/main/print.ts";
 import { readingLines } from "#skills/comparison-reading/scripts/reading.ts";
 import { starterLines } from "#skills/comparison-reading/scripts/starter-reads.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { type LogEvent, TRACE_KINDS } from "#src/kernel/log.ts";
+import { type LogEvent, read as readFullLog, TRACE_KINDS } from "#src/kernel/log.ts";
 import {
   existsSync,
   mkdirSync,
@@ -25,7 +25,7 @@ import { runCaptured } from "#src/meta/subprocess.ts";
 import { degradationLines } from "#tools/runs/alerts.ts";
 import { hostOf } from "#tools/runs/manage.ts";
 import { receipts, sources } from "#tools/runs/receipt.ts";
-import { atCommit, logEvents } from "#tools/runs/registry.ts";
+import { atCommit } from "#tools/runs/registry.ts";
 import { callRows, climbText, epochSpendLines, executionRows, transferRows } from "./climb.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "./components.ts";
 import { draftRows } from "./drafted.ts";
@@ -292,7 +292,8 @@ export function sourceOf(log: string, repo: string): Source {
     parsed: () =>
       (once ??= (() => {
         const { size } = Bun.file(log);
-        const events = logEvents(log);
+        if (!existsSync(log)) throw new Error(`no log at ${log}`);
+        const events = readFullLog(log);
         return { log, repo, events, quiet: events.filter(({ kind }) => !TRACE_KINDS.has(kind)), size };
       })()),
   };

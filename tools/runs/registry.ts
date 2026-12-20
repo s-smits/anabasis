@@ -1,5 +1,5 @@
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, readCompact } from "#src/kernel/log.ts";
 import { lastReports, startedComparisons } from "#src/kernel/reports.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import {
@@ -274,7 +274,7 @@ export function promptOpeningOf(
 
 export function logEvents(path: string): LogEvent[] {
   if (!existsSync(path)) throw new Error(`no log at ${path}`);
-  return read(path);
+  return readCompact(path, null);
 }
 
 export function readLog(path: string): { readonly events: LogEvent[]; readonly size: number } | null {

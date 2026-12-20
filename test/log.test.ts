@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import { asRecord } from "../src/meta/json-shape.ts";
 import {
   append,
   countLogLines,
@@ -8,7 +9,6 @@ import {
   readCompact,
   readEventAt,
   readFirstOfKind,
-  stripCompactEvent,
   TRACE_KINDS,
   truncatePartial,
 } from "../src/kernel/log.ts";
@@ -336,7 +336,11 @@ describe("the log", () => {
       `{"at":"2026-12-20T00:00:04.000Z","kind":"task.proposed","data":{"version":"v5","task":{"taskId":"t5","family":"hid-first","hidden":{"secret":1},"publicInput":{"blob":"${medium}"}}}}`,
     ];
     writeFileSync(path, `${rows.join("\n")}\n`);
-    const full = read(path).map(stripCompactEvent);
+    const full = read(path).map((ev) => {
+      const { task, ...rest } = ev.data;
+      const { publicInput: _p, hidden: _h, ...restTask } = asRecord(task) ?? {};
+      return { ...ev, data: { ...rest, task: restTask } };
+    });
     const compact = readCompact(path, TRACE_KINDS);
     expect(compact).toEqual(full);
     const first = compact[0];

@@ -9,8 +9,7 @@ import { AnswerIssues, harnessLabel } from "./drill.tsx";
 import { FileInspector } from "./file-inspector.tsx";
 import { bytes, time } from "./format.ts";
 import { useBuildFiles, useHarnessFiles } from "./harness-parts.tsx";
-import { useHeld } from "./held.ts";
-import { useLate } from "./late.ts";
+import { useHeld, useLate } from "../waited.ts";
 import { plural } from "../../../../src/meta/text.ts";
 
 interface DiffLine {

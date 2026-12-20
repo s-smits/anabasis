@@ -14,9 +14,7 @@ declare global {
 }
 
 export type JsonObject = Record<string, JsonValue>;
-
 export type OpenRecord = Record<string, unknown>;
-
 type Callable = (...args: never[]) => void;
 
 const UNIT_SCORE_EPS = 1e-9;
@@ -24,40 +22,37 @@ const UNIT_SCORE_EPS = 1e-9;
 export function isString(value: unknown): value is string {
   return typeof value === "string";
 }
-
 export function isNumber(value: unknown): value is number {
   return typeof value === "number";
+}
+export function isBoolean(value: unknown): value is boolean {
+  return typeof value === "boolean";
+}
+export function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null;
+}
+export const isRecord = (value: unknown): value is JsonObject => isObject(value) && !Array.isArray(value);
+export const asRecord = (value: unknown): JsonObject | null => (isRecord(value) ? value : null);
+export const asString = (value: unknown): string | null => (isString(value) ? value : null);
+export const asNumber = (value: unknown): number | null => (isNumber(value) ? value : null);
+export function isFunction(value: unknown): value is Callable {
+  return typeof value === "function";
 }
 
 export function unitScore(value: number): number | null {
   if (!Number.isFinite(value) || value < -UNIT_SCORE_EPS || value > 1 + UNIT_SCORE_EPS) return null;
-  if (value <= 0) return 0;
-  if (value >= 1) return 1;
-  return value;
+  return Math.min(1, Math.max(0, value));
 }
 
-export function isBoolean(value: unknown): value is boolean {
-  return typeof value === "boolean";
-}
-
-export function isObject(value: unknown): value is object {
-  return typeof value === "object" && value !== null;
-}
-
-export function isRecord(value: unknown): value is JsonObject {
-  return isObject(value) && !Array.isArray(value);
-}
-
-export function asRecord(value: unknown): JsonObject | null {
-  return isRecord(value) ? value : null;
-}
-
-export function asString(value: unknown): string | null {
-  return isString(value) ? value : null;
-}
-
-export function asNumber(value: unknown): number | null {
-  return isNumber(value) ? value : null;
+export function deepFreeze(root: unknown): void {
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    const node = Array.isArray(cur) ? cur : asRecord(cur);
+    if (node === null || Object.isFrozen(node)) continue;
+    Object.freeze(node);
+    for (const child of Object.values(node)) if (isObject(child)) stack.push(child);
+  }
 }
 
 export function recordOf<T>(
@@ -81,21 +76,13 @@ export function recordOf<T>(
   return count > 0 ? out : null;
 }
 
-export function isFunction(value: unknown): value is Callable {
-  return typeof value === "function";
-}
-
-function jsonKind(value: unknown): "null" | "array" | "object" | "boolean" | "number" | "string" | null {
+export function typeName(value: unknown): string {
+  if (value === undefined) return "undefined";
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
   if (isRecord(value)) return "object";
   if (isBoolean(value)) return "boolean";
   if (isNumber(value)) return "number";
   if (isString(value)) return "string";
-  return null;
-}
-
-export function typeName(value: unknown): string {
-  if (value === undefined) return "undefined";
-  return jsonKind(value) ?? (isFunction(value) ? "function" : "bigint or symbol");
+  return isFunction(value) ? "function" : "bigint or symbol";
 }

@@ -17,10 +17,8 @@ import { dirname, extname, join, relative } from "../../../../src/meta/path.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
 import { programsOf } from "../../../../src/harness/programs.ts";
 import type { FileContent, HarnessDiff, HarnessFile, HarnessFiles, Issue, Query } from "../models.ts";
-import type { Reading } from "./context.ts";
-import type { Log } from "./folds.ts";
-import { harnessesIn } from "./lineage.ts";
-import { campaignAt, type Found } from "./logs.ts";
+import { harnessesIn } from "./campaigns.ts";
+import { campaignAt, type Found, type Log, type Reading } from "./logs.ts";
 
 interface HarnessPart {
   readonly path: string;

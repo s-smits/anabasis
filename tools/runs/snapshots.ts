@@ -165,7 +165,7 @@ export async function catalogue(): Promise<void> {
 export const localCatalogue = (): { name: string; path: string; project: string | null }[] =>
   originals().map(entryOf);
 
-export function remoteRuns(lines: readonly string[] | null, host: Host): RemoteRun[] {
+function remoteRuns(lines: readonly string[] | null, host: Host): RemoteRun[] {
   if (lines === null) throw new Error(`${host.name}: no campaign catalogue; copies were not refreshed`);
   const said = answerOf(CATALOGUE, lines);
   if (said === null) throw new Error(`${host.name}: invalid campaign catalogue`);

@@ -1,7 +1,14 @@
 import { testsBySession } from "#src/campaign/climb.ts";
 import { isAblationPaused, PAUSE, pausePointReached, reachedPausesSince } from "#src/campaign/signal.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
-import { type EventKind, eventsOf, type LogEvent, logIndexAt, read as readEvents } from "#src/kernel/log.ts";
+import {
+  type EventKind,
+  eventsOf,
+  type LogEvent,
+  logIndexAt,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
 import { examinerSessions, type Solve, solvesIn } from "#src/kernel/solves.ts";
@@ -656,7 +663,7 @@ export async function runsStatus(args: readonly string[]): Promise<void> {
     .toSorted((a, b) => b.at - a.at)
     .slice(0, NEWEST)
     .map(({ run, at }) => {
-      const steps = readEvents(run.path, (k) => k !== PROMOTED).length;
+      const steps = eventsOf(readCompact(run.path, TRACE_KINDS), PROMOTED).length;
       return [
         run.name,
         `${String(Math.floor((now - at) / DAY_MS))}d`,

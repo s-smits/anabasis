@@ -199,6 +199,7 @@ function unsolvedJobs(
   fixed: ComparisonSpec,
   tasks: readonly string[],
   events: readonly LogEvent[],
+  proposed: readonly LogEvent[] = events,
 ): Job[][] {
   const { old, fresh, solves } = request;
   const { screen, tasks: all, id } = fixed;
@@ -214,7 +215,7 @@ function unsolvedJobs(
       ? [all.slice(0, screen), all.slice(screen)]
       : [all];
   return stages.flatMap((slice) =>
-    publicDraw(events, slice, id).flatMap((task, index) => {
+    publicDraw(proposed, slice, id).flatMap((task, index) => {
       if (!wanted.has(task)) return [];
       const prior = (counted.get(task) ?? []).map(({ under }) => under.harness);
       const mirror = Array.from({ length: solves }, (_, at) =>
@@ -504,7 +505,15 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   };
   const solveAll = async (tasks: readonly string[], drainTasks = tasks, includeAA = true) => {
     const stageFixed: ComparisonSpec = { ...fixed, tasks };
-    await drain(unsolvedJobs(request, fixed, drainTasks, read(log, TRACE_KINDS)));
+    await drain(
+      unsolvedJobs(
+        request,
+        fixed,
+        drainTasks,
+        readCompact(log, TRACE_KINDS),
+        read(log, (kind) => kind !== "task.proposed"),
+      ),
+    );
     if (thrown !== null) throw thrown;
     killed();
     quiet.tail();

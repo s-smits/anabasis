@@ -2,7 +2,7 @@ import { Section } from "../components/layout.tsx";
 import { detailsOf, useTask, useTasks } from "../live.ts";
 import type { PaneProps } from "../route.ts";
 import { enter, Pending, useDrill } from "./drill.tsx";
-import { useLate } from "./late.ts";
+import { useLate } from "../waited.ts";
 import { SolveView } from "./solve.tsx";
 import { TaskDetailView } from "./tasks-detail.tsx";
 import { TaskGridView } from "./tasks-grid.tsx";

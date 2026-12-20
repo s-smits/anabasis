@@ -29,7 +29,6 @@ import {
   countLogLines,
   eventsOf,
   type LogEvent,
-  read,
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
@@ -159,7 +158,7 @@ const statusOf = (c: CampaignContext, b: Bench, omit = false) =>
 
 async function refreshCampaign(c: CampaignContext, b: Bench): Promise<void> {
   const { campaign } = c;
-  const events = read(campaign.log, TRACE_KINDS);
+  const events = readCompact(campaign.log, TRACE_KINDS);
   const tasks = releasedPractice(events, packaged(campaign));
   layPractice({ home: b.home, sharedDir: b.sharedDir, tasks }, b.tasks);
   b.tasks = tasks;
@@ -218,7 +217,7 @@ async function practiceWaitNotice(before: readonly LogEvent[], after: readonly L
 }
 
 function unreleasedHintLeak(c: CampaignContext, message: string): string | null {
-  const { held, released, packageOf, releasedFamilies } = releaseView(c, read(c.log, TRACE_KINDS));
+  const { held, released, packageOf, releasedFamilies } = releaseView(c, readCompact(c.log, TRACE_KINDS));
   const relSet = new Set(released);
   const unreleased = held.flatMap((v) => (relSet.has(v) ? [] : [{ version: v, ...packageOf(v) }]));
   const hit = scanTaskLeaks(
@@ -540,7 +539,7 @@ async function settleCompare(
   note: string,
   signal: AbortSignal | undefined,
 ) {
-  const ev = read(c.log, COMPARE_SKIP);
+  const ev = readCompact(c.log, COMPARE_SKIP);
   const step = campaignOf(ev).steps.findLast((e) => e.id === id);
   const tallied = isTalliedComparison(step);
   const starterRead = starterReads(ev).find((e) => e.session === id);

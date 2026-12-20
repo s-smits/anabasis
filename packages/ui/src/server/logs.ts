@@ -1,6 +1,12 @@
-import { CALL_KINDS, LOG_FILE, readCompact } from "../../../../src/kernel/log.ts";
+import { toLabel } from "../../../../src/campaign/comparison.ts";
+import { campaignOf, type CampaignStep } from "../../../../src/campaign/summary.ts";
+import { proposalsOf } from "../../../../src/kernel/history.ts";
+import { CALL_KINDS, LOG_FILE, type LogEvent, readCompact } from "../../../../src/kernel/log.ts";
+import { lastReports, poolOf } from "../../../../src/kernel/reports.ts";
+import { practiceRan, ranUnder, rejected, solvesIn } from "../../../../src/kernel/solves.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
 import { closeSync, existsSync, openSync, readSync, statSync } from "../../../../src/meta/filesystem.ts";
+import { isString } from "../../../../src/meta/json-shape.ts";
 import { basename, join } from "../../../../src/meta/path.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
 import {
@@ -12,9 +18,90 @@ import {
   type Run,
   writers,
 } from "../../../../tools/runs/registry.ts";
-import type { Issue } from "../models.ts";
-import { type Reading, Unanswerable } from "./context.ts";
-import type { Log } from "./folds.ts";
+import type { AnswerOf, Endpoint, Issue, Query, Rulings, Tier, Withheld } from "../models.ts";
+
+export interface Log {
+  readonly events: readonly LogEvent[];
+}
+
+export function once<T>(make: (log: Log) => T): (log: Log) => T {
+  const kept = new WeakMap<Log, { readonly value: T }>();
+  return (log) => {
+    const found = kept.get(log);
+    if (found !== undefined) return found.value;
+    const value = make(log);
+    kept.set(log, { value });
+    return value;
+  };
+}
+
+export const campaignIn = once(({ events }) => campaignOf(events));
+export const reportsIn = once(({ events }) => lastReports(events));
+export const ranIn = once(({ events }) => ranUnder(events));
+export const practiceIn = once(({ events }) => new Set(practiceRan(events).map(({ id }) => id)));
+export const proposalsIn = once(({ events }) => proposalsOf(events));
+export const poolIn = once(({ events }) => poolOf(events));
+const reportedIdsIn = once((log) => new Set(reportsIn(log).map(({ session }) => session)));
+const unsettledIn = once((log) => {
+  const waiting = new Set<string>();
+  for (const { session, data } of reportsIn(log)) {
+    if ((data.settled ?? null) !== null) continue;
+    for (const solve of toLabel(log.events, session).aside) waiting.add(solve);
+  }
+  return waiting;
+});
+const unreportedIn = once((log) => {
+  const reports = reportedIdsIn(log);
+  return new Set(
+    solvesIn(log.events).flatMap(({ id, start }) =>
+      isString(start.comparison) && !reports.has(start.comparison) ? [id] : [],
+    ),
+  );
+});
+const withheldComparisonsIn = once((log) => {
+  const [held, unreported, unsettled] = [new Set<string>(), unreportedIn(log), unsettledIn(log)];
+  for (const { id: solve, start, ending } of ranIn(log)) {
+    const id = start.comparison;
+    if (
+      isString(id) &&
+      !held.has(id) &&
+      rejected(ending) &&
+      (unreported.has(solve) || unsettled.has(solve))
+    ) {
+      held.add(id);
+    }
+  }
+  return held;
+});
+export const rulingWithheld = (log: Log, solve: string): Withheld =>
+  unreportedIn(log).has(solve) ? "report" : unsettledIn(log).has(solve) ? "label" : null;
+export const unsettledCount = (log: Log): number => unsettledIn(log).size;
+export function rulingsOf(log: Log, step: Extract<CampaignStep, { readonly step: "comparison" }>): Rulings {
+  const { rulings: kinds } = step;
+  return !reportedIdsIn(log).has(step.id) || withheldComparisonsIn(log).has(step.id)
+    ? { withheld: true, ruled: kinds["solver-fail"] + kinds["check-defect"] + kinds.unclear }
+    : { withheld: false, kinds };
+}
+
+export const examTier = (tier: Tier): boolean => tier === "exam";
+export type Trees = "worktrees" | "directory";
+
+export interface Reading {
+  readonly repo: string;
+  readonly trees: Trees;
+  readonly tier: Tier;
+  readonly now?: (() => number) | undefined;
+}
+
+export type Handler<Name extends Endpoint> = (reading: Reading, query: Query<Name>) => AnswerOf<Name>;
+
+export class Unanswerable extends Error {
+  readonly status: 400 | 404;
+  constructor(status: 400 | 404, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export interface Found extends Run {
   readonly key: string;

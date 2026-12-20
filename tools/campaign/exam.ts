@@ -28,7 +28,7 @@ import {
 } from "#src/kernel/acceptance.ts";
 import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
 import { type Contract, contractHash, objectiveLine, publicObjective } from "#src/kernel/contract.ts";
-import { append, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import {
   applicableTruthChecks,
@@ -544,7 +544,7 @@ export function taskCheckers(exam: Exam) {
     signal: AbortSignal,
     audit: { readonly reader: AuditorConfig; readonly repoRoot: string },
   ) {
-    const { opening, admitted } = authority(read(log, TRACE_KINDS));
+    const { opening, admitted } = authority(readCompact(log, TRACE_KINDS));
     if (isString(source)) return resolve(source).checker.checks;
     const seen = extensionOf(exam, source, opening.judged ? "judged" : "code-only");
     const digest = seen.checker.checks;
@@ -556,7 +556,7 @@ export function taskCheckers(exam: Exam) {
     const session = `checker-${hashJsonValue(source)}`;
     const instrument = checkerDigest(seen.checker);
     const draftDigest = draftContentDigest(instrument, target.tasks, target.controls);
-    if (auditRecordFault(read(log, TRACE_KINDS), { session, instrument, draftDigest }) !== null) {
+    if (auditRecordFault(readCompact(log, TRACE_KINDS), { session, instrument, draftDigest }) !== null) {
       const review = await reviewDraft(
         { ...audit.reader, kill: signal },
         {
@@ -577,7 +577,7 @@ export function taskCheckers(exam: Exam) {
         throw new Error([review.summary, ...review.findings.map((x) => formatDraftFinding(x))].join("\n"));
     }
     signal.throwIfAborted();
-    const latest = read(log, TRACE_KINDS);
+    const latest = readCompact(log, TRACE_KINDS);
     requireApproval(base, seen, session, latest);
     const recorded = latest.some((e) => e.kind === "checker.admitted" && e.data.digest === digest);
     if (!known.has(digest) && !recorded) {

@@ -4,7 +4,7 @@ import type { TSchema } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { DELIVERABLES } from "../kernel/answer-files.ts";
 import type { Engine, Task } from "../kernel/verify.ts";
-import { read } from "../kernel/log.ts";
+import { eventsOf, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import {
   chmodSync,
@@ -120,7 +120,8 @@ export async function inExaminerSandbox<T>(
         linkReadonly();
       };
       const result = await run({ shell, pinned, began, keep: kept });
-      const ended = read(log, (kind) => kind !== "exam.finished" && kind !== "draft.finished").at(-1)?.data;
+      const ended = eventsOf(readCompact(log, TRACE_KINDS), ["exam.finished", "draft.finished"]).at(-1)?.event
+        .data;
       if (!(ended?.ended === "crashed" && Number(ended.running) > 0)) {
         kept(isString(ended?.session) ? ended.session : id);
       }

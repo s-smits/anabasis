@@ -283,33 +283,22 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
           requiredToolIds: [toolId],
           evidence: { kind: "external", requiredToolIds: [toolId] },
         });
-      writeExec(join(killTools, "bin", "die-tool"), "#!/bin/sh\nkill -9 $$\n");
-      writeBrief(killDir, [extCheck("check-kill", "die-tool")]);
-      writeFileSync(
-        join(killDir, "evaluator.py"),
-        'CHECKS = {"check-kill": lambda req, rt: rt.tools.run({"toolId": "die-tool"})["exitCode"] == 0}\n',
-      );
-      expect(
-        (
-          await openVerifier({ checks: killDir, tools: killTools })(
-            { taskId: "tk", family: "f1", publicInput: {}, hidden: {} },
-            { files: [] },
-          )
-        ).kind,
-      ).toBe("non-result");
-
-      writeExec(join(killTools, "bin", "wrap-sleep"), "#!/bin/sh\nsleep 5 &\nwait\n");
-      writeBrief(killDir, [extCheck("check-kill", "wrap-sleep")]);
-      writeFileSync(
-        join(killDir, "evaluator.py"),
-        'CHECKS = {"check-kill": lambda req, rt: rt.tools.run({"toolId": "wrap-sleep", "timeoutMs": 80})["exitCode"] == 0}\n',
-      );
-      const wrapVerdict = await openVerifier({ checks: killDir, tools: killTools, checkMs: 3000 })(
-        { taskId: "tw", family: "f1", publicInput: {}, hidden: {} },
-        { files: [] },
-      );
-      expect(wrapVerdict.kind).toBe("non-result");
-      if (wrapVerdict.kind === "non-result") expect(wrapVerdict.reason).toContain("timed out");
+      const task = { taskId: "tk", family: "f1", publicInput: {}, hidden: {} };
+      for (const [toolId, script, checkMs] of [
+        ["die-tool", "kill -9 $$", undefined],
+        ["wrap-sleep", "sleep 5 &\nwait", 3000],
+      ] as const) {
+        writeExec(join(killTools, "bin", toolId), `#!/bin/sh\n${script}\n`);
+        writeBrief(killDir, [extCheck("check-kill", toolId)]);
+        const call = JSON.stringify({ toolId, timeoutMs: checkMs === undefined ? undefined : 80 });
+        writeFileSync(
+          join(killDir, "evaluator.py"),
+          `CHECKS = {"check-kill": lambda req, rt: rt.tools.run(${call})["exitCode"] == 0}\n`,
+        );
+        const got = await openVerifier({ checks: killDir, tools: killTools, checkMs })(task, { files: [] });
+        expect(got.kind).toBe("non-result");
+        if (checkMs !== undefined && got.kind === "non-result") expect(got.reason).toContain("timed out");
+      }
 
       const isoDir = join(root, "py-iso");
       const checkNames = Array.from({ length: 8 }, (_, idx) => `c${String(idx)}`);
@@ -374,21 +363,20 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       expect(forged.kind).toBe("fail");
       if (forged.kind === "fail") expect(forged.blocking).toEqual(["b"]);
 
-      writeFileSync(
-        join(forgeDir, "evaluator.py"),
-        [
-          "import re",
-          "CHECKS = {'a': lambda req: bool(re.match(r'(a+)+$', 'a' * 30 + 'b')), 'b': lambda req: True}",
-          "",
-        ].join("\n"),
-      );
-      const gilTimeout = await openVerifier({ checks: forgeDir, tools: killTools, checkMs: 400 })(
-        { taskId: "tg", family: "f1", publicInput: {}, hidden: {} },
-        { v: 1 },
-      );
-      expect(gilTimeout.kind).toBe("faulty");
-      if (gilTimeout.kind === "faulty") {
-        expect(gilTimeout.reason).toContain("timed out after 400 ms");
+      for (const [id, checkMs, stall] of [
+        ["c0", 400, "re.match(r'(a+)+$', 'a' * 30 + 'b')"],
+        ["c7", 250, "time.sleep(5)"],
+      ] as const) {
+        writeFileSync(
+          join(isoDir, "evaluator.py"),
+          `import re, time\ndef check(cid, req):\n    if cid == '${id}': ${stall}\n    return True\n`,
+        );
+        const timed = await openVerifier({ checks: isoDir, tools: killTools, checkMs })(task, { files: [] });
+        expect(timed).toMatchObject({
+          kind: "faulty",
+          check: id,
+          reason: `the check timed out after ${String(checkMs)} ms`,
+        });
       }
 
       for (const [code, needle, checkMs] of [
@@ -396,11 +384,6 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         ['import os\nCHECKS = {"check-kill": lambda req, rt: os._exit(2)}\n', "exited 2 without a result"],
         ['CHECKS = {"check-kill": lambda req, rt: 1 / 0}\n', "ZeroDivisionError"],
         ["CHECKS = {}\n", "has no check check-kill"],
-        [
-          'import time\nCHECKS = {"check-kill": lambda req, rt: (time.sleep(5), True)[1]}\n',
-          "timed out",
-          250,
-        ],
         [
           'import os, time\ndef _hang(req, rt):\n    for fd in range(3, 64):\n        try: os.close(fd)\n        except OSError: pass\n    time.sleep(5)\n    return True\nCHECKS = {"check-kill": _hang}\n',
           "without a result",
@@ -414,11 +397,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       ] as const) {
         writeFileSync(join(killDir, "evaluator.py"), code);
         const t0 = Date.now();
-        const got = await openVerifier({
-          checks: killDir,
-          tools: killTools,
-          ...(checkMs === undefined ? {} : { checkMs }),
-        })({ taskId: "tk", family: "f1", publicInput: {}, hidden: {} }, { files: [] });
+        const got = await openVerifier({ checks: killDir, tools: killTools, checkMs })(task, { files: [] });
         expect(got.kind).toBe("faulty");
         if (got.kind === "faulty") expect(got.reason).toContain(needle);
         if (checkMs !== undefined) expect(Date.now() - t0).toBeLessThan(3000);

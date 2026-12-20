@@ -24,15 +24,19 @@ export function nativeStacks(gh: (args: readonly string[]) => string): NativeSta
 }
 
 export function nativePrefix(line: readonly Pull[], stacks: readonly NativeStack[]) {
-  const numbers = new Set(line.map((pull) => pull.number));
-  const found = stacks.filter((stack) =>
-    stack.pull_requests.some((pull) => pull.state === "open" && numbers.has(pull.number)),
-  );
-  const first = found[0];
-  const members = first?.pull_requests.filter((pull) => pull.state === "open") ?? [];
-  if (found.length > 1 || members.some((member, index) => member.number !== line[index]?.number)) {
+  const order = new Map(line.map((pull, index) => [pull.number, index]));
+  const groups = stacks
+    .flatMap((stack) => {
+      const members = stack.pull_requests.filter((pull) => pull.state === "open");
+      const start = members.map((pull) => order.get(pull.number)).find((index) => index !== undefined);
+      return start === undefined ? [] : [{ number: String(stack.number), members, start }];
+    })
+    .toSorted((a, b) => a.start - b.start);
+  const numbers = groups.map((group) => group.number);
+  const members = groups.flatMap((group) => group.members);
+  if (members.some((member, index) => member.number !== line[index]?.number)) {
     throw new CommandFailure(
-      `GitHub stacks ${found.map((stack) => String(stack.number)).join(", ")} do not form one prefix of the requested chain. Inspect their order before relinking.`,
+      `GitHub stacks ${numbers.join(", ")} do not form one prefix of the requested chain. Inspect their order before relinking.`,
     );
   }
   if (
@@ -46,10 +50,9 @@ export function nativePrefix(line: readonly Pull[], stacks: readonly NativeStack
   }
   const missing = line.slice(members.length).map((pull) => String(pull.number));
   const link =
-    missing.length === 0 || line.length < 2
-      ? []
-      : ["stack", "link", ...(first === undefined ? [] : [String(first.number)]), ...missing];
-  return { members, link, number: first?.number };
+    missing.length === 0 || line.length < 2 ? [] : ["stack", "link", ...numbers.slice(-1), ...missing];
+  const boundaries = groups.map(({ number, start }) => [number, start]);
+  return { members, link, numbers, boundaries };
 }
 
 export function checkLine(line: readonly Pull[], open: readonly Pull[]) {
@@ -75,10 +78,10 @@ export function stackNotes(
   const top = line.at(-1);
   if (top === undefined) return [];
   const notes: string[] = [];
-  const { members, number, link } = nativePrefix(line, stacks);
+  const { members, numbers, link } = nativePrefix(line, stacks);
   if (line.length > 1)
     notes.push(
-      `native stack ${number === undefined ? "unlinked" : String(number)}: ${String(members.length)}/${String(line.length)} through #${String(top.number)}`,
+      `native stack${numbers.length > 1 ? "s" : ""} ${numbers.join(", ") || "unlinked"}: ${String(members.length)}/${String(line.length)} through #${String(top.number)}`,
     );
   let replay = false;
   for (const [index, pull] of line.entries()) {

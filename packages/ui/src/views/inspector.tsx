@@ -8,13 +8,12 @@ import {
 } from "../../../../src/meta/bundle-layout.ts";
 import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
 import { hasText, plural } from "../../../../src/meta/text.ts";
-import { Badge, Button, Callout, RecordView } from "../components/primitives.tsx";
+import { AnswerIssues, Badge, Button, Callout, harnessLabel, RecordView } from "../components/primitives.tsx";
 import { ExamSide } from "../components/table.tsx";
 import { type Of, useEvent, useHarness, useHarnessDiff, useHarnessFile, useHeld, useLate } from "../live.ts";
 import type { CampaignReading, FileContent, HarnessDiff, HarnessFile, Tier } from "../models.ts";
 import type { Navigation } from "../route.ts";
-import { AnswerIssues, harnessLabel } from "./drill.tsx";
-import { bytes, time } from "./format.ts";
+import { bytes, time } from "./campaign-data.ts";
 
 const PARTS: readonly (readonly [string, (path: string) => boolean])[] = [
   ["Guide", (path) => path === `${AGENT_DIR}${GUIDE_FILE}`],

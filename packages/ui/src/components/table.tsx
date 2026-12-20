@@ -10,7 +10,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { Fragment, type ReactNode, useMemo } from "react";
 import type { Withheld } from "../models.ts";
 import { useKept } from "../route.ts";
-import { matchesTerms } from "../views/format.ts";
+import { matchesTerms } from "../views/campaign-data.ts";
 import { Choose, Filters, Search } from "./picker.tsx";
 import { Button, NoSignal } from "./primitives.tsx";
 

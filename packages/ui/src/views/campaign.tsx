@@ -9,6 +9,7 @@ import {
   SpendChart,
 } from "../components/charts/diagnostics.tsx";
 import {
+  AnswerIssues,
   Badge,
   Button,
   Card,
@@ -23,19 +24,22 @@ import { detailsOf, type Of } from "../live.ts";
 import type { CampaignReading, HarnessCard, Tone } from "../models.ts";
 import { type Navigation, type PaneProps, useKept } from "../route.ts";
 import {
+  bytes,
   carriedText,
   digestText,
   efficiencyRows,
   headroomRows,
+  matchesTerms,
+  money,
   outcomeLabel,
+  percent,
   pText,
   signalRows,
   STARTER_NAME,
   tallyText,
+  time,
 } from "./campaign-data.ts";
 import { Search } from "../components/picker.tsx";
-import { AnswerIssues } from "./drill.tsx";
-import { bytes, matchesTerms, money, percent, time } from "./format.ts";
 import { PART_NAMES, partOf, useHarnessFiles } from "./inspector.tsx";
 
 const KEYS = { ArrowLeft: -1, ArrowRight: 1 } as const;

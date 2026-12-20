@@ -20,6 +20,7 @@ import {
   digestText,
   efficiencyRows,
   headroomRows,
+  money,
   promotionSpendMarks,
   pText,
   signalRows,
@@ -27,9 +28,9 @@ import {
   spendRoles,
   symmetricTicks,
   tallyText,
+  time,
 } from "../../views/campaign-data.ts";
 import type { EfficiencyRow, HeadroomRow, SignalRow } from "../../views/campaign-data.ts";
-import { money, time } from "../../views/format.ts";
 
 export { ChartTooltip };
 

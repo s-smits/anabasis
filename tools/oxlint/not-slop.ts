@@ -1,5 +1,5 @@
-import { parseJsonAs } from "../../src/meta/json-runtime.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
+import { parseJsonAs } from "#src/meta/json-runtime.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
 import { type LintSite, oxlintDiagnostics, sitesCachePath, withSites } from "../runtime/lint.ts";
 import {
   type Answer,

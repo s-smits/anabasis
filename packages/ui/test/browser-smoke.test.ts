@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect as bunExpect, describe, test } from "bun:test";
 import type { Page } from "@playwright/test";
-import { rmSync } from "../../../src/meta/filesystem.ts";
-import { dirname, join } from "../../../src/meta/path.ts";
-import { capturedExecPath, capturedSpawn } from "../../../src/meta/process.ts";
-import { decodeOutput, killProcessGroupId, runSync } from "../../../src/meta/subprocess.ts";
+import { rmSync } from "#src/meta/filesystem.ts";
+import { dirname, join } from "#src/meta/path.ts";
+import { capturedExecPath, capturedSpawn } from "#src/meta/process.ts";
+import { decodeOutput, killProcessGroupId, runSync } from "#src/meta/subprocess.ts";
 import { PANES } from "../src/route.ts";
 import {
   accessibilityViolations,

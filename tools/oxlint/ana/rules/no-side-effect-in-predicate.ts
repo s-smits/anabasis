@@ -1,7 +1,7 @@
 // no fix
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import { type VisitorKeys, walkVisitorChildren } from "../../anti-slop/shared.ts";
-import type { RuleExample } from "../../rule-examples.ts";
+import { type VisitorKeys, walkVisitorChildren } from "#tools/oxlint/anti-slop/shared.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { identifierName, inlineFunctionArgument, isCallable, isNamedMember } from "../shared.ts";
 
 const PREDICATE_METHODS = new Set([

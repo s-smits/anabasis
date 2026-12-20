@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Ending as SolveEnding } from "../../../../src/kernel/solve.ts";
+import type { Ending as SolveEnding } from "#src/kernel/solve.ts";
 import {
   asRecord,
   isBoolean,
@@ -17,8 +17,8 @@ import {
   isString,
   type JsonObject,
   type JsonValue,
-} from "../../../../src/meta/json-shape.ts";
-import { hasText } from "../../../../src/meta/text.ts";
+} from "#src/meta/json-shape.ts";
+import { hasText } from "#src/meta/text.ts";
 import type { Live } from "../live.ts";
 import {
   type Answer,

@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "../../src/meta/filesystem.ts";
-import { join } from "../../src/meta/path.ts";
-import { capturedExecPath } from "../../src/meta/process.ts";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { join } from "#src/meta/path.ts";
+import { capturedExecPath } from "#src/meta/process.ts";
 
 const SCRIPT = String.raw`#!/bin/sh
 case "$1" in

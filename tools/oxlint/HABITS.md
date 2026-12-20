@@ -5,7 +5,7 @@ Expands `AGENTS.md` §12. Read before editing code; write idiomatic code from th
 ## 12.1 Compiler and formatter
 
 - TypeScript: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noUnusedLocals`, `noUnusedParameters`, ES2025 + `NodeNext`.
-- Include `.ts` on relative and subpath imports. Inside `src` and `vendor`, use relative imports; elsewhere, imports climbing ≥3 levels use `#src/...`, `#tools/...`, `#skills/...` (`package.json`), while 1–2 levels stay relative.
+- Include `.ts` on relative and subpath imports. Inside `src` and `vendor`, use relative imports; elsewhere (including `packages/ui` via its `tsconfig.json` `paths`), imports climbing ≥2 levels use `#src/...`, `#tools/...`, `#skills/...` (`package.json`), while 1 level stays relative.
 - Biome formats with 2 spaces, 110-char width, double quotes. Run `bun fmt` (or `bun fmt <paths>`); never format manually or run Bun's built-in formatter.
 - `bun run typecheck` (`bun check`) covers `src`, `tools`, `vendor`, `test`, `studies`, `.claude` (including skill scripts tested by `test/skill-scripts.test.ts` and `test/meta-cli.test.ts`).
 

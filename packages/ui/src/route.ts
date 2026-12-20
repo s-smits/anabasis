@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { type CampaignReading, TOKEN_PARAMETER } from "./models.ts";
-import { keysIf } from "../../../src/meta/json-shape.ts";
-import { hasText } from "../../../src/meta/text.ts";
+import { keysIf } from "#src/meta/json-shape.ts";
+import { hasText } from "#src/meta/text.ts";
 
 export type Pane = "campaign" | "moves" | "tasks" | "log";
 

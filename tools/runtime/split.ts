@@ -1,7 +1,7 @@
-import { repoRoot } from "../../src/meta/git.ts";
-import { parseJsonAs } from "../../src/meta/json-runtime.ts";
-import { errorMessage, runtimeProcess } from "../../src/meta/process.ts";
-import { runSync, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
+import { repoRoot } from "#src/meta/git.ts";
+import { parseJsonAs } from "#src/meta/json-runtime.ts";
+import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import { runSync, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { argsOr, git, gitSays, lines, short } from "./gate.ts";
 import {
   api,

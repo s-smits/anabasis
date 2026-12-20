@@ -1,8 +1,8 @@
-import { boundText } from "../../src/meta/text.ts";
-import { addedLines, gitMaybe } from "../../src/meta/git.ts";
-import { resolve } from "../../src/meta/path.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
-import { runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
+import { boundText } from "#src/meta/text.ts";
+import { addedLines, gitMaybe } from "#src/meta/git.ts";
+import { resolve } from "#src/meta/path.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { renderedExamples } from "./rule-examples.ts";
 import {
   TREE_FINDING_ARGUMENTS,

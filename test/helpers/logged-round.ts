@@ -1,7 +1,7 @@
-import { type Condition, settingId } from "../../src/kernel/solves.ts";
-import type { EventKind, LogEvent } from "../../src/kernel/log.ts";
-import type { JsonObject } from "../../src/meta/json-shape.ts";
-import { hashJsonValue, requireJsonValue } from "../../src/meta/digest.ts";
+import { type Condition, settingId } from "#src/kernel/solves.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
+import { hashJsonValue, requireJsonValue } from "#src/meta/digest.ts";
 
 type Limits = Condition["limits"];
 const LIMITS: Limits = {

@@ -31,8 +31,8 @@ import {
   snapshotTree,
   spread,
   sshCommand,
-} from "../../runs/host-config.ts";
-import { minuteLoads } from "../../runs/load.ts";
+} from "#tools/runs/host-config.ts";
+import { minuteLoads } from "#tools/runs/load.ts";
 
 const TASKS = ["test", "typecheck", "lint", "secrets", "gate"];
 const LOCAL_IN_ALL = new Set(["secrets", "typecheck", "lint"]);

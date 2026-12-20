@@ -5,13 +5,13 @@ import {
   fauxToolCall,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import type { Draft } from "../../src/examiner/draft.ts";
-import { append, LOG_FILE } from "../../src/kernel/log.ts";
-import { mkdirSync } from "../../src/meta/filesystem.ts";
-import { capturedJsonStringify, parseJsonAs } from "../../src/meta/json-runtime.ts";
-import type { JsonObject } from "../../src/meta/json-shape.ts";
-import { join } from "../../src/meta/path.ts";
-import { exampleId } from "../../tools/campaign/exam.ts";
+import type { Draft } from "#src/examiner/draft.ts";
+import { append, LOG_FILE } from "#src/kernel/log.ts";
+import { mkdirSync } from "#src/meta/filesystem.ts";
+import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
+import { join } from "#src/meta/path.ts";
+import { exampleId } from "#tools/campaign/exam.ts";
 
 export const FORMAT = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] };
 const TOOL_USE = { stopReason: "toolUse" } as const;

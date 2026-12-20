@@ -6,20 +6,15 @@ import {
   type Solve,
   solvesIn,
   verdictsOf,
-} from "../../../../src/kernel/solves.ts";
-import { type Ruling, settledLabels } from "../../../../src/audit/agreement.ts";
-import { fixedIn, predicted, type Report, reported } from "../../../../src/campaign/comparison.ts";
-import { decidedBy, type DecidingFactor, testedSet } from "../../../../src/kernel/compare.ts";
-import { eachEvent, eventsOf, readEventAt } from "../../../../src/kernel/log.ts";
-import type { Ending } from "../../../../src/kernel/solve.ts";
-import { taskSets } from "../../../../src/kernel/task.ts";
-import {
-  sessionIdField,
-  traced as tracedEvent,
-  traceKind,
-  type TraceRole,
-} from "../../../../src/kernel/trace.ts";
-import { blockingOf } from "../../../../src/kernel/verify.ts";
+} from "#src/kernel/solves.ts";
+import { type Ruling, settledLabels } from "#src/audit/agreement.ts";
+import { fixedIn, predicted, type Report, reported } from "#src/campaign/comparison.ts";
+import { decidedBy, type DecidingFactor, testedSet } from "#src/kernel/compare.ts";
+import { eachEvent, eventsOf, readEventAt } from "#src/kernel/log.ts";
+import type { Ending } from "#src/kernel/solve.ts";
+import { taskSets } from "#src/kernel/task.ts";
+import { sessionIdField, traced as tracedEvent, traceKind, type TraceRole } from "#src/kernel/trace.ts";
+import { blockingOf } from "#src/kernel/verify.ts";
 import {
   asArray,
   asNumber,
@@ -29,8 +24,8 @@ import {
   type JsonObject,
   keyIfDefined,
   textOf,
-} from "../../../../src/meta/json-shape.ts";
-import { countBy } from "../../../../src/meta/text.ts";
+} from "#src/meta/json-shape.ts";
+import { countBy } from "#src/meta/text.ts";
 import {
   isRejection,
   type Issue,

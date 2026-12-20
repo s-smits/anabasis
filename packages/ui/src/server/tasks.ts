@@ -1,6 +1,7 @@
 import { fixedIn, reported } from "../../../../src/campaign/comparison.ts";
+import { readEventAt } from "../../../../src/kernel/log.ts";
 import { passed } from "../../../../src/kernel/solves.ts";
-import { isString } from "../../../../src/meta/json-shape.ts";
+import { asRecord, isString } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import type {
   Issue,
@@ -42,6 +43,14 @@ const rowsIn = once((log): TaskRow[] => {
 
 const rowByVersionIn = once((log) => new Map(rowsIn(log).map((row) => [row.version, row])));
 const taskByVersionIn = once((log) => new Map(proposalsIn(log).map(({ version, task }) => [version, task])));
+const proposedIndexIn = once(
+  ({ events }) =>
+    new Map(
+      events.flatMap(({ kind, data }, index) =>
+        kind === "task.proposed" && isString(data.version) ? [[data.version, index] as const] : [],
+      ),
+    ),
+);
 const ranByTaskIn = once((log) => Map.groupBy(ranIn(log), ({ under }) => under.task));
 
 const LEFT_OUT = ["disputed", "short", "withdrawn"] as const satisfies readonly (keyof LeftOut)[];
@@ -113,13 +122,18 @@ export function taskAnswer(reading: Reading, query: Query<"task">): TaskDetail {
     });
   }
   const solves = (ranByTaskIn(log).get(query.id) ?? []).map((solve) => solveRow(log, solve, tier));
+  const fullIndex = shown && task !== null ? proposedIndexIn(log).get(query.id) : undefined;
+  const fullTask = fullIndex === undefined ? null : asRecord(readEventAt(found.path, fullIndex)?.data.task);
   return {
     tier,
     issues,
     row,
     solves,
-    ...keyIfDefined("input", shown && task !== null ? task.publicInput : undefined),
+    ...keyIfDefined(
+      "input",
+      shown && task !== null ? (fullTask?.publicInput ?? task.publicInput) : undefined,
+    ),
     ...keyIfDefined("family", exam ? (task?.family ?? null) : undefined),
-    ...keyIfDefined("hidden", exam && task !== null ? task.hidden : undefined),
+    ...keyIfDefined("hidden", exam && task !== null ? (fullTask?.hidden ?? task.hidden) : undefined),
   };
 }

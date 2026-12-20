@@ -6,7 +6,14 @@ import { draftOf } from "#src/examiner/draft.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
 import type { Tally } from "#src/kernel/compare.ts";
-import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import {
+  CALL_KINDS,
+  type EventKind,
+  eventsOf,
+  type LogEvent,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { activeClockOf, billedBetween, sessionMeter } from "#src/kernel/meter.ts";
 import { endingOf, firstComparisonSaturation, lastReports, pairsReported } from "#src/kernel/reports.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
@@ -30,6 +37,9 @@ import { summed } from "./stats.ts";
 import { overloadOf } from "./time.ts";
 
 const TURN_KINDS: readonly EventKind[] = [...TRACE_KINDS].filter((kind) => !CALL_KINDS.has(kind));
+const NON_BUILD_CALLS: ReadonlySet<EventKind> = new Set(
+  [...CALL_KINDS].filter((kind) => kind !== "build.call"),
+);
 const LIVE_MS = 2 * HOUR_MS;
 const OPENED = {
   build: "builder",
@@ -512,7 +522,7 @@ export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full")
     const key = `${found.path}\0${String(age)}`;
     const cached = cutCache.get(key);
     if (cached !== undefined) return cached;
-    const cut = runOf(found, read(found.path), tags, meterOf, { until, age }) ?? run;
+    const cut = runOf(found, readCompact(found.path, NON_BUILD_CALLS), tags, meterOf, { until, age }) ?? run;
     cutCache.set(key, cut);
     return cut;
   };
@@ -527,7 +537,7 @@ export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full")
     const found = parts.length === 3 ? { ...entry, path, archived: parts[0] ?? "here" } : { ...entry, path };
     if (has.length + holds.length > 0 && !ranWith(found.path, repo, { has, holds })) continue;
     try {
-      const run = runOf(found, read(found.path), tags, meterOf, { until });
+      const run = runOf(found, readCompact(found.path, NON_BUILD_CALLS), tags, meterOf, { until });
       if (run === null) continue;
       runs.push(run);
       logOf.set(run, found);

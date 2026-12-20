@@ -1,6 +1,11 @@
-import { eventsOf } from "../../../../src/kernel/log.ts";
+import { eachEvent, type EventKind, eventsOf } from "../../../../src/kernel/log.ts";
 import type { Ending } from "../../../../src/kernel/solve.ts";
-import { traceOf, type TraceRole } from "../../../../src/kernel/trace.ts";
+import {
+  sessionIdField,
+  traced as tracedEvent,
+  traceKind,
+  type TraceRole,
+} from "../../../../src/kernel/trace.ts";
 import { asNumber, asString, isString, type JsonObject } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { countBy } from "../../../../src/meta/tally.ts";
@@ -109,37 +114,50 @@ export function solveRow(log: Log, solve: Solve, tier: Tier): SolveRow {
   };
 }
 
-function traced(log: Log, role: TraceRole, id: string): { turns: Turn[]; calls: ToolCall[] } {
-  const { turns, calls } = traceOf(log.events, role, id);
-  return {
-    turns: turns.map(({ index, turn, text, stopReason, error, billed }, at) => ({
-      index,
-      turn: turn ?? at + 1,
-      text,
-      stopReason,
-      error,
-      billed,
-    })),
-    calls: calls.map(({ index, turn, tool, args, isError, unfinished, text, ms }, at) => ({
-      index,
-      seq: at + 1,
-      turn: turn ?? 0,
-      tool,
-      args,
-      isError,
-      unfinished,
-      result: text === "" ? null : text.slice(0, RESULT_CHARS),
-      truncated: text.length > RESULT_CHARS,
-      ms,
-    })),
-  };
+function traced(path: string, role: TraceRole, id: string): { turns: Turn[]; calls: ToolCall[] } {
+  const keep = new Set<EventKind>([traceKind(role, "turn"), traceKind(role, "call")]);
+  const field = sessionIdField(role);
+  const turns: Turn[] = [];
+  const calls: ToolCall[] = [];
+  eachEvent(
+    path,
+    (event, index) => {
+      if (event.data[field] !== id) return;
+      const found = tracedEvent(event, index);
+      if (found?.part === "turn") {
+        turns.push({
+          index: found.index,
+          turn: found.turn ?? turns.length + 1,
+          text: found.text,
+          stopReason: found.stopReason,
+          error: found.error,
+          billed: found.billed,
+        });
+      } else if (found?.part === "call") {
+        calls.push({
+          index: found.index,
+          seq: calls.length + 1,
+          turn: found.turn ?? 0,
+          tool: found.tool,
+          args: found.args,
+          isError: found.isError,
+          unfinished: found.unfinished,
+          result: found.text === "" ? null : found.text.slice(0, RESULT_CHARS),
+          truncated: found.text.length > RESULT_CHARS,
+          ms: found.ms,
+        });
+      }
+    },
+    (kind) => !keep.has(kind),
+  );
+  return { turns, calls };
 }
 
-export const solveTrace = (log: Log, solve: string): { turns: Turn[]; calls: ToolCall[] } =>
-  traced(log, "solve", solve);
+export const solveTrace = (path: string, solve: string): { turns: Turn[]; calls: ToolCall[] } =>
+  traced(path, "solve", solve);
 
 export const sessionTrace = (
-  log: Log,
+  path: string,
   session: string,
   seat: "build" | "exam",
-): { turns: Turn[]; calls: ToolCall[] } => traced(log, seat, session);
+): { turns: Turn[]; calls: ToolCall[] } => traced(path, seat, session);

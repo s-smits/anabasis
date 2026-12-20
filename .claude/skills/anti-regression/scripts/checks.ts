@@ -4,7 +4,7 @@ import { runFromEvents, totalActiveHours } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { isAblationPaused } from "#src/campaign/signal.ts";
-import { eventsOf, LOG_FILE, read } from "#src/kernel/log.ts";
+import { eventsOf, LOG_FILE, read, readFirstOfKind } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { existsSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { asRecord, asString, isBoolean, isString } from "#src/meta/json-shape.ts";
@@ -467,7 +467,8 @@ function validateBufferCanary(name: string, path: string, headSha: string) {
 
 function openingProjectOf(path: string): string | null {
   try {
-    return openingOf(read(path))?.project ?? null;
+    const opened = readFirstOfKind(path, "campaign.opened");
+    return opened === null ? null : (openingOf([opened])?.project ?? null);
   } catch {
     return null;
   }

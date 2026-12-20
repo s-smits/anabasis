@@ -2,7 +2,7 @@ import { campaignLabel } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/print.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { LOG_FILE, read } from "#src/kernel/log.ts";
+import { CALL_KINDS, countLogLines, LOG_FILE, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
@@ -117,7 +117,7 @@ const resolvedLogs = await Promise.all(
 const nameOf = (log: string, logs: readonly string[] = resolvedLogs) => campaignLabel(log, logs);
 const promptPath = (out: string, lane: number) => join(out, "lanes", `${stem(lane)}-prompt.md`);
 const climbOf = (logs: readonly string[]) =>
-  climbText(logs.map((log) => ({ name: nameOf(log), events: read(log) })));
+  climbText(logs.map((log) => ({ name: nameOf(log), events: readCompact(log, CALL_KINDS) })));
 
 function oneLog(): string {
   const [log] = resolvedLogs;
@@ -171,7 +171,7 @@ function readinessOf(campaign: string, log: string) {
   return domainReadinessOf({
     campaign,
     log,
-    events: read(log),
+    events: readCompact(log, CALL_KINDS),
     repo: REPO,
     minPromo,
     benchName: values.bench,
@@ -187,7 +187,9 @@ function formatRegressionsFor(
   return withStore.length === 0
     ? null
     : withStore
-        .map(({ log, readiness }) => formatRegressionReport(analyzeRegressions(readiness, read(log))))
+        .map(({ log, readiness }) =>
+          formatRegressionReport(analyzeRegressions(readiness, readCompact(log, CALL_KINDS))),
+        )
         .join("\n\n");
 }
 
@@ -213,7 +215,11 @@ function opened() {
     if (log !== stored) {
       console.log(`${nameOf(stored, logs)}: its stored log is gone, read from ${log}`);
     }
-    return { name: nameOf(stored, logs), log, overview: overview(read(log), receipts(log)) };
+    return {
+      name: nameOf(stored, logs),
+      log,
+      overview: overview(readCompact(log, CALL_KINDS), receipts(log)),
+    };
   });
   let shared = readFileSync(join(out, SHARED), "utf8");
   for (const [i, { log }] of campaigns.entries()) shared = shared.replaceAll(logs[i] ?? log, log);
@@ -249,19 +255,20 @@ async function start(): Promise<number> {
   const here = hostOf(REPO);
   const trees = logs.flatMap((log) => {
     const commit = receipts(log).at(-1)?.commit;
-    const tree = commit === undefined || lastHost(read(log)) === here ? null : treeAt(REPO, commit);
+    const tree =
+      commit === undefined || lastHost(readCompact(log, TRACE_KINDS)) === here ? null : treeAt(REPO, commit);
     return tree === null
       ? []
       : [`- ${nameOf(log)}: last launch checked out at \`${tree}\` (\`cd ${tree} && bun tools/...\`).`];
   });
-  const texts = logs.map((log) => overviewText(log, read(log), REPO));
+  const texts = logs.map((log) => overviewText(log, readCompact(log, CALL_KINDS), REPO));
   const readinessList = logs.map((log) => ({ log, readiness: readinessOf(nameOf(log, logs), log) }));
   const evalReport = formatRegressionsFor(readinessList);
   const regressionsFile = join(out, REGRESSIONS);
   const campaigns = [
     printed(
       ["campaign", "log", "events", "checkout"],
-      logs.map((l) => [nameOf(l), `\`${l}\``, String(read(l).length), `\`${REPO}\``]),
+      logs.map((l) => [nameOf(l), `\`${l}\``, String(countLogLines(l)), `\`${REPO}\``]),
     ),
     "",
     ...texts.map((t, i) =>
@@ -325,7 +332,7 @@ function lanes(): number {
   const launched = asked.filter((l) => !kept.includes(l));
   const built = launched.filter((l) => !existsSync(promptPath(out, l.number)));
   const promos = campaigns.map(
-    ({ log }) => epochsOf(read(log)).filter(({ promoted }) => promoted !== null).length,
+    ({ log }) => epochsOf(readCompact(log, TRACE_KINDS)).filter(({ promoted }) => promoted !== null).length,
   );
   const count = values.agents === undefined ? Math.max(2, 1 + Math.max(0, ...promos)) : Number(values.agents);
   if (!Number.isInteger(count) || count < 1) {
@@ -576,13 +583,15 @@ async function main(): Promise<number> {
     check: runCheckVerb,
     regressions: () => {
       needed("log");
-      const reports = resolvedLogs.map((l) => analyzeRegressions(readinessOf(nameOf(l), l), read(l)));
+      const reports = resolvedLogs.map((l) =>
+        analyzeRegressions(readinessOf(nameOf(l), l), readCompact(l, CALL_KINDS)),
+      );
       console.log(reports.map(formatRegressionReport).join("\n\n"));
       return Number(reports.some((r) => r.status === "ablation-needed"));
     },
     read: () => {
       const log = oneLog();
-      console.log(overviewText(log, read(log), REPO));
+      console.log(overviewText(log, readCompact(log, CALL_KINDS), REPO));
       return 0;
     },
     reader: async () => {

@@ -1,9 +1,10 @@
 import { fixedIn, predicted, type Report, reported } from "../../../../src/campaign/comparison.ts";
 import { decidedBy, type DecidingFactor, testedSet } from "../../../../src/kernel/compare.ts";
+import { readEventAt } from "../../../../src/kernel/log.ts";
 import type { Ran } from "../../../../src/kernel/solves.ts";
 import { taskSets } from "../../../../src/kernel/task.ts";
 import { blockingOf } from "../../../../src/kernel/verify.ts";
-import { asNumber, asString } from "../../../../src/meta/json-shape.ts";
+import { asNumber, asString, isString } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import {
   isRejection,
@@ -123,13 +124,13 @@ function sensitivityOf(report: Report): Sensitivity | null {
 }
 
 export function moveAnswer(reading: Reading, query: Query<"move">): MoveDetail {
-  const { log, issues } = campaignAt(reading, query.key);
+  const { found, log, issues } = campaignAt(reading, query.key);
   const move = moveNamed(log, query.move);
   const { tier } = reading;
   if (move.step !== "comparison") {
     const trace =
       move.step === "builder" || examTier(tier)
-        ? sessionTrace(log, move.id, move.step === "builder" ? "build" : "exam")
+        ? sessionTrace(found.path, move.id, move.step === "builder" ? "build" : "exam")
         : null;
     const solves =
       move.step === "builder"
@@ -175,8 +176,17 @@ export function moveAnswer(reading: Reading, query: Query<"move">): MoveDetail {
   };
 }
 
+const verdictIndexIn = once(
+  ({ events }) =>
+    new Map(
+      events.flatMap(({ kind, data }, index) =>
+        kind === "verdict" && isString(data.solve) ? [[data.solve, index] as const] : [],
+      ),
+    ),
+);
+
 export function solveAnswer(reading: Reading, query: Query<"solve">): SolveDetail {
-  const { log, issues } = campaignAt(reading, query.key);
+  const { found, log, issues } = campaignAt(reading, query.key);
   const solve = solvedIn(log).get(query.id);
   if (solve === undefined) throw new Unanswerable(404, `no solve ${query.id} in this campaign`);
   const { tier } = reading;
@@ -187,12 +197,14 @@ export function solveAnswer(reading: Reading, query: Query<"solve">): SolveDetai
   const judged = verdictsIn(log).get(solve.id);
   const withheld = rulingWithheld(log, solve.id);
   const [load] = Array.isArray(solve.start.load) ? solve.start.load : [];
+  const verdictIdx = exam && judged !== undefined ? verdictIndexIn(log).get(solve.id) : undefined;
+  const fullAnswer = verdictIdx === undefined ? undefined : readEventAt(found.path, verdictIdx)?.data.answer;
   const verdict =
     judged === undefined
       ? null
       : {
           kind: judged.kind,
-          answer: judged.answer ?? null,
+          answer: fullAnswer ?? judged.answer ?? null,
           fault: judged.fault,
           refusedBy: [...blockingOf(judged.checker)],
         };
@@ -205,7 +217,7 @@ export function solveAnswer(reading: Reading, query: Query<"solve">): SolveDetai
     model: asString(solve.start.model),
     effort: asString(solve.start.effort),
     load: asNumber(load),
-    ...keyIfDefined("trace", exam || practised ? solveTrace(log, solve.id) : undefined),
+    ...keyIfDefined("trace", exam || practised ? solveTrace(found.path, solve.id) : undefined),
     ...keyIfDefined("verdict", exam ? verdict : undefined),
     ...keyIfDefined("ruling", exam && withheld === null ? rulingOf(log, solve.id) : undefined),
   };

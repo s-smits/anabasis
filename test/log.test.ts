@@ -6,6 +6,8 @@ import {
   logIndexOf,
   read,
   readCompact,
+  readEventAt,
+  readFirstOfKind,
   TRACE_KINDS,
   truncatePartial,
 } from "../src/kernel/log.ts";
@@ -283,6 +285,24 @@ describe("the log", () => {
       extra: "keep",
     });
     expect(countLogLines(path)).toBe(6);
+
+    const compactAll = readCompact(path, null);
+    expect(compactAll).toHaveLength(6);
+    expect(compactAll[4]?.data).toEqual({ tool: "bash" });
+    expect(readEventAt(path, 4)?.data).toEqual({ tool: "bash", text: pad });
+    expect(readEventAt(path, 1)?.data.task).toMatchObject({
+      taskId: "t-1",
+      publicInput: { blob: pad },
+      hidden: { secret: pad },
+    });
+    expect(readEventAt(path, 99)).toBeNull();
+    expect(readFirstOfKind(path, "exam.drafted")?.kind).toBe("exam.drafted");
+    expect(readFirstOfKind(path, "verdict")?.data).toEqual({
+      solve: "s-1",
+      valid: true,
+      answer: { blob: pad },
+    });
+    expect(readFirstOfKind(path, "campaign.ended")).toBeNull();
 
     appendFileSync(path, '{"at":"2026-12-20T00:00:01.000Z","kind":"verdict","data":{"partial":');
     expect(readCompact(path, TRACE_KINDS)).toEqual(compact);

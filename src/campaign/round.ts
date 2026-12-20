@@ -1,6 +1,13 @@
 import { isScreenLosing, type JudgeWeights, type ObjectiveRule, type StepTest } from "../kernel/compare.ts";
 import { familiesOf } from "../kernel/history.ts";
-import { append, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  isReferenceChange,
+  type LogEvent,
+  readCompact,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import {
   type Cap,
   capHolds,
@@ -222,7 +229,7 @@ function unsolvedJobs(
 }
 
 export function refuseTerms(terms: Terms, of: { readonly log: string; readonly id: string }): void {
-  const events = read(of.log);
+  const events = readCompact(of.log, TRACE_KINDS);
   if (reported(events, of.id) !== null) return;
   const ok = (value: number, least: number) => Number.isInteger(value) && value >= least;
   if (!ok(terms.solves, 1) || !ok(terms.concurrency, 1) || !ok(terms.defects, 0)) {
@@ -256,14 +263,14 @@ export function dispute(
   version: string,
   found: { solve: string; reason: string },
 ): boolean {
-  const state = taskStates(read(log)).get(version);
+  const state = taskStates(readCompact(log, TRACE_KINDS)).get(version);
   if (state === undefined || !DISPUTABLE.has(state)) return false;
   append(log, TASK_STATE, { version, state: "disputed", session: id, ...found });
   return true;
 }
 
 function unanswered(log: string, id: string, { solve, ending }: Practised): string | null {
-  const ran = solvesIn(read(log)).find((each) => each.id === solve);
+  const ran = solvesIn(readCompact(log, TRACE_KINDS)).find((each) => each.id === solve);
   if (ran?.start.comparison !== id) {
     throw new Error(
       `solve ${solve} does not name comparison ${id} at its start, so no reading would count it: the caller's solve hands the comparison on to its solve request`,
@@ -284,7 +291,7 @@ function silence(log: string, id: string, from: number) {
   const [silent, provider] = [new Set<string>(), new Set<string>()];
   let answered = false;
   const resumedAnswered = () => {
-    const earlier = ranUnder(read(log)).filter(
+    const earlier = ranUnder(readCompact(log, CALL_KINDS)).filter(
       ({ start, started }) => start.comparison === id && started < from,
     );
     const last = new Map(
@@ -353,7 +360,7 @@ async function judgeAll(
   const scope = includeAA ? NO_LABELS : ("cross-only" as const);
   let silent = 0;
   let fatal: string | null = null;
-  const left = judgingLeft(read(log), fixed, scope);
+  const left = judgingLeft(readCompact(log, TRACE_KINDS), fixed, scope);
   const ask = async ({ task, first, second }: (typeof left)[number]) => {
     try {
       await judge.pair(task, { comparison: id, first, second }, kill);
@@ -372,7 +379,7 @@ async function judgeAll(
     await Promise.all(left.slice(at, at + size).map(ask));
     at += size;
   }
-  const still = going() ? judgingLeft(read(log), fixed, scope) : [];
+  const still = going() ? judgingLeft(readCompact(log, TRACE_KINDS), fixed, scope) : [];
   if (still.length > 0) {
     throw new Error(
       `the judge gave no vote on ${plural(still.length, "pair")}, so the comparison stops before its report: run it again and it goes on from its log (${faults.at(-1) ?? "no fault recorded"})`,
@@ -393,11 +400,11 @@ async function ruleAll(
       ({ task, ruling }) => ruling === null && held.has(task) && scope.has(task),
     );
   };
-  const left = unruled(read(log));
+  const left = unruled(readCompact(log, TRACE_KINDS));
   for (let at = 0; at < left.length && state.going(); at += concurrency) {
     await Promise.all(left.slice(at, at + concurrency).map(({ solve, task }) => state.rule(solve, task)));
   }
-  const events = read(log);
+  const events = readCompact(log, TRACE_KINDS);
   const still = auditor === undefined || !state.going() ? [] : unruled(events);
   if (still.length > 0) {
     const silent = still.map(({ solve }) => solve);
@@ -415,7 +422,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   const faults: string[] = [];
   let thrown: Error | null = null;
   let [running, capped] = [0, false];
-  const before = read(log);
+  const before = readCompact(log, CALL_KINDS);
   const defects = new Set([
     ...before.flatMap(({ kind, data }) =>
       kind === TASK_STATE && data.session === id && data.state === "disputed" && isString(data.version)
@@ -447,7 +454,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   const drain = async (tasks: Job[][]): Promise<void> => {
     const sequence = async (jobs: Job[]): Promise<"reserve" | void> => {
       for (let job = jobs[0]; job !== undefined && going(); job = jobs[0]) {
-        const events = read(log);
+        const events = readCompact(log, CALL_KINDS);
         if (!taskSets(events).held.includes(job.task)) return;
         if (capReached(events, id, cap, running)) {
           tasks.unshift(jobs);
@@ -485,7 +492,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   };
   const openJudge = (laneSize: number) => {
     if (!going()) return 0;
-    const now = read(log);
+    const now = readCompact(log, CALL_KINDS);
     const cost = judgePairCost(now);
     if (laneSize > 1 && !capReached(now, id, cap, laneSize - 1, cost)) return laneSize;
     capped = capReached(now, id, cap, 0, cost);
@@ -496,7 +503,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   };
   const solveAll = async (tasks: readonly string[], drainTasks = tasks, includeAA = true) => {
     const stageFixed: ComparisonSpec = { ...fixed, tasks };
-    await drain(unsolvedJobs(request, fixed, drainTasks, read(log)));
+    await drain(unsolvedJobs(request, fixed, drainTasks, readCompact(log, TRACE_KINDS)));
     if (thrown !== null) throw thrown;
     killed();
     quiet.tail();
@@ -530,7 +537,7 @@ function begin(request: CheckpointRequest): ComparisonSpec {
         : { weights: { ...request.judge.weights }, reviewer: request.judge.reviewer },
     ),
   };
-  const was = startOf(read(log), id);
+  const was = startOf(readCompact(log, TRACE_KINDS), id);
   if (was === undefined) {
     append(log, STARTED, { session: id, ...terms, tasks: [...request.tasks] });
   } else {
@@ -548,14 +555,14 @@ function begin(request: CheckpointRequest): ComparisonSpec {
       );
     }
   }
-  const fixed = fixedIn(read(log), id);
+  const fixed = fixedIn(readCompact(log, TRACE_KINDS), id);
   if (fixed === null) throw new Error(`comparison ${id} wrote no start the log reads back`);
   return fixed;
 }
 
 export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   const { log, id, old, fresh } = request;
-  const before = reported(read(log), id);
+  const before = reported(readCompact(log, TRACE_KINDS), id);
   if (before !== null) return before;
   if (old.digest === fresh.digest) {
     throw new Error(
@@ -597,12 +604,12 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   const { screen } = fixed;
   const screenTasks =
     screen !== undefined && screen >= 2 && screen < fixed.tasks.length ? fixed.tasks.slice(0, screen) : null;
-  const priorEvents = read(log);
+  const priorEvents = readCompact(log, TRACE_KINDS);
   const priorSolves = solvesUnder(priorEvents, fixed);
   const runScreen =
     screenTasks !== null && !priorSolves.some(({ under }) => !screenTasks.includes(under.task));
   if (runScreen && (await work.solveAll(screenTasks, screenTasks, false))) {
-    const stage1Events = read(log);
+    const stage1Events = readCompact(log, TRACE_KINDS);
     const stage1 = compared(stage1Events, { ...fixed, tasks: screenTasks }, NO_LABELS);
     const { scored } = stage1;
     const scores =
@@ -620,7 +627,7 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
     runScreen && screen !== undefined ? fixed.tasks.slice(screen) : fixed.tasks,
     true,
   );
-  const events = read(log);
+  const events = readCompact(log, TRACE_KINDS);
   if (went) return finish(fixed.tasks, events, { ...compared(events, fixed, NO_LABELS), settled: UNSETTLED });
   const { short, aside, withdrawn } = coverageOf(events, fixed);
   const objective = fixed.objective === undefined ? null : { ...fixed.objective, decided: 0 };

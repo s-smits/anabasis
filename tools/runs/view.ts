@@ -10,7 +10,7 @@ import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/pro
 import { conditionsOf } from "#src/kernel/condition.ts";
 import { DEFAULT_LEVEL } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { eachEvent, eventsOf, read as readEvents, TRACE_KINDS } from "#src/kernel/log.ts";
+import { countLogLines, eventsOf, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
 import { poweredFloor, SIZE } from "#src/kernel/size.ts";
@@ -168,7 +168,7 @@ export async function view(args: readonly string[]): Promise<void> {
     `reader ${reader}; last launch ${lastLaunch(run.path)?.commit.slice(0, 9) ?? "no receipt"}; decision table uses this checkout`,
   );
   const running = processes();
-  const events = readEvents(run.path, lifeOf(run, running).writing ? undefined : SKIP_CLOSED);
+  const events = readCompact(run.path, lifeOf(run, running).writing ? null : SKIP_CLOSED);
   for (const line of await runReason(run, runState(run, events, running))) console.log(line);
   const campaign = campaignOf(events);
   const called = calledBy(namesOf(events));
@@ -266,12 +266,8 @@ export function firstComparisonDelay(events: readonly LogEvent[]) {
 }
 
 function replayed(path: string): string {
-  const events: LogEvent[] = [];
-  let total = 0;
-  eachEvent(path, (event) => {
-    total += 1;
-    if (!TRACE_KINDS.has(event.kind)) events.push(event);
-  });
+  const total = countLogLines(path);
+  const events = readCompact(path, TRACE_KINDS);
   const sets = taskSets(events);
   const revised = eventsOf(events, "exam.revised").at(-1)?.event.data.kind;
   return [

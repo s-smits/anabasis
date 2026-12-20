@@ -1,5 +1,5 @@
 import { frozenChecker } from "../kernel/acceptance.ts";
-import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import {
   activePromotionAt,
   type Cap,
@@ -264,7 +264,7 @@ function admitStart(
   pastStop: string | undefined,
   decide: (supply: Supply) => Admission & { readonly supply: Supply },
 ): string[] {
-  const events = read(log);
+  const events = readCompact(log, CALL_KINDS);
   const { id, kind, own } = start;
   if (alreadyStarted(events, id, kind)) return [];
   const { supply, refusals: refused, notes } = decide(supplyOf(events));
@@ -280,7 +280,7 @@ function admitStart(
 export function admitComparison(log: string, starting: Starting): string[] {
   const { id, wanted, seats, own } = starting;
   if (seats === "scripted") {
-    if (!alreadyStarted(read(log), id, STARTED)) own();
+    if (!alreadyStarted(readCompact(log, TRACE_KINDS), id, STARTED)) own();
     return [];
   }
   return admitStart(log, { id, kind: STARTED, own }, wanted.pastStop, (supply) => ({

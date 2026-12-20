@@ -197,6 +197,11 @@ function stripCompactEvent(event: LogEvent): LogEvent {
     const { answer: _a, ...rest } = event.data;
     return { ...event, data: rest };
   }
+  if (TRACE_KINDS.has(event.kind)) {
+    if (event.data.text === undefined && event.data.args === undefined) return event;
+    const { text: _t, args: _ar, ...rest } = event.data;
+    return { ...event, data: rest };
+  }
   if (event.kind === "exam.drafted") {
     const draft = asRecord(event.data.draft);
     if (draft === null) return event;
@@ -573,6 +578,65 @@ export function countLogLines(path: string): number {
       for (let at = view.indexOf(NEWLINE); at !== -1; at = view.indexOf(NEWLINE, at + 1)) total += 1;
     }
     return total;
+  } finally {
+    if (borrowed) scratchBusy = false;
+    closeSync(fd);
+  }
+}
+
+export function readFirstOfKind(path: string, kind: EventKind): LogEvent | null {
+  if (!existsSync(path)) return null;
+  const fd = openSync(path, "r");
+  const headSize = 65_536;
+  const buf = Buffer.allocUnsafe(headSize);
+  try {
+    const got = readSync(fd, buf, 0, headSize, 0);
+    const view = buf.subarray(0, got);
+    let start = 0;
+    let lineNo = 0;
+    const opts: ScanOptions = { path, skip: (k) => k !== kind, compact: false };
+    for (let nl = view.indexOf(NEWLINE); nl !== -1; nl = view.indexOf(NEWLINE, start)) {
+      lineNo += 1;
+      const event = parseLine(opts, lineNo, view, start, nl);
+      if (event !== null) return event;
+      start = nl + 1;
+    }
+    if (got < headSize) return null;
+  } finally {
+    closeSync(fd);
+  }
+  return read(path, (k) => k !== kind)[0] ?? null;
+}
+
+export function readEventAt(path: string, targetIndex: number): LogEvent | null {
+  if (targetIndex < 0 || !existsSync(path)) return null;
+  const fd = openSync(path, "r");
+  const borrowed = !scratchBusy;
+  if (borrowed) scratchBusy = true;
+  const buf = borrowed ? SCRATCH : Buffer.allocUnsafe(CHUNK);
+  let [lineIdx, pos] = [0, 0];
+  const parts: Buffer[] = [];
+  const opts: ScanOptions = { path, skip: null, compact: false };
+  try {
+    for (;;) {
+      const got = readSync(fd, buf, 0, buf.length, pos);
+      if (got === 0) return null;
+      const view = buf.subarray(0, got);
+      let start = 0;
+      for (let nl = view.indexOf(NEWLINE); nl !== -1; nl = view.indexOf(NEWLINE, start)) {
+        if (lineIdx !== targetIndex) {
+          lineIdx += 1;
+          start = nl + 1;
+          continue;
+        }
+        if (parts.length === 0) return parseLine(opts, lineIdx + 1, view, start, nl);
+        if (nl > start) parts.push(Buffer.from(view.subarray(start, nl)));
+        const whole = Buffer.concat(parts);
+        return parseLine(opts, lineIdx + 1, whole, 0, whole.length);
+      }
+      if (lineIdx === targetIndex && start < got) parts.push(Buffer.from(view.subarray(start, got)));
+      pos += got;
+    }
   } finally {
     if (borrowed) scratchBusy = false;
     closeSync(fd);

@@ -71,6 +71,7 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
         for s in filter(None, (proc.stdin, proc.stdout, proc.stderr)): _try(s.close)
         _try(proc.wait, 0.2)
     signal.signal(signal.SIGTERM, lambda _s, _f: (kill_tool(active[0]), _exit(143)))
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
     def lapse(lk, msg):
         lapses.append(msg)
         return {"nonResult": {"kind": lk, "message": msg}, "exitCode": None, "stdout": "", "stderr": ""}
@@ -92,11 +93,18 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
                 with open(os.path.join(tmp, k), "w", encoding="utf-8") as f: f.write(v)
             timeout = None if t_ms is None else max(0.001, min(float(t_ms), ceil_ms) / 1000.0)
             sb = None if call.get("stdin") is None else str(call["stdin"]).encode("utf-8")
-            proc = subprocess.Popen([cmd, *(call.get("args") or [])], cwd=tmp, stdin=subprocess.PIPE if sb is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True, start_new_session=True)
-            active[0] = proc
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+            try:
+                proc = subprocess.Popen([cmd, *(call.get("args") or [])], cwd=tmp, stdin=subprocess.PIPE if sb is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True, start_new_session=True)
+                active[0] = proc
+            finally:
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
             try: raw_out, raw_err = proc.communicate(input=sb, timeout=timeout)
             except subprocess.TimeoutExpired: kill_tool(proc); return lapse("timeout", f"{tid} timed out")
-            finally: active[0] = None; _try(os.killpg, proc.pid, signal.SIGKILL)
+            finally:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                try: _try(os.killpg, proc.pid, signal.SIGKILL); active[0] = None
+                finally: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
             out_s, err_s = raw_out.decode("utf-8", "replace").removeprefix("\ufeff"), raw_err.decode("utf-8", "replace").removeprefix("\ufeff")
             if proc.returncode < 0: return lapse("crash", f"{tid} was ended by signal {-proc.returncode}")
             tail = err_s.rstrip()
@@ -138,46 +146,70 @@ def _main():
     width, scale, all_files, sh_dir, seq = max(1, int(cell.get("width", 4))), cell.get("objectiveScale"), cell.get("files") or [], cell.get("sharedDir", ""), 0
     shared = {k: _read_json(os.path.join(sh_dir, f"{k}.json")) for k in ("input", "answer", "hidden") if sh_dir and os.path.exists(os.path.join(sh_dir, f"{k}.json"))}
 
+    def sig_child(pid, sig):
+        try: os.killpg(pid, sig)
+        except OSError: _try(os.kill, pid, sig)
+
     def stop_child(pid):
-        _try(os.kill, pid, signal.SIGTERM)
+        sig_child(pid, signal.SIGTERM)
         end = time.monotonic() + 0.05
         while time.monotonic() < end:
             try:
                 if os.waitpid(pid, os.WNOHANG)[0] == pid: return
             except ChildProcessError: return
             time.sleep(0.005)
-        _try(os.kill, pid, signal.SIGKILL); _try(os.waitpid, pid, 0)
+        sig_child(pid, signal.SIGKILL); _try(os.waitpid, pid, 0)
 
     def run_batch(items, kind):
         nonlocal seq
         if not items: return []
         results, pending, active = [None] * len(items), list(enumerate(items)), {}
         def cleanup():
-            for fd, slot in list(active.items()): active.pop(fd, None); _try(os.close, fd); stop_child(slot["pid"]); _try(os.unlink, slot["m"])
+            slots = list(active.items()); active.clear()
+            for fd, slot in slots: _try(os.close, fd); sig_child(slot["pid"], signal.SIGTERM)
+            for _fd, slot in slots: stop_child(slot["pid"]); _try(os.unlink, slot["m"])
         prev = signal.signal(signal.SIGTERM, lambda _s, _f: (cleanup(), os._exit(143)))
 
         def launch():
             nonlocal seq
             while pending and len(active) < width:
                 idx, item = pending.pop(0); seq += 1; marker = os.path.join(rdir, f"{seq}.run"); r_fd, w_fd = os.pipe()
-                try: pid = os.fork()
-                except BaseException: os.close(r_fd); os.close(w_fd); raise
-                if pid == 0:
-                    os.close(secret[0]); secret.clear(); os.close(r_fd)
-                    for fd in active: _try(os.close, fd)
-                    _run_child(prog, item, kind, tmap, ceil_ms, scale, all_files, shared, w_fd)
-                os.close(w_fd)
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                pid = None
                 try:
+                    pid = os.fork()
+                    if pid == 0:
+                        try:
+                            _try(os.setsid); os.close(secret[0]); secret.clear(); os.close(r_fd)
+                            for fd in active: _try(os.close, fd)
+                            active.clear()
+                            _run_child(prog, item, kind, tmap, ceil_ms, scale, all_files, shared, w_fd)
+                        finally: os._exit(1)
+                    os.close(w_fd); w_fd = -1
                     os.set_blocking(r_fd, False)
                     with open(marker, "w", encoding="utf-8") as h: h.write(f"{seq}\n{'objective' if kind != 'check' else item['checkId']}")
-                except BaseException: os.close(r_fd); stop_child(pid); _try(os.unlink, marker); raise
-                active[r_fd] = {"i": idx, "pid": pid, "c": [], "dl": time.monotonic() + check_ms / 1000.0, "m": marker, "n": _named(kind, item["checkId"])}
+                    active[r_fd] = {"i": idx, "pid": pid, "c": [], "dl": time.monotonic() + check_ms / 1000.0, "m": marker, "n": _named(kind, item["checkId"])}
+                except BaseException:
+                    if w_fd >= 0: _try(os.close, w_fd)
+                    _try(os.close, r_fd)
+                    if pid: stop_child(pid)
+                    _try(os.unlink, marker)
+                    raise
+                finally:
+                    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
 
         def finish(fd, timed_out):
             slot = active.pop(fd); os.close(fd)
             if timed_out: stop_child(slot["pid"]); _try(os.unlink, slot["m"]); results[slot["i"]] = {"faulty": f"{slot['n']} timed out after {check_ms} ms"}; return
-            try: _, st = os.waitpid(slot["pid"], 0)
-            except ChildProcessError: st = 0
+            st, reaped, end = 0, False, time.monotonic() + min(max(0.05, slot["dl"] - time.monotonic()), 0.25)
+            while True:
+                try:
+                    got, st = os.waitpid(slot["pid"], os.WNOHANG)
+                    if got == slot["pid"]: reaped = True; break
+                except ChildProcessError: reaped = True; break
+                if time.monotonic() >= end: break
+                time.sleep(0.005)
+            if not reaped: stop_child(slot["pid"])
             _try(os.unlink, slot["m"])
             raw = b"".join(slot["c"]).decode("utf-8", "replace").strip()
             try: results[slot["i"]] = json.loads(raw) if raw else None
@@ -189,7 +221,8 @@ def _main():
             while active:
                 now = time.monotonic()
                 for fd in [f for f, s in active.items() if now >= s["dl"]]: finish(fd, True)
-                if not active: launch(); continue
+                launch()
+                if not active: continue
                 for fd in select.select(list(active), [], [], max(0.0, min(s["dl"] for s in active.values()) - time.monotonic()))[0]:
                     if fd not in active: continue
                     while True:

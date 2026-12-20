@@ -359,29 +359,39 @@ export function submitTool(
 ): AgentTool {
   const workspace = isWorkspaceContract(contract);
   const pause = BEFORE_SUBMIT.gate(beforeSubmit, budget?.remainingTurns, budget?.remainingWallSeconds);
+  let pending: Promise<unknown> = Promise.resolve();
   const tail = `at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing ${
     workspace ? "" : `symlinks in ${DELIVERABLES.folder}/, `
   }special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`;
+  const runSubmit = async (
+    { malformed }: { readonly malformed?: string | undefined },
+    api: ToolExecutionApi,
+    context: Context,
+  ): Promise<ToolExecutionResult> => {
+    if (desk.submitted !== undefined) return ending(text("Submitted."));
+    const why = malformed?.trim() ?? "";
+    desk.flagged ??= why === "" ? undefined : why;
+    if (desk.flagged !== undefined) return ending(text("Flagged."));
+    const { env } = api;
+    if (env === undefined) throw new Error("submit requires an execution environment");
+    const paused = await pause(context);
+    if (paused !== null) return paused;
+    const prepared = await readSubmittedAnswer(env, contract, seeded, context);
+    if ("blocked" in prepared) return text(prepared.blocked);
+    if (prepared.files.length > 0) desk.files = prepared.files;
+    desk.submitted = prepared.answer;
+    return ending(text("Submitted.", { answerDigest: hashJsonValue(prepared.answer) }));
+  };
   return tool({
     name: "submit",
     description: workspace
       ? `Submit your completed workspace files. Submit captures regular files you created or modified in your working directory, ${tail}`
       : `Send ${ANSWER_FILE} from your working directory as your answer. It holds the answer as JSON, in the format ${ANSWER_FORMAT_FILE} gives. A file that does not is refused with the reason, and you may submit again. Submit also captures regular deliverable files you wrote or modified in your working directory (or under ${DELIVERABLES.folder}/ when that folder is used), ${tail}`,
     parameters: submitParameters(workspace),
-    execute: async ({ malformed }, api, context) => {
-      if (desk.submitted !== undefined) return ending(text("Submitted."));
-      const why = malformed?.trim() ?? "";
-      desk.flagged ??= why === "" ? undefined : why;
-      if (desk.flagged !== undefined) return ending(text("Flagged."));
-      const { env } = api;
-      if (env === undefined) throw new Error("submit requires an execution environment");
-      const paused = await pause(context);
-      if (paused !== null) return paused;
-      const prepared = await readSubmittedAnswer(env, contract, seeded, context);
-      if ("blocked" in prepared) return text(prepared.blocked);
-      if (prepared.files.length > 0) desk.files = prepared.files;
-      desk.submitted = prepared.answer;
-      return ending(text("Submitted.", { answerDigest: hashJsonValue(prepared.answer) }));
+    execute: (args, api, context) => {
+      const next = pending.then(() => runSubmit(args, api, context));
+      pending = next.catch(() => undefined);
+      return next;
     },
   });
 }

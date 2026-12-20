@@ -811,4 +811,88 @@ for await (const line of rl) {
       "turn-2:round-2",
     ]);
   });
+
+  it("does not spawn agy if shutdown aborts during before(), and serializes concurrent MCP tool calls", async () => {
+    const workDir = join(root, "abort-before-work");
+    const spawnedMarker = join(root, "abort-before-spawned.txt");
+    mkdirSync(workDir, { recursive: true });
+    const fakeAbortAgy = makeFakeAgy(
+      "abort-before",
+      `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(spawnedMarker)}, "spawned");
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "unexpected" } }));
+`,
+    );
+    const models = modelsFor({ executable: fakeAbortAgy });
+    const model = models.getModel("antigravity", "gemini-4-neon");
+    if (model === undefined) throw new Error("missing antigravity/gemini-4-neon");
+    const stop = new AbortController();
+    const abortedRun = await runAgent({
+      id: "seat-abort-before",
+      models: () => models,
+      model,
+      effort: "medium",
+      system: "Stop cleanly.",
+      opening: "hi",
+      cwd: workDir,
+      turns: [],
+      tools: [],
+      before: async () => {
+        stop.abort();
+      },
+      stops: [stop.signal],
+    });
+    expect(abortedRun.cut).toBe(true);
+    expect(existsSync(spawnedMarker)).toBe(false);
+
+    const parallelWork = join(root, "serial-mcp-work");
+    mkdirSync(parallelWork, { recursive: true });
+    const fakeParallelAgy = makeFakeAgy(
+      "serial-mcp",
+      `import { readFileSync } from "node:fs";
+import { join } from "node:path";
+const cfg = JSON.parse(readFileSync(join(process.cwd(), ".agents", "mcp_config.json"), "utf8"));
+const bridge = cfg.mcpServers.anabasis;
+const call = (id) => fetch(bridge.serverUrl, {
+  method: "POST",
+  headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: bridge.headers.Authorization },
+  body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "slow", arguments: {} } }),
+});
+await Promise.all([call(1), call(2)]);
+console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "done" } }));
+`,
+    );
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const parallelModels = modelsFor({ executable: fakeParallelAgy });
+    const parallelModel = parallelModels.getModel("antigravity", "gemini-4-neon");
+    if (parallelModel === undefined) throw new Error("missing antigravity/gemini-4-neon");
+    const serialRun = await runAgent({
+      id: "seat-serial-mcp",
+      models: () => parallelModels,
+      model: parallelModel,
+      effort: "medium",
+      system: "Run slow tool.",
+      opening: "go",
+      cwd: parallelWork,
+      turns: [],
+      tools: [
+        {
+          name: "slow",
+          description: "Slow tool",
+          parameters: Type.Object({}),
+          execute: async () => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await Bun.sleep(25);
+            inFlight -= 1;
+            return { output: [{ type: "text", text: "ok" }] };
+          },
+        },
+      ],
+      stops: [],
+    });
+    expect(serialRun.crash).toBeNull();
+    expect(maxInFlight).toBe(1);
+  });
 });

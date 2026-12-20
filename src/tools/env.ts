@@ -137,6 +137,7 @@ function startFileWorker(sandbox: CommandSandbox, onExit?: () => void): LiveWork
     ...dirs,
     toolTree: sandbox.toolTree,
     toolBuild: sandbox.toolBuild ?? null,
+    toolBuildWrite: null,
   });
   const policy = {
     ...basePolicy,

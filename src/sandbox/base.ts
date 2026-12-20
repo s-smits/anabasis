@@ -1,18 +1,15 @@
-import { hashJsonBytes } from "../meta/json-runtime.ts";
+import { sha256 } from "../meta/digest.ts";
+import { posixContainsPath } from "../meta/filesystem.ts";
+import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { tmpdir } from "../meta/os.ts";
 import { runtimeProcess } from "../meta/process.ts";
+import { DARWIN_SEATBELT_ID, type DarwinSeatbeltRuntime, darwinSeatbeltSupport } from "./darwin-seatbelt.ts";
 import {
   LINUX_BWRAP_ID,
   type LinuxBwrapRuntime,
   linuxBwrapSupport,
   nodeRuntimeReadRoots,
 } from "./linux-bwrap.ts";
-import {
-  covers,
-  DARWIN_SEATBELT_ID,
-  type DarwinSeatbeltRuntime,
-  darwinSeatbeltSupport,
-} from "./darwin-seatbelt.ts";
 import { canonicalRoots, closedHome, userTempRules } from "./policy.ts";
 
 type OsIsolationRuntime = DarwinSeatbeltRuntime & LinuxBwrapRuntime;
@@ -66,7 +63,9 @@ export function solveIsolationPolicy(input: {
   ]);
   const sharedTmp = canonicalRoots([tmpdir(), ...userTempRules().shared]);
   const allowedReads = canonicalRoots([...nodeRuntimeReadRoots(), ...(input.readAllowRoots ?? [])]).filter(
-    (path) => reads.some((root) => covers(root, path)) || sharedTmp.some((root) => covers(root, path)),
+    (path) =>
+      reads.some((root) => posixContainsPath(path, root)) ||
+      sharedTmp.some((root) => posixContainsPath(path, root)),
   );
   const network = input.network ?? true;
   const identity = {
@@ -79,7 +78,7 @@ export function solveIsolationPolicy(input: {
   };
   return {
     profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
-    policyHash: hashJsonBytes(network ? identity : { ...identity, network }),
+    policyHash: sha256(capturedJsonStringify(network ? identity : { ...identity, network })),
     deniedReadRoots: reads,
     allowedReadRoots: allowedReads,
     mechanismPath: support.mechanismPath,

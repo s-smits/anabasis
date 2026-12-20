@@ -1,12 +1,13 @@
 import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Static, Type } from "typebox";
-import { type AgentModels, type AgentTool, runAgent } from "../agent/session.ts";
+import { type AgentSpec, type AgentTool, runAgent } from "../agent/session.ts";
 import { endingWith } from "../builder/tools.ts";
 import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
+import { answerFormatFault } from "../kernel/answer-schema.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { acceptedAnswers, labelsIn, proposalsOf, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
-import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent, readCompact, readEventAt, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
 import {
   applicableTruthChecks,
@@ -27,23 +28,24 @@ import { waitOut } from "../solver/run.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type Ruling, RULINGS } from "./agreement.ts";
-import {
-  conclusive,
-  FILE,
-  formedOnly,
-  inAuditWorkspace,
-  inFile,
-  type ProbeRow,
-  reaches,
-  verifyDirTool,
-} from "./probe.ts";
+import { conclusive, FILE, inAuditWorkspace, type ProbeRow, reaches, verifyDirTool } from "./probe.ts";
 
 export type { Ruling };
+
+const inFile = (path: string, file: string): boolean =>
+  path === `${FILE}${file}` || path.startsWith(`${FILE}${file}/`);
+
+const formedOnly =
+  (contract: Contract, verify: Verifier): Verifier =>
+  async (task, answer, signal, files) =>
+    answer !== undefined && answerFormatFault(contract.answerFormat, answer) !== null
+      ? { kind: "non-result", reason: "the changed answer violates the contract answerFormat" }
+      : verify(task, answer, signal, files);
 
 export interface AuditorConfig {
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
-  readonly models: AgentModels;
+  readonly models: AgentSpec["models"];
   readonly wallSeconds?: number;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly kill?: AbortSignal;
@@ -113,9 +115,11 @@ const RULING_PARAMETERS = Type.Object({
 
 export function loggedVerdict(events: readonly LogEvent[], solve: string, log: string): LoggedVerdict | null {
   const judged = verdictsOf(events).get(solve);
-  if (judged?.answer === undefined) return null;
+  if (judged === undefined) return null;
+  const answer = judged.answer ?? readEventAt(log, judged.index)?.data.answer;
+  if (answer === undefined) return null;
   return {
-    answer: judged.answer,
+    answer,
     files: readAnswerFiles(log, judged.files ?? []),
     blocking: blockingOf(judged.checker),
     fault: judged.fault,
@@ -156,6 +160,7 @@ const isDirectFinding = (data: LogEvent["data"]): boolean =>
 
 function exactReplicateRuling(
   events: readonly LogEvent[],
+  log: string,
   solve: string,
   taskId: string,
 ): { readonly finding: AuditFinding; readonly from: string } | null {
@@ -165,14 +170,23 @@ function exactReplicateRuling(
   const current = ran.get(solve);
   if (current === undefined || !isString(current.start.comparison)) return null;
   const verdicts = verdictsOf(scoped);
+  const digestCache = new Map<string, string | null>();
   const digestOf = (id: string): string | null => {
+    const cached = digestCache.get(id);
+    if (cached !== undefined) return cached;
     const entry = verdicts.get(id);
-    if (entry?.answer === undefined || entry.checker?.kind !== "fail") return null;
-    return hashJsonValue({
-      blocking: [...entry.checker.blocking].toSorted(),
-      answerBytes: capturedJsonStringify(entry.answer),
-      files: (entry.files ?? []).map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })),
-    });
+    const answer =
+      entry === undefined ? undefined : (entry.answer ?? readEventAt(log, entry.index)?.data.answer);
+    const digest =
+      entry === undefined || answer === undefined || entry.checker?.kind !== "fail"
+        ? null
+        : hashJsonValue({
+            blocking: [...entry.checker.blocking].toSorted(),
+            answerBytes: capturedJsonStringify(answer),
+            files: (entry.files ?? []).map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })),
+          });
+    digestCache.set(id, digest);
+    return digest;
   };
   const targetDigest = digestOf(solve);
   if (targetDigest === null) return null;
@@ -534,7 +548,7 @@ export async function runWorkspaceAudit(given: {
 }
 
 export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Promise<AuditFinding> {
-  const events = read(fail.log, TRACE_KINDS);
+  const events = readCompact(fail.log, TRACE_KINDS);
   const verdict = loggedVerdict(events, fail.solve, fail.log);
   if (verdict === null) {
     throw new Error(`solve ${fail.solve} has no answer on record: the Referee rules a rejected answer alone`);
@@ -542,12 +556,13 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
   const replay =
     verdict.fault === null ? await fail.verify(fail.task, verdict.answer, reader.kill, verdict.files) : null;
   const directHost = hostRuling(verdict, replay);
-  const reused = directHost === null ? exactReplicateRuling(events, fail.solve, fail.task.taskId) : null;
+  const reused =
+    directHost === null ? exactReplicateRuling(events, fail.log, fail.solve, fail.task.taskId) : null;
   const host = directHost ?? reused?.finding ?? null;
   const rows: ProbeRow[] = [];
   const found: AuditFinding[] = [];
   const version = proposalsOf(events).findLast(({ taskId }) => taskId === fail.task.taskId)?.version;
-  const accepted = acceptedAnswers(events, version).at(-1);
+  const accepted = acceptedAnswers(events, version, fail.log).at(-1);
   const refusing = new Map(
     applicableTruthChecks(readBrief(fail.checks), fail.task)
       .filter(({ id }) => verdict.blocking.includes(id))

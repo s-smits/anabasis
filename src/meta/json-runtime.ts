@@ -1,4 +1,3 @@
-import { sha256 } from "./digest.ts";
 import { asRecord, isRecord, isString, type JsonObject, type JsonValue } from "./json-shape.ts";
 
 const freeze = Object.freeze.bind(Object);
@@ -25,10 +24,6 @@ export function decodedJsonText(value: JsonValue): JsonValue {
 export function parseJsonAs<T>(source: string | JsonObject): T {
   // SAFETY: `T` is the caller's declared contract for these JSON bytes or parsed object.
   return (isString(source) ? nativeJsonParse(source) : source) as T;
-}
-
-export function hashJsonBytes(value: unknown): string {
-  return sha256(capturedJsonStringify(value) ?? "undefined");
 }
 
 export function lockJsonGlobals(): void {

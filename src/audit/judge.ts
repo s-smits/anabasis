@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { type AnswerFile, DELIVERABLES, fileRowBytes, safePaths } from "../kernel/answer-files.ts";
 import { codeObjective, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { answerImages, extract, fairCapLengths } from "../kernel/extract.ts";
-import { append, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
+import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, sumSpent } from "../kernel/meter.ts";
 import { taskFiles } from "../kernel/task.ts";
 import type { Task } from "../kernel/verify.ts";
@@ -489,7 +489,7 @@ async function voted(
 }
 
 export async function judgePair(reader: AuditorConfig, given: PairCase): Promise<void> {
-  const events = read(given.log, TRACE_KINDS);
+  const events = readCompact(given.log, TRACE_KINDS);
   const opts = { ...given, vision: reader.model.input.includes("image") };
   const [first, second] = [answerOf(events, given.first, opts), answerOf(events, given.second, opts)];
   const firstIsA =

@@ -1,36 +1,34 @@
+import { TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
 import {
   containsPath,
   existsSync,
   lstatSync,
+  posixContainsPath,
   readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { availableParallelism, tmpdir } from "../meta/os.ts";
-import { capturedExecPath } from "../meta/process.ts";
-import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
-import { compareCodeUnits } from "../meta/stable-json.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
-import { bwrapCommandArgs, LINUX_BWRAP_ID, nodeRuntimeReadRoots, type ToolOverlay } from "./linux-bwrap.ts";
-import { covers, moveBlockingRules, sbRule, seatbeltBaseRules } from "./darwin-seatbelt.ts";
+import { availableParallelism, tmpdir } from "../meta/os.ts";
+import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
+import { capturedExecPath } from "../meta/process.ts";
+import { compareCodeUnits } from "../meta/stable-json.ts";
 import type { SolveIsolationPolicy } from "./base.ts";
+import { bwrapCommandArgs, LINUX_BWRAP_ID, nodeRuntimeReadRoots, type ToolOverlay } from "./linux-bwrap.ts";
 import {
   ancestorDirectories,
   canonicalForms,
   canonicalRoots,
   darwinToolchainInstallRoots,
-  type EnvValues,
-  hostRoots,
   hostToolchainEnv,
+  SCRATCH_ROOTS,
   toolchainPathDirs,
-  traversalMetadataRules,
   userTempRules,
 } from "./policy.ts";
 
-interface CommandIsolationEnvironment extends EnvValues {
+interface CommandIsolationEnvironment extends Record<string, string> {
   PATH: string;
   HOME: string;
   TMPDIR: string;
@@ -65,10 +63,95 @@ interface CommandDirectories {
   staged: string;
   home: string;
   temp: string;
-  toolTree?: string | null;
+  toolTree: string | null;
   overlay?: ToolOverlay;
-  toolBuild?: string | null;
-  toolBuildWrite?: string | null;
+  toolBuild: string | null;
+  toolBuildWrite: string | null;
+}
+
+const MOVE_OPS = ["file-write-unlink", "file-write-create"] as const;
+
+const sbRule = (verb: string, form: "subpath" | "literal", paths: readonly string[]): string[] =>
+  paths.length === 0
+    ? []
+    : [`(${verb}`, ...paths.map((path) => `  (${form} ${capturedJsonStringify(path)})`), ")"];
+
+const traversalMetadataRules = (paths: readonly string[]): string[] =>
+  [...new Set(paths.flatMap(ancestorDirectories))]
+    .filter((path) => path !== "/")
+    .toSorted(compareCodeUnits)
+    .map((path) => `(allow file-read-metadata (literal ${capturedJsonStringify(path)}))`);
+
+function moveBlockingRules(protectedRoots: readonly string[]): string[] {
+  const roots = [...new Set(protectedRoots)].toSorted();
+  if (roots.length === 0) return [];
+  const ancestors = [...new Set(roots.flatMap(ancestorDirectories))]
+    .filter((path) => path !== "/")
+    .toSorted();
+  return MOVE_OPS.flatMap((op) => [
+    `(deny ${op}`,
+    ...roots.map((path) => `  (subpath ${capturedJsonStringify(path)})`),
+    ...ancestors.map((path) => `  (literal ${capturedJsonStringify(path)})`),
+    ")",
+  ]);
+}
+
+const SEATBELT_MACH_SERVICES = [
+  "com.apple.audio.systemsoundserver",
+  "com.apple.distributed_notifications@Uv3",
+  "com.apple.FontObjectsServer",
+  "com.apple.fonts",
+  "com.apple.logd",
+  "com.apple.lsd.mapdb",
+  "com.apple.PowerManagement.control",
+  "com.apple.system.logger",
+  "com.apple.system.notification_center",
+  "com.apple.system.opendirectoryd.libinfo",
+  "com.apple.system.opendirectoryd.membership",
+  "com.apple.bsd.dirhelper",
+  "com.apple.securityd.xpc",
+  "com.apple.coreservices.launchservicesd",
+];
+const SEATBELT_IOCTL_DEVS = [
+  "/dev/null",
+  "/dev/zero",
+  "/dev/random",
+  "/dev/urandom",
+  "/dev/dtracehelper",
+  "/dev/tty",
+];
+
+function seatbeltBaseRules({ network }: { network: boolean }): string[] {
+  return [
+    "(version 1)",
+    "(deny default)",
+    "(allow process-exec)",
+    "(allow process-fork)",
+    "(allow process-info* (target same-sandbox))",
+    "(allow signal (target same-sandbox))",
+    "(allow mach-priv-task-port (target same-sandbox))",
+    "(allow user-preference-read)",
+    "(allow mach-lookup",
+    ...SEATBELT_MACH_SERVICES.map((name) => `  (global-name "${name}")`),
+    ...(network
+      ? ['  (global-name "com.apple.trustd.agent")', '  (global-name "com.apple.TrustEvaluationAgent")']
+      : []),
+    '  (global-name "com.apple.SecurityServer")',
+    ")",
+    "(allow ipc-posix-shm)",
+    "(allow ipc-posix-sem)",
+    "(allow iokit-open",
+    '  (iokit-registry-entry-class "IOSurfaceRootUserClient")',
+    '  (iokit-registry-entry-class "RootDomainUserClient")',
+    '  (iokit-user-client-class "IOSurfaceSendRight")',
+    ")",
+    "(allow iokit-get-properties)",
+    "(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))",
+    "(allow sysctl*)",
+    "(allow distributed-notification-post)",
+    ...SEATBELT_IOCTL_DEVS.map((dev) => `(allow file-ioctl (literal "${dev}"))`),
+    '(allow file-ioctl file-read-data file-write-data (require-all (literal "/dev/null") (vnode-type CHARACTER-DEVICE)))',
+  ];
 }
 
 export function toolTreeSearchDirs(toolTree: string): string[] {
@@ -113,13 +196,7 @@ export function toolchainSearchDirs(toolTree: string | null, toolBuild: string |
   return [...new Set([...own, ...built])];
 }
 
-function commandSearchPath(
-  toolTree: string | null,
-  toolBuild: string | null = null,
-  source?: string,
-  executable: string = capturedExecPath,
-  fallback: readonly string[] = toolchainPathDirs(),
-): string {
+function commandSearchPath(toolTree: string | null, toolBuild: string | null, source?: string): string {
   const own =
     source === undefined || toolTree === null
       ? toolchainSearchDirs(toolTree, toolBuild)
@@ -128,7 +205,9 @@ function commandSearchPath(
           ...toolTreeSearchDirs(source).map((path) => join(toolTree, relative(source, path))),
           ...toolchainSearchDirs(null, toolBuild),
         ];
-  return [...new Set([...own, dirname(realpathSync.native(executable)), ...fallback])].join(":");
+  return [...new Set([...own, dirname(realpathSync.native(capturedExecPath)), ...toolchainPathDirs()])].join(
+    ":",
+  );
 }
 
 export const toolCliDir = (staged: string): string => join(staged, "tool-cli");
@@ -136,7 +215,7 @@ export const toolCliDir = (staged: string): string => join(staged, "tool-cli");
 function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolationEnvironment {
   const buildDir = dirs.toolBuildWrite ?? dirs.toolBuild ?? undefined;
   const cli = toolCliDir(dirs.staged);
-  const path = commandSearchPath(dirs.toolTree ?? null, dirs.toolBuild ?? null, dirs.overlay?.lower);
+  const path = commandSearchPath(dirs.toolTree, dirs.toolBuild, dirs.overlay?.lower);
   return {
     ...hostToolchainEnv(),
     PATH: existsSync(cli) ? `${cli}:${path}` : path,
@@ -178,13 +257,13 @@ function commandReadAllows(
     ...base.allowedReadRoots,
     ...nodeRuntimeReadRoots(),
     ...darwinToolchainInstallRoots(),
-  ]).filter((path) => coveredDenies.some((root) => covers(root, path)));
-  const toolTree = dirs.toolTree ?? null;
+  ]).filter((path) => coveredDenies.some((root) => posixContainsPath(path, root)));
+  const { toolTree } = dirs;
   const tree = toolTree === null || !existsSync(toolTree) ? null : resolve(toolTree);
   const inRoot = tree !== null && canonicalForms(dirs.root).some((root) => containsPath(tree, root));
   const escapes = inRoot && !containsPath(realpathSync(tree), realpathSync(dirs.root));
   const own = tree === null || escapes || tree === join(dirs.root, TOOL_TREE_DIR) ? [] : canonicalForms(tree);
-  const inside = (dir: string) => readDenies.some((root) => dir !== root && covers(root, dir));
+  const inside = (dir: string) => readDenies.some((root) => dir !== root && posixContainsPath(dir, root));
   const manifests = own.flatMap((path) => ancestorDirectories(path).filter(inside));
   return {
     roots: [...new Set([...covered, ...own])].toSorted(),
@@ -198,7 +277,7 @@ function darwinCommandProfile(
   stagedRoots: string[],
   dirs: Pick<CommandDirectories, "root" | "toolTree">,
 ) {
-  const closed = hostRoots();
+  const closed = SCRATCH_ROOTS.flatMap(canonicalForms).toSorted(compareCodeUnits);
   const userTemp = userTempRules();
   const sharedTmp = userTemp.shared;
   const readDenies = [...new Set([...base.deniedReadRoots, ...closed])].toSorted();
@@ -304,7 +383,8 @@ export function isolatedArgv(
     const remounts = [
       "/",
       ...policy.readDenies.filter(
-        (deny) => !BWRAP_WRITABLE_TMP.has(deny) && !policy.scratchRoots.some((root) => covers(deny, root)),
+        (deny) =>
+          !BWRAP_WRITABLE_TMP.has(deny) && !policy.scratchRoots.some((root) => posixContainsPath(root, deny)),
       ),
     ];
     return [policy.mechanismPath, ...bwrapCommandArgs({ ...policy, remounts }), ...argv];

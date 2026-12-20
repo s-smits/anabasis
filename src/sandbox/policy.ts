@@ -25,8 +25,6 @@ import { compareCodeUnits } from "../meta/stable-json.ts";
 import type { ToolOverlay } from "./linux-bwrap.ts";
 import { claim, hostFolder } from "./sandbox-root.ts";
 
-export type EnvValues = Record<string, string>;
-
 export type OptionalEnvValues = Record<string, string | undefined>;
 
 export interface SandboxSupport {
@@ -63,10 +61,6 @@ export const TOOLCHAIN_HOME_ROOTS = [
   "Library/Arduino15",
   "go",
 ];
-
-export function hostRoots(): string[] {
-  return SCRATCH_ROOTS.flatMap(canonicalForms).toSorted(compareCodeUnits);
-}
 
 export function hostScratch(prefix: string): string {
   mkdirSync(HOST_SCRATCH_ROOT, { recursive: true, mode: 0o700 });
@@ -170,13 +164,6 @@ export function ancestorDirectories(path: string): string[] {
     [current, parent] = [parent, dirname(parent)];
   }
   return ancestors.toReversed();
-}
-
-export function traversalMetadataRules(paths: string[]): string[] {
-  const ancestors = [...new Set(paths.flatMap(ancestorDirectories))]
-    .filter((path) => path !== "/")
-    .toSorted(compareCodeUnits);
-  return ancestors.map((path) => `(allow file-read-metadata (literal ${capturedJsonStringify(path)}))`);
 }
 
 export function surroundingSandbox(env: OptionalEnvValues): boolean {

@@ -2,7 +2,14 @@ import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
-import { eventsOf, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
+import {
+  eachEvent,
+  eventsOf,
+  isReferenceChange,
+  type LogEvent,
+  readCompact,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import { practiceRecords, referenceAtStart } from "../kernel/reports.ts";
 import { passed, practiceRan, ranUnder, solvesIn } from "../kernel/solves.ts";
 import { type Call, ownedBy, traced } from "../kernel/trace.ts";
@@ -390,6 +397,25 @@ export async function practisedSnapshot(
   return harness?.digest === digest ? { dir, harness } : null;
 }
 
+export function readSolveCalls(log: string, solves: Iterable<string>) {
+  const wanted = new Set(solves);
+  const found = new Map<string, Call[]>();
+  if (wanted.size === 0) return found;
+  eachEvent(
+    log,
+    (event, index) => {
+      if (!isString(event.data.solve) || !wanted.has(event.data.solve)) return;
+      const call = traced(event, index);
+      if (call?.part !== "call") return;
+      let list = found.get(call.id);
+      if (list === undefined) found.set(call.id, (list = []));
+      list.push(call);
+    },
+    (kind) => kind !== "solve.call",
+  );
+  return found;
+}
+
 export function solveCalls(events: readonly LogEvent[], solves: Iterable<string>) {
   const wanted = new Set(solves);
   if (wanted.size === 0) return new Map<string, Call[]>();
@@ -444,6 +470,7 @@ export function comparisonProgramUsage(
   session: string,
   harness: string,
   states: string,
+  log?: string,
 ): string | null {
   const tree = join(states, harness, TOOL_TREE_DIR);
   if (!existsSync(tree)) return null;
@@ -459,7 +486,8 @@ export function comparisonProgramUsage(
         passed(solve) !== null,
     )
     .map(({ id }) => id);
-  return programUsageLine(solveCalls(events, solves), solves, programs, "Programs run");
+  const calls = log === undefined ? solveCalls(events, solves) : readSolveCalls(log, solves);
+  return programUsageLine(calls, solves, programs, "Programs run");
 }
 
 function formatForeign(tree: string | null): string[] {
@@ -509,7 +537,7 @@ function checkSummary(
     .toSorted();
   const envScript = toolTreeEnv(harness.toolTree) !== undefined;
   const ties = campaignTies(dir, info);
-  const events = read(bench.request.log, (kind) => kind.endsWith(".turn"));
+  const events = readCompact(bench.request.log, TRACE_KINDS);
   const extraKeys = unknownToolSpecKeys(dir);
   const guideCoupling = [
     info.keptRuleIdNames.length > 0 && `rule ids (${info.keptRuleIdNames.join(", ")})`,
@@ -528,7 +556,7 @@ function checkSummary(
   const exactSolves = [...practice.records.values()].flatMap(
     (byHarness) => byHarness.get(harness.digest)?.solves ?? [],
   );
-  const calls = solveCalls(events, exactSolves);
+  const calls = readSolveCalls(bench.request.log, exactSolves);
   const toolBytes = harness.tools.length === 0 ? 0 : Buffer.byteLength(capturedJsonStringify(harness.tools));
   const guideBytes = harness.guide === null ? 0 : Buffer.byteLength(harness.guide, "utf8");
   return [

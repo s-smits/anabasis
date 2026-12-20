@@ -3,6 +3,7 @@ import {
   type ButtonHTMLAttributes,
   type HTMLAttributes,
   type ReactNode,
+  type RefObject,
   useCallback,
   useRef,
   useState,
@@ -560,17 +561,11 @@ export function DetailHead({
   );
 }
 
-export function Facts({
-  items,
-  row = false,
-  wide,
-}: {
-  items: readonly (readonly [string, ReactNode])[];
-  row?: boolean;
-  wide?: string;
-}): React.JSX.Element {
+type FactItems = readonly (readonly [string, ReactNode])[];
+
+function renderFacts(items: FactItems, className: string, wide: string | null): React.JSX.Element {
   return (
-    <dl className={row ? "ana-facts ana-facts--row" : "ana-facts"}>
+    <dl className={className}>
       {items.map(([label, value]) => (
         <div key={label} className={label === wide ? "is-wide" : undefined}>
           <dt>{label}</dt>
@@ -578,6 +573,41 @@ export function Facts({
         </div>
       ))}
     </dl>
+  );
+}
+
+export function Facts({ items }: { items: FactItems }): React.JSX.Element {
+  return renderFacts(items, "ana-facts", null);
+}
+
+export function RowFacts({ items, wide }: { items: FactItems; wide: string | null }): React.JSX.Element {
+  return renderFacts(items, "ana-facts ana-facts--row", wide);
+}
+
+export function DrillPane({
+  paneRef,
+  label,
+  busy,
+  hidden,
+  children,
+}: {
+  paneRef: RefObject<HTMLDivElement | null>;
+  label: string;
+  busy: true | undefined;
+  hidden: boolean;
+  children: ReactNode;
+}): React.JSX.Element {
+  return (
+    <div
+      ref={paneRef}
+      className="ana-drill"
+      tabIndex={-1}
+      aria-label={label}
+      aria-busy={busy}
+      hidden={hidden}
+    >
+      {children}
+    </div>
   );
 }
 

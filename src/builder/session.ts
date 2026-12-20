@@ -11,8 +11,9 @@ import {
   CALL_KINDS,
   isReferenceChange,
   type LogEvent,
-  read,
+  logIndexOf,
   readCompact,
+  readEventAt,
   TRACE_KINDS,
 } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
@@ -271,7 +272,7 @@ export async function session(
   const began = performance.now();
   const parent = await openHarness(request.parent);
   const { store } = dirs;
-  const before = read(log, (kind) => CALL_KINDS.has(kind) && kind !== "build.call");
+  const before = readCompact(log, null);
   const prior = before.find(({ kind }) => kind === BUILD_STARTED)?.data;
   if (
     prior !== undefined &&
@@ -301,9 +302,11 @@ export async function session(
   const { practiceSolves, ...sessionLimits } = limits;
   const openingBudget = openingOf(before)?.budget;
   const boundedByBudget = request.campaign !== undefined && openingBudget != null;
-  const last = before.findLast(
+  const lastIndex = before.findLastIndex(
     ({ kind, data }) => (kind === "build.turn" || kind === "build.call") && data.activeSeconds !== undefined,
-  )?.data;
+  );
+  const lastEvent = lastIndex === -1 ? undefined : before[lastIndex];
+  const last = lastEvent?.data;
   const since = began - 1000 * numberOf(last?.activeSeconds);
   const active = await makeBench(request, parent.digest, since, dirs.staged, dirs.home);
   const { sharedDir } = active.bench;
@@ -332,8 +335,9 @@ export async function session(
     store === undefined
       ? undefined
       : { dir: store, offset: numberOf(last?.turn), elapsed: active.clock.seconds };
-  if (last?.tool === "finish" && last.isError === false) {
-    const args = asRecord(last.args);
+  if (lastEvent !== undefined && last?.tool === "finish" && last.isError === false) {
+    const full = last.args === undefined ? readEventAt(log, logIndexOf(lastEvent, lastIndex))?.data : last;
+    const args = asRecord(full?.args);
     active.bench.note = asString(args?.note)?.trim() ?? null;
     const notes = args?.environment_notes;
     if (Array.isArray(notes) && notes.length > 0 && notes.every(isString))
@@ -363,18 +367,15 @@ export async function openingFor(bench: Bench, preview?: Used): Promise<string> 
   const comparedSteps = campaign.steps.flatMap((step) =>
     step.step === "comparison" && step.tally !== null ? [step] : [],
   );
-  const withCalls = comparedSteps.some(({ fresh }) => existsSync(join(request.states, fresh, TOOL_TREE_DIR)))
-    ? read(request.log, (kind) => kind.endsWith(".turn") || (kind.endsWith(".call") && kind !== "solve.call"))
-    : null;
-  const comparisonUsage =
-    withCalls === null
-      ? undefined
-      : new Map(
-          comparedSteps.flatMap(({ id, fresh }) => {
-            const line = comparisonProgramUsage(withCalls, id, fresh, request.states);
-            return line === null ? [] : [[id, line] as const];
-          }),
-        );
+  const hasTree = comparedSteps.some(({ fresh }) => existsSync(join(request.states, fresh, TOOL_TREE_DIR)));
+  const comparisonUsage = !hasTree
+    ? undefined
+    : new Map(
+        comparedSteps.flatMap(({ id, fresh }) => {
+          const line = comparisonProgramUsage(recorded, id, fresh, request.states, request.log);
+          return line === null ? [] : [[id, line] as const];
+        }),
+      );
   return firstMessage(
     request.contract,
     listedPractice(recorded, bench.tasks, practice, request.contract),

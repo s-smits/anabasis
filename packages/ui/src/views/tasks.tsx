@@ -9,6 +9,7 @@ import {
   Code,
   DetailHead,
   Disclosure,
+  DrillPane,
   EndingBadge,
   endingOf,
   enter,
@@ -18,6 +19,7 @@ import {
   NoSignal,
   Pending,
   RecordView,
+  RowFacts,
   Section,
   sideLabel,
   Trace,
@@ -351,6 +353,7 @@ export function TasksPane({ reading, navigation }: PaneProps): React.JSX.Element
   const { task, solve } = navigation.route;
   const grid = useTasks(detailsOf(reading));
   const detail = useTask(detailsOf(reading), task);
+  const solveLive = useSolve(detailsOf(reading), solve);
   const shown = task !== null && (detail.current || detail.error !== null) ? task : null;
   const late = useLate(task === null ? null : detail);
   const outer = useDrill(shown ?? (solve === null ? null : `solve:${solve}`));
@@ -376,13 +379,7 @@ export function TasksPane({ reading, navigation }: PaneProps): React.JSX.Element
         <TaskGridView grid={grid.data} onOpen={(version) => enter(navigation, { task: version })} />
       </div>
       {shown === null ? null : (
-        <div
-          ref={outer.detail}
-          className="ana-drill"
-          tabIndex={-1}
-          aria-label="Selected task"
-          hidden={solve !== null}
-        >
+        <DrillPane paneRef={outer.detail} label="Selected task" busy={undefined} hidden={solve !== null}>
           <div ref={inner.list}>
             {detail.data === null || !detail.current ? (
               <Pending live={detail} what="the task" />
@@ -395,17 +392,19 @@ export function TasksPane({ reading, navigation }: PaneProps): React.JSX.Element
               />
             )}
           </div>
-        </div>
+        </DrillPane>
       )}
       {solve === null ? null : (
-        <div ref={inner.detail} className="ana-drill" tabIndex={-1} aria-label={`Solve ${solve}`}>
-          <SolveView
+        <DrillPane paneRef={inner.detail} label={`Solve ${solve}`} busy={undefined} hidden={false}>
+          <SolveAnswerView
+            live={solveLive}
+            late
             reading={reading}
             navigation={navigation}
             back={{ solve: null }}
             backLabel={task === null ? "Back to tasks" : "Back to the task"}
           />
-        </div>
+        </DrillPane>
       )}
       {outer.marker}
       {inner.marker}
@@ -515,8 +514,8 @@ function SolveDetailView({
         </span>
       </DetailHead>
       <AnswerIssues answer={detail} />
-      <Facts
-        row
+      <RowFacts
+        wide={null}
         items={[
           ["Turns", solve.turns === null ? "open" : String(solve.turns)],
           ["Calls", String(solve.calls)],
@@ -581,25 +580,6 @@ export function SolveAnswerView({
   );
 }
 
-function SolveView({
-  reading,
-  navigation,
-  back,
-  backLabel,
-}: Back & { reading: CampaignReading; navigation: Navigation }): React.JSX.Element {
-  const live = useSolve(detailsOf(reading), navigation.route.solve);
-  return (
-    <SolveAnswerView
-      live={live}
-      late
-      reading={reading}
-      navigation={navigation}
-      back={back}
-      backLabel={backLabel}
-    />
-  );
-}
-
 function RulingCell({ row, tier, withheld }: { row: SolveRow; tier: Tier; withheld: Withheld }) {
   if (!isRejection(row)) return null;
   if (row.ruling !== undefined) {
@@ -652,9 +632,10 @@ export function SolveTable({
 }): React.JSX.Element {
   const task = (row: SolveRow) => row.taskId ?? shortHash(row.task, 8);
   const comparison = (row: SolveRow) => row.comparison ?? "practice";
-  const columns: readonly (TableColumn<SolveRow> & { readonly part?: SolveColumn })[] = [
+  const columns: readonly (TableColumn<SolveRow> & { readonly part: SolveColumn | null })[] = [
     {
       id: "solve",
+      part: null,
       head: "Solve",
       sort: (row) => row.id,
       cell: (row) => (
@@ -691,6 +672,7 @@ export function SolveTable({
     },
     {
       id: "ending",
+      part: null,
       head: "Ending",
       sort: (row) => endingOf(row.ending).label,
       choice: (row) => endingOf(row.ending).label,
@@ -698,20 +680,36 @@ export function SolveTable({
     },
     {
       id: "turns",
+      part: null,
       head: "Turns",
       numeric: true,
       sort: (row) => row.turns,
       cell: (row) => row.turns ?? "open",
     },
-    { id: "calls", head: "Calls", numeric: true, sort: (row) => row.calls, cell: (row) => row.calls },
+    {
+      id: "calls",
+      part: null,
+      head: "Calls",
+      numeric: true,
+      sort: (row) => row.calls,
+      cell: (row) => row.calls,
+    },
     {
       id: "time",
+      part: null,
       head: "Time",
       numeric: true,
       sort: (row) => row.seconds,
       cell: (row) => seconds(row.seconds),
     },
-    { id: "cost", head: "Cost", numeric: true, sort: (row) => row.billed, cell: (row) => money(row.billed) },
+    {
+      id: "cost",
+      part: null,
+      head: "Cost",
+      numeric: true,
+      sort: (row) => row.billed,
+      cell: (row) => money(row.billed),
+    },
     {
       id: "ruling",
       part: "ruling",
@@ -724,7 +722,7 @@ export function SolveTable({
       <Table
         label="solves"
         rows={rows}
-        columns={columns.filter(({ part }) => part === undefined || show.includes(part))}
+        columns={columns.filter(({ part }) => part === null || show.includes(part))}
         rowKey={(row) => row.id}
         search={(row) => `${row.id} ${task(row)} ${comparison(row)} ${harnessLabel(reading, row.harness)}`}
         placeholder="Search solves by id, task or harness"

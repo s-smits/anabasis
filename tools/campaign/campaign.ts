@@ -13,7 +13,6 @@ import {
   type Models,
   type ThinkingLevel,
 } from "@earendil-works/pi-ai";
-import { THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { antigravityExecutable, usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, servedByClaude, SWEEP_COMPACT_WINDOW } from "#src/agent/backends/claude.ts";
 import { CLAUDE_SESSIONS_DIR, type ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
@@ -70,6 +69,7 @@ import { hashJsonValue, sameJsonValue } from "#src/meta/stable-json.ts";
 import { campaignLog, CODE_TREES, codeOf, FOLLOWED, REPO, SEED_FILE, treeFault } from "../runs/registry.ts";
 import { stageExam, sweepResources, taskCheckers } from "./exam.ts";
 
+const THINKING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 type NamedSolver = { readonly model: string; readonly effort: ThinkingLevel; readonly window?: number };
 type CampaignArgs = {
   readonly name: string;

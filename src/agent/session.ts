@@ -48,7 +48,7 @@ import { releaseRoot } from "../sandbox/sandbox-root.ts";
 
 export type AgentTool = ToolRegistration;
 
-export type AgentModels = (home: string, shutdown: AbortSignal, cwd?: string, role?: string) => Models;
+type AgentModels = (home: string, shutdown: AbortSignal, cwd?: string, role?: string) => Models;
 
 export interface AgentSpec {
   readonly models: AgentModels;

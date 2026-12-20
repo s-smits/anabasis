@@ -13,8 +13,6 @@ import { dirname, join, resolve } from "../meta/path.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { processTable } from "../meta/process-table.ts";
 
-export type ReleaseRoot = () => Promise<void>;
-
 export const hostFolder = (root: string): string => `${root}.host`;
 
 const claimOf = (root: string): string => `${root}.owner`;
@@ -44,7 +42,7 @@ async function clearAbandoned(root: string): Promise<void> {
   }
 }
 
-export async function claimRoot(root: string): Promise<ReleaseRoot> {
+export async function claimRoot(root: string): Promise<() => Promise<void>> {
   const at = resolve(root);
   mkdirSync(dirname(at), { recursive: true });
   // SAFETY: check occupancy under holder flock so unclaimed leftovers are never overwritten.

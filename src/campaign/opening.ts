@@ -1,10 +1,11 @@
+import type { Draft } from "../examiner/draft.ts";
+import { unadmitted } from "../kernel/acceptance.ts";
+import { SIZE } from "../kernel/compare.ts";
 import type { Limits } from "../kernel/condition.ts";
-import type { CheckerExtension, Draft } from "../examiner/draft.ts";
-import { type Checker, checkerDigest, type Control, unadmitted } from "../kernel/acceptance.ts";
-import { textFiles } from "../kernel/answer-files.ts";
 import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
 import {
   CALL_KINDS,
+  eachEvent,
   eventsOf,
   type LogEvent,
   read,
@@ -12,27 +13,23 @@ import {
   readFirstOfKind,
   TRACE_KINDS,
 } from "../kernel/log.ts";
-import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
-import { SIZE } from "../kernel/compare.ts";
-import { exampleId } from "../kernel/task.ts";
-import type { Task } from "../kernel/verify.ts";
+import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { existsSync } from "../meta/filesystem.ts";
-import { decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
+import { parseJsonAs } from "../meta/json-runtime.ts";
 import {
   asArray,
+  asNumber,
   asRecord,
   asString,
   isNumber,
   isString,
   type JsonObject,
   type JsonValue,
-  numberOf,
-  textOf,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
-import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
+import { hashJsonValue } from "../meta/stable-json.ts";
 import type { Plan } from "./admission.ts";
 
 export interface Recorded {
@@ -114,24 +111,20 @@ export function recordedSetting(events: readonly LogEvent[]): Recorded | null {
   const { solver, minutes, turns, modelTurns, target, solves } =
     eventsOf(events, SETTING).at(-1)?.event.data ?? {};
   const by = asRecord(solver);
-  if (isNumber(turns) && turns !== LIMITS.turns)
+  if (isNumber(turns) && turns !== LIMITS.turns) {
     throw new Error(
       `the campaign's setting was recorded with ${String(turns)} prompts a solve, and this source gives every solve ${String(LIMITS.turns)}: no tally on record speaks for it. Run it from the commit it was recorded at`,
     );
+  }
   if (!isNumber(minutes) || !isNumber(target) || (modelTurns !== null && !isNumber(modelTurns))) return null;
-  const hasSolver =
-    isString(by?.model) && isString(by.effort) && (by.window === undefined || isNumber(by.window));
-  if (solver !== null && !hasSolver) return null;
+  const parsedSolver =
+    isString(by?.model) && isString(by.effort) && (by.window === undefined || isNumber(by.window))
+      ? { model: by.model, effort: by.effort, ...keyIfDefined("window", asNumber(by.window) ?? undefined) }
+      : null;
+  if (solver !== null && parsedSolver === null) return null;
   const lastSolves = eventsOf(events, "comparison.started").at(-1)?.event.data.solves;
   return {
-    solver:
-      isString(by?.model) && isString(by.effort)
-        ? {
-            model: by.model,
-            effort: by.effort,
-            ...keyIfDefined("window", isNumber(by.window) ? by.window : undefined),
-          }
-        : null,
+    solver: parsedSolver,
     minutes,
     modelTurns,
     target,
@@ -232,7 +225,15 @@ export function readOpeningProject(path: string): string | null {
   const opened = readFirstOfKind(path, "campaign.opened");
   const first = opened === null ? null : (openingOf([opened])?.project ?? null);
   if (first !== null || opened === null) return first;
-  return openingOf(read(path, (k) => k !== "campaign.opened"))?.project ?? null;
+  let last: string | null = null;
+  eachEvent(
+    path,
+    (event) => {
+      last = asString(event.data.project);
+    },
+    (k) => k !== "campaign.opened",
+  );
+  return last;
 }
 
 export function planOf(
@@ -278,169 +279,3 @@ export function planOf(
     ...keyIfDefined("currentInstrument", beside.currentInstrument),
   };
 }
-
-const EXTENSION_KEYS = new Set([
-  "evaluator",
-  "accept_controls",
-  "baseline_controls",
-  "reject_controls",
-  "tasks",
-]);
-
-const nonEmpty = (v: unknown): v is string => isString(v) && v !== "";
-const isFileEntry = (v: unknown): boolean => {
-  const r = asRecord(v);
-  return (
-    r !== null &&
-    nonEmpty(r.path) &&
-    (isString(r.text) ||
-      nonEmpty(r.base64) ||
-      (Array.isArray(r.entries) &&
-        r.entries.every((e) => {
-          const f = asRecord(e);
-          return f !== null && nonEmpty(f.path) && isString(f.text);
-        })))
-  );
-};
-const validControls = (v: unknown, needCheck: boolean): boolean =>
-  Array.isArray(v) &&
-  v.every((item) => {
-    const r = asRecord(item);
-    const task = numberOf(r?.task, -1);
-    return (
-      r !== null &&
-      Number.isInteger(task) &&
-      task >= 0 &&
-      (r.files === undefined || (Array.isArray(r.files) && r.files.every(isFileEntry))) &&
-      (!needCheck || isString(r.check))
-    );
-  });
-
-function isCheckerExtension(value: unknown): value is CheckerExtension {
-  const r = asRecord(value);
-  if (r === null || Object.keys(r).some((k) => !EXTENSION_KEYS.has(k))) return false;
-  return (
-    (nonEmpty(r.evaluator) || nonEmpty(asRecord(r.evaluator)?.from_file)) &&
-    Array.isArray(r.tasks) &&
-    r.tasks.length >= 2 &&
-    r.tasks.every((item) => {
-      const t = asRecord(item);
-      return (
-        t !== null &&
-        isString(t.family) &&
-        t.family.trim() !== "" &&
-        Object.hasOwn(t, "public_input") &&
-        Object.hasOwn(t, "hidden")
-      );
-    }) &&
-    validControls(r.accept_controls, false) &&
-    (r.baseline_controls === undefined || validControls(r.baseline_controls, false)) &&
-    validControls(r.reject_controls, true)
-  );
-}
-
-export function checkerFields(args: CheckerExtension) {
-  const controlOf = ({ task, answer, files }: CheckerExtension["accept_controls"][number]) => ({
-    task,
-    // SAFETY: a tool's arguments are JSON the provider parsed.
-    answer:
-      answer === undefined
-        ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
-        : (answer as JsonValue),
-    ...keyIfDefined("files", files),
-  });
-  return {
-    evaluator: textOf(args.evaluator),
-    tasks: args.tasks.map(({ family, public_input, hidden }) => ({
-      family,
-      // SAFETY: draft_exam task public_input and hidden are JSON values resolved by fromHome.
-      publicInput: public_input as JsonValue,
-      // SAFETY: draft_exam task hidden field is a JSON value resolved by fromHome above.
-      hidden: decodedJsonText((hidden ?? null) as JsonValue),
-    })),
-    accept: args.accept_controls.map(controlOf),
-    ...keyIfDefined("baseline", args.baseline_controls?.map(controlOf)),
-    reject: args.reject_controls.map((row) => ({ ...controlOf(row), check: row.check })),
-  };
-}
-
-export const draftContentDigest = (
-  instrument: string,
-  tasks: readonly Task[],
-  controls: readonly Control[],
-): string =>
-  hashJsonValue({
-    instrument,
-    tasks,
-    accept: controls.filter((c) => c.refusedBy === null && c.baseline !== true),
-  });
-
-export function auditRecordFault(
-  prior: readonly LogEvent[],
-  want: { readonly session: string; readonly instrument: string; readonly draftDigest: string },
-  before = prior.length,
-): string | null {
-  const audit = eventsOf(prior, "referee.draft").findLast(
-    ({ index, event }) => index < before && event.data.session === want.session,
-  )?.event.data;
-  if (
-    audit?.verdict !== "sound" ||
-    isString(audit.error) ||
-    !Array.isArray(audit.probeRows) ||
-    audit.probeRows.length === 0 ||
-    audit.instrumentDigest !== want.instrument ||
-    audit.draftDigest !== want.draftDigest
-  )
-    return "Unapproved or changed checker";
-  return null;
-}
-
-export function admittedExtensions(events: readonly LogEvent[], frozen: Checker, frozenAt: number) {
-  const admitted = new Map<
-    string,
-    {
-      readonly index: number;
-      readonly session: string;
-      readonly digest: string;
-      readonly source: CheckerExtension;
-    }
-  >();
-  for (const {
-    index,
-    event: { kind, data },
-  } of eventsOf(events, ["checker.admitted", "task.proposed"])) {
-    if (kind === "checker.admitted") {
-      const { source, digest, session } = data;
-      if (index <= frozenAt || !isString(digest) || !isCheckerExtension(source))
-        return { fault: "invalid checker admission", admitted };
-      if (session !== `checker-${hashJsonValue(source)}` || admitted.has(digest))
-        return { fault: "duplicate or mismatched checker admission", admitted };
-      const instrument = checkerDigest({
-        contract: frozen.contract,
-        checks: digest,
-        ...keyIfDefined("tools", frozen.tools),
-      });
-      const fields = checkerFields(source);
-      const tasks: Task[] = fields.tasks.map((task, idx) => ({ taskId: exampleId(idx), ...task }));
-      const controls: Control[] = fields.accept.map(({ task, answer, files }) => ({
-        taskId: exampleId(task),
-        answer,
-        refusedBy: null,
-        ...keyIfDefined("files", files && textFiles(files)),
-      }));
-      const draftDigest = draftContentDigest(instrument, tasks, controls);
-      const fault = auditRecordFault(events, { session, instrument, draftDigest }, index);
-      if (fault !== null) return { fault: `${fault} (${digest.slice(0, 8)})`, admitted };
-      admitted.set(digest, { index, session, digest, source });
-    } else if (isString(data.checker) && data.checker !== frozen.checks && !admitted.has(data.checker)) {
-      return { fault: `unadmitted task checker (${data.checker.slice(0, 8)})`, admitted };
-    }
-  }
-  return { fault: null, admitted };
-}
-
-export const checkerExtensionFault = (
-  events: readonly LogEvent[],
-  frozen: Checker,
-  frozenAt: number,
-): string | null => admittedExtensions(events, frozen, frozenAt).fault;

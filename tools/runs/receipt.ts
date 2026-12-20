@@ -11,6 +11,7 @@ import {
 import { effectiveEndedOf } from "#src/kernel/reports.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import {
+  containsPath,
   existsSync,
   lstatSync,
   openSync,
@@ -24,14 +25,24 @@ import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta
 import { asRecord, asString, isNumber, isString, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { hasText } from "#src/meta/text.ts";
 import { toolchainPathDirs } from "#src/sandbox/policy.ts";
-import { flagOf, HERE, keepers, ownArgs, processes, remember, runs, SEAT, writers } from "./registry.ts";
-import type { Run, Running } from "./registry.ts";
+import {
+  flagOf,
+  HERE,
+  keepers,
+  ownArgs,
+  processes,
+  remember,
+  type Run,
+  type Running,
+  runs,
+  SEAT,
+  writers,
+} from "./registry.ts";
 
 interface Wait {
   readonly for: string;

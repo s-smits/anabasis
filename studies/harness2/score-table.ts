@@ -1,9 +1,20 @@
-import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import {
+  existsSync,
+  isContainedRealDir,
+  isContainedRegularFile,
+  readdirSync,
+  readFileSync,
+} from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import {
+  asString,
+  isNumber,
+  isRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+} from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { isContainedRealDir, isContainedRegularFile } from "#src/meta/path-containment.ts";
 import {
   CONDITION_LOCK_FILE,
   readBlindRegistry,

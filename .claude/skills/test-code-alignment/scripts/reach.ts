@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
+  containsPath,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  posixContainsPath,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -15,7 +17,6 @@ import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { dirname, join, relative, resolve } from "#src/meta/path.ts";
-import { containsPath, posixContainsPath } from "#src/meta/path-containment.ts";
 import { pooled } from "#src/meta/pool.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -29,12 +30,13 @@ import { orphanBlocks } from "./reverse.ts";
 import {
   changedLines,
   cleanLocalTestEnv,
+  type FileCoverage,
   functionsOf,
   indexSuites,
+  type NamedFunction,
   parseLcov,
   productionSpawners,
 } from "./shared.ts";
-import type { FileCoverage, NamedFunction } from "./shared.ts";
 
 type ReachBucket = "entered" | "answered" | "unentered" | "spawn-only" | "inline-arrow";
 interface FunctionReach {

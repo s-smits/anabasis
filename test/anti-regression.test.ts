@@ -1,3 +1,4 @@
+import { type Condition, conditionId, settingId } from "../src/kernel/condition.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   bufferCanaryStatus,
@@ -16,7 +17,6 @@ import { BARE_HARNESS_DIGEST } from "#tools/runs/bench-store.ts";
 import { compared, fixedIn, NO_LABELS, UNSETTLED } from "#src/campaign/comparison.ts";
 import { ablationPause } from "#src/campaign/signal.ts";
 import { checkerDigest } from "#src/kernel/acceptance.ts";
-import { type Condition, conditionId, settingId } from "#src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import {
   mkdirSync,

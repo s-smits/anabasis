@@ -1,3 +1,4 @@
+import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import type { Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
@@ -10,8 +11,13 @@ import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts
 import { sha256, sha256OfFile, treeContent } from "#src/meta/digest.ts";
 import {
   appendFileSync,
+  assertContainedNoSymlink,
+  containsPath,
   cpSync,
   existsSync,
+  hasEscapingSymlinkInTree,
+  isContainedRealDir,
+  isContainedRegularFile,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -28,18 +34,10 @@ import { isNumber, isRecord, isString, type JsonObject } from "#src/meta/json-sh
 import { keyIfDefined, keyIfNotNull, keysIf } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import {
-  assertContainedNoSymlink,
-  containsPath,
-  hasEscapingSymlinkInTree,
-  isContainedRealDir,
-  isContainedRegularFile,
-} from "#src/meta/path-containment.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { usesExternalWebSearch } from "#src/agent/backends/models.ts";
 import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
 import {
   type ConditionLock,

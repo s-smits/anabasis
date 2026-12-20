@@ -9,14 +9,13 @@ import {
   snapshot,
 } from "#src/builder/store.ts";
 import { type Bench, endingWith, PRACTICE_FAULT, practiceFeedback, traceTool } from "#src/builder/tools.ts";
-import { Refused, stopRule } from "#src/campaign/admission.ts";
+import { comparisonsOf, crashedRun, Refused, stopRule } from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { executedTasks, startOf } from "#src/campaign/comparison.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import type { Opening } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction, practiceDue } from "#src/campaign/scheduler.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun } from "#src/campaign/state.ts";
 import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
@@ -42,7 +41,7 @@ import {
   poolOf,
   promoted as promotedOf,
 } from "#src/kernel/reports.ts";
-import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
+import { isUnderpoweredPool, poweredFloor } from "#src/kernel/compare.ts";
 import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";

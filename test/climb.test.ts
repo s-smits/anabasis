@@ -1,6 +1,8 @@
+import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { ANSWER_FILE } from "../src/kernel/answer-files.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { drawLines } from "#skills/comparison-reading/scripts/size.ts";
-import { stopRule } from "../src/campaign/admission.ts";
+import { campaignState, type Plan, stopRule } from "../src/campaign/admission.ts";
 import {
   climbReportData,
   type Epoch,
@@ -13,10 +15,8 @@ import {
 import { planOf } from "../src/campaign/opening.ts";
 import { scoredSet } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { campaignState, type Plan } from "../src/campaign/state.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { GUIDE_FILE } from "../src/meta/bundle-layout.ts";
 import {
@@ -33,7 +33,6 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
-import { ANSWER_FILE } from "../src/tools/answer.ts";
 import type { Seats } from "../tools/campaign/campaign-terms.ts";
 import { barLines, epochLine, promotionCosts, riskLines, validityOf } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";

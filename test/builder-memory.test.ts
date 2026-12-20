@@ -1,5 +1,5 @@
+import { keepMemory, MEMORY_FILE, MEMORY_LIMIT } from "../src/sandbox/policy.ts";
 import { describe, expect, it } from "bun:test";
-import { keepMemory, MEMORY_FILE, MEMORY_LIMIT } from "../src/builder/session.ts";
 import {
   existsSync,
   mkdtempSync,

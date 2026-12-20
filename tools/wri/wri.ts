@@ -1,7 +1,7 @@
+import { lastHost } from "#src/kernel/condition.ts";
 import { campaignLabel } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/cli.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
-import { lastHost } from "#src/kernel/condition.ts";
 import { CALL_KINDS, LOG_FILE, type LogEvent, read, readCompact } from "#src/kernel/log.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";

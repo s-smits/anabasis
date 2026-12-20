@@ -1,10 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   closeSync,
+  containsPath,
   existsSync,
   lockExclusiveSync,
   mkdtempSync,
   openSync,
+  posixContainsPath,
   readFileSync,
   rmSync,
   withAsyncFileLock,
@@ -13,7 +15,6 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedSpawn, processAnswers, runtimeProcess } from "../src/meta/process.ts";
 import { join, sep } from "../src/meta/path.ts";
-import { containsPath, posixContainsPath } from "../src/meta/path-containment.ts";
 import { errorCode } from "../src/meta/runtime-values.ts";
 import { hashJsonValue, sameJsonValue, stableJson } from "../src/meta/stable-json.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/optional-key.ts";

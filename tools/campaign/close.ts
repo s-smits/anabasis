@@ -1,5 +1,13 @@
-import { aloneOf, climbReportData, epochsOf, validityOf } from "#src/campaign/climb.ts";
-import type { ControlReading, Epoch, FalsePromotion, StarterRead } from "#src/campaign/climb.ts";
+import {
+  aloneOf,
+  climbReportData,
+  type ControlReading,
+  type Epoch,
+  epochsOf,
+  type FalsePromotion,
+  type StarterRead,
+  validityOf,
+} from "#src/campaign/climb.ts";
 import { UNSETTLED, validTotals } from "#src/campaign/comparison.ts";
 import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import { type Called, calledBy, namesOf, short } from "#src/campaign/move.ts";
@@ -8,7 +16,7 @@ import { harnessesOf } from "../runs/registry.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
 import { spreadApart, upperBound } from "#src/kernel/compare.ts";
-import { writtenTasks } from "#src/kernel/history.ts";
+import { writtenTasks } from "#src/kernel/solves.ts";
 import {
   CALL_KINDS,
   eventsOf,
@@ -18,7 +26,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { comparisonsOf } from "#src/campaign/state.ts";
+import { comparisonsOf } from "#src/campaign/admission.ts";
 import {
   type ComparisonReport,
   effectiveEndedOf,
@@ -27,10 +35,16 @@ import {
   promoted,
 } from "#src/kernel/reports.ts";
 import { billedAll, billedBetween, billedParts, costLine, spendOf } from "#src/kernel/meter.ts";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
+import {
+  containsPath,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { containsPath } from "#src/meta/path-containment.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural, tallyText } from "#src/meta/text.ts";

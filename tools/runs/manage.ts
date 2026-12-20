@@ -1,3 +1,4 @@
+import { lastHost } from "#src/kernel/condition.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import {
@@ -8,13 +9,13 @@ import {
   pauseWaitMs,
   pendingAfterReport,
 } from "#src/campaign/signal.ts";
-import { lastHost } from "#src/kernel/condition.ts";
+import { examinerSessions } from "#src/kernel/solves.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endedData, lastReports, spent } from "#src/kernel/reports.ts";
-import { examinerSessions } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { unfinished } from "#src/kernel/trace.ts";
 import {
+  containsPath,
   cpSync,
   existsSync,
   mkdirSync,
@@ -29,7 +30,6 @@ import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
@@ -83,7 +83,9 @@ import {
   openComparisons,
   processes,
   publishedAt,
+  type Run,
   runNamed,
+  type Running,
   runsAs,
   SEED_FILE,
   standing,
@@ -92,7 +94,6 @@ import {
   wholeLines,
   writers,
 } from "./registry.ts";
-import type { Run, Running } from "./registry.ts";
 import { logAcross } from "./snapshots.ts";
 
 export const WAIT_HOURS = "0.25";

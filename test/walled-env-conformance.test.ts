@@ -1,10 +1,11 @@
+import { solveDirs } from "../src/sandbox/policy.ts";
 import { describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { registerEnvConformance } from "@earendil-works/pi-durable/testing";
 import { mkdtempSync, realpathSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { sandboxBase, solveDirs } from "../src/tools/command.ts";
+import { sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 

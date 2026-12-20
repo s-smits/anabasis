@@ -2,7 +2,7 @@ import { boundText } from "../../src/meta/bounded-text.ts";
 import { existsSync, readFileSync, statSync } from "../../src/meta/filesystem.ts";
 import { hostTool } from "../../src/meta/host-tool.ts";
 import { keyIfDefined } from "../../src/meta/optional-key.ts";
-import { isPrivateEnvPath } from "../../src/meta/path-segment.ts";
+import { isPrivateEnvPath } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { CAPTURE_MAX_BYTES, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
 

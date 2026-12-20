@@ -4,7 +4,7 @@ import { openingOf } from "#src/campaign/opening.ts";
 import { pendingAfterReport } from "#src/campaign/signal.ts";
 import { BARE_HARNESS_DIGEST } from "#src/harness/files.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { existsSync, isContainedRealDir, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import {
   asArray,
@@ -18,7 +18,6 @@ import {
   textOf,
 } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { isContainedRealDir } from "#src/meta/path-containment.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
 import {

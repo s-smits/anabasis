@@ -68,7 +68,7 @@ The later Jobstat run used 98 single-case families out of 100, up from 13 of 62 
 | Setting | Stands (`HEAD`) | Open |
 | --- | --- | --- |
 | Level & test | Default `0.05`. New comparisons with a Judge use a one-sided sign test and a separate regression check for validity and code. Code-only comparisons use Wilcoxon signed ranks. Registered comparisons keep their original terms. | Check A/A results and external transfer. |
-| Scored set, solves | `SIZE = { tasks: 20, solves: 2 }`, `MIN_POWERED_TASKS = 15` (`src/kernel/size.ts`) | |
+| Scored set, solves | `SIZE = { tasks: 20, solves: 2 }`, `MIN_POWERED_TASKS = 15` (`src/kernel/compare.ts`) | |
 | Score | `POINTS_SCALE = 1000`: validity first (`±500..1000`), then `[0, 1]` code objective (`TIE_TOLERANCE = 0.01`), plus blinded `AB`/`BA` `judgePair` inside an offline read-only sandbox with native `read`/`bash` (standalone pure judging scores the unanimous sign directly; conditional `tieBreak` applies `TIE_BREAK_STEP = 0.05` on code ties, with step-less historical logs replaying at `0.002`); cost never enters scores | Stage-1 30-pair calibration check of `judgePair` prompt |
 | Solve budget & effort | `50` model turns, `30` minutes (`LIMITS`, `tools/campaign/campaign.ts`); default effort `hhmm` on `opus`/`gpt` (`gpt-6.2-sol`) and `mmll` on `astra` (`gpt-6.3-astra`) (`tools/runs/fresh.ts`) | Matched solver-effort comparison on `v19` `jobstat` |
 | Network in a solve | Open in campaign solves on both arms alike; verifier sandbox offline; external `studies/shared/pi-solve.ts` runs `--sandbox --deny` with trajectory host audits | Optional DNS resolver block on `hf.co`/`huggingface.co` |

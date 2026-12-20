@@ -1,3 +1,4 @@
+import { recordCondition, settingId } from "../src/kernel/condition.ts";
 import { afterAll, expect, it, spyOn } from "bun:test";
 import {
   compared,
@@ -20,7 +21,6 @@ import { epochsOf } from "../src/campaign/climb.ts";
 import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
 import { settleReading } from "../src/campaign/settle.ts";
 import { scored } from "../src/kernel/compare.ts";
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { stopRule } from "../src/campaign/admission.ts";
 import { lastReports, pairsReported } from "../src/kernel/reports.ts";

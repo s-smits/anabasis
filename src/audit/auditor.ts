@@ -5,16 +5,21 @@ import { type AgentModels, type AgentTool, runAgent } from "../agent/session.ts"
 import { endingWith } from "../builder/tools.ts";
 import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
-import { acceptedAnswers, proposalsOf } from "../kernel/history.ts";
+import { acceptedAnswers, labelsIn, proposalsOf, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
 import { append, eventsOf, type LogEvent, read, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
-import { labelsIn, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
-import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
-import { applicableTruthChecks, blockingOf, decides, readBrief } from "../kernel/verify.ts";
+import {
+  applicableTruthChecks,
+  blockingOf,
+  decides,
+  readBrief,
+  type Task,
+  type Verifier,
+  type VerifyResult,
+} from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { clockText } from "../meta/clock.ts";
-import { resolveJsonPath } from "../meta/json-evidence.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { capturedJsonStringify, resolveJsonPath } from "../meta/json-runtime.ts";
 import { asString, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../meta/optional-key.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
@@ -22,8 +27,16 @@ import { waitOut } from "../solver/run.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type Ruling, RULINGS } from "./agreement.ts";
-import type { ProbeRow } from "./probe.ts";
-import { conclusive, FILE, formedOnly, inAuditWorkspace, inFile, reaches, verifyDirTool } from "./probe.ts";
+import {
+  conclusive,
+  FILE,
+  formedOnly,
+  inAuditWorkspace,
+  inFile,
+  type ProbeRow,
+  reaches,
+  verifyDirTool,
+} from "./probe.ts";
 
 export type { Ruling };
 

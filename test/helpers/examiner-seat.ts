@@ -1,11 +1,13 @@
+import type { Condition } from "../../src/kernel/condition.ts";
 import {
   createAssistantMessageEventStream,
   createModels,
   fauxAssistantMessage,
   fauxProvider,
+  type FauxResponseStep,
   fauxToolCall,
+  type Models,
 } from "@earendil-works/pi-ai";
-import type { FauxResponseStep, Models } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { CLAUDE_COMPACTED } from "../../src/agent/backends/claude.ts";
@@ -13,7 +15,6 @@ import type { AgentTool } from "../../src/agent/session.ts";
 import type { Draft } from "../../src/examiner/draft.ts";
 import type { ExamRequest } from "../../src/examiner/session.ts";
 import type { ExaminerSandbox } from "../../src/examiner/shell.ts";
-import type { Condition } from "../../src/kernel/condition.ts";
 import type { Contract } from "../../src/kernel/contract.ts";
 import { type EventKind, read } from "../../src/kernel/log.ts";
 import { type TaskPackage, taskVersion } from "../../src/kernel/task.ts";

@@ -10,8 +10,7 @@
 //   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[baseline-item:*]`, `[binary:*]`, `[ceiling:*]`, `[unprobed:*]`)
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
-import { resolveJsonPointer } from "../meta/json-evidence.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { capturedJsonStringify, resolveJsonPointer } from "../meta/json-runtime.ts";
 import {
   asRecord,
   asString,
@@ -25,8 +24,7 @@ import {
   typeName,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { basename, extname } from "../meta/path.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { basename, extname, isSafePathSegment } from "../meta/path.ts";
 import { pooled } from "../meta/pool.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";

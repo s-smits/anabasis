@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  containsPath,
   cpSync,
   existsSync,
   lstatSync,
@@ -21,9 +22,7 @@ import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta
 import { asRecord, isNumber, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
-import { containsPath } from "#src/meta/path-containment.ts";
-import { isPrivateEnvPath } from "#src/meta/path-segment.ts";
+import { dirname, isAbsolute, isPrivateEnvPath, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";

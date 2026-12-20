@@ -7,7 +7,14 @@ import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { type Call, type TraceRole, tracesIn, type Turn } from "#src/kernel/trace.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import { sha256 } from "#src/meta/digest.ts";
-import { mkdirSync, readFileSync, replaceFile, withFileLock } from "#src/meta/filesystem.ts";
+import {
+  assertContainedNoSymlink,
+  isContainedRegularFile,
+  mkdirSync,
+  readFileSync,
+  replaceFile,
+  withFileLock,
+} from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import {
   asArray,
@@ -20,7 +27,6 @@ import {
   textOf,
 } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { assertContainedNoSymlink, isContainedRegularFile } from "#src/meta/path-containment.ts";
 import { pooled } from "#src/meta/pool.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { modelNamed, sweepOptions } from "#tools/campaign/campaign.ts";

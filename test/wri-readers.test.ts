@@ -1,3 +1,4 @@
+import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { loadRuns } from "#skills/main/runs.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
@@ -5,7 +6,7 @@ import {
   STARTED as COMPARISON_STARTED,
 } from "../src/campaign/comparison.ts";
 import { isSignificant, minDetectableWinRate } from "../src/kernel/compare.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { solvesIn } from "../src/kernel/solves.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { lastReports, referenceOf } from "../src/kernel/reports.ts";
 import {
@@ -26,7 +27,6 @@ import { HOST_TOOLS_FILE } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/stable-json.ts";
 import { hasWholeToken } from "../src/meta/text.ts";
-import { solvesIn } from "../src/kernel/solves.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import { aimRows, nearnessRows, practiceRows } from "../tools/wri/tasks.ts";
 import {

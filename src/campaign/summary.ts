@@ -1,21 +1,20 @@
-import { pointsOf, scoresIn, testOf } from "../kernel/compare.ts";
-import type { Tally } from "../kernel/compare.ts";
-import { proposalsOf } from "../kernel/history.ts";
-import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
-import { INTERRUPTED, lastReports, latestBuilt, pairsReported, promoted } from "../kernel/reports.ts";
-import { ownedBy, ownersOf, traceKind } from "../kernel/trace.ts";
-import { billedAll, billedParts } from "../kernel/meter.ts";
+import { pointsOf, scoresIn, type Tally, testOf } from "../kernel/compare.ts";
 import {
   effectiveRulings,
   ended,
   isExcludedRejection,
   passed,
   practiceRan,
+  proposalsOf,
   type Ran,
   ranUnder,
   rulingsOf,
   solvesIn,
 } from "../kernel/solves.ts";
+import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { INTERRUPTED, lastReports, latestBuilt, pairsReported, promoted } from "../kernel/reports.ts";
+import { ownedBy, ownersOf, traceKind } from "../kernel/trace.ts";
+import { billedAll, billedParts } from "../kernel/meter.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
 import { asNumber, asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { countBy, mean } from "../meta/tally.ts";

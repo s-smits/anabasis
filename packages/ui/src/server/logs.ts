@@ -1,9 +1,8 @@
 import { toLabel } from "../../../../src/campaign/comparison.ts";
 import { campaignOf, type CampaignStep } from "../../../../src/campaign/summary.ts";
-import { proposalsOf } from "../../../../src/kernel/history.ts";
+import { practiceRan, proposalsOf, ranUnder, rejected, solvesIn } from "../../../../src/kernel/solves.ts";
 import { LOG_FILE, type LogEvent, readCompact } from "../../../../src/kernel/log.ts";
 import { lastReports, poolOf } from "../../../../src/kernel/reports.ts";
-import { practiceRan, ranUnder, rejected, solvesIn } from "../../../../src/kernel/solves.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
 import { closeSync, existsSync, openSync, readSync, statSync } from "../../../../src/meta/filesystem.ts";
 import { isString } from "../../../../src/meta/json-shape.ts";

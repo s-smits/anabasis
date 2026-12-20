@@ -2,6 +2,7 @@ import { SyntaxKind } from "typescript/unstable/ast";
 import { computeLineStarts, createScanner } from "typescript/unstable/ast/scanner";
 import { AGENTS_MD } from "../../src/meta/bundle-layout.ts";
 import {
+  containsPath,
   existsSync,
   lstatSync,
   readdirSync,
@@ -11,7 +12,6 @@ import {
 } from "../../src/meta/filesystem.ts";
 import { gitMaybe, gitOutput } from "../../src/meta/git.ts";
 import { dirname, isAbsolute, join, relative, resolve } from "../../src/meta/path.ts";
-import { containsPath } from "../../src/meta/path-containment.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { nonblankLines } from "../../src/meta/text.ts";
 import { importsOf } from "../runtime/gate.ts";

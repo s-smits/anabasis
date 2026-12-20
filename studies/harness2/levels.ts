@@ -2,11 +2,17 @@ import { installedPrograms } from "#src/harness/programs.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { testOf } from "#src/kernel/compare.ts";
 import { sha256 } from "#src/meta/digest.ts";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
+import {
+  existsSync,
+  isContainedRegularFile,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { isContainedRegularFile } from "#src/meta/path-containment.ts";
 import { CONDITION_LOCK_FILE } from "../../tools/runs/bench-contract.ts";
 import { isTerminalSolverOutcome } from "../../tools/runs/bench-store.ts";
 import { HARNESS_DIR } from "../shared/bundle.ts";

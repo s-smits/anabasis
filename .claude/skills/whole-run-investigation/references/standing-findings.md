@@ -11,7 +11,7 @@ A finding enters this register once a third investigation within fourteen days c
 | validity-saturated | Both arms usually pass. Determine whether code, qualitative judgement or neither still separates the work. | frozen exam | §1, validity and headroom |
 | narrow-step | A step depends on a few tasks, one family or one writing session. Check sensitivity to their removal. | `src/kernel/compare.ts` | §7, paired differences |
 | confirmation-on-choosing-tasks | The apparent gain weakens on work written after promotion. Separate a reversal from a smaller, inconclusive split. | `src/campaign/climb.ts` | §1, unseen transfer |
-| floor-and-power | Too few nonzero differences remain for even unanimous wins to pass at the registered level. Separate draw size from ties and exclusions. | `src/kernel/size.ts`, `src/kernel/compare.ts` | §1, task supply |
+| floor-and-power | Too few nonzero differences remain for even unanimous wins to pass at the registered level. Separate draw size from ties and exclusions. | `src/kernel/compare.ts`, `src/kernel/compare.ts` | §1, task supply |
 | limits-never-bind | Neither arm reached a resource limit. Check the nearest margins and report any difference in cost or time separately. | campaign setting | §3, operator decisions |
 | aa-reads-nothing | Every A/A task tied. Check whether valid work was repeated, votes were available and the control had power. | `src/campaign/climb.ts` | §1, false-positive rate |
 | step-inside-noise | The observed advantage is comparable to variation between repeats of the same harness. Identify the affected tasks and scoring route. | `src/kernel/compare.ts` | §7, A/A |

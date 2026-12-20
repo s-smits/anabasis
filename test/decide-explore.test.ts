@@ -1,13 +1,12 @@
+import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { describe, expect, it } from "bun:test";
-import { stopRule } from "../src/campaign/admission.ts";
+import { campaignState, type Plan, stopRule } from "../src/campaign/admission.ts";
 import { epochsOf } from "../src/campaign/climb.ts";
 import { scoredSet } from "../src/campaign/round.ts";
 import { nextAction, practiceDue, tasksToAskFor } from "../src/campaign/scheduler.ts";
-import { campaignState, type Plan } from "../src/campaign/state.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { minUnanimousTasks } from "../src/kernel/compare.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { type EventKind, isReferenceChange, type LogEvent } from "../src/kernel/log.ts";
 import {
   activePromotionAt,

@@ -9,7 +9,7 @@ import {
   type Paired,
   TIE_TOLERANCE,
 } from "#src/kernel/compare.ts";
-import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
+import { ended, OPENING, practiceRan, proposalsOf, writersOf } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import {
   firstComparisonSaturation,
@@ -18,12 +18,20 @@ import {
   practiceRecords,
   referenceAtStart,
 } from "#src/kernel/reports.ts";
-import { ended, practiceRan } from "#src/kernel/solves.ts";
 import { admissionsOf, exampleId, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isNumber, isRecord, isString, textOf } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  isNumber,
+  isRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { hasWholeToken, plural } from "#src/meta/text.ts";
 import { workspaceInstruction } from "#src/solver/prompt.ts";

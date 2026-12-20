@@ -1,8 +1,8 @@
+import type { Limits } from "../kernel/condition.ts";
 import type { CheckerExtension, Draft } from "../examiner/draft.ts";
 import { type Checker, checkerDigest, type Control, unadmitted } from "../kernel/acceptance.ts";
 import { textFiles } from "../kernel/answer-files.ts";
 import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
-import type { Limits } from "../kernel/condition.ts";
 import {
   CALL_KINDS,
   eventsOf,
@@ -14,7 +14,7 @@ import {
 } from "../kernel/log.ts";
 import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
-import { SIZE } from "../kernel/size.ts";
+import { SIZE } from "../kernel/compare.ts";
 import { exampleId } from "../kernel/task.ts";
 import type { Task } from "../kernel/verify.ts";
 import { existsSync } from "../meta/filesystem.ts";
@@ -33,7 +33,7 @@ import {
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
-import type { Plan } from "./state.ts";
+import type { Plan } from "./admission.ts";
 
 export interface Recorded {
   readonly solver: { readonly model: string; readonly effort: string; readonly window?: number } | null;

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { resetOf, waitableProviderReason } from "../src/kernel/solve.ts";
-import { crashedRun } from "../src/campaign/state.ts";
+import { crashedRun } from "../src/campaign/admission.ts";
 import { affords, BudgetExhausted, flying } from "../src/campaign/opening.ts";
 import { append, type LogEvent, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";

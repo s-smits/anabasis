@@ -1,6 +1,7 @@
+import { type SolveIsolationPolicy, solveIsolationPolicy } from "../sandbox/base.ts";
+import type { Limits } from "../kernel/condition.ts";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import type { Limits } from "../kernel/condition.ts";
 import { type Engine, engineReadRoots, pinnedEngines, type VerifierTree } from "../kernel/verify.ts";
 import {
   chmodSync,
@@ -29,18 +30,7 @@ import {
   toolTreeEnv,
 } from "../sandbox/isolation.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import {
-  keepCutNotes,
-  keepMemory,
-  MEMORY_FILE,
-  MEMORY_LIMIT,
-  sessionDirs,
-  type SolveDirs,
-  solveDirs,
-} from "../sandbox/policy.ts";
-import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
-
-export { keepCutNotes, keepMemory, MEMORY_FILE, MEMORY_LIMIT, sessionDirs, solveDirs, type SolveDirs };
+import type { SolveDirs } from "../sandbox/policy.ts";
 
 export function linkInput(link: string, target: string | null): void {
   const prior = lstatSync(link, { throwIfNoEntry: false });

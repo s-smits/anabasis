@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { acceptedAnswers, writtenTasks } from "../src/kernel/history.ts";
+import { acceptedAnswers, writtenTasks } from "../src/kernel/solves.ts";
 import { type TaskPackage, taskVersion } from "../src/kernel/task.ts";
 import type { Task } from "../src/kernel/verify.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";

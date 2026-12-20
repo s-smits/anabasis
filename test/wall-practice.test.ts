@@ -1,6 +1,6 @@
+import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { formatComparisonHistory } from "../src/builder/prompt.ts";
-import { stopRule } from "../src/campaign/admission.ts";
-import { comparisonsOf, referenceRoom } from "../src/campaign/state.ts";
+import { comparisonsOf, referenceRoom, stopRule } from "../src/campaign/admission.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { selectComparison } from "../tools/campaign/campaign-terms.ts";
 import { describe, expect, it } from "bun:test";
@@ -13,7 +13,7 @@ import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
 import { nextAction, practiceDue } from "../src/campaign/scheduler.ts";
 import { judgedPairs, scored } from "../src/kernel/compare.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { ended, practiceRan } from "../src/kernel/solves.ts";
 import { type Contract, contractHash, publicContractHash } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import {
@@ -24,7 +24,6 @@ import {
   publicDraw,
   releaseOrder,
 } from "../src/kernel/reports.ts";
-import { ended, practiceRan } from "../src/kernel/solves.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { mkdirSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";

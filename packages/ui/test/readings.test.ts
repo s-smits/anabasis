@@ -655,4 +655,24 @@ describe("where each task and harness stands", () => {
     expect(afterAbandon.answer.rows.some(({ what }) => what === "Pending checkpoint released")).toBe(true);
     expect(afterAbandon.answer.rows.some(({ what }) => what === "Pending comparison abandoned")).toBe(true);
   });
+
+  test("never caches a torn tail snapshot across a same-size commit", async () => {
+    const { root, dir } = copy();
+    const logPath = join(dir, "log.jsonl");
+    const key = `${root.split("/").at(-1) ?? ""}/${fixture.name}`;
+    const original = await Bun.file(logPath).text();
+    const next = `${capturedJsonStringify({
+      at: "2026-12-19T22:02:00.000Z",
+      kind: "campaign.word",
+      data: { word: "note", why: "healed-tail-check" },
+    })}\n`;
+    const sameLenTorn = next.slice(0, -1).replace("}", " ");
+    writeFileSync(logPath, `${original}${sameLenTorn}`);
+    const torn = await ask("log", { key }, "default", root);
+    expect(torn.answer.issues.some(({ message }) => message.includes("last line is torn"))).toBe(true);
+    writeFileSync(logPath, `${original}${next}`);
+    const healed = await ask("log", { key }, "default", root);
+    expect(healed.answer.issues).toEqual([]);
+    expect(healed.answer.rows.length).toBe(torn.answer.rows.length + 1);
+  });
 });

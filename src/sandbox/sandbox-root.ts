@@ -92,7 +92,11 @@ export async function releaseLeft(
       try {
         if (spared.has(root)) continue;
         if (recordIn(claimOf(root)) === "" ? latestWrite(root) >= unclaimedBefore : claimed(root)) continue;
-        if (act === "release" && !claim(root)) continue;
+        if (
+          act === "release" &&
+          take(claimOf(root), "", (was) => was !== "" || latestWrite(root) < unclaimedBefore) === null
+        )
+          continue;
         if (act === "release") await releaseRoot(root);
         left.push(root);
       } catch {

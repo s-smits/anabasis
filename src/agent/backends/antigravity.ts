@@ -277,6 +277,7 @@ function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolR
     })),
   };
   let callIndex = 0;
+  let queue: Promise<unknown> = Promise.resolve();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -290,14 +291,21 @@ function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolR
       mcp.server.setRequestHandler(ListToolsRequestSchema, () => listPayload);
       mcp.server.setRequestHandler(CallToolRequestSchema, async (req) => {
         const tool = byName.get(req.params.name);
-        return tool === undefined
-          ? { content: [{ type: "text" as const, text: `Unknown tool: ${req.params.name}` }], isError: true }
-          : await executeDomainTool(
-              run,
-              tool,
-              `agy-mcp-${String((callIndex += 1))}`,
-              asRecord(req.params.arguments) ?? {},
-            );
+        if (tool === undefined)
+          return {
+            content: [{ type: "text" as const, text: `Unknown tool: ${req.params.name}` }],
+            isError: true,
+          };
+        const next = queue.then(() =>
+          executeDomainTool(
+            run,
+            tool,
+            `agy-mcp-${String((callIndex += 1))}`,
+            asRecord(req.params.arguments) ?? {},
+          ),
+        );
+        queue = next.catch(() => undefined);
+        return await next;
       });
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
       await mcp.connect(transport);
@@ -607,14 +615,19 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   let thrown: string | null = null;
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe"> | undefined;
   let reader: ReturnType<typeof createLineReader> | undefined;
+  let stopping: Promise<void> | undefined;
   const endStdin = async () => {
     if (proc !== undefined) await Promise.resolve(proc.stdin.end()).catch(() => undefined);
   };
   const stopProcess = async () => {
     if (proc === undefined) return;
-    await endStdin();
-    await reader?.close();
-    await terminateAndReapProcessGroupId(proc.pid).catch(() => undefined);
+    const target = proc;
+    stopping ??= (async () => {
+      await endStdin();
+      await reader?.close();
+      await terminateAndReapProcessGroupId(target.pid).catch(() => undefined);
+    })();
+    await stopping;
   };
   const onShutdown = () => {
     stopProcess().catch(() => undefined);
@@ -625,46 +638,48 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     seat.spending?.(async () => run.meter.spent(seat.turns, null));
     if (!run.shutdown.aborted && !over()) {
       await seat.before?.();
-      proc = spawnAntigravity(executable, run, domainTools, isolated?.home ?? null);
-      const stderrPromise = new Response(proc.stderr)
-        .text()
-        .then((text) => text.trim())
-        .catch(() => "");
-      reader = createLineReader(proc.stdout, {
-        maxBytes: MAX_LINE_BYTES,
-        overflow: "Antigravity CLI emitted an oversized frame",
-        flushTail: true,
-      });
-      const { stdin } = proc;
-      const writePrompt = async (content: string) => {
-        await stdin.write(`${capturedJsonStringify({ event: "user", message: { content } })}\n`);
-        await stdin.flush();
-      };
-      seat.steer?.(async (content) => {
-        if (run.shutdown.aborted) return run.sink?.steer(content, true);
-        try {
-          await writePrompt(content);
-          run.sink?.steer(content, false);
-        } catch {
-          run.sink?.steer(content, true);
+      if (!run.shutdown.aborted && !over()) {
+        proc = spawnAntigravity(executable, run, domainTools, isolated?.home ?? null);
+        const stderrPromise = new Response(proc.stderr)
+          .text()
+          .then((text) => text.trim())
+          .catch(() => "");
+        reader = createLineReader(proc.stdout, {
+          maxBytes: MAX_LINE_BYTES,
+          overflow: "Antigravity CLI emitted an oversized frame",
+          flushTail: true,
+        });
+        const { stdin } = proc;
+        const writePrompt = async (content: string) => {
+          await stdin.write(`${capturedJsonStringify({ event: "user", message: { content } })}\n`);
+          await stdin.flush();
+        };
+        seat.steer?.(async (content) => {
+          if (run.shutdown.aborted) return run.sink?.steer(content, true);
+          try {
+            await writePrompt(content);
+            run.sink?.steer(content, false);
+          } catch {
+            run.sink?.steer(content, true);
+          }
+        });
+        await writePrompt(seat.opening);
+        const completed = await readFrames(
+          reader,
+          { run, executable, over, stopProcess, endStdin, writePrompt },
+          run.options.quiet ?? QUIET_MS,
+        );
+        const [code, stderr] = await Promise.all([proc.exited, stderrPromise]);
+        if (
+          (!completed || code !== 0) &&
+          !run.stops.some((stop) => stop.aborted) &&
+          !over() &&
+          seat.turns.at(-1)?.stopReason !== "error"
+        ) {
+          const exit = code === 0 ? "before a result" : String(code);
+          const detail = `Antigravity CLI exited ${exit}${hasText(stderr) ? `: ${stderr}` : ""}`;
+          thrown = annotateLimitReset(detail, run, executable);
         }
-      });
-      await writePrompt(seat.opening);
-      const completed = await readFrames(
-        reader,
-        { run, executable, over, stopProcess, endStdin, writePrompt },
-        run.options.quiet ?? QUIET_MS,
-      );
-      const [code, stderr] = await Promise.all([proc.exited, stderrPromise]);
-      if (
-        (!completed || code !== 0) &&
-        !run.stops.some((stop) => stop.aborted) &&
-        !over() &&
-        seat.turns.at(-1)?.stopReason !== "error"
-      ) {
-        const exit = code === 0 ? "before a result" : String(code);
-        const detail = `Antigravity CLI exited ${exit}${hasText(stderr) ? `: ${stderr}` : ""}`;
-        thrown = annotateLimitReset(detail, run, executable);
       }
     }
   } catch (error) {

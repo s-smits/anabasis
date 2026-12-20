@@ -189,6 +189,7 @@ class SandboxedEnv implements ExecutionEnv {
   private readonly sandbox: CommandSandbox;
   private readonly lifetime = new AbortController();
   private worker: LiveWorker | null = null;
+  private closing: Promise<void> = Promise.resolve();
 
   constructor(sandbox: CommandSandbox) {
     this.sandbox = sandbox;
@@ -249,7 +250,8 @@ class SandboxedEnv implements ExecutionEnv {
   private async dropWorker(): Promise<void> {
     const current = this.worker;
     this.worker = null;
-    if (current !== null) await current.close();
+    if (current !== null) this.closing = this.closing.then(() => current.close()).catch(() => undefined);
+    await this.closing;
   }
 
   private async callFile<T>(

@@ -8,7 +8,6 @@ import {
   pauseWaitMs,
   pendingAfterReport,
 } from "#src/campaign/signal.ts";
-import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
 import { lastHost } from "#src/kernel/condition.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endedData, lastReports, spent } from "#src/kernel/reports.ts";
@@ -41,9 +40,17 @@ import {
   runTextSyncOrThrow,
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
+import {
+  EXAMINER_HOMES,
+  examinerDirs,
+  keepCutNotes,
+  restoreHome,
+  sessionDirs,
+  type SolveDirs,
+  solveDirs,
+} from "#src/sandbox/policy.ts";
 import { claim, releaseRoot } from "#src/sandbox/sandbox-root.ts";
 import { LIMITS, recordedSetting } from "#src/campaign/opening.ts";
-import { keepCutNotes, sessionDirs, solveDirs, type SolveDirs } from "#src/tools/command.ts";
 import { rawLocalForRoot } from "./host-config.ts";
 import { type Env, keepsItself, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import {

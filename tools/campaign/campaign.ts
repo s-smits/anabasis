@@ -52,7 +52,7 @@ import {
   rmSync,
   writeFileSync,
 } from "#src/meta/filesystem.ts";
-import { gitMaybe, worktrees } from "#src/meta/git.ts";
+import { worktrees } from "#src/meta/git.ts";
 import { hold, release } from "#src/meta/holder.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { textOf } from "#src/meta/json-shape.ts";
@@ -63,7 +63,7 @@ import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue, sameJsonValue } from "#src/meta/stable-json.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
-import { CODE_TREES, codeOf, SEED_FILE } from "../runs/registry.ts";
+import { campaignLog, CODE_TREES, codeOf, FOLLOWED, REPO, SEED_FILE, treeFault } from "../runs/registry.ts";
 import { stageExam, sweepResources, taskCheckers } from "./exam.ts";
 
 type NamedSolver = { readonly model: string; readonly effort: ThinkingLevel; readonly window?: number };
@@ -83,16 +83,13 @@ type Solver = {
 };
 
 export const PROMOTED = "promoted";
-export { LIMITS, type Recorded, recordedSetting };
-export const REPO = resolve(import.meta.dir, "..", "..");
-export const FOLLOWED = "ana-followed";
+export { campaignLog, CODE_TREES, codeOf, FOLLOWED, LIMITS, type Recorded, recordedSetting, REPO, treeFault };
 export const PACK_OPTIONS = { name: { type: "string" } } as const;
 export const FORK_OPTIONS = {
   "fork-from": { type: "string" },
   "at-turn": { type: "string" },
   nudge: { type: "string" },
 } as const;
-export { CODE_TREES, codeOf };
 
 export const sweepOptions = (
   home = homedir(),
@@ -178,27 +175,11 @@ export const worktreesOf = (repo: string): string[] => {
     .filter((tree) => tree !== own && existsSync(tree));
 };
 
-export function treeFault(tree: string): string | null {
-  const own = gitMaybe(tree, "rev-parse", "--path-format=absolute", "--git-dir");
-  if (own === null) return null;
-  const moved =
-    own === gitMaybe(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
-      ? "is its repository's main worktree"
-      : existsSync(join(own, FOLLOWED))
-        ? `is kept at the top of the open stack (${FOLLOWED})`
-        : null;
-  return moved === null
-    ? null
-    : `${tree} ${moved}, which is checked out again under a running seat; start a run or a simulation from a worktree of its own (\`git worktree add --detach <path> <commit>\`, as \`runs fresh\` makes one)`;
-}
-
 export function seatBackends(options: BackendOptions): ReturnType<typeof backends> {
   const fault = treeFault(REPO);
   if (fault !== null) throw new Error(fault);
   return backends(options);
 }
-
-export const campaignLog = (name: string): string => join(REPO, ".ana", "d2", name, LOG_FILE);
 
 export function harnessNamed(flags: {
   readonly name?: string | undefined;

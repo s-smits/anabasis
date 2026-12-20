@@ -2,7 +2,7 @@ import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import { retainedPromotedDigests } from "#src/campaign/climb.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { pendingAfterReport } from "#src/campaign/signal.ts";
-import { BARE_HARNESS_DIGEST } from "#src/harness/open.ts";
+import { BARE_HARNESS_DIGEST } from "#src/harness/files.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";

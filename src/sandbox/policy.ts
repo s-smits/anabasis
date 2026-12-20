@@ -1,12 +1,30 @@
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "../meta/filesystem.ts";
+import { retainTextHeadTail } from "../../vendor/claude-mem/text-truncation.ts";
+import { sha256OfFile } from "../meta/digest.ts";
+import {
+  chmodSync,
+  cloneFile,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "../meta/filesystem.ts";
 import { activeDeveloperBinDirs } from "../meta/host-tool.ts";
-import { basename, dirname, isAbsolute, join, resolve } from "../meta/path.ts";
+import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { homedir, tmpdir } from "../meta/os.ts";
+import { basename, dirname, isAbsolute, join, resolve } from "../meta/path.ts";
+import { isSafePathSegment } from "../meta/path-segment.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
-import { claim } from "./sandbox-root.ts";
+import type { ToolOverlay } from "./linux-bwrap.ts";
+import { claim, hostFolder } from "./sandbox-root.ts";
 
 export type EnvValues = Record<string, string>;
 
@@ -164,4 +182,132 @@ export function traversalMetadataRules(paths: string[]): string[] {
 
 export function surroundingSandbox(env: OptionalEnvValues): boolean {
   return Object.hasOwn(env, "CODEX_SANDBOX") || Object.hasOwn(env, "HARNESS_INNER_UNSANDBOXED");
+}
+
+export interface SolveDirs {
+  readonly root: string;
+  readonly home: string;
+  readonly temp: string;
+  readonly staged: string;
+  readonly host: string;
+  readonly overlay?: ToolOverlay;
+}
+
+export const MEMORY_FILE = "MEMORY.md";
+export const MEMORY_LIMIT = 10_000;
+export const EXAMINER_HOMES = "examiner-homes";
+
+export function solveDirs(id: string): SolveDirs {
+  const root = join(BUILT_COMMAND_SCRATCH_ROOT, `solve-${id}`);
+  return {
+    root,
+    home: join(root, "home"),
+    temp: join(root, "tmp"),
+    staged: join(root, "staged"),
+    host: hostFolder(root),
+  };
+}
+
+export function sessionDirs(log: string, id: string): SolveDirs {
+  return solveDirs(`build-${basename(dirname(log))}-${id}`);
+}
+
+export const examinerDirs = (log: string, id: string): SolveDirs =>
+  solveDirs(`exam-${basename(dirname(log))}-${id}`);
+
+function boundedNote(text: string): string {
+  if (text.length <= MEMORY_LIMIT) return text;
+  const room = MEMORY_LIMIT - 40;
+  const { head, tail } = retainTextHeadTail(text, (room * 2) / 3, room / 3);
+  return `${head}\n[${String(text.length - head.length - tail.length)} characters cut here]\n${tail}`;
+}
+
+export function keepMemory(home: string, root: string, id: string): void {
+  try {
+    const file = join(home, MEMORY_FILE);
+    const target = join(root, id);
+    if (existsSync(target) || lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true) return;
+    const text = readFileSync(file, "utf8").trim();
+    if (text === "") return;
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, MEMORY_FILE), `${boundedNote(text)}\n`);
+  } catch {
+    // Ignore note persistence failures so a round is never aborted over optional memory.
+  }
+}
+
+export function keepCutNotes(log: string, id: string): void {
+  keepMemory(sessionDirs(log, id).home, join(dirname(log), "memory"), id);
+}
+
+const OBJECTS = "objects";
+const SKIP_HOME_DIRS: ReadonlySet<string> = new Set(
+  "node_modules .bundle-snapshots __pycache__ .git .cache .cargo .local .matplotlib Library build .venv venv target .pio dist .pytest_cache".split(
+    " ",
+  ),
+);
+
+const isPrivateName = (name: string): boolean =>
+  name === ".env" || name.startsWith(".env.") || name.endsWith(".env") || name === "auth.json";
+
+type HomeEntry =
+  | { readonly path: string; readonly kind: "dir" }
+  | { readonly path: string; readonly kind: "symlink"; readonly target: string }
+  | { readonly path: string; readonly kind: "file"; readonly sha256: string; readonly mode: number };
+
+function writeAtomic(path: string, write: (temp: string) => void): void {
+  const temp = `${path}.${String(runtimeProcess.pid)}.tmp`;
+  write(temp);
+  renameSync(temp, path);
+}
+
+function walkHome(root: string, prefix: string, objects: string, out: HomeEntry[]): void {
+  for (const name of readdirSync(join(root, prefix)).toSorted(compareCodeUnits)) {
+    if (isPrivateName(name)) continue;
+    const path = prefix === "" ? name : `${prefix}/${name}`;
+    const full = join(root, path);
+    const stat = lstatSync(full);
+    if (stat.isSymbolicLink()) out.push({ path, kind: "symlink", target: readlinkSync(full) });
+    else if (stat.isDirectory() && !SKIP_HOME_DIRS.has(name)) {
+      out.push({ path, kind: "dir" });
+      walkHome(root, path, objects, out);
+    } else if (stat.isFile()) {
+      const sha256 = sha256OfFile(full);
+      const blob = join(objects, sha256);
+      if (!existsSync(blob)) writeAtomic(blob, (temp) => cloneFile(full, temp));
+      out.push({ path, kind: "file", sha256, mode: stat.mode & 0o777 });
+    }
+  }
+}
+
+function manifestPath(store: string, session: string): string {
+  if (!isSafePathSegment(session)) throw new Error(`unsafe examiner home snapshot id: ${session}`);
+  return join(store, `${session}.json`);
+}
+
+export function snapshotHome(home: string, store: string, session: string): void {
+  const manifest = manifestPath(store, session);
+  if (!existsSync(home)) return;
+  const objects = join(store, OBJECTS);
+  mkdirSync(objects, { recursive: true });
+  const entries: HomeEntry[] = [];
+  walkHome(home, "", objects, entries);
+  writeAtomic(manifest, (temp) => writeFileSync(temp, `${capturedJsonStringify({ session, entries })}\n`));
+}
+
+export function restoreHome(store: string, session: string, target: string): boolean {
+  const manifest = manifestPath(store, session);
+  if (!existsSync(manifest)) return false;
+  const { entries } = parseJsonAs<{ readonly entries: readonly HomeEntry[] }>(readFileSync(manifest, "utf8"));
+  mkdirSync(target, { recursive: true });
+  for (const entry of entries) {
+    const dest = join(target, entry.path);
+    if (entry.kind === "dir") mkdirSync(dest, { recursive: true });
+    else if (entry.kind === "symlink") symlinkSync(entry.target, dest);
+    else {
+      cloneFile(join(store, OBJECTS, entry.sha256), dest);
+      chmodSync(dest, entry.mode);
+    }
+  }
+  return true;
 }

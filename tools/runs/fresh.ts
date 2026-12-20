@@ -19,6 +19,7 @@ import {
   billsLogin,
   freshFleet,
   fullOn,
+  loginPresent,
   noLogin,
   plainOnly,
   readLogins,
@@ -229,14 +230,6 @@ export async function freshLogin(
     throw new Error(noLogin(env, allowed) ?? "no allowed login has room for a fresh campaign");
   }
   return chosen;
-}
-
-export async function loginPresent(host: Host, login: string): Promise<boolean> {
-  const [result] = await asked(["active", "--here", "--login", login], [host]);
-  if (result?.lines == null) throw new Error(`${host.name}: cannot check login presence`);
-  const answer = result.lines.join("\n");
-  if (answer !== "true" && answer !== "false") throw new Error(`${host.name}: invalid login presence answer`);
-  return answer === "true";
 }
 
 export function freshHost(

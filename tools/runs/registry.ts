@@ -50,6 +50,8 @@ export const KEEPING = "--here";
 export const CAMPAIGNS = join(".ana", "d2");
 export const ARCHIVE = join("data", "runs");
 export const HERE = "here";
+export const FOLLOWED = "ana-followed";
+export const REPO = resolve(import.meta.dir, "..", "..");
 export const NAMING: ReadonlySet<string> = new Set(["stop", "continue", "pause", "keep", "copy"]);
 const SWITCHES = new Set(["--yes", "--all", "--json", "--hold", "--here"]);
 const BY_HAND = [EXAMINE, "tools/campaign/checkpoint.ts", "tools/campaign/session.ts", DRAFT];
@@ -582,4 +584,20 @@ export function hostOf(tree: string): string | undefined {
   return ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
     ? codeOf(tree).host
     : undefined;
+}
+
+export const campaignLog = (name: string): string => join(REPO, CAMPAIGNS, name, LOG_FILE);
+
+export function treeFault(tree: string): string | null {
+  const own = gitMaybe(tree, "rev-parse", "--path-format=absolute", "--git-dir");
+  if (own === null) return null;
+  const moved =
+    own === gitMaybe(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+      ? "is its repository's main worktree"
+      : existsSync(join(own, FOLLOWED))
+        ? `is kept at the top of the open stack (${FOLLOWED})`
+        : null;
+  return moved === null
+    ? null
+    : `${tree} ${moved}, which is checked out again under a running seat; start a run or a simulation from a worktree of its own (\`git worktree add --detach <path> <commit>\`, as \`runs fresh\` makes one)`;
 }

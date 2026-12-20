@@ -1,5 +1,6 @@
 import { SyntaxKind } from "typescript/unstable/ast";
 import { computeLineStarts, createScanner } from "typescript/unstable/ast/scanner";
+import { AGENTS_MD } from "../../src/meta/bundle-layout.ts";
 import {
   existsSync,
   lstatSync,
@@ -120,7 +121,6 @@ function scanTokens(text: string): TokenFacts {
 export const NEW_FILE_CEILING = 800;
 export const NEW_FUNCTION_CEILING = 115;
 export const AGENTS_MD_BYTE_CEILING = 24_000;
-export const AGENTS_MD = "AGENTS.md";
 
 const SOURCE_ROOTS = ["src", "tools", "vendor", ".claude/skills"] as const;
 const PRODUCTION_ROOTS = ["src", "vendor", "packages", "tools"] as const;

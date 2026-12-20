@@ -8,7 +8,7 @@ import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull } from "#src/meta/optional-key.ts";
 import { basename, dirname } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
-import { CODING_TOOLS } from "#src/tools/coding.ts";
+import { CODING_TOOLS } from "#src/meta/bundle-layout.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 
 const UNSHOWN_RESULTS = new Set<string>([...CODING_TOOLS, "read_trace"]);

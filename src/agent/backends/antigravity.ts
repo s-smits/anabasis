@@ -25,6 +25,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { sessionMeter } from "../../kernel/meter.ts";
+import { CODING_TOOLS as CODING_TOOL_NAMES } from "../../meta/bundle-layout.ts";
 import {
   existsSync,
   mkdirSync,
@@ -60,7 +61,7 @@ const SERVER = "anabasis";
 const AGENT_NAME = "anabasis-seat";
 const QUIET_MS = 30 * 60_000;
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
-const CODING_TOOLS: ReadonlySet<string> = new Set(["read", "bash", "edit", "write"]);
+const CODING_TOOLS: ReadonlySet<string> = new Set(CODING_TOOL_NAMES);
 const XHIGH: ThinkingLevelMap = {
   off: null,
   minimal: "low",

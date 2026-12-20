@@ -29,7 +29,7 @@ import {
   statSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { jsonPathTokens, resolveJsonPath } from "../meta/json-evidence.ts";
+import { jsonPathTokens } from "../meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
@@ -111,30 +111,6 @@ export function reaches(path: string, declared: readonly string[]): boolean {
       return tokens !== null && probed.length >= tokens.length && tokens.every((t, i) => t === probed[i]);
     })
   );
-}
-
-function patchJsonPath(
-  current: JsonValue | undefined,
-  tokens: readonly string[],
-  value: JsonValue,
-): JsonValue {
-  const [head, ...rest] = tokens;
-  if (head === undefined) return structuredClone(value);
-  if (Array.isArray(current)) {
-    const index = Number(head.slice(1, -1));
-    return current.with(index, patchJsonPath(current[index], rest, value));
-  }
-  const record = asRecord(current) ?? {};
-  const key = head.slice(1);
-  return { ...record, [key]: patchJsonPath(record[key], rest, value) };
-}
-
-export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
-  const tokens = jsonPathTokens(path);
-  if (tokens === null || !resolveJsonPath(answer, path).found) {
-    throw new Error(`${path} is not an existing field of the answer`);
-  }
-  return patchJsonPath(answer, tokens, value);
 }
 
 export function formedOnly(contract: Contract, verify: Verifier): Verifier {

@@ -26,4 +26,8 @@ export const TOOL_TREE_ENV = "env.sh";
 
 export const TOOL_TREE_SETUP = "setup";
 
+export const AGENTS_MD = "AGENTS.md";
+
+export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;
+
 export const BYTECODE = /(^|\/)__pycache__(\/|$)/u;

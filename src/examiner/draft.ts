@@ -15,8 +15,8 @@ import {
 import { append } from "../kernel/log.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
-import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, type JsonObject, type JsonValue, textOf } from "../meta/json-shape.ts";
+import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
+import { asRecord, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
@@ -28,6 +28,7 @@ import { ending, text, tool } from "../tools/answer.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import { budgetLine, FAIR, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
 import {
+  checkerFields,
   DRAFT_NOTES_HEADING,
   draftDeliverableInfo,
   draftExpectsDeliverables,
@@ -156,7 +157,7 @@ export const CHECKER_EXTENSION = Type.Object(
   { ...CHECKER_FIELDS, tasks: Type.Array(Type.Object(TASK_FIELDS), { minItems: 2 }) },
   { additionalProperties: false },
 );
-type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
+export type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
 
 const DRAFT_COMMON = {
   domain: nonEmpty("Domain name."),
@@ -450,31 +451,6 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
     }
   }
   return [...faults, ...controlFaults(draft)];
-}
-
-export function checkerFields(args: CheckerExtension) {
-  const controlOf = ({ task, answer, files }: DraftArgs["accept_controls"][number]): DraftControl => ({
-    task,
-    // SAFETY: a tool's arguments are JSON the provider parsed.
-    answer:
-      answer === undefined
-        ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
-        : (answer as JsonValue),
-    ...keyIfDefined("files", files),
-  });
-  return {
-    evaluator: textOf(args.evaluator),
-    tasks: args.tasks.map(({ family, public_input, hidden }) => ({
-      family,
-      // SAFETY: draft_exam task public_input and hidden are JSON values resolved by fromHome.
-      publicInput: public_input as JsonValue,
-      // SAFETY: draft_exam task hidden field is a JSON value resolved by fromHome above.
-      hidden: decodedJsonText((hidden ?? null) as JsonValue),
-    })),
-    accept: args.accept_controls.map(controlOf),
-    ...keyIfDefined("baseline", args.baseline_controls?.map(controlOf)),
-    reject: args.reject_controls.map((row) => ({ ...controlOf(row), check: row.check })),
-  };
 }
 
 function draftedFrom(args: DraftArgs): Draft {

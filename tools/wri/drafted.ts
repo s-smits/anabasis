@@ -1,6 +1,5 @@
-import { withReplacedField } from "#src/audit/probe.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import { type Draft, DRAFT_NOTES_HEADING, draftFaults, draftOf } from "#src/examiner/draft.ts";
+import { DRAFT_NOTES_HEADING, draftOf, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
+import { type Draft, draftFaults } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
 import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { answerFormatFault } from "#src/kernel/answer-schema.ts";
@@ -13,7 +12,7 @@ import { callsOf } from "#src/kernel/trace.ts";
 import { spelled, type Task } from "#src/kernel/verify.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { resolveJsonPath } from "#src/meta/json-evidence.ts";
+import { resolveJsonPath, withReplacedField } from "#src/meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import {
   asArray,
@@ -29,7 +28,7 @@ import { join, sep } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { plural } from "#src/meta/text.ts";
-import { contractOf, readPack, stagedExamOf, taskCheckers } from "#tools/campaign/exam.ts";
+import { contractOf, readPack, taskCheckers } from "#tools/campaign/exam.ts";
 import { archiveOf } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { WRI } from "./findings.ts";

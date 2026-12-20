@@ -4,11 +4,11 @@ import type { AuditorConfig } from "../src/audit/auditor.ts";
 import {
   type DraftAuditCase,
   type DraftAuditFinding,
-  draftContentDigest,
   draftInstrumentDigest,
 } from "../src/audit/draft-audit.ts";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { judgeWeightsFor } from "../src/campaign/comparison.ts";
+import { draftContentDigest } from "../src/campaign/opening.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { DIFFICULTY_SCALE, GRADES } from "../src/examiner/difficulty.ts";
 import {

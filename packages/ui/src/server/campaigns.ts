@@ -88,18 +88,26 @@ const STEP_OF = new Map([
   ["compare", "comparison"],
 ]);
 
+const PLACE_KINDS = [
+  "exam.started",
+  "build.started",
+  "comparison.started",
+  "comparison.reported",
+  "exam.finished",
+  "build.finished",
+] as const;
+
 const placesIn = once(({ events }) => {
   const [starts, ends] = [new Map<string, number>(), new Map<string, number>()];
-  for (const [index, { kind, data }] of events.entries()) {
+  for (const {
+    index,
+    event: { kind, data },
+  } of eventsOf(events, PLACE_KINDS)) {
     if (!isString(data.session)) continue;
-    for (const [table, into] of [
-      [STARTS, starts],
-      [ENDS, ends],
-    ] as const) {
-      const step = table.get(kind);
-      const key = `${String(step)} ${data.session}`;
-      if (step !== undefined && !into.has(key)) into.set(key, index);
-    }
+    const s = STARTS.get(kind);
+    if (s !== undefined && !starts.has(`${s} ${data.session}`)) starts.set(`${s} ${data.session}`, index);
+    const e = ENDS.get(kind);
+    if (e !== undefined && !ends.has(`${e} ${data.session}`)) ends.set(`${e} ${data.session}`, index);
   }
   return { starts, ends };
 });
@@ -107,8 +115,8 @@ const placesIn = once(({ events }) => {
 const recordsIn = once(
   ({ events }) =>
     new Map(
-      events.flatMap(({ kind, data }) => {
-        const step = kind === "campaign.move" && isString(data.move) ? STEP_OF.get(data.move) : undefined;
+      eventsOf(events, "campaign.move").flatMap(({ event: { data } }) => {
+        const step = STEP_OF.get(textOf(data.move));
         if (step === undefined || !isString(data.session)) return [];
         const named = isString(data.code) && isString(data.why) ? { code: data.code, why: data.why } : null;
         return [[`${step} ${data.session}`, { load: asNumber(data.load), named }] as const];

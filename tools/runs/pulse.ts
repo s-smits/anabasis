@@ -20,7 +20,7 @@ import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, readFileSync, rmSync, statfsSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isNumber, isString } from "#src/meta/json-shape.ts";
+import { isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
@@ -198,9 +198,7 @@ function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean,
       continue;
     }
     if (!activeOrdinary.has(event)) continue;
-    return after === "next" || (isString(why) && why.includes("--after next"))
-      ? "pause armed (next)"
-      : "pause armed";
+    return after === "next" || textOf(why).includes("--after next") ? "pause armed (next)" : "pause armed";
   }
   return null;
 }

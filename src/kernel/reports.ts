@@ -1,11 +1,13 @@
 import { sha256 } from "../meta/digest.ts";
 import {
+  asArray,
   asRecord,
   asString,
   asStrings,
   isNumber,
   isString,
   type JsonObject,
+  type JsonValue,
   memoByArray,
   numberOf,
   textOf,
@@ -199,8 +201,8 @@ export function headroomStatus(
   const informativeCount = asRecord(valid?.informative)?.[side];
   const floor = isNumber(report.level) && report.level > 0 ? minUnanimousTasks(report.level) : 1;
   if (!isNumber(informativeCount) || informativeCount >= floor) return "open";
-  const anyValid = (counts: unknown) =>
-    Array.isArray(counts) && counts.some((n, at) => at > 0 && isNumber(n) && n > 0);
+  const anyValid = (counts: JsonValue | undefined) =>
+    asArray(counts).some((n, at) => at > 0 && numberOf(n) > 0);
   return anyValid(valid?.[side]) ? "saturated" : "unsolvable";
 }
 

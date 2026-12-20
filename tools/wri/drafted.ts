@@ -16,6 +16,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src
 import { resolveJsonPath } from "#src/meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import {
+  asArray,
   asRecord,
   asString,
   isNumber,
@@ -76,7 +77,7 @@ export function draftRows(events: readonly LogEvent[]): string[] {
   const checkLine =
     reading === undefined
       ? `checks: checker reading ${NOT_RECORDED}`
-      : `checks: ${String(Array.isArray(reading.data.rows) ? reading.data.rows.length : 0)} read, ${String(authored.length)} decided by their author; frozen with ${admitted === null ? `admissions ${NOT_RECORDED}` : `${String(admitted.length)} admitted (${admitted.join(", ") || "none"})`}${left.length === 0 ? "" : `; author-decided and not admitted: ${left.join(", ")}`}`;
+      : `checks: ${String(asArray(reading.data.rows).length)} read, ${String(authored.length)} decided by their author; frozen with ${admitted === null ? `admissions ${NOT_RECORDED}` : `${String(admitted.length)} admitted (${admitted.join(", ") || "none"})`}${left.length === 0 ? "" : `; author-decided and not admitted: ${left.join(", ")}`}`;
   const sessions = eventsOf(events, "draft.finished").flatMap(({ event: { data } }) => {
     if (!isString(data.session)) return [];
     const cnt = (v: unknown, u: string) => (isNumber(v) ? plural(v, u) : `${u}s ${NOT_RECORDED}`);

@@ -26,7 +26,7 @@ import { dirname, extname, join, relative } from "../../../../src/meta/path.ts";
 import { containsPath } from "../../../../src/meta/path-containment.ts";
 import { isSafePathSegment } from "../../../../src/meta/path-segment.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
-import { plural } from "../../../../src/meta/text.ts";
+import { hasText, plural } from "../../../../src/meta/text.ts";
 import type {
   FileContent,
   HarnessDiff,
@@ -87,8 +87,7 @@ const GROUP_OF: Record<string, TimelineGroup> = {
 };
 
 const many = (v: unknown): number | null => (Array.isArray(v) ? v.length : asNumber(v));
-const joined = (...parts: readonly (string | null)[]): string =>
-  parts.filter((p): p is string => p !== null && p !== "").join(" · ");
+const joined = (...parts: readonly (string | null)[]): string => parts.filter(hasText).join(" · ");
 const digest = (d: LogEvent["data"]) => asString(d.harness)?.slice(0, 12) ?? "a harness";
 const checkerLine = (d: LogEvent["data"], kind: string) => {
   const [checks, admitted, faults] = [many(d.checks) ?? many(d.rows), many(d.admitted), many(d.faults)];

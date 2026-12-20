@@ -16,7 +16,15 @@ import { SIZE } from "../kernel/size.ts";
 import { unadmitted } from "../kernel/acceptance.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import {
+  asArray,
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+} from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
@@ -58,13 +66,8 @@ const SUBMITTED_CODE_RE =
 
 export function draftDeliverableInfo(events: readonly LogEvent[]) {
   const draft = draftRecord(events);
-  const countFiles = (list: unknown) =>
-    Array.isArray(list)
-      ? list.filter((e) => {
-          const files = asRecord(e)?.files;
-          return Array.isArray(files) && files.length > 0;
-        }).length
-      : 0;
+  const countFiles = (list: JsonValue | undefined) =>
+    asArray(list).filter((e) => asArray(asRecord(e)?.files).length > 0).length;
   return {
     evaluatorUsesFiles:
       draft !== null &&

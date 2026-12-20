@@ -33,6 +33,7 @@ import { type AuthorGap, authorGapOf, formatMedianGap, observedTasks, summarizeG
 import { judgeDecisions, testedOf } from "./promotion.ts";
 
 export const VALUE_BYTES = 1500;
+const TO_TARGETS = new Set(["both", "builder", "examiner"]);
 const USAGE = `usage:\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> [--shape | --rows]\n  bun tools/wri/tasks.ts <log.jsonl | campaign folder | name> --task <id | version prefix>`;
 const REFERENCE_HOME = "reference-harness";
 const NOT_RECORDED = "not recorded";
@@ -319,13 +320,10 @@ function handoverRows(log: Index): string[] {
         (data.tool === "send_message" || data.tool === "send_hint") &&
         data.isError === false &&
         data.unfinished !== true;
-      const audit = kind === "referee.practice" && isString(data.message) && data.message.trim() !== "";
+      const audit = kind === "referee.practice" && textOf(data.message).trim() !== "";
       if (!hint && !audit) return [];
-      const to = hint
-        ? "builder"
-        : data.to === "both" || data.to === "builder" || data.to === "examiner"
-          ? data.to
-          : "unknown";
+      const rawTo = textOf(data.to);
+      const to = hint ? "builder" : TO_TARGETS.has(rawTo) ? rawTo : "unknown";
       const stamp = `@${String(index)} ${hint ? "Examiner" : "Practice Auditor"} to ${to}`;
       if (to === "examiner" || to === "unknown") return [stamp];
       const freeze = freezes.find((c) => c.index > index)?.index;
@@ -426,16 +424,6 @@ function harnessLabels(digests: Set<string>) {
     `${digest.slice(0, width)}${digest === starter ? " starter" : ""}`;
 }
 
-interface MeasuredRow {
-  readonly writer: string;
-  readonly harness: string;
-  readonly tasks: Set<string>;
-  readonly comps: Set<string>;
-  valid: number;
-  invalid: number;
-  readonly gaps: AuthorGap[];
-}
-
 function aimMeasuredAndSaturation(
   log: Index,
   reported: readonly {
@@ -447,7 +435,18 @@ function aimMeasuredAndSaturation(
   labelOf: ReturnType<typeof harnessLabels>,
 ): string[] {
   const [writers, bests] = [writersOf(log.events), poolOf(log.events).bests];
-  const rows = new Map<string, MeasuredRow>();
+  const rows = new Map<
+    string,
+    {
+      readonly writer: string;
+      readonly harness: string;
+      readonly tasks: Set<string>;
+      readonly comps: Set<string>;
+      valid: number;
+      invalid: number;
+      readonly gaps: AuthorGap[];
+    }
+  >();
   for (const { session, data, pairs } of reported) {
     const starter = asString(data.starter);
     for (const pair of pairs) {
@@ -457,7 +456,7 @@ function aimMeasuredAndSaturation(
         const digest = asString(data[side]);
         if (digest === null) continue;
         const key = capturedJsonStringify([writer, digest, digest === starter]);
-        const row: MeasuredRow = rows.get(key) ?? {
+        const row = rows.get(key) ?? {
           writer,
           harness: labelOf(digest, starter),
           tasks: new Set(),

@@ -169,7 +169,7 @@ export function seatModels(events: readonly LogEvent[], flags: readonly string[]
 }
 
 export const billsLogin = (events: readonly LogEvent[], flags: readonly string[]): boolean =>
-  Object.values(seatModels(events, flags)).some((m) => isString(m) && m.startsWith("claude/"));
+  Object.values(seatModels(events, flags)).some((m) => textOf(m).startsWith("claude/"));
 
 const valueOf = (list: string | undefined, login: string): string | undefined =>
   (list ?? "")

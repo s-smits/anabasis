@@ -16,11 +16,6 @@ export interface Lane {
   readonly body: string;
 }
 
-interface Ran {
-  readonly exitCode: number | null;
-  readonly text: string;
-}
-
 const SKILL = resolve(import.meta.dir, "..", "..", ".claude", "skills", "whole-run-investigation");
 export const REFERENCES = join(SKILL, "references");
 export const LANES_FILE = "lanes.md";
@@ -148,9 +143,9 @@ export function missingRecordSections(record: string, campaigns: readonly string
   const sections = record.split(/^## /mu).slice(1);
   return checkedStepsOf(campaigns).filter(
     (words) =>
-      !sections
-        .filter((s) => (s.split("\n")[0] ?? "").includes(words.join(" ")))
-        .some((s) => /^read at .*, exit 0$/mu.test(s)),
+      !sections.some(
+        (s) => (s.split("\n")[0] ?? "").includes(words.join(" ")) && /^read at .*, exit 0$/mu.test(s),
+      ),
   );
 }
 
@@ -165,7 +160,7 @@ export function recordWith(
   record: string,
   campaigns: readonly string[],
   stand: () => string,
-  run: (words: readonly string[]) => Ran,
+  run: (words: readonly string[]) => { readonly exitCode: number | null; readonly text: string },
 ): { text: string; failed: string[] } {
   const sections = missingRecordSections(record, campaigns).map((words) => {
     const { exitCode, text } = run(words);
@@ -182,24 +177,13 @@ export function recordWith(
   };
 }
 
-interface Finding {
-  readonly id: string;
-  readonly finding: string;
-  readonly verdict: (typeof VERDICTS)[number];
-  readonly lanes: readonly string[];
-  readonly standing: string;
-  readonly owner: string;
-  readonly importance: string;
-  readonly fate: string;
-}
+type Finding = ReturnType<typeof findingsIn>[number];
 
-export function findingsIn(vetting: string): Finding[] {
+export function findingsIn(vetting: string) {
   return tablesOf(vetting).flatMap(({ header, rows }) => {
     const cols = header.map(plain);
     const at = (n: string) => cols.indexOf(n);
-    if (at("verdict") === -1) {
-      return [];
-    }
+    if (at("verdict") === -1) return [];
     const cell = (row: readonly string[], n: string) => (at(n) === -1 ? "" : plain(row[at(n)]));
     return rows.flatMap((row) => {
       const verdict = VERDICTS.find((w) => firstWord(cell(row, "verdict")) === w);
@@ -240,9 +224,8 @@ export function reportCoverageFaults(reports: string): string[] {
     state,
     count: state === "ok" ? (OK_COUNT.exec(rest)?.[1] ?? null) : null,
   }));
-  if (lanes.length === 0) {
+  if (lanes.length === 0)
     return ["reports.md has no recognisable lane summary rows (lane coverage unverified)"];
-  }
   const incomplete = lanes.filter(({ state }) => state !== "ok");
   const badCounts = lanes.filter(({ state, count }) => state === "ok" && count === null);
   return [
@@ -268,9 +251,8 @@ export function vettingFaults(
     .map(({ header, rows }) => ({ cols: header.map(plain), rows }))
     .filter(({ cols }) => cols.includes("verdict"));
   const missing = COLUMNS.filter((n) => !tables.some(({ cols }) => cols.includes(n)));
-  if (tables.length === 0 || missing.length > 0) {
+  if (tables.length === 0 || missing.length > 0)
     return [`no findings table with the columns ${COLUMNS.join(", ")} (missing: ${missing.join(", ")})`];
-  }
   const found = findingsIn(vetting);
   const rows = tables.reduce((s, t) => s + t.rows.length, 0);
   const named = new Set(found.flatMap(({ lanes }) => lanes));
@@ -330,9 +312,7 @@ export function vettingFaults(
 export function findingsLedger(root: string, until: number, days: number): string[] {
   const all = readdirSync(root).flatMap((folder) => {
     const [day, path] = [DATED.exec(folder)?.[1], join(root, folder, VETTING)];
-    if (day === undefined || !existsSync(path)) {
-      return [];
-    }
+    if (day === undefined || !existsSync(path)) return [];
     const t = readFileSync(path, "utf8");
     return [
       {
@@ -414,22 +394,19 @@ export function findingsLedger(root: string, until: number, days: number): strin
   ];
 }
 
-interface Parent {
+type Parent = {
   readonly name: string;
   readonly predictions: string;
   readonly outcomes: string;
   readonly plan?: string;
-}
-interface Carried {
-  readonly run: string;
-  readonly tokens: ReadonlySet<string>;
-}
-interface RunLedgers extends Parent {
+};
+type Carried = { readonly run: string; readonly tokens: ReadonlySet<string> };
+type RunLedgers = Parent & {
   readonly plan: string;
   readonly awaited: boolean;
   readonly older: string;
   readonly events: number | null;
-}
+};
 type Resolved = Pick<RunLedgers, "predictions" | "outcomes" | "events">;
 
 const isSep = (cells: readonly string[] | null | undefined) =>
@@ -527,9 +504,7 @@ const outsideIds = (predictions: string) =>
       : [],
   );
 const staleOf = ({ predictions, outcomes, events }: Resolved) => {
-  if (events === null || events <= (resolvedEventCount(outcomes) ?? 0)) {
-    return [];
-  }
+  if (events === null || events <= (resolvedEventCount(outcomes) ?? 0)) return [];
   const outside = outsideIds(predictions);
   return [...outcomesOf(outcomes)]
     .filter(([id, o]) => (o === "not-observed" || o === "pending") && !outside.includes(id))

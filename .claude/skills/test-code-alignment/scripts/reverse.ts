@@ -1,4 +1,5 @@
 import { dirname, join, relative } from "#src/meta/path.ts";
+import { pushTo } from "#src/meta/tally.ts";
 import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
 
@@ -155,14 +156,14 @@ function spawnPathLiterals(tree: ts.SourceFile) {
       if (name !== null && SPAWN_CALLS.has(name)) spawnExprs.push(...commandArgsOf(node, name));
       if (ts.isIdentifier(node.expression)) {
         const sym = checker.getSymbolAtLocation(node.expression);
-        if (sym !== undefined) callsByFn.set(sym, [...(callsByFn.get(sym) ?? []), node]);
+        if (sym !== undefined) pushTo(callsByFn, sym, node);
       }
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const targets: ts.Node[] = [];
       assignedTargets(node.left, targets);
       for (const part of targets) {
         const sym = targetSymbol(checker, part);
-        if (sym !== undefined) writesBySym.set(sym, [...(writesBySym.get(sym) ?? []), node.right]);
+        if (sym !== undefined) pushTo(writesBySym, sym, node.right);
       }
     }
     ts.forEachChild(node, index);
@@ -277,7 +278,7 @@ export function orphanBlocks(root: string, suites: readonly string[], live: Read
         assignedTargets(node.left, targets);
         for (const part of targets) {
           const symbol = targetSymbol(checker, part);
-          if (symbol) writes.set(symbol, [...(writes.get(symbol) ?? []), node.right]);
+          if (symbol) pushTo(writes, symbol, node.right);
         }
       }
       ts.forEachChild(node, assignments);

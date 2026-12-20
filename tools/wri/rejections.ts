@@ -23,7 +23,7 @@ import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
-import { countBy, median } from "#src/meta/tally.ts";
+import { countBy, median, pushTo } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import {
@@ -244,7 +244,7 @@ export function checkRows(events: readonly LogEvent[], disk: OnDisk): string[] {
   const refusedBy = new Map<string, Solve[]>();
   for (const s of refusals(log)) {
     for (const id of blockingOf(log.verdicts.get(s.id)?.checker)) {
-      refusedBy.set(id, [...(refusedBy.get(id) ?? []), s]);
+      pushTo(refusedBy, id, s);
     }
   }
   const lines = [...new Set([...rowsRead.keys(), ...Object.keys(totals)])].map((id) => {

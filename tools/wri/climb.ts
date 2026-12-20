@@ -39,7 +39,7 @@ import { activePromotionAt, AT_A_LIMIT, lastReports, releasedFamiliesOf } from "
 import { type Call, callsOf, type Traced, unpricedCompactions } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import { countBy, median } from "#src/meta/tally.ts";
+import { countBy, median, pushTo } from "#src/meta/tally.ts";
 import { percent, plural, printed } from "#src/meta/text.ts";
 import { count, emitIf, indexOf, items, measured, practiceOf, TEST, text } from "./folds.ts";
 import type { Index, Solve, Trigger } from "./folds.ts";
@@ -227,10 +227,7 @@ export function climbText(campaigns: readonly Campaign[]): string {
         continue;
       }
       const key = `${use.campaign} solve ${use.by} (${use.side}) from ${clock(use.at)}`;
-      left.set(key, [
-        ...(left.get(key) ?? []),
-        `${path} (${earliest.campaign} ${earliest.by}, ${clock(earliest.at)})`,
-      ]);
+      pushTo(left, key, `${path} (${earliest.campaign} ${earliest.by}, ${clock(earliest.at)})`);
     }
   }
   const leftLines = [...left].map(([solve, paths]) => `- ${solve}: ${paths.join(", ")}`);

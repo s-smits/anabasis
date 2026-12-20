@@ -2,7 +2,7 @@ import { passesIn, reported, swapped, toLabel, UNSETTLED } from "#src/campaign/c
 import { settleReading } from "#src/campaign/settle.ts";
 import { draw, stepTestIn } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { shownFiles } from "#src/kernel/answer-files.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { lastReports } from "#src/kernel/reports.ts";
@@ -143,7 +143,7 @@ export async function settleCommand(args: readonly string[]): Promise<number> {
     console.log(`comparison ${session} is settled already, and this is the report it was settled as`);
   }
   const report = settleReading(campaign.log, session, rejections, passes);
-  const after = read(campaign.log, TRACE_KINDS);
+  const after = readCompact(campaign.log, TRACE_KINDS);
   const started = eventsOf(after, "comparison.started").findLast(
     ({ event }) => event.data.session === session,
   );

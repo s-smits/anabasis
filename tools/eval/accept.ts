@@ -11,7 +11,7 @@ import {
   readChecker,
 } from "#src/kernel/acceptance.ts";
 import { contractHash, hasJudge } from "#src/kernel/contract.ts";
-import { append, eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
+import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { type Brief, OBJECTIVE, readBrief } from "#src/kernel/verify.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
@@ -77,7 +77,7 @@ export function keepReading(
     ...keyIfDefined("notes", reading.notes.length > 0 ? [...reading.notes] : undefined),
   });
   const frozen = word.freeze && (faults.length === 0 || word.despite !== "");
-  if (frozen && frozenChecker(read(log)) === null) {
+  if (frozen && frozenChecker(readCompact(log, TRACE_KINDS)) === null) {
     append(log, "contract.frozen", {
       ...checker,
       ...keyIfDefined("despite", word.despite !== "" ? word.despite : undefined),

@@ -113,7 +113,12 @@ const resolvedLogs = await Promise.all(
 const nameOf = (log: string, logs: readonly string[] = resolvedLogs) => campaignLabel(log, logs);
 const promptPath = (out: string, lane: number) => join(out, "lanes", `${stem(lane)}-prompt.md`);
 const climbOf = (logs: readonly string[]) =>
-  climbText(logs.map((log) => ({ name: nameOf(log), events: readCompact(log, CALL_KINDS) })));
+  climbText(
+    logs.map((log) => ({
+      name: nameOf(log),
+      events: logs.length > 1 ? read(log) : readCompact(log, CALL_KINDS),
+    })),
+  );
 
 function oneLog(): string {
   const [log] = resolvedLogs;

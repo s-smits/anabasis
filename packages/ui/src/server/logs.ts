@@ -1,7 +1,7 @@
 import { toLabel } from "../../../../src/campaign/comparison.ts";
 import { campaignOf, type CampaignStep } from "../../../../src/campaign/summary.ts";
 import { proposalsOf } from "../../../../src/kernel/history.ts";
-import { CALL_KINDS, LOG_FILE, type LogEvent, readCompact } from "../../../../src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, readCompact } from "../../../../src/kernel/log.ts";
 import { lastReports, poolOf } from "../../../../src/kernel/reports.ts";
 import { practiceRan, ranUnder, rejected, solvesIn } from "../../../../src/kernel/solves.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
@@ -42,14 +42,14 @@ export const practiceIn = once(({ events }) => new Set(practiceRan(events).map((
 export const proposalsIn = once(({ events }) => proposalsOf(events));
 export const poolIn = once(({ events }) => poolOf(events));
 const reportedIdsIn = once((log) => new Set(reportsIn(log).map(({ session }) => session)));
-const unsettledIn = once((log) => {
-  const waiting = new Set<string>();
-  for (const { session, data } of reportsIn(log)) {
-    if ((data.settled ?? null) !== null) continue;
-    for (const solve of toLabel(log.events, session).aside) waiting.add(solve);
-  }
-  return waiting;
-});
+const unsettledIn = once(
+  (log) =>
+    new Set(
+      reportsIn(log).flatMap(({ session, data }) =>
+        (data.settled ?? null) === null ? toLabel(log.events, session).aside : [],
+      ),
+    ),
+);
 const unreportedIn = once((log) => {
   const reports = reportedIdsIn(log);
   return new Set(
@@ -59,19 +59,12 @@ const unreportedIn = once((log) => {
   );
 });
 const withheldComparisonsIn = once((log) => {
-  const [held, unreported, unsettled] = [new Set<string>(), unreportedIn(log), unsettledIn(log)];
-  for (const { id: solve, start, ending } of ranIn(log)) {
-    const id = start.comparison;
-    if (
-      isString(id) &&
-      !held.has(id) &&
-      rejected(ending) &&
-      (unreported.has(solve) || unsettled.has(solve))
-    ) {
-      held.add(id);
-    }
-  }
-  return held;
+  const [unreported, unsettled] = [unreportedIn(log), unsettledIn(log)];
+  return new Set(
+    ranIn(log).flatMap(({ id: solve, start: { comparison: id }, ending }) =>
+      isString(id) && rejected(ending) && (unreported.has(solve) || unsettled.has(solve)) ? [id] : [],
+    ),
+  );
 });
 export const rulingWithheld = (log: Log, solve: string): Withheld =>
   unreportedIn(log).has(solve) ? "report" : unsettledIn(log).has(solve) ? "label" : null;
@@ -118,8 +111,8 @@ type Looked = {
   readonly issues: readonly Issue[];
 };
 const LOOK_MS = 2000;
-const NEWLINE = 0x0a;
 const KEEP = 4;
+const NEWLINE = 0x0a;
 
 const kept = new Map<string, { readonly size: number; readonly mtimeMs: number; readonly loaded: Loaded }>();
 let looked: Looked | null = null;
@@ -236,21 +229,18 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
   }
   let fresh: Loaded;
   try {
-    const isTorn = torn(found.path, size);
-    const events = readCompact(found.path, use === "list" ? CALL_KINDS : null);
-    fresh = isTorn
-      ? {
-          log: { events },
-          issues: [
-            {
-              level: "warning",
-              source,
-              message:
-                "the last line is torn: an append in flight, or one a crash cut. It is read without that line",
-            },
-          ],
-        }
-      : { log: { events }, issues: [] };
+    const events = readCompact(found.path, null);
+    const issues: Issue[] = torn(found.path, size)
+      ? [
+          {
+            level: "warning",
+            source,
+            message:
+              "the last line is torn: an append in flight, or one a crash cut. It is read without that line",
+          },
+        ]
+      : [];
+    fresh = { log: { events }, issues };
   } catch (error) {
     fresh = { log: null, issues: [{ level: "error", source, message: errorMessage(error) }] };
   }

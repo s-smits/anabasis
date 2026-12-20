@@ -40,7 +40,7 @@ def _parse_outcome(named, kind, scale, val):
     return {"faulty": f"{named} returned {str(v) if _is_num(v) else _tname(v)}{' (expected finite number in [0, 1])' if unit else ''}"}
 
 def _call_fn(fn, *args):
-    if type(fn) is types.FunctionType:
+    if type(fn) is types.FunctionType and not hasattr(fn, "__wrapped__") and not hasattr(fn, "__signature__"):
         c = fn.__code__
         return fn(*args if (c.co_flags & 4) else args[:min(len(args), c.co_argcount)])
     import inspect

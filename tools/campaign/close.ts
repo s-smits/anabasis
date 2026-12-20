@@ -9,7 +9,15 @@ import { openingOf } from "#src/campaign/opening.ts";
 import { frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
 import { spreadApart, upperBound } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { CALL_KINDS, eventsOf, LOG_FILE, type LogEvent, readCompact } from "#src/kernel/log.ts";
+import {
+  CALL_KINDS,
+  eventsOf,
+  LOG_FILE,
+  type LogEvent,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import {
   type ComparisonReport,
@@ -426,7 +434,7 @@ export async function runClose(input: {
   }
   console.log(`handed over harness ${short(kept.digest)} with its report: ${to}`);
   if (input.solve === undefined) return { to, harness: kept.digest, solved: null };
-  const tasks = [...writtenTasks(events), ...campaign.tasks];
+  const tasks = [...writtenTasks(read(campaign.log, TRACE_KINDS)), ...campaign.tasks];
   const asked = input.solve.split(",").map((id) => {
     const task = tasks.find(({ taskId }) => taskId === id);
     if (task === undefined) throw new Error(`--solve ${id}: the campaign holds no task by that id`);

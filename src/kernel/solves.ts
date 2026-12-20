@@ -82,7 +82,7 @@ const allSolves = memoByArray((events: readonly LogEvent[]) => computeSolves(eve
 
 export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
   return upTo >= events.length && comparison === undefined
-    ? allSolves(events)
+    ? allSolves(events).slice()
     : computeSolves(events, upTo, comparison);
 }
 

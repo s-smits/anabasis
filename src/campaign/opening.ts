@@ -27,6 +27,7 @@ import {
   isString,
   type JsonObject,
   type JsonValue,
+  numberOf,
   textOf,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -286,57 +287,55 @@ const EXTENSION_KEYS = new Set([
   "tasks",
 ]);
 
-const isNonEmptyStr = (v: unknown): v is string => isString(v) && v.length > 0;
-const isTextFile = (v: unknown): boolean => {
-  const r = asRecord(v);
-  return r !== null && isNonEmptyStr(r.path) && isString(r.text);
-};
-const isControlFileEntry = (v: unknown): boolean => {
-  const r = asRecord(v);
-  if (r === null || !isNonEmptyStr(r.path)) return false;
-  return (
-    isString(r.text) || isNonEmptyStr(r.base64) || (Array.isArray(r.entries) && r.entries.every(isTextFile))
-  );
-};
-const isControlRow = (v: unknown, needCheck: boolean): boolean => {
+const nonEmpty = (v: unknown): v is string => isString(v) && v !== "";
+const isFileEntry = (v: unknown): boolean => {
   const r = asRecord(v);
   return (
     r !== null &&
-    isNumber(r.task) &&
-    Number.isInteger(r.task) &&
-    r.task >= 0 &&
-    (r.files === undefined || (Array.isArray(r.files) && r.files.every(isControlFileEntry))) &&
-    (!needCheck || isString(r.check))
+    nonEmpty(r.path) &&
+    (isString(r.text) ||
+      nonEmpty(r.base64) ||
+      (Array.isArray(r.entries) &&
+        r.entries.every((e) => {
+          const f = asRecord(e);
+          return f !== null && nonEmpty(f.path) && isString(f.text);
+        })))
   );
 };
+const validControls = (v: unknown, needCheck: boolean): boolean =>
+  Array.isArray(v) &&
+  v.every((item) => {
+    const r = asRecord(item);
+    const task = numberOf(r?.task, -1);
+    return (
+      r !== null &&
+      Number.isInteger(task) &&
+      task >= 0 &&
+      (r.files === undefined || (Array.isArray(r.files) && r.files.every(isFileEntry))) &&
+      (!needCheck || isString(r.check))
+    );
+  });
 
 function isCheckerExtension(value: unknown): value is CheckerExtension {
-  const rec = asRecord(value);
-  if (rec === null || Object.keys(rec).some((k) => !EXTENSION_KEYS.has(k))) return false;
-  const ev = rec.evaluator;
-  const validEv = isNonEmptyStr(ev) || (asRecord(ev) !== null && isNonEmptyStr(asRecord(ev)?.from_file));
-  const validTasks =
-    Array.isArray(rec.tasks) &&
-    rec.tasks.length >= 2 &&
-    rec.tasks.every((item) => {
+  const r = asRecord(value);
+  if (r === null || Object.keys(r).some((k) => !EXTENSION_KEYS.has(k))) return false;
+  return (
+    (nonEmpty(r.evaluator) || nonEmpty(asRecord(r.evaluator)?.from_file)) &&
+    Array.isArray(r.tasks) &&
+    r.tasks.length >= 2 &&
+    r.tasks.every((item) => {
       const t = asRecord(item);
       return (
         t !== null &&
         isString(t.family) &&
-        /\S/u.test(t.family) &&
+        t.family.trim() !== "" &&
         Object.hasOwn(t, "public_input") &&
         Object.hasOwn(t, "hidden")
       );
-    });
-  return (
-    validEv &&
-    validTasks &&
-    Array.isArray(rec.accept_controls) &&
-    rec.accept_controls.every((c) => isControlRow(c, false)) &&
-    (rec.baseline_controls === undefined ||
-      (Array.isArray(rec.baseline_controls) && rec.baseline_controls.every((c) => isControlRow(c, false)))) &&
-    Array.isArray(rec.reject_controls) &&
-    rec.reject_controls.every((c) => isControlRow(c, true))
+    }) &&
+    validControls(r.accept_controls, false) &&
+    (r.baseline_controls === undefined || validControls(r.baseline_controls, false)) &&
+    validControls(r.reject_controls, true)
   );
 }
 

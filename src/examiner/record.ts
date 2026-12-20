@@ -39,7 +39,7 @@ import {
   textOf,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { mean, median } from "../meta/tally.ts";
+import { mean, median, pushTo } from "../meta/tally.ts";
 import { plural } from "../meta/text.ts";
 
 interface Review {
@@ -537,7 +537,7 @@ function collectTaskRows(
       !plain && flaggedReason !== undefined && `flagged by ref: ${flaggedReason}`,
     ]).join("; ");
     if (block !== "practice") listed.push(version);
-    lines.set(heading, [...(lines.get(heading) ?? []), line]);
+    pushTo(lines, heading, line);
     metricRows.push({
       taskId,
       family,

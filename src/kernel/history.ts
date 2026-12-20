@@ -105,9 +105,9 @@ export function failWrongPasses(
   });
 }
 
-export function wrongPassesIn(events: readonly LogEvent[]): Set<string> {
+export function wrongPassesIn(events: readonly LogEvent[], upTo = events.length - 1): Set<string> {
   return new Set(
-    eventsOf(events, "comparison.reported").flatMap(({ event: { data } }) => [
+    eventsOf(events, "comparison.reported", upTo).flatMap(({ event: { data } }) => [
       ...wrongPasses(asRecord(asRecord(data.settled)?.passes) ?? {}),
     ]),
   );

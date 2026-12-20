@@ -11,7 +11,7 @@ import { openingOf } from "#src/campaign/opening.ts";
 import { pendingSignals } from "#src/campaign/signal.ts";
 import { withAdvice } from "#src/examiner/session.ts";
 import { harnessInventory } from "#src/harness/programs.ts";
-import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
+import { countLogLines, eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
@@ -380,7 +380,7 @@ function printMode(
     `=== NUDGE ${mode.nudge}\n=== FINISH ${mode.finish}`,
   ];
   console.log(parts.join("\n\n"));
-  const wrote = read(log).length - before;
+  const wrote = countLogLines(log) - before;
   if (wrote !== 0) {
     console.error(`${name}: composing wrote ${String(wrote)} events`);
     return runtimeProcess.exit(1);

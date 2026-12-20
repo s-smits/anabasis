@@ -118,9 +118,9 @@ export function ranUnder(
   });
 }
 
-export function practiceRan(events: readonly LogEvent[]): Ran[] {
-  const uncompared = countedSolves(events).filter(({ start }) => start.comparison === undefined);
-  return ranUnder(events, uncompared).filter(({ under }) => under.side === "test");
+export function practiceRan(events: readonly LogEvent[], upTo = events.length - 1): Ran[] {
+  const uncompared = countedSolves(events, upTo).filter(({ start }) => start.comparison === undefined);
+  return ranUnder(events, uncompared, upTo).filter(({ under }) => under.side === "test");
 }
 
 export function solverLast(
@@ -184,9 +184,10 @@ export function auditErrorOf(events: readonly LogEvent[], solves: readonly strin
 export function labelsIn(
   events: readonly LogEvent[],
   field: "labels" | "passes" = "labels",
+  upTo = events.length - 1,
 ): Map<string, string> {
   const last = new Map(
-    eventsOf(events, "comparison.reported").flatMap(({ event: { data } }) =>
+    eventsOf(events, "comparison.reported", upTo).flatMap(({ event: { data } }) =>
       isString(data.session) ? [[data.session, data] as const] : [],
     ),
   );
@@ -197,8 +198,11 @@ export function labelsIn(
   );
 }
 
-export function effectiveRulings(events: readonly LogEvent[]): Map<string, string | null> {
-  return new Map([...rulingsOf(events), ...labelsIn(events)]);
+export function effectiveRulings(
+  events: readonly LogEvent[],
+  upTo = events.length - 1,
+): Map<string, string | null> {
+  return new Map([...rulingsOf(events, upTo), ...labelsIn(events, "labels", upTo)]);
 }
 
 export function isExcludedRejection(

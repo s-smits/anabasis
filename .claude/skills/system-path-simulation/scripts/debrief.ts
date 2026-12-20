@@ -4,7 +4,7 @@ import { backends } from "#src/agent/backends/models.ts";
 import { type AgentRun, runAgent, textsOf } from "#src/agent/session.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { stepTestIn } from "#src/kernel/compare.ts";
-import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
+import { countLogLines, eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
 import { ownersOf, tracesIn, type Turn } from "#src/kernel/trace.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
@@ -337,7 +337,7 @@ export async function runDebrief(input: {
     effort: seat.effort,
     ...prompt,
   });
-  const wrote = read(input.log).length - before;
+  const wrote = countLogLines(input.log) - before;
   if (wrote !== 0) throw new Error(`debrief wrote ${String(wrote)} unexpected log events to ${input.log}`);
   const body =
     reply.text !== "" && reply.crash !== null

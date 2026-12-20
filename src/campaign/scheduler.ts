@@ -623,10 +623,9 @@ export function practiceDue(
   const count = releases.length;
   let nonFrontier = 0;
   if (count !== 0) {
-    const beforeSince = events.slice(0, since + 1);
     const [heldAtSince, frontierAtSince] = [
-      new Set(taskSets(beforeSince).held),
-      new Set(poolOf(beforeSince).frontier),
+      new Set(taskSets(events, since).held),
+      new Set(poolOf(events, since).frontier),
     ];
     nonFrontier = releases.filter((v) => heldAtSince.has(v) && !frontierAtSince.has(v)).length;
   }

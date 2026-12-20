@@ -33,6 +33,7 @@ import { containsPath } from "#src/meta/path-containment.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import { pushTo } from "#src/meta/tally.ts";
 import {
   decodeOutput,
   processGroupExists,
@@ -114,7 +115,7 @@ export function family(table: string, pid: number): number[] {
   const started = new Map<number, number[]>();
   for (const row of table.trim().split("\n")) {
     const [child = 0, parent = 0] = row.trim().split(/\s+/u).map(Number);
-    started.set(parent, [...(started.get(parent) ?? []), child]);
+    pushTo(started, parent, child);
   }
   const found = [pid];
   for (const next of found) found.push(...(started.get(next) ?? []));

@@ -14,7 +14,7 @@ import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campa
 import { type Draft, draftOf, type DraftReading } from "#src/examiner/draft.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
-import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -86,7 +86,7 @@ function draftAuditGate(given: DraftReview & { readonly session: string }) {
     const clear = { faults: [], notes };
     if (given.auditor === null || given.reader === null) return clear;
     const { audits, sessionAudits, latest, earlier, priorTargets, draftDigest } = persistedDraftDefects(
-      read(given.log, TRACE_KINDS),
+      readCompact(given.log, TRACE_KINDS),
       given.session,
       tasks,
     );
@@ -306,7 +306,7 @@ export async function draftCommand(
     id,
     examiner: { model: examiner, effort: values["examiner-effort"] },
     reviewer: { model: values.reviewer, effort: values["reviewer-effort"] },
-    setting: settingAsked(values, recordedSetting(read(campaignLog(name)))),
+    setting: settingAsked(values, recordedSetting(readCompact(campaignLog(name), TRACE_KINDS))),
     tries: Number(values.tries),
     minutes: Number(values.minutes),
     turns: Number(values.turns),

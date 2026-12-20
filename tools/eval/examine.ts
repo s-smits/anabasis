@@ -3,7 +3,7 @@ import { practiceAdvice } from "#src/audit/practice.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
-import { eventsOf, read } from "#src/kernel/log.ts";
+import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/size.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -123,7 +123,7 @@ export async function runExamine(input: {
       ...keyIfDefined("seedDir", opening?.seedDir),
     },
   );
-  const events = read(campaign.log);
+  const events = readCompact(campaign.log, TRACE_KINDS);
   const sets = taskSets(events);
   const note = eventsOf(events, "exam.finished").findLast(({ event }) => event.data.session === id)?.event
     .data.note;
@@ -147,7 +147,7 @@ export async function examineCommand(
   if (id === undefined || examiner === undefined) throw new Error("name --session and --examiner");
   if (kill?.aborted === true) throw new Error(`session ${id} was stopped before it began`);
   const pack = packNamed(values, ", --session and --examiner");
-  const setting = settingAsked(values, recordedSetting(read(campaignLog(pack.name))));
+  const setting = settingAsked(values, recordedSetting(readCompact(campaignLog(pack.name), TRACE_KINDS)));
   await runExamine({
     campaign: await openCampaign({ ...pack, ...setting.named }),
     setting,

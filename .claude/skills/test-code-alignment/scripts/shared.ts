@@ -12,6 +12,7 @@ import { addedLines, gitMaybe, gitOutput, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
+import { pushTo } from "#src/meta/tally.ts";
 import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
 import { parseLiterals, SPAWN_HINT_RE } from "./reverse.ts";
@@ -228,7 +229,7 @@ function productionSpawnerGates(root: string, repoFiles: readonly string[]) {
     if (!parsed.spawns) continue;
     for (const c of siblings) {
       if (c !== host && parsed.strings.includes(basename(c))) {
-        gates.set(c, [...(gates.get(c) ?? []), { host, lines: parsed.spawnLines }]);
+        pushTo(gates, c, { host, lines: parsed.spawnLines });
       }
     }
   }

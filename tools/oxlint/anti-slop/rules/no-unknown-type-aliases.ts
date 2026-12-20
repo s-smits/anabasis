@@ -57,7 +57,9 @@ function moduleLocalTypes(program: ESTree.Program): Map<string, readonly Declare
   const locals = new Map<string, DeclaredType[]>();
   for (const statement of program.body) {
     if (statement.type === "TSInterfaceDeclaration" || statement.type === "TSTypeAliasDeclaration") {
-      locals.set(statement.id.name, [...(locals.get(statement.id.name) ?? []), statement]);
+      const list = locals.get(statement.id.name);
+      if (list === undefined) locals.set(statement.id.name, [statement]);
+      else list.push(statement);
     }
   }
   return locals;

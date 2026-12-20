@@ -1,5 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { append, eachEvent, logIndexOf, read, truncatePartial } from "../src/kernel/log.ts";
+import {
+  append,
+  countLogLines,
+  eachEvent,
+  logIndexOf,
+  read,
+  readCompact,
+  TRACE_KINDS,
+  truncatePartial,
+} from "../src/kernel/log.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {
   appendFileSync,
@@ -220,5 +229,77 @@ describe("the log", () => {
     expect(lstatSync(sharedA).ino).not.toBe(lstatSync(sharedB).ino);
     expect(readFileSync(sharedB, "utf8")).toBe(kept);
     expect(readFileSync(sharedA, "utf8")).toBe(kept + tail);
+  });
+
+  it("reads compact events across chunk boundaries, falls back on unusual shapes, and refreshes on append, truncate, or replace", () => {
+    const path = fresh();
+    const pad = "x".repeat(300_000);
+    append(path, "exam.drafted", {
+      session: "d-1",
+      draft: {
+        domain: "stats",
+        evaluator: pad,
+        accept: [{ answer: pad }],
+        tasks: [{ family: "survival", publicInput: pad }],
+      },
+    });
+    append(path, "task.proposed", {
+      version: "v-big",
+      taskId: "t-1",
+      session: "x-1",
+      checker: "chk-1",
+      task: { taskId: "t-1", family: "survival", publicInput: { blob: pad }, hidden: { secret: pad } },
+    });
+    append(path, "task.feasible", { version: "v-big", session: "x-1", answer: { blob: pad }, valid: true });
+    append(path, "verdict", { solve: "s-1", valid: true, answer: { blob: pad } });
+    append(path, "solve.call", { tool: "bash", text: pad });
+    appendFileSync(
+      path,
+      `{"at":"2026-12-20T00:00:00.000Z","kind":"task.proposed","data":{"version":"v-tail","task":{"taskId":"t-2","family":"survey","publicInput":{"blob":"${pad}"}},"extra":"keep"}}\n`,
+    );
+
+    const compact = readCompact(path, TRACE_KINDS);
+    expect(compact.map(({ kind }) => kind)).toEqual([
+      "exam.drafted",
+      "task.proposed",
+      "task.feasible",
+      "verdict",
+      "task.proposed",
+    ]);
+    expect(compact.map((event) => logIndexOf(event, -1))).toEqual([0, 1, 2, 3, 5]);
+    expect(compact[0]?.data.draft).toEqual({ domain: "stats", tasks: [{ family: "survival" }] });
+    expect(compact[1]?.data).toEqual({
+      version: "v-big",
+      taskId: "t-1",
+      session: "x-1",
+      checker: "chk-1",
+      task: { taskId: "t-1", family: "survival" },
+    });
+    expect(compact[2]?.data).toEqual({ version: "v-big", session: "x-1", valid: true });
+    expect(compact[3]?.data).toEqual({ solve: "s-1", valid: true });
+    expect(compact[4]?.data).toEqual({
+      version: "v-tail",
+      task: { taskId: "t-2", family: "survey" },
+      extra: "keep",
+    });
+    expect(countLogLines(path)).toBe(6);
+
+    appendFileSync(path, '{"at":"2026-12-20T00:00:01.000Z","kind":"verdict","data":{"partial":');
+    expect(readCompact(path, TRACE_KINDS)).toEqual(compact);
+    append(path, "task.gate", { version: "v-big", gate: 1, outcome: "passed" });
+    expect(readCompact(path, TRACE_KINDS).map(({ kind }) => kind)).toEqual([
+      "exam.drafted",
+      "task.proposed",
+      "task.feasible",
+      "verdict",
+      "task.proposed",
+      "task.gate",
+    ]);
+    expect(countLogLines(path)).toBe(7);
+
+    const replacement = `${JSON.stringify({ at: "2026-12-20T00:00:02.000Z", kind: "verdict", data: { pass: true } })}\n`;
+    writeFileSync(path, replacement);
+    expect(readCompact(path, TRACE_KINDS).map(({ data }) => data)).toEqual([{ pass: true }]);
+    expect(countLogLines(path)).toBe(1);
   });
 });

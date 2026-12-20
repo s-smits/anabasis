@@ -438,26 +438,37 @@ function beforePromotion(events: readonly LogEvent[]) {
   return at === null ? { states: new Map(), held: [], released: [] } : taskSets(events, at);
 }
 
-function publicTaskKey(data: JsonObject, version: string): string {
+const PUBLIC_TASK_KEYS = new WeakMap<LogEvent, string>();
+
+function publicTaskKey(event: LogEvent, version: string): string {
+  const cached = PUBLIC_TASK_KEYS.get(event);
+  if (cached !== undefined) return cached;
+  const { data } = event;
   const task = asRecord(data.task);
   const taskId = asString(task?.taskId) ?? asString(data.taskId);
-  if (taskId === null) return version;
-  const family = asString(task?.family) ?? asString(data.family);
-  return hashJsonValue({
-    taskId,
-    ...(family === null ? {} : { family }),
-    ...(task?.publicInput === undefined ? {} : { publicInput: task.publicInput }),
-  });
+  const key =
+    taskId === null
+      ? version
+      : hashJsonValue({
+          taskId,
+          ...(asString(task?.family) === null && asString(data.family) === null
+            ? {}
+            : { family: asString(task?.family) ?? asString(data.family) }),
+          ...(task?.publicInput === undefined ? {} : { publicInput: task.publicInput }),
+        });
+  PUBLIC_TASK_KEYS.set(event, key);
+  return key;
 }
 
 export function publicDraw(events: readonly LogEvent[], versions: readonly string[], seed: string): string[] {
-  const keys = new Map(
-    eventsOf(events, "task.proposed").flatMap(({ event }) => {
-      const version = asString(event.data.version);
-      return version === null ? [] : [[version, publicTaskKey(event.data, version)] as const];
-    }),
-  );
-  return [...new Set(versions)]
+  const unique = [...new Set(versions)];
+  const wanted = new Set(unique);
+  const keys = new Map<string, string>();
+  for (const { event } of eventsOf(events, "task.proposed")) {
+    const version = asString(event.data.version);
+    if (version !== null && wanted.has(version)) keys.set(version, publicTaskKey(event, version));
+  }
+  return unique
     .map((version) => {
       const key = keys.get(version) ?? version;
       return { version, key, rank: sha256(`${seed}:${key}`) };

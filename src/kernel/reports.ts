@@ -199,7 +199,7 @@ export function headroomStatus(
 ): "saturated" | "unsolvable" | "open" {
   const valid = asRecord(report.valid);
   const informativeCount = asRecord(valid?.informative)?.[side];
-  const floor = isNumber(report.level) && report.level > 0 ? minUnanimousTasks(report.level) : 1;
+  const floor = numberOf(report.level) > 0 ? minUnanimousTasks(numberOf(report.level)) : 1;
   if (!isNumber(informativeCount) || informativeCount >= floor) return "open";
   const anyValid = (counts: JsonValue | undefined) =>
     asArray(counts).some((n, at) => at > 0 && numberOf(n) > 0);
@@ -322,8 +322,7 @@ function taskRecords(events: readonly LogEvent[]) {
     if (kind === "task.state") {
       if (data.state === "held") awaiting.delete(version);
     } else if (kind === "task.gate") {
-      const valid = asRecord(data.reference)?.valid;
-      if (isNumber(valid) && valid > 0) {
+      if (numberOf(asRecord(data.reference)?.valid) > 0) {
         const record = recordOf(version);
         record.validAnswer = true;
         record.referenceValidAnswer = true;

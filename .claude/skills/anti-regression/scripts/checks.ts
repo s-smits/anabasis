@@ -7,7 +7,7 @@ import { isAblationPaused } from "#src/campaign/signal.ts";
 import { eventsOf, LOG_FILE, read, readFirstOfKind } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { existsSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { asRecord, asString, isBoolean, isString } from "#src/meta/json-shape.ts";
+import { asArray, asRecord, asString, isBoolean, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
@@ -450,10 +450,7 @@ function validateBufferCanary(name: string, path: string, headSha: string) {
   }
   const settled = endingOf(events) !== null || isAblationPaused(events);
   if (!settled) return { ok: false as const, reason: "unsettled (no campaign.ended or ablation pause)" };
-  const scored = reports.filter(({ data }) => {
-    const differences = asRecord(data.scored)?.differences;
-    return Array.isArray(differences) && differences.length > 0;
-  }).length;
+  const scored = reports.filter(({ data }) => asArray(asRecord(data.scored)?.differences).length > 0).length;
   if (scored === 0) return { ok: false as const, reason: "0 scored comparisons" };
   const after = summed(reads.map(({ cohorts }) => cohorts["post-promotion"].whole));
   const confirmed = reads.filter(({ confirmed: ok }) => ok).length;

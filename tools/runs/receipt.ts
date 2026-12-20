@@ -21,7 +21,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { containsPath } from "#src/meta/path-containment.ts";
@@ -412,8 +412,8 @@ const RESUMED_PHASE_KINDS: readonly EventKind[] = [
 ];
 
 export function pauseDrainWindowMs(events: readonly LogEvent[]): number {
-  const minutes = eventsOf(events, "campaign.setting").at(-1)?.event.data.minutes;
-  return pauseWaitMs(isNumber(minutes) && minutes > 0 ? minutes * 60 : DEFAULT_WALL_SECONDS) + 60_000;
+  const minutes = numberOf(eventsOf(events, "campaign.setting").at(-1)?.event.data.minutes);
+  return pauseWaitMs(minutes > 0 ? minutes * 60 : DEFAULT_WALL_SECONDS) + 60_000;
 }
 
 export function activePauseSince(

@@ -8,7 +8,7 @@ import {
   TIE_TOLERANCE,
 } from "../kernel/compare.ts";
 import { familySizes, proposalsOf } from "../kernel/history.ts";
-import { eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
+import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import {
   type ComparisonReport,
   familyConcentration,
@@ -107,7 +107,7 @@ const fmt = (v: number): string => String(Number(Math.abs(v).toPrecision(4)));
 const ratio = (a: number, b: number): string => `${String(a)}/${String(b)}`;
 const pct = (a: number, b: number): string => `${String(Math.round((a / b) * 100))}%`;
 const clip = (v: JsonValue | undefined): string => boundText(textOf(v), 600).shown;
-const str = (v: unknown, fallback: string = UNK): string => asString(v) ?? fallback;
+const str = (v: JsonValue | undefined, fallback: string = UNK): string => textOf(v, fallback);
 const named = (row: JsonObject, keys: readonly string[]): string[] =>
   keys.flatMap((k) => (isString(row[k]) ? [`${k}=${row[k]}`] : []));
 const relation = (s: unknown, h: unknown): "aligned" | "opposed" | "tie" | null =>
@@ -440,7 +440,7 @@ function buildContext(events: readonly LogEvent[]) {
       byPair.set(pair, stats);
     }
   }
-  const setting = events.findLast(({ kind }) => kind === "campaign.setting")?.data.modelTurns;
+  const setting = eventsOf(events, "campaign.setting").at(-1)?.event.data.modelTurns;
   return {
     events,
     drawing: pendingDecision(events) !== null,
@@ -607,7 +607,7 @@ export function taskHistory(
 ): HistoryView & { readonly wake?: HistoryView } {
   const ctx = buildContext(events);
   const { allProposals, pool, reference, reports: currentReports, pairsOf, budget } = ctx;
-  const since = events.findLastIndex(({ kind }) => isReferenceChange(kind));
+  const since = eventsOf(events, ["harness.promoted", "harness.reverted"]).at(-1)?.index ?? -1;
   const reviewList = precomputedReviews ?? reviewsOf(events);
   const releasedFamilies = [...releasedFamiliesOf(events)].toSorted();
   const full = after === undefined ? collectTaskRows(ctx, tasks, null) : undefined;

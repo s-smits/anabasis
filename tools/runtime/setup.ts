@@ -404,7 +404,7 @@ async function configureToken(root: string): Promise<number> {
   const authCode = await runStep([binary, "setup-token"], root);
   if (authCode !== 0) return authCode;
   const token = await readHiddenToken();
-  if (token === null || token === "") {
+  if (!hasText(token)) {
     console.error("No token saved; .env was not modified.");
     return 1;
   }

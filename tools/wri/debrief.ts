@@ -10,12 +10,13 @@ import { sha256 } from "#src/meta/digest.ts";
 import { mkdirSync, readFileSync, replaceFile, withFileLock } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import {
+  asArray,
   asRecord,
   asString,
-  isNumber,
   isObject,
   isString,
   type JsonObject,
+  numberOf,
   textOf,
 } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
@@ -109,13 +110,10 @@ function samplePairs(pairs: readonly LogEvent[]): readonly LogEvent[] {
   const latest = pairs.toReversed();
   const priority = [
     latest.find(
-      ({ data }) =>
-        (Array.isArray(data.disagreed) && data.disagreed.length > 0) ||
-        data.swap === "skipped" ||
-        data.judge === 0,
+      ({ data }) => asArray(data.disagreed).length > 0 || data.swap === "skipped" || data.judge === 0,
     ),
-    latest.find(({ data }) => isNumber(data.judge) && data.judge >= 1),
-    latest.find(({ data }) => isNumber(data.judge) && data.judge <= -1),
+    latest.find(({ data }) => numberOf(data.judge) >= 1),
+    latest.find(({ data }) => numberOf(data.judge) <= -1),
   ];
   const selected = new Set(priority.filter((pair) => pair !== undefined));
   for (const pair of latest) {

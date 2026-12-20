@@ -36,7 +36,7 @@ import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, isString, numberOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { plural } from "#src/meta/text.ts";
+import { hasText, plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
 import {
   campaignLog,
@@ -115,7 +115,7 @@ type Apart = "versions" | "aside" | "short" | "disputed" | "withdrawn";
 const effortNamed = (flag: string) => flag as ThinkingLevel;
 const trimmed = (flag: string | undefined) => {
   const clean = flag?.trim();
-  return clean === undefined || clean === "" ? undefined : clean;
+  return hasText(clean) ? clean : undefined;
 };
 const reviewersNamed = (campaign: Campaign, seat: AgentConfig | null): Reviewers | null =>
   seat === null

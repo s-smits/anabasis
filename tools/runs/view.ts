@@ -24,7 +24,7 @@ import { taskSets } from "#src/kernel/task.ts";
 import { traced } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { gitText } from "#src/meta/git.ts";
-import { isNumber, isString } from "#src/meta/json-shape.ts";
+import { isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -220,7 +220,7 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
     if (kind === "checker.read") checkerRead = true;
     else if (kind === "task.gate" && data.outcome !== "refused") gates += 1;
     else if (kind === "campaign.opened") level = safeLevel(openingOf([event])?.terms.level ?? "");
-    else if (kind === "campaign.setting" && isNumber(data.target) && data.target > 0) target = data.target;
+    else if (kind === "campaign.setting" && numberOf(data.target) > 0) target = numberOf(data.target);
     const floor = poweredFloor(level, target);
     if (!checkerRead || gates < floor) continue;
     const prefix = events.slice(0, at + 1);

@@ -262,23 +262,18 @@ export function unaudited(
   const draftedAt = events.findLastIndex(({ kind }) => kind === "exam.drafted");
   const session = events[draftedAt]?.data.session;
   if (!isString(session)) return requireAudit ? "missing drafted exam session" : null;
-  const isDraftAudit = ({ kind, data }: LogEvent) => kind === "referee.draft" && data.session === session;
-  const sessionAudits = events.filter(isDraftAudit);
-  const last = sessionAudits.at(-1)?.data;
-  if (isString(last?.error)) return last.error;
-  if (last?.verdict === "skipped") return isString(last.summary) ? last.summary : "draft audit skipped";
-  const after = events.slice(draftedAt + 1).findLast(isDraftAudit)?.data;
-  if (after?.verdict === "defects") return DEFECTS_AFTER_FREEZE;
-  const qualifying = last;
-  if (qualifying === undefined) {
-    return requireAudit ? "the drafted exam has no independent audit" : null;
-  }
-  if (qualifying.verdict !== "sound") {
-    return "the drafted exam's last independent audit did not return sound";
-  }
-  if (currentInstrument !== undefined && qualifying.instrumentDigest !== currentInstrument) {
+  const index = events.findLastIndex(
+    ({ kind, data }) => kind === "referee.draft" && data.session === session,
+  );
+  const last = events[index]?.data;
+  if (last === undefined) return requireAudit ? "the drafted exam has no independent audit" : null;
+  if (last.verdict === "defects" && index > draftedAt)
+    return isString(last.error) && nonRetryableProvider(last.error) ? last.error : DEFECTS_AFTER_FREEZE;
+  if (isString(last.error)) return last.error;
+  if (last.verdict === "skipped") return isString(last.summary) ? last.summary : "draft audit skipped";
+  if (last.verdict !== "sound") return "the drafted exam's last independent audit did not return sound";
+  if (currentInstrument !== undefined && last.instrumentDigest !== currentInstrument)
     return INSTRUMENT_MISMATCH;
-  }
   return null;
 }
 
@@ -289,7 +284,7 @@ function recoveryAttempts(events: readonly LogEvent[]): number {
     .slice(draftedAt + 1)
     .filter(
       ({ kind, data }) =>
-        kind === "draft.finished" ||
+        (kind === "draft.finished" && data.session !== session) ||
         (kind === "referee.draft" &&
           data.session === session &&
           (isString(data.error) || data.verdict === "skipped")),

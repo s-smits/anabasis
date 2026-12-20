@@ -230,9 +230,9 @@ const DRAFT_PARAMETERS = { judged: draftParameters("judged"), "code-only": draft
 type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `Imagine two valid answers with the same measurable results. Could an unsupported interpretation, misleading uncertainty or unusable recommendation make one materially worse? If so, add one \`judge\` item naming the distinguishing evidence and consequence. If calculation settles quality, use computation alone.
-- Use a scalar \`objective\` or weighted \`code\` items when a numerical lead should decide, plus one \`judge\` item for ties (\`scalarTieBreak: true\` with a scalar).
-- If a numerical lead could favour a worse decision, use one \`judge\` item without a scoring function while keeping verifiable requirements in checks.`;
+const LANE_CHOICE = `Use computation alone when it settles quality. Otherwise name the evidence and consequence in one \`judge\` item.
+- If a numerical lead should decide, use weighted \`code\` items or a scalar \`objective\` (\`scalarTieBreak: true\`). The Judge breaks ties.
+- If misleading interpretation or a figure could outweigh that lead, use one \`judge\` item without a scoring function.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
@@ -241,9 +241,9 @@ const systemPromptOf = (lane: RubricLane): string =>
     "You are the Examiner. Draft the campaign's exam from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
     `## Workspace & Contract
 - ${TASK}
-- Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Design the checker around the full job using contrasting examples; where a working file is essential, summary numbers alone must fail.
+- Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
 - When one artefact and a computation settle quality, require just that artefact without extra reports or Judge.
-- Check that required files exist, open and contain work. Verify the values behind a chart against the inputs. ${lane === "judged" ? "Use a Judge criterion if visual meaning matters. If a misleading figure could outweigh a numerical lead, use Judge-only ranking." : "Require only distinctions the checker can verify."} Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
+- Reserve validity for essential, verifiable requirements. Open required files, check their contents and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
@@ -251,7 +251,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`; \`CHECKS\`/\`SCORES\` dicts take precedence; TypeScript also supported).
-- Support distinct in-scope methods via per-task \`hidden\` data (and keep the contract open so later sessions can append an immutable evaluator via \`update_taskset\`). Reopen submitted files in their actual formats and score binding decisions explicitly.
+- Use per-task \`hidden\` data for variations. Keep the contract open to new evaluators via \`update_taskset\`. Fix the cause of an audit finding without prescribing one valid implementation.
 - Read deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\`; install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry making a consequential mistake that scores below accept beyond ${FLOOR}.

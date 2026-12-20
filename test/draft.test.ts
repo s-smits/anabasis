@@ -984,17 +984,33 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         summary: "no verdict",
       })),
     ).rejects.toThrow("no verdict");
-    const revised = await runAudited(
+    const recovery = await runAudited(
       retry,
       "d-3",
+      "1",
+      async () => {
+        throw new Error("only the scheduler can authorise another draft session");
+      },
+      () => defectAudit("recovered defect"),
+    );
+    expect(recovery).toMatchObject({ ended: "finished", puts: 0 });
+    expect(nextAction(read(campaignLog(retry)), PROMPTED)).toMatchObject({ move: "draft" });
+    const revised = await runAudited(
+      retry,
+      "d-4",
       "1",
       async (request, sandbox) => {
         expect(request.previousFindings?.()?.[0]).toContain("recovered defect");
         return await putting(holeWith("hole3"))(request, sandbox);
       },
-      (t) => (t.session === "d-1" ? defectAudit("recovered defect") : defectAudit("new defect")),
+      () => defectAudit("new defect"),
     );
     expect(revised.ended).toBe("finished");
+    expect(
+      read(campaignLog(retry))
+        .filter((e) => e.kind === "referee.draft")
+        .map((e) => e.data.pass),
+    ).toEqual([1, 2, 3, 4, 5, 6]);
     const final = callTexts(campaignLog(retry)).at(-1);
     expect(final).toContain("No submissions remain");
     expect(final).not.toMatch(/audits left|resubmit|recovered defect/u);

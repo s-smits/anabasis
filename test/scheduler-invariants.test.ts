@@ -353,8 +353,13 @@ describe("scheduler decision boundaries", () => {
         PLAN,
       ),
     ).toMatchObject({ move: "end", ending: "exam" });
+    const recovery = (error: string | null) =>
+      nextAction([stood, ev("referee.draft", { session: "d-1", verdict: "defects", error })], PLAN);
+    expect(recovery("transcript incomplete")).toEqual(recovery(null));
+    expect(recovery("Provider is not configured")).toMatchObject({ move: "end", ending: "exam" });
     const twoRetries = [
       stood,
+      ev("draft.finished", { session: "d-1", ended: "stands", tries: 1 }),
       ev("referee.draft", { session: "d-1", error: "transient" }),
       ev("referee.draft", { session: "d-other", error: "transient" }),
       ev("referee.draft", { session: "d-1", verdict: "skipped" }),

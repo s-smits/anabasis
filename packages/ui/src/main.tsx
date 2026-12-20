@@ -12,7 +12,16 @@ import { createRoot } from "react-dom/client";
 import { keyIfDefined } from "../../../src/meta/optional-key.ts";
 import { countBy } from "../../../src/meta/tally.ts";
 import { Picker } from "./components/picker.tsx";
-import { Badge, Callout, IssueCallout, NoSignal, Section } from "./components/primitives.tsx";
+import {
+  AnswerIssues,
+  Badge,
+  Callout,
+  enter,
+  IssueCallout,
+  NoSignal,
+  Pending,
+  Section,
+} from "./components/primitives.tsx";
 import { type Column, Table } from "./components/table.tsx";
 import { detailsOf, type Live, useCampaign, useCampaigns, useLog, useWaited } from "./live.ts";
 import type {
@@ -36,10 +45,8 @@ import {
   useKept,
   useRoute,
 } from "./route.ts";
-import { outcomeLabel, tallyText } from "./views/campaign-data.ts";
+import { duration, outcomeLabel, standing, tallyText, time } from "./views/campaign-data.ts";
 import { CampaignPane } from "./views/campaign.tsx";
-import { AnswerIssues, enter, Pending } from "./views/drill.tsx";
-import { duration, standing, time } from "./views/format.ts";
 import { Inspector } from "./views/inspector.tsx";
 import { MovesPane } from "./views/moves.tsx";
 import { TasksPane } from "./views/tasks.tsx";

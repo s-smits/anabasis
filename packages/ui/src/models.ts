@@ -354,7 +354,7 @@ export interface TaskRow {
   readonly proposedAt: string | null;
 }
 
-export interface TaskDraw {
+interface TaskDraw {
   readonly place: "frontier" | "awaitingReview";
 }
 

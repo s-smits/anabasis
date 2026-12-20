@@ -1,32 +1,261 @@
 import { type ReactNode, useState } from "react";
 import { plural, tallyText } from "../../../../src/meta/text.ts";
-import { Badge, Button, Card, Disclosure, HashValue, Section, Trace } from "../components/primitives.tsx";
+import {
+  AnswerIssues,
+  Badge,
+  Button,
+  Card,
+  DetailHead,
+  Disclosure,
+  endingOf,
+  enter,
+  Facts,
+  harnessLabel,
+  HashValue,
+  NoSignal,
+  Pending,
+  Section,
+  Trace,
+  useDrill,
+} from "../components/primitives.tsx";
 import { type Column, ExamSide, Table } from "../components/table.tsx";
 import { detailsOf, type Live, useMove, useSolve, useWaited } from "../live.ts";
 import {
   type CampaignReading,
   type ComparisonBar,
   type ComparisonDetail,
+  type Move,
   type MoveDetail,
   type Outcome,
+  type Promotion,
   type ScoredTask,
   type Sensitivity,
   type SessionDetail,
   shortHash,
   type SolveRow,
+  type Tone,
 } from "../models.ts";
 import { type Navigation, type PaneProps, useKept } from "../route.ts";
-import { carriedText, leftOutText, moveTitle, pText } from "./campaign-data.ts";
-import { AnswerIssues, DetailHead, endingOf, enter, harnessLabel, Pending, useDrill } from "./drill.tsx";
-import { duration, money, OUTCOMES, percent, time } from "./format.ts";
+import {
+  carriedText,
+  duration,
+  leftOutText,
+  money,
+  moveTitle,
+  outcomeLabel,
+  OUTCOMES,
+  percent,
+  pText,
+  time,
+} from "./campaign-data.ts";
 import { HarnessFiles } from "./inspector.tsx";
-import { kindOf, MovesList, standingOf } from "./moves-list.tsx";
-import { rulingLabel, RulingsCell, SolveAnswerView, SolveTable } from "./solve.tsx";
+import { rulingLabel, RulingsCell, SolveAnswerView, SolveTable } from "./tasks.tsx";
 
 type Level = 0 | 1 | 2;
+type FactRow = readonly [string, ReactNode];
 
 const WIDE = "Scheduler trigger";
 const RULING_KINDS = ["solver-fail", "check-defect", "unclear"] as const;
+const KINDS: Readonly<Record<Move["step"], string>> = {
+  examiner: "Examiner session",
+  builder: "Builder session",
+  comparison: "Comparison",
+};
+const FILTER_LABELS: Readonly<Record<string, string>> = {
+  examiner: "Examiner sessions",
+  builder: "Builder sessions",
+  comparison: "Comparisons",
+};
+const ROW_WORD: Readonly<Record<string, string>> = {
+  stop: "operator stopped campaign",
+  exam: "exam failed validation",
+  bound: "budget or patience limit reached",
+  tasks: "initial tasks needed",
+  unfinished: "comparison in progress",
+  step: "ready to promote",
+  "no-room": "no scoring headroom left",
+  short: "not enough eval tasks to compare",
+  unread: "new tasks ready for comparison",
+  build: "headroom available",
+  practice: "practice tasks due",
+  unshown: "last session had nothing new to work on",
+  asked: "Builder requested",
+  led: "Builder leads",
+};
+const READING_TONES: Readonly<Record<string, Tone>> = {
+  step: "info",
+  "no-step": "neutral",
+  "not-scored": "warn",
+  "check-defects": "bad",
+  "no-change": "neutral",
+};
+const BROKE: ReadonlySet<string> = new Set(["crashed", "killed"]);
+
+function standingOf(move: Move): { readonly label: string; readonly tone: Tone; readonly detail: string } {
+  if (move.step === "comparison") {
+    const detail = `${String(move.solved)} of ${plural(move.begun, "solve")} ended`;
+    if (move.reading !== null) {
+      return { label: outcomeLabel(move.reading), tone: READING_TONES[move.reading] ?? "neutral", detail };
+    }
+    return move.cut ? { label: "cut", tone: "warn", detail } : { label: "open", tone: "info", detail };
+  }
+  const turns = plural(move.turns, "turn");
+  if (move.ended !== null) {
+    return { label: move.ended, tone: BROKE.has(move.ended) ? "warn" : "neutral", detail: turns };
+  }
+  return move.cut
+    ? { label: "cut", tone: "warn", detail: turns }
+    : { label: "open", tone: "info", detail: `${turns} so far` };
+}
+
+function handedOver(move: Move, reading: CampaignReading): string {
+  if (move.step === "examiner") {
+    return `${String(move.proposed)} proposed · ${String(move.held)} added to eval pool · ${String(move.refused)} refused`;
+  }
+  if (move.step === "builder") {
+    const from = `from ${harnessLabel(reading, move.parent)}`;
+    if (move.ended === null) return `${from} · ${plural(move.practiceSolves, "practice solve")} so far`;
+    const left = move.changed ? `produced ${harnessLabel(reading, move.harness)}` : "no harness changes";
+    return `${from}, ${left} · ${plural(move.practiceSolves, "practice solve")}, ${String(move.fails)} failed`;
+  }
+  const stepped = reading.comparisons.find((each) => each.id === move.id)?.tally ?? move.tally;
+  const tally = stepped === null ? "no tasks scored" : tallyText(stepped);
+  const aside = move.aside > 0 ? ` · ${String(move.aside)} needs review` : "";
+  return `${harnessLabel(reading, move.fresh)} against ${harnessLabel(reading, move.old)} · ${plural(move.tasks, "task")} × ${String(move.solves)} · ${tally}${aside}`;
+}
+
+function kindOf(move: Move, reading: CampaignReading): string {
+  if (move.step !== "comparison") return KINDS[move.step];
+  const bar = reading.comparisons.find((each) => each.id === move.id);
+  return bar === undefined || bar.kind === "candidate"
+    ? KINDS.comparison
+    : `${KINDS.comparison}, ${bar.kind}`;
+}
+
+function PromotionRow({ promotion, reading }: { promotion: Promotion; reading: CampaignReading }) {
+  const rests = promotion.rests.map((each) => each.comparison).join(", ");
+  const said = promotion.toStarter
+    ? "Reverted reference to Starter Pack"
+    : `Promoted ${harnessLabel(reading, promotion.harness)} to reference`;
+  return (
+    <tr className="ana-move-divider">
+      <td colSpan={6}>
+        <span>{said}</span> {rests === "" ? null : <span>on {rests}</span>}{" "}
+        {promotion.despite === null ? null : (
+          <Badge tone="warn" title={promotion.despite}>
+            despite the rule
+          </Badge>
+        )}{" "}
+        <time>{time(promotion.at)}</time>
+      </td>
+    </tr>
+  );
+}
+
+function MovesList({
+  reading,
+  onOpen,
+}: {
+  reading: CampaignReading;
+  onOpen: (index: number) => void;
+}): React.JSX.Element {
+  const { moves, promotions } = reading;
+  if (moves.length === 0) {
+    return <NoSignal title="No timeline entries yet">No sessions or comparisons recorded yet</NoSignal>;
+  }
+  const columns: readonly Column<Move>[] = [
+    {
+      id: "move",
+      head: "Entry",
+      sort: (move) => move.index,
+      choice: (move) => move.step,
+      chooser: "Kind",
+      words: (step) => FILTER_LABELS[step] ?? step,
+      cell: (move) => (
+        <>
+          <button
+            type="button"
+            className="ana-row-select"
+            data-row={move.index}
+            onClick={() => onOpen(move.index)}
+          >
+            {moveTitle(move.id, move.step)}
+          </button>
+          <small
+            className="ana-cell-note"
+            title={move.named === null ? undefined : `${move.named.code}: ${move.named.why}`}
+          >
+            {move.id} · {kindOf(move, reading)}
+            {move.named === null ? "" : ` · ${ROW_WORD[move.named.code] ?? `row ${move.named.code}`}`}
+          </small>
+        </>
+      ),
+    },
+    {
+      id: "stands",
+      head: "Outcome",
+      sort: (move) => standingOf(move).label,
+      choice: (move) => standingOf(move).label,
+      chooser: "Outcome",
+      cell: (move) => {
+        const s = standingOf(move);
+        return (
+          <>
+            <Badge tone={s.tone}>{s.label}</Badge>
+            <small className="ana-cell-note">{s.detail}</small>
+          </>
+        );
+      },
+    },
+    {
+      id: "handed",
+      head: "Summary",
+      className: "ana-move-handover",
+      cell: (move) => handedOver(move, reading),
+    },
+    {
+      id: "cost",
+      head: "Cost",
+      numeric: true,
+      sort: (move) => move.billed,
+      cell: (move) => money(move.billed),
+    },
+    {
+      id: "ran",
+      head: "Duration",
+      numeric: true,
+      sort: (move) => (move.endedAt === null ? null : Date.parse(move.endedAt) - Date.parse(move.startedAt)),
+      cell: (move) => duration(move.startedAt, move.endedAt),
+    },
+    {
+      id: "started",
+      head: "Started",
+      numeric: true,
+      sort: (move) => move.index,
+      cell: (move) => time(move.startedAt),
+    },
+  ];
+  const promotionsBetween = (from: number, to: number) =>
+    promotions
+      .filter((p) => p.index > from && p.index < to)
+      .map((p) => <PromotionRow key={`p${String(p.index)}`} promotion={p} reading={reading} />);
+  return (
+    <div className="ana-dense">
+      <Table
+        label="timeline entries"
+        rows={moves}
+        columns={columns}
+        rowKey={(move) => String(move.index)}
+        search={(move) =>
+          `${moveTitle(move.id, move.step)} ${move.id} ${kindOf(move, reading)} ${handedOver(move, reading)}`
+        }
+        placeholder="Search timeline by id, kind, or harness"
+        between={(move, previous) => promotionsBetween(previous?.index ?? -1, move.index)}
+        after={promotionsBetween(moves.at(-1)?.index ?? -1, Infinity)}
+      />
+    </div>
+  );
+}
 
 function rulingsText({ rulings }: Pick<ComparisonBar, "rulings">): string {
   if (rulings.withheld) {
@@ -136,8 +365,12 @@ function OutcomeSplit({
 }
 
 function Readings({ detail, reading }: { detail: ComparisonDetail; reading: CampaignReading }) {
-  const { bar } = detail;
-  const facts = [
+  const { bar, terms } = detail;
+  const share = (side: "old" | "fresh") =>
+    bar.valid === null
+      ? "no report"
+      : `${String(bar.valid[side].valid)} of ${plural(bar.valid[side].solves, "solve")}`;
+  const facts: FactRow[] = [
     ["Tally", bar.tally === null ? "none" : tallyText(bar.tally)],
     [
       bar.test === "sign" ? "Sign test" : "Wilcoxon test",
@@ -149,18 +382,8 @@ function Readings({ detail, reading }: { detail: ComparisonDetail; reading: Camp
           ["Won on", carriedText(bar.carried.won)],
           ["Lost on", carriedText(bar.carried.lost)],
         ] as const)),
-    [
-      "Valid (reference)",
-      bar.valid === null
-        ? "no report"
-        : `${String(bar.valid.old.valid)} of ${plural(bar.valid.old.solves, "solve")}`,
-    ],
-    [
-      "Valid (candidate)",
-      bar.valid === null
-        ? "no report"
-        : `${String(bar.valid.fresh.valid)} of ${plural(bar.valid.fresh.solves, "solve")}`,
-    ],
+    ["Valid (reference)", share("old")],
+    ["Valid (candidate)", share("fresh")],
     ...(bar.sets === null
       ? []
       : ([
@@ -181,9 +404,8 @@ function Readings({ detail, reading }: { detail: ComparisonDetail; reading: Camp
             `${tallyText(bar.noise.tally)} · ${pText(bar.noise.p)}${bar.noise.judging === "omitted" ? " (code-only; judge omitted)" : ""}`,
           ],
         ] as const)),
-  ] as const;
-  const { terms } = detail;
-  const termFacts = [
+  ];
+  const termFacts: FactRow[] = [
     ["Rollouts per arm", String(terms.solves)],
     ["Dollar cap", money(terms.cap)],
     ["Model turns", terms.modelTurns === null ? "unlimited" : String(terms.modelTurns)],
@@ -192,92 +414,71 @@ function Readings({ detail, reading }: { detail: ComparisonDetail; reading: Camp
     ["Host load", bar.load === null ? "not recorded" : bar.load.toFixed(1)],
     ["Scheduler trigger", bar.named === null ? "not recorded" : `${bar.named.code} · ${bar.named.why}`],
     ["Prediction", terms.prediction ?? "none"],
-  ] as const;
+  ];
   return (
     <>
-      <dl className="ana-facts">
-        {facts.map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <Facts items={facts} />
       <Disclosure title="Pre-registered comparison terms">
-        <dl className="ana-facts">
-          {termFacts.map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
+        <Facts items={termFacts} />
       </Disclosure>
     </>
   );
 }
 
-function sensitivityFacts(seen: Sensitivity): (readonly [string, string])[] {
+function sensitivityFacts(seen: Sensitivity): FactRow[] {
   const { frontier, informative, overlap, billed, noise, families } = seen;
-  return [
-    ...(frontier === null
-      ? []
-      : ([
-          ["Untied in the test", plural(frontier.untied, "task")],
-          [
-            "80% power detectable win rate",
-            frontier.detectable === null
-              ? "none: too few untied tasks"
-              : `candidate wins ${percent(frontier.detectable)} of untied tasks`,
-          ],
-          ["False-promotion rate per attempt", percent(frontier.falseRate)],
-        ] as const)),
-    ...(families === null || frontier === null || frontier.untied === 0
-      ? []
-      : ([
-          [
-            "Families",
-            `the largest of ${String(families.count)} ${families.count === 1 ? "family" : "families"} holds ${String(families.largest)} of them`,
-          ],
-        ] as const)),
-    ...(informative === null
-      ? []
-      : ([
-          [
-            "Tasks with room to improve",
-            `${String(informative.old)} reference, ${String(informative.fresh)} candidate`,
-          ],
-        ] as const)),
+  const rows: FactRow[] = [];
+  if (frontier !== null) {
+    rows.push(
+      ["Untied in the test", plural(frontier.untied, "task")],
+      [
+        "80% power detectable win rate",
+        frontier.detectable === null
+          ? "none: too few untied tasks"
+          : `candidate wins ${percent(frontier.detectable)} of untied tasks`,
+      ],
+      ["False-promotion rate per attempt", percent(frontier.falseRate)],
+    );
+    if (families !== null && frontier.untied > 0) {
+      rows.push([
+        "Families",
+        `the largest of ${plural(families.count, "family", "families")} holds ${String(families.largest)} of them`,
+      ]);
+    }
+  }
+  if (informative !== null) {
+    rows.push([
+      "Tasks with room to improve",
+      `${String(informative.old)} reference, ${String(informative.fresh)} candidate`,
+    ]);
+  }
+  rows.push(
     ["Tied with no valid answer", plural(seen.unsolved, "task")],
     ["Flagged as malformed", plural(seen.flagged, "task")],
-    ...(seen.points === null
-      ? []
-      : ([
-          [
-            "Net points (candidate)",
-            `validity ${String(seen.points.validity)}, objective ${String(seen.points.objective)}`,
-          ],
-        ] as const)),
-    ...(overlap === null
-      ? []
-      : ([[`Shared with ${overlap.with}`, `${plural(overlap.tasks, "task")} both scored`]] as const)),
-    ...(billed === null
-      ? []
-      : ([
-          ["Mean cost per solve", `${money(billed.old)} reference, ${money(billed.fresh)} candidate`],
-        ] as const)),
-    ...(noise === null
-      ? []
-      : ([
-          ["Reference replicate flip rate", percent(noise.flips)],
-          [
-            "A/A 80% detectable win rate",
-            noise.detectable === null
-              ? "none: too few untied tasks"
-              : `one half wins ${percent(noise.detectable)}`,
-          ],
-        ] as const)),
-  ];
+  );
+  if (seen.points !== null) {
+    rows.push([
+      "Net points (candidate)",
+      `validity ${String(seen.points.validity)}, objective ${String(seen.points.objective)}`,
+    ]);
+  }
+  if (overlap !== null)
+    rows.push([`Shared with ${overlap.with}`, `${plural(overlap.tasks, "task")} both scored`]);
+  if (billed !== null) {
+    rows.push(["Mean cost per solve", `${money(billed.old)} reference, ${money(billed.fresh)} candidate`]);
+  }
+  if (noise !== null) {
+    rows.push(
+      ["Reference replicate flip rate", percent(noise.flips)],
+      [
+        "A/A 80% detectable win rate",
+        noise.detectable === null
+          ? "none: too few untied tasks"
+          : `one half wins ${percent(noise.detectable)}`,
+      ],
+    );
+  }
+  return rows;
 }
 
 function scoredColumns(detail: ComparisonDetail, navigation: Navigation): readonly Column<ScoredTask>[] {
@@ -393,14 +594,7 @@ function ComparisonDetailView({
       {detail.sensitivity === null ? null : (
         <Card className="ana-detail-card">
           <h3>Statistical power</h3>
-          <dl className="ana-facts">
-            {sensitivityFacts(detail.sensitivity).map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
+          <Facts items={sensitivityFacts(detail.sensitivity)} />
         </Card>
       )}
       <Section
@@ -480,14 +674,7 @@ function SessionDetailView({
         started {time(move.startedAt)} · ran {duration(move.startedAt, move.endedAt)} · {money(move.billed)}
       </DetailHead>
       <AnswerIssues answer={detail} />
-      <dl className="ana-facts ana-facts--row">
-        {factsOf(detail, reading).map(([label, value]) => (
-          <div key={label} className={label === WIDE ? "is-wide" : undefined}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <Facts items={factsOf(detail, reading)} row wide={WIDE} />
       {left === null ? null : (
         <Section
           title="Produced harness"

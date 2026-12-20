@@ -46,7 +46,7 @@ import type {
   TimelineGroup,
   TimelineRow,
 } from "../models.ts";
-import { money, seconds } from "../views/format.ts";
+import { money, seconds } from "../views/campaign-data.ts";
 import { campaignAnswer, campaignsAnswer, harnessesIn, readAll } from "./campaigns.ts";
 import {
   campaignAt,
@@ -207,7 +207,12 @@ const linesIn = once(({ events }) => {
   const lines: Open[] = [];
   const [open, held] = [new Map<string, Open>(), new Map<string, string>()];
   const solveKey = (d: LogEvent["data"]) => `${textOf(d.task, "?")} ${textOf(d.comparison)}`;
-  const start = (index: number, event: LogEvent, group: TimelineGroup, what: string, owner?: string) => {
+  const start = (
+    [index, event]: readonly [number, LogEvent],
+    group: TimelineGroup,
+    what: string,
+    owner?: string,
+  ) => {
     const { data: d } = event;
     const line: Open = {
       row: {
@@ -230,7 +235,8 @@ const linesIn = once(({ events }) => {
     if (owner !== undefined) open.set(owner, line);
     return line;
   };
-  for (const [index, event] of events.entries()) {
+  for (const entry of events.entries()) {
+    const [index, event] = entry;
     const { kind, data } = event;
     if (UNSAID.has(kind)) continue;
     const [seat = "", part = ""] = kind.split(".");
@@ -239,7 +245,7 @@ const linesIn = once(({ events }) => {
     if (counter !== undefined) {
       const counting =
         (owner === null ? undefined : open.get(owner)) ??
-        start(index, event, seat === "solve" ? "solve" : "session", owner ?? kind, owner ?? undefined);
+        start(entry, seat === "solve" ? "solve" : "session", owner ?? kind, owner ?? undefined);
       counting[counter] += 1;
       counting.until = event.at;
       continue;
@@ -257,7 +263,7 @@ const linesIn = once(({ events }) => {
         held.delete(solveKey(data));
         what = joined(`Solve ${textOf(data.solve, "?")}`, textOf(data.comparison, "practice"), waited);
       } else what = joined(`${label} ${textOf(data.session, "?")}`, asString(data.model));
-      start(index, event, seat === "solve" ? "solve" : "session", what, owner);
+      start(entry, seat === "solve" ? "solve" : "session", what, owner);
       continue;
     }
     const line = owner === null ? undefined : open.get(owner);
@@ -277,15 +283,14 @@ const linesIn = once(({ events }) => {
       const task = `task ${data.version}`;
       const known =
         open.get(task) ??
-        start(index, event, "task", `Task ${asString(data.taskId) ?? data.version.slice(0, 12)}`, task);
+        start(entry, "task", `Task ${asString(data.taskId) ?? data.version.slice(0, 12)}`, task);
       known.said = joined(known.said, TASK_NOTE[kind]?.(data) ?? null);
       if (known.row.index !== index) known.until = event.at;
       continue;
     }
     const plain = kind.replaceAll(".", " ");
     start(
-      index,
-      event,
+      entry,
       GROUP_OF[kind] ?? "campaign",
       FORMATTERS[kind]?.(data, kind) ?? `${plain.charAt(0).toUpperCase()}${plain.slice(1)}`,
     );

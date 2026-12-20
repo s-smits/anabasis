@@ -1,13 +1,17 @@
+import type { Draft } from "../examiner/draft.ts";
 import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
 import type { Limits } from "../kernel/condition.ts";
-import { CALL_KINDS, eventsOf, type LogEvent, readCompact } from "../kernel/log.ts";
+import { CALL_KINDS, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
 import { SIZE } from "../kernel/size.ts";
 import { unadmitted } from "../kernel/acceptance.ts";
+import { existsSync } from "../meta/filesystem.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
 import { asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
+import { dirname, join } from "../meta/path.ts";
+import { hashJsonValue } from "../meta/stable-json.ts";
 import type { Plan } from "./state.ts";
 
 export interface Recorded {
@@ -31,6 +35,59 @@ const SETTING = "campaign.setting";
 
 export const draftRecord = (events: readonly LogEvent[]): JsonObject | null =>
   asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft);
+
+export function draftOf(events: readonly LogEvent[]): Draft | null {
+  const draft = draftRecord(events);
+  return draft === null ? null : parseJsonAs<Draft>(draft);
+}
+
+export const DRAFT_NOTES_HEADING = "Notes, which refuse nothing alone:";
+export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
+
+const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b|workspace\b/u;
+const SUBMITTED_CODE_RE =
+  /(?:["'}`]\s*\/\s*["']?submitted\b|(?:\bdir["']?\]|\.dir\b)\)?\s*(?:,|\/)\s*["']submitted["'/])/u;
+
+export function draftDeliverableInfo(events: readonly LogEvent[]) {
+  const draft = draftRecord(events);
+  const countFiles = (list: unknown) =>
+    Array.isArray(list)
+      ? list.filter((e) => {
+          const files = asRecord(e)?.files;
+          return Array.isArray(files) && files.length > 0;
+        }).length
+      : 0;
+  return {
+    evaluatorUsesFiles:
+      draft !== null &&
+      ((isString(draft.domain) && draft.answerFormat === undefined) ||
+        (isString(draft.evaluator) &&
+          (DELIVERABLE_CODE_RE.test(draft.evaluator) ||
+            (draft.submittedDir === "submitted" && SUBMITTED_CODE_RE.test(draft.evaluator))))),
+    acceptWithFiles: countFiles(draft?.accept),
+    rejectWithFiles: countFiles(draft?.reject),
+  };
+}
+
+export function draftExpectsDeliverables(events: readonly LogEvent[]): boolean {
+  const info = draftDeliverableInfo(events);
+  return info.evaluatorUsesFiles || info.acceptWithFiles > 0 || info.rejectWithFiles > 0;
+}
+
+export function examStaged(dir: string, draft: Draft): { readonly bundle: string; readonly checks: string } {
+  const root = join(dir, "exams", hashJsonValue(draft).slice(0, 16));
+  return { bundle: join(root, "bundle"), checks: join(root, "checks") };
+}
+
+export function stagedExamOf(log: string, events = read(log, TRACE_KINDS)) {
+  const draft = draftOf(events);
+  if (draft === null) return null;
+  const staged = examStaged(dirname(log), draft);
+  if (!existsSync(staged.checks)) {
+    throw new Error(`the campaign's drafted exam is not staged at ${staged.checks}`);
+  }
+  return { ...staged, draft };
+}
 
 export const draftObjectiveOf = (events: readonly LogEvent[]): Objective | undefined => {
   const obj = asRecord(draftRecord(events)?.objective);

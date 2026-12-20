@@ -120,7 +120,7 @@ const PAGE_BYTES = 16 * 1024;
 export const PRACTICE_WAIT_SECONDS = 290;
 export const PRACTICE_FAULT =
   "A practice solve could not be run, which is the host's fault and not the harness's. The session ends here.";
-export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
+export { COMPACTED_OPENING_CUE } from "../campaign/opening.ts";
 
 function bandSize(at: number): string {
   const [lower, upper] = [BAND_EDGES[at] ?? TIE_TOLERANCE, BAND_EDGES[at + 1]];

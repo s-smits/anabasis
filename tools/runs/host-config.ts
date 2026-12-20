@@ -1,6 +1,7 @@
-import { copyFileSync, existsSync, rmSync } from "#src/meta/filesystem.ts";
+import { treeContent } from "#src/meta/digest.ts";
+import { copyFileSync, existsSync, readFileSync, rmSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, gitTextInEnv, mainTree } from "#src/meta/git.ts";
-import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { capturedJsonParse, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hostname, tmpdir } from "#src/meta/os.ts";
@@ -9,6 +10,7 @@ import { isPrivateEnvPath, isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { sshOptions } from "#src/meta/ssh.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runTextOrThrow, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 
 export const RUN_CAP = 2;
@@ -426,4 +428,47 @@ export function snapshotTree(root: string, label = "snapshot"): string {
   } finally {
     rmSync(index, { force: true });
   }
+}
+
+const RUNTIME = ["@anthropic-ai/claude-agent-sdk", "@earendil-works/pi-ai", "@earendil-works/pi-durable"];
+export const CODE_TREES = ["src", "vendor", "tools/campaign", "tools/eval"] as const;
+
+export function codeOf(tree: string): { runtime: { bun: string }; host: string } {
+  const pins = parseJsonAs<{ dependencies: Record<string, string> }>(
+    readFileSync(join(tree, "package.json"), "utf8"),
+  ).dependencies;
+  const lock = join(tree, "bun.lock");
+  const resolved = existsSync(lock) ? asRecord(Bun.JSONC.parse(readFileSync(lock, "utf8"))) : null;
+  const packages = asRecord(resolved?.packages) ?? {};
+  const named = (entry: JsonValue | undefined) =>
+    ["dependencies", "optionalDependencies", "peerDependencies"].flatMap((field) =>
+      Object.keys(asRecord(asRecord(entry)?.[field]) ?? {}),
+    );
+  const production = new Map<string, JsonValue | undefined>();
+  const visit = (parent: readonly string[], names: readonly string[]): void => {
+    for (const name of names) {
+      const place = [...parent.map((_, cut) => [...parent.slice(0, parent.length - cut), name]), [name]].find(
+        (each) => packages[each.join("/")] !== undefined,
+      );
+      const key = place?.join("/") ?? "";
+      if (place === undefined || production.has(key)) continue;
+      const entry = packages[key];
+      production.set(key, entry);
+      visit(place, named(Array.isArray(entry) ? entry[2] : undefined));
+    }
+  };
+  visit([], named(asRecord(resolved?.workspaces)?.[""]));
+  const trees = CODE_TREES.map((part) =>
+    existsSync(join(tree, part)) ? treeContent(join(tree, part)) : null,
+  );
+  return {
+    runtime: { ...Object.fromEntries(RUNTIME.map((n) => [n, pins[n] ?? "unpinned"])), bun: Bun.version },
+    host: hashJsonValue([...trees, resolved === null ? null : Object.fromEntries(production)]),
+  };
+}
+
+export function hostOf(tree: string): string | undefined {
+  return ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
+    ? codeOf(tree).host
+    : undefined;
 }

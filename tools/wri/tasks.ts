@@ -1,8 +1,7 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
-import { practiceRecords, referenceAtStart } from "#src/builder/store.ts";
 import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { draftOf } from "#src/campaign/opening.ts";
 import {
   isReferenceSaturated,
   judgeIn,
@@ -12,9 +11,15 @@ import {
 } from "#src/kernel/compare.ts";
 import { OPENING, proposalsOf, writersOf } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
-import { firstComparisonSaturation, lastReports, poolOf } from "#src/kernel/reports.ts";
+import {
+  firstComparisonSaturation,
+  lastReports,
+  poolOf,
+  practiceRecords,
+  referenceAtStart,
+} from "#src/kernel/reports.ts";
 import { ended, practiceRan } from "#src/kernel/solves.ts";
-import { admissionsOf, releasedVersions, taskSets } from "#src/kernel/task.ts";
+import { admissionsOf, exampleId, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asNumber, asRecord, asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
@@ -22,7 +27,6 @@ import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { hasWholeToken, plural } from "#src/meta/text.ts";
 import { workspaceInstruction } from "#src/solver/prompt.ts";
-import { exampleId } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { type Index, indexOf, practiceOf, type Solve, strings, tally } from "./folds.ts";
 import { type AuthorGap, authorGapOf, formatMedianGap, observedTasks, summarizeGaps } from "./pairs.ts";

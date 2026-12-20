@@ -1,6 +1,6 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
-import { draftDeliverableInfo } from "#src/examiner/draft.ts";
+import { draftDeliverableInfo, stagedExamOf } from "#src/campaign/opening.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { DELIVERABLES, manifestOf } from "#src/kernel/answer-files.ts";
 import { proposalsOf } from "#src/kernel/history.ts";
@@ -25,7 +25,6 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
-import { stagedExamOf } from "#tools/campaign/exam.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import {
   count,

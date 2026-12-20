@@ -1,15 +1,13 @@
-import { type Static, Type } from "typebox";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { type Degradation, modelService, TRACE_ROLES } from "#src/kernel/trace.ts";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "#src/meta/filesystem.ts";
-import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
+import { asRecord, isBoolean, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
-import { keeperActed } from "./keep.ts";
-import { keepsItself } from "./manage.ts";
+import { keepsItself } from "./logins.ts";
 import { onStatus } from "./pulse.ts";
 import { effectiveEndedOf, lastLaunch, runState, type RunState } from "./receipt.ts";
 import {
@@ -51,48 +49,94 @@ interface Answer {
   readonly said: HostRows | null;
 }
 
-const STATE = join(".ana", "runs-alerts.json");
-const MAYBE_TEXT = Type.Union([Type.String(), Type.Null()]);
-const SEEN = Type.Object({
-  host: Type.String(),
-  promotions: Type.Number(),
-  reads: Type.Array(Type.String()),
-  ending: MAYBE_TEXT,
-  gap: MAYBE_TEXT,
-  quiet: Type.Boolean(),
-  kept: Type.Number(),
-  endings: Type.Optional(Type.Number()),
-});
-type Seen = Static<typeof SEEN>;
-const ALERT_STATE = Type.Object({
-  down: Type.Array(Type.String()),
-  looks: Type.Optional(Type.Record(Type.String(), Type.Number())),
-  runs: Type.Record(Type.String(), SEEN),
-});
-const REPEAT_ALERT_CYCLES = 6;
-export type AlertState = Static<typeof ALERT_STATE>;
+interface Seen {
+  readonly host: string;
+  readonly promotions: number;
+  readonly reads: readonly string[];
+  readonly ending: string | null;
+  readonly gap: string | null;
+  readonly quiet: boolean;
+  readonly kept: number;
+  readonly endings?: number;
+}
+export interface AlertState {
+  readonly down: readonly string[];
+  readonly looks?: Readonly<Record<string, number>>;
+  readonly runs: Readonly<Record<string, Seen>>;
+}
 
-const PROMOTION_READ = Type.Object({ session: Type.String(), tally: Type.Object({}) });
-const HOST_PROMOTION = Type.Object({
-  digest: Type.String(),
-  read: Type.Union([Type.Null(), PROMOTION_READ]),
-});
-const HOST_ROW = Type.Unsafe<Row>(
-  Type.Object({
-    name: Type.String(),
-    state: Type.Object({ kind: Type.String() }),
-    kept: Type.Array(Type.Unknown()),
-    paused: Type.Boolean(),
-    endings: Type.Array(Type.String()),
-    endingStands: Type.Optional(Type.Boolean()),
-    promotions: Type.Array(HOST_PROMOTION),
-  }),
-);
-const HOST_ROWS = Type.Object({
-  rows: Type.Array(HOST_ROW),
-  held: Type.Array(Type.String()),
-  retired: Type.Array(Type.String()),
-});
+const STATE = join(".ana", "runs-alerts.json");
+const REPEAT_ALERT_CYCLES = 6;
+const keeperActed = (line: string): boolean =>
+  /: (?:move|continue) (?:on login|without a login)|; left waiting$|(?:no seat took a model turn|non-retryable provider refusal[^:]*): kept no longer$/u.test(
+    line,
+  );
+const isStrings = (v: JsonValue | undefined): v is readonly string[] => Array.isArray(v) && v.every(isString);
+const maybeText = (v: JsonValue | undefined): v is string | null => v === null || isString(v);
+
+function parseSeen(raw: JsonValue): Seen | null {
+  const r = asRecord(raw);
+  if (
+    r === null ||
+    !isString(r.host) ||
+    !isNumber(r.promotions) ||
+    !isStrings(r.reads) ||
+    !maybeText(r.ending) ||
+    !maybeText(r.gap) ||
+    !isBoolean(r.quiet) ||
+    !isNumber(r.kept) ||
+    (r.endings !== undefined && !isNumber(r.endings))
+  ) {
+    return null;
+  }
+  return parseJsonAs<Seen>(r);
+}
+
+const validRecord = (raw: JsonValue | undefined, ok: (v: JsonValue) => boolean): boolean => {
+  const r = asRecord(raw);
+  return r !== null && Object.values(r).every(ok);
+};
+
+function parseAlertState(raw: JsonValue): AlertState | null {
+  const r = asRecord(raw);
+  if (
+    r === null ||
+    !isStrings(r.down) ||
+    (r.looks !== undefined && !validRecord(r.looks, isNumber)) ||
+    !validRecord(r.runs, (v) => parseSeen(v) !== null)
+  ) {
+    return null;
+  }
+  return parseJsonAs<AlertState>(r);
+}
+
+function parseHostRows(raw: JsonValue): HostRows | null {
+  const r = asRecord(raw);
+  if (r === null || !Array.isArray(r.rows) || !isStrings(r.held) || !isStrings(r.retired)) return null;
+  const ok = r.rows.every((item) => {
+    const row = asRecord(item);
+    return (
+      row !== null &&
+      isString(row.name) &&
+      isString(asRecord(row.state)?.kind) &&
+      Array.isArray(row.kept) &&
+      isBoolean(row.paused) &&
+      isStrings(row.endings) &&
+      (row.endingStands === undefined || isBoolean(row.endingStands)) &&
+      Array.isArray(row.promotions) &&
+      row.promotions.every((p) => {
+        const pr = asRecord(p);
+        const rd = pr?.read === null ? null : asRecord(pr?.read);
+        return (
+          pr !== null &&
+          isString(pr.digest) &&
+          (pr.read === null || (rd !== null && isString(rd.session) && asRecord(rd.tally) !== null))
+        );
+      })
+    );
+  });
+  return ok ? parseJsonAs<HostRows>(r) : null;
+}
 
 function rowOf(run: Run, running: readonly Running[], now: number): Row {
   const events = logEvents(run.path);
@@ -107,7 +151,7 @@ function rowOf(run: Run, running: readonly Running[], now: number): Row {
     lastAt: lastEvent?.at ?? null,
     kept: existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(keeperActed) : [],
     paused: state.kind === "stopped" && state.pause !== undefined,
-    endings: events.flatMap(({ kind, data }) => (kind === ENDED ? [word(data.ending)] : [])),
+    endings: eventsOf(events, ENDED).map(({ event: { data } }) => word(data.ending)),
     endingStands: effectiveEndedOf(events) !== null,
   };
 }
@@ -241,11 +285,11 @@ export async function alerts(args: readonly string[]): Promise<void> {
   });
   if (values.rows) return console.log(capturedJsonStringify(rowsHere(Date.now())));
   const exists = existsSync(values.state);
-  const before = exists ? answerOf(ALERT_STATE, [readFileSync(values.state, "utf8")]) : null;
+  const before = exists ? answerOf(parseAlertState, [readFileSync(values.state, "utf8")]) : null;
   const away = await asked(["alerts", "--rows"]);
   const { lines, next } = alertsOf(before, [
     { host: HERE, said: rowsHere(Date.now()) },
-    ...away.map(({ host, lines: raw }) => ({ host: host.name, said: answerOf(HOST_ROWS, raw) })),
+    ...away.map(({ host, lines: raw }) => ({ host: host.name, said: answerOf(parseHostRows, raw) })),
   ]);
   if (exists && before === null) {
     console.log(`${values.state} could not be read, so this look is a first look`);

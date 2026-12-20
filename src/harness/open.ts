@@ -7,9 +7,8 @@ import { keysIf } from "../meta/optional-key.ts";
 import { join, resolve } from "../meta/path.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { CODING_TOOLS, type ProgramTool } from "../tools/coding.ts";
-import { agentPath, toolSpec } from "./files.ts";
+import { agentPath, portableGuide, toolSpec } from "./files.ts";
 import { executableIn } from "./programs.ts";
-import { portableGuide } from "./starter.ts";
 
 export interface Harness {
   readonly guide: string | null;

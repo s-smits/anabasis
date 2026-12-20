@@ -1,8 +1,7 @@
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
 import { short } from "#src/campaign/move.ts";
+import { COMPACTED_OPENING_CUE, draftExpectsDeliverables } from "#src/campaign/opening.ts";
 import { PAUSE, pendingSignals, SIGNAL_KINDS } from "#src/campaign/signal.ts";
-import { draftExpectsDeliverables } from "#src/examiner/draft.ts";
-import { COMPACTED_OPENING_CUE } from "#src/builder/tools.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { costLine, roleOf, type Span, spansOf, spendOf, unionMs, waitsOf } from "#src/kernel/meter.ts";
 import { AT_A_LIMIT, familyConcentration } from "#src/kernel/reports.ts";

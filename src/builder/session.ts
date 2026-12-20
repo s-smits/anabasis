@@ -7,7 +7,7 @@ import { append, CALL_KINDS, isReferenceChange, read, readCompact, TRACE_KINDS }
 import type { LogEvent } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
-import { type Cap, INTERRUPTED } from "../kernel/reports.ts";
+import { type Cap, INTERRUPTED, spent } from "../kernel/reports.ts";
 import { ended as endedSolves, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
@@ -16,7 +16,6 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   renameSync,
   replaceFile,
   rmSync,
@@ -25,11 +24,20 @@ import {
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asNumber, asRecord, asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { basename, dirname, join } from "../meta/path.ts";
+import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { tavilySearchTools } from "../tools/web-search.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
-import { linkInput, networkReach, sandboxBase, solveDirs } from "../tools/command.ts";
+import {
+  keepCutNotes,
+  keepMemory,
+  linkInput,
+  MEMORY_FILE,
+  MEMORY_LIMIT,
+  networkReach,
+  sandboxBase,
+  sessionDirs,
+} from "../tools/command.ts";
 import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
@@ -55,7 +63,6 @@ import {
   seedSavedHarnesses,
   snapshot,
 } from "./store.ts";
-import { retainTextHeadTail } from "../../vendor/claude-mem/text-truncation.ts";
 import {
   continuation,
   firstMessage,
@@ -172,33 +179,7 @@ export async function keepPractised(log: string, id: string, states: string): Pr
     append(log, "build.checkpoint", { session: id, harness: opened.harness.digest });
 }
 
-export const MEMORY_FILE = "MEMORY.md";
-export const MEMORY_LIMIT = 10_000;
-
-function boundedNote(text: string): string {
-  if (text.length <= MEMORY_LIMIT) return text;
-  const room = MEMORY_LIMIT - 40;
-  const { head, tail } = retainTextHeadTail(text, (room * 2) / 3, room / 3);
-  return `${head}\n[${String(text.length - head.length - tail.length)} characters cut here]\n${tail}`;
-}
-
-export function keepMemory(home: string, root: string, id: string): void {
-  try {
-    const file = join(home, MEMORY_FILE);
-    const target = join(root, id);
-    if (existsSync(target) || lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true) return;
-    const text = readFileSync(file, "utf8").trim();
-    if (text === "") return;
-    mkdirSync(target, { recursive: true });
-    writeFileSync(join(target, MEMORY_FILE), `${boundedNote(text)}\n`);
-  } catch {
-    // Ignore note persistence failures so a round is never aborted over optional memory.
-  }
-}
-
-export function keepCutNotes(log: string, id: string): void {
-  keepMemory(sessionDirs(log, id).home, join(dirname(log), "memory"), id);
-}
+export { keepCutNotes, keepMemory, MEMORY_FILE, MEMORY_LIMIT, sessionDirs, spent };
 
 const practiceSlug = (task: PublicTask) => task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
 
@@ -685,18 +666,6 @@ async function finishSession(
   };
 }
 
-export function spent(events: readonly LogEvent[], id: string): string | null {
-  const mine = events.filter(({ data }) => data.session === id);
-  if (!mine.some(({ kind }) => kind === BUILD_STARTED)) return null;
-  const ended = mine.findLast(({ kind }) => kind === BUILD_FINISHED)?.data.ended;
-  if (ended === undefined) {
-    return `session ${id} started and never finished; a round does not run a second session under one id`;
-  }
-  return INTERRUPTED.has(ended)
-    ? `session ${id} ${ended === "killed" ? "was killed" : "crashed"}, so what it froze is not compared`
-    : null;
-}
-
 async function left(events: readonly LogEvent[], request: BuildRequest, parent: string) {
   const mine = events.filter(({ data }) => data.session === request.id);
   const started = mine.find(({ kind }) => kind === BUILD_STARTED)?.data;
@@ -727,10 +696,6 @@ export async function sessionOnce(
   const built = await left(readCompact(request.log, TRACE_KINDS), request, parent);
   if (built === undefined) throw new Error(`session ${request.id} ran and left no record in the log`);
   return built;
-}
-
-export function sessionDirs(log: string, id: string): SolveDirs {
-  return solveDirs(`build-${basename(dirname(log))}-${id}`);
 }
 
 export async function build(request: BuildRequest): Promise<Built> {

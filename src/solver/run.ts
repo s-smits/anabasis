@@ -2,7 +2,8 @@ import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earen
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Limits } from "../kernel/condition.ts";
-import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { answerFormatFault } from "../kernel/answer-schema.ts";
+import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { type AnswerFile, DELIVERABLES, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { append, CALL_KINDS, readCompact } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";

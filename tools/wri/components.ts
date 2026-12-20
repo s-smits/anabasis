@@ -1,6 +1,6 @@
 import { starterIn } from "#src/campaign/climb.ts";
 import { PAUSE, pauseKindsOf, pausePointReached, pauseSince } from "#src/campaign/signal.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { draftOf } from "#src/campaign/opening.ts";
 import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { spendOf } from "#src/kernel/meter.ts";

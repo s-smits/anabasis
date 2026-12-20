@@ -10,7 +10,7 @@
 //   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[baseline-item:*]`, `[binary:*]`, `[ceiling:*]`, `[unprobed:*]`)
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
-import { Pointer } from "typebox/value";
+import { resolveJsonPointer } from "../meta/json-evidence.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
   asRecord,
@@ -29,14 +29,7 @@ import { hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
-import {
-  answerFormatFault,
-  codeObjective,
-  type Contract,
-  contractHash,
-  hasJudge,
-  isWorkspaceContract,
-} from "./contract.ts";
+import { codeObjective, type Contract, contractHash, hasJudge, isWorkspaceContract } from "./contract.ts";
 import { deliverableAnomalies } from "./extract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
 import {
@@ -172,7 +165,10 @@ function doNothingAnswer(
   if (isString(held.$ref) && held.$ref.startsWith("#")) {
     return following.includes(held.$ref)
       ? null
-      : doNothingAnswer(asRecord(Pointer.Get(root, held.$ref.slice(1))), root, [...following, held.$ref]);
+      : doNothingAnswer(asRecord(resolveJsonPointer(root, held.$ref.slice(1))), root, [
+          ...following,
+          held.$ref,
+        ]);
   }
   if (held.const !== undefined) return held.const;
   if (Array.isArray(held.enum)) return held.enum[0] ?? null;
@@ -718,7 +714,11 @@ export async function readChecker(given: Read) {
   const idle: JsonValue = isWorkspaceContract(given.contract)
     ? { files: [] }
     : doNothingAnswer(given.contract.answerFormat);
-  const unformed = answerFormatFault(given.contract.answerFormat, idle);
+  const { answerFormat } = given.contract;
+  const unformed =
+    answerFormat === undefined
+      ? null
+      : (await import("./answer-schema.ts")).answerFormatFault(answerFormat, idle);
   const rejected =
     unformed === null
       ? await pooled(tasks, width, async (task) => ({

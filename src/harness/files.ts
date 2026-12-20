@@ -20,7 +20,13 @@ import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { basename, dirname, join, relative } from "../meta/path.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
-import { portableGuide } from "./starter.ts";
+
+const HOST_ONLY_LINE = /(?:^|\r?\n)#{1,6}[ \t]+Validity and score[ \t]*(?:#+[ \t]*)?(?=\r?\n|$)/iu;
+
+export function portableGuide(guide: string): string {
+  const match = HOST_ONLY_LINE.exec(guide);
+  return match === null ? guide : guide.slice(0, match.index);
+}
 
 const INSTALLED =
   /(?:^|\/)(?:site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(?:\/|$)/u;

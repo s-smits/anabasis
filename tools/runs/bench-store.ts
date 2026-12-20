@@ -1,4 +1,4 @@
-import { usesExternalWebSearch } from "#src/agent/backends/models.ts";
+import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import { retainedPromotedDigests } from "#src/campaign/climb.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { pendingAfterReport } from "#src/campaign/signal.ts";

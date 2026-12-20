@@ -23,12 +23,11 @@ import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { degradationLines } from "#tools/runs/alerts.ts";
-import { hostOf } from "#tools/runs/manage.ts";
+import { hostOf } from "#tools/runs/host-config.ts";
 import { receipts, sources } from "#tools/runs/receipt.ts";
 import { atCommit } from "#tools/runs/registry.ts";
 import { callRows, climbText, epochSpendLines, executionRows, transferRows } from "./climb.ts";
 import { draftAuditRows, groundingRows, seatSummaryRows, wallAuditRows } from "./components.ts";
-import { draftRows } from "./drafted.ts";
 import { indexOf } from "./folds.ts";
 import { WRI } from "./index.ts";
 import { gamingRows, nameRows, portabilityRows } from "./names.ts";
@@ -58,7 +57,7 @@ interface About {
 }
 
 type Reader =
-  | (About & { readonly read: (parsed: Parsed) => readonly string[] })
+  | (About & { readonly read: (parsed: Parsed) => readonly string[] | Promise<readonly string[]> })
   | (About & { readonly args: (log: string, repo: string) => readonly string[] });
 
 export interface Derived {
@@ -80,11 +79,11 @@ const ENV_KEYS = [
   "ANA_SEMANTICS_THREADS",
 ] as const;
 
-const inProc = (name: string, answers: string, read: (p: Parsed) => readonly string[]): Reader => ({
-  name,
-  answers,
-  read,
-});
+const inProc = (
+  name: string,
+  answers: string,
+  read: (p: Parsed) => readonly string[] | Promise<readonly string[]>,
+): Reader => ({ name, answers, read });
 
 function hostLine(log: string, events: readonly LogEvent[], repo: string): string {
   const last = lastHost(events);
@@ -214,7 +213,7 @@ export const READERS: readonly Reader[] = [
   inProc(
     "drafted",
     "how the exam was drafted: each draft and its faults, the standing draft's counts, admitted checks",
-    ({ events }) => draftRows(events),
+    async ({ events }) => (await import("./drafted.ts")).draftRows(events),
   ),
   inProc(
     "draft-audit",
@@ -324,7 +323,7 @@ export async function readerOutput(
   }
   try {
     const parsed = source.parsed();
-    return { text: `${reader.read(parsed).join("\n")}\n`, ok: true, cut: false, size: parsed.size };
+    return { text: `${(await reader.read(parsed)).join("\n")}\n`, ok: true, cut: false, size: parsed.size };
   } catch (error) {
     const stack = error instanceof Error ? `${error.stack ?? ""}\n` : "";
     return {

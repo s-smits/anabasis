@@ -1,6 +1,6 @@
 import { starterIn, starterReads } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
-import { DRAFT_NOTES_HEADING, draftOf } from "#src/examiner/draft.ts";
+import { DRAFT_NOTES_HEADING, draftOf } from "#src/campaign/opening.ts";
 import {
   formatKeys,
   harnessPortabilitySummary,
@@ -16,6 +16,7 @@ import {
   installedDocs,
   installedPrograms,
 } from "#src/harness/programs.ts";
+import { BEFORE_SUBMIT_NUDGE_PREFIX } from "#src/kernel/answer-files.ts";
 import type { callPrograms } from "#src/kernel/call-programs.ts";
 import { objectiveCeiling, objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -28,7 +29,6 @@ import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
-import { BEFORE_SUBMIT } from "#src/tools/answer.ts";
 import { draftAuditPasses, unverifiedFinalPasses } from "./components.ts";
 import {
   emitIf,
@@ -520,7 +520,7 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
         };
         usage.set(c.id, sig);
       }
-      if (c.tool === "submit" && c.text.startsWith(BEFORE_SUBMIT.nudgePrefix)) sig.hookNudged = true;
+      if (c.tool === "submit" && c.text.startsWith(BEFORE_SUBMIT_NUDGE_PREFIX)) sig.hookNudged = true;
       const args = asRecord(c.args);
       if (c.tool === "write" && !c.isError && isString(args?.path)) sig.written.add(normPath(args.path));
       if (c.tool === "read" && !c.isError && isString(args?.path)) {

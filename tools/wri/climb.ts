@@ -1,6 +1,12 @@
 import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import { epochsOf as epochsRead, starterIn, starterReads, TASK_COHORTS } from "#src/campaign/climb.ts";
+import {
+  epochsOf as epochsRead,
+  starterIn,
+  starterReads,
+  TASK_COHORTS,
+  validityOf,
+} from "#src/campaign/climb.ts";
 import type { TaskCohort } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
 import {
@@ -35,7 +41,6 @@ import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { percent, plural, printed } from "#src/meta/text.ts";
-import { validityOf } from "#tools/campaign/close.ts";
 import { count, emitIf, indexOf, items, measured, practiceOf, TEST, text } from "./folds.ts";
 import type { Index, Solve, Trigger } from "./folds.ts";
 import { toolsetCollector } from "./names.ts";

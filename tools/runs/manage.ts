@@ -1,4 +1,3 @@
-import { keepCutNotes, sessionDirs, spent } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import {
@@ -12,7 +11,7 @@ import {
 import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
 import { lastHost } from "#src/kernel/condition.ts";
 import { append, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
-import { endedData, lastReports } from "#src/kernel/reports.ts";
+import { endedData, lastReports, spent } from "#src/kernel/reports.ts";
 import { examinerSessions } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { unfinished } from "#src/kernel/trace.ts";
@@ -43,10 +42,10 @@ import {
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
 import { claim, releaseRoot } from "#src/sandbox/sandbox-root.ts";
-import { solveDirs, type SolveDirs } from "#src/tools/command.ts";
-import { codeOf, LIMITS, recordedSetting } from "../campaign/campaign.ts";
-import { rawLocalForRoot } from "./host-config.ts";
-import { allowedLogins, type Env, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
+import { LIMITS, recordedSetting } from "#src/campaign/opening.ts";
+import { keepCutNotes, sessionDirs, solveDirs, type SolveDirs } from "#src/tools/command.ts";
+import { hostOf, rawLocalForRoot } from "./host-config.ts";
+import { type Env, keepsItself, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import {
   activePauseSince,
   effectiveEndedOf,
@@ -507,9 +506,6 @@ export function leaveKeeper(run: Run, logins: readonly string[] | undefined, wai
   console.log(`${run.name}: kept by pid ${String(child.pid)}; ${out}`);
 }
 
-export const keepsItself = (env: Env, login: string | undefined): boolean =>
-  env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
-
 async function launchRunKeeper(
   run: Run,
   flags: readonly string[],
@@ -683,12 +679,6 @@ export function treeAsRan(from: string, cut: SeedCut, repo: string): string {
   throw new Error(
     `no tree holds the code ${basename(from)} ran by event ${String(events.length)}, ${host?.slice(0, 8) ?? "before any condition"}`,
   );
-}
-
-export function hostOf(tree: string): string | undefined {
-  return ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
-    ? codeOf(tree).host
-    : undefined;
 }
 
 function seedPointsOf(events: readonly LogEvent[]): string[] {

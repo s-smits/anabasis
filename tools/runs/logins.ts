@@ -1,5 +1,3 @@
-import { type Static, Type } from "typebox";
-import { Value } from "typebox/value";
 import { antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
@@ -61,40 +59,65 @@ const SUBS: Readonly<Record<"claude" | "codex" | "antigravity", Readonly<Record<
 };
 const HOST_PAYERS: ReadonlySet<string> = new Set([CODEX, ANTIGRAVITY]);
 const FLAG = { type: "boolean", default: false } as const;
-const LOGIN_MAP = Type.Record(
-  Type.String(),
-  Type.Object(
-    {
-      sub: Type.Optional(Type.String()),
-      runs: Type.Optional(Type.Integer({ minimum: 0 })),
-      account: Type.Optional(Type.String()),
-    },
-    { additionalProperties: false },
-  ),
-);
-const LOGIN_DOC = Type.Object(
-  { active: LOGIN_MAP, inactive: Type.Optional(LOGIN_MAP) },
-  { additionalProperties: false },
-);
+const LOGIN_KEYS: ReadonlySet<string> = new Set(["sub", "runs", "account"]);
+const DOC_KEYS: ReadonlySet<string> = new Set(["active", "inactive"]);
+interface LoginEntry {
+  readonly sub?: string;
+  readonly runs?: number;
+  readonly account?: string;
+  readonly on: boolean;
+}
 const loginId = (k: string): string | null =>
   /^(?:claude)?(\d+)$/iu.exec(k.trim())?.[1] ??
   (HOST_PAYERS.has(k.trim().toLowerCase()) ? k.trim().toLowerCase() : null);
 
+function parseLoginGroup(raw: JsonValue | undefined, on: boolean): (readonly [string, LoginEntry])[] | null {
+  const rec = asRecord(raw);
+  if (rec === null) return null;
+  const rows: (readonly [string, LoginEntry])[] = [];
+  for (const [k, item] of Object.entries(rec)) {
+    const entry = asRecord(item);
+    if (
+      entry === null ||
+      Object.keys(entry).some((field) => !LOGIN_KEYS.has(field)) ||
+      (entry.sub !== undefined && !isString(entry.sub)) ||
+      (entry.account !== undefined && !isString(entry.account)) ||
+      (entry.runs !== undefined && (!isNumber(entry.runs) || !Number.isInteger(entry.runs) || entry.runs < 0))
+    ) {
+      return null;
+    }
+    rows.push([
+      k,
+      {
+        ...(entry.sub === undefined ? {} : { sub: entry.sub }),
+        ...(entry.runs === undefined ? {} : { runs: entry.runs }),
+        ...(entry.account === undefined ? {} : { account: entry.account }),
+        on,
+      },
+    ]);
+  }
+  return rows;
+}
+
 function loginTable(env: Env) {
   const raw = env.ANA_LOGINS?.trim();
   if (raw === undefined || !raw.startsWith("{")) return null;
-  const doc = capturedJsonParse(raw);
-  if (!Value.Check(LOGIN_DOC, doc)) throw new Error("invalid ANA_LOGINS JSON (.env.runs.example)");
-  const map = new Map<string, Static<typeof LOGIN_MAP>[string] & { readonly on: boolean }>();
-  for (const [on, group] of [
-    [true, doc.active],
-    [false, doc.inactive ?? {}],
-  ] as const) {
-    for (const [k, v] of Object.entries(group)) {
-      const id = loginId(k);
-      if (id === null || map.has(id)) throw new Error(`invalid ANA_LOGINS key: ${k}`);
-      map.set(id, { ...v, on });
-    }
+  const doc = asRecord(capturedJsonParse(raw));
+  const enabled = doc === null ? null : parseLoginGroup(doc.active, true);
+  const disabled = doc?.inactive === undefined ? [] : parseLoginGroup(doc.inactive, false);
+  if (
+    doc === null ||
+    Object.keys(doc).some((k) => !DOC_KEYS.has(k)) ||
+    enabled === null ||
+    disabled === null
+  ) {
+    throw new Error("invalid ANA_LOGINS JSON (.env.runs.example)");
+  }
+  const map = new Map<string, LoginEntry>();
+  for (const [k, v] of [...enabled, ...disabled]) {
+    const id = loginId(k);
+    if (id === null || map.has(id)) throw new Error(`invalid ANA_LOGINS key: ${k}`);
+    map.set(id, v);
   }
   return map;
 }
@@ -122,6 +145,9 @@ export const allowedLogins = (env: Env): string[] => {
       .filter((l) => l !== "") ?? loginsIn(env)
   );
 };
+
+export const keepsItself = (env: Env, login: string | undefined): boolean =>
+  env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
 
 export const plainOnly = (env: Env): boolean => allowedLogins(env).length === 0 && hasText(env[TOKEN]);
 

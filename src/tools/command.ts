@@ -19,7 +19,8 @@ import {
 } from "../meta/filesystem.ts";
 import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
-import { join, resolve } from "../meta/path.ts";
+import { basename, dirname, join, resolve } from "../meta/path.ts";
+import { retainTextHeadTail } from "../../vendor/claude-mem/text-truncation.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { claimRoot, endHolders, hostFolder } from "../sandbox/sandbox-root.ts";
@@ -148,6 +149,38 @@ export function solveDirs(id: string): SolveDirs {
     staged: join(root, "staged"),
     host: hostFolder(root),
   };
+}
+
+export const MEMORY_FILE = "MEMORY.md";
+export const MEMORY_LIMIT = 10_000;
+
+function boundedNote(text: string): string {
+  if (text.length <= MEMORY_LIMIT) return text;
+  const room = MEMORY_LIMIT - 40;
+  const { head, tail } = retainTextHeadTail(text, (room * 2) / 3, room / 3);
+  return `${head}\n[${String(text.length - head.length - tail.length)} characters cut here]\n${tail}`;
+}
+
+export function keepMemory(home: string, root: string, id: string): void {
+  try {
+    const file = join(home, MEMORY_FILE);
+    const target = join(root, id);
+    if (existsSync(target) || lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true) return;
+    const text = readFileSync(file, "utf8").trim();
+    if (text === "") return;
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, MEMORY_FILE), `${boundedNote(text)}\n`);
+  } catch {
+    // Ignore note persistence failures so a round is never aborted over optional memory.
+  }
+}
+
+export function sessionDirs(log: string, id: string): SolveDirs {
+  return solveDirs(`build-${basename(dirname(log))}-${id}`);
+}
+
+export function keepCutNotes(log: string, id: string): void {
+  keepMemory(sessionDirs(log, id).home, join(dirname(log), "memory"), id);
 }
 
 export function solverSandbox(sandbox: CommandSandbox): CommandSandbox {

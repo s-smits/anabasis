@@ -597,6 +597,118 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
     expect(call?.data.text).toContain(`inspect_20 ${JSON.stringify(args)}`);
   });
 
+  it("rejects unknown options before native or CLI dispatch while preserving defaults", async () => {
+    const run = (name: string, args: JsonObject) => fauxAssistantMessage(fauxToolCall(name, args), toolUse);
+    const { request, events } = setup([
+      run("convert", { unit: "hr" }),
+      run("bash", { command: "ana-tool convert --unit hr" }),
+      run("bash", { command: "test ! -f answer.json && ana-tool convert --help" }),
+      run("convert", { unit: "hours" }),
+      run("bash", { command: "ana-tool convert --unit days" }),
+      run("bash", { command: "ana-tool convert" }),
+      run("submit", {}),
+    ]);
+    const unit = { type: "string", description: "Time unit", enum: ["hours", "days"], optional: true };
+    writeHarness(request.harness, {
+      spec: {
+        presets: ["bash"],
+        tools: [{ name: "convert", description: "Convert.", parameters: { unit } }],
+      },
+    });
+    linkLauncher(request.harness, ["convert"]);
+    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+    const calls = events()
+      .filter(({ kind }) => kind === "solve.call")
+      .map(({ data }) => data);
+    expect(calls.map((call) => call.isError)).toEqual([true, true, false, false, false, false, false]);
+    expect(calls[2]?.text).toContain("hours,days");
+    expect(calls[3]?.text).toContain('convert {"unit":"hours"}');
+    expect(calls[4]?.text).toContain('convert {"unit": "days"}');
+    expect(calls[5]?.text).toContain("convert {}");
+  });
+
+  it("reports Solver time to the Builder before the private verifier runs", async () => {
+    let checking = 0;
+    const { request, finished } = setup(answer.slice(-2), {
+      verify: async () => {
+        checking = performance.now();
+        await Bun.sleep(100);
+        return { kind: "pass" };
+      },
+    });
+    const start = performance.now();
+    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+    const seconds = Number(finished()[0]?.data.seconds);
+    expect(seconds).toBeGreaterThan(0);
+    expect(seconds).toBeLessThanOrEqual((checking - start) / 1000);
+  });
+
+  it("accepts a complete answer on the last turn when the optional hook times out", async () => {
+    const { request, events } = setup(answer.slice(-2), {
+      limits: { ...LIMITS, modelTurns: 2, shellMaxSeconds: 1, shellDefaultSeconds: 1 },
+    });
+    const hooks = join(request.harness, ".toolchain/hooks");
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, "before_submit"), "#!/bin/sh\nsleep 10\nexit 1\n", { mode: 0o755 });
+    const ending = await solve(request, noWait);
+    const calls = events().filter(({ kind }) => kind === "solve.call");
+    expect(calls.at(-1)?.data.text).toContain("Submitted.");
+    expect(ending).toEqual({ outcome: "pass" });
+  });
+
+  it("gives a sandboxed hook immutable public hashes even for immediate, backdated edits", async () => {
+    const submit = fauxAssistantMessage(fauxToolCall("submit", {}), toolUse);
+    const { request, events } = setup(
+      [
+        fauxAssistantMessage(
+          fauxToolCall("bash", { command: "printf damaged > 'a b.txt'; touch -r INSTRUCTION.md 'a b.txt'" }),
+          toolUse,
+        ),
+        submit,
+        fauxAssistantMessage(fauxToolCall("bash", { command: "printf repaired > 'a b.txt'" }), toolUse),
+        submit,
+      ],
+      {
+        contract: { conventions: "", rules: [], scope: "Edit the supplied text file." },
+        task: {
+          taskId: "t-1",
+          family: "fixture",
+          publicInput: { instruction: "Edit a b.txt", files: [{ path: "a b.txt", text: "initial" }] },
+          hidden: { expect: CANARY },
+        },
+        verify: async () => ({ kind: "pass" }),
+      },
+    );
+    const hooks = join(request.harness, ".toolchain/hooks");
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(
+      join(hooks, "before_submit"),
+      `#!/usr/bin/env python3
+from pathlib import Path
+import hashlib, json, os
+manifest = Path(os.environ["ANA_INPUTS"])
+inputs = json.loads(manifest.read_text())
+assert sorted(inputs) == ["INSTRUCTION.md", "a b.txt"]
+assert inputs["a b.txt"] == hashlib.sha256(b"initial").hexdigest()
+try:
+    manifest.write_text("{}")
+except OSError:
+    pass
+else:
+    raise AssertionError("writable inputs")
+if Path("a b.txt").read_text() == "damaged":
+    print("damaged output")
+    raise SystemExit(1)
+`,
+      { mode: 0o755 },
+    );
+    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+    const submits = events().filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit");
+    expect(submits).toHaveLength(2);
+    expect(submits[0]?.data.text).toContain("damaged output");
+    expect(submits[1]?.data.text).toContain("Submitted.");
+  });
+
   it.concurrent("maps CLI flags to the original native keys without running the tool for help", async () => {
     const { sent, request, events } = setup([
       fauxAssistantMessage(

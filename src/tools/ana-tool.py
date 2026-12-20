@@ -36,7 +36,9 @@ def main(name=None, *flags):
         kind = field["type"]
         options = dict(dest=field["property"], required=field["required"],
                        help=field.get("description", kind).replace("%", "%%"))
-        if kind == "boolean":
+        if "choices" in field:
+            options.update(choices=field["choices"])
+        elif kind == "boolean":
             options.update(nargs="?", const=True, type=boolean, metavar="true|false")
         elif kind == "array":
             options.update(nargs="*", metavar="STRING")

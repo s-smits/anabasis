@@ -91,7 +91,7 @@ You own everything under \`harness/\`. Each solve starts fresh with the task, yo
 
 ## Designing a domain toolkit
 
-Choose the interface that saves work. A script comparing rotas needs the hours for each person. A solver checking a finished rota needs a clear explanation of any violation. Both can call the same function. Keep results usable in memory or write bulky outputs to a caller-supplied path.
+Choose the interface that saves work. A script comparing rotas needs the hours for each person. A solver checking a finished rota needs a clear explanation of any violation. Both can call the same function. Keep results usable in memory. When writing to a supplied path, test a new subdirectory and report write failures before claiming success.
 
 For example, save this as \`.toolchain/lib/rota.py\`. The inputs are parsed objects and the return value can feed a report or the next calculation.
 
@@ -107,7 +107,7 @@ Work from \`harness/\`. Each entry in \`agent/tools-spec.json\` names an executa
 
 Each registered interface takes context on every solve. Related tools can share a launcher. Keep build scripts outside \`bin/\`.
 
-Derive the manifest from the implementation’s schema or argument parser. Describe when to use each tool, what it returns and any units or defaults. The example emits its definition with \`--spec\`.
+Regenerate the manifest from the implementation’s schema or argument parser when it changes. Describe when to use each tool, its output, units and defaults. The example emits its definition with \`--spec\`.
 
 With Bash enabled, Anabasis generates \`ana-tool NAME --field value\` and help from the same parameters. Implement only the JSON entry point. For example, \`startDate\` becomes \`--start-date\`. Check \`--help\` for numbered flags when names collide. A boolean flag alone means true, or pass \`true\` or \`false\` explicitly. For a string list use one flag followed by several values. Omitted optional fields stay absent.
 
@@ -132,20 +132,20 @@ PY
 
 Run \`check_harness\` after changing the manifest. This also makes the generated CLI available in your own shell. Run \`ana-tool --help\`, \`ana-tool ${CHECKER} --help\` and \`ana-tool ${CHECKER} --rota draft.json --limits data/limits.json --violations\` from the fixture directory. Remove local fixtures before freezing. Inspect a practice trace. Could the solver choose the right tool from its description alone, supply the arguments and act on the result?
 
-Use distinct names of up to 64 letters, digits, underscores or hyphens, starting with a letter. A type alone (e.g. \`"path": "string"\`) is a required argument. Use the object form above for descriptions and optional arguments. Implement defaults in the executable. Use \`string\`, \`number\`, \`integer\`, \`boolean\` or \`string[]\`. For no arguments use \`{}\`. Pass paths for large inputs. You can change the coding tools in \`presets\`. Without a spec the solver gets the four defaults.
+Use distinct names of up to 64 letters, digits, underscores or hyphens, starting with a letter. A type alone (e.g. \`"path": "string"\`) is a required argument. Use the object form above for descriptions and optional arguments. For a fixed choice use \`{"type":"string","enum":["hours","days"],"description":"Time unit"}\`. The native call and CLI reject other values. Check the same choices in the library for direct imports. Apply defaults only to omitted options. Use \`string\`, \`number\`, \`integer\`, \`boolean\` or \`string[]\`. For no arguments use \`{}\`. Check valid, misspelt and omitted options against known results, including combinations that take different code paths. Pass paths for large inputs. You can change the coding tools in \`presets\`. Without a spec the solver gets the four defaults.
 
 ## Other components
 
-- \`agent/BUILT_AGENTS.md\` is an optional operating guide. Include the domain decisions and non-obvious entry points the solver needs. Leave out tool catalogues and routine setup steps.
+- \`agent/BUILT_AGENTS.md\` is an optional operating guide. Explain domain decisions and non-obvious entry points. Let the current task determine deliverables, formats and how much analysis is useful.
 - Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
 - Compile native dependencies with an executable \`.toolchain/setup\`. Write its outputs to \`$ANA_TOOLCHAIN_BUILD\`. They are cached per machine and read-only in solves, with \`$ANA_TOOLCHAIN_BUILD/bin\` on PATH. Keep \`.toolchain/\` itself free of compiled binaries. Your own shell has no build directory, so test programs that need it with \`check_harness\` and practice.
 - Place reference notes in \`.toolchain/docs/\`. The solver can read them on demand via \`$ANA_HARNESS_DOCS\`.
 
 ## Checking the delivery
 
-An optional executable \`.toolchain/hooks/before_submit\` can pause submission for up to two distinct warnings (30 s per check). Reuse the same checks as the explicit tool. Identify the requested outputs without assuming flat \`./\` layout. Open each supported file with a reader for its format. Check what the recipient needs, such as a working formula or agreement between a table and its source.
+An optional executable \`.toolchain/hooks/before_submit\` can pause submission for up to two distinct warnings (30 s per check). Reuse the explicit tool’s checks. Identify requested outputs without assuming flat \`./\` layout. Sandboxed hooks can read \`$ANA_INPUTS\`, a read-only JSON file mapping initial workspace paths to SHA-256 hex digests. Compare content, never timestamps. If the variable is absent, inputs are unknown. A new or modified file can still be scratch work. Open each supported file with a reader for its format. Check what the recipient needs, such as a working formula or agreement between a table and its source.
 
-Exit nonzero only for a specific defect you can explain and the solver can fix. Leave ambiguous targets, downloads and scratch files alone. A format you cannot read is unverified. Test that damaging a required part changes the verdict while adding unrelated files does not.
+Exit nonzero only for a specific defect you can explain and the solver can fix. Leave ambiguous targets, downloads and scratch files alone. A format you cannot read is unverified. Test an immediate write, a damaged required file and an unrelated file. If no file was checked, say so.
 
 ## Workspace layout & portability
 

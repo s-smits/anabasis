@@ -99,10 +99,21 @@ function extractOptions({ name, description, parameters }: ProgramTool) {
       cliName = `${base}-${String(suffix++)}`;
     }
     used.add(cliName);
-    const { type, description: help } = asRecord(field) ?? {};
-    return { property, cliName, required: required.has(property), type, description: help };
+    const { type, description: help, enum: choices } = asRecord(field) ?? {};
+    return { property, cliName, required: required.has(property), type, description: help, choices };
   });
   return { name, description, options };
+}
+
+export function submitHookCommand(
+  staged: string,
+  hook: string,
+  inputs: Readonly<Record<string, string>> | undefined,
+): string {
+  if (inputs === undefined) return shellQuote(hook);
+  const manifest = join(staged, "inputs.json");
+  replaceFile(manifest, capturedJsonStringify(inputs));
+  return `ANA_INPUTS=${shellQuote(manifest)} ${shellQuote(hook)}`;
 }
 
 export function installToolCli(staged: string, tools: readonly ProgramTool[]): string {

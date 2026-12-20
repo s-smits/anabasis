@@ -1,3 +1,7 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { beforeSubmitRunner } from "../src/solver/run.ts";
+import { sha256 } from "../src/meta/digest.ts";
+import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
@@ -140,6 +144,32 @@ describe("the solve isolation's policy", () => {
     expect(remounted).not.toContain("/tmp");
     expect(remounted).not.toContain("/var/tmp");
     expect(remounted.length).toBeGreaterThan(1);
+  });
+
+  it("snapshots nested standalone inputs before edits and omits an incomplete inventory", async () => {
+    const repo = workRepo();
+    const toolTree = join(repo, "tools");
+    mkdirSync(join(toolTree, "hooks"), { recursive: true });
+    writeFileSync(
+      join(toolTree, "hooks/before_submit"),
+      `#!/bin/sh
+if test -n "$ANA_INPUTS"; then cat "$ANA_INPUTS"; else echo unknown; fi
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    await inSeat(repo, [], async (wall) => {
+      const sandbox = { ...wall, toolTree };
+      const { home } = wall.dirs;
+      mkdirSync(join(home, "inputs"));
+      const path = "inputs/original.txt";
+      writeFileSync(join(home, path), "seed");
+      const hook = beforeSubmitRunner(true, sandbox);
+      writeFileSync(join(home, path), "changed");
+      expect(await hook?.(BACKGROUND_CONTEXT)).toBe(JSON.stringify({ [path]: sha256("seed") }));
+      for (let i = 0; i < DELIVERABLES.count; i++) writeFileSync(join(home, String(i)), "extra");
+      expect(await beforeSubmitRunner(true, sandbox)?.(BACKGROUND_CONTEXT)).toBe("unknown");
+    });
   });
 
   it("refuses a command an ordinary home canary and reads only an explicit runtime inside a denied root", async () => {

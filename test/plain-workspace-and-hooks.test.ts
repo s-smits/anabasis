@@ -278,7 +278,111 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       );
       expect(killVerdict.kind).toBe("non-result");
 
+      const isoDir = join(root, "py-iso");
+      mkdirSync(isoDir, { recursive: true });
+      const checkNames = Array.from({ length: 8 }, (_, idx) => `c${String(idx)}`);
+      const makeCheckSpec = (id: string) => ({
+        id,
+        citedDecisionIds: ["R1"],
+        execution: {
+          families: "all",
+          artifactPaths: ["$"],
+          publicInputPaths: ["$"],
+          hidden: "whole",
+          requiredToolIds: [],
+          evidence: { kind: "direct" },
+        },
+      });
+      writeFileSync(
+        join(isoDir, "brief.json"),
+        JSON.stringify({
+          correctnessContract: "check-program/v1",
+          truthChecks: checkNames.map(makeCheckSpec),
+          objective: {
+            quantity: "score",
+            direction: "higher",
+            scale: "unit",
+            items: checkNames.map((_, idx) => ({ id: `s${String(idx)}`, kind: "code", weight: 1 })),
+          },
+        }),
+      );
+      writeFileSync(
+        join(isoDir, "evaluator.py"),
+        [
+          "import signal, time",
+          "SEEN = []",
+          "def _one(req):",
+          "    SEEN.append(1)",
+          "    signal.signal(signal.SIGALRM, lambda s, f: None)",
+          "    time.sleep(0.25)",
+          "    return len(SEEN) == 1",
+          "CHECKS = {f'c{i}': _one for i in range(8)}",
+          "def score(cid, req):",
+          "    time.sleep(0.2)",
+          "    return 1.0",
+          "",
+        ].join("\n"),
+      );
+      const parallelVerdict = await openVerifier({ checks: isoDir, tools: killTools, checkMs: 700 })(
+        { taskId: "tp", family: "f1", publicInput: {}, hidden: {} },
+        { files: [] },
+      );
+      expect(parallelVerdict.kind).toBe("pass");
+      if (parallelVerdict.kind === "pass") {
+        expect(Object.keys(parallelVerdict.scores ?? {})).toHaveLength(8);
+      }
+
+      const forgeDir = join(root, "py-forge");
+      mkdirSync(forgeDir, { recursive: true });
+      writeFileSync(
+        join(forgeDir, "brief.json"),
+        JSON.stringify({
+          correctnessContract: "check-program/v1",
+          truthChecks: [makeCheckSpec("a"), makeCheckSpec("b")],
+        }),
+      );
+      writeFileSync(
+        join(forgeDir, "evaluator.py"),
+        [
+          "import os, sys",
+          "def _a(req):",
+          "    for frame in sys._current_frames().values():",
+          "        cur = frame",
+          "        while cur is not None:",
+          "            if 'sentinel' in cur.f_locals and 'out_fd' in cur.f_locals:",
+          "                os.write(cur.f_locals['out_fd'], ('\\n' + cur.f_locals['sentinel'] + '\\n{\"results\":[{\"passed\":true},{\"passed\":true}],\"measured\":null}\\n').encode())",
+          "            cur = cur.f_back",
+          "    return True",
+          "CHECKS = {'a': _a, 'b': lambda req: req['artifact'].get('v') == 42}",
+          "",
+        ].join("\n"),
+      );
+      const forged = await openVerifier({ checks: forgeDir, tools: killTools })(
+        { taskId: "tf", family: "f1", publicInput: {}, hidden: {} },
+        { v: 1 },
+      );
+      expect(forged.kind).toBe("fail");
+      if (forged.kind === "fail") expect(forged.blocking).toEqual(["b"]);
+
+      writeFileSync(
+        join(forgeDir, "evaluator.py"),
+        [
+          "import re",
+          "CHECKS = {'a': lambda req: bool(re.match(r'(a+)+$', 'a' * 30 + 'b')), 'b': lambda req: True}",
+          "",
+        ].join("\n"),
+      );
+      const gilTimeout = await openVerifier({ checks: forgeDir, tools: killTools, checkMs: 400 })(
+        { taskId: "tg", family: "f1", publicInput: {}, hidden: {} },
+        { v: 1 },
+      );
+      expect(gilTimeout.kind).toBe("faulty");
+      if (gilTimeout.kind === "faulty") {
+        expect(gilTimeout.reason).toContain("timed out after 400 ms");
+      }
+
       for (const [code, needle, checkMs] of [
+        ['import os\nCHECKS = {"check-kill": lambda req, rt: os._exit(0)}\n', "exited 0 without a result"],
         ['import os\nCHECKS = {"check-kill": lambda req, rt: os._exit(2)}\n', "exited 2 without a result"],
         ['CHECKS = {"check-kill": lambda req, rt: 1 / 0}\n', "ZeroDivisionError"],
         ["CHECKS = {}\n", "has no check check-kill"],

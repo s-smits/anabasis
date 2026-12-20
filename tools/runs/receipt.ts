@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { AGENT_ROLES } from "#src/campaign/opening.ts";
 import { pauseWaitMs, pendingSignals, reachedPausesSince } from "#src/campaign/signal.ts";
-import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, logIndexAt, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { effectiveEndedOf } from "#src/kernel/reports.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import {
@@ -421,7 +421,7 @@ export function activePauseSince(
 ) {
   const windowMs = pauseDrainWindowMs(events);
   const hasStop = pendingSignals(events).some(({ kind }) => kind === "stop");
-  for (const found of reachedPausesSince(events, launched)) {
+  for (const found of reachedPausesSince(events, logIndexAt(events, launched))) {
     if (found.bounded) {
       if (hasStop) continue;
       const resumed = events.slice(found.reachedIndex + 1).some(({ kind }) => RESUMED_PHASE_KINDS.has(kind));

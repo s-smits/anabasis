@@ -51,13 +51,17 @@ function writeStable(value: unknown, emit: (chunk: string) => void, seen: Set<un
     return;
   }
   if (!isObject(value) || seen.has(value)) throw new Error(NOT_STABLE);
+  if (Object.getOwnPropertySymbols(value).length > 0) throw new Error(NOT_STABLE);
   seen.add(value);
   try {
     if (isArray(value)) {
+      if (Object.getOwnPropertyNames(value).length !== value.length + 1) throw new Error(NOT_STABLE);
       emit("[");
       for (let i = 0; i < value.length; i += 1) {
+        const desc = Object.getOwnPropertyDescriptor(value, i);
+        if (desc?.enumerable !== true || !Object.hasOwn(desc, "value")) throw new Error(NOT_STABLE);
         if (i > 0) emit(",");
-        writeStable(value[i], emit, seen);
+        writeStable(desc.value, emit, seen);
       }
       emit("]");
       return;
@@ -65,13 +69,14 @@ function writeStable(value: unknown, emit: (chunk: string) => void, seen: Set<un
     if (!isPlainRecord(value)) throw new Error(NOT_STABLE);
     emit("{");
     let first = true;
-    for (const key of objectKeys(value).toSorted(compareCodeUnits)) {
-      const child = value[key];
-      if (child === undefined) continue;
+    for (const key of Object.getOwnPropertyNames(value).toSorted(compareCodeUnits)) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (desc?.enumerable !== true || !Object.hasOwn(desc, "value")) throw new Error(NOT_STABLE);
+      if (desc.value === undefined) continue;
       if (!first) emit(",");
       first = false;
       emit(`${stringify(key)}:`);
-      writeStable(child, emit, seen);
+      writeStable(desc.value, emit, seen);
     }
     emit("}");
   } finally {

@@ -77,17 +77,29 @@ export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const LOG_FILE = "log.jsonl";
 
-const [NEWLINE, QUOTE, RBRACE, CHUNK] = [0x0a, 0x22, 0x7d, 256 * 1024];
-const [AT_END, FINGERPRINT_BYTES, COMPACT_HEAD_BYTES, MAX_CACHE, MAX_FULL_CACHE_BYTES] = [
-  31,
-  64,
-  4096,
-  4,
-  16 * 1024 * 1024,
+const [NEWLINE, QUOTE, BACKSLASH, COMMA, LBRACK, RBRACK, LBRACE, RBRACE, CHUNK] = [
+  0x0a,
+  0x22,
+  0x5c,
+  0x2c,
+  0x5b,
+  0x5d,
+  0x7b,
+  0x7d,
+  256 * 1024,
 ];
+const [
+  AT_END,
+  FINGERPRINT_BYTES,
+  COMPACT_HEAD_BYTES,
+  SMALL_REVALIDATE_BYTES,
+  MAX_CACHE,
+  MAX_FULL_CACHE_BYTES,
+] = [31, 64, 4096, 65_536, 4, 16 * 1024 * 1024];
 const KIND_BYTES = Buffer.from(`","kind":"`, "utf8");
 const TASK_OBJ_BYTES = Buffer.from(`"task":{`, "utf8");
 const PUBLIC_INPUT_BYTES = Buffer.from(`,"publicInput":`, "utf8");
+const HIDDEN_BYTES = Buffer.from(`,"hidden":`, "utf8");
 
 export interface LogEvent {
   readonly at: string;
@@ -137,6 +149,13 @@ let scratchBusy = false;
 
 export const logIndexOf = (event: LogEvent, fallback: number): number =>
   ORIGINAL_INDEX.get(event) ?? fallback;
+export function logIndexAt(events: readonly LogEvent[], index: number): number {
+  if (index <= 0) return 0;
+  const at = events[index];
+  if (at !== undefined) return logIndexOf(at, index);
+  const last = events.at(-1);
+  return last === undefined ? index : logIndexOf(last, events.length - 1) + 1;
+}
 export const isKind = (value: unknown): value is EventKind => isString(value) && KINDS.has(value);
 export const isReferenceChange = (kind: EventKind): boolean =>
   kind === "harness.promoted" || kind === "harness.reverted";
@@ -172,7 +191,149 @@ function matchesSlice(fd: number, pos: number, expected: Buffer): boolean {
   return got === expected.length && CHECK_BUF.compare(expected, 0, expected.length, 0, got) === 0;
 }
 
-function compactTaskProposedHead(buf: Buffer, from: number, end: number): LogEvent | null {
+function deepFreeze(root: unknown): void {
+  const pending: unknown[] = [root];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    const node = Array.isArray(value) ? value : asRecord(value);
+    if (node === null || Object.isFrozen(node)) continue;
+    Object.freeze(node);
+    for (const child of Object.values(node)) pending.push(child);
+  }
+}
+
+interface TaskSkip {
+  phase: "pub" | "afterPub" | "hid" | "afterHid" | "bad";
+  depth: number;
+  inStr: boolean;
+  escaped: boolean;
+  need: number;
+  tail: number;
+}
+
+const isPrimitiveStart = (byte: number): boolean =>
+  (byte >= 0x30 && byte <= 0x39) || byte === 0x2d || byte === 0x74 || byte === 0x66 || byte === 0x6e;
+
+function skipQuoted(buf: Buffer, pos: number, end: number, escaped: boolean): readonly [number, boolean] {
+  let i = pos;
+  if (escaped) {
+    if (i >= end) return [-1, true];
+    i += 1;
+  }
+  while (i < end) {
+    const q = buf.indexOf(QUOTE, i);
+    if (q === -1 || q >= end) {
+      let bs = end - 1;
+      while (bs >= i && buf[bs] === BACKSLASH) bs -= 1;
+      return [-1, (end - 1 - bs) % 2 === 1];
+    }
+    if (q === i || buf[q - 1] !== BACKSLASH) return [q + 1, false];
+    let bs = q - 1;
+    while (bs >= i && buf[bs] === BACKSLASH) bs -= 1;
+    if ((q - 1 - bs) % 2 === 0) return [q + 1, false];
+    i = q + 1;
+  }
+  return [-1, false];
+}
+
+function advanceNested(
+  skip: TaskSkip,
+  buf: Buffer,
+  from: number,
+  end: number,
+  nextPhase: "afterPub" | "afterHid",
+): number {
+  let i = from;
+  while (i < end) {
+    const c = buf[i] ?? 0;
+    if (c === QUOTE) {
+      const [next, esc] = skipQuoted(buf, i + 1, end, false);
+      if (next === -1) {
+        skip.inStr = true;
+        skip.escaped = esc;
+        return end;
+      }
+      i = next;
+      continue;
+    }
+    if (c === LBRACE || c === LBRACK) skip.depth += 1;
+    else if (c === RBRACE || c === RBRACK) {
+      skip.depth -= 1;
+      if (skip.depth === 0) {
+        skip.phase = nextPhase;
+        return i + 1;
+      }
+    }
+    i += 1;
+  }
+  return end;
+}
+
+function advanceTaskSkip(skip: TaskSkip, buf: Buffer, from: number, end: number): void {
+  let i = from;
+  while (i < end && skip.phase !== "bad") {
+    if (skip.phase === "pub" || skip.phase === "hid") {
+      const nextPhase = skip.phase === "pub" ? "afterPub" : "afterHid";
+      if (skip.inStr) {
+        const [next, esc] = skipQuoted(buf, i, end, skip.escaped);
+        skip.escaped = esc;
+        if (next === -1) return;
+        skip.inStr = false;
+        i = next;
+        if (skip.depth === 0) skip.phase = nextPhase;
+      } else if (skip.depth === 0) {
+        const c = buf[i] ?? 0;
+        if (c === QUOTE) {
+          skip.inStr = true;
+          i += 1;
+        } else if (c === LBRACE || c === LBRACK) {
+          skip.depth = 1;
+          i += 1;
+        } else if (isPrimitiveStart(c)) {
+          skip.depth = -1;
+          i += 1;
+        } else {
+          skip.phase = "bad";
+        }
+      } else if (skip.depth === -1) {
+        while (i < end && buf[i] !== COMMA && buf[i] !== RBRACE) i += 1;
+        if (i < end) {
+          skip.depth = 0;
+          skip.phase = nextPhase;
+        }
+      } else {
+        i = advanceNested(skip, buf, i, end, nextPhase);
+      }
+    } else if (skip.phase === "afterPub") {
+      const c = buf[i] ?? 0;
+      if (skip.need === 0 && c === RBRACE) {
+        skip.phase = "afterHid";
+        skip.tail = 1;
+        i += 1;
+      } else if (c === HIDDEN_BYTES[skip.need]) {
+        skip.need += 1;
+        i += 1;
+        if (skip.need === HIDDEN_BYTES.length) {
+          skip.phase = "hid";
+          skip.need = 0;
+        }
+      } else {
+        skip.phase = "bad";
+      }
+    } else if (buf[i] === RBRACE && skip.tail < 3) {
+      skip.tail += 1;
+      i += 1;
+    } else {
+      skip.phase = "bad";
+    }
+  }
+}
+
+function compactTaskProposedHead(
+  buf: Buffer,
+  from: number,
+  end: number,
+): { readonly event: LogEvent; readonly skip: TaskSkip } | null {
   const limit = Math.min(end, from + COMPACT_HEAD_BYTES);
   const pubIdx = buf.indexOf(PUBLIC_INPUT_BYTES, from);
   if (pubIdx === -1 || pubIdx >= limit) return null;
@@ -180,12 +341,16 @@ function compactTaskProposedHead(buf: Buffer, from: number, end: number): LogEve
   if (taskIdx === -1 || taskIdx >= pubIdx) return null;
   const raw = asRecord(parsed(`${buf.toString("utf8", from, pubIdx)}}}}`));
   const data = asRecord(raw?.data);
+  const task = asRecord(data?.task);
   if (raw === null || !isString(raw.at) || raw.kind !== "task.proposed" || data === null) return null;
-  if (!isString(data.version)) return null;
-  return { at: raw.at, kind: "task.proposed", data };
+  if (!isString(data.version) || task === null || task.hidden !== undefined) return null;
+  const skip: TaskSkip = { phase: "pub", depth: 0, inStr: false, escaped: false, need: 0, tail: 0 };
+  advanceTaskSkip(skip, buf, pubIdx + PUBLIC_INPUT_BYTES.length, end);
+  if (skip.phase === "bad") return null;
+  return { event: { at: raw.at, kind: "task.proposed", data }, skip };
 }
 
-function stripCompactEvent(event: LogEvent): LogEvent {
+export function stripCompactEvent(event: LogEvent): LogEvent {
   if (event.kind === "task.proposed") {
     const task = asRecord(event.data.task);
     if (task === null || (task.publicInput === undefined && task.hidden === undefined)) return event;
@@ -239,19 +404,11 @@ function parseLine(
 ): LogEvent | null {
   const { path, skip, compact } = opts;
   if (skip !== null && skipAt(buf, from, end, skip)) return null;
-  if (
-    compact &&
-    end - from > 2048 &&
-    kindAt(buf, from, end) === "task.proposed" &&
-    end >= from + 3 &&
-    buf[end - 1] === RBRACE &&
-    buf[end - 2] === RBRACE &&
-    buf[end - 3] === RBRACE
-  ) {
+  if (compact && end - from > 2048 && kindAt(buf, from, end) === "task.proposed") {
     const fast = compactTaskProposedHead(buf, from, end);
-    if (fast !== null) {
-      ORIGINAL_INDEX.set(fast, lineNo - 1);
-      return fast;
+    if (fast?.skip.phase === "afterHid" && fast.skip.tail === 3) {
+      ORIGINAL_INDEX.set(fast.event, lineNo - 1);
+      return fast.event;
     }
   }
   const raw = asRecord(parsed(buf.toString("utf8", from, end)));
@@ -270,45 +427,22 @@ interface LongLine {
   readonly mode: "skip" | "head" | "full";
   readonly startOffset: number;
   readonly event: LogEvent | null;
+  readonly skip: TaskSkip | null;
   readonly parts: Buffer[];
-  tail: [number, number, number];
 }
 
 function startLongLine(chunk: Buffer, from: number, startOffset: number, opts: ScanOptions): LongLine {
   const { skip, compact, seek } = opts;
   if (skip !== null && skipAt(chunk, from, chunk.length, skip)) {
-    return { mode: "skip", startOffset, event: null, parts: [], tail: [0, 0, 0] };
+    return { mode: "skip", startOffset, event: null, skip: null, parts: [] };
   }
   if (compact && seek && kindAt(chunk, from, chunk.length) === "task.proposed") {
     const fast = compactTaskProposedHead(chunk, from, chunk.length);
     if (fast !== null) {
-      const len = chunk.length - from;
-      const tail: [number, number, number] = [
-        len >= 3 ? (chunk.at(-3) ?? 0) : 0,
-        len >= 2 ? (chunk.at(-2) ?? 0) : 0,
-        len >= 1 ? (chunk.at(-1) ?? 0) : 0,
-      ];
-      return { mode: "head", startOffset, event: fast, parts: [], tail };
+      return { mode: "head", startOffset, event: fast.event, skip: fast.skip, parts: [] };
     }
   }
-  return {
-    mode: "full",
-    startOffset,
-    event: null,
-    parts: [Buffer.from(chunk.subarray(from))],
-    tail: [0, 0, 0],
-  };
-}
-
-function advanceLongTail(state: LongLine, slice: Buffer): void {
-  const n = slice.length;
-  if (n >= 3) {
-    state.tail = [slice[n - 3] ?? 0, slice[n - 2] ?? 0, slice[n - 1] ?? 0];
-  } else if (n === 2) {
-    state.tail = [state.tail[2], slice[0] ?? 0, slice[1] ?? 0];
-  } else if (n === 1) {
-    state.tail = [state.tail[1], state.tail[2], slice[0] ?? 0];
-  }
+  return { mode: "full", startOffset, event: null, skip: null, parts: [Buffer.from(chunk.subarray(from))] };
 }
 
 function finishLongLine(
@@ -319,9 +453,9 @@ function finishLongLine(
   opts: ScanOptions,
 ): LogEvent | null {
   if (state.mode === "skip") return null;
-  if (state.mode === "head" && state.event !== null) {
-    if (at.nl > 0) advanceLongTail(state, chunk.subarray(0, at.nl));
-    if (state.tail[0] === RBRACE && state.tail[1] === RBRACE && state.tail[2] === RBRACE) {
+  if (state.mode === "head" && state.event !== null && state.skip !== null) {
+    if (at.nl > 0) advanceTaskSkip(state.skip, chunk, 0, at.nl);
+    if (state.skip.phase === "afterHid" && state.skip.tail === 3) {
       ORIGINAL_INDEX.set(state.event, at.lineNo - 1);
       return state.event;
     }
@@ -337,7 +471,7 @@ function scanFd(
   fd: number,
   opts: ScanOptions,
   from: { readonly offset: number; readonly lineNo: number },
-  visit: (event: LogEvent, index: number) => void,
+  visit: (event: LogEvent, index: number) => boolean | void,
 ): { readonly offset: number; readonly lineNo: number } {
   const borrowed = !scratchBusy;
   if (borrowed) scratchBusy = true;
@@ -361,9 +495,9 @@ function scanFd(
         } else {
           event = parseLine(opts, lineNo, chunk, start, nl);
         }
-        if (event !== null) visit(event, lineNo - 1);
         start = nl + 1;
         offset = basePos + start;
+        if (event !== null && visit(event, lineNo - 1) === false) return { offset, lineNo };
       }
       const left = len - start;
       carry = 0;
@@ -373,8 +507,8 @@ function scanFd(
           carry = left;
         } else if (long === null) {
           long = startLongLine(chunk, start, basePos + start, opts);
-        } else if (long.mode === "head") {
-          advanceLongTail(long, chunk.subarray(start));
+        } else if (long.mode === "head" && long.skip !== null) {
+          advanceTaskSkip(long.skip, chunk, start, len);
         } else if (long.mode === "full") {
           long.parts.push(Buffer.from(chunk.subarray(start)));
         }
@@ -392,7 +526,7 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
   const seek = stat.isFile();
   const opts: ScanOptions = { path, skip: toSkip(without), compact, seek };
   const tag = seek ? cacheTag(without, compact) : null;
-  if (tag === null || (!compact && without === null && stat.size > MAX_FULL_CACHE_BYTES)) {
+  if (tag === null || (!compact && stat.size > MAX_FULL_CACHE_BYTES)) {
     const events: LogEvent[] = [];
     scanFd(fd, opts, { offset: 0, lineNo: 0 }, (event) => {
       events.push(event);
@@ -412,16 +546,17 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     stat.size === cached.offset &&
     stat.mtimeMs === cached.mtimeMs &&
     stat.ctimeMs === cached.ctimeMs &&
-    (stat.size > COMPACT_HEAD_BYTES || Math.abs(Date.now() - stat.mtimeMs) >= 2000)
+    (stat.size > SMALL_REVALIDATE_BYTES || Math.abs(Date.now() - stat.mtimeMs) >= 2000)
   ) {
     TAIL_CACHE.delete(key);
     TAIL_CACHE.set(key, cached);
     return cached.events.slice();
   }
-  const canTail = fingerprintOk && (stat.size > cached.offset || stat.size > COMPACT_HEAD_BYTES);
+  const canTail = fingerprintOk && stat.size > cached.offset;
   const added: LogEvent[] = [];
   const start = canTail ? { offset: cached.offset, lineNo: cached.lineNo } : { offset: 0, lineNo: 0 };
   const scanned = scanFd(fd, opts, start, (event) => {
+    deepFreeze(event);
     added.push(event);
   });
   const head =
@@ -587,27 +722,21 @@ export function countLogLines(path: string): number {
 export function readFirstOfKind(path: string, kind: EventKind): LogEvent | null {
   if (!existsSync(path)) return null;
   const fd = openSync(path, "r");
-  const headSize = 65_536;
-  const buf = Buffer.allocUnsafe(headSize);
+  let found: LogEvent | null = null;
   try {
-    const seek = fstatSync(fd).isFile();
-    if (!seek) return readCachedFd(fd, path, (k) => k !== kind, false)[0] ?? null;
-    const got = readSync(fd, buf, 0, headSize, 0);
-    const view = buf.subarray(0, got);
-    let start = 0;
-    let lineNo = 0;
-    const opts: ScanOptions = { path, skip: (k) => k !== kind, compact: false, seek: true };
-    for (let nl = view.indexOf(NEWLINE); nl !== -1; nl = view.indexOf(NEWLINE, start)) {
-      lineNo += 1;
-      const event = parseLine(opts, lineNo, view, start, nl);
-      if (event !== null) return event;
-      start = nl + 1;
-    }
-    if (got < headSize) return null;
+    scanFd(
+      fd,
+      { path, skip: (k) => k !== kind, compact: false, seek: fstatSync(fd).isFile() },
+      { offset: 0, lineNo: 0 },
+      (event) => {
+        found = event;
+        return false;
+      },
+    );
+    return found;
   } finally {
     closeSync(fd);
   }
-  return read(path, (k) => k !== kind)[0] ?? null;
 }
 
 export function readEventAt(path: string, targetIndex: number): LogEvent | null {

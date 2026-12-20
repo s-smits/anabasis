@@ -468,7 +468,9 @@ function validateBufferCanary(name: string, path: string, headSha: string) {
 function openingProjectOf(path: string): string | null {
   try {
     const opened = readFirstOfKind(path, "campaign.opened");
-    return opened === null ? null : (openingOf([opened])?.project ?? null);
+    const first = opened === null ? null : (openingOf([opened])?.project ?? null);
+    if (first !== null || opened === null) return first;
+    return openingOf(read(path, (k) => k !== "campaign.opened"))?.project ?? null;
   } catch {
     return null;
   }

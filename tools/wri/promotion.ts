@@ -1,4 +1,4 @@
-import { formatTally } from "#skills/main/print.ts";
+import { formatTally } from "#skills/main/cli.ts";
 import { summed } from "#skills/main/stats.ts";
 import { epochsOf as epochsRead, starterReads, type TaskCohort } from "#src/campaign/climb.ts";
 import { validTotals } from "#src/campaign/comparison.ts";

@@ -1,5 +1,5 @@
 import { campaignName } from "#skills/main/logs.ts";
-import { printed } from "#skills/main/print.ts";
+import { printed } from "#skills/main/cli.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { DAY_MS } from "#src/meta/clock.ts";

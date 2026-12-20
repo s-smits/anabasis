@@ -4,10 +4,10 @@ import { runtimeProcess } from "../../src/meta/process.ts";
 import { runSync } from "../../src/meta/subprocess.ts";
 import { plural } from "../../src/meta/text.ts";
 import type { Place } from "../runs/host-config.ts";
-import { awaitCi, startCi } from "./ci.ts";
 import { addedLine, argsOr, changesSource, failedLine, git, gitSays, proveCommits, short } from "./gate.ts";
 import type { Proof } from "./gate.ts";
 import {
+  awaitCi,
   claimOf,
   follow,
   holdAlone,
@@ -15,6 +15,7 @@ import {
   placesOf,
   Refusal,
   sayingPulls,
+  startCi,
   watching,
   whereToProve,
 } from "./landing.ts";
@@ -28,17 +29,20 @@ import {
   gh,
   latestTop,
   MERGEABLE_CONTEXT,
+  movedFrom,
+  movesOf,
   openPulls,
   postStatus,
+  pushMoves,
   ranksOf,
   STACK_MEMBERS,
   stackStart,
   statusBoard,
   trunkOf,
+  Unreplayable,
 } from "./pulls.ts";
 import type { Board, Pull, StatusState } from "./pulls.ts";
 import { checkReleaseProofs } from "./release-proof.ts";
-import { movedFrom, movesOf, pushMoves, Unreplayable } from "./restack.ts";
 
 interface Landing {
   readonly trunk: string;

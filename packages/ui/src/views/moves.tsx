@@ -1,8 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { plural, tallyText } from "../../../../src/meta/text.ts";
-import { Badge, Button, Card, Disclosure, HashValue, Section } from "../components/primitives.tsx";
+import { Badge, Button, Card, Disclosure, HashValue, Section, Trace } from "../components/primitives.tsx";
 import { type Column, ExamSide, Table } from "../components/table.tsx";
-import { Trace } from "../components/trace.tsx";
 import { detailsOf, type Live, useMove, useSolve, useWaited } from "../live.ts";
 import {
   type CampaignReading,

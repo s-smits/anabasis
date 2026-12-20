@@ -3,12 +3,10 @@ import { gitText } from "#src/meta/git.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
-import { stackNotes } from "#skills/stack-pr/scripts/stack.ts";
-import { nativePrefix, nativeStacks } from "#skills/stack-pr/scripts/native.ts";
+import { nativePrefix, nativeStacks, stackNotes } from "#skills/stack-pr/scripts/stack.ts";
 import { keptRepublish, planLine, republish } from "#skills/stack-pr/scripts/republish.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import type { Pull } from "#tools/runtime/pulls.ts";
-import { type FormerHead, restacked, Unreplayable } from "#tools/runtime/restack.ts";
+import { type FormerHead, type Pull, restacked, Unreplayable } from "#tools/runtime/pulls.ts";
 
 const co = mkdtempSync(join(tmpdir(), "ana-restack-"));
 afterAll(() => rmSync(co, { recursive: true, force: true }));

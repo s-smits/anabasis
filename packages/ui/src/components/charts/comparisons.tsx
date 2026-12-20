@@ -25,7 +25,7 @@ import {
   tallyText,
 } from "../../views/campaign-data.ts";
 import { OUTCOMES } from "../../views/format.ts";
-import { ChartContainer, ChartTooltip } from "./small.tsx";
+import { ChartContainer, ChartTooltip } from "./diagnostics.tsx";
 
 type Series = Outcome | `${Outcome}Quiet` | "open";
 type Row = { readonly key: string } & Partial<Record<Series, number>>;

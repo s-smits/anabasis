@@ -1,5 +1,5 @@
 import { campaignName, canonicalPath, type Found, isInsideRoot } from "#skills/main/logs.ts";
-import { formatTally, MISSING } from "#skills/main/print.ts";
+import { formatTally, MISSING } from "#skills/main/cli.ts";
 import { runFromEvents, totalActiveHours } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
 import { readOpeningProject } from "#src/campaign/opening.ts";

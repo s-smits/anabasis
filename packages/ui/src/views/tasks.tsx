@@ -1,6 +1,14 @@
 import { Choose, Filters, Search } from "../components/picker.tsx";
-import { Badge, Button, Card, Disclosure, HashValue, NoSignal, Section } from "../components/primitives.tsx";
-import { RecordView } from "../components/record.tsx";
+import {
+  Badge,
+  Button,
+  Card,
+  Disclosure,
+  HashValue,
+  NoSignal,
+  RecordView,
+  Section,
+} from "../components/primitives.tsx";
 import { choiceCounts, ExamSide } from "../components/table.tsx";
 import { detailsOf, useLate, useTask, useTasks } from "../live.ts";
 import {

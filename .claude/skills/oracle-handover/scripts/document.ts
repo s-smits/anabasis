@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 import * as ts from "typescript5";
-import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
-import { printed } from "#skills/main/print.ts";
+import { type CommandArgs, CommandFailure, printed, runCommand } from "#skills/main/cli.ts";
 import { existsSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { gitOutput, gitText, repoRoot } from "#src/meta/git.ts";
 import { basename, dirname, extname, resolve } from "#src/meta/path.ts";
@@ -10,7 +9,7 @@ import { publishedAt } from "#tools/runs/registry.ts";
 import { envRunsFile, hostsOf, ownName } from "#tools/runs/host-config.ts";
 import { ghOrThrow } from "#tools/runtime/pulls.ts";
 import { AGENTS_MD } from "#src/meta/bundle-layout.ts";
-import { scanText } from "#tools/secrets/rules.ts";
+import { scanText } from "#tools/secrets/scan.ts";
 import { REPORTS } from "#tools/wri/index.ts";
 import { FINDINGS_HEAD } from "#tools/wri/investigation.ts";
 import { rowsOf } from "#tools/wri/findings.ts";

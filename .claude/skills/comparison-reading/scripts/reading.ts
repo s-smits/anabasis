@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
-import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
+import { type CommandArgs, CommandFailure, formatTally, runCommand } from "#skills/main/cli.ts";
 import { namedLogs } from "#skills/main/logs.ts";
-import { formatTally } from "#skills/main/print.ts";
 import { billedRate } from "#src/campaign/admission.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/move.ts";
 import {

@@ -2,7 +2,7 @@ import { campaignLabel } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/print.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { CALL_KINDS, countLogLines, LOG_FILE, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { CALL_KINDS, LOG_FILE, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
@@ -162,7 +162,7 @@ function refuseRunning(logs: readonly string[], running = processes()): void {
   );
 }
 
-function readinessOf(campaign: string, log: string) {
+function readinessOf(campaign: string, log: string, events: readonly LogEvent[] = read(log)) {
   const raw = values["min-promo"];
   const minPromo = raw === undefined ? undefined : Number(raw);
   if (minPromo !== undefined && (!Number.isSafeInteger(minPromo) || minPromo < 0)) {
@@ -171,7 +171,7 @@ function readinessOf(campaign: string, log: string) {
   return domainReadinessOf({
     campaign,
     log,
-    events: readCompact(log, CALL_KINDS),
+    events,
     repo: REPO,
     minPromo,
     benchName: values.bench,
@@ -181,14 +181,18 @@ function readinessOf(campaign: string, log: string) {
 }
 
 function formatRegressionsFor(
-  entries: readonly { readonly log: string; readonly readiness: ReturnType<typeof readinessOf> }[],
+  entries: readonly {
+    readonly log: string;
+    readonly events?: readonly LogEvent[];
+    readonly readiness: ReturnType<typeof readinessOf>;
+  }[],
 ): string | null {
   const withStore = entries.filter(({ readiness }) => readiness.store !== null);
   return withStore.length === 0
     ? null
     : withStore
-        .map(({ log, readiness }) =>
-          formatRegressionReport(analyzeRegressions(readiness, readCompact(log, CALL_KINDS))),
+        .map(({ log, events, readiness }) =>
+          formatRegressionReport(analyzeRegressions(readiness, events ?? read(log))),
         )
         .join("\n\n");
 }
@@ -215,11 +219,7 @@ function opened() {
     if (log !== stored) {
       console.log(`${nameOf(stored, logs)}: its stored log is gone, read from ${log}`);
     }
-    return {
-      name: nameOf(stored, logs),
-      log,
-      overview: overview(readCompact(log, CALL_KINDS), receipts(log)),
-    };
+    return { name: nameOf(stored, logs), log, overview: overview(read(log), receipts(log)) };
   });
   let shared = readFileSync(join(out, SHARED), "utf8");
   for (const [i, { log }] of campaigns.entries()) shared = shared.replaceAll(logs[i] ?? log, log);
@@ -252,23 +252,27 @@ async function start(): Promise<number> {
   refuseRunning(logs, running);
   mkdirSync(join(out, "lanes"), { recursive: true });
   const { done, line } = await derived(logs);
+  const eventsByLog = new Map(logs.map((log) => [log, read(log)] as const));
   const here = hostOf(REPO);
   const trees = logs.flatMap((log) => {
     const commit = receipts(log).at(-1)?.commit;
-    const tree =
-      commit === undefined || lastHost(readCompact(log, TRACE_KINDS)) === here ? null : treeAt(REPO, commit);
+    const events = eventsByLog.get(log) ?? [];
+    const tree = commit === undefined || lastHost(events) === here ? null : treeAt(REPO, commit);
     return tree === null
       ? []
       : [`- ${nameOf(log)}: last launch checked out at \`${tree}\` (\`cd ${tree} && bun tools/...\`).`];
   });
-  const texts = logs.map((log) => overviewText(log, readCompact(log, CALL_KINDS), REPO));
-  const readinessList = logs.map((log) => ({ log, readiness: readinessOf(nameOf(log, logs), log) }));
+  const texts = logs.map((log) => overviewText(log, eventsByLog.get(log) ?? [], REPO));
+  const readinessList = logs.map((log) => {
+    const events = eventsByLog.get(log) ?? [];
+    return { log, events, readiness: readinessOf(nameOf(log, logs), log, events) };
+  });
   const evalReport = formatRegressionsFor(readinessList);
   const regressionsFile = join(out, REGRESSIONS);
   const campaigns = [
     printed(
       ["campaign", "log", "events", "checkout"],
-      logs.map((l) => [nameOf(l), `\`${l}\``, String(countLogLines(l)), `\`${REPO}\``]),
+      logs.map((l) => [nameOf(l), `\`${l}\``, String(eventsByLog.get(l)?.length ?? 0), `\`${REPO}\``]),
     ),
     "",
     ...texts.map((t, i) =>
@@ -583,15 +587,16 @@ async function main(): Promise<number> {
     check: runCheckVerb,
     regressions: () => {
       needed("log");
-      const reports = resolvedLogs.map((l) =>
-        analyzeRegressions(readinessOf(nameOf(l), l), readCompact(l, CALL_KINDS)),
-      );
+      const reports = resolvedLogs.map((l) => {
+        const events = read(l);
+        return analyzeRegressions(readinessOf(nameOf(l), l, events), events);
+      });
       console.log(reports.map(formatRegressionReport).join("\n\n"));
       return Number(reports.some((r) => r.status === "ablation-needed"));
     },
     read: () => {
       const log = oneLog();
-      console.log(overviewText(log, readCompact(log, CALL_KINDS), REPO));
+      console.log(overviewText(log, read(log), REPO));
       return 0;
     },
     reader: async () => {

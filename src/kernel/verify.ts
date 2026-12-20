@@ -587,27 +587,26 @@ function inputOf(
       const s = sources.get(r);
       return s === undefined ? [] : [[`${sub}/${r}`, s]];
     });
-  const vals = [
-    projected?.publicTask ?? null,
-    projected?.artifact ?? null,
-    projected?.hidden ?? null,
-  ] as const;
   const ws = flags[0]
     ? [...shared.workspace.keys()]
-    : workspaceFileEntries(vals[0]?.publicInput ?? null).map(([r]) => r);
+    : workspaceFileEntries(projected?.publicTask.publicInput ?? null).map(([r]) => r);
   const files =
-    execution.filePaths?.flatMap(() => []) === undefined
+    execution.filePaths === undefined
       ? null
       : (request.files ?? []).flatMap((f, i) =>
           execution.filePaths?.some((p) => p === "$" || p === f.path) === true ? [[i, f.path] as const] : [],
         );
   stageTree(dir, [
-    ...(["input.json", "answer.json", "hidden.json"] as const).map(
-      (n, i): readonly [string, Buffer | string] => [
-        n,
-        (flags[i] === true ? shared.json.get(n) : undefined) ?? jsonBuf(vals[i] ?? null),
-      ],
-    ),
+    ...(
+      [
+        ["input.json", flags[0], projected?.publicTask ?? null],
+        ["answer.json", flags[1], projected?.artifact ?? null],
+        ["hidden.json", flags[2], projected?.hidden ?? null],
+      ] as const
+    ).map(([n, useShared, v]): readonly [string, Buffer | string] => [
+      n,
+      (useShared ? shared.json.get(n) : undefined) ?? jsonBuf(v),
+    ]),
     ...link("workspace", ws, shared.workspace),
     ...(files === null
       ? []
@@ -759,10 +758,8 @@ async function runCell(
     const parsed = readCellOutput(stdout, sentinel, checks.length, objectiveScale, rubricItems);
     if (parsed !== null) return parsed;
     const held = isPython ? heldCheck(input.running) : null;
-    const tail = `exited ${String(exitCode)} without a result: ${stderr.slice(held !== null && exitCode !== 0 ? -500 : -2000).trim()}`;
-    return held !== null && exitCode !== 0
-      ? { held, reason: `the check ${tail}` }
-      : { nonResult: `the cell ${tail}` };
+    const tail = `exited ${String(exitCode)} without a result: ${stderr.slice(held !== null ? -500 : -2000).trim()}`;
+    return held !== null ? { held, reason: `the check ${tail}` } : { nonResult: `the cell ${tail}` };
   } catch (error) {
     return { nonResult: `the verifier could not run the checks: ${errorMessage(error)}` };
   } finally {

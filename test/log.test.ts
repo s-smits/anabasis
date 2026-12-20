@@ -8,6 +8,7 @@ import {
   readCompact,
   readEventAt,
   readFirstOfKind,
+  stripCompactEvent,
   TRACE_KINDS,
   truncatePartial,
 } from "../src/kernel/log.ts";
@@ -321,5 +322,46 @@ describe("the log", () => {
     writeFileSync(path, replacement);
     expect(readCompact(path, TRACE_KINDS).map(({ data }) => data)).toEqual([{ pass: true }]);
     expect(countLogLines(path)).toBe(1);
+  });
+
+  it("matches full parses across task.proposed shapes, invalidates same-size edits, and freezes cached events", async () => {
+    const path = fresh();
+    const medium = "m".repeat(3000);
+    const huge = "h".repeat(300_000);
+    const rows = [
+      `{"at":"2026-12-20T00:00:00.000Z","kind":"task.proposed","data":{"version":"v1","task":{"taskId":"t1","publicInput":{"blob":"${medium}"},"family":"late-med","hidden":{"k":1}}}}`,
+      `{"at":"2026-12-20T00:00:01.000Z","kind":"task.proposed","data":{"version":"v2","task":{"taskId":"t2","publicInput":{"blob":"${huge}"},"family":"late-huge","hidden":{"k":2}}}}`,
+      `{"at":"2026-12-20T00:00:02.000Z","kind":"task.proposed","data":{"version":"v3","task":{"taskId":"t3","family":"rub","publicInput":{"blob":"${medium}"},"hidden":{"k":3},"rubric":{"items":[{"id":"r1"}]}}}}`,
+      `{"at":"2026-12-20T00:00:03.000Z","kind":"task.proposed","data":{"version":"v4","task":{"taskId":"t4","family":"claim","publicInput":{"blob":"${medium}"},"hidden":{"k":4}},"claim":{"id":"c1"}}}`,
+      `{"at":"2026-12-20T00:00:04.000Z","kind":"task.proposed","data":{"version":"v5","task":{"taskId":"t5","family":"hid-first","hidden":{"secret":1},"publicInput":{"blob":"${medium}"}}}}`,
+    ];
+    writeFileSync(path, `${rows.join("\n")}\n`);
+    const full = read(path).map(stripCompactEvent);
+    const compact = readCompact(path, TRACE_KINDS);
+    expect(compact).toEqual(full);
+    const first = compact[0];
+    expect(first).toBeDefined();
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(Object.isFrozen(first?.data)).toBe(true);
+    expect(() => Object.assign(first?.data ?? {}, { version: "mutated" })).toThrow();
+    expect(readCompact(path, TRACE_KINDS)[0]?.data.version).toBe("v1");
+
+    const broken = fresh();
+    writeFileSync(
+      broken,
+      `{"at":"2026-12-20T00:00:00.000Z","kind":"task.proposed","data":{"version":"vb","task":{"taskId":"tb","family":"f","publicInput":BROKEN${"x".repeat(3000)}}}}\n`,
+    );
+    expect(() => readCompact(broken, TRACE_KINDS)).toThrow("is not a log event");
+
+    const edited = fresh();
+    const head = `${JSON.stringify({ at: "2026-12-20T00:00:00.000Z", kind: "campaign.word", data: { word: "head", pad: "a".repeat(35_000) } })}\n`;
+    const tail = `${JSON.stringify({ at: "2026-12-20T00:00:02.000Z", kind: "campaign.word", data: { word: "tail", pad: "z".repeat(35_000) } })}\n`;
+    const midA = `${JSON.stringify({ at: "2026-12-20T00:00:01.000Z", kind: "campaign.word", data: { word: "stop" } })}\n`;
+    const midB = `${JSON.stringify({ at: "2026-12-20T00:00:01.000Z", kind: "campaign.word", data: { word: "hold" } })}\n`;
+    writeFileSync(edited, `${head}${midA}${tail}`);
+    expect(readCompact(edited, TRACE_KINDS)[1]?.data.word).toBe("stop");
+    await Bun.sleep(20);
+    writeFileSync(edited, `${head}${midB}${tail}`);
+    expect(readCompact(edited, TRACE_KINDS)[1]?.data.word).toBe("hold");
   });
 });

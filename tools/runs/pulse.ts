@@ -1,7 +1,7 @@
 import { testsBySession } from "#src/campaign/climb.ts";
 import { isAblationPaused, PAUSE, pausePointReached, reachedPausesSince } from "#src/campaign/signal.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
-import { type EventKind, eventsOf, type LogEvent, read as readEvents } from "#src/kernel/log.ts";
+import { type EventKind, eventsOf, type LogEvent, logIndexAt, read as readEvents } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
 import { examinerSessions, type Solve, solvesIn } from "#src/kernel/solves.ts";
@@ -179,7 +179,7 @@ function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean,
   if (!open) return null;
   const windowMs = pauseDrainWindowMs(log);
   const activeOrdinary = new Set(
-    reachedPausesSince(log, begun)
+    reachedPausesSince(log, logIndexAt(log, begun))
       .filter(({ bounded, reached }) => !bounded && now - reached < windowMs)
       .map(({ event }) => event),
   );

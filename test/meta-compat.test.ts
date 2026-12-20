@@ -92,8 +92,27 @@ describe("stable JSON identity", () => {
   it("rejects values whose JSON identity would be lossy or surprising", () => {
     const cyclic: Record<string, JsonValue> = {};
     cyclic.self = cyclic;
-    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, new Date(0), new Map(), cyclic]) {
+    const withGetter = {
+      get x() {
+        return 1;
+      },
+    };
+    const withSymbol = { [Symbol("k")]: 1 };
+    const withNonEnum = Object.defineProperty({}, "hidden", { value: 1, enumerable: false });
+    const weirdArray = Object.assign([1, 2], { extra: 3 });
+    for (const value of [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      new Date(0),
+      new Map(),
+      cyclic,
+      withGetter,
+      withSymbol,
+      withNonEnum,
+      weirdArray,
+    ]) {
       expect(() => stableJson(value)).toThrow(/not stable finite JSON/u);
+      expect(() => hashJsonValue(value)).toThrow(/not stable finite JSON/u);
     }
   });
 });

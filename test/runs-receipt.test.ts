@@ -5,7 +5,9 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { runTextSyncOrThrow, terminateAndReapProcessGroupId } from "../src/meta/subprocess.ts";
-import { launchRun, ranWith, writeReceipt } from "../tools/runs/receipt.ts";
+import { append, read, TRACE_KINDS } from "../src/kernel/log.ts";
+import { activePauseSince, launchIndexOf, launchRun, ranWith, writeReceipt } from "../tools/runs/receipt.ts";
+import { localCatalogue } from "../tools/runs/snapshots.ts";
 import { source } from "../tools/runs/view.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-runs-receipt-")));
@@ -116,6 +118,76 @@ describe("a launched run", () => {
       expect(runTextSyncOrThrow(["ps", "-o", "pgid=", "-p", String(pid)]).trim()).toBe(String(pid));
     } finally {
       expect(await terminateAndReapProcessGroupId(pid)).toBe(true);
+    }
+  });
+
+  it("aligns filtered pause indices after relaunch and preserves later historical openings", () => {
+    const dir = join(repo, "data", "runs", "here", "pause-align");
+    mkdirSync(dir, { recursive: true });
+    const log = join(dir, "log.jsonl");
+    const lines = [
+      JSON.stringify({
+        at: "2026-12-20T00:00:00.000Z",
+        kind: "campaign.opened",
+        data: { brief: "b", checks: "c" },
+      }),
+      ...Array.from({ length: 6 }, (_, idx) =>
+        JSON.stringify({
+          at: `2026-12-20T00:00:0${String(idx + 1)}.000Z`,
+          kind: "solve.call",
+          data: { solve: "s-1", tool: "bash" },
+        }),
+      ),
+      JSON.stringify({
+        at: "2026-12-20T00:00:10.000Z",
+        kind: "campaign.word",
+        data: { word: "pause", why: "before relaunch" },
+      }),
+      JSON.stringify({
+        at: "2026-12-20T00:00:15.000Z",
+        kind: "campaign.opened",
+        data: { brief: "b", checks: "c", project: "buffer" },
+      }),
+      JSON.stringify({
+        at: "2026-12-20T00:00:25.000Z",
+        kind: "solve.call",
+        data: { solve: "s-2", tool: "bash" },
+      }),
+    ];
+    writeFileSync(log, `${lines.join("\n")}\n`);
+    writeReceipt(log, "run-1", {
+      at: "2026-12-20T00:00:20.000Z",
+      pid: 1,
+      flags: [],
+      envFile: null,
+      commit: withMechanism,
+      dirty: false,
+      load: 0,
+      cores: 1,
+    });
+    const now = Date.parse("2026-12-20T00:00:30.000Z");
+    const full = read(log);
+    const filtered = read(log, TRACE_KINDS);
+    expect(activePauseSince(full, launchIndexOf(log, full), now)).toBeNull();
+    expect(activePauseSince(filtered, launchIndexOf(log, filtered), now)).toBeNull();
+
+    append(log, "campaign.word", { word: "pause", why: "after relaunch" });
+    const fullAfter = read(log);
+    const filteredAfter = read(log, TRACE_KINDS);
+    expect(activePauseSince(fullAfter, launchIndexOf(log, fullAfter), Date.now())?.event.data.why).toBe(
+      "after relaunch",
+    );
+    expect(
+      activePauseSince(filteredAfter, launchIndexOf(log, filteredAfter), Date.now())?.event.data.why,
+    ).toBe("after relaunch");
+
+    const prev = process.cwd();
+    process.chdir(repo);
+    try {
+      const entry = localCatalogue().find(({ name }) => name === "pause-align");
+      expect(entry?.project).toBe("buffer");
+    } finally {
+      process.chdir(prev);
     }
   });
 });

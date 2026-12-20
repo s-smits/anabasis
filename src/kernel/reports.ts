@@ -446,14 +446,13 @@ function publicTaskKey(event: LogEvent, version: string): string {
   const { data } = event;
   const task = asRecord(data.task);
   const taskId = asString(task?.taskId) ?? asString(data.taskId);
+  const family = asString(task?.family) ?? asString(data.family);
   const key =
     taskId === null
       ? version
       : hashJsonValue({
           taskId,
-          ...(asString(task?.family) === null && asString(data.family) === null
-            ? {}
-            : { family: asString(task?.family) ?? asString(data.family) }),
+          ...(family === null ? {} : { family }),
           ...(task?.publicInput === undefined ? {} : { publicInput: task.publicInput }),
         });
   PUBLIC_TASK_KEYS.set(event, key);

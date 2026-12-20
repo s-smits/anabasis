@@ -3,7 +3,7 @@ import { Value } from "typebox/value";
 import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
-import { LOG_FILE, readFirstOfKind, truncatePartial } from "#src/kernel/log.ts";
+import { LOG_FILE, read, readFirstOfKind, truncatePartial } from "#src/kernel/log.ts";
 import {
   cloneFile,
   existsSync,
@@ -143,7 +143,9 @@ const packagedOf = (printed: string): Set<string> =>
 
 const entryOf = ({ name, path }: Run) => {
   const opened = readFirstOfKind(path, "campaign.opened");
-  return { name, path, project: opened === null ? null : (openingOf([opened])?.project ?? null) };
+  const first = opened === null ? null : (openingOf([opened])?.project ?? null);
+  if (first !== null || opened === null) return { name, path, project: first };
+  return { name, path, project: openingOf(read(path, (k) => k !== "campaign.opened"))?.project ?? null };
 };
 
 export async function catalogue(): Promise<void> {

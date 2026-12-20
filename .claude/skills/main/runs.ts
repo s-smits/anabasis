@@ -8,6 +8,7 @@ import { hasJudge } from "#src/kernel/contract.ts";
 import type { Tally } from "#src/kernel/compare.ts";
 import {
   CALL_KINDS,
+  countLogLines,
   type EventKind,
   eventsOf,
   type LogEvent,
@@ -137,6 +138,7 @@ interface Cut {
   readonly until?: number | undefined;
   readonly age?: number;
   readonly activeAge?: number;
+  readonly eventCount?: number;
 }
 
 const hours = (ms: number) => ms / HOUR_MS;
@@ -450,7 +452,7 @@ function runOf(
     domain: domainOf(found.name),
     openingProject: opening?.project ?? null,
     originKey,
-    eventCount: logged.length,
+    eventCount: cut.eventCount ?? logged.length,
     pack: packOf(found.name),
     solverFamily,
     solverLabel,
@@ -522,7 +524,12 @@ export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full")
     const key = `${found.path}\0${String(age)}`;
     const cached = cutCache.get(key);
     if (cached !== undefined) return cached;
-    const cut = runOf(found, readCompact(found.path, NON_BUILD_CALLS), tags, meterOf, { until, age }) ?? run;
+    const cut =
+      runOf(found, readCompact(found.path, NON_BUILD_CALLS), tags, meterOf, {
+        until,
+        age,
+        eventCount: run.eventCount,
+      }) ?? run;
     cutCache.set(key, cut);
     return cut;
   };
@@ -537,7 +544,10 @@ export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full")
     const found = parts.length === 3 ? { ...entry, path, archived: parts[0] ?? "here" } : { ...entry, path };
     if (has.length + holds.length > 0 && !ranWith(found.path, repo, { has, holds })) continue;
     try {
-      const run = runOf(found, readCompact(found.path, NON_BUILD_CALLS), tags, meterOf, { until });
+      const run = runOf(found, readCompact(found.path, NON_BUILD_CALLS), tags, meterOf, {
+        until,
+        eventCount: countLogLines(found.path),
+      });
       if (run === null) continue;
       runs.push(run);
       logOf.set(run, found);

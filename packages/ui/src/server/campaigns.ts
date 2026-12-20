@@ -260,8 +260,7 @@ function reportFieldsOf(
   move: ComparisonMove,
   report: Report | null,
   pairs: readonly Paired[],
-  method: StepTest,
-  baseMethod: StepTest,
+  methods: { readonly main: StepTest; readonly base: StepTest },
 ) {
   const valid =
     move.valid === null ? null : { old: validShare(move.valid.old), fresh: validShare(move.valid.fresh) };
@@ -285,7 +284,7 @@ function reportFieldsOf(
   const { scored, noise, frontier, retained } = report;
   const tested = scored === null ? null : testedSet(scored, frontier);
   return {
-    p: scored === null ? null : steppedOf(scored, method).p,
+    p: scored === null ? null : steppedOf(scored, methods.main).p,
     outcomes,
     leftOut,
     valid,
@@ -297,7 +296,7 @@ function reportFieldsOf(
       noise == null
         ? null
         : {
-            ...steppedOf(noise, noise.test ?? baseMethod),
+            ...steppedOf(noise, noise.test ?? methods.base),
             scores: scoresIn(noise),
             flips: noise.flips,
             ...keyIfDefined("test", noise.test),
@@ -310,8 +309,8 @@ function reportFieldsOf(
       frontier == null || retained === null
         ? null
         : {
-            frontier: steppedOf(frontier, method),
-            retained: retained === "unmeasured" ? retained : steppedOf(retained, method).tally,
+            frontier: steppedOf(frontier, methods.main),
+            retained: retained === "unmeasured" ? retained : steppedOf(retained, methods.main).tally,
           },
   };
 }
@@ -359,7 +358,7 @@ export const barsIn = once((log): ComparisonBar[] => {
       tasks: move.tasks,
       tally: move.tally,
       reading: move.reading,
-      ...reportFieldsOf(move, report, pairs.get(move.id) ?? [], method, baseMethod),
+      ...reportFieldsOf(move, report, pairs.get(move.id) ?? [], { main: method, base: baseMethod }),
       load: records.get(`comparison ${move.id}`)?.load ?? null,
       named: move.named,
       cut: move.cut,

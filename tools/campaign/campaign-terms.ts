@@ -162,7 +162,8 @@ export async function waitCrashed(log: string, host: Host = HOST): Promise<void>
   const ended = events.findLastIndex(
     ({ kind }) => kind === "exam.finished" || kind === "build.finished" || kind === "draft.finished",
   );
-  if (events.slice(ended + 1).some(({ kind, data }) => kind === WAITED && data.for === "network")) return;
+  if (eventsOf(events, WAITED).some(({ index, event: { data } }) => index > ended && data.for === "network"))
+    return;
   const ms = count === 1 ? NETWORK_WAITS_MS[0] : NETWORK_WAITS_MS[1];
   console.log(
     `the network failed the last session: the campaign waits ${String(ms / 60_000)} minutes, then goes on`,

@@ -1,7 +1,15 @@
 import type { Draft } from "../examiner/draft.ts";
 import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
 import type { Limits } from "../kernel/condition.ts";
-import { CALL_KINDS, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "../kernel/log.ts";
+import {
+  CALL_KINDS,
+  eventsOf,
+  type LogEvent,
+  read,
+  readCompact,
+  readFirstOfKind,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
 import { SIZE } from "../kernel/size.ts";
@@ -178,8 +186,8 @@ export async function flying<T>(log: string, run: () => Promise<T>): Promise<T> 
   }
 }
 
-export function openingOf(events: readonly LogEvent[]): Opening | null {
-  const data = eventsOf(events, "campaign.opened").at(-1)?.event.data;
+export function openingOf(events: readonly LogEvent[], upTo = events.length - 1): Opening | null {
+  const data = eventsOf(events, "campaign.opened", upTo).at(-1)?.event.data;
   if (data === undefined) return null;
   const budget = asRecord(data.budget);
   const agentConfig = (named: JsonObject | null): AgentConfig | null =>
@@ -212,6 +220,13 @@ export function openingOf(events: readonly LogEvent[]): Opening | null {
       }),
     ),
   };
+}
+
+export function readOpeningProject(path: string): string | null {
+  const opened = readFirstOfKind(path, "campaign.opened");
+  const first = opened === null ? null : (openingOf([opened])?.project ?? null);
+  if (first !== null || opened === null) return first;
+  return openingOf(read(path, (k) => k !== "campaign.opened"))?.project ?? null;
 }
 
 export function planOf(

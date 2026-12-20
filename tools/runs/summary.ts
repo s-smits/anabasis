@@ -1,4 +1,10 @@
-import { climbReportData, retainedPromotedDigests, standingEpochs } from "#src/campaign/climb.ts";
+import {
+  type climbReportData,
+  epochsOf,
+  retainedPromotedDigests,
+  standingEpochs,
+  starterReads,
+} from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import {
@@ -195,12 +201,15 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
   [REPORTED]: reportLine,
 };
 
-export function promotionsOf(
+function promotionsAt(
   events: readonly LogEvent[],
-  climb: ReturnType<typeof climbReportData> = climbReportData(events),
+  upTo = events.length - 1,
+  climb?: ReturnType<typeof climbReportData>,
 ): Promotion[] {
-  const { reads } = climb;
-  return standingEpochs(events, climb.epochs).map(
+  const standing = standingEpochs(events, climb?.epochs ?? epochsOf(events, false, upTo), upTo);
+  const reads =
+    climb?.reads ?? (standing.some((epoch) => epoch.starter_read !== null) ? starterReads(events, upTo) : []);
+  return standing.map(
     ({ reference, starter_read: session, starter_tally: tally, confirmed, incumbentOnly }) => {
       const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
       return {
@@ -214,6 +223,11 @@ export function promotionsOf(
     },
   );
 }
+
+export const promotionsOf = (
+  events: readonly LogEvent[],
+  climb?: ReturnType<typeof climbReportData>,
+): Promotion[] => promotionsAt(events, events.length - 1, climb);
 
 export function climbed(
   row: { readonly name: string; readonly promotions: readonly Promotion[] },
@@ -258,9 +272,9 @@ export function climbAt(name: string, log: readonly LogEvent[], from: number): M
     event: { kind },
   } of eventsOf(log, [PROMOTED, "harness.reverted", REPORTED])) {
     if (at < from) continue;
-    before ??= promotionsOf(log.slice(0, at));
+    before ??= promotionsAt(log, at - 1);
     if (kind === REPORTED && before.length === 0) continue;
-    const promotions = promotionsOf(log.slice(0, at + 1));
+    const promotions = promotionsAt(log, at);
     const reads = before.flatMap(({ read }) => (read === null ? [] : [read.session]));
     const lines = climbed({ name, promotions }, { promotions: before.length, reads });
     if (lines.length > 0)

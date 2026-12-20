@@ -105,7 +105,7 @@ export const unpromoted = (events: readonly LogEvent[], plan: Plan, harness: str
 
 function heldOutAfter(events: readonly LogEvent[], after: number): number {
   const held = new Set(poolOf(events).frontier);
-  return tasksByEpoch(events.slice(after + 1))
+  return tasksByEpoch(events, after + 1)
     .flat()
     .filter((v) => held.has(v)).length;
 }
@@ -462,7 +462,7 @@ function readStep({ events, reports, reference, starter }: CampaignState, harnes
 }
 
 function unconfirmedRevert({ events, reference, starter }: CampaignState): Move | null {
-  const epochs = epochsOf(events);
+  const epochs = epochsOf(events, false);
   const current = epochs.at(-1);
   if (starterAction(current) !== "revert" || reference === null || starter === null) return null;
   const target =
@@ -604,7 +604,7 @@ export function practiceDue(
   readonly said: string;
   readonly picked: readonly (readonly [string, string])[];
 } | null {
-  if (practice === null || freshIncumbent(events) || starterAction(epochsOf(events).at(-1)) !== null)
+  if (practice === null || freshIncumbent(events) || starterAction(epochsOf(events, false).at(-1)) !== null)
     return null;
   const sets = taskSets(events);
   const seen = new Set<unknown>();
@@ -640,7 +640,7 @@ export function practiceDue(
     eventsOf(events, [PROMOTED, "task.state"], since).findLast(
       ({ event: { kind, data } }) => kind === PROMOTED || data.state === "released",
     )?.index ?? -1;
-  const written = tasksByEpoch(events.slice(last + 1))
+  const written = tasksByEpoch(events, last + 1)
     .flat()
     .filter((v) => sets.states.get(v) === "held" || sets.states.get(v) === "released").length;
   const baseline = promotedAt >= Math.max(0, last) ? 0 : 1;

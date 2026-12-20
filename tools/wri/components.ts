@@ -1,5 +1,5 @@
 import { starterIn } from "#src/campaign/climb.ts";
-import { PAUSE, pauseKindsOf, pausePointReached, pauseSince } from "#src/campaign/signal.ts";
+import { pauseSince, reachedPausesSince } from "#src/campaign/signal.ts";
 import { draftOf } from "#src/campaign/opening.ts";
 import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -367,24 +367,12 @@ export function wallAuditRows(events: readonly LogEvent[]): string[] {
 
 function pauseOvershoots(events: readonly LogEvent[]): string[] {
   const out: string[] = [];
-  for (const { index: wordIndex, event } of eventsOf(events, "campaign.word")) {
-    const { word, after, base } = event.data;
-    if (word !== PAUSE || !isString(after) || after === "next" || !isNumber(base)) continue;
-    let kinds: readonly EventKind[];
-    try {
-      kinds = pauseKindsOf(after);
-    } catch {
-      continue;
-    }
-    const scan: EventKind[] = after === "reported" ? [...kinds, "harness.promoted"] : [...kinds];
-    const candidates = [
-      ...(wordIndex + 1 < events.length ? [wordIndex + 1] : []),
-      ...eventsOf(events, scan).flatMap(({ index }) => (index > wordIndex + 1 ? [index] : [])),
-    ];
-    const reachedAt = candidates.find((i) => pausePointReached(events.slice(0, i + 1), after, base));
-    if (reachedAt === undefined) continue;
-    for (const { index, event: later } of eventsOf(events, ["campaign.opened", "comparison.started"])) {
-      if (index <= reachedAt) continue;
+  const marks = eventsOf(events, ["campaign.opened", "comparison.started"]);
+  for (const hit of reachedPausesSince(events, 0).toReversed()) {
+    const after = hit.event.data.after;
+    if (!hit.bounded || ("immediate" in hit && hit.immediate) || !isString(after)) continue;
+    for (const { index, event: later } of marks) {
+      if (index <= hit.reachedIndex) continue;
       if (later.kind === "campaign.opened") break;
       out.push(`${text(later.data.session) || "g-?"} after pause(${after})`);
     }
@@ -432,9 +420,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     if (text(d.ended) !== "stopped") return false;
     const b = stopBounds.find((at) => at > i) ?? events.length;
     const since = (pauseResets.findLast((at) => at < i) ?? -1) + 1;
-    return (
-      campaignEnded.some((at) => at > i && at < b) || pauseSince(events.slice(0, i), since) !== undefined
-    );
+    return campaignEnded.some((at) => at > i && at < b) || pauseSince(events, since, i - 1) !== undefined;
   };
   const specs: readonly [string, EventKind, EventKind, (d: LogEvent["data"], i: number) => boolean][] = [
     ["draft", "draft.started", "draft.finished", (d) => !CLEAN_DRAFT_ENDS.has(text(d.ended))],

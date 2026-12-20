@@ -1,6 +1,6 @@
 import { aloneOf, climbReportData, epochsOf, validityOf } from "#src/campaign/climb.ts";
 import type { ControlReading, Epoch, FalsePromotion, StarterRead } from "#src/campaign/climb.ts";
-import { UNSETTLED } from "#src/campaign/comparison.ts";
+import { UNSETTLED, validTotals } from "#src/campaign/comparison.ts";
 import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
 import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
@@ -10,7 +10,7 @@ import { openingOf } from "#src/campaign/opening.ts";
 import { frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
 import { spreadApart, upperBound } from "#src/kernel/compare.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
-import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
+import { CALL_KINDS, eventsOf, LOG_FILE, type LogEvent, readCompact } from "#src/kernel/log.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
 import {
   type ComparisonReport,
@@ -103,8 +103,10 @@ export function epochLine(epoch: Epoch, called: Called = short, reads: readonly 
   )}; ${plural(risk.attempts, ATTEMPT)} under this reference, estimated false-promotion risk ${percent(risk.union)}; ${controlsClause(risk)}; ${end}`;
 }
 
-export function riskLines(events: readonly LogEvent[]): string[] {
-  const epochs = epochsOf(events);
+export function riskLines(
+  events: readonly LogEvent[],
+  epochs: readonly Epoch[] = epochsOf(events),
+): string[] {
   const total = Math.min(
     1,
     epochs.reduce((sum, { falsePromotion }) => sum + falsePromotion.union, 0),
@@ -119,9 +121,12 @@ export function riskLines(events: readonly LogEvent[]): string[] {
   ];
 }
 
-export function promotionCosts(events: readonly LogEvent[]): ReadonlyMap<string, string> {
+export function promotionCosts(
+  events: readonly LogEvent[],
+  epochs: readonly Epoch[] = epochsOf(events),
+): ReadonlyMap<string, string> {
   return new Map(
-    epochsOf(events).flatMap((epoch) =>
+    epochs.flatMap((epoch) =>
       epoch.promoted === null || epoch.to === null
         ? []
         : [
@@ -191,10 +196,11 @@ export function barLines(events: readonly LogEvent[], climb = climbReportData(ev
 const row = (cells: readonly string[]): string => `| ${cells.join(" | ")} |`;
 
 function comparisonRow(step: Compared, called: Called): string {
-  const share = (counts: readonly number[] | undefined) =>
-    counts === undefined
-      ? ""
-      : `${String(counts.reduce((sum, tasks, solves) => sum + tasks * solves, 0))} of ${String(counts.reduce((sum, tasks) => sum + tasks, 0) * (counts.length - 1))}`;
+  const share = (counts: readonly number[] | undefined) => {
+    if (counts === undefined) return "";
+    const { passed, total } = validTotals(counts);
+    return `${String(passed)} of ${String(total)}`;
+  };
   const { tally } = step;
   return row([
     step.id,
@@ -238,6 +244,7 @@ function closingReport(name: string, events: readonly LogEvent[], handed: string
   }
   const authored = unadmitted(events, []);
   const budget = opening?.budget ?? null;
+  const climb = climbReportData(events);
   const current = reference === BARE_HARNESS_DIGEST ? "the Starter Built Harness" : called(reference);
   const selection =
     asked === undefined
@@ -256,7 +263,7 @@ function closingReport(name: string, events: readonly LogEvent[], handed: string
       ? "No comparison began, so no setting is on record."
       : `Its setting: ${setting.solver === null ? "the stored cycle's solver" : `${setting.solver.model} at ${setting.solver.effort}`}, ${String(setting.minutes)} minutes a solve, ${setting.modelTurns === null ? "the solver's turns not limited" : `${plural(setting.modelTurns, "turn")} of the solver's own`}.`,
     "## Promotions",
-    promotionLines(events, comparisons, called).join("\n") || "None.",
+    promotionLines(events, comparisons, called, climb.epochs).join("\n") || "None.",
     "## Every comparison",
     [
       row([
@@ -275,9 +282,9 @@ function closingReport(name: string, events: readonly LogEvent[], handed: string
     ].join("\n"),
     "A reading is of one setting. Tallies under different limits, or against different harnesses, are not one series.",
     "## The campaign against its bars",
-    barLines(events).join("\n"),
+    barLines(events, climb).join("\n"),
     "## The chance of a false promotion",
-    riskLines(events).join("\n"),
+    riskLines(events, climb.epochs).join("\n"),
     "## What was audited, and what was not",
     [
       `- The exam: its checker ${supply.faults === null ? "was never read" : `was read, with ${plural(supply.faults, "fault")} in its last reading`}, and ${frozenChecker(events) === null ? "nobody froze it" : "the operator froze it"}.`,
@@ -313,7 +320,7 @@ function economyLines(events: readonly LogEvent[], steps: readonly CampaignStep[
     (sum, { report }) => sum + (Array.isArray(report?.versions) ? report.versions.length : 0),
     0,
   );
-  const promotions = events.filter(({ kind }) => kind === "harness.promoted").length;
+  const promotions = eventsOf(events, "harness.promoted").length;
   const hours = (Date.parse(events.at(-1)?.at ?? "") - Date.parse(events[0]?.at ?? "")) / 3_600_000;
   const spent = billedAll(events);
   const { onValidity, stepped } = validityOf(steps, events);
@@ -334,37 +341,33 @@ function promotionLines(
   events: readonly LogEvent[],
   comparisons: readonly Compared[],
   called: Called,
+  epochs?: readonly Epoch[],
 ): string[] {
   const imported = new Map(
-    events.flatMap(({ kind, data }) =>
-      kind === "harness.imported" && isString(data.harness) && isString(data.from)
-        ? [[data.harness, data.from]]
-        : [],
+    eventsOf(events, "harness.imported").flatMap(({ event: { data } }) =>
+      isString(data.harness) && isString(data.from) ? [[data.harness, data.from]] : [],
     ),
   );
-  const costs = promotionCosts(events);
-  return events
-    .filter(({ kind }) => kind === "harness.promoted")
-    .flatMap(({ at, data }, nth) => {
-      if (!isString(data.harness)) return [];
-      const cost = costs.get(data.harness);
-      const rung = nth === 0 ? "set-up (epoch 0)" : `rung ${String(nth)} of the climb`;
-      const from = imported.get(data.harness);
-      const origin =
-        from === undefined ? "" : `. Imported from ${from}, built by no session of this campaign`;
-      const stepped = comparisons.filter((each) => each.fresh === data.harness && each.reading === "step");
-      const last = comparisons.findLast(
-        (each): each is Compared & { readonly tally: NonNullable<Compared["tally"]> } =>
-          each.fresh === data.harness && each.old === data.from && each.tally !== null,
-      );
-      const held =
-        last === undefined
-          ? ". No comparison of it tallied a task"
-          : `. In ${last.id} it won ${String(last.tally.wins)}, lost ${String(last.tally.losses)} and tied ${String(last.tally.ties)}${last.points === null ? "" : `, the score giving it ${String(last.points.validity)} points by validity and ${String(last.points.objective)} by the objective`}`;
-      return [
-        `- ${at.slice(0, 10)}: harness ${called(data.harness)}, ${rung}, decided by ${stepped.map((each) => each.id).join(" and ") || "no recorded comparison"}${held}${isString(data.despite) ? `. Promoted manually by operator override: ${data.despite}` : ""}${origin}${cost === undefined ? "" : `. ${cost}`}`,
-      ];
-    });
+  const costs = promotionCosts(events, epochs);
+  return eventsOf(events, "harness.promoted").flatMap(({ event: { at, data } }, nth) => {
+    if (!isString(data.harness)) return [];
+    const cost = costs.get(data.harness);
+    const rung = nth === 0 ? "set-up (epoch 0)" : `rung ${String(nth)} of the climb`;
+    const from = imported.get(data.harness);
+    const origin = from === undefined ? "" : `. Imported from ${from}, built by no session of this campaign`;
+    const stepped = comparisons.filter((each) => each.fresh === data.harness && each.reading === "step");
+    const last = comparisons.findLast(
+      (each): each is Compared & { readonly tally: NonNullable<Compared["tally"]> } =>
+        each.fresh === data.harness && each.old === data.from && each.tally !== null,
+    );
+    const held =
+      last === undefined
+        ? ". No comparison of it tallied a task"
+        : `. In ${last.id} it won ${String(last.tally.wins)}, lost ${String(last.tally.losses)} and tied ${String(last.tally.ties)}${last.points === null ? "" : `, the score giving it ${String(last.points.validity)} points by validity and ${String(last.points.objective)} by the objective`}`;
+    return [
+      `- ${at.slice(0, 10)}: harness ${called(data.harness)}, ${rung}, decided by ${stepped.map((each) => each.id).join(" and ") || "no recorded comparison"}${held}${isString(data.despite) ? `. Promoted manually by operator override: ${data.despite}` : ""}${origin}${cost === undefined ? "" : `. ${cost}`}`,
+    ];
+  });
 }
 
 function rulesOf({ contract }: Pick<Campaign, "contract">): string {
@@ -405,7 +408,7 @@ export async function runClose(input: {
   const kept = await resolveCheckpoint(campaign, "--harness", input.harness ?? PROMOTED);
   for (const one of before) rmSync(join(to, one), { recursive: true, force: true });
   const harness = join(to, "harness");
-  const events = read(campaign.log);
+  const events = readCompact(campaign.log, CALL_KINDS);
   mkdirSync(to, { recursive: true });
   try {
     const shared = containsPath(to, harnessesOf(campaign.repo));

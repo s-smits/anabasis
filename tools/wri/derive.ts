@@ -14,7 +14,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asStrings, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { pooled } from "#src/meta/pool.ts";
@@ -345,12 +345,7 @@ function kept(dir: string): { stamp: string; failed: string[] } | null {
     return null;
   }
   const manifest = asRecord(capturedJsonParse(readFileSync(file, "utf8")));
-  return isString(manifest?.stamp)
-    ? {
-        stamp: manifest.stamp,
-        failed: Array.isArray(manifest.failed) ? manifest.failed.filter(isString) : [],
-      }
-    : null;
+  return isString(manifest?.stamp) ? { stamp: manifest.stamp, failed: asStrings(manifest.failed) } : null;
 }
 
 export async function derive(

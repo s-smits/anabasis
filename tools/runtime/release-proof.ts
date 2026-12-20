@@ -74,7 +74,7 @@ function familyOf(events: readonly LogEvent[], opening: Opening) {
   const seats = seatsOf(opening).filter((seat) => seat !== null);
   if (seats.length < 4) return { reason: "missing seat record(s) in campaign.opened" };
   const opened = eventsOf(events, "campaign.opened").flatMap(({ index }) => {
-    const one = openingOf(events.slice(0, index + 1));
+    const one = openingOf(events, index);
     return one === null ? [] : [seatsOf(one)];
   });
   const ran = [
@@ -105,7 +105,9 @@ function examFault(events: readonly LogEvent[]): string | null {
   const at = events.findLastIndex(({ kind }) => kind === "contract.frozen");
   const { faults, despite, admitted } = events[at]?.data ?? {};
   if (faults !== undefined || despite !== undefined) return "contract was frozen despite faults";
-  const later = eventsOf(events.slice(at), "checker.read").flatMap(({ event: { data } }) => data.faults);
+  const later = eventsOf(events, "checker.read").flatMap(({ index, event: { data } }) =>
+    index >= at ? [data.faults] : [],
+  );
   if (later.length > 0) return "the frozen exam read faulty later";
   const unsound = unaudited(events, checkerDigest(checker), true);
   if (unsound !== null) return unsound;

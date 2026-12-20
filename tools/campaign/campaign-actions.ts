@@ -454,7 +454,8 @@ async function topUpForCompare(
     if (started === null) return;
     await examEnded(c, b);
     const { events } = turnOf(c);
-    const ended = events.slice(ev0.length).findLast(({ kind }) => kind === "exam.finished")?.data.ended;
+    const ended = eventsOf(events, "exam.finished").findLast(({ index }) => index >= ev0.length)?.event.data
+      .ended;
     if (ended === undefined || boundedPause(events, c.began)) return;
     if (!poolOf(events).frontier.some((v) => !frontier.includes(v))) {
       if (ended === "crashed") continue;

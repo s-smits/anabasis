@@ -11,6 +11,8 @@ export function plural(count: number, noun: string): string {
   return `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+export const share = (part: number, whole: number): string => `${String(part)} of ${String(whole)}`;
+
 export function tallyText({
   wins,
   losses,

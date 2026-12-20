@@ -1,4 +1,12 @@
-import { asNumber, asRecord, asString, isString, recordOf } from "../meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  asStrings,
+  isString,
+  memoByArray,
+  recordOf,
+} from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { DELIVERABLES, type FileManifest, manifestOf } from "./answer-files.ts";
@@ -40,7 +48,7 @@ export interface Judged {
 
 const EXAMINER_STARTS = ["exam.started", "draft.started"] as const;
 
-export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
+function computeSolves(events: readonly LogEvent[], upTo: number, comparison?: string): Solve[] {
   const solves = new Map<string, Solve>();
   for (const {
     index,
@@ -67,6 +75,14 @@ export function solvesIn(events: readonly LogEvent[], upTo = events.length, comp
     }
   }
   return [...solves.values()];
+}
+
+const allSolves = memoByArray((events: readonly LogEvent[]) => computeSolves(events, events.length));
+
+export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
+  return upTo >= events.length && comparison === undefined
+    ? allSolves(events)
+    : computeSolves(events, upTo, comparison);
 }
 
 export function examinerSessions(
@@ -220,7 +236,7 @@ export function checkerVerdict(data: JsonObject): VerifyResult | null {
     };
   }
   if (data.kind === "fail") {
-    const blocking = Array.isArray(data.blocking) ? data.blocking.filter(isString) : [];
+    const blocking = asStrings(data.blocking);
     return blocking.length === 0
       ? null
       : { kind: "fail", blocking, ...keyIfDefined("details", recordOf(data.details, asString) ?? undefined) };

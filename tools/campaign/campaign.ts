@@ -207,7 +207,7 @@ export function harnessNamed(flags: {
 
 export function packNamed(flags: { readonly name?: string | undefined }, also = ""): CampaignArgs {
   if (flags.name === undefined) throw new Error(`name --name${also}`);
-  if (draftOf(read(campaignLog(flags.name), TRACE_KINDS)) === null)
+  if (draftOf(readCompact(campaignLog(flags.name), TRACE_KINDS)) === null)
     throw new Error(
       `campaign ${flags.name} holds no exam of its own, which only a campaign that opened from a prompt drafts (tools/campaign/harness-builder.ts --prompt)`,
     );

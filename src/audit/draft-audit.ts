@@ -4,7 +4,7 @@ import type { AnswerFile } from "../kernel/answer-files.ts";
 import { gapBasis, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, isWorkspaceContract } from "../kernel/contract.ts";
 import { extract } from "../kernel/extract.ts";
-import { append, type LogEvent } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
 import {
   blockingOf,
   objectiveOf,
@@ -83,7 +83,7 @@ export function persistedDraftDefects(
 ) {
   const reset = events.findLastIndex(({ kind, data }, i) => {
     const lastAudit =
-      kind === "exam.drafted" ? events.slice(0, i).findLast((e) => e.kind === "referee.draft") : undefined;
+      kind === "exam.drafted" ? eventsOf(events, "referee.draft", i - 1).at(-1)?.event : undefined;
     const cleanDraft =
       kind === "exam.drafted" && !(lastAudit?.data.verdict === "skipped" && isString(lastAudit.data.error));
     return kind === "contract.frozen" || (kind === "referee.draft" && data.verdict === "sound") || cleanDraft;
@@ -96,7 +96,10 @@ export function persistedDraftDefects(
   const earlier = new Set<string>();
   const ids = new Map(tasks.map((task) => [taskContentDigest(task), task.taskId]));
   let standing: string | null = null;
-  for (const { kind, data } of events.slice(reset + 1)) {
+  for (let i = reset + 1; i < events.length; i += 1) {
+    const ev = events[i];
+    if (ev === undefined) continue;
+    const { kind, data } = ev;
     if (kind === "exam.drafted") standing = asString(data.session);
     if (kind !== "referee.draft" || (data.verdict === "skipped" && isString(data.error))) continue;
     if (data.session !== standing && (session === undefined || data.session === session)) sessionAudits += 1;

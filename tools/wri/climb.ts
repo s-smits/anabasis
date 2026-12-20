@@ -258,11 +258,14 @@ export function climbText(campaigns: readonly Campaign[]): string {
 export function inheritedPracticeReleases(events: readonly LogEvent[]): string[] {
   const proposedAt = new Map<string, number>();
   const inherited: string[] = [];
-  for (const [i, { kind, data }] of events.entries()) {
+  for (const {
+    index: i,
+    event: { kind, data },
+  } of eventsOf(events, ["task.proposed", "task.state"])) {
     if (kind === "task.proposed" && isString(data.version) && !proposedAt.has(data.version)) {
       proposedAt.set(data.version, i);
     } else if (kind === "task.state" && data.state === "released") {
-      const activeAt = activePromotionAt(events.slice(0, i));
+      const activeAt = activePromotionAt(events, i - 1);
       if (activeAt === null) continue;
       for (const v of releasedVersions(data)) {
         const p = proposedAt.get(v);
@@ -277,12 +280,12 @@ export function transferRows(events: readonly LogEvent[]): string[] {
   const [reads, families, log] = [starterReads(events), familiesOf(events), indexOf(events)];
   const reportAt = new Map(lastReports(events).map(({ session, index }) => [session, index]));
   const splits = reads.map((read) => {
-    const rep = reportAt.get(read.session) ?? -1;
-    const beforeRep = rep === -1 ? events : events.slice(0, rep);
-    const promo = beforeRep.findLastIndex(
-      ({ kind, data }) => kind === "harness.promoted" && data.harness === read.reference,
-    );
-    const practised = releasedFamiliesOf(events.slice(0, promo === -1 ? beforeRep.length : promo));
+    const rep = reportAt.get(read.session) ?? events.length;
+    const promo =
+      eventsOf(events, "harness.promoted", rep - 1).findLast(
+        ({ event: { data } }) => data.harness === read.reference,
+      )?.index ?? -1;
+    const practised = releasedFamiliesOf(events, families, (promo === -1 ? rep : promo) - 1);
     const byCohort = new Map<TaskCohort, typeof EMPTY_CELL>();
     for (const cohort of TASK_COHORTS) {
       const rows = read.rows.filter((r) => r.cohort === cohort);
@@ -512,7 +515,7 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
   ];
   const cumExam = [...cumCand, ...spans.filter((s) => s.part === "examiner")];
   const cumBuild = [...cumExam, ...spans.filter((s) => s.part === "builder")];
-  const roles = (upTo: number) => new Map(spendOf(events.slice(0, upTo)));
+  const roles = (upTo: number) => new Map(spendOf(events, upTo - 1));
   const rows = epochs.map((epoch) => {
     const to = epoch.to ?? events.length;
     const [before, after] = [roles(epoch.from), roles(to)];

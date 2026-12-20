@@ -1,5 +1,13 @@
 import { sha256 } from "../meta/digest.ts";
-import { asNumber, asRecord, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import {
+  asNumber,
+  asNumbers,
+  asRecord,
+  asStrings,
+  isNumber,
+  isString,
+  type JsonObject,
+} from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { mean } from "../meta/tally.ts";
@@ -103,7 +111,7 @@ type PairSwapStatus = "skipped" | "disagreed" | "consistent";
 
 export function pairSwapStatus(data: JsonObject, item?: string): PairSwapStatus {
   if (data.swap === "skipped") return "skipped";
-  const disagreed = Array.isArray(data.disagreed) ? data.disagreed.filter(isString) : [];
+  const disagreed = asStrings(data.disagreed);
   const hit = item === undefined ? disagreed.length > 0 : disagreed.includes(item);
   return hit ? "disagreed" : "consistent";
 }
@@ -223,7 +231,7 @@ export const isSignificantTwoSided = (
 export function scoresIn(test: unknown): number[] {
   const { unbilled, differences } = asRecord(test) ?? {};
   const found = Array.isArray(unbilled) ? unbilled : differences;
-  return Array.isArray(found) ? found.filter(isNumber) : [];
+  return asNumbers(found);
 }
 
 const testSizes = (differences: readonly number[], method: StepTest) =>

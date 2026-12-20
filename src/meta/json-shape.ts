@@ -35,6 +35,22 @@ export const isRecord = (value: unknown): value is JsonObject => isObject(value)
 export const asRecord = (value: unknown): JsonObject | null => (isRecord(value) ? value : null);
 export const asString = (value: unknown): string | null => (isString(value) ? value : null);
 export const asNumber = (value: unknown): number | null => (isNumber(value) ? value : null);
+export const asStrings = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isString) : []);
+export const asNumbers = (value: unknown): number[] => (Array.isArray(value) ? value.filter(isNumber) : []);
+
+export function memoByArray<E, T>(compute: (items: readonly E[]) => T): (items: readonly E[]) => T {
+  const cache = new WeakMap<
+    readonly E[],
+    { readonly length: number; readonly last: E | undefined; readonly value: T }
+  >();
+  return (items) => {
+    const [last, hit] = [items.at(-1), cache.get(items)];
+    if (hit?.length === items.length && hit.last === last) return hit.value;
+    const value = compute(items);
+    cache.set(items, { length: items.length, last, value });
+    return value;
+  };
+}
 export function isFunction(value: unknown): value is Callable {
   return typeof value === "function";
 }

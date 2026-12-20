@@ -22,7 +22,14 @@ import { billedBetween } from "#src/kernel/meter.ts";
 import { minSignificantTallies } from "#src/kernel/size.ts";
 import type { Call, TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import {
+  asNumbers,
+  asRecord,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+} from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import {
@@ -123,7 +130,7 @@ export function testedOf(report: JsonObject): { differences: number[]; of: (stri
   const pooled = asRecord(report.scored)?.falseRate !== undefined;
   const tested: { differences: number[]; of: (string | undefined)[] } = { differences: [], of: [] };
   for (const set of (pooled ? [report.frontier, report.retained] : [report.frontier]).map(asRecord)) {
-    const diffs = Array.isArray(set?.differences) ? set.differences.filter(isNumber) : [];
+    const diffs = asNumbers(set?.differences);
     const named =
       Array.isArray(set?.of) && set.of.every(isString) && set.of.length === diffs.length ? set.of : [];
     tested.differences.push(...diffs);

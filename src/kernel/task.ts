@@ -12,7 +12,7 @@ import {
   textOf,
 } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { errorMessage } from "../meta/process.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { DELIVERABLES, fileRowBytes, isReservedWorkspacePath, TASK_FILES } from "./answer-files.ts";
 import type { Contract } from "./contract.ts";

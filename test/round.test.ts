@@ -64,7 +64,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import type { AuditFinding, Ruling } from "../src/audit/auditor.ts";
 import { text, tool } from "../src/tools/answer.ts";
-import { openHarness } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { copies, objectWith } from "./helpers/matchers.ts";
 
 const COMPARISON_REPORTED = "comparison.reported";

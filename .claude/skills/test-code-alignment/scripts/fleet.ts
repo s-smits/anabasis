@@ -6,8 +6,7 @@ import { asRecord, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
-import { sshOptions } from "#src/meta/ssh.ts";
-import { killProcessGroup, runCaptured } from "#src/meta/subprocess.ts";
+import { killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
 import { byFrequency, countBy } from "#src/meta/tally.ts";
 import {
   type Bench,

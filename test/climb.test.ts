@@ -30,8 +30,8 @@ import {
 import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keysIf } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { join, resolve } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import type { Seats } from "../tools/campaign/campaign-terms.ts";
 import { barLines, epochLine, promotionCosts, riskLines, validityOf } from "../tools/campaign/close.ts";

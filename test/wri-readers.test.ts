@@ -19,8 +19,8 @@ import {
 } from "../src/meta/filesystem.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
+import { join, resolve } from "../src/meta/path.ts";
 import { reportLines } from "../tools/campaign/round.ts";
 import { stageExam } from "../tools/campaign/exam.ts";
 import { HOST_TOOLS_FILE } from "../src/kernel/verify.ts";

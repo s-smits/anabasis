@@ -17,10 +17,9 @@ import { mkdirSync, replaceFile, writeFileSync } from "../meta/filesystem.ts";
 import { join } from "../meta/path.ts";
 import CLI from "./ana-tool.py" with { type: "text" };
 import { shellQuote, toolCliDir } from "../sandbox/isolation.ts";
-import { asError } from "../meta/runtime-values.ts";
+import { asError } from "../meta/process.ts";
 import { type CommandSandbox, heldSeconds } from "./command.ts";
 
-export { CODING_TOOLS };
 export type ProgramTool = Pick<AgentTool, "name" | "description" | "parameters">;
 type CodingTool = (typeof CODING_TOOLS)[number];
 

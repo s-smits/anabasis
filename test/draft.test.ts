@@ -38,8 +38,8 @@ import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts"
 import { asRecord, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import {
   contractOf,

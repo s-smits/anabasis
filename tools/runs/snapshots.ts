@@ -12,15 +12,13 @@ import {
   replaceFile,
   rmSync,
 } from "#src/meta/filesystem.ts";
-import { hold, release } from "#src/meta/holder.ts";
+import { hold, release, runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asNumber, asRecord, isBoolean, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, isAbsolute, isSafePathSegment, join } from "#src/meta/path.ts";
 import { pooled } from "#src/meta/pool.ts";
-import { capturedSpawn, runtimeProcess, warn } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
-import { runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
+import { capturedSpawn, errorMessage, runtimeProcess, warn } from "#src/meta/process.ts";
 import { scanText } from "../secrets/scan.ts";
 import { SYNCED_PROGRAMS_ONLY_MARKER } from "./bench-contract.ts";
 import {

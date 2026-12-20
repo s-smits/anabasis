@@ -24,7 +24,7 @@ import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.t
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { errorMessage } from "../meta/process.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT, solveDirs } from "../sandbox/policy.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { codingTools, directCodingTools } from "../tools/coding.ts";

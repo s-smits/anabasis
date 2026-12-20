@@ -20,8 +20,7 @@ import {
 } from "../meta/filesystem.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { join, resolve } from "../meta/path.ts";
-import { runtimeProcess } from "../meta/process.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { claimRoot, endHolders } from "../sandbox/sandbox-root.ts";
 import {
   commandIsolationPolicy,

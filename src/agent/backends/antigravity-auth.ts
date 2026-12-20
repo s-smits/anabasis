@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../../m
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asArray, asRecord, type JsonObject, numberOf, textOf } from "../../meta/json-shape.ts";
 import { homedir, tmpdir } from "../../meta/os.ts";
-import { dirname, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
+import { dirname, join } from "../../meta/path.ts";
 import { decodeOutput, runSync } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 

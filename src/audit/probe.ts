@@ -39,7 +39,8 @@ import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT, solveDirs } from "../sandbox/policy.ts";
 import { text, tool } from "../tools/answer.ts";
-import { CODING_TOOLS, codingTools, directCodingTools } from "../tools/coding.ts";
+import { CODING_TOOLS } from "../meta/bundle-layout.ts";
+import { codingTools, directCodingTools } from "../tools/coding.ts";
 import {
   type ExaminerSandboxPolicy,
   inExamSandbox,

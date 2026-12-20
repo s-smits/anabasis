@@ -16,8 +16,8 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "../src/meta/json-runtime.ts";
 import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { tavilySearchTools, webSearchTool } from "../src/tools/web-search.ts";
 
 const REPO = join(import.meta.dir, "..");

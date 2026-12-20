@@ -16,9 +16,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { asRecord, isString } from "../src/meta/json-shape.ts";
 import { hashJsonValue } from "../src/meta/stable-json.ts";
-import { openHarness, sourceTreeContent } from "../src/harness/open.ts";
+import {
+  harnessCapabilities,
+  installedPrograms,
+  openHarness,
+  sourceTreeContent,
+} from "../src/harness/programs.ts";
 import { foreignTreeFiles, placeOf } from "../src/harness/place.ts";
-import { harnessCapabilities, installedPrograms } from "../src/harness/programs.ts";
 import { materializeToolchain, setupFault, solverToolsIdentity } from "../src/harness/setup.ts";
 import { writeBare } from "../src/harness/starter.ts";
 import { pinComparisonBuilds } from "../src/kernel/compare.ts";

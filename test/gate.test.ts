@@ -12,8 +12,8 @@ import {
 } from "../src/meta/filesystem.ts";
 import { asRecord, type JsonObject } from "../src/meta/json-shape.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { runCaptured } from "../src/meta/subprocess.ts";
 import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
 import { checkReleaseProofs } from "../tools/runtime/release-proof.ts";

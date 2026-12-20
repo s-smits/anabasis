@@ -25,7 +25,7 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { basename, dirname, extname, join, relative } from "#src/meta/path.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { hostScratch } from "#src/sandbox/policy.ts";

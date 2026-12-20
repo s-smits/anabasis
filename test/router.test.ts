@@ -15,8 +15,8 @@ import {
 import { gitMaybe } from "../src/meta/git.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
+import { dirname, join } from "../src/meta/path.ts";
 
 import { afterAll, describe, expect, it } from "bun:test";
 

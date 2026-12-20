@@ -27,7 +27,7 @@ import { DIGEST, namesOf } from "#src/campaign/move.ts";
 import { LIMITS, type Opening, openingOf, type Recorded, recordedSetting } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/open.ts";
+import { openHarness } from "#src/harness/programs.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { departure } from "#src/kernel/acceptance.ts";
 import type { solverLast } from "#src/kernel/solves.ts";
@@ -59,13 +59,13 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { worktrees } from "#src/meta/git.ts";
-import { hold, release } from "#src/meta/holder.ts";
+import { hold, release } from "#src/meta/subprocess.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { homedir } from "#src/meta/os.ts";
-import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
+import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
 import { hashJsonValue, sameJsonValue } from "#src/meta/stable-json.ts";
 import { campaignLog, CODE_TREES, codeOf, FOLLOWED, REPO, SEED_FILE, treeFault } from "../runs/registry.ts";
 import { stageExam, sweepResources, taskCheckers } from "./exam.ts";

@@ -4,7 +4,7 @@ import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { parentToolTree, stagedState } from "#src/builder/store.ts";
-import { openHarness } from "#src/harness/open.ts";
+import { openHarness } from "#src/harness/programs.ts";
 import { harnessNamed } from "./campaign.ts";
 
 const OPTIONS = { name: { type: "string" }, harness: { type: "string" }, note: { type: "string" } } as const;

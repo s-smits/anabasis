@@ -20,8 +20,7 @@ import {
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
-import { warn } from "../meta/process.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { errorMessage, warn } from "../meta/process.ts";
 import { EXAMINER_HOMES, examinerDirs, snapshotHome } from "../sandbox/policy.ts";
 import {
   type CommandSandbox,

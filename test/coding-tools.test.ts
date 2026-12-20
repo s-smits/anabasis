@@ -16,7 +16,8 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { CODING_TOOLS, codingTools, prepareImage } from "../src/tools/coding.ts";
+import { CODING_TOOLS } from "../src/meta/bundle-layout.ts";
+import { codingTools, prepareImage } from "../src/tools/coding.ts";
 import { type CommandSandbox, sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";

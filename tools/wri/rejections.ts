@@ -34,7 +34,7 @@ import {
   textOf,
 } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { countBy, median, pushTo } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";

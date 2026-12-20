@@ -20,7 +20,7 @@ import { existsSync, realpathSync } from "../../src/meta/filesystem.ts";
 import { asArray, asStrings, isBoolean, isString } from "../../src/meta/json-shape.ts";
 import { keysIf } from "../../src/meta/optional-key.ts";
 import { basename, dirname, join } from "../../src/meta/path.ts";
-import { errorMessage } from "../../src/meta/runtime-values.ts";
+import { errorMessage } from "../../src/meta/process.ts";
 import { hashJsonValue } from "../../src/meta/stable-json.ts";
 import { plural } from "../../src/meta/text.ts";
 import { parseReceiptTimestamp, receipts } from "../runs/receipt.ts";

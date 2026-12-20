@@ -14,6 +14,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
+import { capturedExecPath } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import type { Campaign } from "../tools/campaign/round.ts";
 import { scriptedSeats, sidesOf } from "../tools/runs/rehearse.ts";
@@ -21,7 +22,6 @@ import { sweep } from "./helpers/examiner-seat.ts";
 import { seed, seedCampaign, snapshotCampaign } from "../tools/runs/manage.ts";
 import { draftCommand } from "../tools/eval/draft.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
-import { capturedExecPath } from "../src/meta/process.ts";
 
 const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-rehearse-")));

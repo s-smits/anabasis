@@ -13,9 +13,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { capturedSpawn, processAnswers, runtimeProcess } from "../src/meta/process.ts";
+import { capturedSpawn, errorCode, processAnswers, runtimeProcess } from "../src/meta/process.ts";
 import { join, sep } from "../src/meta/path.ts";
-import { errorCode } from "../src/meta/runtime-values.ts";
 import { hashJsonValue, sameJsonValue, stableJson } from "../src/meta/stable-json.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/optional-key.ts";
 import { hasText, textOr } from "../src/meta/text.ts";

@@ -53,10 +53,11 @@ import { asRecord, asString, isNumber, isString, type JsonValue, numberOf } from
 import { short } from "../campaign/move.ts";
 import { pooled } from "../meta/pool.ts";
 import { mean } from "../meta/tally.ts";
-import { asError, errorMessage } from "../meta/runtime-values.ts";
+import { asError, errorMessage } from "../meta/process.ts";
 import { plural } from "../meta/text.ts";
 import { ending as endSession, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
-import { CODING_TOOLS, codingTools, prepareImage } from "../tools/coding.ts";
+import { CODING_TOOLS } from "../meta/bundle-layout.ts";
+import { codingTools, prepareImage } from "../tools/coding.ts";
 import type { CommandSandbox, NetworkReach } from "../tools/command.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { affords, BudgetExhausted, budgetLeft, inFlight as solvesInFlight } from "../campaign/opening.ts";

@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { unknownToolSpecKeys } from "../src/harness/files.ts";
-import { openHarness } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 const scratchRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-harness-open-")));

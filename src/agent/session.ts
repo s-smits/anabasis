@@ -41,7 +41,7 @@ import { boundText } from "../meta/bounded-text.ts";
 import { Cancellation, waitableProviderReason } from "../kernel/solve.ts";
 import { asNumber, asRecord, isString, type JsonObject, textOf } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { errorMessage } from "../meta/process.ts";
 import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
 import { hostScratch } from "../sandbox/policy.ts";
 import { releaseRoot } from "../sandbox/sandbox-root.ts";

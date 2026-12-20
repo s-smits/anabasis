@@ -29,8 +29,8 @@ import {
 } from "../src/meta/filesystem.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { NUDGE } from "../src/solver/prompt.ts";
 import {
   type DeadlineClock,
@@ -43,7 +43,7 @@ import {
 } from "../src/solver/run.ts";
 import { tool as seatTool, text as toolText } from "../src/tools/answer.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
-import { openHarness } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { materializeToolchain } from "../src/harness/setup.ts";
 import { writeStarter } from "../src/harness/starter.ts";
 

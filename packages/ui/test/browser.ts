@@ -1,6 +1,12 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { chromium, errors, expect as web } from "@playwright/test";
-import type { Browser, BrowserContext, Page } from "@playwright/test";
+import {
+  type Browser,
+  type BrowserContext,
+  chromium,
+  errors,
+  type Page,
+  expect as web,
+} from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "../../../src/meta/filesystem.ts";
 import { tmpdir } from "../../../src/meta/os.ts";
 import { join } from "../../../src/meta/path.ts";

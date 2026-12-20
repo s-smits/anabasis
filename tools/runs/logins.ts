@@ -13,13 +13,13 @@ import {
   asString,
   isNumber,
   isString,
+  type JsonObject,
+  type JsonValue,
   numberOf,
   textOf,
 } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { errorMessage, parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
 import { type Bench, benchesOf, type Host, shellOn, shellPath } from "./host-config.ts";

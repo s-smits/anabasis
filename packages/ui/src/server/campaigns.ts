@@ -26,26 +26,26 @@ import {
 import { passed, type Ran } from "../../../../src/kernel/solves.ts";
 import { asNumber, asString, isNumber, isString, textOf } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
-import { errorMessage } from "../../../../src/meta/runtime-values.ts";
+import { errorMessage } from "../../../../src/meta/process.ts";
 import { median } from "../../../../src/meta/tally.ts";
 import { decidedOn } from "../../../../tools/runs/view.ts";
-import type {
-  CampaignList,
-  CampaignReading,
-  CampaignRow,
-  Carried,
-  ComparisonBar,
-  HarnessCard,
-  Issue,
-  LeftOut,
-  Move,
-  Outcome,
-  Query,
-  Share,
-  ShownEnding,
-  Tier,
+import {
+  type CampaignList,
+  type CampaignReading,
+  type CampaignRow,
+  type Carried,
+  type ComparisonBar,
+  type HarnessCard,
+  type Issue,
+  type LeftOut,
+  type Move,
+  NO_PROJECT,
+  type Outcome,
+  type Query,
+  type Share,
+  type ShownEnding,
+  type Tier,
 } from "../models.ts";
-import { NO_PROJECT } from "../models.ts";
 import {
   campaignAt,
   campaignIn,

@@ -16,10 +16,9 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
+import { capturedExecPath, errorMessage } from "#src/meta/process.ts";
 import { dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { pooled } from "#src/meta/pool.ts";
-import { capturedExecPath } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { byFrequency } from "#src/meta/tally.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";

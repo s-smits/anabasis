@@ -2,9 +2,13 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { DIGEST, namesOf, short } from "#src/campaign/move.ts";
 import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
-import { openHarness } from "#src/harness/open.ts";
+import {
+  formatHarnessInventory,
+  harnessInventory,
+  type HarnessInventory,
+  openHarness,
+} from "#src/harness/programs.ts";
 import { pathsUnder, treeContent } from "#src/meta/digest.ts";
-import { formatHarnessInventory, harnessInventory, type HarnessInventory } from "#src/harness/programs.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOLS_SPEC_FILE } from "#src/meta/bundle-layout.ts";
@@ -19,8 +23,8 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
 import { resolveCheckpoint } from "#tools/campaign/campaign.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { diffOf as lineDiff, madeOf, writtenIn } from "#tools/wri/trajectory.ts";

@@ -1,7 +1,22 @@
+import { sha256 } from "./digest.ts";
+import {
+  closeSync,
+  existsSync,
+  lockExclusiveSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from "./filesystem.ts";
 import { keyIfDefined } from "./optional-key.ts";
-import { basename } from "./path.ts";
-import { capturedSpawn, runtimeProcess } from "./process.ts";
-import { errorCode, errorMessage, type RuntimeSignal } from "./runtime-values.ts";
+import { basename, dirname, join } from "./path.ts";
+import { hostname, tmpdir } from "./os.ts";
+import { capturedSpawn, errorCode, errorMessage, runtimeProcess } from "./process.ts";
+
+type RuntimeSignal = NonNullable<Bun.Subprocess["signalCode"]>;
 
 const processKill = runtimeProcess.kill.bind(runtimeProcess);
 
@@ -295,4 +310,156 @@ export async function runTextOrThrow(
   if (result.exitCode !== 0)
     throw new Error(`${basename(cmd[0] ?? "")} ${endingOf(result)}: ${result.stderr.trim()}`);
   return result.stdout;
+}
+
+const resolvedTools = new Map<string, string>();
+let developerBinDirs: string[] | undefined;
+
+export function activeDeveloperBinDirs(): string[] {
+  if (developerBinDirs !== undefined) return developerBinDirs;
+  developerBinDirs = [];
+  if (runtimeProcess.platform !== "darwin") return developerBinDirs;
+  try {
+    const found = Bun.spawnSync({ cmd: ["xcode-select", "-p"], stdout: "pipe", stderr: "pipe" });
+    const directory = found.success ? found.stdout.toString().trim() : "";
+    if (directory !== "") {
+      developerBinDirs = [
+        join(directory, "usr", "bin"),
+        join(directory, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin"),
+      ];
+    }
+  } catch {
+    // No xcode-select on this host: the bare name is the answer and PATH resolves it.
+  }
+  return developerBinDirs;
+}
+
+export function hostTool(name: string): string {
+  const remembered = resolvedTools.get(name);
+  if (remembered !== undefined) return remembered;
+  const fromPath = (Bun.env.PATH ?? "")
+    .split(":")
+    .filter(Boolean)
+    .map((dir) => join(dir, name))
+    .find(existsSync);
+  const direct =
+    fromPath === join("/usr/bin", name)
+      ? activeDeveloperBinDirs()
+          .map((dir) => join(dir, name))
+          .find(existsSync)
+      : undefined;
+  const answer = direct ?? fromPath ?? name;
+  resolvedTools.set(name, answer);
+  return answer;
+}
+
+export function sshOptions(destination: string): string[] {
+  const uid = runtimeProcess.getuid?.();
+  const directory = join(tmpdir(), `ana-ssh-${String(uid ?? runtimeProcess.pid)}`);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const info = lstatSync(directory);
+  if (!info.isDirectory() || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) {
+    throw new Error("the SSH control directory must be private and owned by this user");
+  }
+  const socket = join(directory, sha256(destination).slice(0, 16));
+  const control =
+    new TextEncoder().encode(socket).length + 17 < 104
+      ? ["-o", "ControlMaster=auto", "-o", "ControlPersist=300", "-o", `ControlPath=${socket}`]
+      : ["-o", "ControlPath=none"];
+  return [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=20",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    ...control,
+  ];
+}
+
+let ownHolder = "";
+const MAX_PID = runtimeProcess.platform === "darwin" ? 99_998 : 4_194_304;
+
+function recordOf(pid: number): string | null {
+  const { exitCode, stdout, stderr } = runSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)], {
+    env: { ...runtimeProcess.env, TZ: "UTC", LC_ALL: "C" },
+  });
+  if (exitCode !== 0 && (exitCode !== 1 || stderr.length > 0)) return null;
+  const start = decodeOutput(stdout).trim();
+  return start === "" ? "" : `${String(pid)} ${hostname()} ${start}`;
+}
+
+function ownRecord(): string {
+  if (ownHolder === "") ownHolder = recordOf(runtimeProcess.pid) ?? "";
+  return ownHolder;
+}
+
+const matchesRecord = (record: string, live: string): boolean =>
+  live !== "" && (record === live || record.startsWith(`${live} `));
+
+export function recordIn(file: string): string {
+  try {
+    return readlinkSync(file);
+  } catch {
+    return "";
+  }
+}
+
+export function holderOf(file: string): { readonly pid: number; readonly note: string } | null {
+  const record = recordIn(file);
+  const pid = Number.parseInt(record, 10);
+  if (!(pid > 0 && pid <= MAX_PID) || !record.startsWith(`${String(pid)} ${hostname()} `)) return null;
+  const live = recordOf(pid);
+  if (live === null) return { pid, note: "" };
+  return matchesRecord(record, live) ? { pid, note: record.slice(live.length + 1) } : null;
+}
+
+export const held = (file: string): boolean => holderOf(file) !== null;
+export const hold = (file: string, note = ""): boolean => take(file, note) !== null;
+
+function locked<T>(file: string, act: () => T): T {
+  const guard = openSync(dirname(file), "r");
+  try {
+    lockExclusiveSync(guard);
+    return act();
+  } finally {
+    closeSync(guard);
+  }
+}
+
+function writeLink(file: string, target: string): void {
+  const written = `${file}.next`;
+  rmSync(written, { force: true });
+  symlinkSync(target, written);
+  renameSync(written, file);
+}
+
+export function take(
+  file: string,
+  note = "",
+  allow: (replaced: string) => boolean = () => true,
+): string | null {
+  const mine = ownRecord();
+  if (mine === "") throw new Error("cannot identify current process for lock");
+  return locked(file, () => {
+    if (held(file)) return null;
+    const replaced = recordIn(file);
+    if (!allow(replaced)) return null;
+    writeLink(file, note === "" ? mine : `${mine} ${note}`);
+    return replaced;
+  });
+}
+
+export function release(file: string, restore = ""): void {
+  try {
+    locked(file, () => {
+      if (!matchesRecord(recordIn(file), ownRecord())) return;
+      if (restore === "") rmSync(file);
+      else writeLink(file, restore);
+    });
+  } catch {
+    // A record left behind reads as free once this process ends.
+  }
 }

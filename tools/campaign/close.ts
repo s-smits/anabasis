@@ -49,7 +49,7 @@ import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural, tallyText } from "#src/meta/text.ts";
 import { BARE_HARNESS_DIGEST } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/open.ts";
+import { openHarness } from "#src/harness/programs.ts";
 import {
   campaignLog,
   openCampaign,

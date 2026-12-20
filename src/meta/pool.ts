@@ -1,4 +1,4 @@
-import { asError } from "./runtime-values.ts";
+import { asError } from "./process.ts";
 
 export async function pooled<Item, Result>(
   items: readonly Item[],

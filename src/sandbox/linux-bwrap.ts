@@ -9,10 +9,9 @@ import {
   statSync,
 } from "../meta/filesystem.ts";
 import { homedir } from "../meta/os.ts";
+import { asError, capturedExecPath, type RuntimePlatform, runtimeProcess } from "../meta/process.ts";
 import { dirname, isAbsolute, join } from "../meta/path.ts";
-import { asError, type RuntimePlatform } from "../meta/runtime-values.ts";
 import { sha256OfFile } from "../meta/digest.ts";
-import { capturedExecPath, runtimeProcess } from "../meta/process.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import {
   BUILT_COMMAND_SCRATCH_ROOT,

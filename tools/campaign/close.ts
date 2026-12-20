@@ -1,4 +1,4 @@
-import { aloneOf, climbReportData, epochsOf, starterIn } from "#src/campaign/climb.ts";
+import { aloneOf, climbReportData, epochsOf, validityOf } from "#src/campaign/climb.ts";
 import type { ControlReading, Epoch, FalsePromotion, StarterRead } from "#src/campaign/climb.ts";
 import { UNSETTLED } from "#src/campaign/comparison.ts";
 import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
@@ -299,29 +299,7 @@ function closingReport(name: string, events: readonly LogEvent[], handed: string
   ].join("\n\n");
 }
 
-export function validityOf(
-  steps: readonly {
-    readonly step?: string;
-    readonly fresh?: string;
-    readonly reading?: string | null;
-    readonly valid?: { readonly old: readonly number[] } | null;
-    readonly points?: { readonly validity: number } | null;
-  }[],
-  events: readonly LogEvent[],
-) {
-  const shares = steps.flatMap(({ valid }) => (valid === null || valid === undefined ? [] : [valid.old]));
-  const scored = shares.reduce((sum, old) => sum + old.reduce((a, b) => a + b, 0), 0);
-  const starter = starterIn(events);
-  const stepped = steps.flatMap(({ fresh, reading, points }) =>
-    reading === "step" && fresh !== starter && points !== null && points !== undefined ? [points] : [],
-  );
-  return {
-    scored,
-    room: scored - shares.reduce((sum, old) => sum + (old.at(-1) ?? 0), 0),
-    onValidity: stepped.filter(({ validity }) => validity > 0).length,
-    stepped: stepped.length,
-  };
-}
+export { validityOf };
 
 function economyLines(events: readonly LogEvent[], steps: readonly CampaignStep[]): string[] {
   const per = (dollars: number, count: number, what: string) =>

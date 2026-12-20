@@ -38,6 +38,21 @@ const VIEW_OPTIONS = {
 } as const;
 type ViewFlags = { readonly [Flag in keyof typeof VIEW_OPTIONS]?: string | undefined };
 const SKIP_CLOSED: ReadonlySet<EventKind> = new Set(["solve.call", "referee.call"]);
+const ADMISSIBLE_KINDS: readonly EventKind[] = [
+  "campaign.opened",
+  "campaign.setting",
+  "campaign.move",
+  "campaign.word",
+  "campaign.waited",
+  "campaign.ended",
+  "checker.read",
+  "checker.admitted",
+  "contract.frozen",
+  "task.proposed",
+  "task.feasible",
+  "task.gate",
+  "task.state",
+];
 const row = (id: string, body: string) => `  ${id.padEnd(11)} ${body}`;
 
 function stateOf(step: Exclude<CampaignStep, { readonly step: "comparison" }>, now: number): string {
@@ -196,25 +211,17 @@ export async function view(args: readonly string[]): Promise<void> {
 function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number {
   let [checkerRead, gates, level] = [false, 0, DEFAULT_LEVEL];
   let target: number = SIZE.tasks;
-  for (let at = 0; at < end; at += 1) {
-    const event = events[at];
-    if (event === undefined) continue;
+  for (const { index: at, event } of eventsOf(events, ADMISSIBLE_KINDS, end - 1)) {
     const { kind, data } = event;
     if (kind === "checker.read") checkerRead = true;
     else if (kind === "task.gate" && data.outcome !== "refused") gates += 1;
-    else if (kind === "campaign.opened") {
-      level = safeLevel(openingOf([event])?.terms.level ?? String(DEFAULT_LEVEL));
-    } else if (kind === "campaign.setting" && isNumber(data.target) && data.target > 0) {
-      target = data.target;
-    }
+    else if (kind === "campaign.opened") level = safeLevel(openingOf([event])?.terms.level ?? "");
+    else if (kind === "campaign.setting" && isNumber(data.target) && data.target > 0) target = data.target;
     const floor = poweredFloor(level, target);
-    if (checkerRead && gates >= floor && /^(?:task|campaign|checker|contract)\./u.test(kind)) {
-      const prefix = events.slice(0, at + 1);
-      const supply = supplyOf(prefix);
-      if (supply.held >= floor && refusals(supply, compareRequestOf(planOn(prefix))).length === 0) {
-        return at;
-      }
-    }
+    if (!checkerRead || gates < floor) continue;
+    const prefix = events.slice(0, at + 1);
+    const supply = supplyOf(prefix);
+    if (supply.held >= floor && refusals(supply, compareRequestOf(planOn(prefix))).length === 0) return at;
   }
   return -1;
 }
@@ -224,45 +231,38 @@ export function firstComparisonDelay(events: readonly LogEvent[]) {
   const limit = first === -1 ? events.length : first;
   let index = firstAdmissibleIndex(events, limit);
   if (index === -1) return null;
-  const openExamIndex = events.slice(0, index + 1).findLastIndex(({ kind }) => kind === "exam.started");
-  const examId = openExamIndex === -1 ? undefined : events[openExamIndex]?.data.session;
-  if (isString(examId)) {
-    const finishedBefore = events
-      .slice(0, index + 1)
-      .some(({ kind, data }) => kind === "exam.finished" && data.session === examId);
-    if (!finishedBefore) {
-      const doneAt = events.findIndex(
-        ({ kind, data }, at) =>
-          at > index && at < limit && kind === "exam.finished" && data.session === examId,
-      );
-      if (doneAt !== -1) {
-        index = doneAt;
-      } else if (first === -1) {
-        const reopened = events
-          .slice(openExamIndex + 1, limit)
-          .some(({ kind }) => kind === "campaign.opened");
-        if (!reopened) return null;
+  const openExam = eventsOf(events, "exam.started", index).at(-1);
+  const examId = openExam?.event.data.session;
+  if (isString(examId) && openExam !== undefined) {
+    const finished = eventsOf(events, "exam.finished", limit - 1).filter(
+      ({ event: { data } }) => data.session === examId,
+    );
+    if (!finished.some(({ index: at }) => at <= index)) {
+      const doneAt = finished.find(({ index: at }) => at > index)?.index;
+      if (doneAt !== undefined) index = doneAt;
+      else if (
+        first === -1 &&
+        !eventsOf(events, "campaign.opened", limit - 1).some(({ index: at }) => at > openExam.index)
+      ) {
+        return null;
       }
     }
   }
-  const from = events[index]?.at ?? "";
-  const to = events[first === -1 ? events.length - 1 : first]?.at ?? from;
-  const [start, end] = [Date.parse(from), Date.parse(to)];
+  const [start, end] = [
+    Date.parse(events[index]?.at ?? ""),
+    Date.parse(events[first === -1 ? events.length - 1 : first]?.at ?? events[index]?.at ?? ""),
+  ];
   let waitedMs = 0;
   for (const { index: at, event } of eventsOf(events, "build.call")) {
     if (event.data.tool !== "wait" && event.data.tool !== "compare") continue;
     const call = traced(event, at);
     if (call?.part !== "call") continue;
-    waitedMs += Math.max(
-      0,
-      Math.min(end, Date.parse(call.at)) - Math.max(start, Date.parse(call.at) - (call.ms ?? 0)),
-    );
+    const callEnd = Date.parse(call.at);
+    waitedMs += Math.max(0, Math.min(end, callEnd) - Math.max(start, callEnd - (call.ms ?? 0)));
   }
-  const waited = waitedMs / HOUR_MS;
-  const hours = (end - start) / HOUR_MS;
-  const activeMs = Math.max(0, end - start - waitedMs);
+  const [waited, hours] = [waitedMs / HOUR_MS, (end - start) / HOUR_MS];
   const summary = `${hours.toFixed(2)} h ${first === -1 ? "to log end (no comparison started)" : "until first comparison started"}, ${waited.toFixed(2)} h inside Builder waits`;
-  return { index, summary, hours, long: activeMs >= DELAY_FLAG_MS };
+  return { index, summary, hours, long: Math.max(0, end - start - waitedMs) >= DELAY_FLAG_MS };
 }
 
 function replayed(path: string): string {

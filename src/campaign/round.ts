@@ -103,8 +103,7 @@ interface Job {
 const SILENT = 3;
 const FAMILY_SHARE = 0.4;
 export const OVERLAP_LIMIT = 0.8;
-export const SCREEN_TASKS = 10;
-export const SCREEN_MIN_TASKS = 12;
+export { SCREEN_MIN_TASKS, SCREEN_TASKS } from "../kernel/compare.ts";
 const TASK_STATE = "task.state";
 const DISPUTABLE: ReadonlySet<string> = new Set(["held", "released"]);
 const UNCOMPARED: ReadonlySet<string> = new Set([

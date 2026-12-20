@@ -107,14 +107,14 @@ type TailEntry = {
 };
 
 const [NL, QUOTE, BS, COMMA, LBRK, RBRK, LBRC, RBRC, CHUNK] = [
-  0x0a, 0x22, 0x5c, 0x2c, 0x5b, 0x5d, 0x7b, 0x7d, 262_144,
+  0x0a, 0x22, 0x5c, 0x2c, 0x5b, 0x5d, 0x7b, 0x7d, 1_048_576,
 ];
 const [AT_END, FP_BYTES, HEAD_LIMIT, REVAL_BYTES, MAX_CACHE, MAX_FULL_CACHE] = [
   31,
   64,
   4096,
   65_536,
-  2,
+  4,
   16 * 1024 * 1024,
 ];
 const [KIND_B, TASK_B, PUB_B, HID_B, ANS_B] = [
@@ -210,23 +210,17 @@ function skipVal(buf: Buffer, pos: number, end: number): number {
     const c = buf[i];
     i += 1;
     if (c === QUOTE) {
-      let hit = false;
-      for (const lim = Math.min(end, i + 64); i < lim; ) {
-        const b = buf[i];
-        i += 1;
-        if (b === QUOTE) {
-          hit = true;
-          break;
-        }
-        if (b === BS) i += 1;
-      }
-      while (!hit) {
+      const lim = Math.min(end, i + 64);
+      while (i < lim && buf[i] !== QUOTE) i += buf[i] === BS ? 2 : 1;
+      let closed = i < lim;
+      if (closed) i += 1;
+      while (!closed) {
         const q = buf.indexOf(QUOTE, i);
         if (q === -1 || q >= end) return -1;
         let bs = q - 1;
         while (bs >= i && buf[bs] === BS) bs -= 1;
         i = q + 1;
-        if (((q - 1 - bs) & 1) === 0) hit = true;
+        closed = ((q - 1 - bs) & 1) === 0;
       }
       if (depth === 0) return i;
     } else if (c === LBRC || c === LBRK) depth += 1;

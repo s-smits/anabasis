@@ -551,3 +551,27 @@ export function standingEpochs(
 
 export const retainedPromotedDigests = (events: readonly LogEvent[], epochs?: readonly Epoch[]): string[] =>
   standingEpochs(events, epochs).map(({ reference }) => reference);
+
+export function validityOf(
+  steps: readonly {
+    readonly step?: string;
+    readonly fresh?: string;
+    readonly reading?: string | null;
+    readonly valid?: { readonly old: readonly number[] } | null;
+    readonly points?: { readonly validity: number } | null;
+  }[],
+  events: readonly LogEvent[],
+) {
+  const shares = steps.flatMap(({ valid }) => (valid === null || valid === undefined ? [] : [valid.old]));
+  const scored = shares.reduce((sum, old) => sum + old.reduce((a, b) => a + b, 0), 0);
+  const starter = starterIn(events);
+  const stepped = steps.flatMap(({ fresh, reading, points }) =>
+    reading === "step" && fresh !== starter && points !== null && points !== undefined ? [points] : [],
+  );
+  return {
+    scored,
+    room: scored - shares.reduce((sum, old) => sum + (old.at(-1) ?? 0), 0),
+    onValidity: stepped.filter(({ validity }) => validity > 0).length,
+    stepped: stepped.length,
+  };
+}

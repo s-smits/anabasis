@@ -7,6 +7,7 @@ import { eachEvent, eventsOf, readEventAt } from "../../../../src/kernel/log.ts"
 import type { Ending } from "../../../../src/kernel/solve.ts";
 import {
   normalizeRuling,
+  passed,
   type Ran,
   type Solve,
   solvesIn,
@@ -20,11 +21,13 @@ import {
   type TraceRole,
 } from "../../../../src/kernel/trace.ts";
 import { blockingOf } from "../../../../src/kernel/verify.ts";
-import { asNumber, asString, isString, type JsonObject } from "../../../../src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isString, type JsonObject } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { countBy } from "../../../../src/meta/tally.ts";
 import {
   isRejection,
+  type Issue,
+  type LeftOut,
   type Move,
   type MoveDetail,
   type Outcome,
@@ -33,6 +36,11 @@ import {
   type Sensitivity,
   type SolveDetail,
   type SolveRow,
+  type TaskCell,
+  type TaskDetail,
+  type TaskGrid,
+  type TaskLeftOut,
+  type TaskRow,
   type Tier,
   type ToolCall,
   type Turn,
@@ -42,6 +50,7 @@ import {
   examTier,
   type Log,
   once,
+  poolIn,
   practiceIn,
   proposalsIn,
   ranIn,
@@ -49,7 +58,7 @@ import {
   rulingWithheld,
   Unanswerable,
 } from "./logs.ts";
-import { barsIn, movesIn, outcomeOf, ownSolves, pairsIn, steppedOf } from "./moves.ts";
+import { barsIn, movesIn, outcomeOf, ownSolves, pairsIn, shareOf, steppedOf } from "./moves.ts";
 
 type ComparisonMove = Extract<Move, { readonly step: "comparison" }>;
 
@@ -123,7 +132,7 @@ function rulingOf(
   };
 }
 
-export function solveRow(log: Log, solve: Solve, tier: Tier): SolveRow {
+function solveRow(log: Log, solve: Solve, tier: Tier): SolveRow {
   const under = conditionsIn(log).get(solve.condition);
   const [task, harness, comparison] = [
     under?.task ?? "",
@@ -375,5 +384,120 @@ export function solveAnswer(reading: Reading, query: Query<"solve">): SolveDetai
         : undefined,
     ),
     ...keyIfDefined("ruling", exam && withheld === null ? rulingOf(log, solve.id) : undefined),
+  };
+}
+
+const LEFT_OUT = ["disputed", "short", "withdrawn"] as const satisfies readonly (keyof LeftOut)[];
+
+const proposedIn = once(
+  ({ events }) =>
+    new Map(
+      eventsOf(events, "task.proposed").flatMap(({ index, event: { at, data } }) =>
+        isString(data.version) ? [[data.version, { at, index }] as const] : [],
+      ),
+    ),
+);
+
+const rowsIn = once((log): TaskRow[] => {
+  const { states } = taskSets(log.events);
+  const [proposed, { frontier, awaitingReview }] = [proposedIn(log), poolIn(log)];
+  const [front, review] = [new Set(frontier), new Set(awaitingReview)];
+  return proposalsIn(log).map(({ version, taskId }) => ({
+    version,
+    id: taskId,
+    state: states.get(version) ?? "held",
+    draw: front.has(version)
+      ? { place: "frontier" }
+      : review.has(version)
+        ? { place: "awaitingReview" }
+        : null,
+    proposedAt: proposed.get(version)?.at ?? null,
+  }));
+});
+
+const rowByVersionIn = once((log) => new Map(rowsIn(log).map((row) => [row.version, row])));
+const taskByVersionIn = once((log) => new Map(proposalsIn(log).map(({ version, task }) => [version, task])));
+const ranByTaskIn = once((log) => Map.groupBy(ranIn(log), ({ under }) => under.task));
+
+const gridIn = once((log) => {
+  const [bars, pairs] = [barsIn(log), pairsIn(log)];
+  const indexed = bars.map((bar) => {
+    const report = reported(log.events, bar.id);
+    const leftOut = new Map(
+      LEFT_OUT.toReversed().flatMap((list) => (report?.[list] ?? []).map((task) => [task, list] as const)),
+    );
+    return {
+      bar,
+      pairByTask: new Map((pairs.get(bar.id) ?? []).map((pair) => [pair.task, pair])),
+      aside: new Set(report?.aside),
+      leftOut,
+      solves: fixedIn(log.events, bar.id)?.solves ?? 0,
+    };
+  });
+  const cell = (column: (typeof indexed)[number], version: string): TaskCell | TaskLeftOut | null => {
+    const pair = column.pairByTask.get(version);
+    if (pair !== undefined) {
+      return { outcome: outcomeOf(pair), old: shareOf(pair.old), fresh: shareOf(pair.fresh) };
+    }
+    if (!column.aside.has(version)) {
+      const left = column.leftOut.get(version);
+      return left === undefined ? null : { leftOut: left };
+    }
+    const under = (harness: string) =>
+      shareOf(
+        ownSolves(log, column.bar.id, version, harness, column.solves).map((solve) => passed(solve) === true),
+      );
+    return { outcome: "aside", old: under(column.bar.old), fresh: under(column.bar.fresh) };
+  };
+  return {
+    columns: bars.map(({ id, move, kind, reading: read, cut, old, fresh }) => ({
+      id,
+      move,
+      kind,
+      reading: read,
+      cut,
+      old,
+      fresh,
+    })),
+    rows: rowsIn(log).map((row) => ({ ...row, cells: indexed.map((col) => cell(col, row.version)) })),
+  };
+});
+
+export function tasksAnswer(reading: Reading, query: Query<"tasks">): TaskGrid {
+  const { log, issues } = campaignAt(reading, query.key);
+  return { tier: reading.tier, issues, ...gridIn(log) };
+}
+
+export function taskAnswer(reading: Reading, query: Query<"task">): TaskDetail {
+  const { found, log, issues: read } = campaignAt(reading, query.key);
+  const row = rowByVersionIn(log).get(query.id);
+  if (row === undefined) throw new Unanswerable(404, `no task version ${query.id} in this campaign`);
+  const { tier } = reading;
+  const exam = examTier(tier);
+  const task = taskByVersionIn(log).get(query.id) ?? null;
+  const shown = exam || row.state === "released";
+  const issues: Issue[] = [...read];
+  if (shown && task === null) {
+    issues.push({
+      level: "warning",
+      source: `${found.label}/.ana/d2/${found.name}`,
+      message:
+        "the log names this task by its id alone: its text is in the stored pack, which this server does not read",
+    });
+  }
+  const solves = (ranByTaskIn(log).get(query.id) ?? []).map((solve) => solveRow(log, solve, tier));
+  const fullIndex = shown && task !== null ? proposedIn(log).get(query.id)?.index : undefined;
+  const fullTask = fullIndex === undefined ? null : asRecord(readEventAt(found.path, fullIndex)?.data.task);
+  return {
+    tier,
+    issues,
+    row,
+    solves,
+    ...keyIfDefined(
+      "input",
+      shown && task !== null ? (fullTask?.publicInput ?? task.publicInput) : undefined,
+    ),
+    ...keyIfDefined("family", exam ? (task?.family ?? null) : undefined),
+    ...keyIfDefined("hidden", exam && task !== null ? (fullTask?.hidden ?? task.hidden) : undefined),
   };
 }

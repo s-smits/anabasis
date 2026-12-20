@@ -1,4 +1,4 @@
-import { draftOf } from "../examiner/draft.ts";
+import { draftObjectiveOf } from "./opening.ts";
 import { codeObjective, hasJudge } from "../kernel/contract.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { headroomStatus, INTERRUPTED, lastReports, latestBuilt, referenceOf } from "../kernel/reports.ts";
@@ -134,7 +134,7 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     last?.fresh === starter && last.old === reference && starter !== reference ? last : undefined;
   const pair = reports.findLast(({ fresh, old }) => fresh === waiting && old === reference);
   const read = waiting === null ? starterComparison : pair;
-  const draftedObjective = draftOf(events)?.objective;
+  const draftedObjective = draftObjectiveOf(events);
   const judged: CompareRequest["judged"] =
     plan.wanted.judged ??
     (!hasJudge(draftedObjective)

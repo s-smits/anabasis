@@ -29,6 +29,7 @@ import {
   countLogLines,
   eventsOf,
   type LogEvent,
+  read,
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
@@ -361,7 +362,9 @@ export function releasePendingPractice(c: CampaignContext, cause: string, b?: Be
     if (isEndingMove(decided.move) || boundedPause(ev, c.began)) return false;
     const before = taskSets(ev).released.length;
     const seed = publicContractHash(c.campaign.contract);
-    const sel = practiceDue(ev, plan.practice, plan.wanted.level, plan.wanted.target, `${seed}:practice`);
+    const due = (list: readonly LogEvent[]) =>
+      practiceDue(list, plan.practice, plan.wanted.level, plan.wanted.target, `${seed}:practice`);
+    const sel = due(ev) === null ? null : due(read(c.log, TRACE_KINDS));
     if (sel === null) return false;
     if ((await prepared(c, sel.to, sel.picked)) !== 0) throw new Error("the practice release was refused");
     if (b !== undefined) await refreshCampaign(c, b);

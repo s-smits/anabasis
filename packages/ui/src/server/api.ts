@@ -4,8 +4,7 @@ import { campaignAnswer, campaignsAnswer, readAll } from "./campaigns.ts";
 import { type Handler, type Reading, type Trees, Unanswerable } from "./logs.ts";
 import { harnessAnswer, harnessDiffAnswer, harnessFileAnswer } from "./harness.ts";
 import { eventAnswer, logAnswer } from "./log.ts";
-import { moveAnswer, solveAnswer } from "./move.ts";
-import { taskAnswer, tasksAnswer } from "./tasks.ts";
+import { moveAnswer, solveAnswer, taskAnswer, tasksAnswer } from "./move.ts";
 import { capturedJsonStringify } from "../../../../src/meta/json-runtime.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
 

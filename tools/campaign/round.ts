@@ -21,7 +21,7 @@ import {
   testOf,
 } from "#src/kernel/compare.ts";
 import { codeObjective, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
-import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import {
   type Cap,
@@ -183,7 +183,7 @@ export async function campaignFor(
   const seats = seated === solved ? "paid" : "scripted";
   const cap = capNamed(values, seats);
   const reviewer = refereeNamed(values, seats);
-  const setting = settingAsked(values, recordedSetting(read(campaignLog(pack.name), TRACE_KINDS)));
+  const setting = settingAsked(values, recordedSetting(readCompact(campaignLog(pack.name), TRACE_KINDS)));
   const campaign = await openCampaign({ ...pack, ...setting.named });
   const unrecorded =
     seats === "paid"
@@ -193,7 +193,7 @@ export async function campaignFor(
             solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
             limits: setting.named.limits,
           },
-          solverLast(read(campaign.log, TRACE_KINDS)),
+          solverLast(readCompact(campaign.log, TRACE_KINDS)),
         )
       : undefined;
   if (unrecorded !== undefined) throw new Error(unrecorded);
@@ -330,7 +330,7 @@ export async function runCheckpoint(input: {
   keepSetting(campaign.log, setting);
   stayAwake();
   const report = await checkpoint(request);
-  const events = read(campaign.log, TRACE_KINDS);
+  const events = readCompact(campaign.log, TRACE_KINDS);
   const started = eventsOf(events, "comparison.started").findLast(({ event }) => event.data.session === id);
   const said = predicted(events, id);
   console.log(JSON.stringify(report, null, 2));
@@ -360,7 +360,7 @@ export async function runSession(input: {
   readonly campaignTools?: BuildRequest["campaign"] | undefined;
 }) {
   const { campaign, setting, cap, session, seated = solved } = input;
-  const events = read(campaign.log, TRACE_KINDS);
+  const events = readCompact(campaign.log, TRACE_KINDS);
   const prior = events.find(({ kind, data }) => kind === "build.started" && data.session === session)?.data;
   const began = prior?.parent;
   const limits = asRecord(prior?.limits);

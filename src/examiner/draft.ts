@@ -12,7 +12,7 @@ import {
   rubricFaults,
   type RubricItem,
 } from "../kernel/contract.ts";
-import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { append, type LogEvent } from "../kernel/log.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
@@ -27,6 +27,7 @@ import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import { budgetLine, FAIR, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
+import { draftRecord } from "../campaign/opening.ts";
 import { fromHome } from "./shell.ts";
 
 interface DraftControl {
@@ -542,7 +543,7 @@ export function draftExpectsDeliverables(events: readonly LogEvent[]): boolean {
 }
 
 export function draftOf(events: readonly LogEvent[]): Draft | null {
-  const draft = asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft);
+  const draft = draftRecord(events);
   return draft === null ? null : parseJsonAs<Draft>(draft);
 }
 

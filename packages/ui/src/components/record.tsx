@@ -49,7 +49,7 @@ export function RecordView({
   defaultExpanded?: boolean | "all";
 }): React.JSX.Element {
   const [page, setPage] = useState(0);
-  if (value === null || value === undefined) return <span className="ana-note">Not recorded</span>;
+  if (value == null) return <span className="ana-note">Not recorded</span>;
   const group = Array.isArray(value) ? value : asRecord(value);
   if (group === null) {
     const shown = value === true ? "Yes" : "No";

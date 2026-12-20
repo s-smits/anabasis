@@ -10,7 +10,7 @@ import { HOST_TOOLS_FILE } from "#src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asNumber, asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, isNumber, isString, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { countBy } from "#src/meta/tally.ts";
@@ -76,14 +76,14 @@ export function draftAuditPasses(events: readonly LogEvent[]) {
     return {
       index,
       session: sessionOf(data),
-      pass: isNumber(data.pass) ? data.pass : 1,
+      pass: numberOf(data.pass, 1),
       verdict: text(data.verdict) || "unknown",
       findings: rawFindings.map(({ kind }) => kind),
       allFindingsProbed:
         rawFindings.length > 0 && rawFindings.every(({ probe }) => probe !== null && probeIds.has(probe)),
       probes: probeRows.length,
-      turns: isNumber(data.turns) ? data.turns : 0,
-      billed: isNumber(data.billed) ? data.billed : 0,
+      turns: numberOf(data.turns),
+      billed: numberOf(data.billed),
     };
   });
 }
@@ -312,7 +312,7 @@ function wallScanOf(events: readonly LogEvent[]) {
       const c = text(data.comparison);
       if (c !== "") compBySolve.set(text(data.solve), c);
     } else {
-      const net = isString(data.network) ? data.network : "absent";
+      const net = textOf(data.network, "absent");
       networks.push(net);
       const c = compBySolve.get(text(data.solve));
       if (c !== undefined) byComp.set(c, (byComp.get(c) ?? new Set()).add(net));
@@ -401,7 +401,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   const auditPasses = draftAuditPasses(events);
   const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
   const billedSum = (kind: EventKind) =>
-    sum(eventsOf(events, kind).map(({ event: { data } }) => (isNumber(data.billed) ? data.billed : 0)));
+    sum(eventsOf(events, kind).map(({ event: { data } }) => numberOf(data.billed)));
   const [auditBilled, pairBilled, draftBilled] = [
     sum(auditPasses.map((r) => r.billed)),
     billedSum(REFEREE_PAIR),

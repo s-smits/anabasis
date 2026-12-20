@@ -19,7 +19,7 @@ import type { Ending } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/clock.ts";
 import { lstatSync } from "../meta/filesystem.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, asStrings, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { join } from "../meta/path.ts";
@@ -225,7 +225,7 @@ async function attemptSolve(
           ...(turn.responseModel === undefined ? [] : [turn.responseModel]),
           ...(turn.diagnostics ?? []).flatMap((d) => {
             const models = d.type === CLAUDE_RESPONSE_MODELS ? asRecord(d.details)?.models : undefined;
-            return Array.isArray(models) ? models.filter(isString) : [];
+            return asStrings(models);
           }),
         ]),
       ),

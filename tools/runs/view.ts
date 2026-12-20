@@ -144,9 +144,7 @@ export function planOn(events: readonly LogEvent[], values: ViewFlags = {}): Pla
   return planOf(
     events,
     {
-      unprepared:
-        (opening?.prompt === null || opening?.prompt === undefined) &&
-        eventsOf(events, "task.proposed").length === 0,
+      unprepared: opening?.prompt == null && eventsOf(events, "task.proposed").length === 0,
       level: safeLevel(term("level", String(DEFAULT_LEVEL))),
       target: values.target === undefined ? undefined : Number(values.target),
       pastStop: values["past-stop"],

@@ -34,7 +34,7 @@ import {
   writeFileSync,
 } from "../../meta/filesystem.ts";
 import { capturedJsonStringify } from "../../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isObject, type JsonObject } from "../../meta/json-shape.ts";
+import { asRecord, asString, isObject, type JsonObject, numberOf, textOf } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { join } from "../../meta/path.ts";
 import { capturedSpawn } from "../../meta/process.ts";
@@ -137,10 +137,10 @@ function parseUsage(value: unknown): Usage | null {
   return r === null
     ? null
     : usageOf(
-        asNumber(r.input_tokens) ?? 0,
-        asNumber(r.output_tokens) ?? 0,
-        asNumber(r.cache_read_tokens) ?? 0,
-        asNumber(r.thinking_tokens) ?? 0,
+        numberOf(r.input_tokens),
+        numberOf(r.output_tokens),
+        numberOf(r.cache_read_tokens),
+        numberOf(r.thinking_tokens),
       );
 }
 
@@ -424,12 +424,12 @@ function recordTurn(state: StreamState, message: AssistantMessage): void {
 
 async function handleStepUpdate(state: StreamState, update: JsonObject): Promise<boolean> {
   const { seat } = state.run;
-  const index = asNumber(update.step_index) ?? -1;
-  const phase = asString(update.state) ?? "";
-  const kind = asString(update.step_type) ?? "";
+  const index = numberOf(update.step_index, -1);
+  const phase = textOf(update.state);
+  const kind = textOf(update.step_type);
   if (kind === "tool") {
     const info = asRecord(update.tool_info);
-    const name = asString(info?.name) ?? asString(update.tool_name) ?? "tool";
+    const name = asString(info?.name) ?? textOf(update.tool_name, "tool");
     const params = asRecord(info?.parameters) ?? {};
     const server = params.ServerName ?? params.server ?? params.server_name;
     if (
@@ -456,14 +456,14 @@ async function handleStepUpdate(state: StreamState, update: JsonObject): Promise
       state.run.sink?.beforeTool(call);
       const err = asRecord(info?.error);
       const text =
-        err === null ? (asString(info?.output) ?? "") : (asString(err.message) ?? capturedJsonStringify(err));
+        err === null ? textOf(info?.output) : (asString(err.message) ?? capturedJsonStringify(err));
       state.run.sink?.afterTool(call, { output: [{ type: "text", text }], isError: err !== null });
       seat.onTool?.("end", callId, name);
     }
     return true;
   }
   if (kind === "agent_response") {
-    const nextText = `${state.textByStep.get(index) ?? ""}${asString(update.text_delta) ?? ""}`;
+    const nextText = `${state.textByStep.get(index) ?? ""}${textOf(update.text_delta)}`;
     state.textByStep.set(index, nextText);
     if (phase === "DONE") {
       state.textByStep.delete(index);
@@ -488,7 +488,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
   const { seat } = run;
   const stopped = () => state.over() || run.shutdown.aborted;
   let retry = false;
-  const status = asString(result.status) ?? "ERROR";
+  const status = textOf(result.status, "ERROR");
   const total = parseUsage(result.usage);
   const residual =
     total === null
@@ -503,7 +503,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
   if (status !== "SUCCESS" || !state.turnRecorded) {
     const turn = emptyTurn(seat.model, state.servedModel);
     if (status === "SUCCESS") {
-      const text = asString(result.response) ?? "";
+      const text = textOf(result.response);
       if (text !== "") turn.content.push({ type: "text", text });
     } else {
       const raw = asString(result.error);
@@ -539,7 +539,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
   state.turnRecorded = false;
   const wake = retry ? "Continue." : run.shutdown.aborted ? null : await seat.afterTools?.();
   const nextPrompt = wake ?? (stopped() ? null : await seat.next?.());
-  if (nextPrompt === undefined || nextPrompt === null || stopped()) {
+  if (nextPrompt == null || stopped()) {
     await state.endStdin();
     return false;
   }

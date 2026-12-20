@@ -20,6 +20,7 @@ import {
   isRecord,
   isString,
   type JsonValue,
+  textOf,
 } from "../../../../src/meta/json-shape.ts";
 import { dirname, extname, join, relative } from "../../../../src/meta/path.ts";
 import { containsPath } from "../../../../src/meta/path-containment.ts";
@@ -70,7 +71,7 @@ const TRACE_PART: Record<string, "turns" | "calls" | "compactions"> = {
   compacted: "compactions",
 };
 const TASK_NOTE: Record<string, (data: LogEvent["data"]) => string | null> = {
-  "task.proposed": (d) => `proposed in ${asString(d.session) ?? "?"}`,
+  "task.proposed": (d) => `proposed in ${textOf(d.session, "?")}`,
   "task.state": (d) => asString(d.state),
   "task.feasible": () => "valid answer recorded",
 };
@@ -103,7 +104,7 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
   "referee.practice": (d) =>
     joined(
       "Practice audit",
-      asString(d.to) === null ? "No handover" : `To ${asString(d.to) ?? ""}`,
+      asString(d.to) === null ? "No handover" : `To ${textOf(d.to)}`,
       asString(d.crash),
     ),
   "campaign.opened": (d) => {
@@ -124,15 +125,15 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
       isNumber(d.minutes) ? `${String(d.minutes)} min a solve` : null,
       isNumber(d.solves) ? `${plural(d.solves, "rollout")} per arm` : null,
     ),
-  "campaign.move": (d) => joined(`Move: ${asString(d.move) ?? "?"}`, asString(d.why)),
-  "campaign.word": (d) => joined(`Operator signal: ${asString(d.word) ?? "?"}`, asString(d.why)),
+  "campaign.move": (d) => joined(`Move: ${textOf(d.move, "?")}`, asString(d.why)),
+  "campaign.word": (d) => joined(`Operator signal: ${textOf(d.word, "?")}`, asString(d.why)),
   "campaign.ended": (d) =>
     joined(
-      `Campaign ended: ${asString(d.ending) ?? "?"}`,
+      `Campaign ended: ${textOf(d.ending, "?")}`,
       isString(d.successor) ? `successor ${d.successor}` : asString(d.why),
     ),
   "exam.revised": (d) =>
-    joined(`Exam revised (${asString(d.kind) ?? "?"})`, asString(d.draftHash)?.slice(0, 12) ?? null),
+    joined(`Exam revised (${textOf(d.kind, "?")})`, asString(d.draftHash)?.slice(0, 12) ?? null),
   "campaign.waited": (d) => {
     const w = asString(d.for);
     return [
@@ -163,7 +164,7 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
   "comparison.reported": (d) =>
     d.abandoned === true
       ? "Pending comparison abandoned"
-      : `Comparison read ${asString(d.reading) ?? "nothing"}${d.screened === true ? " (screened)" : ""}`,
+      : `Comparison read ${textOf(d.reading, "nothing")}${d.screened === true ? " (screened)" : ""}`,
 };
 
 function handedOver(seat: string, d: LogEvent["data"]): string | null {
@@ -206,12 +207,12 @@ const endingWords = (e: unknown): string =>
       ? "valid"
       : e.outcome === "flagged"
         ? "flagged"
-        : (asString(e.kind) ?? asString(e.outcome) ?? "ended");
+        : (asString(e.kind) ?? textOf(e.outcome, "ended"));
 
 const linesIn = once(({ events }) => {
   const lines: Open[] = [];
   const [open, held] = [new Map<string, Open>(), new Map<string, string>()];
-  const solveKey = (d: LogEvent["data"]) => `${asString(d.task) ?? "?"} ${asString(d.comparison) ?? ""}`;
+  const solveKey = (d: LogEvent["data"]) => `${textOf(d.task, "?")} ${textOf(d.comparison)}`;
   const start = (index: number, event: LogEvent, group: TimelineGroup, what: string, owner?: string) => {
     const { data: d } = event;
     const line: Open = {
@@ -260,12 +261,8 @@ const linesIn = once(({ events }) => {
       if (seat === "solve") {
         const waited = held.get(solveKey(data)) ?? null;
         held.delete(solveKey(data));
-        what = joined(
-          `Solve ${asString(data.solve) ?? "?"}`,
-          asString(data.comparison) ?? "practice",
-          waited,
-        );
-      } else what = joined(`${label} ${asString(data.session) ?? "?"}`, asString(data.model));
+        what = joined(`Solve ${textOf(data.solve, "?")}`, textOf(data.comparison, "practice"), waited);
+      } else what = joined(`${label} ${textOf(data.session, "?")}`, asString(data.model));
       start(index, event, seat === "solve" ? "solve" : "session", what, owner);
       continue;
     }
@@ -275,7 +272,7 @@ const linesIn = once(({ events }) => {
         line.said,
         seat === "solve"
           ? endingWords(data.ending)
-          : joined(asString(data.ended) ?? "ended", handedOver(seat, data)),
+          : joined(textOf(data.ended, "ended"), handedOver(seat, data)),
         isNumber(data.seconds) ? seconds(data.seconds) : null,
         isNumber(data.billed) ? money(data.billed) : null,
       );
@@ -501,7 +498,7 @@ export function harnessFileAnswer(reading: Reading, query: Query<"harness-file">
   const { kept, issues } = rooted(reading, query.key, query.digest);
   const file = kept === null ? null : fileAt(kept, query.path);
   const base = { tier: reading.tier, issues };
-  if (file?.at === null || file?.at === undefined) {
+  if (file?.at == null) {
     if (file !== null) issues.push({ level: "error", source: query.path, message: file.why });
     return { ...base, content: "other", value: null, truncated: false, bytes: 0 };
   }

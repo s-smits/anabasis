@@ -445,7 +445,7 @@ export function pulse(
   ];
   const read = isCampaign(run) && run.seed !== true;
   const due = read ? dueNotice(run.name, open || life.kept, log, before, now) : null;
-  if (due?.line !== null && due?.line !== undefined) lines.push(due.line);
+  if (due?.line != null) lines.push(due.line);
   const waits = read && open && before?.heldOff !== true && eventsOf(log, BEGAN).length === 0;
   const delay = waits ? firstComparisonDelay(log) : null;
   if (delay?.long === true) {

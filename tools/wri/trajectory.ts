@@ -7,7 +7,7 @@ import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
@@ -33,7 +33,7 @@ export const DEFAULT_MIN_PROMO = 1;
 const MIN_CUSTOM_LANE = 21;
 const MAX_CUSTOM_LANE = 99;
 
-const unrecorded = (value: JsonValue | undefined): string => (isString(value) ? value : "unrecorded");
+const unrecorded = (value: JsonValue | undefined): string => textOf(value, "unrecorded");
 
 export function writtenIn(state: string): Map<string, string> {
   const { root, paths } = ownFiles(state);

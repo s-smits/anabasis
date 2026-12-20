@@ -1,5 +1,5 @@
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import { asArray, asNumber, asRecord, asString, isNumber, isString, textOf } from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { proposalsOf } from "./history.ts";
@@ -126,7 +126,6 @@ function costOf(usage: JsonValue | undefined): number | null {
   return asNumber(total);
 }
 
-const textOf = (value: JsonValue | undefined) => (isString(value) ? value : "");
 const orNull = <T>(value: JsonValue | undefined, is: (value: unknown) => value is T) =>
   is(value) ? value : null;
 
@@ -164,7 +163,7 @@ export function traced({ kind, at, data }: LogEvent, index: number): Traced | nu
       ms: orNull(ms, isNumber),
     };
   }
-  const usages = Array.isArray(data.usages) ? data.usages : [];
+  const usages = asArray(data.usages);
   return { ...mark, part, billed: usages.reduce<number>((sum, usage) => sum + (costOf(usage) ?? 0), 0) };
 }
 
@@ -189,8 +188,7 @@ export function requestedModels(events: readonly LogEvent[]): Map<string, string
 export const sameServedModel = (served: string, wanted: string): boolean =>
   served === wanted || served.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/u, "") === wanted;
 
-const readerIds = (data: JsonObject): string[] =>
-  [data.reader, ...(Array.isArray(data.readers) ? data.readers : [])].filter(isString);
+const readerIds = (data: JsonObject): string[] => [data.reader, ...asArray(data.readers)].filter(isString);
 
 function reviewerRequests(events: readonly LogEvent[]) {
   const models = new Map<string, string>();

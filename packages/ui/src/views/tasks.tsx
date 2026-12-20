@@ -236,7 +236,7 @@ function TaskDetailView({
   const cells = grid.rows.find((each) => each.version === row.version)?.cells ?? [];
   const results = grid.columns.flatMap((column, at) => {
     const cell = cells[at];
-    return cell === null || cell === undefined ? [] : [{ column, cell }];
+    return cell == null ? [] : [{ column, cell }];
   });
   const words = drawWords(row.draw);
   const exam = detail.tier === "exam";

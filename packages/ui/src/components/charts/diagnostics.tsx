@@ -34,7 +34,7 @@ function openRow(
   index: number | string | null | undefined,
   onOpen: (move: number) => void,
 ): void {
-  if (index === null || index === undefined || index === "") return;
+  if (index == null || index === "") return;
   const row = rows[Number(index)];
   if (row !== undefined) onOpen(row.move);
 }
@@ -353,7 +353,7 @@ export const HeadroomChart = memo(function HeadroomChart({
       action={
         latest?.saturated === true ? (
           <span className="ana-diag-callout is-warn ana-num">Latest 0% headroom</span>
-        ) : latest?.headroomPct === null || latest?.headroomPct === undefined ? null : (
+        ) : latest?.headroomPct == null ? null : (
           <span className="ana-diag-callout ana-num">Latest {latest.headroomPct}% headroom</span>
         )
       }

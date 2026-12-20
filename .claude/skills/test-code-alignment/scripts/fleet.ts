@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { gitCaptured, gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asRecord, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { sshOptions } from "#src/meta/ssh.ts";
@@ -97,7 +97,7 @@ function pinnedBun(root: string): string {
   if (!existsSync(pkgPath)) return "";
   try {
     const pkg = asRecord(capturedJsonParse(readFileSync(pkgPath, "utf8")));
-    const pm = pkg !== null && isString(pkg.packageManager) ? pkg.packageManager : "";
+    const pm = textOf(pkg?.packageManager);
     return /^bun@(?<ver>[^\s+]+)/u.exec(pm)?.groups?.ver ?? "";
   } catch {
     return "";

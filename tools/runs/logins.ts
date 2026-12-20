@@ -188,7 +188,7 @@ export function capOf(env: Env, login: string): string | null {
   const entries = (env.ANA_LOGIN_RUNS ?? "").split(",").map((e) => e.trim().split(":"));
   const tableRuns = loginTable(env)?.get(login)?.runs;
   const own =
-    (tableRuns === null || tableRuns === undefined ? undefined : String(tableRuns)) ??
+    (tableRuns == null ? undefined : String(tableRuns)) ??
     entries.find(([w, m]) => w === login && m !== undefined)?.[1] ??
     subOf(env, login)?.runs;
   if (HOST_PAYERS.has(login)) return own ?? "1";

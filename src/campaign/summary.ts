@@ -17,7 +17,7 @@ import {
   solvesIn,
 } from "../kernel/solves.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
-import { asNumber, asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { countBy, mean } from "../meta/tally.ts";
 import { type Supply, supplyOf } from "./admission.ts";
 import type { Ruling } from "../audit/auditor.ts";
@@ -159,7 +159,6 @@ function sharedOf(events: readonly LogEvent[]) {
   };
 }
 
-const count = (value: unknown): number => (isNumber(value) ? value : 0);
 const listed = (value: unknown): number => (Array.isArray(value) ? value.length : 0);
 
 export function nextBound(events: readonly LogEvent[], index: number): number {
@@ -170,7 +169,7 @@ export function nextBound(events: readonly LogEvent[], index: number): number {
 }
 
 function soFar(events: readonly LogEvent[], index: number, seat: "exam" | "build", shared: Shared) {
-  const id = asString(events[index]?.data.session) ?? "";
+  const id = textOf(events[index]?.data.session);
   const closed = shared.finished[seat].get(id)?.find(({ index: at }) => at > index);
   const nextAfter = (list: readonly { readonly index: number }[]) =>
     list.find(({ index: at }) => at > index)?.index ?? events.length;
@@ -263,7 +262,7 @@ function rulingCounts(
 function candidateFailKinds(solves: readonly Ran[], fresh: string): Readonly<Record<string, number>> {
   return countBy(
     solves.filter(({ under, ending }) => under.harness === fresh && ending?.outcome === "fail"),
-    ({ ending }) => asString(ending?.kind) ?? "fail",
+    ({ ending }) => textOf(ending?.kind, "fail"),
   );
 }
 
@@ -296,23 +295,23 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
   const pairs = last === undefined ? [] : pairsReported(events, last);
   const fixed = fixedIn(events, id);
   const repeat = fixed === null ? null : overlapOf(events, fixed);
-  const old = asString(start.old) ?? "";
-  const fresh = asString(start.fresh) ?? "";
+  const old = textOf(start.old);
+  const fresh = textOf(start.fresh);
   const ran = ranUnder(events, solves);
   const [oldMean, freshMean] = [sideMeanOf(ran, old), sideMeanOf(ran, fresh)];
   const executed = Array.isArray(start.tasks)
     ? executedTasks(start, last?.data).length
     : last?.data.screened === true && isNumber(last.data.tasks)
       ? last.data.tasks
-      : count(start.tasks);
+      : numberOf(start.tasks);
   return {
     step: "comparison",
     id,
     old,
     fresh,
     tasks: executed,
-    solves: count(start.solves),
-    level: count(start.level),
+    solves: numberOf(start.solves),
+    level: numberOf(start.level),
     cap: asNumber(dollars),
     modelTurns: asNumber(told),
     ...reportFields(report),
@@ -344,10 +343,10 @@ function examStep(events: readonly LogEvent[], index: number, id: string, shared
           billed,
         }
       : {
-          proposed: count(end.proposed),
+          proposed: numberOf(end.proposed),
           held: listed(end.held),
           refused: listed(end.refused),
-          billed: count(end.billed) + billedParts(events, id).comparison,
+          billed: numberOf(end.billed) + billedParts(events, id).comparison,
         };
   return { step: "examiner", id, ...read, ...counts };
 }

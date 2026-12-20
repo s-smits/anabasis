@@ -19,7 +19,7 @@ import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
 import { comparisonFloor, minSignificantTallies, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isBoolean, isNumber, isString, type JsonObject, numberOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 
@@ -66,7 +66,7 @@ export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)
     asRecord(data.settled),
     asRecord(data.scored),
     sized(data.aside),
-    isNumber(data.level) ? data.level : 0.02,
+    numberOf(data.level, 0.02),
   ];
   const tally =
     scored !== null && isNumber(scored.wins) && isNumber(scored.losses) && isNumber(scored.ties)

@@ -302,7 +302,7 @@ export function latestHarnessInventory(
   exclude: string | null = null,
 ): { readonly digest: string; readonly inventory: HarnessInventory } | null {
   const candidates = [
-    ...preferred.filter((d): d is string => d !== null && d !== undefined && d !== "" && d !== exclude),
+    ...preferred.filter((d): d is string => d != null && d !== "" && d !== exclude),
     ...(existsSync(statesDir)
       ? readdirSync(statesDir, { withFileTypes: true })
           .filter((e) => e.isDirectory() && DIGEST_DIR.test(e.name) && e.name !== exclude)

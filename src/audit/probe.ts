@@ -31,7 +31,7 @@ import {
 } from "../meta/filesystem.ts";
 import { jsonPathTokens, resolveJsonPath } from "../meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
 import { containsPath } from "../meta/path-containment.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
@@ -494,7 +494,7 @@ export function verifyDirTool(given: {
     execute: async (args, _api, context) => {
       if (used() + inFlight >= budget) throw new Error(`at most ${String(budget)} probes per review`);
       const rawTask = "task" in args ? args.task : undefined;
-      const slot = singleSlot ? soleSlot : isString(rawTask) ? rawTask : "";
+      const slot = singleSlot ? soleSlot : textOf(rawTask);
       const target = bySlot.get(slot);
       if (target === undefined) {
         throw new Error(`unknown task ${slot}; choose one of ${[...bySlot.keys()].join(", ")}`);

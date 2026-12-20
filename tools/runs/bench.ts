@@ -6,7 +6,7 @@ import type { LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { existsSync, mkdirSync, replaceFile } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, asStrings, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { assertContainedNoSymlink } from "#src/meta/path-containment.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
@@ -255,9 +255,9 @@ function parseProbeOutput(raw: string): {
       arms: strMap(armsRec),
       modes: modeMap(modesRec),
       programsOf: strMap(parsed.programsOf),
-      badExports: Array.isArray(parsed.badExports) ? parsed.badExports.filter(isString) : [],
+      badExports: asStrings(parsed.badExports),
       blindSides: strMap(parsed.blindSides),
-      blindCorrupt: Array.isArray(parsed.blindCorrupt) ? parsed.blindCorrupt.filter(isString) : [],
+      blindCorrupt: asStrings(parsed.blindCorrupt),
       completedPairs,
     },
   };
@@ -403,7 +403,7 @@ async function exporterOf(
     throw new Error(`${run}: no worktree or archive holds checkpoint ${shortOf(harness)}`);
   }
   const [controller] = await readControllers([holder]);
-  if (controller === null || controller === undefined) {
+  if (controller == null) {
     throw new Error(`${holder.name}: no controller there to export from`);
   }
   return { holder, tree: controller.tree, bun: treeBun(controller.bun), exportSource: run };

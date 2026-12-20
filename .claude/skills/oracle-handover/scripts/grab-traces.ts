@@ -202,12 +202,11 @@ function minimalCall(call: Call, shown: Shown): string {
 function groupMarkdown(group: Group, label: string, shown: Shown): string {
   const turn = group.turn === null ? "" : `, turn ${String(group.turn)}`;
   const billed = group.said?.billed;
-  const cost = billed === null || billed === undefined ? "" : `, $${billed.toFixed(3)}`;
+  const cost = billed == null ? "" : `, $${billed.toFixed(3)}`;
   const head = `#### ${SEAT_TITLES[group.seat]} ${group.id}${turn} (${label}, ${group.at}${cost})`;
   const words = group.said?.text.trim() ?? "";
   const said = words === "" ? "_No words in this turn._" : fenced(clip(words, shown), "markdown");
-  const stop =
-    group.said?.error === null || group.said?.error === undefined ? [] : [`Error: ${group.said.error}`];
+  const stop = group.said?.error == null ? [] : [`Error: ${group.said.error}`];
   const spoken = shown.minimal && words === "" ? [] : ["", said];
   const calls = shown.minimal
     ? ["", ...group.calls.map((call) => minimalCall(call, shown))]

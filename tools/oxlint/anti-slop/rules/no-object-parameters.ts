@@ -79,7 +79,7 @@ export const noObjectParametersRule = defineRule({
     const checkParameters = (node: ParameterOwner) => {
       for (const parameter of node.params) {
         const annotation = functionParameterTypeAnnotation(parameter);
-        if (annotation === null || annotation === undefined || !resolvesToObject(annotation.typeAnnotation)) {
+        if (annotation == null || !resolvesToObject(annotation.typeAnnotation)) {
           continue;
         }
         context.report({

@@ -11,7 +11,14 @@ import { deliverablesSummary } from "#src/kernel/solves.ts";
 import { isHighToolErrorRate, modelService, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
 import type { Call, Traced, Turn } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import {
+  asRecord,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  numberOf,
+} from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import { modelChange, modelSummary } from "../runs/alerts.ts";
@@ -76,7 +83,7 @@ export function runTriggers(log: Index, launches: readonly Receipt[]): Trigger[]
   const drafted = log.of("exam.drafted");
   const draftSessions = log.of("draft.finished").map((d) => {
     const status = asRecord(d.measurement)?.status;
-    return `${text(d.session)} ${text(d.ended)} after ${plural(isNumber(d.tries) ? d.tries : 0, "attempt")}${isString(status) ? `, measurement ${status}` : ""}`;
+    return `${text(d.session)} ${text(d.ended)} after ${plural(numberOf(d.tries), "attempt")}${isString(status) ? `, measurement ${status}` : ""}`;
   });
   const commits = new Set(launches.map((l) => l.commit.slice(0, 8)));
   const dirty = launches.filter((l) => l.dirty).length;

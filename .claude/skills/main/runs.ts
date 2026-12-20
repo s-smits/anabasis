@@ -18,7 +18,15 @@ import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
-import { asRecord, asString, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonValue,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { dirname, join, relative, sep } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -225,11 +233,11 @@ function validitySteps(events: readonly LogEvent[], comparisons: ReturnType<type
   return lastReports(events).map(({ session, data }) => {
     const valid = asRecord(data.valid);
     const points = asRecord(data.points);
-    const fresh = freshBy.get(session) ?? (isString(data.fresh) ? data.fresh : "");
+    const fresh = freshBy.get(session) ?? textOf(data.fresh);
     return {
       fresh,
       reading: asString(data.reading),
-      valid: Array.isArray(valid?.old) ? { old: valid.old.map((each) => (isNumber(each) ? each : 0)) } : null,
+      valid: Array.isArray(valid?.old) ? { old: valid.old.map((each) => numberOf(each)) } : null,
       points: isNumber(points?.validity) ? { validity: points.validity } : null,
     };
   });
@@ -404,7 +412,7 @@ function runOf(
     const { harness } = events[at]?.data ?? {};
     return {
       nth: nth + 1,
-      harness: isString(harness) ? harness : "",
+      harness: textOf(harness),
       confirmed: (opened?.starter_tally ?? null) === null ? null : opened?.confirmed === true,
       elapsed: hours(now - first),
       active: activeAt(now),

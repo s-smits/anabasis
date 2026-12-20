@@ -22,7 +22,7 @@ import { ended, practiceRan } from "#src/kernel/solves.ts";
 import { admissionsOf, exampleId, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isRecord, isString, textOf } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { hasWholeToken, plural } from "#src/meta/text.ts";
@@ -220,7 +220,7 @@ function practiceAudits(log: Index) {
     if (!reviews) return ["  no practice audit recorded"];
     return reviews.map(({ index, event: { data } }) => {
       const seen = new Set(
-        (reads.get(asString(data.reader) ?? "") ?? [])
+        (reads.get(textOf(data.reader)) ?? [])
           .filter((r) => r.index > start && r.index < index)
           .map((r) => r.solve),
       );
@@ -507,7 +507,7 @@ function aimMeasuredAndSaturation(
   const prevSat = new Set<string>();
   let [totalDraws, satRedraws, solveBilled, judgeBilled] = [0, 0, 0, 0];
   for (const { session, data, pairs } of reported) {
-    const ref = asString(data.old) ?? "";
+    const ref = textOf(data.old);
     for (const pair of pairs) {
       totalDraws += 1;
       const key = `${ref}:${pair.task}`;
@@ -601,7 +601,7 @@ export function aimRows(events: readonly LogEvent[]): string[] {
       ({ args }) => (asString(args) ?? asString(asRecord(args)?.command))?.includes(REFERENCE_HOME) === true,
     ).length;
     return [
-      `${session}: ${asString(data.conversation) === null ? "opens a conversation" : `continues ${asString(data.conversation) ?? ""}`}; lines ${String(index + 1)} to ${endRow === undefined ? "open" : `${String(endRow.index + 1)} (${asString(endRow.data.ended) ?? NOT_RECORDED})`}; reference ${refAt(index)} at its start, ${endRow === undefined ? "no end on record" : `${refAt(endRow.index)} at its end`}; ${promWithin.length === 0 ? "none promoted within" : `promoted within: ${promWithin.join(", ")}`}; last report before it: ${reports.findLast((e) => e.index < index)?.value ?? "none"}`,
+      `${session}: ${asString(data.conversation) === null ? "opens a conversation" : `continues ${textOf(data.conversation)}`}; lines ${String(index + 1)} to ${endRow === undefined ? "open" : `${String(endRow.index + 1)} (${asString(endRow.data.ended) ?? NOT_RECORDED})`}; reference ${refAt(index)} at its start, ${endRow === undefined ? "no end on record" : `${refAt(endRow.index)} at its end`}; ${promWithin.length === 0 ? "none promoted within" : `promoted within: ${promWithin.join(", ")}`}; last report before it: ${reports.findLast((e) => e.index < index)?.value ?? "none"}`,
       `  reference copy in its home: ${String(data.referenceHome === true)}; tries solved: ${
         Object.entries(tries)
           .map(([h, n]) => `${String(n)} under ${labelOf(h, starter)}`)

@@ -5,7 +5,7 @@ import { endingOf } from "#src/kernel/reports.ts";
 import { DAY_MS } from "#src/meta/clock.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
+import { asArray, asRecord, isString } from "#src/meta/json-shape.ts";
 import { basename, join, normalize } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { countBy } from "#src/meta/tally.ts";
@@ -89,7 +89,7 @@ function firstSentence(section: string): string | null {
 function campaignLogsOf(dir: string): string[] {
   const json = textAt(join(dir, INVESTIGATION));
   const read = asRecord(json === null ? null : capturedJsonParse(json));
-  const listed = [read?.logs, read?.peers].flatMap((e) => (Array.isArray(e) ? e : []));
+  const listed = [read?.logs, read?.peers].flatMap((e) => asArray(e));
   return [...new Set([read?.log, ...listed].filter(isString).map(normalize))];
 }
 

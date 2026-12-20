@@ -12,7 +12,7 @@ import {
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { comparisonFloor, poweredFloor } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
-import { isNumber, isString } from "../meta/json-shape.ts";
+import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsStarterCheck, starterAction, tasksByEpoch } from "./climb.ts";
 import { draftRecord, openingOf } from "./opening.ts";
@@ -129,7 +129,7 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
   );
   const eligible = new Set([...poolOf(events).frontier, ...taskSets(events).released]);
   const examined = eventsOf(events, "exam.finished").flatMap(({ index: at, event }) => {
-    const held: readonly unknown[] = Array.isArray(event.data.held) ? event.data.held : [];
+    const held: readonly unknown[] = asArray(event.data.held);
     const lastGate = Math.max(...held.map((v) => (isString(v) ? (gatedAt.get(v) ?? at) : at)));
     const passed = heldOut(event.data) ? lastGate < read : sessionInterrupted(event);
     return passed ? [] : [{ at, id: null, gain: held.some((v) => isString(v) && eligible.has(v)) }];
@@ -184,7 +184,7 @@ function exam(state: CampaignState): Move | null {
   if (supply.frozen) return null;
   if (refused.has("unread") || supply.faults === 0) {
     const reviewer = openingOf(events)?.seats.reviewer;
-    const error = unaudited(events, plan.currentInstrument, reviewer !== null && reviewer !== undefined);
+    const error = unaudited(events, plan.currentInstrument, reviewer != null);
     if (error !== null) {
       if (nonRetryableProvider(error)) {
         return end(
@@ -252,7 +252,7 @@ export function unaudited(
   );
   const last = sessionAudits.at(-1)?.event.data;
   if (isString(last?.error)) return last.error;
-  if (last?.verdict === "skipped") return isString(last.summary) ? last.summary : "draft audit skipped";
+  if (last?.verdict === "skipped") return textOf(last.summary, "draft audit skipped");
   if (sessionAudits.findLast(({ index }) => index > drafted.index)?.event.data.verdict === "defects") {
     return DEFECTS_AFTER_FREEZE;
   }
@@ -275,7 +275,7 @@ function recoveryAttempts(events: readonly LogEvent[]): number {
 }
 
 function drafting(events: readonly LogEvent[]): Move {
-  const draftsPut = ({ tries }: LogEvent["data"]) => (isNumber(tries) ? tries : 0);
+  const draftsPut = ({ tries }: LogEvent["data"]) => numberOf(tries);
   const sessions = eventsOf(events, "draft.finished").filter(
     ({ event: { data } }) => !INTERRUPTED.has(data.ended) || draftsPut(data) > 0,
   );

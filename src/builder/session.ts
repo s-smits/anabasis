@@ -22,7 +22,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isString } from "../meta/json-shape.ts";
+import { asRecord, asString, isString, numberOf } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
@@ -304,12 +304,11 @@ export async function session(
   }
   const { practiceSolves, ...sessionLimits } = limits;
   const openingBudget = openingOf(before)?.budget;
-  const boundedByBudget =
-    request.campaign !== undefined && openingBudget !== null && openingBudget !== undefined;
+  const boundedByBudget = request.campaign !== undefined && openingBudget != null;
   const last = before.findLast(
     ({ kind, data }) => (kind === "build.turn" || kind === "build.call") && data.activeSeconds !== undefined,
   )?.data;
-  const since = began - 1000 * (asNumber(last?.activeSeconds) ?? 0);
+  const since = began - 1000 * numberOf(last?.activeSeconds);
   const active = await makeBench(request, parent.digest, since, dirs.staged, dirs.home);
   const { sharedDir } = active.bench;
   mkdirSync(sharedDir, { recursive: true });
@@ -336,7 +335,7 @@ export async function session(
   const persistence =
     store === undefined
       ? undefined
-      : { dir: store, offset: asNumber(last?.turn) ?? 0, elapsed: active.clock.seconds };
+      : { dir: store, offset: numberOf(last?.turn), elapsed: active.clock.seconds };
   if (last?.tool === "finish" && last.isError === false) {
     const args = asRecord(last.args);
     active.bench.note = asString(args?.note)?.trim() ?? null;

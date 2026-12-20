@@ -10,7 +10,7 @@ export function keyIfDefined<K extends string, V>(key: K, value: V): Key<K, V> {
 }
 
 export function keyIfNotNull<K extends string, V>(key: K, value: V): Key<K, V> {
-  return value === null || value === undefined ? {} : keyed(key, value);
+  return value == null ? {} : keyed(key, value);
 }
 
 export function keysIf<T extends object>(condition: boolean, keys: () => T): Partial<T> {

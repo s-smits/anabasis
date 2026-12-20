@@ -25,7 +25,7 @@ import {
   rmSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -422,7 +422,7 @@ async function composeBuilder(input: {
     campMod.resolveCheckpoint(
       campaign,
       "--parent",
-      "parent" in parsed ? (asString(parsed.parent) ?? "latest") : "latest",
+      "parent" in parsed ? textOf(parsed.parent, "latest") : "latest",
     ),
     campMod.resolveCheckpoint(campaign, "--reference", campMod.PROMOTED),
   ]);
@@ -437,7 +437,7 @@ async function composeBuilder(input: {
   const standalone = "practice-solves" in parsed ? parsed : undefined;
   const request: BuildRequest = {
     cap: standalone === undefined ? undefined : roundMod.capNamed(standalone, "scripted"),
-    id: "session" in parsed ? (asString(parsed.session) ?? "b-prompt") : "b-prompt",
+    id: "session" in parsed ? textOf(parsed.session, "b-prompt") : "b-prompt",
     parent: parent.dir,
     reference: reference.dir,
     states: campaign.states,

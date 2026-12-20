@@ -137,7 +137,7 @@ const afterTally = (r: Pick<Totals, "afterWins" | "afterLosses" | "afterTies">) 
   `${String(r.afterWins)}-${String(r.afterLosses)}-${String(r.afterTies)}`;
 
 export function parseReleaseTag(text: string | null | undefined): Semver | null {
-  const m = text === null || text === undefined ? null : SEMVER_TAG.exec(text);
+  const m = text == null ? null : SEMVER_TAG.exec(text);
   if (m === null) {
     return null;
   }

@@ -17,7 +17,7 @@ import { type EventKind, eventsOf, isReferenceChange, type LogEvent } from "../k
 import { type ComparisonReport, freshIncumbent, lastReports, pairsReported } from "../kernel/reports.ts";
 import { heldAtGate } from "../kernel/task.ts";
 import { poweredFloor } from "../kernel/size.ts";
-import { asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keysIf } from "../meta/optional-key.ts";
 
@@ -93,7 +93,7 @@ export interface StarterRead {
   readonly key: string;
 }
 
-const levelOf = ({ data }: ComparisonReport) => (isNumber(data.level) ? data.level : 0);
+const levelOf = ({ data }: ComparisonReport) => numberOf(data.level);
 
 const EPOCH_SLICE_KINDS: readonly EventKind[] = [
   "harness.promoted",
@@ -212,10 +212,7 @@ function epochsWithReports(
   return slices.map(({ index: from, harness: reference, reverted, tasks, sessions, reports: own }, nth) => {
     const next = slices[nth + 1];
     const to = next?.index ?? null;
-    const comparisons = own.map(({ session, data }) => ({
-      id: session,
-      reading: isString(data.reading) ? data.reading : "",
-    }));
+    const comparisons = own.map(({ session, data }) => ({ id: session, reading: textOf(data.reading) }));
     const isStarter = reference === "starter" || (starter !== null && reference === starter);
     const referenceDigest = isStarter ? starter : reference;
     const { starter: starterHit, ...starterCheck } =
@@ -446,7 +443,7 @@ function starterReadsFrom(
   return entries.flatMap(({ epoch, starter }, nth) => {
     if (starter === null) return [];
     const { report, tally, test } = starter;
-    const fresh = asString(report.data.fresh) ?? "";
+    const fresh = textOf(report.data.fresh);
     const at = levelOf(report);
     const prior = entries.slice(0, nth);
     const priorReports = prior.flatMap(({ reports }) => reports);
@@ -599,11 +596,11 @@ export function validityOf(
   }>[],
   events: readonly LogEvent[],
 ) {
-  const shares = steps.flatMap(({ valid }) => (valid === null || valid === undefined ? [] : [valid.old]));
+  const shares = steps.flatMap(({ valid }) => (valid == null ? [] : [valid.old]));
   const scored = shares.reduce((sum, old) => sum + old.reduce((a, b) => a + b, 0), 0);
   const starter = starterIn(events);
   const stepped = steps.flatMap(({ fresh, reading, points }) =>
-    reading === "step" && fresh !== starter && points !== null && points !== undefined ? [points] : [],
+    reading === "step" && fresh !== starter && points != null ? [points] : [],
   );
   return {
     scored,

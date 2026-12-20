@@ -15,10 +15,13 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
   asRecord,
   asString,
+  asStrings,
   isNumber,
   isString,
   type JsonObject,
   type JsonValue,
+  numberOf,
+  textOf,
   typeName,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -142,12 +145,11 @@ type SmallestFn = (inner: JsonValue | undefined) => JsonValue;
 const DO_NOTHING_BY_TYPE: Readonly<Record<string, (held: JsonObject, smallest: SmallestFn) => JsonValue>> = {
   object: (held, smallest) => {
     const props = asRecord(held.properties) ?? {};
-    const req = Array.isArray(held.required) ? held.required.filter(isString) : [];
+    const req = asStrings(held.required);
     return Object.fromEntries(req.map((name) => [name, smallest(props[name])]));
   },
-  array: (held, smallest) =>
-    Array.from({ length: isNumber(held.minItems) ? held.minItems : 0 }, () => smallest(held.items)),
-  string: (held) => "x".repeat(isNumber(held.minLength) ? held.minLength : 0),
+  array: (held, smallest) => Array.from({ length: numberOf(held.minItems) }, () => smallest(held.items)),
+  string: (held) => "x".repeat(numberOf(held.minLength)),
   number: (held) =>
     isNumber(held.minimum) ? held.minimum : isNumber(held.exclusiveMinimum) ? held.exclusiveMinimum + 1 : 0,
   boolean: () => false,
@@ -175,7 +177,7 @@ function doNothingAnswer(
   const choice = [held.anyOf, held.oneOf].find((options) => Array.isArray(options));
   if (Array.isArray(choice)) return smallest(choice[0]);
   const rawType = Array.isArray(held.type) ? held.type[0] : held.type;
-  const kind = rawType === "integer" ? "number" : isString(rawType) ? rawType : "";
+  const kind = rawType === "integer" ? "number" : textOf(rawType);
   return DO_NOTHING_BY_TYPE[kind]?.(held, smallest) ?? null;
 }
 

@@ -21,7 +21,15 @@ import {
   type TraceRole,
 } from "../../../../src/kernel/trace.ts";
 import { blockingOf } from "../../../../src/kernel/verify.ts";
-import { asNumber, asRecord, asString, isString, type JsonObject } from "../../../../src/meta/json-shape.ts";
+import {
+  asArray,
+  asNumber,
+  asRecord,
+  asString,
+  isString,
+  type JsonObject,
+  textOf,
+} from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { countBy } from "../../../../src/meta/tally.ts";
 import {
@@ -81,7 +89,7 @@ const sidesIn = once(
   (log) => new Map(movesIn(log).flatMap((m) => (m.step === "comparison" ? [[m.id, m] as const] : []))),
 );
 const callsIn = once(({ events }) =>
-  countBy(eventsOf(events, "solve.call"), ({ event: { data } }) => (isString(data.solve) ? data.solve : "")),
+  countBy(eventsOf(events, "solve.call"), ({ event: { data } }) => textOf(data.solve)),
 );
 const findingsIn = once(
   ({ events }) =>
@@ -103,7 +111,7 @@ const verdictIndexIn = once(
 function endingOf(ending: JsonObject | null, tier: Tier): Ending | null {
   if (ending === null) return null;
   const { outcome, kind, reason } = ending;
-  const said = isString(reason) ? reason : "";
+  const said = textOf(reason);
   if (outcome === "pass") return { outcome };
   if (outcome === "flagged") return { outcome, reason: examTier(tier) ? said : FLAGGED_WITHHELD };
   if (outcome === "fail" && kind === "broken-harness") return { outcome, kind, reason: said };
@@ -128,7 +136,7 @@ function rulingOf(
   return {
     ruling,
     by: Object.hasOwn(finding, "probeRows") ? "referee" : "host",
-    reason: isString(finding.reason) ? finding.reason : "",
+    reason: textOf(finding.reason),
   };
 }
 
@@ -357,7 +365,7 @@ export function solveAnswer(reading: Reading, query: Query<"solve">): SolveDetai
     rulingWithheld(log, solve.id),
   ];
   const practised = then.released.includes(row.task) && practiceIn(log).has(solve.id);
-  const [load] = Array.isArray(solve.start.load) ? solve.start.load : [];
+  const [load] = asArray(solve.start.load);
   const verdictIdx = exam && judged !== undefined ? verdictIndexIn(log).get(solve.id) : undefined;
   const fullAnswer = verdictIdx === undefined ? undefined : readEventAt(found.path, verdictIdx)?.data.answer;
   return {

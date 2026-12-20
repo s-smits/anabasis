@@ -16,7 +16,7 @@ import {
   wilcoxonP,
 } from "#src/kernel/compare.ts";
 import type { Paired, Tally } from "#src/kernel/compare.ts";
-import { CALL_KINDS, type LogEvent, readCompact } from "#src/kernel/log.ts";
+import { CALL_KINDS, eventsOf, type LogEvent, readCompact } from "#src/kernel/log.ts";
 import { headroomStatus, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
 import {
@@ -182,14 +182,14 @@ function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>) 
 function rowsOf(events: readonly LogEvent[], level: number | null, only: string | null) {
   const solves = ended(solvesIn(events));
   const starts = new Map(
-    events.flatMap(({ kind, data }, at): [string, Start][] =>
-      kind === "comparison.started" && isString(data.session)
+    eventsOf(events, "comparison.started").flatMap(({ index: at, event: { data } }): [string, Start][] =>
+      isString(data.session)
         ? [[data.session, { data, rate: billedRate(solves.filter(({ finished }) => finished < at)) }]]
         : [],
     ),
   );
   const { bests } = poolOf(events);
-  const promoted = events.flatMap(({ kind }, at) => (kind === "harness.promoted" ? [at] : []));
+  const promoted = eventsOf(events, "harness.promoted").map(({ index }) => index);
   return lastReports(events)
     .filter(({ session }) => only === null || session === only)
     .map((report) => ({

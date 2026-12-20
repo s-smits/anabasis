@@ -8,6 +8,7 @@ import { isString } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { hasText } from "#src/meta/text.ts";
 import { modelNamed } from "../campaign/campaign.ts";
 import { hostNamed, hostsOf, localClusterForRoot, ownName, rawLocalForRoot, RUN_CAP } from "./host-config.ts";
 import type { Host } from "./host-config.ts";
@@ -168,7 +169,7 @@ async function freshHosts(unavailable: readonly string[]): Promise<FreshHost[]> 
 
 function runHostPool(value: string | undefined, known: readonly Host[]): ReadonlySet<string> | null {
   const trimmed = value?.trim();
-  if (trimmed === undefined || trimmed === "" || trimmed === "all") return null;
+  if (!hasText(trimmed) || trimmed === "all") return null;
   const valid = new Set([HERE, ...known.map((host) => host.name)]);
   const chosen = trimmed.split(",").map((name) => name.trim());
   if (chosen.some((name) => name === "" || !valid.has(name))) {

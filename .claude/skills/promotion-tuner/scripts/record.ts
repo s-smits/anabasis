@@ -3,7 +3,7 @@ import { epochsOf } from "#src/campaign/climb.ts";
 import { startOf } from "#src/campaign/comparison.ts";
 import { judgeIn, objectiveRuleIn, type Paired, type StepTest, stepTestIn } from "#src/kernel/compare.ts";
 import { familiesOf } from "#src/kernel/history.ts";
-import { type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { type ComparisonReport, lastReports, pairsReported } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
@@ -161,8 +161,8 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
   const reports = lastReports(events);
   const families = familiesOf(events);
   const epochs = epochsOf(events, false);
-  const promotions = events.flatMap(({ kind, data }, index) =>
-    kind === "harness.promoted" && isString(data.harness) ? [{ index, harness: data.harness }] : [],
+  const promotions = eventsOf(events, "harness.promoted").flatMap(({ index, event: { data } }) =>
+    isString(data.harness) ? [{ index, harness: data.harness }] : [],
   );
   return reports.flatMap((report, at): Comparison[] => {
     const { old, fresh, reading, level } = report.data;

@@ -1,4 +1,4 @@
-import type { EventKind, LogEvent } from "../kernel/log.ts";
+import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { isString } from "../meta/json-shape.ts";
 
 export type Ending =
@@ -36,39 +36,26 @@ export type ScheduledAction = (
 
 export const short = (digest: string): string => digest.slice(0, 8);
 
+const MOVE_SAY: Readonly<Partial<Record<ScheduledAction["move"], string>>> = {
+  draft: "Examiner drafts the exam",
+  accept: "audit the exam checker",
+  prepare: "prepare and release practice tasks",
+  examine: "wake Examiner",
+  build: "run Builder",
+};
+
 export function decidedLine(decided: ScheduledAction): string {
   const named = (harness: string) => (harness === "starter" ? "the Starter Pack" : short(harness));
-  const what = (): string => {
-    switch (decided.move) {
-      case "draft":
-        return "Examiner drafts the exam";
-
-      case "accept":
-        return "audit the exam checker";
-
-      case "prepare":
-        return "prepare and release practice tasks";
-
-      case "examine":
-        return "wake Examiner";
-
-      case "build":
-        return "run Builder";
-
-      case "compare":
-        return `compare ${named(decided.fresh)} against ${named(decided.reference)}`;
-
-      case "promote":
-        return `promote harness ${short(decided.harness)}`;
-
-      case "revert":
-        return `revert reference to ${named(decided.harness)}`;
-
-      case "end":
-        return `campaign ends (${decided.ending})`;
-    }
-  };
-  return `${what()}: ${decided.why}`;
+  const what =
+    MOVE_SAY[decided.move] ??
+    (decided.move === "compare"
+      ? `compare ${named(decided.fresh)} against ${named(decided.reference)}`
+      : decided.move === "promote"
+        ? `promote harness ${short(decided.harness)}`
+        : decided.move === "revert"
+          ? `revert reference to ${named(decided.harness)}`
+          : `campaign ends (${decided.move === "end" ? decided.ending : ""})`);
+  return `${what}: ${decided.why}`;
 }
 
 export type Called = (harness: string) => string;
@@ -92,10 +79,23 @@ function letters(nth: number): string {
   return rest === 0 ? last : `${letters(rest - 1)}${last}`;
 }
 
+const NAMING_KINDS: readonly EventKind[] = [
+  "build.started",
+  "harness.version",
+  "build.finished",
+  "build.checkpoint",
+  "harness.imported",
+  "comparison.started",
+  "harness.promoted",
+  "harness.reverted",
+];
+
 export function namesOf(events: readonly LogEvent[]): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   let next = 1;
-  for (const { kind, data } of events) {
+  for (const {
+    event: { kind, data },
+  } of eventsOf(events, NAMING_KINDS)) {
     for (const field of NAMING[kind] ?? []) {
       const digest = data[field];
       if (!isString(digest) || !DIGEST.test(digest) || names.has(digest)) continue;

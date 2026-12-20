@@ -428,7 +428,8 @@ export function opened(
     examiner: seatOf(values.examiner, values["examiner-effort"], was?.seats.examiner),
     reviewer: seatOf(values.reviewer, values["reviewer-effort"], was?.seats.reviewer),
   };
-  const began = events.findLast(({ kind, data }) => kind === STARTED && isNumber(data.level))?.data.level;
+  const began = eventsOf(events, STARTED).findLast(({ event: { data } }) => isNumber(data.level))?.event.data
+    .level;
   if (isNumber(began) && values.level !== undefined && Number(values.level) !== began)
     throw new Error(
       `--level ${values.level}: the campaign's comparisons began at level ${String(began)}, and a term is never moved after a result. Drop the flag; another level is another campaign`,
@@ -438,7 +439,7 @@ export function opened(
   if (
     was !== null &&
     externalWebSearch !== (was.externalWebSearch === true) &&
-    events.some(({ kind }) => kind === STARTED || kind === "solve.started")
+    eventsOf(events, [STARTED, "solve.started"]).length > 0
   )
     throw new Error(
       `--${externalWebSearch ? "" : "no-"}external-web-search: solves already began; changing it mid-campaign breaks comparability`,
@@ -485,7 +486,7 @@ export function opened(
     opening,
     was === null ? resolvedSeats.examiner !== null : freshIncumbent(events),
   );
-  const { answers: _heard, led: _led, ...kept } = events.findLast(({ kind }) => kind === OPENED)?.data ?? {};
+  const { answers: _heard, led: _led, ...kept } = eventsOf(events, OPENED).at(-1)?.event.data ?? {};
   if (!values["dry-run"] && (heard.length > 0 || !sameJsonValue(kept, record))) {
     mkdirSync(dirname(log), { recursive: true });
     append(log, OPENED, {
@@ -498,8 +499,8 @@ export function opened(
 
 export function nextId(events: readonly LogEvent[], prefix: string): string {
   const taken = events.flatMap(({ data }) => {
-    const id = isString(data.session) && data.session.startsWith(`${prefix}-`) ? data.session : "";
-    const nth = Number(id.slice(prefix.length + 1));
+    const id = textOf(data.session);
+    const nth = id.startsWith(`${prefix}-`) ? Number(id.slice(prefix.length + 1)) : Number.NaN;
     return Number.isInteger(nth) ? [nth] : [];
   });
   return `${prefix}-${String(Math.max(0, ...taken) + 1)}`;

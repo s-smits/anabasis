@@ -1,4 +1,4 @@
-import { LOG_FILE, type LogEvent } from "#src/kernel/log.ts";
+import { type EventKind, eventsOf, LOG_FILE, type LogEvent } from "#src/kernel/log.ts";
 import {
   closeSync,
   existsSync,
@@ -11,7 +11,7 @@ import {
   statSync,
 } from "#src/meta/filesystem.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { containsPath } from "#src/meta/path-containment.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
@@ -202,15 +202,17 @@ export async function campaignLogs(
   });
 }
 
+const REHEARSED_KINDS: readonly EventKind[] = ["campaign.setting", "campaign.opened"];
+
 export function rehearsed(events: readonly LogEvent[]): boolean {
-  for (const { kind, data } of events) {
+  for (const {
+    event: { kind, data },
+  } of eventsOf(events, REHEARSED_KINDS)) {
     if (kind === "campaign.setting") {
-      const m = asRecord(data.solver)?.model;
-      if (isString(m) && m.startsWith("faux/")) return true;
-    } else if (kind === "campaign.opened") {
+      if (textOf(asRecord(data.solver)?.model).startsWith("faux/")) return true;
+    } else {
       for (const seat of Object.values(asRecord(data.seats) ?? {})) {
-        const m = asRecord(seat)?.model;
-        if (isString(m) && m.startsWith("faux/")) return true;
+        if (textOf(asRecord(seat)?.model).startsWith("faux/")) return true;
       }
     }
   }

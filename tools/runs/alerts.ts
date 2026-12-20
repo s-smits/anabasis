@@ -364,10 +364,8 @@ export function degradationLines(events: readonly LogEvent[]): string[] {
   const summary = modelSummary(service);
   if (rows.length === 0) return summary;
   const comparisonOf = new Map(
-    events.flatMap(({ kind, data }) =>
-      kind === "solve.started" && isString(data.solve) && isString(data.comparison)
-        ? [[data.solve, data.comparison] as const]
-        : [],
+    eventsOf(events, "solve.started").flatMap(({ event: { data } }) =>
+      isString(data.solve) && isString(data.comparison) ? [[data.solve, data.comparison] as const] : [],
     ),
   );
   const seats = TRACE_ROLES.flatMap((seat) => {

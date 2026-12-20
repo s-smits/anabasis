@@ -12,7 +12,7 @@ import { examinerSessions, verdictsOf } from "#src/kernel/solves.ts";
 import type { Task } from "#src/kernel/verify.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isFunction, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, isFunction, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -99,7 +99,7 @@ function scripted(calls: readonly (readonly [string, JsonObject] | FauxResponseF
     faux.appendResponses([answer]);
     if (
       context.messages.some(
-        ({ role, content }) => role === "system" && isString(content) && content.startsWith(SUMMARISER),
+        ({ role, content }) => role === "system" && textOf(content).startsWith(SUMMARISER),
       )
     ) {
       return fauxAssistantMessage("A scripted session holds nothing to summarise.");

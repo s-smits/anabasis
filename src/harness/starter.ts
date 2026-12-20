@@ -127,16 +127,16 @@ PY
 .toolchain/bin/${CHECKER} '{"rota":"draft.json","limits":"data/limits.json"}'
 \`\`\`
 
-Run \`check_harness\` after changing the manifest. This also makes the generated CLI available in your own shell. Run \`ana-tool --help\`, \`ana-tool ${CHECKER} --help\` and \`ana-tool ${CHECKER} --rota draft.json --limits data/limits.json --violations\` from the fixture directory. Remove local fixtures before freezing. Inspect a practice trace. Could the solver choose the right tool from its description alone, supply the arguments and act on the result?
+Run \`check_harness\` after changing the manifest to enable the CLI in your shell. Try \`ana-tool --help\`, \`ana-tool ${CHECKER} --help\` and \`ana-tool ${CHECKER} --rota draft.json --limits data/limits.json --violations\` from the fixture directory. Remove fixtures before freezing.
 
 Use distinct names of up to 45 letters, digits, underscores or hyphens, starting with a letter. A type alone (e.g. \`"path": "string"\`) is a required argument. Use the object form above for descriptions and optional arguments. For a fixed choice use \`{"type":"string","enum":["hours","days"],"description":"Time unit"}\`. The native call and CLI reject other values. Check the same choices in the library for direct imports. Apply defaults only to omitted options. Use \`string\`, \`number\`, \`integer\`, \`boolean\` or \`string[]\`. For no arguments use \`{}\`. Check valid, misspelt and omitted options against known results, including combinations that take different code paths. Pass paths for large inputs. You can change the coding tools in \`presets\`. Without a spec the solver gets the four defaults.
 
 ## Other components
 
-- \`agent/BUILT_AGENTS.md\` is an optional operating guide. Keep it lean (guides and registered tool schemas tax every turn): explain domain decisions and non-obvious entry points, and let the current task determine deliverables, formats and how much analysis is useful.
+- Use the optional \`agent/BUILT_AGENTS.md\` for decisions and entry points the Solver might miss. Let the task determine deliverables and depth.
+- Keep only verified, reusable notes in \`.toolchain/docs/\`. Name each file for what it covers. The Solver sees the filenames under \`$ANA_HARNESS_DOCS\`.
 - Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
 - Compile native dependencies with an executable \`.toolchain/setup\`. Write its outputs to \`$ANA_TOOLCHAIN_BUILD\`. They are cached per machine and read-only in solves, with \`$ANA_TOOLCHAIN_BUILD/bin\` on PATH. Keep \`.toolchain/\` itself free of compiled binaries. Your own shell has no build directory, so test programs that need it with \`check_harness\` and practice.
-- Place reference notes in \`.toolchain/docs/\`. The solver can read them on demand via \`$ANA_HARNESS_DOCS\`.
 
 ## Checking the delivery
 

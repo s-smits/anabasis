@@ -368,6 +368,7 @@ export function submitTool(
     api: ToolExecutionApi,
     context: Context,
   ): Promise<ToolExecutionResult> => {
+    if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
     if (desk.submitted !== undefined) return ending(text("Submitted."));
     const why = malformed?.trim() ?? "";
     desk.flagged ??= why === "" ? undefined : why;

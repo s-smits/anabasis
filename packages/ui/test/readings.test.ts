@@ -666,11 +666,16 @@ describe("where each task and harness stands", () => {
       kind: "campaign.word",
       data: { word: "note", why: "healed-tail-check" },
     })}\n`;
-    const sameLenTorn = next.slice(0, -1).replace("}", " ");
+    const sameLenTorn = `${next.slice(0, -2)}  `;
+    expect(Buffer.byteLength(sameLenTorn)).toBe(Buffer.byteLength(next));
     writeFileSync(logPath, `${original}${sameLenTorn}`);
+    const tornList = await ask("campaigns", {}, "default", root);
+    expect(tornList.answer.issues.some(({ message }) => message.includes("last line is torn"))).toBe(true);
     const torn = await ask("log", { key }, "default", root);
     expect(torn.answer.issues.some(({ message }) => message.includes("last line is torn"))).toBe(true);
     writeFileSync(logPath, `${original}${next}`);
+    const healedList = await ask("campaigns", {}, "default", root);
+    expect(healedList.answer.issues).toEqual([]);
     const healed = await ask("log", { key }, "default", root);
     expect(healed.answer.issues).toEqual([]);
     expect(healed.answer.rows.length).toBe(torn.answer.rows.length + 1);

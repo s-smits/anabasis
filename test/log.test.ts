@@ -423,7 +423,8 @@ describe("the log", () => {
     const tornPath = fresh();
     const base = `${JSON.stringify({ at: "2026-12-20T00:00:00.000Z", kind: "campaign.word", data: { word: "pad", pad: "p".repeat(70_000) } })}\n`;
     const committed = `${JSON.stringify({ at: "2026-12-20T00:00:01.000Z", kind: "campaign.word", data: { word: "ok" } })}\n`;
-    const sameLenTorn = committed.slice(0, -1).replace("}", " ");
+    const sameLenTorn = `${committed.slice(0, -2)}  `;
+    expect(Buffer.byteLength(sameLenTorn)).toBe(Buffer.byteLength(committed));
     writeFileSync(tornPath, `${base}${sameLenTorn}`);
     expect(readLog(tornPath, TRACE_KINDS).torn).toBe(true);
     expect(readCompact(tornPath, TRACE_KINDS)).toHaveLength(1);

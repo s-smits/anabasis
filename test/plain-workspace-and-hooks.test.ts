@@ -443,6 +443,45 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         if (checkMs !== undefined) expect(Date.now() - t0).toBeLessThan(3000);
       }
 
+      const sigTool = join(killTools, "bin", "sig-check");
+      writeFileSync(
+        sigTool,
+        '#!/usr/bin/env python3\nimport signal\nprint("UNBLOCKED" if signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, set()) else "BLOCKED")\n',
+      );
+      chmodSync(sigTool, 0o755);
+      writeFileSync(
+        join(killDir, "brief.json"),
+        JSON.stringify({
+          correctnessContract: "check-program/v1",
+          truthChecks: [
+            {
+              id: "check-sig",
+              citedDecisionIds: ["R1"],
+              execution: {
+                families: "all",
+                artifactPaths: ["$"],
+                publicInputPaths: ["$"],
+                hidden: "whole",
+                requiredToolIds: ["sig-check"],
+                evidence: { kind: "external", requiredToolIds: ["sig-check"] },
+              },
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        join(killDir, "evaluator.py"),
+        'CHECKS = {"check-sig": lambda req, rt: rt.tools.run({"toolId": "sig-check"})["stdout"].strip() == "UNBLOCKED"}\n',
+      );
+      expect(
+        (
+          await openVerifier({ checks: killDir, tools: killTools })(
+            { taskId: "tsig", family: "f1", publicInput: {}, hidden: {} },
+            { files: [] },
+          )
+        ).kind,
+      ).toBe("pass");
+
       const auditDir = join(root, "audit-del");
       mkdirSync(join(auditDir, "work"), { recursive: true });
       mkdirSync(join(auditDir, "probes", "p1"), { recursive: true });

@@ -1,5 +1,15 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  closeSync,
+  existsSync,
+  lockExclusiveSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  withAsyncFileLock,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedSpawn, processAnswers, runtimeProcess } from "../src/meta/process.ts";
 import { join, sep } from "../src/meta/path.ts";
@@ -18,6 +28,24 @@ import {
   zeroExitText,
 } from "../src/meta/subprocess.ts";
 import { isObject, type JsonValue } from "../src/meta/json-shape.ts";
+
+it("cancels a toolchain setup even if the file lock becomes available during the wait", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ana-lock-"));
+  const file = join(dir, "lock");
+  const stop = new AbortController();
+  const fd = openSync(file, "a");
+  try {
+    lockExclusiveSync(fd);
+    const waiting = withAsyncFileLock(file, () => Promise.resolve("entered"), { signal: stop.signal });
+    await Bun.sleep(5);
+    stop.abort();
+    closeSync(fd);
+    await expect(waiting).rejects.toThrow("aborted while waiting for file lock");
+    expect(await withAsyncFileLock(file, () => Promise.resolve("entered"))).toBe("entered");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("path containment", () => {
   it("contains host paths at a separator boundary, including roots with a trailing separator", () => {

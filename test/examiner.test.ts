@@ -744,6 +744,45 @@ describe("a session that writes tasks", () => {
     expect(examined.held).toHaveLength(1);
   });
 
+  it("keeps the same public work out of both practice and the draw regardless of family or order", async () => {
+    for (const order of ["before", "together", "after"]) {
+      const s = seat("write", []);
+      const update = toolOf(writing(s.request, undefined, { home: dirname(s.log) }));
+      const copy = { ...instance(7), family: "another", hidden: { seed: 2 } };
+      const practice = ["x-1-001"];
+      await invoke(update, "first", { add: [instance(7)] });
+      if (order === "before") {
+        await invoke(update, "copy", { add: [copy] });
+        await expect(invoke(update, "release", { practice })).rejects.toThrow("same public input");
+        expect(taskSets(read(s.log)).released).toHaveLength(0);
+        await invoke(update, "resolve", { practice, remove: ["x-1-002"] });
+      } else {
+        if (order === "after") await invoke(update, "release", { practice });
+        const result = await invoke(update, "copy", {
+          add: [copy],
+          ...(order === "together" ? { practice } : {}),
+        });
+        expect(JSON.stringify(result.output)).toContain("released for practice");
+        if (order === "together") await invoke(update, "release", { practice });
+      }
+      const state = taskSets(read(s.log));
+      expect(state.released).toHaveLength(1);
+      expect(state.held).toHaveLength(0);
+      await invoke(update, "fresh", { add: [{ ...instance(8), family: "another" }] });
+      expect(taskSets(read(s.log)).held).toHaveLength(1);
+    }
+  });
+
+  it("does not quarantine the public inputs of a discarded sibling", async () => {
+    const s = seat("write", []);
+    const update = toolOf(writing(s.request, undefined, { home: dirname(s.log) }));
+    await invoke(update, "first", { add: [instance(7), instance(8)] });
+    await invoke(update, "remove", { remove: ["x-1-001"] });
+    await invoke(update, "release", { practice: ["x-1-002"] });
+    await invoke(update, "fresh", { add: [{ ...instance(7), family: "another" }] });
+    expect(taskSets(read(s.log)).held).toHaveLength(1);
+  });
+
   it("edits a task set from JSON, releasing whole families and preserving earlier work on refusal", async () => {
     const s = seat("write", []);
     const home = dirname(s.log);

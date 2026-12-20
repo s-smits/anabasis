@@ -160,8 +160,8 @@ export async function withAsyncFileLock<T>(
     const fd = openSync(lockPath, "a");
     try {
       while (flockFn()(fd, LOCK_EX | LOCK_NB) !== 0) {
-        checkLockWait(signal, deadlineMs);
         await Bun.sleep(40);
+        checkLockWait(signal, deadlineMs);
       }
       return await fn();
     } finally {

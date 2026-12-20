@@ -134,6 +134,45 @@ describe.concurrent("Claude transcript forks and saves", () => {
     expect(readFileSync(join(out, "x-1.jsonl"), "utf8")).toBe(transcript);
   });
 
+  it("resumes mixed tool turns without replaying the host or inventing a search result", () => {
+    const host = { type: "tool_use", id: "host", name: "mcp__custom-tools__update_taskset" };
+    const search = { type: "tool_use", id: "search", name: "WebSearch" };
+    for (const calls of [
+      [host, search],
+      [search, host],
+    ]) {
+      for (const finished of [true, false]) {
+        const dir = mkdtempSync(join(root, "mixed-"));
+        const project = join(dir, "projects", CLAUDE_PROJECT_DIR);
+        const snapshot = { dir, seat: "examiner" };
+        const file = join(project, `${sid}.jsonl`);
+        mkdirSync(project, { recursive: true });
+        const rows = [assistant("mixed", "msg", calls)];
+        if (finished)
+          rows.push(
+            row("user", "answer", {
+              message: {
+                role: "user",
+                content: [{ type: "tool_result", tool_use_id: "search", content: "saved" }],
+              },
+            }),
+          );
+        const original = `${rows.join("\n")}\n`;
+        writeFileSync(file, original);
+        expect(saveTranscript(dir, snapshot, sid, "mixed", ["host"])).toBe(true);
+        expect(() => stageResume(dir, snapshot, [])).toThrow("Missing results");
+        const result = { type: "tool_result", tool_use_id: "host", content: "committed" };
+        stageResume(dir, snapshot, [result]);
+        const resumed = readFileSync(file, "utf8");
+        expect(transcriptTurns(resumed).turns.at(-1)?.open).toEqual([]);
+        expect(resumed.match(/"tool_use_id":"host"/gu)).toHaveLength(1);
+        expect(resumed.match(/"tool_use_id":"search"/gu)).toHaveLength(1);
+        expect(resumed.includes('"is_error":true')).toBe(!finished);
+        expect(readFileSync(join(dir, "examiner.jsonl"), "utf8")).toBe(original);
+      }
+    }
+  });
+
   it("keeps the previous checkpoint until every pending tool is on disk", () => {
     const config = mkdtempSync(join(root, "checkpoint-"));
     const project = join(config, "projects", CLAUDE_PROJECT_DIR);

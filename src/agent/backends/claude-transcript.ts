@@ -25,6 +25,7 @@ interface TranscriptTurn {
   readonly endUuid: string;
   readonly endLine: number;
   readonly open: readonly string[];
+  readonly searches: readonly string[];
   readonly tools: readonly string[];
   readonly thinking: string;
   readonly compactedInside: boolean;
@@ -41,7 +42,7 @@ export interface ParsedTranscript {
 interface TurnAcc {
   end: string;
   endLine: number;
-  readonly open: Set<string>;
+  readonly open: Map<string, unknown>;
   readonly tools: string[];
   thinking: string;
   compactedInside: boolean;
@@ -104,7 +105,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
         current = {
           end: entry.uuid,
           endLine: lineIndex,
-          open: new Set(),
+          open: new Map(),
           tools: [],
           thinking: "",
           compactedInside: false,
@@ -118,7 +119,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
       if (current.thinking === "") current.thinking = thinkingHead(blocks);
       for (const block of blocks) {
         if (block.type !== "tool_use" || !isString(block.id)) continue;
-        current.open.add(block.id);
+        current.open.set(block.id, block.name);
         if (isString(block.name)) current.tools.push(shortTool(block.name));
       }
     } else if (current === null) {
@@ -147,7 +148,8 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
       turn: index + 1,
       endUuid: turn.end,
       endLine: turn.endLine,
-      open: [...turn.open],
+      open: [...turn.open.keys()],
+      searches: [...turn.open].flatMap(([id, name]) => (name === "WebSearch" ? [id] : [])),
       tools: turn.tools,
       thinking: turn.thinking,
       compactedInside: turn.compactedInside,
@@ -197,6 +199,10 @@ export function stageFork(configDir: string, fork: ClaudeFork) {
   };
 }
 
+function hostCalls(turn: TranscriptTurn) {
+  return turn.open.filter((id) => !turn.searches.includes(id));
+}
+
 export function stageResume(
   configDir: string,
   persist: ClaudePersist,
@@ -207,20 +213,26 @@ export function stageResume(
   const { sessionId, turns, lines } = transcriptTurns(readFileSync(source, "utf8"));
   const last = turns.at(-1);
   if (sessionId === null || last === undefined) throw new Error("Missing Claude conversation");
-  const pending = new Set(last.open);
+  const pending = new Set(hostCalls(last));
   for (const result of results) {
     if (!isString(result.tool_use_id) || !pending.delete(result.tool_use_id))
       throw new Error("Claude and Pi disagree about the last tool call");
   }
   if (pending.size > 0) throw new Error("Missing results for the last Claude tool calls");
-  if (results.length === 0) return stage(configDir, sessionId, lines);
+  if (results.length === 0 && last.searches.length === 0) return stage(configDir, sessionId, lines);
+  const interrupted = last.searches.map((id) => ({
+    type: "tool_result",
+    tool_use_id: id,
+    is_error: true,
+    content: "WebSearch was interrupted before its result was saved.",
+  }));
   const reply = capturedJsonStringify({
     type: "user",
     uuid: crypto.randomUUID(),
     parentUuid: last.endUuid,
     sessionId,
     timestamp: new Date().toISOString(),
-    message: { role: "user", content: results },
+    message: { role: "user", content: [...results, ...interrupted] },
   });
   return stage(configDir, sessionId, [...lines, reply]);
 }
@@ -237,7 +249,8 @@ export function saveTranscript(
   const snapshot = readFileSync(source, "utf8");
   if (!snapshot.includes(uuid)) return false;
   const parsed = transcriptTurns(snapshot);
-  const open = parsed.turns.at(-1)?.open;
+  const last = parsed.turns.at(-1);
+  const open = last && hostCalls(last);
   if (
     parsed.assistantUuid !== uuid ||
     open?.length !== pending.length ||

@@ -278,6 +278,40 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       );
       expect(killVerdict.kind).toBe("non-result");
 
+      const wrapTool = join(killTools, "bin", "wrap-sleep");
+      writeFileSync(wrapTool, "#!/bin/sh\nsleep 5 &\nwait\n");
+      chmodSync(wrapTool, 0o755);
+      writeFileSync(
+        join(killDir, "brief.json"),
+        JSON.stringify({
+          correctnessContract: "check-program/v1",
+          truthChecks: [
+            {
+              id: "check-kill",
+              citedDecisionIds: ["R1"],
+              execution: {
+                families: "all",
+                artifactPaths: ["$"],
+                publicInputPaths: ["$"],
+                hidden: "whole",
+                requiredToolIds: ["wrap-sleep"],
+                evidence: { kind: "external", requiredToolIds: ["wrap-sleep"] },
+              },
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        join(killDir, "evaluator.py"),
+        'CHECKS = {"check-kill": lambda req, rt: rt.tools.run({"toolId": "wrap-sleep", "timeoutMs": 80})["exitCode"] == 0}\n',
+      );
+      const wrapVerdict = await openVerifier({ checks: killDir, tools: killTools, checkMs: 500 })(
+        { taskId: "tw", family: "f1", publicInput: {}, hidden: {} },
+        { files: [] },
+      );
+      expect(wrapVerdict.kind).toBe("non-result");
+      if (wrapVerdict.kind === "non-result") expect(wrapVerdict.reason).toContain("timed out");
+
       const isoDir = join(root, "py-iso");
       mkdirSync(isoDir, { recursive: true });
       const checkNames = Array.from({ length: 8 }, (_, idx) => `c${String(idx)}`);

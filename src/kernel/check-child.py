@@ -120,13 +120,29 @@ def _run_child(program, check, kind, tools_map, tool_ceiling_ms, objective_scale
     lapses = []
     active_tool = [None]
 
-    def _on_term(_signum, _frame):
-        proc = active_tool[0]
-        if proc is not None:
+    def _kill_tool(proc):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
             try:
                 proc.kill()
             except OSError:
                 pass
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        try:
+            proc.wait(timeout=0.2)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def _on_term(_signum, _frame):
+        proc = active_tool[0]
+        if proc is not None:
+            _kill_tool(proc)
         _exit(143)
 
     signal.signal(signal.SIGTERM, _on_term)
@@ -181,16 +197,20 @@ def _run_child(program, check, kind, tools_map, tool_ceiling_ms, objective_scale
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 close_fds=True,
+                start_new_session=True,
             )
             active_tool[0] = proc
             try:
                 raw_out, raw_err = proc.communicate(input=stdin_bytes, timeout=timeout)
             except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate()
+                _kill_tool(proc)
                 return _lapse("timeout", f"{tid} timed out")
             finally:
                 active_tool[0] = None
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
             out_s = raw_out.decode("utf-8", "replace").removeprefix("\ufeff")
             err_s = raw_err.decode("utf-8", "replace").removeprefix("\ufeff")
             if proc.returncode < 0:
@@ -315,6 +335,22 @@ def _main():
         pending = list(enumerate(items))
         active = {}
 
+        def cleanup_active():
+            for r_fd, slot in list(active.items()):
+                active.pop(r_fd, None)
+                try:
+                    os.close(r_fd)
+                except OSError:
+                    pass
+                stop_child(slot["pid"])
+                remove_marker(slot["marker"])
+
+        def _on_parent_term(_signum, _frame):
+            cleanup_active()
+            os._exit(143)
+
+        prev_term = signal.signal(signal.SIGTERM, _on_parent_term)
+
         def launch_next():
             nonlocal seq
             while pending and len(active) < width:
@@ -322,10 +358,13 @@ def _main():
                 seq += 1
                 marker = os.path.join(running_dir, f"{seq}.run")
                 marker_id = "objective" if kind in ("objective", "score") else item["checkId"]
-                with open(marker, "w", encoding="utf-8") as handle:
-                    handle.write(f"{seq}\n{marker_id}")
                 r_fd, w_fd = os.pipe()
-                pid = os.fork()
+                try:
+                    pid = os.fork()
+                except BaseException:
+                    os.close(r_fd)
+                    os.close(w_fd)
+                    raise
                 if pid == 0:
                     os.close(secret[0])
                     secret.clear()
@@ -337,7 +376,15 @@ def _main():
                             pass
                     _run_child(program, item, kind, tools_map, tool_ceiling_ms, objective_scale, all_files, w_fd)
                 os.close(w_fd)
-                os.set_blocking(r_fd, False)
+                try:
+                    os.set_blocking(r_fd, False)
+                    with open(marker, "w", encoding="utf-8") as handle:
+                        handle.write(f"{seq}\n{marker_id}")
+                except BaseException:
+                    os.close(r_fd)
+                    stop_child(pid)
+                    remove_marker(marker)
+                    raise
                 active[r_fd] = {
                     "idx": idx,
                     "pid": pid,
@@ -370,37 +417,43 @@ def _main():
             code = os.waitstatus_to_exitcode(status)
             results[slot["idx"]] = {"faulty": f"{slot['named']} exited {code} without a result"}
 
-        launch_next()
-        while active:
-            now = time.monotonic()
-            expired = [fd for fd, slot in active.items() if now >= slot["deadline"]]
-            for fd in expired:
-                finish_slot(fd, True)
-            if not active:
-                launch_next()
-                continue
-            wait_s = max(0.0, min(slot["deadline"] for slot in active.values()) - time.monotonic())
-            ready, _, _ = select.select(list(active.keys()), [], [], wait_s)
-            for fd in ready:
-                if fd not in active:
+        try:
+            launch_next()
+            while active:
+                now = time.monotonic()
+                expired = [fd for fd, slot in active.items() if now >= slot["deadline"]]
+                for fd in expired:
+                    finish_slot(fd, True)
+                if not active:
+                    launch_next()
                     continue
-                eof = False
-                while True:
-                    try:
-                        chunk = os.read(fd, 65536)
-                        if not chunk:
+                wait_s = max(0.0, min(slot["deadline"] for slot in active.values()) - time.monotonic())
+                ready, _, _ = select.select(list(active.keys()), [], [], wait_s)
+                for fd in ready:
+                    if fd not in active:
+                        continue
+                    eof = False
+                    while True:
+                        try:
+                            chunk = os.read(fd, 65536)
+                            if not chunk:
+                                eof = True
+                                break
+                            active[fd]["chunks"].append(chunk)
+                        except BlockingIOError:
+                            break
+                        except OSError:
                             eof = True
                             break
-                        active[fd]["chunks"].append(chunk)
-                    except BlockingIOError:
-                        break
-                    except OSError:
-                        eof = True
-                        break
-                if eof:
-                    finish_slot(fd, False)
-            launch_next()
-        return results
+                    if eof:
+                        finish_slot(fd, False)
+                launch_next()
+            return results
+        except BaseException:
+            cleanup_active()
+            raise
+        finally:
+            signal.signal(signal.SIGTERM, prev_term)
 
     results = run_batch(cell["checks"], "check")
     measured = None

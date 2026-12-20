@@ -363,5 +363,13 @@ describe("the log", () => {
     await Bun.sleep(20);
     writeFileSync(edited, `${head}${midB}${tail}`);
     expect(readCompact(edited, TRACE_KINDS)[1]?.data.word).toBe("hold");
+
+    const editedPartial = fresh();
+    const partial = '{"at":"2026-12-20T00:00:03.000Z","kind":"verdict","data":{"partial":';
+    writeFileSync(editedPartial, `${head}${midA}${tail}${partial}`);
+    expect(readCompact(editedPartial, TRACE_KINDS)[1]?.data.word).toBe("stop");
+    await Bun.sleep(20);
+    writeFileSync(editedPartial, `${head}${midB}${tail}${partial}`);
+    expect(readCompact(editedPartial, TRACE_KINDS)[1]?.data.word).toBe("hold");
   });
 });

@@ -133,6 +133,7 @@ interface TailEntry {
   readonly ino: number;
   mtimeMs: number;
   ctimeMs: number;
+  fileSize: number;
   offset: number;
   lineNo: number;
   head: Buffer;
@@ -543,7 +544,7 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     matchesSlice(fd, cached.offset - cached.tail.length, cached.tail);
   if (
     fingerprintOk &&
-    stat.size === cached.offset &&
+    stat.size === cached.fileSize &&
     stat.mtimeMs === cached.mtimeMs &&
     stat.ctimeMs === cached.ctimeMs &&
     (stat.size > SMALL_REVALIDATE_BYTES || Math.abs(Date.now() - stat.mtimeMs) >= 2000)
@@ -552,7 +553,7 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     TAIL_CACHE.set(key, cached);
     return cached.events.slice();
   }
-  const canTail = fingerprintOk && stat.size > cached.offset;
+  const canTail = fingerprintOk && stat.size > cached.fileSize;
   const added: LogEvent[] = [];
   const start = canTail ? { offset: cached.offset, lineNo: cached.lineNo } : { offset: 0, lineNo: 0 };
   const scanned = scanFd(fd, opts, start, (event) => {
@@ -570,6 +571,7 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
       : sliceAt(fd, scanned.offset - tailLen, tailLen);
   if (canTail) {
     for (const event of added) cached.events.push(event);
+    cached.fileSize = stat.size;
     cached.offset = scanned.offset;
     cached.lineNo = scanned.lineNo;
     cached.mtimeMs = stat.mtimeMs;
@@ -585,6 +587,7 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     ino: stat.ino,
     mtimeMs: stat.mtimeMs,
     ctimeMs: stat.ctimeMs,
+    fileSize: stat.size,
     offset: scanned.offset,
     lineNo: scanned.lineNo,
     head,

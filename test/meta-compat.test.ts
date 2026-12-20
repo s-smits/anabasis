@@ -100,6 +100,9 @@ describe("stable JSON identity", () => {
     const withSymbol = { [Symbol("k")]: 1 };
     const withNonEnum = Object.defineProperty({}, "hidden", { value: 1, enumerable: false });
     const weirdArray = Object.assign([1, 2], { extra: 3 });
+    class SubArray extends Array<number> {}
+    const subArray = SubArray.from([1, 2]);
+    const nullProtoArray: unknown = Object.setPrototypeOf([1, 2], null);
     for (const value of [
       Number.NaN,
       Number.POSITIVE_INFINITY,
@@ -110,6 +113,8 @@ describe("stable JSON identity", () => {
       withSymbol,
       withNonEnum,
       weirdArray,
+      subArray,
+      nullProtoArray,
     ]) {
       expect(() => stableJson(value)).toThrow(/not stable finite JSON/u);
       expect(() => hashJsonValue(value)).toThrow(/not stable finite JSON/u);

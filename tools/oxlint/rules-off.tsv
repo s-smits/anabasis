@@ -1,7 +1,7 @@
 rule	files	sites	status	reason
 ana/no-comments	src/kernel/acceptance.ts	33	off	Numbered acceptance-rule labels beside each check keep the exam acceptance specification explicit in one place.
 eslint/capitalized-comments	*	1654	off	Most of its sites open with an identifier, a path or a quoted value, whose case is not the comment's to change.
-eslint/curly	*	0	off	Biome formats every commit and immediately un-indents any stray second statement; `curly: multi-line` directly conflicted with Biome wrapping single-statement guards past 110 columns (218 trace hits in 14 days).
+eslint/curly	*	0	off	`bun fmt` formats every commit and immediately un-indents any stray second statement; `curly: multi-line` directly conflicted with wrapping single-statement guards past 110 columns (218 trace hits in 14 days).
 eslint/default-case	*	1	off	A `default` in a switch over a union stops `typescript/switch-exhaustiveness-check` from reporting a missing case, and its one site in src/campaign/move.ts is exhaustive.
 eslint/id-denylist	*	0	off	It checks nothing without a list of names, and the tree has none to forbid.
 eslint/id-length	*	759	off	Its sites are `a` and `b` in comparators, `x` in coordinates and `at` for indices, where a longer name says less.
@@ -21,7 +21,7 @@ eslint/no-inline-comments	*	15	off	Its sites are notes at the end of table rows 
 eslint/no-lonely-if	*	0	off	`unicorn/no-lonely-if`, which is on, reports the same shape.
 eslint/no-magic-numbers	*	10347	off	Its sites are fixture values, indices and limits used once, and a constant for each would add a name read once.
 eslint/no-negated-condition	*	0	off	Guard-first conditions (`!ok`, `value !== null ? fmt(value) : "none"`) are often clearer than inverted branches; both this rule and `unicorn/no-negated-condition` are off.
-eslint/no-nested-ternary	*	83	off	A nested conditional is the tree's form for a value chosen among three, laid out one branch a line by Biome.
+eslint/no-nested-ternary	*	83	off	A nested conditional is the tree's form for a value chosen among three, laid out one branch a line by `bun fmt`.
 eslint/no-plusplus	*	31	off	Its sites are loop counters and tallies, where `+= 1` says nothing more.
 eslint/no-restricted-globals	*	0	off	It checks nothing without a list, and the routes through src/meta are `ana/require-meta-runtime-import`'s.
 eslint/no-restricted-imports	*	0	off	It checks nothing without a list, and the routes through src/meta are `ana/require-meta-runtime-import`'s.
@@ -79,9 +79,9 @@ unicorn/no-array-callback-reference	*	207	off	Its sites pass a named function wh
 unicorn/no-await-expression-member	*	144	off	Its sites read one property of an awaited value (`(await read()).text`), where the temporary its fix adds is read once, in the next line.
 unicorn/no-instanceof-array	*	0	off	`unicorn/no-instanceof-builtins`, which is on, reports `instanceof Array` too.
 unicorn/no-negated-condition	*	0	off	Guard-first conditions (`!ok`, `value !== null ? fmt(value) : "none"`) are often clearer than inverted branches (70 trace hits in 14 days for zero safety gain).
-unicorn/no-nested-ternary	*	83	off	Requires parentheses around one-level nested ternaries, which Biome strips on every format; `eslint/no-nested-ternary` is also off for three-way conditionals.
+unicorn/no-nested-ternary	*	83	off	Requires parentheses around one-level nested ternaries, which `bun fmt` strips on every format; `eslint/no-nested-ternary` is also off for three-way conditionals.
 unicorn/no-null	*	2129	off	`null` is the tree's JSON value for absent, written to logs and read back, which `undefined` cannot carry.
-unicorn/number-literal-case	*	34	off	It asks for upper-case hexadecimal digits, and Biome lower-cases them on every write.
+unicorn/number-literal-case	*	34	off	It asks for upper-case hexadecimal digits, and `bun fmt` lower-cases them on every write.
 unicorn/prefer-code-point	*	0	off	`charCodeAt` returns `number` for fixed-width UTF-16/ASCII code-unit loops (such as constant-time token comparison), whereas `codePointAt` returns `number | undefined` and differs on surrogates.
 unicorn/prefer-dom-node-text-content	*	14	off	Its sites read `innerText` in Playwright UI checks, asserting visible rendered text rather than raw `textContent`.
 unicorn/prefer-number-coercion	*	5	off	`Number.parseInt` and `Number.parseFloat` read a leading number (`"12px"` gives 12) where `Number` gives NaN, so its fix changes behaviour at each site.

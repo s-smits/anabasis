@@ -105,7 +105,7 @@ export function fleetPlaces(root: string, jobs: number | undefined): readonly Pl
   const hosts = hostsFor(root).map((host) => ({ name: host.name, checks: checkSlots(host) }));
   if (hosts.length === 0) return [{ slots: jobs ?? 1 }];
   const dealt = new Map(hosts.map((host) => [host, 0]));
-  for (let left = jobs ?? Infinity; left > 0 && [...dealt].some(([h, s]) => s < h.checks); ) {
+  for (let left = jobs ?? Infinity; left > 0 && [...dealt].some(([h, s]) => s < h.checks);) {
     for (const [host, slots] of dealt) {
       if (left > 0 && slots < host.checks) {
         dealt.set(host, slots + 1);

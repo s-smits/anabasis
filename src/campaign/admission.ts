@@ -60,14 +60,7 @@ export interface Plan {
   readonly currentInstrument?: string;
 }
 export type Ending =
-  | "budget"
-  | "stop"
-  | "exam"
-  | "no-room"
-  | "environment"
-  | "operator"
-  | "control"
-  | "finished";
+  "budget" | "stop" | "exam" | "no-room" | "environment" | "operator" | "control" | "finished";
 export type ScheduledAction = (
   | { readonly move: "draft"; readonly why: string }
   | { readonly move: "accept"; readonly why: string }

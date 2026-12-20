@@ -56,6 +56,34 @@ const HOSTS = JSON.stringify([
 ]);
 const RUN = "stats-fresh-opus-builder";
 const DIGEST = "a".repeat(64);
+function judgedWriter(store: string) {
+  return (arm: string, task: string, runtime?: string, condition: JsonObject = {}, at = store) => {
+    mkdirSync(join(at, "judged", arm), { recursive: true });
+    const isBase = arm.startsWith("base-");
+    const isStarter = arm.startsWith("starter-");
+    const key = task.replace("/", "__");
+    writeFileSync(
+      join(at, "judged", arm, `${key}.json`),
+      `${JSON.stringify({
+        arm,
+        task,
+        label: `${arm}__${key}`,
+        harness: isBase || isStarter ? BARE_HARNESS_DIGEST : DIGEST,
+        points: (isBase || isStarter ? 5 : 8) + (task === "g/task2" ? 1 : 0),
+        total: 10,
+        solveUsd: 1,
+        judgeUsd: 1,
+        cut: [],
+        peeked: [],
+        delivered: true,
+        build: { of: isBase ? "base" : isStarter ? "starter" : "jobstat-run", usd: 0 },
+        runtime,
+        ...condition,
+      })}\n`,
+    );
+  };
+}
+
 const STATS = {
   name: "statbench",
   host: "bench",
@@ -221,34 +249,6 @@ describe("runs bench", () => {
     expect(ran).toHaveLength(6);
     expect(ran.some((words) => words.includes("--yes"))).toBe(false);
   });
-
-  function judgedWriter(store: string) {
-    return (arm: string, task: string, runtime?: string, condition: JsonObject = {}, at = store) => {
-      mkdirSync(join(at, "judged", arm), { recursive: true });
-      const isBase = arm.startsWith("base-");
-      const isStarter = arm.startsWith("starter-");
-      const key = task.replace("/", "__");
-      writeFileSync(
-        join(at, "judged", arm, `${key}.json`),
-        `${JSON.stringify({
-          arm,
-          task,
-          label: `${arm}__${key}`,
-          harness: isBase || isStarter ? BARE_HARNESS_DIGEST : DIGEST,
-          points: (isBase || isStarter ? 5 : 8) + (task === "g/task2" ? 1 : 0),
-          total: 10,
-          solveUsd: 1,
-          judgeUsd: 1,
-          cut: [],
-          peeked: [],
-          delivered: true,
-          build: { of: isBase ? "base" : isStarter ? "starter" : "jobstat-run", usd: 0 },
-          runtime,
-          ...condition,
-        })}\n`,
-      );
-    };
-  }
 
   test("jobbench scores compatible archives and refuses substituted baselines", async () => {
     const store = mkdtempSync(join(tmpdir(), "ana-jobbench-"));

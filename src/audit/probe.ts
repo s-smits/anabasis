@@ -1,7 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { createTwoFilesPatch } from "diff";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { installedPrograms } from "../harness/programs.ts";
@@ -224,7 +223,9 @@ function renderDraftDiff(prev: PriorDraftSnapshot, curr: Omit<PriorDraftSnapshot
       `${capturedJsonStringify(prev.contract, null, 2)}\n`,
       `${capturedJsonStringify(curr.contract, null, 2)}\n`,
     ] as const,
-  ].flatMap(([rel, a, b]) => (a === b ? [] : [createTwoFilesPatch(`prev/${rel}`, `curr/${rel}`, a, b)]));
+  ].flatMap(([rel, a, b]) =>
+    a === b ? [] : [Bun.diff.createPatch(a, b, { oldFileName: `prev/${rel}`, newFileName: `curr/${rel}` })],
+  );
   const prevDigests = new Map(prev.tasks.map((t) => [t.taskId, contentOf(t)]));
   const currIds = new Set(curr.tasks.map((t) => t.taskId));
   const changed = curr.tasks.filter((t) => prevDigests.get(t.taskId) !== contentOf(t)).map((t) => t.taskId);

@@ -78,21 +78,18 @@ function generator(seed: number) {
 
 function logOf(seed: number) {
   const { next, pick } = generator(seed);
-  const planned = Array.from(
-    { length: Math.floor(next() * 15) },
-    (_, at): Planned => ({
-      id: `s-${String(at)}`,
-      task: pick(["v0", "v1", "v2"]),
-      harness: pick(["old", "old", "new", "new", "starter"]),
-      comparison: pick([COMPARISON, COMPARISON, COMPARISON, "c-0", null]),
-      host: pick(["h", "h", "h", "h2"]),
-      side: pick(["test", "test", "test", "strong"]),
-      outcome: pick(["pass", "fail", "pass", "fail", "flagged", "non-result", "open"]),
-      opened: pick(["unsaid", "unsaid", "same", "other"]),
-      billed: next() < 0.5 ? Math.round(next() * 100) / 10 : null,
-      objective: next() < 0.6 ? Math.floor(next() * 20) : null,
-    }),
-  );
+  const planned = Array.from({ length: Math.floor(next() * 15) }, (_, at): Planned => ({
+    id: `s-${String(at)}`,
+    task: pick(["v0", "v1", "v2"]),
+    harness: pick(["old", "old", "new", "new", "starter"]),
+    comparison: pick([COMPARISON, COMPARISON, COMPARISON, "c-0", null]),
+    host: pick(["h", "h", "h", "h2"]),
+    side: pick(["test", "test", "test", "strong"]),
+    outcome: pick(["pass", "fail", "pass", "fail", "flagged", "non-result", "open"]),
+    opened: pick(["unsaid", "unsaid", "same", "other"]),
+    billed: next() < 0.5 ? Math.round(next() * 100) / 10 : null,
+    objective: next() < 0.6 ? Math.floor(next() * 20) : null,
+  }));
   const disputed = new Set(TASKS.filter(() => next() < 0.2));
   const finish = (solve: Planned): LogEvent[] => {
     if (solve.outcome === "open") return [];

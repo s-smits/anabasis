@@ -172,7 +172,7 @@ function longest(pool: readonly Pull[], bases: readonly string[], seen: Readonly
 export function beneath(open: readonly Pull[], pull: Pull): Pull[] {
   const byHead = new Map(open.map((each) => [each.headRefName, each]));
   const found: Pull[] = [];
-  for (let below = byHead.get(pull.baseRefName); below !== undefined && below.number !== pull.number; ) {
+  for (let below = byHead.get(pull.baseRefName); below !== undefined && below.number !== pull.number;) {
     if (found.includes(below)) break;
     found.unshift(below);
     below = byHead.get(below.baseRefName);

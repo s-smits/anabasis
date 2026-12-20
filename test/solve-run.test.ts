@@ -580,34 +580,37 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
     expect(readFileSync(original, "utf8")).toBe(frozen);
   });
 
-  it.concurrent("registers every tool once and passes typed arguments as data without exposing bash", async () => {
-    const args = { files: ["chef's notes", "$(echo expanded)"], n: 42, check: true, fraction: 0.25 };
-    const tools = Array.from({ length: 21 }, (_, i) => ({
-      name: `inspect_${String(i)}`,
-      description: `Inspect batch ${String(i)}.`,
-      parameters: { files: "string[]", n: "integer", check: "boolean", fraction: "number" },
-    }));
-    const { sent, request, events } = setup([
-      fauxAssistantMessage(fauxToolCall("inspect_20", args), toolUse),
-      fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
-    ]);
-    writeHarness(request.harness, { spec: { presets: [], tools } });
-    linkLauncher(
-      request.harness,
-      tools.map(({ name }) => name),
-    );
-    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-    expect(sent[0]?.match(/Inspect batch \d+\./gu)).toHaveLength(tools.length);
-    expect(sent[0]).not.toContain('"name":"bash"');
-    expect(sent[0]).not.toContain("ana-tool NAME");
-    expect(sent[0]).not.toContain("executables are on PATH");
-    expect(sent[0]).not.toContain("Reusable files under");
-    expect(sent[0]).not.toContain("## CLI programs");
-    expect(sent.join("")).not.toContain(CANARY);
-    const call = events().find(({ kind }) => kind === "solve.call");
-    expect(call?.data).toMatchObject({ tool: "inspect_20", isError: false });
-    expect(call?.data.text).toContain(`inspect_20 ${JSON.stringify(args)}`);
-  });
+  it.concurrent(
+    "registers every tool once and passes typed arguments as data without exposing bash",
+    async () => {
+      const args = { files: ["chef's notes", "$(echo expanded)"], n: 42, check: true, fraction: 0.25 };
+      const tools = Array.from({ length: 21 }, (_, i) => ({
+        name: `inspect_${String(i)}`,
+        description: `Inspect batch ${String(i)}.`,
+        parameters: { files: "string[]", n: "integer", check: "boolean", fraction: "number" },
+      }));
+      const { sent, request, events } = setup([
+        fauxAssistantMessage(fauxToolCall("inspect_20", args), toolUse),
+        fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+      ]);
+      writeHarness(request.harness, { spec: { presets: [], tools } });
+      linkLauncher(
+        request.harness,
+        tools.map(({ name }) => name),
+      );
+      expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+      expect(sent[0]?.match(/Inspect batch \d+\./gu)).toHaveLength(tools.length);
+      expect(sent[0]).not.toContain('"name":"bash"');
+      expect(sent[0]).not.toContain("ana-tool NAME");
+      expect(sent[0]).not.toContain("executables are on PATH");
+      expect(sent[0]).not.toContain("Reusable files under");
+      expect(sent[0]).not.toContain("## CLI programs");
+      expect(sent.join("")).not.toContain(CANARY);
+      const call = events().find(({ kind }) => kind === "solve.call");
+      expect(call?.data).toMatchObject({ tool: "inspect_20", isError: false });
+      expect(call?.data.text).toContain(`inspect_20 ${JSON.stringify(args)}`);
+    },
+  );
 
   it("rejects unknown options before native or CLI dispatch while preserving defaults", async () => {
     const run = (name: string, args: JsonObject) => fauxAssistantMessage(fauxToolCall(name, args), toolUse);
@@ -791,149 +794,170 @@ if Path("a b.txt").read_text() == "damaged":
     expect(calls[2]?.data.text).toContain(expectedJson);
   });
 
-  it.concurrent("passes on a written, submitted answer, its trace and meter read back from the log", async () => {
-    const { sent, request, events, finished } = setup([searchHome, ...answer]);
-    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-    expect(events().map(({ kind }) => kind)).toEqual([
-      "solve.started",
-      ...Array.from({ length: 5 }, () => ["solve.turn", "solve.call"] as const).flat(),
-      "verdict",
-      "solve.finished",
-    ]);
-    const calls = events()
-      .filter(({ kind }) => kind === "solve.call")
-      .map(({ data }) => data);
-    expect(calls.map(({ tool, isError }) => [tool, isError])).toEqual([
-      ["bash", false],
-      ["bash", false],
-      ["bash", false],
-      ["bash", false],
-      ["submit", false],
-    ]);
-    expect(calls[0]?.text).toContain("found:1");
-    const looked = calls[1]?.text;
-    if (!isString(looked)) throw new Error("Missing the task's text");
-    for (const fact of ["t-1", "fixture", "base"]) expect(looked).toContain(fact);
-    expect(looked.match(/\b\d+:\d\d\b/gu)).toEqual([expect.stringMatching(/^0:\d\d$/u), "10:00"]);
-    const [done] = finished();
-    expect(done?.data.turns).toBe(5);
-    expect(done?.data.prompts).toBe(1);
-    expect(done?.data.billed).toBeGreaterThan(0);
-    expect(done?.data.harness).toMatch(/^[0-9a-f]{64}$/u);
-    expect(done?.data).not.toHaveProperty("cpu");
-    const record = (kind: string) => events().find((event) => event.kind === kind)?.data;
-    expect(record("solve.started")?.condition).toBe("c-fixture");
-    expect(record("solve.started")).not.toHaveProperty("comparison");
-    expect(record("verdict")?.answer).toEqual({ answer: "42" });
+  it.concurrent(
+    "passes on a written, submitted answer, its trace and meter read back from the log",
+    async () => {
+      const { sent, request, events, finished } = setup([searchHome, ...answer]);
+      expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+      expect(events().map(({ kind }) => kind)).toEqual([
+        "solve.started",
+        ...Array.from({ length: 5 }, () => ["solve.turn", "solve.call"] as const).flat(),
+        "verdict",
+        "solve.finished",
+      ]);
+      const calls = events()
+        .filter(({ kind }) => kind === "solve.call")
+        .map(({ data }) => data);
+      expect(calls.map(({ tool, isError }) => [tool, isError])).toEqual([
+        ["bash", false],
+        ["bash", false],
+        ["bash", false],
+        ["bash", false],
+        ["submit", false],
+      ]);
+      expect(calls[0]?.text).toContain("found:1");
+      const looked = calls[1]?.text;
+      if (!isString(looked)) throw new Error("Missing the task's text");
+      for (const fact of ["t-1", "fixture", "base"]) expect(looked).toContain(fact);
+      expect(looked.match(/\b\d+:\d\d\b/gu)).toEqual([expect.stringMatching(/^0:\d\d$/u), "10:00"]);
+      const [done] = finished();
+      expect(done?.data.turns).toBe(5);
+      expect(done?.data.prompts).toBe(1);
+      expect(done?.data.billed).toBeGreaterThan(0);
+      expect(done?.data.harness).toMatch(/^[0-9a-f]{64}$/u);
+      expect(done?.data).not.toHaveProperty("cpu");
+      const record = (kind: string) => events().find((event) => event.kind === kind)?.data;
+      expect(record("solve.started")?.condition).toBe("c-fixture");
+      expect(record("solve.started")).not.toHaveProperty("comparison");
+      expect(record("verdict")?.answer).toEqual({ answer: "42" });
 
-    expect(sent.join("\n")).not.toContain(CANARY);
-    expect(sent[0]).not.toContain("Role: ");
-    expect(sent[0]).toContain("answer.json");
-    expect(sent[0]).toContain('"name":"bash"');
-    expect(sent[0]).not.toContain("Use read");
-  }, 120_000);
+      expect(sent.join("\n")).not.toContain(CANARY);
+      expect(sent[0]).not.toContain("Role: ");
+      expect(sent[0]).toContain("answer.json");
+      expect(sent[0]).toContain('"name":"bash"');
+      expect(sent[0]).not.toContain("Use read");
+    },
+    120_000,
+  );
 
-  it.concurrent("solves under the Starter with pi's file tools, in one working directory", async () => {
-    const call = (name: string, args: JsonObject) => fauxAssistantMessage(fauxToolCall(name, args), toolUse);
-    const { scratch, sent, request, events } = setup(
-      [
-        call("read", { path: "public/task.json" }),
-        call("read", { path: "public/answer-format.json" }),
-        call("write", { path: "work/answer.py", content: 'print(\'{"answer": "41"}\')\n' }),
-        call("edit", { path: "work/answer.py", edits: [{ oldText: "41", newText: "42" }] }),
-        call("bash", {
-          command:
-            'python3 work/answer.py > answer.json 2>/dev/null || printf %s \'{"answer":"42"}\' > answer.json; pwd',
-        }),
-        call("submit", {}),
-      ],
-      { resources: [{ name: "public rules", content: [{ id: "r1" }], digest: "d" }] },
-    );
-    rmSync(join(scratch, "harness"), { recursive: true });
-    writeStarter(join(scratch, "harness"));
-    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-    const calls = events()
-      .filter(({ kind }) => kind === "solve.call")
-      .map(({ data }) => data);
-    expect(calls.map(({ tool, isError }) => [tool, isError])).toEqual([
-      ["read", false],
-      ["read", false],
-      ["write", false],
-      ["edit", false],
-      ["bash", false],
-      ["submit", false],
-    ]);
-    expect(calls[0]?.text).toContain('"base": 7');
-    expect(calls[1]?.text).toContain('"additionalProperties": false');
-    expect(calls[4]?.text).toMatch(/\/home\n+\[Solve time used: 0:\d\d of 10:00\]$/u);
-    expect(sent[0]).toContain('"name":"submit"');
-    expect(sent[0]).toContain("answer.json");
-    expect(sent[0]).toContain("1 file");
-    expect(sent[0]).toContain("public/resources/");
-    for (const seconds of [30, 60]) expect(sent[0]).toContain(`${String(seconds)} seconds`);
-    expect(sent[0]).not.toContain("<project_context>");
-  }, 120_000);
+  it.concurrent(
+    "solves under the Starter with pi's file tools, in one working directory",
+    async () => {
+      const call = (name: string, args: JsonObject) =>
+        fauxAssistantMessage(fauxToolCall(name, args), toolUse);
+      const { scratch, sent, request, events } = setup(
+        [
+          call("read", { path: "public/task.json" }),
+          call("read", { path: "public/answer-format.json" }),
+          call("write", { path: "work/answer.py", content: 'print(\'{"answer": "41"}\')\n' }),
+          call("edit", { path: "work/answer.py", edits: [{ oldText: "41", newText: "42" }] }),
+          call("bash", {
+            command:
+              'python3 work/answer.py > answer.json 2>/dev/null || printf %s \'{"answer":"42"}\' > answer.json; pwd',
+          }),
+          call("submit", {}),
+        ],
+        { resources: [{ name: "public rules", content: [{ id: "r1" }], digest: "d" }] },
+      );
+      rmSync(join(scratch, "harness"), { recursive: true });
+      writeStarter(join(scratch, "harness"));
+      expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+      const calls = events()
+        .filter(({ kind }) => kind === "solve.call")
+        .map(({ data }) => data);
+      expect(calls.map(({ tool, isError }) => [tool, isError])).toEqual([
+        ["read", false],
+        ["read", false],
+        ["write", false],
+        ["edit", false],
+        ["bash", false],
+        ["submit", false],
+      ]);
+      expect(calls[0]?.text).toContain('"base": 7');
+      expect(calls[1]?.text).toContain('"additionalProperties": false');
+      expect(calls[4]?.text).toMatch(/\/home\n+\[Solve time used: 0:\d\d of 10:00\]$/u);
+      expect(sent[0]).toContain('"name":"submit"');
+      expect(sent[0]).toContain("answer.json");
+      expect(sent[0]).toContain("1 file");
+      expect(sent[0]).toContain("public/resources/");
+      for (const seconds of [30, 60]) expect(sent[0]).toContain(`${String(seconds)} seconds`);
+      expect(sent[0]).not.toContain("<project_context>");
+    },
+    120_000,
+  );
 
-  it.concurrent("nudges a model that stops, up to the host's prompts whatever the harness asks", async () => {
-    const scale = look;
-    const stop = fauxAssistantMessage("Done.");
-    const { scratch, sent, request, events, finished } = setup([scale, stop, scale, stop, scale, stop], {
-      limits: { ...LIMITS, wallSeconds: 300, turns: 2 },
-      comparison: "g0",
-    });
-    writeFileSync(
-      join(scratch, "harness", "agent", "config.yaml"),
-      "solver:\n  solve_minutes: 999\n  max_turns: 9999\nshell:\n  default_seconds: 900\n  max_seconds: 9000\n",
-    );
-    expect(await solve(request, noWait)).toEqual({ outcome: "fail", kind: "no-answer" });
-    expect(finished()[0]?.data).toMatchObject({ turns: 4, prompts: 2 });
-    expect(events().find(({ kind }) => kind === "solve.started")?.data.comparison).toBe("g0");
-    expect(sent).toHaveLength(4);
-    expect(sent[0]).toContain("5 minutes");
-    expect(sent[1]).not.toContain(NUDGE);
-    expect(sent[2]).toContain(JSON.stringify(NUDGE));
-  }, 120_000);
+  it.concurrent(
+    "nudges a model that stops, up to the host's prompts whatever the harness asks",
+    async () => {
+      const scale = look;
+      const stop = fauxAssistantMessage("Done.");
+      const { scratch, sent, request, events, finished } = setup([scale, stop, scale, stop, scale, stop], {
+        limits: { ...LIMITS, wallSeconds: 300, turns: 2 },
+        comparison: "g0",
+      });
+      writeFileSync(
+        join(scratch, "harness", "agent", "config.yaml"),
+        "solver:\n  solve_minutes: 999\n  max_turns: 9999\nshell:\n  default_seconds: 900\n  max_seconds: 9000\n",
+      );
+      expect(await solve(request, noWait)).toEqual({ outcome: "fail", kind: "no-answer" });
+      expect(finished()[0]?.data).toMatchObject({ turns: 4, prompts: 2 });
+      expect(events().find(({ kind }) => kind === "solve.started")?.data.comparison).toBe("g0");
+      expect(sent).toHaveLength(4);
+      expect(sent[0]).toContain("5 minutes");
+      expect(sent[1]).not.toContain(NUDGE);
+      expect(sent[2]).toContain(JSON.stringify(NUDGE));
+    },
+    120_000,
+  );
 
-  it.concurrent("ends flagged once, with no verdict, where the solver says the task is malformed", async () => {
-    const reason = "The span is given twice, as 4 m and 5 m.";
-    const { events, finished, request, sent } = setup([
-      fauxAssistantMessage(
-        [fauxToolCall("submit", { malformed: reason }), fauxToolCall("bash", { command: "true" })],
-        toolUse,
-      ),
-    ]);
-    expect(await solve(request, noWait)).toEqual({ outcome: "flagged", reason });
-    expect(finished()).toHaveLength(1);
-    expect(sent).toHaveLength(1);
-    expect(events().some(({ kind }) => kind === "verdict")).toBe(false);
-  }, 120_000);
+  it.concurrent(
+    "ends flagged once, with no verdict, where the solver says the task is malformed",
+    async () => {
+      const reason = "The span is given twice, as 4 m and 5 m.";
+      const { events, finished, request, sent } = setup([
+        fauxAssistantMessage(
+          [fauxToolCall("submit", { malformed: reason }), fauxToolCall("bash", { command: "true" })],
+          toolUse,
+        ),
+      ]);
+      expect(await solve(request, noWait)).toEqual({ outcome: "flagged", reason });
+      expect(finished()).toHaveLength(1);
+      expect(sent).toHaveLength(1);
+      expect(events().some(({ kind }) => kind === "verdict")).toBe(false);
+    },
+    120_000,
+  );
 
-  it.concurrent("ends at the model's turns where it is given a number of them, and says each turn", async () => {
-    const scale = look;
-    const limits = { ...LIMITS, modelTurns: 3 };
-    const spent = setup([scale, scale, scale, scale, scale], { limits });
-    expect(await solve(spent.request, noWait)).toEqual({ outcome: "fail", kind: "turns-ended" });
-    expect(spent.finished()[0]?.data).toMatchObject({ turns: 3, prompts: 1 });
-    expect(spent.sent).toHaveLength(3);
-    expect(spent.sent[0]).toContain("10 minutes");
-    expect(spent.sent[0]).toContain("3 turns");
-    const said = spent
-      .events()
-      .flatMap(({ kind, data }) => (kind === "solve.call" && isString(data.text) ? [data.text] : []));
-    expect(said.map((text) => /Turn (\d+) of (\d+)/u.exec(text)?.slice(1))).toEqual([
-      ["1", "3"],
-      ["2", "3"],
-      ["3", "3"],
-    ]);
-    for (const text of said) {
-      expect(text.match(/\b\d+:\d\d\b/gu)).toEqual([expect.stringMatching(/^0:\d\d$/u), "10:00"]);
-    }
-    const last = setup([written, scale, fauxAssistantMessage(fauxToolCall("submit", {}), toolUse)], {
-      limits,
-    });
-    expect(await solve(last.request, noWait)).toEqual({ outcome: "pass" });
-    expect(last.finished()[0]?.data).toMatchObject({ turns: 3 });
-  }, 120_000);
+  it.concurrent(
+    "ends at the model's turns where it is given a number of them, and says each turn",
+    async () => {
+      const scale = look;
+      const limits = { ...LIMITS, modelTurns: 3 };
+      const spent = setup([scale, scale, scale, scale, scale], { limits });
+      expect(await solve(spent.request, noWait)).toEqual({ outcome: "fail", kind: "turns-ended" });
+      expect(spent.finished()[0]?.data).toMatchObject({ turns: 3, prompts: 1 });
+      expect(spent.sent).toHaveLength(3);
+      expect(spent.sent[0]).toContain("10 minutes");
+      expect(spent.sent[0]).toContain("3 turns");
+      const said = spent
+        .events()
+        .flatMap(({ kind, data }) => (kind === "solve.call" && isString(data.text) ? [data.text] : []));
+      expect(said.map((text) => /Turn (\d+) of (\d+)/u.exec(text)?.slice(1))).toEqual([
+        ["1", "3"],
+        ["2", "3"],
+        ["3", "3"],
+      ]);
+      for (const text of said) {
+        expect(text.match(/\b\d+:\d\d\b/gu)).toEqual([expect.stringMatching(/^0:\d\d$/u), "10:00"]);
+      }
+      const last = setup([written, scale, fauxAssistantMessage(fauxToolCall("submit", {}), toolUse)], {
+        limits,
+      });
+      expect(await solve(last.request, noWait)).toEqual({ outcome: "pass" });
+      expect(last.finished()[0]?.data).toMatchObject({ turns: 3 });
+    },
+    120_000,
+  );
 
   it.each(["after shell", "before shell"])(
     "ends on submit %s in the same turn",
@@ -958,316 +982,388 @@ if Path("a b.txt").read_text() == "damaged":
     120_000,
   );
 
-  it.concurrent("ends wall-ended when the wall falls mid-command", async () => {
-    const sleep = fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 20" }), toolUse);
-    const { request, events } = setup([sleep, sleep], { limits: { ...LIMITS, wallSeconds: 3 } });
-    expect(await solve(request, noWait)).toEqual({ outcome: "fail", kind: "wall-ended" });
-    const call = events().find(({ kind }) => kind === "solve.call");
-    expect(call?.data).toMatchObject({ tool: "bash", isError: true });
-    expect(call?.data.ms).toBeLessThan(15_000);
-  }, 120_000);
+  it.concurrent(
+    "ends wall-ended when the wall falls mid-command",
+    async () => {
+      const sleep = fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 20" }), toolUse);
+      const { request, events } = setup([sleep, sleep], { limits: { ...LIMITS, wallSeconds: 3 } });
+      expect(await solve(request, noWait)).toEqual({ outcome: "fail", kind: "wall-ended" });
+      const call = events().find(({ kind }) => kind === "solve.call");
+      expect(call?.data).toMatchObject({ tool: "bash", isError: true });
+      expect(call?.data.ms).toBeLessThan(15_000);
+    },
+    120_000,
+  );
 
-  it.concurrent("cuts a command before the solve's end, so the solver can still answer", async () => {
-    const long = fauxAssistantMessage(
-      fauxToolCall("bash", { command: "echo began; sleep 50", timeout: 60 }),
-      toolUse,
-    );
-    const submit = fauxAssistantMessage(fauxToolCall("submit", {}), toolUse);
-    const { request, events } = setup([long, written, submit], { limits: { ...LIMITS, wallSeconds: 48 } });
-    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-    const [cut] = events().flatMap(({ kind, data }) => (kind === "solve.call" ? [data] : []));
-    expect(cut).toMatchObject({ tool: "bash", isError: true });
-    expect(cut?.text).toContain("began");
-    expect(cut?.text).toMatch(/\b4[12] seconds\b/u);
-    expect(cut?.text).toMatch(/0:4\d of 0:48/u);
-  }, 120_000);
+  it.concurrent(
+    "cuts a command before the solve's end, so the solver can still answer",
+    async () => {
+      const long = fauxAssistantMessage(
+        fauxToolCall("bash", { command: "echo began; sleep 50", timeout: 60 }),
+        toolUse,
+      );
+      const submit = fauxAssistantMessage(fauxToolCall("submit", {}), toolUse);
+      const { request, events } = setup([long, written, submit], { limits: { ...LIMITS, wallSeconds: 48 } });
+      expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+      const [cut] = events().flatMap(({ kind, data }) => (kind === "solve.call" ? [data] : []));
+      expect(cut).toMatchObject({ tool: "bash", isError: true });
+      expect(cut?.text).toContain("began");
+      expect(cut?.text).toMatch(/\b4[12] seconds\b/u);
+      expect(cut?.text).toMatch(/0:4\d of 0:48/u);
+    },
+    120_000,
+  );
 
-  it.concurrent("reruns a failed provider turn three times, then reports it as the provider's non-result", async () => {
-    const closed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "WebSocket closed 1000" });
-    const { request, finished } = setup([closed, closed, closed, closed]);
-    const waits: number[] = [];
-    const ending = await solve(request, async (ms) => {
-      waits.push(ms);
-    });
-    expect(ending).toEqual({ outcome: "non-result", kind: "provider", reason: "WebSocket closed 1000" });
-    expect(waits).toEqual([30_000, 60_000, 120_000]);
-    expect(finished()).toHaveLength(4);
-  }, 120_000);
-
-  it.concurrent("reruns no solve the provider refused in a way no retry clears, and reruns a bare 403", async () => {
-    const disabled = "Claude Code: Your organization has disabled Claude subscription access for Claude Code";
-    const refused = fauxAssistantMessage("", { stopReason: "error", errorMessage: disabled });
-    const once = setup([refused, refused]);
-    const waits: number[] = [];
-    expect(
-      await solve(once.request, async (ms) => {
+  it.concurrent(
+    "reruns a failed provider turn three times, then reports it as the provider's non-result",
+    async () => {
+      const closed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "WebSocket closed 1000" });
+      const { request, finished } = setup([closed, closed, closed, closed]);
+      const waits: number[] = [];
+      const ending = await solve(request, async (ms) => {
         waits.push(ms);
-      }),
-    ).toEqual({ outcome: "non-result", kind: "provider", reason: disabled });
-    expect([waits, once.finished().length]).toEqual([[], 1]);
-    const cloudflare = "Claude Code: Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
-    const blocked = setup([
-      fauxAssistantMessage("", { stopReason: "error", errorMessage: cloudflare }),
-      ...answer,
-    ]);
-    expect(await solve(blocked.request, async () => {})).toEqual({ outcome: "pass" });
-  }, 120_000);
+      });
+      expect(ending).toEqual({ outcome: "non-result", kind: "provider", reason: "WebSocket closed 1000" });
+      expect(waits).toEqual([30_000, 60_000, 120_000]);
+      expect(finished()).toHaveLength(4);
+    },
+    120_000,
+  );
 
-  it.concurrent("waits out repeated named resets without spending a rerun, between ordinary provider failures", async () => {
-    const until = Math.ceil(Date.now() / 1000) + 3600;
-    const limited = fauxAssistantMessage("", {
-      stopReason: "error",
-      errorMessage: `Claude Code: usage limit (limit reached|${String(until)})`,
-    });
-    const closed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "WebSocket closed 1000" });
-    const { request, finished, events } = setup([
-      closed,
-      limited,
-      limited,
-      limited,
-      limited,
-      closed,
-      closed,
-      ...answer,
-    ]);
-    const waits: number[] = [];
-    const ending = await solve(request, async (ms) => {
-      waits.push(ms);
-    });
-    expect(ending).toEqual({ outcome: "pass" });
-    expect(waits.filter((ms) => ms <= 120_000)).toEqual([30_000, 60_000, 120_000]);
-    const waited = events().filter(({ kind }) => kind === "campaign.waited");
-    expect(waited).toHaveLength(4);
-    expect(
-      waited.every(
-        ({ data }) => data.for === "provider" && data.until === new Date(until * 1000).toISOString(),
-      ),
-    ).toBe(true);
-    expect(waits.filter((ms) => ms > 120_000).every((ms) => ms > 3_500_000 && ms <= 3_661_000)).toBe(true);
-    expect(finished()).toHaveLength(8);
-    expect(new Set(finished().map(({ data }) => data.solve)).size).toBe(8);
-  }, 120_000);
+  it.concurrent(
+    "reruns no solve the provider refused in a way no retry clears, and reruns a bare 403",
+    async () => {
+      const disabled =
+        "Claude Code: Your organization has disabled Claude subscription access for Claude Code";
+      const refused = fauxAssistantMessage("", { stopReason: "error", errorMessage: disabled });
+      const once = setup([refused, refused]);
+      const waits: number[] = [];
+      expect(
+        await solve(once.request, async (ms) => {
+          waits.push(ms);
+        }),
+      ).toEqual({ outcome: "non-result", kind: "provider", reason: disabled });
+      expect([waits, once.finished().length]).toEqual([[], 1]);
+      const cloudflare =
+        "Claude Code: Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
+      const blocked = setup([
+        fauxAssistantMessage("", { stopReason: "error", errorMessage: cloudflare }),
+        ...answer,
+      ]);
+      expect(await solve(blocked.request, async () => {})).toEqual({ outcome: "pass" });
+    },
+    120_000,
+  );
 
-  it.concurrent("returns the ending when killed in a named-reset wait even when the stub sleep never finishes", async () => {
-    const limited = fauxAssistantMessage("", {
-      stopReason: "error",
-      errorMessage: `limit reached|${String(Math.ceil(Date.now() / 1000) + 3600)}`,
-    });
-    const kill = new AbortController();
-    const { request, finished, events } = setup([limited, ...answer]);
-    const ending = await solve({ ...request, kill: kill.signal }, async () => {
-      kill.abort();
-      await Promise.withResolvers<void>().promise;
-    });
-    expect(ending).toMatchObject({ outcome: "non-result", kind: "provider" });
-    expect(events().filter(({ kind }) => kind === "campaign.waited")).toHaveLength(1);
-    expect(finished()).toHaveLength(1);
-  }, 120_000);
-
-  it.concurrent("starts no rerun once the solve is killed during its wait", async () => {
-    const closed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "WebSocket closed 1000" });
-    const kill = new AbortController();
-    const { request, finished } = setup([closed, closed]);
-    const ending = await solve({ ...request, kill: kill.signal }, async () => {
-      kill.abort();
-    });
-    expect(ending).toMatchObject({ outcome: "non-result", kind: "provider" });
-    expect(finished()).toHaveLength(1);
-  }, 120_000);
-
-  it.concurrent("reruns a solve whose harness files moved, and the rerun counts", async () => {
-    let harness = "";
-    const move: FauxResponseStep = () => {
-      writeFileSync(join(harness, "agent", "planted.ts"), "export {};\n");
-      return fauxAssistantMessage("Planted.");
-    };
-    const { request, finished } = setup([move, ...answer], { limits: { ...LIMITS, turns: 1 } });
-    harness = request.harness;
-    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-    expect(finished().map(({ data }) => data.ending)).toEqual([
-      { outcome: "non-result", kind: "moved-files", reason: `${harness} changed during the solve` },
-      { outcome: "pass" },
-    ]);
-  }, 120_000);
-
-  it.concurrent("reruns a solve that rewrote a harness file under its old size and time", async () => {
-    let harness = "";
-    const move: FauxResponseStep = () => {
-      const guide = join(harness, "agent", "BUILT_AGENTS.md");
-      const { atime, mtime } = statSync(guide);
-      writeFileSync(guide, readFileSync(guide, "utf8").replace(/\S/u, "#"));
-      utimesSync(guide, atime, mtime);
-      return fauxAssistantMessage("Rewritten.");
-    };
-    const { request, finished } = setup([move, ...answer], { limits: { ...LIMITS, turns: 1 } });
-    harness = request.harness;
-    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-    expect(finished().map(({ data }) => data.ending)).toEqual([
-      { outcome: "non-result", kind: "moved-files", reason: `${harness} changed during the solve` },
-      { outcome: "pass" },
-    ]);
-  }, 120_000);
-
-  it.concurrent("stops the run on the verifier's non-result, once the solve is logged", async () => {
-    const { request, finished } = setup(answer, {
-      verify: async () => ({ kind: "non-result", reason: "value: the wall broke" }),
-    });
-    await expect(solve(request, noWait)).rejects.toThrow(/t-1.*value/u);
-    expect(finished().at(-1)?.data.ending).toMatchObject({ outcome: "non-result", kind: "verifier" });
-  }, 120_000);
-
-  it.concurrent("judges an answer whose home cannot be walked, its size unknown", async () => {
-    const lock = fauxAssistantMessage(
-      fauxToolCall("bash", { command: 'mkdir -p "$HOME/locked/x" && chmod 0 "$HOME/locked"' }),
-      toolUse,
-    );
-    const { request, finished } = setup([lock, ...answer]);
-    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-    expect(finished().map(({ data }) => data.homeBytes)).toEqual([null]);
-  }, 120_000);
-
-  it.concurrent("fails once, with no rerun, a harness that does not open, selects a tool no solve serves, or cannot be built", async () => {
-    const spec = (request: { harness: string }, text: string) => {
-      writeFileSync(join(request.harness, "agent", "tools-spec.json"), text);
-    };
-    const declares = setup([]);
-    spec(declares.request, '{ "presets": ["bash"], "tools": [{ "name": "scale_base", "kind": "reader" }] }');
-    expect(await solve(declares.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });
-    expect(declares.finished().map(({ data }) => data.harness)).toEqual([null]);
-    const selects = setup([]);
-    spec(selects.request, '{ "presets": ["bash", "browse"], "tools": [] }');
-    expect(await solve(selects.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });
-    expect(selects.finished()).toHaveLength(1);
-    const unbuilt = setup([]);
-    linkLauncher(unbuilt.request.harness, []);
-    writeFileSync(join(unbuilt.request.harness, ".toolchain/setup"), "#!/bin/sh\n", { mode: 0o644 });
-    expect(await solve(unbuilt.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });
-    expect(unbuilt.finished().map(({ data }) => isString(data.harness))).toEqual([true]);
-  }, 120_000);
-
-  it.concurrent("returns a faulty check's ending once, neither rerun nor stopping the run", async () => {
-    const { request, finished } = setup(answer, {
-      verify: async () => ({ kind: "faulty", check: "value", reason: "the check threw: x" }),
-    });
-    expect(await solve(request, noWait)).toMatchObject({ outcome: "non-result", kind: "check" });
-    expect(finished()).toHaveLength(1);
-  }, 120_000);
-
-  it.concurrent("passes request.kill to verify and ends killed if cancelled during verification", async () => {
-    const halt = new AbortController();
-    let seenSignal: AbortSignal | undefined;
-    const { request } = setup(answer, {
-      kill: halt.signal,
-      verify: async (_task, _ans, signal) => {
-        seenSignal = signal;
-        halt.abort();
-        return { kind: "non-result", reason: "the verifier was cancelled" };
-      },
-    });
-    expect(await solve(request, noWait)).toMatchObject({ outcome: "non-result", kind: "killed" });
-    expect(seenSignal).toBe(halt.signal);
-  }, 120_000);
-
-  it.concurrent("bypasses before_submit on last turn, warns on hook timeout, and reads live $ANA_TOOLCHAIN hook edits", async () => {
-    const lastTurn = setup(
-      [
-        fauxAssistantMessage(
-          [
-            fauxToolCall("bash", { command: `printf '{"answer":"42"}\\n' > answer.json` }),
-            fauxToolCall("submit", {}),
-          ],
-          toolUse,
+  it.concurrent(
+    "waits out repeated named resets without spending a rerun, between ordinary provider failures",
+    async () => {
+      const until = Math.ceil(Date.now() / 1000) + 3600;
+      const limited = fauxAssistantMessage("", {
+        stopReason: "error",
+        errorMessage: `Claude Code: usage limit (limit reached|${String(until)})`,
+      });
+      const closed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "WebSocket closed 1000" });
+      const { request, finished, events } = setup([
+        closed,
+        limited,
+        limited,
+        limited,
+        limited,
+        closed,
+        closed,
+        ...answer,
+      ]);
+      const waits: number[] = [];
+      const ending = await solve(request, async (ms) => {
+        waits.push(ms);
+      });
+      expect(ending).toEqual({ outcome: "pass" });
+      expect(waits.filter((ms) => ms <= 120_000)).toEqual([30_000, 60_000, 120_000]);
+      const waited = events().filter(({ kind }) => kind === "campaign.waited");
+      expect(waited).toHaveLength(4);
+      expect(
+        waited.every(
+          ({ data }) => data.for === "provider" && data.until === new Date(until * 1000).toISOString(),
         ),
-      ],
-      { limits: { ...LIMITS, modelTurns: 1 } },
-    );
-    mkdirSync(join(lastTurn.request.harness, ".toolchain", "hooks"), { recursive: true });
-    writeFileSync(
-      join(lastTurn.request.harness, ".toolchain", "hooks", "before_submit"),
-      "#!/bin/sh\necho always-refuse\nexit 1\n",
-      { mode: 0o755 },
-    );
-    expect(await solve(lastTurn.request, noWait)).toEqual({ outcome: "pass" });
+      ).toBe(true);
+      expect(waits.filter((ms) => ms > 120_000).every((ms) => ms > 3_500_000 && ms <= 3_661_000)).toBe(true);
+      expect(finished()).toHaveLength(8);
+      expect(new Set(finished().map(({ data }) => data.solve)).size).toBe(8);
+    },
+    120_000,
+  );
 
-    const timedOut = setup(
-      [
-        fauxAssistantMessage(
-          fauxToolCall("bash", { command: `printf '{"answer":"42"}\\n' > answer.json` }),
-          toolUse,
-        ),
-        fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
-      ],
-      { limits: { ...LIMITS, shellDefaultSeconds: 1, shellMaxSeconds: 1, modelTurns: 4 } },
-    );
-    mkdirSync(join(timedOut.request.harness, ".toolchain", "hooks"), { recursive: true });
-    writeFileSync(
-      join(timedOut.request.harness, ".toolchain", "hooks", "before_submit"),
-      "#!/bin/sh\nsleep 5\n",
-      { mode: 0o755 },
-    );
-    expect(await solve(timedOut.request, noWait)).toEqual({ outcome: "pass" });
-    const timedSubmits = timedOut
-      .events()
-      .filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit")
-      .map(({ data }) => (isString(data.text) ? data.text : ""));
-    expect(timedSubmits).toHaveLength(1);
-    expect(timedSubmits[0]).toContain("Submitted.");
+  it.concurrent(
+    "returns the ending when killed in a named-reset wait even when the stub sleep never finishes",
+    async () => {
+      const limited = fauxAssistantMessage("", {
+        stopReason: "error",
+        errorMessage: `limit reached|${String(Math.ceil(Date.now() / 1000) + 3600)}`,
+      });
+      const kill = new AbortController();
+      const { request, finished, events } = setup([limited, ...answer]);
+      const ending = await solve({ ...request, kill: kill.signal }, async () => {
+        kill.abort();
+        await Promise.withResolvers<void>().promise;
+      });
+      expect(ending).toMatchObject({ outcome: "non-result", kind: "provider" });
+      expect(events().filter(({ kind }) => kind === "campaign.waited")).toHaveLength(1);
+      expect(finished()).toHaveLength(1);
+    },
+    120_000,
+  );
 
-    const liveHook = setup(
-      [
-        fauxAssistantMessage(
-          fauxToolCall("bash", {
-            command: [
-              `printf '{"answer":"42"}\\n' > answer.json`,
-              `mkdir -p "$ANA_TOOLCHAIN/hooks"`,
-              `printf '#!/bin/sh\\ntest -f ready.flag || { echo missing ready.flag; exit 1; }\\n' > "$ANA_TOOLCHAIN/hooks/before_submit"`,
-              `chmod +x "$ANA_TOOLCHAIN/hooks/before_submit"`,
-            ].join(" && "),
-          }),
-          toolUse,
-        ),
-        fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
-        fauxAssistantMessage(fauxToolCall("bash", { command: "touch ready.flag" }), toolUse),
-        fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
-      ],
-      { limits: { ...LIMITS, modelTurns: 6 } },
-    );
-    mkdirSync(join(liveHook.request.harness, ".toolchain", "bin"), { recursive: true });
-    expect(await solve(liveHook.request, noWait)).toEqual({ outcome: "pass" });
-    const liveSubmits = liveHook
-      .events()
-      .filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit")
-      .map(({ data }) => (isString(data.text) ? data.text : ""));
-    expect(liveSubmits[0]).toContain("missing ready.flag");
-    expect(liveSubmits[1]).toContain("Submitted.");
-  }, 120_000);
+  it.concurrent(
+    "starts no rerun once the solve is killed during its wait",
+    async () => {
+      const closed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "WebSocket closed 1000" });
+      const kill = new AbortController();
+      const { request, finished } = setup([closed, closed]);
+      const ending = await solve({ ...request, kill: kill.signal }, async () => {
+        kill.abort();
+      });
+      expect(ending).toMatchObject({ outcome: "non-result", kind: "provider" });
+      expect(finished()).toHaveLength(1);
+    },
+    120_000,
+  );
 
-  it.concurrent("excludes private offline verifier duration from recorded solver seconds", async () => {
-    let verifyStarted = 0;
-    const t0 = Date.now();
-    const slow = setup(
-      [
-        fauxAssistantMessage(
-          fauxToolCall("bash", { command: 'printf %s \'{"answer":"42"}\' > answer.json' }),
-          toolUse,
-        ),
-        fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
-      ],
-      {
-        verify: async () => {
-          verifyStarted = Date.now();
-          await Bun.sleep(600);
-          return { kind: "pass" };
+  it.concurrent(
+    "reruns a solve whose harness files moved, and the rerun counts",
+    async () => {
+      let harness = "";
+      const move: FauxResponseStep = () => {
+        writeFileSync(join(harness, "agent", "planted.ts"), "export {};\n");
+        return fauxAssistantMessage("Planted.");
+      };
+      const { request, finished } = setup([move, ...answer], { limits: { ...LIMITS, turns: 1 } });
+      harness = request.harness;
+      expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+      expect(finished().map(({ data }) => data.ending)).toEqual([
+        { outcome: "non-result", kind: "moved-files", reason: `${harness} changed during the solve` },
+        { outcome: "pass" },
+      ]);
+    },
+    120_000,
+  );
+
+  it.concurrent(
+    "reruns a solve that rewrote a harness file under its old size and time",
+    async () => {
+      let harness = "";
+      const move: FauxResponseStep = () => {
+        const guide = join(harness, "agent", "BUILT_AGENTS.md");
+        const { atime, mtime } = statSync(guide);
+        writeFileSync(guide, readFileSync(guide, "utf8").replace(/\S/u, "#"));
+        utimesSync(guide, atime, mtime);
+        return fauxAssistantMessage("Rewritten.");
+      };
+      const { request, finished } = setup([move, ...answer], { limits: { ...LIMITS, turns: 1 } });
+      harness = request.harness;
+      expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+      expect(finished().map(({ data }) => data.ending)).toEqual([
+        { outcome: "non-result", kind: "moved-files", reason: `${harness} changed during the solve` },
+        { outcome: "pass" },
+      ]);
+    },
+    120_000,
+  );
+
+  it.concurrent(
+    "stops the run on the verifier's non-result, once the solve is logged",
+    async () => {
+      const { request, finished } = setup(answer, {
+        verify: async () => ({ kind: "non-result", reason: "value: the wall broke" }),
+      });
+      await expect(solve(request, noWait)).rejects.toThrow(/t-1.*value/u);
+      expect(finished().at(-1)?.data.ending).toMatchObject({ outcome: "non-result", kind: "verifier" });
+    },
+    120_000,
+  );
+
+  it.concurrent(
+    "judges an answer whose home cannot be walked, its size unknown",
+    async () => {
+      const lock = fauxAssistantMessage(
+        fauxToolCall("bash", { command: 'mkdir -p "$HOME/locked/x" && chmod 0 "$HOME/locked"' }),
+        toolUse,
+      );
+      const { request, finished } = setup([lock, ...answer]);
+      expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
+      expect(finished().map(({ data }) => data.homeBytes)).toEqual([null]);
+    },
+    120_000,
+  );
+
+  it.concurrent(
+    "fails once, with no rerun, a harness that does not open, selects a tool no solve serves, or cannot be built",
+    async () => {
+      const spec = (request: { harness: string }, text: string) => {
+        writeFileSync(join(request.harness, "agent", "tools-spec.json"), text);
+      };
+      const declares = setup([]);
+      spec(
+        declares.request,
+        '{ "presets": ["bash"], "tools": [{ "name": "scale_base", "kind": "reader" }] }',
+      );
+      expect(await solve(declares.request, noWait)).toMatchObject({
+        outcome: "fail",
+        kind: "broken-harness",
+      });
+      expect(declares.finished().map(({ data }) => data.harness)).toEqual([null]);
+      const selects = setup([]);
+      spec(selects.request, '{ "presets": ["bash", "browse"], "tools": [] }');
+      expect(await solve(selects.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });
+      expect(selects.finished()).toHaveLength(1);
+      const unbuilt = setup([]);
+      linkLauncher(unbuilt.request.harness, []);
+      writeFileSync(join(unbuilt.request.harness, ".toolchain/setup"), "#!/bin/sh\n", { mode: 0o644 });
+      expect(await solve(unbuilt.request, noWait)).toMatchObject({ outcome: "fail", kind: "broken-harness" });
+      expect(unbuilt.finished().map(({ data }) => isString(data.harness))).toEqual([true]);
+    },
+    120_000,
+  );
+
+  it.concurrent(
+    "returns a faulty check's ending once, neither rerun nor stopping the run",
+    async () => {
+      const { request, finished } = setup(answer, {
+        verify: async () => ({ kind: "faulty", check: "value", reason: "the check threw: x" }),
+      });
+      expect(await solve(request, noWait)).toMatchObject({ outcome: "non-result", kind: "check" });
+      expect(finished()).toHaveLength(1);
+    },
+    120_000,
+  );
+
+  it.concurrent(
+    "passes request.kill to verify and ends killed if cancelled during verification",
+    async () => {
+      const halt = new AbortController();
+      let seenSignal: AbortSignal | undefined;
+      const { request } = setup(answer, {
+        kill: halt.signal,
+        verify: async (_task, _ans, signal) => {
+          seenSignal = signal;
+          halt.abort();
+          return { kind: "non-result", reason: "the verifier was cancelled" };
         },
-      },
-    );
-    expect(await solve(slow.request, noWait)).toEqual({ outcome: "pass" });
-    const totalSec = (Date.now() - t0) / 1000;
-    const beforeVerifySec = (verifyStarted - t0) / 1000;
-    const seconds = Number(slow.finished()[0]?.data.seconds ?? 99);
-    expect(seconds).toBeLessThanOrEqual(beforeVerifySec + 0.05);
-    expect(totalSec - seconds).toBeGreaterThanOrEqual(0.55);
-  }, 120_000);
+      });
+      expect(await solve(request, noWait)).toMatchObject({ outcome: "non-result", kind: "killed" });
+      expect(seenSignal).toBe(halt.signal);
+    },
+    120_000,
+  );
+
+  it.concurrent(
+    "bypasses before_submit on last turn, warns on hook timeout, and reads live $ANA_TOOLCHAIN hook edits",
+    async () => {
+      const lastTurn = setup(
+        [
+          fauxAssistantMessage(
+            [
+              fauxToolCall("bash", { command: `printf '{"answer":"42"}\\n' > answer.json` }),
+              fauxToolCall("submit", {}),
+            ],
+            toolUse,
+          ),
+        ],
+        { limits: { ...LIMITS, modelTurns: 1 } },
+      );
+      mkdirSync(join(lastTurn.request.harness, ".toolchain", "hooks"), { recursive: true });
+      writeFileSync(
+        join(lastTurn.request.harness, ".toolchain", "hooks", "before_submit"),
+        "#!/bin/sh\necho always-refuse\nexit 1\n",
+        { mode: 0o755 },
+      );
+      expect(await solve(lastTurn.request, noWait)).toEqual({ outcome: "pass" });
+
+      const timedOut = setup(
+        [
+          fauxAssistantMessage(
+            fauxToolCall("bash", { command: `printf '{"answer":"42"}\\n' > answer.json` }),
+            toolUse,
+          ),
+          fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+        ],
+        { limits: { ...LIMITS, shellDefaultSeconds: 1, shellMaxSeconds: 1, modelTurns: 4 } },
+      );
+      mkdirSync(join(timedOut.request.harness, ".toolchain", "hooks"), { recursive: true });
+      writeFileSync(
+        join(timedOut.request.harness, ".toolchain", "hooks", "before_submit"),
+        "#!/bin/sh\nsleep 5\n",
+        { mode: 0o755 },
+      );
+      expect(await solve(timedOut.request, noWait)).toEqual({ outcome: "pass" });
+      const timedSubmits = timedOut
+        .events()
+        .filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit")
+        .map(({ data }) => (isString(data.text) ? data.text : ""));
+      expect(timedSubmits).toHaveLength(1);
+      expect(timedSubmits[0]).toContain("Submitted.");
+
+      const liveHook = setup(
+        [
+          fauxAssistantMessage(
+            fauxToolCall("bash", {
+              command: [
+                `printf '{"answer":"42"}\\n' > answer.json`,
+                `mkdir -p "$ANA_TOOLCHAIN/hooks"`,
+                `printf '#!/bin/sh\\ntest -f ready.flag || { echo missing ready.flag; exit 1; }\\n' > "$ANA_TOOLCHAIN/hooks/before_submit"`,
+                `chmod +x "$ANA_TOOLCHAIN/hooks/before_submit"`,
+              ].join(" && "),
+            }),
+            toolUse,
+          ),
+          fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+          fauxAssistantMessage(fauxToolCall("bash", { command: "touch ready.flag" }), toolUse),
+          fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+        ],
+        { limits: { ...LIMITS, modelTurns: 6 } },
+      );
+      mkdirSync(join(liveHook.request.harness, ".toolchain", "bin"), { recursive: true });
+      expect(await solve(liveHook.request, noWait)).toEqual({ outcome: "pass" });
+      const liveSubmits = liveHook
+        .events()
+        .filter(({ kind, data }) => kind === "solve.call" && data.tool === "submit")
+        .map(({ data }) => (isString(data.text) ? data.text : ""));
+      expect(liveSubmits[0]).toContain("missing ready.flag");
+      expect(liveSubmits[1]).toContain("Submitted.");
+    },
+    120_000,
+  );
+
+  it.concurrent(
+    "excludes private offline verifier duration from recorded solver seconds",
+    async () => {
+      let verifyStarted = 0;
+      const t0 = Date.now();
+      const slow = setup(
+        [
+          fauxAssistantMessage(
+            fauxToolCall("bash", { command: 'printf %s \'{"answer":"42"}\' > answer.json' }),
+            toolUse,
+          ),
+          fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
+        ],
+        {
+          verify: async () => {
+            verifyStarted = Date.now();
+            await Bun.sleep(600);
+            return { kind: "pass" };
+          },
+        },
+      );
+      expect(await solve(slow.request, noWait)).toEqual({ outcome: "pass" });
+      const totalSec = (Date.now() - t0) / 1000;
+      const beforeVerifySec = (verifyStarted - t0) / 1000;
+      const seconds = Number(slow.finished()[0]?.data.seconds ?? 99);
+      expect(seconds).toBeLessThanOrEqual(beforeVerifySec + 0.05);
+      expect(totalSec - seconds).toBeGreaterThanOrEqual(0.55);
+    },
+    120_000,
+  );
 });
 
 describe("external web search preflight", () => {

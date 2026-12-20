@@ -5,7 +5,7 @@
       "formatter": {
         "external": {
           "command": "bun",
-          "arguments": ["node_modules/.bin/biome", "format", "--stdin-file-path", "{buffer_path}"]
+          "arguments": ["fmt", "--no-script", "--stdin-filepath={buffer_path}"]
         }
       }
     },
@@ -14,7 +14,7 @@
       "formatter": {
         "external": {
           "command": "bun",
-          "arguments": ["node_modules/.bin/biome", "format", "--stdin-file-path", "{buffer_path}"]
+          "arguments": ["fmt", "--no-script", "--stdin-filepath={buffer_path}"]
         }
       }
     }

@@ -37,16 +37,24 @@ root=$(git rev-parse --show-toplevel)
 # stack old. The checks read working-tree bytes of staged paths, so a partially staged file is
 # judged on what is on disk, not on what the index holds.
 staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.ts' '*.tsx' '*.js' '*.mjs')
+staged_ts=$(git diff --cached --name-only --diff-filter=ACMR -- '*.ts' '*.tsx' ':!vendor/*')
 staged_md=$(git diff --cached --name-only --diff-filter=ACMR -- '*.md')
 if [ -n "$staged" ]; then
   cd "$root"
-  # A commit may stage only files biome.json leaves unformatted, such as the copied pi sources;
-  # without the flag biome refuses the empty set as if the files were unformatted.
+  # A commit may stage only files bunfig.toml leaves unformatted, such as the copied pi sources;
+  # without the flag bun fmt refuses the empty set as if the files were unformatted.
   # shellcheck disable=SC2086
-  bun node_modules/@biomejs/biome/bin/biome format --no-errors-on-unmatched $staged || {
-    echo "commit-check: staged files are not formatted; run bun fmt <paths> and stage the result." >&2
+  bun fmt --no-script --check --no-error-on-unmatched-pattern $staged || {
+    echo "commit-check: staged files are not formatted; run bun run fmt <paths> and stage the result." >&2
     exit 1
   }
+  if [ -n "$staged_ts" ]; then
+    # shellcheck disable=SC2086
+    bun check --no-follow-imports $staged_ts || {
+      echo "commit-check: staged files fail bun check; fix the type errors and stage again." >&2
+      exit 1
+    }
+  fi
   ANA_LINT_PATHS="$staged" bun tools/runtime/lint.ts --strict || {
     echo "commit-check: staged files fail bun run lint -- --strict; fix the findings and stage again." >&2
     exit 1

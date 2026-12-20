@@ -99,7 +99,7 @@ export const checks = {
   },
   exits: () => process.exit(0),
   detaches: async () => {
-    const child = Bun.spawn([process.execPath, "-e", "await new Promise(() => {})", "${DETACHED}"], {
+    const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 60_000)", "${DETACHED}"], {
       detached: true,
       stdout: "ignore",
     });

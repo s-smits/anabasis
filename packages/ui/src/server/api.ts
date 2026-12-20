@@ -1,4 +1,3 @@
-import { createTwoFilesPatch } from "diff";
 import { programsOf } from "#src/harness/programs.ts";
 import { type LogEvent, readEventAt, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { TraceRole } from "#src/kernel/trace.ts";
@@ -337,12 +336,12 @@ function eventAnswer(reading: Reading, query: Query<"event">): LogEventDetail {
 type HarnessPart = { readonly path: string; readonly at: string; readonly bytes: number };
 type Kept = { readonly root: string; readonly states: string };
 
-const [CLOSED, FILE_BYTES, DEPTH, MOST_FILES, FILE_DIFF_MS, DIFF_MS] = [
+const [CLOSED, FILE_BYTES, DEPTH, MOST_FILES, FILE_DIFF_EDITS, DIFF_MS] = [
   "correctness-model",
   512 * 1024,
   12,
   400,
-  500,
+  50_000,
   2000,
 ];
 const SEGMENT = /^[A-Za-z0-9._-]+$/u;
@@ -528,17 +527,21 @@ function harnessDiffAnswer(reading: Reading, query: Query<"harness-diff">): Harn
     const [before, after] = [diffText(left), diffText(right)];
     if (before === after) return [];
     const change = left === undefined ? "added" : right === undefined ? "removed" : "changed";
-    const timeout = Math.min(FILE_DIFF_MS, deadline - Date.now());
     const diff =
-      timeout > 0
-        ? createTwoFilesPatch(`a/${path}`, `b/${path}`, before, after, undefined, undefined, { timeout })
+      Date.now() < deadline
+        ? Bun.diff.createPatch(before, after, {
+            oldFileName: `a/${path}`,
+            newFileName: `b/${path}`,
+            maxEditLength: FILE_DIFF_EDITS,
+          })
         : undefined;
-    if (diff === undefined)
+    if (diff === undefined) {
       issues.push({
         level: "warning",
         source: path,
-        message: `not diffed: a file's diff may take ${String(FILE_DIFF_MS)} ms and an answer's diffs ${String(DIFF_MS)} ms together, and this one did not finish within what was left`,
+        message: `not diffed: exceeded the ${String(FILE_DIFF_EDITS)}-edit per-file cap or the ${String(DIFF_MS)} ms answer diff budget`,
       });
+    }
     return [{ path, change, diff: diff ?? null } as const];
   });
   return { tier: reading.tier, issues, files };
@@ -616,7 +619,8 @@ function queryOf<Name extends Endpoint>(endpoint: Name, url: URL): Query<Name> {
     const value = url.searchParams.get(name);
     if (value !== null) query[name] = value;
   }
-  return query;
+  // SAFETY: every required key in PARAMETERS[endpoint] was checked present above and optional keys hold strings.
+  return query as Query<Name>;
 }
 
 function answerOf<Name extends Endpoint>(

@@ -563,13 +563,10 @@ function updateTaskset(desk: Desk): AgentTool {
         let evaluated: EvaluatedDraft[];
         try {
           evaluated = await desk.within(() =>
-            pooled(
-              instances,
-              4,
-              async (entry): Promise<EvaluatedDraft> =>
-                isString(entry)
-                  ? { kind: "skip", line: entry }
-                  : evaluateDraft(desk, entry, releasedFamilies, signal),
+            pooled(instances, 4, async (entry): Promise<EvaluatedDraft> =>
+              isString(entry)
+                ? { kind: "skip", line: entry }
+                : evaluateDraft(desk, entry, releasedFamilies, signal),
             ),
           );
           signal.throwIfAborted();

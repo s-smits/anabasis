@@ -90,16 +90,13 @@ export function Table<Row>({
   const [shown, setShown] = useKept(`${label}.shown`, ROWS);
   const defs = useMemo(
     () =>
-      columns.map(
-        (column): ColumnDef<Row> => ({
-          id: column.id,
-          accessorFn: (row) => column.sort?.(row) ?? undefined,
-          enableSorting: column.sort !== undefined,
-          sortUndefined: "last",
-          filterFn: (row, _id, value: readonly string[]) =>
-            value.includes(column.choice?.(row.original) ?? ""),
-        }),
-      ),
+      columns.map((column): ColumnDef<Row> => ({
+        id: column.id,
+        accessorFn: (row) => column.sort?.(row) ?? undefined,
+        enableSorting: column.sort !== undefined,
+        sortUndefined: "last",
+        filterFn: (row, _id, value: readonly string[]) => value.includes(column.choice?.(row.original) ?? ""),
+      })),
     [columns],
   );
   const table = useReactTable({

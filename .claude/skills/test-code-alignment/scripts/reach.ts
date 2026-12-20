@@ -227,7 +227,7 @@ function expandSubtreeSpawnClosure(root: string, entries: Iterable<string>): Set
     const dir = dirname(entry);
     const inDir = (dep: string) => (dir === "." ? !dep.includes("/") : dep.startsWith(`${dir}/`));
     const seen = new Set<string>();
-    for (const queue = [entry]; queue.length > 0; ) {
+    for (const queue = [entry]; queue.length > 0;) {
       const next = queue.pop();
       if (next === undefined || seen.has(next)) continue;
       seen.add(next);

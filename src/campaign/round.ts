@@ -90,8 +90,7 @@ export interface CheckpointRequest {
   readonly cap?: Cap | undefined;
   readonly prediction?: string | undefined;
   readonly auditor?:
-    | ((solve: string, version: string, kill: AbortSignal) => Promise<AuditFinding>)
-    | undefined;
+    ((solve: string, version: string, kill: AbortSignal) => Promise<AuditFinding>) | undefined;
   readonly judge?: Judging | undefined;
   readonly screen?: number | undefined;
   readonly test?: StepTest | undefined;
@@ -378,7 +377,7 @@ async function judgeAll(
       if (nonRetryableProvider(message)) fatal ??= message;
     }
   };
-  for (let at = 0; at < left.length; ) {
+  for (let at = 0; at < left.length;) {
     if (fatal !== null || silent >= SILENT) break;
     const size = open(Math.min(width, left.length - at));
     if (size === 0) break;

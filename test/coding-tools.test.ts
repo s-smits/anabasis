@@ -160,8 +160,14 @@ describe("prepareImage capability and MIME gates", () => {
     expect(await prepareImage(png1x1, "chart.png", textOnly)).toBeNull();
     expect(await prepareImage(png1x1, "notes.txt", vision)).toBeNull();
     expect(await prepareImage(Buffer.from([0x89, 0x50, 0x4e, 0x47]), "broken.png", vision)).toBeNull();
+    expect(await prepareImage(png1x1.subarray(0, 40), "truncated.png", vision)).toBeNull();
     const ok = await prepareImage(png1x1, "chart.png", vision);
     expect(ok).toMatchObject({ type: "image", mimeType: "image/png" });
     expect(ok?.data.length).toBeGreaterThan(0);
+    const bigPng = await new Bun.Image(png1x1).resize(2400, 1200).png().bytes();
+    const fitted = await prepareImage(bigPng, "big.png", vision);
+    expect(fitted).toMatchObject({ type: "image", mimeType: "image/png" });
+    const fittedMeta = await new Bun.Image(Buffer.from(fitted?.data ?? "", "base64")).metadata();
+    expect([fittedMeta.width, fittedMeta.height]).toEqual([2000, 1000]);
   });
 });

@@ -127,8 +127,7 @@ export interface BuildRequest {
   ) => Promise<Practised>;
   readonly practiceReviewer?: AuditorConfig | undefined;
   readonly auditor?:
-    | ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>)
-    | undefined;
+    ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>) | undefined;
   readonly cap?: Cap | undefined;
   readonly kill?: AbortSignal;
   readonly practiceWaitSeconds?: number;

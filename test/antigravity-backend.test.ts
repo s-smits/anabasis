@@ -568,7 +568,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       `import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 console.log(JSON.stringify({ event: "init", init: { model: "gemini-4-neon-medium" } }));
-await new Promise(() => {});`,
+setInterval(() => {}, 60_000);
+`,
     );
     const stop = new AbortController();
     const pending = runAgent({

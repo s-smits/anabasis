@@ -4,7 +4,7 @@ import manifest from "../package.json" with { type: "json" };
 import { mkdirSync, mkdtempSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
-import { examplesFor } from "../tools/runtime/lint.ts";
+import { BUN_LINT_ARGS, examplesFor } from "../tools/runtime/lint.ts";
 import { PLUGINS } from "../tools/oxlint/plugins.ts";
 import { type RuleExample, ruleExamples } from "../tools/oxlint/rule-examples.ts";
 import { TREE_FINDING_EXAMPLES } from "../tools/oxlint/tree-findings.ts";
@@ -50,19 +50,11 @@ async function reportsIn(texts: ReadonlyMap<string, string>): Promise<Map<string
     return file;
   });
   const child = Bun.spawn(
-    [
-      Bun.argv[0] ?? "bun",
-      "--no-env-file",
-      "node_modules/oxlint/bin/oxlint",
-      "-c",
-      configPath,
-      "--format=unix",
-      ...files,
-    ],
+    [Bun.argv[0] ?? "bun", ...BUN_LINT_ARGS, "-c", configPath, "--format=unix", ...files],
     { cwd: REPO, env: Bun.env, stdout: "pipe", stderr: "pipe", timeout: 60_000 },
   );
   const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-  if (code !== 0 && code !== 1) throw new Error(`oxlint ended with ${String(code)}`);
+  if (code !== 0 && code !== 1) throw new Error(`bun lint ended with ${String(code)}`);
   const reported = new Map<string, Set<string>>();
   for (const line of stdout.split("\n")) {
     const { file, plugin, rule } = ROW.exec(line)?.groups ?? {};

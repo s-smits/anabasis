@@ -110,8 +110,9 @@ export function userTempRules(): { roots: string[]; shared: string[]; rules: str
     const under = `(regex-quote ${capturedJsonStringify(root)})`;
     return [
       `(allow file-read* file-read-metadata file-write* (require-all (regex (string-append #"^" ${under} #"/[^/]+$")) (vnode-type REGULAR-FILE)))`,
-      `(allow file-read* file-read-metadata file-write* (regex (string-append #"^" ${under} #"/${made}(/.*)?$")))`,
-      `(allow file-read-metadata (literal ${capturedJsonStringify(root)}))`,
+      `(allow file-test-existence (regex (string-append #"^" ${under} #"/[^/]+$")))`,
+      `(allow file-read* file-read-metadata file-test-existence file-write* (regex (string-append #"^" ${under} #"/${made}(/.*)?$")))`,
+      `(allow file-read-metadata file-test-existence (literal ${capturedJsonStringify(root)}))`,
     ];
   });
   return { roots, shared: canonicalRoots(["/tmp", "/var/tmp", ...roots, ...cache]), rules };
@@ -150,7 +151,7 @@ export function hostToolchainEnv(): { RUSTUP_HOME?: string; SDKROOT?: string } {
 
 export function ancestorDirectories(path: string): string[] {
   const ancestors: string[] = [];
-  for (let current = dirname(path), parent = dirname(current); current !== "/" && current !== "."; ) {
+  for (let current = dirname(path), parent = dirname(current); current !== "/" && current !== ".";) {
     ancestors.push(current);
     if (parent === current) break;
     [current, parent] = [parent, dirname(parent)];
@@ -412,7 +413,7 @@ export function endHolders(roots: string | readonly string[], options: EndHolder
     .map((root) => realpathSync.native(root));
   if (real.length === 0) return;
   const until = performance.now() + 1000;
-  for (let settled = true; performance.now() < until; ) {
+  for (let settled = true; performance.now() < until;) {
     const holders = holdersOf(real, { group, spareOwn }, table());
     if (holders.length === 0 && settled) return;
     settled = holders.length === 0;
@@ -428,7 +429,7 @@ export function endHolders(roots: string | readonly string[], options: EndHolder
 
 function descendantsOf(table: ReturnType<typeof processTable>, seed: Iterable<number>): Set<number> {
   const found = new Set(seed);
-  for (let size = -1; size !== found.size; ) {
+  for (let size = -1; size !== found.size;) {
     size = found.size;
     for (const { pid, ppid } of table) if (found.has(ppid)) found.add(pid);
   }

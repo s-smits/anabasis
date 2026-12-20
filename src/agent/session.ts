@@ -63,8 +63,7 @@ export interface AgentSpec {
   readonly cwd?: string;
   readonly id: string;
   readonly persistence?:
-    | { readonly dir: string; readonly offset: number; readonly elapsed: () => number }
-    | undefined;
+    { readonly dir: string; readonly offset: number; readonly elapsed: () => number } | undefined;
   readonly cacheSessionId?: string | undefined;
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;

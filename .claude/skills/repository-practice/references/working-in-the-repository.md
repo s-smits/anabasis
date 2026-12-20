@@ -8,7 +8,7 @@ Use the Bun pinned in `package.json` (`pinFault` in `tools/campaign/harness-buil
 
 | Command | Purpose |
 | --- | --- |
-| `bun run typecheck` / `lint` / `format` | `bun check`; Oxlint + 4 local plugins (`-- --strict` fails on plugin/ledger findings); Biome |
+| `bun run typecheck` / `lint` / `fmt` | `bun check`; `bun lint` + 2 local plugins (`-- --strict` fails on plugin/ledger findings); `bun fmt` |
 | `bun run gate [-- --static]` | Darwin CI jobs + `source-policy.ts` + `simplify -- --gate` (`--static`: nearby tests only) |
 | `bun run hooks:install` | Set Git hooks to `.githooks` and install `git complexity` |
 | `bun run commit:check` / `simplify` / `not-slop` / `secrets` | Pre-commit check; whole-tree census (`-- --gate`); ledger; secret scan |

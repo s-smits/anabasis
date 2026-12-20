@@ -6,12 +6,12 @@ Expands `AGENTS.md` §12. Read before editing code; write idiomatic code from th
 
 - TypeScript: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noUnusedLocals`, `noUnusedParameters`, ES2025 + `NodeNext`.
 - Include `.ts` on relative and subpath imports. Inside `src` and `vendor`, use relative imports; elsewhere (including `packages/ui` via its `tsconfig.json` `paths`), imports climbing ≥2 levels use `#src/...`, `#tools/...`, `#skills/...` (`package.json`), while 1 level stays relative.
-- Biome formats with 2 spaces, 110-char width, double quotes. Run `bun fmt` (or `bun fmt <paths>`); never format manually or run Bun's built-in formatter.
+- `bun fmt` (`bunfig.toml`) formats with 2 spaces, 110-char width, double quotes. Run `bun run fmt` (or `bun run fmt <paths>`); never format manually.
 - `bun run typecheck` (`bun check`) covers `src`, `tools`, `vendor`, `test`, `studies`, `.claude` (including skill scripts tested by `test/skill-scripts.test.ts` and `test/meta-cli.test.ts`).
 
 ## 12.2 How lint runs
 
-`bun run lint` runs type-aware Oxlint across `src`, `tools`, `vendor`, `test`, `packages`, `.claude` and `studies` (`--deny-warnings`, `--report-unused-disable-directives`; `packages/ui` runs once `bun run ui:deps` is installed). Two local plugins run alongside built-ins: `ana` and `anti-slop`.
+`bun run lint` runs type-aware `bun lint` across `src`, `tools`, `vendor`, `test`, `packages`, `.claude` and `studies` (`--deny-warnings`, `--report-unused-disable-directives`; `packages/ui` runs once `bun run ui:deps` is installed). Two local plugins run alongside built-ins: `ana` and `anti-slop`.
 
 - **Always run strict mode**: `bun run lint -- --strict` (or `ANA_LINT_STRICT=1` / `git config ana.lintStrict true`). Plugin findings fail only in strict mode; CI runs strict mode and `main` must stay at zero.
 - Extra args forward to Oxlint. Five plugin rules carry `[fix]` autofixers (`--fix`); `tools/oxlint/FIXER-DECISIONS.md` documents why others only report.

@@ -204,14 +204,13 @@ async function setup(
     ],
   });
   faux.setResponses(
-    responses.map(
-      (step): FauxResponseStep =>
-        isFunction(step)
-          ? step
-          : (context) => {
-              sent.push(JSON.stringify(context));
-              return step;
-            },
+    responses.map((step): FauxResponseStep =>
+      isFunction(step)
+        ? step
+        : (context) => {
+            sent.push(JSON.stringify(context));
+            return step;
+          },
     ),
   );
   const models = createModels();
@@ -3466,13 +3465,10 @@ describe("harness file checks and practice task mentions", () => {
       finish,
     ];
     fauxVision.setResponses(
-      steps.map(
-        (step): FauxResponseStep =>
-          (context) => {
-            seen.push(JSON.stringify(context));
-            return step;
-          },
-      ),
+      steps.map((step): FauxResponseStep => (context) => {
+        seen.push(JSON.stringify(context));
+        return step;
+      }),
     );
     const models = createModels();
     models.setProvider(fauxVision.provider);

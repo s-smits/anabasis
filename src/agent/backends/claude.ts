@@ -108,8 +108,7 @@ interface Session {
   readonly provider: string;
   readonly wireNames: ReadonlyMap<string, string>;
   readonly persist?:
-    | ((message: SDKAssistantMessage, pending: readonly string[]) => string | null)
-    | undefined;
+    ((message: SDKAssistantMessage, pending: readonly string[]) => string | null) | undefined;
 }
 
 type TurnEnd = Extract<StopReason, "stop" | "length" | "toolUse">;

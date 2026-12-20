@@ -34,9 +34,7 @@ export interface SideMean {
   readonly turns: number;
 }
 export type CampaignStep =
-  | ReturnType<typeof examStep>
-  | ReturnType<typeof buildStep>
-  | ReturnType<typeof compared>;
+  ReturnType<typeof examStep> | ReturnType<typeof buildStep> | ReturnType<typeof compared>;
 export interface Campaign {
   readonly supply: Supply;
   readonly reference: string | null;

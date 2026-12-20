@@ -516,13 +516,11 @@ function repeatOf(mechanism: Mechanism, candidates: readonly Comparison[]) {
   for (const { tasks } of candidates) {
     if (tasks.length === 0 || tasks.some(({ old, fresh }) => old.length < 2 || fresh.length < 2)) continue;
     const at = (index: number) =>
-      tasks.map(
-        (task): Task => ({
-          ...task,
-          old: task.old.slice(index, index + 1),
-          fresh: task.fresh.slice(index, index + 1),
-        }),
-      );
+      tasks.map((task): Task => ({
+        ...task,
+        old: task.old.slice(index, index + 1),
+        fresh: task.fresh.slice(index, index + 1),
+      }));
     const [one, other] = [at(0), at(1)];
     for (const [i, task] of one.entries()) {
       const [first, second] = [mechanism.score(task), mechanism.score(other[i] ?? task)];

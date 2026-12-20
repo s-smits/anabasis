@@ -63,8 +63,7 @@ import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue, sameJsonValue } from "#src/meta/stable-json.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
-import { CODE_TREES, codeOf } from "../runs/host-config.ts";
-import { SEED_FILE } from "../runs/registry.ts";
+import { CODE_TREES, codeOf, SEED_FILE } from "../runs/registry.ts";
 import { stageExam, sweepResources, taskCheckers } from "./exam.ts";
 
 type NamedSolver = { readonly model: string; readonly effort: ThinkingLevel; readonly window?: number };

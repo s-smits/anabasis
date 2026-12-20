@@ -44,7 +44,7 @@ import {
 import { claim, releaseRoot } from "#src/sandbox/sandbox-root.ts";
 import { LIMITS, recordedSetting } from "#src/campaign/opening.ts";
 import { keepCutNotes, sessionDirs, solveDirs, type SolveDirs } from "#src/tools/command.ts";
-import { hostOf, rawLocalForRoot } from "./host-config.ts";
+import { rawLocalForRoot } from "./host-config.ts";
 import { type Env, keepsItself, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import {
   activePauseSince,
@@ -64,6 +64,7 @@ import {
   DRAFT,
   everyRun,
   flagOf,
+  hostOf,
   installAt,
   isCampaign,
   keeperLogPath,

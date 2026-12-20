@@ -2,7 +2,7 @@ import { draftObjectiveOf } from "./opening.ts";
 import { codeObjective, hasJudge } from "../kernel/contract.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { headroomStatus, INTERRUPTED, lastReports, latestBuilt, referenceOf } from "../kernel/reports.ts";
-import { isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { type CompareRequest, refusals, supplyOf } from "./admission.ts";
 import { starterTarget } from "./climb.ts";
 
@@ -110,7 +110,7 @@ export function crashedRun(events: readonly LogEvent[]) {
   const [last] = sessions;
   return {
     count: whole === -1 ? sessions.length : whole,
-    crash: last?.data.ended === "crashed" && isString(last.data.crash) ? last.data.crash : null,
+    crash: last?.data.ended === "crashed" ? asString(last.data.crash) : null,
   };
 }
 

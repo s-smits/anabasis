@@ -25,7 +25,7 @@ import { type Call, callsOf } from "#src/kernel/trace.ts";
 import { objectiveOf } from "#src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, lstatSync, readFileSync } from "#src/meta/filesystem.ts";
-import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
+import { asRecord, asString, asStrings, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
@@ -164,9 +164,7 @@ function webSearchQuerySummary(seat: "draft" | "exam", call: Call): string | nul
   const args = asRecord(call.args);
   const brief = (value: string) => value.replaceAll(/\s+/gu, " ").trim().slice(0, 80);
   const query = brief(textOf(args?.query));
-  const domains = Array.isArray(args?.allowed_domains)
-    ? brief(args.allowed_domains.filter(isString).join(","))
-    : "";
+  const domains = brief(asStrings(args?.allowed_domains).join(","));
   if (query === "" && domains === "") return null;
   const scope = domains === "" ? "" : ` [${domains}]`;
   return `${seat} "${query}"${scope}`;

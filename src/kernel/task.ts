@@ -4,6 +4,7 @@ import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
   asRecord,
+  asString,
   isString,
   type JsonObject,
   type JsonValue,
@@ -129,7 +130,7 @@ function scanPublicFiles(publicInput: JsonValue): {
   let total = 0;
   for (const [index, each] of raw.entries()) {
     const row = asRecord(each);
-    const path = row !== null && isString(row.path) ? row.path : null;
+    const path = asString(row?.path);
     if (path === null || row === null) {
       fault ??= "publicInput.files entry (unnamed) has an invalid path or unreadable content";
       continue;

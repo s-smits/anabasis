@@ -39,34 +39,26 @@ import {
 } from "./registry.ts";
 import { asked, verbOn } from "./snapshots.ts";
 
-interface FreshHost {
+type FreshHost = {
   readonly host: Host | undefined;
   readonly capacity: number;
   readonly load?: number | undefined;
-}
-interface Occupancy extends FreshHost {
-  readonly live: number;
-}
+};
+type Occupancy = FreshHost & { readonly live: number };
 type Values = ReturnType<typeof parsed>["values"];
-interface Planning extends Pick<Values, "login" | "logins"> {
+type Planning = Pick<Values, "login" | "logins"> & {
   readonly named: string | undefined;
   readonly flags: readonly string[];
   readonly read: typeof readLogins;
-}
-interface Domain {
-  readonly pack: string;
-  readonly prompt: string;
-}
-interface Planned extends Domain {
-  readonly host: Host | undefined;
-  readonly login: string | undefined;
-}
-interface Start extends Values {
+};
+type Domain = { readonly pack: string; readonly prompt: string };
+type Planned = Domain & { readonly host: Host | undefined; readonly login: string | undefined };
+type Start = Values & {
   readonly label: string;
   readonly seated: readonly string[];
   readonly more: readonly string[];
   readonly commit: string;
-}
+};
 
 const LOAD_WAIT_MS = 5000;
 const CLI_AUTH = {
@@ -240,9 +232,7 @@ export async function freshLogin(
 
 export async function loginPresent(host: Host, login: string): Promise<boolean> {
   const [result] = await asked(["active", "--here", "--login", login], [host]);
-  if (result?.lines === null || result === undefined) {
-    throw new Error(`${host.name}: cannot check login presence`);
-  }
+  if (result?.lines == null) throw new Error(`${host.name}: cannot check login presence`);
   const answer = result.lines.join("\n");
   if (answer !== "true" && answer !== "false") throw new Error(`${host.name}: invalid login presence answer`);
   return answer === "true";

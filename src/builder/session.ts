@@ -601,7 +601,7 @@ async function finishSession(
     return bench.fatal === null ? (ENDINGS.find((reason) => by[reason]) ?? "stopped") : "crashed";
   };
   const leftOpen = (ended: Built["ended"]): Built | null => {
-    if (!resumable || (ended !== "crashed" && ended !== "killed" && ended !== "stopped")) return null;
+    if (!resumable || !["crashed", "killed", "stopped"].includes(ended)) return null;
     if (bench.fatal !== null) throw bench.fatal;
     if (crash !== null) throw new Error(crash);
     return { harness: null, dir: null, changed: false, ended };

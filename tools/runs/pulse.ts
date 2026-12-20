@@ -160,7 +160,7 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
   const openSeats = unfinished(log, log.length - 1, begun);
   const auditing = openSeats.some(({ of }) => of === "referee");
   const seats = openSeats
-    .filter(({ of }) => of === "draft" || of === "build" || of === "exam")
+    .filter(({ of }) => ["draft", "build", "exam"].includes(of))
     .map(({ of, id, turns }) => {
       const base = `${of}${isString(id) ? ` ${id}` : ""} turn ${String(turns)}`;
       return of !== "draft"

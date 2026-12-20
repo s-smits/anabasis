@@ -160,7 +160,7 @@ const endingOf = (s: Counted | undefined): string => {
   const e = s?.ending;
   if (e?.outcome === PASS) return "wrong-pass";
   const named = isString(e?.kind) ? e.kind : e?.outcome;
-  return isString(named) ? named : NONE;
+  return textOf(named, NONE);
 };
 
 const originOf = (ctx: PairCtx, task: string): [string, string] => {
@@ -648,8 +648,8 @@ function reportedScoreLines(
   },
 ): string[] {
   const { data, session, index } = report;
-  const level = isNumber(data.level) ? data.level : SCORE_LEVEL;
-  const head = `${session}: ${isString(data.reading) ? data.reading : NOT_RECORDED}, level ${String(level)}${isNumber(data.level) ? "" : " (not recorded; the default)"}`;
+  const level = numberOf(data.level, SCORE_LEVEL);
+  const head = `${session}: ${textOf(data.reading, NOT_RECORDED)}, level ${String(level)}${isNumber(data.level) ? "" : " (not recorded; the default)"}`;
   const { differences, of } = testedOf(data);
   const start = ctx.starts.findLast(({ index: at, event }) => at < index && event.data.session === session);
   const cut = start?.index ?? index;

@@ -293,7 +293,7 @@ function campaignNameOf(rawOf: string | null): string | null {
   if (trimmed.startsWith("sweep ")) return null;
   const rawLeaf = basename(trimmed);
   const leaf = rawLeaf === "log.jsonl" ? basename(dirname(trimmed)) : rawLeaf;
-  return leaf === "" || leaf === "." || leaf === "starter" || leaf === "base" ? null : leaf;
+  return ["", ".", "starter", "base"].includes(leaf) ? null : leaf;
 }
 
 function lockFaultsFor(

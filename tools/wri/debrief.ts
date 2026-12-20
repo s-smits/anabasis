@@ -140,16 +140,16 @@ function discoverSeatTarget(
   const last = starts.at(-1)?.event.data;
   const sid = asString(last?.session);
   if (sid === null) return null;
-  const conv = asString(last?.conversation) ?? sid;
+  const conv = textOf(last?.conversation, sid);
   const grouped =
     role === "examiner"
       ? starts.flatMap(({ event: { data } }) => {
           const s = asString(data.session);
-          return s !== null && (asString(data.conversation) ?? s) === conv ? [s] : [];
+          return s !== null && textOf(data.conversation, s) === conv ? [s] : [];
         })
       : [sid];
   const ids = new Set(grouped);
-  const post = role === "examiner-draft" && events.some(({ kind }) => kind === "exam.started");
+  const post = role === "examiner-draft" && eventsOf(events, "exam.started").length > 0;
   const latestHarness =
     role === "builder"
       ? asString(

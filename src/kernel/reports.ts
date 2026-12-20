@@ -7,6 +7,7 @@ import {
   isString,
   type JsonObject,
   memoByArray,
+  numberOf,
   textOf,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -204,8 +205,7 @@ export function headroomStatus(
 }
 
 export function maxStalledRoundsOf(events: readonly LogEvent[]): number {
-  const named = eventsOf(events, "campaign.opened").at(-1)?.event.data.patience;
-  return isNumber(named) ? named : MAX_STALLED_ROUNDS;
+  return numberOf(eventsOf(events, "campaign.opened").at(-1)?.event.data.patience, MAX_STALLED_ROUNDS);
 }
 
 export function pairsReported(

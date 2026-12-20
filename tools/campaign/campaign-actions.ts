@@ -111,7 +111,8 @@ const failMove = (c: CampaignContext, b: Bench, move: string, error: unknown) =>
   c.failed = { move, why: errorMessage(error) };
   b.halt.abort();
 };
-const isEndingMove = (m: ScheduledAction["move"]) => m === "end" || m === "promote" || m === "revert";
+const ENDING_MOVES: ReadonlySet<ScheduledAction["move"]> = new Set(["end", "promote", "revert"]);
+const isEndingMove = (m: ScheduledAction["move"]) => ENDING_MOVES.has(m);
 
 function releaseView(c: CampaignContext, ev: readonly LogEvent[]) {
   const { held, released } = taskSets(ev);

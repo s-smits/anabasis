@@ -326,19 +326,27 @@ function cutOf(logged: readonly LogEvent[], { until, age = Infinity, activeAge =
   return { events, last, moment: Math.min(now, aged) };
 }
 
+const HARNESS_KINDS: readonly EventKind[] = [
+  "build.checkpoint",
+  "build.finished",
+  "harness.promoted",
+  "harness.version",
+  "comparison.started",
+];
+
 function harnessesOf(events: readonly LogEvent[]) {
   const starter = starterIn(events);
   const seen = new Set<string>();
   let latest: string | null = null;
-  for (const { kind, data } of events) {
+  for (const {
+    event: { kind, data },
+  } of eventsOf(events, HARNESS_KINDS)) {
     const raw =
-      kind === "build.checkpoint" || kind === "build.finished" || kind === "harness.promoted"
-        ? [data.harness]
-        : kind === "harness.version"
-          ? [data.version]
-          : kind === "comparison.started"
-            ? [data.fresh, data.old]
-            : [];
+      kind === "harness.version"
+        ? [data.version]
+        : kind === "comparison.started"
+          ? [data.fresh, data.old]
+          : [data.harness];
     for (const digest of raw) {
       if (isString(digest) && digest !== "" && digest !== starter) {
         seen.add(digest);

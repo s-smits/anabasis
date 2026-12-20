@@ -280,9 +280,10 @@ function stripCompactEvent(event: LogEvent): LogEvent {
   const { evaluator: _e, accept: _ac, baseline: _b, reject: _r, tasks, ...rest } = draft;
   const slim = Array.isArray(tasks)
     ? {
-        tasks: tasks.map((one) =>
-          isString(asRecord(one)?.family) ? { family: asRecord(one)?.family ?? "" } : {},
-        ),
+        tasks: tasks.map((one) => {
+          const family = asRecord(one)?.family;
+          return isString(family) ? { family } : {};
+        }),
       }
     : {};
   return { ...event, data: { ...data, draft: { ...rest, ...slim } } };

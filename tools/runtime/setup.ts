@@ -153,7 +153,7 @@ export function tokenCommandRefusal(terminal: "tty" | "non-tty", env: Env): stri
 
 export function assessSetup(probe: SetupProbe): SetupReport {
   const bunOk = probe.bunPin !== null && probe.bunVersion === probe.bunPin;
-  const wallOk = probe.wall === "darwin" || probe.wall === "linux-ready" || probe.wall === "passed";
+  const wallOk = ["darwin", "linux-ready", "passed"].includes(probe.wall);
   const depsOk = probe.deps === "ok";
   const hasClaude = probe.claudeOAuth.length > 0;
   const hasCodex = probe.codexAuth === "ready" || probe.codexAuth === "expired";

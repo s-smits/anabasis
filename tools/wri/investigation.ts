@@ -10,47 +10,21 @@ export interface Campaign {
   readonly overview: Overview;
 }
 
-interface Report {
-  readonly lane: number;
-  readonly state: "ok" | "missing" | "invalid";
-  readonly faults: readonly string[];
-  readonly verdict: string | null;
-  readonly written: readonly {
-    readonly id: string;
-    readonly title: string;
-    readonly owner: string;
-    readonly observation: string;
-    readonly cause: string;
-    readonly seen: string;
-    readonly decision: string;
-  }[];
-  readonly resolved: Readonly<Record<string, Resolution>>;
-  readonly answered: Readonly<Record<string, { readonly verdict: QuestionVerdict; readonly text: string }>>;
-}
-
-interface SharedParts {
+type Report = ReturnType<typeof reportOf>;
+type Assigned = ReturnType<typeof assignedOf>[number];
+type SharedParts = {
   readonly shared: string;
   readonly campaigns: readonly Campaign[];
   readonly catalogue: string;
   readonly owners: readonly string[];
   readonly derived?: string;
-}
-
-interface PromptParts extends SharedParts {
+};
+type PromptParts = SharedParts & {
   readonly lane: Lane;
   readonly report: string;
   readonly common: string;
   readonly climb?: string;
-}
-
-interface Assigned {
-  readonly kind: typeof PREDICTION | typeof QUESTION;
-  readonly id: string;
-  readonly lanes: readonly number[];
-  readonly head: string;
-  readonly question: string;
-  readonly row: string;
-}
+};
 
 const CAMPAIGN_HEADING = "Campaigns under review";
 const RULES_HEADING = "Hard rules";
@@ -222,7 +196,7 @@ export function blankSections(shared: string): string[] {
   return [...text.matchAll(/^## (.+)$/gmu)].flatMap(([, h = ""]) => (section(text, h) === "" ? [h] : []));
 }
 
-function assignedOf(shared: string): Assigned[] {
+function assignedOf(shared: string) {
   const clean = shared.replaceAll(/<!--[\s\S]*?-->/gu, "");
   const lines = clean.split("\n");
   const from = lines.indexOf(`## ${QUESTIONS_HEADING}`);
@@ -231,17 +205,15 @@ function assignedOf(shared: string): Assigned[] {
     from === -1
       ? clean
       : [...lines.slice(0, from), ...(end === -1 ? [] : lines.slice(from + 1 + end))].join("\n");
-  const pick = (text: string, want: Assigned["kind"]): Assigned[] =>
+  const pick = (text: string, want: typeof PREDICTION | typeof QUESTION) =>
     tablesOf(text).flatMap(({ header, rows }) => {
       const [idAt, lanesAt, askedAt] = [
         header.indexOf("id"),
         header.indexOf("lanes"),
         header.indexOf("question"),
       ];
-      const kind: Assigned["kind"] = askedAt >= 0 ? QUESTION : PREDICTION;
-      if (idAt < 0 || lanesAt < 0 || kind !== want) {
-        return [];
-      }
+      const kind: typeof PREDICTION | typeof QUESTION = askedAt >= 0 ? QUESTION : PREDICTION;
+      if (idAt < 0 || lanesAt < 0 || kind !== want) return [];
       const head = `| ${header.join(" | ")} |`;
       return rows.flatMap((cells) => {
         const id = plain(cells[idAt] ?? "");
@@ -506,16 +478,22 @@ export function reportOf(
   owners: readonly string[],
   names: readonly string[],
   shared = "",
-): Report {
+) {
   if (text === null) {
+    const emptyFaults: readonly string[] = [];
+    const emptyWritten: ReturnType<typeof writtenIn> = [];
+    const emptyResolved: Readonly<Record<string, Resolution>> = {};
+    const emptyAnswered: Readonly<
+      Record<string, { readonly verdict: QuestionVerdict; readonly text: string }>
+    > = {};
     return {
       lane: lane.number,
-      state: "missing",
-      faults: [],
+      state: "missing" as const,
+      faults: emptyFaults,
       verdict: null,
-      written: [],
-      resolved: {},
-      answered: {},
+      written: emptyWritten,
+      resolved: emptyResolved,
+      answered: emptyAnswered,
     };
   }
   const lines = text.split("\n");

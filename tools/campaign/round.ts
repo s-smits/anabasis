@@ -34,7 +34,7 @@ import {
 import { poweredFloor } from "#src/kernel/size.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
-import { asNumber, asRecord, isString } from "#src/meta/json-shape.ts";
+import { asRecord, isString, numberOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
@@ -372,7 +372,7 @@ export async function runSession(input: {
   if (seats.builder === null) throw new Error("name --builder");
   const packageOf = packaged(campaign);
   const reviewers = reviewersNamed(campaign, input.reviewer);
-  const seconds = asNumber(limits?.wallSeconds) ?? input.minutes * 60;
+  const seconds = numberOf(limits?.wallSeconds, input.minutes * 60);
   const request: BuildRequest = {
     id: session,
     parent: parent.dir,
@@ -387,8 +387,8 @@ export async function runSession(input: {
     limits: {
       ...setting.named.limits,
       wallSeconds: seconds,
-      turns: asNumber(limits?.turns) ?? input.turns,
-      practiceSolves: asNumber(limits?.practiceSolves) ?? input.practiceSolves,
+      turns: numberOf(limits?.turns, input.turns),
+      practiceSolves: numberOf(limits?.practiceSolves, input.practiceSolves),
       ...commandSeconds(seconds),
     },
     solve: setting.named.limits,

@@ -16,15 +16,7 @@ interface Formulas {
 interface Extracted {
   readonly path: string;
   readonly kind:
-    | "text"
-    | "sheet"
-    | "document"
-    | "slides"
-    | "notebook"
-    | "pdf"
-    | "database"
-    | "archive"
-    | "binary";
+    "text" | "sheet" | "document" | "slides" | "notebook" | "pdf" | "database" | "archive" | "binary";
   readonly text: string;
   readonly formulas: Formulas | null;
   readonly fault: string | null;

@@ -941,9 +941,11 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
       { at: AT, kind: "task.gate", data: { version: "v", gate: 1, outcome: "failed" } },
       { at: AT, kind: "exam.started", data: { session, model: responseModel } },
       { at: AT, kind: "exam.turn", data: { session, turn: 4, responseModel } },
-      ...readers.map(
-        (reader): LogEvent => ({ at: AT, kind: "referee.turn", data: { reader, responseModel } }),
-      ),
+      ...readers.map((reader): LogEvent => ({
+        at: AT,
+        kind: "referee.turn",
+        data: { reader, responseModel },
+      })),
       { at: AT, kind: "referee.pair", data: { reader: "r", readers, model: responseModel } },
     ];
     const lines = degradationLines(log);

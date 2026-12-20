@@ -239,13 +239,7 @@ describe("the last comparison the reference stood in", () => {
     });
     const tasks = ["a", "b", "c"].map(fixture);
     const told = taskHistory(log.events, tasks);
-    for (const fact of [
-      "c-1",
-      "scored 3 tasks",
-      "Ref validity: 3/6",
-
-      "Ref A/A: 2/3 differed, max 600.",
-    ]) {
+    for (const fact of ["c-1", "scored 3 tasks", "Ref validity: 3/6", "Ref A/A: 2/3 differed, max 600."]) {
       expect(told.latestComparison).toContain(fact);
     }
     const first = log.events.length;

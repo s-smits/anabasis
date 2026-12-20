@@ -8,9 +8,9 @@
     "#tools/*": "./tools/*",
     "#skills/*": "./.claude/skills/*"
   },
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "engines": {
-    "bun": "1.4.5"
+    "bun": "1.5.0"
   },
   "scripts": {
     "typecheck": "bun check",
@@ -18,8 +18,8 @@
     "lint": "bun tools/runtime/lint.ts",
     "simplify": "bun tools/oxlint/simplify-census.ts",
     "not-slop": "bun tools/oxlint/not-slop.ts",
-    "fmt": "bun node_modules/@biomejs/biome/bin/biome format --write",
-    "format:check": "bun node_modules/@biomejs/biome/bin/biome format .",
+    "fmt": "bun fmt --no-script",
+    "format:check": "bun fmt --no-script --check .",
     "secrets": "bun tools/secrets/scan.ts",
     "setup": "bun --env-file=.env --env-file=.env.runs tools/runtime/setup.ts",
     "runs": "bun --env-file=.env --env-file=.env.runs tools/runs/cli.ts",
@@ -40,15 +40,11 @@
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-durable": "1.10.0",
     "@modelcontextprotocol/sdk": "1.31.0",
-    "diff": "8.0.4",
     "typebox": "1.3.27"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.13",
     "@oxlint/plugins": "1.83.0",
-    "@types/bun": "1.4.5",
-    "oxlint": "1.83.0",
-    "oxlint-tsgolint": "7.0.2001",
+    "@types/bun": "1.5.0",
     "typescript": "^7.0.2",
     "typescript5": "npm:typescript@5.9.3"
   }

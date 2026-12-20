@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import { join, resolve } from "../src/meta/path.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
-import { type Diagnostic, optionalFinding, strictByConfig, tsgolintPath } from "../tools/runtime/lint.ts";
+import { BUN_LINT_ARGS, type Diagnostic, optionalFinding, strictByConfig } from "../tools/runtime/lint.ts";
 import { spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 
 describe("runtime lint configuration", () => {
@@ -54,15 +54,8 @@ export function complete(value: "ok" | "failed"): void {
     try {
       const result = spawnTextSync(
         capturedExecPath,
-        [
-          "--no-env-file",
-          join(root, "node_modules/oxlint/bin/oxlint"),
-          "-c",
-          join(root, ".oxlintrc.json"),
-          "--format=unix",
-          fixture,
-        ],
-        { cwd: dir, timeout: 30_000, env: { ...Bun.env, OXLINT_TSGOLINT_PATH: tsgolintPath() } },
+        [...BUN_LINT_ARGS, "-c", join(root, ".oxlintrc.json"), "--format=unix", fixture],
+        { cwd: dir, timeout: 30_000, env: Bun.env },
       );
       expect(result.error).toBeNull();
       expect(result.status).toBe(1);

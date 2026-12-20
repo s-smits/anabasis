@@ -435,6 +435,27 @@ describe("the folds the table and the operator read", () => {
   });
 });
 
+function cond(task: string, harness: string) {
+  const condition = {
+    contract: "c",
+    harness,
+    task,
+    model: "m",
+    effort: "high",
+    prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+    runtime: {},
+    compaction: "off" as const,
+    solverTools: "s",
+    verifierTools: "v",
+    sandbox: "p",
+    limits: { wallSeconds: 60, turns: 10, shellDefaultSeconds: 10, shellMaxSeconds: 20, concurrency: 1 },
+    host: "h",
+    side: "test" as const,
+  };
+  const id = hashJsonValue(condition);
+  return { id, setting: settingId(condition), recorded: event("condition.recorded", { id, condition }) };
+}
+
 describe("the decision table, searched", () => {
   for (const { name, plan, depth, states } of SEARCHED) {
     it(`holds every invariant on the ${String(states.length)} logs reachable from ${name} within ${String(depth)} moves`, () => {
@@ -717,27 +738,6 @@ describe("the decision table, searched", () => {
     ];
     expect(stopRule(sticky)).toMatchObject({ sinceStep: 1 });
   });
-
-  function cond(task: string, harness: string) {
-    const condition = {
-      contract: "c",
-      harness,
-      task,
-      model: "m",
-      effort: "high",
-      prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
-      runtime: {},
-      compaction: "off" as const,
-      solverTools: "s",
-      verifierTools: "v",
-      sandbox: "p",
-      limits: { wallSeconds: 60, turns: 10, shellDefaultSeconds: 10, shellMaxSeconds: 20, concurrency: 1 },
-      host: "h",
-      side: "test" as const,
-    };
-    const id = hashJsonValue(condition);
-    return { id, setting: settingId(condition), recorded: event("condition.recorded", { id, condition }) };
-  }
 
   it("keeps prior-epoch tasks out of the frontier and releaseOrder's failed half, and caps small batches at half", () => {
     const solve = (

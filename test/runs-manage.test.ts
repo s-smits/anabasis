@@ -37,6 +37,37 @@ const event = (kind: EventKind, data: JsonObject): LogEvent => ({
   data,
 });
 
+function pointed(flags: readonly string[], meanwhile: Meanwhile = () => "", verb = "continueRun") {
+  const made = fakeHosts();
+  fixtures.push(made.root);
+  const folder = join(made.main, ".ana", "d2", "pointed");
+  mkdirSync(folder, { recursive: true });
+  const log = join(folder, LOG_FILE);
+  append(log, "build.started", { session: "b-1" });
+  mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
+  writeFileSync(join(made.main, "tools", "campaign", "harness-builder.ts"), "process.exit(0);\n");
+  const keeper = sleeper();
+  const set = (name: string, text: string) =>
+    `writeFileSync(${JSON.stringify(join(made.root, "now", name))}, ${JSON.stringify(text)});`;
+  const driver = [
+    'import { existsSync, writeFileSync } from "node:fs";',
+    'import { append } from "REPOSITORY/src/kernel/log.ts";',
+    "const sleep = Bun.sleep; Bun.sleep = (ms) => sleep(Math.min(Number(ms), 100));",
+    `const { ${verb} } = await import("REPOSITORY/tools/runs/manage.ts");`,
+    `const report = () => { ${meanwhile(log, set)} append(${JSON.stringify(log)}, "comparison.reported", { session: "g-1", reading: "no-step" }); };`,
+    'const say = console.log; console.log = (line) => { say(line); if (String(line).includes("waiting for")) report(); };',
+    `await ${verb}(${JSON.stringify(["pointed", "--after", "reported", ...flags, "--yes", "--", "--target", "8"])});`,
+  ].join("\n");
+  const row = `${String(keeper.pid)} ${capturedExecPath} tools/runs/cli.ts keep pointed --here`;
+  return {
+    made,
+    log,
+    row,
+    go: (extra: Record<string, string> = {}) => made.runAsync(driver, { FAKE_PS: row, ...extra }),
+    ended: () => Promise.race([keeper.exited.then(() => true), Bun.sleep(200).then(() => false)]),
+  };
+}
+
 describe("going on with a campaign", () => {
   it("isolates the chosen login and never chooses a numbered key implicitly", () => {
     const env = { PATH: "/bin", [KEY]: "a", [`${KEY}3`]: "c", [`${KEY}4`]: "d" };
@@ -151,36 +182,6 @@ describe("going on with a campaign", () => {
     expect(readLog(join(folder, "log.jsonl")).map(({ kind }) => kind)).toEqual(["campaign.opened"]);
   });
 
-  function pointed(flags: readonly string[], meanwhile: Meanwhile = () => "", verb = "continueRun") {
-    const made = fakeHosts();
-    fixtures.push(made.root);
-    const folder = join(made.main, ".ana", "d2", "pointed");
-    mkdirSync(folder, { recursive: true });
-    const log = join(folder, LOG_FILE);
-    append(log, "build.started", { session: "b-1" });
-    mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
-    writeFileSync(join(made.main, "tools", "campaign", "harness-builder.ts"), "process.exit(0);\n");
-    const keeper = sleeper();
-    const set = (name: string, text: string) =>
-      `writeFileSync(${JSON.stringify(join(made.root, "now", name))}, ${JSON.stringify(text)});`;
-    const driver = [
-      'import { existsSync, writeFileSync } from "node:fs";',
-      'import { append } from "REPOSITORY/src/kernel/log.ts";',
-      "const sleep = Bun.sleep; Bun.sleep = (ms) => sleep(Math.min(Number(ms), 100));",
-      `const { ${verb} } = await import("REPOSITORY/tools/runs/manage.ts");`,
-      `const report = () => { ${meanwhile(log, set)} append(${JSON.stringify(log)}, "comparison.reported", { session: "g-1", reading: "no-step" }); };`,
-      'const say = console.log; console.log = (line) => { say(line); if (String(line).includes("waiting for")) report(); };',
-      `await ${verb}(${JSON.stringify(["pointed", "--after", "reported", ...flags, "--yes", "--", "--target", "8"])});`,
-    ].join("\n");
-    const row = `${String(keeper.pid)} ${capturedExecPath} tools/runs/cli.ts keep pointed --here`;
-    return {
-      made,
-      log,
-      row,
-      go: (extra: Record<string, string> = {}) => made.runAsync(driver, { FAKE_PS: row, ...extra }),
-      ended: () => Promise.race([keeper.exited.then(() => true), Bun.sleep(200).then(() => false)]),
-    };
-  }
   const words = (log: string) =>
     readLog(log).flatMap(({ kind, data }, at) =>
       kind === "campaign.word" ? [{ at, word: data.word, why: data.why }] : [],

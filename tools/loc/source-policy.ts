@@ -132,12 +132,7 @@ const refusedCalls: ReadonlySet<string> = new Set(sourcePolicy.refusedCalls);
 
 interface SourcePolicyFinding {
   check:
-    | "file-size"
-    | "function-size"
-    | "literal-cut"
-    | "call-cut"
-    | "stale-copy-limit"
-    | "dependency-direction";
+    "file-size" | "function-size" | "literal-cut" | "call-cut" | "stale-copy-limit" | "dependency-direction";
   path: string;
   detail: string;
 }
@@ -180,7 +175,7 @@ export function breaches(
 }
 
 function isIgnoredPath(path: string, ignored: ReadonlySet<string>): boolean {
-  for (let cur = path; ; ) {
+  for (let cur = path; ;) {
     if (ignored.has(cur)) return true;
     const parent = dirname(cur);
     if (parent === cur) return ignored.has(".");

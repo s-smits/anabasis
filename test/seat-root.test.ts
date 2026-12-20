@@ -82,7 +82,9 @@ describe("a seat's root", () => {
     expect(existsSync(join(root, "home"))).toBe(true);
     await release();
     expect(existsSync(root)).toBe(false);
-    await (await claimRoot(root))();
+    await (
+      await claimRoot(root)
+    )();
     rmSync(parent, { recursive: true, force: true });
   });
 

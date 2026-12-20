@@ -1674,14 +1674,11 @@ describe("current-system WRI triggers and blind packet rendering", () => {
 
     const padded: LogEvent[] = [
       { at: AT, kind: "campaign.word", data: { word: "pause", after: "reported", base: 0 } },
-      ...Array.from(
-        { length: 200 },
-        (_, i): LogEvent => ({
-          at: AT,
-          kind: "solve.call",
-          data: { solve: `s-${String(i)}`, tool: "bash", text: "" },
-        }),
-      ),
+      ...Array.from({ length: 200 }, (_, i): LogEvent => ({
+        at: AT,
+        kind: "solve.call",
+        data: { solve: `s-${String(i)}`, tool: "bash", text: "" },
+      })),
       {
         at: AT,
         kind: "comparison.reported",
@@ -2086,13 +2083,11 @@ describe("the hours between two events", () => {
     const measures = [1, 0.8, 0.795, 0.5];
     const verdicts = solved
       .filter(({ kind }) => kind === SOLVE_FINISHED)
-      .map(
-        ({ data }, i): LogEvent => ({
-          at,
-          kind: "verdict",
-          data: { solve: data.solve ?? null, task: "v", kind: "pass", objective: measures[i] ?? null },
-        }),
-      );
+      .map(({ data }, i): LogEvent => ({
+        at,
+        kind: "verdict",
+        data: { solve: data.solve ?? null, task: "v", kind: "pass", objective: measures[i] ?? null },
+      }));
     const opening: LogEvent[] = [
       { at, kind: "task.proposed", data: { version: "v", taskId: "t" } },
       { at, kind: "task.gate", data: { version: "v", gate: 1, outcome: "passed" } },

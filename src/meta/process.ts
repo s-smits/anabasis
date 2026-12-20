@@ -67,6 +67,6 @@ export async function raceTimed<T>(
 declare global {
   interface ObjectConstructor {
     // oxlint-disable-next-line typescript/method-signature-style -- an overload merged into the library's `ObjectConstructor`, which a property would redeclare
-    create(o: null): Record<never, never>;
+    create(o: null): Record<string, never>;
   }
 }

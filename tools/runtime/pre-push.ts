@@ -21,7 +21,7 @@ import { api, gh, MERGEABLE_CONTEXT, openPulls, postStatus, type Pull } from "./
 
 const ABSENT = /^0+$/u;
 const MARK_WAIT_MS = 120_000;
-const FORMATTED = /\.(?:[cm]?[jt]sx?|jsonc?|css)$/u;
+const FORMATTED = /\.(?:[cm]?[jt]sx?|jsonc?|css|ya?ml|toml|html)$/u;
 const say = (line: string): void => console.error(`pre-push: ${line}`);
 
 function unclean(root: string, line: readonly string[]): string[] {
@@ -45,7 +45,6 @@ function secretsIn(root: string, line: readonly string[], tips: readonly string[
 }
 
 function unformatted(root: string, line: readonly string[], tips: readonly string[]): string[] {
-  const biome = join(import.meta.dir, "../../node_modules/@biomejs/biome/bin/biome");
   return tips.flatMap((tip) => {
     const first = line.find((commit) => gitSays(root, ["merge-base", "--is-ancestor", commit, tip]));
     if (first === undefined) return [];
@@ -53,9 +52,9 @@ function unformatted(root: string, line: readonly string[], tips: readonly strin
       git(root, ["diff", "--name-only", "--diff-filter=ACMR", parentOf(root, first), tip]),
     );
     return changed.flatMap((path) => {
-      if (!FORMATTED.test(path)) return [];
+      if (!FORMATTED.test(path) || path.startsWith("vendor/")) return [];
       const input = runSync(["git", "show", `${tip}:${path}`], { cwd: root }).stdout;
-      const output = runSync([capturedExecPath, biome, "format", `--stdin-file-path=${path}`], {
+      const output = runSync([capturedExecPath, "fmt", "--no-script", `--stdin-filepath=${path}`], {
         cwd: root,
         input,
       });
@@ -63,7 +62,7 @@ function unformatted(root: string, line: readonly string[], tips: readonly strin
       if (decodeOutput(input) === decodeOutput(output.stdout)) return [];
       if (output.exitCode !== 0) {
         const reason = decodeOutput(output.stderr).trim().split("\n").at(-1) ?? "";
-        return [`${site} (biome exited ${output.exitCode}: ${reason.trim()})`];
+        return [`${site} (bun fmt exited ${output.exitCode}: ${reason.trim()})`];
       }
       return [site];
     });
@@ -90,7 +89,7 @@ async function mark(root: string, pushed: readonly { readonly branch: string; re
   }
   const branches = pushed.map(({ branch }) => branch);
   const above: Pull[] = [];
-  for (let bases = branches; bases.length > 0; ) {
+  for (let bases = branches; bases.length > 0;) {
     const next = open.filter(
       (pull) =>
         bases.includes(pull.baseRefName) && !branches.includes(pull.headRefName) && !above.includes(pull),
@@ -154,7 +153,7 @@ async function checked(
   const misformatted = unformatted(root, line, tips);
   if (misformatted.length > 0) {
     say(
-      `biome would rewrite ${misformatted.join(", ")}; run bun fmt <paths> and amend, or bun install where biome did not run. Nothing was pushed.`,
+      `bun fmt would rewrite ${misformatted.join(", ")}; run bun run fmt <paths> and amend. Nothing was pushed.`,
     );
     return false;
   }

@@ -485,7 +485,7 @@ export async function harnessBuilder(
     const values: Values = { ...given, ...opening.terms };
     const held = queued({ ...seats, loaded: values.loaded }, log, began);
     let last: ScheduledAction["move"] | null = null;
-    for (let made = 0; ; ) {
+    for (let made = 0; ;) {
       let events = readCompact(log, CALL_KINDS);
       const totals = pendingSignals(events).filter(({ kind }) => kind === "budget");
       if (totals.length > 0) {

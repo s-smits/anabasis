@@ -37,8 +37,7 @@ interface Read {
   readonly notes: readonly string[];
 }
 export type Reading = { readonly login: string; readonly plain: boolean } & (
-  | Read
-  | { readonly error: string }
+  Read | { readonly error: string }
 );
 export type Env = Readonly<Record<string, string | undefined>>;
 type Closures = Readonly<Record<string, { readonly at: number; readonly until: number }>>;

@@ -830,19 +830,18 @@ describe("a keeper's looks, scripted", () => {
   });
 });
 
-describe.concurrent("going on with a live run after a pause", () => {
-  async function goOnLive(level: string) {
-    const made = fakeHosts();
-    fixtures.push(made.root);
-    const folder = join(made.main, ".ana", "d2", "sample");
-    mkdirSync(folder, { recursive: true });
-    mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
-    writeFileSync(join(made.main, "package.json"), '{ "name": "fixture" }\n');
-    const log = join(folder, "log.jsonl");
-    const terms = join(import.meta.dir, "..", "tools", "campaign", "campaign-terms.ts");
-    writeFileSync(
-      join(made.main, "tools", "campaign", "harness-builder.ts"),
-      `import { appendFileSync, readFileSync } from "node:fs";
+async function goOnLive(level: string) {
+  const made = fakeHosts();
+  fixtures.push(made.root);
+  const folder = join(made.main, ".ana", "d2", "sample");
+  mkdirSync(folder, { recursive: true });
+  mkdirSync(join(made.main, "tools", "campaign"), { recursive: true });
+  writeFileSync(join(made.main, "package.json"), '{ "name": "fixture" }\n');
+  const log = join(folder, "log.jsonl");
+  const terms = join(import.meta.dir, "..", "tools", "campaign", "campaign-terms.ts");
+  writeFileSync(
+    join(made.main, "tools", "campaign", "harness-builder.ts"),
+    `import { appendFileSync, readFileSync } from "node:fs";
 import { flagsOf, opened } from ${JSON.stringify(terms)};
 const log = ${JSON.stringify(log)};
 if (process.argv.includes("--dry-run")) opened(log, flagsOf(process.argv.slice(2)), "scripted");
@@ -853,38 +852,36 @@ else {
   await Bun.sleep(3000);
 }
 `,
-    );
-    writeFileSync(
-      log,
-      `${JSON.stringify(event("comparison.started", { comparison: "c-1", level: 0.02 }))}\n`,
-    );
-    const live = capturedSpawn([capturedExecPath, "tools/campaign/harness-builder.ts", "--name", "sample"], {
-      cwd: made.main,
-      detached: true,
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    const row = `${String(live.pid)} ${capturedExecPath} tools/campaign/harness-builder.ts --name sample`;
-    writeFileSync(
-      join(made.root, "bin", "ps"),
-      `#!${capturedExecPath}
+  );
+  writeFileSync(log, `${JSON.stringify(event("comparison.started", { comparison: "c-1", level: 0.02 }))}\n`);
+  const live = capturedSpawn([capturedExecPath, "tools/campaign/harness-builder.ts", "--name", "sample"], {
+    cwd: made.main,
+    detached: true,
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const row = `${String(live.pid)} ${capturedExecPath} tools/campaign/harness-builder.ts --name sample`;
+  writeFileSync(
+    join(made.root, "bin", "ps"),
+    `#!${capturedExecPath}
 const stat = Bun.spawnSync(["/bin/ps", "-o", "stat=", "-p", "${String(live.pid)}"]).stdout.toString().trim();
 if (stat !== "" && !stat.startsWith("Z")) console.log(${JSON.stringify(row)});
 `,
-    );
-    const before = readFileSync(log, "utf8");
-    const flags = ["--project", "p", "--prompt", "a domain", "--solver", OPUS, "--level", level];
-    const words = JSON.stringify(["sample", "--after", "next", "--yes", "--", ...flags]);
-    const result = await made.runAsync(
-      `import { continueRun } from "REPOSITORY/tools/runs/manage.ts"; await continueRun(${words});`,
-      { FAKE_CWDS: `p${String(live.pid)}\nn${made.main}` },
-    );
-    const alive = await Promise.race([live.exited.then(() => false), Bun.sleep(1000).then(() => true)]);
-    live.kill();
-    return { result, before, after: readFileSync(log, "utf8"), alive };
-  }
+  );
+  const before = readFileSync(log, "utf8");
+  const flags = ["--project", "p", "--prompt", "a domain", "--solver", OPUS, "--level", level];
+  const words = JSON.stringify(["sample", "--after", "next", "--yes", "--", ...flags]);
+  const result = await made.runAsync(
+    `import { continueRun } from "REPOSITORY/tools/runs/manage.ts"; await continueRun(${words});`,
+    { FAKE_CWDS: `p${String(live.pid)}\nn${made.main}` },
+  );
+  const alive = await Promise.race([live.exited.then(() => false), Bun.sleep(1000).then(() => true)]);
+  live.kill();
+  return { result, before, after: readFileSync(log, "utf8"), alive };
+}
 
+describe.concurrent("going on with a live run after a pause", () => {
   it("refuses the campaign command's own refusal before it pauses the run, and leaves the log as it was", async () => {
     const { result, before, after, alive } = await goOnLive("0.05");
     expect(result.code).toBe(1);

@@ -55,7 +55,12 @@ function writeStable(value: unknown, emit: (chunk: string) => void, seen: Set<un
   seen.add(value);
   try {
     if (isArray(value)) {
-      if (Object.getOwnPropertyNames(value).length !== value.length + 1) throw new Error(NOT_STABLE);
+      if (
+        Object.getPrototypeOf(value) !== Array.prototype ||
+        Object.getOwnPropertyNames(value).length !== value.length + 1
+      ) {
+        throw new Error(NOT_STABLE);
+      }
       emit("[");
       for (let i = 0; i < value.length; i += 1) {
         const desc = Object.getOwnPropertyDescriptor(value, i);

@@ -730,7 +730,7 @@ async function runCell(
     type CellStop = { readonly nonResult: string } | { readonly held: string; readonly reason: string };
     const stopped = Promise.withResolvers<CellStop>();
     const halt = (outcome: CellStop) => {
-      killProcessGroupId(process.pid, "SIGKILL");
+      killProcessGroupId(process.pid, isPython ? "SIGTERM" : "SIGKILL");
       stopped.resolve(outcome);
     };
     timer = setTimeout(() => {

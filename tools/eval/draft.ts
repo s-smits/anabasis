@@ -74,25 +74,20 @@ const seenInstrument = (seen: DraftSeen): string =>
 function draftAuditGate(given: DraftReview & { readonly session: string }) {
   let previous: DraftAuditCase["previous"];
   return async (seen: DraftSeen, signal?: AbortSignal): Promise<DraftReading> => {
-    const {
-      contract,
-      checks,
-      verify,
-      tasks,
-      controls,
-      reading: { notes },
-    } = seen;
+    const { contract, checks, verify, tasks, controls } = seen;
+    const { notes } = seen.reading;
     const clear = { faults: [], notes };
     if (given.auditor === null || given.reader === null) return clear;
-    const { audits, sessionAudits, latest, earlier, priorTargets, draftDigest } = persistedDraftDefects(
+    const { attempts, sessionAudits, latest, earlier, priorTargets, draftDigest } = persistedDraftDefects(
       readCompact(given.log, TRACE_KINDS),
       given.session,
       tasks,
     );
     const left = MAX_AUDITS - sessionAudits;
     if (left <= 0) return { faults: ["No independent review available."], notes, auditsLeft: 0 };
-    const familyByTask = new Map(tasks.map((t) => [t.taskId, t.family]));
-    const priorFindings = latest.map((f) => formatDraftFinding(f, familyByTask.get(f.task)));
+    const priorFindings = latest.map((f) =>
+      formatDraftFinding(f, tasks.find((t) => t.taskId === f.task)?.family),
+    );
     const currentInstrument = seenInstrument(seen);
     if (draftDigest !== null && draftDigest === draftContentDigest(currentInstrument, tasks, controls))
       return {
@@ -104,7 +99,7 @@ function draftAuditGate(given: DraftReview & { readonly session: string }) {
       { ...given.reader, ...keyIfDefined("kill", signal) },
       {
         session: given.session,
-        pass: audits + 1,
+        pass: attempts + 1,
         prompt: given.prompt,
         canJudge: given.lane === "judged",
         contract,
@@ -194,8 +189,8 @@ async function recoverStandingDraft(
     console.log(JSON.stringify(out, null, 2));
     return out;
   };
-  if (afterError !== null && afterError !== DEFECTS_AFTER_FREEZE) return emit("crashed");
-  if (auditFaults.length > 0) return null;
+  if (afterError === DEFECTS_AFTER_FREEZE) return emit("finished");
+  if (afterError !== null || auditFaults.length > 0) return emit("crashed");
   finishDraft(log, priorSession, seen, auditor !== null && reader !== null);
   return emit("stands");
 }
@@ -262,7 +257,7 @@ export async function runDraft(input: {
       mode: "draft",
       prompt,
       previousFindings: () =>
-        persistedDraftDefects(read(log, TRACE_KINDS)).latest.map((f) => formatDraftFinding(f)),
+        persistedDraftDefects(readCompact(log, TRACE_KINDS)).latest.map((f) => formatDraftFinding(f)),
       lane: review.lane,
       budget: { modelTurns: modelTurns ?? null, minutes: wallSeconds / 60, solves: setting.solves },
       reading,

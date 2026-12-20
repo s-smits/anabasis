@@ -1168,6 +1168,7 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
             verdict: finding.verdict,
             findings: finding.findings,
             summary: finding.summary,
+            error: "transcript incomplete",
             probeRows: [],
           });
           return finding;
@@ -1186,6 +1187,10 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
         return { verdict: "sound", findings: [], summary: "sound on B", probes: [] };
       },
     };
+    await harnessBuilder(["--name", name, "--moves", "1"], seats);
+    expect(auditCount).toBe(1);
+    expect(of(name, "draft.started")).toHaveLength(1);
+    expect(of(name, "contract.frozen")).toEqual([]);
     await harnessBuilder(["--name", name, "--moves", "2"], seats);
     expect(of(name, "exam.drafted")).toHaveLength(2);
     expect(of(name, "contract.frozen")).toHaveLength(1);

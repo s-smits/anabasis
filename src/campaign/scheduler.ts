@@ -247,16 +247,13 @@ export function unaudited(
   const session = drafted?.event.data.session;
   if (drafted === undefined || !isString(session))
     return requireAudit ? "missing drafted exam session" : null;
-  const sessionAudits = eventsOf(events, "referee.draft").filter(
-    ({ event: { data } }) => data.session === session,
-  );
-  const last = sessionAudits.at(-1)?.event.data;
-  if (last === undefined) return requireAudit ? "the drafted exam has no independent audit" : null;
+  const audit = eventsOf(events, "referee.draft").findLast(({ event }) => event.data.session === session);
+  if (audit === undefined) return requireAudit ? "the drafted exam has no independent audit" : null;
+  const last = audit.event.data;
+  if (last.verdict === "defects" && audit.index > drafted.index)
+    return isString(last.error) && nonRetryableProvider(last.error) ? last.error : DEFECTS_AFTER_FREEZE;
   if (isString(last.error)) return last.error;
   if (last.verdict === "skipped") return textOf(last.summary, "draft audit skipped");
-  if (sessionAudits.findLast(({ index }) => index > drafted.index)?.event.data.verdict === "defects") {
-    return DEFECTS_AFTER_FREEZE;
-  }
   if (last.verdict !== "sound") return "the drafted exam's last independent audit did not return sound";
   return currentInstrument !== undefined && last.instrumentDigest !== currentInstrument
     ? INSTRUMENT_MISMATCH
@@ -269,7 +266,7 @@ function recoveryAttempts(events: readonly LogEvent[]): number {
   return eventsOf(events, ["draft.finished", "referee.draft"]).filter(
     ({ index, event: { kind, data } }) =>
       index > draftedAt &&
-      (kind === "draft.finished" ||
+      ((kind === "draft.finished" && data.session !== session) ||
         (data.session === session && (isString(data.error) || data.verdict === "skipped"))),
   ).length;
 }

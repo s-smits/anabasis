@@ -18,7 +18,7 @@ import {
 } from "../kernel/solves.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
 import { asNumber, asRecord, asString, isNumber, isString } from "../meta/json-shape.ts";
-import { countBy } from "../meta/tally.ts";
+import { countBy, mean } from "../meta/tally.ts";
 import { type Supply, supplyOf } from "./admission.ts";
 import type { Ruling } from "../audit/auditor.ts";
 import { executedTasks, fixedIn, overlapOf, reported, STARTED } from "./comparison.ts";
@@ -59,7 +59,8 @@ interface Built extends SoFar {
   readonly billed: number;
 }
 
-interface SideMean {
+export interface SideMean {
+  readonly seconds: number | null;
   readonly billed: number;
   readonly turns: number;
 }
@@ -247,11 +248,13 @@ function sideMeanOf(solves: readonly Ran[], harness: string): SideMean | null {
     passed(solve) !== null &&
     isNumber(solve.end?.billed) &&
     isNumber(solve.end?.turns)
-      ? [{ billed: solve.end.billed, turns: solve.end.turns }]
+      ? [{ billed: solve.end.billed, turns: solve.end.turns, seconds: solve.end.seconds }]
       : [],
   );
   if (rows.length === 0) return null;
+  const seconds = rows.map((row) => row.seconds);
   return {
+    seconds: seconds.every(isNumber) ? mean(seconds) : null,
     billed: rows.reduce((sum, { billed }) => sum + billed, 0) / rows.length,
     turns: rows.reduce((sum, { turns }) => sum + turns, 0) / rows.length,
   };

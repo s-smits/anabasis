@@ -10,7 +10,7 @@ import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { validTotals } from "../campaign/comparison.ts";
-import type { CampaignStep, PracticeFail } from "../campaign/summary.ts";
+import type { CampaignStep, PracticeFail, SideMean } from "../campaign/summary.ts";
 import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
 
 interface Past {
@@ -96,7 +96,8 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "How can the solver independently check the result? If you add a submission hook, try a correct delivery, a damaged one and an unrelated file. A warning should identify a real defect in requested work.",
     'Test hints on contrasting practice cases. Use `read_trace` to see what the solver still rebuilds in Bash, what a tool saved and whether a warning helped. An unused tool may be a poor fit. Compare with `under: "reference"`. Single solves are noisy.',
     `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,
-    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. Cost and turns are unscored.`,
+    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. Cost, turns and elapsed time are unscored.`,
+    "After each comparison, look for recurring costs in practice traces. Timing varies with load. Save time and tokens by removing repeated work or unused context while preserving accuracy, useful analysis and verification.",
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
       .filter((sentence) => sentence !== "")
       .join(" "),
@@ -189,6 +190,11 @@ export function formatPracticeFailures(
   });
 }
 
+function meanSolve({ billed, turns, seconds }: SideMean): string {
+  const time = seconds === null ? "time unavailable" : `${seconds.toFixed(1)}s`;
+  return `$${billed.toFixed(2)} / ${turns.toFixed(1)} turns / ${time}`;
+}
+
 export function formatComparisonHistory(
   steps: readonly CampaignStep[],
   programUsage?: ReadonlyMap<string, string>,
@@ -232,7 +238,7 @@ export function formatComparisonHistory(
         decided.length > 0 && `Decided by: ${decided.join(", ")}.`,
         fails.length > 0 && `Candidate fails: ${fails.join(", ")}.`,
         step.means !== null &&
-          `Mean solve: $${step.means.fresh.billed.toFixed(2)} / ${step.means.fresh.turns.toFixed(1)} turns vs reference $${step.means.old.billed.toFixed(2)} / ${step.means.old.turns.toFixed(1)} turns.`,
+          `Mean solve: ${meanSolve(step.means.fresh)} vs reference ${meanSolve(step.means.old)}.`,
         usage !== undefined && usage,
       ]
         .filter(Boolean)

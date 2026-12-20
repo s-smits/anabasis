@@ -1,21 +1,17 @@
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { formatDraftFinding, reviewDraft } from "#src/audit/draft-audit.ts";
-import {
-  admittedExtensions,
-  auditRecordFault,
-  checkerFields,
-  draftContentDigest,
-  examStaged,
-  openingOf,
-  stagedExamOf,
-} from "#src/campaign/opening.ts";
+import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { requireBetweenDraws } from "#src/kernel/reports.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
 import {
+  admittedExtensions,
+  auditRecordFault,
   type CheckerExtension,
+  checkerFields,
   type Draft,
+  draftContentDigest,
   draftFaults,
   isPythonEvaluator,
   type RubricLane,

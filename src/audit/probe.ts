@@ -6,7 +6,6 @@ import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { type AnswerFile, capturedFiles, DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
-import { answerFormatFault } from "../kernel/answer-schema.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
 import {
@@ -100,8 +99,6 @@ const DIFF_MAX_CHARS = 24_000;
 export const conclusive = (row: ProbeRow): boolean => decides(row.original) && decides(row.changed);
 export const throwsIn = (row: ProbeRow): string | null =>
   decides(row.original) ? (faultyOf(row.changed)?.check ?? null) : null;
-export const inFile = (path: string, file: string): boolean =>
-  path === `${FILE}${file}` || path.startsWith(`${FILE}${file}/`);
 export const taskContentDigest = (task: Task): string =>
   hashJsonValue({ family: task.family, publicInput: task.publicInput, hidden: task.hidden });
 
@@ -117,13 +114,6 @@ export function reaches(path: string, declared: readonly string[]): boolean {
       return tokens !== null && probed.length >= tokens.length && tokens.every((t, i) => t === probed[i]);
     })
   );
-}
-
-export function formedOnly(contract: Contract, verify: Verifier): Verifier {
-  return async (task, answer, signal, files) =>
-    answer !== undefined && answerFormatFault(contract.answerFormat, answer) !== null
-      ? { kind: "non-result", reason: "the changed answer violates the contract answerFormat" }
-      : verify(task, answer, signal, files);
 }
 
 const movedChecks = (original: VerifyResult, changed: VerifyResult): string[] =>

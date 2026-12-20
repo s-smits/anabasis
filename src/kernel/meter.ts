@@ -1,6 +1,5 @@
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { Api, AssistantMessage, Model, Models, Usage } from "@earendil-works/pi-ai";
-import { calculateCost } from "@earendil-works/pi-ai/models";
 import type { UsageState } from "@earendil-works/pi-durable";
 import { HOUR_MS, MINUTE_MS } from "../meta/clock.ts";
 import { asNumber, asString, isNumber, isString, memoByArray, numberOf, textOf } from "../meta/json-shape.ts";
@@ -195,6 +194,34 @@ export function sessionLedger(backend: Ledger | null, filed: Ledger, served: Led
   return sum([...signed(served, 1), ...signed(filed, -1), ...signed(backend, 1)]);
 }
 
+function priceUsage(model: Model<Api>, usage: Usage): Usage["cost"] {
+  const inputTokens = usage.input + usage.cacheRead + usage.cacheWrite;
+  let rates: Pick<Model<Api>["cost"], "input" | "output" | "cacheRead" | "cacheWrite"> = model.cost;
+  let matched = -1;
+  for (const tier of model.cost.tiers ?? []) {
+    if (inputTokens > tier.inputTokensAbove && tier.inputTokensAbove > matched) {
+      rates = tier;
+      matched = tier.inputTokensAbove;
+    }
+  }
+  const longWrite = usage.cacheWrite1h ?? 0;
+  const imageRate = model.cost.imageOutput;
+  const imageTokens = imageRate === undefined ? 0 : Math.min(usage.output, usage.imageOutput ?? usage.output);
+  const input = (rates.input * usage.input) / 1_000_000;
+  const output = (rates.output * (usage.output - imageTokens) + (imageRate ?? 0) * imageTokens) / 1_000_000;
+  const cacheRead = (rates.cacheRead * usage.cacheRead) / 1_000_000;
+  const cacheWrite =
+    (rates.cacheWrite * (usage.cacheWrite - longWrite) + rates.input * 2 * longWrite) / 1_000_000;
+  return {
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    total: input + output + cacheRead + cacheWrite,
+    totalFromProvider: false,
+  };
+}
+
 const snapshotModel = (model: Model<Api>): Model<Api> => ({
   ...model,
   cost: {
@@ -220,10 +247,7 @@ export function sessionMeter(model: Model<Api>) {
         const usage =
           servedModel === undefined
             ? turn.usage
-            : {
-                ...turn.usage,
-                cost: calculateCost(servedModel, { ...turn.usage, cost: { ...turn.usage.cost } }),
-              };
+            : { ...turn.usage, cost: priceUsage(servedModel, turn.usage) };
         return [key, usage] as const;
       }),
     );

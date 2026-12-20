@@ -552,6 +552,15 @@ function matchPhrases(
   return hits;
 }
 
+function addToSet(map: Map<string, Set<string>>, key: string, value: string): void {
+  let set = map.get(key);
+  if (set === undefined) {
+    set = new Set<string>();
+    map.set(key, set);
+  }
+  set.add(value);
+}
+
 export function scanTaskLeaks(
   harnesses: readonly { readonly digest: string; readonly entries: readonly (readonly [string, string])[] }[],
   tasks: readonly TaskLeakTarget[],
@@ -569,11 +578,6 @@ export function scanTaskLeaks(
     }
   }
   const tokens = new Map<string, { kind: LeakKind; tasks: Set<string> }>();
-  const add = (kind: LeakKind, text: string, task: string) => {
-    const token = tokens.get(text) ?? { kind, tasks: new Set<string>() };
-    token.tasks.add(task);
-    tokens.set(text, token);
-  };
   const [publics, families, taskIds, phraseSpans] = [
     new Map<string, Set<string>>(),
     new Map<string, Set<string>>(),
@@ -591,20 +595,20 @@ export function scanTaskLeaks(
   for (const { version, taskId, family, publicInput } of tasks) {
     const name = taskId ?? version.slice(0, LEAK_PREFIX_CHARS);
     versions.set(version, name);
-    if (taskId !== null) taskIds.set(taskId, (taskIds.get(taskId) ?? new Set()).add(name));
-    if (family !== null) families.set(family, (families.get(family) ?? new Set()).add(name));
+    if (taskId !== null) addToSet(taskIds, taskId, name);
+    if (family !== null) addToSet(families, family, name);
     if (!hasKept) continue;
     taskNames.add(name);
     for (const text of stringsIn(publicInput)) {
       for (const w of text.match(TOKEN_RE) ?? []) {
-        if (scanWords.has(w)) publics.set(w, (publics.get(w) ?? new Set()).add(name));
+        if (scanWords.has(w)) addToSet(publics, w, name);
       }
       if (wantedSpans.size === 0) continue;
       const words = wordsOf(text);
       for (let i = 0; i + QUOTE_WORDS <= words.length; i += 1) {
         if (!spanStarts.has(words[i] ?? "")) continue;
         const span = words.slice(i, i + QUOTE_WORDS).join(" ");
-        if (wantedSpans.has(span)) phraseSpans.set(span, (phraseSpans.get(span) ?? new Set()).add(name));
+        if (wantedSpans.has(span)) addToSet(phraseSpans, span, name);
       }
     }
   }
@@ -620,7 +624,7 @@ export function scanTaskLeaks(
       (tasks.length < 2 || holders.size < tasks.length) &&
       LEAK_IDENTIFIER.test(word)
     ) {
-      for (const t of holders) add("public", word, t);
+      tokens.set(word, { kind: "public", tasks: new Set(holders) });
     }
   }
   const esc = (s: string) => s.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);

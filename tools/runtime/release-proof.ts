@@ -9,10 +9,11 @@ import {
   UNSETTLED,
   wrongAsFailed,
 } from "../../src/campaign/comparison.ts";
-import { checkerExtensionFault, type Opening, openingOf } from "../../src/campaign/opening.ts";
+import { type Opening, openingOf } from "../../src/campaign/opening.ts";
 import { unaudited } from "../../src/campaign/scheduler.ts";
+import { checkerExtensionFault } from "../../src/examiner/draft.ts";
 import { checkerDigest, frozenChecker, unadmitted } from "../../src/kernel/acceptance.ts";
-import { eventsOf, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
+import { CALL_KINDS, eventsOf, LOG_FILE, type LogEvent, readCompact } from "../../src/kernel/log.ts";
 import { freshIncumbent, lastReports } from "../../src/kernel/reports.ts";
 import { effectiveRulings, ranUnder } from "../../src/kernel/solves.ts";
 import { modelService, sameServedModel } from "../../src/kernel/trace.ts";
@@ -169,7 +170,7 @@ export function inspectRunIntegrity(path: string, headSha: string) {
           ? `launch commits are not stack top ${short(headSha)}: ${commits.join(", ")}`
           : null;
   if (receiptFault !== null) return fail(receiptFault);
-  const events = read(log);
+  const events = readCompact(log, CALL_KINDS);
   const when = (at: unknown) => parseReceiptTimestamp(at) ?? Number.NaN;
   if (!(when(runs[0]?.at) <= when(eventsOf(events, MEASURED_STARTS)[0]?.event.at)))
     return fail(`launch-run-1.json post-dates or cannot verify the first measured event in ${LOG_FILE}`);

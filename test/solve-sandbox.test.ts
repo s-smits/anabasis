@@ -127,7 +127,14 @@ describe("the solve isolation's policy", () => {
     const home = join(seat, "home");
     const homeTree = join(home, "harness", ".toolchain");
     mkdirSync(join(home, "harness"), { recursive: true });
-    const dirs = { root: seat, staged: join(seat, "staged"), home, temp: join(seat, "tmp") };
+    const dirs = {
+      root: seat,
+      staged: join(seat, "staged"),
+      home,
+      temp: join(seat, "tmp"),
+      toolBuild: null,
+      toolBuildWrite: null,
+    };
     const allows = (toolTree: string) => commandIsolationPolicy(base, { ...dirs, toolTree }).readAllowRoots;
     expect(allows(keptTree)).toContain(join(states, "tree-abc"));
     const bundleTree = join(realpathSync(workRepo()), "bundle", ".toolchain");

@@ -1,8 +1,11 @@
 import { type Static, Type } from "typebox";
+import { Check } from "typebox/value";
+import { DRAFT_NOTES_HEADING, draftOf } from "../campaign/opening.ts";
 import { foreignTreeFiles } from "../harness/place.ts";
+import { type Checker, checkerDigest, type Control } from "../kernel/acceptance.ts";
 import { type AnswerFile, type ControlFile, textFiles } from "../kernel/answer-files.ts";
-import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import { answerFormatFault } from "../kernel/answer-schema.ts";
+import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import {
   codeObjective,
   type Contract,
@@ -12,11 +15,12 @@ import {
   rubricFaults,
   type RubricItem,
 } from "../kernel/contract.ts";
-import { append } from "../kernel/log.ts";
-import { PER_CHECK_MS } from "../kernel/verify.ts";
+import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { exampleId } from "../kernel/task.ts";
+import { PER_CHECK_MS, type Task } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
-import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
+import { asRecord, isString, type JsonObject, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { isSafePathSegment, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
@@ -26,7 +30,6 @@ import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import { budgetLine, FAIR, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
-import { checkerFields, DRAFT_NOTES_HEADING, draftOf } from "../campaign/opening.ts";
 import { fromHome } from "./shell.ts";
 
 interface DraftControl {
@@ -633,3 +636,110 @@ export function witnessFingerprints(contract: Contract, witness: Witness): strin
     return bytes >= PLANTED_TEXT_MIN_BYTES ? [hashJsonValue(file.text ?? file.base64)] : [];
   });
 }
+
+export function checkerFields(args: CheckerExtension) {
+  const controlOf = ({ task, answer, files }: CheckerExtension["accept_controls"][number]) => ({
+    task,
+    // SAFETY: a tool's arguments are JSON the provider parsed.
+    answer:
+      answer === undefined
+        ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
+        : (answer as JsonValue),
+    ...keyIfDefined("files", files),
+  });
+  return {
+    evaluator: textOf(args.evaluator),
+    tasks: args.tasks.map(({ family, public_input, hidden }) => ({
+      family,
+      // SAFETY: draft_exam task public_input and hidden are JSON values resolved by fromHome.
+      publicInput: public_input as JsonValue,
+      // SAFETY: draft_exam task hidden field is a JSON value resolved by fromHome above.
+      hidden: decodedJsonText((hidden ?? null) as JsonValue),
+    })),
+    accept: args.accept_controls.map(controlOf),
+    ...keyIfDefined("baseline", args.baseline_controls?.map(controlOf)),
+    reject: args.reject_controls.map((row) => ({ ...controlOf(row), check: row.check })),
+  };
+}
+
+export const draftContentDigest = (
+  instrument: string,
+  tasks: readonly Task[],
+  controls: readonly Control[],
+): string =>
+  hashJsonValue({
+    instrument,
+    tasks,
+    accept: controls.filter((c) => c.refusedBy === null && c.baseline !== true),
+  });
+
+export function auditRecordFault(
+  prior: readonly LogEvent[],
+  want: { readonly session: string; readonly instrument: string; readonly draftDigest: string },
+  before = prior.length,
+): string | null {
+  const audit = eventsOf(prior, "referee.draft").findLast(
+    ({ index, event }) => index < before && event.data.session === want.session,
+  )?.event.data;
+  return audit?.verdict !== "sound" ||
+    isString(audit.error) ||
+    !Array.isArray(audit.probeRows) ||
+    audit.probeRows.length === 0 ||
+    audit.instrumentDigest !== want.instrument ||
+    audit.draftDigest !== want.draftDigest
+    ? "Unapproved or changed checker"
+    : null;
+}
+
+export function admittedExtensions(events: readonly LogEvent[], frozen: Checker, frozenAt: number) {
+  const admitted = new Map<
+    string,
+    {
+      readonly index: number;
+      readonly session: string;
+      readonly digest: string;
+      readonly source: CheckerExtension;
+    }
+  >();
+  for (const {
+    index,
+    event: { kind, data },
+  } of eventsOf(events, ["checker.admitted", "task.proposed"])) {
+    if (kind === "checker.admitted") {
+      const { source, digest, session } = data;
+      if (index <= frozenAt || !isString(digest) || !Check(CHECKER_EXTENSION, source))
+        return { fault: "invalid checker admission", admitted };
+      if (session !== `checker-${hashJsonValue(source)}` || admitted.has(digest))
+        return { fault: "duplicate or mismatched checker admission", admitted };
+      const instrument = checkerDigest({
+        contract: frozen.contract,
+        checks: digest,
+        ...keyIfDefined("tools", frozen.tools),
+      });
+      const fields = checkerFields(source);
+      const tasks: Task[] = fields.tasks.map((task, idx) => ({ taskId: exampleId(idx), ...task }));
+      const controls: Control[] = fields.accept.map(({ task, answer, files }) => ({
+        taskId: exampleId(task),
+        answer,
+        refusedBy: null,
+        ...keyIfDefined("files", files && textFiles(files)),
+      }));
+      const fault = auditRecordFault(
+        events,
+        { session, instrument, draftDigest: draftContentDigest(instrument, tasks, controls) },
+        index,
+      );
+      if (fault !== null) return { fault: `${fault} (${digest.slice(0, 8)})`, admitted };
+      admitted.set(digest, { index, session, digest, source });
+    } else if (isString(data.checker) && data.checker !== frozen.checks && !admitted.has(data.checker)) {
+      return { fault: `unadmitted task checker (${data.checker.slice(0, 8)})`, admitted };
+    }
+  }
+  return { fault: null, admitted };
+}
+
+export const checkerExtensionFault = (
+  events: readonly LogEvent[],
+  frozen: Checker,
+  frozenAt: number,
+): string | null => admittedExtensions(events, frozen, frozenAt).fault;

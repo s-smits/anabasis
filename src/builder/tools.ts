@@ -4,10 +4,11 @@ import type { AgentTool } from "../agent/session.ts";
 import {
   append,
   CALL_KINDS,
+  eachEvent,
   eventsOf,
   type LogEvent,
-  read,
   readCompact,
+  readEventAt,
   TRACE_KINDS,
 } from "../kernel/log.ts";
 import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
@@ -28,10 +29,11 @@ import {
   closingOf,
   failedCallPreviews,
   isHighToolErrorRate,
-  traceOf,
+  traced,
+  type Turn,
 } from "../kernel/trace.ts";
 import { type FileManifest, readAnswerFiles } from "../kernel/answer-files.ts";
-import { answerImages, extract, type Extracted, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
+import { answerImages, extract, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
 import { billedParts } from "../kernel/meter.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
 import {
@@ -47,7 +49,7 @@ import {
 } from "../kernel/compare.ts";
 import { poolOf, practiceRecords } from "../kernel/reports.ts";
 import { releasedVersions, taskStates } from "../kernel/task.ts";
-import { clockText, SECOND_MS } from "../meta/clock.ts";
+import { clockText } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asString, isNumber, isString, type JsonValue, numberOf } from "../meta/json-shape.ts";
 import { short } from "../campaign/move.ts";
@@ -69,8 +71,8 @@ import {
   type HarnessSnapshot,
   lastPractice,
   practisedSnapshot,
+  readSolveCalls,
   snapshot,
-  solveCalls,
 } from "./store.ts";
 import {
   measuredClause,
@@ -483,10 +485,7 @@ async function formatPracticeResults(
   flat: readonly Awaited<ReturnType<typeof practise>>[],
 ): Promise<string> {
   const { request } = bench;
-  const events = read(
-    request.log,
-    (kind) => kind.endsWith(".turn") || (kind.endsWith(".call") && kind !== "solve.call"),
-  );
+  const events = readCompact(request.log, TRACE_KINDS);
   const { practice: focused, line: exactTag } = await practiceFeedback(
     bench,
     events,
@@ -496,8 +495,8 @@ async function formatPracticeResults(
   const name = () => names.shift() ?? "the objective";
   const [againstFor, stands] = [againstOf(events, request.contract), effectiveRulings(events)];
   const solves = new Map(focused.finished.map((s) => [s.id, s]));
-  const calls = solveCalls(
-    events,
+  const calls = readSolveCalls(
+    request.log,
     flat.map(({ solve }) => solve),
   );
   const folded = { practice: focused, solves, verdicts: verdictsOf(events) };
@@ -633,7 +632,7 @@ export function practiceTool(bench: Bench): AgentTool {
       }
       const seconds = request.practiceWaitSeconds ?? PRACTICE_WAIT_SECONDS;
       const cutoff = Promise.withResolvers<null>();
-      const timer = setTimeout(() => cutoff.resolve(null), seconds * SECOND_MS);
+      const timer = setTimeout(() => cutoff.resolve(null), seconds * 1000);
       let done: string | null | undefined;
       try {
         done = await Promise.race([run, cutoff.promise]);
@@ -666,7 +665,7 @@ async function readDeliveredFile(
   const image = hit === undefined ? null : await prepareImage(hit.bytes, hit.path, bench.request.model);
   if (image !== null) return { output: [{ type: "text" as const, text: path }, image] };
   if (exact === undefined) throw new Error(`${solve} has no viewable image ${path}`);
-  const extracted: Extracted = extract(delivered);
+  const extracted = extract(delivered);
   const bytes = Buffer.from(extracted.text);
   const [start, end] = [
     Math.min(Math.floor(from), bytes.length),
@@ -695,10 +694,7 @@ export function traceTool(bench: Bench): AgentTool {
     }),
     execute: async (args) => {
       const versions = new Set(bench.tasks.map(({ version }) => version));
-      const events = read(
-        bench.request.log,
-        (kind) => (kind.endsWith(".turn") || kind.endsWith(".call")) && !kind.startsWith("solve."),
-      );
+      const events = readCompact(bench.request.log, TRACE_KINDS);
       const ran = practiceRan(events).find(({ id }) => id === args.solve);
       const released =
         ran !== undefined &&
@@ -708,15 +704,31 @@ export function traceTool(bench: Bench): AgentTool {
           ));
       if (ran === undefined || !released)
         throw new Error(`${args.solve} is not a solve of one of this session's practice tasks`);
-      const { turns, calls } = traceOf(events, "solve", args.solve);
+      const turns: Turn[] = [];
+      const calls: Call[] = [];
+      eachEvent(
+        bench.request.log,
+        (event, index) => {
+          if (event.data.solve !== args.solve) return;
+          const found = traced(event, index);
+          if (found?.part === "turn") turns.push(found);
+          else if (found?.part === "call") calls.push(found);
+        },
+        (kind) => kind !== "solve.turn" && kind !== "solve.call",
+      );
       if (args.call !== undefined) return text(callText(calls, args.call));
-      const { answer, files = [] } = verdictsOf(events).get(args.solve) ?? {};
+      const judged = verdictsOf(events).get(args.solve);
+      const files = judged?.files ?? [];
       if (args.file !== undefined)
         return await readDeliveredFile(bench, files, {
           solve: args.solve,
           path: args.file,
           from: args.from ?? 0,
         });
+      const answer =
+        judged === undefined
+          ? undefined
+          : (judged.answer ?? readEventAt(bench.request.log, judged.index)?.data.answer);
       const outcome = isExcludedRejection(events, ran)
         ? "rejection set aside"
         : isString(ran.ending?.outcome)

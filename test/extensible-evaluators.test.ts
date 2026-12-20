@@ -2,7 +2,7 @@ import { recordCondition, settingId } from "../src/kernel/condition.ts";
 import { afterEach, expect, it } from "bun:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
-import { checkerExtensionFault } from "../src/campaign/opening.ts";
+import { checkerExtensionFault } from "../src/examiner/draft.ts";
 import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";

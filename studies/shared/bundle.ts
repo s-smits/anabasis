@@ -248,6 +248,7 @@ export async function ownPython(
       staged: staged ?? scratch,
       toolTree: toolchain,
       toolBuild,
+      toolBuildWrite: null,
     });
     const profileFile = join(scratch, "profile.sb");
     const safePath = [...dirs, policy.environment.PATH ?? env.PATH ?? ""].filter((p) => p !== "").join(":");

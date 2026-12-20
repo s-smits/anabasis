@@ -27,7 +27,7 @@ import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
 import { CLAUDE_RESPONSE_MODELS } from "../agent/backends/claude.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
-import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
+import { claimRoot } from "../sandbox/sandbox-root.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
 import { BEFORE_SUBMIT, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
 import { codingTools, selectedCodingTools, submitHookCommand } from "../tools/coding.ts";
@@ -307,7 +307,7 @@ async function executeSolve(
   let env: ExecutionEnv | undefined;
   let deadline: ReturnType<typeof startDeadline> | null = null;
   let spentOn: AgentRun["spent"] | null = null;
-  let release: ReleaseRoot | null = null;
+  let release: (() => Promise<void>) | null = null;
   let homeBytes: number | null;
   let released: Promise<void> = Promise.resolve();
   let [crash, broken, buildMoved, digest]: [string | null, string | null, string | null, string | null] = [

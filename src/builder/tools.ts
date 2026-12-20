@@ -558,12 +558,12 @@ export function practiceTool(bench: Bench): AgentTool {
   let inFlight = 0;
   return tool({
     name: "practice",
-    description: `Run the measured solver with harness/ or \`under: "reference"\`. Returns solve IDs for read_trace, time, turns, tokens, calls, files and bands vs author (level within ${percent(TIE_TOLERANCE)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}). Practice compares validity and any code scores. If both answers pass and quality is uncertain, check a consequential claim in the delivered work against the public inputs. Both answers may share an error. A single solve on either side is weak evidence. Use \`check_harness\` for program use across solves. Broken harnesses spend nothing.`,
+    description: `Run the solver on released tasks. Broken harnesses spend nothing. Returns solve IDs for read_trace, time, turns, tokens, calls, files, validity and any code bands vs author (level within ${percent(TIE_TOLERANCE)}%, or ${BAND_EDGES.map((_, at) => bandSize(at)).join(", ")} ${gapBasis(bench.request.contract.objective)}). A single solve is weak evidence. If passing answers look doubtful, check a consequential claim against public inputs.`,
     parameters: Type.Object({
       tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(
         Type.Union([Type.Literal("harness"), Type.Literal("reference")], {
-          description: "harness/ (default) or reference.",
+          description: "harness/ (default) or reference. If they match, reruns test repeatability.",
         }),
       ),
     }),

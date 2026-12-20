@@ -20,7 +20,16 @@ import { draftOf } from "#src/examiner/draft.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, eachEvent, eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  countLogLines,
+  eachEvent,
+  eventsOf,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import {
   type Cap,
@@ -82,7 +91,7 @@ function isPaused(log: string, began: number, now: number, wallSeconds: number):
     },
     (kind) => kind !== "campaign.word",
   );
-  return hasPause && paused(read(log), began, now, wallSeconds);
+  return hasPause && paused(readCompact(log, TRACE_KINDS), began, now, wallSeconds);
 }
 
 export function gated(
@@ -92,7 +101,7 @@ export function gated(
     host = seated === solved ? HOST : SCRIPTED_HOST,
   }: { readonly seated: Seated; readonly host?: Host | undefined; readonly loaded: boolean },
   log: string,
-  began = read(log).length,
+  began = countLogLines(log),
 ): Seated {
   const clock = host.now ?? Date.now;
   return (campaign, given) => {
@@ -143,7 +152,7 @@ export function crashedSeat(events: readonly LogEvent[]): WaitingSeat {
 }
 
 export async function waitCrashed(log: string, host: Host = HOST): Promise<void> {
-  const events = read(log, CALL_KINDS);
+  const events = readCompact(log, CALL_KINDS);
   const seat = crashedSeat(events);
   const { count, crash } = crashedRun(events);
   if ((await waitOut(log, crash, host.sleep, new Date(), seat)) || crash === null || !NETWORK.test(crash)) {
@@ -164,7 +173,7 @@ export async function waitCrashed(log: string, host: Host = HOST): Promise<void>
 
 export function checkAblationPause(log: string, values: Pick<Values, "ablation">): string | null {
   if (!values.ablation) return null;
-  const why = ablationPause(read(log));
+  const why = ablationPause(readCompact(log, TRACE_KINDS));
   if (why === null) return null;
   append(log, "campaign.word", { word: PAUSE, why, after: ABLATION_AFTER });
   console.log(`pausing on ${why}`);
@@ -317,7 +326,7 @@ export async function promoteMade(
 }
 
 export function revertMade(log: string, owed: Extract<ScheduledAction, { move: "revert" }>): void {
-  const from = referenceOf(read(log, TRACE_KINDS)) ?? "starter";
+  const from = referenceOf(readCompact(log, TRACE_KINDS)) ?? "starter";
   moved(log, owed, { harness: owed.harness });
   append(log, "harness.reverted", { harness: owed.harness, from, reason: owed.why });
 }
@@ -402,7 +411,7 @@ export function opened(
   seats: "paid" | "scripted",
   heard: readonly ControlSignal[] = [],
 ): Opening {
-  const events = read(log, CALL_KINDS);
+  const events = readCompact(log, CALL_KINDS);
   const was = openingOf(events);
   const budget = resolveBudget(values, was, seats, heard);
   const prompt = resolvePrompt(values, was, log, events);
@@ -640,7 +649,7 @@ export function comparisonOf(decided: CompareMove, turn: Turn) {
 }
 
 export function turnOf({ log, values, opening, seats, held, campaign }: TurnSource): Turn {
-  const events = read(log);
+  const events = read(log, CALL_KINDS);
   const admits = (values.admit ?? "")
     .split(",")
     .map((id) => id.trim())

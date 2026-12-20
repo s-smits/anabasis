@@ -5,7 +5,7 @@ import { type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { COMPACTED_OPENING_CUE, endingWith } from "../builder/tools.ts";
 import { replaceFile } from "../meta/filesystem.ts";
 import { budgetLeft } from "../campaign/opening.ts";
-import { append, CALL_KINDS, read, TRACE_KINDS } from "../kernel/log.ts";
+import { append, CALL_KINDS, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";
 import { examinerSessions } from "../kernel/solves.ts";
@@ -90,7 +90,7 @@ interface FinishReport {
 
 const ENDINGS = ["stands", "finished", "supplied", "killed", "wall", "crashed", "turns"] as const;
 function withinBudget(log: string, spent: AbortController): boolean {
-  const left = budgetLeft(read(log, CALL_KINDS));
+  const left = budgetLeft(readCompact(log, CALL_KINDS));
   if (left === null || left.dollars >= left.reserve) return true;
   spent.abort(new Cancellation("campaign-budget"));
   return false;
@@ -353,7 +353,7 @@ async function examining(
 
 export async function examine(request: ExamRequest, sandbox?: ExaminerSandbox): Promise<Examined> {
   if (request.kill?.aborted === true) throw new Error(`session ${request.id} was stopped before it began`);
-  if (examinerSessions(read(request.log, TRACE_KINDS)).has(request.id)) {
+  if (examinerSessions(readCompact(request.log, TRACE_KINDS)).has(request.id)) {
     throw new Error(`session ${request.id} is in the log already; a session's id names one session`);
   }
   const searchTools = tavilySearchTools(request.model.provider, request.externalWebSearch);

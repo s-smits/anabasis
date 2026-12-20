@@ -5,6 +5,7 @@ import {
   CALL_KINDS,
   isReferenceChange,
   type LogEvent,
+  read,
   readCompact,
   TRACE_KINDS,
 } from "../kernel/log.ts";
@@ -503,7 +504,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   };
   const solveAll = async (tasks: readonly string[], drainTasks = tasks, includeAA = true) => {
     const stageFixed: ComparisonSpec = { ...fixed, tasks };
-    await drain(unsolvedJobs(request, fixed, drainTasks, readCompact(log, TRACE_KINDS)));
+    await drain(unsolvedJobs(request, fixed, drainTasks, read(log, TRACE_KINDS)));
     if (thrown !== null) throw thrown;
     killed();
     quiet.tail();

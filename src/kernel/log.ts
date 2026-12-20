@@ -227,6 +227,7 @@ interface ScanOptions {
   readonly path: string;
   readonly skip: SkipFn | null;
   readonly compact: boolean;
+  readonly seek: boolean;
 }
 
 function parseLine(
@@ -274,11 +275,11 @@ interface LongLine {
 }
 
 function startLongLine(chunk: Buffer, from: number, startOffset: number, opts: ScanOptions): LongLine {
-  const { skip, compact } = opts;
+  const { skip, compact, seek } = opts;
   if (skip !== null && skipAt(chunk, from, chunk.length, skip)) {
     return { mode: "skip", startOffset, event: null, parts: [], tail: [0, 0, 0] };
   }
-  if (compact && kindAt(chunk, from, chunk.length) === "task.proposed") {
+  if (compact && seek && kindAt(chunk, from, chunk.length) === "task.proposed") {
     const fast = compactTaskProposedHead(chunk, from, chunk.length);
     if (fast !== null) {
       const len = chunk.length - from;
@@ -345,7 +346,7 @@ function scanFd(
   let long: LongLine | null = null;
   try {
     for (;;) {
-      const got = readSync(fd, buf, carry, buf.length - carry, pos);
+      const got = readSync(fd, buf, carry, buf.length - carry, opts.seek ? pos : null);
       if (got === 0) break;
       const len = carry + got;
       const basePos = pos - carry;
@@ -387,17 +388,11 @@ function scanFd(
 }
 
 function readCachedFd(fd: number, path: string, without: KindFilter | null, compact: boolean): LogEvent[] {
-  const opts: ScanOptions = { path, skip: toSkip(without), compact };
-  const tag = cacheTag(without, compact);
-  if (tag === null) {
-    const events: LogEvent[] = [];
-    scanFd(fd, opts, { offset: 0, lineNo: 0 }, (event) => {
-      events.push(event);
-    });
-    return events;
-  }
   const stat = fstatSync(fd);
-  if (!compact && without === null && stat.size > MAX_FULL_CACHE_BYTES) {
+  const seek = stat.isFile();
+  const opts: ScanOptions = { path, skip: toSkip(without), compact, seek };
+  const tag = seek ? cacheTag(without, compact) : null;
+  if (tag === null || (!compact && without === null && stat.size > MAX_FULL_CACHE_BYTES)) {
     const events: LogEvent[] = [];
     scanFd(fd, opts, { offset: 0, lineNo: 0 }, (event) => {
       events.push(event);
@@ -535,7 +530,12 @@ export function eachEvent(
   if (!existsSync(path)) return;
   const fd = openSync(path, "r");
   try {
-    scanFd(fd, { path, skip: toSkip(without), compact: false }, { offset: 0, lineNo: 0 }, visit);
+    scanFd(
+      fd,
+      { path, skip: toSkip(without), compact: false, seek: fstatSync(fd).isFile() },
+      { offset: 0, lineNo: 0 },
+      visit,
+    );
   } finally {
     closeSync(fd);
   }
@@ -590,11 +590,13 @@ export function readFirstOfKind(path: string, kind: EventKind): LogEvent | null 
   const headSize = 65_536;
   const buf = Buffer.allocUnsafe(headSize);
   try {
+    const seek = fstatSync(fd).isFile();
+    if (!seek) return readCachedFd(fd, path, (k) => k !== kind, false)[0] ?? null;
     const got = readSync(fd, buf, 0, headSize, 0);
     const view = buf.subarray(0, got);
     let start = 0;
     let lineNo = 0;
-    const opts: ScanOptions = { path, skip: (k) => k !== kind, compact: false };
+    const opts: ScanOptions = { path, skip: (k) => k !== kind, compact: false, seek: true };
     for (let nl = view.indexOf(NEWLINE); nl !== -1; nl = view.indexOf(NEWLINE, start)) {
       lineNo += 1;
       const event = parseLine(opts, lineNo, view, start, nl);
@@ -616,10 +618,11 @@ export function readEventAt(path: string, targetIndex: number): LogEvent | null 
   const buf = borrowed ? SCRATCH : Buffer.allocUnsafe(CHUNK);
   let [lineIdx, pos] = [0, 0];
   const parts: Buffer[] = [];
-  const opts: ScanOptions = { path, skip: null, compact: false };
   try {
+    const seek = fstatSync(fd).isFile();
+    const opts: ScanOptions = { path, skip: null, compact: false, seek };
     for (;;) {
-      const got = readSync(fd, buf, 0, buf.length, pos);
+      const got = readSync(fd, buf, 0, buf.length, seek ? pos : null);
       if (got === 0) return null;
       const view = buf.subarray(0, got);
       let start = 0;

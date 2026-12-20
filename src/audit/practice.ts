@@ -8,7 +8,7 @@ import { affords, flying } from "../campaign/opening.ts";
 import { short } from "../campaign/move.ts";
 import { settingId } from "../kernel/condition.ts";
 import type { Contract } from "../kernel/contract.ts";
-import { append, CALL_KINDS, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact } from "../kernel/log.ts";
 import { priceKey } from "../kernel/meter.ts";
 import { ended, isExcludedRejection, passed, practiceRan, type Ran, verdictsOf } from "../kernel/solves.ts";
 import { taskSets } from "../kernel/task.ts";
@@ -198,7 +198,7 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
       over: () => messages.length > 0 || !affords(log, 0),
     }),
   ).catch((error: unknown) => ({ crash: errorMessage(error), cut: false, spent: null }));
-  const usage = unfinished(read(log, CALL_KINDS)).find(
+  const usage = unfinished(readCompact(log, CALL_KINDS)).find(
     (entry) => entry.of === "referee" && entry.id === reader,
   );
   const note = messages[0];

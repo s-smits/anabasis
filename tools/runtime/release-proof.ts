@@ -9,7 +9,7 @@ import {
   UNSETTLED,
   wrongAsFailed,
 } from "../../src/campaign/comparison.ts";
-import { type Opening, openingOf } from "../../src/campaign/opening.ts";
+import { checkerExtensionFault, type Opening, openingOf } from "../../src/campaign/opening.ts";
 import { unaudited } from "../../src/campaign/scheduler.ts";
 import { checkerDigest, frozenChecker, unadmitted } from "../../src/kernel/acceptance.ts";
 import { eventsOf, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
@@ -23,7 +23,6 @@ import { basename, dirname, join } from "../../src/meta/path.ts";
 import { errorMessage } from "../../src/meta/runtime-values.ts";
 import { hashJsonValue } from "../../src/meta/stable-json.ts";
 import { plural } from "../../src/meta/text.ts";
-import { checkerExtensionFault } from "../campaign/exam.ts";
 import { parseReceiptTimestamp, receipts } from "../runs/receipt.ts";
 import { domainOf, SEED_FILE } from "../runs/registry.ts";
 import { short } from "./gate.ts";

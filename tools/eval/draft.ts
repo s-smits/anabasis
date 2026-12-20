@@ -4,13 +4,12 @@ import type { AuditorConfig } from "#src/audit/auditor.ts";
 import {
   type DraftAuditCase,
   type DraftAuditFinding,
-  draftContentDigest,
   draftInstrumentDigest,
   formatDraftFinding,
   persistedDraftDefects,
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
-import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
+import { type AgentConfig, draftContentDigest, openingOf } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campaign/scheduler.ts";
 import { type Draft, draftOf, type DraftReading } from "#src/examiner/draft.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
@@ -153,10 +152,7 @@ function draftAuditGate(given: DraftReview & { readonly session: string }) {
 
 function finishDraft(log: string, id: string, last: DraftSeen | undefined, requireAudit: boolean): void {
   const after = read(log);
-  if (
-    last === undefined ||
-    !eventsOf(after, "exam.drafted").some(({ event }) => event.data.session === id)
-  )
+  if (last === undefined || !eventsOf(after, "exam.drafted").some(({ event }) => event.data.session === id))
     return;
   const currentInstrument = seenInstrument(last);
   const error = unaudited(after, currentInstrument, requireAudit);

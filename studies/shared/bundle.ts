@@ -1,8 +1,8 @@
 import { copyHarness, writeProgramsControl } from "#src/builder/store.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/examiner/draft.ts";
-import { formatKeys, PROGRAMS_OF } from "#src/harness/files.ts";
-import { BARE_HARNESS_DIGEST, openHarness } from "#src/harness/open.ts";
+import { BARE_HARNESS_DIGEST, formatKeys, PROGRAMS_OF } from "#src/harness/files.ts";
+import { openHarness } from "#src/harness/open.ts";
 import { placeOf } from "#src/harness/place.ts";
 import { writeBare, writeStarter } from "#src/harness/starter.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";

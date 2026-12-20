@@ -3,7 +3,7 @@ import { append, readFirstOfKind } from "#src/kernel/log.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { campaignLog } from "./campaign.ts";
+import { campaignLog } from "../runs/registry.ts";
 
 const OPTIONS = {
   name: { type: "string" },

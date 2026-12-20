@@ -1,4 +1,5 @@
 import { type Static, Type } from "typebox";
+import { draftContentDigest } from "../campaign/opening.ts";
 import { checkerDigest, type Control, liveChecker } from "../kernel/acceptance.ts";
 import type { AnswerFile } from "../kernel/answer-files.ts";
 import { gapBasis, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
@@ -19,7 +20,6 @@ import { boundText } from "../meta/bounded-text.ts";
 import { asString, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type AuditorConfig, REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
@@ -64,17 +64,6 @@ type RecordedReview = Omit<DraftAuditFinding, "probes" | "instrumentDigest">;
 
 export const draftInstrumentDigest = (contract: Contract, tree: VerifierTree): string =>
   checkerDigest(liveChecker(contract, tree));
-
-export const draftContentDigest = (
-  instrument: string,
-  tasks: readonly Task[],
-  controls: readonly Control[],
-): string =>
-  hashJsonValue({
-    instrument,
-    tasks,
-    accept: controls.filter((c) => c.refusedBy === null && c.baseline !== true),
-  });
 
 export function persistedDraftDefects(
   events: readonly LogEvent[],

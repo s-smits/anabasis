@@ -22,7 +22,7 @@ import { parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
-import { type Bench, benchesOf, shellOn, shellPath } from "./host-config.ts";
+import { type Bench, benchesOf, type Host, shellOn, shellPath } from "./host-config.ts";
 import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
 import { archived, HERE, isCampaign, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
@@ -690,4 +690,12 @@ function spanOf(mins: number): string {
 }
 export function clock(at: number): string {
   return new Date(at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+export async function loginPresent(host: Host, login: string): Promise<boolean> {
+  const [result] = await asked(["active", "--here", "--login", login], [host]);
+  if (result?.lines == null) throw new Error(`${host.name}: cannot check login presence`);
+  const answer = result.lines.join("\n");
+  if (answer !== "true" && answer !== "false") throw new Error(`${host.name}: invalid login presence answer`);
+  return answer === "true";
 }

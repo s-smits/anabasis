@@ -14,7 +14,8 @@ import {
 import { type AuditorConfig, auditRejection } from "../src/audit/auditor.ts";
 import { formatDraftFinding, persistedDraftDefects, reviewDraft } from "../src/audit/draft-audit.ts";
 import type { DraftAuditCase } from "../src/audit/draft-audit.ts";
-import { inAuditWorkspace, reaches, verifyDirTool, withReplacedField } from "../src/audit/probe.ts";
+import { withReplacedField } from "../src/meta/json-evidence.ts";
+import { inAuditWorkspace, reaches, verifyDirTool } from "../src/audit/probe.ts";
 import type { DraftProbeRow, ProbeRow } from "../src/audit/probe.ts";
 import type { AnswerFile } from "../src/kernel/answer-files.ts";
 import { DELIVERABLES, keepAnswerFiles, shownFiles, textFiles } from "../src/kernel/answer-files.ts";

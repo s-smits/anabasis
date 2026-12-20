@@ -19,10 +19,9 @@ import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { recordDegradations } from "./alerts.ts";
-import { loginPresent } from "./fresh.ts";
 import { hostNamed, hostsOf, ownName, quoted, rsync, shellOn, shellPath, sideOf } from "./host-config.ts";
 import type { Host } from "./host-config.ts";
-import { roomToStart } from "./logins.ts";
+import { loginPresent, roomToStart } from "./logins.ts";
 import { continueRun, pause, said } from "./manage.ts";
 import { lastLaunch, payerOf, stillRunning } from "./receipt.ts";
 import {

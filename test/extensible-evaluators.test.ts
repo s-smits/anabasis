@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "bun:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
+import { checkerExtensionFault } from "../src/campaign/opening.ts";
 import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
@@ -26,13 +27,7 @@ import { basename, dirname, join } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { publicView } from "../src/solver/prompt.ts";
 import { openCampaign, settingAsked } from "../tools/campaign/campaign.ts";
-import {
-  checkerExtensionFault,
-  contractOf,
-  readPack,
-  stageExam,
-  taskCheckers,
-} from "../tools/campaign/exam.ts";
+import { contractOf, readPack, stageExam, taskCheckers } from "../tools/campaign/exam.ts";
 import { runExamine } from "../tools/eval/examine.ts";
 import { grade } from "../tools/wri/drafted.ts";
 import { checkRows, programOnDisk } from "../tools/wri/rejections.ts";

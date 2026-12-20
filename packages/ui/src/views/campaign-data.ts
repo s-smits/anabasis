@@ -1,5 +1,4 @@
 import type { DecidingFactor, Tally } from "../../../../src/kernel/compare.ts";
-import { short } from "../../../../src/campaign/move.ts";
 import type {
   Carried,
   ComparisonBar,
@@ -118,7 +117,7 @@ export function digestText(digest: string | null, names: Readonly<Record<string,
   if (digest === null) return STARTER_NAME;
   const letter = names[digest];
   if (letter === STARTER_LETTER) return STARTER_NAME;
-  return letter === undefined ? short(digest) : `${letter} (${short(digest)})`;
+  return letter === undefined ? digest.slice(0, 8) : `${letter} (${digest.slice(0, 8)})`;
 }
 
 export interface SignalRow {

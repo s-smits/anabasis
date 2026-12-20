@@ -1,10 +1,10 @@
 import { toLabel } from "../../../../src/campaign/comparison.ts";
 import { campaignOf, type CampaignStep } from "../../../../src/campaign/summary.ts";
 import { practiceRan, proposalsOf, ranUnder, rejected, solvesIn } from "../../../../src/kernel/solves.ts";
-import { LOG_FILE, type LogEvent, readCompact } from "../../../../src/kernel/log.ts";
+import { LOG_FILE, type LogEvent, readLog } from "../../../../src/kernel/log.ts";
 import { lastReports, poolOf } from "../../../../src/kernel/reports.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
-import { closeSync, existsSync, openSync, readSync, statSync } from "../../../../src/meta/filesystem.ts";
+import { existsSync, statSync } from "../../../../src/meta/filesystem.ts";
 import { isString } from "../../../../src/meta/json-shape.ts";
 import { basename, join } from "../../../../src/meta/path.ts";
 import { errorMessage } from "../../../../src/meta/process.ts";
@@ -111,9 +111,8 @@ type Looked = {
 };
 const LOOK_MS = 2000;
 const KEEP = 4;
-const NEWLINE = 0x0a;
 
-const kept = new Map<string, { readonly size: number; readonly mtimeMs: number; readonly loaded: Loaded }>();
+const kept = new Map<string, { readonly stamp: string; readonly loaded: Loaded }>();
 let looked: Looked | null = null;
 let scanned: { readonly at: number; readonly running: ReturnType<typeof processes> | null } | null = null;
 
@@ -189,21 +188,12 @@ export function writing(found: Found): Process | null {
   return writers(found, scanned.running).length > 0 ? "open" : "closed";
 }
 
-function torn(path: string, size: number): boolean {
-  if (size === 0) return false;
-  const fd = openSync(path, "r");
-  try {
-    const last = Buffer.alloc(1);
-    return readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== NEWLINE;
-  } finally {
-    closeSync(fd);
-  }
-}
+const fileStamp = (s: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): string =>
+  `${String(s.ino)}:${String(s.size)}:${String(s.mtimeMs)}:${String(s.ctimeMs)}`;
 
 export function stampOf(found: Found): string | null {
   try {
-    const { size, mtimeMs } = statSync(found.path);
-    return `${String(size)}:${String(mtimeMs)}`;
+    return fileStamp(statSync(found.path));
   } catch {
     return null;
   }
@@ -211,15 +201,15 @@ export function stampOf(found: Found): string | null {
 
 export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded {
   const source = sourceOf(found);
-  let size: number;
-  let mtimeMs: number;
+  let stamp: string;
   try {
-    ({ size, mtimeMs } = statSync(found.path));
+    stamp = fileStamp(statSync(found.path));
   } catch (error) {
+    kept.delete(found.path);
     return { log: null, issues: [{ level: "error", source, message: errorMessage(error) }] };
   }
   const was = kept.get(found.path);
-  if (was?.size === size && was.mtimeMs === mtimeMs) {
+  if (was?.stamp === stamp) {
     if (use === "detail") {
       kept.delete(found.path);
       kept.set(found.path, was);
@@ -227,9 +217,10 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
     return was.loaded;
   }
   let fresh: Loaded;
+  let cacheStamp: string | null = null;
   try {
-    const events = readCompact(found.path, null);
-    const issues: Issue[] = torn(found.path, size)
+    const snap = readLog(found.path, null);
+    const issues: Issue[] = snap.torn
       ? [
           {
             level: "warning",
@@ -239,12 +230,13 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
           },
         ]
       : [];
-    fresh = { log: { events }, issues };
+    fresh = { log: { events: snap.events }, issues };
+    if (!snap.torn) cacheStamp = fileStamp(snap.stat);
   } catch (error) {
     fresh = { log: null, issues: [{ level: "error", source, message: errorMessage(error) }] };
   }
   kept.delete(found.path);
-  if (use === "detail") kept.set(found.path, { size, mtimeMs, loaded: fresh });
+  if (use === "detail" && cacheStamp !== null) kept.set(found.path, { stamp: cacheStamp, loaded: fresh });
   for (const path of [...kept.keys()].slice(0, Math.max(0, kept.size - KEEP))) kept.delete(path);
   return fresh;
 }

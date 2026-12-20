@@ -5,10 +5,12 @@ import {
   countLogLines,
   eachEvent,
   logIndexOf,
+  publicTaskKey,
   read,
   readCompact,
   readEventAt,
   readFirstOfKind,
+  readLog,
   TRACE_KINDS,
   truncatePartial,
 } from "../src/kernel/log.ts";
@@ -417,5 +419,32 @@ describe("the log", () => {
     expect(lastReports(memoEvents)).toHaveLength(1);
     expect(solvesIn(memoEvents).pop()).toBeDefined();
     expect(solvesIn(memoEvents)).toHaveLength(1);
+
+    const tornPath = fresh();
+    const base = `${JSON.stringify({ at: "2026-12-20T00:00:00.000Z", kind: "campaign.word", data: { word: "pad", pad: "p".repeat(70_000) } })}\n`;
+    const committed = `${JSON.stringify({ at: "2026-12-20T00:00:01.000Z", kind: "campaign.word", data: { word: "ok" } })}\n`;
+    const sameLenTorn = committed.slice(0, -1).replace("}", " ");
+    writeFileSync(tornPath, `${base}${sameLenTorn}`);
+    expect(readLog(tornPath, TRACE_KINDS).torn).toBe(true);
+    expect(readCompact(tornPath, TRACE_KINDS)).toHaveLength(1);
+    writeFileSync(tornPath, `${base}${committed}`);
+    const healed = readLog(tornPath, TRACE_KINDS);
+    expect(healed.torn).toBe(false);
+    expect(healed.events.map(({ data }) => data.word)).toEqual(["pad", "ok"]);
+
+    const spanPath = fresh();
+    append(spanPath, "task.proposed", {
+      version: "v-span",
+      task: { taskId: "ts", family: "f", publicInput: { pad: "q".repeat(4000) } },
+    });
+    const [compactTask] = readCompact(spanPath, TRACE_KINDS);
+    expect(compactTask).toBeDefined();
+    writeFileSync(
+      spanPath,
+      `${JSON.stringify({ at: "2026-12-20T00:00:99.000Z", kind: "verdict", data: { version: "v-span", pad: "q".repeat(4000) } })}\n`,
+    );
+    if (compactTask !== undefined) {
+      expect(() => publicTaskKey(compactTask, "v-span")).toThrow("cannot restore compact task.proposed");
+    }
   });
 });

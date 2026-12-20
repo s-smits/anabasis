@@ -176,15 +176,17 @@ export const isReferenceChange = (kind: EventKind): boolean =>
 const toSkip = (without: KindFilter | null): SkipFn | null =>
   without === null ? null : isFunction(without) ? without : (kind: EventKind) => without.has(kind);
 
-function withOpen<T>(path: string, fallback: T, fn: (fd: number) => T): T {
-  if (!existsSync(path)) return fallback;
-  const fd = openSync(path, "r");
+function withFd<T>(path: string, mode: "r" | "r+" | "a+", fn: (fd: number) => T): T {
+  const fd = openSync(path, mode);
   try {
     return fn(fd);
   } finally {
     closeSync(fd);
   }
 }
+
+const withOpen = <T>(path: string, fallback: T, fn: (fd: number) => T): T =>
+  existsSync(path) ? withFd(path, "r", fn) : fallback;
 
 function withScratch<T>(fn: (buf: Buffer) => T): T {
   const borrowed = !scratchBusy;
@@ -255,9 +257,10 @@ export function publicTaskKey(event: LogEvent, version: string): string {
   let { data } = event;
   if (span !== undefined) {
     const [path, offset, len] = span;
-    const restored = withOpen(path, null, (fd) =>
-      asRecord(asRecord(parsed(sliceAt(fd, offset, len).toString("utf8")))?.data),
-    );
+    const restored = withOpen(path, null, (fd) => {
+      const raw = asRecord(parsed(sliceAt(fd, offset, len).toString("utf8")));
+      return raw?.kind === "task.proposed" && raw.at === event.at ? asRecord(raw.data) : null;
+    });
     if (restored === null || restored.version !== event.data.version)
       throw new Error(`${path}: cannot restore compact task.proposed at byte ${String(offset)}`);
     data = restored;
@@ -425,7 +428,7 @@ const skipByKind = (skip: SkipFn | null) =>
         return k !== null && skip(k);
       };
 
-function readCachedFd(fd: number, path: string, without: KindFilter | null, compact: boolean): LogEvent[] {
+function readCachedFd(fd: number, path: string, without: KindFilter | null, compact: boolean) {
   const stat = fstatSync(fd);
   const [seek, skip] = [stat.isFile(), toSkip(without)];
   const opts: ParseOpts = [path, skip, compact, seek];
@@ -440,7 +443,10 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     });
     return { out, scanned };
   };
-  if (baseTag === undefined || (!compact && stat.size > MAX_FULL_CACHE)) return collect(0, 0, false).out;
+  if (baseTag === undefined || (!compact && stat.size > MAX_FULL_CACHE)) {
+    const { out, scanned } = collect(0, 0, false);
+    return { events: out, torn: stat.size > scanned.offset, stat };
+  }
   const key = `${compact ? "1" : "0"}${baseTag}\0${path}`;
   const cached = TAIL_CACHE.get(key);
   const ok =
@@ -451,14 +457,15 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     matchesSlice(fd, 0, cached.head) &&
     matchesSlice(fd, cached.offset >>> 1, cached.mid) &&
     matchesSlice(fd, cached.offset - cached.tail.length, cached.tail);
-  const keep = (entry: TailEntry): LogEvent[] => {
+  const keep = (entry: TailEntry) => {
     TAIL_CACHE.delete(key);
     TAIL_CACHE.set(key, entry);
     if (TAIL_CACHE.size > MAX_CACHE) TAIL_CACHE.delete(TAIL_CACHE.keys().next().value ?? "");
-    return entry.events.slice();
+    return { events: entry.events.slice(), torn: stat.size > entry.offset, stat };
   };
   if (
     ok &&
+    cached.fileSize === cached.offset &&
     stat.size === cached.fileSize &&
     stat.mtimeMs === cached.mtimeMs &&
     stat.ctimeMs === cached.ctimeMs &&
@@ -485,15 +492,22 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
   return keep(entry);
 }
 
+function trimTail(fd: number, sync = false): number {
+  const full = fstatSync(fd).size;
+  const size = wholeSize(fd, full);
+  if (size !== full) {
+    ftruncateSync(fd, size);
+    if (sync) fsyncSync(fd);
+  }
+  return size;
+}
+
 export function append(path: string, kind: EventKind, data: JsonObject): LogEvent {
   const event: LogEvent = { at: new Date().toISOString(), kind, data };
-  const fd = openSync(path, "a+");
-  try {
+  withFd(path, "a+", (fd) => {
     lockExclusiveSync(fd);
-    if (foldsEvent(kind)) taskStates([...readCachedFd(fd, path, NON_FOLD_KINDS, true), event]);
-    const full = fstatSync(fd).size;
-    const size = wholeSize(fd, full);
-    if (size !== full) ftruncateSync(fd, size);
+    if (foldsEvent(kind)) taskStates([...readCachedFd(fd, path, NON_FOLD_KINDS, true).events, event]);
+    const size = trimTail(fd);
     const line = Buffer.from(`${capturedJsonStringify(event)}\n`, "utf8");
     let written = 0;
     try {
@@ -503,9 +517,7 @@ export function append(path: string, kind: EventKind, data: JsonObject): LogEven
     }
     if (written !== line.length) throw new Error(`${path}: the log line was not written whole`);
     fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
+  });
   return event;
 }
 
@@ -528,13 +540,10 @@ export function truncatePartial(path: string): number {
   if (got === null) throw new Error(`${path}: no log file`);
   if (got.size === got.stat.size) return got.size;
   if (got.stat.nlink > 1) detachHardlink(path);
-  const writable = openSync(path, "r+");
-  try {
-    ftruncateSync(writable, got.size);
-  } finally {
-    closeSync(writable);
-  }
-  return got.size;
+  return withFd(path, "r+", (fd) => {
+    lockExclusiveSync(fd);
+    return trimTail(fd, true);
+  });
 }
 
 export function eachEvent(
@@ -554,10 +563,13 @@ export function eachEvent(
 }
 
 export const read = (path: string, without: KindFilter | null = null): LogEvent[] =>
-  withOpen(path, [], (fd) => readCachedFd(fd, path, without, false));
+  withOpen(path, [], (fd) => readCachedFd(fd, path, without, false).events);
 
 export const readCompact = (path: string, without: KindFilter | null = TRACE_KINDS): LogEvent[] =>
-  withOpen(path, [], (fd) => readCachedFd(fd, path, without, true));
+  withOpen(path, [], (fd) => readCachedFd(fd, path, without, true).events);
+
+export const readLog = (path: string, without: KindFilter | null = TRACE_KINDS) =>
+  withFd(path, "r", (fd) => readCachedFd(fd, path, without, true));
 
 export const countLogLines = (path: string): number =>
   withOpen(

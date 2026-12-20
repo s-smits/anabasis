@@ -3,7 +3,7 @@ import type { Api, AssistantMessage, Model, Models, Usage } from "@earendil-work
 import { calculateCost } from "@earendil-works/pi-ai/models";
 import type { UsageState } from "@earendil-works/pi-durable";
 import { HOUR_MS, MINUTE_MS } from "../meta/clock.ts";
-import { asString, isNumber, isString, memoByArray } from "../meta/json-shape.ts";
+import { asString, isNumber, isString, memoByArray, textOf } from "../meta/json-shape.ts";
 import { mean, median } from "../meta/tally.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { examinerSessions } from "./solves.ts";
@@ -414,14 +414,14 @@ export function spansOf(events: readonly LogEvent[]): Span[] {
     }
     const part = SPAN_STARTS.get(kind);
     if (part !== undefined) {
-      const id = isString(data.session) ? data.session : "";
+      const id = textOf(data.session);
       const key = `${kind}:${id}`;
       if (!open.has(key)) open.set(key, { part, id, from: time });
       continue;
     }
     const start = SPAN_ENDS.get(kind);
     if (start !== undefined) {
-      close(`${start}:${isString(data.session) ? data.session : ""}`, time);
+      close(`${start}:${textOf(data.session)}`, time);
       continue;
     }
     const cut = [...open].filter(([, span]) => span.part === "comparisons");

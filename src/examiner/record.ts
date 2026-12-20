@@ -26,13 +26,17 @@ import { taskStates } from "../kernel/task.ts";
 import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import {
+  asArray,
   asNumber,
   asRecord,
   asString,
+  asStrings,
   isNumber,
   isString,
   type JsonObject,
+  type JsonValue,
   recordOf,
+  textOf,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { mean, median } from "../meta/tally.ts";
@@ -97,12 +101,12 @@ const INVENTORY = [
 ] as const;
 
 export const measured = (m: number): string => String(Number(m.toPrecision(6)));
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isString) : []);
+const strings = (v: unknown): string[] => asStrings(v);
 const keep = (items: readonly (string | false | null | undefined)[]): string[] => items.filter(isString);
 const fmt = (v: number): string => String(Number(Math.abs(v).toPrecision(4)));
 const ratio = (a: number, b: number): string => `${String(a)}/${String(b)}`;
 const pct = (a: number, b: number): string => `${String(Math.round((a / b) * 100))}%`;
-const clip = (v: unknown): string => boundText(asString(v) ?? "", 600).shown;
+const clip = (v: JsonValue | undefined): string => boundText(textOf(v), 600).shown;
 const str = (v: unknown, fallback: string = UNK): string => asString(v) ?? fallback;
 const named = (row: JsonObject, keys: readonly string[]): string[] =>
   keys.flatMap((k) => (isString(row[k]) ? [`${k}=${row[k]}`] : []));
@@ -135,7 +139,7 @@ const makeReview = (
 });
 
 const probeRowsOf = (data: JsonObject) =>
-  (Array.isArray(data.probeRows) ? data.probeRows : []).map((raw) => {
+  asArray(data.probeRows).map((raw) => {
     const row = asRecord(raw) ?? {};
     const [moved, id] = [strings(row.moved), asNumber(row.id)];
     const [o, c] = [str(asRecord(row.original)?.kind, "?"), str(asRecord(row.changed)?.kind, "?")];
@@ -209,7 +213,7 @@ function draftReview(data: JsonObject): Review {
   const verdict = str(data.verdict);
   const probeRows = probeRowsOf(data);
   const probes = new Map(probeRows.flatMap((p) => (p.id === null ? [] : [[p.id, p.text] as const])));
-  const findings = (Array.isArray(data.findings) ? data.findings : []).map((value) => {
+  const findings = asArray(data.findings).map((value) => {
     const one = asRecord(value) ?? {};
     const probe = isNumber(one.probe) ? probes.get(one.probe) : undefined;
     const head = [str(one.kind, "defect"), ...named(one, ["task", "rule", "check", "item"])].join(" ");

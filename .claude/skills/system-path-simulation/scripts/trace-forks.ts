@@ -9,7 +9,7 @@ import { callsOf, TRACE_ROLES, traceOf, tracesIn } from "#src/kernel/trace.ts";
 import type { Call, TraceRole, Turn } from "#src/kernel/trace.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
@@ -115,7 +115,7 @@ export function resolveCutEvent(
   const root = asString(started?.data.conversation) ?? session;
   const trace = traceOf(events, seat, session);
   const logTurn = trace.turns[atTurn - 1]?.turn;
-  if (logTurn === null || logTurn === undefined) {
+  if (logTurn == null) {
     throw new Error(
       `--at-turn ${String(atTurn)}: session ${session} recorded ${plural(trace.turns.length, "turn")}`,
     );
@@ -158,7 +158,7 @@ function examShapeOf(events: readonly LogEvent[]): string | null {
     source.answerFormat === undefined && source.answer_format === undefined
       ? "plain-workspace"
       : "answer_format";
-  const lang = asString(source.evaluatorLanguage) ?? asString(source.evaluator_language) ?? "ts";
+  const lang = asString(source.evaluatorLanguage) ?? textOf(source.evaluator_language, "ts");
   return `${mode}, ${lang}${Array.isArray(source.checks) ? `, ${plural(source.checks.length, "check")}` : ""}`;
 }
 
@@ -195,9 +195,8 @@ export function artifactSummary(
     const verify = tracesIn(scope).filter(
       (item): item is Call => item.part === "call" && item.tool === "verify_dir",
     );
-    const audits = countBy(
-      eventsOf(scope, "referee.draft"),
-      ({ event }) => asString(event.data.verdict) ?? "unknown",
+    const audits = countBy(eventsOf(scope, "referee.draft"), ({ event }) =>
+      textOf(event.data.verdict, "unknown"),
     );
     const frozen = sessionFilter === null ? eventsOf(stretch, "contract.frozen").length : 0;
     const shape = examShapeOf(scope);
@@ -260,7 +259,7 @@ export function forkCatalog(
         boundarySessions.push({
           seat,
           session,
-          model: asString(event.data.model) ?? "?",
+          model: textOf(event.data.model, "?"),
           turns: trace.turns.length,
           errors,
           slow,

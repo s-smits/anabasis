@@ -429,8 +429,7 @@ export async function runSession(input: {
 
 const rounded = (share: number) => String(Math.round(1000 * share) / 1000);
 const percent = (share: number) => `${String(Math.round(100 * share))}%`;
-const detectText = (share: number | null | undefined) =>
-  share === null || share === undefined ? "none" : percent(share);
+const detectText = (share: number | null | undefined) => (share == null ? "none" : percent(share));
 
 export function reportLines(
   report: Pick<Report, "valid" | "objective" | "frontier" | "noise"> &

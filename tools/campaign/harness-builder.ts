@@ -20,7 +20,7 @@ import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/size.ts";
 import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, asString, asStrings, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
@@ -171,7 +171,7 @@ function examLines(
   if (ending !== "exam") return [];
   const nameFlag = `--name ${name}`;
   const faulted = events.findLast(({ kind }) => kind === "checker.read")?.data.faults;
-  const found = Array.isArray(faulted) ? faulted.filter(isString) : [];
+  const found = asStrings(faulted);
   const authored = unadmitted(events, undefined, "author");
   const judged = unadmitted(events, undefined, "judge");
   return [

@@ -48,7 +48,7 @@ import { poolOf } from "../kernel/reports.ts";
 import { releasedVersions, taskStates } from "../kernel/task.ts";
 import { clockText, SECOND_MS } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonValue, numberOf } from "../meta/json-shape.ts";
 import { short } from "../campaign/move.ts";
 import { pooled } from "../meta/pool.ts";
 import { mean } from "../meta/tally.ts";
@@ -183,7 +183,7 @@ export function usedText(solve: Solve | undefined): string {
   if (!isNumber(end?.seconds) || !isNumber(end.turns) || limits === null) return "";
   const given = limits.modelTurns === undefined ? "" : ` of ${String(limits.modelTurns)}`;
   const tokens = asRecord(end.tokens);
-  const n = (v: JsonValue | undefined) => (isNumber(v) ? v : 0);
+  const n = (v: JsonValue | undefined) => numberOf(v);
   const counted =
     tokens === null
       ? ""

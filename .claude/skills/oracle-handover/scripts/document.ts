@@ -17,7 +17,7 @@ import { rowsOf } from "#tools/wri/findings.ts";
 import { readerOutput, READERS, sourceOf } from "#tools/wri/derive.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, textOf } from "#src/meta/json-shape.ts";
 import { DEFAULT_MAX_CHARS, fenced, grabTraces, parseSelector, tracesOf } from "./grab-traces.ts";
 
 interface Part {
@@ -176,8 +176,6 @@ async function findingsPart(at: At, [folder = "", ...ids]: string[]): Promise<Pa
 }
 
 const SUMMARY_READERS = new Set(["rows", "readings", "scores", "starter-reads", "climb", "pairs"]);
-
-const textOf = (value: JsonValue | undefined): string => (isString(value) ? value : "");
 
 function pairedSolves(events: readonly LogEvent[]): string[][] {
   const finished = new Map(

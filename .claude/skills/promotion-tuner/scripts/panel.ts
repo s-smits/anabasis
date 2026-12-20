@@ -469,7 +469,7 @@ export function isScreenedOut(
   method: StepTest = "wilcoxon",
 ): boolean {
   const screen = mechanism.screen;
-  if (screen === undefined || screen === null || screen <= 0) return false;
+  if (screen == null || screen <= 0) return false;
   if (tasks.length <= screen || tasks.length < SCREEN_MIN_TASKS) return false;
   return isScreenLosing(scores.slice(0, screen), method);
 }

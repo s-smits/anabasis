@@ -16,7 +16,7 @@ import { isSignificant, signedRanks, type StepTest, type Tally, testOf } from "#
 import { type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { textOf } from "#src/meta/json-shape.ts";
 import { plural } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { formatGapCell, sideGap } from "#tools/wri/pairs.ts";
@@ -249,7 +249,7 @@ function campaignLines(
     ? new Map(
         solvesIn(events).map(({ id, ending }) => {
           const kind = ending?.kind ?? ending?.outcome;
-          return [id, isString(kind) ? kind : "not recorded"];
+          return [id, textOf(kind, "not recorded")];
         }),
       )
     : new Map<string, string>();

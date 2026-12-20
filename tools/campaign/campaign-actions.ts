@@ -46,7 +46,7 @@ import { isUnderpoweredPool, poweredFloor } from "#src/kernel/size.ts";
 import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
-import { asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asString, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { plural } from "#src/meta/text.ts";
@@ -186,7 +186,7 @@ async function releaseSpentPractice(c: CampaignContext, b: Bench, id: string, si
   const decidedAfter = ({ kind, data }: LogEvent) =>
     kind === "build.checkpoint" ||
     kind === "comparison.started" ||
-    (kind === "exam.finished" && !["crashed", "killed", "stopped"].includes(asString(data.ended) ?? ""));
+    (kind === "exam.finished" && !["crashed", "killed", "stopped"].includes(textOf(data.ended)));
   if (reportedAt === undefined || ev.slice(reportedAt + 1).some(decidedAfter)) return null;
   const { held, released, packageOf, releasedFamilies } = releaseView(c, ev);
   const heldSet = new Set(held);

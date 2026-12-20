@@ -24,7 +24,7 @@ import {
   pairsReported,
 } from "../../../../src/kernel/reports.ts";
 import { passed, type Ran } from "../../../../src/kernel/solves.ts";
-import { asNumber, asString, isNumber, isString } from "../../../../src/meta/json-shape.ts";
+import { asNumber, asString, isNumber, isString, textOf } from "../../../../src/meta/json-shape.ts";
 import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
 import { median } from "../../../../src/meta/tally.ts";
@@ -198,8 +198,7 @@ export function steppedOf(
 const ownSolvesByKey = once((log) => {
   const grouped = Map.groupBy(
     ranIn(log).filter(({ start }) => isString(start.comparison)),
-    ({ start, under }) =>
-      `${isString(start.comparison) ? start.comparison : ""}\0${under.task}\0${under.harness}`,
+    ({ start, under }) => `${textOf(start.comparison)}\0${under.task}\0${under.harness}`,
   );
   for (const list of grouped.values()) list.sort((one, other) => one.started - other.started);
   return grouped;

@@ -303,7 +303,7 @@ async function planned(machines: readonly Machine[], options: Options): Promise<
   const reference = options.pin !== null && pythonLacks(here, options.pin) === null ? here : null;
   const found = machines.map((machine, index) => {
     const facts = read[index];
-    if (facts === null || facts === undefined) return [];
+    if (facts == null) return [];
     return [
       ...toolFindings(machine, facts, options.tools),
       pythonFinding(machine, facts, options.pin, reference),

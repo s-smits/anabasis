@@ -15,7 +15,15 @@ import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { resolveJsonPath } from "#src/meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, type JsonValue, typeName } from "#src/meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonValue,
+  textOf,
+  typeName,
+} from "#src/meta/json-shape.ts";
 import { join, sep } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
@@ -111,7 +119,7 @@ export function draftRows(events: readonly LogEvent[]): string[] {
     ...(draft === null
       ? ["standing draft: none"]
       : [
-          standingRow(draft, isString(drafted) ? drafted : "?"),
+          standingRow(draft, textOf(drafted, "?")),
           `shape faults in the standing draft (under current rules): ${draftFaults(draft).map(clip).join("; ") || "none"}`,
         ]),
     checkLine,

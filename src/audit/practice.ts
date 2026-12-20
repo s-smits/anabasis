@@ -15,7 +15,7 @@ import { taskSets } from "../kernel/task.ts";
 import { unfinished } from "../kernel/trace.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asNumber, asString } from "../meta/json-shape.ts";
+import { asArray, asString, numberOf } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { endHolders } from "../sandbox/sandbox-root.ts";
@@ -117,7 +117,7 @@ function practiceLines(
   }
   const modelsOf = (s?: Ran) => {
     const ids = s?.end?.responseModels;
-    return Array.isArray(ids) ? ids : [];
+    return asArray(ids);
   };
   const names = new Map(tasks.map(({ version, task }) => [version, task.taskId]));
   const againstFor = againstOf(events, contract);
@@ -156,8 +156,7 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
   const reader = `practice-${comparison.id}-${String(prior.length + 1)}`;
   const dir = join(dirname(log), "practice-auditor-pi");
   const durable = !servedByAntigravity(reviewer.model.provider);
-  const offset =
-    durable && existsSync(dir) ? prior.reduce((sum, data) => sum + (asNumber(data.turns) ?? 0), 0) : 0;
+  const offset = durable && existsSync(dir) ? prior.reduce((sum, data) => sum + numberOf(data.turns), 0) : 0;
   const previous = asString(prior.findLast((data) => data.message !== undefined)?.message);
   const wallSeconds = reviewer.wallSeconds ?? 180;
   const opening = [

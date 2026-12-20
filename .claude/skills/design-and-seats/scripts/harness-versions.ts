@@ -407,7 +407,7 @@ async function main(args: CommandArgs): Promise<number> {
   };
   const child = await named("--diff", asked);
   const parent = args.value("against") ?? versions.find((v) => v.digest === child.digest)?.parent;
-  if (parent === null || parent === undefined) {
+  if (parent == null) {
     return args.die(
       `${short(child.digest)} has no parent on record; name the harness to read it against with --against`,
     );

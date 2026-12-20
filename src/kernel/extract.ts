@@ -1,4 +1,4 @@
-import { asRecord, isString } from "../meta/json-shape.ts";
+import { asRecord, isString, textOf } from "../meta/json-shape.ts";
 import { capturedJsonParse, parseJsonAs } from "../meta/json-runtime.ts";
 import { keysIf } from "../meta/optional-key.ts";
 import { delimiter } from "../meta/path.ts";
@@ -194,7 +194,7 @@ const IMAGE_EXT = {
 } as const;
 
 function joinedText(value: unknown): string {
-  return Array.isArray(value) ? value.filter(isString).join("") : isString(value) ? value : "";
+  return Array.isArray(value) ? value.filter(isString).join("") : textOf(value);
 }
 
 function notebookImages(filePath: string, text: string): { readonly path: string; readonly bytes: Buffer }[] {

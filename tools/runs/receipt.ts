@@ -21,7 +21,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { containsPath } from "#src/meta/path-containment.ts";
@@ -76,7 +76,7 @@ function goesOn(owner: WaitOwner | null, event: LogEvent): boolean {
     return true;
   return owner.role === "reviewer"
     ? data.reader === owner.id
-    : kind === "solve.started" && solveOf(asString(data.solve) ?? "") === solveOf(owner.id);
+    : kind === "solve.started" && solveOf(textOf(data.solve)) === solveOf(owner.id);
 }
 
 export function standingWaits(events: readonly LogEvent[], from = 0): StandingWait[] {
@@ -464,10 +464,7 @@ export function stateOf(
     const ending = effectiveEndedOf(events)?.ending ?? null;
     const pause = ending === null || ending === GOES_ON ? reached?.event : undefined;
     if (pause !== undefined) {
-      return {
-        kind: "stopped",
-        pause: { at: pause.at, why: isString(pause.data.why) ? pause.data.why : "a pause" },
-      };
+      return { kind: "stopped", pause: { at: pause.at, why: textOf(pause.data.why, "a pause") } };
     }
     if (life.kept && ending === GOES_ON) return { kind: "kept", ending };
     if (life.kept && ending === null) return { kind: "kept" };

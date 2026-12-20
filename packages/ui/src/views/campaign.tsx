@@ -78,7 +78,7 @@ const routeName = (card: HarnessCard): string => (card.by === "starter" ? STARTE
 function revealInStrip(button: HTMLButtonElement | null): void {
   const item = button?.parentElement;
   const strip = item?.parentElement;
-  if (item === null || item === undefined || strip === null || strip === undefined) return;
+  if (item == null || strip == null) return;
   const end = item.offsetLeft + item.offsetWidth - strip.clientWidth;
   if (item.offsetLeft < strip.scrollLeft) strip.scrollLeft = item.offsetLeft;
   else if (end > strip.scrollLeft) strip.scrollLeft = end;
@@ -365,10 +365,7 @@ function Readouts({ reading }: { reading: CampaignReading }) {
         : `${plural(promotions.length, "promotion")}, ${String(promotions.filter((each) => each.confirmed).length)} confirmed against the starter${last.despite === null && !last.toStarter ? "" : lastWay}`;
   const { lastReading } = row;
   const lastBar = reading.comparisons.find((bar) => bar.id === lastReading?.id);
-  const beside =
-    lastBar?.carried === null || lastBar?.carried === undefined
-      ? ""
-      : `; won on ${carriedText(lastBar.carried.won)}`;
+  const beside = lastBar?.carried == null ? "" : `; won on ${carriedText(lastBar.carried.won)}`;
   const ended = row.ending;
   const advised = nextMove !== null && !HOSTS_OWN.has(nextMove.move);
   const open =

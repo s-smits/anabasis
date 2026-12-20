@@ -42,7 +42,7 @@ import {
 import { poweredFloor, SIZE } from "#src/kernel/size.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { asRecord, asString, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { dirname, resolve } from "#src/meta/path.ts";
@@ -718,6 +718,6 @@ export function examinedLine(
   }
   const label = EXAM_DONE.has(ended.ended)
     ? "ended whole"
-    : (EXAM_END[asString(ended.ended) ?? ""] ?? "ended at its limits");
+    : (EXAM_END[textOf(ended.ended)] ?? "ended at its limits");
   return `Examiner session ${begun} ${label}, and had ${plural(Array.isArray(ended.held) ? ended.held.length : 0, "task")} admitted.`;
 }

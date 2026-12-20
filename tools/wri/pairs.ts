@@ -30,7 +30,16 @@ import {
 } from "#src/kernel/reports.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ended, type Judged, passed, type Ran, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
-import { asNumber, asNumbers, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import {
+  asNumber,
+  asNumbers,
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
@@ -347,7 +356,7 @@ function judgeSummaryOf(
   const swapped = done.filter((d) => pairSwapStatus(d) !== "skipped");
   const votes = swapped.reduce((s, d) => s + Object.keys(asRecord(d.criteria) ?? {}).length, 0);
   const disagreed = swapped.reduce((s, d) => s + (Array.isArray(d.disagreed) ? d.disagreed.length : 0), 0);
-  const billed = [...pairs, ...briefs].reduce((s, d) => s + (isNumber(d.billed) ? d.billed : 0), 0);
+  const billed = [...pairs, ...briefs].reduce((s, d) => s + numberOf(d.billed), 0);
   const extracts = pairs.map((d) => asRecord(d.extracts)).filter((e) => e !== null);
   const extSum = (k: string) => extracts.reduce((s, e) => s + (isNumber(e[k]) ? e[k] : 0), 0);
   const extPart =
@@ -438,7 +447,7 @@ function pairSummaryLines(
     ...authorLine,
     `== ${ctx.session} grain, naming no family: ${grain === null ? "no family tallies" : `the largest family holds ${String(grain.largest)} of ${String(grain.of)} tallied frontier tasks`}; ${rest.length > 0 && largest > others ? `one task's diff (${String(largest)} in size) exceeds the other ${String(rest.length)} together (${String(others)})` : "no task's diff exceeds the others together"}`,
     [
-      `== ${ctx.session} ${ctx.read} ${isString(report.reading) ? report.reading : "unread"}: tallied ${String(pairs.length)} (frontier ${String(pairs.length - retained)}, retained ${String(retained)})${untallied}`,
+      `== ${ctx.session} ${ctx.read} ${textOf(report.reading, "unread")}: tallied ${String(pairs.length)} (frontier ${String(pairs.length - retained)}, retained ${String(retained)})${untallied}`,
       `ties ${String(tied.length)}: ${KINDS.map((k) => `${k} ${String(kinds.filter((x) => x === k).length)}`).join(", ")}`,
       ctx.noiseOmitted
         ? "A/A omitted (judging omitted)"
@@ -471,11 +480,11 @@ function comparisonRows(
   grain: Grain = null,
 ): string[] {
   const data = report?.data ?? start;
-  const [old, fresh] = [isString(data.old) ? data.old : "", isString(data.fresh) ? data.fresh : ""];
+  const [old, fresh] = [textOf(data.old), textOf(data.fresh)];
   const byTaskMap = (ps: readonly Paired[]) => new Map(ps.map((p) => [p.task, p]));
   const ctx: PairCtx = {
     ...shared,
-    session: isString(start.session) ? start.session : "",
+    session: textOf(start.session),
     read: fresh === data.starter && old !== data.starter ? "starter" : "candidate",
     method: stepTestIn(start),
     retained: new Set(strings(start.retained)),
@@ -568,10 +577,7 @@ export function pairRows(events: readonly LogEvent[]): string[] {
   const shared = {
     writers,
     ran: new Map(testSolves.map((s) => [s.id, s] as const)),
-    byTask: Map.groupBy(
-      testSolves,
-      ({ start, under }) => `${isString(start.comparison) ? start.comparison : ""}\0${under.task}`,
-    ),
+    byTask: Map.groupBy(testSolves, ({ start, under }) => `${textOf(start.comparison)}\0${under.task}`),
     bests: poolOf(events).bests,
     bias: judgeBiasIndex(events),
   };

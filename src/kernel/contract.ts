@@ -1,4 +1,4 @@
-import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 
@@ -79,7 +79,7 @@ export function rubricFaults(objective: Objective | undefined, checkIds: readonl
       Object.hasOwn(Object.prototype, item.id) ||
       RESERVED_RUBRIC_IDS.has(item.id)
     ) {
-      faults.push(`objective.items names an invalid item ${isString(item.id) ? item.id : ""}`);
+      faults.push(`objective.items names an invalid item ${textOf(item.id)}`);
       continue;
     }
     if (seen.has(item.id)) faults.push(`objective.items names ${item.id} twice`);

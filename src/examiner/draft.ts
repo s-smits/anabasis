@@ -16,7 +16,7 @@ import { append } from "../kernel/log.ts";
 import { PER_CHECK_MS } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, type JsonObject, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
 import { isSafePathSegment } from "../meta/path-segment.ts";
@@ -463,7 +463,7 @@ export function checkerFields(args: CheckerExtension) {
     ...keyIfDefined("files", files),
   });
   return {
-    evaluator: isString(args.evaluator) ? args.evaluator : "",
+    evaluator: textOf(args.evaluator),
     tasks: args.tasks.map(({ family, public_input, hidden }) => ({
       family,
       // SAFETY: draft_exam task public_input and hidden are JSON values resolved by fromHome.

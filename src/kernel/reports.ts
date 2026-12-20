@@ -7,6 +7,7 @@ import {
   isString,
   type JsonObject,
   memoByArray,
+  textOf,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
@@ -146,7 +147,7 @@ export const promoted = (events: readonly LogEvent[], upTo = events.length - 1):
 
 const endingAt = (last: LogEvent | undefined) =>
   last?.kind === "campaign.ended" && isString(last.data.ending)
-    ? { ending: last.data.ending, why: asString(last.data.why) ?? "" }
+    ? { ending: last.data.ending, why: textOf(last.data.why) }
     : null;
 
 export const endedOf = (events: readonly LogEvent[]) => endingAt(events.at(-1));
@@ -315,7 +316,7 @@ function taskRecords(events: readonly LogEvent[]) {
       }
       continue;
     }
-    const version = asString(data.version) ?? "";
+    const version = textOf(data.version);
     if (kind === "task.state") {
       if (data.state === "held") awaiting.delete(version);
     } else if (kind === "task.gate") {
@@ -517,7 +518,7 @@ function referenceFailedTasks(events: readonly LogEvent[]): Set<string> {
       (solve) =>
         solve.under.side === "test" && isString(solve.start.comparison) && solve.under.harness === reference,
     ),
-    (solve) => asString(solve.start.comparison) ?? "",
+    (solve) => textOf(solve.start.comparison),
   );
   const failed = new Set<string>();
   for (const { session, data } of lastReports(events, "all")) {

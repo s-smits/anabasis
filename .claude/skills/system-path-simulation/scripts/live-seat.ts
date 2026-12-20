@@ -17,7 +17,15 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonObject,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
@@ -120,8 +128,7 @@ export interface KeptSeat {
 }
 
 const shortDigest = (value: unknown) => asString(value)?.slice(0, 8) ?? "?";
-const textOf = (value: unknown) => asString(value) ?? JSON.stringify(value);
-const wordOf = (value: unknown) => asString(value) ?? "unknown";
+const shownOf = (value: unknown) => asString(value) ?? JSON.stringify(value);
 const texts = (rows: readonly JsonObject[], key: string) =>
   rows.flatMap((row) => (isString(row[key]) ? [row[key]] : []));
 
@@ -162,7 +169,7 @@ export function readingOf(events: readonly LogEvent[], from: number, mentions: r
       SESSION_ENDS.has(kind) && isString(data.ended) ? [data.ended] : [],
     ),
     drafted: of("exam.drafted").length,
-    audits: countBy(of("referee.draft"), ({ verdict }) => wordOf(verdict)),
+    audits: countBy(of("referee.draft"), ({ verdict }) => textOf(verdict, "unknown")),
     frozen: of("contract.frozen").length,
     checkpoints: of("build.checkpoint").length,
     practice: countDone(practiceSolves),
@@ -172,9 +179,9 @@ export function readingOf(events: readonly LogEvent[], from: number, mentions: r
     comparisons,
     reported: of("comparison.reported").length,
     solves: countDone(compSolves),
-    rulings: countBy(of("referee.finding"), ({ ruling }) => wordOf(ruling)),
+    rulings: countBy(of("referee.finding"), ({ ruling }) => textOf(ruling, "unknown")),
     proposed: of("task.proposed").length,
-    gates: countBy(admissions, ({ outcome }) => wordOf(outcome)),
+    gates: countBy(admissions, ({ outcome }) => textOf(outcome, "unknown")),
     held: admissions.filter(({ outcome }) => heldAtGate(outcome)).length,
     calls: countBy(calls, ({ tool }) => tool),
     mentions: Object.fromEntries(
@@ -223,28 +230,28 @@ export function told(r: Reading): string[] {
 const NEWS: Readonly<Record<string, (data: JsonObject) => string>> = {
   "task.gate": (data) => {
     const ran = asRecord(data.reference)?.ran;
-    return `gate ${textOf(data.outcome)}, ${wordOf(data.outcome)}${isNumber(ran) ? `, ${plural(ran, "solve")} ran` : ""}`;
+    return `gate ${shownOf(data.outcome)}, ${textOf(data.outcome, "unknown")}${isNumber(ran) ? `, ${plural(ran, "solve")} ran` : ""}`;
   },
   "exam.drafted": () => "exam drafted",
   "referee.draft": (data) =>
-    `draft audit ${textOf(data.verdict)}${isNumber(data.pass) ? ` pass ${String(data.pass)}` : ""}`,
+    `draft audit ${shownOf(data.verdict)}${isNumber(data.pass) ? ` pass ${String(data.pass)}` : ""}`,
   "referee.draft.refused": () => "draft audit refused",
   "contract.frozen": () => "contract frozen",
   "build.checkpoint": (data) => `checkpoint ${shortDigest(data.harness)}`,
   "harness.version": (data) => `harness ${shortDigest(data.version)}`,
   "harness.promoted": (data) => `promoted ${shortDigest(data.harness)}`,
   "harness.reverted": (data) => `reverted to ${shortDigest(data.harness)}`,
-  "referee.finding": (data) => `ruling ${textOf(data.ruling)} on ${textOf(data.solve)}`,
-  "referee.refused": (data) => `ruling refused on ${textOf(data.solve)}`,
-  "comparison.reported": (data) => `${textOf(data.session)} reported ${textOf(data.reading)}`,
-  "campaign.ended": (data) => `campaign ended ${textOf(data.ending)}`,
+  "referee.finding": (data) => `ruling ${shownOf(data.ruling)} on ${shownOf(data.solve)}`,
+  "referee.refused": (data) => `ruling refused on ${shownOf(data.solve)}`,
+  "comparison.reported": (data) => `${shownOf(data.session)} reported ${shownOf(data.reading)}`,
+  "campaign.ended": (data) => `campaign ended ${shownOf(data.ending)}`,
 };
 
 export function newsOf(events: readonly LogEvent[], from: number): string[] {
   return events.slice(from).flatMap(({ kind, data }) => {
     const format = Object.hasOwn(NEWS, kind) ? NEWS[kind] : undefined;
     if (format !== undefined) return [format(data)];
-    return SESSION_ENDS.has(kind) ? [`${textOf(data.session)} ended ${textOf(data.ended)}`] : [];
+    return SESSION_ENDS.has(kind) ? [`${shownOf(data.session)} ended ${shownOf(data.ended)}`] : [];
   });
 }
 
@@ -282,7 +289,7 @@ function keptSeat(seat: string, die: CommandArgs["die"]): KeptSeat {
     from,
     pid: asNumber(kept?.pid),
     wrapper: asNumber(kept?.wrapper),
-    commit: asString(kept?.commit) ?? "?",
+    commit: textOf(kept?.commit, "?"),
     command: Array.isArray(kept?.command) ? kept.command.filter(isString) : [],
     ...keyIfDefined("debriefTarget", asString(kept?.debriefTarget) ?? undefined),
   };

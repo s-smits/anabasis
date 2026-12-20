@@ -163,10 +163,7 @@ function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolation
     ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / 4))),
     ...keyIfDefined("ANA_TOOLCHAIN", dirs.toolTree ?? undefined),
     ...keyIfDefined("ANA_TOOLCHAIN_BUILD", buildDir),
-    ...keyIfDefined(
-      "ANA_HARNESS_DOCS",
-      dirs.toolTree === null || dirs.toolTree === undefined ? undefined : join(dirs.toolTree, "docs"),
-    ),
+    ...keyIfDefined("ANA_HARNESS_DOCS", dirs.toolTree == null ? undefined : join(dirs.toolTree, "docs")),
   };
 }
 
@@ -254,11 +251,9 @@ export function commandIsolationPolicy(
   dirs: CommandDirectories,
 ): CommandIsolationPolicy {
   const writeRoots =
-    dirs.toolBuildWrite === undefined || dirs.toolBuildWrite === null
-      ? [dirs.home, dirs.temp]
-      : [dirs.home, dirs.temp, dirs.toolBuildWrite];
+    dirs.toolBuildWrite == null ? [dirs.home, dirs.temp] : [dirs.home, dirs.temp, dirs.toolBuildWrite];
   const roStaged =
-    dirs.toolBuild === undefined || dirs.toolBuild === null || dirs.toolBuild === dirs.toolBuildWrite
+    dirs.toolBuild == null || dirs.toolBuild === dirs.toolBuildWrite
       ? [dirs.staged]
       : [dirs.staged, dirs.toolBuild];
   const shared = {

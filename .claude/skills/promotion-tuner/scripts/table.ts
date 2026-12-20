@@ -134,8 +134,7 @@ const REPRICED =
 const HARNESS_NOTE =
   "Harnesses: bin and lib count authored nonblank lines only (excluding installed packages, bytecode and binaries).";
 
-const tenths = (value: number | null | undefined): string =>
-  value === null || value === undefined ? MISSING : value.toFixed(1);
+const tenths = (value: number | null | undefined): string => (value == null ? MISSING : value.toFixed(1));
 const stateOf = (run: Run) => (run.live ? "live" : run.ending);
 
 const runRows = (runs: readonly Run[]) =>

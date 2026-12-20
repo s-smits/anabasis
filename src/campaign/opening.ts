@@ -161,9 +161,7 @@ export function inFlight(log: string): number {
 
 export function budgetLeft(events: readonly LogEvent[], opening = openingOf(events)): Cap | null {
   const budget = opening?.budget;
-  return budget === null || budget === undefined
-    ? null
-    : { dollars: budget.dollars - billedAll(events), reserve: budget.reserve };
+  return budget == null ? null : { dollars: budget.dollars - billedAll(events), reserve: budget.reserve };
 }
 
 export class BudgetExhausted extends Error {
@@ -263,7 +261,7 @@ export function planOf(
       ...keyIfDefined("judged", judgedMode),
     },
     left: budgetLeft(events, opening),
-    prompted: opening?.prompt !== null && opening?.prompt !== undefined,
+    prompted: opening?.prompt != null,
     pastStop: beside.pastStop ?? null,
     admits: [...new Set([...(beside.admits ?? []), ...autoAuthor, ...autoJudge])],
     practice: beside.practice ?? null,

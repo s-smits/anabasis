@@ -94,7 +94,7 @@ export const SpendChart = memo(function SpendChart({
   const roles = useMemo(() => spendRoles(spendByRole), [spendByRole]);
   const marks = useMemo(() => promotionSpendMarks(spend, promotions, names), [spend, promotions, names]);
   const openAt = (index: number | string | null | undefined) => {
-    if (index === null || index === undefined || index === "") return;
+    if (index == null || index === "") return;
     const point = spend[Number(index)];
     if (point !== undefined) onOpen(point.moveIndex);
   };

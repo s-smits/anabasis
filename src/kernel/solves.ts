@@ -6,6 +6,7 @@ import {
   isString,
   memoByArray,
   recordOf,
+  textOf,
 } from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -59,7 +60,7 @@ function computeSolves(events: readonly LogEvent[], upTo: number, comparison?: s
       id: data.solve,
       started: index,
       finished: null,
-      condition: asString(data.condition) ?? "",
+      condition: textOf(data.condition),
       ending: null,
       start: data,
       end: null,
@@ -219,7 +220,7 @@ export function verdictsOf(events: readonly LogEvent[]): Map<string, Judged> {
       task: asString(data.task),
       answer: data.answer,
       ...keyIfDefined("files", data.files === undefined ? undefined : manifestOf(data.files)),
-      kind: asString(data.kind) ?? "",
+      kind: textOf(data.kind),
       fault: asString(data.fault),
       checker: checkerVerdict(data),
     });

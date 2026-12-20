@@ -689,7 +689,7 @@ async function checkEnvScript(
   if (envFile === undefined) return null;
   const chunks: Buffer[] = [];
   const label = `harness/.toolchain/${TOOL_TREE_ENV}`;
-  const target = sandbox.toolBuild !== undefined && sandbox.toolBuild !== null ? envFile : label;
+  const target = sandbox.toolBuild != null ? envFile : label;
   try {
     await runSandboxed(sandbox, `source ${shellQuote(target)}; printf '\\n${ENV_CHECK_MARKER}%d\\n' "$?"`, {
       onData: (data) => {

@@ -9,7 +9,15 @@ import { boundText } from "#src/meta/bounded-text.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { mkdirSync, readFileSync, replaceFile, withFileLock } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isObject, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  isNumber,
+  isObject,
+  isString,
+  type JsonObject,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { assertContainedNoSymlink, isContainedRegularFile } from "#src/meta/path-containment.ts";
 import { pooled } from "#src/meta/pool.ts";
@@ -121,7 +129,7 @@ const milestonesOf =
   (always: readonly string[], own: readonly string[], ids: ReadonlySet<string>) =>
   ({ kind, data }: LogEvent) =>
     (always.includes(kind) && (kind !== "comparison.reported" || isString(data.session))) ||
-    (own.includes(kind) && ids.has(asString(data.session) ?? ""));
+    (own.includes(kind) && ids.has(textOf(data.session)));
 
 function discoverSeatTarget(
   events: readonly LogEvent[],
@@ -316,12 +324,7 @@ function activeWindowOf(
   for (const [index, event] of events.entries()) {
     if (event.kind === compactKind) {
       const sid = asString(target.traceRole === "referee" ? event.data.reader : event.data.session);
-      if (
-        (event.data.error === null || event.data.error === undefined) &&
-        sid !== null &&
-        target.ids.has(sid)
-      )
-        compactById.set(sid, index);
+      if (event.data.error == null && sid !== null && target.ids.has(sid)) compactById.set(sid, index);
     }
     if (target.matchMilestone(event))
       milestones.push(`[Event ${String(index)} ${event.kind}] ${projectMilestone(target.role, event)}`);

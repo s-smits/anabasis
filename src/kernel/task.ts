@@ -2,7 +2,14 @@ import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-l
 import { sha256 } from "../meta/digest.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue, memoByArray } from "../meta/json-shape.ts";
+import {
+  asRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  memoByArray,
+  textOf,
+} from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
@@ -337,7 +344,7 @@ function admit(task: Folded, data: JsonObject): string | null {
 }
 
 function move(task: Folded, data: JsonObject): string | null {
-  const named = isString(data.state) ? data.state : "";
+  const named = textOf(data.state);
   const to = ONCE_HELD.has(named) ? "held" : TASK_STATES.find((state) => state === named);
   const from = task.state;
   if (to === undefined || (to === "held" ? from !== "held" : !NEXT[from].includes(to))) {

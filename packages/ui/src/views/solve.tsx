@@ -102,8 +102,7 @@ function SolveDetailView({
 }: Back & { detail: SolveDetail; reading: CampaignReading; navigation: Navigation }) {
   const { solve } = detail;
   const task = solve.taskId ?? shortHash(solve.task, 8);
-  const ruled =
-    (detail.heldOut && isRejection(solve)) || (detail.ruling !== undefined && detail.ruling !== null);
+  const ruled = (detail.heldOut && isRejection(solve)) || detail.ruling != null;
   const facts = [
     ["Turns", solve.turns === null ? "open" : String(solve.turns)],
     ["Calls", String(solve.calls)],

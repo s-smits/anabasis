@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../../meta/filesystem.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, type JsonObject } from "../../meta/json-shape.ts";
+import { asArray, asRecord, type JsonObject, numberOf, textOf } from "../../meta/json-shape.ts";
 import { homedir, tmpdir } from "../../meta/os.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
@@ -76,7 +76,7 @@ function readAntigravityUsage(
       : [];
     return { state: "ready", groups };
   }
-  const detail = `${asString(parsed?.error) ?? ""} ${stderr} ${stdout}`;
+  const detail = `${textOf(parsed?.error)} ${stderr} ${stdout}`;
   const state: AntigravityAuthState =
     /auth(?:entication)?\s+required|not\s+authenticated|sign\s+in|log\s*in/iu.test(detail)
       ? "unauthenticated"
@@ -97,13 +97,11 @@ export function antigravityDepletedResetUnix(
   if (read.state !== "ready") return null;
   const pattern = antigravityVendor(modelId) === "anthropic" ? /claude|gpt/iu : /gemini/iu;
   const latest = read.groups
-    .filter((group) => pattern.test(asString(group.name) ?? ""))
-    .flatMap((group) => (Array.isArray(group.buckets) ? group.buckets : []))
+    .filter((group) => pattern.test(textOf(group.name)))
+    .flatMap((group) => asArray(group.buckets))
     .map(asRecord)
-    .filter(
-      (bucket): bucket is JsonObject => bucket !== null && (asNumber(bucket.remaining_fraction) ?? 1) <= 0,
-    )
-    .map((bucket) => Date.parse(asString(bucket.reset_time) ?? ""))
+    .filter((bucket): bucket is JsonObject => bucket !== null && numberOf(bucket.remaining_fraction, 1) <= 0)
+    .map((bucket) => Date.parse(textOf(bucket.reset_time)))
     .filter(Number.isFinite)
     .toSorted((a, b) => b - a)[0];
   return latest === undefined ? null : Math.ceil(latest / 1000);

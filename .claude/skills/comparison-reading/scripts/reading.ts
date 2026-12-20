@@ -19,7 +19,16 @@ import type { Paired, StepTest, Tally } from "#src/kernel/compare.ts";
 import { CALL_KINDS, type LogEvent, readCompact } from "#src/kernel/log.ts";
 import { headroomStatus, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
-import { asNumber, asRecord, asString, isBoolean, isNumber, isString } from "#src/meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  isBoolean,
+  isNumber,
+  isString,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { percent } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
@@ -110,7 +119,7 @@ function rowOf(
   level: number | null,
   start?: Start,
 ): Omit<Row, "zone" | "gap" | "epoch"> {
-  const at = level ?? (isNumber(data.level) ? data.level : 0);
+  const at = level ?? numberOf(data.level);
   const method = stepTestIn(start?.data);
   const pFor = (values: readonly number[]) => (method === "sign" ? signTestP(values) : wilcoxonP(values));
   const scored = asRecord(data.scored);
@@ -131,8 +140,8 @@ function rowOf(
   const rate = start?.rate ?? null;
   return {
     session,
-    reading: isString(data.reading) ? data.reading : "unknown",
-    old: isString(data.old) ? data.old : "",
+    reading: textOf(data.reading, "unknown"),
+    old: textOf(data.old),
     fresh: asString(data.fresh),
     level: at,
     test: method,

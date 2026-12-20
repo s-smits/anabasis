@@ -10,7 +10,15 @@ import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ownersOf } from "#src/kernel/trace.ts";
 import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
-import { asNumbers, asRecord, asStrings, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import {
+  asNumbers,
+  asRecord,
+  asStrings,
+  isNumber,
+  isString,
+  type JsonValue,
+  numberOf,
+} from "#src/meta/json-shape.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { median } from "#src/meta/tally.ts";
 import { dollars } from "#tools/runs/summary.ts";
@@ -179,7 +187,7 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
     const pairs = new Map(tree.pairsReported(events, report).map((pair) => [pair.task, pair]));
     const sets = [scoredSet(tree, frontier, pairs, totals), scoredSet(tree, retained, pairs, totals)];
     const differences = sets.flatMap((set) => set.differences);
-    const level = isNumber(recorded) ? recorded : 0;
+    const level = numberOf(recorded);
     const method = stepTestIn(startOf(events, report.session));
     const screened = report.data.screened === true;
     const unbilled = sets.every((set) => set.unbilled !== null)

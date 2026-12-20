@@ -181,7 +181,7 @@ export function Section({
   aside?: ReactNode;
   className?: string;
 }): React.JSX.Element {
-  const hasAside = aside !== undefined && aside !== null;
+  const hasAside = aside != null;
   return (
     <section className={className === undefined ? "ana-section" : `ana-section ${className}`}>
       {hasText(title) || hasAside ? (
@@ -210,7 +210,7 @@ export function MetricCard({
   detail?: ReactNode;
   tone?: Tone;
 }): React.JSX.Element {
-  const hasDetail = detail !== undefined && detail !== null;
+  const hasDetail = detail != null;
   return (
     <Card className={`ana-metric ana-metric--${tone}`}>
       <span aria-hidden className="ana-metric-tick" />

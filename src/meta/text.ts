@@ -1,7 +1,7 @@
 const TOKEN_CHAR = /[A-Za-z0-9_-]/u;
 
 export function hasText(value: string | null | undefined): value is string {
-  return value !== null && value !== undefined && value !== "";
+  return value != null && value !== "";
 }
 
 export const nonblankLines = (body: string): number =>

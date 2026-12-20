@@ -664,13 +664,18 @@ const listed = new Map<string, Listed>();
 function factsOf(found: Found): { readonly read: boolean; readonly listing: Listed } {
   const [stamp, was] = [stampOf(found), listed.get(found.path)];
   if (was !== undefined && stamp !== null && was.stamp === stamp) return { read: false, listing: was };
-  const { log, issues } = loaded(found, "list");
+  const { log, issues, stamp: cleanStamp } = loaded(found, "list");
   const got = tryRead(() => (log === null ? null : factsIn(log)), "", null);
   const listing: Listed =
     got.issue === null
-      ? { stamp, facts: got.value, issues }
-      : { stamp, facts: null, issues: [{ level: "error", source: sourceOf(found), message: got.issue }] };
-  listed.set(found.path, listing);
+      ? { stamp: cleanStamp, facts: got.value, issues }
+      : {
+          stamp: null,
+          facts: null,
+          issues: [{ level: "error", source: sourceOf(found), message: got.issue }],
+        };
+  if (listing.stamp !== null) listed.set(found.path, listing);
+  else listed.delete(found.path);
   return { read: true, listing };
 }
 

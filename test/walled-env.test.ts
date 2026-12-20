@@ -336,6 +336,7 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
         expect(seen).toContain("BASE=1");
         expect(existsSync(join(lowerTree, "lib", "from_exec.py"))).toBe(false);
         expect(existsSync(join(lowerTree, "lib", "from_file.py"))).toBe(false);
+        expect(value(await env.readTextFile("from_exec.txt", context))).toBe("exec-home\n");
         await Promise.all([env.cleanup(context), env.cleanup(context)]);
       } finally {
         await env.cleanup(context);

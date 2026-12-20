@@ -864,6 +864,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
     );
     let inFlight = 0;
     let maxInFlight = 0;
+    let completed = 0;
     const parallelModels = modelsFor({ executable: fakeParallelAgy });
     const parallelModel = parallelModels.getModel("antigravity", "gemini-4-neon");
     if (parallelModel === undefined) throw new Error("missing antigravity/gemini-4-neon");
@@ -886,6 +887,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
             maxInFlight = Math.max(maxInFlight, inFlight);
             await Bun.sleep(25);
             inFlight -= 1;
+            completed += 1;
             return { output: [{ type: "text", text: "ok" }] };
           },
         },
@@ -893,6 +895,6 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
       stops: [],
     });
     expect(serialRun.crash).toBeNull();
-    expect(maxInFlight).toBe(1);
+    expect([completed, maxInFlight]).toEqual([2, 1]);
   });
 });

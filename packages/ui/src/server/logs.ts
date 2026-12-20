@@ -101,7 +101,7 @@ export interface Found extends Run {
 }
 
 export type Process = "open" | "closed";
-type Loaded = { readonly log: Log | null; readonly issues: readonly Issue[] };
+type Loaded = { readonly log: Log | null; readonly issues: readonly Issue[]; readonly stamp: string | null };
 type Listed = { readonly runs: readonly Run[]; readonly issues: readonly Issue[] };
 type Looked = {
   readonly at: number;
@@ -206,7 +206,7 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
     stamp = fileStamp(statSync(found.path));
   } catch (error) {
     kept.delete(found.path);
-    return { log: null, issues: [{ level: "error", source, message: errorMessage(error) }] };
+    return { log: null, issues: [{ level: "error", source, message: errorMessage(error) }], stamp: null };
   }
   const was = kept.get(found.path);
   if (was?.stamp === stamp) {
@@ -217,7 +217,6 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
     return was.loaded;
   }
   let fresh: Loaded;
-  let cacheStamp: string | null = null;
   try {
     const snap = readLog(found.path, null);
     const issues: Issue[] = snap.torn
@@ -230,13 +229,12 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
           },
         ]
       : [];
-    fresh = { log: { events: snap.events }, issues };
-    if (!snap.torn) cacheStamp = fileStamp(snap.stat);
+    fresh = { log: { events: snap.events }, issues, stamp: snap.torn ? null : fileStamp(snap.stat) };
   } catch (error) {
-    fresh = { log: null, issues: [{ level: "error", source, message: errorMessage(error) }] };
+    fresh = { log: null, issues: [{ level: "error", source, message: errorMessage(error) }], stamp: null };
   }
   kept.delete(found.path);
-  if (use === "detail" && cacheStamp !== null) kept.set(found.path, { stamp: cacheStamp, loaded: fresh });
+  if (use === "detail" && fresh.stamp !== null) kept.set(found.path, { stamp: fresh.stamp, loaded: fresh });
   for (const path of [...kept.keys()].slice(0, Math.max(0, kept.size - KEEP))) kept.delete(path);
   return fresh;
 }

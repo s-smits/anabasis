@@ -95,7 +95,16 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
             sb = None if call.get("stdin") is None else str(call["stdin"]).encode("utf-8")
             signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             try:
-                proc = subprocess.Popen([cmd, *(call.get("args") or [])], cwd=tmp, stdin=subprocess.PIPE if sb is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True, start_new_session=True)
+                proc = subprocess.Popen(
+                    [cmd, *(call.get("args") or [])],
+                    cwd=tmp,
+                    stdin=subprocess.PIPE if sb is not None else subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    close_fds=True,
+                    start_new_session=True,
+                    preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM}),
+                )
                 active[0] = proc
             finally:
                 signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
@@ -155,24 +164,26 @@ def _main():
         end = time.monotonic() + 0.05
         while time.monotonic() < end:
             try:
-                if os.waitpid(pid, os.WNOHANG)[0] == pid: return
-            except ChildProcessError: return
+                if os.waitpid(pid, os.WNOHANG)[0] == pid: break
+            except ChildProcessError: break
             time.sleep(0.005)
         sig_child(pid, signal.SIGKILL); _try(os.waitpid, pid, 0)
 
     def run_batch(items, kind):
         nonlocal seq
         if not items: return []
-        results, pending, active = [None] * len(items), list(enumerate(items)), {}
+        results, pending, active, reaping = [None] * len(items), list(enumerate(items)), {}, []
         def cleanup():
-            slots = list(active.items()); active.clear()
-            for fd, slot in slots: _try(os.close, fd); sig_child(slot["pid"], signal.SIGTERM)
-            for _fd, slot in slots: stop_child(slot["pid"]); _try(os.unlink, slot["m"])
+            slots = [*active.values(), *(s for s, _ in reaping)]
+            for fd in list(active): _try(os.close, fd)
+            active.clear(); reaping.clear()
+            for slot in slots: sig_child(slot["pid"], signal.SIGTERM)
+            for slot in slots: stop_child(slot["pid"]); _try(os.unlink, slot["m"])
         prev = signal.signal(signal.SIGTERM, lambda _s, _f: (cleanup(), os._exit(143)))
 
         def launch():
             nonlocal seq
-            while pending and len(active) < width:
+            while pending and len(active) + len(reaping) < width:
                 idx, item = pending.pop(0); seq += 1; marker = os.path.join(rdir, f"{seq}.run"); r_fd, w_fd = os.pipe()
                 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
                 pid = None
@@ -182,7 +193,7 @@ def _main():
                         try:
                             _try(os.setsid); os.close(secret[0]); secret.clear(); os.close(r_fd)
                             for fd in active: _try(os.close, fd)
-                            active.clear()
+                            active.clear(); reaping.clear()
                             _run_child(prog, item, kind, tmap, ceil_ms, scale, all_files, shared, w_fd)
                         finally: os._exit(1)
                     os.close(w_fd); w_fd = -1
@@ -198,32 +209,40 @@ def _main():
                 finally:
                     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
 
-        def finish(fd, timed_out):
-            slot = active.pop(fd); os.close(fd)
-            if timed_out: stop_child(slot["pid"]); _try(os.unlink, slot["m"]); results[slot["i"]] = {"faulty": f"{slot['n']} timed out after {check_ms} ms"}; return
-            st, reaped, end = 0, False, time.monotonic() + min(max(0.05, slot["dl"] - time.monotonic()), 0.25)
-            while True:
-                try:
-                    got, st = os.waitpid(slot["pid"], os.WNOHANG)
-                    if got == slot["pid"]: reaped = True; break
-                except ChildProcessError: reaped = True; break
-                if time.monotonic() >= end: break
-                time.sleep(0.005)
-            if not reaped: stop_child(slot["pid"])
-            _try(os.unlink, slot["m"])
+        def record(slot, st, timed_out):
+            sig_child(slot["pid"], signal.SIGKILL); _try(os.unlink, slot["m"])
+            if timed_out: results[slot["i"]] = {"faulty": f"{slot['n']} timed out after {check_ms} ms"}; return
             raw = b"".join(slot["c"]).decode("utf-8", "replace").strip()
             try: results[slot["i"]] = json.loads(raw) if raw else None
             except ValueError: results[slot["i"]] = None
             if results[slot["i"]] is None: results[slot["i"]] = {"faulty": f"{slot['n']} exited {os.waitstatus_to_exitcode(st)} without a result"}
 
+        def reap_ready():
+            now = time.monotonic()
+            for entry in list(reaping):
+                slot, dl = entry
+                try: got, st = os.waitpid(slot["pid"], os.WNOHANG)
+                except ChildProcessError: got, st = slot["pid"], 0
+                if got == slot["pid"]: reaping.remove(entry); record(slot, st, False)
+                elif now >= dl: reaping.remove(entry); stop_child(slot["pid"]); record(slot, 0, False)
+
+        def finish(fd, timed_out):
+            slot = active.pop(fd); os.close(fd)
+            if timed_out: stop_child(slot["pid"]); record(slot, 0, True); return
+            try: got, st = os.waitpid(slot["pid"], os.WNOHANG)
+            except ChildProcessError: got, st = slot["pid"], 0
+            if got == slot["pid"]: record(slot, st, False)
+            else: reaping.append((slot, min(slot["dl"], time.monotonic() + 0.25)))
+
         try:
             launch()
-            while active:
-                now = time.monotonic()
-                for fd in [f for f, s in active.items() if now >= s["dl"]]: finish(fd, True)
-                launch()
-                if not active: continue
-                for fd in select.select(list(active), [], [], max(0.0, min(s["dl"] for s in active.values()) - time.monotonic()))[0]:
+            while active or reaping:
+                reap_ready(); launch()
+                if not active and not reaping: break
+                wait = min([*(s["dl"] for s in active.values()), *(dl for _, dl in reaping)]) - time.monotonic()
+                timeout = min(max(0.0, wait), 0.01) if reaping else max(0.0, wait)
+                ready = select.select(list(active), [], [], timeout)[0] if active else (time.sleep(timeout) or [])
+                for fd in ready:
                     if fd not in active: continue
                     while True:
                         try:
@@ -232,7 +251,8 @@ def _main():
                             active[fd]["c"].append(ch)
                         except BlockingIOError: break
                         except OSError: finish(fd, False); break
-                launch()
+                now = time.monotonic()
+                for fd in [f for f, s in active.items() if now >= s["dl"]]: finish(fd, True)
             return results
         except BaseException: cleanup(); raise
         finally: signal.signal(signal.SIGTERM, prev)

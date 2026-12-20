@@ -1,4 +1,4 @@
-/* The Moves, Tasks and Log panes' styles (`views/moves.tsx`, `views/tasks.tsx`, `views/log.tsx`),
+/* The Moves, Tasks and Log panes' styles (`views/moves.tsx`, `views/tasks.tsx`, `main.tsx`),
    their details and the inspector's diff. Every colour is a token of `styles.css` and every size one
    of its five text steps: a pane draws nothing the shell does not already name. */
 

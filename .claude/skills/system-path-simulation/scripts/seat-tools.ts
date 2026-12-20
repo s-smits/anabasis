@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { builderAdvice } from "#tools/campaign/campaign-actions.ts";
 import type { CommandArgs } from "#skills/main/cli.ts";
-import { printed } from "#skills/main/print.ts";
+import { printed } from "#skills/main/cli.ts";
 import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
 import { CODEX } from "#src/agent/backends/models.ts";
 import { type BuildRequest, practiceDocument } from "#src/builder/session.ts";

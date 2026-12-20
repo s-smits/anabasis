@@ -1,5 +1,4 @@
-import { Badge, Card, Code, Section } from "../components/primitives.tsx";
-import { RecordView } from "../components/record.tsx";
+import { Badge, Card, Code, RecordView, Section, Trace } from "../components/primitives.tsx";
 import {
   ExamSide,
   RulingWithheld,
@@ -7,7 +6,6 @@ import {
   type Column as TableColumn,
   withheldWords,
 } from "../components/table.tsx";
-import { Trace } from "../components/trace.tsx";
 import { detailsOf, type Live, useSolve } from "../live.ts";
 import {
   type CampaignReading,

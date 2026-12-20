@@ -1,7 +1,17 @@
 import { Info, X } from "lucide-react";
 import { type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode, useRef, useState } from "react";
-import { type Issue, shortHash, type Tone } from "../models.ts";
+import {
+  asRecord,
+  isBoolean,
+  isNumber,
+  isRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+} from "../../../../src/meta/json-shape.ts";
 import { hasText } from "../../../../src/meta/text.ts";
+import { type Issue, shortHash, type Tone, type ToolCall, type Turn } from "../models.ts";
+import { money } from "../views/format.ts";
 
 const COPIED_MS = 1400;
 
@@ -218,5 +228,236 @@ export function MetricCard({
       <div className="ana-metric-value">{value}</div>
       {hasDetail ? <div className="ana-metric-detail">{detail}</div> : null}
     </Card>
+  );
+}
+
+const shownArguments = (args: JsonValue): string => {
+  const command = asRecord(args)?.command;
+  return isString(command) ? command : JSON.stringify(args, null, 2);
+};
+
+function glimpseOf(args: JsonValue | null): string | null {
+  const record = args === null ? undefined : asRecord(args);
+  const first = isString(record?.command) ? record.command : Object.values(record ?? {}).find(isString);
+  return first?.trim().split("\n")[0] ?? null;
+}
+
+function ToolCallDetail({ call }: { call: ToolCall }): React.JSX.Element {
+  const glimpse = glimpseOf(call.args);
+  return (
+    <li>
+      <details className="ana-tool-call">
+        <summary>
+          <span>{call.seq}</span>
+          <strong>{call.tool}</strong>
+          <code className="ana-tool-glimpse">{glimpse}</code>
+          {call.ms === null ? null : <small>{Math.round(call.ms)} ms</small>}
+          {call.isError ? <Badge tone="bad">error</Badge> : null}
+          {!call.isError && call.unfinished ? <Badge tone="warn">unfinished</Badge> : null}
+          <span className="ana-caret" aria-hidden>
+            ›
+          </span>
+        </summary>
+        <div className="ana-tool-content">
+          <h4>{call.tool === "bash" ? "Command" : "Arguments"}</h4>
+          {call.args === null ? <p>Arguments not recorded</p> : <pre>{shownArguments(call.args)}</pre>}
+          <h4>Result</h4>
+          {call.result === null ? <p>Result not recorded</p> : <pre>{call.result}</pre>}
+          {call.truncated ? <p className="ana-note">The result is cut; the whole call is its event</p> : null}
+        </div>
+      </details>
+    </li>
+  );
+}
+
+const FIRST_TURNS = 40;
+const FIRST_CHARACTERS = 480;
+
+function TurnText({ text }: { text: string }) {
+  const [whole, setWhole] = useState(false);
+  if (text.trim() === "") return null;
+  const long = text.length > FIRST_CHARACTERS;
+  return (
+    <div className="ana-turn-text">
+      <p>{long && !whole ? `${text.slice(0, FIRST_CHARACTERS)}…` : text}</p>
+      {long ? (
+        <button type="button" className="ana-evidence-link" onClick={() => setWhole((value) => !value)}>
+          {whole ? "Show less" : "Show the whole turn"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function Trace({
+  turns,
+  calls,
+}: {
+  turns: readonly Turn[];
+  calls: readonly ToolCall[];
+}): React.JSX.Element {
+  const [all, setAll] = useState(false);
+  if (turns.length === 0 && calls.length === 0) {
+    return <p className="ana-exam-side">No turns or tool calls recorded</p>;
+  }
+  const ordered = turns.toSorted((one, other) => one.index - other.index);
+  const shown = all ? ordered : ordered.slice(0, FIRST_TURNS);
+  const numbers = new Set(ordered.map((turn) => turn.turn));
+  const loose = calls.filter((call) => !numbers.has(call.turn));
+  return (
+    <div className="ana-trace">
+      <ol className="ana-turns">
+        {shown.map((turn) => {
+          const own = calls.filter((call) => call.turn === turn.turn);
+          return (
+            <li key={turn.index} className="ana-turn">
+              <div className="ana-turn-head">
+                <strong>Turn {turn.turn}</strong>
+                <span>{own.length === 1 ? "1 call" : `${String(own.length)} calls`}</span>
+                {turn.stopReason === null || turn.stopReason === "toolUse" ? null : (
+                  <span>{turn.stopReason}</span>
+                )}
+                {turn.billed === null ? null : <span className="ana-num">{money(turn.billed)}</span>}
+                {turn.error === null ? null : (
+                  <Badge tone="bad" title={turn.error}>
+                    error
+                  </Badge>
+                )}
+              </div>
+              <TurnText text={turn.text} />
+              {own.length === 0 ? null : (
+                <ol className="ana-tool-list">
+                  {own.map((call) => (
+                    <ToolCallDetail key={call.index} call={call} />
+                  ))}
+                </ol>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {ordered.length > shown.length ? (
+        <Button onClick={() => setAll(true)}>Show all {ordered.length} turns</Button>
+      ) : null}
+      {loose.length === 0 ? null : (
+        <ol className="ana-tool-list">
+          {loose.map((call) => (
+            <ToolCallDetail key={call.index} call={call} />
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function recordLabel(key: string) {
+  const words = key.replaceAll(/([a-z0-9])([A-Z])/gu, "$1 $2").replaceAll(/[_-]/gu, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function itemLabel(index: string, value: JsonObject | readonly unknown[]): string {
+  const toolName = asRecord(value)?.toolName;
+  if (isString(toolName)) return `${Number(index) + 1}. ${toolName}`;
+  const first = Array.isArray(value) ? undefined : Object.entries(value)[0];
+  if (first && (isString(first[1]) || isNumber(first[1]) || isBoolean(first[1]))) {
+    return `${recordLabel(first[0])}: ${String(first[1])}`;
+  }
+  return `Item ${Number(index) + 1}`;
+}
+
+function RecordGroup({
+  value,
+  defaultExpanded,
+}: {
+  value: JsonObject | readonly unknown[];
+  defaultExpanded: boolean | "all";
+}) {
+  const [open, setOpen] = useState(Boolean(defaultExpanded));
+  const count = Object.keys(value).length;
+  if (count === 0) {
+    return <span className="ana-record-empty">0 {Array.isArray(value) ? "items" : "fields"}</span>;
+  }
+  return (
+    <details className="ana-record-group" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        <small>
+          {count} {Array.isArray(value) ? "items" : "fields"}
+        </small>
+      </summary>
+      {open ? <RecordView value={value} defaultExpanded={defaultExpanded === "all" ? "all" : false} /> : null}
+    </details>
+  );
+}
+
+export function RecordView({
+  value,
+  defaultExpanded = false,
+}: {
+  value: unknown;
+  defaultExpanded?: boolean | "all";
+}): React.JSX.Element {
+  const [page, setPage] = useState(0);
+  if (value == null) return <span className="ana-note">Not recorded</span>;
+  const group = Array.isArray(value) ? value : asRecord(value);
+  if (group === null) {
+    const shown = value === true ? "Yes" : "No";
+    const leaf = isString(value) ? value : isBoolean(value) ? shown : JSON.stringify(value);
+    return <span className="ana-record-value">{leaf}</span>;
+  }
+  const entries = Object.entries(group);
+  if (entries.length === 0) return <span className="ana-note">None</span>;
+  const start = Math.min(page * 100, Math.floor((entries.length - 1) / 100) * 100);
+  return (
+    <div className={`ana-record${defaultExpanded === true ? " ana-record-input" : ""}`}>
+      <dl>
+        {entries.slice(start, start + 100).map(([key, item]) => (
+          <div key={key} className="ana-record-field">
+            {Array.isArray(item) || isRecord(item) ? (
+              <>
+                <dt>{Array.isArray(group) ? itemLabel(key, item) : recordLabel(key)}</dt>
+                <dd>
+                  <RecordGroup
+                    value={item}
+                    defaultExpanded={
+                      defaultExpanded === "all" ? "all" : defaultExpanded && Array.isArray(item)
+                    }
+                  />
+                </dd>
+              </>
+            ) : (
+              <>
+                <dt>{recordLabel(key)}</dt>
+                <dd>
+                  <RecordView value={item} />
+                </dd>
+              </>
+            )}
+          </div>
+        ))}
+      </dl>
+      {entries.length > 100 ? (
+        <div className="ana-record-pages">
+          <button
+            type="button"
+            className="ana-button"
+            disabled={start === 0}
+            onClick={() => setPage(page - 1)}
+          >
+            Previous
+          </button>
+          <span>
+            {start + 1}–{Math.min(start + 100, entries.length)} of {entries.length}
+          </span>
+          <button
+            type="button"
+            className="ana-button"
+            disabled={start + 100 >= entries.length}
+            onClick={() => setPage(page + 1)}
+          >
+            Next
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }

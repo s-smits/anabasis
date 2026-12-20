@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { type CommandArgs, formatTally, runCommand } from "#skills/main/cli.ts";
 import { campaignLogs, namedLogs, rehearsed } from "#skills/main/logs.ts";
-import { formatTally } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
 import {
   aloneOf,

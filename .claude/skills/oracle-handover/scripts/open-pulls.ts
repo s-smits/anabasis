@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
-import { printed } from "#skills/main/print.ts";
+import { type CommandArgs, CommandFailure, printed, runCommand } from "#skills/main/cli.ts";
 import {
   cpSync,
   existsSync,
@@ -15,10 +14,9 @@ import { gitOutput, gitText, repoRoot } from "#src/meta/git.ts";
 import { basename, dirname, extname, join, relative, resolve } from "#src/meta/path.ts";
 import { runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { plural } from "#src/meta/text.ts";
-import { onCheckout } from "#tools/runtime/restack.ts";
+import { beneath, chains, onCheckout, openPulls, type Pull, ranksOf } from "#tools/runtime/pulls.ts";
 import { DOCUMENTATION, importsOf, lines, short, testsNear, uiTestsNear } from "#tools/runtime/gate.ts";
-import { beneath, chains, openPulls, type Pull, ranksOf } from "#tools/runtime/pulls.ts";
-import { scanText } from "#tools/secrets/rules.ts";
+import { scanText } from "#tools/secrets/scan.ts";
 import { pullTold, tokensOf, webOf } from "./document.ts";
 import { fenced } from "./grab-traces.ts";
 

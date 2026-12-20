@@ -1,4 +1,4 @@
-import { formatTally } from "#skills/main/print.ts";
+import { formatTally } from "#skills/main/cli.ts";
 import { climbReportData } from "#src/campaign/climb.ts";
 import { summarizeSolvePrograms } from "#src/kernel/call-programs.ts";
 import type { LogEvent } from "#src/kernel/log.ts";

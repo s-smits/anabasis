@@ -22,7 +22,7 @@ import { pooled } from "#src/meta/pool.ts";
 import { capturedSpawn, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
-import { scanText } from "../secrets/rules.ts";
+import { scanText } from "../secrets/scan.ts";
 import { SYNCED_PROGRAMS_ONLY_MARKER } from "./bench-contract.ts";
 import {
   benchesOf,

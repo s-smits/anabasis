@@ -1,5 +1,5 @@
 import { campaignName } from "#skills/main/logs.ts";
-import { printed } from "#skills/main/print.ts";
+import { printed } from "#skills/main/cli.ts";
 import { readingLines } from "#skills/comparison-reading/scripts/reading.ts";
 import { starterLines } from "#skills/comparison-reading/scripts/starter-reads.ts";
 import { lastHost } from "#src/kernel/condition.ts";

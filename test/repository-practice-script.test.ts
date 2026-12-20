@@ -59,7 +59,7 @@ describe("the direction check", () => {
         ".claude/skills/main/cli.ts",
         [
           "src/meta/git.ts",
-          ".claude/skills/main/print.ts",
+          ".claude/skills/main/stats.ts",
           ".claude/skills/x/scripts/y.ts",
           "tools/wri/folds.ts",
           "studies/s/run.ts",

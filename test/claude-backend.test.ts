@@ -1,6 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import type { Api, AssistantMessage, Message, Model, ThinkingLevel } from "@earendil-works/pi-ai";
-import { calculateCost, createModels, normalizeContext } from "@earendil-works/pi-ai";
+import {
+  type Api,
+  type AssistantMessage,
+  calculateCost,
+  createModels,
+  type Message,
+  type Model,
+  normalizeContext,
+  type ThinkingLevel,
+} from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
   CLAUDE_COMPACTED,
@@ -15,7 +23,7 @@ import {
   SWEEP_COMPACT_WINDOW,
 } from "../src/agent/backends/claude.ts";
 import { CLAUDE_PROJECT_DIR, stageResume, transcriptTurns } from "../src/agent/backends/claude-transcript.ts";
-import { sendMessage } from "../src/tools/message.ts";
+import { sendMessage } from "../src/tools/answer.ts";
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import type { Spent } from "../src/kernel/meter.ts";
@@ -35,8 +43,8 @@ import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { claimed } from "../src/sandbox/sandbox-root.ts";
 
 interface Launch {

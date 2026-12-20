@@ -4,8 +4,7 @@ import type { AgentTool } from "../agent/session.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, textOf } from "../meta/json-shape.ts";
-import { runtimeProcess } from "../meta/process.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { hasText } from "../meta/text.ts";
 import { text, tool } from "./answer.ts";
 

@@ -14,9 +14,9 @@ import {
   utimesSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
+import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { processTable } from "../src/meta/process-table.ts";
-import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { hostScratch } from "../src/sandbox/policy.ts";
 import {
   claimed,

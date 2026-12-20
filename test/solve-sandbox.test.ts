@@ -23,8 +23,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { homedir, tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import {
   type CommandSandbox,
   makeSolveDirs,

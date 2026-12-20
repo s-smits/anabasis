@@ -20,7 +20,7 @@ import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
 import { scanTaskLeaks } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/open.ts";
+import { openHarness } from "#src/harness/programs.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
 import {
   append,
@@ -47,11 +47,10 @@ import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { asString, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { waitOut } from "#src/solver/run.ts";
-import { text, tool } from "#src/tools/answer.ts";
-import { sendMessage } from "#src/tools/message.ts";
+import { sendMessage, text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
 import { type AskedSetting, PROMOTED, resolveCheckpoint } from "./campaign.ts";
 import {

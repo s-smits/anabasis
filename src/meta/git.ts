@@ -1,8 +1,7 @@
-import { hostTool } from "./host-tool.ts";
+import { CAPTURE_MAX_BYTES, hostTool, runCaptured, runTextSyncOrThrow } from "./subprocess.ts";
 import { parseJsonAs } from "./json-runtime.ts";
 import { basename, dirname } from "./path.ts";
 import { runtimeProcess } from "./process.ts";
-import { CAPTURE_MAX_BYTES, runCaptured, runTextSyncOrThrow } from "./subprocess.ts";
 
 export interface Worktree {
   readonly path: string;

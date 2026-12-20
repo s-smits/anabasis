@@ -8,8 +8,8 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { availableParallelism, tmpdir } from "../meta/os.ts";
-import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedExecPath } from "../meta/process.ts";
+import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";

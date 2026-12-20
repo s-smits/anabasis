@@ -30,8 +30,13 @@ import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keysIf } from "#src/meta/optional-key.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import {
+  capturedExecPath,
+  capturedSpawn,
+  errorMessage,
+  parseArgs,
+  runtimeProcess,
+} from "#src/meta/process.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import { pushTo } from "#src/meta/tally.ts";
 import {

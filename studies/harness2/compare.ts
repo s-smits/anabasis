@@ -20,8 +20,7 @@ import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime
 import { isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { readBlindRegistry, readConditionLock, withheldConfirmationFor } from "#tools/runs/bench-contract.ts";
 import {
   type BenchRecord,

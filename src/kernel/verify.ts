@@ -30,8 +30,7 @@ import {
   unitScore,
 } from "../meta/json-shape.ts";
 import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
-import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { capturedExecPath, capturedSpawn, errorMessage } from "../meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import { commandIsolationPolicy, isolatedArgv, toolTreeSearchDirs } from "../sandbox/isolation.ts";

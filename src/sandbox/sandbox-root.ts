@@ -8,7 +8,7 @@ import {
   renameSync,
   rm,
 } from "../meta/filesystem.ts";
-import { held, hold, recordIn, release, take } from "../meta/holder.ts";
+import { held, hold, recordIn, release, take } from "../meta/subprocess.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { processTable } from "../meta/process-table.ts";

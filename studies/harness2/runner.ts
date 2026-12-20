@@ -16,8 +16,8 @@ import {
   statSync,
 } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { dirname, join } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
+import { dirname, join } from "#src/meta/path.ts";
 import { killProcessGroupId, runSync, terminateAndReapProcessGroupId } from "#src/meta/subprocess.ts";
 
 export interface RunnerConfig {

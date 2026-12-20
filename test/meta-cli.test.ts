@@ -16,8 +16,8 @@ import { MINUTE_MS } from "#src/meta/clock.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { repoRoot } from "#src/meta/git.ts";
 import { homedir, tmpdir } from "#src/meta/os.ts";
-import { join } from "#src/meta/path.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
+import { join } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 
 describe("parseCliArgs", () => {

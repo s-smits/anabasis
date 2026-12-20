@@ -1,17 +1,18 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import { createAssistantMessageEventStream, createProvider } from "@earendil-works/pi-ai";
-import type {
-  Api,
-  AssistantMessage,
-  AssistantMessageEventStream,
-  ImageContent,
-  Model,
-  Models,
-  Provider,
-  TextContent,
-  ThinkingLevel,
-  ThinkingLevelMap,
-  Usage,
+import {
+  type Api,
+  type AssistantMessage,
+  type AssistantMessageEventStream,
+  createAssistantMessageEventStream,
+  createProvider,
+  type ImageContent,
+  type Model,
+  type Models,
+  type Provider,
+  type TextContent,
+  type ThinkingLevel,
+  type ThinkingLevelMap,
+  type Usage,
 } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
@@ -38,8 +39,7 @@ import { capturedJsonStringify } from "../../meta/json-runtime.ts";
 import { asRecord, asString, isObject, type JsonObject, numberOf, textOf } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { join } from "../../meta/path.ts";
-import { capturedSpawn } from "../../meta/process.ts";
-import { errorMessage } from "../../meta/runtime-values.ts";
+import { capturedSpawn, errorMessage } from "../../meta/process.ts";
 import { createLineReader, decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 import { toolchainSearchDirs, toolCliDir, toolTreeEnv } from "../../sandbox/isolation.ts";

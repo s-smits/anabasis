@@ -19,7 +19,7 @@ import {
 } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname } from "#src/meta/path.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { packOf } from "#tools/runs/registry.ts";
 
 export interface Solve {

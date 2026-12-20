@@ -15,8 +15,8 @@ import {
 } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { hashJsonValue } from "../src/meta/stable-json.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { parseRolloutLog } from "../studies/harness2/runner.ts";

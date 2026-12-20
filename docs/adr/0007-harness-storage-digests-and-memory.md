@@ -10,16 +10,16 @@ Harnesses contain a guide, a tool-selection manifest, and an optional `.toolchai
 
 ## Decisions
 
-1. **Historical digest stability (`src/harness/open.ts`, `NO_TOOLS_MODULE`; `src/meta/bundle-layout.ts`, `BYTECODE`)**
+1. **Historical digest stability (`src/harness/programs.ts`, `NO_TOOLS_MODULE`; `src/meta/bundle-layout.ts`, `BYTECODE`)**
    - `NO_TOOLS_MODULE` preserves the empty-tool-module hash input used by historical kept harnesses so existing conditions and digests keep their exact identity.
    - Python `__pycache__` directories (`BYTECODE`) are excluded from harness digests because bytecode caches hold nothing beyond their adjacent source; standalone `.pyc` files outside `__pycache__` remain included.
 
-2. **Fast stat-keyed tree stamps with racy-window bypass (`src/harness/open.ts`, `treeStamp`, `RACY_MS`, `pathsUnder`)**
+2. **Fast stat-keyed tree stamps with racy-window bypass (`src/harness/programs.ts`, `treeStamp`, `RACY_MS`, `pathsUnder`)**
    - `keptTreeContent` caches `.toolchain/` SHA-256 trees by `treeStamp`, which includes each entry's `ctime`, `mtime`, `size`, `mode`, and `ino`. Including `ctime` catches same-size rewrites from `tar` or `cp -p` that preserve `mtime`.
    - Entries modified within `RACY_MS` (2000 ms) of `Date.now()` bypass the cache so same-size rewrites inside coarse filesystem timestamp ticks (such as Linux ext4 jiffies) never read stale content.
    - `pathsUnder` walks directories manually without following symlinks because Bun's recursive `readdirSync` enters symlinked directories and can fail with `ELOOP`.
 
-3. **Symlink safety and shared large tool trees (`src/builder/store.ts`, `src/harness/open.ts`, `src/builder/session.ts`)**
+3. **Symlink safety and shared large tool trees (`src/builder/store.ts`, `src/harness/programs.ts`, `src/builder/session.ts`)**
    - `openHarness` verifies that `BUILT_AGENTS.md` and `tools-spec.json` resolve inside the harness root so a symlinked guide or spec cannot trick the host into reading host files outside the wall.
    - `keptTree` refuses a symlinked `.toolchain` directory for the same reason, and `refuseNamingHome` rejects symlinks or executable scripts in a frozen `.toolchain/` that embed the session's ephemeral home path.
    - Tool trees larger than `LINKED_TREE_BYTES` (100 MiB) are deduplicated once under `trees/` and symlinked from `.toolchain` on handovers; unlinked trees from `check_harness` calls are cleaned up by `dropUnlinked`.

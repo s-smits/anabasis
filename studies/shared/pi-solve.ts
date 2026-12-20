@@ -9,12 +9,11 @@ import { read } from "#src/kernel/log.ts";
 import { unanswered } from "#src/kernel/solve.ts";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
+import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { join, resolve } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import {
   codingTools,
@@ -34,9 +33,8 @@ import {
 } from "#src/tools/command.ts";
 import { sandboxedEnv } from "#src/tools/env.ts";
 import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/open.ts";
+import { beforeSubmitHook, harnessCapabilities, openHarness } from "#src/harness/programs.ts";
 import { materializeToolchain } from "#src/harness/setup.ts";
-import { beforeSubmitHook, harnessCapabilities } from "#src/harness/programs.ts";
 import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
 import { removeWhole } from "#src/sandbox/sandbox-root.ts";
 import { beforeSubmitRunner, initialFiles, startDeadline, timed } from "#src/solver/run.ts";

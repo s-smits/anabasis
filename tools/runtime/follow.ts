@@ -2,8 +2,7 @@
 import { lstatSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, repoRoot } from "#src/meta/git.ts";
 import { join } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { firstStack, openPulls, type Pull, trunkOf } from "./pulls.ts";
 

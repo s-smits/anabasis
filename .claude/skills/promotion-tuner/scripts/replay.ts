@@ -19,11 +19,22 @@ import {
   type JsonValue,
   numberOf,
 } from "#src/meta/json-shape.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { median } from "#src/meta/tally.ts";
 import { dollars } from "#tools/runs/summary.ts";
-import { formatTally, FROM, loadTree, lost, MEASURES, panelMain, treeMechanism, won } from "./panel.ts";
-import type { Measure, Points, Tree } from "./panel.ts";
+import {
+  formatTally,
+  FROM,
+  loadTree,
+  lost,
+  type Measure,
+  MEASURES,
+  panelMain,
+  type Points,
+  type Tree,
+  treeMechanism,
+  won,
+} from "./panel.ts";
 import { readsStarter, selfTerms } from "./record.ts";
 
 const USAGE = `usage:

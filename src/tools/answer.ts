@@ -24,7 +24,7 @@ import { sha256 } from "../meta/digest.ts";
 import { capturedJsonParse } from "../meta/json-runtime.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { isSafePathSegment } from "../meta/path.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { errorMessage } from "../meta/process.ts";
 import { canonicalJson, compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { plural } from "../meta/text.ts";
@@ -440,4 +440,31 @@ async function spill(value: string, name: string, api: ToolExecutionApi, context
 
 export function ending<Result extends ToolExecutionResult>(result: Result): Result {
   return { ...result, control: { terminate: true } };
+}
+
+export function sendMessage<const Target extends string>(options: {
+  readonly recipients: readonly [Target, ...Target[]];
+  readonly description: string;
+  readonly deliver: (to: Target, message: string) => void | Promise<void>;
+  readonly finish?: boolean;
+}): AgentTool {
+  const { recipients, deliver } = options;
+  return tool({
+    name: "send_message",
+    description: options.description,
+    parameters: Type.Object({
+      to: Type.Optional(
+        Type.Union(
+          recipients.map((name) => Type.Literal(name)),
+          { default: recipients[0] },
+        ),
+      ),
+      message: Type.String({ pattern: "\\S" }),
+    }),
+    execute: async ({ to = recipients[0], message }) => {
+      await deliver(to, message.trim());
+      const result = text("Message submitted.");
+      return options.finish === true ? ending(result) : result;
+    },
+  });
 }

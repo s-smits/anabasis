@@ -1,7 +1,7 @@
 import type { TSchema } from "typebox";
 import { Compile } from "typebox/compile";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { errorMessage } from "../meta/process.ts";
 import type { Contract } from "./contract.ts";
 
 const COMPILED = new WeakMap<object, ReturnType<typeof Compile>>();

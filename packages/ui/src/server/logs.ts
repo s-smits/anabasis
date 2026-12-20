@@ -7,7 +7,7 @@ import { sha256 } from "../../../../src/meta/digest.ts";
 import { closeSync, existsSync, openSync, readSync, statSync } from "../../../../src/meta/filesystem.ts";
 import { isString } from "../../../../src/meta/json-shape.ts";
 import { basename, join } from "../../../../src/meta/path.ts";
-import { errorMessage } from "../../../../src/meta/runtime-values.ts";
+import { errorMessage } from "../../../../src/meta/process.ts";
 import {
   CAMPAIGNS,
   campaignsIn,

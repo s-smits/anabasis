@@ -24,7 +24,7 @@ import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/s
 import { taskSets, taskStates } from "../kernel/task.ts";
 import { asRecord, asStrings, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { asError, errorMessage } from "../meta/runtime-values.ts";
+import { asError, errorMessage } from "../meta/process.ts";
 import { sameJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import type { PairRequest } from "../audit/judge.ts";

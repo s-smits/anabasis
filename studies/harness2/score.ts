@@ -1,7 +1,7 @@
 import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import type { Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/open.ts";
+import { openHarness } from "#src/harness/programs.ts";
 import { allowedExternalSymlinkTarget, materializeToolchain, toolTreeSetup } from "#src/harness/setup.ts";
 import { toolchainSearchDirs } from "#src/sandbox/isolation.ts";
 import { foreignPrograms, placeOf } from "#src/harness/place.ts";
@@ -33,9 +33,8 @@ import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime
 import { isNumber, isRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
+import { capturedExecPath, errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";

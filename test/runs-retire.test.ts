@@ -15,8 +15,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
-import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
 
@@ -27,10 +27,10 @@ import {
   archiveIdle,
   releaseScratch,
   retireUnused,
+  type Sweep,
   trashIdleMutations,
   trashIdleSlots,
 } from "../tools/runs/retire.ts";
-import type { Sweep } from "../tools/runs/retire.ts";
 import { arrayWith } from "./helpers/matchers.ts";
 
 const DAY = 86_400_000;

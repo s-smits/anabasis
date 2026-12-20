@@ -2,9 +2,8 @@ import type { Tally } from "#src/kernel/compare.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asStrings, isNumber, isString } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
+import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { isAbsolute, relative, resolve } from "#src/meta/path.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hasText, printed as markdownTable } from "#src/meta/text.ts";
 
 export const SKILL_REPO = resolve(import.meta.dir, "..", "..", "..");

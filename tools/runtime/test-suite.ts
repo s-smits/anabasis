@@ -8,8 +8,8 @@ import {
   statSync,
 } from "../../src/meta/filesystem.ts";
 import { availableParallelism, loadavg } from "../../src/meta/os.ts";
-import { join, resolve } from "../../src/meta/path.ts";
 import { processAnswers, runtimeProcess } from "../../src/meta/process.ts";
+import { join, resolve } from "../../src/meta/path.ts";
 import { compareCodeUnits } from "../../src/meta/stable-json.ts";
 import {
   decodeOutput,

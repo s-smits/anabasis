@@ -16,7 +16,7 @@ import { FINDINGS_HEAD } from "#tools/wri/investigation.ts";
 import { rowsOf } from "#tools/wri/findings.ts";
 import { readerOutput, READERS, sourceOf } from "#tools/wri/derive.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { asRecord, textOf } from "#src/meta/json-shape.ts";
 import { DEFAULT_MAX_CHARS, fenced, grabTraces, parseSelector, tracesOf } from "./grab-traces.ts";
 
@@ -179,15 +179,16 @@ const SUMMARY_READERS = new Set(["rows", "readings", "scores", "starter-reads", 
 
 function pairedSolves(events: readonly LogEvent[]): string[][] {
   const finished = new Map(
-    events.filter(({ kind }) => kind === "solve.finished").map(({ data }) => [textOf(data.solve), data]),
+    eventsOf(events, "solve.finished").map(({ event: { data } }) => [textOf(data.solve), data]),
   );
-  return events.flatMap(({ at: from, kind: opened, data }) => {
-    if (opened !== "comparison.started") return [];
-    const until = events.find(({ at, kind }) => kind === "comparison.reported" && at > from)?.at ?? "~";
+  const reported = eventsOf(events, "comparison.reported");
+  const solveStarts = eventsOf(events, "solve.started");
+  return eventsOf(events, "comparison.started").flatMap(({ event: { at: from, data } }) => {
+    const until = reported.find(({ event: { at } }) => at > from)?.event.at ?? "~";
     const arms = [textOf(data.old), textOf(data.fresh)];
-    const solves = events.flatMap(({ at, kind, data: started }) => {
+    const solves = solveStarts.flatMap(({ event: { at, data: started } }) => {
       const done = finished.get(textOf(started.solve));
-      if (kind !== "solve.started" || at < from || at >= until || done === undefined) return [];
+      if (at < from || at >= until || done === undefined) return [];
       const side = arms.indexOf(textOf(done.harness));
       const outcome = textOf(asRecord(done.ending)?.outcome);
       return side === -1 ? [] : [{ task: textOf(started.task), side, outcome, started }];

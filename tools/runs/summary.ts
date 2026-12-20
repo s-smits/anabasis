@@ -19,7 +19,16 @@ import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
 import { comparisonFloor, minSignificantTallies, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
-import { asRecord, isBoolean, isNumber, isString, type JsonObject, numberOf } from "#src/meta/json-shape.ts";
+import {
+  asArray,
+  asRecord,
+  isBoolean,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  numberOf,
+} from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { plural } from "#src/meta/text.ts";
 
@@ -57,7 +66,7 @@ export const dollars = (value: number): string => `$${value.toFixed(2)}`;
 export const short = (value: unknown) =>
   isString(value) ? value.replaceAll(/\s+/gu, " ").slice(0, 160) : "";
 export const word = (value: unknown): string => (isString(value) || isNumber(value) ? String(value) : "?");
-const sized = (value: unknown) => (Array.isArray(value) ? value.length : 0);
+const sized = (value: JsonValue | undefined) => asArray(value).length;
 const cost = (data: JsonObject) =>
   `${isNumber(data.seconds) ? ` in ${minutes(data.seconds * 1000)}` : ""}${isNumber(data.billed) ? `, ${dollars(data.billed)}` : ""}`;
 
@@ -156,7 +165,7 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
     return `${faults > 0 ? `⚠ checker admitted with ${plural(faults, "fault")}` : "◆ checker admitted"} ${word(d.digest).slice(0, DIGEST_CHARS)} (${word(d.language)}): ${plural(sized(d.checks), "check")}, ${String(sized(d.admitted))} admitted, ${word(d.controls)} controls`;
   },
   "contract.frozen": (d) =>
-    `${isNumber(d.faults) && d.faults > 0 ? `⚠ contract frozen despite ${plural(d.faults, "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,
+    `${numberOf(d.faults) > 0 ? `⚠ contract frozen despite ${plural(numberOf(d.faults), "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,
   "draft.started": (d) => `· draft ${word(d.session)} started on ${word(d.model)}`,
   "draft.call": draftCallLine,
   "draft.finished": (d) => `◆ draft ${word(d.session)} ended (${word(d.ended)})${cost(d)}`,

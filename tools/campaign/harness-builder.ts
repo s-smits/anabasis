@@ -10,6 +10,7 @@ import {
   append,
   CALL_KINDS,
   countLogLines,
+  eventsOf,
   type LogEvent,
   readCompact,
   TRACE_KINDS,
@@ -170,7 +171,7 @@ function examLines(
 ): string[] {
   if (ending !== "exam") return [];
   const nameFlag = `--name ${name}`;
-  const faulted = events.findLast(({ kind }) => kind === "checker.read")?.data.faults;
+  const faulted = eventsOf(events, "checker.read").at(-1)?.event.data.faults;
   const found = asStrings(faulted);
   const authored = unadmitted(events, undefined, "author");
   const judged = unadmitted(events, undefined, "judge");
@@ -193,7 +194,7 @@ function examLines(
 
 export async function endCut(log: string): Promise<void> {
   const events = readCompact(log, CALL_KINDS);
-  const builder = events.find(({ kind }) => kind === "build.started")?.data;
+  const builder = eventsOf(events, "build.started")[0]?.event.data;
   for (const { of, session, ...spent } of cutSessions(events)) {
     if (of === "build") {
       if (builder?.durable === true && builder.session === session) continue;
@@ -298,7 +299,7 @@ function failedBuilder(why: string) {
 }
 
 function builderEnding(events: readonly LogEvent[]) {
-  const last = events.findLast(({ kind }) => kind === "build.started" || kind === "build.finished");
+  const last = eventsOf(events, ["build.started", "build.finished"]).at(-1)?.event;
   if (last === undefined || (last.kind === "build.started" && last.data.durable === true)) return;
   const { ended } = last.data;
   if (ended === "crashed" || ended === "killed" || last.kind === "build.started")

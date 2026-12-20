@@ -421,10 +421,9 @@ export function campaignLines(tree: Tree, found: Found, totals: Totals): string[
   }
   if (rehearsed(events)) return [];
   totals.campaigns += 1;
-  const promotions = events.flatMap(({ kind, data }, index): Promotion[] =>
-    kind === "harness.promoted" && isString(data.from) && isString(data.harness)
-      ? [{ key: `${data.from}>${data.harness}`, index }]
-      : [],
+  const promotions = eventsOf(events, "harness.promoted").flatMap(
+    ({ index, event: { data } }): Promotion[] =>
+      isString(data.from) && isString(data.harness) ? [{ key: `${data.from}>${data.harness}`, index }] : [],
   );
   totals.recorded += promotions.length;
   const readings = readingsOf(tree, events, totals);

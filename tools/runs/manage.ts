@@ -10,7 +10,7 @@ import {
 } from "#src/campaign/signal.ts";
 import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { append, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { append, eventsOf, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endedData, lastReports, spent } from "#src/kernel/reports.ts";
 import { examinerSessions } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
@@ -296,7 +296,7 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
     `one more ${kinds.join(" or ")}, past ${String(base)}`,
   );
   if (after === "next") return [...more, ...held(open.has("solve"), "its open solves")];
-  const ledAt = events.findLastIndex(({ kind }) => kind === "build.started");
+  const ledAt = eventsOf(events, "build.started").at(-1)?.index ?? -1;
   const ledStart = ledAt < 0 ? Math.max(0, events.length - 1) : ledAt;
   return [
     ...more,
@@ -688,7 +688,7 @@ function seedPointsOf(events: readonly LogEvent[]): string[] {
   );
   const reports = new Map(lastReports(events).map((report) => [report.index, report.data.reading]));
   const solveOf = new Map(
-    events.flatMap(({ kind, data }) => (kind === "referee.finding" ? [[data.reader, data.solve]] : [])),
+    eventsOf(events, "referee.finding").map(({ event: { data } }) => [data.reader, data.solve] as const),
   );
   const readers = new Set<unknown>();
   return events.flatMap(({ kind, data }, index) => {

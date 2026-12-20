@@ -6,7 +6,7 @@ import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-
 import { CODEX } from "#src/agent/backends/models.ts";
 import { type BuildRequest, practiceDocument } from "#src/builder/session.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
-import { namesOf } from "#src/campaign/names.ts";
+import { namesOf } from "#src/campaign/move.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { pendingSignals } from "#src/campaign/signal.ts";
 import { withAdvice } from "#src/examiner/session.ts";

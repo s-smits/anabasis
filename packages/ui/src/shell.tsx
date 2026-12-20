@@ -10,10 +10,9 @@ import {
 import { type ComponentType, memo, useMemo, useState } from "react";
 import { keyIfDefined } from "../../../src/meta/optional-key.ts";
 import { countBy } from "../../../src/meta/tally.ts";
-import { Callout, IssueCallout } from "./components/layout.tsx";
 import { Picker } from "./components/picker.tsx";
-import { Badge, NoSignal } from "./components/primitives.tsx";
-import type { Live } from "./live.ts";
+import { Badge, Callout, IssueCallout, NoSignal } from "./components/primitives.tsx";
+import { type Live, useWaited } from "./live.ts";
 import type { CampaignList, CampaignReading, CampaignRow, Issue } from "./models.ts";
 import { useMountEffect } from "./mount.ts";
 import {
@@ -33,7 +32,6 @@ import { Inspector } from "./views/inspector.tsx";
 import { LogPane } from "./views/log.tsx";
 import { MovesPane } from "./views/moves.tsx";
 import { TasksPane } from "./views/tasks.tsx";
-import { useWaited } from "./waited.ts";
 
 interface RouteTarget {
   readonly project: string | null;

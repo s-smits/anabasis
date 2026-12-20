@@ -110,6 +110,11 @@ type TailEntry = {
 const [NL, QUOTE, BS, COMMA, LBRK, RBRK, LBRC, RBRC, CHUNK] = [
   0x0a, 0x22, 0x5c, 0x2c, 0x5b, 0x5d, 0x7b, 0x7d, 1_048_576,
 ];
+const PRIM_BYTE = new Uint8Array(256);
+const DELIM_BYTE = new Uint8Array(256);
+for (const b of [0x2d, 0x66, 0x6e, 0x74, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39])
+  PRIM_BYTE[b] = 1;
+for (const b of [COMMA, RBRC, RBRK]) DELIM_BYTE[b] = 1;
 const [AT_END, FP_BYTES, HEAD_LIMIT, REVAL_BYTES, MAX_CACHE, MAX_FULL_CACHE] = [
   31,
   64,
@@ -202,14 +207,14 @@ function skipVal(buf: Buffer, pos: number, end: number): number {
   const c0 = buf[pos];
   if (c0 === undefined) return -1;
   if (c0 !== LBRC && c0 !== LBRK && c0 !== QUOTE) {
-    if (!((c0 >= 0x30 && c0 <= 0x39) || c0 === 0x2d || c0 === 0x74 || c0 === 0x66 || c0 === 0x6e)) return -1;
+    if (PRIM_BYTE[c0] === 0) return -1;
     let i = pos + 1;
-    while (i < end && buf[i] !== COMMA && buf[i] !== RBRC && buf[i] !== RBRK) i += 1;
+    while (i < end && DELIM_BYTE[buf[i] ?? 0] === 0) i += 1;
     return i;
   }
-  for (let depth = c0 === QUOTE ? 0 : 1, i = c0 === QUOTE ? pos : pos + 1; i < end; ) {
-    const c = buf[i];
-    i += 1;
+  let [depth, i] = c0 === QUOTE ? [0, pos] : [1, pos + 1];
+  while (i < end) {
+    const c = buf[i++];
     if (c === QUOTE) {
       for (;;) {
         const q = buf.indexOf(QUOTE, i);
@@ -240,13 +245,12 @@ function spliceCompact(buf: Buffer, s: number, e: number, kind: EventKind | null
   let after = skipVal(buf, idx + needle.length, e);
   if (
     isTask &&
-    after !== -1 &&
+    after > 0 &&
     after + HID_B.length < e &&
     buf.compare(HID_B, 0, HID_B.length, after, after + HID_B.length) === 0
-  ) {
+  )
     after = skipVal(buf, after + HID_B.length, e);
-  }
-  return after !== -1 && after < e && (buf[after] === COMMA || buf[after] === RBRC)
+  return after > 0 && after < e && (buf[after] === COMMA || buf[after] === RBRC)
     ? `${buf.toString("utf8", s, idx)}${buf.toString("utf8", after, e)}`
     : null;
 }
@@ -255,31 +259,33 @@ function stripCompactEvent(event: LogEvent): LogEvent {
   const { kind, data } = event;
   if (kind === "task.proposed") {
     const task = asRecord(data.task);
-    if (task === null || (task.publicInput === undefined && task.hidden === undefined)) return event;
-    const { publicInput: _p, hidden: _h, ...restTask } = task;
-    return { ...event, data: { ...data, task: restTask } };
+    if (task === null) return event;
+    const { publicInput: _p, hidden: _h, ...rest } = task;
+    return { ...event, data: { ...data, task: rest } };
   }
-  if ((kind === "verdict" || kind === "task.feasible") && data.answer !== undefined) {
+  if (kind === "verdict" || kind === "task.feasible") {
     const { answer: _a, ...rest } = data;
     return { ...event, data: rest };
   }
-  if (TRACE_KINDS.has(kind) && (data.text !== undefined || data.args !== undefined)) {
+  if (TRACE_KINDS.has(kind)) {
     const { text, args: _ar, ...rest } = data;
     return {
       ...event,
       data: kind === "draft.call" && data.tool === "draft_exam" && isString(text) ? { ...rest, text } : rest,
     };
   }
-  if (kind === "exam.drafted") {
-    const draft = asRecord(data.draft);
-    if (draft === null) return event;
-    const { evaluator: _e, accept: _ac, baseline: _b, reject: _r, tasks, ...rest } = draft;
-    const slim = Array.isArray(tasks)
-      ? tasks.map((one) => (isString(asRecord(one)?.family) ? { family: asRecord(one)?.family ?? "" } : {}))
-      : undefined;
-    return { ...event, data: { ...data, draft: slim === undefined ? rest : { ...rest, tasks: slim } } };
-  }
-  return event;
+  if (kind !== "exam.drafted") return event;
+  const draft = asRecord(data.draft);
+  if (draft === null) return event;
+  const { evaluator: _e, accept: _ac, baseline: _b, reject: _r, tasks, ...rest } = draft;
+  const slim = Array.isArray(tasks)
+    ? {
+        tasks: tasks.map((one) =>
+          isString(asRecord(one)?.family) ? { family: asRecord(one)?.family ?? "" } : {},
+        ),
+      }
+    : {};
+  return { ...event, data: { ...data, draft: { ...rest, ...slim } } };
 }
 
 function parseLine(opts: ParseOpts, lineNo: number, buf: Buffer, slice: Slice): LogEvent | null {
@@ -400,9 +406,8 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     stat.mtimeMs === cached.mtimeMs &&
     stat.ctimeMs === cached.ctimeMs &&
     (stat.size > REVAL_BYTES || Math.abs(Date.now() - stat.mtimeMs) >= 2000)
-  ) {
+  )
     return keep(cached);
-  }
   const canTail = ok && stat.size > cached.fileSize;
   const { out: added, scanned } = collect(canTail ? cached.offset : 0, canTail ? cached.lineNo : 0, true);
   const tailLen = Math.min(scanned.offset, FP_BYTES);

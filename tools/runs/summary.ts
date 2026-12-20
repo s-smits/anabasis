@@ -204,11 +204,19 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
 function promotionsAt(
   events: readonly LogEvent[],
   upTo = events.length - 1,
-  climb?: ReturnType<typeof climbReportData>,
+  climb: ReturnType<typeof climbReportData> | null = null,
 ): Promotion[] {
-  const standing = standingEpochs(events, climb?.epochs ?? epochsOf(events, false, upTo), upTo);
+  const standing = standingEpochs(
+    events,
+    climb === null ? epochsOf(events, false, upTo) : climb.epochs,
+    upTo,
+  );
   const reads =
-    climb?.reads ?? (standing.some((epoch) => epoch.starter_read !== null) ? starterReads(events, upTo) : []);
+    climb !== null
+      ? climb.reads
+      : standing.some((epoch) => epoch.starter_read !== null)
+        ? starterReads(events, upTo)
+        : [];
   return standing.map(
     ({ reference, starter_read: session, starter_tally: tally, confirmed, incumbentOnly }) => {
       const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;
@@ -226,7 +234,7 @@ function promotionsAt(
 
 export const promotionsOf = (
   events: readonly LogEvent[],
-  climb?: ReturnType<typeof climbReportData>,
+  climb: ReturnType<typeof climbReportData> | null = null,
 ): Promotion[] => promotionsAt(events, events.length - 1, climb);
 
 export function climbed(

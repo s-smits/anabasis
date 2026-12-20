@@ -19,8 +19,7 @@ import { join } from "../../../src/meta/path.ts";
 import { type AnswerOf, type Endpoint, type Query, type Tier, TOKEN_HEADER } from "../src/models.ts";
 import { handleApiRequest } from "../src/server/api.ts";
 import { campaignsFound } from "../src/server/logs.ts";
-import { steppedOf } from "../src/server/moves.ts";
-import { campaignReading, campaignRow, factsIn } from "../src/server/campaigns.ts";
+import { campaignReading, campaignRow, factsIn, steppedOf } from "../src/server/campaigns.ts";
 import { type Fixture, MARKERS, writeFixtureCampaign, writeLedCampaign } from "./fixture-campaign.ts";
 
 interface Copied {

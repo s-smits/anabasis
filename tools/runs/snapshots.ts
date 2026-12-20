@@ -157,11 +157,10 @@ function parseCatalogue(raw: JsonValue): RemoteRun[] | null {
       !isString(rec.name) ||
       !isString(rec.path) ||
       !isBoolean(rec.open) ||
-      (rec.project !== undefined && rec.project !== null && !isString(rec.project)) ||
+      (rec.project != null && !isString(rec.project)) ||
       (rec.stderr !== null && !isString(rec.stderr))
-    ) {
+    )
       return null;
-    }
     out.push({
       name: rec.name,
       path: rec.path,
@@ -185,9 +184,8 @@ function remoteRuns(lines: readonly string[] | null, host: Host): RemoteRun[] {
       !isAbsolute(path) ||
       !path.endsWith(`/${name}/${LOG_FILE}`) ||
       path.includes("\n")
-    ) {
+    )
       throw new Error(`${host.name}: campaign path does not name its log`);
-    }
   }
   return said;
 }

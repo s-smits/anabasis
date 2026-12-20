@@ -85,9 +85,7 @@ export function shortOf(
 export function equalNeed(losses: number, level: number): number | null {
   for (let tasks = losses + 8; tasks <= MOST_TASKS; tasks *= 2) {
     const found = minSignificantTallies(tasks, level).find((r) => r.losses === losses);
-    if (found !== undefined) {
-      return found.wins;
-    }
+    if (found !== undefined) return found.wins;
   }
   return null;
 }
@@ -109,32 +107,33 @@ export function sharedPathSide(log: Index, id: string): string {
 }
 
 export const formatPValue = (p: number): string => (p < 0.001 ? p.toExponential(1) : p.toFixed(3));
+export const formatScoreLine = (step: { wins: number; losses: number; ties: number; p: number }): string =>
+  `${formatTally(step)} p ${formatPValue(step.p)}`;
 
 export function formatTestSummary(tested: JsonValue | undefined, method: StepTest = "wilcoxon"): string {
   const record = asRecord(tested);
   const step = tallyOf(tested, method);
-  if (record === null || step === null) {
-    return "not scored";
-  }
-  const fmt = (r: typeof step) => `${formatTally(r)} p ${formatPValue(r.p)}`;
-  const billed = fmt({
+  if (record === null || step === null) return "not scored";
+  const billed = formatScoreLine({
     wins: count(record.wins),
     losses: count(record.losses),
     ties: count(record.ties),
     p: count(record.p),
   });
-  return fmt(step) === billed ? billed : `${billed}, without the bill ${fmt(step)}`;
+  const unbilled = formatScoreLine(step);
+  return unbilled === billed ? billed : `${billed}, without the bill ${unbilled}`;
 }
 
 export function testedOf(report: JsonObject): { differences: number[]; of: (string | undefined)[] } {
-  const pooled = asRecord(report.scored)?.falseRate !== undefined;
+  const sets =
+    asRecord(report.scored)?.falseRate !== undefined ? [report.frontier, report.retained] : [report.frontier];
   const tested: { differences: number[]; of: (string | undefined)[] } = { differences: [], of: [] };
-  for (const set of (pooled ? [report.frontier, report.retained] : [report.frontier]).map(asRecord)) {
+  for (const set of sets.map(asRecord)) {
     const diffs = asNumbers(set?.differences);
-    const named =
-      Array.isArray(set?.of) && set.of.every(isString) && set.of.length === diffs.length ? set.of : [];
+    const named = strings(set?.of);
+    const aligned = Array.isArray(set?.of) && named.length === set.of.length && named.length === diffs.length;
     tested.differences.push(...diffs);
-    tested.of.push(...diffs.map((_, i) => named[i]));
+    tested.of.push(...diffs.map((_, i) => (aligned ? named[i] : undefined)));
   }
   return tested;
 }
@@ -163,41 +162,33 @@ export function joinedTest(reports: readonly JsonObject[]): number[] {
     const { differences, of } = testedOf(report);
     for (const [i, d] of differences.entries()) {
       const task = of[i];
-      if (task === undefined) {
-        unnamed.push(d);
-      } else {
-        sums.set(task, (sums.get(task) ?? 0) + d);
-      }
+      if (task === undefined) unnamed.push(d);
+      else sums.set(task, (sums.get(task) ?? 0) + d);
     }
   }
   return [...sums.values(), ...unnamed];
 }
 
-export function validOf(side: JsonValue | undefined) {
-  return validTotals(items(side).map(count));
-}
-
+export const validOf = (side: JsonValue | undefined) => validTotals(items(side).map(count));
 export const formatValidityRate = (value: number | null): string =>
   value === null ? "unmeasured" : `${(value * 100).toFixed(0)}%`;
 
-export function epochsOf(events: readonly LogEvent[]): { at: number; until: number; data: JsonObject }[] {
-  const promoted = eventsOf(events, "harness.promoted");
-  return promoted.map(({ index, event }, pos) => ({
+export const epochsOf = (events: readonly LogEvent[]) =>
+  eventsOf(events, "harness.promoted").map(({ index, event }, pos, all) => ({
     at: index,
-    until: promoted[pos + 1]?.index ?? events.length,
+    until: all[pos + 1]?.index ?? events.length,
     data: event.data,
   }));
-}
 
-export function pinnedRule(log: Index): string[] {
+export const pinnedRule = (log: Index): string[] => {
   const terms = asRecord(log.of("campaign.opened").at(-1)?.terms);
   return ["level", "trigger"].flatMap((k) => (isString(terms?.[k]) ? [`${k} ${text(terms[k])}`] : []));
-}
+};
 
-export function untied(tested: JsonValue | undefined): string {
+export const untied = (tested: JsonValue | undefined): string => {
   const step = tallyOf(tested);
   return step === null ? "-" : share(step.wins + step.losses, step.wins + step.losses + step.ties);
-}
+};
 
 export function spentTo(log: Index, from: number, to: number): string {
   const { events } = log;
@@ -343,26 +334,16 @@ function afterTrigger(
 function sharedTmpTrigger(log: Index): Trigger[] {
   const hits: { call: Call; paths: string[] }[] = [];
   for (const e of log.traces) {
-    if (e.part !== "call" || e.isError || WALL_DENIED_RE.test(e.text)) {
-      continue;
-    }
+    if (e.part !== "call" || e.isError || WALL_DENIED_RE.test(e.text)) continue;
     const paths = sharedPaths(e);
-    if (paths.length > 0) {
-      hits.push({ call: e, paths });
-    }
+    if (paths.length > 0) hits.push({ call: e, paths });
   }
-  if (hits.length === 0) {
-    return [];
-  }
+  if (hits.length === 0) return [];
   const of = (role: TraceRole) => hits.filter(({ call }) => call.seat === role).map(({ call }) => call);
   const touched = [...new Set(of("solve").map(({ id }) => id))];
-  const bySide = countBy(touched, (id) => sharedPathSide(log, id));
   const namers = new Map<string, Set<string>>();
-  for (const { call, paths } of hits) {
-    for (const p of paths) {
-      namers.set(p, (namers.get(p) ?? new Set()).add(call.id));
-    }
-  }
+  for (const { call, paths } of hits)
+    for (const p of paths) namers.set(p, (namers.get(p) ?? new Set()).add(call.id));
   const crossing = [...namers]
     .filter(([, b]) => b.size > 1)
     .toSorted(([, a], [, b]) => b.size - a.size)
@@ -373,7 +354,11 @@ function sharedTmpTrigger(log: Index): Trigger[] {
   );
   const sessions = (role: TraceRole) => tally(countBy(of(role), ({ id }) => id || "unknown"));
   const lines = [
-    ...(touched.length > 0 ? [`${plural(touched.length, "solve")} by side: ${tally(bySide)}`] : []),
+    ...(touched.length > 0
+      ? [
+          `${plural(touched.length, "solve")} by side: ${tally(countBy(touched, (id) => sharedPathSide(log, id)))}`,
+        ]
+      : []),
     ...(of("build").length > 0 ? [`Builder calls: ${sessions("build")}`] : []),
     ...(of("exam").length > 0 ? [`Examiner calls: ${sessions("exam")}`] : []),
     ...(programs.length > 0 ? [`programs under it: ${programs.join(", ")}`] : []),
@@ -392,11 +377,8 @@ export function promotionTriggers(log: Index): Trigger[] {
       : "opened with no level in its terms (the tree's default)";
   const drawn = new Map<string, number>();
   if (epochs.length > 0) {
-    for (const { index, event } of eventsOf(log.events, "comparison.started")) {
-      for (const task of strings(event.data.tasks)) {
-        if (!drawn.has(task)) drawn.set(task, index);
-      }
-    }
+    for (const { index, event } of eventsOf(log.events, "comparison.started"))
+      for (const task of strings(event.data.tasks)) if (!drawn.has(task)) drawn.set(task, index);
   }
   const readEpochs = epochsRead(log.events);
   const unconfirmed = readEpochs.flatMap(({ nth, reference, to, starter_tally: against, confirmed }) =>
@@ -411,9 +393,7 @@ export function promotionTriggers(log: Index): Trigger[] {
   const afterSum = reads.length >= 2 ? sumCohort("post-promotion") : null;
   const carriers = log.compared.flatMap(({ session, test, last }) => {
     const unbilled = scoresIn(last.scored);
-    if (text(last.reading) !== "step" || unbilled.length === 0) {
-      return [];
-    }
+    if (text(last.reading) !== "step" || unbilled.length === 0) return [];
     const spare = spareOf(unbilled, count(last.level), test);
     const ret = testOf(scoresIn(last.retained), test);
     const won = Object.values(asRecord(last.families) ?? {})
@@ -425,13 +405,9 @@ export function promotionTriggers(log: Index): Trigger[] {
     ];
   });
   const margins = log.compared.flatMap((report) => {
-    if (report.last.reading !== "step") {
-      return [];
-    }
-    const unequal = report.pairs().filter((p) => differenceOf(p) !== 0 && pointsOf(p).validity === 0);
-    if (unequal.length === 0) {
-      return [];
-    }
+    if (report.last.reading !== "step") return [];
+    const wins = report.pairs().filter((p) => differenceOf(p) > 0 && pointsOf(p).validity === 0);
+    if (wins.length === 0) return [];
     const own = (side: "old" | "fresh") =>
       new Map(
         report
@@ -440,19 +416,11 @@ export function promotionTriggers(log: Index): Trigger[] {
           .map((p) => [p.task, Math.abs(differenceOf(p))]),
       );
     const [ref, cand] = [own("old"), own("fresh")];
-    if (ref.size === 0) {
-      return [];
-    }
-    const wins = unequal.filter((p) => differenceOf(p) > 0);
-    if (wins.length === 0) {
-      return [];
-    }
+    if (ref.size === 0) return [];
     const inside = wins.filter(
       (p) => differenceOf(p) <= Math.max(ref.get(p.task) ?? -1, cand.get(p.task) ?? -1),
     );
-    if (inside.length * 2 < wins.length) {
-      return [];
-    }
+    if (inside.length * 2 < wins.length) return [];
     const steady = inside.filter(
       ({ task, objective: r }) =>
         cand.get(task) === 0 &&

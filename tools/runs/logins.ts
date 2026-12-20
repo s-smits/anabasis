@@ -6,7 +6,16 @@ import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import {
+  asArray,
+  asNumber,
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
@@ -62,39 +71,32 @@ const FLAG = { type: "boolean", default: false } as const;
 const LOGIN_KEYS: ReadonlySet<string> = new Set(["sub", "runs", "account"]);
 const DOC_KEYS: ReadonlySet<string> = new Set(["active", "inactive"]);
 interface LoginEntry {
-  readonly sub?: string;
-  readonly runs?: number;
-  readonly account?: string;
+  readonly sub: string | null;
+  readonly runs: number | null;
+  readonly account: string | null;
   readonly on: boolean;
 }
-const loginId = (k: string): string | null =>
-  /^(?:claude)?(\d+)$/iu.exec(k.trim())?.[1] ??
-  (HOST_PAYERS.has(k.trim().toLowerCase()) ? k.trim().toLowerCase() : null);
+const loginId = (k: string): string | null => {
+  const trimmed = k.trim();
+  const low = trimmed.toLowerCase();
+  return /^(?:claude)?(\d+)$/iu.exec(trimmed)?.[1] ?? (HOST_PAYERS.has(low) ? low : null);
+};
 
 function parseLoginGroup(raw: JsonValue | undefined, on: boolean): (readonly [string, LoginEntry])[] | null {
   const rec = asRecord(raw);
   if (rec === null) return null;
   const rows: (readonly [string, LoginEntry])[] = [];
   for (const [k, item] of Object.entries(rec)) {
-    const entry = asRecord(item);
+    const e = asRecord(item);
+    const badRuns = e?.runs !== undefined && (!isNumber(e.runs) || !Number.isInteger(e.runs) || e.runs < 0);
     if (
-      entry === null ||
-      Object.keys(entry).some((field) => !LOGIN_KEYS.has(field)) ||
-      (entry.sub !== undefined && !isString(entry.sub)) ||
-      (entry.account !== undefined && !isString(entry.account)) ||
-      (entry.runs !== undefined && (!isNumber(entry.runs) || !Number.isInteger(entry.runs) || entry.runs < 0))
-    ) {
+      e === null ||
+      Object.keys(e).some((field) => !LOGIN_KEYS.has(field)) ||
+      [e.sub, e.account].some((v) => v !== undefined && !isString(v)) ||
+      badRuns
+    )
       return null;
-    }
-    rows.push([
-      k,
-      {
-        ...(entry.sub === undefined ? {} : { sub: entry.sub }),
-        ...(entry.runs === undefined ? {} : { runs: entry.runs }),
-        ...(entry.account === undefined ? {} : { account: entry.account }),
-        on,
-      },
-    ]);
+    rows.push([k, { sub: asString(e.sub), runs: asNumber(e.runs), account: asString(e.account), on }]);
   }
   return rows;
 }
@@ -184,8 +186,9 @@ function subOf(env: Env, login: string): { readonly sub: string; readonly runs: 
 
 export function capOf(env: Env, login: string): string | null {
   const entries = (env.ANA_LOGIN_RUNS ?? "").split(",").map((e) => e.trim().split(":"));
+  const tableRuns = loginTable(env)?.get(login)?.runs;
   const own =
-    loginTable(env)?.get(login)?.runs?.toString() ??
+    (tableRuns === null || tableRuns === undefined ? undefined : String(tableRuns)) ??
     entries.find(([w, m]) => w === login && m !== undefined)?.[1] ??
     subOf(env, login)?.runs;
   if (HOST_PAYERS.has(login)) return own ?? "1";
@@ -263,7 +266,7 @@ function oauthNotes(body: JsonObject): string[] {
     const { pct } = windowOf(body[key]);
     return pct === null ? [] : [`${label} week ${String(Math.round(pct))}%`];
   });
-  for (const entry of Array.isArray(body.limits) ? body.limits : []) {
+  for (const entry of asArray(body.limits)) {
     const limit = asRecord(entry);
     const model = asRecord(asRecord(limit?.scope)?.model)?.display_name;
     if (isString(model) && isNumber(limit?.percent)) {
@@ -273,9 +276,8 @@ function oauthNotes(body: JsonObject): string[] {
   }
   const extra = asRecord(body.extra_usage);
   if (extra?.is_enabled === true) {
-    notes.push(
-      `extra usage ${String(isNumber(extra.used_credits) ? extra.used_credits : 0)}/${isNumber(extra.monthly_limit) ? String(extra.monthly_limit) : "?"} ${isString(extra.currency) ? extra.currency : ""}`.trim(),
-    );
+    const lim = isNumber(extra.monthly_limit) ? String(extra.monthly_limit) : "?";
+    notes.push(`extra usage ${String(numberOf(extra.used_credits))}/${lim} ${textOf(extra.currency)}`.trim());
   }
   return notes;
 }
@@ -292,11 +294,10 @@ async function viaOAuthUsage(token: string, agent: string): Promise<Read | { rea
     },
   });
   if (res.status === 401) return { error: "OAuth request unauthorized: the token needs a new login" };
-  if (res.status === 429) {
+  if (res.status === 429)
     return {
       error: `the usage endpoint is rate limited (Retry-After ${res.headers.get("retry-after") ?? "?"})`,
     };
-  }
   if (!res.ok) {
     const code = /"error_code":"([^"]+)"/u.exec(await res.text())?.[1];
     return { error: `OAuth error: HTTP ${String(res.status)}${code === undefined ? "" : ` – ${code}`}` };
@@ -329,28 +330,24 @@ async function viaRateLimitHeaders(token: string, agent: string): Promise<Read |
     }),
   });
   const header = (k: string) => res.headers.get(`anthropic-ratelimit-unified-${k}`);
-  if (header("5h-utilization") === null && header("7d-utilization") === null) {
+  if (header("5h-utilization") === null && header("7d-utilization") === null)
     return {
       error: `messages HTTP ${String(res.status)}, no rate-limit headers${res.status === 401 ? " (token revoked or expired)" : ""}`,
     };
-  }
   const win = (k: string): Window => {
     const [used, reset, status] = [header(`${k}-utilization`), header(`${k}-reset`), header(`${k}-status`)];
-    const w: Window = {
-      pct: used === null ? null : Number(used) * 100,
-      resetsAt:
-        reset === null ? null : /^\d+$/u.test(reset) ? new Date(Number(reset) * 1000).toISOString() : reset,
-    };
-    return status === null ? w : { ...w, status };
+    const resetsAt =
+      reset === null ? null : /^\d+$/u.test(reset) ? new Date(Number(reset) * 1000).toISOString() : reset;
+    const base: Window = { pct: used === null ? null : Number(used) * 100, resetsAt };
+    return status === null ? base : { ...base, status };
   };
   return { via: "ratelimit-headers", fiveHour: win("5h"), sevenDay: win("7d"), notes: [] };
 }
 
 function planned(reading: Reading, env: Env): Reading {
   const five = "error" in reading ? null : reading.fiveHour;
-  return five?.pct === null &&
-    five.resetsAt === null &&
-    five.status === undefined &&
+  return five !== null &&
+    [five.pct, five.resetsAt, five.status].every((v) => v == null) &&
     subOf(env, reading.login)?.sub === "ultra"
     ? { ...reading, fiveHour: null }
     : reading;

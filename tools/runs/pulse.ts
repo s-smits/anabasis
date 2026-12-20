@@ -157,7 +157,7 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
     ).length;
     return `compare ${openComparison}${starter}${expected > 0 ? ` ${String(done)}/${String(expected)}` : ""}`;
   }
-  const openSeats = unfinished(log.slice(begun));
+  const openSeats = unfinished(log, log.length - 1, begun);
   const auditing = openSeats.some(({ of }) => of === "referee");
   const seats = openSeats
     .filter(({ of }) => of === "draft" || of === "build" || of === "exam")
@@ -260,25 +260,36 @@ function status(
 }
 
 function troubles(log: readonly LogEvent[], from: number): string[] {
-  const fresh = log.slice(from);
+  const [loaded, errors, compacted, notes]: [LogEvent["data"][], string[], LogEvent[], string[]] = [
+    [],
+    [],
+    [],
+    [],
+  ];
+  let refused = 0;
+  for (let i = from; i < log.length; i += 1) {
+    const e = log[i];
+    if (e === undefined) continue;
+    const { kind, data } = e;
+    if (kind === "campaign.waited" && !isString(data.for) && isNumber(data.ms) && data.ms > LOAD_WAIT_MS)
+      loaded.push(data);
+    else if (kind.endsWith(".turn") && isString(data.error)) errors.push(data.error);
+    else if (kind.endsWith(".compacted")) compacted.push(e);
+    else if (kind === "task.gate" && !heldAtGate(data.outcome)) refused += 1;
+    if (Array.isArray(data.environmentNotes)) {
+      const seat = kind.split(".")[0] ?? "seat";
+      for (const note of data.environmentNotes) if (isString(note)) notes.push(`${seat}: ${short(note)}`);
+    }
+  }
   const lines: string[] = [];
-  const loaded = fresh.flatMap(({ kind, data }) =>
-    kind === "campaign.waited" && !isString(data.for) && isNumber(data.ms) && data.ms > LOAD_WAIT_MS
-      ? [data]
-      : [],
-  );
   const longest = loaded.toSorted((a, b) => Number(b.ms) - Number(a.ms))[0];
   if (longest !== undefined) {
     lines.push(
       `⚠ ${plural(loaded.length, "solve")} waited over ${minutes(LOAD_WAIT_MS)} for the load, the longest ${minutes(Number(longest.ms))} at load ${isNumber(longest.load) ? longest.load.toFixed(1) : "?"} on ${word(longest.cores)} cores`,
     );
   }
-  const errors = fresh.flatMap((e) =>
-    e.kind.endsWith(".turn") && isString(e.data.error) ? [e.data.error] : [],
-  );
-  if (errors.length > 0) {
+  if (errors.length > 0)
     lines.push(`⚠ ${plural(errors.length, "failed turn")}: ${[...new Set(errors)].map(short).join("; ")}`);
-  }
   const others = modelService(log, from).rows;
   if (others.length > 0) {
     const served = others.reduce((s, r) => s + r.turns, 0);
@@ -286,51 +297,40 @@ function troubles(log: readonly LogEvent[], from: number): string[] {
       `⚠ ${plural(served, "turn")} served by another model: ${[...new Set(others.map((r) => `${r.served} for ${r.asked}`))].join("; ")}`,
     );
   }
-  const compacted = fresh.filter(({ kind }) => kind.endsWith(".compacted"));
   if (compacted.length > 0) {
     const bySeat = Map.groupBy(compacted, ({ kind }) => kind.split(".")[0] ?? "seat");
-    const erred = compacted.some(({ data }) => isString(data.error));
     const parts = [...bySeat].map(([seat, list]) => `${seat} ×${String(list.length)}`);
-    lines.push(`${erred ? "⚠" : "◆"} compacted: ${parts.join(", ")}`);
+    lines.push(
+      `${compacted.some(({ data }) => isString(data.error)) ? "⚠" : "◆"} compacted: ${parts.join(", ")}`,
+    );
   }
-  const notes = fresh.flatMap(({ kind, data }) =>
-    Array.isArray(data.environmentNotes)
-      ? data.environmentNotes
-          .filter(isString)
-          .map((note) => `${kind.split(".")[0] ?? "seat"}: ${short(note)}`)
-      : [],
-  );
-  for (const note of [...new Set(notes)].slice(0, 3)) {
-    lines.push(`⚠ environment note (${note})`);
-  }
-  const refused = fresh.filter(({ kind, data }) => kind === "task.gate" && !heldAtGate(data.outcome)).length;
-  if (refused >= GATE_REFUSAL_BURST) {
-    lines.push(`⚠ ${plural(refused, "task")} refused at gate`);
-  }
+  for (const note of [...new Set(notes)].slice(0, 3)) lines.push(`⚠ environment note (${note})`);
+  if (refused >= GATE_REFUSAL_BURST) lines.push(`⚠ ${plural(refused, "task")} refused at gate`);
   return lines;
 }
 
-function harnessFootprintLines(runPath: string, fresh: readonly LogEvent[]): string[] {
-  const digests = [
-    ...new Set(
-      fresh.flatMap(({ kind, data }) =>
-        (kind === "build.finished" && data.changed === true) || kind === PROMOTED
-          ? isString(data.harness)
-            ? [data.harness]
-            : []
-          : [],
-      ),
-    ),
-  ];
+function harnessFootprintLines(runPath: string, log: readonly LogEvent[], from: number): string[] {
+  const digests = new Set<string>();
+  for (let i = from; i < log.length; i += 1) {
+    const e = log[i];
+    if (
+      e !== undefined &&
+      ((e.kind === "build.finished" && e.data.changed === true) || e.kind === PROMOTED) &&
+      isString(e.data.harness)
+    )
+      digests.add(e.data.harness);
+  }
   const statesDir = join(dirname(runPath), "states");
-  return digests.flatMap((digest) => {
+  return [...digests].flatMap((digest) => {
     if (!isSafePathSegment(digest)) return [];
     const tree = join(statesDir, digest, TOOL_TREE_DIR);
     if (!existsSync(tree)) return [];
     try {
-      const programs = installedPrograms(tree);
-      const hook = beforeSubmitHook(tree) !== null;
-      const docs = installedDocs(tree);
+      const [programs, hook, docs] = [
+        installedPrograms(tree),
+        beforeSubmitHook(tree) !== null,
+        installedDocs(tree),
+      ];
       return [
         `◆ harness ${digest.slice(0, 8)} footprint: ${plural(programs.length, "program")}${hook ? ", before_submit" : ""}${docs.length > 0 ? `, ${plural(docs.length, "doc")}` : ""}`,
       ];
@@ -387,6 +387,29 @@ function dueNotice(
   };
 }
 
+function eventLines(
+  log: readonly LogEvent[],
+  from: number,
+  climb: ReadonlyMap<number, string[]>,
+  tests: ReadonlyMap<string, ReturnType<typeof testsBySession> extends Map<string, infer V> ? V : never>,
+) {
+  const out: { readonly line: string | null; readonly below: readonly string[] }[] = [];
+  for (let i = from; i < log.length; i += 1) {
+    const entry = log[i];
+    if (entry === undefined) continue;
+    const { kind, data } = entry;
+    const climbed = climb.get(i) ?? [];
+    const line =
+      kind === PROMOTED
+        ? (climbed[0] ?? null)
+        : kind === REPORTED
+          ? reportLine(data, isString(data.session) ? tests.get(data.session) : undefined)
+          : (EVENT_FORMATTERS[kind]?.(data) ?? null);
+    out.push({ line, below: kind === PROMOTED ? climbed.slice(1) : climbed });
+  }
+  return out;
+}
+
 export function pulse(
   run: Run,
   log: readonly LogEvent[],
@@ -400,22 +423,11 @@ export function pulse(
   const from =
     before?.lines ??
     (effectiveEndedOf(log) !== null ? log.findLastIndex(({ kind }) => kind === ENDED) : log.length);
-  const climb = climbAt(run.name, log, from);
-  const tests = testsBySession(log);
-  const events = log.slice(from).map(({ kind, data }, nth) => {
-    const climbed = climb.get(from + nth) ?? [];
-    const line =
-      kind === PROMOTED
-        ? (climbed[0] ?? null)
-        : kind === REPORTED
-          ? reportLine(data, isString(data.session) ? tests.get(data.session) : undefined)
-          : (EVENT_FORMATTERS[kind]?.(data) ?? null);
-    return { line, below: kind === PROMOTED ? climbed.slice(1) : climbed };
-  });
+  const events = eventLines(log, from, climbAt(run.name, log, from), testsBySession(log));
   const pauseLabel = armedPauseLabel(log, stand.begun, open, now);
   const lines = [
     ...troubles(log, from),
-    ...harnessFootprintLines(run.path, log.slice(from)),
+    ...harnessFootprintLines(run.path, log, from),
     ...(before !== undefined && pauseLabel !== null && pauseLabel !== before.pause
       ? [`· ${pauseLabel}`]
       : []),

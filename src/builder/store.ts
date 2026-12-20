@@ -58,8 +58,7 @@ import { writeStarter } from "../harness/starter.ts";
 import { BEFORE_SUBMIT, text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS, installToolCli, selectedCodingTools, submitHookCommand } from "../tools/coding.ts";
 import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
-import { short } from "../campaign/move.ts";
-import { namesOf } from "../campaign/names.ts";
+import { namesOf, short } from "../campaign/move.ts";
 
 export interface HarnessSnapshot {
   readonly dir: string;

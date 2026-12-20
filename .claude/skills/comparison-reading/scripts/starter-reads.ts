@@ -11,7 +11,7 @@ import {
   TASK_COHORTS,
 } from "#src/campaign/climb.ts";
 import type { Split, StarterRead, TaskCohort } from "#src/campaign/climb.ts";
-import { calledBy, namesOf } from "#src/campaign/names.ts";
+import { calledBy, namesOf } from "#src/campaign/move.ts";
 import { isSignificant, signedRanks, type StepTest, type Tally, testOf } from "#src/kernel/compare.ts";
 import { type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";

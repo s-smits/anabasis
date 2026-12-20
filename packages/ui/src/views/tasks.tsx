@@ -1,9 +1,8 @@
-import { Section } from "../components/layout.tsx";
 import { Choose, Filters, Search } from "../components/picker.tsx";
-import { Badge, Button, Card, Disclosure, HashValue, NoSignal } from "../components/primitives.tsx";
+import { Badge, Button, Card, Disclosure, HashValue, NoSignal, Section } from "../components/primitives.tsx";
 import { RecordView } from "../components/record.tsx";
 import { choiceCounts, ExamSide } from "../components/table.tsx";
-import { detailsOf, useTask, useTasks } from "../live.ts";
+import { detailsOf, useLate, useTask, useTasks } from "../live.ts";
 import {
   type CampaignReading,
   type LeftOut,
@@ -18,11 +17,9 @@ import {
   type TaskRow,
 } from "../models.ts";
 import { type Navigation, type PaneProps, useKept } from "../route.ts";
-import { useLate } from "../waited.ts";
 import { AnswerIssues, DetailHead, enter, Pending, useDrill } from "./drill.tsx";
 import { matchesTerms, OUTCOMES, time } from "./format.ts";
-import { SolveTable } from "./solve-rows.tsx";
-import { SolveView } from "./solve.tsx";
+import { SolveTable, SolveView } from "./solve.tsx";
 
 const STATES = ["held", "released", "refused", "disputed"];
 const STATE_WORDS = new Map<string, string>([

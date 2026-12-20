@@ -1,7 +1,13 @@
 import { refusals, supplyOf } from "#src/campaign/admission.ts";
 import { climbReportData, starterIn } from "#src/campaign/climb.ts";
-import { decidedLine, type ScheduledAction, short } from "#src/campaign/move.ts";
-import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
+import {
+  type Called,
+  calledBy,
+  decidedLine,
+  namesOf,
+  type ScheduledAction,
+  short,
+} from "#src/campaign/move.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
 import { compareRequestOf, type Plan } from "#src/campaign/state.ts";

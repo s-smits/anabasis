@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { short } from "#src/campaign/move.ts";
-import { DIGEST, namesOf } from "#src/campaign/names.ts";
+import { DIGEST, namesOf, short } from "#src/campaign/move.ts";
 import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { pathsUnder, treeContent } from "#src/meta/digest.ts";

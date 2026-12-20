@@ -2,8 +2,7 @@ import { aloneOf, climbReportData, epochsOf, validityOf } from "#src/campaign/cl
 import type { ControlReading, Epoch, FalsePromotion, StarterRead } from "#src/campaign/climb.ts";
 import { UNSETTLED, validTotals } from "#src/campaign/comparison.ts";
 import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
-import { short } from "#src/campaign/move.ts";
-import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
+import { type Called, calledBy, namesOf, short } from "#src/campaign/move.ts";
 import { copyHarness } from "#src/builder/store.ts";
 import { harnessesOf } from "../runs/registry.ts";
 import { openingOf } from "#src/campaign/opening.ts";

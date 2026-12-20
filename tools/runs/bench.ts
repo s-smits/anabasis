@@ -1,4 +1,4 @@
-import { namesOf } from "#src/campaign/names.ts";
+import { namesOf } from "#src/campaign/move.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { UNAME_PLACES } from "#src/harness/place.ts";

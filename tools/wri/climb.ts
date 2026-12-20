@@ -36,7 +36,7 @@ import {
 } from "#src/kernel/meter.ts";
 import { releasedVersions } from "#src/kernel/task.ts";
 import { activePromotionAt, AT_A_LIMIT, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
-import { type Call, callsOf, type Traced, tracesIn, unpricedCompactions } from "#src/kernel/trace.ts";
+import { type Call, callsOf, type Traced, unpricedCompactions } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { countBy, median } from "#src/meta/tally.ts";
@@ -178,9 +178,7 @@ export function safeguardTriggers(log: Index): Trigger[] {
     const method: StepTest =
       rests.length > 0 && rests.every(({ test }) => test === "sign") ? "sign" : "wilcoxon";
     const [level, joined] = [count(rests[0]?.last.level), joinedTest(rests.map(({ last }) => last))];
-    if (rests.length === 0 || !isSignificant(joined, level, method)) {
-      return [];
-    }
+    if (rests.length === 0 || !isSignificant(joined, level, method)) return [];
     const settled = rests.map(({ last, pairs }) => ({ tested: new Set(testedOf(last).of), pairs: pairs() }));
     const valid = measuredOf(settled, (p) => wholePoints(pointsOf(p).validity));
     return isSignificant(valid, level, method)
@@ -197,18 +195,15 @@ export function climbText(campaigns: readonly Campaign[]): string {
     const log = indexOf(events);
     const first = new Map<string, { campaign: string; by: string; at: string; side: string | null }>();
     for (const call of log.traces) {
-      if (call.part !== "call") {
-        continue;
-      }
+      if (call.part !== "call") continue;
       for (const path of sharedPaths(call)) {
-        if (!first.has(path)) {
+        if (!first.has(path))
           first.set(path, {
             campaign: name,
             by: call.id,
             at: call.at,
             side: call.seat === "solve" ? sharedPathSide(log, call.id) : null,
           });
-        }
       }
     }
     return first;
@@ -218,18 +213,14 @@ export function climbText(campaigns: readonly Campaign[]): string {
   const clock = (at: string) => `${at.slice(11, 16)}Z`;
   for (const here of named) {
     for (const [path, use] of here) {
-      if (use.side === null) {
-        continue;
-      }
+      if (use.side === null) continue;
       const [earliest] = named
         .flatMap((t) => {
           const o = t.get(path);
           return o !== undefined && o.campaign !== use.campaign && o.at < use.at ? [o] : [];
         })
         .toSorted((a, b) => a.at.localeCompare(b.at));
-      if (earliest === undefined) {
-        continue;
-      }
+      if (earliest === undefined) continue;
       if (earliest.side !== null) {
         scratchPaths.add(path);
         scratchSolves.add(use.by);
@@ -396,30 +387,19 @@ export function executionRows(index: Index): string[] {
   ];
   const bump = (m: Map<string, number>, id: string) => m.set(id, (m.get(id) ?? 0) + 1);
   for (const e of index.traces) {
-    if (e.seat !== "solve") {
-      continue;
-    }
+    if (e.seat !== "solve") continue;
     const list = bySolve.get(e.id);
-    if (list === undefined) {
-      bySolve.set(e.id, [e]);
-    } else {
-      list.push(e);
-    }
+    if (list === undefined) bySolve.set(e.id, [e]);
+    else list.push(e);
     if (e.part === "compacted") {
       bump(compacted, e.id);
       continue;
     }
-    if (e.part !== "call") {
-      continue;
-    }
-    if (NONZERO.test(e.text)) {
-      bump(nonzero, e.id);
-    }
+    if (e.part !== "call") continue;
+    if (NONZERO.test(e.text)) bump(nonzero, e.id);
     const s = index.solveById.get(e.id);
     const lim = s === undefined ? undefined : index.conditions.get(s.condition)?.limits.shellDefaultSeconds;
-    if (e.ms !== null && isNumber(lim) && e.ms >= lim * 1000 * LONG_CALL) {
-      bump(long, e.id);
-    }
+    if (e.ms !== null && isNumber(lim) && e.ms >= lim * 1000 * LONG_CALL) bump(long, e.id);
   }
   const waitShare = (ss: readonly Solve[]) => {
     const shares = ss.flatMap((s) => {
@@ -495,15 +475,11 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
     waitsOf(events),
   ];
   const starterSessions = new Set(epochs.flatMap((e) => (e.starter_read === null ? [] : [e.starter_read])));
-  for (const e of events) {
-    if (
-      e.kind === "comparison.started" &&
-      isString(e.data.session) &&
-      e.data.fresh === e.data.starter &&
-      e.data.old !== e.data.starter
-    ) {
-      starterSessions.add(e.data.session);
-    }
+  for (const {
+    event: { data },
+  } of eventsOf(events, "comparison.started")) {
+    if (isString(data.session) && data.fresh === data.starter && data.old !== data.starter)
+      starterSessions.add(data.session);
   }
   const cumStarter = [
     ...waits,
@@ -570,7 +546,7 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
   return [
     ...rows,
     ...economy,
-    `economy summary: total $${total.toFixed(2)} · ${String(promoted)} promoted (${promoted === 0 ? "none" : `$${(total / promoted).toFixed(2)}`}/prom), ${String(confirmed)} confirmed (${confirmed === 0 ? "none" : `$${(total / confirmed).toFixed(2)}`}/confirmed) · ${String(unpricedCompactions(events, tracesIn(events)))} unpriced compactions · ${costLine(events)}`,
+    `economy summary: total $${total.toFixed(2)} · ${String(promoted)} promoted (${promoted === 0 ? "none" : `$${(total / promoted).toFixed(2)}`}/prom), ${String(confirmed)} confirmed (${confirmed === 0 ? "none" : `$${(total / confirmed).toFixed(2)}`}/confirmed) · ${String(unpricedCompactions(events, indexOf(events).traces))} unpriced compactions · ${costLine(events)}`,
   ];
 }
 

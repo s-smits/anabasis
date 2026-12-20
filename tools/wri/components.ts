@@ -408,12 +408,9 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     billedSum("draft.finished"),
   ];
   const campaignEnded = eventsOf(events, "campaign.ended").map(({ index }) => index);
-  const pauseResets = events.flatMap((event, index) =>
-    event.kind === "campaign.opened" ||
-    event.kind === "campaign.ended" ||
-    (event.kind === "build.finished" && text(event.data.ended) === "stopped")
-      ? [index]
-      : [],
+  const pauseResets = eventsOf(events, ["campaign.opened", "campaign.ended", "build.finished"]).flatMap(
+    ({ index, event: { kind, data } }) =>
+      kind !== "build.finished" || text(data.ended) === "stopped" ? [index] : [],
   );
   const stopBounds = eventsOf(events, ["build.started", "campaign.move"]).map(({ index }) => index);
   const stoppedClean = (i: number, d: LogEvent["data"]) => {

@@ -8,14 +8,12 @@ import {
 } from "../../../../src/meta/bundle-layout.ts";
 import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
 import { hasText, plural } from "../../../../src/meta/text.ts";
-import { Callout } from "../components/layout.tsx";
-import { Badge, Button } from "../components/primitives.tsx";
+import { Badge, Button, Callout } from "../components/primitives.tsx";
 import { RecordView } from "../components/record.tsx";
 import { ExamSide } from "../components/table.tsx";
-import { type Of, useEvent, useHarness, useHarnessDiff, useHarnessFile } from "../live.ts";
+import { type Of, useEvent, useHarness, useHarnessDiff, useHarnessFile, useHeld, useLate } from "../live.ts";
 import type { CampaignReading, FileContent, HarnessDiff, HarnessFile, Tier } from "../models.ts";
 import type { Navigation } from "../route.ts";
-import { useHeld, useLate } from "../waited.ts";
 import { AnswerIssues, harnessLabel } from "./drill.tsx";
 import { bytes, time } from "./format.ts";
 

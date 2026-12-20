@@ -35,6 +35,10 @@ export const isRecord = (value: unknown): value is JsonObject => isObject(value)
 export const asRecord = (value: unknown): JsonObject | null => (isRecord(value) ? value : null);
 export const asString = (value: unknown): string | null => (isString(value) ? value : null);
 export const asNumber = (value: unknown): number | null => (isNumber(value) ? value : null);
+export const textOf = (value: unknown, fallback = ""): string => (isString(value) ? value : fallback);
+export const numberOf = (value: unknown, fallback = 0): number => (isNumber(value) ? value : fallback);
+export const asArray = (value: JsonValue | undefined): readonly JsonValue[] =>
+  Array.isArray(value) ? value : [];
 export const asStrings = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isString) : []);
 export const asNumbers = (value: unknown): number[] => (Array.isArray(value) ? value.filter(isNumber) : []);
 

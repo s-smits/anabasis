@@ -179,6 +179,18 @@ function hasHelpFlag(words: readonly Word[]): boolean {
   return false;
 }
 
+const targetSeg = (
+  target: string,
+  help: boolean,
+  interpreted: readonly string[],
+  unshipped: boolean,
+): SegmentResult =>
+  seg([target], {
+    helpOnly: help ? [target] : [],
+    interpreted: help ? [] : interpreted,
+    unshipped: unshipped ? [target] : [],
+  });
+
 function interpreterSegment(program: string, rest: readonly Word[]): SegmentResult {
   let at = 0;
   while (at < rest.length) {
@@ -189,30 +201,20 @@ function interpreterSegment(program: string, rest: readonly Word[]): SegmentResu
       break;
     }
     if (text === "-m" && rest[at + 1] !== undefined) {
-      const target = named(rest[at + 1], program);
-      const help = hasHelpFlag(rest.slice(at + 2));
-      return seg([target], {
-        helpOnly: help ? [target] : [],
-        interpreted: help ? [] : [program],
-        unshipped: [target],
-      });
+      return targetSeg(named(rest[at + 1], program), hasHelpFlag(rest.slice(at + 2)), [program], true);
     }
     if (text === "-c" || text === "-e") return seg([program], { interpreted: [program] });
     if (!text.startsWith("-") && text !== "run") break;
     at += 1;
   }
   const targetWord = rest[at];
-  if (targetWord === undefined) {
-    const help = hasHelpFlag(rest);
-    return seg([program], { helpOnly: help ? [program] : [], interpreted: help ? [] : [program] });
-  }
-  const target = named(targetWord, program);
-  const help = hasHelpFlag(rest.slice(at + 1));
-  return seg([target], {
-    helpOnly: help ? [target] : [],
-    interpreted: help ? [] : [targetWord.text],
-    unshipped: isShippedPath(targetWord.text) ? [] : [target],
-  });
+  if (targetWord === undefined) return targetSeg(program, hasHelpFlag(rest), [program], false);
+  return targetSeg(
+    named(targetWord, program),
+    hasHelpFlag(rest.slice(at + 1)),
+    [targetWord.text],
+    !isShippedPath(targetWord.text),
+  );
 }
 
 function segmentPrograms(all: readonly Word[]): SegmentResult | null {
@@ -230,8 +232,9 @@ function segmentPrograms(all: readonly Word[]): SegmentResult | null {
   const rest = words.slice(at + 1);
   if (first.text === "ana-tool") {
     const target = rest[0]?.text;
-    if (target === undefined || !NAME.test(target)) return EMPTY_SEGMENT;
-    return seg([target], { helpOnly: hasHelpFlag(rest) ? [target] : [] });
+    return target === undefined || !NAME.test(target)
+      ? EMPTY_SEGMENT
+      : targetSeg(target, hasHelpFlag(rest), [], false);
   }
   if (SHELLS.has(program)) {
     const inline = rest.findIndex(({ text, quoted }) => !quoted && INLINE_FLAG.test(text));
@@ -241,22 +244,16 @@ function segmentPrograms(all: readonly Word[]): SegmentResult | null {
       return { ...nested, compound: nested.compound || nested.unattributed > 0 };
     }
     const targetWord = rest.find(({ text }) => text !== "" && !text.startsWith("-"));
-    const target = named(targetWord, program);
-    const help = hasHelpFlag(rest);
-    return seg([target], {
-      helpOnly: help ? [target] : [],
-      interpreted: help ? [] : [targetWord?.text ?? program],
-      unshipped: targetWord !== undefined && !isShippedPath(targetWord.text) ? [target] : [],
-    });
+    return targetSeg(
+      named(targetWord, program),
+      hasHelpFlag(rest),
+      [targetWord?.text ?? program],
+      targetWord !== undefined && !isShippedPath(targetWord.text),
+    );
   }
   if (INTERPRETER.test(program)) return interpreterSegment(program, rest);
-  const help = hasHelpFlag(rest);
   const local = isWorkspaceRelative(first.text);
-  return seg([program], {
-    helpOnly: help ? [program] : [],
-    interpreted: !help && local ? [first.text] : [],
-    unshipped: local ? [program] : [],
-  });
+  return targetSeg(program, hasHelpFlag(rest), local ? [first.text] : [], local);
 }
 
 function programsIn(command: string): CallPrograms {

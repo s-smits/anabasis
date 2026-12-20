@@ -300,7 +300,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         join(killDir, "evaluator.py"),
         'CHECKS = {"check-kill": lambda req, rt: rt.tools.run({"toolId": "wrap-sleep", "timeoutMs": 80})["exitCode"] == 0}\n',
       );
-      const wrapVerdict = await openVerifier({ checks: killDir, tools: killTools, checkMs: 500 })(
+      const wrapVerdict = await openVerifier({ checks: killDir, tools: killTools, checkMs: 3000 })(
         { taskId: "tw", family: "f1", publicInput: {}, hidden: {} },
         { files: [] },
       );

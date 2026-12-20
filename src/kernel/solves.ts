@@ -14,7 +14,7 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { DELIVERABLES, type FileManifest, manifestOf } from "./answer-files.ts";
 import { type Condition, conditionsOf, type Limits, limitsIn } from "./condition.ts";
-import { eventsOf, type LogEvent } from "./log.ts";
+import { eventsOf, type LogEvent, logIndexOf, readEventAt } from "./log.ts";
 import { type Task, validScores, type VerifyResult } from "./verify.ts";
 
 export const OPENING = "the opening exam";
@@ -74,21 +74,26 @@ export function familySizes(events: readonly LogEvent[], tasks: readonly string[
 export function acceptedAnswers(
   events: readonly LogEvent[],
   version: string | undefined,
+  log?: string,
 ): { readonly answer: JsonValue; readonly files: FileManifest[] }[] {
   if (version === undefined) return [];
   const taskId = proposalsOf(events).findLast((proposal) => proposal.version === version)?.taskId ?? null;
   const wrong = wrongPassesIn(events);
-  return eventsOf(events, ["task.feasible", "verdict"]).flatMap(({ event: { kind, data } }) =>
-    data.answer !== undefined &&
-    ((kind === "task.feasible" && data.version === version) ||
+  return eventsOf(events, ["task.feasible", "verdict"]).flatMap(({ index, event }) => {
+    const { kind, data } = event;
+    const matched =
+      (kind === "task.feasible" && data.version === version) ||
       (kind === "verdict" &&
         taskId !== null &&
         data.task === taskId &&
         data.kind === "pass" &&
-        !(isString(data.solve) && wrong.has(data.solve))))
-      ? [{ answer: data.answer, files: manifestOf(data.files) }]
-      : [],
-  );
+        !(isString(data.solve) && wrong.has(data.solve)));
+    if (!matched) return [];
+    const answer =
+      data.answer ??
+      (log === undefined ? undefined : readEventAt(log, logIndexOf(event, index))?.data.answer);
+    return answer === undefined ? [] : [{ answer, files: manifestOf(data.files) }];
+  });
 }
 
 export const wrongPasses = (passes: Readonly<Record<string, JsonValue>>): Set<string> =>
@@ -148,6 +153,7 @@ type Checked = Pick<Solve, "id" | "ending">;
 export interface Judged {
   readonly solve: string;
   readonly task: string | null;
+  readonly index: number;
   readonly answer: JsonValue | undefined;
   readonly files?: readonly FileManifest[];
   readonly kind: string;
@@ -323,13 +329,13 @@ export function isExcludedRejection(
 
 export function verdictsOf(events: readonly LogEvent[]): Map<string, Judged> {
   const found = new Map<string, Judged>();
-  for (const {
-    event: { data },
-  } of eventsOf(events, "verdict")) {
+  for (const { index, event } of eventsOf(events, "verdict")) {
+    const { data } = event;
     if (!isString(data.solve)) continue;
     found.set(data.solve, {
       solve: data.solve,
       task: asString(data.task),
+      index: logIndexOf(event, index),
       answer: data.answer,
       ...keyIfDefined("files", data.files === undefined ? undefined : manifestOf(data.files)),
       kind: textOf(data.kind),

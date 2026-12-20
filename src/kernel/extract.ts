@@ -14,7 +14,7 @@ interface Formulas {
   readonly formulaError: number;
 }
 
-export interface Extracted {
+interface Extracted {
   readonly path: string;
   readonly kind:
     | "text"

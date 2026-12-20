@@ -22,6 +22,11 @@ export const AARCH64 = 183;
 const MACHO_X86_64 = 0x01_00_00_07;
 const MACHO_ARM64 = 0x01_00_00_0c;
 const MAX_FAT_ARCHS = 32;
+const MACHO_MAGICS = new Set([0xfe_ed_fa_ce, 0xfe_ed_fa_cf, 0xce_fa_ed_fe, 0xcf_fa_ed_fe]);
+const FAT_MAGICS = new Set([0xca_fe_ba_be, 0xca_fe_ba_bf]);
+const MACHO_64_MAGICS = new Set([0xcf_fa_ed_fe, 0xfe_ed_fa_cf]);
+const ELF_MAGIC = 0x7f_45_4c_46;
+const SHELL_SHEBANG_RE = /^#!\s*(?:\/usr\/bin\/env\s+(?:-\S+\s+)*)?(?:\/[^\s]*\/)?(?:ba|da|a)?sh\b/u;
 
 export type Place = Readonly<{
   name: string;
@@ -132,98 +137,93 @@ function readBinaryHead(full: string): Buffer {
 }
 
 function fatMachoCount(head: Buffer, magic: number): number | null {
-  if (magic !== 0xca_fe_ba_be && magic !== 0xca_fe_ba_bf) return null;
-  if (head.length < 8) return null;
+  if (!FAT_MAGICS.has(magic) || head.length < 8) return null;
   const count = head.readUInt32BE(4);
   const stride = magic === 0xca_fe_ba_bf ? 32 : 20;
-  if (count === 0 || count > MAX_FAT_ARCHS) return null;
-  return head.length >= 8 + count * stride ? count : null;
+  return count > 0 && count <= MAX_FAT_ARCHS && head.length >= 8 + count * stride ? count : null;
 }
 
 function machoFault(head: Buffer, magic: number, place: Place): string | null {
-  if (magic === 0xca_fe_ba_be || magic === 0xca_fe_ba_bf) {
-    const count = fatMachoCount(head, magic);
-    if (count === null) return null;
-    if (!place.mac) return "a Mach-O binary";
+  const fatCount = fatMachoCount(head, magic);
+  if (FAT_MAGICS.has(magic) && fatCount === null) return null;
+  if (!place.mac) return "a Mach-O binary";
+  const wantCpu = place.machine === AARCH64 ? MACHO_ARM64 : MACHO_X86_64;
+  if (fatCount !== null) {
     const stride = magic === 0xca_fe_ba_bf ? 32 : 20;
-    const wantCpu = place.machine === AARCH64 ? MACHO_ARM64 : MACHO_X86_64;
-    for (let i = 0; i < count; i += 1) {
+    for (let i = 0; i < fatCount; i += 1) {
       if (head.readUInt32BE(8 + i * stride) === wantCpu) return null;
     }
     return "a Mach-O binary for another architecture";
   }
-  if (!place.mac) return "a Mach-O binary";
-  const wantCpu = place.machine === AARCH64 ? MACHO_ARM64 : MACHO_X86_64;
-  if (magic === 0xcf_fa_ed_fe || magic === 0xfe_ed_fa_cf) {
-    if (head.length < 8) return "a Mach-O binary for another architecture";
+  if (MACHO_64_MAGICS.has(magic) && head.length >= 8) {
     const cpu = magic === 0xcf_fa_ed_fe ? head.readUInt32LE(4) : head.readUInt32BE(4);
-    return cpu === wantCpu ? null : "a Mach-O binary for another architecture";
+    if (cpu === wantCpu) return null;
   }
   return "a Mach-O binary for another architecture";
 }
 
-const SHELL_SHEBANG_RE = /^#!\s*(?:\/usr\/bin\/env\s+(?:-\S+\s+)*)?(?:\/[^\s]*\/)?(?:ba|da|a)?sh\b/u;
+function checkSetupScript(
+  full: string,
+  mode: number,
+  onShell: (file: string) => string | null,
+  onOther: (head: Buffer) => string | null,
+): string | null {
+  if ((mode & 0o111) === 0) return `${TOOL_TREE_SETUP} must be executable (chmod +x)`;
+  const head = readBinaryHead(full);
+  const bin = compiledBinaryFault(head);
+  if (bin !== null) return bin;
+  const text = head.toString("latin1");
+  return !text.startsWith("#!") || SHELL_SHEBANG_RE.test(text) ? onShell(full) : onOther(head);
+}
 
 export function setupFileFault(tree: string): string | null {
   const candidate = join(tree, TOOL_TREE_SETUP);
   const stat = lstatSync(candidate, { throwIfNoEntry: false });
   if (stat === undefined) return null;
   if (stat.isSymbolicLink() || !stat.isFile()) return `${TOOL_TREE_SETUP} must be a regular executable file`;
-  if ((stat.mode & 0o111) === 0) return `${TOOL_TREE_SETUP} must be executable (chmod +x)`;
-  const head = readBinaryHead(candidate);
-  const bin = compiledBinaryFault(head);
-  if (bin !== null) return bin;
-  const text = head.toString("latin1");
-  if (!text.startsWith("#!") || SHELL_SHEBANG_RE.test(text)) {
-    const syntax = bashSyntaxFault(candidate);
-    if (syntax !== null) return `${TOOL_TREE_SETUP}: ${syntax}`;
-  }
-  return null;
+  return checkSetupScript(
+    candidate,
+    stat.mode,
+    (file) => {
+      const syntax = bashSyntaxFault(file);
+      return syntax === null ? null : `${TOOL_TREE_SETUP}: ${syntax}`;
+    },
+    () => null,
+  );
 }
 
 export function setupSourceBinaries(tree: string): { path: string; why: string }[] {
   if (!existsSync(tree)) return [];
-  const found: { path: string; why: string }[] = [];
-  for (const path of pathsUnder(tree)) {
+  return pathsUnder(tree).flatMap((path) => {
     const full = join(tree, path);
-    if (!lstatSync(full).isFile()) continue;
+    if (!lstatSync(full).isFile()) return [];
     const why = compiledBinaryFault(readBinaryHead(full));
-    if (why !== null) found.push({ path, why });
-  }
-  return found;
+    return why === null ? [] : [{ path, why }];
+  });
 }
 
 function compiledBinaryFault(head: Buffer): string | null {
   if (head.length < 4) return null;
   const magic = head.readUInt32BE(0);
-  if (
-    [0xfe_ed_fa_ce, 0xfe_ed_fa_cf, 0xce_fa_ed_fe, 0xcf_fa_ed_fe].includes(magic) ||
-    fatMachoCount(head, magic) !== null
-  ) {
+  if (MACHO_MAGICS.has(magic) || fatMachoCount(head, magic) !== null) {
     return "a Mach-O binary inside a setup-managed source tree";
   }
-  if (magic === 0x7f_45_4c_46) return "an ELF binary inside a setup-managed source tree";
-  return null;
+  return magic === ELF_MAGIC ? "an ELF binary inside a setup-managed source tree" : null;
 }
 
 function foreignSetup(full: string, mode: number, place: Place): string | null {
-  if ((mode & 0o111) === 0) return `${TOOL_TREE_SETUP} must be executable (chmod +x)`;
-  const head = readBinaryHead(full);
-  const bin = compiledBinaryFault(head);
-  if (bin !== null) return bin;
-  const text = head.toString("latin1");
-  if (!text.startsWith("#!") || SHELL_SHEBANG_RE.test(text)) return foreignEnv(full, place);
-  return foreignHead(head, place);
+  return checkSetupScript(
+    full,
+    mode,
+    (file) => foreignEnv(file, place),
+    (head) => foreignHead(head, place),
+  );
 }
 
 export function foreignHead(head: Buffer, place: Place = CONTAINER): string | null {
   const magic = head.length >= 4 ? head.readUInt32BE(0) : 0;
-  if (
-    [0xfe_ed_fa_ce, 0xfe_ed_fa_cf, 0xce_fa_ed_fe, 0xcf_fa_ed_fe, 0xca_fe_ba_be, 0xca_fe_ba_bf].includes(magic)
-  ) {
-    return machoFault(head, magic, place);
-  }
-  if (magic === 0x7f_45_4c_46 && head.length >= 20) {
+  if (MACHO_MAGICS.has(magic) || FAT_MAGICS.has(magic)) return machoFault(head, magic, place);
+  if (magic === ELF_MAGIC && head.length >= 20) {
     const machine = head.readUInt16LE(18);
     return place.mac || machine !== place.machine ? `an ELF binary for machine ${String(machine)}` : null;
   }

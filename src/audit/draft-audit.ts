@@ -1,5 +1,5 @@
 import { type Static, Type } from "typebox";
-import { draftContentDigest } from "../campaign/opening.ts";
+import { draftContentDigest } from "../examiner/draft.ts";
 import { checkerDigest, type Control, liveChecker } from "../kernel/acceptance.ts";
 import type { AnswerFile } from "../kernel/answer-files.ts";
 import { gapBasis, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
@@ -200,25 +200,25 @@ function findingRefusal(
 ): string | null {
   if (f.reason.trim() === "") return "finding reason must be non-empty";
   if (f.kind === "coverage-defect") {
-    const judgeIds = new Set(
-      (contract.objective?.items ?? []).flatMap((i) => (i.kind === "judge" ? [i.id] : [])),
-    );
     if (f.probe !== undefined || f.rule !== undefined || f.check !== undefined)
       return "coverage-defect omits probe, rule, and check";
     if (!families.has(f.task)) return `unknown example task ${f.task}`;
-    return f.item !== undefined && !judgeIds.has(f.item)
-      ? "coverage-defect item must name a judged rubric item"
-      : null;
+    const judged = (contract.objective?.items ?? []).some((i) => i.kind === "judge" && i.id === f.item);
+    return f.item !== undefined && !judged ? "coverage-defect item must name a judged rubric item" : null;
   }
   if (f.probe === undefined) return `${f.kind} requires a verify_dir probe`;
   const p = String(f.probe);
   if (row === undefined || (!conclusive(row) && !(f.kind === "check-defect" && throwsIn(row) !== null)))
     return `probe ${p} is not a conclusive probe run in this review`;
   if (row.task !== f.task) return `probe ${p} ran on ${row.task}, not ${f.task}`;
-  if (f.kind !== "objective-defect" && f.item !== undefined)
-    return "only an objective-defect names a score item";
-  if (f.kind !== "vacuous-pass" && f.rule !== undefined) return "only a vacuous-pass names a rule id";
-  if (f.kind !== "check-defect" && f.check !== undefined) return "only a check-defect names a check id";
+  const stray = (
+    [
+      ["objective-defect", f.item, "only an objective-defect names a score item"],
+      ["vacuous-pass", f.rule, "only a vacuous-pass names a rule id"],
+      ["check-defect", f.check, "only a check-defect names a check id"],
+    ] as const
+  ).find(([kind, value]) => f.kind !== kind && value !== undefined);
+  if (stray !== undefined) return stray[2];
   if (f.kind === "vacuous-pass") {
     const ruleIds = new Set(contract.rules.map(({ id }) => id));
     if (f.rule === undefined || !ruleIds.has(f.rule))
@@ -236,10 +236,11 @@ function findingRefusal(
   const failed = `objective-defect requires probe ${p}'s changed answer to pass and keep its ${f.item ?? "objective"} score at the original's level`;
   if (row.changed.kind !== "pass") return failed;
   const hasScores = scoresOf(row.changed) !== null;
-  if (hasScores && f.item === undefined)
-    return `objective-defect on probe ${p} requires naming the score item that kept its score`;
-  if (!hasScores && f.item !== undefined)
-    return `objective-defect on probe ${p} has a single scalar objective with no named score items: omit item`;
+  if (hasScores !== (f.item !== undefined)) {
+    return hasScores
+      ? `objective-defect on probe ${p} requires naming the score item that kept its score`
+      : `objective-defect on probe ${p} has a single scalar objective with no named score items: omit item`;
+  }
   return reproducesObjectiveDefect(f, row, codeObjective(contract.objective)) ? null : failed;
 }
 

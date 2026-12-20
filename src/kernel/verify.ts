@@ -688,7 +688,12 @@ async function runCell(
       rubricItems: rubricItems ?? null,
       running: runningDir,
     };
-    const policy = commandIsolationPolicy(base, { ...dirs, toolTree: sandbox.tree.tools });
+    const policy = commandIsolationPolicy(base, {
+      ...dirs,
+      toolTree: sandbox.tree.tools,
+      toolBuild: null,
+      toolBuildWrite: null,
+    });
     const runner = isPython
       ? [Bun.which("python3", { PATH: policy.environment.PATH }) ?? "python3", "-B", CHECK_CHILD_PY]
       : [capturedExecPath, CHECK_CHILD];

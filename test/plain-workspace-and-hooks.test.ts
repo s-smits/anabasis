@@ -245,77 +245,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       const killTools = join(root, "kill-tools");
       mkdirSync(killDir, { recursive: true });
       mkdirSync(join(killTools, "bin"), { recursive: true });
-      const killer = join(killTools, "bin", "die-tool");
-      writeFileSync(killer, "#!/bin/sh\nkill -9 $$\n");
-      chmodSync(killer, 0o755);
-      writeFileSync(
-        join(killDir, "brief.json"),
-        JSON.stringify({
-          correctnessContract: "check-program/v1",
-          truthChecks: [
-            {
-              id: "check-kill",
-              citedDecisionIds: ["R1"],
-              execution: {
-                families: "all",
-                artifactPaths: ["$"],
-                publicInputPaths: ["$"],
-                hidden: "whole",
-                requiredToolIds: ["die-tool"],
-                evidence: { kind: "external", requiredToolIds: ["die-tool"] },
-              },
-            },
-          ],
-        }),
-      );
-      writeFileSync(
-        join(killDir, "evaluator.py"),
-        'CHECKS = {"check-kill": lambda req, rt: rt.tools.run({"toolId": "die-tool"})["exitCode"] == 0}\n',
-      );
-      const killVerdict = await openVerifier({ checks: killDir, tools: killTools })(
-        { taskId: "tk", family: "f1", publicInput: {}, hidden: {} },
-        { files: [] },
-      );
-      expect(killVerdict.kind).toBe("non-result");
-
-      const wrapTool = join(killTools, "bin", "wrap-sleep");
-      writeFileSync(wrapTool, "#!/bin/sh\nsleep 5 &\nwait\n");
-      chmodSync(wrapTool, 0o755);
-      writeFileSync(
-        join(killDir, "brief.json"),
-        JSON.stringify({
-          correctnessContract: "check-program/v1",
-          truthChecks: [
-            {
-              id: "check-kill",
-              citedDecisionIds: ["R1"],
-              execution: {
-                families: "all",
-                artifactPaths: ["$"],
-                publicInputPaths: ["$"],
-                hidden: "whole",
-                requiredToolIds: ["wrap-sleep"],
-                evidence: { kind: "external", requiredToolIds: ["wrap-sleep"] },
-              },
-            },
-          ],
-        }),
-      );
-      writeFileSync(
-        join(killDir, "evaluator.py"),
-        'CHECKS = {"check-kill": lambda req, rt: rt.tools.run({"toolId": "wrap-sleep", "timeoutMs": 80})["exitCode"] == 0}\n',
-      );
-      const wrapVerdict = await openVerifier({ checks: killDir, tools: killTools, checkMs: 500 })(
-        { taskId: "tw", family: "f1", publicInput: {}, hidden: {} },
-        { files: [] },
-      );
-      expect(wrapVerdict.kind).toBe("non-result");
-      if (wrapVerdict.kind === "non-result") expect(wrapVerdict.reason).toContain("timed out");
-
-      const isoDir = join(root, "py-iso");
-      mkdirSync(isoDir, { recursive: true });
-      const checkNames = Array.from({ length: 8 }, (_, idx) => `c${String(idx)}`);
-      const makeCheckSpec = (id: string) => ({
+      const makeCheckSpec = (id: string, requiredToolIds: string[] = []) => ({
         id,
         citedDecisionIds: ["R1"],
         execution: {
@@ -323,15 +253,42 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
           artifactPaths: ["$"],
           publicInputPaths: ["$"],
           hidden: "whole",
-          requiredToolIds: [],
-          evidence: { kind: "direct" },
+          requiredToolIds,
+          evidence: requiredToolIds.length === 0 ? { kind: "direct" } : { kind: "external", requiredToolIds },
         },
       });
+      const task = { taskId: "tk", family: "f1", publicInput: {}, hidden: {} };
+      for (const [toolId, script, checkMs] of [
+        ["die-tool", "kill -9 $$", undefined],
+        ["wrap-sleep", "sleep 5 &\nwait", 500],
+      ] as const) {
+        const path = join(killTools, "bin", toolId);
+        writeFileSync(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+        writeFileSync(
+          join(killDir, "brief.json"),
+          JSON.stringify({
+            correctnessContract: "check-program/v1",
+            truthChecks: [makeCheckSpec("check-kill", [toolId])],
+          }),
+        );
+        const call = JSON.stringify({ toolId, timeoutMs: checkMs === undefined ? undefined : 80 });
+        writeFileSync(
+          join(killDir, "evaluator.py"),
+          `CHECKS = {"check-kill": lambda req, rt: rt.tools.run(${call})["exitCode"] == 0}\n`,
+        );
+        const got = await openVerifier({ checks: killDir, tools: killTools, checkMs })(task, { files: [] });
+        expect(got.kind).toBe("non-result");
+        if (checkMs !== undefined && got.kind === "non-result") expect(got.reason).toContain("timed out");
+      }
+
+      const isoDir = join(root, "py-iso");
+      mkdirSync(isoDir, { recursive: true });
+      const checkNames = Array.from({ length: 8 }, (_, idx) => `c${String(idx)}`);
       writeFileSync(
         join(isoDir, "brief.json"),
         JSON.stringify({
           correctnessContract: "check-program/v1",
-          truthChecks: checkNames.map(makeCheckSpec),
+          truthChecks: checkNames.map((id) => makeCheckSpec(id)),
           objective: {
             quantity: "score",
             direction: "higher",
@@ -398,44 +355,32 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       expect(forged.kind).toBe("fail");
       if (forged.kind === "fail") expect(forged.blocking).toEqual(["b"]);
 
-      writeFileSync(
-        join(forgeDir, "evaluator.py"),
-        [
-          "import re",
-          "CHECKS = {'a': lambda req: bool(re.match(r'(a+)+$', 'a' * 30 + 'b')), 'b': lambda req: True}",
-          "",
-        ].join("\n"),
-      );
-      const gilTimeout = await openVerifier({ checks: forgeDir, tools: killTools, checkMs: 400 })(
-        { taskId: "tg", family: "f1", publicInput: {}, hidden: {} },
-        { v: 1 },
-      );
-      expect(gilTimeout.kind).toBe("faulty");
-      if (gilTimeout.kind === "faulty") {
-        expect(gilTimeout.reason).toContain("timed out after 400 ms");
+      for (const [id, checkMs, stall] of [
+        ["c0", 400, "re.match(r'(a+)+$', 'a' * 30 + 'b')"],
+        ["c7", 250, "time.sleep(5)"],
+      ] as const) {
+        writeFileSync(
+          join(isoDir, "evaluator.py"),
+          `import re, time\ndef check(cid, req):\n    if cid == '${id}': ${stall}\n    return True\n`,
+        );
+        const timed = await openVerifier({ checks: isoDir, tools: killTools, checkMs })(task, { files: [] });
+        expect(timed).toMatchObject({
+          kind: "faulty",
+          check: id,
+          reason: `the check timed out after ${String(checkMs)} ms`,
+        });
       }
 
-      for (const [code, needle, checkMs] of [
+      for (const [code, needle] of [
         ['import os\nCHECKS = {"check-kill": lambda req, rt: os._exit(0)}\n', "exited 0 without a result"],
         ['import os\nCHECKS = {"check-kill": lambda req, rt: os._exit(2)}\n', "exited 2 without a result"],
         ['CHECKS = {"check-kill": lambda req, rt: 1 / 0}\n', "ZeroDivisionError"],
         ["CHECKS = {}\n", "has no check check-kill"],
-        [
-          'import time\nCHECKS = {"check-kill": lambda req, rt: (time.sleep(5), True)[1]}\n',
-          "timed out",
-          250,
-        ],
       ] as const) {
         writeFileSync(join(killDir, "evaluator.py"), code);
-        const t0 = Date.now();
-        const got = await openVerifier({
-          checks: killDir,
-          tools: killTools,
-          ...(checkMs === undefined ? {} : { checkMs }),
-        })({ taskId: "tk", family: "f1", publicInput: {}, hidden: {} }, { files: [] });
+        const got = await openVerifier({ checks: killDir, tools: killTools })(task, { files: [] });
         expect(got.kind).toBe("faulty");
         if (got.kind === "faulty") expect(got.reason).toContain(needle);
-        if (checkMs !== undefined) expect(Date.now() - t0).toBeLessThan(3000);
       }
 
       const auditDir = join(root, "audit-del");

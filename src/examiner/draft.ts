@@ -62,18 +62,20 @@ export interface Draft {
   readonly reject: readonly (DraftControl & { readonly check: string })[];
 }
 export type RubricLane = "judged" | "code-only";
+export interface DraftReading {
+  readonly faults: readonly string[];
+  readonly notes: readonly string[];
+  readonly auditsLeft?: number;
+}
 interface DraftingTerms {
+  readonly previousFindings?: () => readonly string[];
   readonly limits: { readonly wallSeconds: number; readonly turns: number; readonly puts: number };
   readonly id: string;
   readonly log: string;
   readonly prompt: string;
   readonly budget: SolveBudget;
   readonly lane?: RubricLane;
-  readonly reading: (
-    draft: Draft,
-    home?: string,
-    signal?: AbortSignal,
-  ) => Promise<{ readonly faults: readonly string[]; readonly notes: readonly string[] }>;
+  readonly reading: (draft: Draft, home?: string, signal?: AbortSignal) => Promise<DraftReading>;
 }
 
 const EXAMPLES = 3;
@@ -241,7 +243,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - ${TASK}
 - Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Design the checker around the full job using contrasting examples; where a working file is essential, summary numbers alone must fail.
 - When one artefact and a computation settle quality, require just that artefact without extra reports or Judge.
-- Reserve binary \`checks\` and \`code\` items for computable truth; verify required files exist and are non-empty, never regex-grade prose. Cite standards without restating procedures. ${FAIR}`,
+- Check that required files exist, open and contain work. Verify the values behind a chart against the inputs. ${lane === "judged" ? "Use a Judge criterion if visual meaning matters. If a misleading figure could outweigh a numerical lead, use Judge-only ranking." : "Require only distinctions the checker can verify."} Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
@@ -553,15 +555,15 @@ export function drafting(
 ) {
   const { limits } = terms;
   const lane: RubricLane = terms.lane ?? "judged";
-  const desk = { tries: 0, stands: false };
-  const none = "This session can put no further draft. Call finish.";
+  let tries = 0;
+  let done: "stands" | "finished" | null = null;
   const put = tool(
     fromHome(home, {
       name: "draft_exam",
       description: "Put a whole draft of the exam to the host's reading, as the system prompt says.",
       parameters: DRAFT_PARAMETERS[lane],
       execute: async (args: DraftArgs, _api, context) => {
-        if (desk.tries >= limits.puts) throw new Error(none);
+        if (done !== null || tries >= limits.puts) throw new Error("No further draft can be submitted.");
         const draft = draftedFrom(args);
         const seen = capturedJsonStringify(draft);
         const { quantity, direction, items, scalarTieBreak } = args.objective;
@@ -574,46 +576,56 @@ export function drafting(
               ]),
           ...draftFaults(draft, lane),
         ];
-        const { faults, notes: readNotes } =
+        const reading: DraftReading =
           unformed.length > 0
             ? { faults: unformed, notes: [] }
             : await within(async () => await terms.reading(draft, home, context.abortSignal));
-        if (unformed.length === 0) desk.tries += 1;
-        const foreign = home === undefined ? [] : foreignTreeFiles(join(home, TOOL_TREE_DIR));
-        const shown = foreign
-          .slice(0, 4)
-          .map(({ path, why }) => `${path}: ${why}`)
-          .join(", ");
-        const notes =
-          foreign.length === 0
-            ? readNotes
-            : [
-                ...readNotes,
-                `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")} in .toolchain/ cannot run on Linux (${shown}${foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : ""}).`,
-              ];
+        const { faults, auditsLeft } = reading;
+        if (unformed.length === 0) tries += 1;
         if (faults.length === 0) {
           append(terms.log, "exam.drafted", { session: terms.id, draft: parseJsonAs<JsonObject>(seen) });
-          desk.stands = true;
+          done = "stands";
           return ending(text("The draft stands: it is the campaign's exam. The session ends here."));
         }
-        const left = limits.puts - desk.tries;
-        return text(
-          [
-            `The draft does not stand. ${plural(faults.length, "fault")}:`,
-            ...faults.map((f) => `- ${f}`),
-            ...(notes.length > 0 ? [DRAFT_NOTES_HEADING, ...notes.map((n) => `- ${n}`)] : []),
-            left > 0
-              ? `Fix the underlying property each counterexample violates across scales and edge cases, then put the whole draft again. This session can put ${plural(left, "more draft")}.`
-              : none,
-          ].join("\n"),
-        );
+        const foreign = home === undefined ? [] : foreignTreeFiles(join(home, TOOL_TREE_DIR));
+        const notes = [...reading.notes];
+        if (foreign.length > 0) {
+          const shown = foreign
+            .slice(0, 4)
+            .map(({ path, why }) => `${path}: ${why}`)
+            .join(", ");
+          notes.push(
+            `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")} in .toolchain/ cannot run on Linux (${shown}${foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : ""}).`,
+          );
+        }
+        const lines = [
+          `The draft does not stand. ${plural(faults.length, "fault")}:`,
+          ...faults.map((f) => `- ${f}`),
+          ...(notes.length > 0 ? [DRAFT_NOTES_HEADING, ...notes.map((n) => `- ${n}`)] : []),
+        ];
+        if (auditsLeft === 0 || tries >= limits.puts) {
+          done = "finished";
+          const limit = auditsLeft === 0 ? "No audits remain." : "No submissions remain.";
+          return ending(text([...lines, `${limit} This session ends without freezing.`].join("\n")));
+        }
+        if (auditsLeft !== undefined) lines.push(`${plural(auditsLeft, "audit")} left.`);
+        lines.push("Correct the faults or retry an inconclusive audit.");
+        return text(lines.join("\n"));
       },
     }),
   );
+  const opening = () => {
+    const findings = terms.previousFindings?.() ?? [];
+    const brief = `The operator's prompt:\n\n${terms.prompt}\n\n${budgetLine(terms.budget)}\n\nThis session has ${plural(Math.round(limits.wallSeconds / 60), "minute")}, ${plural(limits.turns, "turn")} and ${plural(limits.puts, "draft")}.`;
+    return findings.length === 0
+      ? brief
+      : `${brief}\n\nLast reviewed draft. Check which findings still apply:\n${findings.join("\n")}`;
+  };
   return {
     kind: "draft" as const,
     system: systemPromptOf(lane),
-    opening: `The operator's prompt:\n\n${terms.prompt}\n\n${budgetLine(terms.budget)}\n\nThis session has ${plural(Math.round(limits.wallSeconds / 60), "minute")}, ${plural(limits.turns, "turn")} and ${plural(limits.puts, "draft")}.`,
+    opening: opening(),
+    compacted: opening,
     started: {
       limits: { wallSeconds: limits.wallSeconds, turns: limits.turns, tries: limits.puts },
       prompt: terms.prompt,
@@ -623,9 +635,9 @@ export function drafting(
     nudge: `Put a draft with ${put.name}`,
     finish:
       "End the session without an exam, only where none can be drafted for the prompt. Say in one or two sentences why.",
-    done: (): "stands" | null => (desk.stands ? "stands" : null),
-    counted: () => ({ ...desk }),
-    result: () => ({ puts: desk.tries, held: [], refused: [] }),
+    done: () => done,
+    counted: () => ({ tries, stands: done === "stands" }),
+    result: () => ({ puts: tries, held: [], refused: [] }),
   } as const;
 }
 

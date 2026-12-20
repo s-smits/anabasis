@@ -12,7 +12,7 @@ import {
 } from "#src/audit/draft-audit.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campaign/scheduler.ts";
-import { type Draft, draftOf } from "#src/examiner/draft.ts";
+import { type Draft, draftOf, type DraftReading } from "#src/examiner/draft.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
@@ -41,7 +41,6 @@ import { keepReading } from "./accept.ts";
 
 export type DraftAuditor = (reader: AuditorConfig, target: DraftAuditCase) => Promise<DraftAuditFinding>;
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
-type GateReading = { readonly faults: readonly string[]; readonly notes: readonly string[] };
 interface DraftReview {
   readonly prompt: string;
   readonly log: string;
@@ -75,40 +74,34 @@ const seenInstrument = (seen: DraftSeen): string =>
   draftInstrumentDigest(seen.contract, { checks: seen.checks, tools: join(seen.bundle, ".toolchain") });
 
 function draftAuditGate(given: DraftReview & { readonly session: string }) {
-  let lastAudited: DraftSeen | null = null;
-  const result = (faults: readonly string[], notes: readonly string[] = []): GateReading => ({
-    faults,
-    notes,
-  });
-  return async (seen: DraftSeen, signal?: AbortSignal): Promise<GateReading> => {
-    if (given.auditor === null || given.reader === null) return result([]);
-    const { audits, sessionAudits, prior, lastSummary, instrumentDigest, draftDigest } =
-      persistedDraftDefects(read(given.log, TRACE_KINDS), given.session);
-    const familyByTask = new Map(seen.tasks.map((t) => [t.taskId, t.family]));
-    const priorFindings = prior.flatMap((e) =>
-      e.findings.map((f) => formatDraftFinding(f, familyByTask.get(f.task))),
+  let previous: DraftAuditCase["previous"];
+  return async (seen: DraftSeen, signal?: AbortSignal): Promise<DraftReading> => {
+    const {
+      contract,
+      checks,
+      verify,
+      tasks,
+      controls,
+      reading: { notes },
+    } = seen;
+    const clear = { faults: [], notes };
+    if (given.auditor === null || given.reader === null) return clear;
+    const { audits, sessionAudits, latest, earlier, priorTargets, draftDigest } = persistedDraftDefects(
+      read(given.log, TRACE_KINDS),
+      given.session,
+      tasks,
     );
+    const left = MAX_AUDITS - sessionAudits;
+    if (left <= 0) return { faults: ["No independent review available."], notes, auditsLeft: 0 };
+    const familyByTask = new Map(tasks.map((t) => [t.taskId, t.family]));
+    const priorFindings = latest.map((f) => formatDraftFinding(f, familyByTask.get(f.task)));
     const currentInstrument = seenInstrument(seen);
-    const currentDraft = draftContentDigest(currentInstrument, seen.tasks, seen.controls);
-    if (sessionAudits >= MAX_AUDITS) {
-      const reason =
-        instrumentDigest === null
-          ? "last draft audit did not record a complete instrument identity (contract, checks, and verifier tools) and must be re-audited"
-          : instrumentDigest !== currentInstrument
-            ? "exam instrument (contract, checks, or verifier tools) changed after the last draft audit and has not been reviewed"
-            : null;
-      return result([
-        ...priorFindings,
-        ...(reason === null ? [] : [reason]),
-        "draft audit limit reached in this session without a sound audit: finish this session so a fresh draft session can audit the revised exam",
-      ]);
-    }
-    if (prior.length > 0 && draftDigest !== null && draftDigest === currentDraft)
-      return result([
-        ...priorFindings,
-        "draft instrument, example tasks, and accept controls did not change since the prior draft audit found defects",
-      ]);
-    const { contract, checks, verify, tasks, controls } = seen;
+    if (draftDigest !== null && draftDigest === draftContentDigest(currentInstrument, tasks, controls))
+      return {
+        faults: ["The draft did not change since the prior draft audit.", ...priorFindings],
+        notes,
+        auditsLeft: left,
+      };
     const review = await given.auditor(
       { ...given.reader, ...keyIfDefined("kill", signal) },
       {
@@ -121,21 +114,11 @@ function draftAuditGate(given: DraftReview & { readonly session: string }) {
         verify,
         tasks,
         controls,
-        notes: [...seen.reading.notes],
+        notes,
         priorFindings,
-        priorTargets: [...new Set(prior.flatMap((e) => e.findings.map((f) => f.task)))],
-        ...keyIfDefined(
-          "previous",
-          lastAudited === null
-            ? undefined
-            : {
-                checks: lastAudited.checks,
-                contract: lastAudited.contract,
-                tasks: lastAudited.tasks,
-                summary: lastSummary,
-                toolsDigest: lastAudited.checker.tools,
-              },
-        ),
+        earlier,
+        priorTargets,
+        ...keyIfDefined("previous", previous),
         log: given.log,
         sandbox: {
           repoRoot: REPO,
@@ -144,62 +127,48 @@ function draftAuditGate(given: DraftReview & { readonly session: string }) {
         },
       },
     );
-    if (review.verdict === "skipped")
-      return result(
-        review.error === undefined
-          ? [
-              `independent check audit recorded no verdict (${review.summary}); submit the draft again to retry`,
-            ]
-          : [],
-      );
-    if (review.verdict !== "defects") {
+    if (review.verdict === "skipped" && review.error !== undefined) return clear;
+    if (review.verdict === "sound") {
       const after = seenInstrument(seen);
-      const changed =
-        after !== currentInstrument ||
-        (review.instrumentDigest !== undefined && review.instrumentDigest !== after);
-      return result(
-        changed
-          ? [
-              "exam instrument (contract, checks, or verifier tools) changed during draft audit and must be re-audited",
-            ]
-          : [],
-      );
+      if (after === currentInstrument && (review.instrumentDigest ?? after) === after) return clear;
+      return {
+        faults: [
+          "exam instrument (contract, checks, or verifier tools) changed during draft audit and must be re-audited",
+        ],
+        notes,
+      };
     }
-    lastAudited = seen;
-    const left = Math.max(0, MAX_AUDITS - (sessionAudits + 1));
-    return result(
-      review.findings.map((f) => formatDraftFinding(f)),
-      [
-        left === 0
-          ? "Final draft audit pass used in this session: any further unaudited evaluator or instrument change will end this session without freezing."
-          : `Revise the draft to resolve each audit finding above across parameter scales, not only the specific probe (${String(left)} revision audit pass${left === 1 ? "" : "es"} left in this session).`,
-      ],
-    );
+    if (review.verdict === "defects")
+      previous = { checks, contract, tasks, summary: review.summary, toolsDigest: seen.checker.tools };
+    return {
+      faults:
+        review.verdict === "skipped"
+          ? [`independent check audit recorded no verdict (${review.summary})`]
+          : review.findings.map((f) => formatDraftFinding(f)),
+      notes,
+      auditsLeft: left - 1,
+    };
   };
 }
 
 function finishDraft(log: string, id: string, last: DraftSeen | undefined, requireAudit: boolean): void {
   const after = read(log);
-  const stood = after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id);
-  const currentInstrument = last === undefined ? undefined : seenInstrument(last);
-  const error = stood ? unaudited(after, currentInstrument, requireAudit) : null;
-  if (
-    stood &&
-    last !== undefined &&
-    (currentInstrument === undefined ||
-      checkerDigest(last.checker) !== currentInstrument ||
-      error === INSTRUMENT_MISMATCH)
-  )
+  if (last === undefined || !after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id))
+    return;
+  const currentInstrument = seenInstrument(last);
+  const error = unaudited(after, currentInstrument, requireAudit);
+  if (checkerDigest(last.checker) !== currentInstrument || error === INSTRUMENT_MISMATCH)
     throw new Error(
       "exam instrument (contract, checks, or verifier tools) changed after draft audit before freezing; re-audit the revised exam before freezing",
     );
   if (isRetryableAuditError(error)) throw auditFailure(error);
-  if (!stood || error !== null || last === undefined) return;
-  const unattended = openingOf(after)?.attended !== true;
+  if (error !== null) return;
+  const opening = openingOf(after);
+  const unattended = opening?.attended !== true;
   keepReading(log, last.checker, last.reading, {
     admitted: new Set(),
     authored: unattended,
-    judge: openingOf(after)?.judged === true,
+    judge: opening?.judged === true,
     freeze: unattended,
     despite: "",
   });
@@ -209,11 +178,9 @@ async function recoverStandingDraft(
   given: DraftReview & { readonly events: ReturnType<typeof read>; readonly jobs: number },
 ): Promise<Examined | null> {
   const { log, events, jobs, auditor, reader } = given;
-  const [standing, priorSession] = [
-    draftOf(events),
-    events.findLast(({ kind }) => kind === "exam.drafted")?.data.session,
-  ];
-  if (standing === null || !isString(priorSession) || frozenChecker(events) !== null) return null;
+  const standing = draftOf(events);
+  const priorSession = events.findLast(({ kind }) => kind === "exam.drafted")?.data.session;
+  if (standing === null || !isString(priorSession)) return null;
   const preliminary = unaudited(events);
   if (preliminary !== null && !isRetryableAuditError(preliminary)) return null;
   const { faults, read: seen } = await draftReading(dirname(log), standing, jobs);
@@ -279,15 +246,14 @@ export async function runDraft(input: {
   const review = { log, prompt, auditor, reader: auditReader, lane: rubricLaneOf(reviewerModel) };
   const recovered = await recoverStandingDraft({ ...review, events, jobs });
   if (recovered !== null) return recovered;
-  const readings: (DraftSeen | undefined)[] = [];
+  let last: DraftSeen | undefined;
   const auditClean = draftAuditGate({ ...review, session: id });
-  const reading = async (draft: Draft, home?: string, signal?: AbortSignal): Promise<GateReading> => {
+  const reading = async (draft: Draft, home?: string, signal?: AbortSignal): Promise<DraftReading> => {
     const { faults, read: seen } = await draftReading(dirname(log), draft, jobs, home);
-    readings.push(seen);
+    last = seen;
     if (faults.length > 0 || seen === undefined) return { faults, notes: seen?.reading.notes ?? [] };
     if (signal?.aborted === true) return { faults: ["draft session was aborted"], notes: seen.reading.notes };
-    const audited = await auditClean(seen, signal);
-    return { faults: audited.faults, notes: [...seen.reading.notes, ...audited.notes] };
+    return auditClean(seen, signal);
   };
   const model = modelNamed(examiner.model);
   const forked = input.fork === undefined ? null : seatFork(log, "draft", model, input.fork);
@@ -297,6 +263,8 @@ export async function runDraft(input: {
       id,
       mode: "draft",
       prompt,
+      previousFindings: () =>
+        persistedDraftDefects(read(log, TRACE_KINDS)).latest.map((f) => formatDraftFinding(f)),
       lane: review.lane,
       budget: { modelTurns: modelTurns ?? null, minutes: wallSeconds / 60, solves: setting.solves },
       reading,
@@ -320,7 +288,7 @@ export async function runDraft(input: {
       ...keyIfDefined("seedDir", opening?.seedDir),
     },
   );
-  finishDraft(log, id, readings.at(-1), auditor !== null && auditReader !== null);
+  finishDraft(log, id, last, auditor !== null && auditReader !== null);
   console.log(JSON.stringify(drafted, null, 2));
   return drafted;
 }

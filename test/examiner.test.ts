@@ -411,7 +411,7 @@ describe("a session that drafts an exam", () => {
     const examined = await examine({ ...s.request, reading });
     expect(examined).toEqual({ ended: "stands", puts: 2, held: [], refused: [] });
     expect(s.of("draft.call").map(({ text }) => text)).toEqual([
-      "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nNotes, which refuse nothing alone:\n- [flat:fit] a note\nFix the underlying property each counterexample violates across scales and edge cases, then put the whole draft again. This session can put 3 more drafts.",
+      "The draft does not stand. 1 fault:\n- the accept control of t-1 did not pass: fail check-product\nNotes, which refuse nothing alone:\n- [flat:fit] a note\nCorrect the faults or retry an inconclusive audit.",
       "The draft stands: it is the campaign's exam. The session ends here.",
     ]);
     expect(s.of("draft.finished")).toMatchObject([{ ended: "stands", stands: true, tries: 2 }]);

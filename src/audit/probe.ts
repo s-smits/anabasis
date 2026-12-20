@@ -297,17 +297,7 @@ function renderDraftDiff(
   return full.length > DIFF_MAX_CHARS ? `${full.slice(0, DIFF_MAX_CHARS)}\n... (truncated)\n` : full;
 }
 
-function stageTargets(
-  cwd: string,
-  given: {
-    readonly checks: string;
-    readonly contract: Contract;
-    readonly targets: readonly AuditCaseTarget[];
-    readonly singleSlot: boolean;
-    readonly previous?: PriorDraftSnapshot | undefined;
-    readonly toolsDigest?: string | undefined;
-  },
-): void {
+function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]): void {
   const { checks, contract, targets, singleSlot, previous, toolsDigest } = given;
   const workspace = isWorkspaceContract(contract);
   const caseDir = join(cwd, "case");
@@ -319,6 +309,8 @@ function stageTargets(
     copyFileSync(join(checks, rel), dest);
   }
   writeFileSync(join(caseDir, "contract.json"), `${capturedJsonStringify(contract)}\n`);
+  if (given.earlier !== undefined && given.earlier.length > 0)
+    writeFileSync(join(caseDir, "earlier.txt"), given.earlier.join("\n"));
   if (previous !== undefined) {
     writeFileSync(
       join(caseDir, "changes.diff"),
@@ -566,6 +558,7 @@ export async function inAuditWorkspace<T>(
     readonly contract: Contract;
     readonly targets: readonly AuditCaseTarget[];
     readonly singleSlot: boolean;
+    readonly earlier?: readonly string[] | undefined;
     readonly previous?: PriorDraftSnapshot | undefined;
     readonly toolsDigest?: string | undefined;
     readonly sandbox?: ExaminerSandboxPolicy | undefined;

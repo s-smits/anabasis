@@ -76,7 +76,7 @@ interface Mode {
   readonly enters: string;
   readonly nudge: string;
   readonly finish: string;
-  readonly done: () => "stands" | null;
+  readonly done: () => "stands" | "finished" | null;
   readonly supplied?: () => boolean;
   readonly counted: () => JsonObject;
   readonly result: () => Omit<Examined, "ended">;
@@ -325,15 +325,17 @@ async function examining(
       stops,
     });
     if (rested !== null) return rested;
+    const done = mode.done();
     const by = {
-      [mode.done() ?? (finish.note !== null && mode.supplied?.() === true ? "supplied" : "none")]: true,
-      finished: finish.note !== null && mode.supplied?.() !== true,
+      stands: done === "stands",
+      finished: done === "finished" || (finish.note !== null && mode.supplied?.() !== true),
+      supplied: finish.note !== null && mode.supplied?.() === true,
       killed: caller.signal.aborted,
       wall: clock.signal.aborted,
       crashed: run.crash !== null,
       turns: turns.length - from >= current.limits.turns,
     };
-    const ended = ENDINGS.find((reason) => by[reason] === true) ?? "stopped";
+    const ended = ENDINGS.find((reason) => by[reason]) ?? "stopped";
     return closeAsk(ended, {
       crash: run.crash,
       ...keyIfDefined("running", ended === "crashed" ? running : undefined),

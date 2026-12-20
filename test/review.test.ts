@@ -1036,7 +1036,10 @@ describe("adversarial draft audit", () => {
       const findings = [{ ...finding, task: TASK.taskId, family: TASK.family }];
       expect(result.verdict).toBe("defects");
       expect(result.findings).toEqual(findings);
-      expect(persistedDraftDefects(read(revision.log)).prior).toEqual([{ findings }]);
+      const moved = { ...TASK, taskId: "t-2" };
+      const history = persistedDraftDefects(read(revision.log), "d-2", [moved]);
+      expect(history.latest).toEqual(findings);
+      expect(history.priorTargets).toEqual(["t-2"]);
     }
   });
 
@@ -1131,7 +1134,7 @@ describe("adversarial draft audit", () => {
     expect(s.sent[0]).toContain("note-1");
     expect(s.sent[0]).toContain("prior-finding-1");
     expect(s.sent[1]).toContain(String.raw`a,b\n1,2\n`);
-    expect(persistedDraftDefects(read(s.log)).prior).toHaveLength(1);
+    expect(persistedDraftDefects(read(s.log)).audits).toBe(1);
 
     const baselineControl = {
       taskId: "t-1",
@@ -1157,6 +1160,7 @@ describe("adversarial draft audit", () => {
       fauxAssistantMessage(
         [
           fauxToolCall("read", { path: "case/changes.diff" }),
+          fauxToolCall("read", { path: "case/earlier.txt" }),
           fauxToolCall("read", { path: "case/t-1/baseline-1/deliverables/baseline-only.txt" }),
           fauxToolCall("read", { path: "case/t-1/reject-2/answer.json" }),
           fauxToolCall("read", { path: "case/t-1/input/inputs/big.csv", offset: 1200, limit: 10 }),
@@ -1180,6 +1184,7 @@ describe("adversarial draft audit", () => {
           { ...CONTROL, answer: { span: 99 }, refusedBy: "span" },
           control2,
         ],
+        earlier: ["earlier regression"],
         priorFindings: ["independent check audit (vacuous-pass on t-1 [beam], probe #1): prior hole"],
         previous: {
           checks: pass2.checks,
@@ -1203,6 +1208,8 @@ describe("adversarial draft audit", () => {
     expect(pass2.sent[0]).toContain("case/changes.diff");
     expect(pass2.sent[0]).toContain("reject-2 (expected refusal by span)");
     expect(pass2.sent[0]).not.toContain("baseline-only.txt");
+    expect(pass2.sent[0]).not.toContain("earlier regression");
+    expect(pass2.sent[1]).toContain("earlier regression");
     expect(pass2.sent[1]).toContain("baseline-content");
     expect(pass2.sent[1]).toContain(String.raw`\"span\":99`);
     expect(pass2.sent[0]).not.toContain(bigTail);
@@ -1240,7 +1247,7 @@ describe("adversarial draft audit", () => {
     );
     expect(toctouRes.verdict).toBe("skipped");
     expect(toctouRes.summary).toContain("changed during draft audit");
-    expect(persistedDraftDefects(read(toctou.log), "d-1").prior).toHaveLength(1);
+    expect(persistedDraftDefects(read(toctou.log), "d-1").audits).toBe(1);
     expect(
       read(pass2.log).some(
         ({ kind, data }) =>
@@ -1352,7 +1359,8 @@ describe("adversarial draft audit", () => {
     );
     expect([unprobedRes.verdict, unprobedRes.findings.length]).toEqual(["defects", 1]);
     expect(crossSession.sent[0]).toContain("case/t-1/original-extracted/");
-    expect(crossSession.sent[0]).toContain("What in-scope task would force editing the checker");
+    expect(crossSession.sent[0]).toContain("Optional formats need no example");
+    expect(crossSession.sent[0]).toContain("Test the data and calculations behind figures");
     expect(crossSession.sent[0]).toContain(
       "Trace one consequential fact from source through the accepted work",
     );
@@ -1629,6 +1637,7 @@ describe("adversarial draft audit", () => {
       }),
     ]);
     const covRes = await reviewDraft(covSeat.reader, covSeat.draftCase({ contract: mixedContract }));
+    expect(covSeat.sent[0]).toContain("The Judge sees only code ties");
     expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 2]);
     expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(4);
     expect(covRes.findings.map((f) => formatDraftFinding(f))).toEqual([
@@ -1684,6 +1693,7 @@ describe("adversarial draft audit", () => {
           findings:
             verdict === "defects" ? [{ kind: "vacuous-pass", task: "t-1", probe: 1, reason: String(i) }] : [],
           summary: `s-${String(i)}`,
+          error: verdict === "defects" ? "provider disconnected after verdict" : null,
           probeRows: [],
         },
       }));
@@ -1692,12 +1702,16 @@ describe("adversarial draft audit", () => {
       const folded = persistedDraftDefects(events);
       expect({
         audits: folded.audits,
-        prior: folded.prior.map(({ findings }) => findings.map(({ reason }) => reason)),
-        lastSummary: folded.lastSummary,
+        latest: folded.latest.map(({ reason }) => reason),
+        targets: folded.priorTargets,
+        sessionAudits: folded.sessionAudits,
+        earlier: folded.earlier.length,
       }).toEqual({
         audits: open.length,
-        prior: open.map(({ i }) => [String(i)]),
-        lastSummary: open.length === 0 ? null : `s-${String(open.at(-1)?.i)}`,
+        latest: open.slice(-1).map(({ i }) => String(i)),
+        targets: open.length === 0 ? [] : ["t-1"],
+        sessionAudits: audits.length - audits.lastIndexOf("sound") - 1,
+        earlier: Math.max(0, open.length - 1),
       });
       checked += 1;
     }
@@ -1717,14 +1731,7 @@ describe("adversarial draft audit", () => {
         },
         { at: "", kind: "exam.drafted", data: { session: "d-1" } },
       ]),
-    ).toEqual({
-      audits: 0,
-      sessionAudits: 0,
-      prior: [],
-      lastSummary: null,
-      instrumentDigest: null,
-      draftDigest: null,
-    });
+    ).toEqual({ audits: 0, sessionAudits: 0, latest: [], earlier: [], priorTargets: [], draftDigest: null });
     expect(
       persistedDraftDefects([
         {
@@ -1752,7 +1759,7 @@ describe("adversarial draft audit", () => {
         },
         { at: "", kind: "exam.drafted", data: { session: "d-1" } },
       ]),
-    ).toMatchObject({ audits: 1, sessionAudits: 1, lastSummary: "pass-1 defects" });
+    ).toMatchObject({ audits: 1, sessionAudits: 1 });
   });
 });
 

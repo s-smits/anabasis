@@ -42,6 +42,10 @@ function fileHash(full: string, stat: NonNullable<ReturnType<typeof lstatSync>>)
   return digest;
 }
 
+export function cachedSha256OfFile(path: string): string {
+  return fileHash(path, lstatSync(path));
+}
+
 export function statEntries(dir: string) {
   return pathsUnder(dir).map((path) => {
     const full = join(dir, path);

@@ -1,4 +1,4 @@
-import { LOG_FILE, read } from "../../../../src/kernel/log.ts";
+import { CALL_KINDS, LOG_FILE, readCompact } from "../../../../src/kernel/log.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
 import { closeSync, existsSync, openSync, readSync, statSync } from "../../../../src/meta/filesystem.ts";
 import { basename, join } from "../../../../src/meta/path.ts";
@@ -7,7 +7,6 @@ import {
   CAMPAIGNS,
   campaignsIn,
   isCampaign,
-  logEvents,
   processes,
   readable,
   type Run,
@@ -177,9 +176,11 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
   }
   let fresh: Loaded;
   try {
-    fresh = torn(found.path, size)
+    const isTorn = torn(found.path, size);
+    const events = readCompact(found.path, use === "list" ? CALL_KINDS : null);
+    fresh = isTorn
       ? {
-          log: { events: logEvents(found.path) },
+          log: { events },
           issues: [
             {
               level: "warning",
@@ -189,7 +190,7 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
             },
           ],
         }
-      : { log: { events: read(found.path) }, issues: [] };
+      : { log: { events }, issues: [] };
   } catch (error) {
     fresh = { log: null, issues: [{ level: "error", source, message: errorMessage(error) }] };
   }

@@ -3,7 +3,7 @@ import { epochsOf } from "#src/campaign/climb.ts";
 import { startOf } from "#src/campaign/comparison.ts";
 import { judgeIn, objectiveRuleIn, type Paired, type StepTest, stepTestIn } from "#src/kernel/compare.ts";
 import { familiesOf } from "#src/kernel/history.ts";
-import { type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { type ComparisonReport, lastReports, pairsReported } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
@@ -235,7 +235,7 @@ export async function recordOf({
       .text();
     if (!(Date.parse(head.slice(AT.length)) >= from)) continue;
     try {
-      const events = read(path, TRACE_KINDS);
+      const events = readCompact(path, TRACE_KINDS);
       if (!rehearsed(events)) comparisons.push(...comparisonsIn(name, events));
     } catch (error) {
       unread.push(`${name}: ${errorMessage(error)}`);

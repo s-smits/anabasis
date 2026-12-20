@@ -1,4 +1,4 @@
-import type { LogEvent } from "../../../../src/kernel/log.ts";
+import { type LogEvent, readEventAt, TRACE_KINDS } from "../../../../src/kernel/log.ts";
 import type { TraceRole } from "../../../../src/kernel/trace.ts";
 import { asNumber, asString, isNumber, isRecord, isString } from "../../../../src/meta/json-shape.ts";
 import { plural } from "../../../../src/meta/text.ts";
@@ -347,14 +347,25 @@ export function logAnswer(reading: Reading, query: Query<"log">): Timeline {
   return { tier: reading.tier, issues, rows: linesIn(log), events: log.events.length };
 }
 
+const STRIPPED_KINDS: ReadonlySet<string> = new Set([
+  "task.proposed",
+  "verdict",
+  "task.feasible",
+  "exam.drafted",
+]);
+
 export function eventAnswer(reading: Reading, query: Query<"event">): LogEventDetail {
-  const { log, issues } = campaignAt(reading, query.key);
+  const { found, log, issues } = campaignAt(reading, query.key);
   const index = counted(query.index, "index");
-  const event = log.events[index];
-  if (event === undefined)
+  const compact = log.events[index];
+  if (compact === undefined)
     throw new Unanswerable(
       404,
       `the log holds ${String(log.events.length)} events, and no event ${String(index)}`,
     );
+  const event =
+    STRIPPED_KINDS.has(compact.kind) || TRACE_KINDS.has(compact.kind)
+      ? (readEventAt(found.path, index) ?? compact)
+      : compact;
   return { tier: reading.tier, issues, at: event.at, kind: event.kind, data: event.data };
 }

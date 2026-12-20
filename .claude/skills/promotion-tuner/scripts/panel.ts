@@ -72,6 +72,15 @@ export interface Tree {
   releaseControls?: ((events: readonly LogEvent[]) => readonly ReleaseControl[]) | undefined;
 }
 
+function readTreeLog(log: typeof import("#src/kernel/log.ts"), file: string): LogEvent[] {
+  const compact: unknown = Reflect.get(log, "readCompact");
+  if (isFunction(compact)) {
+    // SAFETY: trees with `readCompact` return `LogEvent[]` when passed `(file, CALL_KINDS)`.
+    return Reflect.apply(compact, undefined, [file, log.CALL_KINDS ?? null]) as LogEvent[];
+  }
+  return log.CALL_KINDS === undefined ? log.read(file) : log.read(file, log.CALL_KINDS);
+}
+
 export async function loadTree(path: string): Promise<Tree> {
   // SAFETY: the tree under replay is a worktree of this repository; checks below verify every export.
   const kernel = async <M>(file: string): Promise<M> =>
@@ -114,7 +123,7 @@ export async function loadTree(path: string): Promise<Tree> {
     path,
     commit: `${gitText(path, "rev-parse", "--short", "HEAD")}${changed ? " with uncommitted changes under src" : ""}`,
     weights: { bill: num("bill", 0), validity: num("validity", 1), objective: num("objective", 1) },
-    read: (file) => (log.CALL_KINDS === undefined ? log.read(file) : log.read(file, log.CALL_KINDS)),
+    read: (file) => readTreeLog(log, file),
     lastReports: (events) => reports.lastReports(events),
     pairsReported: (events, report) => reports.pairsReported(events, report),
     pairsOf: (events, versions, sides, solves) => {

@@ -151,7 +151,7 @@ export const pauseWaitMs = (wallSeconds: number): number => wallSeconds * 1000 +
 export function reachedPausesSince(events: readonly LogEvent[], since: number) {
   const hits: ({ readonly event: LogEvent } & NonNullable<ReturnType<typeof pauseReachedAt>>)[] = [];
   for (const { event, index } of eventsOf(events, "campaign.word").toReversed()) {
-    if (index < since) break;
+    if (logIndexOf(event, index) < since) break;
     if (event.data.word !== PAUSE) continue;
     const hit = pauseReachedAt(events, event, index);
     if (hit !== null) hits.push({ event, ...hit });

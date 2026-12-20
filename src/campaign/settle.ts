@@ -1,4 +1,4 @@
-import { append, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { ranUnder } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { asRecord } from "../meta/json-shape.ts";
@@ -40,7 +40,7 @@ export function settleReading(
   labels: ReadonlyMap<string, Ruling>,
   passes: ReadonlyMap<string, PassLabel> = new Map(),
 ): Report {
-  const before = read(log);
+  const before = readCompact(log, TRACE_KINDS);
   const last = eventsOf(before, REPORTED).findLast(({ event }) => event.data.session === id)?.event.data;
   const report = reported(before, id);
   const fixed = fixedIn(before, id);
@@ -96,7 +96,7 @@ export function settleReading(
     return dispute(log, id, version, { solve, reason }) ? [version] : [];
   });
   const failed = wrongAsFailed(
-    disputed.length === 0 ? before : read(log),
+    disputed.length === 0 ? before : readCompact(log, TRACE_KINDS),
     labels,
     Object.fromEntries(passes),
   );

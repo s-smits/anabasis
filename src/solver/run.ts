@@ -4,7 +4,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Limits } from "../kernel/condition.ts";
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { type AnswerFile, DELIVERABLES, keepAnswerFiles } from "../kernel/answer-files.ts";
-import { append, read } from "../kernel/log.ts";
+import { append, CALL_KINDS, readCompact } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
 import {
   Cancellation,
@@ -107,7 +107,7 @@ const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
 
 function consecutiveBareWaits(log: string): number {
   let count = 0;
-  for (const event of read(log).toReversed()) {
+  for (const event of readCompact(log, CALL_KINDS).toReversed()) {
     const { kind, data } = event;
     if (kind === "campaign.waited") {
       if (data.for !== "provider") continue;

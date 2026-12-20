@@ -23,7 +23,16 @@ import { conversing, examine } from "#src/examiner/session.ts";
 import { scanTaskLeaks } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
-import { append, CALL_KINDS, eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  countLogLines,
+  eventsOf,
+  type LogEvent,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { billedParts } from "#src/kernel/meter.ts";
 import {
   canonicalFamily,
@@ -186,7 +195,7 @@ async function releaseSpentPractice(c: CampaignContext, b: Bench, id: string, si
     return null;
   const why = `comparison ${id} reported; consider releasing an exhausted spent family for practice or retaining families to test further before the next freeze`;
   if ((await startBackgroundExaminer(c, b, signal, why)) !== null) await examEnded(c, b);
-  const totalAfter = taskSets(read(c.log, TRACE_KINDS)).released.length;
+  const totalAfter = taskSets(readCompact(c.log, TRACE_KINDS)).released.length;
   return totalAfter > released.length
     ? `Examiner released ${plural(totalAfter - released.length, "spent practice task")} into shared/practice/ (${String(totalAfter)} total).`
     : null;
@@ -292,7 +301,7 @@ async function startBackgroundExaminer(
     (needsStarterCheck(turn.events) && decided.move === "compare" && decided.fresh === "starter")
   )
     return null;
-  const beforeCount = read(c.log).length;
+  const beforeCount = countLogLines(c.log);
   let pass = launchExamPass(
     c,
     b,
@@ -304,7 +313,7 @@ async function startBackgroundExaminer(
   } catch (error) {
     if (await waitOut(c.log, error, c.seats.host?.sleep, new Date(), { exam: pass.session }))
       return "The provider's limit ended Examiner, and the host waited it out.";
-    if (practiceWhy === undefined && read(c.log).length <= beforeCount + 1)
+    if (practiceWhy === undefined && countLogLines(c.log) <= beforeCount + 1)
       return "The host could not start Examiner.";
     failMove(c, b, "examine", error);
     return "The host could not complete Examiner. The campaign has been stopped.";
@@ -357,7 +366,7 @@ export function releasePendingPractice(c: CampaignContext, cause: string, b?: Be
     if (sel === null) return false;
     if ((await prepared(c, sel.to, sel.picked)) !== 0) throw new Error("the practice release was refused");
     if (b !== undefined) await refreshCampaign(c, b);
-    if (taskSets(read(c.log, TRACE_KINDS)).released.length === before) return false;
+    if (taskSets(readCompact(c.log, TRACE_KINDS)).released.length === before) return false;
     const why = `${sel.said}, and ${cause}: the host releases the practice owed`;
     c.used += 1;
     moved(c.log, { move: "prepare", code: "practice", why });
@@ -540,7 +549,8 @@ async function settleCompare(
     n === 0 ? "0/0" : `${String(e)}/${String(n)} (${String(Math.round((100 * e) / n))}%)`;
   const promoted = await applyPendingPromotions(c, b);
   let [examNote, practiceNote]: [string | null, string | null] = [null, null];
-  const pauseHit = checkAblationPause(c.log, c.values) !== null || boundedPause(read(c.log), c.began);
+  const pauseHit =
+    checkAblationPause(c.log, c.values) !== null || boundedPause(readCompact(c.log, TRACE_KINDS), c.began);
   if (actionTurn(c).decided.move !== "end" && pauseHit) {
     await examEnded(c, b);
     b.halt.abort();
@@ -579,7 +589,7 @@ async function settleCompare(
 async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | undefined) {
   const aborted = () => signal?.aborted === true;
   if (aborted()) return text(STOPPED);
-  const before = read(c.log, TRACE_KINDS);
+  const before = readCompact(c.log, TRACE_KINDS);
   const notice = await b.within(() => topUpForCompare(c, b, signal, before));
   if (notice !== undefined) return text(notice);
   if (b.fatal !== null) return text(PRACTICE_FAULT);
@@ -593,7 +603,7 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
     const within = <T>(w: () => Promise<T>) => b.within(w);
     await waitPaused(c.log, c.began, c.campaign.limits.wallSeconds, { host, signal, within });
     if (aborted()) return text(STOPPED);
-    if (boundedPause(read(c.log), c.began)) {
+    if (boundedPause(readCompact(c.log, TRACE_KINDS), c.began)) {
       b.halt.abort();
       return text("The campaign reached its operator pause point; no further action may start.");
     }
@@ -608,7 +618,7 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
       return text("Other tasks are requested before another comparison, and none could be written.");
     let begun: number | null = null;
     const begin = (made: JsonObject) => {
-      begun = read(c.log).length + 1;
+      begun = countLogLines(c.log) + 1;
       c.used += 1;
       const named = decided.move === "compare";
       moved(
@@ -640,7 +650,7 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
           return text(
             "The provider's limit ended the compare action, and the host has waited it out: call compare again.",
           );
-        if (begun === null || read(c.log).length <= begun)
+        if (begun === null || countLogLines(c.log) <= begun)
           return text(
             error instanceof Refused
               ? `The host refused the compare action: ${error.message}`
@@ -656,7 +666,7 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
 }
 
 export function builderAdvice(log: string): string {
-  const pending = practiceAdvice(read(log, CALL_KINDS), "builder");
+  const pending = practiceAdvice(readCompact(log, CALL_KINDS), "builder");
   return pending === "" ? "" : `Practice Auditor (optional):\n${pending}`;
 }
 
@@ -687,7 +697,7 @@ export function campaignTools(
     return {
       start: async () => {
         const pending = builderAdvice(c.log);
-        const last = comparisonsOf(read(c.log, TRACE_KINDS)).at(-1);
+        const last = comparisonsOf(readCompact(c.log, TRACE_KINDS)).at(-1);
         const start =
           opening === "starts-examiner"
             ? await startBackgroundExaminer(c, b, undefined)
@@ -719,7 +729,7 @@ export function campaignTools(
         const ref = (await resolveCheckpoint(c.campaign, "--reference", PROMOTED)).digest;
         const { decided } = actionTurn(c);
         if (decided.move === "end" || (decided.move === "examine" && decided.code === "no-room")) return null;
-        const ev = read(c.log, TRACE_KINDS);
+        const ev = readCompact(c.log, TRACE_KINDS);
         if (digest === ref)
           return promotedOf(ev) === digest
             ? "harness/ is the harness last promoted, and no step past it has been tried."

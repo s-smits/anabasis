@@ -156,8 +156,15 @@ function releasesOf(repo: string): { name: string; at: number }[] {
 
 function judgedLabel(events: readonly LogEvent[], opening: ReturnType<typeof openingOf>): string {
   const draft = draftOf(events);
+  const items = asRecord(
+    asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft)?.objective,
+  )?.items;
   const judged =
-    draft === null ? opening?.judged === true : hasJudge(draft.objective) && frozenChecker(events) !== null;
+    draft !== null
+      ? hasJudge(draft.objective) && frozenChecker(events) !== null
+      : Array.isArray(items)
+        ? items.some((item) => asRecord(item)?.kind === "judge") && frozenChecker(events) !== null
+        : opening?.judged === true;
   if (!judged) return "";
   const reviewer = opening?.seats.reviewer ?? null;
   return reviewer === null ? " judged" : ` judged(${reviewer.model.replace(/^claude\//u, "")})`;
@@ -519,7 +526,7 @@ export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full")
     const key = `${found.path}\0${String(age)}`;
     const cached = cutCache.get(key);
     if (cached !== undefined) return cached;
-    const cut = runOf(found, readCompact(found.path, null), tags, meterOf, { until, age }) ?? run;
+    const cut = runOf(found, readCompact(found.path, CALL_KINDS), tags, meterOf, { until, age }) ?? run;
     cutCache.set(key, cut);
     return cut;
   };
@@ -534,7 +541,7 @@ export async function loadRuns(asked: Asked, mode: "full" | "unpriced" = "full")
     const found = parts.length === 3 ? { ...entry, path, archived: parts[0] ?? "here" } : { ...entry, path };
     if (has.length + holds.length > 0 && !ranWith(found.path, repo, { has, holds })) continue;
     try {
-      const run = runOf(found, readCompact(found.path, null), tags, meterOf, { until });
+      const run = runOf(found, readCompact(found.path, CALL_KINDS), tags, meterOf, { until });
       if (run === null) continue;
       runs.push(run);
       logOf.set(run, found);

@@ -26,7 +26,16 @@ import { departure } from "#src/kernel/acceptance.ts";
 import { recordCondition, settingId } from "#src/kernel/condition.ts";
 import type { Condition, Limits, Setting } from "#src/kernel/condition.ts";
 import { type Contract, contractHash } from "#src/kernel/contract.ts";
-import { append, eventsOf, LOG_FILE, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  eventsOf,
+  LOG_FILE,
+  type LogEvent,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/size.ts";
@@ -147,7 +156,7 @@ export function seatFork(
   if (fork === null) {
     if (!isSafePathSegment(from)) throw new Error(`--fork-from ${from}: name a session or a .jsonl path`);
     for (const dir of dirs) {
-      const events = read(join(dir, LOG_FILE));
+      const events = readCompact(join(dir, LOG_FILE), CALL_KINDS);
       const started = events.find(({ kind, data }) => kind === `${seat}.started` && data.session === from);
       const root = isString(started?.data.conversation) ? started.data.conversation : from;
       const transcript = join(dir, CLAUDE_SESSIONS_DIR, `${root}.jsonl`);
@@ -250,7 +259,7 @@ export function codeOf(tree: string): { runtime: { bun: string }; host: string }
 
 let here: ReturnType<typeof codeOf> | undefined;
 
-export function recordedUnder(given: {
+function recordedUnder(given: {
   readonly contract: Contract;
   readonly verifierTools: string;
   readonly limits: Limits;
@@ -312,7 +321,7 @@ function makeSolveOnce(given: {
   readonly conditionOf: ReturnType<typeof recordedUnder>["conditionOf"];
 }) {
   let solves = 0;
-  const pinTools = comparisonToolsPinner(() => read(given.written, TRACE_KINDS));
+  const pinTools = comparisonToolsPinner(() => readCompact(given.written, TRACE_KINDS));
   return async (
     task: TaskPackage,
     harness: Kept,
@@ -417,7 +426,7 @@ export async function openCampaign(args: CampaignArgs) {
     conditionOf,
     setting,
     reviewers: (reader: AuditorConfig) => {
-      const prompt = openingOf(read(written, TRACE_KINDS))?.prompt ?? undefined;
+      const prompt = openingOf(readCompact(written, TRACE_KINDS))?.prompt ?? undefined;
       const sandbox = (c: string) => ({ repoRoot: REPO, otherTrees: trees, engines: { checks: c, tools } });
       return {
         practiceReviewer: {
@@ -482,7 +491,7 @@ export async function resolveCheckpoint(
       writeProgramsControl(s, source.dir, source.digest),
     );
   }
-  const events = read(campaign.log, TRACE_KINDS);
+  const events = readCompact(campaign.log, TRACE_KINDS);
   const built = asked === "latest" ? latestBuilt(events) : asked === PROMOTED ? promoted(events) : null;
   if (asked === "starter" || ((asked === "latest" || asked === PROMOTED) && built === null))
     return await starter(campaign);

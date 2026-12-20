@@ -4,9 +4,7 @@ import { asNumber, asString, isNumber, isRecord, isString } from "../../../../sr
 import { plural } from "../../../../src/meta/text.ts";
 import type { LogEventDetail, Query, Timeline, TimelineGroup, TimelineRow } from "../models.ts";
 import { money, seconds } from "../views/format.ts";
-import { type Reading, Unanswerable } from "./context.ts";
-import { once } from "./folds.ts";
-import { campaignAt } from "./logs.ts";
+import { campaignAt, once, type Reading, Unanswerable } from "./logs.ts";
 
 interface Open {
   readonly row: TimelineRow;
@@ -17,234 +15,169 @@ interface Open {
   said: string;
 }
 
-type LineFormatter = (data: LogEvent["data"], kind: string) => { group: TimelineGroup; what: string };
-
-const SEAT_LABELS = new Map<string, string | null>(
-  Object.entries({
-    build: "Builder session",
-    exam: "Examiner session",
-    draft: "Exam draft",
-    referee: null,
-    solve: null,
-  } satisfies Record<TraceRole, string | null>),
-);
-const UNSAID: ReadonlySet<string> = new Set([
-  "verdict",
-  "condition.recorded",
-  "referee.finding",
-  "referee.pair",
-  "referee.brief",
-]);
-const WAITS = new Map([
-  ["provider", "for the provider's limit to reset"],
-  ["network", "after the network failed a session"],
-]);
-const TRACE_PART = new Map<string, "turns" | "calls" | "compactions">([
-  ["turn", "turns"],
-  ["call", "calls"],
-  ["compacted", "compactions"],
-]);
-const TASK_NOTE = new Map<string, (data: LogEvent["data"]) => string | null>([
-  ["task.proposed", (data) => `proposed in ${asString(data.session) ?? "?"}`],
-  ["task.state", (data) => asString(data.state)],
-  ["task.feasible", () => "valid answer recorded"],
-]);
-
-const many = (value: unknown): number | null => (Array.isArray(value) ? value.length : asNumber(value));
-const joined = (...parts: readonly (string | null)[]): string =>
-  parts.filter((part): part is string => part !== null && part !== "").join(" · ");
-
-const harnessDigest = (data: LogEvent["data"]) => asString(data.harness)?.slice(0, 12) ?? "a harness";
-const checkerLine: LineFormatter = (data, kind) => {
-  const [checks, admitted, faults] = [
-    many(data.checks) ?? many(data.rows),
-    many(data.admitted),
-    many(data.faults),
-  ];
-  const label =
-    kind === "contract.frozen"
-      ? "Contract frozen"
-      : kind === "checker.admitted"
-        ? "Checker admitted"
-        : "Checks read";
-  const isExt = kind === "checker.admitted";
-  return {
-    group: "campaign",
-    what: joined(
-      label,
-      isExt ? (asString(data.digest)?.slice(0, 12) ?? null) : null,
-      isExt ? asString(data.language) : null,
-      checks === null ? null : plural(checks, "check"),
-      admitted === null ? null : `${String(admitted)} admitted`,
-      faults === null ? null : plural(faults, "fault"),
-    ),
-  };
+const SEAT_LABELS: Record<string, string | null> = {
+  build: "Builder session",
+  exam: "Examiner session",
+  draft: "Exam draft",
+  referee: null,
+  solve: null,
+} satisfies Record<TraceRole, string | null>;
+const UNSAID = new Set(["verdict", "condition.recorded", "referee.finding", "referee.pair", "referee.brief"]);
+const STRIPPED = new Set(["task.proposed", "verdict", "task.feasible", "exam.drafted"]);
+const WAITS: Record<string, string> = {
+  provider: "for the provider's limit to reset",
+  network: "after the network failed a session",
+};
+const TRACE_PART: Record<string, "turns" | "calls" | "compactions"> = {
+  turn: "turns",
+  call: "calls",
+  compacted: "compactions",
+};
+const TASK_NOTE: Record<string, (data: LogEvent["data"]) => string | null> = {
+  "task.proposed": (d) => `proposed in ${asString(d.session) ?? "?"}`,
+  "task.state": (d) => asString(d.state),
+  "task.feasible": () => "valid answer recorded",
+};
+const GROUP_OF: Record<string, TimelineGroup> = {
+  "campaign.waited": "wait",
+  "harness.version": "harness",
+  "harness.promoted": "harness",
+  "harness.reverted": "harness",
+  "harness.imported": "harness",
+  "build.checkpoint": "harness",
+  "comparison.started": "session",
+  "comparison.reported": "session",
 };
 
-const EVENT_FORMATTERS = new Map<string, LineFormatter>(
-  Object.entries({
-    "referee.practice": (data) => ({
-      group: "campaign",
-      what: joined(
-        "Practice audit",
-        asString(data.to) === null ? "No handover" : `To ${asString(data.to) ?? ""}`,
-        asString(data.crash),
-      ),
-    }),
-    "campaign.opened": (data) => {
-      const solver = asString(isRecord(data.solver) ? data.solver.model : data.solver);
-      const parent = asString(isRecord(data.parent) ? data.parent.campaign : null);
-      return {
-        group: "campaign",
-        what: joined(
-          "Campaign opened",
-          asString(data.project),
-          parent === null ? null : `from ${parent}`,
-          solver === null ? null : `solver ${solver}`,
-          isNumber(data.budget) ? `budget ${money(data.budget)}` : null,
-        ),
-      };
-    },
-    "campaign.setting": (data) => ({
-      group: "campaign",
-      what: joined(
-        "Setting fixed",
-        isNumber(data.modelTurns) ? plural(data.modelTurns, "model turn") : null,
-        isNumber(data.minutes) ? `${String(data.minutes)} min a solve` : null,
-        isNumber(data.solves) ? `${plural(data.solves, "rollout")} per arm` : null,
-      ),
-    }),
-    "campaign.move": (data) => ({
-      group: "campaign",
-      what: joined(`Move: ${asString(data.move) ?? "?"}`, asString(data.why)),
-    }),
-    "campaign.word": (data) => ({
-      group: "campaign",
-      what: joined(`Operator signal: ${asString(data.word) ?? "?"}`, asString(data.why)),
-    }),
-    "campaign.ended": (data) => ({
-      group: "campaign",
-      what: joined(
-        `Campaign ended: ${asString(data.ending) ?? "?"}`,
-        isString(data.successor) ? `successor ${data.successor}` : asString(data.why),
-      ),
-    }),
-    "exam.revised": (data) => ({
-      group: "campaign",
-      what: joined(
-        `Exam revised (${asString(data.kind) ?? "?"})`,
-        asString(data.draftHash)?.slice(0, 12) ?? null,
-      ),
-    }),
-    "campaign.waited": (data) => {
-      const waitedFor = asString(data.for);
-      return {
-        group: "wait",
-        what: [
-          "Waited",
-          isNumber(data.ms) ? seconds(data.ms / 1000) : null,
-          waitedFor === null ? null : (WAITS.get(waitedFor) ?? `for ${waitedFor}`),
-        ]
-          .filter((part) => part !== null)
-          .join(" "),
-      };
-    },
-    "checker.read": checkerLine,
-    "checker.admitted": () => ({ group: "campaign", what: "Task checker admitted" }),
-    "contract.frozen": checkerLine,
-    "harness.version": (data) => ({
-      group: "harness",
-      what: joined("Harness version", asString(data.version), asString(data.note)),
-    }),
-    "harness.promoted": (data) => ({
-      group: "harness",
-      what: `Promoted ${harnessDigest(data)} to reference`,
-    }),
-    "harness.reverted": (data) => ({
-      group: "harness",
-      what: `Reverted reference to ${harnessDigest(data)}`,
-    }),
-    "harness.imported": (data) => ({ group: "harness", what: `Imported ${harnessDigest(data)}` }),
-    "build.checkpoint": (data) => ({
-      group: "harness",
-      what: data.harness === null ? "Pending checkpoint released" : "Harness kept before a comparison",
-    }),
-    "comparison.started": (data) => {
-      const tasks = many(data.tasks);
-      return {
-        group: "session",
-        what: joined(
-          "Comparison started",
-          tasks === null ? null : plural(tasks, "task"),
-          isNumber(data.solves) ? `${plural(data.solves, "rollout")} per arm` : null,
-        ),
-      };
-    },
-    "comparison.reported": (data) => ({
-      group: "session",
-      what:
-        data.abandoned === true
-          ? "Pending comparison abandoned"
-          : `Comparison read ${asString(data.reading) ?? "nothing"}${data.screened === true ? " (screened)" : ""}`,
-    }),
-  } satisfies Record<string, LineFormatter>),
-);
+const many = (v: unknown): number | null => (Array.isArray(v) ? v.length : asNumber(v));
+const joined = (...parts: readonly (string | null)[]): string =>
+  parts.filter((p): p is string => p !== null && p !== "").join(" · ");
+const digest = (d: LogEvent["data"]) => asString(d.harness)?.slice(0, 12) ?? "a harness";
+const checkerLine = (d: LogEvent["data"], kind: string) => {
+  const [checks, admitted, faults] = [many(d.checks) ?? many(d.rows), many(d.admitted), many(d.faults)];
+  return joined(
+    kind === "contract.frozen" ? "Contract frozen" : "Checks read",
+    checks === null ? null : plural(checks, "check"),
+    admitted === null ? null : `${String(admitted)} admitted`,
+    faults === null ? null : plural(faults, "fault"),
+  );
+};
 
-function endingWords(ending: unknown): string {
-  if (!isRecord(ending)) return "ended";
-  if (ending.outcome === "pass") return "valid";
-  if (ending.outcome === "flagged") return "flagged";
-  return asString(ending.kind) ?? asString(ending.outcome) ?? "ended";
-}
+const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> = {
+  "referee.practice": (d) =>
+    joined(
+      "Practice audit",
+      asString(d.to) === null ? "No handover" : `To ${asString(d.to) ?? ""}`,
+      asString(d.crash),
+    ),
+  "campaign.opened": (d) => {
+    const solver = asString(isRecord(d.solver) ? d.solver.model : d.solver);
+    const parent = asString(isRecord(d.parent) ? d.parent.campaign : null);
+    return joined(
+      "Campaign opened",
+      asString(d.project),
+      parent === null ? null : `from ${parent}`,
+      solver === null ? null : `solver ${solver}`,
+      isNumber(d.budget) ? `budget ${money(d.budget)}` : null,
+    );
+  },
+  "campaign.setting": (d) =>
+    joined(
+      "Setting fixed",
+      isNumber(d.modelTurns) ? plural(d.modelTurns, "model turn") : null,
+      isNumber(d.minutes) ? `${String(d.minutes)} min a solve` : null,
+      isNumber(d.solves) ? `${plural(d.solves, "rollout")} per arm` : null,
+    ),
+  "campaign.move": (d) => joined(`Move: ${asString(d.move) ?? "?"}`, asString(d.why)),
+  "campaign.word": (d) => joined(`Operator signal: ${asString(d.word) ?? "?"}`, asString(d.why)),
+  "campaign.ended": (d) =>
+    joined(
+      `Campaign ended: ${asString(d.ending) ?? "?"}`,
+      isString(d.successor) ? `successor ${d.successor}` : asString(d.why),
+    ),
+  "exam.revised": (d) =>
+    joined(`Exam revised (${asString(d.kind) ?? "?"})`, asString(d.draftHash)?.slice(0, 12) ?? null),
+  "campaign.waited": (d) => {
+    const w = asString(d.for);
+    return [
+      "Waited",
+      isNumber(d.ms) ? seconds(d.ms / 1000) : null,
+      w === null ? null : (WAITS[w] ?? `for ${w}`),
+    ]
+      .filter((p) => p !== null)
+      .join(" ");
+  },
+  "checker.read": checkerLine,
+  "checker.admitted": () => "Task checker admitted",
+  "contract.frozen": checkerLine,
+  "harness.version": (d) => joined("Harness version", asString(d.version), asString(d.note)),
+  "harness.promoted": (d) => `Promoted ${digest(d)} to reference`,
+  "harness.reverted": (d) => `Reverted reference to ${digest(d)}`,
+  "harness.imported": (d) => `Imported ${digest(d)}`,
+  "build.checkpoint": (d) =>
+    d.harness === null ? "Pending checkpoint released" : "Harness kept before a comparison",
+  "comparison.started": (d) => {
+    const tasks = many(d.tasks);
+    return joined(
+      "Comparison started",
+      tasks === null ? null : plural(tasks, "task"),
+      isNumber(d.solves) ? `${plural(d.solves, "rollout")} per arm` : null,
+    );
+  },
+  "comparison.reported": (d) =>
+    d.abandoned === true
+      ? "Pending comparison abandoned"
+      : `Comparison read ${asString(d.reading) ?? "nothing"}${d.screened === true ? " (screened)" : ""}`,
+};
 
-function handedOver(seat: string, data: LogEvent["data"]): string | null {
+function handedOver(seat: string, d: LogEvent["data"]): string | null {
   if (seat === "exam") {
-    const tallies = [
-      ["proposed", many(data.proposed)],
-      ["held out", many(data.held)],
-      ["refused", many(data.refused)],
-    ] as const;
-    return tallies
-      .flatMap(([word, value]) => (value === null ? [] : [`${String(value)} ${word}`]))
+    return (
+      [
+        ["proposed", many(d.proposed)],
+        ["held out", many(d.held)],
+        ["refused", many(d.refused)],
+      ] as const
+    )
+      .flatMap(([word, v]) => (v === null ? [] : [`${String(v)} ${word}`]))
       .join(", ");
   }
   if (seat !== "build") return null;
-  const solves = many(data.practiceSolves);
+  const solves = many(d.practiceSolves);
   return joined(
-    data.changed === true ? "changed the harness" : data.changed === false ? "left the harness" : null,
+    d.changed === true ? "changed the harness" : d.changed === false ? "left the harness" : null,
     solves === null ? null : plural(solves, "practice solve"),
   );
 }
 
-function ownerOf(seat: string, data: LogEvent["data"]): string | null {
-  if (seat === "solve") return isString(data.solve) ? `solve ${data.solve}` : null;
-  if (seat === "referee") return isString(data.reader) ? `referee ${data.reader}` : null;
-  return isString(data.session) ? `${seat} ${data.session}` : null;
-}
+const ownerOf = (seat: string, d: LogEvent["data"]): string | null =>
+  seat === "solve"
+    ? isString(d.solve)
+      ? `solve ${d.solve}`
+      : null
+    : seat === "referee"
+      ? isString(d.reader)
+        ? `referee ${d.reader}`
+        : null
+      : isString(d.session)
+        ? `${seat} ${d.session}`
+        : null;
 
-function finishLine(line: Open, seat: string, event: LogEvent): void {
-  const { data } = event;
-  const outcome =
-    seat === "solve"
-      ? endingWords(data.ending)
-      : joined(asString(data.ended) ?? "ended", handedOver(seat, data));
-  line.said = joined(
-    line.said,
-    outcome,
-    isNumber(data.seconds) ? seconds(data.seconds) : null,
-    isNumber(data.billed) ? money(data.billed) : null,
-  );
-  line.until = event.at;
-}
+const endingWords = (e: unknown): string =>
+  !isRecord(e)
+    ? "ended"
+    : e.outcome === "pass"
+      ? "valid"
+      : e.outcome === "flagged"
+        ? "flagged"
+        : (asString(e.kind) ?? asString(e.outcome) ?? "ended");
 
 const linesIn = once(({ events }) => {
   const lines: Open[] = [];
-  const open = new Map<string, Open>();
-  const held = new Map<string, string>();
-  const solveOf = (data: LogEvent["data"]) =>
-    `${asString(data.task) ?? "?"} ${asString(data.comparison) ?? ""}`;
+  const [open, held] = [new Map<string, Open>(), new Map<string, string>()];
+  const solveKey = (d: LogEvent["data"]) => `${asString(d.task) ?? "?"} ${asString(d.comparison) ?? ""}`;
   const start = (index: number, event: LogEvent, group: TimelineGroup, what: string, owner?: string) => {
-    const { data } = event;
+    const { data: d } = event;
     const line: Open = {
       row: {
         index,
@@ -252,9 +185,9 @@ const linesIn = once(({ events }) => {
         until: null,
         group,
         what,
-        session: asString(data.session) ?? asString(data.comparison),
-        solve: asString(data.solve),
-        task: asString(data.version) ?? (event.kind === "solve.started" ? asString(data.task) : null),
+        session: asString(d.session) ?? asString(d.comparison),
+        solve: asString(d.solve),
+        task: asString(d.version) ?? (event.kind === "solve.started" ? asString(d.task) : null),
       },
       until: null,
       turns: 0,
@@ -271,7 +204,7 @@ const linesIn = once(({ events }) => {
     if (UNSAID.has(kind)) continue;
     const [seat = "", part = ""] = kind.split(".");
     const owner = ownerOf(seat, data);
-    const counter = TRACE_PART.get(part);
+    const counter = TRACE_PART[part];
     if (counter !== undefined) {
       const counting =
         (owner === null ? undefined : open.get(owner)) ??
@@ -281,16 +214,16 @@ const linesIn = once(({ events }) => {
       continue;
     }
     if (kind === "campaign.waited" && data.for === undefined && isNumber(data.ms)) {
-      held.set(solveOf(data), `waited ${seconds(data.ms / 1000)} for the host's load`);
+      held.set(solveKey(data), `waited ${seconds(data.ms / 1000)} for the host's load`);
       continue;
     }
-    const label = SEAT_LABELS.get(seat) ?? null;
+    const label = SEAT_LABELS[seat] ?? null;
     const tracked = seat === "solve" || label !== null;
     if (part === "started" && owner !== null && tracked) {
       let what: string;
       if (seat === "solve") {
-        const waited = held.get(solveOf(data)) ?? null;
-        held.delete(solveOf(data));
+        const waited = held.get(solveKey(data)) ?? null;
+        held.delete(solveKey(data));
         what = joined(
           `Solve ${asString(data.solve) ?? "?"}`,
           asString(data.comparison) ?? "practice",
@@ -302,7 +235,15 @@ const linesIn = once(({ events }) => {
     }
     const line = owner === null ? undefined : open.get(owner);
     if (part === "finished" && line !== undefined && tracked) {
-      finishLine(line, seat, event);
+      line.said = joined(
+        line.said,
+        seat === "solve"
+          ? endingWords(data.ending)
+          : joined(asString(data.ended) ?? "ended", handedOver(seat, data)),
+        isNumber(data.seconds) ? seconds(data.seconds) : null,
+        isNumber(data.billed) ? money(data.billed) : null,
+      );
+      line.until = event.at;
       continue;
     }
     if (seat === "task" && isString(data.version)) {
@@ -310,61 +251,50 @@ const linesIn = once(({ events }) => {
       const known =
         open.get(task) ??
         start(index, event, "task", `Task ${asString(data.taskId) ?? data.version.slice(0, 12)}`, task);
-      known.said = joined(known.said, TASK_NOTE.get(kind)?.(data) ?? null);
+      known.said = joined(known.said, TASK_NOTE[kind]?.(data) ?? null);
       if (known.row.index !== index) known.until = event.at;
       continue;
     }
-    const words = EVENT_FORMATTERS.get(kind)?.(data, kind);
     const plain = kind.replaceAll(".", " ");
     start(
       index,
       event,
-      words?.group ?? "campaign",
-      words?.what ?? `${plain.charAt(0).toUpperCase()}${plain.slice(1)}`,
+      GROUP_OF[kind] ?? "campaign",
+      FORMATTERS[kind]?.(data, kind) ?? `${plain.charAt(0).toUpperCase()}${plain.slice(1)}`,
     );
   }
-  return lines.map(({ row, until, turns, calls, compactions, said: what }) => ({
+  return lines.map(({ row, until, turns, calls, compactions, said }) => ({
     ...row,
     until,
     what: joined(
-      what,
+      said,
       turns + calls === 0 ? null : `${plural(turns, "turn")}, ${plural(calls, "call")}`,
       compactions === 0 ? null : plural(compactions, "compaction"),
     ),
   }));
 });
 
-function counted(value: string | undefined, name: string): number {
-  if (value === undefined) return 0;
-  const number = Number(value);
-  if (!/^\d+$/u.test(value) || !Number.isSafeInteger(number))
-    throw new Unanswerable(400, `${name} is a whole number from 0, and ${value} is not`);
-  return number;
-}
-
 export function logAnswer(reading: Reading, query: Query<"log">): Timeline {
   const { log, issues } = campaignAt(reading, query.key);
   return { tier: reading.tier, issues, rows: linesIn(log), events: log.events.length };
 }
 
-const STRIPPED_KINDS: ReadonlySet<string> = new Set([
-  "task.proposed",
-  "verdict",
-  "task.feasible",
-  "exam.drafted",
-]);
-
 export function eventAnswer(reading: Reading, query: Query<"event">): LogEventDetail {
   const { found, log, issues } = campaignAt(reading, query.key);
-  const index = counted(query.index, "index");
+  const raw = query.index;
+  const index = raw === undefined ? 0 : Number(raw);
+  if (raw !== undefined && (!/^\d+$/u.test(raw) || !Number.isSafeInteger(index))) {
+    throw new Unanswerable(400, `index is a whole number from 0, and ${raw} is not`);
+  }
   const compact = log.events[index];
-  if (compact === undefined)
+  if (compact === undefined) {
     throw new Unanswerable(
       404,
       `the log holds ${String(log.events.length)} events, and no event ${String(index)}`,
     );
+  }
   const event =
-    STRIPPED_KINDS.has(compact.kind) || TRACE_KINDS.has(compact.kind)
+    STRIPPED.has(compact.kind) || TRACE_KINDS.has(compact.kind)
       ? (readEventAt(found.path, index) ?? compact)
       : compact;
   return { tier: reading.tier, issues, at: event.at, kind: event.kind, data: event.data };

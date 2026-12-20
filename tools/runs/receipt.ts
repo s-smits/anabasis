@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { AGENT_ROLES } from "#src/campaign/opening.ts";
 import { pauseWaitMs, pendingSignals, reachedPausesSince } from "#src/campaign/signal.ts";
-import { eventsOf, type LogEvent, logIndexAt, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, logIndexAt, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { effectiveEndedOf } from "#src/kernel/reports.ts";
 import { boundText } from "#src/meta/bounded-text.ts";
 import {
@@ -587,7 +587,7 @@ export function liveHere(host = "here", running = processes(), found = runs()): 
     .flatMap((run) => {
       const { writing, kept } = lifeOf(run, running);
       if (!writing && !kept) return [];
-      if (!writing && runState(run, read(run.path, TRACE_KINDS), running).kind !== "kept") return [];
+      if (!writing && runState(run, readCompact(run.path, TRACE_KINDS), running).kind !== "kept") return [];
       const launch = lastLaunch(run.path);
       return [
         {

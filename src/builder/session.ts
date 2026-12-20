@@ -3,7 +3,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { conditionsOf, type Limits } from "../kernel/condition.ts";
 import { type Contract, publicContract } from "../kernel/contract.ts";
-import { append, CALL_KINDS, isReferenceChange, read, TRACE_KINDS } from "../kernel/log.ts";
+import { append, CALL_KINDS, isReferenceChange, read, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import type { LogEvent } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
@@ -155,7 +155,7 @@ const ENDINGS = ["finished", "killed", "wall", "crashed", "turns"] as const;
 
 export async function practised(request: SolveRequest): Promise<Practised> {
   const ending = await solve(request);
-  const events = read(request.log, TRACE_KINDS);
+  const events = readCompact(request.log, TRACE_KINDS);
   const last = endedSolves(solvesIn(events).filter(({ id }) => id.startsWith(`${request.id}-`))).at(-1);
   const named = conditionsOf(events).get(request.condition)?.harness;
   const opened = last?.end.harness;
@@ -166,7 +166,7 @@ export async function practised(request: SolveRequest): Promise<Practised> {
 }
 
 export async function keepPractised(log: string, id: string, states: string): Promise<void> {
-  const { digest, kept } = lastPractice(read(log, TRACE_KINDS), id);
+  const { digest, kept } = lastPractice(readCompact(log, TRACE_KINDS), id);
   const opened = await practisedSnapshot(states, digest);
   if (opened !== null && !kept)
     append(log, "build.checkpoint", { session: id, harness: opened.harness.digest });
@@ -377,7 +377,7 @@ export function writeOpening(home: string, content: string): void {
 
 export async function openingFor(bench: Bench, preview?: Used): Promise<string> {
   const { request } = bench;
-  const recorded = read(request.log, CALL_KINDS);
+  const recorded = readCompact(request.log, CALL_KINDS);
   const used = preview ?? usedAt(bench, 0, 0, recorded);
   const campaign = campaignOf(recorded);
   const { practice, line: working } = await practiceFeedback(bench, recorded);
@@ -461,7 +461,7 @@ export async function building(request: BuildRequest, preview?: { opening: Openi
   const { bench, clock } = await makeBench(request, parent.digest, 0, dirs.staged);
   clock.close();
   const campaign = request.campaign?.(bench);
-  const used = usedAt(bench, 0, 0, read(request.log, CALL_KINDS), preview?.opening);
+  const used = usedAt(bench, 0, 0, readCompact(request.log, CALL_KINDS), preview?.opening);
   const first = await openingFor(bench, used);
   const sandbox: CommandSandbox = {
     base: {
@@ -511,7 +511,7 @@ async function converse(
       bench,
       offset + turns.length - (moment === "during-tools" ? 1 : 0),
       clock.seconds(),
-      request.cap === undefined && campaign === undefined ? [] : read(log, CALL_KINDS),
+      request.cap === undefined && campaign === undefined ? [] : readCompact(log, CALL_KINDS),
     );
   let footerSent = false;
   let compacted = false;
@@ -537,7 +537,7 @@ async function converse(
     if (
       campaign === undefined &&
       request.cap !== undefined &&
-      billedParts(read(log, CALL_KINDS), request.id).session >= request.cap.dollars
+      billedParts(readCompact(log, CALL_KINDS), request.id).session >= request.cap.dollars
     ) {
       bench.halt.abort();
     }
@@ -574,7 +574,7 @@ async function converse(
       await bench.practising;
       if (compacted) return joinSections(await refreshedOpening(), ...early.splice(0));
       const hook = campaign?.hook(true);
-      const { line } = await practiceFeedback(bench, read(log, TRACE_KINDS));
+      const { line } = await practiceFeedback(bench, readCompact(log, TRACE_KINDS));
       return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...early.splice(0));
     },
     onTurn: () => {
@@ -639,7 +639,10 @@ async function finishSession(
     frozen = await snapshot(bench, stopSnapshot);
   } catch (error) {
     broken = errorMessage(error);
-    frozen = await practisedSnapshot(request.states, lastPractice(read(log, TRACE_KINDS), request.id).digest);
+    frozen = await practisedSnapshot(
+      request.states,
+      lastPractice(readCompact(log, TRACE_KINDS), request.id).digest,
+    );
   } finally {
     clock.close();
   }
@@ -718,10 +721,10 @@ export async function sessionOnce(
   builder?: (request: BuildRequest) => Promise<Built>,
 ) {
   const parent = (await openHarness(request.parent)).digest;
-  if ((await left(read(request.log, TRACE_KINDS), request, parent)) === undefined) {
+  if ((await left(readCompact(request.log, TRACE_KINDS), request, parent)) === undefined) {
     await (builder ?? build)(request);
   }
-  const built = await left(read(request.log, TRACE_KINDS), request, parent);
+  const built = await left(readCompact(request.log, TRACE_KINDS), request, parent);
   if (built === undefined) throw new Error(`session ${request.id} ran and left no record in the log`);
   return built;
 }
@@ -745,7 +748,7 @@ export async function build(request: BuildRequest): Promise<Built> {
     if (
       durable &&
       lstatSync(dirs.home, { throwIfNoEntry: false })?.isDirectory() !== true &&
-      read(request.log, TRACE_KINDS).some(({ kind }) => kind === BUILD_STARTED)
+      readCompact(request.log, TRACE_KINDS).some(({ kind }) => kind === BUILD_STARTED)
     ) {
       throw new Error("The recorded Builder workspace is missing.");
     }

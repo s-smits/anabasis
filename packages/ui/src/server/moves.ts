@@ -15,7 +15,7 @@ import { passed, type Ran } from "../../../../src/kernel/solves.ts";
 import { asNumber, asString, isNumber, isString } from "../../../../src/meta/json-shape.ts";
 import { median } from "../../../../src/meta/tally.ts";
 import type { Carried, ComparisonBar, LeftOut, Move, Outcome, Share } from "../models.ts";
-import { campaignIn, type Log, once, ranIn, reportsIn, rulingsOf } from "./folds.ts";
+import { campaignIn, type Log, once, ranIn, reportsIn, rulingsOf } from "./logs.ts";
 
 type Step = Move["step"];
 type ComparisonMove = Extract<Move, { readonly step: "comparison" }>;

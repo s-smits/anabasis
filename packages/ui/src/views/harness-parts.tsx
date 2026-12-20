@@ -8,7 +8,7 @@ import {
 } from "../../../../src/meta/bundle-layout.ts";
 import { plural } from "../../../../src/meta/text.ts";
 import { type Of, useHarness } from "../live.ts";
-import { useHeld } from "./held.ts";
+import { useHeld } from "../waited.ts";
 
 const PARTS: readonly (readonly [string, (path: string) => boolean])[] = [
   ["Guide", (path) => path === `${AGENT_DIR}${GUIDE_FILE}`],

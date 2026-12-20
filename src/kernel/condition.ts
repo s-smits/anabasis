@@ -2,7 +2,7 @@ import { parseJsonAs } from "../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { hashJsonValue, requireJsonValue } from "../meta/stable-json.ts";
-import { append, type EventKind, eventsOf, type LogEvent, read } from "./log.ts";
+import { append, type EventKind, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "./log.ts";
 import type { PriceTable } from "./meter.ts";
 
 const RECORDED: EventKind = "condition.recorded";
@@ -91,7 +91,7 @@ export function settingId(setting: Setting): string {
 
 export function recordCondition(log: string, condition: Condition): string {
   const id = conditionId(condition);
-  if (!read(log, (kind) => kind !== RECORDED).some((event) => event.data.id === id)) {
+  if (!eventsOf(readCompact(log, TRACE_KINDS), RECORDED).some(({ event }) => event.data.id === id)) {
     append(log, RECORDED, { id, condition: requireJsonValue(condition) });
   }
   return id;

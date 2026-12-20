@@ -11,7 +11,7 @@ import {
 } from "#src/campaign/signal.ts";
 import { EXAMINER_HOMES, examinerDirs, restoreHome } from "#src/examiner/shell.ts";
 import { lastHost } from "#src/kernel/condition.ts";
-import { append, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
+import { append, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endedData, lastReports } from "#src/kernel/reports.ts";
 import { examinerSessions } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
@@ -716,7 +716,7 @@ function seedPointsOf(events: readonly LogEvent[]): string[] {
 
 export function codeLine(tree: string, folder: string): string {
   const here = hostOf(tree);
-  const ran = lastHost(read(join(folder, LOG_FILE)));
+  const ran = lastHost(readCompact(join(folder, LOG_FILE), TRACE_KINDS));
   if (here === undefined) return `code: ${tree} holds no host code to read`;
   if (ran === undefined) return `code: ${here.slice(0, 8)} here; the seed records no condition by its cut`;
   return `code: ${here.slice(0, 8)} here, ${ran === here ? "the code" : `not the ${ran.slice(0, 8)}`} its source ran at the cut`;
@@ -741,7 +741,7 @@ export function seedCampaign(from: string, to: string, cut: SeedCut) {
       }
     };
     for (const part of ["exams", "states"]) copy(part);
-    const events = read(join(to, LOG_FILE));
+    const events = readCompact(join(to, LOG_FILE), TRACE_KINDS);
     for (const { kind, data } of events) {
       if (kind === "build.started" && isString(data.session)) copy(join("memory", data.session));
     }

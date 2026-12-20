@@ -648,7 +648,7 @@ export interface Witness {
   readonly files?: readonly AnswerFile[];
 }
 
-export type PreparedWitness =
+type PreparedWitness =
   | { readonly ok: true; readonly witness: Witness }
   | { readonly ok: false; readonly reason: string };
 

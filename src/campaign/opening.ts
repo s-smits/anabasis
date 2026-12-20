@@ -1,6 +1,6 @@
 import { draftOf } from "../examiner/draft.ts";
 import { codeObjective, hasJudge } from "../kernel/contract.ts";
-import { CALL_KINDS, type EventKind, eventsOf, type LogEvent, read } from "../kernel/log.ts";
+import { CALL_KINDS, eventsOf, type LogEvent, readCompact } from "../kernel/log.ts";
 import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { billedAll } from "../kernel/meter.ts";
 import { SIZE } from "../kernel/size.ts";
@@ -34,19 +34,6 @@ export const AGENT_ROLES = ["builder", "examiner", "reviewer"] as const;
 const SETTING = "campaign.setting";
 const FLYING = new Map<string, number>();
 
-const UNBILLED: ReadonlySet<EventKind> = new Set([
-  ...CALL_KINDS,
-  "verdict",
-  "condition.recorded",
-  "exam.drafted",
-  "exam.revised",
-  "checker.admitted",
-  "task.proposed",
-  "task.feasible",
-  "task.gate",
-  "task.state",
-]);
-
 export function inFlight(log: string): number {
   return FLYING.get(log) ?? 0;
 }
@@ -65,7 +52,7 @@ export class BudgetExhausted extends Error {
 }
 
 export function affords(log: string, count: number): boolean {
-  const left = budgetLeft(read(log, UNBILLED));
+  const left = budgetLeft(readCompact(log, CALL_KINDS));
   return left === null || left.dollars >= (inFlight(log) + count) * left.reserve;
 }
 

@@ -60,7 +60,7 @@ const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", REVERTED];
 const RECORD_KINDS: readonly EventKind[] = ["task.state", "task.gate", "task.feasible"];
 const BUILT_KINDS: readonly EventKind[] = ["build.checkpoint", BUILD_FINISHED, REVERTED];
 export function capHolds({ dollars, reserve }: Cap): boolean {
-  return [dollars, reserve].every((amount) => Number.isFinite(amount) && amount > 0);
+  return Number.isFinite(dollars) && dollars > 0 && Number.isFinite(reserve) && reserve > 0;
 }
 
 export function lastReports(
@@ -68,26 +68,29 @@ export function lastReports(
   read: "all" | "current" = "current",
 ): ComparisonReport[] {
   const found = new Map<string, ComparisonReport>();
-  for (const { index, event } of eventsOf(events, REPORTED)) {
-    const { data } = event;
+  for (const {
+    index,
+    event: { data },
+  } of eventsOf(events, REPORTED)) {
     if (!isString(data.session) || (data.ladder === true && read !== "all")) continue;
     found.set(data.session, { session: data.session, index: found.get(data.session)?.index ?? index, data });
   }
   return [...found.values()];
 }
 
+export const startedComparisons = (events: readonly LogEvent[]): string[] => [
+  ...new Set(
+    eventsOf(events, STARTED).flatMap(({ event: { data } }) =>
+      data.ladder !== true && isString(data.session) ? [data.session] : [],
+    ),
+  ),
+];
+
 export function requireBetweenDraws(events: readonly LogEvent[]): void {
   const reported = new Set(lastReports(events).map((row) => row.session));
-  if (startedComparisons(events).some((id) => !reported.has(id)))
+  if (startedComparisons(events).some((id) => !reported.has(id))) {
     throw new Error("Wait for the registered comparison to finish.");
-}
-
-export function startedComparisons(events: readonly LogEvent[]): string[] {
-  const seen = new Set<string>();
-  for (const { event } of eventsOf(events, STARTED)) {
-    if (event.data.ladder !== true && isString(event.data.session)) seen.add(event.data.session);
   }
-  return [...seen];
 }
 
 export function latestBuilt(events: readonly LogEvent[]): string | null {
@@ -107,50 +110,40 @@ export function latestBuilt(events: readonly LogEvent[]): string | null {
   return asString(left);
 }
 
-export function promoted(events: readonly LogEvent[]): string | null {
-  const harness = eventsOf(events, REFERENCE_KINDS).at(-1)?.event.data.harness;
-  return asString(harness);
-}
+export const promoted = (events: readonly LogEvent[]): string | null =>
+  asString(eventsOf(events, REFERENCE_KINDS).at(-1)?.event.data.harness);
 
-function endingAt(last: LogEvent | undefined) {
-  if (last?.kind !== "campaign.ended" || !isString(last.data.ending)) return null;
-  return { ending: last.data.ending, why: asString(last.data.why) ?? "" };
-}
+const endingAt = (last: LogEvent | undefined) =>
+  last?.kind === "campaign.ended" && isString(last.data.ending)
+    ? { ending: last.data.ending, why: asString(last.data.why) ?? "" }
+    : null;
 
-export function endedOf(events: readonly LogEvent[]) {
-  return endingAt(events.at(-1));
-}
-
-export function effectiveEndedOf(events: readonly LogEvent[]) {
-  return endingAt(events.findLast(({ kind }) => kind !== "campaign.word"));
-}
-
+export const endedOf = (events: readonly LogEvent[]) => endingAt(events.at(-1));
+export const effectiveEndedOf = (events: readonly LogEvent[]) =>
+  endingAt(events.findLast(({ kind }) => kind !== "campaign.word"));
 export const endingOf = (events: readonly LogEvent[]): string | null =>
   effectiveEndedOf(events)?.ending ?? null;
 
-export function endedData(
+export const endedData = (
   events: readonly LogEvent[],
   {
     ending,
     why,
     answers,
   }: { readonly ending: string; readonly why: string; readonly answers?: readonly number[] },
-): JsonObject {
-  return {
-    ending,
-    why,
-    reference: promoted(events) ?? "starter",
-    latest: latestBuilt(events),
-    ...keyIfDefined("answers", answers === undefined ? undefined : [...answers]),
-  };
-}
+): JsonObject => ({
+  ending,
+  why,
+  reference: promoted(events) ?? "starter",
+  latest: latestBuilt(events),
+  ...keyIfDefined("answers", answers === undefined ? undefined : [...answers]),
+});
 
 export function referenceOf(events: readonly LogEvent[]): string | null {
   const current = promoted(events);
   if (current !== null) return current;
   const reports = lastReports(events);
-  const harness = reports.map(({ data }) => data.starter).find(isString) ?? reports[0]?.data.old;
-  return asString(harness);
+  return asString(reports.map(({ data }) => data.starter).find(isString) ?? reports[0]?.data.old);
 }
 
 export function comparedAs(

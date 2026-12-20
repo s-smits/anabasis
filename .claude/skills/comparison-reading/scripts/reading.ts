@@ -15,7 +15,7 @@ import {
   UNMEASURED,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
-import type { Paired, StepTest, Tally } from "#src/kernel/compare.ts";
+import type { Paired, Tally } from "#src/kernel/compare.ts";
 import { CALL_KINDS, type LogEvent, readCompact } from "#src/kernel/log.ts";
 import { headroomStatus, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
@@ -32,7 +32,7 @@ import {
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { percent } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
-import { formatSideGap, sideGap, type SideGap } from "#tools/wri/pairs.ts";
+import { formatSideGap, sideGap } from "#tools/wri/pairs.ts";
 import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/promotion.ts";
 
 const USAGE = `usage:
@@ -45,59 +45,8 @@ const ZONE_HEADER =
   "campaign\tcomparison\tkind\tepoch\treading\ttasks\tref_none\tref_some\tref_all\tref_valid_share\tuntied_validity\tuntied_objective\ttied\tuntied_share\taa_untied\taa_share";
 
 type Tested = Tally & { readonly p: number };
-interface Start {
-  readonly data: JsonObject;
-  readonly rate: number | null;
-}
-type Zone = Readonly<
-  Record<
-    "tasks" | "none" | "some" | "all" | "valid" | "solves" | "validity" | "code" | "judge" | "tied",
-    number
-  >
->;
-interface Row {
-  readonly session: string;
-  readonly reading: string;
-  readonly old: string;
-  readonly fresh: string | null;
-  readonly level: number;
-  readonly test: StepTest;
-  readonly screened: boolean;
-  readonly solves: number | null;
-  readonly scored:
-    | (Tested & { readonly detectable: number | null | undefined; readonly falseRate: number | null })
-    | null;
-  readonly unbilled: Tested | null;
-  readonly frontier: Tested | null;
-  readonly retained: Tested | typeof UNMEASURED | null;
-  readonly aa:
-    | (Tally & { readonly flips: number | null; readonly omitted: boolean; readonly step: boolean })
-    | null;
-  readonly reverse: number | null;
-  readonly margin: { readonly spare: number } | { readonly short: number | null } | null;
-  readonly need: {
-    readonly losses: number;
-    readonly wins: number | null;
-    readonly untied: number;
-    readonly most: { readonly wins: number; readonly losses: number } | null;
-  } | null;
-  readonly cap: {
-    readonly dollars: number | null;
-    readonly reserve: number | null;
-    readonly solves: number | null;
-    readonly rate: number | null;
-    readonly cost: number | null;
-    readonly capped: boolean | null;
-  };
-  readonly room: "saturated" | "unsolvable" | "open";
-  readonly tallied: number;
-  readonly apart: Readonly<Record<(typeof APART)[number], number>>;
-  readonly reread: "step" | "no-step" | null;
-  readonly kind: "starter" | "candidate";
-  readonly epoch: number;
-  readonly zone: Zone | null;
-  readonly gap: { readonly old: SideGap; readonly fresh: SideGap } | null;
-}
+type Start = { readonly data: JsonObject; readonly rate: number | null };
+type Row = ReturnType<typeof rowsOf>[number];
 
 const numbers = (v: JsonValue | undefined) => (Array.isArray(v) && v.every(isNumber) ? v : null);
 const count = (v: JsonValue | undefined) => (Array.isArray(v) ? v.length : 0);
@@ -113,12 +62,7 @@ function testedIn(value: JsonValue | undefined): Tested | null {
     : null;
 }
 
-function rowOf(
-  session: string,
-  data: JsonObject,
-  level: number | null,
-  start?: Start,
-): Omit<Row, "zone" | "gap" | "epoch"> {
+function rowOf(session: string, data: JsonObject, level: number | null, start?: Start) {
   const at = level ?? numberOf(data.level);
   const method = stepTestIn(start?.data);
   const pFor = (values: readonly number[]) => (method === "sign" ? signTestP(values) : wilcoxonP(values));
@@ -200,14 +144,14 @@ function rowOf(
     },
     reread: Array.isArray(scored?.differences)
       ? isSignificant(scoresIn(data.scored), at, method)
-        ? "step"
-        : "no-step"
+        ? ("step" as const)
+        : ("no-step" as const)
       : null,
-    kind: data.fresh === data.starter ? "starter" : "candidate",
+    kind: data.fresh === data.starter ? ("starter" as const) : ("candidate" as const),
   };
 }
 
-function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>): Pick<Row, "zone" | "gap"> {
+function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>) {
   const gap = pairs.some(({ objective }) => objective !== undefined)
     ? { old: sideGap(pairs, "old", bests), fresh: sideGap(pairs, "fresh", bests) }
     : null;
@@ -234,7 +178,7 @@ function pairedOf(pairs: readonly Paired[], bests: ReadonlyMap<string, number>):
   return { zone, gap };
 }
 
-function rowsOf(events: readonly LogEvent[], level: number | null, only: string | null): Row[] {
+function rowsOf(events: readonly LogEvent[], level: number | null, only: string | null) {
   const solves = ended(solvesIn(events));
   const starts = new Map(
     events.flatMap(({ kind, data }, at): [string, Start][] =>

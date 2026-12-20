@@ -136,7 +136,7 @@ function claudeWaitUntil({ events, flags, launched, now, waitMs }: TurnContext):
     const model = asked.get(id) ?? models[role];
     return model === undefined || model.startsWith("claude/");
   };
-  const waits = standingWaits(events.slice(launched))
+  const waits = standingWaits(events, launched)
     .filter(
       ({ wait, owner }) =>
         wait.for === "provider" && wait.until - now > waitMs && owner !== null && isClaudeOwner(owner),
@@ -149,7 +149,7 @@ function keeperTurnOf(
   state: RunState,
   ctx: TurnContext,
 ): { readonly turn: Turn; readonly moveUntil: number | null } {
-  const builder = ctx.events.findLast(({ kind }) => kind === "build.started" || kind === "build.finished");
+  const builder = eventsOf(ctx.events, ["build.started", "build.finished"]).at(-1)?.event;
   if (state.kind !== "waiting" || state.draining === true) {
     const turn = turnOf(state, ctx.now, ctx.waitMs);
     return {
@@ -225,8 +225,8 @@ const doneLine = (name: string, state: RunState): string =>
       : `${name} lost its Builder conversation: kept no longer`;
 
 const stopWordCount = (events: readonly LogEvent[]): number =>
-  events.filter(
-    ({ kind, data }) => kind === "campaign.word" && (data.word === "stop" || data.word === "pause"),
+  eventsOf(events, "campaign.word").filter(
+    ({ event: { data } }) => data.word === "stop" || data.word === "pause",
   ).length;
 
 const moveActive = (

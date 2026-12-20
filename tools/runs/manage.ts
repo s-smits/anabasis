@@ -100,11 +100,7 @@ export interface StartGuard {
   readonly expectedLaunchAt: string | null;
   readonly afterMove: boolean;
 }
-
-interface SeedCut {
-  readonly before?: string | undefined;
-  readonly events?: string | undefined;
-}
+type SeedCut = { readonly before?: string | undefined; readonly events?: string | undefined };
 
 export function family(table: string, pid: number): number[] {
   const started = new Map<number, number[]>();
@@ -120,7 +116,8 @@ export function family(table: string, pid: number): number[] {
 export function unreleasedSandboxes(
   run: Pick<Run, "path" | "seed">,
 ): (SolveDirs & { readonly build: string | null })[] {
-  const events = logEvents(run.path).slice(run.seed === true ? seedCut(dirname(run.path)) : 0);
+  const all = logEvents(run.path);
+  const events = run.seed === true ? all.slice(seedCut(dirname(run.path))) : all;
   const seats = unfinished(events).flatMap<SolveDirs & { readonly build: string | null }>(({ of, id }) => {
     if (!isString(id)) return [];
     return of === "solve"
@@ -299,13 +296,17 @@ export function heldBy(events: readonly LogEvent[], after: string, base: number)
     `one more ${kinds.join(" or ")}, past ${String(base)}`,
   );
   if (after === "next") return [...more, ...held(open.has("solve"), "its open solves")];
-  const led = events.slice(events.findLastIndex(({ kind }) => kind === "build.started"));
+  const ledAt = events.findLastIndex(({ kind }) => kind === "build.started");
+  const ledStart = ledAt < 0 ? Math.max(0, events.length - 1) : ledAt;
   return [
     ...more,
     ...(after === "reported" ? pendingAfterReport(events) : []),
     ...held(open.has("exam") || open.has("draft"), "the open Examiner session or draft"),
     ...held(openComparisons(events).length > 0, "the open comparison"),
-    ...held(!unfinished(led).every(({ of }) => of === "build"), "the open solve or Referee reading"),
+    ...held(
+      !unfinished(events, events.length - 1, ledStart).every(({ of }) => of === "build"),
+      "the open solve or Referee reading",
+    ),
   ];
 }
 

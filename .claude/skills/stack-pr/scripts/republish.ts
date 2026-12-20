@@ -4,6 +4,7 @@ import { existsSync, readFileSync, replaceFile, rmSync, withFileLock } from "#sr
 import { gitMaybe, gitText, repoRoot } from "#src/meta/git.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { join } from "#src/meta/path.ts";
+import { sameJsonValue } from "#src/meta/digest.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
 import { short } from "#tools/runtime/gate.ts";
 import {
@@ -322,7 +323,8 @@ export function republish(
       if (changes) {
         const after = liveLine(plan.moves, gh);
         remoteHeads(root, plan, true);
-        if (after.link.length > 0 || after.bases.length > 0) {
+        const shifted = before.boundaries.length > 0 && !sameJsonValue(before.boundaries, after.boundaries);
+        if (shifted || after.link.length > 0 || after.bases.length > 0) {
           throw new CommandFailure("GitHub has not confirmed the stack. Check it and run --resume");
         }
         said.push(`Verified ${String(plan.moves.length)} pull requests`);

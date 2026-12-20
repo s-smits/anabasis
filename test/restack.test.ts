@@ -130,11 +130,26 @@ describe("GitHub stack membership", () => {
 
   it("refuses a matching PR number with a stale native head", () => {
     expect(() => nativePrefix(line, [native([pull(1, "stale")])])).toThrow("heads disagree");
+    expect(() => nativePrefix(line, [native(line.slice(0, 2)), native([pull(3, "stale")], 81)])).toThrow(
+      "heads disagree",
+    );
   });
 
-  it("refuses a second stack, a reordered prefix and an extra open member", () => {
+  it("preserves all 31 splits even when GitHub returns the upper stack first", () => {
+    for (let split = 1; split < line.length; split += 1) {
+      const stacks = [native(line.slice(split), 70), native(line.slice(0, split))];
+      expect(nativePrefix(line, stacks).link).toStrictEqual([]);
+      expect(nativePrefix([...line, pull(33, c)], stacks).link).toStrictEqual(["stack", "link", "70", "33"]);
+    }
+  });
+
+  it("refuses gaps, overlaps, reordering and extra open members", () => {
     for (const stacks of [
-      [native(line.slice(0, 17)), native(line.slice(17), 81)],
+      [native(line.slice(17))],
+      [native([pull(33, c), ...line])],
+      [native(line.slice(0, 17)), native(line.slice(18), 81)],
+      [native(line.slice(0, 17)), native(line.slice(16), 81)],
+      [native(line.slice(0, 17)), native(line.slice(17).toReversed(), 81)],
       [native(line.toReversed())],
       [native([...line, pull(33, c)])],
     ])
@@ -166,6 +181,10 @@ describe("publishing an ordered line", () => {
     expect(stackNotes(co, stale, "main", trunk, [])).toContain("#2 misses #1");
     expect(stackNotes(co, line, "main", trunk, []).at(-1)).toContain("--link 3");
     expect(stackNotes(co, line, "main", trunk, [native(line)])).toHaveLength(1);
+    const split = [native(line.slice(1), 81), native(line.slice(0, 1))];
+    expect(stackNotes(co, line, "main", trunk, split)).toStrictEqual([
+      "native stacks 80, 81: 3/3 through #3",
+    ]);
   });
 
   it("refuses to replay the same old parent through an overlapping chain after main advances", () => {
@@ -184,21 +203,30 @@ describe("publishing an ordered line", () => {
     );
   });
 
-  it("links an existing chain without editing PRs or pushing, then does nothing on a second pass", () => {
+  it("extends only the upper stack and confirms the split before clearing recovery", () => {
     const plan = planLine(co, all, "main", [3], "link");
     const writes: string[] = [];
+    let combined = false;
     const gh = (args: readonly string[]) => {
-      if (args[0] === "api")
-        return capturedJsonStringify([[native(line.slice(0, writes.length === 0 ? 2 : 3))]]);
       if (args[1] === "list") return capturedJsonStringify(all);
+      if (args[0] === "api") {
+        if (combined) return capturedJsonStringify([[native(line)]]);
+        return capturedJsonStringify([
+          [native(line.slice(1, writes.length === 0 ? 2 : 3), 81)],
+          [native(line.slice(0, 1))],
+        ]);
+      }
       writes.push(args.join(" "));
+      combined = true;
       return "";
     };
-    republish(co, plan, "verify", gh, "dry-run");
+    expect(republish(co, plan, "verify", gh, "dry-run")).toContain("gh 'stack' 'link' '81' '3'");
     expect(writes).toStrictEqual([]);
+    expect(() => republish(co, plan, "verify", gh)).toThrow("not confirmed");
+    expect(keptRepublish(co)?.plan).toStrictEqual(plan);
+    combined = false;
     republish(co, plan, "verify", gh);
-    republish(co, plan, "verify", gh);
-    expect(writes).toStrictEqual(["stack link 80 3"]);
+    expect(writes).toStrictEqual(["stack link 81 3"]);
     expect(keptRepublish(co)).toBeNull();
   });
 

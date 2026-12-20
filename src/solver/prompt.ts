@@ -1,5 +1,5 @@
-import { ANSWER_FILE, ANSWER_FORMAT_FILE, isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import type { Limits } from "../kernel/condition.ts";
+import { ANSWER_FILE, ANSWER_FORMAT_FILE, isReservedWorkspacePath } from "../kernel/answer-files.ts";
 import { INLINE_INPUT_BYTES, opened, seededPath, taskFiles } from "../kernel/task.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { GUIDE_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";

@@ -1,10 +1,8 @@
+import { conditionsOf } from "../../../../src/kernel/condition.ts";
 import { settledLabels } from "../../../../src/audit/agreement.ts";
 import type { Ruling } from "../../../../src/audit/auditor.ts";
 import { fixedIn, predicted, type Report, reported } from "../../../../src/campaign/comparison.ts";
 import { decidedBy, type DecidingFactor, testedSet } from "../../../../src/kernel/compare.ts";
-import { conditionsOf } from "../../../../src/kernel/condition.ts";
-import { eachEvent, eventsOf, readEventAt } from "../../../../src/kernel/log.ts";
-import type { Ending } from "../../../../src/kernel/solve.ts";
 import {
   normalizeRuling,
   passed,
@@ -13,6 +11,8 @@ import {
   solvesIn,
   verdictsOf,
 } from "../../../../src/kernel/solves.ts";
+import { eachEvent, eventsOf, readEventAt } from "../../../../src/kernel/log.ts";
+import type { Ending } from "../../../../src/kernel/solve.ts";
 import { taskSets } from "../../../../src/kernel/task.ts";
 import {
   sessionIdField,

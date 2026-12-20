@@ -1,15 +1,23 @@
-import { clampThinkingLevel } from "@earendil-works/pi-ai";
-import type { Api, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
+import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
+import {
+  type Condition,
+  type Limits,
+  recordCondition,
+  type Setting,
+  settingId,
+} from "#src/kernel/condition.ts";
+import {
+  type Api,
+  clampThinkingLevel,
+  type Model,
+  type Models,
+  type ThinkingLevel,
+} from "@earendil-works/pi-ai";
 import { THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
-import { antigravityExecutable } from "#src/agent/backends/antigravity-auth.ts";
+import { antigravityExecutable, usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable, servedByClaude, SWEEP_COMPACT_WINDOW } from "#src/agent/backends/claude.ts";
 import { CLAUDE_SESSIONS_DIR, type ClaudeFork } from "#src/agent/backends/claude-transcript.ts";
-import {
-  type BackendOptions,
-  backends,
-  compactionMode,
-  usesExternalWebSearch,
-} from "#src/agent/backends/models.ts";
+import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
 import { type AuditorConfig, auditRejection } from "#src/audit/auditor.ts";
 import { judgePair, type PairRequest } from "#src/audit/judge.ts";
 import { practised, type Practised } from "#src/builder/session.ts";
@@ -22,8 +30,7 @@ import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { departure } from "#src/kernel/acceptance.ts";
-import { recordCondition, settingId } from "#src/kernel/condition.ts";
-import type { Condition, Limits, Setting } from "#src/kernel/condition.ts";
+import type { solverLast } from "#src/kernel/solves.ts";
 import { type Contract, contractHash } from "#src/kernel/contract.ts";
 import {
   append,
@@ -37,8 +44,7 @@ import {
 } from "#src/kernel/log.ts";
 import { freezePrices, priceKey } from "#src/kernel/meter.ts";
 import { latestBuilt, promoted } from "#src/kernel/reports.ts";
-import { SIZE } from "#src/kernel/size.ts";
-import type { solverLast } from "#src/kernel/solves.ts";
+import { SIZE } from "#src/kernel/compare.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import { traceOf } from "#src/kernel/trace.ts";
 import type { Verifier } from "#src/kernel/verify.ts";
@@ -58,11 +64,9 @@ import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { homedir } from "#src/meta/os.ts";
-import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue, sameJsonValue } from "#src/meta/stable-json.ts";
-import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
 import { campaignLog, CODE_TREES, codeOf, FOLLOWED, REPO, SEED_FILE, treeFault } from "../runs/registry.ts";
 import { stageExam, sweepResources, taskCheckers } from "./exam.ts";
 

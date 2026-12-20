@@ -5,9 +5,9 @@ import {
   starterIn,
   starterReads,
   TASK_COHORTS,
+  type TaskCohort,
   validityOf,
 } from "#src/campaign/climb.ts";
-import type { TaskCohort } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
 import {
   differenceOf,
@@ -20,7 +20,7 @@ import {
   wholePoints,
 } from "#src/kernel/compare.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";
-import { familiesOf } from "#src/kernel/history.ts";
+import { familiesOf } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import {
   activeClockOf,
@@ -41,8 +41,19 @@ import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
 import { countBy, median, pushTo } from "#src/meta/tally.ts";
 import { percent, plural, printed } from "#src/meta/text.ts";
-import { count, emitIf, indexOf, items, measured, practiceOf, TEST, text } from "./folds.ts";
-import type { Index, Solve, Trigger } from "./folds.ts";
+import {
+  count,
+  emitIf,
+  type Index,
+  indexOf,
+  items,
+  measured,
+  practiceOf,
+  type Solve,
+  TEST,
+  text,
+  type Trigger,
+} from "./folds.ts";
 import { toolsetCollector } from "./names.ts";
 import {
   epochsOf,

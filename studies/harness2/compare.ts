@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
-import { minUnanimousTasks } from "#src/kernel/compare.ts";
-import { sizeLines } from "#src/kernel/size.ts";
+import { minUnanimousTasks, sizeLines } from "#src/kernel/compare.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import {
+  assertContainedNoSymlink,
   cpSync,
   existsSync,
+  isContainedRealDir,
+  isContainedRegularFile,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -17,13 +19,7 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import {
-  assertContainedNoSymlink,
-  isContainedRealDir,
-  isContainedRegularFile,
-} from "#src/meta/path-containment.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { readBlindRegistry, readConditionLock, withheldConfirmationFor } from "#tools/runs/bench-contract.ts";

@@ -6,6 +6,7 @@ import { DELIVERABLES } from "../kernel/answer-files.ts";
 import type { Engine, Task } from "../kernel/verify.ts";
 import { eventsOf, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import {
+  containsPath,
   cpSync,
   existsSync,
   lstatSync,
@@ -18,14 +19,18 @@ import {
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
-import { dirname, join, resolve } from "../meta/path.ts";
-import { containsPath } from "../meta/path-containment.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
 import { warn } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { EXAMINER_HOMES, examinerDirs, snapshotHome } from "../sandbox/policy.ts";
-import { inExamSandbox, linkInput, networkReach, networkSentence } from "../tools/command.ts";
-import type { CommandSandbox, ExaminerSandboxPolicy } from "../tools/command.ts";
+import {
+  type CommandSandbox,
+  type ExaminerSandboxPolicy,
+  inExamSandbox,
+  linkInput,
+  networkReach,
+  networkSentence,
+} from "../tools/command.ts";
 import { codingTools } from "../tools/coding.ts";
 import type { reviewsOf, taskHistory } from "./record.ts";
 import { installedPrograms } from "../harness/programs.ts";

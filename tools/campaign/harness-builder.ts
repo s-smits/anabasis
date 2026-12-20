@@ -1,10 +1,11 @@
+import { keepCutNotes } from "#src/sandbox/policy.ts";
 import { backends } from "#src/agent/backends/models.ts";
 import { needsStarterCheck } from "#src/campaign/climb.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/move.ts";
 import { AGENT_ROLES, draftRecord, type Opening, openingOf } from "#src/campaign/opening.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
-import { keepCutNotes, keepPractised } from "#src/builder/session.ts";
+import { keepPractised } from "#src/builder/session.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
 import {
   append,
@@ -18,7 +19,7 @@ import {
 import { endedData, endedOf, pendingDecision, poolOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
-import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/size.ts";
+import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/compare.ts";
 import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, asStrings, type JsonObject } from "#src/meta/json-shape.ts";
@@ -73,12 +74,14 @@ import {
   promoteMade,
   gated as queued,
   revertMade,
+  type Seats,
   sharedOf,
+  type Turn,
   turnOf,
+  type Values,
   waitCrashed,
   waitPaused,
 } from "./campaign-terms.ts";
-import type { Seats, Turn, Values } from "./campaign-terms.ts";
 import { runClose } from "./close.ts";
 import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved } from "./round.ts";
 

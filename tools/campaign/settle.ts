@@ -1,13 +1,12 @@
 import { passesIn, reported, swapped, toLabel, UNSETTLED } from "#src/campaign/comparison.ts";
 import { settleReading } from "#src/campaign/settle.ts";
 import { draw, stepTestIn } from "#src/kernel/compare.ts";
-import { writtenTasks } from "#src/kernel/history.ts";
+import { verdictsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { shownFiles } from "#src/kernel/answer-files.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { lastReports } from "#src/kernel/reports.ts";
 import { stopRule } from "#src/campaign/admission.ts";
-import { verdictsOf } from "#src/kernel/solves.ts";
 import { blockingOf } from "#src/kernel/verify.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";

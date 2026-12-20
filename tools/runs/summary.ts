@@ -8,8 +8,11 @@ import {
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import {
+  comparisonFloor,
   isStepResult,
+  minSignificantTallies,
   scoresIn,
+  sizeLines,
   type StepTest,
   stepTestIn,
   type Tally,
@@ -17,7 +20,6 @@ import {
 } from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
-import { comparisonFloor, minSignificantTallies, sizeLines } from "#src/kernel/size.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import {
   asArray,

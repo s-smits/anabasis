@@ -3,13 +3,13 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  posixContainsPath,
   realpathSync,
   rmSync,
   statSync,
 } from "../meta/filesystem.ts";
 import { homedir } from "../meta/os.ts";
 import { dirname, isAbsolute, join } from "../meta/path.ts";
-import { posixContainsPath } from "../meta/path-containment.ts";
 import { asError, type RuntimePlatform } from "../meta/runtime-values.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { capturedExecPath, runtimeProcess } from "../meta/process.ts";

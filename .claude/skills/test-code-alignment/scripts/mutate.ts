@@ -2,6 +2,7 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import {
   appendFileSync,
+  containsPath,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -18,7 +19,6 @@ import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "#src/meta/optional-key.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
-import { containsPath } from "#src/meta/path-containment.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { isCompleteResult, type LocalBatchOutcome, report, runFleetMutants } from "./fleet.ts";

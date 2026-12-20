@@ -1,3 +1,4 @@
+import type { SolveDirs } from "#src/sandbox/policy.ts";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -29,7 +30,6 @@ import {
   runSandboxed,
   sandboxBase,
   type SolveClock,
-  type SolveDirs,
   solverSandbox,
 } from "#src/tools/command.ts";
 import { sandboxedEnv } from "#src/tools/env.ts";

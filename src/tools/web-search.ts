@@ -1,5 +1,5 @@
+import { usesExternalWebSearch } from "../agent/backends/antigravity-auth.ts";
 import { Type } from "typebox";
-import { usesExternalWebSearch } from "../agent/backends/models.ts";
 import type { AgentTool } from "../agent/session.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";

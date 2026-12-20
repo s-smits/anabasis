@@ -1,3 +1,5 @@
+import { osIsolationSupport } from "../src/sandbox/base.ts";
+import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   createModels,
@@ -8,26 +10,32 @@ import {
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
-import { crashedRun } from "../src/campaign/state.ts";
+import { crashedRun } from "../src/campaign/admission.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
-import { build, building, layPractice, openingFor, session, writeOpening } from "../src/builder/session.ts";
-import type { BuildRequest, PracticeTask } from "../src/builder/session.ts";
+import {
+  build,
+  building,
+  type BuildRequest,
+  layPractice,
+  openingFor,
+  type PracticeTask,
+  session,
+  writeOpening,
+} from "../src/builder/session.ts";
 import {
   comparisonProgramUsage,
   exactPracticeSummary,
   HOME_TOOL_TREE,
   lastPractice,
-  practiceRecords,
   snapshot,
 } from "../src/builder/store.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles } from "../src/harness/files.ts";
-import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { traceOf } from "../src/kernel/trace.ts";
-import { latestBuilt } from "../src/kernel/reports.ts";
+import { latestBuilt, practiceRecords } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import {
@@ -57,7 +65,6 @@ import type { AuditFinding } from "../src/audit/auditor.ts";
 import { publicResource, text, tool } from "../src/tools/answer.ts";
 import { openHarness } from "../src/harness/open.ts";
 import { writeStarter } from "../src/harness/starter.ts";
-import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { CLOSED } from "./helpers/wall.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
 import { resolveCheckpoint } from "../tools/campaign/campaign.ts";

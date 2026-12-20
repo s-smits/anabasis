@@ -1,3 +1,4 @@
+import { recordCondition, settingId } from "../src/kernel/condition.ts";
 import { afterEach, expect, it } from "bun:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
@@ -7,8 +8,7 @@ import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
 import { liveChecker } from "../src/kernel/acceptance.ts";
 import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
-import { proposalsOf } from "../src/kernel/history.ts";
+import { proposalsOf } from "../src/kernel/solves.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";

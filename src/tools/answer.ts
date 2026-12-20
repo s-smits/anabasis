@@ -1,7 +1,11 @@
 import type { Context } from "@earendil-works/chord/context";
 import { copyJson } from "@earendil-works/chord/json";
-import { defineTool } from "@earendil-works/pi-durable";
-import type { ToolExecutionApi, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
+import {
+  defineTool,
+  type ToolExecutionApi,
+  type ToolExecutionResult,
+  type ToolRegistration,
+} from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type TSchema, Type } from "typebox";
 import { answerFormatFault } from "../kernel/answer-schema.ts";
@@ -9,17 +13,17 @@ import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import {
   ANSWER_FILE,
   ANSWER_FORMAT_FILE,
+  type AnswerFile,
   BEFORE_SUBMIT_NUDGE_PREFIX,
   capturedFiles,
   DELIVERABLES,
   isReservedWorkspacePath,
 } from "../kernel/answer-files.ts";
-import type { AnswerFile } from "../kernel/answer-files.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
 import { capturedJsonParse } from "../meta/json-runtime.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { isSafePathSegment } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { canonicalJson, compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -38,7 +42,6 @@ export interface Desk {
   flagged: string | undefined;
 }
 
-export { ANSWER_FILE };
 const ANSWER_MAX_BYTES = 1024 * 1024;
 const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
 const SKIP_DIRS = new Set(

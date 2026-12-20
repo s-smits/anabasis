@@ -18,7 +18,7 @@ policy, and test design; changes that do not touch code may skip it.
   — this is the battle-tested tier covered by strict runtime invariants and mutation testing
   (`src/` and `tools/campaign/` via `.claude/skills/test-code-alignment/scripts/nightly.ts`). Any
   primitive or fact that production requires (such as `repoRoot` in `src/meta/git.ts` or
-  `familySizes` in `src/kernel/history.ts`) must live in or graduate up to a production owner
+  `familySizes` in `src/kernel/solves.ts`) must live in or graduate up to a production owner
   rather than staying in a helper library.
 - Helper code belongs in one of three locations (`tools/wri/`, `.claude/skills/main/`, or a skill's
   `scripts/` directory), distinguished by caller (`AGENTS.md`, section 12, "Layer & helper walls").

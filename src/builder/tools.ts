@@ -1,3 +1,4 @@
+import { limitsIn } from "../kernel/condition.ts";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import {
@@ -10,7 +11,14 @@ import {
   TRACE_KINDS,
 } from "../kernel/log.ts";
 import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
-import { limitsIn } from "../kernel/condition.ts";
+import {
+  effectiveRulings,
+  isExcludedRejection,
+  practiceRan,
+  rejected,
+  type Solve,
+  verdictsOf,
+} from "../kernel/solves.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
 import {
@@ -25,26 +33,19 @@ import {
 import { type FileManifest, readAnswerFiles } from "../kernel/answer-files.ts";
 import { answerImages, extract, type Extracted, formatDeliveredFiles, headOf } from "../kernel/extract.ts";
 import { billedParts } from "../kernel/meter.ts";
-import {
-  effectiveRulings,
-  isExcludedRejection,
-  practiceRan,
-  rejected,
-  type Solve,
-  verdictsOf,
-} from "../kernel/solves.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
 import {
   differenceOf,
   gapBasis,
+  type ObjectiveRule,
   objectiveScoreDelta,
+  type Paired,
   testOf,
   TIE_TOLERANCE,
   unsolved,
   validTied,
 } from "../kernel/compare.ts";
-import type { ObjectiveRule, Paired } from "../kernel/compare.ts";
-import { poolOf } from "../kernel/reports.ts";
+import { poolOf, practiceRecords } from "../kernel/reports.ts";
 import { releasedVersions, taskStates } from "../kernel/task.ts";
 import { clockText, SECOND_MS } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -66,19 +67,18 @@ import {
   harnessNow,
   type HarnessSnapshot,
   lastPractice,
-  practiceRecords,
   practisedSnapshot,
   snapshot,
   solveCalls,
 } from "./store.ts";
 import {
   measuredClause,
+  type ModePrompts,
   passingComparison,
   replicateDivergence,
   sandboxNotice,
   workingLine,
 } from "./prompt.ts";
-import type { ModePrompts } from "./prompt.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
 
 export interface Bench extends Freezing {
@@ -120,7 +120,6 @@ const PAGE_BYTES = 16 * 1024;
 export const PRACTICE_WAIT_SECONDS = 290;
 export const PRACTICE_FAULT =
   "A practice solve could not be run, which is the host's fault and not the harness's. The session ends here.";
-export { COMPACTED_OPENING_CUE } from "../campaign/opening.ts";
 
 function bandSize(at: number): string {
   const [lower, upper] = [BAND_EDGES[at] ?? TIE_TOLERANCE, BAND_EDGES[at + 1]];

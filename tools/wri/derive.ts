@@ -1,8 +1,8 @@
+import { lastHost } from "#src/kernel/condition.ts";
 import { campaignName } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/cli.ts";
 import { readingLines } from "#skills/comparison-reading/scripts/reading.ts";
 import { starterLines } from "#skills/comparison-reading/scripts/starter-reads.ts";
-import { lastHost } from "#src/kernel/condition.ts";
 import { type LogEvent, read as readFullLog, TRACE_KINDS } from "#src/kernel/log.ts";
 import {
   existsSync,

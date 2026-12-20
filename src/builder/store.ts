@@ -16,6 +16,7 @@ import {
   TOOLS_SPEC_FILE,
 } from "../meta/bundle-layout.ts";
 import {
+  containsPath,
   cpSync,
   existsSync,
   lstatSync,
@@ -31,7 +32,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString } from "../meta/json-shape.ts";
@@ -353,8 +353,6 @@ interface Checkable extends Freezing {
   readonly tasks: readonly { readonly task: PublicTask }[];
   readonly faulty?: ReadonlySet<string>;
 }
-
-export { practiceRecords };
 
 export function lastPractice(events: readonly LogEvent[], id: string) {
   const owns = ownedBy(events, id);

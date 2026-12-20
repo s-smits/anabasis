@@ -1,7 +1,8 @@
+import type { Limits } from "../kernel/condition.ts";
+import { solveDirs } from "../sandbox/policy.ts";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import type { Limits } from "../kernel/condition.ts";
 import { answerFormatFault } from "../kernel/answer-schema.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { type AnswerFile, DELIVERABLES, keepAnswerFiles } from "../kernel/answer-files.ts";
@@ -10,12 +11,12 @@ import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
 import {
   Cancellation,
   checkCouldNotRun,
+  type Ending,
   isBareProviderLimit,
   nonRetryableProvider,
   resetOf,
   unanswered,
 } from "../kernel/solve.ts";
-import type { Ending } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/clock.ts";
 import { lstatSync } from "../meta/filesystem.ts";
@@ -32,8 +33,15 @@ import { BEFORE_SUBMIT, openDesk, type PublicResource, submitTool } from "../too
 import { codingTools, selectedCodingTools, submitHookCommand } from "../tools/coding.ts";
 import { tavilySearchTools } from "../tools/web-search.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-import { networkReach, sandboxBase, solveDirs, solverSandbox, usedSeconds } from "../tools/command.ts";
-import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.ts";
+import {
+  type CommandSandbox,
+  networkReach,
+  type NetworkReach,
+  sandboxBase,
+  type SolveClock,
+  solverSandbox,
+  usedSeconds,
+} from "../tools/command.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
 import { materializeToolchain } from "../harness/setup.ts";
 import { pathsUnder, sha256OfFile, treeStamp } from "../meta/digest.ts";

@@ -1,6 +1,7 @@
 import { TOOL_TREE_SETUP } from "../meta/bundle-layout.ts";
 import { pathsUnder } from "../meta/digest.ts";
 import {
+  containsPath,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -16,16 +17,20 @@ import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { homedir } from "../meta/os.ts";
 import { join, resolve } from "../meta/path.ts";
-import { containsPath } from "../meta/path-containment.ts";
 import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { hasText } from "../meta/text.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
-import { darwinToolchainInstallRoots, hostScratch, pinnedPythonDir } from "../sandbox/policy.ts";
+import {
+  darwinToolchainInstallRoots,
+  hostScratch,
+  pinnedPythonDir,
+  type SolveDirs,
+} from "../sandbox/policy.ts";
 import { hostFolder, releaseRoot } from "../sandbox/sandbox-root.ts";
-import { runSandboxed, sandboxBase, type SolveDirs } from "../tools/command.ts";
+import { runSandboxed, sandboxBase } from "../tools/command.ts";
 import { sourceTreeContent } from "./open.ts";
 import { setupFileFault, setupSourceBinaries } from "./place.ts";
 

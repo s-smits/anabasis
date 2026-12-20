@@ -1,3 +1,5 @@
+import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { solveDirs } from "../src/sandbox/policy.ts";
 import { describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -20,10 +22,9 @@ import { harnessCapabilities, installedPrograms } from "../src/harness/programs.
 import { materializeToolchain, setupFault, solverToolsIdentity } from "../src/harness/setup.ts";
 import { writeBare } from "../src/harness/starter.ts";
 import { pinComparisonBuilds } from "../src/kernel/compare.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { comparisonToolsPinner, rejections } from "../src/campaign/comparison.ts";
 import { resolveSolverTools, snapshot, writeProgramsControl } from "../src/builder/store.ts";
-import { networkReach, runSandboxed, sandboxBase, solveDirs } from "../src/tools/command.ts";
+import { networkReach, runSandboxed, sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { writeConditionLock } from "../tools/runs/bench-contract.ts";
 import { isTerminalSolverOutcome } from "../tools/runs/bench-store.ts";

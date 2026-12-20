@@ -1,6 +1,7 @@
 import { type EventKind, eventsOf, LOG_FILE, type LogEvent } from "#src/kernel/log.ts";
 import {
   closeSync,
+  containsPath,
   existsSync,
   fstatSync,
   openSync,
@@ -13,7 +14,6 @@ import {
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { containsPath } from "#src/meta/path-containment.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import {
   campaignOriginKey,

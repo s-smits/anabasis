@@ -1,5 +1,5 @@
-import { describe, expect, it } from "bun:test";
 import { recordCondition } from "../src/kernel/condition.ts";
+import { describe, expect, it } from "bun:test";
 import { append } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";

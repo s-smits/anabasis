@@ -9,7 +9,6 @@ import { type AnswerFile, capturedFiles, DELIVERABLES, fileRowBytes } from "../k
 import { answerFormatFault } from "../kernel/answer-schema.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
-import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import {
   blockingOf,
   checkProgramFiles,
@@ -17,8 +16,12 @@ import {
   faultyOf,
   formatFailureDetails,
   formatScores,
+  type Task,
+  type Verifier,
+  type VerifyResult,
 } from "../kernel/verify.ts";
 import {
+  containsPath,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -29,18 +32,20 @@ import {
   statSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { jsonPathTokens } from "../meta/json-evidence.ts";
-import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify, jsonPathTokens } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
-import { containsPath } from "../meta/path-containment.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
-import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
+import { BUILT_COMMAND_SCRATCH_ROOT, solveDirs } from "../sandbox/policy.ts";
 import { text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS, codingTools, directCodingTools } from "../tools/coding.ts";
-import type { ExaminerSandboxPolicy } from "../tools/command.ts";
-import { inExamSandbox, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
+import {
+  type ExaminerSandboxPolicy,
+  inExamSandbox,
+  networkReach,
+  networkSentence,
+} from "../tools/command.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 
 export type ProbeRow = {

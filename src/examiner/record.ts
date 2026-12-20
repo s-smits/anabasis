@@ -4,10 +4,18 @@ import {
   pairSwapStatus,
   remainingCodeHeadroom,
   scoresIn,
+  SIZE,
   spreadApart,
   TIE_TOLERANCE,
 } from "../kernel/compare.ts";
-import { familySizes, proposalsOf } from "../kernel/history.ts";
+import {
+  effectiveRulings,
+  familySizes,
+  proposalsOf,
+  ranUnder,
+  solvesIn,
+  verdictsOf,
+} from "../kernel/solves.ts";
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import {
   type ComparisonReport,
@@ -20,8 +28,6 @@ import {
   referenceOf,
   releasedFamiliesOf,
 } from "../kernel/reports.ts";
-import { SIZE } from "../kernel/size.ts";
-import { effectiveRulings, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";

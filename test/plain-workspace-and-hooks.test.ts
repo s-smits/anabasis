@@ -1,3 +1,5 @@
+import { recordCondition, settingId } from "../src/kernel/condition.ts";
+import { draftDeliverableInfo } from "../src/campaign/opening.ts";
 import { describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,28 +11,20 @@ import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
 import { formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
 import { stopRule } from "../src/campaign/admission.ts";
 import { fixedIn } from "../src/campaign/comparison.ts";
-import { checkpoint, frontierOverlap, scoredSet, SCREEN_TASKS } from "../src/campaign/round.ts";
+import { checkpoint, frontierOverlap, scoredSet } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { settleReading } from "../src/campaign/settle.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
-import {
-  type Draft,
-  draftDeliverableInfo,
-  draftFaults,
-  drafting,
-  isPythonEvaluator,
-} from "../src/examiner/draft.ts";
+import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
 import { inExaminerSandbox } from "../src/examiner/shell.ts";
 import { writing } from "../src/examiner/write.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
 import { beforeSubmitHook } from "../src/harness/programs.ts";
 import { readChecker } from "../src/kernel/acceptance.ts";
-import { isSignificant, signTestP, testOf } from "../src/kernel/compare.ts";
+import { isSignificant, SCREEN_TASKS, signTestP, testOf } from "../src/kernel/compare.ts";
 import { lastReports, pairsReported, publicDraw } from "../src/kernel/reports.ts";
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
 import { answerFormatFault } from "../src/kernel/answer-schema.ts";
-import { contractHash, isWorkspaceContract } from "../src/kernel/contract.ts";
-import type { Contract } from "../src/kernel/contract.ts";
+import { type Contract, contractHash, isWorkspaceContract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { openVerifier, readBrief } from "../src/kernel/verify.ts";
 import { packageGate } from "../src/kernel/task.ts";

@@ -18,8 +18,7 @@ import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { asRecord, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { join } from "../meta/path.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { isSafePathSegment, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/stable-json.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
@@ -27,13 +26,7 @@ import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import { budgetLine, FAIR, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
-import {
-  checkerFields,
-  DRAFT_NOTES_HEADING,
-  draftDeliverableInfo,
-  draftExpectsDeliverables,
-  draftOf,
-} from "../campaign/opening.ts";
+import { checkerFields, DRAFT_NOTES_HEADING, draftOf } from "../campaign/opening.ts";
 import { fromHome } from "./shell.ts";
 
 interface DraftControl {
@@ -493,7 +486,7 @@ function draftedFrom(args: DraftArgs): Draft {
   };
 }
 
-export { DRAFT_NOTES_HEADING, draftDeliverableInfo, draftExpectsDeliverables, draftOf };
+export { DRAFT_NOTES_HEADING, draftOf };
 
 export function drafting(
   terms: DraftingTerms,

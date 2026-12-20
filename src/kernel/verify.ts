@@ -1,6 +1,8 @@
+import { type SolveIsolationPolicy, solveIsolationPolicy } from "../sandbox/base.ts";
 import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import {
+  containsPath,
   copyFileSync,
   existsSync,
   linkSync,
@@ -11,8 +13,12 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { sha256, sha256OfFile, treeContent } from "../meta/digest.ts";
-import { jsonPathTokens } from "../meta/json-evidence.ts";
-import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
+import {
+  capturedJsonParse,
+  capturedJsonStringify,
+  jsonPathTokens,
+  parseJsonAs,
+} from "../meta/json-runtime.ts";
 import {
   asRecord,
   isBoolean,
@@ -23,16 +29,13 @@ import {
   recordOf,
   unitScore,
 } from "../meta/json-shape.ts";
-import { dirname, join, resolve } from "../meta/path.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
-import { containsPath } from "../meta/path-containment.ts";
 import { commandIsolationPolicy, isolatedArgv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
 import { hostFolder, releaseRoot } from "../sandbox/sandbox-root.ts";
-import { solveIsolationPolicy, type SolveIsolationPolicy } from "../sandbox/base.ts";
 import { closedHome, hostScratch, toolchainPathDirs } from "../sandbox/policy.ts";
 import type { CellInput, CellResult, CheckInput, CheckResult } from "./check-child.ts";
 import { codeObjective, type Objective, rubricFaults, type RubricItem } from "./contract.ts";

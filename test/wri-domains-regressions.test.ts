@@ -1,9 +1,9 @@
+import { conditionId } from "../src/kernel/condition.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { BARE_HARNESS_DIGEST } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/open.ts";
 import { writeBare } from "../src/harness/starter.ts";
 import { callPrograms, summarizeSolvePrograms } from "../src/kernel/call-programs.ts";
-import { conditionId } from "../src/kernel/condition.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";

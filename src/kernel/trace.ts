@@ -1,8 +1,17 @@
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asArray, asNumber, asRecord, asString, isNumber, isString, textOf } from "../meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
+import {
+  asArray,
+  asNumber,
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  textOf,
+} from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { proposalsOf } from "./history.ts";
+import { proposalsOf } from "./solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { admissionsOf } from "./task.ts";
 

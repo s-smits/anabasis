@@ -4,16 +4,20 @@ import { unadmitted } from "#src/kernel/acceptance.ts";
 import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";
 import { answerFormatFault } from "#src/kernel/answer-schema.ts";
 import { objectiveLine } from "#src/kernel/contract.ts";
-import { writtenTasks } from "#src/kernel/history.ts";
+import { practiceRan, ranUnder, solvesIn, verdictsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { practiceRan, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { spelled, type Task } from "#src/kernel/verify.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { resolveJsonPath, withReplacedField } from "#src/meta/json-evidence.ts";
-import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
+import {
+  capturedJsonParse,
+  capturedJsonStringify,
+  parseJsonAs,
+  resolveJsonPath,
+  withReplacedField,
+} from "#src/meta/json-runtime.ts";
 import {
   asArray,
   asRecord,

@@ -8,6 +8,7 @@ import {
 import {
   accessSync,
   constants,
+  containsPath,
   existsSync,
   lstatSync,
   readdirSync,
@@ -16,7 +17,6 @@ import {
   realpathSync,
   statSync,
 } from "../meta/filesystem.ts";
-import { containsPath } from "../meta/path-containment.ts";
 import { dirname, join, relative } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import { nonblankLines, plural } from "../meta/text.ts";

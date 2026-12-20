@@ -8,6 +8,7 @@ import {
   differenceOf,
   expectedVotes,
   isSignificant,
+  minSignificantTallies,
   needsTieBreak,
   objectiveScoreDelta,
   pointsOf,
@@ -19,7 +20,6 @@ import {
 } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
-import { minSignificantTallies } from "#src/kernel/size.ts";
 import type { Call, TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import {
@@ -33,11 +33,13 @@ import {
 import { countBy, median } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import {
+  type Compared,
   count,
   emit,
   emitIf,
   EXAM_END,
   fired,
+  type Index,
   items,
   measured,
   practiceOf,
@@ -46,8 +48,8 @@ import {
   tally,
   tallyOf,
   text,
+  type Trigger,
 } from "./folds.ts";
-import type { Compared, Index, Trigger } from "./folds.ts";
 
 const MOST_TASKS = 4096;
 const UNITS = ["turns", "prompts", "cpu", "seconds"] as const;

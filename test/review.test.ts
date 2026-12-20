@@ -1,7 +1,14 @@
+import { osIsolationSupport } from "../src/sandbox/base.ts";
+import { conditionId } from "../src/kernel/condition.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import type { TranscriptContext } from "@earendil-works/pi-ai";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import type { AgentTool } from "../src/agent/session.ts";
 import {
   agreement,
@@ -12,14 +19,27 @@ import {
   VERDICT_BAR,
 } from "../src/audit/agreement.ts";
 import { type AuditorConfig, auditRejection } from "../src/audit/auditor.ts";
-import { formatDraftFinding, persistedDraftDefects, reviewDraft } from "../src/audit/draft-audit.ts";
-import type { DraftAuditCase } from "../src/audit/draft-audit.ts";
-import { withReplacedField } from "../src/meta/json-evidence.ts";
-import { inAuditWorkspace, reaches, verifyDirTool } from "../src/audit/probe.ts";
-import type { DraftProbeRow, ProbeRow } from "../src/audit/probe.ts";
-import type { AnswerFile } from "../src/kernel/answer-files.ts";
-import { DELIVERABLES, keepAnswerFiles, shownFiles, textFiles } from "../src/kernel/answer-files.ts";
-import { conditionId } from "../src/kernel/condition.ts";
+import {
+  type DraftAuditCase,
+  formatDraftFinding,
+  persistedDraftDefects,
+  reviewDraft,
+} from "../src/audit/draft-audit.ts";
+import { withReplacedField } from "../src/meta/json-runtime.ts";
+import {
+  type DraftProbeRow,
+  inAuditWorkspace,
+  type ProbeRow,
+  reaches,
+  verifyDirTool,
+} from "../src/audit/probe.ts";
+import {
+  type AnswerFile,
+  DELIVERABLES,
+  keepAnswerFiles,
+  shownFiles,
+  textFiles,
+} from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { billedBetween } from "../src/kernel/meter.ts";
@@ -41,7 +61,6 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { storedZip, zipMembers } from "../src/meta/zip.ts";
-import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import { containing, copies, matching, objectWith } from "./helpers/matchers.ts";
 

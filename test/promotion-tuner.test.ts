@@ -1,3 +1,4 @@
+import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { expect, it } from "bun:test";
 import { loadTree, type Tree, treeMechanism } from "#skills/promotion-tuner/scripts/panel.ts";
 import { paired, selfTerms, type Task } from "#skills/promotion-tuner/scripts/record.ts";
@@ -9,7 +10,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { execTextSync } from "./helpers/bun-spawn-sync.ts";
 

@@ -1,3 +1,4 @@
+import { settingId } from "./condition.ts";
 import { sha256 } from "../meta/digest.ts";
 import {
   asArray,
@@ -21,24 +22,28 @@ import {
   minUnanimousTasks,
   objectiveRuleIn,
   pairArms,
+  type Paired,
   remainingCodeHeadroom,
   splitMirroredAA,
+  validityConsistency,
 } from "./compare.ts";
-import type { Paired } from "./compare.ts";
-import { settingId } from "./condition.ts";
-import { failWrongPasses, familiesOf, OPENING, writersOf, wrongPasses, wrongPassesIn } from "./history.ts";
-import { type EventKind, eventsOf, isReferenceChange, type LogEvent, publicTaskKey } from "./log.ts";
 import {
   countedSolves,
   effectiveRulings,
   ended,
+  failWrongPasses,
+  familiesOf,
   isExcludedRejection,
+  OPENING,
   passed,
   practiceRan,
   ranUnder,
   rejected,
+  writersOf,
+  wrongPasses,
+  wrongPassesIn,
 } from "./solves.ts";
-import { validityConsistency } from "./size.ts";
+import { type EventKind, eventsOf, isReferenceChange, type LogEvent, publicTaskKey } from "./log.ts";
 import { releasedVersions, taskSets, taskStates } from "./task.ts";
 import { validScores } from "./verify.ts";
 

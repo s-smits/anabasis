@@ -4,20 +4,27 @@ import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import {
   affords,
   AGENT_ROLES,
+  type AgentConfig,
   BudgetExhausted,
   draftObjectiveOf,
   draftRecord,
   flying,
   inFlight,
+  type Opening,
   openingOf,
   planOf,
   TERMS,
 } from "#src/campaign/opening.ts";
-import type { AgentConfig, Opening } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import { comparisonsOf, crashedRun, type Plan, referenceRoom, sessionEnded } from "#src/campaign/state.ts";
+import {
+  comparisonsOf,
+  crashedRun,
+  type Plan,
+  referenceRoom,
+  sessionEnded,
+} from "#src/campaign/admission.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
@@ -27,10 +34,10 @@ import {
   countLogLines,
   eachEvent,
   eventsOf,
+  type LogEvent,
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
 import {
   type Cap,
   freshIncumbent,
@@ -39,7 +46,7 @@ import {
   poolOf,
   referenceOf,
 } from "#src/kernel/reports.ts";
-import { poweredFloor, SIZE } from "#src/kernel/size.ts";
+import { poweredFloor, SIZE } from "#src/kernel/compare.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { asRecord, asString, isNumber, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
@@ -56,13 +63,14 @@ import { PRACTICE, prepare, ungated } from "./prepare.ts";
 import { runPromote } from "./promote.ts";
 import {
   assertKnownReviewer,
+  type Campaign,
   capRead,
   COMPARISON_OPTIONS,
   knownReviewer,
+  type Seated,
   SESSION_OPTIONS,
   solved,
 } from "./round.ts";
-import type { Campaign, Seated } from "./round.ts";
 
 export interface Host {
   readonly load: () => number;

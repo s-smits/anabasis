@@ -1,6 +1,6 @@
+import { keepCutNotes, MEMORY_FILE, sessionDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
-import { keepCutNotes, MEMORY_FILE, sessionDirs } from "../src/builder/session.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { endedOf } from "../src/kernel/reports.ts";
 import {

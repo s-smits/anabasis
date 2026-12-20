@@ -1,7 +1,11 @@
 import {
   appendFileSync,
+  assertContainedNoSymlink,
   cpSync,
   existsSync,
+  hasSymlinkInTree,
+  isContainedRealDir,
+  isContainedRegularFile,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -13,12 +17,6 @@ import {
 } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import {
-  assertContainedNoSymlink,
-  hasSymlinkInTree,
-  isContainedRealDir,
-  isContainedRegularFile,
-} from "#src/meta/path-containment.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { killProcessGroupId, runSync, terminateAndReapProcessGroupId } from "#src/meta/subprocess.ts";
 

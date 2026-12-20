@@ -263,39 +263,55 @@ function reportFieldsOf(
   method: StepTest,
   baseMethod: StepTest,
 ) {
-  const split = report === null ? null : splitOf(pairs, report);
-  const scored = report?.scored ?? null;
-  const tested = scored === null ? null : testedSet(scored, report?.frontier ?? null);
+  const valid =
+    move.valid === null ? null : { old: validShare(move.valid.old), fresh: validShare(move.valid.fresh) };
+  if (report === null) {
+    return {
+      p: null,
+      outcomes: null,
+      leftOut: null,
+      valid,
+      informative: null,
+      billedPerSolve: null,
+      medianTurns: null,
+      detectable: null,
+      noise: null,
+      carried: null,
+      rulings: move.rulings,
+      sets: null,
+    };
+  }
+  const { outcomes, leftOut } = splitOf(pairs, report);
+  const { scored, noise, frontier, retained } = report;
+  const tested = scored === null ? null : testedSet(scored, frontier);
   return {
     p: scored === null ? null : steppedOf(scored, method).p,
-    outcomes: split?.outcomes ?? null,
-    leftOut: split?.leftOut ?? null,
-    valid:
-      move.valid === null ? null : { old: validShare(move.valid.old), fresh: validShare(move.valid.fresh) },
-    informative: report?.valid?.informative ?? null,
-    billedPerSolve: report?.billed ?? null,
-    medianTurns: report === null ? null : medianTurnsOf(report.turns),
+    outcomes,
+    leftOut,
+    valid,
+    informative: report.valid?.informative ?? null,
+    billedPerSolve: report.billed,
+    medianTurns: medianTurnsOf(report.turns),
     detectable: tested?.detectable ?? null,
     noise:
-      report?.noise == null
+      noise == null
         ? null
         : {
-            ...steppedOf(report.noise, report.noise.test ?? baseMethod),
-            scores: scoresIn(report.noise),
-            flips: report.noise.flips,
-            ...(report.noise.test === undefined ? {} : { test: report.noise.test }),
-            ...(report.noise.vetoed === true ? { vetoed: true as const } : {}),
-            ...(report.noise.judging === undefined ? {} : { judging: report.noise.judging }),
+            ...steppedOf(noise, noise.test ?? baseMethod),
+            scores: scoresIn(noise),
+            flips: noise.flips,
+            ...keyIfDefined("test", noise.test),
+            ...keyIfDefined("vetoed", noise.vetoed === true ? (true as const) : undefined),
+            ...keyIfDefined("judging", noise.judging),
           },
-    carried: report === null ? null : carriedIn(pairs),
+    carried: carriedIn(pairs),
     rulings: move.rulings,
     sets:
-      report?.frontier == null || report.retained === null
+      frontier == null || retained === null
         ? null
         : {
-            frontier: steppedOf(report.frontier, method),
-            retained:
-              report.retained === "unmeasured" ? report.retained : steppedOf(report.retained, method).tally,
+            frontier: steppedOf(frontier, method),
+            retained: retained === "unmeasured" ? retained : steppedOf(retained, method).tally,
           },
   };
 }
@@ -354,9 +370,6 @@ export const barsIn = once((log): ComparisonBar[] => {
   });
 });
 
-const PUBLIC_ENDINGS: ReadonlySet<string> = new Set(
-  "budget,stop,exam,no-room,operator,control,finished".split(","),
-);
 const SHOWN_ENDINGS: readonly ShownEnding[] = [
   "budget",
   "stop",
@@ -368,6 +381,7 @@ const SHOWN_ENDINGS: readonly ShownEnding[] = [
   "environment",
   "revise",
 ];
+const PUBLIC_ENDINGS: ReadonlySet<string> = new Set(SHOWN_ENDINGS.slice(0, -2));
 const WITHHELD_ENV = "withheld in the default tier: it quotes the error that ended a session";
 
 const showsEndingWhy = (ending: ShownEnding, tier: Tier): boolean =>
@@ -446,31 +460,40 @@ export const harnessesIn = once((log): HarnessCard[] => {
   const unique = new Map<string, Kept>();
   for (const one of kept.toSorted((a, b) => a.index - b.index))
     if (!unique.has(one.digest)) unique.set(one.digest, one);
-  const card = (one: Kept | null, digest: string | null): HarnessCard => ({
+  const compared = (digest: string) =>
+    (comparedBy.get(digest) ?? []).map(({ id, move, old: against, tally, reading }) => ({
+      id,
+      move,
+      against,
+      tally,
+      reading,
+    }));
+  const card = (
+    digest: string | null,
+    rest: Pick<HarnessCard, "parent" | "session" | "at" | "by" | "broken">,
+  ): HarnessCard => ({
     digest,
-    parent: one?.parent ?? null,
-    session: one?.session ?? null,
-    at: one?.at ?? null,
-    by: one === null ? "starter" : one.by,
+    ...rest,
     reference: digest === null ? campaign.reference === null : digest === reference,
     latest: digest !== null && digest === campaign.latest,
-    broken:
-      one !== null && one.by !== "frozen" && one.session !== null ? (broken.get(one.session) ?? null) : null,
     practice: practiceBy.get(digest) ?? { passed: 0, solves: 0 },
-    comparedIn:
-      digest === null
-        ? []
-        : (comparedBy.get(digest) ?? []).map(({ id, move, old: against, tally, reading }) => ({
-            id,
-            move,
-            against,
-            tally,
-            reading,
-          })),
+    comparedIn: digest === null ? [] : compared(digest),
   });
   return [
-    card(null, starter),
-    ...[...unique.values()].flatMap((one) => (one.digest === starter ? [] : [card(one, one.digest)])),
+    card(starter, { parent: null, session: null, at: null, by: "starter", broken: null }),
+    ...[...unique.values()].flatMap((one) =>
+      one.digest === starter
+        ? []
+        : [
+            card(one.digest, {
+              parent: one.parent,
+              session: one.session,
+              at: one.at,
+              by: one.by,
+              broken: one.by === "session" && one.session !== null ? (broken.get(one.session) ?? null) : null,
+            }),
+          ],
+    ),
   ];
 });
 
@@ -632,11 +655,11 @@ export function campaignReading(
   };
 }
 
-interface Listed {
+type Listed = {
   readonly stamp: string | null;
   readonly facts: ReturnType<typeof factsIn> | null;
   readonly issues: readonly Issue[];
-}
+};
 const listed = new Map<string, Listed>();
 
 function factsOf(found: Found): { readonly read: boolean; readonly listing: Listed } {

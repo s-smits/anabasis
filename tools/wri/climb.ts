@@ -123,7 +123,7 @@ function rowOf({ name, events }: Campaign): string[] {
         );
   const after = epoch === undefined ? [] : log.compared.filter(({ at }) => at > epoch.at);
   const move = log.of("campaign.move").at(-1);
-  const ended = events.findLast(({ kind }) => kind === "campaign.move" || kind === "campaign.ended")?.kind;
+  const ended = eventsOf(events, ["campaign.move", "campaign.ended"]).at(-1)?.event.kind;
   return [
     name,
     short(text(asRecord(log.of("condition.recorded").at(-1)?.condition)?.host)) || "none",

@@ -735,12 +735,12 @@ export function seedCampaign(from: string, to: string, cut: SeedCut) {
     };
     for (const part of ["exams", "states"]) copy(part);
     const events = readCompact(join(to, LOG_FILE), TRACE_KINDS);
-    for (const { kind, data } of events) {
-      if (kind === "build.started" && isString(data.session)) copy(join("memory", data.session));
+    for (const { event } of eventsOf(events, "build.started")) {
+      if (isString(event.data.session)) copy(join("memory", event.data.session));
     }
-    const last = events.findLast(
-      ({ kind, data }) => SEED_HOME_ENDS.has(kind) && !(data.ended === "crashed" && Number(data.running) > 0),
-    )?.data.session;
+    const last = eventsOf(events, ["exam.finished", "draft.finished"]).findLast(
+      ({ event: { data } }) => !(data.ended === "crashed" && Number(data.running) > 0),
+    )?.event.data.session;
     const restored =
       isString(last) && restoreHome(join(from, EXAMINER_HOMES), last, join(to, "examiner-home"));
     if (

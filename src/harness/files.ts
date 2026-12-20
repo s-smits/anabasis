@@ -16,7 +16,7 @@ import {
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { containsPath } from "../meta/path-containment.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { basename, dirname, join, relative } from "../meta/path.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
@@ -237,7 +237,7 @@ export function unknownToolSpecKeys(dir: string): string[] {
   if (!Array.isArray(tools)) return [];
   return tools.flatMap((entry) => {
     const rec = asRecord(entry);
-    const name = isString(rec?.name) ? rec.name : "";
+    const name = textOf(rec?.name);
     return Object.entries(asRecord(rec?.parameters) ?? {}).flatMap(([field, kind]) => {
       const extra = Object.keys(asRecord(kind) ?? {}).filter((key) => !PARAMETER_KEYS.has(key));
       return extra.length === 0 ? [] : [`${name}.${field}: ${extra.join(", ")}`];

@@ -124,7 +124,9 @@ function refusalOnClaudeLogin(events: readonly LogEvent[], why: string, flags: r
 }
 
 const turnsIn = (events: readonly LogEvent[]): number =>
-  events.filter(({ kind, data }) => kind.endsWith(".turn") && data.stopReason !== "error").length;
+  eventsOf(events, ["build.turn", "exam.turn", "draft.turn", "solve.turn", "referee.turn"]).filter(
+    ({ event }) => event.data.stopReason !== "error",
+  ).length;
 
 function claudeWaitUntil({ events, flags, launched, now, waitMs }: TurnContext): number | null {
   if (!billsLogin(events, flags)) return null;

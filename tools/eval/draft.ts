@@ -15,7 +15,7 @@ import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campa
 import { type Draft, draftOf, type DraftReading } from "#src/examiner/draft.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
-import { read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -153,7 +153,10 @@ function draftAuditGate(given: DraftReview & { readonly session: string }) {
 
 function finishDraft(log: string, id: string, last: DraftSeen | undefined, requireAudit: boolean): void {
   const after = read(log);
-  if (last === undefined || !after.some(({ kind, data }) => kind === "exam.drafted" && data.session === id))
+  if (
+    last === undefined ||
+    !eventsOf(after, "exam.drafted").some(({ event }) => event.data.session === id)
+  )
     return;
   const currentInstrument = seenInstrument(last);
   const error = unaudited(after, currentInstrument, requireAudit);
@@ -179,7 +182,7 @@ async function recoverStandingDraft(
 ): Promise<Examined | null> {
   const { log, events, jobs, auditor, reader } = given;
   const standing = draftOf(events);
-  const priorSession = events.findLast(({ kind }) => kind === "exam.drafted")?.data.session;
+  const priorSession = eventsOf(events, "exam.drafted").at(-1)?.event.data.session;
   if (standing === null || !isString(priorSession)) return null;
   const preliminary = unaudited(events);
   if (preliminary !== null && !isRetryableAuditError(preliminary)) return null;

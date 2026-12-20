@@ -43,14 +43,14 @@ import { money, seconds } from "../views/format.ts";
 import { harnessesIn } from "./campaigns.ts";
 import { campaignAt, type Found, type Log, once, type Reading, Unanswerable } from "./logs.ts";
 
-interface Open {
+type Open = {
   readonly row: TimelineRow;
   until: string | null;
   turns: number;
   calls: number;
   compactions: number;
   said: string;
-}
+};
 
 const SEAT_LABELS: Record<string, string | null> = {
   build: "Builder session",
@@ -87,62 +87,52 @@ const GROUP_OF: Record<string, TimelineGroup> = {
 };
 
 const many = (v: unknown): number | null => (Array.isArray(v) ? v.length : asNumber(v));
+const when = <T>(v: T | null, fmt: (x: T) => string): string | null => (v === null ? null : fmt(v));
 const joined = (...parts: readonly (string | null)[]): string => parts.filter(hasText).join(" · ");
 const digest = (d: LogEvent["data"]) => asString(d.harness)?.slice(0, 12) ?? "a harness";
-const checkerLine = (d: LogEvent["data"], kind: string) => {
-  const [checks, admitted, faults] = [many(d.checks) ?? many(d.rows), many(d.admitted), many(d.faults)];
-  return joined(
+const checkerLine = (d: LogEvent["data"], kind: string) =>
+  joined(
     kind === "contract.frozen" ? "Contract frozen" : "Checks read",
-    checks === null ? null : plural(checks, "check"),
-    admitted === null ? null : `${String(admitted)} admitted`,
-    faults === null ? null : plural(faults, "fault"),
+    when(many(d.checks) ?? many(d.rows), (n) => plural(n, "check")),
+    when(many(d.admitted), (n) => `${String(n)} admitted`),
+    when(many(d.faults), (n) => plural(n, "fault")),
   );
-};
 
 const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> = {
   "referee.practice": (d) =>
+    joined("Practice audit", when(asString(d.to), (to) => `To ${to}`) ?? "No handover", asString(d.crash)),
+  "campaign.opened": (d) =>
     joined(
-      "Practice audit",
-      asString(d.to) === null ? "No handover" : `To ${textOf(d.to)}`,
-      asString(d.crash),
-    ),
-  "campaign.opened": (d) => {
-    const solver = asString(isRecord(d.solver) ? d.solver.model : d.solver);
-    const parent = asString(isRecord(d.parent) ? d.parent.campaign : null);
-    return joined(
       "Campaign opened",
       asString(d.project),
-      parent === null ? null : `from ${parent}`,
-      solver === null ? null : `solver ${solver}`,
-      isNumber(d.budget) ? `budget ${money(d.budget)}` : null,
-    );
-  },
+      when(asString(isRecord(d.parent) ? d.parent.campaign : null), (p) => `from ${p}`),
+      when(asString(isRecord(d.solver) ? d.solver.model : d.solver), (s) => `solver ${s}`),
+      when(asNumber(d.budget), (n) => `budget ${money(n)}`),
+    ),
   "campaign.setting": (d) =>
     joined(
       "Setting fixed",
-      isNumber(d.modelTurns) ? plural(d.modelTurns, "model turn") : null,
-      isNumber(d.minutes) ? `${String(d.minutes)} min a solve` : null,
-      isNumber(d.solves) ? `${plural(d.solves, "rollout")} per arm` : null,
+      when(asNumber(d.modelTurns), (n) => plural(n, "model turn")),
+      when(asNumber(d.minutes), (n) => `${String(n)} min a solve`),
+      when(asNumber(d.solves), (n) => `${plural(n, "rollout")} per arm`),
     ),
   "campaign.move": (d) => joined(`Move: ${textOf(d.move, "?")}`, asString(d.why)),
   "campaign.word": (d) => joined(`Operator signal: ${textOf(d.word, "?")}`, asString(d.why)),
   "campaign.ended": (d) =>
     joined(
       `Campaign ended: ${textOf(d.ending, "?")}`,
-      isString(d.successor) ? `successor ${d.successor}` : asString(d.why),
+      when(asString(d.successor), (s) => `successor ${s}`) ?? asString(d.why),
     ),
   "exam.revised": (d) =>
     joined(`Exam revised (${textOf(d.kind, "?")})`, asString(d.draftHash)?.slice(0, 12) ?? null),
-  "campaign.waited": (d) => {
-    const w = asString(d.for);
-    return [
+  "campaign.waited": (d) =>
+    [
       "Waited",
-      isNumber(d.ms) ? seconds(d.ms / 1000) : null,
-      w === null ? null : (WAITS[w] ?? `for ${w}`),
+      when(asNumber(d.ms), (n) => seconds(n / 1000)),
+      when(asString(d.for), (w) => WAITS[w] ?? `for ${w}`),
     ]
-      .filter((p) => p !== null)
-      .join(" ");
-  },
+      .filter(hasText)
+      .join(" "),
   "checker.read": checkerLine,
   "checker.admitted": () => "Task checker admitted",
   "contract.frozen": checkerLine,
@@ -152,14 +142,12 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> 
   "harness.imported": (d) => `Imported ${digest(d)}`,
   "build.checkpoint": (d) =>
     d.harness === null ? "Pending checkpoint released" : "Harness kept before a comparison",
-  "comparison.started": (d) => {
-    const tasks = many(d.tasks);
-    return joined(
+  "comparison.started": (d) =>
+    joined(
       "Comparison started",
-      tasks === null ? null : plural(tasks, "task"),
-      isNumber(d.solves) ? `${plural(d.solves, "rollout")} per arm` : null,
-    );
-  },
+      when(many(d.tasks), (n) => plural(n, "task")),
+      when(asNumber(d.solves), (n) => `${plural(n, "rollout")} per arm`),
+    ),
   "comparison.reported": (d) =>
     d.abandoned === true
       ? "Pending comparison abandoned"
@@ -179,25 +167,15 @@ function handedOver(seat: string, d: LogEvent["data"]): string | null {
       .join(", ");
   }
   if (seat !== "build") return null;
-  const solves = many(d.practiceSolves);
   return joined(
     d.changed === true ? "changed the harness" : d.changed === false ? "left the harness" : null,
-    solves === null ? null : plural(solves, "practice solve"),
+    when(many(d.practiceSolves), (n) => plural(n, "practice solve")),
   );
 }
 
+const OWNER_FIELD: Record<string, string> = { solve: "solve", referee: "reader" };
 const ownerOf = (seat: string, d: LogEvent["data"]): string | null =>
-  seat === "solve"
-    ? isString(d.solve)
-      ? `solve ${d.solve}`
-      : null
-    : seat === "referee"
-      ? isString(d.reader)
-        ? `referee ${d.reader}`
-        : null
-      : isString(d.session)
-        ? `${seat} ${d.session}`
-        : null;
+  when(asString(d[OWNER_FIELD[seat] ?? "session"]), (id) => `${seat} ${id}`);
 
 const endingWords = (e: unknown): string =>
   !isRecord(e)
@@ -272,8 +250,8 @@ const linesIn = once(({ events }) => {
         seat === "solve"
           ? endingWords(data.ending)
           : joined(textOf(data.ended, "ended"), handedOver(seat, data)),
-        isNumber(data.seconds) ? seconds(data.seconds) : null,
-        isNumber(data.billed) ? money(data.billed) : null,
+        when(asNumber(data.seconds), seconds),
+        when(asNumber(data.billed), money),
       );
       line.until = event.at;
       continue;
@@ -332,15 +310,8 @@ export function eventAnswer(reading: Reading, query: Query<"event">): LogEventDe
   return { tier: reading.tier, issues, at: event.at, kind: event.kind, data: event.data };
 }
 
-interface HarnessPart {
-  readonly path: string;
-  readonly at: string;
-  readonly bytes: number;
-}
-interface Kept {
-  readonly root: string;
-  readonly states: string;
-}
+type HarnessPart = { readonly path: string; readonly at: string; readonly bytes: number };
+type Kept = { readonly root: string; readonly states: string };
 
 const [CLOSED, FILE_BYTES, DEPTH, MOST_FILES, FILE_DIFF_MS, DIFF_MS] = [
   "correctness-model",

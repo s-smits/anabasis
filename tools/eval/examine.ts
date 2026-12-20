@@ -3,7 +3,7 @@ import { practiceAdvice } from "#src/audit/practice.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
-import { read } from "#src/kernel/log.ts";
+import { eventsOf, read } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/size.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -125,8 +125,8 @@ export async function runExamine(input: {
   );
   const events = read(campaign.log);
   const sets = taskSets(events);
-  const note = events.findLast(({ kind, data }) => kind === "exam.finished" && data.session === id)?.data
-    .note;
+  const note = eventsOf(events, "exam.finished").findLast(({ event }) => event.data.session === id)?.event
+    .data.note;
   const out = {
     ended: examined.ended,
     note,

@@ -760,7 +760,7 @@ async function main(args: CommandArgs): Promise<number> {
   if (args.flag("rows")) {
     const [starter, name] = [starterIn(events), campaignName(log)];
     const versions = [
-      ...new Set(events.flatMap(({ kind, data }) => (kind === "comparison.started" ? [data.fresh] : []))),
+      ...new Set(eventsOf(events, "comparison.started").map(({ event }) => event.data.fresh)),
     ].filter((d): d is string => isString(d) && d !== starter);
     console.log(
       [

@@ -2,6 +2,7 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName, lastAt } from "#skills/main/logs.ts";
 import { openingOf as campaignOpeningOf } from "#src/campaign/opening.ts";
+import { eventsOf } from "#src/kernel/log.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import {
   existsSync,
@@ -751,7 +752,7 @@ export function domainAlerts(
     const live = running === null ? true : stillRunning(run, running);
     const raw = progressOf({ name: run.name, host: run.archived ?? HERE, live }, events, now);
     const row = running === null ? { ...raw, live: raw.ending === null && raw.ablationPaused !== true } : raw;
-    const openEv = events.find(({ kind }) => kind === "campaign.opened");
+    const openEv = eventsOf(events, "campaign.opened")[0]?.event;
     const opened = Date.parse(openEv?.at ?? events[0]?.at ?? "");
     const key = (openEv === undefined ? null : campaignOriginKey(openEv.at, proj)) ?? run.path;
     const promptHash = held(run.path, promptOpeningOf, lenient)?.promptHash ?? null;

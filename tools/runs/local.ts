@@ -1,6 +1,14 @@
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
+import {
+  asNumbers,
+  asRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { homedir } from "#src/meta/os.ts";
 import { isAbsolute, join } from "#src/meta/path.ts";
@@ -71,10 +79,10 @@ interface Ctx {
   readonly positionals: readonly string[];
 }
 
-const num = (r: JsonObject, k: string): number => (isNumber(r[k]) ? r[k] : 0);
-const str = (r: JsonObject, k: string): string => (isString(r[k]) ? r[k] : "");
+const num = (r: JsonObject, k: string): number => numberOf(r[k]);
+const str = (r: JsonObject, k: string): string => textOf(r[k]);
 const bool = (r: JsonObject, k: string): boolean => r[k] === true;
-const nums = (r: JsonObject, k: string): number[] => (Array.isArray(r[k]) ? r[k].filter(isNumber) : []);
+const nums = (r: JsonObject, k: string): number[] => asNumbers(r[k]);
 const dumpJson = (value: JsonValue) => console.log(capturedJsonStringify(value, null, 2));
 
 function bound(raw: string | undefined, name: string, min: number, max?: number, int = false) {
@@ -312,7 +320,7 @@ async function handleChat(ctx: Ctx): Promise<void> {
   const data = await reqJson(ctx.url, "/v1/chat/completions", ctx.timeoutMs, body);
   if (ctx.json) return dumpJson(data);
   const msg = asRecord(asRecord(Array.isArray(data.choices) ? data.choices[0] : null)?.message);
-  console.log(isString(msg?.content) ? msg.content : "");
+  console.log(textOf(msg?.content));
   const metrics = asRecord(data.metrics);
   if (!ctx.values["no-metrics"] && metrics !== null) {
     console.log(chatMetrics(metrics, (performance.now() - started) / 1000));

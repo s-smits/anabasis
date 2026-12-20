@@ -13,6 +13,7 @@ import {
   isNumber,
   isString,
   type JsonValue,
+  textOf,
   typeName,
   unitScore,
 } from "../meta/json-shape.ts";
@@ -127,7 +128,7 @@ function parseOutcome(
     if (isBoolean(returned)) return { passed: returned };
     const rec = asRecord(returned);
     if (rec !== null && isBoolean(rec.pass)) {
-      const raw = isString(rec.detail) ? rec.detail.trim() : "";
+      const raw = textOf(rec.detail).trim();
       return {
         passed: rec.pass,
         ...keyIfDefined("detail", raw === "" ? undefined : raw.slice(0, DETAIL_WIRE_MAX_CHARS)),
@@ -239,8 +240,8 @@ function requestOf(cell: CellInput, check: CheckInput, cache: Map<string, JsonVa
         );
   return {
     publicTask: Object.freeze({
-      taskId: isString(rawTask?.taskId) ? rawTask.taskId : "",
-      family: isString(rawTask?.family) ? rawTask.family : "",
+      taskId: textOf(rawTask?.taskId),
+      family: textOf(rawTask?.family),
       publicInput: rawTask?.publicInput ?? null,
     }),
     artifact: load(check.shared[1], "answer.json"),

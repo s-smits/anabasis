@@ -92,9 +92,10 @@ function cutAfterTurn(
   if (current === undefined) return events.length;
   if (trace.turns[atTurn] !== undefined) return trace.turns[atTurn].index;
   const lastCall = trace.calls.findLast(({ turn }) => turn === current.turn)?.index ?? current.index;
-  const fin = events.findIndex(
-    ({ kind, data }, i) => i > current.index && kind === `${seat}.finished` && data.session === session,
-  );
+  const fin =
+    eventsOf(events, `${seat}.finished`).find(
+      ({ index, event: { data } }) => index > current.index && data.session === session,
+    )?.index ?? -1;
   return fin !== -1 && fin > lastCall ? fin : lastCall + 1;
 }
 
@@ -108,11 +109,13 @@ export function resolveCutEvent(
     throw new Error(`--at-turn ${String(atTurn)}: expected a positive integer`);
   }
   const seat = FORK_SEATS.find((s) =>
-    events.some(({ kind, data }) => kind === `${s}.started` && data.session === session),
+    eventsOf(events, `${s}.started`).some(({ event: { data } }) => data.session === session),
   );
   if (seat === undefined) throw new Error(`session ${session} was not found in ${join(folder, LOG_FILE)}`);
-  const started = events.find(({ kind, data }) => kind === `${seat}.started` && data.session === session);
-  const root = asString(started?.data.conversation) ?? session;
+  const started = eventsOf(events, `${seat}.started`).find(
+    ({ event: { data } }) => data.session === session,
+  )?.event;
+  const root = textOf(started?.data.conversation, session);
   const trace = traceOf(events, seat, session);
   const logTurn = trace.turns[atTurn - 1]?.turn;
   if (logTurn == null) {
@@ -148,10 +151,9 @@ export function resolveCutEvent(
 
 function examShapeOf(events: readonly LogEvent[]): string | null {
   const drafted = asRecord(eventsOf(events, "exam.drafted").at(-1)?.event.data.draft);
-  const inline = events.findLast(
-    ({ kind, data }) =>
-      kind === "draft.call" && data.tool === "draft_exam" && asRecord(data.args)?.checks !== undefined,
-  )?.data.args;
+  const inline = eventsOf(events, "draft.call").findLast(
+    ({ event: { data } }) => data.tool === "draft_exam" && asRecord(data.args)?.checks !== undefined,
+  )?.event.data.args;
   const source = drafted ?? asRecord(inline);
   if (source === null) return null;
   const mode =
@@ -165,7 +167,9 @@ function examShapeOf(events: readonly LogEvent[]): string | null {
 function practiceSolveIds(events: readonly LogEvent[], session: string): Set<string> {
   const ids = new Set<string>();
   let active = false;
-  for (const { kind, data } of events) {
+  for (const {
+    event: { kind, data },
+  } of eventsOf(events, ["build.started", "build.finished", "solve.started"])) {
     if (kind === "build.started" && data.session === session) active = true;
     else if (kind === "build.finished" && data.session === session) active = false;
     else if (active && kind === "solve.started" && isString(data.solve) && !isString(data.comparison)) {
@@ -308,10 +312,14 @@ export function traceReadingOf(
   const traces = tracesIn(stretch);
   const load = transcriptLoader(folder);
   const roots = new Map(
-    events.flatMap(({ kind, data }) =>
-      kind.endsWith(".started") && isString(data.session)
-        ? [[data.session, asString(data.conversation) ?? data.session] as const]
-        : [],
+    eventsOf(events, [
+      "build.started",
+      "exam.started",
+      "draft.started",
+      "solve.started",
+      "comparison.started",
+    ]).flatMap(({ event: { data } }) =>
+      isString(data.session) ? [[data.session, textOf(data.conversation, data.session)] as const] : [],
     ),
   );
   const callsByKey = Map.groupBy(

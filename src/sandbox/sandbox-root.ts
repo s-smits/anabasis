@@ -23,26 +23,39 @@ export const claim = (root: string): boolean => hold(claimOf(root));
 
 export const claimed = (root: string): boolean => held(claimOf(root));
 
+const there = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+const occupied = (root: string): boolean => there(root) || there(hostFolder(root));
+
 async function clearAbandoned(root: string): Promise<void> {
-  endHolders([root, hostFolder(root)]);
   const aside = `${root}.left-${crypto.randomUUID()}`;
+  const pairs = (
+    [
+      [root, aside],
+      [hostFolder(root), hostFolder(aside)],
+    ] as const
+  ).filter(([from]) => there(from));
+  if (pairs.length === 0) return;
+  endHolders(pairs.map(([from]) => from));
   claim(aside);
-  if (existsSync(root)) renameSync(root, aside);
-  if (existsSync(hostFolder(root))) renameSync(hostFolder(root), hostFolder(aside));
-  await releaseRoot(aside).catch(() => undefined);
+  try {
+    for (const [from, to] of pairs) renameSync(from, to);
+  } finally {
+    await releaseRoot(aside).catch(() => undefined);
+  }
 }
 
 export async function claimRoot(root: string): Promise<ReleaseRoot> {
   const at = resolve(root);
   mkdirSync(dirname(at), { recursive: true });
-  const unclaimed = recordIn(claimOf(at)) === "" && existsSync(at);
-  const replaced = unclaimed ? null : take(claimOf(at));
+  // SAFETY: check occupancy under holder flock so unclaimed leftovers are never overwritten.
+  const replaced = take(claimOf(at), "", (was) => was !== "" || !occupied(at));
   if (replaced === null) throw new Error(`EEXIST: ${at} is not free to claim`);
-  if (replaced !== "") await clearAbandoned(at);
   try {
+    if (replaced !== "") await clearAbandoned(at);
     mkdirSync(at, { mode: 0o700 });
   } catch (error) {
-    release(claimOf(at));
+    // SAFETY: restore the prior dead claim under flock when files remain on disk.
+    release(claimOf(at), occupied(at) ? replaced : "");
     throw error;
   }
   return () => releaseRoot(at);
@@ -51,7 +64,7 @@ export async function claimRoot(root: string): Promise<ReleaseRoot> {
 export async function releaseRoot(root: string): Promise<void> {
   endHolders([root, hostFolder(root)]);
   await Promise.all([removeWhole(root), removeWhole(hostFolder(root))]);
-  await rm(claimOf(root), { force: true });
+  release(claimOf(root));
 }
 
 function latestWrite(root: string): number {

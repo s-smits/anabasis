@@ -7,6 +7,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  withAsyncFileLock,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
@@ -106,12 +107,43 @@ describe("holder", () => {
     writeFileSync(file, String(process.pid));
     expect(held(file)).toBe(false);
     rmSync(file);
+    for (const bad of ["NaN", "-1", "0", "99999999"]) {
+      rmSync(file, { force: true });
+      symlinkSync(`${bad} ${hostname()} Thu Jan  1 00:00:00 1970`, file);
+      expect(held(file)).toBe(false);
+    }
     record(file, 1, hostname(), "");
     release(file);
     expect(there(file)).toBe(true);
     record(file, process.pid, hostname(), "Thu Jan  1 00:00:00 1970");
     release(file);
     expect(there(file)).toBe(true);
+  });
+
+  it("keeps the in-process lock queue intact when a tail waiter aborts before the holder exits", async () => {
+    const lock = join(scratch(), "async.lock");
+    const order: string[] = [];
+    const gate = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const first = withAsyncFileLock(lock, async () => {
+      order.push("first-in");
+      entered.resolve();
+      await gate.promise;
+      order.push("first-out");
+    });
+    await entered.promise;
+    const abort = new AbortController();
+    const second = withAsyncFileLock(lock, async () => order.push("second"), { signal: abort.signal });
+    abort.abort();
+    await expect(second).rejects.toThrow("aborted");
+    const third = withAsyncFileLock(lock, async () => {
+      order.push("third-in");
+    });
+    await Bun.sleep(20);
+    expect(order).toEqual(["first-in"]);
+    gate.resolve();
+    await Promise.all([first, third]);
+    expect(order).toEqual(["first-in", "first-out", "third-in"]);
   });
 
   it("reads a lock held under another TZ environment as live", async () => {

@@ -651,15 +651,10 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   const screenSet = screenTasks === null ? null : new Set(screenTasks);
   const priorEvents = read(log);
   const priorSolves = solvesUnder(priorEvents, fixed);
-  const startedTasks = new Set(priorSolves.map(({ under }) => under.task));
-  const heldTasks = new Set(taskSets(priorEvents).held);
   const runScreen =
     screenTasks !== null &&
     screenSet !== null &&
     !priorSolves.some(({ under }) => !screenSet.has(under.task));
-  const skipStage1 =
-    screenTasks !== null &&
-    (runScreen || screenTasks.every((task) => !heldTasks.has(task) || startedTasks.has(task)));
   if (runScreen && (await work.solveAll(screenTasks))) {
     const stage1Fixed = { ...fixed, tasks: screenTasks };
     const stage1Events = read(log);
@@ -671,7 +666,7 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   }
   const went = await work.solveAll(
     fixed.tasks,
-    skipStage1 && screen !== undefined ? fixed.tasks.slice(screen) : fixed.tasks,
+    runScreen && screen !== undefined ? fixed.tasks.slice(screen) : fixed.tasks,
   );
   const events = read(log);
   return finish(

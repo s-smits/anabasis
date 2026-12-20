@@ -60,16 +60,17 @@ def _try(fn, *args):
     except Exception: pass
 
 def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared, pipe_w):
+    _dumps, _close, _exit = json.dumps, os.close, os._exit
     cid, named, allowed, lapses, active = item["checkId"], _named(kind, item["checkId"]), set(item["tools"]), [], [None]
     def send(obj):
-        _write_all(pipe_w, json.dumps(obj, allow_nan=False).encode("utf-8")); os.close(pipe_w); os._exit(0)
+        _write_all(pipe_w, _dumps(obj, allow_nan=False).encode("utf-8")); _close(pipe_w); _exit(0)
     def kill_tool(proc):
         if proc is None: return
         try: os.killpg(proc.pid, signal.SIGKILL)
         except OSError: _try(proc.kill)
         for s in filter(None, (proc.stdin, proc.stdout, proc.stderr)): _try(s.close)
         _try(proc.wait, 0.2)
-    signal.signal(signal.SIGTERM, lambda _s, _f: (kill_tool(active[0]), os._exit(143)))
+    signal.signal(signal.SIGTERM, lambda _s, _f: (kill_tool(active[0]), _exit(143)))
     def lapse(lk, msg):
         lapses.append(msg)
         return {"nonResult": {"kind": lk, "message": msg}, "exitCode": None, "stdout": "", "stderr": ""}
@@ -81,7 +82,7 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
         if not cmd: return lapse("verifierUnavailable", f"{tid} is not on the verifier tool path")
         t_ms = call.get("timeoutMs")
         if "timeoutMs" in call and not (_is_num(t_ms) and math.isfinite(t_ms)): raise RuntimeError(f"check {cid} passed a non-finite tool timeoutMs")
-        files = {} if call.get("files") in (None, []) else call["files"]
+        files = {} if ("files" not in call or call["files"] == []) else call["files"]
         if not isinstance(files, dict): raise RuntimeError(f"check {cid} passed tool files as {type(files).__name__}; pass an object {{ [filename]: text }}")
         tmp = tempfile.mkdtemp(prefix="tool-")
         try:

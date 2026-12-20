@@ -11,9 +11,8 @@ import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.t
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { hasText, plural } from "#src/meta/text.ts";
-import { hostOf } from "../runs/host-config.ts";
 import { receipts, stillRunning } from "../runs/receipt.ts";
-import { isCampaign, processes, readable, type Running, treeAt } from "../runs/registry.ts";
+import { hostOf, isCampaign, processes, readable, type Running, treeAt } from "../runs/registry.ts";
 import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";

@@ -1,7 +1,7 @@
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { LOG_FILE, type LogEvent, readCompact, readFirstOfKind } from "#src/kernel/log.ts";
 import { lastReports, startedComparisons } from "#src/kernel/reports.ts";
-import { sha256 } from "#src/meta/digest.ts";
+import { sha256, treeContent } from "#src/meta/digest.ts";
 import {
   existsSync,
   mkdirSync,
@@ -15,11 +15,12 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree, worktrees } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
 import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, runtimeProcess, warn } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
+import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync, runTextOrThrow, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { configuredRuntime, quoted, shellPath, sshScript, treeBun } from "./host-config.ts";
 import type { Bench, Host } from "./host-config.ts";
@@ -538,4 +539,47 @@ export async function readControllers(hosts: readonly Host[]): Promise<(Host | n
       return promise;
     }),
   );
+}
+
+const RUNTIME = ["@anthropic-ai/claude-agent-sdk", "@earendil-works/pi-ai", "@earendil-works/pi-durable"];
+export const CODE_TREES = ["src", "vendor", "tools/campaign", "tools/eval"] as const;
+
+export function codeOf(tree: string): { runtime: { bun: string }; host: string } {
+  const pins = parseJsonAs<{ dependencies: Record<string, string> }>(
+    readFileSync(join(tree, "package.json"), "utf8"),
+  ).dependencies;
+  const lock = join(tree, "bun.lock");
+  const resolved = existsSync(lock) ? asRecord(Bun.JSONC.parse(readFileSync(lock, "utf8"))) : null;
+  const packages = asRecord(resolved?.packages) ?? {};
+  const named = (entry: JsonValue | undefined) =>
+    ["dependencies", "optionalDependencies", "peerDependencies"].flatMap((field) =>
+      Object.keys(asRecord(asRecord(entry)?.[field]) ?? {}),
+    );
+  const production = new Map<string, JsonValue | undefined>();
+  const visit = (parent: readonly string[], names: readonly string[]): void => {
+    for (const name of names) {
+      const place = [...parent.map((_, cut) => [...parent.slice(0, parent.length - cut), name]), [name]].find(
+        (each) => packages[each.join("/")] !== undefined,
+      );
+      const key = place?.join("/") ?? "";
+      if (place === undefined || production.has(key)) continue;
+      const entry = packages[key];
+      production.set(key, entry);
+      visit(place, named(Array.isArray(entry) ? entry[2] : undefined));
+    }
+  };
+  visit([], named(asRecord(resolved?.workspaces)?.[""]));
+  const trees = CODE_TREES.map((part) =>
+    existsSync(join(tree, part)) ? treeContent(join(tree, part)) : null,
+  );
+  return {
+    runtime: { ...Object.fromEntries(RUNTIME.map((n) => [n, pins[n] ?? "unpinned"])), bun: Bun.version },
+    host: hashJsonValue([...trees, resolved === null ? null : Object.fromEntries(production)]),
+  };
+}
+
+export function hostOf(tree: string): string | undefined {
+  return ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
+    ? codeOf(tree).host
+    : undefined;
 }

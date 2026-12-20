@@ -2,18 +2,9 @@ import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { summarizeSolvePrograms } from "../kernel/call-programs.ts";
 import type { Contract } from "../kernel/contract.ts";
-import { settingId } from "../kernel/condition.ts";
 import { eventsOf, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
-import {
-  effectiveRulings,
-  ended,
-  isExcludedRejection,
-  passed,
-  practiceRan,
-  ranUnder,
-  solvesIn,
-} from "../kernel/solves.ts";
-import { taskStates } from "../kernel/task.ts";
+import { practiceRecords, referenceAtStart } from "../kernel/reports.ts";
+import { passed, practiceRan, ranUnder, solvesIn } from "../kernel/solves.ts";
 import { type Call, ownedBy, traced } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import {
@@ -364,17 +355,7 @@ interface Checkable extends Freezing {
   readonly faulty?: ReadonlySet<string>;
 }
 
-type PracticeRecord = { readonly solves: string[]; passed: number };
-
-export function referenceAtStart(events: readonly LogEvent[]) {
-  const changes = eventsOf(events, ["build.started", "harness.promoted", "harness.reverted"]).filter(
-    ({ event }, i) => i === 0 || isReferenceChange(event.kind) || isString(event.data.reference),
-  );
-  return (started: number) => {
-    const at = changes.findLast(({ index }) => index < started)?.event.data;
-    return at?.harness ?? at?.reference ?? at?.parent;
-  };
-}
+export { practiceRecords };
 
 export function lastPractice(events: readonly LogEvent[], id: string) {
   const owns = ownedBy(events, id);
@@ -403,68 +384,6 @@ export async function practisedSnapshot(
   const dir = join(states, digest);
   const harness = await openHarness(dir).catch(() => null);
   return harness?.digest === digest ? { dir, harness } : null;
-}
-
-export function practiceRecords(
-  events: readonly LogEvent[],
-  digest?: string | null,
-  referenceDigest?: string | null,
-  setting?: string | null,
-) {
-  const stands = effectiveRulings(events);
-  const records = new Map<string, Map<string, PracticeRecord>>();
-  const referenceAt = referenceAtStart(events);
-  const former = new Set(
-    eventsOf(events, "harness.reverted")
-      .map(({ event }) => event.data.from)
-      .filter(isString),
-  );
-  const candidates = new Map<string, Map<string, PracticeRecord>>();
-  const selected = new Map<string, string>();
-  const history = new Map<string, Map<string, PracticeRecord>>();
-  const states = taskStates(events);
-  const finished = ended(practiceRan(events)).filter(
-    ({ under }) => !states.has(under.task) || states.get(under.task) === "released",
-  );
-  const current = finished.findLast(
-    ({ under }) => under.harness === digest || under.harness === referenceDigest,
-  );
-  const activeUnder = digest === undefined ? undefined : (current ?? finished.at(-1))?.under;
-  const activeSetting = setting ?? (activeUnder === undefined ? null : settingId(activeUnder));
-  let excluded = 0;
-  for (const solve of finished) {
-    const { harness, task } = solve.under;
-    if (activeSetting !== null && settingId(solve.under) !== activeSetting) continue;
-    if (solve.ending?.outcome === "non-result") continue;
-    const pass = passed(solve);
-    if (isExcludedRejection(events, solve, stands) || pass === null) {
-      if (harness === digest) excluded += 1;
-      continue;
-    }
-    const at = referenceAt(solve.started);
-    const add = (index: typeof records) => {
-      const byDigest = index.get(task) ?? new Map<string, PracticeRecord>();
-      const held = byDigest.get(harness) ?? { solves: [], passed: 0 };
-      held.solves.push(solve.id);
-      if (pass) held.passed += 1;
-      byDigest.set(harness, held);
-      index.set(task, byDigest);
-    };
-    add(records);
-    if (harness === referenceDigest) continue;
-    if (at === harness && former.has(harness)) add(history);
-    if (isString(at) && at !== harness) {
-      add(candidates);
-      if (selected.get(task) !== digest || !selected.has(task)) selected.set(task, harness);
-    }
-  }
-  const candidateFor = (task: string, previous: boolean) => {
-    const key = previous ? selected.get(task) : digest;
-    if (!isString(key)) return null;
-    const record = candidates.get(task)?.get(key);
-    return record === undefined ? null : { digest: key, ...record };
-  };
-  return { records, excluded, finished, candidateFor, history, former, digest, referenceDigest };
 }
 
 export function solveCalls(events: readonly LogEvent[], solves: Iterable<string>) {

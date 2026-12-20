@@ -6,7 +6,8 @@ import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { installedPrograms } from "../harness/programs.ts";
 import { type AnswerFile, capturedFiles, DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
-import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { answerFormatFault } from "../kernel/answer-schema.ts";
+import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
 import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
 import {

@@ -1,12 +1,6 @@
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
-import {
-  type Api,
-  type AssistantMessage,
-  calculateCost,
-  type Model,
-  type Models,
-  type Usage,
-} from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, Models, Usage } from "@earendil-works/pi-ai";
+import { calculateCost } from "@earendil-works/pi-ai/models";
 import type { UsageState } from "@earendil-works/pi-durable";
 import { HOUR_MS, MINUTE_MS } from "../meta/clock.ts";
 import { asString, isNumber, isString } from "../meta/json-shape.ts";

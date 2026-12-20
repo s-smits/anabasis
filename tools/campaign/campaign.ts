@@ -20,7 +20,6 @@ import { LIMITS, type Opening, openingOf, type Recorded, recordedSetting } from 
 import { draftOf } from "#src/examiner/draft.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/open.ts";
-import { treeContent } from "#src/meta/digest.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { departure } from "#src/kernel/acceptance.ts";
 import { recordCondition, settingId } from "#src/kernel/condition.ts";
@@ -54,7 +53,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, worktrees } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { homedir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
@@ -62,6 +61,7 @@ import { isSafePathSegment } from "#src/meta/path-segment.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue, sameJsonValue } from "#src/meta/stable-json.ts";
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
+import { CODE_TREES, codeOf } from "../runs/host-config.ts";
 import { SEED_FILE } from "../runs/registry.ts";
 import { stageExam, sweepResources, taskCheckers } from "./exam.ts";
 
@@ -91,8 +91,7 @@ export const FORK_OPTIONS = {
   "at-turn": { type: "string" },
   nudge: { type: "string" },
 } as const;
-const RUNTIME = ["@anthropic-ai/claude-agent-sdk", "@earendil-works/pi-ai", "@earendil-works/pi-durable"];
-export const CODE_TREES = ["src", "vendor", "tools/campaign", "tools/eval"] as const;
+export { CODE_TREES, codeOf };
 
 export const sweepOptions = (
   home = homedir(),
@@ -213,40 +212,6 @@ export function packNamed(flags: { readonly name?: string | undefined }, also = 
       `campaign ${flags.name} holds no exam of its own, which only a campaign that opened from a prompt drafts (tools/campaign/harness-builder.ts --prompt)`,
     );
   return { name: flags.name };
-}
-
-export function codeOf(tree: string): { runtime: { bun: string }; host: string } {
-  const pins = parseJsonAs<{ dependencies: Record<string, string> }>(
-    readFileSync(join(tree, "package.json"), "utf8"),
-  ).dependencies;
-  const lock = join(tree, "bun.lock");
-  const resolved = existsSync(lock) ? asRecord(Bun.JSONC.parse(readFileSync(lock, "utf8"))) : null;
-  const packages = asRecord(resolved?.packages) ?? {};
-  const named = (entry: JsonValue | undefined) =>
-    ["dependencies", "optionalDependencies", "peerDependencies"].flatMap((field) =>
-      Object.keys(asRecord(asRecord(entry)?.[field]) ?? {}),
-    );
-  const production = new Map<string, JsonValue | undefined>();
-  const visit = (parent: readonly string[], names: readonly string[]): void => {
-    for (const name of names) {
-      const place = [...parent.map((_, cut) => [...parent.slice(0, parent.length - cut), name]), [name]].find(
-        (each) => packages[each.join("/")] !== undefined,
-      );
-      const key = place?.join("/") ?? "";
-      if (place === undefined || production.has(key)) continue;
-      const entry = packages[key];
-      production.set(key, entry);
-      visit(place, named(Array.isArray(entry) ? entry[2] : undefined));
-    }
-  };
-  visit([], named(asRecord(resolved?.workspaces)?.[""]));
-  const trees = CODE_TREES.map((part) =>
-    existsSync(join(tree, part)) ? treeContent(join(tree, part)) : null,
-  );
-  return {
-    runtime: { ...Object.fromEntries(RUNTIME.map((n) => [n, pins[n] ?? "unpinned"])), bun: Bun.version },
-    host: hashJsonValue([...trees, resolved === null ? null : Object.fromEntries(production)]),
-  };
 }
 
 let here: ReturnType<typeof codeOf> | undefined;

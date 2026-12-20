@@ -216,11 +216,6 @@ export async function roomFor(
   return { logins: room(readings, logins, new Set([...out, ...over, ...unread])), why: reasons.join("; ") };
 }
 
-export const keeperActed = (line: string): boolean =>
-  /: (?:move|continue) (?:on login|without a login)|; left waiting$|(?:no seat took a model turn|non-retryable provider refusal[^:]*): kept no longer$/u.test(
-    line,
-  );
-
 const doneLine = (name: string, state: RunState): string =>
   state.kind === "ended"
     ? `${name} ended on ${state.ending}: kept no longer`

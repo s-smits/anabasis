@@ -382,9 +382,7 @@ export function openrouter(): Provider<"anthropic-messages" | "openai-completion
   };
 }
 
-export function usesExternalWebSearch(provider: string): boolean {
-  return !servedByClaude(provider) && !servedByAntigravity(provider);
-}
+export { usesExternalWebSearch } from "./antigravity-auth.ts";
 
 export function compactionPolicy(model: Pick<Model<Api>, "provider" | "contextWindow">): CompactionPolicy {
   return {

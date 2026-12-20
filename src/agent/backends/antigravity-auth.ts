@@ -18,6 +18,10 @@ export function servedByAntigravity(provider: string): boolean {
   return provider === ANTIGRAVITY_PROVIDER;
 }
 
+export function usesExternalWebSearch(provider: string): boolean {
+  return provider !== "claude" && provider !== "claude-api" && !servedByAntigravity(provider);
+}
+
 export function antigravityVendor(modelId: string): "google" | "anthropic" | null {
   return modelId.startsWith("gemini-") ? "google" : modelId.startsWith("claude-") ? "anthropic" : null;
 }

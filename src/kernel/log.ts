@@ -114,7 +114,7 @@ const [AT_END, FP_BYTES, HEAD_LIMIT, REVAL_BYTES, MAX_CACHE, MAX_FULL_CACHE] = [
   64,
   4096,
   65_536,
-  4,
+  2,
   16 * 1024 * 1024,
 ];
 const [KIND_B, TASK_B, PUB_B, HID_B, ANS_B] = [

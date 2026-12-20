@@ -2,7 +2,7 @@ import type { Static } from "typebox";
 import { Check } from "typebox/value";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { draftContentDigest, formatDraftFinding, reviewDraft } from "#src/audit/draft-audit.ts";
-import { openingOf } from "#src/campaign/opening.ts";
+import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { proposalsOf, writtenTasks } from "#src/kernel/history.ts";
 import { requireBetweenDraws } from "#src/kernel/reports.ts";
 import { sha256 } from "#src/meta/digest.ts";
@@ -12,7 +12,6 @@ import {
   checkerFields,
   type Draft,
   draftFaults,
-  draftOf,
   isPythonEvaluator,
   type RubricLane,
 } from "#src/examiner/draft.ts";
@@ -29,7 +28,7 @@ import {
 import { type ControlFile, textFiles } from "#src/kernel/answer-files.ts";
 import { type Contract, contractHash, objectiveLine, publicObjective } from "#src/kernel/contract.ts";
 import { append, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
-import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
+import { exampleId, type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import {
   applicableTruthChecks,
   type Brief,
@@ -96,10 +95,9 @@ interface PackControls {
   }[];
 }
 
-const NAMED = 16;
 const BATTERY_FILES = new Set(["tasks.json", "controls.json"]);
 
-export const exampleId = (index: number): string => `ex-${String(index + 1).padStart(3, "0")}`;
+export { exampleId };
 
 export function checkProgram(bundle: string, to: string): string {
   const partial = `${to}.partial`;
@@ -194,20 +192,7 @@ export function sweepResources(brief: PackBrief): PublicResource[] {
   return named.flatMap(([name, content]) => (content.length > 0 ? [publicResource(name, content)] : []));
 }
 
-const examStaged = (dir: string, draft: Draft): Staged => {
-  const root = join(dir, "exams", hashJsonValue(draft).slice(0, NAMED));
-  return { bundle: join(root, "bundle"), checks: join(root, "checks") };
-};
-
-export function stagedExamOf(log: string, events = read(log, TRACE_KINDS)) {
-  const draft = draftOf(events);
-  if (draft === null) return null;
-  const staged = examStaged(dirname(log), draft);
-  if (!existsSync(staged.checks)) {
-    throw new Error(`the campaign's drafted exam is not staged at ${staged.checks}`);
-  }
-  return { ...staged, draft };
-}
+export { stagedExamOf };
 
 function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
   const toolchain = join(bundle, TOOL_TREE_DIR);

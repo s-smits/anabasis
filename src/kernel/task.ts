@@ -23,6 +23,8 @@ export interface TaskPackage extends Task {
   readonly checks: string;
 }
 
+export const exampleId = (index: number): string => `ex-${String(index + 1).padStart(3, "0")}`;
+
 interface Passed {
   readonly outcome: "passed";
 }

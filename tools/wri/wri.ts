@@ -11,13 +11,12 @@ import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.t
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { plural } from "#src/meta/text.ts";
-import { hostOf, snapshotCampaign } from "../runs/manage.ts";
+import { hostOf } from "../runs/host-config.ts";
 import { receipts, stillRunning } from "../runs/receipt.ts";
 import { isCampaign, processes, readable, type Running, treeAt } from "../runs/registry.ts";
 import { logAcross } from "../runs/snapshots.ts";
 import { backtrackForDomain, backtrackForLogs } from "./backtrack.ts";
 import { climbText } from "./climb.ts";
-import { debriefsSummaryOf, INACTIVE, parseDebriefRoles, planDebriefs, runWriDebrief } from "./debrief.ts";
 import {
   derive,
   derivedLine,
@@ -30,7 +29,6 @@ import {
   READERS,
   sourceOf,
 } from "./derive.ts";
-import { grade } from "./drafted.ts";
 import {
   catalogueText,
   findingsLedger,
@@ -232,8 +230,10 @@ async function start(): Promise<number> {
     throw new Error("--log names a log twice");
   const running = processes();
   const live = new Set(liveOf(resolvedLogs, running));
+  const snapshotCampaign =
+    values.snapshot === true ? (await import("../runs/manage.ts")).snapshotCampaign : null;
   const logs =
-    values.snapshot === true
+    snapshotCampaign !== null
       ? resolvedLogs.map((log) => {
           if (!live.has(log)) return log;
           const to = join(out, "snapshot", nameOf(log));
@@ -484,6 +484,7 @@ async function synthesis(): Promise<number> {
     })),
   );
   if (fresh !== null) writeFileSync(regFile, `${fresh}\n`);
+  const { debriefsSummaryOf } = await import("./debrief.ts");
   writeFileSync(
     path,
     filled(readFileSync(join(REFERENCES, "synthesis.template.md"), "utf8"), {
@@ -526,6 +527,7 @@ async function debrief(): Promise<number> {
   if (new Set(campaigns.map(({ name }) => name)).size < campaigns.length)
     throw new Error("--log names a log twice");
   refuseRunning(campaigns.map(({ log }) => log));
+  const { INACTIVE, parseDebriefRoles, planDebriefs, runWriDebrief } = await import("./debrief.ts");
   const input = {
     campaigns,
     out,
@@ -584,8 +586,8 @@ async function main(): Promise<number> {
       runtimeProcess.stdout.write(text);
       return ok ? 0 : 1;
     },
-    grade: () =>
-      grade({
+    grade: async () =>
+      (await import("./drafted.ts")).grade({
         log: oneLog(),
         task: values.task,
         answer: values.answer,

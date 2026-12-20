@@ -27,3 +27,19 @@ export function resolveJsonPath(root: JsonValue, path: string): ResolveJsonPathR
   }
   return { found: true, value };
 }
+
+export function resolveJsonPointer(root: JsonValue | undefined, pointer: string): JsonValue | undefined {
+  if (pointer === "") return root;
+  if (!pointer.startsWith("/")) return undefined;
+  let value: JsonValue | undefined = root;
+  for (const raw of pointer.slice(1).split("/")) {
+    const token = raw.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (Array.isArray(value)) {
+      const idx = /^(?:0|[1-9]\d*)$/u.test(token) ? Number(token) : -1;
+      if (idx < 0 || idx >= value.length) return undefined;
+      value = value[idx];
+    } else if (isRecord(value) && Object.hasOwn(value, token)) value = value[token];
+    else return undefined;
+  }
+  return value;
+}

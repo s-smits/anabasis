@@ -321,11 +321,11 @@ async function runSandboxed(command: string[], temporaryRoot: string, cwd: strin
     ]);
     const exitCode = await child.exited;
     wall.stop();
-    await terminateAndReapProcessGroupId(child.pid);
-    await wall.settled();
     return { ...run, exitCode: state.walled ? null : exitCode };
   } finally {
     wall.stop();
+    await terminateAndReapProcessGroupId(child.pid);
+    await wall.settled();
     if (active === child) active = null;
   }
 }

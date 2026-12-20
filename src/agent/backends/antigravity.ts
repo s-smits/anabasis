@@ -297,12 +297,17 @@ function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolR
             isError: true,
           };
         const next = queue.then(() =>
-          executeDomainTool(
-            run,
-            tool,
-            `agy-mcp-${String((callIndex += 1))}`,
-            asRecord(req.params.arguments) ?? {},
-          ),
+          run.shutdown.aborted
+            ? {
+                content: [{ type: "text" as const, text: "the Antigravity seat was aborted" }],
+                isError: true,
+              }
+            : executeDomainTool(
+                run,
+                tool,
+                `agy-mcp-${String((callIndex += 1))}`,
+                asRecord(req.params.arguments) ?? {},
+              ),
         );
         queue = next.catch(() => undefined);
         return await next;
@@ -315,8 +320,9 @@ function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolR
   return {
     url: `http://127.0.0.1:${String(server.port)}/mcp`,
     token,
-    close: () => {
-      server.stop(true).catch(() => undefined);
+    close: async () => {
+      await server.stop(true).catch(() => undefined);
+      await queue;
     },
   };
 }
@@ -689,7 +695,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
   } finally {
     run.shutdown.removeEventListener("abort", onShutdown);
     await stopProcess();
-    mcp?.close();
+    await mcp?.close();
     unstage();
     isolated?.cleanup();
   }

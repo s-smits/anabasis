@@ -9,12 +9,18 @@ import { freshIncumbent, poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/size.ts";
 import { ranUnder, solvesIn } from "#src/kernel/solves.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
-import { runLockedCampaign } from "./lock.ts";
 import { basename, dirname } from "#src/meta/path.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { pooled } from "#src/meta/pool.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { openCampaign, PACK_OPTIONS, packNamed, recordedSetting, targetNamed } from "./campaign.ts";
+import {
+  openCampaign,
+  PACK_OPTIONS,
+  packNamed,
+  recordedSetting,
+  runLockedCampaign,
+  targetNamed,
+} from "./campaign.ts";
 import { exampleId } from "./exam.ts";
 import { type Campaign, COMPARISON_OPTIONS } from "./round.ts";
 

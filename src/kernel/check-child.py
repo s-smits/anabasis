@@ -1,18 +1,28 @@
-import importlib.util, json, math, os, select, signal, sys, time, types
+import importlib.util, json, math, os, re, select, signal, sys, time, types
 
 _UNIT_EPS, _DETAIL_MAX = 1e-9, 2000
+_TYPES = {bool: "boolean", int: "number", float: "number", str: "string", list: "array", dict: "object"}
+_SAFE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_LAUNCH_ERR = re.compile(
+    r"^(?:.*?: (?:line )?\d+: |.*?:\d+: |env: ).*(?:cannot execute|command not found|not found|[Pp]ermission denied|Operation not permitted|No such file or directory|bad interpreter)"
+)
+_FATAL_PY = re.compile(r"^Fatal Python error: init", re.M)
 
 def _norm(v):
-    if hasattr(v, "item") and callable(v.item):
+    if callable(getattr(v, "item", None)):
         try: v = v.item()
         except Exception: pass
-    return {k: _norm(x) for k, x in v.items()} if isinstance(v, dict) else ([_norm(x) for x in v] if isinstance(v, list) else v)
+    if isinstance(v, dict): return {k: _norm(x) for k, x in v.items()}
+    return [_norm(x) for x in v] if isinstance(v, list) else v
 
 def _tname(v):
-    return "null" if v is None else next((n for t, n in ((bool, "boolean"), ((int, float), "number"), (str, "string"), (list, "array"), (dict, "object")) if isinstance(v, t)), type(v).__name__)
+    return "null" if v is None else _TYPES.get(type(v), type(v).__name__)
 
 def _named(kind, cid):
-    return "the objective" if kind == "objective" else (f"score {cid}" if kind == "score" else "the check")
+    return {"objective": "the objective", "score": f"score {cid}"}.get(kind, "the check")
+
+def _is_num(v):
+    return not isinstance(v, bool) and isinstance(v, (int, float))
 
 def _parse_outcome(named, kind, scale, val):
     v = _norm(val)
@@ -20,20 +30,20 @@ def _parse_outcome(named, kind, scale, val):
         if isinstance(v, bool): return {"passed": v}
         if isinstance(v, dict) and isinstance(v.get("pass"), bool):
             d = v["detail"].strip()[:_DETAIL_MAX] if isinstance(v.get("detail"), str) else ""
-            return {"passed": v["pass"], "detail": d} if d else {"passed": v["pass"]}
+            return {"passed": v["pass"], **({"detail": d} if d else {})}
         return {"faulty": f"the check returned {_tname(v)}"}
     unit = kind == "score" or scale == "unit"
-    if not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v):
+    if _is_num(v) and math.isfinite(v):
         n = float(v)
         if not unit: return {"value": 0.0 if n == 0.0 else n}
-        if -_UNIT_EPS <= n <= 1.0 + _UNIT_EPS: return {"value": 0.0 if n <= 0.0 else (1.0 if n >= 1.0 else n)}
-    shown = str(v) if (not isinstance(v, bool) and isinstance(v, (int, float))) else _tname(v)
+        if -_UNIT_EPS <= n <= 1.0 + _UNIT_EPS: return {"value": min(1.0, max(0.0, n))}
+    shown = str(v) if _is_num(v) else _tname(v)
     return {"faulty": f"{named} returned {shown}{' (expected finite number in [0, 1])' if unit else ''}"}
 
 def _call_fn(fn, *args):
     if type(fn) is types.FunctionType:
-        code = fn.__code__
-        return fn(*args if (code.co_flags & 4) else args[:min(len(args), code.co_argcount)])
+        c = fn.__code__
+        return fn(*args if (c.co_flags & 4) else args[:min(len(args), c.co_argcount)])
     import inspect
     ps = list(inspect.signature(fn).parameters.values())
     pos = sum(p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD) for p in ps)
@@ -51,63 +61,65 @@ def _try(fn, *args):
     except Exception: pass
 
 def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared, pipe_w):
-    _dumps, _close, _exit = json.dumps, os.close, os._exit
-    cid, named, allowed, lapses, active_tool = item["checkId"], _named(kind, item["checkId"]), set(item["tools"]), [], [None]
+    cid, named, allowed, lapses, active = item["checkId"], _named(kind, item["checkId"]), set(item["tools"]), [], [None]
 
     def send(obj):
-        _write_all(pipe_w, _dumps(obj, allow_nan=False).encode("utf-8")); _close(pipe_w); _exit(0)
+        _write_all(pipe_w, json.dumps(obj, allow_nan=False).encode("utf-8"))
+        os.close(pipe_w)
+        os._exit(0)
 
-    def _kill_tool(proc):
+    def kill_tool(proc):
+        if proc is None: return
         try: os.killpg(proc.pid, signal.SIGKILL)
         except OSError: _try(proc.kill)
         for s in (proc.stdin, proc.stdout, proc.stderr):
             if s is not None: _try(s.close)
         _try(proc.wait, 0.2)
 
-    signal.signal(signal.SIGTERM, lambda _s, _f: (_kill_tool(active_tool[0]) if active_tool[0] is not None else None, _exit(143)))
+    signal.signal(signal.SIGTERM, lambda _s, _f: (kill_tool(active[0]), os._exit(143)))
 
-    def _lapse(lk, msg):
+    def lapse(lk, msg):
         lapses.append(msg)
         return {"nonResult": {"kind": lk, "message": msg}, "exitCode": None, "stdout": "", "stderr": ""}
 
     def run_tool(call):
-        import re, shutil, subprocess, tempfile
+        import shutil, subprocess, tempfile
         tid = call.get("toolId", "")
         if tid not in allowed: raise RuntimeError(f"check {cid} ran {tid}, which it does not declare")
         cmd = tools_map.get(tid)
-        if not cmd: return _lapse("verifierUnavailable", f"{tid} is not on the verifier tool path")
+        if not cmd: return lapse("verifierUnavailable", f"{tid} is not on the verifier tool path")
         t_ms = call.get("timeoutMs")
-        if "timeoutMs" in call and (isinstance(t_ms, bool) or not isinstance(t_ms, (int, float)) or not math.isfinite(t_ms)):
+        if "timeoutMs" in call and (not _is_num(t_ms) or not math.isfinite(t_ms)):
             raise RuntimeError(f"check {cid} passed a non-finite tool timeoutMs")
         files = {} if ("files" not in call or call["files"] == []) else call["files"]
         if not isinstance(files, dict): raise RuntimeError(f"check {cid} passed tool files as {type(files).__name__}; pass an object {{ [filename]: text }}")
         tmp = tempfile.mkdtemp(prefix="tool-")
         try:
             for k, v in files.items():
-                if not isinstance(k, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", k) or ".." in k: raise RuntimeError(f"unsafe tool file {k}")
+                if not isinstance(k, str) or not _SAFE_FILE.fullmatch(k) or ".." in k: raise RuntimeError(f"unsafe tool file {k}")
                 if not isinstance(v, str): raise RuntimeError(f"check {cid} passed non-string content for tool file {k}")
                 with open(os.path.join(tmp, k), "w", encoding="utf-8") as f: f.write(v)
             timeout = None if t_ms is None else max(0.001, min(float(t_ms), ceil_ms) / 1000.0)
             sb = None if call.get("stdin") is None else str(call["stdin"]).encode("utf-8")
             proc = subprocess.Popen([cmd, *(call.get("args") or [])], cwd=tmp, stdin=subprocess.PIPE if sb is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True, start_new_session=True)
-            active_tool[0] = proc
+            active[0] = proc
             try: raw_out, raw_err = proc.communicate(input=sb, timeout=timeout)
-            except subprocess.TimeoutExpired: _kill_tool(proc); return _lapse("timeout", f"{tid} timed out")
-            finally: active_tool[0] = None; _try(os.killpg, proc.pid, signal.SIGKILL)
+            except subprocess.TimeoutExpired: kill_tool(proc); return lapse("timeout", f"{tid} timed out")
+            finally: active[0] = None; _try(os.killpg, proc.pid, signal.SIGKILL)
             out_s, err_s = raw_out.decode("utf-8", "replace").removeprefix("\ufeff"), raw_err.decode("utf-8", "replace").removeprefix("\ufeff")
-            if proc.returncode < 0: return _lapse("crash", f"{tid} was ended by signal {-proc.returncode}")
+            if proc.returncode < 0: return lapse("crash", f"{tid} was ended by signal {-proc.returncode}")
             tail = err_s.rstrip()
-            if proc.returncode != 0 and out_s == "" and (bool(re.search(r"^Fatal Python error: init", tail, re.M)) or (proc.returncode in (126, 127) and bool(re.search(r"^(?:.*?: (?:line )?\d+: |.*?:\d+: |env: ).*(?:cannot execute|command not found|not found|[Pp]ermission denied|Operation not permitted|No such file or directory|bad interpreter)", tail.split("\n")[-1] if tail else "")))):
-                return _lapse("protocol", f"{tid} exited {proc.returncode} before its program ran: {err_s[-500:]}")
+            if proc.returncode != 0 and out_s == "" and (_FATAL_PY.search(tail) or (proc.returncode in (126, 127) and tail and _LAUNCH_ERR.search(tail.rsplit("\n", 1)[-1]))):
+                return lapse("protocol", f"{tid} exited {proc.returncode} before its program ran: {err_s[-500:]}")
             return {"nonResult": None, "exitCode": proc.returncode, "stdout": out_s, "stderr": err_s}
-        except OSError as exc: return _lapse("protocol", f"{tid} failed to start: {exc}")
+        except OSError as exc: return lapse("protocol", f"{tid} failed to start: {exc}")
         finally: shutil.rmtree(tmp, ignore_errors=True)
 
     rt = types.SimpleNamespace(tools=types.SimpleNamespace(run=run_tool))
     def dispatch(mod, tables, fn_name, req, missing):
         for name in tables:
             t = getattr(mod, name, None)
-            if isinstance(t, dict) and cid in t: return (True, _call_fn(t[cid], req, rt))
+            if isinstance(t, dict) and cid in t: return True, _call_fn(t[cid], req, rt)
         fn = getattr(mod, fn_name, None)
         return (True, _call_fn(fn, cid, req, rt)) if callable(fn) else (False, missing)
 
@@ -124,8 +136,7 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
         else:
             fn = getattr(mod, "objective", None)
             ok, val = (True, _call_fn(fn, req, rt)) if callable(fn) else (False, "the check program has no objective")
-        if not ok: send({"faulty": val})
-        send({"nonResult": "; ".join(lapses)} if lapses else _parse_outcome(named, kind, scale, val))
+        send({"nonResult": "; ".join(lapses)} if lapses else ({"faulty": val} if not ok else _parse_outcome(named, kind, scale, val)))
     except SystemExit as exc: send({"nonResult": "; ".join(lapses)} if lapses else {"faulty": f"{named} exited {0 if exc.code is None else exc.code} without a result"})
     except Exception as exc: send({"nonResult": "; ".join(lapses)} if lapses else {"faulty": f"{named} threw: {type(exc).__name__}: {exc}"})
 
@@ -169,7 +180,7 @@ def _main():
                 os.close(w_fd)
                 try:
                     os.set_blocking(r_fd, False)
-                    with open(marker, "w", encoding="utf-8") as h: h.write(f"{seq}\n{'objective' if kind in ('objective', 'score') else item['checkId']}")
+                    with open(marker, "w", encoding="utf-8") as h: h.write(f"{seq}\n{'objective' if kind != 'check' else item['checkId']}")
                 except BaseException: os.close(r_fd); stop_child(pid); _try(os.unlink, marker); raise
                 active[r_fd] = {"i": idx, "pid": pid, "c": [], "dl": time.monotonic() + check_ms / 1000.0, "m": marker, "n": _named(kind, item["checkId"])}
 
@@ -180,10 +191,9 @@ def _main():
             except ChildProcessError: st = 0
             _try(os.unlink, slot["m"])
             raw = b"".join(slot["c"]).decode("utf-8", "replace").strip()
-            if raw:
-                try: results[slot["i"]] = json.loads(raw); return
-                except ValueError: pass
-            results[slot["i"]] = {"faulty": f"{slot['n']} exited {os.waitstatus_to_exitcode(st)} without a result"}
+            try: results[slot["i"]] = json.loads(raw) if raw else None
+            except ValueError: results[slot["i"]] = None
+            if results[slot["i"]] is None: results[slot["i"]] = {"faulty": f"{slot['n']} exited {os.waitstatus_to_exitcode(st)} without a result"}
 
         try:
             launch()
@@ -193,29 +203,25 @@ def _main():
                 if not active: launch(); continue
                 for fd in select.select(list(active), [], [], max(0.0, min(s["dl"] for s in active.values()) - time.monotonic()))[0]:
                     if fd not in active: continue
-                    eof = False
                     while True:
                         try:
                             ch = os.read(fd, 65536)
-                            if not ch: eof = True; break
+                            if not ch: finish(fd, False); break
                             active[fd]["c"].append(ch)
                         except BlockingIOError: break
-                        except OSError: eof = True; break
-                    if eof: finish(fd, False)
+                        except OSError: finish(fd, False); break
                 launch()
             return results
         except BaseException: cleanup(); raise
         finally: signal.signal(signal.SIGTERM, prev)
 
     results, measured = run_batch(cell["checks"], "check"), None
-    if all(isinstance(r, dict) and r.get("passed") is True for r in results) and cell.get("objective") is not None:
+    if all(r.get("passed") is True for r in results) and cell.get("objective") is not None:
         obj, items = cell["objective"], cell.get("rubricItems")
         if items:
-            ran, scores, failed = run_batch([{**obj, "checkId": it["id"]} for it in items], "score"), {}, None
-            for it, out in zip(items, ran):
-                if not isinstance(out, dict) or "value" not in out: failed = out if isinstance(out, dict) else {"faulty": f"score {it['id']} produced no result"}; break
-                scores[it["id"]] = out["value"]
-            measured = failed if failed is not None else {"value": 0, "scores": scores}
+            ran = run_batch([{**obj, "checkId": it["id"]} for it in items], "score")
+            bad = next((out for out in ran if "value" not in out), None)
+            measured = bad if bad is not None else {"value": 0, "scores": {it["id"]: out["value"] for it, out in zip(items, ran)}}
         else: measured = run_batch([obj], "objective")[0]
     _write_all(secret[0], ("\n" + secret[1] + "\n" + json.dumps({"results": results, "measured": measured}, allow_nan=False) + "\n").encode("utf-8"))
     os.close(secret[0]); os._exit(0)

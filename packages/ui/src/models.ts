@@ -189,7 +189,7 @@ export interface RoleSpend {
   readonly dollars: number;
 }
 
-export interface Counters {
+interface Counters {
   readonly withoutGain: number;
   readonly patience: number;
   readonly labels: { readonly rejections: number };
@@ -205,7 +205,7 @@ export interface Counters {
   readonly runway: { readonly left: number; readonly each: number; readonly comparison: string } | null;
 }
 
-export type NextMove = ScheduledAction & { readonly line: string };
+type NextMove = ScheduledAction & { readonly line: string };
 
 export interface CampaignReading extends Answer {
   readonly row: CampaignRow;

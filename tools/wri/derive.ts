@@ -60,7 +60,7 @@ type Reader =
   | (About & { readonly read: (parsed: Parsed) => readonly string[] | Promise<readonly string[]> })
   | (About & { readonly args: (log: string, repo: string) => readonly string[] });
 
-export interface Derived {
+interface Derived {
   readonly name: string;
   readonly dir: string;
   readonly ran: boolean;

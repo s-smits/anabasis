@@ -1,16 +1,226 @@
-import { ExamSide } from "../components/exam-side.tsx";
 import { Section } from "../components/layout.tsx";
-import { Badge, Card, Disclosure, HashValue } from "../components/primitives.tsx";
+import { Choose, Filters, Search } from "../components/picker.tsx";
+import { Badge, Button, Card, Disclosure, HashValue, NoSignal } from "../components/primitives.tsx";
 import { RecordView } from "../components/record.tsx";
+import { choiceCounts, ExamSide } from "../components/table.tsx";
 import { detailsOf, useTask, useTasks } from "../live.ts";
-import type { CampaignReading, TaskDetail, TaskGrid } from "../models.ts";
-import type { Navigation, PaneProps } from "../route.ts";
+import {
+  type CampaignReading,
+  type LeftOut,
+  type Outcome,
+  type Share,
+  shortHash,
+  type TaskCell,
+  type TaskDetail,
+  type TaskDraw,
+  type TaskGrid,
+  type TaskLeftOut,
+  type TaskRow,
+} from "../models.ts";
+import { type Navigation, type PaneProps, useKept } from "../route.ts";
 import { useLate } from "../waited.ts";
 import { AnswerIssues, DetailHead, enter, Pending, useDrill } from "./drill.tsx";
-import { time } from "./format.ts";
+import { matchesTerms, OUTCOMES, time } from "./format.ts";
 import { SolveTable } from "./solve-rows.tsx";
 import { SolveView } from "./solve.tsx";
-import { countsOf, drawWords, leftOutWords, outcomeOf, STATE_WORDS, TaskGridView } from "./tasks-grid.tsx";
+
+const STATES = ["held", "released", "refused", "disputed"];
+const STATE_WORDS = new Map<string, string>([
+  ["held", "held-out"],
+  ["released", "practice"],
+  ["refused", "rejected"],
+  ["disputed", "quarantined"],
+]);
+const UNSCORED_WORDS = new Map([
+  ["released", "practice"],
+  ["refused", "not in the exam"],
+]);
+const CELL_WORDS = {
+  won: "won",
+  lost: "lost",
+  tiedEvery: "tied",
+  tiedSome: "tied",
+  tiedNone: "tied",
+  aside: "needs review",
+} as const satisfies Record<Outcome, string>;
+const LEFT_OUT_WORDS = {
+  disputed: "disputed",
+  short: "short of solves",
+  withdrawn: "withdrawn",
+} as const satisfies Record<keyof LeftOut, string>;
+
+const countsOf = (cell: TaskCell): string => {
+  const share = ({ valid, solves }: Share) => `${String(valid)}/${String(solves)}`;
+  return `${share(cell.old)} · ${share(cell.fresh)}`;
+};
+const leftOutWords = (cell: TaskLeftOut): string => `excluded, ${LEFT_OUT_WORDS[cell.leftOut]}`;
+const outcomeOf = (outcome: Outcome): { readonly label: string; readonly color: string } =>
+  OUTCOMES.find((each) => each.outcome === outcome) ?? { label: outcome, color: "var(--ana-faint)" };
+const drawWords = (draw: TaskDraw | null): string[] =>
+  draw?.place === "awaitingReview" ? ["quarantined"] : [];
+const taskNote = (row: TaskRow): string =>
+  [STATE_WORDS.get(row.state) ?? row.state, ...drawWords(row.draw)].join(" · ");
+
+function Cell({ cell, state }: { cell: TaskCell | TaskLeftOut | null; state: TaskRow["state"] }) {
+  if (cell === null) {
+    const words = UNSCORED_WORDS.get(state);
+    return (
+      <td
+        className={words === undefined ? "ana-grid-cell is-none is-undrawn" : "ana-grid-cell is-none"}
+        data-outcome="none"
+        title={words === undefined ? "not drawn in this comparison" : undefined}
+      >
+        <span className="ana-sr-only">{words ?? "not scored"}</span>
+      </td>
+    );
+  }
+  if ("leftOut" in cell) {
+    return (
+      <td className="ana-grid-cell is-left-out" data-outcome="left-out" data-left-out={cell.leftOut}>
+        <span>excluded</span>
+        <small>{LEFT_OUT_WORDS[cell.leftOut]}</small>
+      </td>
+    );
+  }
+  const { label, color } = outcomeOf(cell.outcome);
+  const counts = countsOf(cell);
+  return (
+    <td
+      className="ana-grid-cell"
+      data-outcome={cell.outcome}
+      data-counts={counts}
+      title={`${label}: reference ${counts.replace(" · ", ", new ")} valid`}
+      style={{ background: `color-mix(in srgb, ${color} 22%, transparent)` }}
+    >
+      <span>
+        <span className="ana-swatch" style={{ background: color }} aria-hidden />
+        {CELL_WORDS[cell.outcome]}
+      </span>
+      <small className="ana-num">{counts}</small>
+    </td>
+  );
+}
+
+function TaskGridView({
+  grid,
+  onOpen,
+}: {
+  grid: TaskGrid;
+  onOpen: (version: string) => void;
+}): React.JSX.Element {
+  const [query, setQuery] = useKept("tasks.search", "");
+  const [state, setState] = useKept<readonly string[]>("tasks.state", []);
+  if (grid.rows.length === 0)
+    return <NoSignal title="No task yet">No task version has been proposed in this campaign</NoSignal>;
+  const choices = [
+    {
+      name: "Pool",
+      every: "All pools",
+      value: state,
+      set: setState,
+      of: (row: TaskRow) => row.state,
+      words: STATE_WORDS,
+    },
+  ];
+  const searched = grid.rows.filter((row) =>
+    matchesTerms(`${row.id ?? ""} ${row.version} ${taskNote(row)}`, query),
+  );
+  const leaving = (skip: string | null) =>
+    searched.filter((row) =>
+      choices.every(({ name, value, of }) => name === skip || value.length === 0 || value.includes(of(row))),
+    );
+  const rows = leaving(null);
+  const filtered = query.trim() !== "" || choices.some(({ value }) => value.length > 0);
+  return (
+    <>
+      <Filters>
+        <Search value={query} onChange={setQuery} placeholder="Search tasks by id or version" />
+        {choices.map(({ name, every, value, set, of, words }) => {
+          if (value.length === 0 && new Set(grid.rows.map(of)).size < 2) return null;
+          const left = leaving(name);
+          const counts = choiceCounts(left, of);
+          return (
+            <Choose
+              key={name}
+              label={name}
+              chosen={value}
+              onChange={set}
+              values={STATES.filter((each) => value.includes(each) || counts.has(each))}
+              every={{ label: every, detail: String(left.length) }}
+              format={(each) => words.get(each) ?? each}
+              detail={(each) => String(counts.get(each) ?? 0)}
+            />
+          );
+        })}
+        {filtered ? (
+          <Button
+            onClick={() => {
+              setQuery("");
+              for (const { set } of choices) set([]);
+            }}
+          >
+            Clear filters
+          </Button>
+        ) : null}
+      </Filters>
+      <ul className="ana-grid-legend" aria-label="Outcomes">
+        {OUTCOMES.map(({ outcome, label: said, color }) => (
+          <li key={outcome}>
+            <span className="ana-swatch" style={{ background: color }} aria-hidden />
+            {said}
+          </li>
+        ))}
+        <li className="ana-faint">Counts: valid of solves, reference · new</li>
+      </ul>
+      {rows.length === 0 ? (
+        <NoSignal title="No matching task">Change the search or clear the filters</NoSignal>
+      ) : (
+        <div className="ana-grid-wrap" role="region" aria-label="Tasks by comparison" tabIndex={0}>
+          <table className="ana-grid">
+            <thead>
+              <tr>
+                <th className="ana-grid-corner">Tasks ({rows.length})</th>
+                {grid.columns.map((column) => (
+                  <th
+                    key={column.id}
+                    className={`ana-grid-col is-${column.kind}`}
+                    title={`${shortHash(column.fresh, 8)} against ${shortHash(column.old, 8)}`}
+                  >
+                    <span>{column.id}</span>
+                    <small>
+                      {column.kind === "candidate" ? "" : `${column.kind}, `}
+                      {column.reading ?? (column.cut ? "cut" : "open")}
+                    </small>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.version}>
+                  <th scope="row" className="ana-grid-task">
+                    <button
+                      type="button"
+                      className="ana-row-select"
+                      data-row={row.version}
+                      onClick={() => onOpen(row.version)}
+                    >
+                      {row.id ?? shortHash(row.version, 8)}
+                    </button>
+                    <small>{taskNote(row)}</small>
+                  </th>
+                  {row.cells.map((cell, at) => (
+                    <Cell key={grid.columns[at]?.id ?? String(at)} cell={cell} state={row.state} />
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
 
 const STATE_TONES = { held: "info", released: "neutral", refused: "bad", disputed: "warn" } as const;
 

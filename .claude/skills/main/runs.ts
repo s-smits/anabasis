@@ -12,7 +12,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { activeClockOf, billedBetween, sessionMeter } from "#src/kernel/meter.ts";
+import { activeClockOf, billedBetween, overloadOf, sessionMeter } from "#src/kernel/meter.ts";
 import { endingOf, firstComparisonSaturation, lastReports, pairsReported } from "#src/kernel/reports.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
@@ -30,7 +30,6 @@ import { firstComparisonDelay } from "#tools/runs/view.ts";
 import { campaignLogs, canonicalPath, type Found, rehearsed } from "./logs.ts";
 import { MISSING } from "./print.ts";
 import { summed } from "./stats.ts";
-import { overloadOf } from "./time.ts";
 
 const TURN_KINDS: readonly EventKind[] = [...TRACE_KINDS].filter((kind) => !CALL_KINDS.has(kind));
 const LIVE_MS = 2 * HOUR_MS;

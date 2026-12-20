@@ -1,10 +1,46 @@
+import { createTwoFilesPatch } from "diff";
+import { programsOf } from "../../../../src/harness/programs.ts";
 import { type LogEvent, readEventAt, TRACE_KINDS } from "../../../../src/kernel/log.ts";
 import type { TraceRole } from "../../../../src/kernel/trace.ts";
-import { asNumber, asString, isNumber, isRecord, isString } from "../../../../src/meta/json-shape.ts";
+import { TOOL_TREE_DIR } from "../../../../src/meta/bundle-layout.ts";
+import { sha256 } from "../../../../src/meta/digest.ts";
+import {
+  closeSync,
+  openSync,
+  readdirSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from "../../../../src/meta/filesystem.ts";
+import { capturedJsonParse, capturedJsonStringify } from "../../../../src/meta/json-runtime.ts";
+import {
+  asNumber,
+  asString,
+  isNumber,
+  isRecord,
+  isString,
+  type JsonValue,
+} from "../../../../src/meta/json-shape.ts";
+import { dirname, extname, join, relative } from "../../../../src/meta/path.ts";
+import { containsPath } from "../../../../src/meta/path-containment.ts";
+import { isSafePathSegment } from "../../../../src/meta/path-segment.ts";
+import { errorMessage } from "../../../../src/meta/runtime-values.ts";
 import { plural } from "../../../../src/meta/text.ts";
-import type { LogEventDetail, Query, Timeline, TimelineGroup, TimelineRow } from "../models.ts";
+import type {
+  FileContent,
+  HarnessDiff,
+  HarnessFile,
+  HarnessFiles,
+  Issue,
+  LogEventDetail,
+  Query,
+  Timeline,
+  TimelineGroup,
+  TimelineRow,
+} from "../models.ts";
 import { money, seconds } from "../views/format.ts";
-import { campaignAt, once, type Reading, Unanswerable } from "./logs.ts";
+import { harnessesIn } from "./campaigns.ts";
+import { campaignAt, type Found, type Log, once, type Reading, Unanswerable } from "./logs.ts";
 
 interface Open {
   readonly row: TimelineRow;
@@ -298,4 +334,221 @@ export function eventAnswer(reading: Reading, query: Query<"event">): LogEventDe
       ? (readEventAt(found.path, index) ?? compact)
       : compact;
   return { tier: reading.tier, issues, at: event.at, kind: event.kind, data: event.data };
+}
+
+interface HarnessPart {
+  readonly path: string;
+  readonly at: string;
+  readonly bytes: number;
+}
+interface Kept {
+  readonly root: string;
+  readonly states: string;
+}
+
+const [CLOSED, FILE_BYTES, DEPTH, MOST_FILES, FILE_DIFF_MS, DIFF_MS] = [
+  "correctness-model",
+  512 * 1024,
+  12,
+  400,
+  500,
+  2000,
+];
+const SEGMENT = /^[A-Za-z0-9._-]+$/u;
+const TEXT_EXT = new Set([".md", ".txt", ".log", ".yaml", ".yml", ".js", ".mjs", ".cjs", ".py", ".sh", ""]);
+
+function contentOf(path: string): FileContent {
+  if (path.endsWith(".jsonl")) return "jsonl";
+  if (path.endsWith(".json")) return "json";
+  if (path.endsWith(".ts") || path.endsWith(".tsx")) return "typescript";
+  return TEXT_EXT.has(extname(path)) ? "text" : "other";
+}
+
+function resolved(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+}
+
+const isOpen = (at: string, states: string): boolean =>
+  containsPath(at, states) && !at.slice(states.length).split("/").includes(CLOSED);
+
+function harnessRoot(
+  found: Found,
+  log: Log,
+  hash: string,
+): { readonly kept: Kept | null; readonly issue: Issue | null } {
+  const refused = (message: string) => ({
+    kept: null,
+    issue: { level: "error", source: `states/${hash}`, message } satisfies Issue,
+  });
+  if (!isSafePathSegment(hash)) return refused("a digest is one path segment, and this is not");
+  if (!harnessesIn(log).some((card) => card.digest === hash))
+    return refused("the log names no harness by this digest, so nothing under states/ is read for it");
+  const named = join(dirname(found.path), "states");
+  const [states, root] = [resolved(named), resolved(join(named, hash))];
+  if (states === null || root === null)
+    return refused("no such folder beside the log: the harness is not kept on this disk");
+  return root === join(states, hash)
+    ? { kept: { root, states }, issue: null }
+    : refused("the folder is a link or resolves outside states/, so it is not read");
+}
+
+function walk({ root, states }: Kept, issues: Issue[]): HarnessPart[] {
+  const files: HarnessPart[] = [];
+  const entered = new Set<string>([root]);
+  const visit = (dir: string, under: string, depth: number): void => {
+    const entries = readdirSync(dir, { withFileTypes: true }).toSorted((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      if (files.length >= MOST_FILES || entry.name === CLOSED || !SEGMENT.test(entry.name)) continue;
+      const [at, path] = [
+        resolved(join(dir, entry.name)),
+        under === "" ? entry.name : `${under}/${entry.name}`,
+      ];
+      if (at === null || !isOpen(at, states)) {
+        issues.push({
+          level: "warning",
+          source: path,
+          message:
+            "a link that leaves the campaign's kept harnesses or enters the exam side's copy, not followed",
+        });
+        continue;
+      }
+      const stat = statSync(at);
+      if (stat.isFile()) files.push({ path, at, bytes: stat.size });
+      else if (stat.isDirectory() && depth < DEPTH && !entered.has(at)) {
+        entered.add(at);
+        visit(at, path, depth + 1);
+      }
+    }
+  };
+  visit(root, "", 0);
+  if (files.length >= MOST_FILES)
+    issues.push({
+      level: "warning",
+      source: `states/${root.split("/").at(-1) ?? ""}`,
+      message: `listed the first ${String(MOST_FILES)} files only`,
+    });
+  return files;
+}
+
+function fileAt({ root, states }: Kept, path: string): { readonly at: string | null; readonly why: string } {
+  const segments = path.split("/");
+  if (segments.some((each) => each === "." || each === ".." || !SEGMENT.test(each)))
+    return { at: null, why: "a path is segments of letters, digits, dots, dashes and underscores" };
+  const at = resolved(join(root, ...segments));
+  if (at === null) return { at: null, why: "no such file in this harness" };
+  return isOpen(at, states) && statSync(at).isFile()
+    ? { at, why: "" }
+    : {
+        at: null,
+        why: "the path leaves the campaign's kept harnesses, enters the exam side's copy, or is no file",
+      };
+}
+
+function headOf(at: string, bytes: number): string {
+  const fd = openSync(at, "r");
+  try {
+    const buffer = Buffer.alloc(Math.min(bytes, FILE_BYTES));
+    return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function valueOf(text: string, path: string, bytes: number): JsonValue {
+  if (text.includes("\0")) return null;
+  if (contentOf(path) !== "json" || bytes > FILE_BYTES) return text;
+  try {
+    return capturedJsonParse(text);
+  } catch {
+    return text;
+  }
+}
+
+function diffText(file: HarnessPart | undefined): string {
+  if (file === undefined) return "";
+  const text = headOf(file.at, file.bytes);
+  const value = valueOf(text, file.path, file.bytes);
+  if (value === null) return `a binary file of ${String(file.bytes)} bytes, ${sha256(text)}\n`;
+  return isString(value) ? text : `${capturedJsonStringify(value, null, 2)}\n`;
+}
+
+function rooted(reading: Reading, key: string, hash: string) {
+  const { found, log, issues: read } = campaignAt(reading, key);
+  const { kept, issue } = harnessRoot(found, log, hash);
+  return { kept, issues: issue === null ? [...read] : [...read, issue] };
+}
+
+export function harnessAnswer(reading: Reading, query: Query<"harness">): HarnessFiles {
+  const { kept, issues } = rooted(reading, query.key, query.digest);
+  if (kept === null) return { tier: reading.tier, issues, files: [] };
+  const about = new Map(
+    programsOf(join(kept.root, TOOL_TREE_DIR)).map(({ at, account }) => [relative(kept.root, at), account]),
+  );
+  return {
+    tier: reading.tier,
+    issues,
+    files: walk(kept, issues).map(({ path, bytes }) => ({ path, bytes, about: about.get(path) ?? null })),
+  };
+}
+
+export function harnessFileAnswer(reading: Reading, query: Query<"harness-file">): HarnessFile {
+  const { kept, issues } = rooted(reading, query.key, query.digest);
+  const file = kept === null ? null : fileAt(kept, query.path);
+  const base = { tier: reading.tier, issues };
+  if (file?.at === null || file?.at === undefined) {
+    if (file !== null) issues.push({ level: "error", source: query.path, message: file.why });
+    return { ...base, content: "other", value: null, truncated: false, bytes: 0 };
+  }
+  try {
+    const { size } = statSync(file.at);
+    const value = valueOf(headOf(file.at, size), query.path, size);
+    return {
+      ...base,
+      content: value === null ? "other" : contentOf(query.path),
+      value,
+      truncated: size > FILE_BYTES,
+      bytes: size,
+    };
+  } catch (error) {
+    issues.push({ level: "error", source: query.path, message: errorMessage(error) });
+    return { ...base, content: "other", value: null, truncated: false, bytes: 0 };
+  }
+}
+
+export function harnessDiffAnswer(reading: Reading, query: Query<"harness-diff">): HarnessDiff {
+  const { found, log, issues: read } = campaignAt(reading, query.key);
+  const issues: Issue[] = [...read];
+  const listed = (hash: string) => {
+    const { kept, issue } = harnessRoot(found, log, hash);
+    if (issue !== null) issues.push(issue);
+    return new Map((kept === null ? [] : walk(kept, issues)).map((file) => [file.path, file]));
+  };
+  const [a, b] = [listed(query.a), listed(query.b)];
+  const deadline = Date.now() + DIFF_MS;
+  const files = [...new Set([...a.keys(), ...b.keys()])].toSorted().flatMap((path) => {
+    const [left, right] = [a.get(path), b.get(path)];
+    if (left !== undefined && left.at === right?.at) return [];
+    const [before, after] = [diffText(left), diffText(right)];
+    if (before === after) return [];
+    const change = left === undefined ? "added" : right === undefined ? "removed" : "changed";
+    const timeout = Math.min(FILE_DIFF_MS, deadline - Date.now());
+    const diff =
+      timeout > 0
+        ? createTwoFilesPatch(`a/${path}`, `b/${path}`, before, after, undefined, undefined, { timeout })
+        : undefined;
+    if (diff === undefined)
+      issues.push({
+        level: "warning",
+        source: path,
+        message: `not diffed: a file's diff may take ${String(FILE_DIFF_MS)} ms and an answer's diffs ${String(DIFF_MS)} ms together, and this one did not finish within what was left`,
+      });
+    return [{ path, change, diff: diff ?? null } as const];
+  });
+  return { tier: reading.tier, issues, files };
 }

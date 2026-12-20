@@ -211,17 +211,13 @@ function skipVal(buf: Buffer, pos: number, end: number): number {
     const c = buf[i];
     i += 1;
     if (c === QUOTE) {
-      const lim = Math.min(end, i + 64);
-      while (i < lim && buf[i] !== QUOTE) i += buf[i] === BS ? 2 : 1;
-      let closed = i < lim;
-      if (closed) i += 1;
-      while (!closed) {
+      for (;;) {
         const q = buf.indexOf(QUOTE, i);
         if (q === -1 || q >= end) return -1;
         let bs = q - 1;
         while (bs >= i && buf[bs] === BS) bs -= 1;
         i = q + 1;
-        closed = ((q - 1 - bs) & 1) === 0;
+        if (((q - 1 - bs) & 1) === 0) break;
       }
       if (depth === 0) return i;
     } else if (c === LBRC || c === LBRK) depth += 1;
@@ -362,20 +358,10 @@ function scanLines(
 const skipByKind = (skip: SkipFn | null) =>
   skip === null
     ? null
-    : (chunk: Buffer, s: number, e: number) => {
-        const k = kindAt(chunk, s, e);
+    : (b: Buffer, s: number, e: number) => {
+        const k = kindAt(b, s, e);
         return k !== null && skip(k);
       };
-
-function touchCache(key: string, entry: TailEntry): LogEvent[] {
-  TAIL_CACHE.delete(key);
-  TAIL_CACHE.set(key, entry);
-  if (TAIL_CACHE.size > MAX_CACHE) {
-    const oldest = TAIL_CACHE.keys().next().value;
-    if (oldest !== undefined) TAIL_CACHE.delete(oldest);
-  }
-  return entry.events.slice();
-}
 
 function readCachedFd(fd: number, path: string, without: KindFilter | null, compact: boolean): LogEvent[] {
   const stat = fstatSync(fd);
@@ -402,6 +388,12 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     stat.size >= cached.offset &&
     matchesSlice(fd, 0, cached.head) &&
     matchesSlice(fd, cached.offset - cached.tail.length, cached.tail);
+  const keep = (entry: TailEntry): LogEvent[] => {
+    TAIL_CACHE.delete(key);
+    TAIL_CACHE.set(key, entry);
+    if (TAIL_CACHE.size > MAX_CACHE) TAIL_CACHE.delete(TAIL_CACHE.keys().next().value ?? "");
+    return entry.events.slice();
+  };
   if (
     ok &&
     stat.size === cached.fileSize &&
@@ -409,7 +401,7 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     stat.ctimeMs === cached.ctimeMs &&
     (stat.size > REVAL_BYTES || Math.abs(Date.now() - stat.mtimeMs) >= 2000)
   ) {
-    return touchCache(key, cached);
+    return keep(cached);
   }
   const canTail = ok && stat.size > cached.fileSize;
   const { out: added, scanned } = collect(canTail ? cached.offset : 0, canTail ? cached.lineNo : 0, true);
@@ -430,7 +422,7 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
     ? Object.assign(cached, meta)
     : { dev: stat.dev, ino: stat.ino, ...meta, events: added };
   if (canTail) entry.events.push(...added);
-  return touchCache(key, entry);
+  return keep(entry);
 }
 
 export function append(path: string, kind: EventKind, data: JsonObject): LogEvent {

@@ -18,9 +18,9 @@ import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
 import { asRecord, type JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
-import { errorMessage } from "../src/meta/runtime-values.ts";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
+import { errorMessage } from "../src/meta/process.ts";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { join } from "../src/meta/path.ts";
 
 const home = mkdtempSync(join(tmpdir(), "ana-backends-"));

@@ -2,7 +2,7 @@ import { defineRule, type ESTree } from "@oxlint/plugins";
 import type { RuleExample } from "../../rule-examples.ts";
 import { importTracker, isOneArgumentCall, isOneOf, isUnder } from "../shared.ts";
 
-const OWNER = "src/meta/runtime-values.ts";
+const OWNER = "src/meta/process.ts";
 
 export const noHandRolledErrorRenderRule = defineRule({
   meta: {
@@ -14,21 +14,21 @@ export const noHandRolledErrorRenderRule = defineRule({
         {
           before: "const reason = cause instanceof Error ? cause.message : String(cause);",
           after:
-            'import { errorMessage } from "#src/meta/runtime-values.ts";\n\nconst reason = errorMessage(cause);',
+            'import { errorMessage } from "#src/meta/process.ts";\n\nconst reason = errorMessage(cause);',
         },
         {
           before: "throw cause instanceof Error ? cause : new Error(String(cause));",
-          after: 'import { asError } from "#src/meta/runtime-values.ts";\n\nthrow asError(cause);',
+          after: 'import { asError } from "#src/meta/process.ts";\n\nthrow asError(cause);',
         },
       ] satisfies RuleExample[],
     },
     messages: {
       handRolled:
-        "`{{subject}} instanceof Error ? …` is `{{owner}}({{subject}})`. `src/meta/runtime-values.ts` owns what a caught value reads as, so that decision is made once rather than in every catch.",
+        "`{{subject}} instanceof Error ? …` is `{{owner}}({{subject}})`. `src/meta/process.ts` owns what a caught value reads as, so that decision is made once rather than in every catch.",
     },
   },
   createOnce(context) {
-    const imports = importTracker("runtime-values.ts", OWNER);
+    const imports = importTracker("process.ts", OWNER);
     const rendersSubject = (node: ESTree.Expression, subject: string): boolean =>
       isOneArgumentCall(node) &&
       node.callee.type === "Identifier" &&

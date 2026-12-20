@@ -17,8 +17,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import type { Kept } from "../tools/campaign/campaign.ts";
 import { waitOut } from "../src/solver/run.ts";
 import { gated, HOST, type Host, waitCrashed, waitPaused } from "../tools/campaign/campaign-terms.ts";

@@ -10,19 +10,18 @@ import {
   statSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText } from "#src/meta/git.ts";
-import { hostTool } from "#src/meta/host-tool.ts";
+import { hostTool, killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, type JsonValue } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
+import { capturedSpawn, errorCode, errorMessage, processAnswers, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
-import { capturedSpawn, processAnswers, runtimeProcess } from "#src/meta/process.ts";
-import { errorCode, errorMessage } from "#src/meta/runtime-values.ts";
-import { sshOptions } from "#src/meta/ssh.ts";
-import { killProcessGroup, runCaptured } from "#src/meta/subprocess.ts";
 import {
+  type Bench,
   benchesOf,
   checkHost,
   checkSlots,
+  type Host,
   hostsOf,
   NO_VERDICT,
   ownName,
@@ -33,7 +32,6 @@ import {
   spread,
   sshCommand,
 } from "../../runs/host-config.ts";
-import type { Bench, Host } from "../../runs/host-config.ts";
 import { minuteLoads } from "../../runs/load.ts";
 
 const TASKS = ["test", "typecheck", "lint", "secrets", "gate"];

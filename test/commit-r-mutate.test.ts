@@ -25,13 +25,12 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { gitCaptured, gitText, gitTextInEnv } from "../src/meta/git.ts";
-import { hold, release } from "../src/meta/holder.ts";
+import { hold, release, runCaptured } from "../src/meta/subprocess.ts";
 import { capturedJsonParse } from "../src/meta/json-runtime.ts";
 import { asRecord } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, processAnswers, runtimeProcess } from "../src/meta/process.ts";
-import { runCaptured } from "../src/meta/subprocess.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { snapshotTree } from "../tools/runs/host-config.ts";
 
 const SCRIPT = join(

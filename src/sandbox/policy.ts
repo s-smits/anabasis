@@ -15,12 +15,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { activeDeveloperBinDirs } from "../meta/host-tool.ts";
+import { activeDeveloperBinDirs } from "../meta/subprocess.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { homedir, tmpdir } from "../meta/os.ts";
-import { basename, dirname, isAbsolute, isSafePathSegment, join, resolve } from "../meta/path.ts";
 import { runtimeProcess } from "../meta/process.ts";
+import { basename, dirname, isAbsolute, isSafePathSegment, join, resolve } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
 import type { ToolOverlay } from "./linux-bwrap.ts";
 import { claim, hostFolder } from "./sandbox-root.ts";

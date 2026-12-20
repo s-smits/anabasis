@@ -45,7 +45,7 @@ import { decodedJsonText } from "../meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
 import { pooled } from "../meta/pool.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { errorMessage } from "../meta/process.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { text, tool } from "../tools/answer.ts";
 import {

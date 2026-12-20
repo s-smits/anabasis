@@ -23,8 +23,8 @@ import { lstatSync } from "../meta/filesystem.ts";
 import { asRecord, asStrings, isString, type JsonValue, numberOf } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
+import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
 import { CLAUDE_RESPONSE_MODELS } from "../agent/backends/claude.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
@@ -42,10 +42,9 @@ import {
   solverSandbox,
   usedSeconds,
 } from "../tools/command.ts";
-import { type Harness, openHarness } from "../harness/open.ts";
+import { beforeSubmitHook, type Harness, harnessCapabilities, openHarness } from "../harness/programs.ts";
 import { materializeToolchain } from "../harness/setup.ts";
 import { pathsUnder, sha256OfFile, treeStamp } from "../meta/digest.ts";
-import { beforeSubmitHook, harnessCapabilities } from "../harness/programs.ts";
 import { firstTurn, NUDGE, seededDigests, seedHome, systemPrompt } from "./prompt.ts";
 
 export interface SolveRequest {

@@ -30,8 +30,8 @@ import {
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
-import { dirname, join, relative } from "#src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
+import { dirname, join, relative } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { receipts } from "#tools/runs/receipt.ts";
 import { inspectRunIntegrity } from "#tools/runtime/release-proof.ts";

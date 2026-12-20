@@ -1,7 +1,7 @@
 import { conditionId } from "../src/kernel/condition.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { BARE_HARNESS_DIGEST } from "../src/harness/files.ts";
-import { openHarness } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { writeBare } from "../src/harness/starter.ts";
 import { callPrograms, summarizeSolvePrograms } from "../src/kernel/call-programs.ts";
 import type { LogEvent } from "../src/kernel/log.ts";

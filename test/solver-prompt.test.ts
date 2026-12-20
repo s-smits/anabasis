@@ -5,8 +5,13 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { publicResource } from "../src/tools/answer.ts";
 import type { NetworkReach } from "../src/tools/command.ts";
-import { firstTurn, seedHome, systemPrompt, taskFiles } from "../src/solver/prompt.ts";
-import type { SolvePromptContext } from "../src/solver/prompt.ts";
+import {
+  firstTurn,
+  seedHome,
+  type SolvePromptContext,
+  systemPrompt,
+  taskFiles,
+} from "../src/solver/prompt.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 
 const CONTRACT: Contract = {

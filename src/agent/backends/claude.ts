@@ -42,7 +42,7 @@ import { existsSync, mkdirSync } from "../../meta/filesystem.ts";
 import { asRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { dirname, join } from "../../meta/path.ts";
-import { runtimeProcess, warn } from "../../meta/process.ts";
+import { errorMessage, runtimeProcess, warn } from "../../meta/process.ts";
 import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
 import {
@@ -56,7 +56,6 @@ import {
   stageResume,
   usageOf,
 } from "./claude-transcript.ts";
-import { errorMessage } from "../../meta/runtime-values.ts";
 
 const CLAUDE_PROVIDER = "claude";
 export const CLAUDE_API_PROVIDER = "claude-api";

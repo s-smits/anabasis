@@ -2,15 +2,17 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import {
   codeObjective,
+  type Contract,
   contractHash,
   CRITERION,
   hasJudge,
+  type Objective,
   objectiveLine,
   publicContract,
   publicContractHash,
   rubricFaults,
+  type RubricItem,
 } from "../src/kernel/contract.ts";
-import type { Contract, Objective, RubricItem } from "../src/kernel/contract.ts";
 import { authoredFaults, JUDGE } from "../src/kernel/acceptance.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import {

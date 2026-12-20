@@ -30,8 +30,8 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, asString, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { join, resolve } from "../src/meta/path.ts";
 import { agreement, clears, settledLabels } from "../src/audit/agreement.ts";
 import type { Ruling } from "../src/audit/auditor.ts";
 import { labelLines, settleCommand } from "../tools/campaign/settle.ts";

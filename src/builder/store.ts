@@ -8,6 +8,7 @@ import { passed, practiceRan, ranUnder, solvesIn } from "../kernel/solves.ts";
 import { type Call, ownedBy, traced } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import {
+  CODING_TOOLS,
   CORRECTNESS_MODEL_DIR,
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
@@ -37,7 +38,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { pooled } from "../meta/pool.ts";
-import { asError, errorMessage } from "../meta/runtime-values.ts";
+import { asError, errorMessage } from "../meta/process.ts";
 import { nonblankLines, plural } from "../meta/text.ts";
 import { shellQuote, toolCliDir, toolTreeEnv } from "../sandbox/isolation.ts";
 import {
@@ -49,14 +50,20 @@ import {
   toolSpec,
   unknownToolSpecKeys,
 } from "../harness/files.ts";
-import { type Harness, openHarness } from "../harness/open.ts";
+import {
+  beforeSubmitHook,
+  formatBytes,
+  type Harness,
+  installedDocs,
+  installedPrograms,
+  openHarness,
+} from "../harness/programs.ts";
 import { pathsUnder, treeStamp } from "../meta/digest.ts";
 import { bashSyntaxFault, foreignTreeFiles } from "../harness/place.ts";
 import { materializeToolchain, setupFault, solverToolsIdentity, toolTreeSetup } from "../harness/setup.ts";
-import { beforeSubmitHook, formatBytes, installedDocs, installedPrograms } from "../harness/programs.ts";
 import { writeStarter } from "../harness/starter.ts";
 import { BEFORE_SUBMIT, text, tool } from "../tools/answer.ts";
-import { CODING_TOOLS, installToolCli, selectedCodingTools, submitHookCommand } from "../tools/coding.ts";
+import { installToolCli, selectedCodingTools, submitHookCommand } from "../tools/coding.ts";
 import { type CommandSandbox, runSandboxed } from "../tools/command.ts";
 import { namesOf, short } from "../campaign/move.ts";
 

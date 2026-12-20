@@ -5,7 +5,7 @@ import { crashedRun } from "../src/campaign/admission.ts";
 import { short } from "../src/campaign/move.ts";
 import { isAblationPaused, pendingSignals } from "../src/campaign/signal.ts";
 import { examine } from "../src/examiner/session.ts";
-import { openHarness } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { practiceRan, proposalsOf } from "../src/kernel/solves.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
 import { practiceAdvice } from "../src/audit/practice.ts";
@@ -24,8 +24,8 @@ import {
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { join, resolve } from "../src/meta/path.ts";
 import { session as runBuilderSession } from "../src/builder/session.ts";
 import { PRACTICE_FAULT } from "../src/builder/tools.ts";
 import { publicView } from "../src/solver/prompt.ts";

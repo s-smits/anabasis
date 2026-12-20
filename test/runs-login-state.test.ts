@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import {
   closedOf,
   closures,
@@ -10,9 +10,9 @@ import {
   notClosed,
   noted,
   noteReadings,
+  type Reading,
   stateWords,
 } from "../tools/runs/logins.ts";
-import type { Reading } from "../tools/runs/logins.ts";
 
 const NOW = Date.parse("2026-11-05T21:00:00Z");
 const HOUR = 3_600_000;

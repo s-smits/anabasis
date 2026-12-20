@@ -9,8 +9,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { runCaptured } from "../src/meta/subprocess.ts";
 
 import { afterAll, describe, expect, it } from "bun:test";

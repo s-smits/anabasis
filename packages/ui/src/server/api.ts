@@ -24,7 +24,7 @@ import {
   textOf,
 } from "../../../../src/meta/json-shape.ts";
 import { dirname, extname, isSafePathSegment, join, relative } from "../../../../src/meta/path.ts";
-import { errorMessage } from "../../../../src/meta/runtime-values.ts";
+import { errorMessage } from "../../../../src/meta/process.ts";
 import { hasText, plural } from "../../../../src/meta/text.ts";
 import {
   type AnswerOf,

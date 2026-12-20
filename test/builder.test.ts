@@ -56,14 +56,14 @@ import {
 } from "../src/meta/filesystem.ts";
 import { isFunction, isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
+import { runtimeProcess } from "../src/meta/process.ts";
 import { keysIf } from "../src/meta/optional-key.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { runtimeProcess } from "../src/meta/process.ts";
 import { storedZip } from "../src/meta/zip.ts";
 import { withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
 import type { AuditFinding } from "../src/audit/auditor.ts";
 import { publicResource, text, tool } from "../src/tools/answer.ts";
-import { openHarness } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { writeStarter } from "../src/harness/starter.ts";
 import { CLOSED } from "./helpers/wall.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../src/sandbox/policy.ts";

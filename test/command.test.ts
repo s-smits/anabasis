@@ -10,8 +10,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { basename, dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
+import { basename, dirname, join } from "../src/meta/path.ts";
 import {
   type CommandSandbox,
   heldSeconds,

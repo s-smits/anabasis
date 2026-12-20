@@ -1,6 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import type { TranscriptContext } from "@earendil-works/pi-ai";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
 import { judgePair } from "../src/audit/judge.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";

@@ -29,7 +29,7 @@ import {
 } from "#src/meta/json-shape.ts";
 import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { dirname, join, relative, sep } from "#src/meta/path.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { median } from "#src/meta/tally.ts";
 import { parseReceiptTimestamp, ranWith, receipts } from "#tools/runs/receipt.ts";
 import { campaignOriginKey, domainOf, packOf, SEED_FILE } from "#tools/runs/registry.ts";

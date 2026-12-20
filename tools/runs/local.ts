@@ -11,9 +11,8 @@ import {
 } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { homedir } from "#src/meta/os.ts";
+import { capturedSpawn, errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { isAbsolute, join } from "#src/meta/path.ts";
-import { capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hasText, textOr } from "#src/meta/text.ts";
 import { type LocalCluster, localClusterForRoot } from "./host-config.ts";
 import PROMPTS from "./local-prompts.json" with { type: "json" };

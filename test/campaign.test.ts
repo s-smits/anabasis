@@ -1,6 +1,6 @@
 import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
-import { hold, release } from "../src/meta/holder.ts";
+import { hold, release } from "../src/meta/subprocess.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { DEFAULT_LEVEL, SCREEN_TASKS, sizeLines } from "../src/kernel/compare.ts";
 import { latestBuilt, promoted, publicDraw } from "../src/kernel/reports.ts";
@@ -20,11 +20,10 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
+import { errorMessage, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
-import { runtimeProcess } from "../src/meta/process.ts";
-import { errorMessage } from "../src/meta/runtime-values.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
-import { openHarness } from "../src/harness/open.ts";
+import { openHarness } from "../src/harness/programs.ts";
 import { JUDGE_PAIR_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
 import {
   codeOf,

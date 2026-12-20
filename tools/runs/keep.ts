@@ -3,25 +3,35 @@ import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { isNumber, isString } from "#src/meta/json-shape.ts";
-import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { errorMessage } from "#src/meta/runtime-values.ts";
+import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { envRunsFile } from "./host-config.ts";
 import {
   allowedLogins,
   asGathered,
   atCap,
   billsLogin,
+  type Env,
   fiveHourWith,
   liveEverywhere,
   plainOnly,
+  type readLogins,
   readNotClosed,
   room,
   seatModels,
   startRefusal,
 } from "./logins.ts";
-import type { Env, readLogins } from "./logins.ts";
-import { checkStart, lastRun, leaveKeeper, rerun, said, start, stop, WAIT_HOURS } from "./manage.ts";
-import type { Started, StartGuard } from "./manage.ts";
+import {
+  checkStart,
+  lastRun,
+  leaveKeeper,
+  rerun,
+  said,
+  start,
+  type Started,
+  type StartGuard,
+  stop,
+  WAIT_HOURS,
+} from "./manage.ts";
 import {
   effectiveEndedOf,
   GOES_ON,

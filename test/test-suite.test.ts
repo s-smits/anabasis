@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { SUITE_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
 
 import { afterAll, describe, expect, it } from "bun:test";

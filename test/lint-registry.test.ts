@@ -12,8 +12,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { dirname, join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
+import { dirname, join, resolve } from "../src/meta/path.ts";
 import {
   type Answer,
   formatLedger,

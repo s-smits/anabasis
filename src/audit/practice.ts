@@ -18,12 +18,13 @@ import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asArray, asString, numberOf } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
-import { errorMessage } from "../meta/runtime-values.ts";
+import { errorMessage } from "../meta/process.ts";
 import { endHolders } from "../sandbox/sandbox-root.ts";
-import { CODING_TOOLS, codingTools } from "../tools/coding.ts";
+import { CODING_TOOLS } from "../meta/bundle-layout.ts";
+import { codingTools } from "../tools/coding.ts";
 import { inExamSandbox, linkInput } from "../tools/command.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-import { sendMessage } from "../tools/message.ts";
+import { sendMessage } from "../tools/answer.ts";
 import type { AuditorConfig } from "./auditor.ts";
 
 const AUDIT = "referee.practice";

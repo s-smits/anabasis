@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
-import { openHarness } from "#src/harness/open.ts";
+import { openHarness } from "#src/harness/programs.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
 import { isWorkspaceContract } from "#src/kernel/contract.ts";
 import { ANSWER_FILE, DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";

@@ -9,8 +9,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
+import { join } from "../src/meta/path.ts";
 import { buildImportGraph, deadExports, parsedSources, unusedReexports } from "../tools/oxlint/tree-ast.ts";
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 

@@ -1,9 +1,8 @@
 import { posixContainsPath, realpathSync, statSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import type { RuntimePlatform } from "../meta/runtime-values.ts";
+import { type RuntimePlatform, runtimeProcess } from "../meta/process.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { ancestorDirectories, type SandboxSupport, surroundingSandbox } from "./policy.ts";
-import { runtimeProcess } from "../meta/process.ts";
 
 export const DARWIN_SEATBELT_ID = "darwin-seatbelt/v1" as const;
 const DARWIN_SANDBOX_EXEC = "/usr/bin/sandbox-exec";

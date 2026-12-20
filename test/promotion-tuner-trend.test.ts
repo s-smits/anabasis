@@ -23,8 +23,8 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfNotNull } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join, resolve } from "../src/meta/path.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
+import { join, resolve } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 
 const DAY_MS = 86_400_000;

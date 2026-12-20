@@ -21,6 +21,7 @@ import { runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
+import { hasText } from "../meta/text.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
 import { darwinToolchainInstallRoots, hostScratch, pinnedPythonDir } from "../sandbox/policy.ts";
 import { hostFolder, releaseRoot } from "../sandbox/sandbox-root.ts";
@@ -92,9 +93,7 @@ export function setupFault(toolTree: string): string | null {
 
 function toolchainBuildCacheRoot(): string {
   const envRoot = Bun.env.ANA_TOOLCHAIN_CACHE?.trim();
-  return envRoot !== undefined && envRoot !== ""
-    ? resolve(envRoot)
-    : join(homedir(), ".cache", "anabasis", "toolchain");
+  return hasText(envRoot) ? resolve(envRoot) : join(homedir(), ".cache", "anabasis", "toolchain");
 }
 
 function detectedPythonVersion(): string {

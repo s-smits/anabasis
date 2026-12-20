@@ -3,7 +3,7 @@ import type { Api, AssistantMessage, Model, Models, Usage } from "@earendil-work
 import { calculateCost } from "@earendil-works/pi-ai/models";
 import type { UsageState } from "@earendil-works/pi-durable";
 import { HOUR_MS, MINUTE_MS } from "../meta/clock.ts";
-import { asNumber, asString, isNumber, isString, memoByArray, textOf } from "../meta/json-shape.ts";
+import { asNumber, asString, isNumber, isString, memoByArray, numberOf, textOf } from "../meta/json-shape.ts";
 import { mean, median } from "../meta/tally.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { examinerSessions } from "./solves.ts";
@@ -475,7 +475,7 @@ export function overloadOf(events: readonly LogEvent[]): (from: number, to: numb
   const waits = waitsOf(events);
   let cores: number | undefined;
   const samples = eventsOf(events, LOAD_SCAN_KINDS).flatMap(({ event: { at, data } }) => {
-    if (isNumber(data.cores) && data.cores > 0) cores = data.cores;
+    if (numberOf(data.cores) > 0) cores = numberOf(data.cores);
     const load = Array.isArray(data.load) ? data.load[0] : data.load;
     return isNumber(load) && cores !== undefined
       ? [{ at: Date.parse(at), unserved: Math.max(0, 1 - cores / load) }]

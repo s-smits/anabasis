@@ -38,27 +38,25 @@ import { keepers, logEvents, Misused, processes, type Run, runNamed, writers } f
 
 export type Turn = "watch" | "move" | "continue" | "done";
 
-interface LaunchRef {
+type LaunchRef = {
   readonly at: string | null;
   readonly pid: number | null;
   readonly login: string | undefined;
   readonly flags: readonly string[];
-}
-
-interface MoveSnapshot {
+};
+type MoveSnapshot = {
   readonly turn: Turn;
   readonly launch: LaunchRef;
   readonly waitUntil: number | null;
   readonly pids: readonly number[] | null;
-}
-
-interface TurnContext {
+};
+type TurnContext = {
   readonly events: readonly LogEvent[];
   readonly flags: readonly string[];
   readonly launched: number;
   readonly now: number;
   readonly waitMs: number;
-}
+};
 
 const sameLaunch = (a: LaunchRef, b: LaunchRef): boolean =>
   a.at === b.at && a.pid === b.pid && a.login === b.login;

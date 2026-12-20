@@ -65,15 +65,10 @@ const OPTIONS = {
   proof: "list",
 } as const;
 
-interface ExcludedPinned {
-  readonly run: CampaignRun;
-  readonly reason: string;
-}
-
-interface SnapshotInput {
+type SnapshotInput = {
   readonly repo: string;
   readonly runs: readonly CampaignRun[];
-  readonly excludedPinned: readonly ExcludedPinned[];
+  readonly excludedPinned: readonly { readonly run: CampaignRun; readonly reason: string }[];
   readonly dedupedCopies: readonly string[];
   readonly allRuns: readonly CampaignRun[];
   readonly aaScope: string;
@@ -93,7 +88,7 @@ interface SnapshotInput {
   readonly headSha: string | null;
   readonly tag: string | null;
   readonly proofLogs: readonly string[];
-}
+};
 
 const signed = (v: number): string => (v > 0 ? `+${String(v)}` : String(v));
 const signedFixed = (v: number, digits = 1): string => `${v > 0 ? "+" : ""}${v.toFixed(digits)}`;
@@ -663,7 +658,7 @@ async function main(args: CommandArgs): Promise<number> {
     if (!existsSync(proofPath)) return args.die(`proof log does not exist: ${proofPath}`);
   }
 
-  const excludedPinned: ExcludedPinned[] = pinnedEntries.flatMap(({ run, outsideArchive }) => {
+  const excludedPinned = pinnedEntries.flatMap(({ run, outsideArchive }) => {
     const reasons = [
       ...(run.seeded ? ["seeded"] : []),
       ...(outsideArchive ? ["outside discovered archive"] : []),

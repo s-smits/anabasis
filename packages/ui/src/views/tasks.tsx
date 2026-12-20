@@ -109,51 +109,33 @@ function TaskGridView({
   const [state, setState] = useKept<readonly string[]>("tasks.state", []);
   if (grid.rows.length === 0)
     return <NoSignal title="No task yet">No task version has been proposed in this campaign</NoSignal>;
-  const choices = [
-    {
-      name: "Pool",
-      every: "All pools",
-      value: state,
-      set: setState,
-      of: (row: TaskRow) => row.state,
-      words: STATE_WORDS,
-    },
-  ];
   const searched = grid.rows.filter((row) =>
     matchesTerms(`${row.id ?? ""} ${row.version} ${taskNote(row)}`, query),
   );
-  const leaving = (skip: string | null) =>
-    searched.filter((row) =>
-      choices.every(({ name, value, of }) => name === skip || value.length === 0 || value.includes(of(row))),
-    );
-  const rows = leaving(null);
-  const filtered = query.trim() !== "" || choices.some(({ value }) => value.length > 0);
+  const rows = state.length === 0 ? searched : searched.filter((row) => state.includes(row.state));
+  const filtered = query.trim() !== "" || state.length > 0;
+  const counts = choiceCounts(searched, (row) => row.state);
+  const showPools = state.length > 0 || new Set(grid.rows.map((row) => row.state)).size >= 2;
   return (
     <>
       <Filters>
         <Search value={query} onChange={setQuery} placeholder="Search tasks by id or version" />
-        {choices.map(({ name, every, value, set, of, words }) => {
-          if (value.length === 0 && new Set(grid.rows.map(of)).size < 2) return null;
-          const left = leaving(name);
-          const counts = choiceCounts(left, of);
-          return (
-            <Choose
-              key={name}
-              label={name}
-              chosen={value}
-              onChange={set}
-              values={STATES.filter((each) => value.includes(each) || counts.has(each))}
-              every={{ label: every, detail: String(left.length) }}
-              format={(each) => words.get(each) ?? each}
-              detail={(each) => String(counts.get(each) ?? 0)}
-            />
-          );
-        })}
+        {showPools ? (
+          <Choose
+            label="Pool"
+            chosen={state}
+            onChange={setState}
+            values={STATES.filter((each) => state.includes(each) || counts.has(each))}
+            every={{ label: "All pools", detail: String(searched.length) }}
+            format={(each) => STATE_WORDS.get(each) ?? each}
+            detail={(each) => String(counts.get(each) ?? 0)}
+          />
+        ) : null}
         {filtered ? (
           <Button
             onClick={() => {
               setQuery("");
-              for (const { set } of choices) set([]);
+              setState([]);
             }}
           >
             Clear filters

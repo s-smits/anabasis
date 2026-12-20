@@ -59,7 +59,7 @@ export function clustersOf(
 function comparison({ killed }: Result, old: string) {
   const others = new Set(Object.entries(killed).flatMap(([n, k]) => (n === old ? [] : [k])));
   const kept = others.has(true);
-  if (!kept && (killed[old] === null || killed[old] === undefined || others.has(null))) return "unread";
+  if (!kept && (killed[old] == null || others.has(null))) return "unread";
   return `${killed[old] === true ? "O" : "-"}${kept ? "N" : "-"}`;
 }
 

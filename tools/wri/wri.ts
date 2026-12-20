@@ -10,7 +10,7 @@ import { dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { runSync } from "#src/meta/subprocess.ts";
-import { plural } from "#src/meta/text.ts";
+import { hasText, plural } from "#src/meta/text.ts";
 import { hostOf } from "../runs/host-config.ts";
 import { receipts, stillRunning } from "../runs/receipt.ts";
 import { isCampaign, processes, readable, type Running, treeAt } from "../runs/registry.ts";
@@ -632,7 +632,7 @@ async function main(): Promise<number> {
       return 0;
     },
     backtrack: async () => {
-      if (values.domain !== undefined && values.domain !== "") {
+      if (hasText(values.domain)) {
         console.log((await backtrackForDomain(values.domain, REPO)).join("\n"));
         return 0;
       }

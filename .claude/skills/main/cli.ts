@@ -4,6 +4,7 @@ import { homedir } from "#src/meta/os.ts";
 import { isAbsolute, relative, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
+import { hasText } from "#src/meta/text.ts";
 
 export const SKILL_REPO = resolve(import.meta.dir, "..", "..", "..");
 
@@ -107,7 +108,7 @@ function commandArgs(spec: CommandSpec, parsed: Parsed, die: ExitWith): CommandA
     value,
     required: (name) => {
       const found = value(name);
-      if (found === null || found === "") die(`--${name} is required`);
+      if (!hasText(found)) die(`--${name} is required`);
       return found;
     },
     int: (name) => {

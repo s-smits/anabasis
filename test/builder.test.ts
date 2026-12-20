@@ -3703,7 +3703,8 @@ describe("harness file checks and practice task mentions", () => {
         await Promise.race([
           gate ?? Bun.sleep(3000),
           new Promise((resolve) => {
-            kill.addEventListener("abort", resolve, { once: true });
+            if (kill.aborted) resolve(undefined);
+            else kill.addEventListener("abort", resolve, { once: true });
           }),
         ]);
         seen.push(kill.aborted);

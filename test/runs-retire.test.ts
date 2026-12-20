@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { hostname, tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { runTextSyncOrThrow } from "../src/meta/subprocess.ts";
 import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
@@ -231,7 +231,12 @@ describe("retiring", () => {
       ]);
       const live = runs(main).filter(({ name }) => name === held);
       expect(live).toHaveLength(1);
-      for (const run of live) await release(run, [], "release", [{ ...dirsOf(held), build: "b-1" }]);
+      mkdirSync(dirsOf(held).home, { recursive: true });
+      writeFileSync(join(dirsOf(held).home, MEMORY_FILE), "In-flight notes.\n");
+      for (const run of live) {
+        await release(run, [], "release", [{ ...dirsOf(held), build: "b-1" }]);
+        expect(existsSync(join(dirname(run.path), "memory"))).toBe(false);
+      }
       expect(existsSync(dirsOf(held).root)).toBe(true);
       await sweeping(2, true);
       expect(

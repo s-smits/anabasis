@@ -326,7 +326,8 @@ describe("cancelling queued solves", () => {
           (error: unknown) => error instanceof Error && error === reason,
         ),
         new Promise<boolean>((resolve) => {
-          deadline.addEventListener("abort", () => resolve(false), { once: true });
+          if (deadline.aborted) resolve(false);
+          else deadline.addEventListener("abort", () => resolve(false), { once: true });
         }),
       ]);
       await sleeping.promise;

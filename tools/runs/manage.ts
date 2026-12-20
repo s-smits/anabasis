@@ -211,8 +211,8 @@ export async function release(
   let kept = 0;
   for (const { root, build } of left) {
     try {
-      if (build !== null) keepCutNotes(run.path, build);
       if (!claim(root)) throw new Error(`${root} is not free to claim`);
+      if (build !== null) keepCutNotes(run.path, build);
       await releaseRoot(root);
     } catch (error) {
       kept += 1;

@@ -699,10 +699,13 @@ export async function claudeSpendNow(key: string): Promise<BackendSpend | null> 
 }
 
 async function resultAtClose(session: Session): Promise<BackendSpend | null> {
+  // SAFETY: abort listeners never replay a prior abort, so guard before racing `query.next()`.
+  if (session.abort.signal.aborted) return null;
   const aborted = new Promise<null>((resolve) => {
     session.abort.signal.addEventListener("abort", () => resolve(null), { once: true });
   });
   for (;;) {
+    if (session.abort.signal.aborted) return null;
     const next = await Promise.race([session.query.next(), aborted]).catch(() => null);
     if (next === null || next.done === true) return null;
     if (next.value.type === "result") return claudeSpend(session.provider, next.value);

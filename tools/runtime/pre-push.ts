@@ -1,9 +1,9 @@
-import { openSync } from "../../src/meta/filesystem.ts";
-import { repoRoot } from "../../src/meta/git.ts";
-import { join } from "../../src/meta/path.ts";
-import { capturedExecPath, capturedSpawn, runtimeProcess } from "../../src/meta/process.ts";
-import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
-import { plural } from "../../src/meta/text.ts";
+import { openSync } from "#src/meta/filesystem.ts";
+import { repoRoot } from "#src/meta/git.ts";
+import { join } from "#src/meta/path.ts";
+import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
+import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
+import { plural } from "#src/meta/text.ts";
 import { report, scanAdded } from "../secrets/scan.ts";
 import {
   addedLine,

@@ -1,4 +1,4 @@
-import type { DecidingFactor, Tally } from "../../../../src/kernel/compare.ts";
+import type { DecidingFactor, Tally } from "#src/kernel/compare.ts";
 import type {
   CampaignRow,
   Carried,

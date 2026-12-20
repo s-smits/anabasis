@@ -1,6 +1,6 @@
 // no fix
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import type { RuleExample } from "../../rule-examples.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { identifierName, isNamedMember, propertyName } from "../shared.ts";
 
 const FUNCTION_SCOPES = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);

@@ -5,12 +5,12 @@ import {
   readFileSync,
   realpathSync,
   writeFileSync,
-} from "../../src/meta/filesystem.ts";
-import { parseJsonAs } from "../../src/meta/json-runtime.ts";
-import { tmpdir } from "../../src/meta/os.ts";
-import { capturedExecPath, capturedSpawn, processAnswers, runtimeProcess } from "../../src/meta/process.ts";
-import { join } from "../../src/meta/path.ts";
-import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
+} from "#src/meta/filesystem.ts";
+import { parseJsonAs } from "#src/meta/json-runtime.ts";
+import { tmpdir } from "#src/meta/os.ts";
+import { capturedExecPath, capturedSpawn, processAnswers, runtimeProcess } from "#src/meta/process.ts";
+import { join } from "#src/meta/path.ts";
+import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 
 const COMMIT = "a".repeat(40);
 const REPO = join(import.meta.dir, "../..");

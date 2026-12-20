@@ -1,9 +1,9 @@
 import { createTwoFilesPatch } from "diff";
-import { programsOf } from "../../../../src/harness/programs.ts";
-import { type LogEvent, readEventAt, TRACE_KINDS } from "../../../../src/kernel/log.ts";
-import type { TraceRole } from "../../../../src/kernel/trace.ts";
-import { TOOL_TREE_DIR } from "../../../../src/meta/bundle-layout.ts";
-import { sha256 } from "../../../../src/meta/digest.ts";
+import { programsOf } from "#src/harness/programs.ts";
+import { type LogEvent, readEventAt, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { TraceRole } from "#src/kernel/trace.ts";
+import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
+import { sha256 } from "#src/meta/digest.ts";
 import {
   closeSync,
   containsPath,
@@ -12,8 +12,8 @@ import {
   readSync,
   realpathSync,
   statSync,
-} from "../../../../src/meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify } from "../../../../src/meta/json-runtime.ts";
+} from "#src/meta/filesystem.ts";
+import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import {
   asNumber,
   asString,
@@ -22,10 +22,10 @@ import {
   isString,
   type JsonValue,
   textOf,
-} from "../../../../src/meta/json-shape.ts";
-import { dirname, extname, isSafePathSegment, join, relative } from "../../../../src/meta/path.ts";
-import { errorMessage } from "../../../../src/meta/process.ts";
-import { hasText, plural } from "../../../../src/meta/text.ts";
+} from "#src/meta/json-shape.ts";
+import { dirname, extname, isSafePathSegment, join, relative } from "#src/meta/path.ts";
+import { errorMessage } from "#src/meta/process.ts";
+import { hasText, plural } from "#src/meta/text.ts";
 import {
   type AnswerOf,
   API_PREFIX,

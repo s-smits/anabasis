@@ -9,8 +9,8 @@ import {
 } from "lucide-react";
 import { type ComponentType, memo, StrictMode, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { keyIfDefined } from "../../../src/meta/json-shape.ts";
-import { countBy } from "../../../src/meta/text.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
+import { countBy } from "#src/meta/text.ts";
 import { Picker } from "./components/picker.tsx";
 import {
   AnswerIssues,

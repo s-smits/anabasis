@@ -1,9 +1,9 @@
 import index from "./index.html";
 import { handleApiRequest, type ServerOptions } from "./src/server/api.ts";
-import { existsSync, fstatSync, readFileSync, writeFileSync } from "../../src/meta/filesystem.ts";
-import { join, resolve } from "../../src/meta/path.ts";
-import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "../../src/meta/process.ts";
-import { terminateAndReapProcessGroupId } from "../../src/meta/subprocess.ts";
+import { existsSync, fstatSync, readFileSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { join, resolve } from "#src/meta/path.ts";
+import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { terminateAndReapProcessGroupId } from "#src/meta/subprocess.ts";
 
 const SERVING = "ANA_UI_SERVING";
 const MOVED_MS = 2000;

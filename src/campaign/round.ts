@@ -1,5 +1,5 @@
 import { isScreenLosing, type JudgeWeights, type ObjectiveRule, type StepTest } from "../kernel/compare.ts";
-import { familiesOf } from "../kernel/history.ts";
+import { auditErrorOf, familiesOf, ranUnder, rejected, solvesIn } from "../kernel/solves.ts";
 import {
   append,
   CALL_KINDS,
@@ -21,7 +21,6 @@ import {
 } from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
-import { auditErrorOf, ranUnder, rejected, solvesIn } from "../kernel/solves.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
 import { asRecord, asStrings, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
@@ -36,6 +35,7 @@ import { BudgetExhausted, budgetLeft } from "./opening.ts";
 import {
   CHECK_DEFECT,
   compared,
+  type ComparisonSpec,
   coverageOf,
   executedTasks,
   fixedIn,
@@ -43,6 +43,7 @@ import {
   NO_LABELS,
   NOTHING,
   rejections,
+  type Report,
   reported,
   REPORTED,
   solvesUnder,
@@ -50,7 +51,6 @@ import {
   startOf,
   UNSETTLED,
 } from "./comparison.ts";
-import type { ComparisonSpec, Report } from "./comparison.ts";
 import type { Practised } from "../builder/session.ts";
 
 interface Kept {
@@ -104,7 +104,6 @@ interface Job {
 const SILENT = 3;
 const FAMILY_SHARE = 0.4;
 export const OVERLAP_LIMIT = 0.8;
-export { SCREEN_MIN_TASKS, SCREEN_TASKS } from "../kernel/compare.ts";
 const TASK_STATE = "task.state";
 const DISPUTABLE: ReadonlySet<string> = new Set(["held", "released"]);
 const UNCOMPARED: ReadonlySet<string> = new Set([

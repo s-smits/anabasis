@@ -4,12 +4,10 @@ import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { UNAME_PLACES } from "#src/harness/place.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
-import { existsSync, mkdirSync, replaceFile } from "#src/meta/filesystem.ts";
+import { assertContainedNoSymlink, existsSync, mkdirSync, replaceFile } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, asStrings, isString, type JsonObject } from "#src/meta/json-shape.ts";
-import { dirname, join } from "#src/meta/path.ts";
-import { assertContainedNoSymlink } from "#src/meta/path-containment.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { dirname, isSafePathSegment, join } from "#src/meta/path.ts";
 import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { runTextOrThrow } from "#src/meta/subprocess.ts";
 import { validateArmName } from "./bench-contract.ts";
@@ -20,8 +18,16 @@ import {
   type probeStore,
   requiredBenchTasks,
 } from "./bench-store.ts";
-import { benchesOf, hostNamed, quoted, shellOn, shellPath, treeBun } from "./host-config.ts";
-import type { Bench, Host } from "./host-config.ts";
+import {
+  type Bench,
+  benchesOf,
+  type Host,
+  hostNamed,
+  quoted,
+  shellOn,
+  shellPath,
+  treeBun,
+} from "./host-config.ts";
 import type { Env } from "./logins.ts";
 import {
   HERE,

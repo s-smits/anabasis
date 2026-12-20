@@ -1,8 +1,8 @@
+import { conditionId } from "../src/kernel/condition.ts";
 import { describe, expect, it } from "bun:test";
 import { cohortSplitSummary } from "../src/campaign/climb.ts";
 import type { ScheduledAction } from "../src/campaign/move.ts";
-import type { Plan } from "../src/campaign/state.ts";
-import { conditionId } from "../src/kernel/condition.ts";
+import type { Plan } from "../src/campaign/admission.ts";
 import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
 import { comparisonToolErrors } from "../src/kernel/trace.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";

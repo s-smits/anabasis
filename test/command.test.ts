@@ -1,3 +1,4 @@
+import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
 import { describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -12,18 +13,17 @@ import { tmpdir } from "../src/meta/os.ts";
 import { basename, dirname, join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import {
+  type CommandSandbox,
   heldSeconds,
   makeSolveDirs,
   networkReach,
+  type NetworkReach,
   runSandboxed,
-  solveDirs,
   UNREACHED_MS,
 } from "../src/tools/command.ts";
-import type { CommandSandbox, NetworkReach } from "../src/tools/command.ts";
 import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
-import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
-import { hostScratch } from "../src/sandbox/policy.ts";
+import { hostScratch, solveDirs } from "../src/sandbox/policy.ts";
 import { CLOSED } from "./helpers/wall.ts";
 
 async function inSeat(

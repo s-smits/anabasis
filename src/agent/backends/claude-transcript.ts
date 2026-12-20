@@ -3,8 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { capturedJsonParse, capturedJsonStringify } from "../../meta/json-runtime.ts";
 import { asRecord, asString, isRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
-import { join } from "../../meta/path.ts";
-import { isSafePathSegment } from "../../meta/path-segment.ts";
+import { isSafePathSegment, join } from "../../meta/path.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 
 export const CLAUDE_PROJECT_DIR = "seat";

@@ -1,7 +1,6 @@
 import { examine } from "../../src/examiner/session.ts";
-import { DEFAULT_LEVEL } from "../../src/kernel/compare.ts";
+import { comparisonFloor, DEFAULT_LEVEL } from "../../src/kernel/compare.ts";
 import { read } from "../../src/kernel/log.ts";
-import { comparisonFloor } from "../../src/kernel/size.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
 import { dirname, join } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";

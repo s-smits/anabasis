@@ -1,5 +1,5 @@
 import { climbReportData, starterIn, validityOf } from "#src/campaign/climb.ts";
-import { comparisonsOf } from "#src/campaign/state.ts";
+import { comparisonsOf } from "#src/campaign/admission.ts";
 import { draftObjectiveOf, openingOf, recordedSetting } from "#src/campaign/opening.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";

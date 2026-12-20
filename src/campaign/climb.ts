@@ -4,21 +4,32 @@ import {
   isSignificantTwoSided,
   isStepResult,
   judgeIn,
+  type Paired,
   pointsOf,
+  poweredFloor,
   scoresIn,
+  type StepTest,
   stepTestIn,
+  type Tally,
   testedSet,
   testOf,
   wholePoints,
 } from "../kernel/compare.ts";
-import type { Paired, StepTest, Tally } from "../kernel/compare.ts";
-import { OPENING, writersOf } from "../kernel/history.ts";
+import { OPENING, writersOf } from "../kernel/solves.ts";
 import { type EventKind, eventsOf, isReferenceChange, type LogEvent } from "../kernel/log.ts";
 import { type ComparisonReport, freshIncumbent, lastReports, pairsReported } from "../kernel/reports.ts";
 import { heldAtGate } from "../kernel/task.ts";
-import { poweredFloor } from "../kernel/size.ts";
-import { asArray, asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
+import {
+  asArray,
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  numberOf,
+  textOf,
+} from "../meta/json-shape.ts";
 import { keysIf } from "../meta/optional-key.ts";
 
 interface ControlSlice {

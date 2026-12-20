@@ -1,4 +1,5 @@
-import { refusals, supplyOf } from "#src/campaign/admission.ts";
+import { conditionsOf } from "#src/kernel/condition.ts";
+import { compareRequestOf, type Plan, refusals, supplyOf } from "#src/campaign/admission.ts";
 import { climbReportData, starterIn } from "#src/campaign/climb.ts";
 import {
   type Called,
@@ -10,16 +11,13 @@ import {
 } from "#src/campaign/move.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
-import { compareRequestOf, type Plan } from "#src/campaign/state.ts";
 import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
 import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
-import { conditionsOf } from "#src/kernel/condition.ts";
-import { DEFAULT_LEVEL } from "#src/kernel/compare.ts";
-import { writtenTasks } from "#src/kernel/history.ts";
+import { DEFAULT_LEVEL, poweredFloor, SIZE } from "#src/kernel/compare.ts";
+import { writtenTasks } from "#src/kernel/solves.ts";
 import { eachEvent, eventsOf, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
-import { poweredFloor, SIZE } from "#src/kernel/size.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { traced } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";

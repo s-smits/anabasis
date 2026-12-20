@@ -1,5 +1,5 @@
 import { unadmitted } from "../kernel/acceptance.ts";
-import { minUnanimousTasks } from "../kernel/compare.ts";
+import { comparisonFloor, minUnanimousTasks, poweredFloor } from "../kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import {
   freshIncumbent,
@@ -10,13 +10,19 @@ import {
   releaseOrder,
 } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
-import { comparisonFloor, poweredFloor } from "../kernel/size.ts";
 import { taskSets } from "../kernel/task.ts";
 import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { epochsOf, needsStarterCheck, starterAction, tasksByEpoch } from "./climb.ts";
 import { draftRecord, openingOf } from "./opening.ts";
-import { campaignState, crashedRun, heldOut, type Plan, referenceRoom, sessionInterrupted } from "./state.ts";
+import {
+  campaignState,
+  crashedRun,
+  heldOut,
+  type Plan,
+  referenceRoom,
+  sessionInterrupted,
+} from "./admission.ts";
 import { type Ending, type ScheduledAction, short } from "./move.ts";
 import { pendingSignals } from "./signal.ts";
 

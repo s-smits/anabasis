@@ -1,6 +1,6 @@
+import { MEMORY_FILE, sessionDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { prepareClones } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
-import { MEMORY_FILE, sessionDirs } from "../src/builder/session.ts";
 import { append } from "../src/kernel/log.ts";
 import {
   existsSync,

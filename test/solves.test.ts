@@ -1,8 +1,6 @@
+import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { describe, expect, it } from "bun:test";
 import { type ComparisonSpec, rejections } from "../src/campaign/comparison.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
-import type { LogEvent } from "../src/kernel/log.ts";
-import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import {
   auditErrorOf,
   deliverablesSummary,
@@ -10,6 +8,8 @@ import {
   isExcludedRejection,
   labelsIn,
 } from "../src/kernel/solves.ts";
+import type { LogEvent } from "../src/kernel/log.ts";
+import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { conditionOf } from "./helpers/logged-round.ts";

@@ -1,14 +1,18 @@
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import type { FauxResponseFactory } from "@earendil-works/pi-ai";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  type FauxResponseFactory,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/open.ts";
 import type { Control } from "#src/kernel/acceptance.ts";
 import { isWorkspaceContract } from "#src/kernel/contract.ts";
 import { ANSWER_FILE, DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-files.ts";
-import { proposalsOf } from "#src/kernel/history.ts";
+import { examinerSessions, proposalsOf, verdictsOf } from "#src/kernel/solves.ts";
 import { eventsOf, LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
-import { examinerSessions, verdictsOf } from "#src/kernel/solves.ts";
 import type { Task } from "#src/kernel/verify.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";

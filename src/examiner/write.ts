@@ -6,7 +6,7 @@ import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { deliverableAnomalies } from "../kernel/extract.ts";
-import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/history.ts";
+import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/solves.ts";
 import {
   append,
   CALL_KINDS,
@@ -32,8 +32,15 @@ import {
   taskSets,
   taskVersion,
 } from "../kernel/task.ts";
-import type { Task, Verifier, VerifyResult } from "../kernel/verify.ts";
-import { formatFailureDetails, formatScores, objectiveOf, scoresOf } from "../kernel/verify.ts";
+import {
+  formatFailureDetails,
+  formatScores,
+  objectiveOf,
+  scoresOf,
+  type Task,
+  type Verifier,
+  type VerifyResult,
+} from "../kernel/verify.ts";
 import { decodedJsonText } from "../meta/json-runtime.ts";
 import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../meta/optional-key.ts";

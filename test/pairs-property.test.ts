@@ -1,3 +1,4 @@
+import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { describe, expect, it } from "bun:test";
 import {
   informative,
@@ -6,7 +7,6 @@ import {
   pairArms,
   splitMirroredAA,
 } from "../src/kernel/compare.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
   familyConcentration,

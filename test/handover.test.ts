@@ -1,8 +1,8 @@
+import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { campaignOf, type CampaignStep, openSteps } from "../src/campaign/summary.ts";
 import { formatComparisonHistory, formatPracticeFailures } from "../src/builder/prompt.ts";
-import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { billedAll, billedFor } from "../src/kernel/meter.ts";
 import { latestBuilt } from "../src/kernel/reports.ts";

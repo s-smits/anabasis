@@ -3,23 +3,36 @@ import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
 import { draftDeliverableInfo, stagedExamOf } from "#src/campaign/opening.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { DELIVERABLES, manifestOf } from "#src/kernel/answer-files.ts";
-import { proposalsOf } from "#src/kernel/history.ts";
-import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import {
   checkerVerdict,
   examinerSessions,
   isExcludedRejection,
   labelsIn,
+  proposalsOf,
   rejected,
   solvesIn,
 } from "#src/kernel/solves.ts";
-import { blockingOf, checkProgramVersion, OBJECTIVE, readBrief, spelled } from "#src/kernel/verify.ts";
-import type { Brief } from "#src/kernel/verify.ts";
+import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import {
+  blockingOf,
+  type Brief,
+  checkProgramVersion,
+  OBJECTIVE,
+  readBrief,
+  spelled,
+} from "#src/kernel/verify.ts";
 import { CHECK_BRIEF } from "#src/meta/bundle-layout.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
@@ -28,16 +41,17 @@ import { plural } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import {
   count,
+  type Index,
   indexOf,
   items,
   refusals,
   refusalsByCheck,
+  type Solve,
   strings,
   tally,
   text,
   unprobedEarned,
 } from "./folds.ts";
-import type { Index, Solve } from "./folds.ts";
 
 type Asked = "scored" | "examiner" | "practice";
 interface OnDisk {

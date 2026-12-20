@@ -6,6 +6,7 @@ import { TOOL_TREE_DIR } from "../../../../src/meta/bundle-layout.ts";
 import { sha256 } from "../../../../src/meta/digest.ts";
 import {
   closeSync,
+  containsPath,
   openSync,
   readdirSync,
   readSync,
@@ -22,29 +23,30 @@ import {
   type JsonValue,
   textOf,
 } from "../../../../src/meta/json-shape.ts";
-import { dirname, extname, join, relative } from "../../../../src/meta/path.ts";
-import { containsPath } from "../../../../src/meta/path-containment.ts";
-import { isSafePathSegment } from "../../../../src/meta/path-segment.ts";
+import { dirname, extname, isSafePathSegment, join, relative } from "../../../../src/meta/path.ts";
 import { errorMessage } from "../../../../src/meta/runtime-values.ts";
 import { hasText, plural } from "../../../../src/meta/text.ts";
-import { API_PREFIX, EXAM_ONLY, PARAMETERS, TOKEN_HEADER } from "../models.ts";
-import type {
-  AnswerOf,
-  ApiError,
-  Endpoint,
-  Endpoints,
-  FileContent,
-  HarnessDiff,
-  HarnessFile,
-  HarnessFiles,
-  Issue,
-  LogEventDetail,
-  Query,
-  Refusal,
-  Tier,
-  Timeline,
-  TimelineGroup,
-  TimelineRow,
+import {
+  type AnswerOf,
+  API_PREFIX,
+  type ApiError,
+  type Endpoint,
+  type Endpoints,
+  EXAM_ONLY,
+  type FileContent,
+  type HarnessDiff,
+  type HarnessFile,
+  type HarnessFiles,
+  type Issue,
+  type LogEventDetail,
+  PARAMETERS,
+  type Query,
+  type Refusal,
+  type Tier,
+  type Timeline,
+  type TimelineGroup,
+  type TimelineRow,
+  TOKEN_HEADER,
 } from "../models.ts";
 import { money, seconds } from "../views/campaign-data.ts";
 import { campaignAnswer, campaignsAnswer, harnessesIn, readAll } from "./campaigns.ts";

@@ -25,10 +25,10 @@ import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
-import { BUILT_COMMAND_SCRATCH_ROOT } from "../sandbox/policy.ts";
+import { BUILT_COMMAND_SCRATCH_ROOT, solveDirs } from "../sandbox/policy.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { codingTools, directCodingTools } from "../tools/coding.ts";
-import { type ExaminerSandboxPolicy, inExamSandbox, solveDirs } from "../tools/command.ts";
+import { type ExaminerSandboxPolicy, inExamSandbox } from "../tools/command.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { type AuditorConfig, loggedVerdict, runAuditSession } from "./auditor.ts";
 

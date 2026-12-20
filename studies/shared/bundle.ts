@@ -1,3 +1,4 @@
+import { solveIsolationPolicy } from "#src/sandbox/base.ts";
 import { copyHarness, writeProgramsControl } from "#src/builder/store.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/examiner/draft.ts";
@@ -10,6 +11,7 @@ import { endingOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "#src/meta/bundle-layout.ts";
 import { treeContent } from "#src/meta/digest.ts";
 import {
+  containsPath,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -22,11 +24,9 @@ import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
-import { containsPath } from "#src/meta/path-containment.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { solveIsolationPolicy } from "#src/sandbox/base.ts";
 import {
   commandIsolationPolicy,
   isolatedArgv,

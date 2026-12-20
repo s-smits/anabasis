@@ -1,10 +1,10 @@
+import type { Condition } from "#src/kernel/condition.ts";
 import { resetOf } from "#src/kernel/solve.ts";
 import { executedTasks } from "#src/campaign/comparison.ts";
-import { comparisonsOf } from "#src/campaign/state.ts";
+import { comparisonsOf } from "#src/campaign/admission.ts";
 import { short } from "#src/campaign/move.ts";
 import { campaignOf, type CampaignStep, nextBound, openSteps } from "#src/campaign/summary.ts";
 import { differenceOf, isSignificant, scoresIn, testOf } from "#src/kernel/compare.ts";
-import type { Condition } from "#src/kernel/condition.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedAll, costLine, spendOf } from "#src/kernel/meter.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
@@ -12,6 +12,7 @@ import { countBy } from "#src/meta/tally.ts";
 import { plural } from "#src/meta/text.ts";
 import {
   admittedCost,
+  type Build,
   BUILD_END,
   count,
   emit,
@@ -21,6 +22,7 @@ import {
   EXAM_START,
   FILE_WRITERS,
   fired,
+  type Index,
   indexOf,
   instrumentTriggers,
   items,
@@ -29,15 +31,16 @@ import {
   REPORTED,
   share,
   SMALL_DEADLINE_SHARE,
+  type Solve,
   strings,
   tally,
   tallyOf,
   taskTriggers,
   TEST,
   text,
+  type Trigger,
   unprobedEarned,
 } from "./folds.ts";
-import type { Build, Index, Solve, Trigger } from "./folds.ts";
 import { safeguardTriggers } from "./climb.ts";
 import { componentTriggers } from "./components.ts";
 import {

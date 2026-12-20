@@ -1,4 +1,5 @@
 import {
+  containsPath,
   existsSync,
   lstatSync,
   readdirSync,
@@ -7,7 +8,6 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { availableParallelism, tmpdir } from "../meta/os.ts";
-import { containsPath } from "../meta/path-containment.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedExecPath } from "../meta/process.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";

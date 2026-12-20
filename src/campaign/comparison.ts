@@ -1,3 +1,4 @@
+import { settingId } from "../kernel/condition.ts";
 import {
   decidedBy,
   type DecidingFactor,
@@ -30,26 +31,35 @@ import {
   wholePoints,
 } from "../kernel/compare.ts";
 import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
-import { settingId } from "../kernel/condition.ts";
-import { failWrongPasses, familiesOf, wrongPasses } from "../kernel/history.ts";
-import { eventsOf, type LogEvent } from "../kernel/log.ts";
-import { lastReports, poolOf } from "../kernel/reports.ts";
 import {
   countedSolves,
+  failWrongPasses,
+  familiesOf,
   passed,
   ranUnder,
   rejected,
   rulingsOf,
+  type Solve,
   solvesIn,
   verdictsOf,
+  wrongPasses,
 } from "../kernel/solves.ts";
-import type { Solve } from "../kernel/solves.ts";
+import { eventsOf, type LogEvent } from "../kernel/log.ts";
+import { lastReports, poolOf } from "../kernel/reports.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
 import { objectiveOf } from "../kernel/verify.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, asString, asStrings, isNumber, isString, numberOf } from "../meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  asStrings,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  numberOf,
+} from "../meta/json-shape.ts";
 import { mean, median } from "../meta/tally.ts";
 import type { PassLabel } from "../audit/agreement.ts";
 import type { Ruling } from "../audit/auditor.ts";

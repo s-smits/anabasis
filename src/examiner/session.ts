@@ -2,9 +2,9 @@ import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earen
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
-import { COMPACTED_OPENING_CUE, endingWith } from "../builder/tools.ts";
+import { endingWith } from "../builder/tools.ts";
 import { replaceFile } from "../meta/filesystem.ts";
-import { budgetLeft } from "../campaign/opening.ts";
+import { budgetLeft, COMPACTED_OPENING_CUE } from "../campaign/opening.ts";
 import { append, CALL_KINDS, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";

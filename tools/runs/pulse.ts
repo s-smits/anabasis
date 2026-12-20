@@ -23,22 +23,22 @@ import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
-import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { hostsOf } from "./host-config.ts";
 import {
   lastLaunch,
   launchOf,
+  type Life,
   lifeOf,
   pauseDrainWindowMs,
   runReason,
   runState,
+  type RunState,
   stateOf,
   unlaunchedSeed,
 } from "./receipt.ts";
-import type { Life, RunState } from "./receipt.ts";
 import {
   ARCHIVE,
   archiveOf,

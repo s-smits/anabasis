@@ -1,7 +1,8 @@
+import { solveIsolationPolicy } from "../../src/sandbox/base.ts";
+import { solveDirs } from "../../src/sandbox/policy.ts";
 import { capturedJsonStringify } from "../../src/meta/json-runtime.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
-import { makeSolveDirs, runSandboxed, solveDirs } from "../../src/tools/command.ts";
-import { solveIsolationPolicy } from "../../src/sandbox/base.ts";
+import { makeSolveDirs, runSandboxed } from "../../src/tools/command.ts";
 import { claimRoot } from "../../src/sandbox/sandbox-root.ts";
 
 const [repoRoot = "", ...commands] = runtimeProcess.argv.slice(2);

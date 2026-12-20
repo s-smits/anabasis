@@ -1,6 +1,12 @@
+import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import type { FauxResponseStep } from "@earendil-works/pi-ai";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  type FauxResponseStep,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
   compared as compareLog,
@@ -17,20 +23,31 @@ import {
 import type { PassLabel } from "../src/audit/agreement.ts";
 import { climbReportData } from "../src/campaign/climb.ts";
 import { reportLine } from "../tools/runs/summary.ts";
-import { checkpoint, frontierOverlap, OVERLAP_LIMIT, refuseTerms, scoredSet } from "../src/campaign/round.ts";
-import type { CheckpointRequest, Judging } from "../src/campaign/round.ts";
+import {
+  checkpoint,
+  type CheckpointRequest,
+  frontierOverlap,
+  type Judging,
+  OVERLAP_LIMIT,
+  refuseTerms,
+  scoredSet,
+} from "../src/campaign/round.ts";
 import { settleReading } from "../src/campaign/settle.ts";
-import { session, sessionOnce, spent } from "../src/builder/session.ts";
-import type { BuildRequest, Built, Practised } from "../src/builder/session.ts";
+import {
+  type BuildRequest,
+  type Built,
+  type Practised,
+  session,
+  sessionOnce,
+} from "../src/builder/session.ts";
 import type { Bench } from "../src/builder/tools.ts";
-import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
+import { passed, ranUnder } from "../src/kernel/solves.ts";
 import { draw, informative, pairArms } from "../src/kernel/compare.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { Refused, stopRule } from "../src/campaign/admission.ts";
-import { lastReports, latestBuilt, pairsReported, poolOf } from "../src/kernel/reports.ts";
+import { lastReports, latestBuilt, pairsReported, poolOf, spent } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
-import { passed, ranUnder } from "../src/kernel/solves.ts";
 import { taskSets, taskStates } from "../src/kernel/task.ts";
 import {
   cpSync,

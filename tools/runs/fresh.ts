@@ -5,13 +5,19 @@ import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
-import { dirname, join } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { dirname, isSafePathSegment, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { hasText } from "#src/meta/text.ts";
 import { modelNamed } from "../campaign/campaign.ts";
-import { hostNamed, hostsOf, localClusterForRoot, ownName, rawLocalForRoot, RUN_CAP } from "./host-config.ts";
-import type { Host } from "./host-config.ts";
+import {
+  type Host,
+  hostNamed,
+  hostsOf,
+  localClusterForRoot,
+  ownName,
+  rawLocalForRoot,
+  RUN_CAP,
+} from "./host-config.ts";
 import { minuteLoads } from "./load.ts";
 import {
   allowedLogins,

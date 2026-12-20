@@ -1,6 +1,11 @@
+import { conditionId } from "../src/kernel/condition.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { createAssistantMessageEventStream, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import type { FauxResponseStep } from "@earendil-works/pi-ai";
+import {
+  createAssistantMessageEventStream,
+  fauxAssistantMessage,
+  type FauxResponseStep,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { draftOf } from "../src/examiner/draft.ts";
 import { taskHistory } from "../src/examiner/record.ts";
@@ -9,11 +14,9 @@ import { inExaminerSandbox } from "../src/examiner/shell.ts";
 import { EXAMINER_HOMES, examinerDirs } from "../src/sandbox/policy.ts";
 import { writing } from "../src/examiner/write.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
-import { conditionId } from "../src/kernel/condition.ts";
-import { writtenTasks } from "../src/kernel/history.ts";
+import { solvesIn, writtenTasks } from "../src/kernel/solves.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { billedAll } from "../src/kernel/meter.ts";
-import { solvesIn } from "../src/kernel/solves.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import type { Verifier } from "../src/kernel/verify.ts";
 import { sha256OfFile } from "../src/meta/digest.ts";

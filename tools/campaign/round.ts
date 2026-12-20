@@ -1,20 +1,21 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
-import { admitComparison, admitSession, Refused, stopRule } from "#src/campaign/admission.ts";
+import { admitComparison, admitSession, comparisonsOf, Refused, stopRule } from "#src/campaign/admission.ts";
 import { fixedIn, judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
-import { comparisonsOf } from "#src/campaign/state.ts";
 import { needsStarterCheck, starterTarget } from "#src/campaign/climb.ts";
-import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
-import type { CheckpointRequest } from "#src/campaign/round.ts";
+import { checkpoint, type CheckpointRequest, refuseTerms, scoredSet } from "#src/campaign/round.ts";
 import { build, type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import { publicView } from "#src/solver/prompt.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
   DEFAULT_LEVEL,
+  poweredFloor,
   scoresIn,
+  SCREEN_MIN_TASKS,
+  SCREEN_TASKS,
   type StepTest,
   stepTestIn,
   testedSet,
@@ -31,7 +32,6 @@ import {
   publicDraw,
   referenceOf,
 } from "#src/kernel/reports.ts";
-import { poweredFloor } from "#src/kernel/size.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, numberOf, textOf } from "#src/meta/json-shape.ts";
@@ -39,10 +39,12 @@ import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hasText, plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
 import {
+  type AskedSetting,
   campaignLog,
   commandSeconds,
   firstRecord,
   keepSetting,
+  type Kept,
   modelNamed,
   openCampaign,
   PACK_OPTIONS,
@@ -54,7 +56,6 @@ import {
   starter,
   stayAwake,
 } from "./campaign.ts";
-import type { AskedSetting, Kept } from "./campaign.ts";
 
 export type Campaign = Awaited<ReturnType<typeof openCampaign>>;
 type Reviewers = ReturnType<Campaign["reviewers"]>;

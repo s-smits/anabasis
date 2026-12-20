@@ -1,3 +1,4 @@
+import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
 import {
@@ -5,8 +6,9 @@ import {
   engineReadRoots,
   openVerifier,
   pinnedEngines,
+  type Task,
+  type VerifyResult,
 } from "../src/kernel/verify.ts";
-import type { Task, VerifyResult } from "../src/kernel/verify.ts";
 import {
   chmodSync,
   cpSync,
@@ -23,7 +25,6 @@ import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { killProcessGroupId } from "../src/meta/subprocess.ts";
-import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { hostScratch } from "../src/sandbox/policy.ts";
 import { releaseRoot } from "../src/sandbox/sandbox-root.ts";
 

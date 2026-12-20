@@ -1,11 +1,11 @@
-import { JUDGE, unadmitted } from "#src/kernel/acceptance.ts";
 import { type Condition, conditionsOf } from "#src/kernel/condition.ts";
+import { JUDGE, unadmitted } from "#src/kernel/acceptance.ts";
+import { effectiveRulings, examinerSessions, practiceRan, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { unsolved as noneAnswered, type StepTest, stepTestIn, testOf } from "#src/kernel/compare.ts";
 import { lastReports, pairsReported, poolOf, referenceOf } from "#src/kernel/reports.ts";
 import { type Traced, tracesIn } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
-import { effectiveRulings, examinerSessions, practiceRan, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import { heldAtGate, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
 import { CHECK_DEFECT, STARTED as COMPARISON_STARTED, REPORTED } from "#src/campaign/comparison.ts";
@@ -19,11 +19,12 @@ import {
   asStrings,
   isNumber,
   isString,
+  type JsonObject,
+  type JsonValue,
   memoByArray,
   numberOf,
   textOf,
 } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
 import { plural, share } from "#src/meta/text.ts";
 import { callPrograms } from "#src/kernel/call-programs.ts";

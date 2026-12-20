@@ -1,14 +1,23 @@
+import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
+import { conditionsOf, type Limits } from "../kernel/condition.ts";
+import { keepMemory, sessionDirs, type SolveDirs } from "../sandbox/policy.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import { conditionsOf, type Limits } from "../kernel/condition.ts";
+import { ended as endedSolves, solvesIn } from "../kernel/solves.ts";
 import { type Contract, publicContract } from "../kernel/contract.ts";
-import { append, CALL_KINDS, isReferenceChange, read, readCompact, TRACE_KINDS } from "../kernel/log.ts";
-import type { LogEvent } from "../kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  isReferenceChange,
+  type LogEvent,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED, spent } from "../kernel/reports.ts";
-import { ended as endedSolves, solvesIn } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import {
@@ -28,17 +37,7 @@ import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
 import { tavilySearchTools } from "../tools/web-search.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
-import {
-  keepCutNotes,
-  keepMemory,
-  linkInput,
-  MEMORY_FILE,
-  MEMORY_LIMIT,
-  networkReach,
-  sandboxBase,
-  sessionDirs,
-} from "../tools/command.ts";
-import type { CommandSandbox, SolveDirs } from "../tools/command.ts";
+import { type CommandSandbox, linkInput, networkReach, sandboxBase } from "../tools/command.ts";
 import type { PublicResource } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { openHarness } from "../harness/open.ts";
@@ -47,9 +46,8 @@ import { HARNESS_ACCOUNT } from "../harness/starter.ts";
 import { solve, type SolveRequest } from "../solver/run.ts";
 import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
 import { type AgentRun, type AgentSpec, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
-import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
 import { claimRoot, endHolders } from "../sandbox/sandbox-root.ts";
-import { budgetLeft, type Opening, openingOf } from "../campaign/opening.ts";
+import { budgetLeft, COMPACTED_OPENING_CUE, type Opening, openingOf } from "../campaign/opening.ts";
 import { short } from "../campaign/move.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
@@ -69,14 +67,14 @@ import {
   formatComparisonHistory,
   formatPracticeFailures,
   MODE_PROMPTS,
+  type Solver,
   systemPrompt,
+  type Used,
   usedLine,
   workingLine,
 } from "./prompt.ts";
-import type { Solver, Used } from "./prompt.ts";
 import {
   type Bench,
-  COMPACTED_OPENING_CUE,
   endingWith,
   finishTool,
   listedPractice,
@@ -178,8 +176,6 @@ export async function keepPractised(log: string, id: string, states: string): Pr
   if (opened !== null && !kept)
     append(log, "build.checkpoint", { session: id, harness: opened.harness.digest });
 }
-
-export { keepCutNotes, keepMemory, MEMORY_FILE, MEMORY_LIMIT, sessionDirs, spent };
 
 const practiceSlug = (task: PublicTask) => task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
 

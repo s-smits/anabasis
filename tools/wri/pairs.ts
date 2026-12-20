@@ -19,17 +19,27 @@ import {
   unsolved,
   wholePoints,
 } from "#src/kernel/compare.ts";
-import { familiesOf, OPENING, proposalsOf } from "#src/kernel/history.ts";
+import {
+  ended,
+  familiesOf,
+  type Judged,
+  OPENING,
+  passed,
+  proposalsOf,
+  type Ran,
+  ranUnder,
+  solvesIn,
+  verdictsOf,
+} from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import {
+  type ComparisonReport,
   lastReports,
   pairsReported,
   poolOf,
   releasedFamiliesOf,
   startedComparisons,
 } from "#src/kernel/reports.ts";
-import type { ComparisonReport } from "#src/kernel/reports.ts";
-import { ended, type Judged, passed, type Ran, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import {
   asArray,
   asNumber,
@@ -38,10 +48,10 @@ import {
   asString,
   isNumber,
   isString,
+  type JsonObject,
   numberOf,
   textOf,
 } from "#src/meta/json-shape.ts";
-import type { JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { median } from "#src/meta/tally.ts";

@@ -1,9 +1,9 @@
+import { conditionId, settingId } from "../src/kernel/condition.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/holder.ts";
 import { append, read } from "../src/kernel/log.ts";
-import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
+import { DEFAULT_LEVEL, SCREEN_TASKS, sizeLines } from "../src/kernel/compare.ts";
 import { latestBuilt, promoted, publicDraw } from "../src/kernel/reports.ts";
-import { sizeLines } from "../src/kernel/size.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { GUIDE_FILE, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { fixtureDraft, fixtureTasks, layOutDraft, layOutPack } from "./helpers/fixture-pack.ts";
@@ -49,8 +49,7 @@ import {
   runCheckpoint,
   SESSION_OPTIONS,
 } from "../tools/campaign/round.ts";
-import { scoredSet, SCREEN_TASKS } from "../src/campaign/round.ts";
-import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { scoredSet } from "../src/campaign/round.ts";
 import { contractHash, publicContractHash } from "../src/kernel/contract.ts";
 import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { condition as testCondition } from "./helpers/examiner-seat.ts";

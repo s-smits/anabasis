@@ -9,7 +9,7 @@ import {
   openingOf,
   stagedExamOf,
 } from "#src/campaign/opening.ts";
-import { proposalsOf, writtenTasks } from "#src/kernel/history.ts";
+import { proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { requireBetweenDraws } from "#src/kernel/reports.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
@@ -68,8 +68,7 @@ import {
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { basename, dirname, join } from "#src/meta/path.ts";
-import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { basename, dirname, isSafePathSegment, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { hashJsonValue, requireJsonValue } from "#src/meta/stable-json.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";

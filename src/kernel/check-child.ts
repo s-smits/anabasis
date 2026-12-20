@@ -18,8 +18,7 @@ import {
   unitScore,
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { join } from "../meta/path.ts";
-import { isSafePathSegment } from "../meta/path-segment.ts";
+import { isSafePathSegment, join } from "../meta/path.ts";
 import { pooled } from "../meta/pool.ts";
 import { capturedSpawn, runtimeProcess } from "../meta/process.ts";
 import { errorMessage } from "../meta/runtime-values.ts";

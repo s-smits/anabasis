@@ -1,3 +1,5 @@
+import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
+import { solveDirs } from "../src/sandbox/policy.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
@@ -14,12 +16,11 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { CODING_TOOLS, codingTools, selectedCodingTools } from "../src/tools/coding.ts";
-import { type CommandSandbox, makeSolveDirs, solveDirs } from "../src/tools/command.ts";
+import { type CommandSandbox, makeSolveDirs } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { readHarnessFiles } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/open.ts";
 import { EXAMPLE, HARNESS_ACCOUNT, portableGuide, writeBare, writeStarter } from "../src/harness/starter.ts";
-import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 
 const HOST_ONLY = "## Validity and score";

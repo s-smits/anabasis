@@ -54,7 +54,7 @@ export interface AuthorGap {
   readonly withinFloor: boolean;
 }
 
-export interface SideGap {
+interface SideGap {
   readonly scale: "unit" | "ratio" | null;
   readonly value: number | null;
   readonly medianCount: number;

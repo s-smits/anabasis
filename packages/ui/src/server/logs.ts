@@ -108,49 +108,22 @@ export interface Found extends Run {
   readonly label: string;
 }
 
-interface Loaded {
-  readonly log: Log | null;
-  readonly issues: readonly Issue[];
-}
-
 export type Process = "open" | "closed";
-
-interface Listed {
-  readonly runs: readonly Run[];
-  readonly issues: readonly Issue[];
-}
-
-interface Looked {
+type Loaded = { readonly log: Log | null; readonly issues: readonly Issue[] };
+type Listed = { readonly runs: readonly Run[]; readonly issues: readonly Issue[] };
+type Looked = {
   readonly at: number;
   readonly where: string;
   readonly found: readonly Found[];
   readonly issues: readonly Issue[];
-}
-
-interface Scanned {
-  readonly at: number;
-  readonly running: ReturnType<typeof processes> | null;
-}
-
-interface Opened {
-  readonly found: Found;
-  readonly log: Log;
-  readonly issues: readonly Issue[];
-}
-
-interface Kept {
-  readonly size: number;
-  readonly mtimeMs: number;
-  readonly loaded: Loaded;
-}
-
+};
 const LOOK_MS = 2000;
 const NEWLINE = 0x0a;
 const KEEP = 4;
 
-const kept = new Map<string, Kept>();
+const kept = new Map<string, { readonly size: number; readonly mtimeMs: number; readonly loaded: Loaded }>();
 let looked: Looked | null = null;
-let scanned: Scanned | null = null;
+let scanned: { readonly at: number; readonly running: ReturnType<typeof processes> | null } | null = null;
 
 export const sourceOf = ({ label, name }: Pick<Found, "label" | "name">): string =>
   `${label}/${CAMPAIGNS}/${name}/${LOG_FILE}`;
@@ -287,7 +260,7 @@ export function loaded(found: Found, use: "detail" | "list" = "detail"): Loaded 
   return fresh;
 }
 
-export function campaignAt(reading: Reading, key: string): Opened {
+export function campaignAt(reading: Reading, key: string) {
   const found = campaignsFound(reading).found.find((each) => each.key === key);
   if (found === undefined) throw new Unanswerable(404, `no campaign ${key} here`);
   const { log, issues } = loaded(found);

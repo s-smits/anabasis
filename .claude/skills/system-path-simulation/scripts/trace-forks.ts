@@ -376,7 +376,7 @@ export function traceReadingOf(
     });
   slowCalls.sort((a, b) => b.ms - a.ms);
   const endings = stretch.flatMap(({ kind, data }) =>
-    (kind === "draft.finished" || kind === "exam.finished" || kind === "build.finished") &&
+    ["draft.finished", "exam.finished", "build.finished"].includes(kind) &&
     isString(data.session) &&
     isString(data.ended) &&
     matches(data.session)

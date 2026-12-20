@@ -788,7 +788,7 @@ export function answeredBy(
     if (
       parts.length !== 5 ||
       parts.some((field) => !field.trim()) ||
-      (kind !== "equivalent" && kind !== "presentation" && kind !== "unit-only") ||
+      !["equivalent", "presentation", "unit-only"].includes(kind ?? "") ||
       (current !== null && label === "*") ||
       rows.has(key)
     )

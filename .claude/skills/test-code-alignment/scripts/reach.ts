@@ -118,7 +118,7 @@ function walkFiles(root: string, rel: string, match: RegExp): string[] {
   return readdirSync(real, { withFileTypes: true })
     .toSorted((a, b) => compareCodeUnits(a.name, b.name))
     .flatMap((e) => {
-      if (e.name === "node_modules" || e.name === ".git" || e.name === "dist") return [];
+      if (["node_modules", ".git", "dist"].includes(e.name)) return [];
       const child = rel === "" ? e.name : `${rel}/${e.name}`;
       return e.isDirectory() ? walkFiles(root, child, match) : e.isFile() && match.test(child) ? [child] : [];
     });

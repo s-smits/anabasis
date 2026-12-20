@@ -31,6 +31,7 @@ import {
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ended, type Judged, passed, type Ran, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import {
+  asArray,
   asNumber,
   asNumbers,
   asRecord,
@@ -355,10 +356,10 @@ function judgeSummaryOf(
   const done = pairs.filter((d) => isNumber(d.judge) && isNumber(d.holistic));
   const swapped = done.filter((d) => pairSwapStatus(d) !== "skipped");
   const votes = swapped.reduce((s, d) => s + Object.keys(asRecord(d.criteria) ?? {}).length, 0);
-  const disagreed = swapped.reduce((s, d) => s + (Array.isArray(d.disagreed) ? d.disagreed.length : 0), 0);
+  const disagreed = swapped.reduce((s, d) => s + asArray(d.disagreed).length, 0);
   const billed = [...pairs, ...briefs].reduce((s, d) => s + numberOf(d.billed), 0);
   const extracts = pairs.map((d) => asRecord(d.extracts)).filter((e) => e !== null);
-  const extSum = (k: string) => extracts.reduce((s, e) => s + (isNumber(e[k]) ? e[k] : 0), 0);
+  const extSum = (k: string) => extracts.reduce((s, e) => s + numberOf(e[k]), 0);
   const extPart =
     extracts.length === 0
       ? ""

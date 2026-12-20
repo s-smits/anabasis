@@ -2,7 +2,7 @@ import { draftObjectiveOf } from "./opening.ts";
 import { codeObjective, hasJudge } from "../kernel/contract.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
 import { headroomStatus, INTERRUPTED, lastReports, latestBuilt, referenceOf } from "../kernel/reports.ts";
-import { asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
+import { asArray, asString, isString, type JsonObject, numberOf } from "../meta/json-shape.ts";
 import { type CompareRequest, refusals, supplyOf } from "./admission.ts";
 import { starterTarget } from "./climb.ts";
 
@@ -63,7 +63,7 @@ export function referenceRoom(reports: readonly Compared[], reference: string | 
 export const sessionEnded = ({ kind, data }: LogEvent): boolean =>
   kind.endsWith(".finished") && isString(data.session);
 
-export const heldOut = (data: JsonObject): boolean => Array.isArray(data.held) && data.held.length > 0;
+export const heldOut = (data: JsonObject): boolean => asArray(data.held).length > 0;
 
 export const sessionInterrupted = (event: LogEvent): boolean =>
   sessionEnded(event) && INTERRUPTED.has(event.data.ended) && !heldOut(event.data);
@@ -104,7 +104,7 @@ export function crashedRun(events: readonly LogEvent[]) {
   );
   const moved = (data: JsonObject) =>
     heldOut(data) ||
-    (isNumber(data.tries) && data.tries > 0) ||
+    numberOf(data.tries) > 0 ||
     (data.changed === true && (data.ended !== "crashed" || kept.has(data.session)));
   const whole = sessions.findIndex(({ data }) => data.ended !== "crashed" || moved(data));
   const [last] = sessions;

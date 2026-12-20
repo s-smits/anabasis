@@ -20,6 +20,7 @@ import { CALL_KINDS, type LogEvent, readCompact } from "#src/kernel/log.ts";
 import { headroomStatus, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
 import {
+  asArray,
   asNumber,
   asRecord,
   asString,
@@ -49,7 +50,7 @@ type Start = { readonly data: JsonObject; readonly rate: number | null };
 type Row = ReturnType<typeof rowsOf>[number];
 
 const numbers = (v: JsonValue | undefined) => (Array.isArray(v) && v.every(isNumber) ? v : null);
-const count = (v: JsonValue | undefined) => (Array.isArray(v) ? v.length : 0);
+const count = (v: JsonValue | undefined) => asArray(v).length;
 const pOf = (p: number) => (p < 0.0001 ? p.toExponential(1) : p.toFixed(4));
 const dollars = (v: number | null) => (v === null ? NOT_RECORDED : `$${v.toFixed(2)}`);
 const share = (part: number, whole: number) => (whole === 0 ? "" : (part / whole).toFixed(2));
@@ -216,7 +217,7 @@ function rowLines(row: Row, called: Called): string[] {
           ? "no step with every loss turned to a win"
           : `${String(margin.short)} of its largest losses turned to wins read a step`;
   const most =
-    need?.most === null || need === null
+    need?.most == null
       ? `${String(need?.untied)} untied tasks read no step even all won`
       : `${String(need.untied)} untied tasks read a step at most at ${String(need.most.wins)}-${String(need.most.losses)}`;
   const rereadLine =

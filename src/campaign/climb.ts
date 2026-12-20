@@ -17,7 +17,7 @@ import { type EventKind, eventsOf, isReferenceChange, type LogEvent } from "../k
 import { type ComparisonReport, freshIncumbent, lastReports, pairsReported } from "../kernel/reports.ts";
 import { heldAtGate } from "../kernel/task.ts";
 import { poweredFloor } from "../kernel/size.ts";
-import { asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
+import { asArray, asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
 import { keysIf } from "../meta/optional-key.ts";
 
@@ -275,7 +275,9 @@ function againstStarter(
 function measureSliceOf(data: JsonObject, aaControl?: JsonObject): "validity" | "objective" {
   if (isNumber(aaControl?.flips)) return aaControl.flips > 0 ? "validity" : "objective";
   const counts = asRecord(data.valid)?.old;
-  return Array.isArray(counts) && counts.slice(1, -1).some((count) => isNumber(count) && count > 0)
+  return asArray(counts)
+    .slice(1, -1)
+    .some((count) => numberOf(count) > 0)
     ? "validity"
     : "objective";
 }

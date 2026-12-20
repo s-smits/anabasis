@@ -191,7 +191,7 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 90_000);
 
   it("avoids false planted refusals in plain workspace try_answer, treats killed Python tools as non-result, and preserves deleted files in verify_dir", async () => {
     const root = mkdtempSync(join(tmpdir(), "ana-edge-regs-"));

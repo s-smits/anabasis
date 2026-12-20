@@ -342,10 +342,7 @@ describe("submit", () => {
   it("captures new and modified plain workspace files when deliverables/ is absent, skipping unchanged inputs and host metadata", async () => {
     const unchangedBytes = Buffer.from("a,b\n1,2\n");
     const editedBytes = Buffer.from("x,y\n3,4\n");
-    const seeded = {
-      "data/in.csv": sha256(unchangedBytes),
-      "data/edit.csv": sha256(editedBytes),
-    };
+    const seeded = { "data/in.csv": sha256(unchangedBytes), "data/edit.csv": sha256(editedBytes) };
     const s = solving(openDesk(), seeded);
     mkdirSync(join(s.home, "data"), { recursive: true });
     mkdirSync(join(s.home, "public"), { recursive: true });

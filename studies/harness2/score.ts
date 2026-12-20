@@ -105,10 +105,7 @@ const PI_RESULT = new Map(
   Object.entries({ submitted: "success", budget: "error_max_budget_usd", crash: REFUSED, provider: REFUSED }),
 );
 
-type Build = {
-  readonly of: string;
-  readonly usd: number;
-};
+type Build = { readonly of: string; readonly usd: number };
 
 interface Arm {
   readonly name: string;

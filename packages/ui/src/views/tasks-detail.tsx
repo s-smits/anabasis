@@ -9,12 +9,7 @@ import { time } from "./format.ts";
 import { SolveTable } from "./solve-rows.tsx";
 import { countsOf, drawWords, leftOutWords, outcomeOf, STATE_WORDS } from "./tasks-grid.tsx";
 
-const STATE_TONES = {
-  held: "info",
-  released: "neutral",
-  refused: "bad",
-  disputed: "warn",
-} as const;
+const STATE_TONES = { held: "info", released: "neutral", refused: "bad", disputed: "warn" } as const;
 
 export function TaskDetailView({
   detail,

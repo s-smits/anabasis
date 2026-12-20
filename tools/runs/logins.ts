@@ -229,10 +229,7 @@ export async function roomToStart(
 
 const windowOf = (value: JsonValue | undefined): Window => {
   const w = asRecord(value);
-  return {
-    pct: asNumber(w?.utilization),
-    resetsAt: asString(w?.resets_at),
-  };
+  return { pct: asNumber(w?.utilization), resetsAt: asString(w?.resets_at) };
 };
 
 function oauthNotes(body: JsonObject): string[] {
@@ -320,12 +317,7 @@ async function viaRateLimitHeaders(token: string, agent: string): Promise<Read |
     };
     return status === null ? w : { ...w, status };
   };
-  return {
-    via: "ratelimit-headers",
-    fiveHour: win("5h"),
-    sevenDay: win("7d"),
-    notes: [],
-  };
+  return { via: "ratelimit-headers", fiveHour: win("5h"), sevenDay: win("7d"), notes: [] };
 }
 
 function planned(reading: Reading, env: Env): Reading {

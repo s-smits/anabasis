@@ -156,11 +156,7 @@ describe.concurrent("fleet workflows", () => {
     const packs = ["esp32", "jobstat"];
     const options = ["--ablation", "--external-web-search"];
     const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(${JSON.stringify([...packs, ...options, "--logins", LOGINS.join(","), "--yes"])}, ${READ});`;
-    const env = {
-      ANA_LOGINS: LOGINS.join(","),
-      ANA_LOGIN_RUNS: "1",
-      ANA_RUN_HOSTS: made.host.name,
-    };
+    const env = { ANA_LOGINS: LOGINS.join(","), ANA_LOGIN_RUNS: "1", ANA_RUN_HOSTS: made.host.name };
     const result = await made.runAsync(command, env);
     expect(result.code).toBe(0);
     expect(result.out.indexOf("fresh batch plan")).toBeLessThan(
@@ -204,10 +200,7 @@ describe.concurrent("fleet workflows", () => {
 
   it("a missing login anywhere in a batch prevents every launch after printing the whole plan", async () => {
     const made = fixture();
-    const fleet = {
-      [made.host.ssh]: { loginPresent: "true" },
-      [made.other.ssh]: { loginPresent: "false" },
-    };
+    const fleet = { [made.host.ssh]: { loginPresent: "true" }, [made.other.ssh]: { loginPresent: "false" } };
     const command = `import { fresh } from "REPOSITORY/tools/runs/fresh.ts"; await fresh(["esp32", "truss", "--yes"], ${READ});`;
     const result = await made.runAsync(command, {
       ANA_HOSTS: JSON.stringify([

@@ -63,10 +63,7 @@ describe("the process table", () => {
         for (const until = performance.now() + 5000; performance.now() < until; await Bun.sleep(20)) {
           if (row()?.program === "/usr/bin/top") break;
         }
-        expect(row()).toMatchObject({
-          ppid: runtimeProcess.pid,
-          program: "/usr/bin/top",
-        });
+        expect(row()).toMatchObject({ ppid: runtimeProcess.pid, program: "/usr/bin/top" });
       } finally {
         child.kill("SIGKILL");
         await child.exited;

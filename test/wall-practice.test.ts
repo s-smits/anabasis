@@ -752,24 +752,13 @@ describe("what practice tells the Builder", () => {
         event("campaign.opened", { starter: REFERENCE }),
         ...tasks.flatMap(heldOut),
         ...tasks.slice(0, 5).map((version) => event("task.feasible", { version })),
-        event("comparison.started", {
-          session: "g-1",
-          ...spec,
-        }),
+        event("comparison.started", { session: "g-1", ...spec }),
         ...tasks.flatMap((task, index) => [
           ...solved("g-1", task, REFERENCE, index >= 6 ? "PP" : "FF", []),
           ...solved("g-1", task, OTHER, index >= 6 || index === candidateWonIndex ? "PP" : "FF", []),
         ]),
       ];
-      return compared(
-        events,
-        {
-          id: "g-1",
-          ...spec,
-          objective: undefined,
-        },
-        NO_LABELS,
-      );
+      return compared(events, { id: "g-1", ...spec, objective: undefined }, NO_LABELS);
     };
     const wonKnownFeasible = build(0);
     const wonUnknownFeasible = build(5);
@@ -789,10 +778,7 @@ describe("what practice tells the Builder", () => {
         event("campaign.opened", { starter: REFERENCE }),
         ...tasks.flatMap(heldOut),
         ...tasks.slice(0, 6).map((version) => event("task.feasible", { version })),
-        event("comparison.started", {
-          session: "g-aside",
-          ...spec,
-        }),
+        event("comparison.started", { session: "g-aside", ...spec }),
         ...tasks.flatMap((task, index) => {
           const ref = solved("g-aside", task, REFERENCE, index >= 7 ? "PP" : "FF", []);
           if (index !== asideIndex) {
@@ -816,15 +802,7 @@ describe("what practice tells the Builder", () => {
           ];
         }),
       ];
-      return compared(
-        events,
-        {
-          id: "g-aside",
-          ...spec,
-          objective: undefined,
-        },
-        NO_LABELS,
-      );
+      return compared(events, { id: "g-aside", ...spec, objective: undefined }, NO_LABELS);
     };
     const asideOnFeasible = buildAside(0);
     const asideOnUnfeasible = buildAside(6);
@@ -840,10 +818,7 @@ describe("what practice tells the Builder", () => {
         event("campaign.opened", { starter: REFERENCE }),
         ...tasks.flatMap(heldOut),
         ...tasks.slice(0, 6).map((version) => event("task.feasible", { version })),
-        event("comparison.started", {
-          session: "g-settle",
-          ...spec,
-        }),
+        event("comparison.started", { session: "g-settle", ...spec }),
         ...tasks.flatMap((task, index) => [
           ...solved("g-settle", task, REFERENCE, index >= 7 ? "PP" : "FF", []),
           ...solved("g-settle", task, OTHER, index >= 7 ? "PP" : "FF", []),
@@ -862,15 +837,7 @@ describe("what practice tells the Builder", () => {
         }),
         ...(disputeAfterReport ? [event("task.state", { version: tasks[0] ?? "", state: "disputed" })] : []),
       ];
-      return compared(
-        events,
-        {
-          id: "g-settle",
-          ...spec,
-          objective: undefined,
-        },
-        NO_LABELS,
-      );
+      return compared(events, { id: "g-settle", ...spec, objective: undefined }, NO_LABELS);
     };
     const beforeDispute = buildSettledDispute(false);
     const afterDispute = buildSettledDispute(true);
@@ -893,13 +860,7 @@ describe("what practice tells the Builder", () => {
         const fresh = solved("g-tie", task, OTHER, "P", [idx === win ? 1 : 0.5]);
         const solve = `s-${String(solves)}`;
         const vote = (idx % 3) - 1;
-        const pair = event("referee.pair", {
-          comparison: "g-tie",
-          solve,
-          old,
-          judge: vote,
-          holistic: vote,
-        });
+        const pair = event("referee.pair", { comparison: "g-tie", solve, old, judge: vote, holistic: vote });
         return votes ? [...ref, ...fresh, pair] : [...ref, ...fresh];
       });
     for (const [rule, judge, votes, win, oldRoom, freshRoom] of [

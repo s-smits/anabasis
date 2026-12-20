@@ -232,12 +232,7 @@ const isPrivateName = (name: string): boolean =>
 type HomeEntry =
   | { readonly path: string; readonly kind: "dir" }
   | { readonly path: string; readonly kind: "symlink"; readonly target: string }
-  | {
-      readonly path: string;
-      readonly kind: "file";
-      readonly sha256: string;
-      readonly mode: number;
-    };
+  | { readonly path: string; readonly kind: "file"; readonly sha256: string; readonly mode: number };
 
 function writeAtomic(path: string, write: (temp: string) => void): void {
   const temp = `${path}.${String(runtimeProcess.pid)}.tmp`;

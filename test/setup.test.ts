@@ -120,10 +120,7 @@ describe("assessSetup over the bounded prerequisite state space", () => {
     expect(rendered).toContain("bun run setup --apply");
     expect(rendered).toContain("bun run setup --token");
 
-    const apparmorBlocked = assessSetup({
-      ...BASE_PROBE,
-      wall: "apparmor-restricted",
-    });
+    const apparmorBlocked = assessSetup({ ...BASE_PROBE, wall: "apparmor-restricted" });
     expect(apparmorBlocked.ready).toBe(false);
     expect(formatReport(apparmorBlocked)).toContain(
       "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
@@ -131,11 +128,7 @@ describe("assessSetup over the bounded prerequisite state space", () => {
   });
 
   it("keeps ready true when Codex is configured without a Claude token, without emitting a token blocker", () => {
-    const report = assessSetup({
-      ...BASE_PROBE,
-      claudeOAuth: [],
-      codexAuth: "ready",
-    });
+    const report = assessSetup({ ...BASE_PROBE, claudeOAuth: [], codexAuth: "ready" });
     expect(report.ready).toBe(true);
     expect(report.actions).toEqual([]);
     expect(formatReport(report)).toContain("Ready.");

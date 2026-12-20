@@ -411,10 +411,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     expect(of(name, "contract.frozen")).toEqual([]);
     const awaitsFreeze = await harnessBuilder([...attended, "--admit", "check-product"], { ...seats, host });
     expect(awaitsFreeze).toMatchObject({ move: "end", ending: "exam" });
-    expect(of(name, "checker.read").at(-1)).toMatchObject({
-      admitted: ["check-product"],
-      faults: [],
-    });
+    expect(of(name, "checker.read").at(-1)).toMatchObject({ admitted: ["check-product"], faults: [] });
     expect(of(name, "contract.frozen")).toEqual([]);
     expect(
       await runAccept(await openCampaign(packNamed({ name })), { admit: ["check-product"], freeze: true }),
@@ -718,10 +715,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       const makeSeats = (...drafts: JsonObject[]): Seats => ({
         seated: scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, examples, []),
         draft: (request) =>
-          examine({
-            ...request,
-            ...scripted(drafts.map((draft) => ["draft_exam", draft] as const)),
-          }),
+          examine({ ...request, ...scripted(drafts.map((draft) => ["draft_exam", draft] as const)) }),
       });
 
       const unknownMendName = `${STEM}-unknown-reviewer-mend`;
@@ -1020,10 +1014,7 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
           "--moves",
           "2",
         ],
-        {
-          seated,
-          prepare: async () => 0,
-        },
+        { seated, prepare: async () => 0 },
       ),
     ).rejects.toThrow("the move changed nothing");
     expect(of(`${STEM}-hb-noop`, "campaign.ended")).toMatchObject([

@@ -25,7 +25,9 @@ function isPureRead(node: ESTree.Expression): boolean {
   return false;
 }
 
-function predicateCall(node: ESTree.Expression): {
+function predicateCall(
+  node: ESTree.Expression,
+): {
   readonly callee: ESTree.IdentifierReference;
   readonly helper: string;
   readonly argument: ESTree.Expression;

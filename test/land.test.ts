@@ -497,10 +497,7 @@ describe.concurrent("bun run land", () => {
     const scope = code === "255" ? ["12", "--sanitize"] : ["12", "--sanitize", "--from", "12"];
     it(`runs a step again where its runner exited ${code}, and passes on the second run`, async () => {
       const { runLand, gateLog, statuses } = sandbox();
-      const result = await runLand(scope, {
-        ANA_FAKE_DROP: `${upper} test`,
-        ANA_FAKE_DROP_CODE: code,
-      });
+      const result = await runLand(scope, { ANA_FAKE_DROP: `${upper} test`, ANA_FAKE_DROP_CODE: code });
       expect(result.status).toBe(0);
       expect(logLines(gateLog).filter((line) => line === `${upper}\trun test`)).toHaveLength(2);
       expect(statuses(COMMIT)).toContain(`success ${upper}`);

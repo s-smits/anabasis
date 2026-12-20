@@ -101,9 +101,7 @@ describe("the log", () => {
     );
     const limited = Bun.spawnSync(
       ["/bin/sh", "-c", `trap '' XFSZ; ulimit -f 2; exec "$0" "$@"`, process.execPath, script, path],
-      {
-        stderr: "pipe",
-      },
+      { stderr: "pipe" },
     );
     expect(limited.stderr.toString()).toContain("the log line was not written whole");
     expect(read(path).map(({ data }) => data.pass)).toEqual([true]);

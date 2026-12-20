@@ -66,11 +66,7 @@ const REACH_CONFIG = Type.Object(
   { additionalProperties: false },
 );
 type ReachConfig = Required<Static<typeof REACH_CONFIG>>;
-const FALLBACK_CONFIG: ReachConfig = {
-  roots: ["src"],
-  exclude: [],
-  suites: ["test"],
-};
+const FALLBACK_CONFIG: ReachConfig = { roots: ["src"], exclude: [], suites: ["test"] };
 
 const fnKey = (path: string, name: string) => `${path}\0${name}`;
 const compartmentOf = (file: string) =>
@@ -607,11 +603,7 @@ async function runReach(args: CommandArgs): Promise<number> {
       plan.files,
       plan.suiteMap,
       { stale, redundant },
-      {
-        unenteredOnly: args.flag("unentered"),
-        suitesMap: args.flag("suites-map"),
-        json: args.flag("json"),
-      },
+      { unenteredOnly: args.flag("unentered"), suitesMap: args.flag("suites-map"), json: args.flag("json") },
     );
   } catch (error) {
     return args.die(errorMessage(error));

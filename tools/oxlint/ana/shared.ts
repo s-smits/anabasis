@@ -177,10 +177,9 @@ export const isOneArgumentCall = (
 ): node is ESTree.CallExpression & { arguments: [ESTree.Argument] } =>
   node.type === "CallExpression" && node.arguments.length === 1;
 
-export function inlineFunctionArgument(node: ESTree.CallExpression | ESTree.NewExpression): {
-  params: readonly ESTree.ParamPattern[];
-  body: ESTree.FunctionBody | ESTree.Expression;
-} | null {
+export function inlineFunctionArgument(
+  node: ESTree.CallExpression | ESTree.NewExpression,
+): { params: readonly ESTree.ParamPattern[]; body: ESTree.FunctionBody | ESTree.Expression } | null {
   const [callback] = node.arguments;
   if (
     callback === undefined ||

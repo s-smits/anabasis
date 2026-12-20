@@ -137,6 +137,8 @@ Follow `stack-pr`: one worktree/PR, no `git stash`, every commit passes checks, 
 
 ## 12. Code that passes the first time
 
+Run `bun fmt <paths>` on edited TypeScript and TSX files before staging. Let the repository’s pinned Biome and `biome.json` decide line breaks.
+
 Read `tools/oxlint/HABITS.md` before editing—it owns the lint checklist, `src/meta/` catalogue, and test rules. Hold three architectural invariants:
 - **Zero debt & leaf primitives:** Keep `bun run lint -- --strict`, `bun run simplify -- --gate`, and `ana/no-comments` at zero (never disable plugin rules; `bun run not-slop` for report-only sites; decisions live in `docs/adr/`). `src/meta/` is leaf-only for `node:` and captured JSON; reuse upstream primitives and rewrite brittle owners from scratch.
 - **Layer & helper walls (`tools/loc/source-policy.ts`, `tools/secrets`):** `≤ 800` nonblank lines/file, `≤ 115` lines/fn, `AGENTS.md ≤ 24,000` B; one-way production (`src/`, `vendor/`, `packages/`, `tools/` outside `tools/wri/`) `←` helpers (`tools/wri/`, `.claude/skills/main/` isolated from other helpers, skill `scripts/`, `studies/`, `test/`, `packages/*/test/`); `check-child.ts` uses runtime `src/meta/*` only; lower/build layers stay isolated from upper/exam layers.

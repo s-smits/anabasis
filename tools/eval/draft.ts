@@ -228,10 +228,7 @@ function finishDraft(log: string, id: string, last: DraftSeen | undefined, requi
 }
 
 async function recoverStandingDraft(
-  given: DraftReview & {
-    readonly events: ReturnType<typeof read>;
-    readonly jobs: number;
-  },
+  given: DraftReview & { readonly events: ReturnType<typeof read>; readonly jobs: number },
 ): Promise<Examined | null> {
   const { log, events, jobs, auditor, reader } = given;
   const standing = draftOf(events);
@@ -291,10 +288,7 @@ function buildDraftEvaluator(given: {
       return { faults: ["draft session was aborted"], notes: seen.reading.notes };
     }
     const audited = await auditClean(seen, signal);
-    return {
-      faults: audited.faults,
-      notes: [...seen.reading.notes, ...audited.notes],
-    };
+    return { faults: audited.faults, notes: [...seen.reading.notes, ...audited.notes] };
   };
 }
 

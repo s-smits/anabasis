@@ -286,10 +286,7 @@ describe("the machines a kept harness's programs run on", () => {
         claude3: { sub: "ultra", account: "c@example.com" },
         claude4: { account: "d@example.com" },
       },
-      active: {
-        claude2: { sub: "ultra", runs: 2, account: "b@example.com" },
-        codex: { runs: 1 },
-      },
+      active: { claude2: { sub: "ultra", runs: 2, account: "b@example.com" }, codex: { runs: 1 } },
     });
     const env = { ANA_LOGINS: structured, CLAUDE_CODE_OAUTH_TOKEN1: "t1", CLAUDE_CODE_OAUTH_TOKEN2: "t2" };
     expect(allowedLogins(env)).toEqual(["2"]);
@@ -403,11 +400,7 @@ describe("firstComparisonDelay", () => {
     const at = (minutes: number) =>
       new Date(Date.parse("2026-12-10T00:00:00.000Z") + minutes * 60_000).toISOString();
     const build = (target: number | undefined, gatesAt: readonly number[], comparedAt: number) => [
-      {
-        at: at(0),
-        kind: "campaign.opened" as const,
-        data: { terms: { level: "0.02" } },
-      },
+      { at: at(0), kind: "campaign.opened" as const, data: { terms: { level: "0.02" } } },
       ...(target === undefined ? [] : [{ at: at(0), kind: "campaign.setting" as const, data: { target } }]),
       { at: at(1), kind: "checker.read" as const, data: { faults: [] } },
       { at: at(2), kind: "contract.frozen" as const, data: { contract: "c", checks: "k" } },

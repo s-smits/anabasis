@@ -30,10 +30,7 @@ import {
 import { openCampaign, PACK_OPTIONS, packNamed } from "./campaign.ts";
 import { type Campaign, reportLines } from "./round.ts";
 
-const OPTIONS = {
-  ...PACK_OPTIONS,
-  session: { type: "string" },
-} as const;
+const OPTIONS = { ...PACK_OPTIONS, session: { type: "string" } } as const;
 const SAMPLED = 3;
 
 export function packetOf(

@@ -737,11 +737,7 @@ describe("a task the reference passed every attempt on", () => {
     const [first, second] = told.metrics.tasks;
     expect([first?.referenceTrace, second?.referenceTrace]).toEqual([
       { valid: true, turns: 3, tools: { bash: 1 } },
-      {
-        valid: false,
-        turns: 6,
-        tools: { bash: 6 },
-      },
+      { valid: false, turns: 6, tools: { bash: 6 } },
     ]);
     expect([told.metrics.turnBudget, second]).toStrictEqual([
       null,
@@ -786,10 +782,7 @@ describe("a task the reference passed every attempt on", () => {
       emptyDeliverables: 1,
     });
     expect(JSON.stringify(withFiles.metrics.tasks)).not.toContain("secret-tool-output.csv");
-    log.add("verdict", {
-      solve: "t-3",
-      files: [{ path: "one.csv", bytes: 10, sha256: "a".repeat(64) }],
-    });
+    log.add("verdict", { solve: "t-3", files: [{ path: "one.csv", bytes: 10, sha256: "a".repeat(64) }] });
     expect(taskHistory(log.events, [fixture("t1")]).metrics.tasks[0]?.referenceTrace).toMatchObject({
       deliveredFiles: 1,
     });
@@ -817,26 +810,14 @@ describe("a task the reference passed every attempt on", () => {
   it("shows the reference and author measurements without drawing up a retirement list", () => {
     const log = logged();
     log.hold(["t-sat", "t-open", "t-beaten-author", "t-quiet", "t-split"]);
-    log.add("task.feasible", {
-      version: "v-t-sat",
-      objective: { measure: 1, direction: "higher" },
-    });
-    log.add("task.feasible", {
-      version: "v-t-open",
-      objective: { measure: 1, direction: "higher" },
-    });
+    log.add("task.feasible", { version: "v-t-sat", objective: { measure: 1, direction: "higher" } });
+    log.add("task.feasible", { version: "v-t-open", objective: { measure: 1, direction: "higher" } });
     log.add("task.feasible", {
       version: "v-t-beaten-author",
       objective: { measure: 0.7, direction: "higher" },
     });
-    log.add("task.feasible", {
-      version: "v-t-quiet",
-      objective: { measure: 1, direction: "higher" },
-    });
-    log.add("task.feasible", {
-      version: "v-t-split",
-      objective: { measure: 0.8, direction: "higher" },
-    });
+    log.add("task.feasible", { version: "v-t-quiet", objective: { measure: 1, direction: "higher" } });
+    log.add("task.feasible", { version: "v-t-split", objective: { measure: 0.8, direction: "higher" } });
     log.solved("g-1", "t-sat", "h1", [1, 1], [4, 4]);
     log.solved("g-1", "t-sat", "h2", [1, 1], [5, 5]);
     log.solved("g-1", "t-open", "h1", [0.5, 0.5], [6, 6]);

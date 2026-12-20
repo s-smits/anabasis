@@ -28,11 +28,7 @@ interface SessionBase {
   readonly id: string;
   readonly model: Model<Api>;
   readonly effort: ThinkingLevel;
-  readonly limits: {
-    readonly wallSeconds: number;
-    readonly turns: number;
-    readonly puts: number;
-  };
+  readonly limits: { readonly wallSeconds: number; readonly turns: number; readonly puts: number };
   readonly models: (home: string, shutdown: AbortSignal, cwd?: string, seat?: string) => Models;
   readonly log: string;
   readonly externalWebSearch?: boolean | undefined;
@@ -119,10 +115,7 @@ function finishTool(
   return tool({
     name: "finish",
     description: mode.finish,
-    parameters: Type.Object({
-      note: Type.String({ minLength: 1 }),
-      environment_notes: ENVIRONMENT_NOTES,
-    }),
+    parameters: Type.Object({ note: Type.String({ minLength: 1 }), environment_notes: ENVIRONMENT_NOTES }),
     execute: async (args) => {
       finish.note = boundText(args.note, 700).shown;
       const notes = environmentNotesOf(args.environment_notes);
@@ -386,10 +379,7 @@ export function conversing(start: Session<"write">): {
   close: () => Promise<void>;
 } {
   let live: {
-    readonly slot: {
-      settle: (examined: Examined) => void;
-      wake: ((ask: Ask | null) => void) | null;
-    };
+    readonly slot: { settle: (examined: Examined) => void; wake: ((ask: Ask | null) => void) | null };
     readonly conversed: Promise<Examined>;
   } | null = null;
   const session: Session<"write"> = async (request, sandbox) => {
@@ -400,10 +390,10 @@ export function conversing(start: Session<"write">): {
       wake(request);
       return await Promise.race([answered.promise, live.conversed]);
     }
-    const slot: {
-      settle: (examined: Examined) => void;
-      wake: ((ask: Ask | null) => void) | null;
-    } = { settle: answered.resolve, wake: null };
+    const slot: { settle: (examined: Examined) => void; wake: ((ask: Ask | null) => void) | null } = {
+      settle: answered.resolve,
+      wake: null,
+    };
     const rest = async (examined: Examined) => {
       slot.settle(examined);
       return await new Promise<Ask | null>((resolve) => {

@@ -138,10 +138,7 @@ function walk({ root, states }: Kept, issues: Issue[]): HarnessPart[] {
 function fileAt({ root, states }: Kept, path: string): Resolved {
   const segments = path.split("/");
   if (segments.some((each) => each === "." || each === ".." || !SEGMENT.test(each))) {
-    return {
-      at: null,
-      why: "a path is segments of letters, digits, dots, dashes and underscores",
-    };
+    return { at: null, why: "a path is segments of letters, digits, dots, dashes and underscores" };
   }
   const at = resolved(join(root, ...segments));
   if (at === null) return { at: null, why: "no such file in this harness" };

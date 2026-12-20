@@ -110,10 +110,7 @@ export const draftArgs = (draft: Draft): JsonObject => ({
     draft.baseline?.map((control) => ({ ...control })),
   ),
   reject_controls: draft.reject.map((control) => ({ ...control })),
-  objective: {
-    ...draft.objective,
-    ...keyIfDefined("tools", draft.objectiveTools),
-  },
+  objective: { ...draft.objective, ...keyIfDefined("tools", draft.objectiveTools) },
 });
 export const drafted = (draft: Draft) => call("draft_exam", draftArgs(draft));
 export const PUT = { draft: drafted(SOUND), write: propose(7) } as const;
@@ -129,13 +126,7 @@ export const condition = (task: string, harness: string): Condition => ({
   solverTools: harness,
   verifierTools: "t1",
   sandbox: "p1",
-  limits: {
-    wallSeconds: 600,
-    turns: 12,
-    shellDefaultSeconds: 30,
-    shellMaxSeconds: 60,
-    concurrency: 1,
-  },
+  limits: { wallSeconds: 600, turns: 12, shellDefaultSeconds: 30, shellMaxSeconds: 60, concurrency: 1 },
   host: "h",
   side: "test",
 });

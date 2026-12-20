@@ -626,11 +626,7 @@ export function aimRows(events: readonly LogEvent[]): string[] {
 }
 
 function duplicateRows(
-  tasks: readonly {
-    id: string;
-    brief: string;
-    draws: readonly { session: string }[];
-  }[],
+  tasks: readonly { id: string; brief: string; draws: readonly { session: string }[] }[],
 ): string[] {
   const floor = 0.55;
   const groups = Map.groupBy(tasks, ({ brief }) => brief);

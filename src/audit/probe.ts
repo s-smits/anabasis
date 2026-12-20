@@ -55,10 +55,7 @@ export type ProbeRow = {
   readonly moved: readonly string[];
 };
 
-export type DraftProbeRow = ProbeRow & {
-  readonly task: string;
-  readonly taskDigest?: string;
-};
+export type DraftProbeRow = ProbeRow & { readonly task: string; readonly taskDigest?: string };
 
 interface SlotContent {
   readonly answer: JsonValue;

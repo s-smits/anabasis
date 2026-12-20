@@ -239,14 +239,7 @@ export function matchedActiveComparison(targetPath: string, baselinePath: string
     comparable && tSat.total > 0 && bSat.total > 0
       ? (100 * tSat.saturated) / tSat.total - (100 * bSat.saturated) / bSat.total
       : null;
-  return {
-    horizonHours,
-    target,
-    baseline,
-    comparable,
-    ineligibleReasons,
-    saturationDeltaPp,
-  };
+  return { horizonHours, target, baseline, comparable, ineligibleReasons, saturationDeltaPp };
 }
 
 export function recentSyntheses(wriRoot: string, heldRuns: readonly Found[], limit = 5, offline = false) {
@@ -453,10 +446,7 @@ function validateBufferCanary(name: string, path: string, headSha: string) {
   }
   const { events, opening, family, reports, controls, reads } = checked;
   if (opening.project === null || domainOf(opening.project) !== "buffer") {
-    return {
-      ok: false as const,
-      reason: `opening project "${opening.project ?? "none"}" is not buffer`,
-    };
+    return { ok: false as const, reason: `opening project "${opening.project ?? "none"}" is not buffer` };
   }
   const settled = endingOf(events) !== null || isAblationPaused(events);
   if (!settled) return { ok: false as const, reason: "unsettled (no campaign.ended or ablation pause)" };

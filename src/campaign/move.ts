@@ -29,9 +29,7 @@ export type ScheduledAction = (
       readonly ending: Ending;
       readonly answers?: readonly number[];
     }
-) & {
-  readonly code: string;
-};
+) & { readonly code: string };
 
 export const short = (digest: string): string => digest.slice(0, 8);
 

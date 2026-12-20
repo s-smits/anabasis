@@ -18,13 +18,7 @@ const condition: Condition = {
   solverTools: "s1",
   verifierTools: "v1",
   sandbox: "p1",
-  limits: {
-    wallSeconds: 7200,
-    turns: 24,
-    shellDefaultSeconds: 300,
-    shellMaxSeconds: 900,
-    concurrency: 3,
-  },
+  limits: { wallSeconds: 7200, turns: 24, shellDefaultSeconds: 300, shellMaxSeconds: 900, concurrency: 3 },
   host: "0.1.0",
   side: "test",
 };

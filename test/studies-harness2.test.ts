@@ -35,10 +35,7 @@ import { writeHarness } from "./helpers/write-harness.ts";
 
 const HOST_ONLY = "## Validity and score";
 
-const MARKED = {
-  spec: { presets: ["bash"], tools: [] },
-  programs: { mark: "#!/bin/sh\necho marked\n" },
-};
+const MARKED = { spec: { presets: ["bash"], tools: [] }, programs: { mark: "#!/bin/sh\necho marked\n" } };
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-study-harness2-test-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -1033,10 +1030,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       parseJsonAs<{ harness: string; stripped?: string[] }>(
         readFileSync(join(legacyTree, "export.json"), "utf8"),
       ),
-    ).toMatchObject({
-      harness: legacy.child,
-      stripped: ["bin/check-answer", "bin/check-deliverables"],
-    });
+    ).toMatchObject({ harness: legacy.child, stripped: ["bin/check-answer", "bin/check-deliverables"] });
     expect(existsSync(join(legacyTree, "harness", TOOL_TREE_DIR, "bin", "check-deliverables"))).toBe(false);
     expect(existsSync(join(legacyTree, "harness", TOOL_TREE_DIR, "bin", "check-answer"))).toBe(false);
     expect(existsSync(join(legacyTree, "harness", TOOL_TREE_DIR, "bin", "ws-scan"))).toBe(true);

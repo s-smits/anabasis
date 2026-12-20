@@ -168,9 +168,7 @@ describe("the seal", () => {
     writeFileSync(
       join(store, "trees", "pi-built", "harness", ".toolchain", "bin", "estimate"),
       "#!/bin/sh\n",
-      {
-        mode: 0o755,
-      },
+      { mode: 0o755 },
     );
     grade("pi-built", "g/task1", [[10, 10, 4, 4]]);
     const folder = join(root, "g", "task1", "model_traj", "pi-built__g__task1");
@@ -199,12 +197,7 @@ describe("the seal", () => {
         .join("\n"),
     );
     const piArm = armOf(root, "pi-built");
-    expect(piArm.get("g/task1")?.shell).toStrictEqual({
-      commands: 3,
-      named: 2,
-      looks: 1,
-      listed: true,
-    });
+    expect(piArm.get("g/task1")?.shell).toStrictEqual({ commands: 3, named: 2, looks: 1, listed: true });
     const stubTask = "g/task2";
     mkdirSync(join(store, "trees", "empty-stub"), { recursive: true });
     grade("empty-stub", stubTask, [[10, 10, 4, 4]]);

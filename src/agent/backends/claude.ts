@@ -409,10 +409,7 @@ function open(
     ),
   };
   sessions.set(key, session);
-  claude.shutdown?.addEventListener("abort", () => close(key, session), {
-    once: true,
-    signal: abort.signal,
-  });
+  claude.shutdown?.addEventListener("abort", () => close(key, session), { once: true, signal: abort.signal });
   return session;
 }
 

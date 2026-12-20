@@ -900,11 +900,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       { at: AT, kind: "exam.started", data: { session: "x-2", conversation: "x-1" } },
       { at: AT, kind: "exam.finished", data: { session: "x-2", ended: "finished", held: [], billed: 4 } },
       ...Array.from({ length: 4 }, (_, nth): LogEvent[] => [
-        {
-          at: AT,
-          kind: CONDITION_RECORDED,
-          data: { id: deadCondId, condition: requireJsonValue(deadCond) },
-        },
+        { at: AT, kind: CONDITION_RECORDED, data: { id: deadCondId, condition: requireJsonValue(deadCond) } },
         {
           at: AT,
           kind: "solve.started",
@@ -1088,11 +1084,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       },
       { at: AT, kind: EXAM_DRAFTED, data: { session: "d-1", draft: draftHash } },
       { at: AT, kind: "draft.finished", data: { session: "d-1", ended: "finished", billed: 5 } },
-      {
-        at: AT,
-        kind: "checker.read",
-        data: { rows: [{ id: "check-domain", instrument: "author" }] },
-      },
+      { at: AT, kind: "checker.read", data: { rows: [{ id: "check-domain", instrument: "author" }] } },
       { at: AT, kind: "contract.frozen", data: { contract: "c1", checks: "k1", admitted: ["check-domain"] } },
       {
         at: AT,
@@ -1411,12 +1403,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       {
         at: STAMP,
         kind: "solve.finished" as const,
-        data: {
-          solve: `p-${String(index)}`,
-          ending: { outcome: "pass" },
-          seconds: 20,
-          billed: 0.2,
-        },
+        data: { solve: `p-${String(index)}`, ending: { outcome: "pass" }, seconds: 20, billed: 0.2 },
       },
     ]).flat();
     const clusterSolves = (step = 0, split = false): LogEvent[] =>
@@ -1425,11 +1412,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         const cond = conditionOf(task, split ? `aaaaaaaa${String(index)}` : "h-cand");
         const cid = conditionId(cond);
         return [
-          {
-            at: STAMP,
-            kind: CONDITION_RECORDED,
-            data: { id: cid, condition: requireJsonValue(cond) },
-          },
+          { at: STAMP, kind: CONDITION_RECORDED, data: { id: cid, condition: requireJsonValue(cond) } },
           {
             at: STAMP,
             kind: "solve.started" as const,
@@ -1438,12 +1421,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
           {
             at: STAMP,
             kind: "solve.finished" as const,
-            data: {
-              solve: `sc-${String(index)}`,
-              ending: { outcome: "pass" },
-              seconds: 10,
-              billed: 0.2,
-            },
+            data: { solve: `sc-${String(index)}`, ending: { outcome: "pass" }, seconds: 10, billed: 0.2 },
           },
           {
             at: STAMP,
@@ -1737,11 +1715,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       { at: STAMP, kind: "task.gate", data: { version: "v-prac", gate: 1, outcome: "passed" } },
       { at: STAMP, kind: "task.state", data: { version: "v-prac", state: "released" } },
       { at: STAMP, kind: "build.checkpoint", data: { session: "b-1", harness: candDigest } },
-      {
-        at: STAMP,
-        kind: "exam.started",
-        data: { session: "x-live", conversation: "x-1" },
-      },
+      { at: STAMP, kind: "exam.started", data: { session: "x-live", conversation: "x-1" } },
       {
         at: STAMP,
         kind: "exam.call",
@@ -1946,11 +1920,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         kind: "comparison.reported",
         data: { session: "g-1", old: "h0", fresh: "h1", starter: "h0", reading: "no-step" },
       },
-      {
-        at: AT,
-        kind: COMPARISON_STARTED,
-        data: { session: "g-2", old: "h0", fresh: "h2", starter: "h0" },
-      },
+      { at: AT, kind: COMPARISON_STARTED, data: { session: "g-2", old: "h0", fresh: "h2", starter: "h0" } },
     ];
     expect(seatSummaryRows(padded)[0]).toContain("pause overshoots: g-2 after pause(reported)");
   });
@@ -1972,12 +1942,7 @@ describe("current-system WRI triggers and blind packet rendering", () => {
         task: "u-higher-above-and-floor-edge",
         old: [true],
         fresh: [true],
-        objective: {
-          direction: "higher" as const,
-          scale: "unit" as const,
-          old: [0.79],
-          fresh: [0.795],
-        },
+        objective: { direction: "higher" as const, scale: "unit" as const, old: [0.79], fresh: [0.795] },
       },
       {
         task: "u-lower",
@@ -2248,11 +2213,7 @@ describe("the findings ledger", () => {
       { at, kind: SOLVE_FINISHED, data: { solve: "s-pass", ending: { outcome: "pass" } } },
       { at, kind: SOLVE_STARTED, data: { solve: "s-fail", condition: "c-1" } },
       { at, kind: SOLVE_FINISHED, data: { solve: "s-fail", ending: { outcome: "fail" } } },
-      {
-        at,
-        kind: "verdict",
-        data: { solve: "s-fail", task: "v-1", kind: "fail", blocking: ["check-a"] },
-      },
+      { at, kind: "verdict", data: { solve: "s-fail", task: "v-1", kind: "fail", blocking: ["check-a"] } },
     ];
     const fired = overview(judgedChecks).triggers.map(({ name }) => name);
     expect(fired).not.toContain("CONTROL COVERAGE");
@@ -2869,16 +2830,8 @@ describe("the hours between two events", () => {
         data: { taskId: "x-1-003", version: vPrac, task: { publicInput: {} } },
       },
       { at: t0, kind: "build.started", data: { session: "b-1", parent: hOld } },
-      {
-        at: t0,
-        kind: CONDITION_RECORDED,
-        data: { id: refCondId, condition: requireJsonValue(refCond) },
-      },
-      {
-        at: t0,
-        kind: CONDITION_RECORDED,
-        data: { id: candCondId, condition: requireJsonValue(candCond) },
-      },
+      { at: t0, kind: CONDITION_RECORDED, data: { id: refCondId, condition: requireJsonValue(refCond) } },
+      { at: t0, kind: CONDITION_RECORDED, data: { id: candCondId, condition: requireJsonValue(candCond) } },
       {
         at: t0,
         kind: "solve.started",
@@ -3719,13 +3672,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       {
         at,
         kind: COMPARISON_STARTED,
-        data: {
-          session: "g-starter",
-          old: "h-new",
-          fresh: "h-old",
-          starter: "h-old",
-          tasks: [firstVersion],
-        },
+        data: { session: "g-starter", old: "h-new", fresh: "h-old", starter: "h-old", tasks: [firstVersion] },
       },
       {
         at,
@@ -3939,12 +3886,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       {
         at,
         kind: "verdict",
-        data: {
-          solve: "s-intro",
-          task: "t1",
-          kind: "fail",
-          blocking: ["check-ph", "check-limits"],
-        },
+        data: { solve: "s-intro", task: "t1", kind: "fail", blocking: ["check-ph", "check-limits"] },
       },
       {
         at,
@@ -3973,16 +3915,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         kind: "solve.finished",
         data: { solve: "s-clear", ending: { outcome: "fail", kind: "rejected" } },
       },
-      {
-        at,
-        kind: "verdict",
-        data: {
-          solve: "s-clear",
-          task: "t2",
-          kind: "fail",
-          blocking: ["check-ph"],
-        },
-      },
+      { at, kind: "verdict", data: { solve: "s-clear", task: "t2", kind: "fail", blocking: ["check-ph"] } },
       {
         at,
         kind: "referee.finding",
@@ -4015,13 +3948,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       {
         at,
         kind: "comparison.started",
-        data: {
-          session: "g-mix",
-          old: "h-old",
-          fresh: "h-new",
-          starter: "h-old",
-          tasks: mixedVersions,
-        },
+        data: { session: "g-mix", old: "h-old", fresh: "h-new", starter: "h-old", tasks: mixedVersions },
       },
       ...mixedVersions.flatMap((version, idx): LogEvent[] =>
         [0, 1].flatMap((rollout): LogEvent[] => {
@@ -4045,13 +3972,7 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
             {
               at,
               kind: "solve.started",
-              data: {
-                solve: oldId,
-                task: version,
-                harness: "h-old",
-                condition: idOld,
-                comparison: "g-mix",
-              },
+              data: { solve: oldId, task: version, harness: "h-old", condition: idOld, comparison: "g-mix" },
             },
             {
               at,
@@ -4074,25 +3995,10 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
             {
               at,
               kind: "solve.started",
-              data: {
-                solve: newId,
-                task: version,
-                harness: "h-new",
-                condition: idNew,
-                comparison: "g-mix",
-              },
+              data: { solve: newId, task: version, harness: "h-new", condition: idNew, comparison: "g-mix" },
             },
             { at, kind: "solve.finished", data: { solve: newId, ending: { outcome: "pass" } } },
-            {
-              at,
-              kind: "verdict",
-              data: {
-                solve: newId,
-                task: version,
-                kind: "pass",
-                objective: newObj,
-              },
-            },
+            { at, kind: "verdict", data: { solve: newId, task: version, kind: "pass", objective: newObj } },
           ];
         }),
       ),

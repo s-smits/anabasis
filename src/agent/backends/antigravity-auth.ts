@@ -53,10 +53,7 @@ export function antigravityEnv(
 function readAntigravityUsage(
   executable: string | null,
   env?: Parameters<typeof antigravityEnv>[0],
-): {
-  readonly state: AntigravityAuthState;
-  readonly groups: readonly JsonObject[];
-} {
+): { readonly state: AntigravityAuthState; readonly groups: readonly JsonObject[] } {
   if (executable === null) return { state: "missing", groups: [] };
   const result = runSync([executable, "usage", "--json"], {
     env: antigravityEnv(env),

@@ -18,10 +18,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const DEFAULT_HEADERS: Readonly<Record<string, string>> = {
-  host: "127.0.0.1:5173",
-  [TOKEN_HEADER]: TOKEN,
-};
+const DEFAULT_HEADERS: Readonly<Record<string, string>> = { host: "127.0.0.1:5173", [TOKEN_HEADER]: TOKEN };
 
 function get(
   path: string,

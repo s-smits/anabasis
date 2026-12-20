@@ -129,14 +129,7 @@ describe("ledgers", () => {
       ["codex/b", usage({ input: 7, output: 1 }, 0.01)],
     ]);
     expect(ledger).toEqual({
-      "codex/a": {
-        input: 400,
-        output: 60,
-        cacheRead: 1000,
-        cacheWrite: 60,
-        cacheWrite1h: 10,
-        dollars: 0.75,
-      },
+      "codex/a": { input: 400, output: 60, cacheRead: 1000, cacheWrite: 60, cacheWrite1h: 10, dollars: 0.75 },
       "codex/b": { ...none, input: 7, output: 1, dollars: 0.01 },
     });
   });
@@ -341,11 +334,9 @@ describe("a seat's meter", () => {
       },
     };
     const prices = freezePrices([tiered]);
-    expect(
-      billOf(prices, {
-        "claude/claude-tiered": { ...none, input: 100_000, dollars: 0.85 },
-      }),
-    ).toEqual(nearly(0.85, 10));
+    expect(billOf(prices, { "claude/claude-tiered": { ...none, input: 100_000, dollars: 0.85 } })).toEqual(
+      nearly(0.85, 10),
+    );
   });
 
   it("re-prices served-model drift at the served model's own tiers instead of leaking requested-model dollars", () => {

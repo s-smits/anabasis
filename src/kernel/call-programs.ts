@@ -164,14 +164,7 @@ interface SegmentResult {
 const seg = (
   programs: readonly string[],
   extra: Partial<Omit<SegmentResult, "programs">> = {},
-): SegmentResult => ({
-  programs,
-  helpOnly: [],
-  interpreted: [],
-  unshipped: [],
-  compound: false,
-  ...extra,
-});
+): SegmentResult => ({ programs, helpOnly: [], interpreted: [], unshipped: [], compound: false, ...extra });
 const EMPTY_SEGMENT = seg([]);
 const isShippedPath = (path: string): boolean => path.includes(".toolchain/") || path.includes("$");
 const isWorkspaceRelative = (path: string): boolean =>

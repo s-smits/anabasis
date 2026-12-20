@@ -62,11 +62,7 @@ export function complete(value: "ok" | "failed"): void {
           "--format=unix",
           fixture,
         ],
-        {
-          cwd: dir,
-          timeout: 30_000,
-          env: { ...Bun.env, OXLINT_TSGOLINT_PATH: tsgolintPath() },
-        },
+        { cwd: dir, timeout: 30_000, env: { ...Bun.env, OXLINT_TSGOLINT_PATH: tsgolintPath() } },
       );
       expect(result.error).toBeNull();
       expect(result.status).toBe(1);

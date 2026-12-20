@@ -74,11 +74,7 @@ describe("the direction check", () => {
       { file: "src/a.ts", imported: ".claude/skills/x/scripts/y.ts", root: ".claude/" },
       { file: "tools/campaign/c.ts", imported: "tools/wri/folds.ts", root: "tools/wri/" },
       { file: "tools/campaign/c.ts", imported: "test/helpers/matchers.ts", root: "test/" },
-      {
-        file: ".claude/skills/main/cli.ts",
-        imported: ".claude/skills/x/scripts/y.ts",
-        root: ".claude/",
-      },
+      { file: ".claude/skills/main/cli.ts", imported: ".claude/skills/x/scripts/y.ts", root: ".claude/" },
       { file: ".claude/skills/main/cli.ts", imported: "tools/wri/folds.ts", root: "tools/wri/" },
       { file: ".claude/skills/main/cli.ts", imported: "studies/s/run.ts", root: "studies/" },
       { file: ".claude/skills/main/cli.ts", imported: "test/helpers/matchers.ts", root: "test/" },

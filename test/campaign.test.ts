@@ -695,11 +695,7 @@ describe("the judged comparison's reserve", () => {
       harness: baseStarter.digest,
       condition: "c-prior",
     });
-    append(campaign.log, "solve.finished", {
-      solve: "prior-bill",
-      ending: { outcome: "pass" },
-      billed: 1,
-    });
+    append(campaign.log, "solve.finished", { solve: "prior-bill", ending: { outcome: "pass" }, billed: 1 });
     append(campaign.log, "harness.promoted", { harness: h1.digest, from: baseStarter.digest });
     const admit = (task: (typeof pool)[number]) => {
       const version = taskVersion(campaign.pack(task));

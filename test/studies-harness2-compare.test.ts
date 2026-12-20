@@ -234,14 +234,7 @@ describe("the terms", () => {
     const fourTasks = ["p1/task1", "p1/task2", "p2/task1", "p2/task2"];
     const sixTasks = [...fourTasks, "p3/task1", "p3/task2"];
     const arms = ["pi:tree:/tmp/cand", "pi:base"];
-    const base = {
-      arms,
-      baseline: "pi:base",
-      minGain: 5,
-      repeats: 2,
-      confirm: true,
-      burned: [] as const,
-    };
+    const base = { arms, baseline: "pi:base", minGain: 5, repeats: 2, confirm: true, burned: [] as const };
     expect(() => fixTerms(terms(out, "short-4", { ...base, tasks: fourTasks, repeats: 4 }))).toThrow(
       /needs at least 6 tasks.*got 4/u,
     );

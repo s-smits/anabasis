@@ -355,14 +355,7 @@ describe("practice failure histories", () => {
       c.record("referee.finding", { solve, ruling });
     }
     const fails = () => campaignOf(c.events()).fails;
-    expect(fails()).toEqual([
-      {
-        solve: open ?? "",
-        task: "p1",
-        harness: HA,
-        kind: "rejected",
-      },
-    ]);
+    expect(fails()).toEqual([{ solve: open ?? "", task: "p1", harness: HA, kind: "rejected" }]);
     c.solved("p1", HB, "pass");
     const toldOnce = formatPracticeFailures(fails(), TASKS);
     expect(toldOnce).toHaveLength(1);

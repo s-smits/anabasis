@@ -235,11 +235,7 @@ describe("scheduler decision boundaries", () => {
           verdict: "skipped",
           summary: "draft audit recorded no verdict",
         }),
-        ev("referee.draft", {
-          session: "d-2",
-          verdict: "sound",
-          instrumentDigest: "inst-a",
-        }),
+        ev("referee.draft", { session: "d-2", verdict: "sound", instrumentDigest: "inst-a" }),
         ev("exam.drafted", { session: "d-2" }),
       ]),
     ).toBeNull();
@@ -498,11 +494,7 @@ describe("scheduler decision boundaries", () => {
     expect(
       tasksToAskFor(
         [CHECKED, FROZEN, ...manyHeld("t", 12), released("t-0"), released("t-1"), released("t-2")],
-        {
-          ...PLAN,
-          wanted: { target: 20, level: 0.02, solves: 2 },
-          practice: 6,
-        },
+        { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 }, practice: 6 },
       ),
     ).toBe(9);
     expect(tasksToAskFor([CHECKED, FROZEN, ...manyHeld("t", 10)], PLAN)).toBe(0);
@@ -985,10 +977,7 @@ describe("scheduler decision boundaries", () => {
         valid: { old: [0, 5, 10], fresh: [0, 5, 10], informative: { old: 5, fresh: 5 } },
       }),
     ];
-    const lowAction = nextAction(lowRoomAt002, {
-      ...PLAN,
-      wanted: { target: 20, level: 0.02, solves: 2 },
-    });
+    const lowAction = nextAction(lowRoomAt002, { ...PLAN, wanted: { target: 20, level: 0.02, solves: 2 } });
     expect(lowAction).toMatchObject({ code: "no-room", move: "examine" });
     expect(lowAction.why).toContain("left too little scoring headroom for the reference harness");
     const enoughRoomAt002 = [

@@ -62,18 +62,8 @@ const READINGS: readonly [Reading, Reading, Reading, Reading, Reading] = [
   { reading: "no-step", tally: [0, 0, 8], old: [8, 0, 0], fresh: [8, 0, 0] },
   { reading: "not-scored", tally: [0, 0, 0], old: [0, 0, 0], fresh: [0, 0, 0] },
 ];
-const CONFIRMED_STARTER: Reading = {
-  reading: "no-step",
-  tally: [0, 5, 3],
-  old: [0, 4, 4],
-  fresh: [2, 4, 2],
-};
-const LOW_ROOM_STARTER: Reading = {
-  reading: "no-step",
-  tally: [0, 5, 3],
-  old: [0, 2, 6],
-  fresh: [2, 4, 2],
-};
+const CONFIRMED_STARTER: Reading = { reading: "no-step", tally: [0, 5, 3], old: [0, 4, 4], fresh: [2, 4, 2] };
+const LOW_ROOM_STARTER: Reading = { reading: "no-step", tally: [0, 5, 3], old: [0, 2, 6], fresh: [2, 4, 2] };
 const BUILDER_COMPARES = {
   move: "compare",
   fresh: "latest",
@@ -185,14 +175,7 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
       return [[event(PROMOTED_EVENT, { harness: move.harness })]];
 
     case "revert":
-      return [
-        [
-          event("harness.reverted", {
-            harness: move.harness,
-            from: referenceOf(events) ?? STARTER,
-          }),
-        ],
-      ];
+      return [[event("harness.reverted", { harness: move.harness, from: referenceOf(events) ?? STARTER })]];
 
     case "prepare":
       return [[event("task.state", { version: heldVersions(events)[0] ?? "none", state: "released" })]];
@@ -426,12 +409,7 @@ describe("the folds the table and the operator read", () => {
         ...keyIfDefined("reading", reading),
       }),
     );
-    const reread = event(REPORTED_EVENT, {
-      session: "b-0",
-      fresh: "h2",
-      old: "base",
-      reading: "no-step",
-    });
+    const reread = event(REPORTED_EVENT, { session: "b-0", fresh: "h2", old: "base", reading: "no-step" });
     for (const harness of ["h2", "h3", "h9"]) {
       const expected = readings.flatMap(({ fresh, old, reading }, at) =>
         fresh === harness && old !== undefined && reading !== undefined
@@ -1076,14 +1054,7 @@ describe("the decision table, searched", () => {
             pooled: order.every((version) => pool.includes(version)),
             torn,
             holdsHalf: failedTaken <= failedLimit,
-          }).toEqual({
-            label,
-            distinct: true,
-            fits: true,
-            pooled: true,
-            torn: [],
-            holdsHalf: true,
-          });
+          }).toEqual({ label, distinct: true, fits: true, pooled: true, torn: [], holdsHalf: true });
           seen.whole += several && wholeFits && order.length > 1 ? 1 : 0;
           seen.held += failed.length > 0 && failedTaken < failed.length ? 1 : 0;
         }

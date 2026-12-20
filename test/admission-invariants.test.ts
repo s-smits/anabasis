@@ -64,13 +64,7 @@ const stoppedLog = (extra: readonly LogEvent[] = []): LogEvent[] => [
   ...extra,
 ];
 
-const WANTED = {
-  target: 6,
-  solves: 1,
-  level: 0.1,
-  builds: false,
-  cap: { dollars: 20, reserve: 1 },
-} as const;
+const WANTED = { target: 6, solves: 1, level: 0.1, builds: false, cap: { dollars: 20, reserve: 1 } } as const;
 
 it("estimates cost per completed Judge pair including failed attempts in either order", () => {
   const bill = (billed: number, judge: number | null) => ev("referee.pair", { billed, judge });
@@ -278,11 +272,7 @@ describe("admission invariants", () => {
       ev(TASK_STATE, { version: "t-0", state: "released" }),
     ]);
     expect(() =>
-      admitSession(unreadWithRel, {
-        id: "s-3",
-        wanted: { cap: { dollars: 10, reserve: 2 } },
-        seats: "paid",
-      }),
+      admitSession(unreadWithRel, { id: "s-3", wanted: { cap: { dollars: 10, reserve: 2 } }, seats: "paid" }),
     ).toThrow(Refused);
 
     const readWithRel = writeLog("sess-read-1", [

@@ -302,13 +302,7 @@ describe("the grade rows", () => {
           solverTools: "t",
           verifierTools: "v",
           sandbox: "sb",
-          limits: {
-            wallSeconds: 10,
-            turns: 1,
-            shellDefaultSeconds: 5,
-            shellMaxSeconds: 5,
-            concurrency: 1,
-          },
+          limits: { wallSeconds: 10, turns: 1, shellDefaultSeconds: 5, shellMaxSeconds: 5, concurrency: 1 },
           host: "h",
           side: "test",
         });

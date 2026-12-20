@@ -325,12 +325,7 @@ async function runSandboxed(command: string[], temporaryRoot: string, cwd: strin
 function attribute(
   first: WalledRun,
   asked: readonly string[],
-): {
-  rerun: readonly string[] | null;
-  exitCode: number;
-  because: Reason;
-  subject: readonly string[];
-} {
+): { rerun: readonly string[] | null; exitCode: number; because: Reason; subject: readonly string[] } {
   if (first.errors > 0) {
     return { rerun: null, exitCode: first.exitCode ?? 1, because: "unhandled-error", subject: [] };
   }

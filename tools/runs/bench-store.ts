@@ -586,10 +586,7 @@ export function contractFilterFor(
 ): PairContract {
   return {
     ...(benchName === "jobbench"
-      ? {
-          canonicalTotals: JOBBENCH_CANONICAL_MAX,
-          baselineTier: "bareSolver" as const,
-        }
+      ? { canonicalTotals: JOBBENCH_CANONICAL_MAX, baselineTier: "bareSolver" as const }
       : {}),
     ...opts,
   };
@@ -646,9 +643,7 @@ export function completedBenchPairs(
   options: { readonly includeTabled?: boolean } = {},
 ): { readonly label: string; readonly baseline: string }[] {
   const snap = readJudgedStoreSnapshot(store);
-  const opts = {
-    canonicalTotals: benchName === "jobbench" ? JOBBENCH_CANONICAL_MAX : undefined,
-  };
+  const opts = { canonicalTotals: benchName === "jobbench" ? JOBBENCH_CANONICAL_MAX : undefined };
   return pairedArmsOf(snap.records, (p) => {
     if (p.runtime !== p.baselineRuntime) return false;
     if (

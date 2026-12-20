@@ -316,14 +316,7 @@ async function main(args: CommandArgs): Promise<number> {
   const [has, holds] = [args.list("has"), args.list("holds")];
   const since = args.value("since") ?? SINCE;
   const { runs, skipped } = await loadRuns(
-    {
-      home: args.value("runs"),
-      since,
-      names: args.list("name"),
-      has,
-      holds,
-      repo: runtimeProcess.cwd(),
-    },
+    { home: args.value("runs"), since, names: args.list("name"), has, holds, repo: runtimeProcess.cwd() },
     rowMode === "cost" ? "full" : "unpriced",
   );
   const newest = (list: readonly Run[]) => list.toSorted((a, b) => b.last - a.last);

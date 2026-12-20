@@ -152,13 +152,7 @@ function survivorReader(tree: string, commit: string, historical = false) {
     rows.flatMap((row) => {
       if (verdictOf(row) !== "survived" || answered(row)) return [];
       const what = `${row.label}  ${sourceOf(row.file, row.line).trim()}`;
-      return [
-        {
-          ...row,
-          key: `${row.file}  ${what}`,
-          detail: `${row.file}:${String(row.line)}  ${what}`,
-        },
-      ];
+      return [{ ...row, key: `${row.file}  ${what}`, detail: `${row.file}:${String(row.line)}  ${what}` }];
     });
 }
 

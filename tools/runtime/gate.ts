@@ -314,10 +314,7 @@ async function uiStep(root: string, pass: Pass, base: string | null, changed: Re
 }
 
 async function gate(argv: readonly string[]): Promise<number> {
-  const { values } = parseArgs({
-    args: [...argv],
-    options: { static: { type: "boolean", default: false } },
-  });
+  const { values } = parseArgs({ args: [...argv], options: { static: { type: "boolean", default: false } } });
   const pass: Pass = values.static ? "static" : "whole";
   const root = repoRoot();
   for (const [name, args] of FIRST) {

@@ -159,11 +159,7 @@ async function setup(
   const solved = (version: string, harness: string, ending: Ending) => {
     solves += 1;
     const solve = `s-${String(solves)}`;
-    add(SOLVE_STARTED, {
-      solve,
-      condition: recordCondition(log, condition(version, harness)),
-      task: "t",
-    });
+    add(SOLVE_STARTED, { solve, condition: recordCondition(log, condition(version, harness)), task: "t" });
     add("solve.call", {
       solve,
       turn: 1,
@@ -1091,14 +1087,7 @@ describe.concurrent("a Builder session", () => {
       const counted = outcome === "pass" || outcome === "fail";
       const notice = "Next campaign move is available.";
       const built = await session(
-        {
-          ...s.request,
-          campaign: () => ({
-            tools: [],
-            hook: () => "",
-            unmeasured: async () => notice,
-          }),
-        },
+        { ...s.request, campaign: () => ({ tools: [], hook: () => "", unmeasured: async () => notice }) },
         s,
         s.walled,
       );
@@ -1296,10 +1285,7 @@ describe.concurrent("a Builder session", () => {
               condition: recordCondition(log, s.condition("v1", harness.digest)),
               task: "t",
             });
-            append(log, SOLVE_FINISHED, {
-              solve: "g-1-v1",
-              ending: { outcome: "fail", kind: "no-answer" },
-            });
+            append(log, SOLVE_FINISHED, { solve: "g-1-v1", ending: { outcome: "fail", kind: "no-answer" } });
             append(log, "harness.promoted", { harness: harness.digest });
             bench.reference = { dir, harness };
             return text("Promoted.");
@@ -1841,11 +1827,7 @@ describe.concurrent("a Builder session", () => {
     );
     const { log } = s.request;
     append(log, "verdict", { solve: "s-1", answer: { answer: "1" }, kind: "pass" });
-    append(log, FEASIBLE, {
-      version: "v1",
-      session: "x-1",
-      answer: { answer: "1" },
-    });
+    append(log, FEASIBLE, { version: "v1", session: "x-1", answer: { answer: "1" } });
     await session(
       {
         ...s.request,
@@ -2187,10 +2169,7 @@ describe.concurrent("a Builder session", () => {
     expect(s.sent[1]).toContain("The task's own check could not run on this answer");
     expect(s.sent[2]).toContain("t-2 is no longer a practice task");
     expect(s.sent.join("\n")).not.toContain(CHECK);
-    expect(s.of(BUILD_FINISHED)[0]).toMatchObject({
-      practiceSolves: 1,
-      faultyChecks: ["v2"],
-    });
+    expect(s.of(BUILD_FINISHED)[0]).toMatchObject({ practiceSolves: 1, faultyChecks: ["v2"] });
   });
 });
 
@@ -2693,10 +2672,7 @@ describe.concurrent("what a practice solve used", () => {
       true,
     );
     await session(
-      {
-        ...s.request,
-        models: (...given) => withFirstTurnCompaction(s.request.models(...given)),
-      },
+      { ...s.request, models: (...given) => withFirstTurnCompaction(s.request.models(...given)) },
       s,
       s.walled,
     );
@@ -2913,10 +2889,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
           command:
             "rm harness/.toolchain/lib/inspect.py; python3 -c 'import helper; print(helper.VALUE)'; pwd -P; head -1 HARNESS.md",
         }),
-        call("edit", {
-          path: GUIDE_PATH,
-          edits: [{ oldText: "Multiply", newText: "Always multiply" }],
-        }),
+        call("edit", { path: GUIDE_PATH, edits: [{ oldText: "Multiply", newText: "Always multiply" }] }),
         call("read", { path: GUIDE_PATH }),
         call("bash", { command: "cat harness/agent/BUILT_AGENTS.md; ls harness/.toolchain/bin" }),
         call(WRITE_FILE, {
@@ -3856,10 +3829,7 @@ describe("harness file checks and practice task mentions", () => {
       lateErr,
       lateErr.walled,
     );
-    expect(lateErr.of(BUILD_CALL)[1]).toMatchObject({
-      tool: "practice",
-      isError: true,
-    });
+    expect(lateErr.of(BUILD_CALL)[1]).toMatchObject({ tool: "practice", isError: true });
     expect(lateErr.sent.at(-1)).toContain("Practice begun earlier failed: t-1 is no longer a practice task");
 
     const queuedGate = Promise.withResolvers<void>();

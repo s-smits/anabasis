@@ -25,10 +25,7 @@ const sid = "11111111-2222-3333-4444-555555555555";
 const row = (type: string, uuid: string, extra: JsonObject = {}) =>
   JSON.stringify({ type, uuid, sessionId: sid, ...extra });
 const assistant = (uuid: string, id: string, content: JsonObject[], extra: JsonObject = {}) =>
-  row("assistant", uuid, {
-    message: { id, model: "claude-opus-5-5", content },
-    ...extra,
-  });
+  row("assistant", uuid, { message: { id, model: "claude-opus-5-5", content }, ...extra });
 const done = (uuid: string, id: string) => assistant(uuid, id, [{ type: "text", text: "Done." }]);
 
 const transcript = `${[
@@ -58,10 +55,7 @@ const transcript = `${[
   row("attachment", "att-after-nudge"),
   assistant("a3-open", "msg_3", [{ type: "tool_use", id: "tu_orphan", name: "bash" }]),
   row("system", "sys-fake-result", {
-    message: {
-      role: "system",
-      content: [{ type: "tool_result", tool_use_id: "tu_orphan", content: "no" }],
-    },
+    message: { role: "system", content: [{ type: "tool_result", tool_use_id: "tu_orphan", content: "no" }] },
   }),
 ].join("\n")}\n`;
 const compacted = `${transcript}${row("system", "cb", { subtype: "compact_boundary" })}\n${row("user", "u4")}\n${done("a4", "msg_4")}\n`;
@@ -96,11 +90,7 @@ describe.concurrent("Claude transcript forks and saves", () => {
     for (const [raw, atTurn, expected] of cases) {
       const dir = mkdtempSync(join(root, "stage-"));
       writeFileSync(join(dir, "src.jsonl"), raw);
-      const stage = () =>
-        stageFork(join(dir, "config"), {
-          transcript: join(dir, "src.jsonl"),
-          atTurn,
-        });
+      const stage = () => stageFork(join(dir, "config"), { transcript: join(dir, "src.jsonl"), atTurn });
       if (/^a[0-9]|^snapshot/u.test(expected)) {
         expect(stage()).toEqual({ resume: sid, resumeSessionAt: expected });
         const staged = readFileSync(
@@ -121,19 +111,13 @@ describe.concurrent("Claude transcript forks and saves", () => {
     }
     const parsed = transcriptTurns(compacted);
     expect(parsed.compactions).toEqual([3]);
-    expect(parsed.turns[0]).toMatchObject({
-      turn: 1,
-      thinking: "hmm",
-      tools: ["bash"],
-    });
+    expect(parsed.turns[0]).toMatchObject({ turn: 1, thinking: "hmm", tools: ["bash"] });
     expect(parsed.turns[3]).toMatchObject({ turn: 4, endUuid: "a4" });
   });
 
   it("saves only the named session's transcript, under a safe seat name", () => {
     const config = join(root, "save");
-    mkdirSync(join(config, "projects", CLAUDE_PROJECT_DIR), {
-      recursive: true,
-    });
+    mkdirSync(join(config, "projects", CLAUDE_PROJECT_DIR), { recursive: true });
     writeFileSync(join(config, "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`), transcript);
     writeFileSync(join(config, "projects", "escape.jsonl"), "secret\n");
     const out = join(root, "saved");

@@ -180,9 +180,7 @@ describe("a starter read on the tasks no step chose", () => {
         },
         {
           level: 0.02,
-          scored: {
-            differences: [600, -600, -600, -600, -600, -600, -600, -600, -150, -mixMargin, 600],
-          },
+          scored: { differences: [600, -600, -600, -600, -600, -600, -600, -600, -150, -mixMargin, 600] },
         },
       ),
     ];
@@ -244,11 +242,7 @@ describe("a starter read on the tasks no step chose", () => {
 });
 
 function eventBuild(session: string): LogEvent {
-  return {
-    at: AT,
-    kind: "build.started",
-    data: { session },
-  };
+  return { at: AT, kind: "build.started", data: { session } };
 }
 
 function comparisonWithObjectives(

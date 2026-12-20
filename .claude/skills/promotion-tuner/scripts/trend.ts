@@ -113,10 +113,7 @@ const lower = (measure: Measure): Measure => ({ ...measure, better: "lower" });
 function falseSteps(name: string, part: Each, whole: Each): Measure {
   const measure = lower(rate("honesty", name, part, whole));
   const levels = (runs: readonly Run[]) => [...new Set(runs.flatMap(({ aaLevels }) => aaLevels))];
-  return {
-    ...measure,
-    counts: (runs) => againstBar(total(runs, part), total(runs, whole), levels(runs)),
-  };
+  return { ...measure, counts: (runs) => againstBar(total(runs, part), total(runs, whole), levels(runs)) };
 }
 
 export const MEASURES = {

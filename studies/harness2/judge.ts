@@ -638,12 +638,7 @@ async function askOnce(
         systemPrompt: state.systemPrompt,
         messages: [{ role: "user", content: userContent, timestamp: Date.now() }],
       }),
-      {
-        reasoning: state.effort,
-        sessionId,
-        cacheRetention: "short",
-        signal,
-      },
+      { reasoning: state.effort, sessionId, cacheRetention: "short", signal },
     );
     const meter = sessionMeter(state.model);
     meter.catalogue(models);

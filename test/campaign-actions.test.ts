@@ -208,9 +208,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     const oneEmpty = [...atExactLimit, ev("exam.finished", { session: "x-1", ended: "finished", held: [] })];
     expect(refusedOf(pick(oneEmpty, { working: H2 }))).toContain("4 of 5 frontier tasks (80%)");
     const patienceSpent = [...oneEmpty, ev("exam.finished", { session: "x-2", ended: "finished", held: [] })];
-    expect(pick(patienceSpent, { working: H2 })).toMatchObject({
-      move: { move: "compare", fresh: H2 },
-    });
+    expect(pick(patienceSpent, { working: H2 })).toMatchObject({ move: { move: "compare", fresh: H2 } });
   });
 
   it("asks for tasks below the powered floor only while a fresh comparison can use them", () => {
@@ -306,11 +304,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     for (const [ended, heldList, expectedPhrase, expectedCount] of examCases) {
       const events = [
         ev(MOVED, { move: "examine", session: "x-2" }),
-        ev("exam.finished", {
-          session: "x-2",
-          ...keyIfDefined("ended", ended),
-          held: heldList,
-        }),
+        ev("exam.finished", { session: "x-2", ...keyIfDefined("ended", ended), held: heldList }),
       ];
       expect(formatCampaignStatus(turnWith(events), undefined, AT_LATER)).toContain(
         `Examiner session x-2 ${expectedPhrase}, and had ${expectedCount} admitted.`,
@@ -460,10 +454,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
     );
     const withFiles = events.map((entry) =>
       entry.kind === "verdict"
-        ? ev("verdict", {
-            ...entry.data,
-            files: [{ path: "out.txt", bytes: 4, sha256: "a".repeat(64) }],
-          })
+        ? ev("verdict", { ...entry.data, files: [{ path: "out.txt", bytes: 4, sha256: "a".repeat(64) }] })
         : entry,
     );
     expect(formatCampaignStatus({ events: withFiles, plan: PLAN }, undefined, AT)).not.toContain(
@@ -702,10 +693,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
           held: solved,
           campaign: null,
         }).plan,
-      ).toMatchObject({
-        admits: ["a", "b"],
-        unprepared: false,
-      });
+      ).toMatchObject({ admits: ["a", "b"], unprepared: false });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -454,11 +454,7 @@ function attentionSection(input: SnapshotInput, syntheses: ReturnType<typeof rec
   ];
   if (input.headSha !== null) {
     if (input.tag !== null) {
-      const checked = checkReleaseProofs({
-        tag: input.tag,
-        headSha: input.headSha,
-        proofs: input.proofLogs,
-      });
+      const checked = checkReleaseProofs({ tag: input.tag, headSha: input.headSha, proofs: input.proofLogs });
       items.push(
         ...(checked.met
           ? checked.lines.map((line) => line.trim())

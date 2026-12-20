@@ -66,11 +66,7 @@ function familyOf(events: readonly LogEvent[], opening: Opening) {
     return fail(`mixed model providers (${providers.join(", ")}); each proof runs one family`);
   if (family === "faux") return fail("synthetic faux provider cannot verify a live run");
   const efforts = seats.map((_, nth) => [...new Set(opened.flatMap((one) => one[nth]?.effort ?? []))]);
-  return {
-    family,
-    model: ran.join(", "),
-    efforts: efforts.map((each) => each.join(" then ")).join("/"),
-  };
+  return { family, model: ran.join(", "), efforts: efforts.map((each) => each.join(" then ")).join("/") };
 }
 
 function examFault(events: readonly LogEvent[]): string | null {

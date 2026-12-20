@@ -60,10 +60,7 @@ export function paired(task: Task): Paired {
     task: task.task,
     old: old.map(({ valid }) => valid),
     fresh: fresh.map(({ valid }) => valid),
-    used: {
-      old: old.map(({ billed }) => ({ billed })),
-      fresh: fresh.map(({ billed }) => ({ billed })),
-    },
+    used: { old: old.map(({ billed }) => ({ billed })), fresh: fresh.map(({ billed }) => ({ billed })) },
     ...keyIfDefined(
       "objective",
       direction === null

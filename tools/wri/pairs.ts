@@ -284,19 +284,21 @@ export function summarizeGaps(gaps: readonly AuthorGap[], unread = 0): SideGap {
 
 function judgeBiasIndex(events: readonly LogEvent[]) {
   const log = indexOf(events);
-  const pairs = log.of("referee.pair").flatMap((d) =>
-    isNumber(d.judge) && isNumber(d.holistic) && isString(d.solve) && isString(d.old)
-      ? [
-          {
-            comparison: asString(d.comparison),
-            solve: d.solve,
-            old: d.old,
-            score: (d.judge + d.holistic) / 2,
-            swap: pairSwapStatus(d),
-          },
-        ]
-      : [],
-  );
+  const pairs = log
+    .of("referee.pair")
+    .flatMap((d) =>
+      isNumber(d.judge) && isNumber(d.holistic) && isString(d.solve) && isString(d.old)
+        ? [
+            {
+              comparison: asString(d.comparison),
+              solve: d.solve,
+              old: d.old,
+              score: (d.judge + d.holistic) / 2,
+              swap: pairSwapStatus(d),
+            },
+          ]
+        : [],
+    );
   const bytes = new Map<string, { all: number; memo: number | undefined }>();
   for (const { solve, files } of log.of("verdict")) {
     if (!isString(solve)) continue;

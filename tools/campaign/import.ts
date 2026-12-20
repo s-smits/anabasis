@@ -7,11 +7,7 @@ import { parentToolTree, stagedState } from "#src/builder/store.ts";
 import { openHarness } from "#src/harness/open.ts";
 import { harnessNamed } from "./campaign.ts";
 
-const OPTIONS = {
-  name: { type: "string" },
-  harness: { type: "string" },
-  note: { type: "string" },
-} as const;
+const OPTIONS = { name: { type: "string" }, harness: { type: "string" }, note: { type: "string" } } as const;
 
 async function importHarness(
   log: string,

@@ -223,11 +223,7 @@ export function checkerVerdict(data: JsonObject): VerifyResult | null {
     const blocking = Array.isArray(data.blocking) ? data.blocking.filter(isString) : [];
     return blocking.length === 0
       ? null
-      : {
-          kind: "fail",
-          blocking,
-          ...keyIfDefined("details", recordOf(data.details, asString) ?? undefined),
-        };
+      : { kind: "fail", blocking, ...keyIfDefined("details", recordOf(data.details, asString) ?? undefined) };
   }
   return data.kind === "faulty" && isString(data.check) && isString(data.reason)
     ? { kind: "faulty", check: data.check, reason: data.reason }

@@ -31,11 +31,7 @@ const here = (...rows: Row[]) => [{ host: "here", said: heldAs(rows) }];
 const unread = (digest: string) => ({ digest, read: null });
 const read = (digest: string, session: string, confirmed = true) => ({
   digest,
-  read: {
-    session,
-    tally: { wins: 6, losses: 0, ties: 2 },
-    confirmed,
-  },
+  read: { session, tally: { wins: 6, losses: 0, ties: 2 }, confirmed },
 });
 const lookedAt = (...rows: Row[]): AlertState => alertsOf(null, here(...rows)).next;
 
@@ -105,10 +101,7 @@ describe("the fold of one look", () => {
     const quietAlert = alertsOf(
       before,
       here(
-        row({
-          state: { kind: "quiet", kept: true, since: quietSince },
-          lastAt: "2026-10-15T11:59:00.000Z",
-        }),
+        row({ state: { kind: "quiet", kept: true, since: quietSince }, lastAt: "2026-10-15T11:59:00.000Z" }),
       ),
     );
     expect(quietAlert.lines.join("\n")).toContain("2026-10-15T11:10:00.000Z");

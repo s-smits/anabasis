@@ -86,10 +86,7 @@ export const TREE_FINDING_EXAMPLES: Readonly<Record<TreeFindingKind, readonly Ru
       before: "// Measured on `src/run/admission.ts`.\nexport const FLOOR = 8;",
       after: "// Measured on `5bc9988:src/run/admission.ts`.\nexport const FLOOR = 8;",
     },
-    {
-      before: "// # \u0041NA_CENTRAL=here",
-      after: 'export const SETTINGS = ["\u0041NA_HOSTS"];',
-    },
+    { before: "// # \u0041NA_CENTRAL=here", after: 'export const SETTINGS = ["\u0041NA_HOSTS"];' },
   ],
 };
 

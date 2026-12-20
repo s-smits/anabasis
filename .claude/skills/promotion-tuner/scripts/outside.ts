@@ -120,17 +120,7 @@ function againstBaseline(arm: string, own: readonly Score[], baselines: readonly
     const verdict: Verdict = points > high ? "above" : points < low ? "below" : "inside";
     return { tier, tasks: own.length, points, total, low, high, rollouts: sums.length, verdict, cut };
   }
-  return {
-    tier: null,
-    tasks: own.length,
-    points,
-    total,
-    low: 0,
-    high: 0,
-    rollouts: 0,
-    verdict: null,
-    cut,
-  };
+  return { tier: null, tasks: own.length, points, total, low: 0, high: 0, rollouts: 0, verdict: null, cut };
 }
 
 export function outsideLines(scores: readonly Score[], runs: readonly Run[], format: "md" | "tsv"): string[] {

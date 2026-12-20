@@ -419,10 +419,7 @@ async function judgeAll(
 async function ruleAll(
   request: Pick<CheckpointRequest, "log" | "concurrency" | "auditor">,
   stageFixed: ComparisonSpec,
-  state: {
-    readonly going: () => boolean;
-    readonly rule: (solve: string, task: string) => Promise<void>;
-  },
+  state: { readonly going: () => boolean; readonly rule: (solve: string, task: string) => Promise<void> },
 ): Promise<void> {
   const { log, concurrency, auditor } = request;
   const left = unruledOf(read(log), stageFixed);

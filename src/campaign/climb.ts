@@ -336,10 +336,7 @@ function falsePromotionOf(
   const controls = read.filter(({ able }) => able).length;
   const sliceCount = (slice: "validity" | "objective"): ControlSlice => {
     const own = read.filter((one) => one.slice === slice);
-    return {
-      controls: own.filter(({ able }) => able).length,
-      errors: own.filter(({ step }) => step).length,
-    };
+    return { controls: own.filter(({ able }) => able).length, errors: own.filter(({ step }) => step).length };
   };
   const rates = attempts.map(rateOf);
   return {

@@ -159,9 +159,7 @@ export async function waitCrashed(log: string, host: Host = HOST): Promise<void>
     return;
   }
   if (count === 0 || count >= CRASHES_IN_A_ROW) return;
-  const ended = events.findLastIndex(
-    ({ kind }) => kind === "exam.finished" || kind === "build.finished" || kind === "draft.finished",
-  );
+  const ended = eventsOf(events, ["exam.finished", "build.finished", "draft.finished"]).at(-1)?.index ?? -1;
   if (eventsOf(events, WAITED).some(({ index, event: { data } }) => index > ended && data.for === "network"))
     return;
   const ms = count === 1 ? NETWORK_WAITS_MS[0] : NETWORK_WAITS_MS[1];

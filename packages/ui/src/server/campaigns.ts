@@ -300,7 +300,7 @@ export const barsIn = once((log): ComparisonBar[] => {
   const examiners = moves.filter((move) => move.step === "examiner");
   const builders = moves.filter((move) => move.step === "builder");
   const comparisons = moves
-    .flatMap((move) => (move.step === "comparison" ? [move] : []))
+    .filter((move) => move.step === "comparison")
     .toSorted(
       (one, other) =>
         (reports.get(one.id)?.index ?? one.index) - (reports.get(other.id)?.index ?? other.index) ||

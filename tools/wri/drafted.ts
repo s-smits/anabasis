@@ -102,7 +102,7 @@ export function draftRows(events: readonly LogEvent[]): string[] {
       ];
     });
     return [
-      `${data.session}: ended ${isString(data.ended) ? data.ended : NOT_RECORDED} after ${spent.join(", ")}${isString(data.crash) ? `; crash: ${clip(data.crash)}` : ""}`,
+      `${data.session}: ended ${textOf(data.ended, NOT_RECORDED)} after ${spent.join(", ")}${isString(data.crash) ? `; crash: ${clip(data.crash)}` : ""}`,
       ...puts,
     ];
   });

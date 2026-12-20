@@ -601,7 +601,7 @@ export function aimRows(events: readonly LogEvent[]): string[] {
       ({ args }) => (asString(args) ?? asString(asRecord(args)?.command))?.includes(REFERENCE_HOME) === true,
     ).length;
     return [
-      `${session}: ${asString(data.conversation) === null ? "opens a conversation" : `continues ${textOf(data.conversation)}`}; lines ${String(index + 1)} to ${endRow === undefined ? "open" : `${String(endRow.index + 1)} (${asString(endRow.data.ended) ?? NOT_RECORDED})`}; reference ${refAt(index)} at its start, ${endRow === undefined ? "no end on record" : `${refAt(endRow.index)} at its end`}; ${promWithin.length === 0 ? "none promoted within" : `promoted within: ${promWithin.join(", ")}`}; last report before it: ${reports.findLast((e) => e.index < index)?.value ?? "none"}`,
+      `${session}: ${asString(data.conversation) === null ? "opens a conversation" : `continues ${textOf(data.conversation)}`}; lines ${String(index + 1)} to ${endRow === undefined ? "open" : `${String(endRow.index + 1)} (${textOf(endRow.data.ended, NOT_RECORDED)})`}; reference ${refAt(index)} at its start, ${endRow === undefined ? "no end on record" : `${refAt(endRow.index)} at its end`}; ${promWithin.length === 0 ? "none promoted within" : `promoted within: ${promWithin.join(", ")}`}; last report before it: ${reports.findLast((e) => e.index < index)?.value ?? "none"}`,
       `  reference copy in its home: ${String(data.referenceHome === true)}; tries solved: ${
         Object.entries(tries)
           .map(([h, n]) => `${String(n)} under ${labelOf(h, starter)}`)

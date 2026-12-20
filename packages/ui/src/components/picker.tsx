@@ -193,7 +193,7 @@ function PickerInner({
       return;
     }
     if (inBox) {
-      if (event.key !== "Enter" && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      if (!["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
     } else if (filtered && typed(event) && event.key !== " ") {
       event.preventDefault();
       filterTo(event.key);

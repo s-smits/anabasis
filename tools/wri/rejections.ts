@@ -18,7 +18,7 @@ import type { Brief } from "#src/kernel/verify.ts";
 import { CHECK_BRIEF } from "#src/meta/bundle-layout.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
@@ -50,7 +50,7 @@ const USAGE = "usage: bun tools/wri/rejections.ts <log | campaign folder | name>
 const NOT_RECORDED = "not recorded";
 const STANDS = ["solver-fail", "check-defect", "unclear", "unread"] as const;
 
-const said = (v: JsonValue | undefined, fallback: string) => (isString(v) ? v : fallback);
+const said = textOf;
 const shown = (v: JsonValue | undefined) => (v === undefined ? NOT_RECORDED : capturedJsonStringify(v));
 const shortDigest = (d: string | null | undefined) => (isString(d) ? d.slice(0, 8) : NOT_RECORDED);
 const verdictText = (v: JsonValue | undefined) => {

@@ -188,7 +188,7 @@ function Marks({
   if (x === undefined || y === undefined || plot === undefined) return null;
   const top = plot.y;
   const bottom = plot.y + plot.height;
-  const bars = slots.flatMap((slot) => (slot.kind === "bar" ? [slot] : []));
+  const bars = slots.filter((slot) => slot.kind === "bar");
   const first = bars[0]?.key;
   const marks: ReactNode[] = [];
   for (const slot of slots) {

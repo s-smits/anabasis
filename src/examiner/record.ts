@@ -524,7 +524,7 @@ function collectTaskRows(
         : state === "disputed"
           ? "faulted"
           : (pool.outcomes.get(version) ?? "new");
-    const plain = block === "practice" || block === "earlier-reference" || block === "faulted";
+    const plain = ["practice", "earlier-reference", "faulted"].includes(block);
     const heading = BLOCKS[block];
     const line = keep([
       `${taskId} (${family})`,

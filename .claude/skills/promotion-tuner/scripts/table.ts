@@ -3,8 +3,6 @@ import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { formatOf, MISSING, money, printed } from "#skills/main/print.ts";
 import { loadRuns, type Run, rungsOf } from "#skills/main/runs.ts";
 import { formatBytes, latestHarnessInventory } from "#src/harness/programs.ts";
-import { eachEvent } from "#src/kernel/log.ts";
-import { isString } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { mean } from "#src/meta/tally.ts";
@@ -125,9 +123,6 @@ const HARNESS_HEAD = [
   "guide",
   "programs",
 ];
-const HARNESS_PROGRAMS_RE = /^Programs:\s*(.+)\.$/mu;
-const HARNESS_DOCS_RE = /^Docs:\s*(.+)\.$/mu;
-const HARNESS_GUIDE_RE = /^Guide:\s*(\d+)\s+lines?\b/mu;
 const CAVEAT = [
   "A rung is a promotion after set-up (the first promotion), which takes longer and is read apart; a live run is listed whatever it has promoted.",
   "Hours are on the log's own clock; active hours subtract every recorded wait (provider, network, load).",
@@ -137,10 +132,11 @@ const CAVEAT = [
 const REPRICED =
   "Repriced: every recorded turn at today's list prices through today's seat meter, the one measure every run shares; it leaves out a backend's excess over its turns (compactions, retries), which only runs from #563 on record, so repriced/recorded just under 1 on a newer run is that excess.";
 const HARNESS_NOTE =
-  "Harnesses: bin and lib count authored nonblank lines only (excluding installed packages, bytecode and binaries); (log) means states/ was not fetched locally and counts came from the latest check_harness call.";
+  "Harnesses: bin and lib count authored nonblank lines only (excluding installed packages, bytecode and binaries).";
 
 const tenths = (value: number | null | undefined): string =>
   value === null || value === undefined ? MISSING : value.toFixed(1);
+const stateOf = (run: Run) => (run.live ? "live" : run.ending);
 
 const runRows = (runs: readonly Run[]) =>
   runs.map((run) => [
@@ -150,70 +146,78 @@ const runRows = (runs: readonly Run[]) =>
     run.setting,
     run.cores === null ? MISSING : String(run.cores),
     run.load === null ? MISSING : run.load.toFixed(2),
-    tenths(run.solveSeconds),
-    tenths(run.elapsed),
-    tenths(run.active),
-    tenths(run.unloaded),
-    tenths(run.firstCompared),
-    tenths(run.firstReported),
+    ...[run.solveSeconds, run.elapsed, run.active, run.unloaded, run.firstCompared, run.firstReported].map(
+      tenths,
+    ),
     String(run.promotions.length),
     tenths(run.promotions[0]?.elapsed),
     money(run.dollars),
     ...COUNTED.map((measure) => measure.counts([run])),
-    run.live ? "live" : run.ending,
+    stateOf(run),
   ]);
 
 const recentRows = (runs: readonly Run[]) =>
   runs.map((run) => {
-    const rungs = rungsOf(run);
-    const final = run.promotions.at(-1);
+    const [rungs, final] = [rungsOf(run), run.promotions.at(-1)];
     return [
       run.name,
-      run.live ? "live" : run.ending,
+      stateOf(run),
       run.release,
       run.setting,
       run.host,
       tenths(run.elapsed),
       tenths(run.promotions[0]?.elapsed),
       String(run.promotions.length),
-      tenths(mean(rungs.map((rung) => rung.epochElapsed))),
-      tenths(mean(rungs.map((rung) => rung.epochActive))),
-      tenths(mean(rungs.map((rung) => rung.epochUnloaded))),
+      ...(["epochElapsed", "epochActive", "epochUnloaded"] as const).map((k) =>
+        tenths(mean(rungs.map((rung) => rung[k]))),
+      ),
       money(mean(rungs.map((rung) => rung.dollars))),
       tenths(final === undefined ? null : final.elapsed / final.nth),
     ];
   });
 
-function recentSummary(runs: readonly Run[]): string {
-  const past = runs.filter((run) => !run.live);
-  const medians = [MEASURES.firstPromotion, MEASURES.rung, MEASURES.rungDollars].map(
-    (measure) => `${measure.name} ${valued(measure, past)}`,
-  );
-  return `Finished runs listed ${String(past.length)}, by their medians: ${medians.join(", ")}. Live runs: ${String(runs.length - past.length)}.`;
-}
-
 const promotionRows = (runs: readonly Run[]) =>
   runs.flatMap((run) =>
-    run.promotions.map((promotion) => [
+    run.promotions.map((p) => [
       run.name,
-      promotion.nth === 1 ? "1 (set-up)" : String(promotion.nth),
-      tenths(promotion.elapsed),
-      tenths(promotion.active),
-      tenths(promotion.epochElapsed),
-      tenths(promotion.epochActive),
-      tenths(promotion.epochUnloaded),
-      money(promotion.dollars),
-      String(promotion.comparisons),
-      promotion.tally,
+      p.nth === 1 ? "1 (set-up)" : String(p.nth),
+      ...[p.elapsed, p.active, p.epochElapsed, p.epochActive, p.epochUnloaded].map(tenths),
+      money(p.dollars),
+      String(p.comparisons),
+      p.tally,
     ]),
   );
 
-export const releaseRows = (runs: readonly Run[]) =>
-  [...Map.groupBy(runs, ({ release }) => release), ["every release", runs] as const].map(([release, own]) => [
-    release,
-    String(own.length),
-    ...HONESTY.map((measure) => measure.counts(own)),
-  ]);
+const honestyRow = (label: string, own: readonly Run[]) => [
+  label,
+  String(own.length),
+  ...HONESTY.map((measure) => measure.counts(own)),
+];
+
+function stratifyRelease(label: string, runs: readonly Run[]): string[][] {
+  const keyed = Map.groupBy(runs, ({ aaLevels }) => {
+    const levels = [...new Set(aaLevels)].toSorted((a, b) => a - b);
+    return levels.length === 0
+      ? null
+      : levels.length === 1
+        ? String(levels[0])
+        : `mixed (${levels.join("/")})`;
+  });
+  const levels = [...keyed.keys()]
+    .filter((k): k is string => k !== null)
+    .toSorted((a, b) => Number(a) - Number(b) || a.localeCompare(b));
+  if (levels.length <= 1) return [honestyRow(label, runs)];
+  const unpowered = keyed.get(null) ?? [];
+  return [
+    ...levels.map((level) => honestyRow(`${label} (level ${level})`, keyed.get(level) ?? [])),
+    ...(unpowered.length > 0 ? [honestyRow(`${label} (no powered A/A)`, unpowered)] : []),
+  ];
+}
+
+export const releaseRows = (runs: readonly Run[]): string[][] => [
+  ...[...Map.groupBy(runs, ({ release }) => release)].flatMap(([r, own]) => stratifyRelease(r, own)),
+  ...stratifyRelease("every release", runs),
+];
 
 const per = (dollars: number | null, count: number) =>
   money(dollars === null || count === 0 ? null : dollars / count);
@@ -223,7 +227,7 @@ const costRows = (runs: readonly Run[]) =>
     run.name,
     new Date(run.launched).toISOString().slice(0, 10),
     run.setting,
-    run.live ? "live" : run.ending,
+    stateOf(run),
     String(run.promotions.length),
     String(run.confirmed),
     money(run.dollars),
@@ -234,87 +238,38 @@ const costRows = (runs: readonly Run[]) =>
     per(run.repriced, run.confirmed),
   ]);
 
-function logCheckHarness(logPath: string) {
-  let latest: string | null = null;
-  eachEvent(logPath, ({ kind, data }) => {
-    if (kind === "build.call" && data.tool === "check_harness" && isString(data.text)) {
-      latest = data.text;
-    }
-  });
-  if (latest === null) return null;
-  const splitList = (raw: string | undefined): string[] =>
-    raw === undefined || raw.trim() === "none"
-      ? []
-      : raw
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean);
-  const programs = splitList(HARNESS_PROGRAMS_RE.exec(latest)?.[1]);
-  const docs = splitList(HARNESS_DOCS_RE.exec(latest)?.[1]);
-  const guideMatch = HARNESS_GUIDE_RE.exec(latest)?.[1];
-  return { programs, docs, guideLines: guideMatch === undefined ? null : Number(guideMatch) };
-}
-
 function harnessRows(runs: readonly Run[]): string[][] {
   return runs.map((run) => {
-    const state = run.live ? "live" : run.ending;
+    const head = [
+      run.name,
+      run.setting,
+      stateOf(run),
+      String(run.checkpoints),
+      String(run.promotions.length),
+    ];
     const found = latestHarnessInventory(
       join(dirname(run.logPath), "states"),
       [run.latestHarness, run.promotedHarness],
       run.starterHarness,
     );
-    if (found !== null) {
-      const { inventory: inv } = found;
-      return [
-        run.name,
-        run.setting,
-        state,
-        String(run.checkpoints),
-        String(run.promotions.length),
-        inv.programs.length === 0 ? "0" : `${String(inv.programs.length)} (${String(inv.binLines)}L)`,
-        inv.libFiles === 0 ? MISSING : `${String(inv.libFiles)}f / ${String(inv.libLines)}L`,
-        inv.docs.length === 0 ? "0" : `${String(inv.docs.length)} (${formatBytes(inv.docBytes)})`,
-        inv.guideLines === null ? "none" : `${String(inv.guideLines)}L (${formatBytes(inv.guideBytes)})`,
-        inv.programs.join(", ") || MISSING,
-      ];
-    }
-    const logged = logCheckHarness(run.logPath);
-    if (logged !== null) {
-      return [
-        run.name,
-        run.setting,
-        state,
-        String(run.checkpoints),
-        String(run.promotions.length),
-        `${String(logged.programs.length)} (log)`,
-        "log-only",
-        logged.docs.length === 0 ? "0" : `${String(logged.docs.length)} (log)`,
-        logged.guideLines === null ? "none" : `${String(logged.guideLines)}L`,
-        logged.programs.join(", ") || MISSING,
-      ];
-    }
+    if (found === null) return [...head, MISSING, MISSING, MISSING, MISSING, MISSING];
+    const { inventory: inv } = found;
     return [
-      run.name,
-      run.setting,
-      state,
-      String(run.checkpoints),
-      String(run.promotions.length),
-      MISSING,
-      MISSING,
-      MISSING,
-      MISSING,
-      MISSING,
+      ...head,
+      inv.programs.length === 0 ? "0" : `${String(inv.programs.length)} (${String(inv.binLines)}L)`,
+      inv.libFiles === 0 ? MISSING : `${String(inv.libFiles)}f / ${String(inv.libLines)}L`,
+      inv.docs.length === 0 ? "0" : `${String(inv.docs.length)} (${formatBytes(inv.docBytes)})`,
+      inv.guideLines === null ? "none" : `${String(inv.guideLines)}L (${formatBytes(inv.guideBytes)})`,
+      inv.programs.join(", ") || MISSING,
     ];
   });
 }
 
 async function main(args: CommandArgs): Promise<number> {
-  const format = formatOf(args);
-  const rows = args.value("rows") ?? "recent";
+  const [format, rows] = [formatOf(args), args.value("rows") ?? "recent"];
   const rowMode = ROW_MODES.find((mode) => mode === rows);
   if (rowMode === undefined) return args.die(`--rows takes ${ROW_MODES.join(", ")}; got ${rows}`);
-  const [has, holds] = [args.list("has"), args.list("holds")];
-  const since = args.value("since") ?? SINCE;
+  const [has, holds, since] = [args.list("has"), args.list("holds"), args.value("since") ?? SINCE];
   const { runs, skipped } = await loadRuns(
     { home: args.value("runs"), since, names: args.list("name"), has, holds, repo: runtimeProcess.cwd() },
     rowMode === "cost" ? "full" : "unpriced",
@@ -337,7 +292,15 @@ async function main(args: CommandArgs): Promise<number> {
   } satisfies Record<(typeof ROW_MODES)[number], () => string>;
   console.log(tables[rowMode]());
   if (format === "tsv") return 0;
-  if (rowMode === "recent") console.log(`\n${recentSummary(listed)}`);
+  if (rowMode === "recent") {
+    const past = listed.filter((run) => !run.live);
+    const medians = [MEASURES.firstPromotion, MEASURES.rung, MEASURES.rungDollars].map(
+      (measure) => `${measure.name} ${valued(measure, past)}`,
+    );
+    console.log(
+      `\nFinished runs listed ${String(past.length)}, by their medians: ${medians.join(", ")}. Live runs: ${String(listed.length - past.length)}.`,
+    );
+  }
   const only = has.length + holds.length > 0 ? `, only runs with ${[...has, ...holds].join(", ")}` : "";
   const promotions = runs.reduce((sum, run) => sum + run.promotions.length, 0);
   console.log(`\n${String(runs.length)} campaigns, ${String(promotions)} promotions, since ${since}${only}.`);

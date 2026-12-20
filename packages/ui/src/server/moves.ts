@@ -135,10 +135,14 @@ function validShare(counts: readonly number[]): Share {
 }
 
 export function steppedOf(
-  tested: { readonly differences: readonly number[]; readonly unbilled?: readonly number[] },
+  tested: {
+    readonly differences: readonly number[];
+    readonly unbilled?: readonly number[];
+    readonly test?: StepTest;
+  },
   method?: StepTest,
 ) {
-  const { wins, losses, ties, p } = testOf(tested.unbilled ?? tested.differences, method);
+  const { wins, losses, ties, p } = testOf(tested.unbilled ?? tested.differences, tested.test ?? method);
   return { tally: { wins, losses, ties }, p };
 }
 
@@ -158,9 +162,7 @@ const ownSolvesByKey = once((log) => {
     ({ start, under }) =>
       `${isString(start.comparison) ? start.comparison : ""}\0${under.task}\0${under.harness}`,
   );
-  for (const list of grouped.values()) {
-    list.sort((one, other) => one.started - other.started);
-  }
+  for (const list of grouped.values()) list.sort((one, other) => one.started - other.started);
   return grouped;
 });
 
@@ -177,17 +179,13 @@ function medianTurnsOf(turns: Report["turns"]): ComparisonBar["medianTurns"] {
   return old === null && fresh === null ? null : { old, fresh };
 }
 
-function reportFieldsOf({
-  move,
-  report,
-  pairs,
-  method,
-}: {
-  readonly move: ComparisonMove;
-  readonly report: Report | null;
-  readonly pairs: readonly Paired[];
-  readonly method?: StepTest;
-}) {
+function reportFieldsOf(
+  move: ComparisonMove,
+  report: Report | null,
+  pairs: readonly Paired[],
+  method: StepTest,
+  baseMethod: StepTest,
+) {
   const split = report === null ? null : splitOf(pairs, report);
   const scored = report?.scored ?? null;
   const tested = scored === null ? null : testedSet(scored, report?.frontier ?? null);
@@ -202,18 +200,20 @@ function reportFieldsOf({
     medianTurns: report === null ? null : medianTurnsOf(report.turns),
     detectable: tested?.detectable ?? null,
     noise:
-      report?.noise === null || report?.noise === undefined
+      report?.noise == null
         ? null
         : {
-            ...steppedOf(report.noise, method),
+            ...steppedOf(report.noise, report.noise.test ?? baseMethod),
             scores: scoresIn(report.noise),
             flips: report.noise.flips,
+            ...(report.noise.test === undefined ? {} : { test: report.noise.test }),
+            ...(report.noise.vetoed === true ? { vetoed: true as const } : {}),
             ...(report.noise.judging === undefined ? {} : { judging: report.noise.judging }),
           },
     carried: report === null ? null : carriedIn(pairs),
     rulings: move.rulings,
     sets:
-      report?.frontier === null || report?.frontier === undefined || report.retained === null
+      report?.frontier == null || report.retained === null
         ? null
         : {
             frontier: steppedOf(report.frontier, method),
@@ -246,8 +246,10 @@ export const barsIn = once((log): ComparisonBar[] => {
       list.flatMap((each) => (each.index > before && each.index < move.index ? [each.id] : []));
     const fixed = fixedIn(events, move.id);
     const reportData = reports.get(move.id)?.data;
+    const report = reported(events, move.id);
     const setting = fixed?.setting ?? reportData?.setting;
-    const method = fixed?.test ?? stepTestIn(reportData);
+    const baseMethod = fixed?.test ?? stepTestIn(reportData);
+    const method = report?.scored?.test ?? baseMethod;
     return {
       id: move.id,
       move: move.index,
@@ -260,7 +262,7 @@ export const barsIn = once((log): ComparisonBar[] => {
       tasks: move.tasks,
       tally: move.tally,
       reading: move.reading,
-      ...reportFieldsOf({ move, report: reported(events, move.id), pairs: pairs.get(move.id) ?? [], method }),
+      ...reportFieldsOf(move, report, pairs.get(move.id) ?? [], method, baseMethod),
       load: records.get(`comparison ${move.id}`)?.load ?? null,
       named: move.named,
       cut: move.cut,

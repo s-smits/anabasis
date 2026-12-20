@@ -238,6 +238,20 @@ describe("the programs a harness installed", () => {
       docs: ["survey.md"],
       hook: true,
     });
+    const withTool = {
+      name: "svy_est",
+      description: "Estimate.",
+      parameters: { type: "object", properties: {} },
+    };
+    expect(
+      harnessCapabilities(state, { presets: ["bash"], tools: [withTool], toolTree: tree }).libraries,
+    ).toEqual(["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"]);
+    expect(
+      harnessCapabilities(state, { presets: ["read"], tools: [withTool], toolTree: tree }).libraries,
+    ).toEqual(["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"]);
+    expect(harnessCapabilities(state, { presets: [], tools: [withTool], toolTree: tree }).libraries).toEqual(
+      [],
+    );
     for (const absent of [null, join(state, "missing")]) {
       expect(harnessCapabilities(state, { ...harness, toolTree: absent })).toEqual({
         programs: [],

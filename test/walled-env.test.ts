@@ -13,7 +13,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { type CommandSandbox, sandboxBase, solveDirs } from "../src/tools/command.ts";
+import { type CommandSandbox, sandboxBase, solveDirs, solverSandbox } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
@@ -285,4 +285,59 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       }
     });
   });
+
+  it("reuses one persistent overlay file worker across 30 file ops and drops it cleanly before exec", async () => {
+    await withSeat(async (_bareEnv, wall, canary) => {
+      const lowerTree = join(dirname(canary), ".ana", "d2", "c", "states", "tree-overlay");
+      mkdirSync(join(lowerTree, "lib"), { recursive: true });
+      writeFileSync(join(lowerTree, "lib", "base.py"), "BASE=1\n");
+      const solved = solverSandbox({
+        base: wall.base,
+        dirs: wall.dirs,
+        toolTree: lowerTree,
+        toolBuild: null,
+        limits: { shellDefaultSeconds: 5, shellMaxSeconds: 10 },
+      });
+      const env = sandboxedEnv(solved);
+      try {
+        for (let i = 0; i < 30; i += 1) {
+          const path = `walk-${String(i)}.txt`;
+          value(await env.writeFile(path, `line-${String(i)}\n`, context));
+          expect(value(await env.fileInfo(path, context)).kind).toBe("file");
+          expect(value(await env.readTextFile(path, context))).toBe(`line-${String(i)}\n`);
+        }
+        expect(value(await env.readTextFile("$ANA_TOOLCHAIN/lib/base.py", context))).toBe("BASE=1\n");
+
+        const firstExec = await env.exec(
+          'printf "EXEC_WROTE_TOOL=1\\n" > "$ANA_TOOLCHAIN/lib/from_exec.py" && printf "exec-home\\n" > "$HOME/from_exec.txt"',
+          undefined,
+          context,
+        );
+        expect(firstExec.ok && firstExec.value.exitCode === 0).toBe(true);
+        expect(value(await env.readTextFile("$ANA_TOOLCHAIN/lib/from_exec.py", context))).toBe(
+          "EXEC_WROTE_TOOL=1\n",
+        );
+        expect(value(await env.readTextFile("from_exec.txt", context))).toBe("exec-home\n");
+
+        value(await env.writeFile("$ANA_TOOLCHAIN/lib/from_file.py", "FILE_WROTE_TOOL=2\n", context));
+        let seen = "";
+        const secondExec = await env.exec(
+          'cat "$ANA_TOOLCHAIN/lib/from_file.py" && cat "$ANA_TOOLCHAIN/lib/base.py"',
+          {
+            onOutput: (chunk) => {
+              seen += chunk;
+            },
+          },
+          context,
+        );
+        expect(secondExec.ok && secondExec.value.exitCode === 0).toBe(true);
+        expect(seen).toContain("FILE_WROTE_TOOL=2");
+        expect(seen).toContain("BASE=1");
+        expect(existsSync(join(lowerTree, "lib", "from_exec.py"))).toBe(false);
+        expect(existsSync(join(lowerTree, "lib", "from_file.py"))).toBe(false);
+      } finally {
+        await env.cleanup(context);
+      }
+    });
+  }, 30_000);
 });

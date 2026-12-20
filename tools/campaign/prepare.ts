@@ -38,7 +38,7 @@ export function ungated(campaign: Pick<Campaign, "tasks" | "pack">, events: read
     ),
   );
   return campaign.tasks
-    .map(campaign.pack)
+    .map((task) => campaign.pack(task))
     .filter((task) => !gated.has(taskVersion(task)) && !calibrated.has(task.taskId));
 }
 
@@ -104,9 +104,8 @@ function resolveHeld(events: readonly LogEvent[], ids: readonly string[]) {
     const { version, taskId } = match;
     if (matches.some((task) => task.version !== version))
       throw new Error(`${id} has multiple held versions. Specify its exact version. No label was applied.`);
-    if (pending.some((tasks) => !Array.isArray(tasks) || tasks.includes(version))) {
+    if (pending.some((tasks) => !Array.isArray(tasks) || tasks.includes(version)))
       throw new Error(`${taskId} may be in an unfinished comparison. No label was applied.`);
-    }
     labels.set(version, taskId ?? id);
   }
   return labels;
@@ -132,9 +131,8 @@ export async function runPrepare(input: PrepareRequest): Promise<number> {
 
 export async function prepare(input: PrepareRequest): Promise<number> {
   const { campaign, practice, level, infeasible = [], note } = input;
-  if (!Number.isInteger(practice) || practice < 0) {
+  if (!Number.isInteger(practice) || practice < 0)
     throw new Error(`--practice ${String(practice)}: the practice tasks are a whole number`);
-  }
   const { log, contract } = campaign;
   let events = read(log, TRACE_KINDS);
   const labels = resolveHeld(events, infeasible);
@@ -154,11 +152,10 @@ export async function prepare(input: PrepareRequest): Promise<number> {
       console.log(`${task.taskId}: refused: ${packaged.reason}`);
     }
   }
-  if (fresh.length > 0) {
+  if (fresh.length > 0)
     console.log(
       `${String(fresh.length)} of the pack's tasks proposed: ${String(fresh.length - refused)} held out, ${String(refused)} refused`,
     );
-  }
   const packages = campaign.packages();
   if (labels.size === 0 && (await verifyAccepted(campaign, events, packages, record)))
     events = read(log, TRACE_KINDS);
@@ -181,11 +178,10 @@ export async function prepare(input: PrepareRequest): Promise<number> {
     record("task.state", { version, state: "released" });
     console.log(`${packages.get(version)?.taskId ?? version}${why} released for practice, and never scored`);
   }
-  if (picked.length < missing) {
+  if (picked.length < missing)
     console.log(
       `practice is ${String(missing - picked.length)} short of ${String(practice)}: a release takes whole families up to half of the ${String(pool.length)} held out, so that a comparison has tasks to score`,
     );
-  }
   for (const [version, taskId] of labels) {
     record("task.state", {
       version,
@@ -203,9 +199,8 @@ export async function prepare(input: PrepareRequest): Promise<number> {
 export async function prepareCommand(args: readonly string[]): Promise<number> {
   const { values } = parseArgs({ args: [...args], options: OPTIONS });
   const practice = Number(values.practice);
-  if (!Number.isInteger(practice) || practice < 0) {
+  if (!Number.isInteger(practice) || practice < 0)
     throw new Error(`--practice ${values.practice}: the practice tasks are a whole number`);
-  }
   return runPrepare({
     campaign: await openCampaign(packNamed(values)),
     practice,

@@ -105,18 +105,19 @@ export async function releaseLeft(
   return left;
 }
 
+export function chmodDirsSync(dir: string): void {
+  chmodSync(dir, 0o700);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) chmodDirsSync(join(dir, entry.name));
+  }
+}
+
 export async function removeWhole(root: string): Promise<void> {
   try {
     await rm(root, { recursive: true, force: true });
     return;
   } catch {
-    const open = (dir: string): void => {
-      chmodSync(dir, 0o700);
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isDirectory()) open(join(dir, entry.name));
-      }
-    };
-    open(root);
+    chmodDirsSync(root);
   }
   await rm(root, { recursive: true, force: true });
 }

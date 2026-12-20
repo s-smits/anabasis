@@ -3,7 +3,7 @@ import type { ToolRegistration } from "@earendil-works/pi-durable";
 import type { TSchema } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { DELIVERABLES } from "../kernel/answer-files.ts";
-import type { Engine } from "../kernel/verify.ts";
+import type { Engine, Task } from "../kernel/verify.ts";
 import { read } from "../kernel/log.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import {
@@ -18,6 +18,7 @@ import {
   readlinkSync,
   realpathSync,
   renameSync,
+  replaceFile,
   rmSync,
   statSync,
   symlinkSync,
@@ -34,6 +35,7 @@ import { compareCodeUnits } from "../meta/stable-json.ts";
 import { inExamSandbox, linkInput, networkReach, networkSentence, solveDirs } from "../tools/command.ts";
 import type { CommandSandbox, ExaminerSandboxPolicy, SolveDirs } from "../tools/command.ts";
 import { codingTools } from "../tools/coding.ts";
+import type { reviewsOf, taskHistory } from "./record.ts";
 import { installedPrograms } from "../harness/programs.ts";
 
 const FROM_FILE =
@@ -175,34 +177,34 @@ export function fromHome<Parameters extends TSchema>(
 }
 
 function homeFile(home: string | undefined, path: string, encoding: "raw" | "json" | "base64"): JsonValue {
-  if (home === undefined) {
+  if (home === undefined)
     throw new Error(`from_file names ${path}, and this session has no home: give the value inline`);
-  }
   const root = realpathSync(home);
   const file = resolve(root, path);
-  if (!containsPath(file, root)) {
+  if (!containsPath(file, root))
     throw new Error(
       `from_file names ${path}, which lies outside your home: name a file under it, by its path relative to it`,
     );
-  }
-  if (!existsSync(file)) {
-    throw new Error(`from_file names ${path}, and your home holds no such file`);
-  }
+  if (!existsSync(file)) throw new Error(`from_file names ${path}, and your home holds no such file`);
   const real = realpathSync(file);
-  if (!containsPath(real, root)) {
+  if (!containsPath(real, root))
     throw new Error(`from_file names ${path}, which links outside your home: name a file under it`);
-  }
   const stat = statSync(real);
-  if (!stat.isFile()) {
-    throw new Error(`from_file names ${path}, which is not a regular file`);
-  }
-  if (stat.size > DELIVERABLES.bytes) {
+  if (!stat.isFile()) throw new Error(`from_file names ${path}, which is not a regular file`);
+  if (stat.size > DELIVERABLES.bytes)
     throw new Error(
       `from_file names ${path} (${String(stat.size)} bytes), over the ${String(DELIVERABLES.bytes)}-byte limit`,
     );
-  }
   if (encoding === "base64") return readFileSync(real).toString("base64");
-  const text = readFileSync(real, "utf8");
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(real));
+  } catch (error) {
+    throw new Error(
+      `from_file names ${path}, which is not valid UTF-8 (use encoding: "base64" for binary files)`,
+      { cause: error },
+    );
+  }
   if (encoding === "raw" || !/\.json$/iu.test(real)) return text;
   try {
     return parseJsonAs<JsonValue>(text);
@@ -214,17 +216,11 @@ function homeFile(home: string | undefined, path: string, encoding: "raw" | "jso
 }
 
 const OBJECTS = "objects";
-const SKIP_DIRS: ReadonlySet<string> = new Set([
-  "node_modules",
-  ".bundle-snapshots",
-  "__pycache__",
-  ".git",
-  ".cache",
-  ".cargo",
-  ".local",
-  ".matplotlib",
-  "Library",
-]);
+const SKIP_DIRS: ReadonlySet<string> = new Set(
+  "node_modules .bundle-snapshots __pycache__ .git .cache .cargo .local .matplotlib Library build .venv venv target .pio dist .pytest_cache".split(
+    " ",
+  ),
+);
 
 const isPrivateName = (name: string): boolean =>
   name === ".env" || name.startsWith(".env.") || name.endsWith(".env") || name === "auth.json";
@@ -272,6 +268,41 @@ export function snapshotHome(home: string, store: string, session: string): void
   const entries: HomeEntry[] = [];
   walkHome(home, "", objects, entries);
   writeAtomic(manifest, (temp) => writeFileSync(temp, `${capturedJsonStringify({ session, entries })}\n`));
+}
+
+export function syncExamHome(
+  home: string | undefined,
+  tasks: readonly Task[],
+  state: {
+    readonly metrics: ReturnType<typeof taskHistory>["metrics"];
+    readonly reviews: ReturnType<typeof reviewsOf>;
+    readonly opening: string;
+    readonly hostTasks: Set<string>;
+  },
+): void {
+  if (home === undefined) return;
+  replaceFile(join(home, "metrics.json"), `${capturedJsonStringify(state.metrics, null, 2)}\n`);
+  replaceFile(join(home, "reviews.json"), `${capturedJsonStringify(state.reviews, null, 2)}\n`);
+  replaceFile(join(home, "opening.md"), `${state.opening}\n`);
+  const tasksDir = join(home, "tasks");
+  const stat = lstatSync(tasksDir, { throwIfNoEntry: false });
+  if (stat && !stat.isDirectory()) rmSync(tasksDir, { force: true });
+  mkdirSync(tasksDir, { recursive: true });
+  const current = new Set<string>();
+  for (const { taskId, family, publicInput, hidden, checker } of tasks) {
+    if (!isSafePathSegment(taskId)) continue;
+    const name = `${taskId}.json`;
+    current.add(name);
+    replaceFile(
+      join(tasksDir, name),
+      `${capturedJsonStringify({ taskId, family, publicInput, hidden, checker }, null, 2)}\n`,
+    );
+  }
+  for (const name of state.hostTasks) {
+    if (!current.has(name)) rmSync(join(tasksDir, name), { force: true });
+  }
+  state.hostTasks.clear();
+  for (const name of current) state.hostTasks.add(name);
 }
 
 export function restoreHome(store: string, session: string, target: string): boolean {

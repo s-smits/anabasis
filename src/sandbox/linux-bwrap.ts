@@ -1,4 +1,12 @@
-import { existsSync, lstatSync, realpathSync, statSync } from "../meta/filesystem.ts";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "../meta/filesystem.ts";
 import { homedir } from "../meta/os.ts";
 import { dirname, isAbsolute, join } from "../meta/path.ts";
 import { posixContainsPath } from "../meta/path-containment.ts";
@@ -6,7 +14,13 @@ import { asError, type RuntimePlatform } from "../meta/runtime-values.ts";
 import { sha256OfFile } from "../meta/digest.ts";
 import { capturedExecPath, runtimeProcess } from "../meta/process.ts";
 import { boundText } from "../meta/bounded-text.ts";
-import { type OptionalEnvValues, type SandboxSupport, surroundingSandbox } from "./policy.ts";
+import {
+  BUILT_COMMAND_SCRATCH_ROOT,
+  type OptionalEnvValues,
+  type SandboxSupport,
+  surroundingSandbox,
+} from "./policy.ts";
+import { chmodDirsSync } from "./sandbox-root.ts";
 
 export const LINUX_BWRAP_ID = "linux-bwrap/v1" as const;
 
@@ -112,12 +126,34 @@ function attestBwrap(bwrapPath: string): { mechanismDigest: string } | { refused
   const metadata = [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
   const remembered = ATTESTED_BWRAP.get(bwrapPath);
   if (remembered?.metadata === metadata) return { mechanismDigest: remembered.mechanismDigest };
-  const canary = runBwrap(
-    bwrapPath,
-    [...bwrapOpenReadArgs({ network: false }), "--overlay-src", "/usr", "--tmp-overlay", "/usr", "/bin/true"],
-    {},
-  );
-  if (!canary.ok) return { refused: classifyBwrapRefusal(canary.error, bwrapPath) };
+  mkdirSync(BUILT_COMMAND_SCRATCH_ROOT, { recursive: true, mode: 0o700 });
+  const probeRoot = mkdtempSync(join(BUILT_COMMAND_SCRATCH_ROOT, "bwrap-attest-"));
+  const [lower, upper, work, target] = [
+    join(probeRoot, "lower"),
+    join(probeRoot, "upper"),
+    join(probeRoot, "work"),
+    join(probeRoot, "target"),
+  ] as const;
+  try {
+    for (const dir of [lower, upper, work, target]) mkdirSync(dir, { recursive: true });
+    const canary = runBwrap(
+      bwrapPath,
+      [...bwrapOpenReadArgs(false), "--overlay-src", lower, "--overlay", upper, work, target, "/bin/true"],
+      {},
+    );
+    if (!canary.ok) return { refused: classifyBwrapRefusal(canary.error, bwrapPath) };
+  } finally {
+    try {
+      rmSync(probeRoot, { recursive: true, force: true });
+    } catch {
+      try {
+        chmodDirsSync(probeRoot);
+        rmSync(probeRoot, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup races on the attestation scratch directory.
+      }
+    }
+  }
   const mechanismDigest = sha256OfFile(bwrapPath);
   ATTESTED_BWRAP.set(bwrapPath, { metadata, mechanismDigest });
   return { mechanismDigest };
@@ -165,27 +201,13 @@ function bwrapEnvironmentArgs(environment: OptionalEnvValues): string[] {
 const bwrapBinds = (flag: "--ro-bind" | "--bind", paths: readonly string[]): string[] =>
   paths.flatMap((path) => [flag, path, path]);
 
-function bwrapOpenReadArgs(options: { network: boolean }): string[] {
+function bwrapOpenReadArgs(network: boolean): string[] {
   return [
-    "--die-with-parent",
-    "--new-session",
-    "--unshare-user",
-    "--cap-drop",
-    "ALL",
-    "--disable-userns",
-    "--unshare-ipc",
-    "--unshare-uts",
-    "--unshare-cgroup",
-    "--unshare-pid",
-    ...(options.network ? [] : ["--unshare-net"]),
-    "--clearenv",
-    "--ro-bind",
-    "/",
-    "/",
-    "--proc",
-    "/proc",
-    "--dev",
-    "/dev",
+    ..."--die-with-parent --new-session --unshare-user --cap-drop ALL --disable-userns --unshare-ipc --unshare-uts --unshare-cgroup --unshare-pid".split(
+      " ",
+    ),
+    ...(network ? [] : ["--unshare-net"]),
+    ..."--clearenv --ro-bind / / --proc /proc --dev /dev".split(" "),
   ];
 }
 
@@ -208,7 +230,7 @@ export function bwrapCommandArgs(options: {
 }): string[] {
   const { overlay } = options;
   return [
-    ...bwrapOpenReadArgs({ network: options.network }),
+    ...bwrapOpenReadArgs(options.network),
     ...bwrapTmpfsDenies(options.readDenies),
     ...(options.network ? bwrapBinds("--ro-bind", networkResolverReadPaths()) : []),
     ...bwrapBinds("--ro-bind", options.readAllowRoots),

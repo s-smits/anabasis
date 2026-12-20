@@ -89,6 +89,14 @@ export const checks = {
     await Bun.sleep(40);
     for (;;) {}
   },
+  olderSpins: async () => {
+    await Bun.sleep(40);
+    for (;;) {}
+  },
+  newerWaits: async () => {
+    await Bun.sleep(250);
+    return true;
+  },
   exits: () => process.exit(0),
   detaches: async () => {
     const child = Bun.spawn([process.execPath, "-e", "await new Promise(() => {})", "${DETACHED}"], {
@@ -168,6 +176,8 @@ const BRIEF = {
     check("spins", "spin"),
     check("spinsAfterFast", "spinRace"),
     check("fast", "spinRace"),
+    check("olderSpins", "spinOldest"),
+    check("newerWaits", "spinOldest"),
     check("exits", "exit"),
     check("detaches", "detach"),
   ],
@@ -311,6 +321,11 @@ describe.skipIf(!osIsolationSupport().ok)("a verdict's checks", () => {
     expect(await within(brief(task("spinRace"), {}), 5000)).toEqual({
       kind: "faulty",
       check: "spinsAfterFast",
+      reason: "the check timed out, holding the cell past 900 ms",
+    });
+    expect(await within(brief(task("spinOldest"), {}), 5000)).toEqual({
+      kind: "faulty",
+      check: "olderSpins",
       reason: "the check timed out, holding the cell past 900 ms",
     });
     expect(await verify(task("exit"), {})).toMatchObject({ kind: "non-result" });

@@ -111,6 +111,7 @@ export function submitHookCommand(
   inputs: Readonly<Record<string, string>> | undefined,
 ): string {
   if (inputs === undefined) return shellQuote(hook);
+  mkdirSync(staged, { recursive: true });
   const manifest = join(staged, "inputs.json");
   replaceFile(manifest, capturedJsonStringify(inputs));
   return `ANA_INPUTS=${shellQuote(manifest)} ${shellQuote(hook)}`;

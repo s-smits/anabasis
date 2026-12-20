@@ -374,14 +374,23 @@ function decision(state: CampaignState): Move | null {
   const asked = requestedTasks(state);
   if (asked !== null) return asked;
   const missing = shortBy(state);
-  return missing > 0
-    ? examine(state, "tasks", `write ${plural(missing, "new task")} for the frozen candidate and incumbent`)
-    : {
-        move: "compare",
-        fresh: pair.fresh,
-        reference: pair.old,
-        why: "decide promotion on newly written tasks",
-      };
+  const powered = poweredFloor(state.plan.wanted.level, state.plan.wanted.target);
+  if (missing > 0 && !(state.supply.held >= powered && attemptsIn(stalledRounds(state)) > 0)) {
+    return examine(
+      state,
+      "tasks",
+      `write ${plural(missing, "new task")} for the frozen candidate and incumbent`,
+    );
+  }
+  return {
+    move: "compare",
+    fresh: pair.fresh,
+    reference: pair.old,
+    why:
+      missing > 0
+        ? `decide promotion on ${plural(state.supply.held, "newly written task")} after Examiner stalled`
+        : "decide promotion on newly written tasks",
+  };
 }
 
 function tasks(state: CampaignState): Move | null {
@@ -400,7 +409,7 @@ function tasks(state: CampaignState): Move | null {
     supply.released === 0 &&
     (plan.practice ?? 0) > 0 &&
     all.length === 0 &&
-    !events.some(({ kind }) => kind === "exam.finished")
+    !events.some((event) => event.kind === "exam.finished" && !sessionInterrupted(event))
   )
     return examine(state, "tasks", "Examiner chooses the first practice families");
   if (
@@ -435,9 +444,7 @@ export function tasksToAskFor(events: readonly LogEvent[], plan: Plan): number {
 function shortBy({ plan, supply, all, events }: CampaignState): number {
   const promoted = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   if (freshIncumbent(events)) {
-    return pendingDecision(events) === null
-      ? Math.max(0, (plan.practice ?? 0) - supply.released)
-      : Math.max(0, plan.wanted.target - supply.held);
+    return pendingDecision(events) === null ? 0 : Math.max(0, plan.wanted.target - supply.held);
   }
   if (needsStarterCheck(events)) {
     return Math.max(0, plan.wanted.target - heldOutAfter(events, promoted));
@@ -537,7 +544,23 @@ function postPromotionSupply(state: CampaignState, owed: boolean, needed: number
 
 function noRoom(state: CampaignState): Move | null {
   const { reports, reference, events } = state;
-  if (freshIncumbent(events)) return null;
+  if (freshIncumbent(events)) {
+    const since = events.findLastIndex(({ kind }) => isReferenceChange(kind));
+    const scored = reports.filter(
+      ({ at, report }) =>
+        at > since && (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
+    );
+    const closed = scored.slice(scored.findLastIndex(({ report }) => headroomStatus(report) === "open") + 1);
+    const reason = closed.every(({ report }) => headroomStatus(report) === "unsolvable")
+      ? "recorded no valid reference answer"
+      : "left too little scoring headroom";
+    return closed.length >= state.plan.patience
+      ? end(
+          "no-room",
+          `${plural(closed.length, "comparison")} in a row ${reason} (${closed.map(({ id }) => id).join(", ")}): Examiner could not create tasks with scoring headroom`,
+        )
+      : null;
+  }
   const room = referenceRoom(reports, reference);
   const owed = needsStarterCheck(events);
   const needed = poweredFloor(state.plan.wanted.level, state.plan.wanted.target);

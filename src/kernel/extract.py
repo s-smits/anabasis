@@ -3,20 +3,30 @@ import io, json, posixpath, re, sys, xml.etree.ElementTree as ET, zipfile
 ERRORS = {"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!"}
 UNDECLARED_NS = re.compile(r"</?([A-Za-z_][\w.-]*):")
 MAX_MEMBER_BYTES = 16 * 1024 * 1024
+MAX_TOTAL_BYTES = 32 * 1024 * 1024
 MAX_DB_CELL_CHARS = 2000
 MAX_SQLITE_LENGTH = 16 * 1024 * 1024
+total_read = 0
 tag = lambda el: el.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1]
 num = lambda path: int(m.group(1)) if (m := re.search(r"(\d+)\.xml$", path)) else 0
 text_of = lambda el, name: "".join(n.text or "" for n in el.iter() if tag(n) == name)
 cap_text = lambda value, limit: value if len(value) <= limit else value[:max(0, limit - 12)] + "\n[truncated]"
 
 def read_member(zf, path):
-    if zf.getinfo(path).file_size > MAX_MEMBER_BYTES:
+    global total_read
+    info = zf.getinfo(path)
+    if info.file_size > MAX_MEMBER_BYTES:
         raise ValueError(f"{path} exceeds {MAX_MEMBER_BYTES} byte limit")
+    remaining = MAX_TOTAL_BYTES - total_read
+    if remaining <= 0 or info.file_size > remaining:
+        raise ValueError(f"archive exceeds {MAX_TOTAL_BYTES} byte total limit")
     with zf.open(path) as f:
-        data = f.read(MAX_MEMBER_BYTES + 1)
+        data = f.read(min(MAX_MEMBER_BYTES, remaining) + 1)
     if len(data) > MAX_MEMBER_BYTES:
         raise ValueError(f"{path} exceeds {MAX_MEMBER_BYTES} byte limit")
+    total_read += len(data)
+    if total_read > MAX_TOTAL_BYTES:
+        raise ValueError(f"archive exceeds {MAX_TOTAL_BYTES} byte total limit")
     return data
 
 def parse_xml(raw):

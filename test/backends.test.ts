@@ -4,7 +4,7 @@ import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { antigravityAuthStatus, antigravityVendor } from "../src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable } from "../src/agent/backends/claude.ts";
-import { resetOf } from "../src/kernel/solve.ts";
+import { nonRetryableProvider, resetOf, waitableProviderReason } from "../src/kernel/solve.ts";
 import { CODEX_AUTH_ENV, codexAuthStatus, codexCredential } from "../src/agent/backends/codex-auth.ts";
 import {
   type BackendOptions,
@@ -18,6 +18,7 @@ import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
 import { asRecord, type JsonValue } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { errorMessage } from "../src/meta/runtime-values.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -124,41 +125,64 @@ describe("the three backends", () => {
     expect(catalog.getModel("deepinfra", "deepseek/deepseek-v4.1-flash-1017")).toBeUndefined();
   });
 
-  it.each([-60, 60])(
-    "refuses a Codex login with %s seconds left without refreshing or writing it",
-    async (seconds) => {
+  it("reloads an unexpired Codex login inside the 5-minute refresh window without refreshing, and fails retryably once expired", async () => {
+    const makeAuth = (seconds: number, account: string) => {
       const claims = {
         exp: Math.floor(Date.now() / 1000) + seconds,
-        "https://api.openai.com/auth": { chatgpt_account_id: "test-account" },
+        "https://api.openai.com/auth": { chatgpt_account_id: account },
       };
       const access = ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
-      const auth = JSON.stringify({ tokens: { access_token: access, refresh_token: "r" } });
-      writeFileSync(join(home, "auth.json"), auth);
-      const models = backends(options);
-      const provider = models.getProvider("openai-codex");
-      const oauth = provider?.auth.oauth;
-      if (provider === undefined || oauth === undefined) {
-        throw new Error("the Codex OAuth provider is missing");
-      }
-      let refreshes = 0;
-      models.setProvider({
-        ...provider,
-        auth: {
-          ...provider.auth,
-          oauth: {
-            ...oauth,
-            refresh: async (credential) => {
-              refreshes += 1;
-              return { ...credential, expires: Date.now() + 3_600_000 };
-            },
+      return { access, raw: JSON.stringify({ tokens: { access_token: access, refresh_token: "r" } }) };
+    };
+    const expiringSoon = makeAuth(60, "test-soon");
+    writeFileSync(join(home, "auth.json"), expiringSoon.raw);
+    const models = backends(options);
+    const provider = models.getProvider("openai-codex");
+    const oauth = provider?.auth.oauth;
+    if (provider === undefined || oauth === undefined) {
+      throw new Error("the Codex OAuth provider is missing");
+    }
+    let refreshes = 0;
+    models.setProvider({
+      ...provider,
+      auth: {
+        ...provider.auth,
+        oauth: {
+          ...oauth,
+          refresh: async (credential) => {
+            refreshes += 1;
+            return { ...credential, expires: Date.now() + 3_600_000 };
           },
         },
-      });
-      await expect(models.getAuth("openai-codex")).rejects.toThrow();
-      expect(refreshes).toBe(0);
-      expect(readFileSync(join(home, "auth.json"), "utf8")).toBe(auth);
-    },
-  );
+      },
+    });
+    expect((await models.getAuth("openai-codex"))?.auth.apiKey).toBe(expiringSoon.access);
+    expect(refreshes).toBe(0);
+    expect(readFileSync(join(home, "auth.json"), "utf8")).toBe(expiringSoon.raw);
+
+    const expired = makeAuth(-60, "test-expired");
+    writeFileSync(join(home, "auth.json"), expired.raw);
+    let failure: unknown;
+    try {
+      await models.getAuth("openai-codex");
+    } catch (error) {
+      failure = error;
+    }
+    const reason = errorMessage(failure);
+    expect(reason).toContain("Codex CLI login expired");
+    expect(nonRetryableProvider(reason)).toBe(false);
+    expect(nonRetryableProvider("Provided authentication token is expired.")).toBe(true);
+    expect(nonRetryableProvider("Your authentication token has expired. Please try refreshing it.")).toBe(
+      true,
+    );
+    expect(refreshes).toBe(0);
+    expect(readFileSync(join(home, "auth.json"), "utf8")).toBe(expired.raw);
+
+    const renewed = makeAuth(3600, "test-renewed");
+    writeFileSync(join(home, "auth.json"), renewed.raw);
+    expect((await models.getAuth("openai-codex"))?.auth.apiKey).toBe(renewed.access);
+    expect(refreshes).toBe(0);
+  });
 
   it("records the model Codex serves from its terminal event, leaving an absent model and backend bill unknown", async () => {
     const claims = {
@@ -387,6 +411,34 @@ describe("the three backends", () => {
           expect(resetOf(msg, new Date("2026-10-12T10:00:00Z"))?.toISOString()).toBe(expectedIso);
         },
       },
+      {
+        make: () =>
+          Response.json(
+            { error: { message: "Too many requests" } },
+            { status: 429, headers: { "retry-after": new Date(Date.now() + 90_000).toUTCString() } },
+          ),
+        check: (msg) => {
+          const parsed = resetOf(msg, new Date());
+          expect(parsed).not.toBeNull();
+          expect(waitableProviderReason(msg, new Date())).toBe(true);
+          expect((parsed?.getTime() ?? 0) - Date.now()).toBeGreaterThan(60_000);
+        },
+      },
+      {
+        make: () =>
+          new Response(
+            `data: ${JSON.stringify({
+              type: "response.failed",
+              response: { error: { message: "Too many requests (retry-after: 45)" } },
+            })}\n\n`,
+            { headers: { "Content-Type": "text/event-stream" } },
+          ),
+        check: (msg) => {
+          const parsed = resetOf(msg, new Date());
+          expect(parsed).not.toBeNull();
+          expect(waitableProviderReason(msg, new Date())).toBe(true);
+        },
+      },
     ];
     for (const entry of cases) {
       const fetch: typeof globalThis.fetch = Object.assign(async () => entry.make(), {
@@ -447,6 +499,43 @@ describe("the three backends", () => {
     expect(hungSse.errorMessage).toContain("idle timeout");
     expect(isRetryableAssistantError(hungSse)).toBe(true);
 
+    const callerAbort = new AbortController();
+    callerAbort.abort();
+    const abortedByCaller = await models
+      .streamSimple(
+        model,
+        { messages: [] },
+        { transport: "sse", fetch: hungSseFetch, timeoutMs: 80, signal: callerAbort.signal },
+      )
+      .result();
+    expect(abortedByCaller.stopReason).toBe("aborted");
+
+    const abortedByRuntimeFetch: typeof globalThis.fetch = Object.assign(
+      async () => {
+        throw new DOMException("The operation was aborted.", "AbortError");
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    );
+    const abortedMidStreamFetch: typeof globalThis.fetch = Object.assign(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new DOMException("The operation was aborted.", "AbortError"));
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+      { preconnect: globalThis.fetch.preconnect },
+    );
+    for (const badFetch of [abortedByRuntimeFetch, abortedMidStreamFetch]) {
+      const runtimeAborted = await models
+        .streamSimple(model, { messages: [] }, { transport: "sse", fetch: badFetch })
+        .result();
+      expect(runtimeAborted.stopReason).toBe("error");
+      expect(isRetryableAssistantError(runtimeAborted)).toBe(true);
+    }
+
     const noTimeout = await models
       .streamSimple(model, { messages: [] }, { transport: "sse", fetch, timeoutMs: 0 })
       .result();
@@ -497,7 +586,14 @@ it("classifies Codex auth state without exposing tokens", () => {
     Bun.env.CODEX_HOME = fresh;
     expect(codexAuthStatus(1000)).toBe("missing");
     const secret = "fake-refresh-secret-value";
-    const jwt = (exp: number) => `h.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.s`;
+    const jwt = (exp: number, accountId?: string) =>
+      `h.${Buffer.from(
+        JSON.stringify(
+          accountId === undefined
+            ? { exp }
+            : { exp, "https://api.openai.com/auth": { chatgpt_account_id: accountId } },
+        ),
+      ).toString("base64url")}.s`;
     writeFileSync(
       join(home, "auth.json"),
       JSON.stringify({ tokens: { access_token: jwt(1000), refresh_token: secret } }),
@@ -515,6 +611,22 @@ it("classifies Codex auth state without exposing tokens", () => {
     }
     writeFileSync(join(home, "auth.json"), "{not-json");
     expect(codexAuthStatus(100_000)).toBe("invalid");
+    writeFileSync(
+      join(home, "auth.json"),
+      JSON.stringify({ tokens: { access_token: jwt(2000, "acct-a"), refresh_token: "disk-refresh" } }),
+    );
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
+      tokens: { access_token: jwt(1000, "acct-a"), refresh_token: "env-refresh" },
+    });
+    expect(codexCredential().refresh).toBe("disk-refresh");
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
+      tokens: { access_token: jwt(1000, "acct-b"), refresh_token: "env-refresh" },
+    });
+    expect(codexCredential().refresh).toBe("env-refresh");
+    Bun.env[CODEX_AUTH_ENV] = JSON.stringify({
+      tokens: { access_token: jwt(1000), refresh_token: "env-refresh" },
+    });
+    expect(codexCredential().refresh).toBe("env-refresh");
     Bun.env.CODEX_HOME = fresh;
     Bun.env[CODEX_AUTH_ENV] = JSON.stringify({ tokens: { access_token: jwt(1000), refresh_token: secret } });
     expect(codexAuthStatus(100_000)).toBe("ready");

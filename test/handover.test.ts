@@ -198,6 +198,7 @@ describe("a campaign's reading", () => {
         ...comparison,
         id: "b-1",
         reading: "step",
+        vetoed: false,
         grain: null,
         repeat: null,
         tally: { wins: 4, losses: 0, ties: 0 },
@@ -215,6 +216,7 @@ describe("a campaign's reading", () => {
         ...comparison,
         id: "g-1",
         reading: null,
+        vetoed: false,
         grain: null,
         repeat: { with: "b-1", tasks: 4 },
         tally: null,
@@ -447,6 +449,9 @@ describe("the Builder's filter over that reading", () => {
     expect(told[0]).toContain(
       "Mean solve: $1.50 / 14.0 turns / 222.4s vs reference $1.50 / 14.0 turns / 222.4s.",
     );
+    expect(formatComparisonHistory(campaignOf(c.events()).steps).at(-1)).toContain(
+      "(inconclusive: ahead, short of the step bar).",
+    );
   });
 
   it.each([
@@ -493,10 +498,11 @@ describe("the Builder's filter over that reading", () => {
       solves: 1,
       versions: ["s1", "s2"],
       reading: "no-step",
-      scored: { wins: 0, losses: 0, ties: 2, p: 0.5, unsolved: 0 },
+      scored: { wins: 0, losses: 1, ties: 1, p: 0.75, unsolved: 0 },
       aside: [],
     });
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
+    expect(told).toContain("(inconclusive: behind).");
     expect(told).toContain(
       `Mean solve: $2.40 / 18.0 turns / 37.0s vs reference $1.20 / 10.0 turns / ${expected}.`,
     );
@@ -508,7 +514,7 @@ describe("the Builder's filter over that reading", () => {
     const scored = { wins: 4, losses: 0, ties: 0, p: 0.0625, unsolved: 0, differences: [700, 100, 100, 100] };
     c.compared("g-1", { old: HA, fresh: HB }, { ...billed, scored: { ...scored, unbilled: [600, 0, 0, 0] } });
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
-    expect(told).toMatch(/1 won, 0 lost, 3 tied \(inconclusive\)/u);
+    expect(told).toMatch(/1 won, 0 lost, 3 tied \(inconclusive: ahead, short of the step bar\)/u);
     expect(told).not.toContain("bill");
   });
 
@@ -606,6 +612,9 @@ describe("the Builder's filter over that reading", () => {
           { ...first, carried: { validity: [1, 0], code: [0, 0], judge: [0, 0] } },
         ])[0],
       ).toContain("Decided by: validity +1/-0.");
+      expect(
+        formatComparisonHistory([{ ...first, vetoed: true, tally: { wins: 12, losses: 2, ties: 6 } }])[0],
+      ).toContain("blocked by material validity or code regression");
     }
   });
 });

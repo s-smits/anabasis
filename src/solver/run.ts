@@ -18,25 +18,20 @@ import type { Ending } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/clock.ts";
 import { lstatSync } from "../meta/filesystem.ts";
-import { asRecord, isNumber, type JsonValue } from "../meta/json-shape.ts";
+import { asRecord, isNumber, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/runtime-values.ts";
+import { CLAUDE_RESPONSE_MODELS } from "../agent/backends/claude.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { claimRoot, type ReleaseRoot } from "../sandbox/sandbox-root.ts";
-import { BEFORE_SUBMIT, type Desk, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
+import { shellQuote } from "../sandbox/isolation.ts";
+import { BEFORE_SUBMIT, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
 import { codingTools, selectedCodingTools, submitHookCommand } from "../tools/coding.ts";
 import { tavilySearchTools } from "../tools/web-search.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-import {
-  networkReach,
-  runSandboxed,
-  sandboxBase,
-  solveDirs,
-  solverSandbox,
-  usedSeconds,
-} from "../tools/command.ts";
+import { networkReach, sandboxBase, solveDirs, solverSandbox, usedSeconds } from "../tools/command.ts";
 import type { CommandSandbox, NetworkReach, SolveClock } from "../tools/command.ts";
 import { type Harness, openHarness } from "../harness/open.ts";
 import { materializeToolchain } from "../harness/setup.ts";
@@ -66,23 +61,9 @@ export interface SolveRequest {
   readonly kill?: AbortSignal;
 }
 
-export interface Deadline {
-  readonly signal: AbortSignal;
-  readonly onTurn: () => void;
-  readonly onTool: (phase: "start" | "end") => void;
-  readonly silentSeconds: number;
-  readonly stop: () => void;
-}
-
 export interface DeadlineClock {
   readonly now: () => number;
   readonly after: (ms: number, onExpire: () => void) => () => void;
-}
-
-interface Used {
-  readonly clock: SolveClock;
-  readonly turns: () => number;
-  readonly modelTurns: number | undefined;
 }
 
 export interface SolveRun {
@@ -139,7 +120,7 @@ function consecutiveBareWaits(log: string): number {
     if (
       kind === "campaign.ended" ||
       kind === "exam.drafted" ||
-      kind === "comparison.reported" ||
+      (kind === "comparison.reported" && isString(data.session)) ||
       (kind === "referee.draft" && data.verdict !== "skipped") ||
       (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
       (isNumber(data.billed) && data.billed > 0) ||
@@ -237,7 +218,17 @@ async function attemptSolve(
     ending,
     ...run.spent,
     prompts: run.prompts,
-    responseModels: [...new Set(run.turns.flatMap((turn) => turn.responseModel ?? []))],
+    responseModels: [
+      ...new Set(
+        run.turns.flatMap((turn) => [
+          ...(turn.responseModel === undefined ? [] : [turn.responseModel]),
+          ...(turn.diagnostics ?? []).flatMap((d) => {
+            const models = d.type === CLAUDE_RESPONSE_MODELS ? asRecord(d.details)?.models : undefined;
+            return Array.isArray(models) ? models.filter(isString) : [];
+          }),
+        ]),
+      ),
+    ],
     harness: run.harness,
     homeBytes: run.homeBytes,
     ...keyIfDefined("network", run.network),
@@ -288,8 +279,11 @@ async function openSolverRuntime(
     limits: request.limits,
     clock,
   });
-  const capabilities = harnessCapabilities(request.harness, harness, built.buildDir);
-  return { built, commandSandbox, capabilities };
+  return {
+    built,
+    commandSandbox,
+    capabilities: harnessCapabilities(request.harness, harness, built.buildDir),
+  };
 }
 
 async function executeSolve(
@@ -299,19 +293,21 @@ async function executeSolve(
 ): Promise<SolveRun & { readonly spent: AgentRun["spent"]; readonly released: Promise<void> }> {
   const { limits } = request;
   const dirs = solveDirs(id);
-  let env: ExecutionEnv | undefined;
-  let deadline: Deadline | null = null;
   const desk = openDesk();
   const before = treeStamp(request.harness);
   const turns: AssistantMessage[] = [];
+  let env: ExecutionEnv | undefined;
+  let deadline: ReturnType<typeof startDeadline> | null = null;
   let spentOn: AgentRun["spent"] | null = null;
   let release: ReleaseRoot | null = null;
   let homeBytes: number | null;
   let released: Promise<void> = Promise.resolve();
-  let crash: string | null = null;
-  let broken: string | null = null;
-  let buildMoved: string | null = null;
-  let digest: string | null = null;
+  let [crash, broken, buildMoved, digest]: [string | null, string | null, string | null, string | null] = [
+    null,
+    null,
+    null,
+    null,
+  ];
   let network: NetworkReach | undefined;
   let prompts = 0;
   try {
@@ -332,10 +328,38 @@ async function executeSolve(
       dirs,
       clock,
     );
+    const remainingTurns = () =>
+      limits.modelTurns === undefined ? undefined : limits.modelTurns - turns.length;
+    const remainingWallSeconds = () => {
+      const elapsed = usedSeconds(clock);
+      return elapsed === null ? undefined : clock.seconds - elapsed;
+    };
+    const digests = seededDigests(
+      request.task.publicInput,
+      request.resources,
+      isWorkspaceContract(request.contract),
+    );
+    env = sandboxedEnv(commandSandbox);
+    const liveEnv = env;
     const defined = await Promise.resolve()
-      .then(() => solverTools(request, harness, commandSandbox, desk, searchTools))
+      .then(() => [
+        ...codingTools(commandSandbox, selectedCodingTools(harness.presets), harness.tools),
+        ...searchTools,
+        submitTool(
+          desk,
+          request.contract,
+          digests,
+          beforeSubmitRunner(
+            commandSandbox,
+            liveEnv,
+            isWorkspaceContract(request.contract) ? digests : undefined,
+          ),
+          { remainingTurns, remainingWallSeconds },
+        ),
+      ])
       .catch(brokenHarness);
-    network = await networkReach(commandSandbox, { ...keyIfDefined("comparison", request.comparison) });
+    network = await networkReach(commandSandbox, keyIfDefined("comparison", request.comparison));
+    const workspace = isWorkspaceContract(request.contract);
     const prompt = systemPrompt({
       home: dirs.home,
       guide: harness.guide,
@@ -343,7 +367,7 @@ async function executeSolve(
       limits,
       ...seeded,
       capabilities,
-      workspace: isWorkspaceContract(request.contract),
+      workspace,
       network,
     });
     prompts = 1;
@@ -351,8 +375,6 @@ async function executeSolve(
     const timer = startDeadline(limits.wallSeconds);
     deadline = timer;
     const used = { clock, turns: () => turns.length, modelTurns: limits.modelTurns };
-    const tools = defined.map((tool) => timed(tool, used));
-    env = sandboxedEnv(commandSandbox);
     const run = await runAgent({
       models: request.models,
       home: join(dirs.host, "model"),
@@ -361,8 +383,8 @@ async function executeSolve(
       model: request.model,
       effort: request.effort,
       system: prompt,
-      opening: firstTurn(request.task, request.resources, isWorkspaceContract(request.contract)),
-      tools,
+      opening: firstTurn(request.task, request.resources, workspace),
+      tools: defined.map((tool) => timed(tool, used)),
       env,
       toolTree: commandSandbox.dirs.overlay ?? commandSandbox.toolTree,
       toolCliStaging: capabilities.toolCli === true ? dirs.staged : undefined,
@@ -374,9 +396,8 @@ async function executeSolve(
       onTool: timer.onTool,
       over: () => desk.submitted !== undefined || desk.flagged !== undefined,
       next: async () => {
-        if (desk.submitted !== undefined || desk.flagged !== undefined || prompts >= limits.turns) {
+        if (desk.submitted !== undefined || desk.flagged !== undefined || prompts >= limits.turns)
           return null;
-        }
         prompts += 1;
         return NUDGE;
       },
@@ -423,12 +444,10 @@ const PROCESS_CLOCK: DeadlineClock = {
   },
 };
 
-export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CLOCK): Deadline {
+export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CLOCK) {
   const controller = new AbortController();
   const startedAt = clock.now();
-  let lastActivity = startedAt;
-  let running = 0;
-  let silentSeconds = 0;
+  let [lastActivity, running, silentSeconds] = [startedAt, 0, 0];
   let cancel: () => void = () => {};
   const arm = (ms: number): (() => void) =>
     clock.after(ms, () => {
@@ -446,7 +465,7 @@ export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CL
     onTurn: () => {
       lastActivity = clock.now();
     },
-    onTool: (phase) => {
+    onTool: (phase: "start" | "end") => {
       running += phase === "start" ? 1 : -1;
       lastActivity = clock.now();
     },
@@ -457,7 +476,10 @@ export function startDeadline(seconds: number, clock: DeadlineClock = PROCESS_CL
   };
 }
 
-export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): AgentTool {
+export function timed(
+  tool: AgentTool,
+  { clock, turns, modelTurns }: { clock: SolveClock; turns: () => number; modelTurns: number | undefined },
+): AgentTool {
   const line = () =>
     `[Solve time used: ${clockText(usedSeconds(clock) ?? 0)} of ${clockText(clock.seconds)}${
       modelTurns === undefined ? "" : `. Turn ${String(turns())} of ${String(modelTurns)}`
@@ -480,12 +502,13 @@ export function timed(tool: AgentTool, { clock, turns, modelTurns }: Used): Agen
   };
 }
 
-function initialFiles(home: string): Record<string, string> | undefined {
+export function initialFiles(home: string): Record<string, string> | undefined {
   const inputs = new Map<string, string>();
   let bytes = 0;
   let entries = 0;
   try {
     for (const path of new Bun.Glob("**").scanSync({ cwd: home, dot: true, onlyFiles: false })) {
+      if (path === ".git" || path.startsWith(".git/")) continue;
       if (++entries > DELIVERABLES.count) return undefined;
       const full = join(home, path);
       const stat = lstatSync(full);
@@ -500,59 +523,28 @@ function initialFiles(home: string): Record<string, string> | undefined {
   }
 }
 
+const LIVE_HOOK = 'h="$ANA_TOOLCHAIN/hooks/before_submit";[ -f "$h" ]&&[ -x "$h" ]&&exec "$h";exit 0';
+
 export function beforeSubmitRunner(
-  installed: boolean,
   sandbox: CommandSandbox,
+  env: ExecutionEnv,
   seeded?: Readonly<Record<string, string>>,
 ): ((context: Context) => Promise<string | null>) | undefined {
-  if (!installed || sandbox.toolTree === null) return undefined;
-  const { home, staged } = sandbox.dirs;
-  const command = submitHookCommand(
-    staged,
-    join(sandbox.toolTree, "hooks/before_submit"),
-    seeded ?? initialFiles(home),
-  );
+  if (sandbox.toolTree === null) return undefined;
+  const inputs = seeded ?? initialFiles(sandbox.dirs.home);
+  const command =
+    inputs === undefined
+      ? LIVE_HOOK
+      : `${submitHookCommand(sandbox.dirs.staged, "true", inputs).replace(/ 'true'$/u, "")} /bin/sh -c ${shellQuote(LIVE_HOOK)}`;
   return async (context) => {
-    let out = "";
-    try {
-      const { exitCode } = await runSandboxed(sandbox, command, {
-        timeout: BEFORE_SUBMIT.seconds,
-        signal: context.abortSignal,
-        onData: (data) => {
-          if (out.length < BEFORE_SUBMIT.bytes * 2) out += data.toString("utf8");
-        },
-      });
-      return BEFORE_SUBMIT.format(exitCode, out);
-    } catch (error) {
-      if (context.abortSignal?.aborted === true) throw error;
-      return null;
-    }
+    const { overlay } = sandbox.dirs;
+    const present =
+      overlay === undefined
+        ? beforeSubmitHook(sandbox.toolTree) !== null
+        : beforeSubmitHook(overlay.lower) !== null ||
+          lstatSync(join(overlay.upper, "hooks", "before_submit"), { throwIfNoEntry: false }) !== undefined;
+    return present ? await BEFORE_SUBMIT.run(env, command, context) : null;
   };
-}
-
-function solverTools(
-  request: {
-    readonly contract: Contract;
-    readonly task: Task;
-    readonly resources: readonly PublicResource[];
-  },
-  harness: Harness,
-  sandbox: CommandSandbox,
-  desk: Desk,
-  searchTools: readonly AgentTool[],
-): AgentTool[] {
-  const workspace = isWorkspaceContract(request.contract);
-  const digests = seededDigests(request.task.publicInput, request.resources, workspace);
-  const hook = beforeSubmitRunner(
-    beforeSubmitHook(harness.toolTree) !== null,
-    sandbox,
-    workspace ? digests : undefined,
-  );
-  return [
-    ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),
-    ...searchTools,
-    submitTool(desk, request.contract, digests, hook),
-  ];
 }
 
 const isAborted = (signal: AbortSignal | undefined): signal is AbortSignal => signal?.aborted === true;

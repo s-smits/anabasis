@@ -6,10 +6,9 @@ import { join } from "../src/meta/path.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
 import { seats } from "../tools/runs/fresh.ts";
 import { keeperOf, nextLogin, roomFor, type Turn, turnOf } from "../tools/runs/keep.ts";
-import { stateOf } from "../tools/runs/receipt.ts";
+import { standingWaits, stateOf } from "../tools/runs/receipt.ts";
 import { billsLogin, fiveHourWith, type Reading } from "../tools/runs/logins.ts";
 import { WAIT_HOURS } from "../tools/runs/manage.ts";
-import { standingWaits } from "../tools/runs/wait-fold.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 
 const NOW = Date.parse("2026-10-15T12:00:00.000Z");

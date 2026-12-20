@@ -13,7 +13,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { EXAMINER_HOMES, restoreHome, snapshotHome } from "../src/examiner/shell.ts";
+import { Type } from "typebox";
+import { EXAMINER_HOMES, fromHome, restoreHome, snapshotHome } from "../src/examiner/shell.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
@@ -165,6 +166,10 @@ describe("deduped examiner-home snapshots", () => {
     }
     mkdirSync(join(home, "node_modules", "pkg"), { recursive: true });
     writeFileSync(join(home, "node_modules", "pkg", "index.js"), "ignored\n");
+    for (const skipped of ["build", ".venv", "venv", "target", ".pio", "dist", ".pytest_cache"]) {
+      mkdirSync(join(home, skipped), { recursive: true });
+      writeFileSync(join(home, skipped, "artifact.bin"), "ignored\n");
+    }
     writeFileSync(join(home, "sub", "tool.sh"), "#!/bin/sh\necho v1\n");
     chmodSync(join(home, "sub", "tool.sh"), 0o755);
     symlinkSync("shared.txt", join(home, "link.txt"));
@@ -230,6 +235,9 @@ describe("deduped examiner-home snapshots", () => {
       expect(existsSync(join(seeded, "examiner-home", kept))).toBe(true);
     }
     expect(existsSync(join(seeded, "examiner-home", "node_modules"))).toBe(false);
+    for (const skipped of ["build", ".venv", "venv", "target", ".pio", "dist", ".pytest_cache"]) {
+      expect(existsSync(join(seeded, "examiner-home", skipped))).toBe(false);
+    }
 
     const liveSource = join(root, "live-fallback");
     mkdirSync(join(liveSource, "examiner-home"), { recursive: true });
@@ -259,5 +267,16 @@ describe("deduped examiner-home snapshots", () => {
     expect(() => restoreHome(store, "../escape", join(root, "out-0"))).toThrow(
       "unsafe examiner home snapshot id",
     );
+    const binHome = join(root, "from-file-utf8");
+    mkdirSync(binHome, { recursive: true });
+    writeFileSync(join(binHome, "raw.bin"), Buffer.from([0xff, 0xfe, 0x00]));
+    const wrapped = fromHome(binHome, {
+      name: "probe",
+      description: "Probe.",
+      parameters: Type.Object({ text: Type.Optional(Type.String()), base64: Type.Optional(Type.String()) }),
+      execute: async () => ({ content: [], details: null }),
+    });
+    expect(() => wrapped.prepareArguments?.({ text: { from_file: "raw.bin" } })).toThrow("not valid UTF-8");
+    expect(wrapped.prepareArguments?.({ base64: { from_file: "raw.bin" } })).toEqual({ base64: "//4A" });
   });
 });

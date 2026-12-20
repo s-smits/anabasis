@@ -76,15 +76,14 @@ export const TIE_BREAK_STEP = 0.05;
 const LEGACY_TIE_BREAK_STEP = 0.002;
 const BOUND_TAIL = 0.05;
 
-function sumOf(values: Iterable<number>): number {
+const sumOf = (values: Iterable<number>): number => {
   let total = 0;
   for (const one of values) total += one;
   return total;
-}
-
-const validCount = (flags: readonly boolean[]): number => flags.filter(Boolean).length;
-const applyGapTolerance = (gain: number): number => (Math.abs(gain) < TIE_TOLERANCE ? 0 : gain);
-const isZeroGain = (total: number): boolean => Math.abs(total) <= ZERO_FLOOR;
+};
+const validCount = (flags: readonly boolean[]) => flags.filter(Boolean).length;
+const applyGapTolerance = (gain: number) => (Math.abs(gain) < TIE_TOLERANCE ? 0 : gain);
+const isZeroGain = (total: number) => Math.abs(total) <= ZERO_FLOOR;
 
 export function judgeIn(data: JsonObject): JudgeWeights | undefined {
   const { code, judge, step, tieBreak } = asRecord(asRecord(data.judge)?.weights) ?? {};
@@ -184,49 +183,40 @@ export function signFlipP(differences: readonly number[]): number {
     : Math.min(1, sumOf(plusTotalChances(sizes, 0.5).subarray(from)));
 }
 
-export function signTestP(differences: readonly number[]): number {
-  return binomialAtMost(
+export const signTestP = (differences: readonly number[]) =>
+  binomialAtMost(
     differences.filter((one) => one < 0).length,
     differences.filter((one) => one !== 0).length,
     0.5,
   );
-}
-
-export function wilcoxonP(differences: readonly number[]): number {
-  return signFlipP(signedRanks(differences));
-}
-
+export const wilcoxonP = (differences: readonly number[]) => signFlipP(signedRanks(differences));
 export function isScreenLosing(differences: readonly number[], method: StepTest = "wilcoxon"): boolean {
   const untied = differences.filter((one) => one !== 0);
-  if (untied.length < 2) return false;
-  return sumOf(method === "sign" ? untied.map(Math.sign) : signedRanks(differences)) < 0;
-}
-
-export function isSignificant(
-  scores: readonly number[],
-  level: number,
-  method: StepTest = "wilcoxon",
-): boolean {
-  return (method === "sign" ? signTestP(scores) : wilcoxonP(scores)) <= level;
-}
-
-export const stepTestIn = (data: JsonObject | undefined): StepTest =>
-  data?.test === "sign" ? "sign" : "wilcoxon";
-
-export function isSignificantTwoSided(
-  scores: readonly number[],
-  level: number,
-  method: StepTest = "wilcoxon",
-): boolean {
   return (
-    isSignificant(scores, level, method) ||
-    isSignificant(
-      scores.map((one) => -one),
-      level,
-      method,
-    )
+    untied.length >= 2 && sumOf(method === "sign" ? untied.map(Math.sign) : signedRanks(differences)) < 0
   );
 }
+export const isSignificant = (scores: readonly number[], level: number, method: StepTest = "wilcoxon") =>
+  (method === "sign" ? signTestP(scores) : wilcoxonP(scores)) <= level;
+export const isStepResult = (
+  scores: readonly number[],
+  level: number,
+  method: StepTest = "wilcoxon",
+  vetoed = false,
+) => !vetoed && isSignificant(scores, level, method);
+export const stepTestIn = (data: JsonObject | undefined, fallback: StepTest = "wilcoxon"): StepTest =>
+  data?.test === "sign" || data?.test === "wilcoxon" ? data.test : fallback;
+export const isSignificantTwoSided = (
+  scores: readonly number[],
+  level: number,
+  method: StepTest = "wilcoxon",
+) =>
+  isSignificant(scores, level, method) ||
+  isSignificant(
+    scores.map((one) => -one),
+    level,
+    method,
+  );
 
 export function scoresIn(test: unknown): number[] {
   const { unbilled, differences } = asRecord(test) ?? {};
@@ -234,20 +224,20 @@ export function scoresIn(test: unknown): number[] {
   return Array.isArray(found) ? found.filter(isNumber) : [];
 }
 
-const testSizes = (differences: readonly number[], method: StepTest): number[] =>
+const testSizes = (differences: readonly number[], method: StepTest) =>
   method === "sign"
     ? differences.flatMap((one) => (one === 0 ? [] : [1]))
     : signedRanks(differences).map(Math.abs);
 
-export function power(
+export const power = (
   differences: readonly number[],
   share: number,
   level: number,
   method: StepTest = "wilcoxon",
-): number {
+) => {
   const sizes = testSizes(differences, method);
   return Math.min(1, sumOf(plusTotalChances(sizes, share).subarray(stepThreshold(sizes, level))));
-}
+};
 
 export function minDetectableWinRate(
   differences: readonly number[],
@@ -272,16 +262,12 @@ export function minUnanimousTasks(level: number): number {
   return sweep;
 }
 
-export function testedSet<S extends { readonly falseRate?: unknown }, F>(
+export const testedSet = <S extends { readonly falseRate?: unknown }, F>(
   whole: S | null,
   frontier: F,
-): S | F {
-  return whole?.falseRate === undefined ? frontier : whole;
-}
-
-export function gapBasis(rule: ObjectiveRule | undefined): string {
-  return rule?.scale === "unit" ? "on the [0, 1] scale" : "of the larger measure";
-}
+): S | F => (whole?.falseRate === undefined ? frontier : whole);
+export const gapBasis = (rule: ObjectiveRule | undefined) =>
+  rule?.scale === "unit" ? "on the [0, 1] scale" : "of the larger measure";
 
 export function objectiveRuleIn(data: JsonObject): ObjectiveRule | undefined {
   const { direction, scale } = asRecord(data.objective) ?? {};
@@ -416,12 +402,11 @@ const codeGain = (pair: Paired, f: number, o: number): number =>
     : objectiveScoreDelta(pair.objective, pair.objective.fresh[f], pair.objective.old[o]);
 
 function codeGainTotal(pair: Paired): number {
+  if (pair.objective === undefined) return 0;
   const gains: number[] = [];
-  for (const [f, freshValid] of pair.fresh.entries()) {
-    for (const [o, oldValid] of pair.old.entries()) {
-      if (freshValid && oldValid) gains.push(applyGapTolerance(codeGain(pair, f, o)));
-    }
-  }
+  for (const [f, okF] of pair.fresh.entries())
+    for (const [o, okO] of pair.old.entries())
+      if (okF && okO) gains.push(applyGapTolerance(codeGain(pair, f, o)));
   return orderFreeSum(gains);
 }
 
@@ -500,20 +485,18 @@ function scoreComponents(pair: Paired) {
   return { validity, objective: codeGainTotal(pair) * each, judged: null };
 }
 
-export function pointsOf(pair: Paired): Measures {
+export const pointsOf = (pair: Paired): Measures => {
   const { validity, objective } = scoreComponents(pair);
   return { validity, objective };
-}
-
+};
 export function wholePoints(points: number): number {
   const rounded = Math.sign(points) * Math.round(Math.abs(points));
   return rounded === 0 ? 0 : rounded;
 }
-
-export function differenceOf(pair: Paired): number {
+export const differenceOf = (pair: Paired) => {
   const { validity, objective } = scoreComponents(pair);
   return wholePoints(validity + objective);
-}
+};
 
 export function decidedBy(pair: Paired): DecidingFactor | null {
   const { validity, objective, judged } = scoreComponents(pair);
@@ -521,16 +504,15 @@ export function decidedBy(pair: Paired): DecidingFactor | null {
   if (sign === 0) return null;
   if (Math.sign(wholePoints(validity)) === sign) return "validity";
   if (judged === null) return "code";
-  const codeOnly = judgedGainTotal(pair, judged.weights, judged.votes, true) * judged.scale;
-  return Math.sign(wholePoints(codeOnly)) === sign ? "code" : "judge";
+  return Math.sign(wholePoints(judgedGainTotal(pair, judged.weights, judged.votes, true) * judged.scale)) ===
+    sign
+    ? "code"
+    : "judge";
 }
 
-export const unsolved = ({ old, fresh }: Paired): boolean => [...old, ...fresh].every((valid) => !valid);
+export const unsolved = ({ old, fresh }: Paired) => [...old, ...fresh].every((valid) => !valid);
 
-export function testOf(
-  differences: readonly number[],
-  method: StepTest = "wilcoxon",
-): Tally & { readonly p: number } {
+export function testOf(differences: readonly number[], method: StepTest = "wilcoxon") {
   const count = (sign: number) => differences.filter((one) => Math.sign(one) === sign).length;
   const [wins, losses, ties] = [count(1), count(-1), count(0)];
   return {
@@ -578,20 +560,12 @@ export function pairArms(
   return collectPairs(events, versions, { ...spec, mirrored: false }, solves);
 }
 
-export function splitMirroredAA(
+export const splitMirroredAA = (
   events: readonly LogEvent[],
   versions: readonly string[],
-  spec: PairScope & { readonly harness: string },
+  { harness, ...rest }: PairScope & { readonly harness: string },
   solvesPerHalf: number,
-) {
-  const { harness, ...rest } = spec;
-  return collectPairs(
-    events,
-    versions,
-    { ...rest, old: harness, fresh: harness, mirrored: true },
-    solvesPerHalf,
-  );
-}
+) => collectPairs(events, versions, { ...rest, old: harness, fresh: harness, mirrored: true }, solvesPerHalf);
 
 export function pinComparisonBuilds<
   T extends {
@@ -600,19 +574,10 @@ export function pinComparisonBuilds<
   },
 >(solves: readonly T[]): T[] {
   const ordered = solves.toSorted((a, b) => a.started - b.started);
-  const pinned = new Map<string, string>();
-  const kept: T[] = [];
-  for (const solve of ordered) {
-    const tools = solve.under.solverTools ?? solve.under.harness;
-    const first = pinned.get(solve.under.harness);
-    if (first === undefined) {
-      pinned.set(solve.under.harness, tools);
-      kept.push(solve);
-    } else if (tools === first) {
-      kept.push(solve);
-    }
-  }
-  return kept;
+  const pinned = new Map(
+    ordered.toReversed().map(({ under }) => [under.harness, under.solverTools ?? under.harness] as const),
+  );
+  return ordered.filter(({ under }) => (under.solverTools ?? under.harness) === pinned.get(under.harness));
 }
 
 function collectPairs(
@@ -624,10 +589,10 @@ function collectPairs(
   const { old, fresh, setting, comparison, mirrored, objective, judge, upTo = events.length } = sides;
   const { states, held } = taskSets(events, upTo);
   const heldOut = new Set(held);
-  const ownSolves = countedSolves(events, upTo, comparison).filter((solve) => passed(solve) !== null);
+  const ownSolves = countedSolves(events, upTo, comparison).filter((s) => passed(s) !== null);
   const counted = pinComparisonBuilds(
     ended(ranUnder(events, ownSolves, upTo)).filter(
-      (solve) => solve.under.side === "test" && settingId(solve.under) === setting,
+      (s) => s.under.side === "test" && settingId(s.under) === setting,
     ),
   );
   const byKey = Map.groupBy(counted, ({ under }) => `${under.task}\u0000${under.harness}`);
@@ -645,20 +610,13 @@ function collectPairs(
     const state = states.get(task);
     if (state === "disputed") return [];
     if (!heldOut.has(task)) {
-      const why =
-        state === undefined
-          ? "is not proposed"
-          : state === "held"
-            ? "has not passed its gate"
-            : `is ${state}`;
-      throw new Error(`task ${task} ${why}; only a held-out task is scored`);
+      throw new Error(
+        `task ${task} ${state === undefined ? "is not proposed" : state === "held" ? "has not passed its gate" : `is ${state}`}; only a held-out task is scored`,
+      );
     }
     const under = (harness: string) => byKey.get(`${task}\u0000${harness}`) ?? [];
     const reference = under(old);
-    const outer = (slot: number) => {
-      const mod = (place * 2 * solves + slot) % 4;
-      return mod === 0 || mod === 3;
-    };
+    const outer = (slot: number) => ((place * 2 * solves + slot) % 4) % 3 === 0;
     const [before, after] = mirrored
       ? [reference.filter((_, slot) => outer(slot)), reference.filter((_, slot) => !outer(slot))]
       : [reference, under(fresh)];
@@ -671,8 +629,7 @@ function collectPairs(
       old: oldArm.map(of),
       fresh: freshArm.map(of),
     });
-    const valid = side((solve) => passed(solve) === true);
-    const ids = side(({ id }) => id);
+    const [valid, ids] = [side((s) => passed(s) === true), side(({ id }) => id)];
     const votes =
       cast === null
         ? []

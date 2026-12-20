@@ -2,7 +2,7 @@ import { climbReportData, retainedPromotedDigests, standingEpochs } from "#src/c
 import { REPORTED } from "#src/campaign/comparison.ts";
 import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
 import {
-  isSignificant,
+  isStepResult,
   scoresIn,
   type StepTest,
   stepTestIn,
@@ -56,34 +56,39 @@ const cost = (data: JsonObject) =>
   `${isNumber(data.seconds) ? ` in ${minutes(data.seconds * 1000)}` : ""}${isNumber(data.billed) ? `, ${dollars(data.billed)}` : ""}`;
 
 export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)): string {
-  const settled = asRecord(data.settled);
-  const scored = asRecord(data.scored);
+  const [settled, scored, aside, level] = [
+    asRecord(data.settled),
+    asRecord(data.scored),
+    sized(data.aside),
+    isNumber(data.level) ? data.level : 0.02,
+  ];
   const tally =
     scored !== null && isNumber(scored.wins) && isNumber(scored.losses) && isNumber(scored.ties)
       ? ` ${String(scored.wins)}-${String(scored.losses)}-${String(scored.ties)}`
       : "";
-  const aside = sized(data.aside);
-  const level = isNumber(data.level) ? data.level : 0.02;
   let head: string;
-  if (settled !== null) {
+  if (settled !== null)
     head = `◆ manually adjudicated as ${word(data.reading)}${tally}: ${word(settled.labelled)} labelled, ${word(settled.defects)} check defects`;
-  } else if (data.capped === true) {
+  else if (data.capped === true)
     head = `⚠ reported ${word(data.reading)}${tally}: budget cap cut ${scored === null ? "comparison short" : "starter solves short (test retained)"}`;
-  } else if (aside > 0) {
+  else if (aside > 0) {
     const counted = asRecord(data.counted);
+    const countedMethod = stepTestIn(counted ?? undefined, stepTestIn(scored ?? undefined, method));
     const flips =
-      data.reading === "step" && counted !== null && !isSignificant(scoresIn(counted), level, method);
+      data.reading === "step" &&
+      counted !== null &&
+      !isStepResult(scoresIn(counted), level, countedMethod, counted.vetoed === true);
     head = `⚠ reported ${word(data.reading)}${tally} (${plural(aside, "task")} set aside awaiting operator labels${flips ? `; with their rejections counted it reads ${word(counted.wins)}-${word(counted.losses)}-${word(counted.ties)}, no step` : ""})`;
-  } else {
-    head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}${tally}`;
-  }
+  } else head = `${data.reading === "not-scored" ? "⚠" : "◆"} reported ${word(data.reading)}${tally}`;
   const informative = asRecord(asRecord(data.valid)?.informative)?.old;
   const floor = comparisonFloor(level);
   const noise = asRecord(data.noise);
+  const aaMethod = stepTestIn(noise ?? undefined, method);
   const scores = Array.isArray(noise?.differences) ? scoresIn(noise) : undefined;
-  const aa = scores === undefined ? null : testOf(scores, method);
+  const aa = scores === undefined ? null : testOf(scores, aaMethod);
   const omittedAa = noise?.judging === "omitted";
-  const clears = scores !== undefined && !omittedAa && isSignificant(scores, level, method);
+  const clears =
+    scores !== undefined && !omittedAa && isStepResult(scores, level, aaMethod, noise?.vetoed === true);
   const parts = [
     isNumber(informative)
       ? `supply ${String(informative)}/${word(data.tasks)} informative (floor ${String(floor)})`
@@ -114,17 +119,14 @@ function draftCallLine(data: JsonObject): string | null {
     data.tool !== "draft_exam" ||
     !isString(data.text) ||
     !data.text.startsWith("The draft does not stand.")
-  ) {
+  )
     return null;
-  }
   const session = word(data.session);
   const headroom =
     /\[headroom\] Unaided baseStarter already matched or saturated accept controls on (\d+\/\d+)/u.exec(
       data.text,
     );
-  if (headroom !== null) {
-    return `⚠ draft ${session} headroom blocked (${headroom[1] ?? "?"} saturated)`;
-  }
+  if (headroom !== null) return `⚠ draft ${session} headroom blocked (${headroom[1] ?? "?"} saturated)`;
   const first = data.text
     .split("\n")
     .find((line) => line.startsWith("- "))
@@ -142,6 +144,10 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
     const faults = sized(d.faults);
     const nothing = asRecord(d.doNothing);
     return `${faults > 0 ? `⚠ checker audit found ${plural(faults, "fault")}` : "◆ checker audited"}: ${plural(sized(d.rows), "check")}, ${String(sized(d.admitted))} admitted, ${word(d.controls)} controls, do-nothing rejected on ${word(nothing?.rejected)}/${word(nothing?.tasks)} tasks`;
+  },
+  "checker.admitted": (d) => {
+    const faults = sized(d.faults);
+    return `${faults > 0 ? `⚠ checker admitted with ${plural(faults, "fault")}` : "◆ checker admitted"} ${word(d.digest).slice(0, DIGEST_CHARS)} (${word(d.language)}): ${plural(sized(d.checks), "check")}, ${String(sized(d.admitted))} admitted, ${word(d.controls)} controls`;
   },
   "contract.frozen": (d) =>
     `${isNumber(d.faults) && d.faults > 0 ? `⚠ contract frozen despite ${plural(d.faults, "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,
@@ -257,12 +263,11 @@ export function climbAt(name: string, log: readonly LogEvent[], from: number): M
     const promotions = promotionsOf(log.slice(0, at + 1));
     const reads = before.flatMap(({ read }) => (read === null ? [] : [read.session]));
     const lines = climbed({ name, promotions }, { promotions: before.length, reads });
-    if (lines.length > 0) {
+    if (lines.length > 0)
       found.set(
         at,
         lines.map(({ line, look }) => `${look ? "⚠" : "◆"} ${line}`),
       );
-    }
     before = promotions;
   }
   return found;
@@ -297,9 +302,8 @@ export function triggerOf(row: Progress): string | null {
   if (row.allTied) return "all tasks tied in comparison";
   if (row.compared >= ABLATION.comparisons) return `${plural(row.compared, "comparison")} with 0 promotions`;
   if (row.hours >= TRIGGER_AT.hours) return `${row.hours.toFixed(1)} h since opening`;
-  if (!row.live && row.compared > 0 && row.ending !== "revise") {
+  if (!row.live && row.compared > 0 && row.ending !== "revise")
     return `closed${row.ending === null ? "" : ` (${row.ending})`}`;
-  }
   return null;
 }
 

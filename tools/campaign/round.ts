@@ -5,23 +5,22 @@ import { admitComparison, admitSession, Refused, stopRule } from "#src/campaign/
 import { fixedIn, judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { comparisonsOf } from "#src/campaign/state.ts";
-import { starterTarget } from "#src/campaign/climb.ts";
+import { needsStarterCheck, starterTarget } from "#src/campaign/climb.ts";
 import { checkpoint, refuseTerms, scoredSet, SCREEN_MIN_TASKS, SCREEN_TASKS } from "#src/campaign/round.ts";
-import type { CheckpointRequest, Judging } from "#src/campaign/round.ts";
+import type { CheckpointRequest } from "#src/campaign/round.ts";
 import { build, type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import { publicView } from "#src/solver/prompt.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
   DEFAULT_LEVEL,
-  type ObjectiveRule,
   scoresIn,
   type StepTest,
   stepTestIn,
   testedSet,
   testOf,
 } from "#src/kernel/compare.ts";
-import { codeObjective, type Contract, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
+import { codeObjective, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
 import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import {
@@ -29,10 +28,10 @@ import {
   capHolds,
   freshIncumbent,
   pendingDecision,
-  poolOf,
   publicDraw,
   referenceOf,
 } from "#src/kernel/reports.ts";
+import { poweredFloor } from "#src/kernel/size.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asNumber, asRecord, isString } from "#src/meta/json-shape.ts";
@@ -114,38 +113,35 @@ type Apart = "versions" | "aside" | "short" | "disputed" | "withdrawn";
 
 // SAFETY: an effort is one of pi's levels, and a backend refuses one it does not serve.
 const effortNamed = (flag: string) => flag as ThinkingLevel;
-const trimmed = (flag: string | undefined): string | undefined => {
-  const said = flag?.trim() ?? "";
-  return said === "" ? undefined : said;
+const trimmed = (flag: string | undefined) => {
+  const clean = flag?.trim();
+  return clean === undefined || clean === "" ? undefined : clean;
 };
-
-function objectiveNamed(contract: Contract): ObjectiveRule | undefined {
-  const objective = codeObjective(contract.objective);
-  return objective === undefined
-    ? undefined
-    : { direction: objective.direction, ...keyIfDefined("scale", objective.scale) };
-}
-
-function reviewersNamed(campaign: Campaign, seat: AgentConfig | null): Reviewers | null {
-  return seat === null
+const reviewersNamed = (campaign: Campaign, seat: AgentConfig | null): Reviewers | null =>
+  seat === null
     ? null
     : campaign.reviewers(campaign.reader(modelNamed(seat.model), effortNamed(seat.effort)));
-}
+
+export const solved: Seated = (campaign, { builder }) => ({
+  builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.seat },
+  solve: (task, harness, kill, comparison) =>
+    campaign.solveOnce(task, harness, campaign.test, kill, comparison),
+  setting: campaign.setting(campaign.test),
+  paid: true,
+});
 
 export function packaged(campaign: Campaign): (version: string) => TaskPackage {
   let packages = campaign.packages();
   return (version) => {
     const task = packages.get(version) ?? (packages = campaign.packages()).get(version);
-    if (task === undefined) {
+    if (task === undefined)
       throw new Error(`task ${version} is in the log and in neither the pack nor a proposal`);
-    }
     return task;
   };
 }
 
-export function releasedPractice(events: readonly LogEvent[], packageOf: (version: string) => TaskPackage) {
-  return taskSets(events).released.map((version) => ({ version, task: publicView(packageOf(version)) }));
-}
+export const releasedPractice = (events: readonly LogEvent[], packageOf: (version: string) => TaskPackage) =>
+  taskSets(events).released.map((version) => ({ version, task: publicView(packageOf(version)) }));
 
 export function capRead(cap: string, reserve: string): Cap {
   const named = { dollars: Number(cap), reserve: Number(reserve) };
@@ -247,39 +243,45 @@ export async function runCheckpoint(input: {
   const fixed = fixedIn(trace, id);
   const freshOnly = freshIncumbent(trace);
   const tasks =
-    fixed?.tasks ??
-    (freshOnly
-      ? poolOf(trace).frontier.slice(0, effectiveTarget)
-      : scoredSet(trace, effectiveTarget, publicContractHash(campaign.contract)).tasks);
+    fixed?.tasks ?? scoredSet(trace, effectiveTarget, publicContractHash(campaign.contract)).tasks;
   if (fixed === null && freshOnly) {
     const pending = pendingDecision(trace);
+    const minDraw = poweredFloor(input.level, effectiveTarget);
     if (comparisonsOf(trace).some((row) => row.report === null))
       throw new Refused("Resume the registered comparison first.");
-    if (
-      pending?.old !== old.digest ||
-      pending.fresh !== candidate.digest ||
-      old.digest !== (referenceOf(trace) ?? starterKept.digest) ||
-      isStarterRead ||
-      tasks.length < setting.target
-    )
-      throw new Refused("The decision needs the frozen pair and a full draw of newly authored tasks.");
+    const sameRef = old.digest === (referenceOf(trace) ?? starterKept.digest);
+    const pairValid =
+      sameRef &&
+      (isStarterRead
+        ? needsStarterCheck(trace)
+        : pending?.old === old.digest && pending.fresh === candidate.digest);
+    if (!pairValid || tasks.length < minDraw)
+      throw new Refused("The decision needs the frozen pair and a powered draw of newly authored tasks.");
     if (input.level !== Number(openingOf(trace)?.terms.level ?? DEFAULT_LEVEL))
       throw new Refused("Use the promotion level fixed at campaign opening.");
   }
   const screen =
-    !freshOnly && !isStarterRead && tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2
+    (freshOnly || !isStarterRead) && tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2
       ? SCREEN_TASKS
       : undefined;
+  const briefObj = codeObjective(campaign.contract.objective);
+  const judgeWeights = judgeWeightsFor(campaign.contract.objective);
+  const test =
+    fixed !== null ? fixed.test : judges !== null && judgeWeights !== undefined ? "sign" : undefined;
   const request: CheckpointRequest = {
     log: campaign.log,
     id,
     old,
     fresh: candidate,
     starter: starterKept,
-    tasks: fixed?.tasks ?? (screen === undefined ? tasks : publicDraw(trace, tasks, id)),
+    tasks: fixed?.tasks ?? (screen === undefined || freshOnly ? tasks : publicDraw(trace, tasks, id)),
     solves: setting.solves,
     level: input.level,
-    objective: objectiveNamed(campaign.contract),
+    ...keyIfDefined("test", test),
+    objective:
+      briefObj === undefined
+        ? undefined
+        : { direction: briefObj.direction, ...keyIfDefined("scale", briefObj.scale) },
     defects: input.defects,
     cap,
     prediction: trimmed(input.predict),
@@ -292,7 +294,14 @@ export async function runCheckpoint(input: {
       reviewers === null
         ? undefined
         : (solve, version, signal) => reviewers.auditor(solve, packageOf(version), signal),
-    judge: judges === null ? undefined : judgingOf(campaign.contract, judges, packageOf),
+    judge:
+      judges === null || judgeWeights === undefined
+        ? undefined
+        : {
+            weights: judgeWeights,
+            reviewer: judges.reviewer,
+            pair: (version, asked, signal) => judges.pair(packageOf(version), asked, signal),
+          },
     ...keyIfDefined("kill", kill),
   };
   const notes = admitComparison(campaign.log, {
@@ -327,7 +336,7 @@ export async function runCheckpoint(input: {
   console.log(JSON.stringify(report, null, 2));
   console.log(JSON.stringify(stopRule(events), null, 2));
   for (const line of [
-    ...reportLines(report, stepTestIn(started?.event.data)),
+    ...reportLines(report, report.scored?.test ?? stepTestIn(started?.event.data)),
     ...(said === null ? [] : [`predicted before the first solve: ${said}`, `read: ${report.reading}`]),
   ]) {
     console.log(line);
@@ -420,129 +429,87 @@ export async function runSession(input: {
 
 const rounded = (share: number) => String(Math.round(1000 * share) / 1000);
 const percent = (share: number) => `${String(Math.round(100 * share))}%`;
-
-function stepTestLines(test: Report["scored"] | Report["frontier"], method: StepTest = "wilcoxon"): string[] {
-  if (test?.falseRate === undefined) return [];
-  const share = test.detectable ?? null;
-  const stepped = testOf(scoresIn(test), method);
-  const untied = stepped.wins + stepped.losses;
-  const name = method === "sign" ? "sign" : "Wilcoxon signed-rank";
-  const weighting =
-    method === "sign" ? "each untied task counts equally" : "each untied task is weighted by its signed rank";
-  return [
-    `paired ${name} test over ${plural(untied + stepped.ties, "scored task")} (${String(untied)} untied): at 80% power this detects ${share === null ? "no share of them" : `a harness winning ${percent(share)} of them`}`,
-    `at these margins, equal harnesses trigger a false step ${String(Math.round(1000 * test.falseRate) / 10)}% of the time (capped by alpha)`,
-    `p = ${rounded(stepped.p)}: ${weighting}${stepped.losses === 0 && untied > 0 ? ` (when every untied task is won, p = 0.5^${String(untied)} = ${rounded(0.5 ** untied)})` : ""}`,
-  ];
-}
+const detectText = (share: number | null | undefined) =>
+  share === null || share === undefined ? "none" : percent(share);
 
 export function reportLines(
-  {
-    valid,
-    objective,
-    scored = null,
-    frontier,
-    noise,
-    turns = null,
-    points = null,
-    ...apart
-  }: Pick<Report, "valid" | "objective" | "frontier" | "noise"> &
+  report: Pick<Report, "valid" | "objective" | "frontier" | "noise"> &
     Partial<Pick<Report, "scored" | "turns" | "points" | Apart>>,
   method: StepTest = "wilcoxon",
 ): string[] {
+  const { valid, objective, scored = null, frontier, noise, turns, points = null, versions } = report;
   if (valid === null) return [];
-  const both = Object.values(turns ?? {}).flatMap(({ old, fresh }) =>
-    old === null || fresh === null ? [] : [{ old, fresh }],
+  const [aside, short, disputed, withdrawn] = [
+    report.aside ?? [],
+    report.short ?? [],
+    report.disputed ?? [],
+    report.withdrawn ?? [],
+  ];
+  const test = testedSet(scored, frontier);
+  const lines: string[] = [];
+  if (test?.falseRate !== undefined) {
+    const { wins, losses, ties, p } = testOf(scoresIn(test), method);
+    const [untied, name] = [wins + losses, method === "sign" ? "sign" : "Wilcoxon signed-rank"];
+    lines.push(
+      `paired ${name} test over ${plural(untied + ties, "scored task")} (${String(untied)} untied): p = ${rounded(p)}, 80% detect ${detectText(test.detectable)}, false rate ${String(Math.round(1000 * test.falseRate) / 10)}%`,
+    );
+  }
+  if (noise !== null) {
+    const [n, u] = [noise.wins + noise.losses + noise.ties, noise.wins + noise.losses];
+    lines.push(
+      noise.judging === "omitted"
+        ? `reference A/A control (judging omitted; ${plural(n, "scored task")}, ${String(u)} untied; excluded from A/A rate)`
+        : `reference A/A control (${plural(n, "scored task")}, ${String(u)} untied): ties ${n === 0 ? "none" : percent(noise.ties / n)}, flips ${noise.flips === null ? "none" : percent(noise.flips)}, 80% detect ${detectText(noise.detectable)}`,
+    );
+  }
+  if (versions !== undefined) {
+    const shortOnly = short.filter((t) => !aside.includes(t));
+    const note = (
+      [
+        [aside.length, "aside"],
+        [shortOnly.length, "short"],
+        [disputed.length, "disputed"],
+        [withdrawn.length, "withdrawn"],
+      ] as const
+    ).flatMap(([n, k]) => (n > 0 ? [`${String(n)} ${k}`] : []));
+    const drawn = new Set([...versions, ...aside, ...short, ...disputed, ...withdrawn]).size;
+    lines.push(
+      `scored ${String(versions.length)}/${plural(drawn, "drawn task")}${note.length === 0 ? "" : ` (${note.join(", ")})`}`,
+    );
+  }
+  lines.push(
+    `valid counts (0..${String(valid.old.length - 1)}): ref ${valid.old.join("/")}, new ${valid.fresh.join("/")}`,
   );
-  const took = (side: "old" | "fresh") => String(median(both.map((each) => each[side])));
-  const aa =
-    noise === null
-      ? []
-      : noise.judging === "omitted"
-        ? [
-            `reference A/A control (judging omitted; code-only across ${plural(noise.wins + noise.losses + noise.ties, "scored task")}, ${String(noise.wins + noise.losses)} untied; excluded from A/A false-positive rate)`,
-          ]
-        : [
-            `reference A/A control (mirrored halves of reference solves across ${plural(noise.wins + noise.losses + noise.ties, "scored task")}, ${String(noise.wins + noise.losses)} untied):`,
-            `  tie share ${noise.wins + noise.losses + noise.ties === 0 ? "none" : percent(noise.ties / (noise.wins + noise.losses + noise.ties))}: fraction of tasks tied at half the rollouts per side`,
-            `  flip rate ${noise.flips === null ? "none" : percent(noise.flips)}: how often two reference solves of the same task disagree on validity`,
-            `  80% detectable shift: ${(noise.detectable ?? null) === null ? "none (too few untied tasks to power the A/A check)" : `detects a half winning ${percent(noise.detectable ?? 0)} of untied tasks at alpha`}`,
-          ];
-  return [
-    ...stepTestLines(testedSet(scored, frontier), method),
-    ...aa,
-    ...accounted(apart),
-    `each harness by itself, as how many tasks had ${valid.old.map((_, count) => String(count)).join(", ")} valid answers in ${String(valid.old.length - 1)} solves (a count of tasks a column, not a share):`,
-    `  at its limits: reference ${valid.old.join("/")}, new ${valid.fresh.join("/")}`,
-    ...(points === null
-      ? []
-      : [
-          `over the tallied tasks, the new harness scored ${points.validity > 0 ? `+${String(points.validity)}` : String(points.validity)} validity and ${points.objective > 0 ? `+${String(points.objective)}` : String(points.objective)} objective points, a task's score running from -1000 to 1000`,
-        ]),
-    ...(objective === null ? [] : [`the objective: ${objective.direction} is better`]),
-    ...(both.length === 0
-      ? []
-      : [
-          `the median turns of a valid answer, over the ${plural(both.length, "task")} both answered: reference ${took("old")}, new ${took("fresh")} (reported, in no test)`,
-        ]),
-  ];
-}
-
-function accounted({
-  versions,
-  aside = [],
-  short = [],
-  disputed = [],
-  withdrawn = [],
-}: Partial<Pick<Report, Apart>>): string[] {
-  if (versions === undefined) return [];
-  const out: readonly (readonly [readonly string[], string])[] = [
-    [aside, "excluded pending human review of a rejection"],
-    [short.filter((task) => !aside.includes(task)), "short of solves"],
-    [disputed, "disputed"],
-    [withdrawn, "withdrawn mid-run"],
-  ];
-  const drew = new Set([...versions, ...aside, ...short, ...disputed, ...withdrawn]).size;
-  const left = out.flatMap(([tasks, why]) => (tasks.length === 0 ? [] : [`${String(tasks.length)} ${why}`]));
-  return [
-    `scored ${String(versions.length)} of ${plural(drew, "drawn task")}${left.length === 0 ? "" : ` (${left.join(", ")})`}: the test uses scored tasks. Headroom uses complete attempts per arm, capped by scored coverage`,
-  ];
-}
-
-export function solved(
-  campaign: Parameters<Seated>[0],
-  { builder }: Parameters<Seated>[1],
-): ReturnType<Seated> {
-  return {
-    builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.seat },
-    solve: (task, harness, kill, comparison) =>
-      campaign.solveOnce(task, harness, campaign.test, kill, comparison),
-    setting: campaign.setting(campaign.test),
-    paid: true,
-  };
+  if (points !== null) {
+    const signed = (n: number) => (n > 0 ? `+${String(n)}` : String(n));
+    lines.push(`points: ${signed(points.validity)} validity, ${signed(points.objective)} objective`);
+  }
+  if (objective !== null) lines.push(`objective: ${objective.direction} is better`);
+  const both = Object.values(turns ?? {}).filter(
+    (r): r is { readonly old: number; readonly fresh: number } => r.old !== null && r.fresh !== null,
+  );
+  if (both.length > 0) {
+    lines.push(
+      `median valid turns (${plural(both.length, "task")}): ref ${String(median(both.map((r) => r.old)))}, new ${String(median(both.map((r) => r.fresh)))}`,
+    );
+  }
+  return lines;
 }
 
 const FIRST_PARTY_VENDORS = new Map<string, string>(
-  (
-    [
-      ["alibaba", ["qwen"]],
-      ["anthropic", ["claude", "claude-code"]],
-      ["cohere", []],
-      ["deepseek", ["deepseek-ai"]],
-      ["google", ["google-gemini-cli"]],
-      ["meta", ["meta-llama"]],
-      ["minimax", ["minimax-cn"]],
-      ["mistral", ["mistralai"]],
-      ["moonshot", ["kimi-coding", "moonshotai", "moonshotai-cn"]],
-      ["openai", ["codex", "openai-codex"]],
-      ["xai", ["x-ai"]],
-      ["zai", ["z-ai"]],
-    ] as const
-  ).flatMap(([vendor, aliases]) => [[vendor, vendor], ...aliases.map((alias) => [alias, vendor] as const)]),
+  "alibaba:qwen,anthropic:claude|claude-code,cohere:,deepseek:deepseek-ai,google:google-gemini-cli,meta:meta-llama,minimax:minimax-cn,mistral:mistralai,moonshot:kimi-coding|moonshotai|moonshotai-cn,openai:codex|openai-codex,xai:x-ai,zai:z-ai"
+    .split(",")
+    .flatMap((entry) => {
+      const [vendor = "", raw = ""] = entry.split(":");
+      return [
+        [vendor, vendor],
+        ...(raw === "" ? [] : raw.split("|").map((alias) => [alias, vendor] as const)),
+      ];
+    }),
 );
 
 export function modelVendor(name: string): string | null {
-  const normalize = (raw: string): string | null => {
+  const normalize = (raw: string) => {
     const clean = raw.replace(/^~/u, "").toLowerCase();
     return servedByClaude(clean) ? "anthropic" : (FIRST_PARTY_VENDORS.get(clean) ?? null);
   };
@@ -553,32 +520,19 @@ export function modelVendor(name: string): string | null {
     return normalize(model.id.includes("/") ? (model.id.split("/")[0] ?? "") : model.provider);
   } catch {
     const parts = name.split("/");
-    if (servedByAntigravity(parts[0] ?? "")) return antigravityVendor(parts.slice(1).join("/"));
-    return normalize(parts[parts.length >= 3 ? 1 : 0] ?? "");
+    return servedByAntigravity(parts[0] ?? "")
+      ? antigravityVendor(parts.slice(1).join("/"))
+      : normalize(parts[parts.length >= 3 ? 1 : 0] ?? "");
   }
 }
 
-export const knownReviewer = (reviewer: string): boolean => modelVendor(reviewer) !== null;
+export const knownReviewer = (reviewer: string) => modelVendor(reviewer) !== null;
 export const rubricLaneOf = (reviewer: string | undefined): RubricLane =>
   reviewer !== undefined && knownReviewer(reviewer) ? "judged" : "code-only";
-
 export function assertKnownReviewer(reviewer: string, prefix = ""): void {
-  if (knownReviewer(reviewer)) return;
-  throw new Error(
-    `${prefix}the reviewer ${reviewer} routes to an unknown vendor; name a first-party reviewer`,
-  );
-}
-
-function judgingOf(
-  contract: Contract,
-  reviewers: Reviewers,
-  packageOf: (version: string) => TaskPackage,
-): Judging | undefined {
-  const weights = judgeWeightsFor(contract.objective);
-  if (weights === undefined) return undefined;
-  return {
-    weights,
-    reviewer: reviewers.reviewer,
-    pair: (version, asked, kill) => reviewers.pair(packageOf(version), asked, kill),
-  };
+  if (!knownReviewer(reviewer)) {
+    throw new Error(
+      `${prefix}the reviewer ${reviewer} routes to an unknown vendor; name a first-party reviewer`,
+    );
+  }
 }

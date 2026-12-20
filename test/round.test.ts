@@ -15,6 +15,8 @@ import {
   toLabel,
 } from "../src/campaign/comparison.ts";
 import type { PassLabel } from "../src/audit/agreement.ts";
+import { climbReportData } from "../src/campaign/climb.ts";
+import { reportLine } from "../tools/runs/summary.ts";
 import { checkpoint, frontierOverlap, OVERLAP_LIMIT, refuseTerms, scoredSet } from "../src/campaign/round.ts";
 import type { CheckpointRequest, Judging } from "../src/campaign/round.ts";
 import { settleReading } from "../src/campaign/settle.ts";
@@ -2070,5 +2072,233 @@ describe("a judged comparison", () => {
     );
     const spec = fixedIn(stripped, "g-hist-tiebreak");
     expect(spec === null ? null : compareLog(stripped, spec, NO_LABELS).noise?.judging).toBe("omitted");
+  });
+
+  const admitTasks = (log: string, ids: readonly string[]) => {
+    for (const version of ids) {
+      append(log, "task.proposed", { version, family: `fam-${version}` });
+      append(log, "task.gate", passedPackageCheck(version));
+    }
+  };
+
+  it("skips Stage-1 A/A judging on futility stops and runs full A/A judging on Stage 2 using the pre-registered test", async () => {
+    const twenty = Array.from({ length: 20 }, (_, i) => `t-${String(i + 1).padStart(2, "0")}`);
+    const runTwenty = async (id: string, winnerSide: "old" | "fresh") => {
+      const s = await setup([], () => PASS);
+      admitTasks(s.log, twenty);
+      const req = s.paired(id, { tasks: twenty, screen: 10, level: 0.1, test: "sign" });
+      const better = winnerSide === "old" ? req.old.digest : req.fresh.digest;
+      const report = await checkpoint({ ...req, judge: judging(s.log, better) });
+      return { s, report, fixed: fixedIn(read(s.log), id) };
+    };
+
+    const stopped = await runTwenty("g-s1-stop", "old");
+    expect([stopped.report.reading, stopped.report.versions.length, stopped.report.noise?.judging]).toEqual([
+      NO_STEP,
+      10,
+      "omitted",
+    ]);
+    expect(splitPairs(stopped.s.log)).toEqual({ cross: 20, aa: 0 });
+    expect(climbReportData(read(stopped.s.log)).controls).toHaveLength(0);
+
+    const advanced = await runTwenty("g-s2-full", "fresh");
+    expect([
+      advanced.report.reading,
+      advanced.report.versions.length,
+      advanced.report.scored?.test,
+      advanced.report.noise?.test,
+      advanced.report.noise?.judging,
+    ]).toEqual(["step", 20, "sign", "sign", "measured"]);
+    expect(splitPairs(advanced.s.log)).toEqual({ cross: 40, aa: 20 });
+    expect(advanced.fixed === null ? null : judgingLeft(read(advanced.s.log), advanced.fixed)).toEqual([]);
+  });
+
+  it("decouples informative supply, distinguishes opposing vs neither judge ballots, enforces regression veto across readers, and preserves legacy semantics", async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => `u-${String(i)}`);
+    const uncoupled = await setup([], (version, side) =>
+      side === "fresh" && ten.indexOf(version) < 6
+        ? { outcome: "non-result", kind: "provider", reason: "dropped" }
+        : { ending: PASS, objective: 10 },
+    );
+    admitTasks(uncoupled.log, ten);
+    for (const version of ten) {
+      append(uncoupled.log, "task.feasible", { version, objective: { direction: "higher", measure: 20 } });
+    }
+    const uReport = await checkpoint(
+      uncoupled.paired("g-uncouple", { tasks: ten, objective: { direction: "higher" } }),
+    );
+    expect([uReport.versions.length, uReport.valid?.informative.old]).toEqual([4, 10]);
+
+    const pureJudgeRun = async (id: string, voteFor: (n: number) => -1 | 0 | 1) => {
+      const s = await setup([], () => PASS);
+      admitTasks(s.log, ["n-1", "n-2"]);
+      let nth = 0;
+      return checkpoint({
+        ...s.paired(id, { tasks: ["n-1", "n-2"], test: "sign" }),
+        judge: {
+          weights: { code: 0, judge: 1 },
+          reviewer: "faux/faux-judge",
+          pair: async (version, { comparison, first, second }) => {
+            const v = voteFor(nth++);
+            append(s.log, "referee.pair", {
+              comparison,
+              task: version,
+              solve: first,
+              old: second,
+              reader: "j",
+              judge: v,
+              holistic: v,
+            });
+          },
+        },
+      });
+    };
+    expect((await pureJudgeRun("g-neither", () => 0)).valid?.informative).toEqual({ old: 0, fresh: 0 });
+    expect((await pureJudgeRun("g-oppose", (n) => (n % 2 === 0 ? 1 : -1))).valid?.informative).toEqual({
+      old: 2,
+      fresh: 2,
+    });
+
+    const twenty = Array.from({ length: 20 }, (_, i) => `v-${String(i)}`);
+    const vetoed = await setup([], (version, side) => ({
+      ending: PASS,
+      objective: twenty.indexOf(version) < 4 ? (side === "old" ? 0.8 : 0.6) : 0.5,
+    }));
+    admitTasks(vetoed.log, twenty);
+    const vReq = vetoed.paired("g-veto", {
+      tasks: twenty,
+      level: 0.1,
+      test: "sign",
+      objective: { direction: "higher", scale: "unit" },
+    });
+    const vReport = await checkpoint({
+      ...vReq,
+      judge: {
+        ...judging(vetoed.log, vReq.fresh.digest),
+        weights: { code: 1, judge: 1, step: 0.05, tieBreak: true },
+      },
+    });
+    expect(vReport.scored).toMatchObject({ wins: 16, losses: 4, test: "sign", vetoed: true });
+    expect(vReport.reading).toBe(NO_STEP);
+    for (const mode of ["validOverCode", "codeOverValid", "validOverManyCode"] as const) {
+      const batch = Array.from({ length: 12 }, (_, i) => `${mode}-${String(i)}`);
+      const run = await setup([], (version, side) => {
+        const idx = batch.indexOf(version);
+        if (mode === "validOverCode") {
+          if (side === "fresh" && idx < 2) return { outcome: "fail", kind: "no-answer" };
+          return { ending: PASS, objective: side === "fresh" && idx === 2 ? 0.85 : 0.8 };
+        }
+        if (mode === "codeOverValid") {
+          if (side === "old" && idx === 0) return { outcome: "fail", kind: "no-answer" };
+          return { ending: PASS, objective: side === "fresh" && idx >= 1 && idx <= 3 ? 0.7 : 0.8 };
+        }
+        if (side === "fresh" && idx < 2) return { outcome: "fail", kind: "no-answer" };
+        return { ending: PASS, objective: side === "fresh" && idx >= 2 && idx <= 6 ? 0.85 : 0.8 };
+      });
+      admitTasks(run.log, batch);
+      const req = run.paired(`g-${mode}`, {
+        tasks: batch,
+        level: 0.1,
+        test: "sign",
+        objective: { direction: "higher", scale: "unit" },
+      });
+      const rep = await checkpoint({
+        ...req,
+        judge: {
+          ...judging(run.log, req.fresh.digest),
+          weights: { code: 1, judge: 1, step: 0.05, tieBreak: true },
+        },
+      });
+      expect(rep.scored).toMatchObject({ test: "sign", vetoed: true });
+      expect(rep.reading).toBe(NO_STEP);
+    }
+    const strippedTest = read(vetoed.log).map((ev) =>
+      ev.kind === COMPARISON_STARTED && ev.data.session === "g-veto"
+        ? { ...ev, data: Object.fromEntries(Object.entries(ev.data).filter(([k]) => k !== "test")) }
+        : ev,
+    );
+    const legacySpec = fixedIn(strippedTest, "g-veto");
+    expect(legacySpec?.test).toBeUndefined();
+    if (legacySpec === null) throw new Error("missing legacy spec");
+    const legacyCompare = compareLog(strippedTest, legacySpec, NO_LABELS);
+    expect(legacyCompare.scored.test).toBeUndefined();
+    expect(legacyCompare.scored.vetoed).toBeUndefined();
+
+    const vetoedAaScores = [
+      ...Array<number>(10).fill(50),
+      ...Array<number>(2).fill(-1000),
+      ...Array<number>(8).fill(0),
+    ];
+    const aaEvents: LogEvent[] = [
+      {
+        at: "2026-12-20T00:00:00.000Z",
+        kind: COMPARISON_STARTED,
+        data: { session: "g-aa", old: "h0", fresh: "h1", starter: "h0", level: 0.1, test: "sign" },
+      },
+      {
+        at: "2026-12-20T00:01:00.000Z",
+        kind: "comparison.reported",
+        data: {
+          session: "g-aa",
+          old: "h0",
+          fresh: "h1",
+          starter: "h0",
+          level: 0.1,
+          reading: "step",
+          scored: { wins: 14, losses: 0, ties: 6, differences: Array<number>(14).fill(50), test: "sign" },
+          noise: { wins: 10, losses: 2, ties: 8, differences: vetoedAaScores, test: "sign", vetoed: true },
+        },
+      },
+    ];
+    const [aaCtrl] = climbReportData(aaEvents).controls;
+    expect(aaCtrl).toMatchObject({ rawStep: true, vetoed: true, step: false });
+    expect(reportLine(aaEvents[1]?.data ?? {}, "sign")).not.toContain("false positive");
+
+    const starterWins = [
+      ...Array<number>(10).fill(-50),
+      ...Array<number>(2).fill(-1000),
+      ...Array<number>(8).fill(0),
+    ];
+    const starterEvents: LogEvent[] = [
+      { at: "2026-12-20T00:00:00.000Z", kind: "harness.promoted", data: { harness: "h1", from: "h0" } },
+      {
+        at: "2026-12-20T00:01:00.000Z",
+        kind: COMPARISON_STARTED,
+        data: { session: "g-st", old: "h1", fresh: "h0", starter: "h0", level: 0.1, test: "sign" },
+      },
+      {
+        at: "2026-12-20T00:02:00.000Z",
+        kind: "comparison.reported",
+        data: {
+          session: "g-st",
+          old: "h1",
+          fresh: "h0",
+          starter: "h0",
+          level: 0.1,
+          reading: "no-step",
+          scored: { wins: 0, losses: 12, ties: 8, differences: starterWins, test: "sign", vetoed: true },
+        },
+      },
+    ];
+    expect(climbReportData(starterEvents).epochs.at(-1)?.confirmed).toBe(true);
+
+    const screenJudge = await setup([], () => PASS);
+    admitTasks(screenJudge.log, twenty);
+    const sjReq = screenJudge.paired("g-screen-judge", {
+      tasks: twenty,
+      screen: 10,
+      level: 0.1,
+      test: "sign",
+    });
+    const sjReport = await checkpoint({
+      ...sjReq,
+      judge: { ...judging(screenJudge.log, sjReq.old.digest), weights: { code: 0, judge: 1 } },
+    });
+    expect(sjReport.reading).toBe(NO_STEP);
+    expect(sjReport.noise?.judging).toBe("omitted");
+    const settledScreen = settleReading(screenJudge.log, "g-screen-judge", new Map());
+    expect(settledScreen.reading).toBe(NO_STEP);
+    expect(settledScreen.noise?.judging).toBe("omitted");
+    expect(settledScreen.settled).not.toBe("unsettled");
   });
 });

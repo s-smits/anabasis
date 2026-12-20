@@ -813,6 +813,34 @@ describe("release proofs", () => {
       ].map((seats) => containing(`(${seats}/high/high/medium): 1 confirmed promotion at`)),
     );
     expect(check("v1.0.0", [])).toMatchObject({ met: false, blocking: true, waived: false });
+    const freshProof = writeProofRun("fresh-incumbent-proof", {
+      confirmed: 0,
+      edits: { "campaign.opened": (data) => ({ ...data, freshIncumbent: true }) },
+      tail: ({ emit, compare, promote }) => {
+        emit("build.checkpoint", { harness: harnessOf(1), incumbent: STARTER });
+        compare("g-1a", [STARTER, harnessOf(1)], spelled("p-1", "PF PP"));
+        promote(harnessOf(1), STARTER);
+      },
+    });
+    const freshChecked = check("v0.15.1", [freshProof, codexOne]);
+    expect(freshChecked).toMatchObject({ met: true });
+    expect(freshChecked.verified[0]).toContain("1 fresh promotion at");
+    const staleFreshProof = writeProofRun("fresh-incumbent-pre-checkpoint", {
+      confirmed: 0,
+      edits: { "campaign.opened": (data) => ({ ...data, freshIncumbent: true }) },
+      tail: ({ emit, compare, promote }) => {
+        const outcomes = spelled("p-1", "PF PP");
+        for (const version of Object.keys(outcomes)) {
+          const task = { taskId: version, family: "f", publicInput: {}, hidden: null };
+          emit("task.proposed", { version, taskId: version, task, session: "x-pre" });
+          emit("task.gate", { version, gate: 1, outcome: "passed" });
+        }
+        emit("build.checkpoint", { harness: harnessOf(1), incumbent: STARTER });
+        compare("g-1a", [STARTER, harnessOf(1)], outcomes);
+        promote(harnessOf(1), STARTER);
+      },
+    });
+    expect(check("v0.15.1", [staleFreshProof, codexOne])).toMatchObject({ met: false });
     const waived = check("v1.0.0", [], "operator approved dry run");
     expect(waived).toMatchObject({ met: false, blocking: false, waived: true });
     expect(waived.lines[0]).toContain("waived via --waive-proof (operator approved dry run)");
@@ -1018,5 +1046,53 @@ describe("release proofs", () => {
       });
       expect(check("v0.16.0", [again, codex]).met, step).toBe(step === "own");
     }
+  });
+
+  it("rejects observed responseModel degradation and unaudited or tampered checker extensions in release proofs", () => {
+    const codex = writeProofRun("codex-ext-ok", { family: "openai-codex", confirmed: 1 });
+    const degraded = writeProofRun("claude-degraded-model", {
+      family: "claude",
+      confirmed: 1,
+      tail: ({ emit }) => {
+        emit("solve.turn", { solve: "s-deg", turn: 1, stopReason: "stop", responseModel: "claude-opus-5-5" });
+        emit("solve.finished", {
+          solve: "s-deg",
+          ending: { outcome: "pass" },
+          responseModels: ["claude-opus-5-5", "claude-sonnet-5-5"],
+        });
+      },
+    });
+    expect(check("v0.16.1", [degraded, codex]).notes.join("\n")).toContain(
+      "observed responseModel claude-sonnet-5-5",
+    );
+    const errorTurn = writeProofRun("claude-error-turn-model", {
+      family: "claude",
+      confirmed: 1,
+      tail: ({ emit }) => {
+        emit("solve.turn", {
+          solve: "s-err",
+          turn: 1,
+          stopReason: "error",
+          responseModel: "claude-sonnet-5-5",
+        });
+        emit("solve.finished", {
+          solve: "s-err",
+          ending: { outcome: "pass" },
+          responseModels: ["claude-sonnet-5-5"],
+        });
+      },
+    });
+    expect(check("v0.16.1", [errorTurn, codex]).met).toBe(true);
+
+    const unadmittedTask = writeProofRun("claude-unadmitted-ext", {
+      family: "claude",
+      confirmed: 1,
+      tail: ({ emit }) => {
+        emit("task.proposed", { version: "v-ext", taskId: "x-1-001", checker: "e".repeat(64) });
+      },
+    });
+    const badExt = check("v0.16.1", [unadmittedTask, codex]);
+    expect(badExt.met).toBe(false);
+    expect(badExt.notes.join("\n")).toContain("unadmitted task checker");
   });
 });

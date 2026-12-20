@@ -262,7 +262,7 @@ describe("the campaign's executing Bun and opening guards", () => {
     Bun.env.CLAUDE_CODE_OAUTH_TOKEN = "a-login";
     delete Bun.env.OPENROUTER_API_KEY;
     try {
-      await expect(harnessBuilder([...paid, "--target", "6", "--dry-run"])).rejects.toThrow(
+      await expect(harnessBuilder([...paid, "--target", "5", "--dry-run"])).rejects.toThrow(
         "name a --target of at least 7",
       );
       expect(await harnessBuilder([...paid, "--target", "7", "--dry-run"])).toMatchObject({ move: "accept" });

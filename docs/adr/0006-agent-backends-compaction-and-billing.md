@@ -22,7 +22,7 @@ Anabasis runs four agent seats across multiple backends (Claude Code OAuth, Clau
    - `claudeSpendNow` validates that every returned usage count is finite before updating spend so an upstream schema change never injects `NaN` into campaign billing.
    - `FINAL_STOPS` maps only terminal completion reasons (`end_turn`, `max_tokens`, `model_context_window_exceeded`, `tool_use` with pi calls); `refusal`, unfinished server pauses, and unknown stop reasons fail the turn as provider non-results.
 
-3. **Context compaction window and cost accounting (`src/agent/backends/compaction.ts`, `src/agent/session.ts`)**
+3. **Context compaction window and cost accounting (`src/agent/backends/models.ts`, `src/agent/session.ts`)**
    - `compactionPolicy` expands `reserveTokens` on large-window models so `pi-durable` compacts at the 300K campaign window; because `pi-durable` also uses `reserveTokens` as the summary output cap, the solve condition records it explicitly.
    - `compactionTrace` attributes compaction token cost as the delta in `pi.usage` between `beforeCompact` and the terminal `CompactionTask` commit (including failed attempts) without double-counting ordinary turns.
    - `sessionHooks` uses an external abort fence because `pi-durable` logs hook errors and continues instead of terminating the session.

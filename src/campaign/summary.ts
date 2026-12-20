@@ -76,6 +76,7 @@ interface Compared {
   readonly cap: number | null;
   readonly modelTurns: number | null;
   readonly reading: string | null;
+  readonly vetoed: boolean;
   readonly screened: boolean;
   readonly tally: Tally | null;
   readonly validity: number | null;
@@ -95,6 +96,20 @@ interface Compared {
 }
 
 export type CampaignStep = Examined | Built | Compared;
+
+const TALLIED_READINGS: ReadonlySet<string> = new Set([
+  "step",
+  "no-step",
+  "regressed",
+  "narrow",
+  "below-starter",
+  "starter-unread",
+]);
+
+export const isTalliedComparison = (
+  step: CampaignStep | undefined,
+): step is Compared & { readonly tally: Tally; readonly reading: string } =>
+  step?.step === "comparison" && step.tally !== null && TALLIED_READINGS.has(step.reading ?? "");
 
 export interface Campaign {
   readonly supply: Supply;
@@ -207,13 +222,23 @@ function practiceFails(
 
 function reportFields(report: ReturnType<typeof reported>) {
   if (report === null) {
-    return { reading: null, tally: null, valid: null, points: null, carried: null, aside: 0, grain: null };
+    return {
+      reading: null,
+      vetoed: false,
+      tally: null,
+      valid: null,
+      points: null,
+      carried: null,
+      aside: 0,
+      grain: null,
+    };
   }
   const { reading, points, carried, aside, valid, families, scored: raw } = report;
   const scored = raw !== null && "unbilled" in raw ? testOf(scoresIn(raw)) : raw;
   const sizes = families && Object.values(families).map(({ frontier: f }) => f.wins + f.losses + f.ties);
   return {
     reading,
+    vetoed: raw?.vetoed === true,
     tally: scored && { wins: scored.wins, losses: scored.losses, ties: scored.ties },
     valid: valid && { old: valid.old, fresh: valid.fresh },
     points,

@@ -2468,7 +2468,7 @@ describe.concurrent("what crosses to the Builder", () => {
     expect(one).toContain("- s-1, t-1, harness");
     expect(one).toContain("result: margin of s-3");
     expect(one).toContain(
-      "1 won, 0 lost, 1 tied (inconclusive). Validity differed on 1 of the 2 tasks. Valid solves: candidate 2/2 vs reference 1/2. 1 of 2 drawn tasks also appeared in g-0.",
+      "1 won, 0 lost, 1 tied (inconclusive: ahead, short of the step bar). Validity differed on 1 of the 2 tasks. Valid solves: candidate 2/2 vs reference 1/2. 1 of 2 drawn tasks also appeared in g-0.",
     );
     expect(one).toContain("You have not called finish");
     expect(one).toContain("shared/practice/t-1.json");
@@ -2685,10 +2685,8 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[1]).not.toContain(cue);
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
-    expect(s.sent[0]).toContain("from raw inputs to checked deliverables");
-    expect(s.sent[0]).toContain("independently check the result");
-    expect(s.sent[0]).toContain("what the solver still rebuilds in Bash");
-    expect(s.sent[0]).toContain("Combine related variations as options.");
+    expect(s.sent[0]).toContain("Which work does the Solver keep rebuilding");
+    expect(s.sent[0]).toContain("importable functions alongside any native tool");
     expect(s.sent[0]).toContain("`agent/tools-spec.json`");
   });
 });
@@ -2932,7 +2930,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toMatch(
-      /The harness opens\.\\nPrograms: greet, hello, real\.\\nLibraries: lib\/helper\.py, lib\/inspect\.py \(env\.sh auto-sourced\)\.\\nPractice use: no practice on this version\.\\nGuide: 2 lines \(\d+ B\)\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
+      /The harness opens\.\\nPrograms: greet, hello, real\.\\nLibraries: lib\/helper\.py, lib\/inspect\.py \(env\.sh auto-sourced\)\.\\nPractice use: no practice on this version\.\\nGuide: 2 lines \(\d+ B\)\.\\nOpening overhead: ~\d+ tokens\/turn \(guide \+ tool schemas\)\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
     );
     expect(calls[8]).toMatch(/Digest: [0-9a-f]{8} \(0 practice solves on these exact bytes\)\./u);
     expect(calls[8]).not.toContain("Names a practice task id:");
@@ -2985,12 +2983,12 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         install("silent-127", String.raw`#!/bin/sh\nexit 127\n`),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md"',
+            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md" && printf \'{"presets":["bash"],"tools":[{"name":"run","description":"Run helper.","parameters":{"mode":{"type":"string","description":"Mode","choices":["fast"]}}}]}\' > "$HOME/harness/agent/tools-spec.json"',
         }),
         call("check_harness", {}),
         call("bash", {
           command:
-            'rm "$HOME"/harness/.toolchain/bin/* "$HOME"/harness/.toolchain/lib/*.py "$HOME"/harness/.toolchain/docs/*.md && printf "#!/usr/bin/env python3\\nimport no_such_hook_dep_xyz\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit"',
+            'rm "$HOME"/harness/.toolchain/bin/* "$HOME"/harness/.toolchain/lib/*.py "$HOME"/harness/.toolchain/docs/*.md "$HOME/harness/agent/tools-spec.json" && printf "#!/usr/bin/env python3\\nimport no_such_hook_dep_xyz\\n" > "$HOME/harness/.toolchain/hooks/before_submit" && chmod +x "$HOME/harness/.toolchain/hooks/before_submit"',
         }),
         call("check_harness", {}),
         finish,
@@ -3082,6 +3080,9 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     );
     expect(checked?.text).toContain(
       "Practice and comparisons refuse unvendored package fetchers (bin/offline-fetch):",
+    );
+    expect(checked?.text).toContain(
+      "Practice and comparisons refuse unknown parameter keys in agent/tools-spec.json (run.mode: choices): use type, description, optional, or enum.",
     );
     expect(checked?.text).toContain(
       "Advisory (non-blocking): guide names campaign rule ids (R1) and answer keys (cohortSummary); keep BUILT_AGENTS.md portable to unseen domain tasks.",
@@ -4042,5 +4043,34 @@ describe("harness file checks and practice task mentions", () => {
     const failRow = campaignOf(read(s.request.log)).fails.find((f) => f.solve === "fail-30s");
     expect(failRow).toMatchObject({ solve: "fail-30s", kind: "no-answer" });
     expect(failRow).not.toHaveProperty("standing");
+  });
+
+  it("warns in check_harness and refuses practice when a custom tool name exceeds the 45-character MCP limit", async () => {
+    const over45 = "a".repeat(46);
+    const s = await setup(
+      [
+        call("bash", {
+          command: `mkdir -p "$HOME/harness/.toolchain/bin" && printf '#!/bin/sh\\necho ok\\n' > "$HOME/harness/.toolchain/bin/${over45}" && chmod +x "$HOME/harness/.toolchain/bin/${over45}"`,
+        }),
+        call(WRITE_FILE, {
+          path: "harness/agent/tools-spec.json",
+          content: JSON.stringify({
+            presets: ["bash"],
+            tools: [{ name: over45, description: "Too long for MCP.", parameters: {} }],
+          }),
+        }),
+        call("check_harness", {}),
+        call("practice", { tasks: ["t-1"] }),
+        finish,
+      ],
+      [],
+      true,
+    );
+    await build({ ...s.request, id: `b-mcp-${s.scratch.slice(-6)}` });
+    const checked = s.of(BUILD_CALL).find(({ tool: name }) => name === "check_harness");
+    const practised = s.of(BUILD_CALL).find(({ tool: name }) => name === "practice");
+    expect(checked?.text).toContain("Practice and comparisons refuse tool names over 45 characters");
+    expect(practised?.isError).toBe(true);
+    expect(practised?.text).toContain("exceeds the 64-character MCP tool name limit");
   });
 });

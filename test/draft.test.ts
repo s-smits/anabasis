@@ -369,8 +369,8 @@ describe("draft shape and session gate", () => {
         async (act) => act(),
       );
       expect(mode.opening).toContain(prompt);
-      expect(mode.system).toContain("Treat a grading formula in the brief as a proposal");
-      expect(mode.system.includes("let the Judge rank valid work directly")).toBe(lane === "judged");
+      expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
+      expect(mode.system.includes("use one `judge` item without a scoring function")).toBe(lane === "judged");
       const put = toolOf(mode);
       const check = (args: JsonObject): void => {
         validateToolArguments(put, { type: "toolCall", id: "draft", name: put.name, arguments: args });

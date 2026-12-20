@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import {
   CLAUDE_COMPACTED,
   CLAUDE_NATIVE_TOOL,
+  CLAUDE_RESPONSE_MODELS,
   claudeCompactionMode,
   claudeLedger,
   type ClaudeOptions,
@@ -13,12 +14,13 @@ import {
   servedByClaude,
   SWEEP_COMPACT_WINDOW,
 } from "../src/agent/backends/claude.ts";
-import { CLAUDE_PROJECT_DIR, transcriptTurns } from "../src/agent/backends/claude-transcript.ts";
+import { CLAUDE_PROJECT_DIR, stageResume, transcriptTurns } from "../src/agent/backends/claude-transcript.ts";
 import { sendMessage } from "../src/tools/message.ts";
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import type { Spent } from "../src/kernel/meter.ts";
 import { callsOf, tracesIn } from "../src/kernel/trace.ts";
+import { sha256 } from "../src/meta/digest.ts";
 import {
   existsSync,
   lstatSync,
@@ -1450,6 +1452,304 @@ describe.concurrent("Claude SDK 0.3.332 transcript persistence and turn-k forkin
       });
     } finally {
       mixed.shutdown.abort();
+    }
+  });
+
+  it("preserves degraded responseModel values across multi-message turns and records all distinct models", async () => {
+    const degradedMsg = JSON.stringify({
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: {
+        model: "claude-sonnet-4-8",
+        content: [{ type: "text", text: "degraded prefix " }],
+        usage: { input_tokens: 5, output_tokens: 3 },
+      },
+    });
+    const matchedMsg = JSON.stringify({
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: {
+        model: haiku.id,
+        content: [{ type: "text", text: "matched suffix" }],
+        usage: { input_tokens: 4, output_tokens: 2 },
+      },
+    });
+    const tail = [
+      JSON.stringify({
+        type: "stream_event",
+        event: { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } },
+      }),
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "ok",
+        total_cost_usd: 0.01,
+        modelUsage: {},
+      }),
+    ].join("\n");
+
+    const degradedFirst = sandbox(
+      { compaction: "off" },
+      "claude",
+      TEXT,
+      (raw) => `${[raw.split("\n")[0], degradedMsg, matchedMsg, tail].join("\n")}\n`,
+    );
+    try {
+      const turn = await degradedFirst.turn([OPENING]);
+      expect(turn.responseModel).toBe("claude-sonnet-4-8");
+      expect(turn.diagnostics).toEqual([
+        expect.objectContaining({
+          type: CLAUDE_RESPONSE_MODELS,
+          details: { models: ["claude-sonnet-4-8", haiku.id] },
+        }),
+      ]);
+    } finally {
+      degradedFirst.shutdown.abort();
+    }
+
+    const degradedSecond = sandbox(
+      { compaction: "off" },
+      "claude",
+      TEXT,
+      (raw) => `${[raw.split("\n")[0], matchedMsg, degradedMsg, tail].join("\n")}\n`,
+    );
+    try {
+      const turn = await degradedSecond.turn([OPENING]);
+      expect(turn.responseModel).toBe("claude-sonnet-4-8");
+      expect(turn.diagnostics).toEqual([
+        expect.objectContaining({
+          type: CLAUDE_RESPONSE_MODELS,
+          details: { models: [haiku.id, "claude-sonnet-4-8"] },
+        }),
+      ]);
+    } finally {
+      degradedSecond.shutdown.abort();
+    }
+  });
+
+  it("tolerates transcript flush delays past 2000ms under the 5000ms saveTurn backoff", async () => {
+    const dir = mkdtempSync(join(root, "slow-flush-"));
+    const slowSid = "33333333-3333-4333-8333-333333333333";
+    const assistantUuid = "slow-turn-uuid";
+    const replay = [
+      JSON.stringify({
+        type: "assistant",
+        session_id: slowSid,
+        uuid: assistantUuid,
+        parent_tool_use_id: null,
+        message: {
+          id: "msg_slow",
+          model: haiku.id,
+          content: [{ type: "text", text: "persisted late" }],
+          usage: { input_tokens: 4, output_tokens: 2 },
+        },
+      }),
+      JSON.stringify({
+        type: "stream_event",
+        event: { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } },
+      }),
+      JSON.stringify({
+        type: "result",
+        session_id: slowSid,
+        subtype: "success",
+        is_error: false,
+        result: "persisted late",
+        total_cost_usd: 0.01,
+        modelUsage: {},
+      }),
+    ].join("\n");
+    const box = sandbox(
+      { compaction: "off", persist: { dir, seat: "slow" } },
+      "claude",
+      TEXT,
+      (raw) =>
+        `${[
+          raw.split("\n")[0]?.replaceAll(/"session_id":"[^"]+"/gu, `"session_id":"${slowSid}"`) ?? "",
+          replay,
+        ].join("\n")}\n`,
+    );
+    const projectDir = join(box.home, "claude-config", "projects", CLAUDE_PROJECT_DIR);
+    mkdirSync(projectDir, { recursive: true });
+    const delayed = setTimeout(() => {
+      writeFileSync(
+        join(projectDir, `${slowSid}.jsonl`),
+        `${JSON.stringify({
+          type: "assistant",
+          sessionId: slowSid,
+          uuid: assistantUuid,
+          message: { id: "msg_slow", model: haiku.id, content: [{ type: "text", text: "persisted late" }] },
+        })}\n`,
+      );
+    }, 2200);
+    try {
+      const turn = await box.turn([OPENING]);
+      expect(turn.stopReason).toBe("stop");
+      expect(existsSync(join(dir, "slow.jsonl"))).toBe(true);
+    } finally {
+      clearTimeout(delayed);
+      box.shutdown.abort();
+    }
+  });
+
+  it("waits for a delayed tool-call flush before resuming without duplicating calls, and refuses unpersisted tool turns with the cause", async () => {
+    const dir = mkdtempSync(join(root, "tool-flush-"));
+    const toolSid = "44444444-4444-4444-8444-444444444444";
+    const assistantUuid = "tool-turn-uuid";
+    const toolReplay = [
+      JSON.stringify({
+        type: "assistant",
+        session_id: toolSid,
+        uuid: assistantUuid,
+        parent_tool_use_id: null,
+        message: {
+          id: "msg_tool",
+          model: haiku.id,
+          content: [{ type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__bash", input: {} }],
+          usage: { input_tokens: 4, output_tokens: 2 },
+        },
+      }),
+      JSON.stringify({
+        type: "stream_event",
+        event: { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 2 } },
+      }),
+      JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
+    ].join("\n");
+    const makeReplay = (raw: string) =>
+      `${[
+        raw.split("\n")[0]?.replaceAll(/"session_id":"[^"]+"/gu, `"session_id":"${toolSid}"`) ?? "",
+        toolReplay,
+      ].join("\n")}\n`;
+    const okBox = sandbox(
+      { compaction: "off", persist: { dir, seat: "tool-ok" } },
+      "claude",
+      TEXT,
+      makeReplay,
+    );
+    const okProject = join(okBox.home, "claude-config", "projects", CLAUDE_PROJECT_DIR);
+    mkdirSync(okProject, { recursive: true });
+    const delayed = setTimeout(() => {
+      writeFileSync(
+        join(okProject, `${toolSid}.jsonl`),
+        `${JSON.stringify({
+          type: "assistant",
+          sessionId: toolSid,
+          uuid: assistantUuid,
+          message: {
+            id: "msg_tool",
+            model: haiku.id,
+            content: [{ type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__bash", input: {} }],
+          },
+        })}\n`,
+      );
+    }, 300);
+    try {
+      const turn = await okBox.turn([OPENING]);
+      expect(turn.stopReason).toBe("toolUse");
+      const resumedConfig = mkdtempSync(join(root, "tool-resume-"));
+      stageResume(resumedConfig, { dir, seat: "tool-ok" }, [{ tool_use_id: "tu_delayed" }]);
+      const staged = readFileSync(
+        join(resumedConfig, "projects", CLAUDE_PROJECT_DIR, `${toolSid}.jsonl`),
+        "utf8",
+      );
+      expect(staged.match(/"tu_delayed"/gu)).toHaveLength(2);
+    } finally {
+      clearTimeout(delayed);
+      okBox.shutdown.abort();
+    }
+
+    const badBox = sandbox(
+      { compaction: "off", persist: { dir, seat: "tool-bad" } },
+      "claude",
+      TEXT,
+      makeReplay,
+    );
+    const badProject = join(badBox.home, "claude-config", "projects", CLAUDE_PROJECT_DIR);
+    mkdirSync(badProject, { recursive: true });
+    writeFileSync(
+      join(badProject, `${toolSid}.jsonl`),
+      `${JSON.stringify({
+        type: "assistant",
+        sessionId: toolSid,
+        uuid: assistantUuid,
+        message: {
+          id: "msg_tool",
+          model: haiku.id,
+          content: [
+            { type: "tool_use", id: "tu_delayed", name: "mcp__custom-tools__bash", input: {} },
+            { type: "tool_use", id: "tu_extra", name: "mcp__custom-tools__read", input: {} },
+          ],
+        },
+      })}\n`,
+    );
+    try {
+      const failed = await badBox.turn([OPENING]);
+      expect(failed.stopReason).toBe("error");
+      expect(failed.errorMessage).toContain(
+        "Claude did not persist the last turn (open tools mismatch (disk [tu_delayed,tu_extra] vs expected [tu_delayed]))",
+      );
+      expect(existsSync(join(dir, "tool-bad.jsonl"))).toBe(false);
+    } finally {
+      badBox.shutdown.abort();
+    }
+  });
+
+  it("wire-aliases historical MCP tool names over 45 chars to stay within 64 chars and maps calls back", async () => {
+    const longTool = `analyze_${"historical_metric_".repeat(2)}v1`;
+    expect(longTool.length).toBeGreaterThan(45);
+    const wire = `${longTool.slice(0, 36)}_${sha256(longTool).slice(0, 8)}`;
+    expect(`mcp__custom-tools__${wire}`.length).toBe(64);
+    const callReplay = [
+      JSON.stringify({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          model: haiku.id,
+          content: [
+            { type: "tool_use", id: "toolu_long", name: `mcp__custom-tools__${wire}`, input: { x: "1" } },
+          ],
+          usage: { input_tokens: 4, output_tokens: 2 },
+        },
+      }),
+      JSON.stringify({
+        type: "stream_event",
+        event: { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 2 } },
+      }),
+      JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }),
+    ].join("\n");
+    const box = sandbox(
+      { compaction: "off" },
+      "claude",
+      TEXT,
+      (raw) => `${[raw.split("\n")[0], callReplay].join("\n")}\n`,
+    );
+    try {
+      const turn = await box.provider
+        .streamSimple(
+          haiku,
+          normalizeContext({
+            systemPrompt: "You are a solver.",
+            messages: [OPENING],
+            tools: [
+              {
+                name: longTool,
+                description: "Long historical tool",
+                parameters: Type.Object({ x: Type.String() }),
+              },
+            ],
+          }),
+          { sessionId: box.id, apiKey: "token", signal: box.signal.signal },
+        )
+        .result();
+      expect(turn.stopReason).toBe("toolUse");
+      expect(turn.content).toContainEqual({
+        type: "toolCall",
+        id: "toolu_long",
+        name: longTool,
+        arguments: { x: "1" },
+      });
+    } finally {
+      box.shutdown.abort();
     }
   });
 });

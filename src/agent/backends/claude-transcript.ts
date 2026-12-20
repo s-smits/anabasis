@@ -127,16 +127,19 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
     } else if (entry.type === "attachment") {
       current.end = entry.uuid;
       current.endLine = lineIndex;
-    } else if (
-      entry.type === "user" &&
-      blocks.length > 0 &&
-      blocks.every(({ type }) => type === "tool_result")
-    ) {
-      for (const answered of idsOf(blocks, "tool_result", "tool_use_id")) current.open.delete(answered);
-      current.end = entry.uuid;
-      current.endLine = lineIndex;
     } else if (entry.type === "user") {
-      current = null;
+      const answered = idsOf(blocks, "tool_result", "tool_use_id");
+      if (answered.length > 0) {
+        for (const id of answered) current.open.delete(id);
+        current.end = entry.uuid;
+        current.endLine = lineIndex;
+      }
+      if (
+        answered.length === 0 ||
+        (current.open.size === 0 && blocks.some(({ type }) => type !== "tool_result"))
+      ) {
+        current = null;
+      }
     }
   }
   return {
@@ -243,24 +246,23 @@ export function saveTranscript(
   sessionId: string,
   uuid: string,
   pending: readonly string[],
-): boolean {
+): string | null {
+  if (!isSafePathSegment(persist.seat) || !isSafePathSegment(sessionId)) return "unsafe transcript path";
   const source = join(configDir, "projects", CLAUDE_PROJECT_DIR, `${sessionId}.jsonl`);
-  if (!isSafePathSegment(persist.seat) || !isSafePathSegment(sessionId) || !existsSync(source)) return false;
+  if (!existsSync(source)) return "transcript file not created";
   const snapshot = readFileSync(source, "utf8");
-  if (!snapshot.includes(uuid)) return false;
+  if (!snapshot.includes(uuid)) return `assistant uuid ${uuid} not yet on disk`;
   const parsed = transcriptTurns(snapshot);
   const last = parsed.turns.at(-1);
-  const open = last && hostCalls(last);
-  if (
-    parsed.assistantUuid !== uuid ||
-    open?.length !== pending.length ||
-    !pending.every((id) => open.includes(id))
-  )
-    return false;
+  const open = last ? hostCalls(last) : [];
+  if (parsed.assistantUuid !== uuid)
+    return `assistant uuid mismatch (disk ${parsed.assistantUuid ?? "none"} vs ${uuid})`;
+  if (open.length !== pending.length || !pending.every((id) => open.includes(id)))
+    return `open tools mismatch (disk [${open.join(",")}] vs expected [${pending.join(",")}])`;
   mkdirSync(persist.dir, { recursive: true });
   const target = join(persist.dir, `${persist.seat}.jsonl`);
   const temp = `${target}.${String(runtimeProcess.pid)}.tmp`;
   writeFileSync(temp, snapshot);
   renameSync(temp, target);
-  return true;
+  return null;
 }

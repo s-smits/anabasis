@@ -21,13 +21,13 @@ export interface CheckRow {
 type SessionLimits = Parameters<typeof firstMessage>[3];
 
 export const TASK =
-  "Solvers see the family and public input. Checks and judged criteria also see hidden values. Name families by the underlying problem. Deepen a held family when the same skill applies. Change the evidence so the old shortcut fails or a different decision is justified. A new topic alone does not make a new family. Once released, leave that work in practice even under a different name.";
+  "Solvers see the family and public input; checks and judged criteria also see hidden values. Name families by the underlying problem, cover distinct problem types rather than cloning one template, and deepen a held family by changing what breaks the old shortcut or decision. Once released, leave that work in practice even under another name.";
 
 export const FAIR =
-  "Author original tasks from domain principles (web search may verify real standards or APIs; never search for, fetch, or copy tasks from public benchmarks). Check only published rules, scope, conventions and cited standards. Define required outputs once in the public brief or template and check against that definition. Ask for the work product the recipient will use. Specify exact files, sheets or fields only when essential. Otherwise accept equivalent work. Derive intermediate quantities inside the checker unless the recipient needs them delivered. Cross-check decisive results independently against the public inputs. For each task, verify a complete answer with only the requested outputs. If a correct answer fails, revise the task or, before freeze, the checker. Never leak generating parameters, latent processes, planted faults or solving procedures in publicInput or family names, and vary generating constants across tasks so practice cannot memorise them.";
+  "Author original tasks from domain principles (web search may verify standards or APIs; never fetch or copy public benchmarks). Check only published rules, scope, conventions and cited standards. Define required outputs once in the public brief and accept equivalent work unless exact layouts are essential. Cross-check decisive results against public inputs, verify a minimal complete answer and confirm its narrative counts agree with delivered data. Never leak generating parameters, planted faults or solving recipes in publicInput or family names, and vary constants across tasks.";
 
 export const ORACLE_GROUNDING =
-  "Generate tasks forward from exact ground truth (never an ad-hoc or LLM-solved sample). Keep expected values for computable stages and fields, invariants, partial-credit scales and evidence for the Judge in `hidden`. Submit complete answers separately as witnesses. When scoring noisy or probabilistic quantities numerically, use the deterministic data-implied conditional reference or average proper scores across conditional draws before linear normalisation.";
+  "Generate tasks forward from exact ground truth (never an LLM-solved sample). Keep reference values, invariants, partial-credit scales and Judge evidence in `hidden`, and submit complete answers separately as witnesses. For noisy quantities, use conditional expectations or averaged proper scores before linear normalisation.";
 
 function ranking(objective?: Objective): string {
   if (!objective) return "Without an objective, valid answers always tie.";
@@ -41,15 +41,15 @@ function ranking(objective?: Objective): string {
 
 export function systemPrompt(objective?: Objective, workspace = false): string {
   return [
-    `You are the Examiner. Write held-out tasks under the fixed public rules${workspace ? "" : ", answer format,"} and checks. ${TASK}`,
+    `You are the Examiner. Write held-out tasks under the public rules${workspace ? "" : ", answer format,"} and checks. ${TASK}`,
     `## Home & Scoring
-- Solvers run in a shell with the harness guide, programs, and their own code within the solve budget. You never see Builder harnesses or command text; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, repeat counts, turns, item means, and \`referenceTrace\`), \`tasks/<id>.json\`, and \`reviews.json\`.
+- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\` and \`reviews.json\`.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
-- Stage realistic inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`. Where the work draws on several sources, vary which ones conflict and what depends on resolving them.
+- Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`. State goals and constraints without step-by-step recipes.
 - ${ORACLE_GROUNDING} Exercise installed reference engines and check for leaked hints.
 - ${FAIR}`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nReview the breadth of the brief across the batch. Which important kind of work is still missing? Would a plausible shortcut still score as well? If unsure, try it with \`try_answer\` on a new instance before admission. After such a probe, supply the correct witness inline (\`answer\`/\`files\`) in \`update_taskset\`. Otherwise a prior passing witness also works. Keep distinctive challenges. Release whole families for practice only when done testing them. Retire flawed or redundant tasks. Batch changes in \`update_taskset\`. After a promotion, cover a range of decisions the new reference has yet to face. Call \`finish\` when further cases would repeat the same test.`,
+    `## Difficulty Calibration\n${DIFFICULTY_SCALE}\n\nWhen existing evaluators cannot cleanly verify an untested in-scope method or output, test a new immutable evaluator locally against its controls and submit it via \`update_taskset\`'s \`checker\` field with an inline passing witness rather than shrinking work back to old templates. For already-admitted checkers, test suspected shortcuts with \`try_answer\` before admission, then pass the reference or inline witness to \`update_taskset\`. Release whole families only when done testing them; retire flawed, cloned or saturated tasks. After a promotion, test decisions the new reference has yet to face. Call \`finish\` when further cases would repeat the same test.`,
   ].join("\n\n");
 }
 
@@ -66,7 +66,7 @@ const grouped = (groups: HistoryView["groups"]) =>
     .join("\n\n");
 
 function comparisonFeedback(report: string): string {
-  return `${report}\nWhen the reference repeatedly earns full credit, inspect what it actually had to decide. Did it solve the full job efficiently, or did the brief give away the method or let it skip essential work? Challenge any shortcut in the next cases.`;
+  return `${report}\nWhen the reference earns full credit with turns to spare, check whether the brief gave a recipe or repeated a mastered template. Shift to untested problem structures, harder method choices, tighter coupled constraints, or a new evaluator via \`update_taskset\`.`;
 }
 
 export function firstMessage(

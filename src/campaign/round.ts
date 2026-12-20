@@ -1,7 +1,15 @@
 import { isScreenLosing, type JudgeWeights, type ObjectiveRule, type StepTest } from "../kernel/compare.ts";
 import { familiesOf } from "../kernel/history.ts";
 import { append, isReferenceChange, type LogEvent, read } from "../kernel/log.ts";
-import { type Cap, capHolds, lastReports, poolOf, publicDraw } from "../kernel/reports.ts";
+import {
+  type Cap,
+  capHolds,
+  freshIncumbent,
+  lastReports,
+  pendingDecision,
+  poolOf,
+  publicDraw,
+} from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
 import { auditErrorOf, ranUnder, rejected, solvesIn } from "../kernel/solves.ts";
@@ -87,49 +95,55 @@ interface Job {
 const SILENT = 3;
 const FAMILY_SHARE = 0.4;
 export const OVERLAP_LIMIT = 0.8;
-export const SCREEN_TASKS = 8;
+export const SCREEN_TASKS = 10;
 export const SCREEN_MIN_TASKS = 12;
 const TASK_STATE = "task.state";
 const DISPUTABLE: ReadonlySet<string> = new Set(["held", "released"]);
-const UNCOMPARED: ReadonlySet<string> = new Set(["session", "tasks", "retained", "screen", "test"]);
+const UNCOMPARED: ReadonlySet<string> = new Set([
+  "session",
+  "tasks",
+  "retained",
+  "screen",
+  "test",
+  "scoring",
+]);
 
-export function scoredSet(
-  events: readonly LogEvent[],
-  target: number,
-  contract: string,
-): { tasks: string[] } {
+export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
   const isScoredStart = ({ kind, data }: LogEvent) => kind === STARTED && data.ladder !== true;
   const began = events.findLastIndex(isScoredStart);
   const since = new Set(tasksByEpoch(events.slice(began + 1)).flat());
-  const reportsBySession = new Map(lastReports(events).map((report) => [report.session, report.data]));
+  const bySession = new Map(lastReports(events).map((report) => [report.session, report.data]));
   const drawCounts = new Map<string, number>();
   for (const { data } of events.filter(isScoredStart)) {
-    const report = isString(data.session) ? reportsBySession.get(data.session) : undefined;
+    const report = isString(data.session) ? bySession.get(data.session) : undefined;
     for (const version of executedTasks(data, report)) {
       drawCounts.set(version, (drawCounts.get(version) ?? 0) + 1);
     }
   }
-  const held = new Set(poolOf(events).frontier);
+  const refAt =
+    freshIncumbent(events) && pendingDecision(events) === null
+      ? events.findLastIndex(({ kind }) => isReferenceChange(kind))
+      : -1;
+  const postPromo = refAt >= 0 ? new Set(tasksByEpoch(events.slice(refAt + 1)).flat()) : null;
+  const held = new Set(poolOf(events).frontier.filter((v) => postPromo === null || postPromo.has(v)));
   const count = Math.min(target, held.size);
   const rank = (version: string) => (since.has(version) ? -1 : (drawCounts.get(version) ?? 0));
   const tiers = tasksByEpoch(events)
     .toReversed()
     .flatMap((epoch) => {
       const byRank = Map.groupBy(
-        epoch.filter((version) => held.has(version)),
+        epoch.filter((v) => held.has(v)),
         rank,
       );
-      return [...byRank.keys()].toSorted((a, b) => a - b).map((key) => byRank.get(key) ?? []);
+      return [...byRank.keys()].toSorted((a, b) => a - b).map((k) => byRank.get(k) ?? []);
     });
   const families = familiesOf(events);
   const familyOf = (version: string) => families.get(version) ?? version;
   const cap = new Set([...held].map(familyOf)).size >= 3 ? Math.ceil(count * FAMILY_SHARE) : count;
   const order = tiers.flatMap((tier) => {
-    const byFamily = Map.groupBy(publicDraw(events, tier, contract), familyOf);
-    const most = Math.max(0, ...[...byFamily.values()].map((group) => group.length));
-    return Array.from({ length: most }, (_, pass) =>
-      [...byFamily.values()].flatMap((group) => group.slice(pass, pass + 1)),
-    ).flat();
+    const groups = [...Map.groupBy(publicDraw(events, tier, contract), familyOf).values()];
+    const most = Math.max(0, ...groups.map((g) => g.length));
+    return Array.from({ length: most }, (_, pass) => groups.flatMap((g) => g.slice(pass, pass + 1))).flat();
   });
   const tasks: string[] = [];
   const taken = new Map<string, number>();
@@ -151,12 +165,7 @@ export function frontierOverlap(
   target: number,
   contract: string,
   reference: string,
-): {
-  readonly ratio: number;
-  readonly overlap: number;
-  readonly total: number;
-  readonly priorSession: string;
-} | null {
+) {
   const promotedAt = events.findLastIndex(({ kind }) => isReferenceChange(kind));
   const prior = lastReports(events).findLast(
     ({ index, data }) =>
@@ -169,24 +178,12 @@ export function frontierOverlap(
   const priorStart = events.findLast(
     ({ kind, data }) => kind === STARTED && data.session === prior.session,
   )?.data;
-  const priorTasks = executedTasks(priorStart, prior.data);
-  const priorRetained = new Set(
-    Array.isArray(priorStart?.retained) ? priorStart.retained.filter(isString) : [],
-  );
-  const priorFrontier = new Set(priorTasks.filter((task) => !priorRetained.has(task)));
-  if (priorFrontier.size === 0) return null;
+  const retained = new Set(Array.isArray(priorStart?.retained) ? priorStart.retained.filter(isString) : []);
+  const priorFrontier = new Set(executedTasks(priorStart, prior.data).filter((task) => !retained.has(task)));
   const frontier = scoredSet(events, target, contract).tasks;
-  if (frontier.length === 0) return null;
+  if (priorFrontier.size === 0 || frontier.length === 0) return null;
   const overlap = frontier.filter((task) => priorFrontier.has(task)).length;
   return { ratio: overlap / frontier.length, overlap, total: frontier.length, priorSession: prior.session };
-}
-
-function stageDraws(events: readonly LogEvent[], fixed: ComparisonSpec): readonly (readonly string[])[] {
-  const { screen, tasks, id } = fixed;
-  if (screen !== undefined && screen >= 2 && screen < tasks.length) {
-    return [publicDraw(events, tasks.slice(0, screen), id), publicDraw(events, tasks.slice(screen), id)];
-  }
-  return [publicDraw(events, tasks, id)];
 }
 
 function unsolvedJobs(
@@ -196,6 +193,7 @@ function unsolvedJobs(
   events: readonly LogEvent[],
 ): Job[][] {
   const { old, fresh, solves } = request;
+  const { screen, tasks: all, id } = fixed;
   const wanted = new Set(tasks);
   const counted = Map.groupBy(
     solvesUnder(events, fixed)
@@ -203,8 +201,12 @@ function unsolvedJobs(
       .toSorted((a, b) => a.started - b.started),
     ({ under }) => under.task,
   );
-  return stageDraws(events, fixed).flatMap((stage) =>
-    stage.flatMap((task, index) => {
+  const stages =
+    screen !== undefined && screen >= 2 && screen < all.length
+      ? [all.slice(0, screen), all.slice(screen)]
+      : [all];
+  return stages.flatMap((slice) =>
+    publicDraw(events, slice, id).flatMap((task, index) => {
       if (!wanted.has(task)) return [];
       const prior = (counted.get(task) ?? []).map(({ under }) => under.harness);
       const mirror = Array.from({ length: solves }, (_, at) =>
@@ -219,30 +221,11 @@ function unsolvedJobs(
   );
 }
 
-function counts(value: number, least: number): boolean {
-  return Number.isInteger(value) && value >= least;
-}
-
-function refuseUnscorable({ tasks }: Terms, log: string): void {
-  if (tasks.length === 0) {
-    throw new Refused("no held-out task to score: call examine to hold out fresh tasks, then compare");
-  }
-  const twice = tasks.find((version, index) => tasks.indexOf(version) !== index);
-  if (twice !== undefined) throw new Error(`task ${twice} is listed twice among the tasks to score`);
-  const events = read(log);
-  const sets = taskSets(events);
-  const unfit = tasks.find(
-    (version) => !sets.held.includes(version) && sets.states.get(version) !== "disputed",
-  );
-  if (unfit !== undefined) {
-    const state = sets.states.get(unfit);
-    const why = state === undefined ? "not proposed" : state === "held" ? "short of its gate" : state;
-    throw new Error(`task ${unfit} is ${why}, and only a held-out task is scored`);
-  }
-}
-
-function refuseUnreadable(terms: Terms): void {
-  if (!counts(terms.solves, 1) || !counts(terms.concurrency, 1) || !counts(terms.defects, 0)) {
+export function refuseTerms(terms: Terms, of: { readonly log: string; readonly id: string }): void {
+  const events = read(of.log);
+  if (reported(events, of.id) !== null) return;
+  const ok = (value: number, least: number) => Number.isInteger(value) && value >= least;
+  if (!ok(terms.solves, 1) || !ok(terms.concurrency, 1) || !ok(terms.defects, 0)) {
     throw new Error(
       "a comparison needs whole numbers: at least one solve a harness, one solve at a time, and no fewer than no check defects",
     );
@@ -251,13 +234,20 @@ function refuseUnreadable(terms: Terms): void {
   if (terms.cap !== undefined && !capHolds(terms.cap)) {
     throw new Error("a cap and its reserve are dollars, and both are more than nothing");
   }
-}
-
-export function refuseTerms(terms: Terms, of: { readonly log: string; readonly id: string }): void {
-  const events = read(of.log);
-  if (reported(events, of.id) !== null) return;
-  refuseUnreadable(terms);
-  if (startOf(events, of.id) === undefined) refuseUnscorable(terms, of.log);
+  if (startOf(events, of.id) !== undefined) return;
+  const { tasks } = terms;
+  if (tasks.length === 0) {
+    throw new Refused("no held-out task to score: call examine to hold out fresh tasks, then compare");
+  }
+  const twice = tasks.find((version, index) => tasks.indexOf(version) !== index);
+  if (twice !== undefined) throw new Error(`task ${twice} is listed twice among the tasks to score`);
+  const sets = taskSets(events);
+  const unfit = tasks.find((v) => !sets.held.includes(v) && sets.states.get(v) !== "disputed");
+  if (unfit !== undefined) {
+    const state = sets.states.get(unfit);
+    const why = state === undefined ? "not proposed" : state === "held" ? "short of its gate" : state;
+    throw new Error(`task ${unfit} is ${why}, and only a held-out task is scored`);
+  }
 }
 
 export function dispute(
@@ -290,14 +280,6 @@ function unanswered(log: string, id: string, { solve, ending }: Practised): stri
   return asRecord(ran.end?.tokens)?.output === 0 ? ending.reason : null;
 }
 
-function unruledOf(events: readonly LogEvent[], fixed: ComparisonSpec) {
-  const held = new Set(taskSets(events).held);
-  const scope = new Set(fixed.tasks);
-  return rejections(events, fixed, NO_LABELS).filter(
-    ({ task, ruling }) => ruling === null && held.has(task) && scope.has(task),
-  );
-}
-
 function silence(log: string, id: string, from: number) {
   const [silent, provider] = [new Set<string>(), new Set<string>()];
   let answered = false;
@@ -305,12 +287,11 @@ function silence(log: string, id: string, from: number) {
     const earlier = ranUnder(read(log)).filter(
       ({ start, started }) => start.comparison === id && started < from,
     );
-    const lastByCondition = new Map<string, { readonly task: string; readonly kind: unknown }>();
-    for (const { condition, under, ending } of earlier) {
-      lastByCondition.set(condition, { task: under.task, kind: ending?.kind });
-    }
+    const last = new Map(
+      earlier.map(({ condition, under, ending }) => [condition, { task: under.task, kind: ending?.kind }]),
+    );
     const silentBefore = new Set(
-      [...lastByCondition.values()].flatMap(({ task, kind }) => (kind === "provider" ? [task] : [])),
+      [...last.values()].flatMap(({ task, kind }) => (kind === "provider" ? [task] : [])),
     );
     return (
       earlier.some(({ ending }) => ending !== null && ending.outcome !== "non-result") &&
@@ -339,19 +320,6 @@ function silence(log: string, id: string, from: number) {
   };
 }
 
-function knownDefects(before: readonly LogEvent[], id: string, fixed: ComparisonSpec): Set<string> {
-  return new Set([
-    ...before.flatMap(({ kind, data }) =>
-      kind === TASK_STATE && data.session === id && data.state === "disputed" && isString(data.version)
-        ? [data.version]
-        : [],
-    ),
-    ...rejections(before, fixed, NO_LABELS).flatMap(({ task, ruling }) =>
-      ruling === CHECK_DEFECT ? [task] : [],
-    ),
-  ]);
-}
-
 function capReached(
   events: readonly LogEvent[],
   id: string,
@@ -360,10 +328,11 @@ function capReached(
   unitCost?: number,
 ): boolean {
   const unit = (reserve: number) => unitCost ?? reserve;
-  const overCap =
-    cap !== undefined && billedFor(events, id) + (running + 1) * unit(cap.reserve) > cap.dollars;
   const left = budgetLeft(events);
-  return overCap || (left !== null && left.dollars < (running + 1) * unit(left.reserve));
+  return (
+    (cap !== undefined && billedFor(events, id) + (running + 1) * unit(cap.reserve) > cap.dollars) ||
+    (left !== null && left.dollars < (running + 1) * unit(left.reserve))
+  );
 }
 
 async function judgeAll(
@@ -374,41 +343,36 @@ async function judgeAll(
     readonly faults: string[];
     readonly open: (laneSize: number) => number;
     readonly going: () => boolean;
+    readonly includeAA: boolean;
   },
 ): Promise<void> {
   const { judge, log, id, concurrency } = request;
   if (judge === undefined) return;
-  const { kill, faults, open, going } = within;
+  const { kill, faults, open, going, includeAA } = within;
   const width = Math.max(1, Math.min(concurrency, 2));
+  const scope = includeAA ? NO_LABELS : ("cross-only" as const);
   let silent = 0;
   let fatal: string | null = null;
-  const ask = async (what: string, asked: () => Promise<void>): Promise<boolean> => {
+  const left = judgingLeft(read(log), fixed, scope);
+  const ask = async ({ task, first, second }: (typeof left)[number]) => {
     try {
-      await asked();
+      await judge.pair(task, { comparison: id, first, second }, kill);
       silent = 0;
-      return true;
     } catch (error) {
       const message = errorMessage(error);
-      faults.push(`${what}: ${message}`);
+      faults.push(`${first} against ${second}: ${message}`);
       silent += 1;
       if (nonRetryableProvider(message)) fatal ??= message;
-      return false;
     }
   };
-  const left = judgingLeft(read(log), fixed);
   for (let at = 0; at < left.length; ) {
     if (fatal !== null || silent >= SILENT) break;
     const size = open(Math.min(width, left.length - at));
     if (size === 0) break;
-    const lane = left.slice(at, at + size);
+    await Promise.all(left.slice(at, at + size).map(ask));
     at += size;
-    await Promise.all(
-      lane.map(({ task, first, second }) =>
-        ask(`${first} against ${second}`, () => judge.pair(task, { comparison: id, first, second }, kill)),
-      ),
-    );
   }
-  const still = going() ? judgingLeft(read(log), fixed) : [];
+  const still = going() ? judgingLeft(read(log), fixed, scope) : [];
   if (still.length > 0) {
     throw new Error(
       `the judge gave no vote on ${plural(still.length, "pair")}, so the comparison stops before its report: run it again and it goes on from its log (${faults.at(-1) ?? "no fault recorded"})`,
@@ -422,14 +386,19 @@ async function ruleAll(
   state: { readonly going: () => boolean; readonly rule: (solve: string, task: string) => Promise<void> },
 ): Promise<void> {
   const { log, concurrency, auditor } = request;
-  const left = unruledOf(read(log), stageFixed);
-  for (let at = 0; at < left.length; at += concurrency) {
-    if (!state.going()) break;
-    const lane = left.slice(at, at + concurrency);
-    await Promise.all(lane.map(({ solve, task }) => state.rule(solve, task)));
+  const scope = new Set(stageFixed.tasks);
+  const unruled = (ev: readonly LogEvent[]) => {
+    const held = new Set(taskSets(ev).held);
+    return rejections(ev, stageFixed, NO_LABELS).filter(
+      ({ task, ruling }) => ruling === null && held.has(task) && scope.has(task),
+    );
+  };
+  const left = unruled(read(log));
+  for (let at = 0; at < left.length && state.going(); at += concurrency) {
+    await Promise.all(left.slice(at, at + concurrency).map(({ solve, task }) => state.rule(solve, task)));
   }
   const events = read(log);
-  const still = auditor === undefined || !state.going() ? [] : unruledOf(events, stageFixed);
+  const still = auditor === undefined || !state.going() ? [] : unruled(events);
   if (still.length > 0) {
     const silent = still.map(({ solve }) => solve);
     const why = auditErrorOf(events, silent);
@@ -447,7 +416,16 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   let thrown: Error | null = null;
   let [running, capped] = [0, false];
   const before = read(log);
-  const defects = knownDefects(before, id, fixed);
+  const defects = new Set([
+    ...before.flatMap(({ kind, data }) =>
+      kind === TASK_STATE && data.session === id && data.state === "disputed" && isString(data.version)
+        ? [data.version]
+        : [],
+    ),
+    ...rejections(before, fixed, NO_LABELS).flatMap(({ task, ruling }) =>
+      ruling === CHECK_DEFECT ? [task] : [],
+    ),
+  ]);
   const checkFailure = (task: string, harness: string, solve: string) => {
     defects.add(task);
     if (harness === fixed.old)
@@ -466,13 +444,6 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
       faults.push(`${solve}: ${errorMessage(error)}`);
     }
   };
-  const run = async ({ task, under }: Job): Promise<Practised> => {
-    const solved = await request.solve(task, under, id, kill);
-    const { solve, ending } = solved;
-    quiet.note(task, unanswered(log, id, solved), ending);
-    if (checkCouldNotRun(ending)) checkFailure(task, under.digest, solve);
-    return solved;
-  };
   const drain = async (tasks: Job[][]): Promise<void> => {
     const sequence = async (jobs: Job[]): Promise<"reserve" | void> => {
       for (let job = jobs[0]; job !== undefined && going(); job = jobs[0]) {
@@ -485,13 +456,13 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
         }
         running += 1;
         try {
-          const solved = await run(job);
+          const solved = await request.solve(job.task, job.under, id, kill);
+          quiet.note(job.task, unanswered(log, id, solved), solved.ending);
+          if (checkCouldNotRun(solved.ending)) checkFailure(job.task, job.under.digest, solved.solve);
           if (rejected(solved.ending)) await rule(solved.solve, job.task);
           if (solved.ending.outcome !== "non-result") jobs.shift();
-          else {
-            if (job.under.digest === fixed.old) return;
-            jobs.splice(0, jobs.length, ...jobs.filter(({ under }) => under.digest === fixed.old));
-          }
+          else if (job.under.digest === fixed.old) return;
+          else jobs.splice(0, jobs.length, ...jobs.filter(({ under }) => under.digest === fixed.old));
         } catch (error) {
           if (error instanceof BudgetExhausted) {
             tasks.unshift(jobs);
@@ -505,14 +476,13 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
         }
       }
     };
-    const worker = async (): Promise<void> => {
+    const worker = async () => {
       for (let jobs = tasks.shift(); jobs !== undefined && going(); jobs = tasks.shift()) {
         if ((await sequence(jobs)) === "reserve") return;
       }
     };
     await Promise.all(Array.from({ length: Math.max(1, request.concurrency) }, worker));
   };
-  const ruleLeft = (stageFixed: ComparisonSpec = fixed) => ruleAll(request, stageFixed, { going, rule });
   const openJudge = (laneSize: number) => {
     if (!going()) return 0;
     const now = read(log);
@@ -521,26 +491,21 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
     capped = capReached(now, id, cap, 0, cost);
     return capped ? 0 : 1;
   };
-  const judgeLeft = (stageFixed: ComparisonSpec = fixed) =>
-    judgeAll(request, stageFixed, { kill, faults, open: openJudge, going });
   const killed = () => {
     if (kill.aborted) throw new Error("the comparison was killed; run it again and it goes on from its log");
   };
-  const solveAll = async (
-    tasks: readonly string[],
-    drainTasks: readonly string[] = tasks,
-  ): Promise<boolean> => {
+  const solveAll = async (tasks: readonly string[], drainTasks = tasks, includeAA = true) => {
     const stageFixed: ComparisonSpec = { ...fixed, tasks };
     await drain(unsolvedJobs(request, fixed, drainTasks, read(log)));
     if (thrown !== null) throw thrown;
     killed();
     quiet.tail();
-    await ruleLeft(stageFixed);
-    await judgeLeft(stageFixed);
+    await ruleAll(request, stageFixed, { going, rule });
+    await judgeAll(request, stageFixed, { kill, faults, open: openJudge, going, includeAA });
     killed();
     return going();
   };
-  return { solveAll, ruleLeft, faults, capped: () => capped };
+  return { solveAll, ruleLeft: () => ruleAll(request, fixed, { going, rule }), faults, capped: () => capped };
 }
 
 function begin(request: CheckpointRequest): ComparisonSpec {
@@ -588,29 +553,6 @@ function begin(request: CheckpointRequest): ComparisonSpec {
   return fixed;
 }
 
-function write(
-  request: Pick<CheckpointRequest, "log" | "id" | "tasks" | "solves" | "level" | "setting">,
-  report: Report,
-  beside: {
-    readonly broken: string | null;
-    readonly reviewFaults: readonly string[];
-    readonly screened?: true;
-  },
-): Report {
-  append(request.log, REPORTED, {
-    session: request.id,
-    tasks: request.tasks.length,
-    solves: request.solves,
-    level: request.level,
-    setting: request.setting,
-    broken: beside.broken,
-    reviewFaults: [...beside.reviewFaults],
-    ...keyIfDefined("screened", beside.screened),
-    ...asRecord(report),
-  });
-  return report;
-}
-
 export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   const { log, id, old, fresh } = request;
   const before = reported(read(log), id);
@@ -639,59 +581,56 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
       disputed: tasks.filter((task) => states.get(task) === "disputed"),
       capped: work.capped(),
     };
-    return write({ ...request, tasks }, report, {
+    append(log, REPORTED, {
+      session: id,
+      tasks: tasks.length,
+      solves: request.solves,
+      level: request.level,
+      setting: request.setting,
       broken: null,
-      reviewFaults: work.faults,
-      ...(screened ? { screened: true } : {}),
+      reviewFaults: [...work.faults],
+      ...keyIfDefined("screened", screened ? true : undefined),
+      ...asRecord(report),
     });
+    return report;
   };
   const { screen } = fixed;
   const screenTasks =
     screen !== undefined && screen >= 2 && screen < fixed.tasks.length ? fixed.tasks.slice(0, screen) : null;
-  const screenSet = screenTasks === null ? null : new Set(screenTasks);
   const priorEvents = read(log);
   const priorSolves = solvesUnder(priorEvents, fixed);
   const runScreen =
-    screenTasks !== null &&
-    screenSet !== null &&
-    !priorSolves.some(({ under }) => !screenSet.has(under.task));
-  if (runScreen && (await work.solveAll(screenTasks))) {
-    const stage1Fixed = { ...fixed, tasks: screenTasks };
+    screenTasks !== null && !priorSolves.some(({ under }) => !screenTasks.includes(under.task));
+  if (runScreen && (await work.solveAll(screenTasks, screenTasks, false))) {
     const stage1Events = read(log);
-    const stage1 = compared(stage1Events, stage1Fixed, NO_LABELS);
+    const stage1 = compared(stage1Events, { ...fixed, tasks: screenTasks }, NO_LABELS);
     const { scored } = stage1;
-    if (scored !== null && isScreenLosing(scored.differences, fixed.test)) {
+    const scores =
+      scored === null
+        ? []
+        : fixed.fresh === fixed.starter
+          ? scored.differences.map((one) => -one)
+          : scored.differences;
+    if (scored !== null && isScreenLosing(scores, scored.test ?? fixed.test)) {
       return finish(screenTasks, stage1Events, { ...stage1, reading: "no-step", settled: UNSETTLED }, true);
     }
   }
   const went = await work.solveAll(
     fixed.tasks,
     runScreen && screen !== undefined ? fixed.tasks.slice(screen) : fixed.tasks,
+    true,
   );
   const events = read(log);
-  return finish(
-    fixed.tasks,
-    events,
-    went
-      ? { ...compared(events, fixed, NO_LABELS), settled: UNSETTLED }
-      : stopped(events, fixed, work.capped() ? "not-scored" : "check-defects"),
-  );
-}
-
-function stopped(
-  events: readonly LogEvent[],
-  fixed: ComparisonSpec,
-  reading: "not-scored" | "check-defects",
-) {
-  const { short, aside, disputed, withdrawn } = coverageOf(events, fixed);
-  return {
+  if (went) return finish(fixed.tasks, events, { ...compared(events, fixed, NO_LABELS), settled: UNSETTLED });
+  const { short, aside, withdrawn } = coverageOf(events, fixed);
+  const objective = fixed.objective === undefined ? null : { ...fixed.objective, decided: 0 };
+  return finish(fixed.tasks, events, {
     ...NOTHING,
-    objective: fixed.objective === undefined ? null : { ...fixed.objective, decided: 0 },
+    objective,
     short,
     aside,
-    disputed,
     withdrawn,
     settled: UNSETTLED,
-    reading,
-  } as const;
+    reading: work.capped() ? "not-scored" : "check-defects",
+  });
 }

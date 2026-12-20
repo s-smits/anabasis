@@ -125,6 +125,8 @@ export interface ComparisonBar {
     readonly p: number;
     readonly scores: readonly number[];
     readonly flips: number | null;
+    readonly test?: "sign" | "wilcoxon";
+    readonly vetoed?: true;
     readonly judging?: "none" | "measured" | "omitted";
   } | null;
   readonly carried: { readonly won: Carried; readonly lost: Carried } | null;

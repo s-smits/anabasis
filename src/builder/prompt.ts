@@ -10,7 +10,12 @@ import { plural } from "../meta/text.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { short } from "../campaign/move.ts";
 import { validTotals } from "../campaign/comparison.ts";
-import type { CampaignStep, PracticeFail, SideMean } from "../campaign/summary.ts";
+import {
+  type CampaignStep,
+  isTalliedComparison,
+  type PracticeFail,
+  type SideMean,
+} from "../campaign/summary.ts";
 import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
 
 interface Past {
@@ -56,7 +61,7 @@ export const MODE_PROMPTS: Readonly<Record<"host" | "builder", ModePrompts>> = {
   },
   builder: {
     closing:
-      "The Examiner and Practice Auditor may send one-way suggestions. Test their ideas in practice. Call `compare` when ready. After each comparison, reconsider what the solver still has to build by hand and which tools actually helped. The host manages tasks, practice releases and promotions.",
+      "The Examiner and Practice Auditor may send one-way suggestions. Call `compare` when ready. Edits remain in `harness/` after an inconclusive comparison, so build on an ahead near-miss or revert changes that fell behind. The host manages tasks, practice releases and promotions.",
     frozen: "frozen",
     finish:
       "End this conversation and freeze harness/ without comparing. Note what changed, what is unmeasured and next steps. Call finish again to acknowledge any notice.",
@@ -90,14 +95,12 @@ export const sandboxNotice = (network: NetworkReach): string =>
 
 export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule): string {
   return [
-    "Your task is to build the harness for Anabasis. Equip a separate solver to solve unfamiliar tasks in this domain accurately and quickly within its time and turn limits. You own `harness/`, including the solver’s native tools, libraries, reference material, pre-submit hook and operating guide.",
-    "Follow the work from raw inputs to checked deliverables. What would the solver keep rebuilding? When one calculation feeds the next, let scripts reuse the function and its results directly. Build as many native tools as earn their place by saving work or preventing mistakes. Combine related variations as options.",
-    "Define each tool once in `agent/tools-spec.json`. Native calls and the generated CLI pass the same JSON to `.toolchain/bin/<name>`. Give closed choices a string enum. Test a real call and a plausible typo after `check_harness` (see `HARNESS.md`).",
-    "How can the solver independently check the result? Try a case where changing an option should change the answer. Test a submission hook on immediate, damaged and unrelated files. Before freezing, remove assumptions about the current exam’s grading, layout and limits from the guide.",
-    'Test hints on contrasting practice cases. Use `read_trace` to see what the solver still rebuilds in Bash, what a tool saved and whether a warning helped. An unused tool may be a poor fit. Compare with `under: "reference"`. Single solves are noisy.',
+    "Build the harness for Anabasis to equip a separate solver on unfamiliar tasks within its time and turn limits. You own `harness/`: native tools, libraries, reference material, pre-submit hook and guide.",
+    "Which work does the Solver keep rebuilding, or doing confidently but incorrectly? Try a reusable change on released work and compare it with the incumbent. Keep it when the evidence supports it. When one calculation feeds the next, expose importable functions alongside any native tool.",
+    "Define each tool once in `agent/tools-spec.json`; native calls and CLI pass the same JSON to `.toolchain/bin/<name>`. Give closed choices a string enum. Run `check_harness`, then test a real call and a plausible typo in shell or practice (`HARNESS.md`). For a submission hook, test an immediate, damaged and unrelated file. Before freezing, remove assumptions about the current exam’s grading, layout and limits from the guide.",
+    'Use `read_trace` on contrasting practice cases to see what a tool saved, whether warnings helped and where recurring time or tokens go. Unused tools may be a poor fit. Compare with `under: "reference"`; single solves are noisy.',
     `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,
-    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. Cost, turns and elapsed time are unscored.`,
-    "After each comparison, look for recurring costs in practice traces. Timing varies with load. Save time and tokens by removing repeated work or unused context while preserving accuracy, useful analysis and verification.",
+    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
       .filter((sentence) => sentence !== "")
       .join(" "),
@@ -200,10 +203,20 @@ export function formatComparisonHistory(
   programUsage?: ReadonlyMap<string, string>,
 ): string[] {
   return steps.flatMap((step) => {
-    if (step.step !== "comparison" || step.tally === null) return [];
-    const reading = READINGS.get(step.reading ?? "");
-    if (reading === undefined) return [];
+    if (!isTalliedComparison(step)) return [];
+    const baseReading = READINGS.get(step.reading);
+    if (baseReading === undefined) return [];
     const { wins, losses, ties } = step.tally;
+    const reading =
+      step.reading === "no-step"
+        ? step.vetoed
+          ? "blocked by material validity or code regression"
+          : wins > losses
+            ? "inconclusive: ahead, short of the step bar"
+            : wins < losses
+              ? "inconclusive: behind"
+              : baseReading
+        : baseReading;
     const tasks = plural(wins + losses + ties, "task");
     const held =
       step.modelTurns === null

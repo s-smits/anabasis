@@ -1,25 +1,20 @@
-import { examine } from "../src/examiner/session.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
-import { openCampaign, settingAsked } from "../tools/campaign/campaign.ts";
-import { runExamine } from "../tools/eval/examine.ts";
-import { checkRows, programOnDisk } from "../tools/wri/rejections.ts";
-import { grade } from "../tools/wri/drafted.ts";
-import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
-import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
-import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
-import { conditionOf } from "./helpers/logged-round.ts";
 import { afterEach, expect, it } from "bun:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
+import { checkpoint, type CheckpointRequest } from "../src/campaign/round.ts";
+import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
 import { liveChecker } from "../src/kernel/acceptance.ts";
+import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
+import { recordCondition, settingId } from "../src/kernel/condition.ts";
 import { proposalsOf } from "../src/kernel/history.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
+import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -28,9 +23,21 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { basename, dirname, join } from "../src/meta/path.ts";
+import { requireJsonValue } from "../src/meta/stable-json.ts";
 import { publicView } from "../src/solver/prompt.ts";
-import { contractOf, readPack, stageExam, taskCheckers } from "../tools/campaign/exam.ts";
+import { openCampaign, settingAsked } from "../tools/campaign/campaign.ts";
+import {
+  checkerExtensionFault,
+  contractOf,
+  readPack,
+  stageExam,
+  taskCheckers,
+} from "../tools/campaign/exam.ts";
+import { runExamine } from "../tools/eval/examine.ts";
+import { grade } from "../tools/wri/drafted.ts";
+import { checkRows, programOnDisk } from "../tools/wri/rejections.ts";
 import { call, failed, finish, invoke, REPO, SOUND, toolOf } from "./helpers/examiner-seat.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
 import { present } from "./helpers/matchers.ts";
 
 const dirs: string[] = [];
@@ -98,26 +105,36 @@ function scripted(
   const reader: AuditorConfig = { model: faux.getModel(), effort: "medium", models: () => models };
   return reader;
 }
+
 function fixture({
   attended = false,
   reader = scripted(),
   admitted = ["check-product"],
   root = tmpdir(),
+  enableExtensions = true,
+  customDraft = draft,
+}: {
+  attended?: boolean;
+  reader?: AuditorConfig;
+  admitted?: readonly string[];
+  root?: string;
+  enableExtensions?: boolean;
+  customDraft?: typeof draft;
 } = {}) {
   mkdirSync(root, { recursive: true });
   const dir = realpathSync(mkdtempSync(join(root, "ana-methods-")));
   dirs.push(dir);
   const log = join(dir, "log.jsonl");
-  const staged = stageExam(dir, draft);
+  const staged = stageExam(dir, customDraft);
   const { brief, tasks } = readPack(staged.bundle, staged.checks);
-  const contract = contractOf(brief, draft.answerFormat);
-  append(log, "campaign.opened", { attended, prompt: draft.scope });
-  append(log, "exam.drafted", { session: "d-1", draft: requireJsonValue(draft) });
+  const contract = contractOf(brief, customDraft.answerFormat);
+  append(log, "campaign.opened", { attended, prompt: customDraft.scope });
+  append(log, "exam.drafted", { session: "d-1", draft: requireJsonValue(customDraft) });
   append(log, "contract.frozen", {
     ...liveChecker(contract, { checks: staged.checks, tools: join(staged.bundle, ".toolchain") }),
-    admitted,
+    admitted: [...admitted],
   });
-  const reopen = (events = read(log)) => taskCheckers({ ...staged, draft, log, events });
+  const reopen = (events = read(log)) => taskCheckers({ ...staged, draft: customDraft, log, events });
   const route = reopen();
   const terms: Parameters<typeof writing>[0] = {
     id: "x-1",
@@ -131,15 +148,17 @@ function fixture({
     verify: route.verify,
     pack: route.pack,
     requireWitness: true,
-    admitChecker: (source, signal) => route.admit(reader, REPO, source, signal),
+    ...(enableExtensions
+      ? { admitChecker: (source, signal) => route.admit(source, signal, { reader, repoRoot: REPO }) }
+      : {}),
   };
   const desk = writing(terms, undefined);
   const ask = async (args: JsonObject, name = "update_taskset") =>
     JSON.stringify(await invoke(toolOf(desk, name), "test", args));
-  return { dir, log, route, ask, reopen, tasks, desk, terms };
+  return { dir, log, route, ask, reopen, tasks, desk, terms, staged };
 }
 
-it("admits a fourth method through update_taskset and reopens both programmes", async () => {
+it("admits a fourth method through update_taskset, reopens both programmes, and reuses prior sound audit on crash-resume", async () => {
   const { log, route, ask, reopen, tasks } = fixture();
   const first = present(tasks[0]);
   const original = taskVersion(route.pack(first));
@@ -172,7 +191,24 @@ it("admits a fourth method through update_taskset and reopens both programmes", 
       expect((await replay.verify(instance, { answer: String(correct) + suffix })).kind).toBe(expected);
     }
   }
+  const fullLog = read(log);
+  expect(fullLog.filter((e) => e.kind === "referee.draft")).toHaveLength(1);
+  const withoutAdmit = fullLog.filter((e) => e.kind !== "checker.admitted" && e.kind !== "task.proposed");
+  writeFileSync(log, `${withoutAdmit.map((e) => JSON.stringify(e)).join("\n")}\n`);
+  const recovered = reopen();
+  const digest = await recovered.admit(extension, new AbortController().signal, {
+    reader: scripted([]),
+    repoRoot: REPO,
+  });
+  expect(digest).toBe(present(task.checker));
   expect(read(log).filter((e) => e.kind === "referee.draft")).toHaveLength(1);
+  expect(read(log).filter((e) => e.kind === "checker.admitted")).toHaveLength(1);
+  const reused = await reopen().admit(extension, new AbortController().signal, {
+    reader: scripted([]),
+    repoRoot: REPO,
+  });
+  expect(reused).toBe(digest);
+  expect(read(log).filter((e) => e.kind === "checker.admitted")).toHaveLength(1);
 });
 
 it("uses the current verifier and admission after the Examiner wakes", async () => {
@@ -183,7 +219,7 @@ it("uses the current verifier and admission after the Examiner wakes", async () 
     id: "x-2",
     pack: next.pack,
     verify: next.verify,
-    admitChecker: next.admit.bind(null, scripted(), REPO),
+    admitChecker: (source, signal) => next.admit(source, signal, { reader: scripted(), repoRoot: REPO }),
   });
   expect(await ask({ add: [proposed(16)], checker: extension })).toContain("held out");
   const checker = present(proposalsOf(read(log))[0]?.task?.checker);
@@ -299,33 +335,106 @@ it("fails closed on absent approval, failed controls, an unknown selector or cha
   expect(read(log).map((e) => e.kind)).toEqual(["campaign.opened", "exam.drafted", "contract.frozen"]);
 });
 
-it("binds witnesses to their checker and quarantines released work across selectors", async () => {
-  const { log, ask } = fixture();
-  await ask({ checker: extension, add: [proposed(15)] });
-  const task = present(proposalsOf(read(log))[0]?.task);
-  const checker = present(task.checker);
-  await ask({ ...proposed(23), checker }, "try_answer");
-  expect(await ask({ add: [sample(23)] })).toContain("passing try_answer");
-  expect(await ask({ add: [sample(23)], checker })).toContain("held out");
-  await ask({ practice: [task.taskId] });
+it("applies canonical family release and decoded text/base64 input identity regardless of extension mode", async () => {
+  const { log, ask } = fixture({ enableExtensions: false });
+  const textPayload = {
+    method: "sum",
+    values: [2, 4, 6],
+    files: [
+      { path: "notes.txt", text: "alpha\nbeta\n" },
+      { path: "extra.txt", text: "gamma\n" },
+    ],
+  };
+  await ask({
+    add: [
+      { family: "Survey", public_input: textPayload, hidden: null, answer: { answer: "12" } },
+      {
+        family: " survey ",
+        public_input: { method: "sum", values: [3, 4, 5] },
+        hidden: null,
+        answer: { answer: "12" },
+      },
+    ],
+  });
+  const firstId = present(proposalsOf(read(log))[0]?.taskId);
+  await ask({ practice: [firstId] });
+  expect(taskSets(read(log)).held).toHaveLength(0);
   expect(taskSets(read(log)).released).toHaveLength(2);
-  expect(await ask({ add: [proposed(24)], checker })).toContain("already released");
-  expect(await ask({ add: [proposed(15, "renamed")], checker })).toContain("released for practice");
+  const b64Dup = await ask({
+    add: [
+      {
+        family: "OtherFamily",
+        public_input: {
+          method: "sum",
+          values: [2, 4, 6],
+          files: [
+            { path: "extra.txt", text: "gamma\n" },
+            { path: "notes.txt", base64: Buffer.from("alpha\nbeta\n", "utf8").toString("base64") },
+          ],
+        },
+        hidden: null,
+        answer: { answer: "12" },
+      },
+      {
+        family: "SURVEY",
+        public_input: { method: "sum", values: [9, 1] },
+        hidden: null,
+        answer: { answer: "10" },
+      },
+    ],
+  });
+  expect(b64Dup).toContain("released for practice");
   expect(taskSets(read(log)).held).toHaveLength(0);
 });
 
-it("rejects a one-byte change on disk and requires the original audit on replay", async () => {
+it("unifies admission authority across checkerExtensionFault and reopen, rejecting tampered bytes, altered controls, and tasks preceding admission", async () => {
   const { log, route, ask, reopen } = fixture();
   await ask({ checker: extension, add: [proposed(15)] });
   const task = present(proposalsOf(read(log))[0]?.task);
   const history = read(log);
-  expect(() => reopen(history.filter((e) => e.kind !== "referee.draft"))).toThrow("Unapproved");
-  expect(() => reopen(history.filter((e) => e.kind !== "checker.admitted"))).toThrow("Unknown");
+  const frozenAt = history.findLastIndex((e) => e.kind === "contract.frozen");
+  const frozen = route.checker;
+  expect(checkerExtensionFault(history, frozen, frozenAt)).toBeNull();
+  expect(
+    checkerExtensionFault(
+      history.filter((e) => e.kind !== "referee.draft"),
+      frozen,
+      frozenAt,
+    ),
+  ).toContain("Unapproved");
+  expect(
+    checkerExtensionFault(
+      history.filter((e) => e.kind !== "checker.admitted"),
+      frozen,
+      frozenAt,
+    ),
+  ).toContain("unadmitted task checker");
+  const alteredDigest = history.map((e) =>
+    e.kind === "referee.draft" ? { ...e, data: { ...e.data, draftDigest: "0".repeat(64) } } : e,
+  );
+  expect(checkerExtensionFault(alteredDigest, frozen, frozenAt)).toContain("Unapproved");
+  expect(() => reopen(alteredDigest)).toThrow("Unapproved");
+  const validAudit = present(history.find((e) => e.kind === "referee.draft"));
+  const rescuedLate = [...alteredDigest, validAudit];
+  expect(checkerExtensionFault(rescuedLate, frozen, frozenAt)).toContain("Unapproved");
+  expect(() => reopen(rescuedLate)).toThrow("Unapproved");
+  const admitIdx = history.findIndex((e) => e.kind === "checker.admitted");
+  const propIdx = history.findIndex((e) => e.kind === "task.proposed");
+  const reordered = [...history];
+  const [propEv] = reordered.splice(propIdx, 1);
+  reordered.splice(admitIdx, 0, present(propEv));
+  expect(checkerExtensionFault(reordered, frozen, frozenAt)).toContain("unadmitted task checker");
+  expect(() => reopen(reordered)).toThrow("unadmitted task checker");
   expect(() =>
     reopen(
       history.map((e) => (e.kind === "task.proposed" ? { ...e, data: { ...e.data, checker: null } } : e)),
     ),
   ).toThrow("version");
+  const controlsFile = join(dirname(route.pack(task).checks), "bundle", "correctness-model", "controls.json");
+  const origControls = readFileSync(controlsFile, "utf8");
+  writeFileSync(controlsFile, origControls.replace('"4"', '"4.0"'));
+  expect(() => reopen()).toThrow("Unapproved");
+  writeFileSync(controlsFile, origControls);
   const file = join(route.pack(task).checks, EVALUATOR_FILE);
   writeFileSync(file, `${extension.evaluator} `);
   expect(() => route.pack(task)).toThrow("changed");
@@ -377,3 +486,92 @@ it("routes a scripted Examiner through the campaign API and regrades the held ta
   });
   expect(lines[0]).toBe("pass");
 }, 30000);
+
+it("does not duplicate checker.admitted across stale taskCheckers handles", async () => {
+  const { log, reopen } = fixture();
+  const [first, stale] = [reopen(), reopen()];
+  const signal = new AbortController().signal;
+  const audit = { reader: scripted(), repoRoot: REPO };
+  const d1 = await first.admit(extension, signal, audit);
+  const d2 = await stale.admit(extension, signal, audit);
+  expect(d2).toBe(d1);
+  expect(read(log).filter((e) => e.kind === "checker.admitted")).toHaveLength(1);
+  expect(() => reopen()).not.toThrow();
+});
+
+it("allows retrying update_taskset after an open comparison interrupts batch commit", async () => {
+  const { log, route, terms } = fixture();
+  const digest = await route.admit(extension, new AbortController().signal, {
+    reader: scripted(),
+    repoRoot: REPO,
+  });
+  let interrupt = true;
+  const verify: typeof route.verify = Object.assign(async (...args: Parameters<typeof route.verify>) => {
+    if (interrupt) {
+      interrupt = false;
+      append(log, "comparison.started", { session: "c-mid", old: "h0", fresh: "h1", tasks: [] });
+    }
+    return route.verify(...args);
+  }, route.verify);
+  const desk = writing({ ...terms, limits: { ...terms.limits, puts: 1 }, verify }, undefined);
+  const ask = async (args: JsonObject) =>
+    JSON.stringify(await invoke(toolOf(desk, "update_taskset"), "test", args));
+  await expect(ask({ add: [proposed(44)], checker: digest })).rejects.toThrow("comparison");
+  append(log, "comparison.reported", { session: "c-mid", old: "h0", fresh: "h1", reading: "no-step" });
+  expect(await ask({ add: [proposed(45)], checker: digest })).toContain("held out.");
+});
+
+it("validates add payloads before paying for admitChecker and rejects opening-checker witnesses for new extensions", async () => {
+  const { log, route, terms } = fixture();
+  let audited = 0;
+  const desk = writing(
+    {
+      ...terms,
+      admitChecker: async (src, signal) => {
+        audited += 1;
+        return route.admit(src, signal, { reader: scripted(), repoRoot: REPO });
+      },
+    },
+    undefined,
+  );
+  const ask = async (args: JsonObject, name = "update_taskset") =>
+    JSON.stringify(await invoke(toolOf(desk, name), "test", args));
+  await expect(ask({ add: [{ reference: "missing-ref" }], checker: extension })).rejects.toThrow(
+    "inline tasks with inline witnesses",
+  );
+  await expect(
+    ask({ add: [{ family: "mul", public_input: { x: 2 }, hidden: null }], checker: extension }),
+  ).rejects.toThrow("inline witness");
+  const openTask = { family: "totals", public_input: { method: "sum", values: [4, 5] }, hidden: null };
+  expect(await ask({ ...openTask, answer: { answer: "9" } }, "try_answer")).toContain("passed");
+  await expect(ask({ add: [openTask], checker: extension })).rejects.toThrow("inline witness");
+  const dup = proposed(18);
+  await expect(ask({ add: [dup, dup], checker: extension })).rejects.toThrow("not taken again");
+  expect(audited).toBe(0);
+  expect(read(log).filter((e) => e.kind === "checker.admitted")).toHaveLength(0);
+
+  const retryingReader = scripted([
+    call("write", { path: "work/ex-001/answer.json", content: '{"answer":"999"}' }),
+    call("verify_dir", { task: "ex-001" }),
+    call("record_draft_review", {
+      verdict: "defects",
+      summary: "Needs stricter bound",
+      findings: [{ kind: "coverage-defect", task: "ex-001", reason: "Check scaling across inputs." }],
+    }),
+    call("write", { path: "work/ex-001/answer.json", content: '{"answer":"999"}' }),
+    call("verify_dir", { task: "ex-001" }),
+    call("record_draft_review", { verdict: "sound", summary: "ok", findings: [] }),
+  ]);
+  const signal = new AbortController().signal;
+  await expect(route.admit(extension, signal, { reader: retryingReader, repoRoot: REPO })).rejects.toThrow(
+    "Needs stricter bound",
+  );
+  const revised = { ...extension, evaluator: `${extension.evaluator}\n` };
+  const digest = await route.admit(revised, signal, { reader: retryingReader, repoRoot: REPO });
+  expect(digest).toMatch(/^[0-9a-f]{64}$/u);
+  const drafts = read(log).filter((e) => e.kind === "referee.draft");
+  expect(drafts.map((e) => [e.data.pass, e.data.verdict])).toEqual([
+    [1, "defects"],
+    [1, "sound"],
+  ]);
+});

@@ -1021,7 +1021,7 @@ describe("a task the reference passed every attempt on", () => {
     expect(highView.latestComparison).toContain("Ref validity: 4/4 (100%; 2/2 all-pass).");
     const next = wakeMessage(highView, { wallSeconds: 600, turns: 10, puts: 5 });
     expect(next).toContain("Named families seen once in this draw: 2/2");
-    expect(next).toContain("what it actually had to decide");
+    expect(next).toContain("check whether the brief gave a recipe");
     expect(next).not.toContain(">80%");
   });
 });
@@ -1643,5 +1643,38 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const pureJudgeTold = taskHistory(pureJudgeLog.events, [fixture("j-1")]);
     expect(pureJudgeTold.latestComparison).not.toContain("Ref headroom:");
     expect(pureJudgeTold.latestComparison).not.toContain("judge eligible");
+  });
+
+  it("surfaces fresh-incumbent practice-release opportunities immediately after comparisons even below 30 held tasks", () => {
+    const log = logged();
+    log.add("campaign.opened", { starter: "h1", freshIncumbent: true });
+    log.add("campaign.setting", { target: 12, solves: 2 });
+    log.hold(["t-1", "t-2", "t-3"]);
+    log.solved("g-1", "t-1", "h1", [true, true]);
+    log.solved("g-1", "t-1", "h2", [true, true]);
+    log.add("comparison.reported", {
+      session: "g-1",
+      reading: "no-step",
+      old: "h1",
+      fresh: "h2",
+      starter: "h1",
+      solves: 2,
+      setting: settingId(condition("any", "any")),
+      versions: ["v-t-1"],
+      aside: [],
+      scored: { differences: [0] },
+      valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 1 } },
+    });
+    const tasks = ["t-1", "t-2", "t-3"].map(fixture);
+    const afterCompare = taskHistory(log.events, tasks);
+    expect(afterCompare.reviews).toContain("1 held task appeared in a comparison");
+    expect(afterCompare.reviews).toContain("Release useful spent families for practice");
+    expect(afterCompare.reviews).not.toContain("30 is a soft limit");
+
+    log.add("build.checkpoint", { session: "b-1", harness: "h3", incumbent: "h1" });
+    const drawing = taskHistory(log.events, tasks);
+    expect(drawing.reviews).toContain("0 of 12 new tasks ready");
+    expect(drawing.reviews).toContain("1 spent held task can be released as practice");
+    expect(drawing.reviews).not.toContain("30 is a soft limit");
   });
 });

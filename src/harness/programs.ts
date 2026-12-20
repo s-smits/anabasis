@@ -33,18 +33,7 @@ const MARK = /^[ \t]*(?:#|\/\/|\*) ?/u;
 const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
 const MAX_NAMED_PROGRAMS = 8;
 const DIGEST_DIR = /^[0-9a-f]{64}$/u;
-
-interface Program {
-  readonly name: string;
-  readonly at: string;
-  readonly account: string | null;
-}
-
-interface HarnessDoc {
-  readonly name: string;
-  readonly path: string;
-  readonly bytes: number;
-}
+const SKIP_LIB_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
 
 export interface HarnessCapabilities {
   readonly toolCli?: boolean;
@@ -92,39 +81,37 @@ function programsAt(toolTree: string | null, toolBuild: string | null = null) {
   return found;
 }
 
-export function installedPrograms(toolTree: string | null, toolBuild: string | null = null): string[] {
-  return [...programsAt(toolTree, toolBuild).keys()];
-}
+export const installedPrograms = (toolTree: string | null, toolBuild: string | null = null): string[] => [
+  ...programsAt(toolTree, toolBuild).keys(),
+];
 
-export function beforeSubmitHook(toolTree: string | null): string | null {
-  return executableIn(toolTree, "hooks/before_submit");
-}
+export const beforeSubmitHook = (toolTree: string | null): string | null =>
+  executableIn(toolTree, "hooks/before_submit");
 
 export function executableIn(toolTree: string | null, path: string): string | null {
   if (toolTree === null) return null;
   const candidate = join(toolTree, path);
   try {
-    const treeReal = realpathSync(toolTree);
     const real = realpathSync(candidate);
-    return containsPath(real, treeReal) && canRun(real) ? candidate : null;
+    return containsPath(real, realpathSync(toolTree)) && canRun(real) ? candidate : null;
   } catch {
     return null;
   }
 }
 
-export function installedDocs(toolTree: string | null): HarnessDoc[] {
+export function installedDocs(
+  toolTree: string | null,
+): { readonly name: string; readonly path: string; readonly bytes: number }[] {
   if (toolTree === null) return [];
   const docsDir = join(toolTree, "docs");
-  let treeReal: string;
-  let docsReal: string;
+  let [treeReal, docsReal] = ["", ""];
   try {
-    treeReal = realpathSync(toolTree);
-    docsReal = realpathSync(docsDir);
+    [treeReal, docsReal] = [realpathSync(toolTree), realpathSync(docsDir)];
     if (!containsPath(docsReal, treeReal) || !statSync(docsReal).isDirectory()) return [];
   } catch {
     return [];
   }
-  const found: HarnessDoc[] = [];
+  const found: { readonly name: string; readonly path: string; readonly bytes: number }[] = [];
   const walk = (dir: string, depth: number): void => {
     for (const name of readdirSync(dir).toSorted(compareCodeUnits)) {
       if (name.startsWith(".")) continue;
@@ -136,11 +123,9 @@ export function installedDocs(toolTree: string | null): HarnessDoc[] {
         if (stat.isFile()) {
           const rel = relative(docsReal, full);
           found.push({ name: rel, path: join(docsDir, rel), bytes: stat.size });
-        } else if (stat.isDirectory() && depth < 2) {
-          walk(full, depth + 1);
-        }
+        } else if (stat.isDirectory() && depth < 2) walk(full, depth + 1);
       } catch {
-        continue;
+        // Ignore broken symlinks or unreadable entries inside docs/.
       }
     }
   };
@@ -151,14 +136,21 @@ export function installedDocs(toolTree: string | null): HarnessDoc[] {
 function accountAt(at: string, tree: string): string | null {
   try {
     const real = realpathSync(at);
-    const closed = real.slice(tree.length).includes(`/${CORRECTNESS_MODEL_DIR}`);
-    if (!statSync(real).isFile() || !containsPath(real, tree) || closed) return null;
+    if (
+      !statSync(real).isFile() ||
+      !containsPath(real, tree) ||
+      real.slice(tree.length).includes(`/${CORRECTNESS_MODEL_DIR}`)
+    ) {
+      return null;
+    }
     const head = readHeadSync(real, HEAD_BYTES).toString("utf8");
-    const opening = head.includes(NUL) ? null : OPENING.exec(head.replace(SHEBANG, ""));
-    const said = opening?.slice(1).find((part) => part !== undefined) ?? "";
+    const said =
+      (head.includes(NUL) ? null : OPENING.exec(head.replace(SHEBANG, "")))
+        ?.slice(1)
+        .find((p) => p !== undefined) ?? "";
     const text = said
       .split("\n")
-      .map((line) => line.replace(MARK, ""))
+      .map((l) => l.replace(MARK, ""))
       .join("\n")
       .trim();
     return text === "" ? null : text;
@@ -167,27 +159,23 @@ function accountAt(at: string, tree: string): string | null {
   }
 }
 
-const SKIP_LIB_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
-
-export function programsOf(toolTree: string | null): Program[] {
+export function programsOf(toolTree: string | null) {
   const found = programsAt(toolTree);
   if (toolTree === null || found.size === 0) return [];
   const tree = realpathSync(toolTree);
-  const directories = new Map<string, readonly string[]>();
+  const dirs = new Map<string, readonly string[]>();
   const files = new Map<string, readonly string[]>();
-  const listing = (dir: string, kind: "dirs" | "files") => {
-    const cache = kind === "dirs" ? directories : files;
-    const cached = cache.get(dir);
-    if (cached !== undefined) return cached;
+  const list = (dir: string, kind: "dirs" | "files") => {
+    const cache = kind === "dirs" ? dirs : files;
+    const hit = cache.get(dir);
+    if (hit !== undefined) return hit;
     let names: string[];
     try {
       const entries = readdirSync(dir);
       names =
         kind === "dirs"
           ? entries
-              .filter(
-                (entry) => !entry.startsWith(".") && !SKIP_LIB_DIR.test(entry) && isLibraryPath(`${entry}/x`),
-              )
+              .filter((e) => !e.startsWith(".") && !SKIP_LIB_DIR.test(e) && isLibraryPath(`${e}/x`))
               .toSorted((a, b) => (a === "lib" ? -1 : b === "lib" ? 1 : compareCodeUnits(a, b)))
           : entries.toSorted(compareCodeUnits);
     } catch {
@@ -197,13 +185,14 @@ export function programsOf(toolTree: string | null): Program[] {
     return names;
   };
   return [...found].map(([name, at]) => {
-    const parent = dirname(dirname(at));
     let account = accountAt(at, tree);
     if (account !== null) return { name, at, account };
-    for (const dir of listing(parent, "dirs")) {
-      const lib = join(parent, dir);
-      const beside = listing(lib, "files").find((file) => file.replaceAll("_", "-").startsWith(`${name}.`));
-      if (beside !== undefined) account = accountAt(join(lib, beside), tree);
+    const parent = dirname(dirname(at));
+    for (const dir of list(parent, "dirs")) {
+      const beside = list(join(parent, dir), "files").find((f) =>
+        f.replaceAll("_", "-").startsWith(`${name}.`),
+      );
+      if (beside !== undefined) account = accountAt(join(parent, dir, beside), tree);
       if (account !== null) break;
     }
     return { name, at, account };
@@ -225,31 +214,12 @@ export function harnessCapabilities(
       (bash || presets.includes("edit") || presets.includes("write")) && (tools.length > 0 || own.length > 0),
     toolCli: bash && tools.length > 0,
     programs: bash && toolBuild !== null ? installedPrograms(toolTree, toolBuild) : own,
-    libraries: tools.length === 0 ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
+    libraries: bash || presets.includes("read") ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
     hook: beforeSubmitHook(toolTree) !== null,
     ...(toolBuild === null ? {} : { hasBuild: true }),
   };
-}
-
-function textLines(full: string): number {
-  const head = readHeadSync(full, HEAD_BYTES);
-  if (head.includes(0)) return 0;
-  return nonblankLines(readFileSync(full, "utf8"));
-}
-
-function guideSummary(stateDir: string, root: string): { guideLines: number | null; guideBytes: number } {
-  const file = join(stateDir, GUIDE_PATH);
-  try {
-    const real = realpathSync(file);
-    if (!containsPath(real, root)) return { guideLines: null, guideBytes: 0 };
-    const stat = statSync(real);
-    if (!stat.isFile()) return { guideLines: null, guideBytes: 0 };
-    return { guideLines: nonblankLines(readFileSync(real, "utf8")), guideBytes: stat.size };
-  } catch {
-    return { guideLines: null, guideBytes: 0 };
-  }
 }
 
 export function harnessInventory(stateDir: string): HarnessInventory | null {
@@ -260,44 +230,50 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
   } catch {
     return null;
   }
-  const { guideLines, guideBytes } = guideSummary(stateDir, root);
+  let [guideLines, guideBytes]: [number | null, number] = [null, 0];
+  try {
+    const real = realpathSync(join(stateDir, GUIDE_PATH));
+    const stat = containsPath(real, root) ? statSync(real) : null;
+    if (stat?.isFile() === true)
+      [guideLines, guideBytes] = [nonblankLines(readFileSync(real, "utf8")), stat.size];
+  } catch {
+    // Missing or unreadable guide file leaves guideLines null.
+  }
   const tree = join(stateDir, TOOL_TREE_DIR);
   const treeStat = lstatSync(tree, { throwIfNoEntry: false });
   const linked = treeStat?.isSymbolicLink() === true;
   const realTree = treeStat !== undefined && existsSync(tree) ? realpathSync(tree) : null;
-  if (realTree === null || statSync(realTree, { throwIfNoEntry: false })?.isDirectory() !== true) {
-    return {
-      programs: [],
-      binLines: 0,
-      libFiles: 0,
-      libLines: 0,
-      hook: false,
-      docs: [],
-      docBytes: 0,
-      guideLines,
-      guideBytes,
-      treeFiles: 0,
-      treeBytes: 0,
-      linked,
-    };
-  }
-  const programs = installedPrograms(tree);
-  const hook = beforeSubmitHook(realTree) !== null;
+  const empty: HarnessInventory = {
+    programs: [],
+    binLines: 0,
+    libFiles: 0,
+    libLines: 0,
+    hook: false,
+    docs: [],
+    docBytes: 0,
+    guideLines,
+    guideBytes,
+    treeFiles: 0,
+    treeBytes: 0,
+    linked,
+  };
+  if (realTree === null || statSync(realTree, { throwIfNoEntry: false })?.isDirectory() !== true)
+    return empty;
   const docEntries = installedDocs(tree);
   const { root: ownRoot, paths: ownPaths } = ownFiles(stateDir);
-  let [binLines, libFiles, libLines] = [0, 0, 0];
+  let [binLines, libFiles, libLines, treeFiles, treeBytes] = [0, 0, 0, 0, 0];
+  const textLines = (full: string) =>
+    readHeadSync(full, HEAD_BYTES).includes(0) ? 0 : nonblankLines(readFileSync(full, "utf8"));
   for (const rel of ownPaths) {
     const full = join(ownRoot, rel);
     const stat = lstatSync(full, { throwIfNoEntry: false });
     if (stat === undefined || stat.isSymbolicLink() || !stat.isFile()) continue;
-    if (isBinPath(rel)) {
-      binLines += textLines(full);
-    } else if (isLibraryPath(rel)) {
+    if (isBinPath(rel)) binLines += textLines(full);
+    else if (isLibraryPath(rel)) {
       libFiles += 1;
       libLines += textLines(full);
     }
   }
-  let [treeFiles, treeBytes] = [0, 0];
   for (const rel of pathsUnder(realTree)) {
     if (BYTECODE.test(rel)) continue;
     const stat = lstatSync(join(realTree, rel), { throwIfNoEntry: false });
@@ -307,18 +283,16 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
     }
   }
   return {
-    programs,
+    ...empty,
+    programs: installedPrograms(tree),
     binLines,
     libFiles,
     libLines,
-    hook,
+    hook: beforeSubmitHook(realTree) !== null,
     docs: docEntries.map(({ name }) => name),
     docBytes: docEntries.reduce((sum, { bytes }) => sum + bytes, 0),
-    guideLines,
-    guideBytes,
     treeFiles,
     treeBytes,
-    linked,
   };
 }
 
@@ -327,22 +301,22 @@ export function latestHarnessInventory(
   preferred: readonly (string | null | undefined)[] = [],
   exclude: string | null = null,
 ): { readonly digest: string; readonly inventory: HarnessInventory } | null {
-  for (const digest of preferred) {
-    if (digest === null || digest === undefined || digest === "" || digest === exclude) continue;
-    const inv = harnessInventory(join(statesDir, digest));
-    if (inv !== null) return { digest, inventory: inv };
-  }
-  if (!existsSync(statesDir)) return null;
-  const dirs = readdirSync(statesDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && DIGEST_DIR.test(entry.name) && entry.name !== exclude)
-    .map((entry) => ({
-      digest: entry.name,
-      mtime: statSync(join(statesDir, entry.name), { throwIfNoEntry: false })?.mtimeMs ?? 0,
-    }))
-    .toSorted((a, b) => b.mtime - a.mtime || a.digest.localeCompare(b.digest));
-  for (const { digest } of dirs) {
-    const inv = harnessInventory(join(statesDir, digest));
-    if (inv !== null) return { digest, inventory: inv };
+  const candidates = [
+    ...preferred.filter((d): d is string => d !== null && d !== undefined && d !== "" && d !== exclude),
+    ...(existsSync(statesDir)
+      ? readdirSync(statesDir, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && DIGEST_DIR.test(e.name) && e.name !== exclude)
+          .map((e) => ({
+            name: e.name,
+            mtime: statSync(join(statesDir, e.name), { throwIfNoEntry: false })?.mtimeMs ?? 0,
+          }))
+          .toSorted((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name))
+          .map((e) => e.name)
+      : []),
+  ];
+  for (const digest of candidates) {
+    const inventory = harnessInventory(join(statesDir, digest));
+    if (inventory !== null) return { digest, inventory };
   }
   return null;
 }
@@ -357,7 +331,7 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
   const shown = inv.programs.slice(0, MAX_NAMED_PROGRAMS);
   const extra = inv.programs.length > shown.length ? `, +${String(inv.programs.length - shown.length)}` : "";
   const names = shown.length === 0 ? "" : `: ${shown.join(", ")}${extra}`;
-  const parts = [
+  return [
     `${plural(inv.programs.length, "program")}${inv.binLines > 0 || names !== "" ? ` (${String(inv.binLines)}L${names})` : ""}`,
     ...(inv.libFiles > 0 ? [`${String(inv.libFiles)} lib (${String(inv.libLines)}L)`] : []),
     ...(inv.hook ? ["hook"] : []),
@@ -365,6 +339,5 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
     inv.guideLines === null
       ? "guide none"
       : `guide ${String(inv.guideLines)}L (${formatBytes(inv.guideBytes)})`,
-  ];
-  return parts.join(" · ");
+  ].join(" · ");
 }

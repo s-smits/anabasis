@@ -13,6 +13,7 @@ import type { Task } from "#src/kernel/verify.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isFunction, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
@@ -290,7 +291,20 @@ function draftedSource(name: string) {
       ? [{ taskId: content, answer, files: readAnswerFiles(sourceLog, files ?? []), refusedBy: null }]
       : [];
   });
-  const held = new Set(proposalsOf(read(log)).map(({ version }) => version));
+  const logEvents = read(log);
+  const admitted = new Set(
+    logEvents.flatMap(({ kind, data }) =>
+      kind === "checker.admitted" && isString(data.digest) ? [data.digest] : [],
+    ),
+  );
+  const unsupported = proposals.find(({ task }) => task?.checker !== undefined && !admitted.has(task.checker))
+    ?.task?.checker;
+  if (unsupported !== undefined) {
+    throw new Misused(
+      `source campaign uses task checker ${unsupported.slice(0, 8)} not admitted in this rehearsal log; replay is unsupported`,
+    );
+  }
+  const held = new Set(proposalsOf(logEvents).map(({ version }) => version));
   const passed = new Set(passes.map(({ taskId }) => taskId));
   return {
     graded: [...packControls(staged.bundle), ...passes],
@@ -326,7 +340,7 @@ function scriptedExaminer(
       task,
       instance: { family: task.family, public_input: task.publicInput, hidden: task.hidden ?? null },
     }));
-    const batch = pairs.map(({ instance }) => instance);
+    const groups = Map.groupBy(pairs, ({ task }) => task.checker);
     return [
       ...pairs.flatMap(({ task, instance }): (readonly [string, JsonObject])[] => {
         const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
@@ -340,15 +354,26 @@ function scriptedExaminer(
           [
             "try_answer",
             workspace
-              ? { ...instance, files }
-              : { ...instance, answer: answer.answer, ...(files.length === 0 ? {} : { files }) },
+              ? { ...instance, ...keyIfDefined("checker", task.checker), files }
+              : {
+                  ...instance,
+                  ...keyIfDefined("checker", task.checker),
+                  answer: answer.answer,
+                  ...(files.length === 0 ? {} : { files }),
+                },
           ],
         ];
       }),
-      ...(batch.length === 0 ? [] : [["update_taskset", { add: batch }] as const]),
+      ...[...groups.entries()].map(
+        ([checker, list]) =>
+          [
+            "update_taskset",
+            { add: list.map(({ instance }) => instance), ...keyIfDefined("checker", checker) },
+          ] as const,
+      ),
       [
         "finish",
-        { note: batch.length === 0 ? "The source holds no further task." : "The source's next tasks." },
+        { note: pairs.length === 0 ? "The source holds no further task." : "The source's next tasks." },
       ] as const,
     ];
   };

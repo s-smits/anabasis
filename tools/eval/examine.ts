@@ -56,26 +56,32 @@ export async function runExamine(input: {
   readonly checkerReviewer?: AuditorConfig;
   readonly kill?: AbortSignal | undefined;
 }): Promise<void> {
-  const {
-    campaign,
-    setting,
-    id,
-    examiner,
-    tasks = Number(EXAMINE_OPTIONS.tasks.default),
-    proposals = Number(EXAMINE_OPTIONS.proposals.default),
-    minutes = Number(EXAMINE_OPTIONS.minutes.default),
-    turns = Number(EXAMINE_OPTIONS.turns.default),
-    session = examine,
-    checkerReviewer,
-    requireWitness = input.session === undefined,
-    kill,
-  } = input;
+  const { campaign, setting, id, examiner, session = examine, checkerReviewer, kill } = input;
+  const tasks = input.tasks ?? Number(EXAMINE_OPTIONS.tasks.default);
+  const proposals = input.proposals ?? Number(EXAMINE_OPTIONS.proposals.default);
+  const minutes = input.minutes ?? Number(EXAMINE_OPTIONS.minutes.default);
+  const turns = input.turns ?? Number(EXAMINE_OPTIONS.turns.default);
+  const requireWitness = input.requireWitness ?? input.session === undefined;
   if (kill?.aborted === true) throw new Error(`session ${id} was stopped before it began`);
   const beforeEvents = read(campaign.log);
   const opening = openingOf(beforeEvents);
   const before = taskStates(beforeEvents);
   const model = modelNamed(examiner.model);
   const forked = input.fork === undefined ? null : seatFork(campaign.log, "exam", model, input.fork);
+  const liveReviewer = opening !== null && !opening.attended ? opening.seats.reviewer : null;
+  const readerFor =
+    checkerReviewer !== undefined
+      ? () => checkerReviewer
+      : liveReviewer === null
+        ? null
+        : () =>
+            // SAFETY: effort is a pi thinking level; unsupported values are rejected by the backend.
+            campaign.reader(modelNamed(liveReviewer.model), liveReviewer.effort as ThinkingLevel);
+  const admitChecker =
+    readerFor === null
+      ? undefined
+      : (source: Parameters<Campaign["admit"]>[0], signal: AbortSignal) =>
+          campaign.admit(source, signal, { reader: readerFor(), repoRoot: REPO });
   stayAwake();
   const examined = await session(
     {
@@ -83,7 +89,7 @@ export async function runExamine(input: {
       mode: "write",
       practiceAdvice: () => practiceAdvice(read(campaign.log), "examiner"),
       verify: campaign.verify,
-      ...keyIfDefined("admitChecker", checkerReviewer && campaign.admit.bind(null, checkerReviewer, REPO)),
+      ...keyIfDefined("admitChecker", admitChecker),
       requireWitness,
       budget: {
         modelTurns: setting.named.limits.modelTurns ?? null,
@@ -96,9 +102,7 @@ export async function runExamine(input: {
         assertion: check.assertion ?? "",
         families: check.execution.families,
       })),
-      tasks: [...campaign.packages()].flatMap(([version, task]) =>
-        before.get(version) === "refused" ? [] : [task],
-      ),
+      tasks: [...campaign.packages()].flatMap(([v, t]) => (before.get(v) === "refused" ? [] : [t])),
       pack: campaign.pack,
       model,
       // SAFETY: effort is a pi thinking level; unsupported values are rejected by the backend.
@@ -123,19 +127,14 @@ export async function runExamine(input: {
   const sets = taskSets(events);
   const note = events.findLast(({ kind, data }) => kind === "exam.finished" && data.session === id)?.data
     .note;
-  console.log(
-    JSON.stringify(
-      {
-        ended: examined.ended,
-        note,
-        held: examined.held.length,
-        refused: examined.refused.length,
-        campaign: { held: sets.held.length, released: sets.released.length },
-      },
-      null,
-      2,
-    ),
-  );
+  const out = {
+    ended: examined.ended,
+    note,
+    held: examined.held.length,
+    refused: examined.refused.length,
+    campaign: { held: sets.held.length, released: sets.released.length },
+  };
+  console.log(JSON.stringify(out, null, 2));
 }
 
 export async function examineCommand(

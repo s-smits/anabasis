@@ -9,14 +9,26 @@ import type {
   StreamOptions,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import {
+  type CommitPublication,
+  type CompactionPolicy,
+  CompactionTask,
+  type ConversationRetryPolicy,
+  hook,
+  type TaskId,
+  UsageDoc,
+  type UsageState,
+} from "@earendil-works/pi-durable";
+import { durableSpend, type Ledger, minus } from "../../kernel/meter.ts";
+import { resetOf } from "../../kernel/solve.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { hasText } from "../../meta/text.ts";
-import { resetOf } from "../../kernel/solve.ts";
 import { ANTIGRAVITY_PROVIDER, servedByAntigravity } from "./antigravity-auth.ts";
 import { type AntigravityOptions, antigravityProvider } from "./antigravity.ts";
 import {
@@ -25,41 +37,25 @@ import {
   type ClaudeOptions,
   claudeProvider,
   servedByClaude,
+  SWEEP_COMPACT_WINDOW,
 } from "./claude.ts";
 import { codexCredential, hasCodexAuth } from "./codex-auth.ts";
-import { durableCompactionMode } from "./compaction.ts";
-import type { ConversationRetryPolicy } from "@earendil-works/pi-durable";
 
 export const CODEX = "openai-codex";
-const GOOGLE = "google";
 export const ANTIGRAVITY = ANTIGRAVITY_PROVIDER;
 const LOCAL = "local";
-const DEFAULT_LOCAL_MODEL = "inkling-2-mini";
-const LOCAL_CONTEXT_WINDOW = 131_072;
-const LOCAL_MAX_TOKENS = 8192;
-const OPENROUTER_MAX_TOKENS = 65_536;
-
 const DEEPSEEK_FLASH = {
   cost: { input: 0.098, output: 0.294, cacheRead: 0.00294, cacheWrite: 0 },
   maxTokens: 131_072,
 };
-
-const ENDPOINTS: readonly {
-  readonly id: string;
-  readonly baseUrl: string;
-  readonly key: string;
-  readonly models: readonly Pick<
-    Model<"openai-completions">,
-    "id" | "cost" | "contextWindow" | "maxTokens"
-  >[];
-}[] = [
+const ENDPOINTS = [
   {
     id: "deepinfra",
     baseUrl: "https://api.deepinfra.com/v1/openai",
     key: "DEEPINFRA_KEY",
     models: [{ id: "deepseek-ai/DeepSeek-V4.1-Flash-1017", ...DEEPSEEK_FLASH, contextWindow: 1_048_576 }],
   },
-];
+] as const;
 
 export interface BackendOptions {
   readonly claude: ClaudeOptions;
@@ -67,18 +63,23 @@ export interface BackendOptions {
 }
 
 const codexLogin: CredentialStore = {
-  read: async (providerId) => (providerId === CODEX && hasCodexAuth() ? codexCredential() : undefined),
+  read: async (id) => (id === CODEX && hasCodexAuth() ? codexCredential() : undefined),
   list: async () => [],
-  modify: async (providerId) => {
+  modify: async (id) => {
+    if (id === CODEX && hasCodexAuth()) {
+      const fresh = codexCredential();
+      if (fresh.expires > Date.now()) return fresh;
+      throw new ModelsError("oauth", `${id}: Codex CLI login expired; run \`codex\` to renew it`);
+    }
     throw new ModelsError(
       "auth",
-      `${providerId}: this store only reads the Codex CLI's login; run \`codex\` to renew it`,
+      `${id}: this store only reads the Codex CLI's login; run \`codex\` to renew it`,
     );
   },
-  delete: async (providerId) => {
+  delete: async (id) => {
     throw new ModelsError(
       "auth",
-      `${providerId}: this store only reads the Codex CLI's login; run \`codex logout\` to end it`,
+      `${id}: this store only reads the Codex CLI's login; run \`codex logout\` to end it`,
     );
   },
 };
@@ -131,23 +132,75 @@ function codexEventResetAt(data: JsonObject | null): number | undefined {
 }
 
 function codexResponseResetAt(headers: Readonly<Record<string, string>>): number | undefined {
-  const lower = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
-  const secondary = Number(lower["x-codex-secondary-used-percent"]) >= 100;
-  const atKeys = secondary
-    ? ["x-codex-secondary-reset-at", "x-codex-primary-reset-at"]
-    : ["x-codex-primary-reset-at", "x-codex-secondary-reset-at"];
-  for (const key of atKeys) {
-    const value = Number(lower[key]);
-    if (Number.isFinite(value) && value > 0) return Math.floor(value);
+  const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+  const [first, second] =
+    Number(lower["x-codex-secondary-used-percent"]) >= 100
+      ? ["secondary", "primary"]
+      : ["primary", "secondary"];
+  for (const key of [`x-codex-${first}-reset-at`, `x-codex-${second}-reset-at`]) {
+    const v = Number(lower[key]);
+    if (Number.isFinite(v) && v > 0) return Math.floor(v);
   }
-  const afterKeys = secondary
-    ? ["x-codex-secondary-reset-after-seconds", "x-codex-primary-reset-after-seconds", "retry-after"]
-    : ["x-codex-primary-reset-after-seconds", "x-codex-secondary-reset-after-seconds", "retry-after"];
-  for (const key of afterKeys) {
-    const value = Number(lower[key]);
-    if (Number.isFinite(value) && value > 0) return Math.ceil(Date.now() / 1000 + value);
+  for (const key of [
+    `x-codex-${first}-reset-after-seconds`,
+    `x-codex-${second}-reset-after-seconds`,
+    "retry-after",
+  ]) {
+    const v = Number(lower[key]);
+    if (Number.isFinite(v) && v > 0) return Math.ceil(Date.now() / 1000 + v);
   }
-  return undefined;
+  const parsedDate = Date.parse(lower["retry-after"]?.trim() ?? "");
+  return Number.isFinite(parsedDate) && parsedDate > Date.now() ? Math.ceil(parsedDate / 1000) : undefined;
+}
+
+function normalizeCodexError<
+  T extends {
+    readonly reason: string;
+    readonly error: { stopReason: string; errorMessage?: string; responseModel?: string };
+  },
+>(
+  event: T,
+  ctx: {
+    readonly idleAborted: boolean;
+    readonly callerAborted: boolean;
+    readonly idleMessage: string;
+    readonly responseModel: string | undefined;
+    readonly resetsAt: number | undefined;
+  },
+): T {
+  const msg = event.error.errorMessage ?? "";
+  const runtimeAbort = /the operation was aborted|request was aborted/iu.test(msg);
+  const abortedTimeout =
+    (event.reason === "aborted" || event.error.stopReason === "aborted") &&
+    /timed?\s*out|timeout|idle/iu.test(msg);
+  const out =
+    !ctx.callerAborted && (ctx.idleAborted || runtimeAbort || abortedTimeout)
+      ? {
+          ...event,
+          reason: "error",
+          error: {
+            ...event.error,
+            stopReason: "error",
+            errorMessage: ctx.idleAborted
+              ? ctx.idleMessage
+              : runtimeAbort
+                ? `stream was interrupted (${msg})`
+                : msg || ctx.idleMessage,
+          },
+        }
+      : event;
+  if (ctx.responseModel !== undefined) out.error.responseModel = ctx.responseModel;
+  const finalMsg = out.error.errorMessage;
+  if (finalMsg !== undefined && resetOf(finalMsg, new Date()) === null) {
+    const now = new Date();
+    const hint =
+      ctx.resetsAt ??
+      (/\b(?:resets_(?:at|in_seconds)|retry-after)\b/iu.test(finalMsg)
+        ? Math.ceil((resetOf(`limit ${finalMsg}`, now)?.getTime() ?? 0) / 1000)
+        : 0);
+    if (hint > 0) out.error.errorMessage = `${finalMsg} (limit reached|${String(hint)})`;
+  }
+  return out;
 }
 
 function codexStream(
@@ -208,22 +261,20 @@ function codexStream(
                           idle.abort(err);
                         }, outerTimeoutMs);
                       }),
-                    ]).finally(() => {
-                      if (timer !== undefined) clearTimeout(timer);
-                    })
+                    ]).finally(() => clearTimeout(timer))
                   : await iterator.next();
               if (next.done === true) break;
-              const event = next.value;
-              const turn =
-                event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
-              if (turn !== undefined && responseModel !== undefined) turn.responseModel = responseModel;
-              if (
-                event.type === "error" &&
-                resetsAt !== undefined &&
-                turn?.errorMessage !== undefined &&
-                resetOf(turn.errorMessage, new Date()) === null
-              ) {
-                turn.errorMessage = `${turn.errorMessage} (limit reached|${String(resetsAt)})`;
+              let event = next.value;
+              if (event.type === "done") {
+                if (responseModel !== undefined) event.message.responseModel = responseModel;
+              } else if (event.type === "error") {
+                event = normalizeCodexError(event, {
+                  idleAborted: idle.signal.aborted,
+                  callerAborted: request?.signal?.aborted === true,
+                  idleMessage: idleError().message,
+                  responseModel,
+                  resetsAt,
+                });
               }
               yield event;
             }
@@ -240,28 +291,27 @@ function codexStream(
 }
 
 export function retryPolicy(provider: string): ConversationRetryPolicy {
-  const enabled =
-    provider === CODEX ||
-    provider === GOOGLE ||
-    provider === "openrouter" ||
-    provider === LOCAL ||
-    ENDPOINTS.some(({ id }) => id === provider);
-  return { enabled, maxRetries: 3, baseDelayMs: 2000 };
+  return {
+    enabled:
+      [CODEX, "google", "openrouter", LOCAL].includes(provider) ||
+      ENDPOINTS.some(({ id }) => id === provider),
+    maxRetries: 3,
+    baseDelayMs: 2000,
+  };
 }
 
 function localProvider(): Provider<"openai-completions"> | undefined {
   const raw = (runtimeProcess.env.ANA_LOCAL ?? "").trim();
   if (raw === "") return undefined;
-  let parsed: unknown;
+  let entry: JsonObject | null;
   try {
-    parsed = capturedJsonParse(raw);
+    entry = asRecord(capturedJsonParse(raw));
   } catch {
     return undefined;
   }
-  const entry = asRecord(parsed);
   if (entry === null || !isString(entry.url) || !/^https?:\/\/\S+$/u.test(entry.url)) return undefined;
   const baseUrl = `${entry.url.replace(/\/+$/u, "")}/v1`;
-  const id = isString(entry.model) && hasText(entry.model) ? entry.model.trim() : DEFAULT_LOCAL_MODEL;
+  const id = isString(entry.model) && hasText(entry.model) ? entry.model.trim() : "inkling-2-mini";
   return createProvider({
     id: LOCAL,
     baseUrl,
@@ -275,14 +325,14 @@ function localProvider(): Provider<"openai-completions"> | undefined {
       {
         id,
         name: id,
-        api: "openai-completions" as const,
+        api: "openai-completions",
         provider: LOCAL,
         baseUrl,
-        input: ["text" as const],
+        input: ["text"],
         reasoning: true,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: LOCAL_CONTEXT_WINDOW,
-        maxTokens: LOCAL_MAX_TOKENS,
+        contextWindow: 131_072,
+        maxTokens: 8192,
         compat: {
           supportsDeveloperRole: false,
           maxTokensField: "max_tokens",
@@ -323,9 +373,7 @@ export function openrouter(): Provider<"anthropic-messages" | "openai-completion
   };
   const cap = <M extends { readonly id: string; readonly maxTokens?: number }>(model: M) => {
     const base = model.id === pinned?.id ? pinned : model;
-    return (base.maxTokens ?? 0) > OPENROUTER_MAX_TOKENS
-      ? { ...base, maxTokens: OPENROUTER_MAX_TOKENS }
-      : base;
+    return (base.maxTokens ?? 0) > 65_536 ? { ...base, maxTokens: 65_536 } : base;
   };
   return {
     ...router,
@@ -338,11 +386,69 @@ export function usesExternalWebSearch(provider: string): boolean {
   return !servedByClaude(provider) && !servedByAntigravity(provider);
 }
 
+export function compactionPolicy(model: Pick<Model<Api>, "provider" | "contextWindow">): CompactionPolicy {
+  return {
+    enabled: !servedByClaude(model.provider) && !servedByAntigravity(model.provider),
+    reserveTokens: 16_384 + Math.max(0, model.contextWindow - SWEEP_COMPACT_WINDOW),
+    keepRecentTokens: 20_000,
+    backgroundTokens: 0,
+  };
+}
+
+export function compactionTrace(
+  record: (event: {
+    readonly tokensBefore: number;
+    readonly seconds: number;
+    readonly spent: Ledger;
+    readonly error: string | null;
+  }) => void,
+) {
+  let totals: Ledger = {};
+  const active = new Map<TaskId, { at: number; tokens: number; from: Ledger }>();
+  return {
+    hook: hook(CompactionTask, {
+      beforeCompact: (event, api) => {
+        active.set(api.taskId, {
+          at: performance.now(),
+          tokens: estimateContextTokens(event.messages).tokens,
+          from: totals,
+        });
+      },
+    }),
+    committed: ({ changes }: CommitPublication) => {
+      for (const change of changes) {
+        if (
+          change.type === "document" &&
+          change.kind === "change" &&
+          change.record.kind === UsageDoc.definition.kind
+        ) {
+          // SAFETY: `change.value` is a revision of `pi-durable`'s internal `UsageDoc` rather than model output.
+          totals = durableSpend(change.value as UsageState).ledger;
+        }
+      }
+      const task = changes.find(
+        (change) => change.type === "task" && change.value.kind === CompactionTask.definition.name,
+      );
+      const pending = task?.type === "task" ? active.get(task.value.id) : undefined;
+      if (task?.type !== "task" || task.value.state.status !== "terminal" || pending === undefined) return;
+      active.delete(task.value.id);
+      const { outcome } = task.value.state;
+      record({
+        tokensBefore: pending.tokens,
+        seconds: (performance.now() - pending.at) / 1000,
+        spent: minus(totals, pending.from),
+        error: outcome.status === "completed" ? null : (outcome.error?.message ?? outcome.status),
+      });
+    },
+  };
+}
+
 export function compactionMode(
   model: Pick<Model<Api>, "provider" | "id" | "contextWindow">,
   options: BackendOptions,
 ): string {
   if (servedByClaude(model.provider)) return claudeCompactionMode(options.claude.compaction, model.id);
   if (servedByAntigravity(model.provider)) return "antigravity";
-  return durableCompactionMode(model);
+  const policy = compactionPolicy(model);
+  return `durable window=${String(Math.min(model.contextWindow, SWEEP_COMPACT_WINDOW))} reserve=16384 keep=${String(policy.keepRecentTokens)} summaryReserve=${String(policy.reserveTokens)} background=off`;
 }

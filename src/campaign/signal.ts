@@ -8,6 +8,15 @@ import { epochsOf, retainedPromotedDigests, starterAction, starterIn } from "./c
 export const PAUSE = "pause";
 export const ABLATION_AFTER = "ablation";
 export const ABLATION = { comparisons: 4, promotions: 2 } as const;
+export const PAUSE_STOP_WINDOW_MS = 180_000;
+export const SIGNAL_KINDS = ["stop", "tasks", "budget"] as const;
+export type SignalKind = (typeof SIGNAL_KINDS)[number];
+export interface ControlSignal {
+  readonly at: number;
+  readonly kind: SignalKind;
+  readonly why: string;
+  readonly dollars: number | null;
+}
 
 const PAUSE_AFTER = {
   next: ["solve.finished", ...CALL_KINDS],
@@ -17,20 +26,17 @@ const PAUSE_AFTER = {
   examined: ["exam.finished"],
   finished: ["build.finished"],
 } as const satisfies Record<string, readonly EventKind[]>;
-
 const ANSWER_KINDS: readonly EventKind[] = ["campaign.ended", "campaign.move", "campaign.opened"];
-
-export const PAUSE_STOP_WINDOW_MS = 180_000;
-
-export const SIGNAL_KINDS = ["stop", "tasks", "budget"] as const;
-export type SignalKind = (typeof SIGNAL_KINDS)[number];
-
-export interface ControlSignal {
-  readonly at: number;
-  readonly kind: SignalKind;
-  readonly why: string;
-  readonly dollars: number | null;
-}
+const RESUMED_KINDS: ReadonlySet<EventKind> = new Set([
+  "campaign.opened",
+  "campaign.ended",
+  "comparison.started",
+  "build.started",
+  "build.turn",
+  "exam.started",
+  "draft.started",
+  "solve.started",
+]);
 
 export function pauseKindsOf(after: string): readonly EventKind[] {
   const words = after.split("|");
@@ -42,18 +48,26 @@ export function pauseKindsOf(after: string): readonly EventKind[] {
 }
 
 export const pauseCountOf = (events: readonly LogEvent[], kinds: readonly EventKind[]): number =>
-  kinds.reduce((sum, kind) => sum + eventsOf(events, kind).length, 0);
+  kinds.reduce(
+    (sum, kind) =>
+      sum +
+      (kind === "comparison.reported"
+        ? eventsOf(events, kind).filter(
+            ({ event: { data } }) =>
+              data.abandoned !== true && (isString(data.session) || isString(data.comparison)),
+          ).length
+        : eventsOf(events, kind).length),
+    0,
+  );
 
 const starterOf = (events: readonly LogEvent[], reports: ReturnType<typeof lastReports>): string | null =>
   starterIn(events) ?? reports.map(({ data }) => data.starter).find(isString) ?? null;
 
 export function pendingAfterReport(events: readonly LogEvent[]): string[] {
-  const reports = lastReports(events);
-  const reference = referenceOf(events);
+  const [reports, reference, last] = [lastReports(events), referenceOf(events), epochsOf(events).at(-1)];
   const starter = starterOf(events, reports);
-  const last = epochsOf(events).at(-1);
   const since = last?.from ?? 0;
-  const pending = [];
+  const pending: string[] = [];
   if (
     reference !== null &&
     reports.some(
@@ -65,8 +79,9 @@ export function pendingAfterReport(events: readonly LogEvent[]): string[] {
         data.fresh !== starter &&
         data.reading === "step",
     )
-  )
+  ) {
     pending.push("the promotion of a reported step");
+  }
   const action = starterAction(last);
   if (action === "check") pending.push("a starter comparison that tallies a task under the newest promotion");
   if (action === "revert") pending.push("the revert of an unconfirmed promotion");
@@ -86,27 +101,13 @@ export function ablationPause(events: readonly LogEvent[]): string | null {
   const reports = lastReports(events);
   const starter = starterOf(events, reports);
   const candidates = reports.filter(({ data }) => starter === null || data.fresh !== starter).length;
-  const compared = reports.length;
   const promoted = retainedPromotedDigests(events).length;
-  if (promoted >= ABLATION.promotions) {
-    return `--ablation (${plural(promoted, "promotion")} in ${plural(compared, "comparison")})`;
-  }
-  if (candidates >= ABLATION.comparisons) {
-    return `--ablation (${plural(compared, "comparison")}, ${plural(promoted, "promotion")})`;
-  }
+  if (promoted >= ABLATION.promotions)
+    return `--ablation (${plural(promoted, "promotion")} in ${plural(reports.length, "comparison")})`;
+  if (candidates >= ABLATION.comparisons)
+    return `--ablation (${plural(reports.length, "comparison")}, ${plural(promoted, "promotion")})`;
   return null;
 }
-
-const RESUMED_KINDS: ReadonlySet<EventKind> = new Set([
-  "campaign.opened",
-  "campaign.ended",
-  "comparison.started",
-  "build.started",
-  "build.turn",
-  "exam.started",
-  "draft.started",
-  "solve.started",
-]);
 
 export function isAblationPaused(events: readonly LogEvent[]): boolean {
   const ablationAt = events.findLastIndex(
@@ -118,23 +119,12 @@ export function isAblationPaused(events: readonly LogEvent[]): boolean {
   return !resumed && !unfinished(events).some(({ of }) => of === "exam" || (of === "build" && !durable));
 }
 
-function pauseReachedAt(
-  events: readonly LogEvent[],
-  event: LogEvent,
-  index: number,
-): {
-  readonly reached: number;
-  readonly reachedIndex: number;
-  readonly bounded: boolean;
-  readonly immediate?: true;
-} | null {
+function pauseReachedAt(events: readonly LogEvent[], event: LogEvent, index: number) {
   const { after, base } = event.data;
-  if (after === ABLATION_AFTER) {
-    return { reached: Date.parse(event.at), reachedIndex: index, bounded: true, immediate: true };
-  }
-  if (!isString(after) || after === "next" || !isNumber(base)) {
+  if (after === ABLATION_AFTER)
+    return { reached: Date.parse(event.at), reachedIndex: index, bounded: true, immediate: true as const };
+  if (!isString(after) || after === "next" || !isNumber(base))
     return { reached: Date.parse(event.at), reachedIndex: index, bounded: false };
-  }
   let kinds: readonly EventKind[];
   try {
     kinds = pauseKindsOf(after);
@@ -142,8 +132,7 @@ function pauseReachedAt(
     return { reached: Date.parse(event.at), reachedIndex: index, bounded: true };
   }
   if (!pausePointReached(events, after, base)) return null;
-  let reachedAt = event.at;
-  let reachedIndex = index;
+  let [reachedAt, reachedIndex] = [event.at, index];
   const affectKinds: readonly EventKind[] =
     after === "reported" ? [...kinds, "harness.promoted", "harness.reverted"] : kinds;
   for (const step of eventsOf(events, affectKinds).toReversed()) {
@@ -170,15 +159,12 @@ export function reachedPausesSince(events: readonly LogEvent[], since: number) {
   return hits;
 }
 
-const reachedPauseSince = (events: readonly LogEvent[], since: number) =>
-  reachedPausesSince(events, since)[0] ?? null;
-
 export const boundedPause = (events: readonly LogEvent[], since: number): boolean =>
   reachedPausesSince(events, since).some(({ bounded }) => bounded) &&
   !pendingSignals(events).some(({ kind }) => kind === "stop");
 
 export const pauseSince = (events: readonly LogEvent[], since: number): LogEvent | undefined =>
-  reachedPauseSince(events, since)?.event;
+  reachedPausesSince(events, since)[0]?.event;
 
 export function paused(
   events: readonly LogEvent[],
@@ -188,20 +174,25 @@ export function paused(
 ): boolean {
   for (const found of reachedPausesSince(events, since)) {
     if (found.immediate === true) continue;
-    const windowMs = found.bounded ? PAUSE_STOP_WINDOW_MS : pauseWaitMs(wallSeconds) + 60_000;
-    if (now - found.reached < windowMs) return true;
+    if (now - found.reached < (found.bounded ? PAUSE_STOP_WINDOW_MS : pauseWaitMs(wallSeconds) + 60_000))
+      return true;
   }
   return false;
 }
 
 export function pendingSignals(events: readonly LogEvent[]): ControlSignal[] {
   const signals = eventsOf(events, "campaign.word").flatMap(({ index, event }) => {
-    const at = logIndexOf(event, index);
-    const { data } = event;
-    const kind = SIGNAL_KINDS.find((each) => each === data.word);
+    const kind = SIGNAL_KINDS.find((each) => each === event.data.word);
     return kind === undefined
       ? []
-      : [{ at, kind, why: isString(data.why) ? data.why : "", dollars: asNumber(data.dollars) }];
+      : [
+          {
+            at: logIndexOf(event, index),
+            kind,
+            why: isString(event.data.why) ? event.data.why : "",
+            dollars: asNumber(event.data.dollars),
+          },
+        ];
   });
   const acknowledged = new Set(
     ANSWER_KINDS.flatMap((kind) =>

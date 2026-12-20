@@ -1,16 +1,3 @@
-/**
- * One solve of a benchmark task by an Anabasis harness: the study's counterpart of `play()`
- * (`src/solver/run.ts`). Supports two isolation modes:
- * 1. Container execution (default): runs inside a benchmark container without an OS command
- *    wall, reaching the model through `--solver` with `.toolchain` first on PATH.
- * 2. Sandboxed native execution (`--sandbox` with optional `--deny <paths>`, used by JobBench
- *    `score.ts`): enforces OS Seatbelt/Bubblewrap confinement (`sandboxCommand`), wraps coding tools
- *    in the sandbox, and fails closed if sandboxing is unavailable.
- * Both modes register the same native harness tools and share
- * `broken-harness` detection, the study's system prompt with the guide as project context, the solve
- * wall, turn cap, nudge, compaction, retries, `solve.*` traces (`src/kernel/trace.ts`), Harbor ATIF
- * trajectories (`trajectoryOf`), and `--dry-run` free preflight checks.
- */
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -28,7 +15,13 @@ import { join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { codingTools, directCodingTools, installToolCli, selectedCodingTools } from "#src/tools/coding.ts";
+import {
+  codingTools,
+  directCodingTools,
+  installToolCli,
+  selectedCodingTools,
+  submitHookCommand,
+} from "#src/tools/coding.ts";
 import { tavilySearchTools } from "#src/tools/web-search.ts";
 import { BEFORE_SUBMIT, ending, text, tool } from "#src/tools/answer.ts";
 import {
@@ -46,7 +39,7 @@ import { materializeToolchain } from "#src/harness/setup.ts";
 import { beforeSubmitHook, harnessCapabilities } from "#src/harness/programs.ts";
 import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
 import { removeWhole } from "#src/sandbox/sandbox-root.ts";
-import { beforeSubmitRunner, type Deadline, startDeadline, timed } from "#src/solver/run.ts";
+import { beforeSubmitRunner, initialFiles, startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { assertDisjointFromDenyRoots, assertExactHarnessEntries } from "./bundle.ts";
@@ -81,35 +74,15 @@ const OPTIONS = {
 } as const;
 
 type Ending = "submitted" | "crash" | "budget" | ReturnType<typeof unanswered>["kind"];
-
 type Route = Readonly<{ model: string; baseUrl: string; key: string }> | Readonly<{ solver: string }>;
-
 type Served = Pick<AgentSpec, "model" | "models">;
-
-interface Asked {
-  readonly harness: string;
-  readonly instruction: string;
-  readonly route: Route;
-  readonly effort: ThinkingLevel;
-  readonly modelTurns: number | undefined;
-  readonly wallSeconds: number;
-  readonly budgetUsd: number | undefined;
-  readonly prompts: number;
-  readonly logs: string;
-  readonly sandbox: boolean;
-  readonly denyRoots: readonly string[];
-  readonly denyDomains: readonly string[];
-  readonly externalWebSearch: boolean;
-  readonly expectedBuildDigest: string | undefined;
-  readonly dryRun: boolean;
-}
-
+type Asked = ReturnType<typeof asked>;
 type StringOption = Exclude<
   keyof typeof OPTIONS,
   "dry-run" | "sandbox" | "deny" | "deny-domain" | "external-web-search"
 >;
 
-function asked(args: readonly string[]): Asked {
+function asked(args: readonly string[]) {
   const { values } = parseArgs({ args: [...args], options: OPTIONS });
   const need = (name: StringOption) => {
     const value = values[name];
@@ -125,13 +98,15 @@ function asked(args: readonly string[]): Asked {
   if (values["budget-usd"] !== undefined && (!Number.isFinite(budget) || !(budget > 0))) {
     throw new Error("--budget-usd is finite dollars above 0");
   }
+  const harness = need("harness");
+  const route: Route =
+    values.solver === undefined
+      ? { model: need("model"), baseUrl: need("base-url"), key: need("key") }
+      : { solver: values.solver };
   return {
-    harness: need("harness"),
+    harness,
     instruction: readFileSync(need("instruction"), "utf8"),
-    route:
-      values.solver === undefined
-        ? { model: need("model"), baseUrl: need("base-url"), key: need("key") }
-        : { solver: values.solver },
+    route,
     // SAFETY: pi refuses a level its catalogue entry does not map, on the first call.
     effort: need("effort") as ThinkingLevel,
     modelTurns: values["model-turns"] === undefined ? undefined : count("model-turns"),
@@ -140,8 +115,8 @@ function asked(args: readonly string[]): Asked {
     prompts: count("prompts"),
     logs: need("logs"),
     sandbox: values.sandbox === true,
-    denyRoots: (values.deny ?? []).filter((entry) => entry !== "").map((entry) => resolve(entry)),
-    denyDomains: (values["deny-domain"] ?? []).map((entry) => entry.trim()).filter((entry) => entry !== ""),
+    denyRoots: (values.deny ?? []).filter(Boolean).map((entry) => resolve(entry)),
+    denyDomains: (values["deny-domain"] ?? []).map((entry) => entry.trim()).filter(Boolean),
     externalWebSearch: values["external-web-search"] === true,
     expectedBuildDigest:
       values["expected-build-digest"] !== undefined && values["expected-build-digest"] !== ""
@@ -151,8 +126,6 @@ function asked(args: readonly string[]): Asked {
   };
 }
 
-/** The solver's duty, in the words a campaign's solver reads where they are the same (`duty`,
- *  `src/solver/prompt.ts`). */
 function duty(ask: Asked, guide: string | null): string {
   return [
     "Complete the task the first message gives with the available tools; the method is yours to choose.",
@@ -172,8 +145,10 @@ function duty(ask: Asked, guide: string | null): string {
 function submitTool(
   said: { submitted: boolean },
   beforeSubmit?: (context: Context) => Promise<string | null>,
+  remainingTurns?: () => number | undefined,
+  remainingWallSeconds?: () => number | undefined,
 ): AgentTool {
-  const pause = BEFORE_SUBMIT.gate(beforeSubmit);
+  const pause = BEFORE_SUBMIT.gate(beforeSubmit, remainingTurns, remainingWallSeconds);
   return tool({
     name: "submit",
     description: "End the task: the working directory and the files the task names are graded as they stand.",
@@ -198,7 +173,6 @@ function throughProxy(route: Extract<Route, { model: string }>): Served {
       fileExists: async () => false,
     },
   });
-  // The registry resolves the model by provider and id, compaction included, so keep the proxy URL there.
   models.setProvider({ ...provider, getModels: () => [model], getAllModels: () => [model] });
   return { model, models: () => models };
 }
@@ -254,7 +228,6 @@ async function rollout(ask: Asked, root: string) {
   const said = { submitted: false };
   const capabilities = harnessCapabilities(ask.harness, harness, toolBuild);
   const toolCli = capabilities.toolCli === true;
-  const hookPath = beforeSubmitHook(harness.toolTree);
   const selected = selectedCodingTools(harness.presets);
   const visiblePrograms = capabilities.programs;
   const prompt = promptEnvelope({
@@ -329,13 +302,22 @@ async function rollout(ask: Asked, root: string) {
       proxy,
     };
   }
+  const turns: AssistantMessage[] = [];
+  const remainingTurns = () => (ask.modelTurns === undefined ? undefined : ask.modelTurns - turns.length);
+  const remainingWallSeconds = () =>
+    clock.started === null ? undefined : clock.seconds - (performance.now() - clock.started) / 1000;
   let env: ExecutionEnv;
   let defined: AgentTool[];
   if (sandbox !== null) {
     env = sandboxedEnv(sandbox);
-    const runHook = beforeSubmitRunner(hookPath !== null, sandbox);
-    defined = [...codingTools(sandbox, selected, harness.tools), ...searchTools, submitTool(said, runHook)];
+    const runHook = beforeSubmitRunner(sandbox, env);
+    defined = [
+      ...codingTools(sandbox, selected, harness.tools),
+      ...searchTools,
+      submitTool(said, runHook, remainingTurns, remainingWallSeconds),
+    ];
   } else {
+    const directInputs = initialFiles(cwd);
     const directEnv = new NodeExecutionEnv({
       cwd,
       shellPath: "/bin/bash",
@@ -353,9 +335,11 @@ async function rollout(ask: Asked, root: string) {
     });
     env = directEnv;
     const runHook =
-      hookPath === null
+      harness.toolTree === null
         ? undefined
         : async (context: Context): Promise<string | null> => {
+            const liveHook = beforeSubmitHook(harness.toolTree);
+            if (liveHook === null) return null;
             const left =
               clock.started === null
                 ? BEFORE_SUBMIT.seconds
@@ -366,34 +350,21 @@ async function rollout(ask: Asked, root: string) {
                       Math.floor(clock.seconds - (performance.now() - clock.started) / 1000),
                     ),
                   );
-            const cmd = prefix === undefined ? shellQuote(hookPath) : `${prefix}\n${shellQuote(hookPath)}`;
-            let out = "";
-            let res: Awaited<ReturnType<typeof directEnv.exec>> | null = null;
+            let hookCmd: string;
             try {
-              res = await directEnv.exec(
-                cmd,
-                {
-                  cwd,
-                  timeout: left,
-                  onOutput: (chunk) => {
-                    if (out.length < BEFORE_SUBMIT.bytes * 2) out += chunk;
-                  },
-                },
-                context,
-              );
-            } catch (error) {
-              if (context.abortSignal?.aborted === true) throw error;
+              hookCmd = submitHookCommand(dirs.staged, liveHook, directInputs);
+            } catch {
+              return null;
             }
-            if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
-            return res === null || !res.ok ? null : BEFORE_SUBMIT.format(res.value.exitCode, out);
+            const cmd = prefix === undefined ? hookCmd : `${prefix}\n${hookCmd}`;
+            return await BEFORE_SUBMIT.run(directEnv, cmd, context, left);
           };
     defined = [
       ...directCodingTools(selected, prefix, harness.tools),
       ...searchTools,
-      submitTool(said, runHook),
+      submitTool(said, runHook, remainingTurns, remainingWallSeconds),
     ];
   }
-  const turns: AssistantMessage[] = [];
   const started = performance.now();
   clock.started = started;
   const deadline = startDeadline(ask.wallSeconds);
@@ -402,7 +373,6 @@ async function rollout(ask: Asked, root: string) {
   );
   const log = join(ask.logs, TRACE_FILE);
   let prompts = 1;
-  // Pre-dispatch and inter-turn dollar ceiling including compaction spend, stopping before work past bound.
   const budget = new AbortController();
   const bound = ask.budgetUsd ?? Infinity;
   if (bound <= 0) budget.abort();
@@ -410,21 +380,14 @@ async function rollout(ask: Asked, root: string) {
   const checkBudget = async (): Promise<void> => {
     if (budget.signal.aborted || !Number.isFinite(bound)) return;
     const turnUsd = turns.reduce((sum, turn) => sum + turn.usage.cost.total, 0);
-    if (turnUsd >= bound) {
+    if (turnUsd >= bound) return budget.abort();
+    if (readSpend === undefined) return;
+    try {
+      const live = await readSpend();
+      if (Math.max(turnUsd, live.billed, live.reportedCost ?? 0) >= bound) budget.abort();
+    } catch {
       budget.abort();
-      return;
     }
-    let live: Awaited<ReturnType<typeof runAgent>>["spent"] | null = null;
-    if (readSpend !== undefined) {
-      try {
-        live = await readSpend();
-      } catch {
-        budget.abort();
-        return;
-      }
-    }
-    const total = Math.max(turnUsd, live?.billed ?? 0, live?.reportedCost ?? 0);
-    if (total >= bound) budget.abort();
   };
   let crash: string | null = null;
   let spent: Awaited<ReturnType<typeof runAgent>>["spent"];
@@ -476,15 +439,21 @@ async function rollout(ask: Asked, root: string) {
     model: named,
   });
   writeFileSync(join(ask.logs, "trajectory.json"), `${capturedJsonStringify(trajectory, null, 2)}\n`);
+  const endingKind: Ending =
+    crash !== null
+      ? "crash"
+      : said.submitted
+        ? "submitted"
+        : budget.signal.aborted
+          ? "budget"
+          : unanswered({
+              wallEnded: deadline.signal.aborted,
+              silentSeconds: deadline.silentSeconds,
+              turnsEnded: turns.length >= (ask.modelTurns ?? Infinity),
+              last: turns.at(-1),
+            }).kind;
   return {
-    ending: endingOf({
-      crash,
-      submitted: said.submitted,
-      budget: budget.signal.aborted,
-      deadline,
-      turns,
-      ask,
-    }),
+    ending: endingKind,
     crash,
     harness: harness.digest,
     ...keyIfDefined("buildDigest", built.outputDigest ?? undefined),
@@ -497,8 +466,9 @@ async function rollout(ask: Asked, root: string) {
   };
 }
 
-const probePrograms = (programs: readonly string[]): string[] =>
-  programs.map((name) => `command -v ${shellQuote(name)} || echo ${shellQuote(`missing: ${name}`)}`);
+function probePrograms(programs: readonly string[]): string[] {
+  return programs.map((name) => `command -v ${shellQuote(name)} || echo ${shellQuote(`missing: ${name}`)}`);
+}
 
 function resolved(prefix: string | undefined, programs: readonly string[]): string {
   return decodeOutput(
@@ -525,33 +495,12 @@ async function resolvedSandboxed(
   });
   if (exitCode !== 0) throw new Error(`pi-solve --sandbox dry-run probe exited ${String(exitCode)}`);
   const tree = sandbox.toolTree;
-  if (source === null || tree === null) return out;
-  return out
-    .split("\n")
-    .map((line) => (line.startsWith(`${tree}/`) ? source + line.slice(tree.length) : line))
-    .join("\n");
-}
-
-function endingOf(run: {
-  crash: string | null;
-  submitted: boolean;
-  budget: boolean;
-  deadline: Deadline;
-  turns: readonly AssistantMessage[];
-  ask: Asked;
-}): Ending {
-  if (run.crash !== null) return "crash";
-  if (run.submitted) return "submitted";
-  if (run.budget) return "budget";
-  const turnsEnded = run.turns.length >= (run.ask.modelTurns ?? Infinity);
-  const { deadline } = run;
-  const last = run.turns.at(-1);
-  return unanswered({
-    wallEnded: deadline.signal.aborted,
-    silentSeconds: deadline.silentSeconds,
-    turnsEnded,
-    last,
-  }).kind;
+  return source === null || tree === null
+    ? out
+    : out
+        .split("\n")
+        .map((line) => (line.startsWith(`${tree}/`) ? source + line.slice(tree.length) : line))
+        .join("\n");
 }
 
 if (import.meta.main) {

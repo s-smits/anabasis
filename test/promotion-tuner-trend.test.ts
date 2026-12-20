@@ -1,6 +1,7 @@
 import { afterAll, expect, it } from "bun:test";
 import { loadRuns, type Promotion, type Run } from "#skills/main/runs.ts";
 import { outsideLines, type Score, scoresOf } from "#skills/promotion-tuner/scripts/outside.ts";
+import { releaseRows } from "#skills/promotion-tuner/scripts/table.ts";
 import { changeOf, comparable, MEASURES, windowsOf } from "#skills/promotion-tuner/scripts/trend.ts";
 import type { Measure } from "#skills/promotion-tuner/scripts/trend.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
@@ -391,7 +392,7 @@ it("matches reverted epochs accurately and separates judged runs in setting comp
   ).toBe(1);
 });
 
-it("tabulates kept harness inventories and log-only check_harness fallbacks via table.ts --rows harnesses", () => {
+it("tabulates kept harness inventories and marks runs without states/ missing via table.ts --rows harnesses", () => {
   const runsDir = join(home, "harness-table");
   const digest = "a".repeat(64);
   const keptDir = join(runsDir, "kept-run", "states", digest);
@@ -426,16 +427,6 @@ it("tabulates kept harness inventories and log-only check_harness fallbacks via 
   ]);
   writeLog(runsDir, "remote-log-only", [
     { at: "2026-11-26T00:00:00.000Z", kind: "campaign.opened", data: { mode: "fresh" } },
-    {
-      at: "2026-11-26T00:06:00.000Z",
-      kind: "build.call",
-      data: {
-        session: "b-1",
-        turn: 5,
-        tool: "check_harness",
-        text: "The harness opens.\nPrograms: aq-check, aq-solve.\nDocs: notes.md.\nGuide: 4 lines.",
-      },
-    },
   ]);
   const script = join(REPO, ".claude/skills/promotion-tuner/scripts/table.ts");
   const out = runSync([
@@ -455,5 +446,30 @@ it("tabulates kept harness inventories and log-only check_harness fallbacks via 
   expect(text).toContain("kept-run\t");
   expect(text).toContain("1 (2L)\t1f / 2L\t1 (10 B)\t2L (23 B)\tstat-scan");
   expect(text).toContain("remote-log-only\t");
-  expect(text).toContain("2 (log)\tlog-only\t1 (log)\t4L\taq-check, aq-solve");
+  expect(text).toContain("-\t-\t-\t-\t-");
+});
+
+it("stratifies M2 releaseRows A/A bars by nominal level (0.02 vs 0.025 vs 0.05) without pooling heterogeneous levels or dropping runs", () => {
+  const mixedRuns = [
+    run({ release: "after v0.16.0", controls: 100, aaSteps: 1, aaLevels: [0.02] }),
+    run({ release: "after v0.16.1", controls: 100, aaSteps: 1, aaLevels: [0.025] }),
+    run({ release: "after v0.16.1", controls: 50, aaSteps: 2, aaLevels: [0.05] }),
+    run({ release: "after v0.16.1", controls: 0, aaSteps: 0, aaLevels: [] }),
+  ];
+  const rows = releaseRows(mixedRuns);
+  expect(rows.map(([label, count]) => [label, count])).toEqual([
+    ["after v0.16.0", "1"],
+    ["after v0.16.1 (level 0.025)", "1"],
+    ["after v0.16.1 (level 0.05)", "1"],
+    ["after v0.16.1 (no powered A/A)", "1"],
+    ["every release (level 0.02)", "1"],
+    ["every release (level 0.025)", "1"],
+    ["every release (level 0.05)", "1"],
+    ["every release (no powered A/A)", "1"],
+  ]);
+  expect(rows[1]?.[2]).toContain("bar 5.0% at level 0.025");
+  expect(rows[2]?.[2]).toContain("bar 10.0% at level 0.05");
+  expect(rows[4]?.[2]).toContain("bar 4.0% at level 0.02: open");
+  expect(rows[5]?.[2]).toContain("bar 5.0% at level 0.025: met");
+  expect(rows[6]?.[2]).toContain("bar 10.0% at level 0.05: open");
 });

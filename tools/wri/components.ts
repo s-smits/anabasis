@@ -18,18 +18,6 @@ import { hasWholeToken, plural } from "#src/meta/text.ts";
 import { emit, EXAM_END, FILE_WRITERS, items, percent, share, strings, tally, text } from "./folds.ts";
 import type { Index, Trigger } from "./folds.ts";
 
-interface DraftAuditPass {
-  readonly index: number;
-  readonly session: string;
-  readonly pass: number;
-  readonly verdict: string;
-  readonly findings: readonly string[];
-  readonly allFindingsProbed: boolean;
-  readonly probes: number;
-  readonly turns: number;
-  readonly billed: number;
-}
-
 const EXAM_HASH_PREFIX = 16;
 const CHECK_ID_RE = /^check-[a-z0-9-]+$/u;
 const INTERNAL_KIND_RE = /\b(?:referee\.finding|referee\.draft(?:\.refused)?|campaign\.word)\b/u;
@@ -76,15 +64,10 @@ const tallyStrings = (values: readonly string[]) => tally(countBy(values, (v) =>
 
 const sessionOf = (data: LogEvent["data"]) => text(data.session) || "d-?";
 
-export function draftAuditPasses(events: readonly LogEvent[]): DraftAuditPass[] {
+export function draftAuditPasses(events: readonly LogEvent[]) {
   return eventsOf(events, REFEREE_DRAFT).map(({ index, event: { data } }) => {
     const probeRows = items(data.probeRows);
-    const probeIds = new Set(
-      probeRows.flatMap((e) => {
-        const id = asRecord(e)?.id;
-        return isNumber(id) ? [id] : [];
-      }),
-    );
+    const probeIds = new Set(probeRows.map((e) => asRecord(e)?.id).filter(isNumber));
     const rawFindings = items(data.findings).flatMap((e) => {
       const r = asRecord(e);
       const kind = text(r?.kind);
@@ -104,6 +87,8 @@ export function draftAuditPasses(events: readonly LogEvent[]): DraftAuditPass[] 
     };
   });
 }
+
+type DraftAuditPass = ReturnType<typeof draftAuditPasses>[number];
 
 function finalDefectPasses(events: readonly LogEvent[], passes: readonly DraftAuditPass[]) {
   const byIndex = new Map(passes.map((pass) => [pass.index, pass]));
@@ -149,9 +134,7 @@ function draftAuditSummary(events: readonly LogEvent[]) {
 export function draftAuditRows(events: readonly LogEvent[]): string[] {
   const { passes, refused, billed, turns, probes, verdicts, findings, refusedRulings, unverified, replayed } =
     draftAuditSummary(events);
-  if (passes.length === 0 && refused.length === 0) {
-    return ["draft-audit: none recorded"];
-  }
+  if (passes.length === 0 && refused.length === 0) return ["draft-audit: none recorded"];
   const finalParts = [
     ...(unverified.length > 0 ? [`unverified (${String(unverified.length)})`] : []),
     ...(replayed.length > 0 ? [`frozen-after-defects (${String(replayed.length)})`] : []),
@@ -167,31 +150,30 @@ export function draftAuditRows(events: readonly LogEvent[]): string[] {
 }
 
 function groundingStats(events: readonly LogEvent[]) {
-  const draft = draftOf(events);
+  const [draft, extensions] = [draftOf(events), eventsOf(events, "checker.admitted").length];
   const checks = draft?.checks ?? [];
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data;
   const frozen = eventsOf(events, "contract.frozen").at(-1)?.event.data;
   const rows = items(reading?.rows);
+  const inst = (row: unknown) => text(asRecord(row)?.instrument);
   const hostNames = [
     ...new Set(
-      rows.flatMap((row) =>
-        text(asRecord(row)?.instrument)
-          .split(",")
-          .map((part) => part.trim())
-          .filter((part) => part.startsWith(HOST_TOOL))
-          .map((part) => part.slice(HOST_TOOL.length))
-          .filter((name) => name !== ""),
-      ),
+      rows
+        .flatMap((row) => inst(row).split(","))
+        .map((p) => p.trim())
+        .filter((p) => p.startsWith(HOST_TOOL) && p.length > HOST_TOOL.length)
+        .map((p) => p.slice(HOST_TOOL.length)),
     ),
   ].toSorted();
   return {
     hasDraft: draft !== null,
     totalChecks: checks.length,
+    extendedCheckers: extensions,
     checksWithTools: checks.filter(({ tools }) => (tools?.length ?? 0) > 0).length,
     objectiveTools: draft?.objectiveTools?.length ?? 0,
     readRows: rows.length,
-    draftStaged: rows.filter((row) => text(asRecord(row)?.instrument).startsWith(DRAFT_TOOL)).length,
-    hostTools: rows.filter((row) => text(asRecord(row)?.instrument).startsWith(HOST_TOOL)).length,
+    draftStaged: rows.filter((row) => inst(row).startsWith(DRAFT_TOOL)).length,
+    hostTools: rows.filter((row) => inst(row).startsWith(HOST_TOOL)).length,
     hostNames,
     authored: unadmitted(events, []).length,
     admitted: strings(frozen?.admitted).length,
@@ -204,37 +186,36 @@ function groundingStats(events: readonly LogEvent[]) {
   };
 }
 
-export function groundingRows(events: readonly LogEvent[], examsDir?: string): string[] {
-  const s = groundingStats(events);
-  let stagedText = "staged toolchain: none or unavailable";
-  if (examsDir !== undefined) {
-    const draft = draftOf(events);
-    const toolchain =
-      draft === null
-        ? null
-        : join(examsDir, hashJsonValue(draft).slice(0, EXAM_HASH_PREFIX), "bundle", TOOL_TREE_DIR);
-    if (toolchain !== null && existsSync(toolchain)) {
-      const binDir = join(toolchain, "bin");
-      const stagedNames = existsSync(binDir) ? readdirSync(binDir).toSorted() : [];
-      const hostPath = join(toolchain, HOST_TOOLS_FILE);
-      let [origin, hostTools] = ["absent", 0];
-      if (existsSync(hostPath)) {
-        try {
-          const parsed = asRecord(capturedJsonParse(readFileSync(hostPath, "utf8")));
-          origin = text(parsed?.origin) || "unknown";
-          hostTools = strings(parsed?.tools).length;
-        } catch {
-          origin = "unreadable";
-        }
-      }
-      const suffix = stagedNames.length === 0 ? "" : ` (${stagedNames.join(", ")})`;
-      stagedText = `staged toolchain: host-tools origin=${origin}, host-tools=${String(hostTools)}, staged-bins=${String(stagedNames.length)}${suffix}`;
+function stagedToolchainText(events: readonly LogEvent[], examsDir: string | undefined): string {
+  const draft = examsDir === undefined ? null : draftOf(events);
+  const toolchain =
+    draft === null || examsDir === undefined
+      ? null
+      : join(examsDir, hashJsonValue(draft).slice(0, EXAM_HASH_PREFIX), "bundle", TOOL_TREE_DIR);
+  if (toolchain === null || !existsSync(toolchain)) return "staged toolchain: none or unavailable";
+  const binDir = join(toolchain, "bin");
+  const stagedNames = existsSync(binDir) ? readdirSync(binDir).toSorted() : [];
+  const hostPath = join(toolchain, HOST_TOOLS_FILE);
+  let [origin, hostTools] = ["absent", 0];
+  if (existsSync(hostPath)) {
+    try {
+      const parsed = asRecord(capturedJsonParse(readFileSync(hostPath, "utf8")));
+      [origin, hostTools] = [text(parsed?.origin) || "unknown", strings(parsed?.tools).length];
+    } catch {
+      origin = "unreadable";
     }
   }
+  const suffix = stagedNames.length === 0 ? "" : ` (${stagedNames.join(", ")})`;
+  return `staged toolchain: host-tools origin=${origin}, host-tools=${String(hostTools)}, staged-bins=${String(stagedNames.length)}${suffix}`;
+}
+
+export function groundingRows(events: readonly LogEvent[], examsDir?: string): string[] {
+  const s = groundingStats(events);
   const hostLabel = s.hostNames.length === 0 ? "" : ` (${s.hostNames.join(", ")})`;
+  const extLabel = s.extendedCheckers === 0 ? "" : `; ${plural(s.extendedCheckers, "extended checker")}`;
   return [
-    `grounding: ${plural(s.totalChecks, "drafted check")} (${String(s.checksWithTools)} with tools), ${plural(s.objectiveTools, "objective tool")}; checker.read ${String(s.readRows)} rows, ${String(s.draftStaged)} draft-staged, ${String(s.hostTools)} host-tool${hostLabel}, ${String(s.authored)} author-decided, ${String(s.admitted)} admitted`,
-    `  ${stagedText}`,
+    `grounding: ${plural(s.totalChecks, "drafted check")} (${String(s.checksWithTools)} with tools), ${plural(s.objectiveTools, "objective tool")}; checker.read ${String(s.readRows)} rows, ${String(s.draftStaged)} draft-staged, ${String(s.hostTools)} host-tool${hostLabel}, ${String(s.authored)} author-decided, ${String(s.admitted)} admitted${extLabel}`,
+    `  ${stagedToolchainText(events, examsDir)}`,
     `  verifier faults: ${plural(s.faultyVerdicts, "faulty verdict")}, ${plural(s.nonResults.length, "verifier non-result")} (${tallyStrings(s.nonResults)})`,
   ];
 }
@@ -246,21 +227,11 @@ function isOwnProgramMention(
   body: string,
   id: string,
 ): boolean {
-  if (!created.has(id)) {
-    return false;
-  }
-  if (FILE_WRITERS.has(toolName) || toolName === "read") {
-    return HARNESS_PATH_RE.test(text(args?.path));
-  }
-  if (toolName === "check_harness") {
-    return true;
-  }
-  if (toolName === "bash") {
-    return BASH_HARNESS_TARGET_RE.test(text(args?.command));
-  }
-  if (toolName === "practice") {
-    return !hasWholeToken(body.replace(PRACTICE_PROGRAMS_RUN_RE, ""), id);
-  }
+  if (!created.has(id)) return false;
+  if (FILE_WRITERS.has(toolName) || toolName === "read") return HARNESS_PATH_RE.test(text(args?.path));
+  if (toolName === "check_harness") return true;
+  if (toolName === "bash") return BASH_HARNESS_TARGET_RE.test(text(args?.command));
+  if (toolName === "practice") return !hasWholeToken(body.replace(PRACTICE_PROGRAMS_RUN_RE, ""), id);
   if (toolName === "read_trace") {
     const rest = body
       .split("\n")
@@ -293,14 +264,10 @@ function wallScanOf(events: readonly LogEvent[]) {
       for (const task of releasedVersions(data)) if (!releasedAt.has(task)) releasedAt.set(task, index);
     } else if (kind === "task.proposed") {
       const taskId = text(data.taskId) || text(asRecord(data.task)?.taskId);
-      if (version !== "" && taskId.length >= MIN_TASK_ID_LEN) {
-        proposed.push({ version, taskId });
-      }
+      if (version !== "" && taskId.length >= MIN_TASK_ID_LEN) proposed.push({ version, taskId });
     } else {
       const d = text(data.harness);
-      if (d.length === FULL_DIGEST_LEN && d !== starter) {
-        digests.add(d);
-      }
+      if (d.length === FULL_DIGEST_LEN && d !== starter) digests.add(d);
     }
   }
   const heldTasks = proposed.map(({ version, taskId }) => ({
@@ -317,32 +284,22 @@ function wallScanOf(events: readonly LogEvent[]) {
     const body = text(event.data.text);
     if (event.kind === "build.call") {
       const [toolName, args] = [text(event.data.tool), asRecord(event.data.args)];
-      if (FILE_WRITERS.has(toolName)) {
-        created.add(BUILDER_PROGRAM_FILE_RE.exec(text(args?.path))?.[1]);
-      } else {
-        for (const m of text(args?.command).matchAll(BASH_WRITE_PROGRAM_RE)) created.add(m[1]);
-      }
+      if (FILE_WRITERS.has(toolName)) created.add(BUILDER_PROGRAM_FILE_RE.exec(text(args?.path))?.[1]);
+      else for (const m of text(args?.command).matchAll(BASH_WRITE_PROGRAM_RE)) created.add(m[1]);
       if (
         body.includes("check-") &&
         checkList.some(
           (id) => hasWholeToken(body, id) && !isOwnProgramMention(created, toolName, args, body, id),
         )
-      ) {
+      )
         buildCheckIds += 1;
-      }
-      if (heldTasks.some(({ taskId, releasedAt: at }) => index < at && hasWholeToken(body, taskId))) {
+      if (heldTasks.some(({ taskId, releasedAt: at }) => index < at && hasWholeToken(body, taskId)))
         buildHeldTasks += 1;
-      }
-      if (INTERNAL_KIND_RE.test(body)) {
-        buildInternalKinds += 1;
-      }
+      if (INTERNAL_KIND_RE.test(body)) buildInternalKinds += 1;
     } else {
-      if (digestList.some((d) => body.includes(d)) || shortDigests.some((s) => hasWholeToken(body, s))) {
+      if (digestList.some((d) => body.includes(d)) || shortDigests.some((s) => hasWholeToken(body, s)))
         examHarnessDigests += 1;
-      }
-      if (body.includes("campaign.word")) {
-        examInternalKinds += 1;
-      }
+      if (body.includes("campaign.word")) examInternalKinds += 1;
     }
   }
   const compBySolve = new Map<string, string>();
@@ -353,16 +310,12 @@ function wallScanOf(events: readonly LogEvent[]) {
   } of eventsOf(events, ["solve.started", SOLVE_FINISHED])) {
     if (kind === "solve.started") {
       const c = text(data.comparison);
-      if (c !== "") {
-        compBySolve.set(text(data.solve), c);
-      }
+      if (c !== "") compBySolve.set(text(data.solve), c);
     } else {
       const net = isString(data.network) ? data.network : "absent";
       networks.push(net);
       const c = compBySolve.get(text(data.solve));
-      if (c !== undefined) {
-        byComp.set(c, (byComp.get(c) ?? new Set()).add(net));
-      }
+      if (c !== undefined) byComp.set(c, (byComp.get(c) ?? new Set()).add(net));
     }
   }
   const networkCounts = countBy(networks, (v) => v);
@@ -416,9 +369,7 @@ function pauseOvershoots(events: readonly LogEvent[]): string[] {
   const out: string[] = [];
   for (const { index: wordIndex, event } of eventsOf(events, "campaign.word")) {
     const { word, after, base } = event.data;
-    if (word !== PAUSE || !isString(after) || after === "next" || !isNumber(base)) {
-      continue;
-    }
+    if (word !== PAUSE || !isString(after) || after === "next" || !isNumber(base)) continue;
     let kinds: readonly EventKind[];
     try {
       kinds = pauseKindsOf(after);
@@ -431,16 +382,10 @@ function pauseOvershoots(events: readonly LogEvent[]): string[] {
       ...eventsOf(events, scan).flatMap(({ index }) => (index > wordIndex + 1 ? [index] : [])),
     ];
     const reachedAt = candidates.find((i) => pausePointReached(events.slice(0, i + 1), after, base));
-    if (reachedAt === undefined) {
-      continue;
-    }
+    if (reachedAt === undefined) continue;
     for (const { index, event: later } of eventsOf(events, ["campaign.opened", "comparison.started"])) {
-      if (index <= reachedAt) {
-        continue;
-      }
-      if (later.kind === "campaign.opened") {
-        break;
-      }
+      if (index <= reachedAt) continue;
+      if (later.kind === "campaign.opened") break;
       out.push(`${text(later.data.session) || "g-?"} after pause(${after})`);
     }
   }
@@ -459,23 +404,21 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   };
   for (const t of traces) {
     const entry = rowOf(t.seat === "referee" ? refereeRole(t.id) : SEAT_ROLES[t.seat]);
-    if (t.part === "turn") {
-      entry.turns += 1;
-    } else if (t.part === "call") {
+    if (t.part === "turn") entry.turns += 1;
+    else if (t.part === "call") {
       entry.calls += 1;
-      if (t.isError) {
-        entry.errors += 1;
-      }
+      if (t.isError) entry.errors += 1;
     }
   }
   const auditPasses = draftAuditPasses(events);
-  const auditBilled = auditPasses.reduce((s, r) => s + r.billed, 0);
+  const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
   const billedSum = (kind: EventKind) =>
-    eventsOf(events, kind).reduce(
-      (s, { event: { data } }) => s + (isNumber(data.billed) ? data.billed : 0),
-      0,
-    );
-  const [pairBilled, draftBilled] = [billedSum(REFEREE_PAIR), billedSum("draft.finished")];
+    sum(eventsOf(events, kind).map(({ event: { data } }) => (isNumber(data.billed) ? data.billed : 0)));
+  const [auditBilled, pairBilled, draftBilled] = [
+    sum(auditPasses.map((r) => r.billed)),
+    billedSum(REFEREE_PAIR),
+    billedSum("draft.finished"),
+  ];
   const campaignEnded = eventsOf(events, "campaign.ended").map(({ index }) => index);
   const pauseResets = events.flatMap((event, index) =>
     event.kind === "campaign.opened" ||
@@ -488,8 +431,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   const stoppedClean = (i: number, d: LogEvent["data"]) => {
     if (text(d.ended) !== "stopped") return false;
     const b = stopBounds.find((at) => at > i) ?? events.length;
-    const reset = pauseResets.findLast((at) => at < i);
-    const since = reset === undefined ? 0 : reset + 1;
+    const since = (pauseResets.findLast((at) => at < i) ?? -1) + 1;
     return (
       campaignEnded.some((at) => at > i && at < b) || pauseSince(events.slice(0, i), since) !== undefined
     );
@@ -530,7 +472,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   const auditRow = rowOf(REFEREE_DRAFT);
   auditRow.errors += eventsOf(events, "referee.draft.refused").length;
   auditRow.runs = auditPasses.length;
-  auditRow.turns = auditPasses.reduce((s, r) => s + r.turns, 0);
+  auditRow.turns = sum(auditPasses.map((r) => r.turns));
   auditRow.anomalies = auditPasses.filter(({ verdict }) => verdict === "skipped").length;
   const spend = new Map(spendOf(events));
   const effDraft =
@@ -548,7 +490,7 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
       : []),
   ];
   const rows = billedBy.map(([role, billed]) => ({ role, ...rowOf(role), billed }));
-  const totalBilled = rows.reduce((s, r) => s + r.billed, 0);
+  const totalBilled = sum(rows.map((r) => r.billed));
   return {
     rows,
     totalBilled,

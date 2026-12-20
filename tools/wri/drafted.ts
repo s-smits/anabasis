@@ -6,7 +6,7 @@ import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/ans
 import { answerFormatFault, objectiveLine } from "#src/kernel/contract.ts";
 import { writtenTasks } from "#src/kernel/history.ts";
 import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { practiceRan, verdictsOf } from "#src/kernel/solves.ts";
+import { practiceRan, ranUnder, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { spelled, type Task } from "#src/kernel/verify.ts";
@@ -14,7 +14,7 @@ import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { resolveJsonPath } from "#src/meta/json-evidence.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isNumber, isString, type JsonValue, typeName } from "#src/meta/json-shape.ts";
 import { join, sep } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { hashJsonValue } from "#src/meta/stable-json.ts";
@@ -69,9 +69,7 @@ export function draftRows(events: readonly LogEvent[]): string[] {
       ? `checks: checker reading ${NOT_RECORDED}`
       : `checks: ${String(Array.isArray(reading.data.rows) ? reading.data.rows.length : 0)} read, ${String(authored.length)} decided by their author; frozen with ${admitted === null ? `admissions ${NOT_RECORDED}` : `${String(admitted.length)} admitted (${admitted.join(", ") || "none"})`}${left.length === 0 ? "" : `; author-decided and not admitted: ${left.join(", ")}`}`;
   const sessions = eventsOf(events, "draft.finished").flatMap(({ event: { data } }) => {
-    if (!isString(data.session)) {
-      return [];
-    }
+    if (!isString(data.session)) return [];
     const cnt = (v: unknown, u: string) => (isNumber(v) ? plural(v, u) : `${u}s ${NOT_RECORDED}`);
     const spent = [
       cnt(data.tries, "draft"),
@@ -80,16 +78,11 @@ export function draftRows(events: readonly LogEvent[]): string[] {
       isNumber(data.billed) ? `$${data.billed.toFixed(2)}` : `bill ${NOT_RECORDED}`,
     ];
     const puts = draftCalls.flatMap((c) => {
-      if (c.id !== data.session || c.tool !== "draft_exam") {
-        return [];
-      }
+      if (c.id !== data.session || c.tool !== "draft_exam") return [];
       const at = `turn ${String(c.turn ?? "?")}`;
-      if (c.text.startsWith("The draft stands")) {
-        return [`  ${at}: stands`];
-      }
-      if (!c.text.startsWith("The draft does not stand.")) {
+      if (c.text.startsWith("The draft stands")) return [`  ${at}: stands`];
+      if (!c.text.startsWith("The draft does not stand."))
         return [`  ${at}: ${clip(c.text.split("\n")[0] ?? "")}`];
-      }
       const [faultSection = "", noteSection = ""] = c.text.split(`\n${DRAFT_NOTES_HEADING}\n`, 2);
       const faults = faultSection.split("\n").filter((l) => l.startsWith("- "));
       const notes = noteSection.split("\n").filter((l) => l.startsWith("- "));
@@ -104,6 +97,9 @@ export function draftRows(events: readonly LogEvent[]): string[] {
       ...puts,
     ];
   });
+  const extensions = eventsOf(events, "checker.admitted").flatMap(({ event: { data } }) =>
+    isString(data.digest) ? [data.digest] : [],
+  );
   const failed = draftCalls.filter(({ isError }) => isError);
   return [
     "draft: the exam's drafting as the log records it, each drafting session and each draft it put, then the standing draft's counts; ids, counts and the host's fault sentences only",
@@ -118,35 +114,31 @@ export function draftRows(events: readonly LogEvent[]): string[] {
           `shape faults in the standing draft (under current rules): ${draftFaults(draft).map(clip).join("; ") || "none"}`,
         ]),
     checkLine,
+    ...(extensions.length === 0
+      ? []
+      : [
+          `extended checkers: ${String(extensions.length)} admitted (${extensions.map((d) => d.slice(0, 8)).join(", ")})`,
+        ]),
     `drafting calls: ${String(draftCalls.length)}, ${String(failed.length)} failed`,
     ...failed.map(({ id, turn, tool }) => `  ${id} turn ${String(turn ?? "?")} ${tool}`),
   ];
 }
 
 export function siblingRows(prompt: string, archive: string, own: string): string[] {
-  if (!existsSync(archive)) {
-    return [`siblings: no archive at ${archive}`];
-  }
+  if (!existsSync(archive)) return [`siblings: no archive at ${archive}`];
   const digest = digestOf(prompt);
-  const logs = readdirSync(archive, { withFileTypes: true })
-    .filter((e) => e.isDirectory())
-    .flatMap(({ name: host }) =>
-      readdirSync(join(archive, host), { withFileTypes: true })
-        .filter((e) => e.isDirectory())
-        .map(({ name }) => join(archive, host, name, "log.jsonl")),
-    );
+  const dirs = (dir: string) => readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory());
+  const logs = dirs(archive).flatMap(({ name: host }) =>
+    dirs(join(archive, host)).map(({ name }) => join(archive, host, name, "log.jsonl")),
+  );
   const rows = logs.flatMap((log) => {
-    if (log === own || !existsSync(log)) {
-      return [];
-    }
+    if (log === own || !existsSync(log)) return [];
     const events = readFileSync(log, "utf8")
       .split("\n")
       .filter((l) => l.includes('"kind":"campaign.opened"') || l.includes('"kind":"exam.drafted"'))
       .map((l) => parseJsonAs<LogEvent>(l));
     const theirs = promptOf(events);
-    if (theirs === null || digestOf(theirs) !== digest) {
-      return [];
-    }
+    if (theirs === null || digestOf(theirs) !== digest) return [];
     const draft = draftOf(events);
     return [
       `  ${log.slice(archive.length + 1, -"/log.jsonl".length)}: ${draft === null ? "no standing draft" : standingRow(draft, "last")}`,
@@ -157,9 +149,10 @@ export function siblingRows(prompt: string, archive: string, own: string): strin
 
 function publicExam(events: readonly LogEvent[], bundle: string): string[] {
   const format = draftOf(events)?.answerFormat;
-  const contract = contractOf(readPack(bundle).brief, format);
+  const pack = readPack(bundle);
+  const contract = contractOf(pack.brief, format);
   const { held, released } = taskSets(events);
-  const packed = new Map(readPack(bundle).tasks.map((t) => [t.taskId, t.publicInput] as const));
+  const packed = new Map(pack.tasks.map((t) => [t.taskId, t.publicInput] as const));
   const proposals = new Map(proposedTasks(events).map((p) => [p.version, p] as const));
   const verdicts = verdictsOf(events);
   const passes = Map.groupBy(
@@ -172,9 +165,7 @@ function publicExam(events: readonly LogEvent[], bundle: string): string[] {
     const answers = new Map<string, { answer: string; solves: number }>();
     for (const { id } of passes.get(version) ?? []) {
       const a = verdicts.get(id)?.answer;
-      if (a === undefined) {
-        continue;
-      }
+      if (a === undefined) continue;
       const d = hashJsonValue(a).slice(0, 8);
       answers.set(d, { answer: capturedJsonStringify(a), solves: (answers.get(d)?.solves ?? 0) + 1 });
     }
@@ -212,18 +203,6 @@ interface GradeOptions {
   readonly emit?: (line: string) => void;
 }
 
-const jsonTypeOf = (v: JsonValue | undefined) =>
-  v === null || v === undefined
-    ? String(v)
-    : Array.isArray(v)
-      ? "array"
-      : isRecord(v)
-        ? "object"
-        : isString(v)
-          ? "string"
-          : isNumber(v)
-            ? "number"
-            : "boolean";
 const clipped = (v: JsonValue | undefined) => {
   const s = String(capturedJsonStringify(v));
   return s.length > 80 ? `${s.slice(0, 80)}... (${String(s.length)} characters)` : s;
@@ -236,11 +215,10 @@ function withSet(answer: JsonValue, sets: readonly string[]) {
     const given = at === -1 ? each : each.slice(0, at);
     const path = given.startsWith("$") ? given : `$.${given}`;
     const held = resolveJsonPath(changed, path);
-    if (at === -1 || !held.found) {
+    if (at === -1 || !held.found)
       throw new Error(
         `--set ${each}: ${path} is no field of the answer (an index goes in brackets: items[2].limit)`,
       );
-    }
     let value: JsonValue;
     try {
       value = capturedJsonParse(each.slice(at + 1));
@@ -249,25 +227,25 @@ function withSet(answer: JsonValue, sets: readonly string[]) {
         cause: error,
       });
     }
-    if (jsonTypeOf(value) !== jsonTypeOf(held.value)) {
+    if (typeName(value) !== typeName(held.value))
       throw new Error(
-        `--set ${each}: ${path} holds a ${jsonTypeOf(held.value)} and the value is a ${jsonTypeOf(value)}`,
+        `--set ${each}: ${path} holds a ${typeName(held.value)} and the value is a ${typeName(value)}`,
       );
-    }
     changed = withReplacedField(changed, path, value);
     return `set ${path}: ${clipped(held.value)} -> ${clipped(value)}`;
   });
   return { answer: changed, said };
 }
 
-interface Graded {
+type Graded = {
   readonly task: string;
+  readonly version?: string | null;
   readonly answer: JsonValue;
   readonly files?: readonly AnswerFile[];
   readonly label: string | null;
   readonly recorded: string | null;
   readonly repeat: readonly string[];
-}
+};
 
 function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Graded[] {
   const base = ["bun", WRI, "grade", "--log", quoted(options.log)];
@@ -279,7 +257,7 @@ function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Grad
       .map((file) => {
         const [bytes, stem] = [readFileSync(join(dir, file), "utf8"), file.slice(0, -".json".length)];
         const folder = join(dir, stem);
-        const paths =
+        const files =
           existsSync(folder) && statSync(folder).isDirectory()
             ? readdirSync(folder, { recursive: true, encoding: "utf8" })
                 .filter(
@@ -287,16 +265,13 @@ function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Grad
                     !p.split(sep).some((part) => part.startsWith(".")) && lstatSync(join(folder, p)).isFile(),
                 )
                 .toSorted()
+                .map((path) => ({ path, base64: readFileSync(join(folder, path)).toString("base64") }))
             : [];
-        const files = paths.map((p) => ({
-          path: p,
-          base64: readFileSync(join(folder, p)).toString("base64"),
-        }));
         return {
           task: stem.split("--")[0] ?? "",
           answer: capturedJsonParse(bytes),
           files: capturedFiles(files),
-          label: `${file}  ${sha256(bytes + capturedJsonStringify(files)).slice(0, 8)}${paths.length > 0 ? ` + ${String(paths.length)} files` : ""}`,
+          label: `${file}  ${sha256(bytes + capturedJsonStringify(files)).slice(0, 8)}${files.length > 0 ? ` + ${String(files.length)} files` : ""}`,
           recorded: null,
           repeat: [...base, "--answers", quoted(dir)],
         };
@@ -307,17 +282,16 @@ function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Grad
     const v = [...verdictsOf(events).values()].find(
       ({ solve }) => solve === options.solve || solve.endsWith(`-${options.solve ?? ""}`),
     );
-    if (v === undefined) {
-      throw new Error(`the log holds no verdict of solve ${options.solve}`);
-    }
-    if (v.task === null || v.answer === undefined) {
+    if (v === undefined) throw new Error(`the log holds no verdict of solve ${options.solve}`);
+    if (v.task === null || v.answer === undefined)
       throw new Error(`solve ${v.solve}'s verdict names no task or holds no answer (${v.kind})`);
-    }
+    const version = ranUnder(events, solvesIn(events)).find(({ id }) => id === v.solve)?.under.task ?? null;
     const recorded =
       v.checker === null ? `${v.kind}${v.fault === null ? "" : ` format: ${v.fault}`}` : spelled(v.checker);
     return [
       {
         task: v.task,
+        version,
         answer: v.answer,
         files: readAnswerFiles(options.log, v.files ?? []),
         label: null,
@@ -326,9 +300,8 @@ function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Grad
       },
     ];
   }
-  if (options.task === undefined || options.answer === undefined) {
+  if (options.task === undefined || options.answer === undefined)
     throw new Error("name --task and --answer, or --solve, or --answers");
-  }
   return [
     {
       task: options.task,
@@ -343,12 +316,9 @@ function answersOf(options: GradeOptions, events: ReturnType<typeof read>): Grad
 export async function grade(options: GradeOptions): Promise<number> {
   const events = read(options.log);
   const staged = stagedExamOf(options.log, events);
-  if (staged === null) {
-    throw new Error("the campaign drafted no exam of its own");
-  }
-  if (options.answers !== undefined && options.set.length > 0) {
+  if (staged === null) throw new Error("the campaign drafted no exam of its own");
+  if (options.answers !== undefined && options.set.length > 0)
     throw new Error("--set changes one answer, not a folder");
-  }
   const { answerFormat } = staged.draft;
   const { verify, tasks: examples } = taskCheckers({
     ...staged,
@@ -356,7 +326,7 @@ export async function grade(options: GradeOptions): Promise<number> {
     events,
     packRoots: [staged.bundle],
   });
-  const tasks = new Map<string, Task>([...writtenTasks(events), ...examples].map((t) => [t.taskId, t]));
+  const byTaskId = new Map<string, Task>([...writtenTasks(events), ...examples].map((t) => [t.taskId, t]));
   const judged = async (task: Task, answer: JsonValue, files?: readonly AnswerFile[]) => {
     const fault = answerFormatFault(answerFormat, answer);
     return fault === null ? spelled(await verify(task, answer, undefined, files)) : `fail format: ${fault}`;
@@ -365,11 +335,9 @@ export async function grade(options: GradeOptions): Promise<number> {
   const graded = answersOf(options, events);
   const many = options.answers !== undefined;
   for (const { task: taskId, answer, files, label, recorded } of graded) {
-    const task = tasks.get(taskId);
+    const task = byTaskId.get(taskId);
     if (task === undefined) {
-      if (!many) {
-        throw new Error(`neither the log nor the pack holds task ${taskId}`);
-      }
+      if (!many) throw new Error(`neither the log nor the pack holds task ${taskId}`);
       emit(`${label ?? ""}  ${taskId}  no such task in the log or the pack`);
       continue;
     }
@@ -378,9 +346,7 @@ export async function grade(options: GradeOptions): Promise<number> {
       continue;
     }
     const { answer: changed, said } = withSet(answer, options.set);
-    for (const line of said) {
-      emit(line);
-    }
+    for (const line of said) emit(line);
     const now = await judged(task, answer, files);
     emit(
       [
@@ -397,15 +363,12 @@ export async function grade(options: GradeOptions): Promise<number> {
 if (import.meta.main) {
   const args = runtimeProcess.argv.slice(2);
   const log = args.find((a) => !a.startsWith("--"));
-  if (log === undefined) {
+  if (log === undefined)
     throw new Error("name a log: bun tools/wri/drafted.ts <log> [--siblings | --public]");
-  }
   if (args.includes("--public")) {
     const resolved = await logAcross(log, "record");
     const bundle = stagedExamOf(resolved)?.bundle;
-    if (bundle === undefined) {
-      throw new Error("the campaign drafted no exam of its own");
-    }
+    if (bundle === undefined) throw new Error("the campaign drafted no exam of its own");
     console.log(publicExam(read(resolved, TRACE_KINDS), bundle).join("\n"));
   } else {
     const events = read(log);

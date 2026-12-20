@@ -2,6 +2,7 @@ import {
   differenceOf,
   isSignificant,
   isSignificantTwoSided,
+  isStepResult,
   judgeIn,
   pointsOf,
   scoresIn,
@@ -151,7 +152,7 @@ export function starterAction(last: Epoch | undefined): "check" | "revert" | nul
 }
 
 export const needsStarterCheck = (events: readonly LogEvent[]) =>
-  starterAction(epochsOf(events).at(-1)) === "check";
+  !freshIncumbent(events) && starterAction(epochsOf(events).at(-1)) === "check";
 
 export function starterTarget(
   events: readonly LogEvent[],
@@ -224,8 +225,9 @@ function againstStarter(
   if (first === undefined) {
     return { starter_tally: null, starter_read: null, confirmed: false, starter: null };
   }
-  const method = tests.get(first.session) ?? "wilcoxon";
-  const ahead = scoresIn(first.data.scored).map((one) => -one);
+  const scoredRow = asRecord(first.data.scored);
+  const method: StepTest = stepTestIn(scoredRow ?? undefined, tests.get(first.session) ?? "wilcoxon");
+  const ahead = scoresIn(scoredRow).map((one) => -one);
   const { wins, losses, ties } = testOf(ahead, method);
   const tally = { wins, losses, ties };
   const level = levelOf(first);
@@ -245,15 +247,18 @@ function measureSliceOf(data: JsonObject, aaControl?: JsonObject): "validity" | 
     : "objective";
 }
 
-function controlOf(
-  index: number,
-  level: number,
-  scores: readonly number[],
-  slice: "validity" | "objective",
-  method: StepTest = "wilcoxon",
-) {
+function controlOf(input: {
+  readonly index: number;
+  readonly level: number;
+  readonly scores: readonly number[];
+  readonly slice: "validity" | "objective";
+  readonly method?: StepTest | undefined;
+  readonly vetoed?: boolean;
+}) {
+  const { index, level, scores, slice, method = "wilcoxon", vetoed = false } = input;
   const able = isSignificant(scores.map(Math.abs), level, method);
   const tied = scores.length > 0 && scores.every((one) => one === 0);
+  const rawStep = isSignificant(scores, level, method);
   return {
     index,
     level,
@@ -261,7 +266,9 @@ function controlOf(
     slice,
     able,
     tied,
-    step: isSignificant(scores, level, method),
+    rawStep,
+    vetoed,
+    step: isStepResult(scores, level, method, vetoed),
     either: isSignificantTwoSided(scores, level, method),
   };
 }
@@ -285,13 +292,13 @@ function starterSplits(
       const pairs = judged.has(report.session) ? [] : pairsReported(events, report, "fresh");
       const flips = pairs.some(({ old, fresh }) => new Set([...old, ...fresh]).size > 1);
       const slice = flips ? "validity" : "objective";
-      const control = controlOf(
-        report.index,
-        levelOf(report),
-        pairs.map(differenceOf),
+      const control = controlOf({
+        index: report.index,
+        level: levelOf(report),
+        scores: pairs.map(differenceOf),
         slice,
-        tests.get(report.session),
-      );
+        method: tests.get(report.session),
+      });
       return pairs.length === 0 ? [] : [[report.session, control] as const];
     }),
   );
@@ -306,13 +313,14 @@ function controlsIn(
   return reports.flatMap((each) => {
     const aaControl = asRecord(each.data.noise);
     if (!Array.isArray(aaControl?.differences) || aaControl.judging === "omitted") return [];
-    const own = controlOf(
-      each.index,
-      levelOf(each),
-      scoresIn(aaControl),
-      measureSliceOf(each.data, aaControl),
-      tests.get(each.session),
-    );
+    const own = controlOf({
+      index: each.index,
+      level: levelOf(each),
+      scores: scoresIn(aaControl),
+      slice: measureSliceOf(each.data, aaControl),
+      method: stepTestIn(aaControl, tests.get(each.session) ?? "wilcoxon"),
+      vetoed: aaControl.vetoed === true,
+    });
     const fallback = own.able ? undefined : splits.get(each.session);
     return [fallback?.able === true ? fallback : own];
   });

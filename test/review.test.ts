@@ -1352,7 +1352,35 @@ describe("adversarial draft audit", () => {
     );
     expect([unprobedRes.verdict, unprobedRes.findings.length]).toEqual(["defects", 1]);
     expect(crossSession.sent[0]).toContain("case/t-1/original-extracted/");
+    expect(crossSession.sent[0]).toContain("What in-scope task would force editing the checker");
+    expect(crossSession.sent[0]).toContain(
+      "Trace one consequential fact from source through the accepted work",
+    );
     expect(crossSession.sent[1]).toContain("hello");
+
+    const pngOnly = setup([
+      callTool("write", { path: "work/t-1/extra.txt", content: "note\n" }),
+      verifyTask("t-1"),
+      reviewCall({ verdict: "sound", findings: [], summary: "checked png-only workspace" }),
+    ]);
+    const png1x1 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const pngRes = await reviewDraft(
+      pngOnly.reader,
+      pngOnly.draftCase({
+        contract: wsContract,
+        controls: [
+          {
+            taskId: "t-1",
+            answer: { files: ["chart.png"] },
+            files: [{ path: "chart.png", base64: png1x1 }],
+            refusedBy: null,
+          },
+        ],
+      }),
+    );
+    expect(pngRes.verdict).toBe("sound");
+    expect(pngOnly.sent[0]).not.toContain("original-extracted/");
     expect(
       read(crossSession.log).some(
         ({ kind, data }) =>
@@ -1556,7 +1584,7 @@ describe("adversarial draft audit", () => {
     );
     expect(scalarPromptSeat.sent[0]).toContain("of the larger absolute measure (higher values are worse)");
     expect(scalarPromptSeat.sent[0]).toContain("This campaign has no Judge");
-    expect(scalarPromptSeat.sent[0]).toContain("Challenge any grading formula, even one in the brief");
+    expect(scalarPromptSeat.sent[0]).toContain("Challenge any grading formula, even in the brief");
 
     const mixedContract: Contract = {
       ...CONTRACT,

@@ -121,14 +121,14 @@ describe.concurrent("Claude transcript forks and saves", () => {
     writeFileSync(join(config, "projects", CLAUDE_PROJECT_DIR, `${sid}.jsonl`), transcript);
     writeFileSync(join(config, "projects", "escape.jsonl"), "secret\n");
     const out = join(root, "saved");
-    const cases: readonly [string, string, boolean][] = [
-      ["x-1", sid, true],
-      ["../bad", sid, false],
-      ["x-esc", "../escape", false],
-      ["x-none", "22222222-2222-3333-4444-555555555555", false],
+    const cases: readonly [string, string, boolean, string | null][] = [
+      ["x-1", sid, true, null],
+      ["../bad", sid, false, "unsafe transcript path"],
+      ["x-esc", "../escape", false, "unsafe transcript path"],
+      ["x-none", "22222222-2222-3333-4444-555555555555", false, "transcript file not created"],
     ];
-    for (const [seat, session, saved] of cases) {
-      saveTranscript(config, { dir: out, seat }, session, "a3-open", ["tu_orphan"]);
+    for (const [seat, session, saved, fault] of cases) {
+      expect(saveTranscript(config, { dir: out, seat }, session, "a3-open", ["tu_orphan"])).toBe(fault);
       expect(existsSync(join(out, `${seat}.jsonl`))).toBe(saved);
     }
     expect(readFileSync(join(out, "x-1.jsonl"), "utf8")).toBe(transcript);
@@ -159,7 +159,7 @@ describe.concurrent("Claude transcript forks and saves", () => {
           );
         const original = `${rows.join("\n")}\n`;
         writeFileSync(file, original);
-        expect(saveTranscript(dir, snapshot, sid, "mixed", ["host"])).toBe(true);
+        expect(saveTranscript(dir, snapshot, sid, "mixed", ["host"])).toBeNull();
         expect(() => stageResume(dir, snapshot, [])).toThrow("Missing results");
         const result = { type: "tool_result", tool_use_id: "host", content: "committed" };
         stageResume(dir, snapshot, [result]);
@@ -182,11 +182,76 @@ describe.concurrent("Claude transcript forks and saves", () => {
     writeFileSync(saved, "previous");
     writeFileSync(join(project, `${sid}.jsonl`), transcript);
     for (const ids of [["other"], ["tu_orphan", "other"]]) {
-      expect(saveTranscript(config, persist, sid, "a3-open", ids)).toBe(false);
+      expect(saveTranscript(config, persist, sid, "a3-open", ids)).toContain("open tools mismatch");
       expect(readFileSync(saved, "utf8")).toBe("previous");
     }
-    expect(saveTranscript(config, persist, sid, "a3-open", ["tu_orphan"])).toBe(true);
+    expect(saveTranscript(config, persist, sid, "missing-uuid", ["tu_orphan"])).toContain("not yet on disk");
+    expect(saveTranscript(config, persist, sid, "a2-text", ["tu_orphan"])).toContain(
+      "assistant uuid mismatch",
+    );
+    expect(saveTranscript(config, persist, sid, "a3-open", ["tu_orphan"])).toBeNull();
     expect(() => stageResume(config, persist, [{ tool_use_id: "other" }])).toThrow("disagree");
     expect(() => stageResume(config, persist, [])).toThrow("Missing results");
+  });
+
+  it("clears open tool calls when a user entry mixes tool_result blocks with steered text", () => {
+    const mixed = [
+      row("user", "u0"),
+      row("assistant", "a1", {
+        message: {
+          id: "msg_1",
+          model: "claude-opus-5-5",
+          content: [{ type: "tool_use", id: "tu_1", name: "mcp__custom-tools__bash", input: {} }],
+        },
+      }),
+      row("user", "u1-mixed", {
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "tu_1", content: "ok" },
+            { type: "text", text: "steered follow-up" },
+          ],
+        },
+      }),
+      row("assistant", "a2", {
+        message: {
+          id: "msg_2",
+          model: "claude-opus-5-5",
+          content: [
+            { type: "tool_use", id: "tu_2a", name: "mcp__custom-tools__read", input: {} },
+            { type: "tool_use", id: "tu_2b", name: "mcp__custom-tools__read", input: {} },
+          ],
+        },
+      }),
+      row("user", "u2-part", {
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "tu_2a", content: "first" },
+            { type: "text", text: "mid-tool steer" },
+          ],
+        },
+      }),
+      row("user", "u2-rest", {
+        message: { content: [{ type: "tool_result", tool_use_id: "tu_2b", content: "second" }] },
+      }),
+      done("a3", "msg_3"),
+    ].join("\n");
+    const parsed = transcriptTurns(`${mixed}\n`);
+    expect(parsed.turns.map((turn) => ({ turn: turn.turn, open: turn.open, endUuid: turn.endUuid }))).toEqual(
+      [
+        { turn: 1, open: [], endUuid: "u1-mixed" },
+        { turn: 2, open: [], endUuid: "u2-rest" },
+        { turn: 3, open: [], endUuid: "a3" },
+      ],
+    );
+    const dir = mkdtempSync(join(root, "mixed-fork-"));
+    writeFileSync(join(dir, "src.jsonl"), `${mixed}\n`);
+    expect(stageFork(join(dir, "config"), { transcript: join(dir, "src.jsonl"), atTurn: 1 })).toEqual({
+      resume: sid,
+      resumeSessionAt: "u1-mixed",
+    });
+    expect(stageFork(join(dir, "config2"), { transcript: join(dir, "src.jsonl"), atTurn: 2 })).toEqual({
+      resume: sid,
+      resumeSessionAt: "u2-rest",
+    });
   });
 });

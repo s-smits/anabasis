@@ -13,8 +13,9 @@ import { type Opening, openingOf } from "../../src/campaign/opening.ts";
 import { unaudited } from "../../src/campaign/scheduler.ts";
 import { checkerDigest, frozenChecker, unadmitted } from "../../src/kernel/acceptance.ts";
 import { eventsOf, LOG_FILE, type LogEvent, read } from "../../src/kernel/log.ts";
-import { lastReports } from "../../src/kernel/reports.ts";
+import { freshIncumbent, lastReports } from "../../src/kernel/reports.ts";
 import { effectiveRulings, ranUnder } from "../../src/kernel/solves.ts";
+import { modelService, sameServedModel } from "../../src/kernel/trace.ts";
 import { existsSync, realpathSync } from "../../src/meta/filesystem.ts";
 import { isBoolean, isString } from "../../src/meta/json-shape.ts";
 import { keysIf } from "../../src/meta/optional-key.ts";
@@ -22,6 +23,7 @@ import { basename, dirname, join } from "../../src/meta/path.ts";
 import { errorMessage } from "../../src/meta/runtime-values.ts";
 import { hashJsonValue } from "../../src/meta/stable-json.ts";
 import { plural } from "../../src/meta/text.ts";
+import { checkerExtensionFault } from "../campaign/exam.ts";
 import { parseReceiptTimestamp, receipts } from "../runs/receipt.ts";
 import { domainOf, SEED_FILE } from "../runs/registry.ts";
 import { short } from "./gate.ts";
@@ -37,41 +39,67 @@ const MEASURED_STARTS = [
 ] as const;
 const seatsOf = ({ seats, solver }: Opening) => [seats.builder, seats.examiner, seats.reviewer, solver];
 
-type ProofSummary = ReturnType<typeof summarizeProof>;
-
-function releaseBarOf(tag: string) {
-  const [, maj = "0", , pat = "0"] = /^v(\d+)\.(\d+)\.(\d+)$/u.exec(tag) ?? [];
-  return Number(maj) >= 1
-    ? { blocking: true, minConfirmed: 2 }
-    : { blocking: false, minConfirmed: Number(pat) === 0 ? 2 : 1 };
+function observedModelMismatch(events: readonly LogEvent[], solverModel: string): string | null {
+  const degraded = modelService(events).rows.find(({ served }) => served !== "<synthetic>");
+  if (degraded !== undefined)
+    return `observed responseModel ${degraded.served} differs from requested ${degraded.asked} on ${degraded.seat}.turn`;
+  const solveModel = new Map(ranUnder(events).map(({ id, under }) => [id, under.model] as const));
+  const errorModels = new Set(
+    eventsOf(events, "solve.turn").flatMap(({ event: { data } }) =>
+      data.stopReason === "error" && isString(data.solve) && isString(data.responseModel)
+        ? [`${data.solve}\u0000${data.responseModel}`]
+        : [],
+    ),
+  );
+  for (const { event } of eventsOf(events, "solve.finished")) {
+    const { solve, responseModels } = event.data;
+    if (!isString(solve) || !Array.isArray(responseModels)) continue;
+    const asked = solveModel.get(solve) ?? solverModel;
+    const wanted = asked.slice(asked.indexOf("/") + 1);
+    for (const m of responseModels) {
+      if (
+        isString(m) &&
+        m !== "" &&
+        m !== "<synthetic>" &&
+        !errorModels.has(`${solve}\u0000${m}`) &&
+        !sameServedModel(m, wanted)
+      )
+        return `observed responseModel ${m} differs from requested ${asked} on solve.finished`;
+    }
+  }
+  return null;
 }
 
-type ReleaseBar = ReturnType<typeof releaseBarOf>;
-
 function familyOf(events: readonly LogEvent[], opening: Opening) {
-  const fail = (reason: string) => ({ reason });
   const seats = seatsOf(opening).filter((seat) => seat !== null);
-  if (seats.length < 4) return fail("missing seat record(s) in campaign.opened");
+  if (seats.length < 4) return { reason: "missing seat record(s) in campaign.opened" };
   const opened = eventsOf(events, "campaign.opened").flatMap(({ index }) => {
     const one = openingOf(events.slice(0, index + 1));
     return one === null ? [] : [seatsOf(one)];
   });
-  const served = events.flatMap(({ data }) => (isString(data.model) ? [data.model] : []));
-  const ran = [...new Set([...opened.flat().flatMap((seat) => seat?.model ?? []), ...served])];
-  const providers = [...new Set(ran.map((model) => model.split("/")[0] ?? model))];
-  const [family = "?", ...others] = providers;
-  if (new Set(opened.map((one) => JSON.stringify(one[3]))).size > 1)
-    return fail("the solver changed between openings; a proof speaks for one solver");
-  if (others.length > 0)
-    return fail(`mixed model providers (${providers.join(", ")}); each proof runs one family`);
-  if (family === "faux") return fail("synthetic faux provider cannot verify a live run");
-  const efforts = seats.map((_, nth) => [...new Set(opened.flatMap((one) => one[nth]?.effort ?? []))]);
-  return { family, model: ran.join(", "), efforts: efforts.map((each) => each.join(" then ")).join("/") };
+  const ran = [
+    ...new Set([
+      ...opened.flat().flatMap((s) => s?.model ?? []),
+      ...events.flatMap(({ data }) => (isString(data.model) ? [data.model] : [])),
+    ]),
+  ];
+  const [family = "?", ...others] = [...new Set(ran.map((m) => m.split("/")[0] ?? m))];
+  const error =
+    new Set(opened.map((one) => JSON.stringify(one[3]))).size > 1
+      ? "the solver changed between openings; a proof speaks for one solver"
+      : others.length > 0
+        ? `mixed model providers (${[family, ...others].join(", ")}); each proof runs one family`
+        : family === "faux"
+          ? "synthetic faux provider cannot verify a live run"
+          : observedModelMismatch(events, opening.solver?.model ?? "");
+  if (error !== null) return { reason: error };
+  const efforts = seats.map((_, i) =>
+    [...new Set(opened.flatMap((one) => one[i]?.effort ?? []))].join(" then "),
+  );
+  return { family, model: ran.join(", "), efforts: efforts.join("/") };
 }
 
 function examFault(events: readonly LogEvent[]): string | null {
-  if (events.some((e) => e.kind === "checker.admitted"))
-    return "scripted checker extensions are outside release evidence";
   const checker = frozenChecker(events);
   if (checker === null) return "exam checker was never frozen";
   const at = events.findLastIndex(({ kind }) => kind === "contract.frozen");
@@ -83,7 +111,9 @@ function examFault(events: readonly LogEvent[]): string | null {
   if (unsound !== null) return unsound;
   const [before, kept] = [events.slice(0, at), Array.isArray(admitted) ? admitted : []];
   const bad = [...unadmitted(before, kept, "author"), ...unadmitted(before, kept, "judge")];
-  return bad.length > 0 ? `unadmitted instrument(s): ${bad.join(", ")}` : null;
+  return bad.length > 0
+    ? `unadmitted instrument(s): ${bad.join(", ")}`
+    : checkerExtensionFault(events, checker, at);
 }
 
 function reread(events: readonly LogEvent[]): readonly LogEvent[] {
@@ -93,31 +123,27 @@ function reread(events: readonly LogEvent[]): readonly LogEvent[] {
       ruling === "check-defect" ? [taskOf.get(solve)] : [],
     ),
   );
-  const current = lastReports(events).flatMap(({ session, data }) => {
-    const [fixed, report] = [fixedIn(events, session), reported(events, session)];
-    if (fixed === null || !report?.scored) return [];
-    const { settled } = report;
-    const own =
-      settled === null || settled === UNSETTLED
-        ? { events, labels: NO_LABELS }
-        : wrongAsFailed(events, new Map(Object.entries(settled.labels)), settled.passes);
-    const tasks = executedTasks(startOf(events, session), data).filter((task) => !defective.has(task));
-    const { reading, versions, scored, noise } = compared(own.events, { ...fixed, tasks }, own.labels);
-    const stands = keysIf(data.reading === "step", () => ({ reading }));
-    return [
-      { at: "", kind: "comparison.reported", data: { ...data, ...stands, versions, scored, noise } },
-    ] as const;
-  });
-  return [...events, ...current];
+  return [
+    ...events,
+    ...lastReports(events).flatMap(({ session, data }) => {
+      const [fixed, report] = [fixedIn(events, session), reported(events, session)];
+      if (fixed === null || !report?.scored) return [];
+      const own =
+        report.settled === null || report.settled === UNSETTLED
+          ? { events, labels: NO_LABELS }
+          : wrongAsFailed(events, new Map(Object.entries(report.settled.labels)), report.settled.passes);
+      const tasks = executedTasks(startOf(events, session), data).filter((task) => !defective.has(task));
+      const { reading, versions, scored, noise } = compared(own.events, { ...fixed, tasks }, own.labels);
+      return [
+        {
+          at: "",
+          kind: "comparison.reported",
+          data: { ...data, ...keysIf(data.reading === "step", () => ({ reading })), versions, scored, noise },
+        },
+      ] as const;
+    }),
+  ];
 }
-
-const attempt = <T>(fn: () => T): { readonly ok: T } | { readonly err: string } => {
-  try {
-    return { ok: fn() };
-  } catch (error) {
-    return { err: errorMessage(error) };
-  }
-};
 
 export function inspectRunIntegrity(path: string, headSha: string) {
   const fail = (why: string) => ({ reason: `${path}: ${why}` });
@@ -132,13 +158,16 @@ export function inspectRunIntegrity(path: string, headSha: string) {
     const nth = /^run-(\d+)$/u.exec(session)?.[1];
     return nth === undefined ? [] : [{ nth: Number(nth), at }];
   });
-  if (runs.length === 0 || runs.some(({ nth }, i) => nth !== i + 1))
-    return fail("launch-run receipts must form a complete sequence starting at run-1");
-  if (launches.some(({ dirty }) => !isBoolean(dirty) || dirty))
-    return fail("launch receipt recorded uncommitted changes or omitted dirty: false");
   const commits = [...new Set(launches.map(({ commit }) => commit))].filter((one) => one !== headSha);
-  if (commits.length > 0)
-    return fail(`launch commits are not stack top ${short(headSha)}: ${commits.join(", ")}`);
+  const receiptFault =
+    runs.length === 0 || runs.some(({ nth }, i) => nth !== i + 1)
+      ? "launch-run receipts must form a complete sequence starting at run-1"
+      : launches.some(({ dirty }) => !isBoolean(dirty) || dirty)
+        ? "launch receipt recorded uncommitted changes or omitted dirty: false"
+        : commits.length > 0
+          ? `launch commits are not stack top ${short(headSha)}: ${commits.join(", ")}`
+          : null;
+  if (receiptFault !== null) return fail(receiptFault);
   const events = read(log);
   const when = (at: unknown) => parseReceiptTimestamp(at) ?? Number.NaN;
   if (!(when(runs[0]?.at) <= when(eventsOf(events, MEASURED_STARTS)[0]?.event.at)))
@@ -147,12 +176,14 @@ export function inspectRunIntegrity(path: string, headSha: string) {
   if (opening === null) return fail("missing campaign.opened record");
   const seated = familyOf(events, opening);
   if ("reason" in seated) return fail(seated.reason);
-  const unsound = examFault(events);
+  const [unsound, reverts] = [examFault(events), eventsOf(events, "harness.reverted").length];
   if (unsound !== null) return fail(unsound);
-  const reverts = eventsOf(events, "harness.reverted").length;
   if (reverts > 0) return fail(`recorded ${plural(reverts, "revert")}`);
   const { reports, controls, reads } = climbReportData(reread(events));
-  if (!controls.some((o) => o.able)) return fail("no powered A/A control recorded");
+  const needsAA =
+    eventsOf(events, "harness.promoted").length > 0 ||
+    reports.some(({ data }) => data.reading !== "not-scored" && data.screened !== true);
+  if (needsAA && !controls.some((o) => o.able)) return fail("no powered A/A control recorded");
   const aaSteps = controls.filter((o) => o.step).length;
   return aaSteps > 0
     ? fail(`recorded ${plural(aaSteps, "A/A false step")}`)
@@ -164,22 +195,58 @@ function summarizeProof(
   headSha: string,
 ) {
   const { log, events, opening, family, model, efforts, reports, reads } = checked;
-  const steps = reports.filter(({ data }) => data.reading === "step");
+  const [steps, promotions, fresh] = [
+    reports.filter(({ data }) => data.reading === "step"),
+    eventsOf(events, "harness.promoted"),
+    freshIncumbent(events),
+  ];
+  const proposedAt = new Map<string, number>();
+  for (const { index, event } of eventsOf(events, "task.proposed")) {
+    if (isString(event.data.version) && !proposedAt.has(event.data.version))
+      proposedAt.set(event.data.version, index);
+  }
+  const startedAt = new Map(
+    eventsOf(events, "comparison.started").flatMap(({ index, event }) =>
+      isString(event.data.session) ? [[event.data.session, index] as const] : [],
+    ),
+  );
+  const checkpoints = eventsOf(events, "build.checkpoint");
   const stepped = new Set(
-    eventsOf(events, "harness.promoted").flatMap(({ index, event: { data } }, nth, promotions) => {
-      const since = promotions[nth - 1]?.index ?? -1;
-      const own = steps.some(
-        ({ index: at, data: { fresh, old } }) =>
-          at > since && at < index && fresh === data.harness && old === data.from,
-      );
-      return own && data.despite === undefined ? [index] : [];
+    promotions.flatMap(({ index, event: { data } }, nth) => {
+      const prevPromoAt = promotions[nth - 1]?.index ?? -1;
+      const matched =
+        data.despite === undefined &&
+        steps.some(({ index: at, session, data: { fresh: f, old, screened, capped, versions } }) => {
+          if (
+            at <= prevPromoAt ||
+            at >= index ||
+            f !== data.harness ||
+            old !== data.from ||
+            screened === true
+          )
+            return false;
+          if (!fresh) return true;
+          if (capped === true) return false;
+          const compStart = startedAt.get(session) ?? -1;
+          const ckptAt =
+            checkpoints.findLast(
+              ({ index: i, event }) => i > prevPromoAt && i < compStart && event.data.harness === f,
+            )?.index ?? -1;
+          const scored = Array.isArray(versions) ? versions.filter(isString) : [];
+          return (
+            ckptAt !== -1 && scored.length > 0 && scored.every((v) => (proposedAt.get(v) ?? -1) > ckptAt)
+          );
+        });
+      return matched ? [index] : [];
     }),
   );
-  const confirmed = reads.filter(
-    (one) => one.confirmed && one.after === "gain" && stepped.has(one.promotedAt),
-  ).length;
-  const [opened, folder] = [eventsOf(events, "campaign.opened")[0]?.event, basename(dirname(log))];
-  const project = opening.project ?? folder;
+  const confirmed = fresh
+    ? stepped.size
+    : reads.filter((o) => o.confirmed && o.after === "gain" && stepped.has(o.promotedAt)).length;
+  const [opened, project] = [
+    eventsOf(events, "campaign.opened")[0]?.event,
+    opening.project ?? basename(dirname(log)),
+  ];
   return {
     family,
     confirmed,
@@ -187,61 +254,56 @@ function summarizeProof(
     key: opened === undefined ? log : hashJsonValue({ at: opened.at, data: opened.data }),
     promptDomain: (opening.prompt ?? project).trim().replaceAll(/\s+/gu, " "),
     projectDomain: domainOf(project),
-    summary: `${family} (${model} ${efforts}): ${plural(confirmed, "confirmed promotion")} at ${short(headSha)}`,
+    summary: `${family} (${model} ${efforts}): ${plural(confirmed, fresh ? "fresh promotion" : "confirmed promotion")} at ${short(headSha)}`,
   };
 }
 
-function inspectProof(path: string, headSha: string) {
-  const checked = inspectRunIntegrity(path, headSha);
-  return "reason" in checked ? checked : { proof: summarizeProof(checked, headSha) };
-}
-
-const domainCount = (groups: readonly (readonly ProofSummary[])[], pick: (o: ProofSummary) => string) => {
-  const [first = new Set<string>(), ...rest] = groups.map((g) => new Set(g.map(pick)));
-  return [...first].filter((d) => rest.every((other) => other.has(d))).length;
-};
+type ProofSummary = ReturnType<typeof summarizeProof>;
 
 function proofNotesFor(
   valid: readonly ProofSummary[],
-  bar: ReleaseBar,
+  bar: { readonly blocking: boolean; readonly minConfirmed: number },
   { tag, headSha }: { readonly tag: string; readonly headSha: string },
 ): string[] {
-  const notes: string[] = [];
-  const [head, min] = [short(headSha), String(bar.minConfirmed)];
+  const [notes, head, min]: [string[], string, string] = [[], short(headSha), String(bar.minConfirmed)];
+  const scope = `with >= ${min} confirmed promotions in a single campaign`;
+  const sharedDomains = (groups: readonly (readonly ProofSummary[])[]) => {
+    const count = (key: "promptDomain" | "projectDomain") => {
+      const [first = new Set<string>(), ...rest] = groups.map((g) => new Set(g.map((o) => o[key])));
+      return [...first].filter((d) => rest.every((other) => other.has(d))).length;
+    };
+    return Math.min(count("promptDomain"), count("projectDomain"));
+  };
   const byFamily = RECOMMENDED_FAMILIES.map((f) => [f, valid.filter((o) => o.family === f)] as const);
   for (const [family, own] of byFamily) {
     if (own.length === 0) {
-      const need = `${bar.blocking ? "requires" : "recommended"} >= ${plural(bar.minConfirmed, "confirmed promotion")}${bar.blocking ? ` in a single campaign across >= ${String(DOMAINS)} domains` : ""}`;
-      notes.push(`missing fresh ${family} proof at ${head} (${need})`);
+      notes.push(
+        `missing fresh ${family} proof at ${head} (${bar.blocking ? "requires" : "recommended"} >= ${plural(bar.minConfirmed, "confirmed promotion")}${bar.blocking ? ` in a single campaign across >= ${String(DOMAINS)} domains` : ""})`,
+      );
     } else if (!bar.blocking) {
       const total = own.reduce((sum, o) => sum + o.confirmed, 0);
       if (total < bar.minConfirmed)
         notes.push(`${family} proof reached ${String(total)}/${min} confirmed promotions at ${head}`);
     } else {
       const qual = own.filter((o) => o.confirmed >= bar.minConfirmed);
-      const domains = Math.min(
-        domainCount([qual], (o) => o.promptDomain),
-        domainCount([qual], (o) => o.projectDomain),
-      );
+      const covered = qual.length === 0 ? 0 : sharedDomains([qual]);
       if (qual.length === 0)
         notes.push(
           `${family} proof reached at most ${String(Math.max(0, ...own.map((o) => o.confirmed)))}/${min} confirmed promotions in a single campaign at ${head}`,
         );
-      else if (domains < DOMAINS)
+      else if (covered < DOMAINS)
         notes.push(
-          `${family} proofs cover ${plural(domains, "domain")} with >= ${min} confirmed promotions in a single campaign; ${tag} requires >= ${String(DOMAINS)}`,
+          `${family} proofs cover ${plural(covered, "domain")} ${scope}; ${tag} requires >= ${String(DOMAINS)}`,
         );
     }
   }
   if (bar.blocking && notes.length === 0) {
-    const qualGroups = byFamily.map(([, own]) => own.filter((o) => o.confirmed >= bar.minConfirmed));
-    const shared = Math.min(
-      domainCount(qualGroups, (o) => o.promptDomain),
-      domainCount(qualGroups, (o) => o.projectDomain),
+    const shared = sharedDomains(
+      byFamily.map(([, own]) => own.filter((o) => o.confirmed >= bar.minConfirmed)),
     );
     if (shared < DOMAINS)
       notes.push(
-        `proofs share ${plural(shared, "domain")} across ${RECOMMENDED_FAMILIES.join(" + ")} with >= ${min} confirmed promotions in a single campaign; ${tag} requires >= ${String(DOMAINS)} common domains`,
+        `proofs share ${plural(shared, "domain")} across ${RECOMMENDED_FAMILIES.join(" + ")} ${scope}; ${tag} requires >= ${String(DOMAINS)} common domains`,
       );
   }
   return notes;
@@ -254,15 +316,19 @@ export function checkReleaseProofs(input: {
   readonly waiveProof?: string | null;
 }) {
   const notes: string[] = [];
-  const [bar, byKey] = [releaseBarOf(input.tag), new Map<string, ProofSummary>()];
+  const [, maj = "0", , pat = "0"] = /^v(\d+)\.(\d+)\.(\d+)$/u.exec(input.tag) ?? [];
+  const bar = { blocking: Number(maj) >= 1, minConfirmed: Number(maj) >= 1 || Number(pat) === 0 ? 2 : 1 };
+  const byKey = new Map<string, ProofSummary>();
   for (const path of input.proofs) {
-    const checked = attempt(() => inspectProof(path, input.headSha));
-    if ("err" in checked) notes.push(`${path}: malformed proof data (${checked.err})`);
-    else if ("reason" in checked.ok) notes.push(checked.ok.reason);
-    else {
-      const { proof } = checked.ok;
-      const prev = byKey.get(proof.key);
-      if (prev === undefined || proof.events > prev.events) byKey.set(proof.key, proof);
+    try {
+      const checked = inspectRunIntegrity(path, input.headSha);
+      if ("reason" in checked) notes.push(checked.reason);
+      else {
+        const proof = summarizeProof(checked, input.headSha);
+        if ((byKey.get(proof.key)?.events ?? -1) < proof.events) byKey.set(proof.key, proof);
+      }
+    } catch (error) {
+      notes.push(`${path}: malformed proof data (${errorMessage(error)})`);
     }
   }
   const valid = [...byKey.values()];

@@ -9,13 +9,13 @@ import {
   beneath,
   chainAbove,
   ghOrThrow,
+  leasedPush,
   openPulls,
   type Pull,
   STACK_MEMBERS,
   stackHolding,
   trunkOf,
 } from "./pulls.ts";
-import { leasedPush } from "./restack.ts";
 
 const USAGE = "usage: bun run split -- <pull request> [--yes]";
 

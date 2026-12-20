@@ -1,7 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { hostRoute, parseCliArgs, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
+import {
+  countsLine,
+  formatTally,
+  hostRoute,
+  parseCliArgs,
+  printed,
+  runCommand,
+  SKILL_REPO,
+} from "#skills/main/cli.ts";
 import { campaignLabel, campaignName, namedLogs } from "#skills/main/logs.ts";
-import { countsLine, formatTally, printed } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
 import { overloadOf, spansOf, unionMs, waitedMs, waitsOf } from "../src/kernel/meter.ts";
 import type { LogEvent } from "#src/kernel/log.ts";

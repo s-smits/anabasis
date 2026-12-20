@@ -21,7 +21,7 @@ import { dirname, join, resolve } from "#src/meta/path.ts";
 import { containsPath } from "#src/meta/path-containment.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { errorMessage } from "#src/meta/runtime-values.ts";
-import { isCompleteResult, type LocalBatchOutcome, runFleetMutants } from "./fleet.ts";
+import { isCompleteResult, type LocalBatchOutcome, report, runFleetMutants } from "./fleet.ts";
 import {
   type BaselineStore,
   loadBaselineStore,
@@ -34,7 +34,6 @@ import {
   saveBaselineStore,
 } from "./local-runner.ts";
 import { suiteSelector } from "./reach.ts";
-import { report } from "./mutation-report.ts";
 import {
   changedLines,
   collectMutantTasks,

@@ -36,7 +36,7 @@ import { campaignOriginKey, domainOf, packOf, SEED_FILE } from "#tools/runs/regi
 import { promotionsOf } from "#tools/runs/summary.ts";
 import { firstComparisonDelay } from "#tools/runs/view.ts";
 import { campaignLogs, canonicalPath, type Found, rehearsed } from "./logs.ts";
-import { MISSING } from "./print.ts";
+import { MISSING } from "./cli.ts";
 import { summed } from "./stats.ts";
 
 const TURN_KINDS: readonly EventKind[] = [...TRACE_KINDS].filter((kind) => !CALL_KINDS.has(kind));

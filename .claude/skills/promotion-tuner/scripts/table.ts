@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { formatOf, MISSING, money, printed } from "#skills/main/print.ts";
+import { type CommandArgs, formatOf, MISSING, money, printed, runCommand } from "#skills/main/cli.ts";
 import { loadRuns, type Run, rungsOf } from "#skills/main/runs.ts";
 import { formatBytes, latestHarnessInventory } from "#src/harness/programs.ts";
 import { dirname, join } from "#src/meta/path.ts";

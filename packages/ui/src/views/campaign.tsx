@@ -2,8 +2,12 @@ import { type KeyboardEvent, useCallback } from "react";
 import type { ScheduledAction } from "../../../../src/campaign/move.ts";
 import { plural } from "../../../../src/meta/text.ts";
 import { ComparisonsChart } from "../components/charts/comparisons.tsx";
-import { EfficiencyChart, HeadroomChart, SignalChart } from "../components/charts/diagnostics.tsx";
-import { SpendChart } from "../components/charts/small.tsx";
+import {
+  EfficiencyChart,
+  HeadroomChart,
+  SignalChart,
+  SpendChart,
+} from "../components/charts/diagnostics.tsx";
 import {
   Badge,
   Button,

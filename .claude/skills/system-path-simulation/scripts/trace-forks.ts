@@ -1,5 +1,5 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
-import { countsLine } from "#skills/main/print.ts";
+import { countsLine } from "#skills/main/cli.ts";
 import { CLAUDE_SESSIONS_DIR, transcriptTurns } from "#src/agent/backends/claude-transcript.ts";
 import type { ParsedTranscript } from "#src/agent/backends/claude-transcript.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";

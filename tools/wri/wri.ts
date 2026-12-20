@@ -1,5 +1,5 @@
 import { campaignLabel } from "#skills/main/logs.ts";
-import { printed } from "#skills/main/print.ts";
+import { printed } from "#skills/main/cli.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { lastHost } from "#src/kernel/condition.ts";
 import { CALL_KINDS, LOG_FILE, type LogEvent, read, readCompact } from "#src/kernel/log.ts";

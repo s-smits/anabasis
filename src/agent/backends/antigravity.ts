@@ -43,7 +43,7 @@ import { errorMessage } from "../../meta/runtime-values.ts";
 import { createLineReader, decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 import { toolchainSearchDirs, toolCliDir, toolTreeEnv } from "../../sandbox/isolation.ts";
-import { addUsage, emptyTurn, usageOf } from "./turn.ts";
+import { addUsage, emptyTurn, usageOf } from "./claude-transcript.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
 import {
   ANTIGRAVITY_PROVIDER,

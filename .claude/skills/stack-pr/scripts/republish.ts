@@ -6,18 +6,21 @@ import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { join } from "#src/meta/path.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
 import { short } from "#tools/runtime/gate.ts";
-import { formerHeadOnGitHub, leasedPush, restacked, Unreplayable } from "#tools/runtime/restack.ts";
 import {
+  formerHeadOnGitHub,
   ghOrThrow,
+  leasedPush,
   OPEN_PULL_LIMIT,
   openPulls,
   type Pull,
   readPulls,
+  restacked,
   stackHolding,
   trunkHead,
   trunkOf,
+  Unreplayable,
 } from "#tools/runtime/pulls.ts";
-import { checkLine, nativePrefix, nativeStacks } from "./native.ts";
+import { checkLine, nativePrefix, nativeStacks } from "./stack.ts";
 
 interface Move {
   readonly pull: Pull;

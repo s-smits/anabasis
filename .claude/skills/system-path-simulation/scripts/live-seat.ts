@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { countsLine } from "#skills/main/print.ts";
+import { type CommandArgs, countsLine, runCommand } from "#skills/main/cli.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
 import { heldAtGate } from "#src/kernel/task.ts";

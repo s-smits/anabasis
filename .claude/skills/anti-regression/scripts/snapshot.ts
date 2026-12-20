@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
-import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
+import { type CommandArgs, formatTally, MISSING, printed, runCommand } from "#skills/main/cli.ts";
 import { campaignName, canonicalPath, type Found, isInsideRoot, rawLocalLogs } from "#skills/main/logs.ts";
-import { formatTally, MISSING, printed } from "#skills/main/print.ts";
 import { type Run as CampaignRun, loadRuns, runFromEvents } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
 import { releaseRows } from "#skills/promotion-tuner/scripts/table.ts";

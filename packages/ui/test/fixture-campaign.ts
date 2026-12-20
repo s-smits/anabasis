@@ -11,16 +11,8 @@ import { keyIfDefined } from "../../../src/meta/optional-key.ts";
 import { join, resolve } from "../../../src/meta/path.ts";
 import type { Ruling } from "../../../src/audit/auditor.ts";
 import type { Query, Tier } from "../src/models.ts";
-import { campaignAnswer, campaignsAnswer } from "../src/server/campaigns.ts";
+import { HANDLERS } from "../src/server/api.ts";
 import type { Reading } from "../src/server/logs.ts";
-import {
-  eventAnswer,
-  harnessAnswer,
-  harnessDiffAnswer,
-  harnessFileAnswer,
-  logAnswer,
-} from "../src/server/log.ts";
-import { moveAnswer, solveAnswer, taskAnswer, tasksAnswer } from "../src/server/move.ts";
 
 export const MARKERS = {
   hidden: "hidden-quartz-5521",
@@ -853,18 +845,18 @@ export function writeFixtureCampaign(root: string): Fixture {
 export function answersOver(root: string, tier: Tier) {
   const reading: Reading = { repo: root, trees: "directory", tier };
   return {
-    campaigns: () => campaignsAnswer(reading, {}),
-    campaign: (key: string) => campaignAnswer(reading, { key }),
-    move: (key: string, move: string) => moveAnswer(reading, { key, move }),
-    solve: (key: string, id: string) => solveAnswer(reading, { key, id }),
-    tasks: (key: string) => tasksAnswer(reading, { key }),
-    task: (key: string, id: string) => taskAnswer(reading, { key, id }),
-    log: (query: Query<"log">) => logAnswer(reading, query),
-    event: (key: string, index: number) => eventAnswer(reading, { key, index: String(index) }),
-    harness: (key: string, digest: string) => harnessAnswer(reading, { key, digest }),
+    campaigns: () => HANDLERS.campaigns(reading, {}),
+    campaign: (key: string) => HANDLERS.campaign(reading, { key }),
+    move: (key: string, move: string) => HANDLERS.move(reading, { key, move }),
+    solve: (key: string, id: string) => HANDLERS.solve(reading, { key, id }),
+    tasks: (key: string) => HANDLERS.tasks(reading, { key }),
+    task: (key: string, id: string) => HANDLERS.task(reading, { key, id }),
+    log: (query: Query<"log">) => HANDLERS.log(reading, query),
+    event: (key: string, index: number) => HANDLERS.event(reading, { key, index: String(index) }),
+    harness: (key: string, digest: string) => HANDLERS.harness(reading, { key, digest }),
     harnessFile: (key: string, digest: string, path: string) =>
-      harnessFileAnswer(reading, { key, digest, path }),
-    harnessDiff: (key: string, a: string, b: string) => harnessDiffAnswer(reading, { key, a, b }),
+      HANDLERS["harness-file"](reading, { key, digest, path }),
+    harnessDiff: (key: string, a: string, b: string) => HANDLERS["harness-diff"](reading, { key, a, b }),
   };
 }
 

@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
-import { printed } from "#skills/main/print.ts";
+import { type CommandArgs, CommandFailure, printed, runCommand } from "#skills/main/cli.ts";
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { type Call, type TraceRole, tracesIn, type Turn } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";

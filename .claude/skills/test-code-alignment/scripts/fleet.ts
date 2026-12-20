@@ -247,7 +247,7 @@ export function takeFleetBatch<J extends FleetJob>(
   const picked: FleetTask<J>[] = [];
   const primaryFile = queue[firstIdx]?.job.file;
   const take = (sameFile: boolean) => {
-    for (let i = 0; i < queue.length && picked.length < cap; ) {
+    for (let i = 0; i < queue.length && picked.length < cap;) {
       const item = queue[i];
       if (item === undefined) break;
       if ((!sameFile || item.job.file === primaryFile) && canTake(item)) {

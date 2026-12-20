@@ -15,12 +15,7 @@ import { hasText } from "#src/meta/text.ts";
 import type { Env } from "../runs/logins.ts";
 
 export type WallStatus =
-  | "darwin"
-  | "linux-ready"
-  | "missing-bwrap"
-  | "apparmor-restricted"
-  | "unsupported"
-  | "passed";
+  "darwin" | "linux-ready" | "missing-bwrap" | "apparmor-restricted" | "unsupported" | "passed";
 type BinaryStatus = "ok" | "missing";
 
 export interface SetupProbe {

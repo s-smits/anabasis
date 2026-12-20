@@ -1,10 +1,5 @@
 export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | readonly JsonValue[]
-  | { [key: string]: JsonValue };
+  string | number | boolean | null | readonly JsonValue[] | { [key: string]: JsonValue };
 
 declare global {
   interface ArrayConstructor {

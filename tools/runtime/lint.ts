@@ -16,7 +16,7 @@ import { renderedExamples, ruleExamples } from "../oxlint/rule-examples.ts";
 
 const ROOTS = ["src", "tools", "vendor", "test", "packages", ".claude", "studies"];
 const ROOT = new URL("../..", import.meta.url).pathname;
-export const OXLINT_BINARY = "node_modules/oxlint/bin/oxlint";
+export const BUN_LINT_ARGS = ["lint", "--no-script"] as const;
 const OPTIONAL_PLUGINS = new Set(PLUGINS.keys());
 const DISABLE_RULES = /(?:oxlint|eslint)-disable(?:-next-line|-line)?\b(.*?)(?:--|\*\/|$)/su;
 const SITES_CACHE = "ana/lint-sites.json";
@@ -38,32 +38,19 @@ export interface LintSite {
   excerpt: string;
 }
 
-export function tsgolintPath(): string {
-  const platform = `${runtimeProcess.platform}-${runtimeProcess.arch}`;
-  const specifier = `@oxlint-tsgolint/${platform}/tsgolint`;
-  try {
-    return Bun.resolveSync(specifier, import.meta.dir);
-  } catch {
-    throw new Error(
-      `the type-aware rules need ${specifier}, which this install does not carry. ` +
-        `Add the platform package for ${platform} or run one frozen install.`,
-    );
-  }
-}
-
 export async function oxlintDiagnostics(
   args: readonly string[],
 ): Promise<{ diagnostics: Diagnostic[]; exitCode: number }> {
   const child = Bun.spawn({
-    cmd: [runtimeProcess.execPath, OXLINT_BINARY, "-f", "json", ...args],
+    cmd: [runtimeProcess.execPath, ...BUN_LINT_ARGS, "-f", "json", ...args],
     cwd: ROOT,
-    env: { ...Bun.env, OXLINT_TSGOLINT_PATH: tsgolintPath() },
+    env: Bun.env,
     stdout: "pipe",
     stderr: "inherit",
   });
   const text = await new Response(child.stdout).text();
   const exitCode = await child.exited;
-  if (!text.startsWith("{")) throw new Error(`oxlint produced no json (exit ${exitCode})`);
+  if (!text.startsWith("{")) throw new Error(`bun lint produced no json (exit ${exitCode})`);
   return { diagnostics: parseJsonAs<{ diagnostics: Diagnostic[] }>(text).diagnostics, exitCode };
 }
 
@@ -164,9 +151,10 @@ async function main(): Promise<number> {
     ...(explicit.length > 0 ? ["--no-error-on-unmatched-pattern", ...explicit] : roots),
   ];
   if (extra.some((argument) => argument === "-f" || argument.startsWith("--format"))) {
-    const cmd = [runtimeProcess.execPath, OXLINT_BINARY, ...flags, ...extra];
-    const env = { ...Bun.env, OXLINT_TSGOLINT_PATH: tsgolintPath() };
-    return Bun.spawnSync({ cmd, cwd: ROOT, env, stdout: "inherit", stderr: "inherit" }).exitCode ?? 1;
+    const cmd = [runtimeProcess.execPath, ...BUN_LINT_ARGS, ...flags, ...extra];
+    return (
+      Bun.spawnSync({ cmd, cwd: ROOT, env: Bun.env, stdout: "inherit", stderr: "inherit" }).exitCode ?? 1
+    );
   }
   const { diagnostics, exitCode } = await oxlintDiagnostics([...flags, ...extra]);
   const ledger = await ledgerOnDisk(ROOT);

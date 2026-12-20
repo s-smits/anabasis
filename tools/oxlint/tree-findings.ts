@@ -107,7 +107,6 @@ const PROSE_SUFFIXES = [".md", ".cjs", ".zsh", ".sh", ".yml", ".yaml", ".toml", 
 const ROOT_FILES = [
   "package.json",
   "bunfig.toml",
-  "biome.json",
   ".oxlintrc.json",
   "tsconfig.json",
   "AGENTS.md",

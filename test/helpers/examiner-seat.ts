@@ -228,14 +228,13 @@ export function seat<M extends Mode>(mode: M, responses: readonly FauxResponseSt
     ],
   });
   faux.setResponses(
-    responses.map(
-      (step): FauxResponseStep =>
-        isFunction(step)
-          ? step
-          : (context) => {
-              sent.push(JSON.stringify(context));
-              return step;
-            },
+    responses.map((step): FauxResponseStep =>
+      isFunction(step)
+        ? step
+        : (context) => {
+            sent.push(JSON.stringify(context));
+            return step;
+          },
     ),
   );
   const models = createModels();

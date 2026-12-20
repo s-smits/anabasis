@@ -40,17 +40,17 @@ function inSeat(home: string, commands: readonly string[]): string[] {
   return parseJsonAs<string[]>(decodeOutput(stdout));
 }
 
-describe("the pinned Python", () => {
-  function wallPath(home: string, cwd = REPO): string[] {
-    const script = `import { toolchainPathDirs } from "${join(REPO, "src/sandbox/policy.ts")}";
+function wallPath(home: string, cwd = REPO): string[] {
+  const script = `import { toolchainPathDirs } from "${join(REPO, "src/sandbox/policy.ts")}";
 console.log(JSON.stringify(toolchainPathDirs()));`;
-    const { stdout } = runSync([capturedExecPath, "-e", script], {
-      cwd,
-      env: { ...runtimeProcess.env, HOME: home },
-    });
-    return parseJsonAs<string[]>(decodeOutput(stdout));
-  }
+  const { stdout } = runSync([capturedExecPath, "-e", script], {
+    cwd,
+    env: { ...runtimeProcess.env, HOME: home },
+  });
+  return parseJsonAs<string[]>(decodeOutput(stdout));
+}
 
+describe("the pinned Python", () => {
   test("an empty home puts nothing from the working directory on the wall's path", () => {
     const cwd = temp("ana-pinned-cwd");
     mkdirSync(join(cwd, pinnedPythonDir("")), { recursive: true });

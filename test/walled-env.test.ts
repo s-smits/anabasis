@@ -76,6 +76,9 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
       );
       expect(deniedShell.ok && deniedShell.value.exitCode === 0).toBe(false);
       expect(deniedOutput).not.toContain(SECRET);
+      const missingCanary = join(dirname(canary), "no-such-canary.txt");
+      const existingCanonical = await env.canonicalPath(canary, context);
+      const missingCanonical = await env.canonicalPath(missingCanary, context);
       const reads = await Promise.all([
         env.readTextFile(canary, context),
         env.readBinaryFile(canary, context),
@@ -85,9 +88,14 @@ describe.skipIf(!osIsolationSupport().ok)("the durable environment's OS wall", (
         env.fileInfo(canary, context),
         env.listDir(canary, context),
         env.openDirReader(canary, context),
-        env.canonicalPath(canary, context),
       ]);
-      for (const read of reads) expect(read.ok).toBe(false);
+      for (const read of [...reads, existingCanonical, missingCanonical]) expect(read.ok).toBe(false);
+      if (!existingCanonical.ok && !missingCanonical.ok) {
+        expect(existingCanonical.error.code).toBe(missingCanonical.error.code);
+        expect(existingCanonical.error.message.replaceAll(canary, "<path>")).toBe(
+          missingCanonical.error.message.replaceAll(missingCanary, "<path>"),
+        );
+      }
       const exists = await env.exists(canary, context);
       expect(exists.ok && exists.value).toBe(false);
 

@@ -170,9 +170,9 @@ function PickerInner({
   }
 
   function onBlur(event: FocusEvent<HTMLDivElement>) {
-    if (
-      !(event.relatedTarget instanceof globalThis.Node && event.currentTarget.contains(event.relatedTarget))
-    ) {
+    if (!(
+      event.relatedTarget instanceof globalThis.Node && event.currentTarget.contains(event.relatedTarget)
+    )) {
       close();
     }
   }

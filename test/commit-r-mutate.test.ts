@@ -1140,7 +1140,7 @@ describe("deterministic function reachability (reach.ts)", () => {
     const emptyLcov = join(root, "repo-ledger-check.lcov");
     writeFileSync(emptyLcov, "");
     const scoped = runReach(repoRoot, "--lcov", emptyLcov, "--json");
-    expect([0, 1]).toContain(scoped.exitCode);
+    expect([0, 1]).toContain(scoped.exitCode ?? -1);
     expect(scoped.stderr.toString()).toBe("");
     expect(capturedJsonParse(scoped.stdout.toString())).toMatchObject({ stale: [] });
   });

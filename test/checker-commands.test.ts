@@ -70,62 +70,71 @@ const held = (name: string, kind: string) =>
   read(join(folder(name), LOG)).flatMap((event) => (event.kind === kind ? [event.data] : []));
 
 suite("acceptance and freezing over a drafted exam", () => {
-  it.concurrent("records a checker's reading, and names the control that does not get its label", async () => {
-    const [sound, mislabelled] = await Promise.all([
-      accept(ACCEPTED),
-      accept(MISLABELLED, ADMIT, "--freeze"),
-    ]);
-    expect(sound.said).toContain("check-product\tauthor\t2\t1\t1 of 1");
-    expect(sound.said).toMatch(/\{"answer":""\}.*rejected.*2 of 2/u);
-    expect(sound.code).toBe(0);
-    expect(held(ACCEPTED, "checker.read")).toMatchObject([
-      {
-        controls: 3,
-        rows: [objectWith({ passed: 2, refused: 1 })],
-        doNothing: { answer: { answer: "" }, tasks: 2, rejected: 2 },
+  it.concurrent(
+    "records a checker's reading, and names the control that does not get its label",
+    async () => {
+      const [sound, mislabelled] = await Promise.all([
+        accept(ACCEPTED),
+        accept(MISLABELLED, ADMIT, "--freeze"),
+      ]);
+      expect(sound.said).toContain("check-product\tauthor\t2\t1\t1 of 1");
+      expect(sound.said).toMatch(/\{"answer":""\}.*rejected.*2 of 2/u);
+      expect(sound.code).toBe(0);
+      expect(held(ACCEPTED, "checker.read")).toMatchObject([
+        {
+          controls: 3,
+          rows: [objectWith({ passed: 2, refused: 1 })],
+          doNothing: { answer: { answer: "" }, tasks: 2, rejected: 2 },
+          admitted: ["check-product"],
+          faults: [],
+        },
+      ]);
+
+      const unadmitted = await accept(ACCEPTED, {});
+      expect(unadmitted.said).toMatch(/fault: check-product.*--admit check-product/u);
+      expect(unadmitted.code).toBe(1);
+      expect((await accept(ACCEPTED, {}, "--admit-authored")).code).toBe(0);
+      expect(held(ACCEPTED, "checker.read").at(-1)).toMatchObject({
         admitted: ["check-product"],
         faults: [],
-      },
-    ]);
+      });
+      expect((await accept(ACCEPTED, { admit: "check-nobody" })).said).toMatch(
+        /--admit.*check-nobody.*no such check/u,
+      );
+      expect((await accept(ACCEPTED, ADMIT, "--freeze")).code).toBe(0);
+      expect((await accept(ACCEPTED, {})).code).toBe(0);
+      expect((await accept(ACCEPTED, {}, "--freeze")).said).toMatch(
+        /fault: check-product.*--admit check-product/u,
+      );
 
-    const unadmitted = await accept(ACCEPTED, {});
-    expect(unadmitted.said).toMatch(/fault: check-product.*--admit check-product/u);
-    expect(unadmitted.code).toBe(1);
-    expect((await accept(ACCEPTED, {}, "--admit-authored")).code).toBe(0);
-    expect(held(ACCEPTED, "checker.read").at(-1)).toMatchObject({ admitted: ["check-product"], faults: [] });
-    expect((await accept(ACCEPTED, { admit: "check-nobody" })).said).toMatch(
-      /--admit.*check-nobody.*no such check/u,
-    );
-    expect((await accept(ACCEPTED, ADMIT, "--freeze")).code).toBe(0);
-    expect((await accept(ACCEPTED, {})).code).toBe(0);
-    expect((await accept(ACCEPTED, {}, "--freeze")).said).toMatch(
-      /fault: check-product.*--admit check-product/u,
-    );
+      const fault = /Reject control.*ex-001.*check-product.*pass/u;
+      expect(mislabelled.said).toMatch(fault);
+      expect(mislabelled.said).toContain("not frozen");
+      expect(mislabelled.code).toBe(1);
+      expect(held(MISLABELLED, "checker.read").at(-1)?.faults).toContainEqual(matching(fault));
+      expect(held(MISLABELLED, "contract.frozen")).toEqual([]);
+    },
+  );
 
-    const fault = /Reject control.*ex-001.*check-product.*pass/u;
-    expect(mislabelled.said).toMatch(fault);
-    expect(mislabelled.said).toContain("not frozen");
-    expect(mislabelled.code).toBe(1);
-    expect(held(MISLABELLED, "checker.read").at(-1)?.faults).toContainEqual(matching(fault));
-    expect(held(MISLABELLED, "contract.frozen")).toEqual([]);
-  });
-
-  it.concurrent("refuses to freeze over a stale accept control, and freezes over it on the operator's word", async () => {
-    const refused = await accept(STALE, ADMIT, "--freeze");
-    expect(refused.said).toMatch(/fault:.*Accept control.*ex-002.*fail check-product/u);
-    expect(refused.code).toBe(1);
-    expect(held(STALE, "contract.frozen")).toEqual([]);
-    const given = await accept(
-      STALE,
-      { ...ADMIT, despite: "the accept control of ex-002 is stale" },
-      "--freeze",
-    );
-    expect(given.said).toMatch(/frozen.*1 fault.*contract/u);
-    expect(given.code).toBe(0);
-    expect(held(STALE, "contract.frozen")).toMatchObject([
-      { despite: "the accept control of ex-002 is stale", faults: 1 },
-    ]);
-  });
+  it.concurrent(
+    "refuses to freeze over a stale accept control, and freezes over it on the operator's word",
+    async () => {
+      const refused = await accept(STALE, ADMIT, "--freeze");
+      expect(refused.said).toMatch(/fault:.*Accept control.*ex-002.*fail check-product/u);
+      expect(refused.code).toBe(1);
+      expect(held(STALE, "contract.frozen")).toEqual([]);
+      const given = await accept(
+        STALE,
+        { ...ADMIT, despite: "the accept control of ex-002 is stale" },
+        "--freeze",
+      );
+      expect(given.said).toMatch(/frozen.*1 fault.*contract/u);
+      expect(given.code).toBe(0);
+      expect(held(STALE, "contract.frozen")).toMatchObject([
+        { despite: "the accept control of ex-002 is stale", faults: 1 },
+      ]);
+    },
+  );
 
   it.concurrent("notes a do-nothing answer the format refuses, and freezes over it", async () => {
     const unformed = await accept(UNFORMED, ADMIT, "--freeze");

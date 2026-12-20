@@ -353,7 +353,9 @@ export async function runSandboxed(
         : `w=$(mktemp -d "$TMPDIR/in.XXXXXX") || exit\ncp -R ${shellQuote(into)}/. "$w" && cd "$w" && {\n${command}\n}\ns=$?\ncd / && rm -rf "$w"\nexit $s`;
     const staged = stageCommandIsolation(policy, profileFile, line);
     const seconds = options.bound ?? heldSeconds(options.timeout, sandbox).seconds;
-    const result = await (await shellEnv()).exec(
+    const result = await (
+      await shellEnv()
+    ).exec(
       `echo $$ > ${shellQuote(leader)}\n${staged}`,
       {
         cwd: options.cwd ?? dirs.home,

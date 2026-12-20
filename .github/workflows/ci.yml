@@ -40,10 +40,10 @@ on:
     inputs:
       tests:
         description: ci-fixes only, the root test files to run in place of the suite
-        default: ''
+        default: ""
       ui_tests:
         description: ci-fixes only, the UI's test files to run in place of its tests
-        default: ''
+        default: ""
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

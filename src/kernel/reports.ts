@@ -55,11 +55,7 @@ export interface ComparisonReport {
 }
 
 type Outcome =
-  | "reference-all"
-  | "reference-partial"
-  | "reference-none"
-  | "earlier-reference"
-  | "awaiting-review";
+  "reference-all" | "reference-partial" | "reference-none" | "earlier-reference" | "awaiting-review";
 
 export interface Cap {
   readonly dollars: number;

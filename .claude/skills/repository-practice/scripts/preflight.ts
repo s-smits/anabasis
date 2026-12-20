@@ -85,7 +85,7 @@ const CATEGORY_OF: readonly (readonly [RegExp, string])[] = [
   [/^src\/campaign\/|^tools\/campaign\//u, "climb"],
   [/^tools\/runs\/|^\.claude\/skills\/(?:run-management|system-path-simulation)\//u, "runs"],
   [/^tools\/runtime\/|^\.githooks\/|^\.github\/|^\.claude\/skills\/stack-pr\//u, "landing"],
-  [/^tools\/(?:oxlint|loc)\/|^biome\.json$|^\.oxlintrc\.json$/u, "quality"],
+  [/^tools\/(?:oxlint|loc)\/|^bunfig\.toml$|^\.oxlintrc\.json$/u, "quality"],
 ];
 const FALLBACK = new Set(["docs"]);
 const ENGINE = new Set(["comparison", "exam", "verdicts", "climb", "supply", "harness", "solve"]);

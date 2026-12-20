@@ -42,14 +42,13 @@ function seated(responses: readonly FauxResponseStep[], over: Partial<AgentSpec>
   });
   const sent: string[] = [];
   faux.setResponses(
-    responses.map(
-      (step): FauxResponseStep =>
-        isFunction(step)
-          ? step
-          : (context) => {
-              sent.push(JSON.stringify(context));
-              return step;
-            },
+    responses.map((step): FauxResponseStep =>
+      isFunction(step)
+        ? step
+        : (context) => {
+            sent.push(JSON.stringify(context));
+            return step;
+          },
     ),
   );
   const models = createModels();

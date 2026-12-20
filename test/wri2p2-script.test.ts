@@ -224,57 +224,54 @@ describe("the clock trigger", () => {
   });
 });
 
-describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed carry pruning", () => {
-  function seedIteration(
-    root: string,
-    options: { readonly overview: string; readonly plan?: string },
-  ): string {
-    const cycle = join(root, "2026-11-23-cycle-v0131");
-    const dir = join(root, "2026-11-23-demo");
-    mkdirSync(join(dir, "lanes"), { recursive: true });
-    mkdirSync(cycle, { recursive: true });
-    writeFileSync(join(dir, "iteration.json"), JSON.stringify({ opened: at(0), runs: ["r1"], protocol: 2 }));
-    writeFileSync(join(dir, "investigation.json"), JSON.stringify({ logs: ["/tmp/r1/log.jsonl"] }));
+function seedIteration(root: string, options: { readonly overview: string; readonly plan?: string }): string {
+  const cycle = join(root, "2026-11-23-cycle-v0131");
+  const dir = join(root, "2026-11-23-demo");
+  mkdirSync(join(dir, "lanes"), { recursive: true });
+  mkdirSync(cycle, { recursive: true });
+  writeFileSync(join(dir, "iteration.json"), JSON.stringify({ opened: at(0), runs: ["r1"], protocol: 2 }));
+  writeFileSync(join(dir, "investigation.json"), JSON.stringify({ logs: ["/tmp/r1/log.jsonl"] }));
+  writeFileSync(
+    join(dir, "shared-instructions.md"),
+    "## Prior state\nfilled\n## Campaigns under review\nfilled\n## Notes\nfilled\n",
+  );
+  writeFileSync(join(dir, "overview.md"), options.overview);
+  writeFileSync(
+    join(dir, "record.md"),
+    checkedStepsOf(["r1"])
+      .map((words) => `## ${words.join(" ")}\nread at 2026-11-23T00:00Z, exit 0\n`)
+      .join("\n"),
+  );
+  writeFileSync(join(dir, "lanes", "01-report.md"), "Lane 1 report\nno finding\n");
+  writeFileSync(
+    join(dir, "launch.json"),
+    JSON.stringify({
+      sessions: [{ name: "s1", task: "t", ownedPaths: [join(dir, "lanes", "01-report.md")] }],
+    }),
+  );
+  if (options.plan !== undefined) {
+    writeFileSync(join(dir, "synthesis.md"), "# Synthesis\n");
+    writeFileSync(join(dir, "reports.md"), "# Reports\n");
+    writeFileSync(join(cycle, "predictions-r1.md"), "| id | claim |\n| --- | --- |\n| P1 | holds |\n");
     writeFileSync(
-      join(dir, "shared-instructions.md"),
-      "## Prior state\nfilled\n## Campaigns under review\nfilled\n## Notes\nfilled\n",
+      join(cycle, "outcomes-r1.md"),
+      "Log events at resolution: 10\n\n| id | outcome |\n| --- | --- |\n| P1 | held |\n",
     );
-    writeFileSync(join(dir, "overview.md"), options.overview);
     writeFileSync(
-      join(dir, "record.md"),
-      checkedStepsOf(["r1"])
-        .map((words) => `## ${words.join(" ")}\nread at 2026-11-23T00:00Z, exit 0\n`)
-        .join("\n"),
+      join(dir, "vetting.md"),
+      [
+        "| id | finding | lanes | standing | owner | importance | verdict | fate |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| vet-1 | P1 clean | 1 | new | `src/kernel/verify.ts` | I3 | refuted | no action |",
+      ].join("\n"),
     );
-    writeFileSync(join(dir, "lanes", "01-report.md"), "Lane 1 report\nno finding\n");
-    writeFileSync(
-      join(dir, "launch.json"),
-      JSON.stringify({
-        sessions: [{ name: "s1", task: "t", ownedPaths: [join(dir, "lanes", "01-report.md")] }],
-      }),
-    );
-    if (options.plan !== undefined) {
-      writeFileSync(join(dir, "synthesis.md"), "# Synthesis\n");
-      writeFileSync(join(dir, "reports.md"), "# Reports\n");
-      writeFileSync(join(cycle, "predictions-r1.md"), "| id | claim |\n| --- | --- |\n| P1 | holds |\n");
-      writeFileSync(
-        join(cycle, "outcomes-r1.md"),
-        "Log events at resolution: 10\n\n| id | outcome |\n| --- | --- |\n| P1 | held |\n",
-      );
-      writeFileSync(
-        join(dir, "vetting.md"),
-        [
-          "| id | finding | lanes | standing | owner | importance | verdict | fate |",
-          "| --- | --- | --- | --- | --- | --- | --- | --- |",
-          "| vet-1 | P1 clean | 1 | new | `src/kernel/verify.ts` | I3 | refuted | no action |",
-        ].join("\n"),
-      );
-      writeFileSync(join(dir, "cross-domain.md"), "# Cross-domain\n");
-      writeFileSync(join(dir, "plan.md"), options.plan);
-    }
-    return dir;
+    writeFileSync(join(dir, "cross-domain.md"), "# Cross-domain\n");
+    writeFileSync(join(dir, "plan.md"), options.plan);
   }
+  return dir;
+}
 
+describe("WRI2P2 gate hygiene: isolated auto-skip, zero-PR plans, and opposed carry pruning", () => {
   it("advances directly to synthesis when no isolated lane exists in the active catalogue", () => {
     const root = scratch();
     const quiet = seedIteration(join(root, "quiet"), { overview: "REFUSALS BY CHECK (lane 2): 0\n" });

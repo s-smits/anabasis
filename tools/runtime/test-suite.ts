@@ -152,7 +152,7 @@ async function describeTree(pid: number): Promise<number[]> {
     .map((line) => line.trim().split(/\s+/u));
   const parentOf = new Map(rows.map(([child, parent]) => [Number(child), Number(parent)]));
   const descendants = new Set<number>();
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false;
     for (const [child, parent] of parentOf) {
       if (!descendants.has(child) && (parent === pid || descendants.has(parent))) {

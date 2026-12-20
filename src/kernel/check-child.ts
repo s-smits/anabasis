@@ -340,9 +340,9 @@ if (results.every((r) => "passed" in r && r.passed) && cell.objective !== null &
   }
 }
 
-const payload = encodeUtf8(
-  `\n${cell.sentinel}\n${capturedJsonStringify({ results, measured } satisfies CellResult)}\n`,
-);
-for (let offset = 0; offset < payload.length; )
+const written: CellResult = { results, measured };
+const payload = encodeUtf8(`\n${cell.sentinel}\n${capturedJsonStringify(written)}\n`);
+for (let offset = 0; offset < payload.length;) {
   offset += writeSync(1, payload, offset, payload.length - offset);
+}
 exitProcess(0);

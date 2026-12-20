@@ -606,10 +606,9 @@ export async function bench(args: readonly string[]): Promise<void> {
   const [run, ...rest] = positionals;
   if (run === undefined && values.host !== undefined) {
     const passed = args.filter((word, at) => word !== "--host" && args[at - 1] !== "--host");
-    runtimeProcess.exitCode = await (await import("./snapshots.ts")).verbOn(hostNamed(values.host), [
-      "bench",
-      ...passed,
-    ]);
+    runtimeProcess.exitCode = await (
+      await import("./snapshots.ts")
+    ).verbOn(hostNamed(values.host), ["bench", ...passed]);
     return;
   }
   if (run === undefined) return await scoreDone(values);

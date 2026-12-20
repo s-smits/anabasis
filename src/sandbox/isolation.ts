@@ -187,7 +187,7 @@ const traversalMetadataRules = (paths: readonly string[]): string[] =>
   [...new Set(paths.flatMap(ancestorDirectories))]
     .filter((path) => path !== "/")
     .toSorted(compareCodeUnits)
-    .map((path) => `(allow file-read-metadata (literal ${capturedJsonStringify(path)}))`);
+    .map((path) => `(allow file-read-metadata file-test-existence (literal ${capturedJsonStringify(path)}))`);
 
 function moveBlockingRules(protectedRoots: readonly string[]): string[] {
   const roots = [...new Set(protectedRoots)].toSorted();
@@ -345,6 +345,10 @@ function commandIsolationEnvironment(
     XDG_CONFIG_HOME: join(dirs.home, ".config"),
     XDG_DATA_HOME: join(dirs.home, ".local", "share"),
     PYTHONPYCACHEPREFIX: join(dirs.temp, "pycache"),
+    GIT_CEILING_DIRECTORIES: canonicalRoots([
+      dirs.root,
+      ...(dirs.toolBuildWrite == null ? [] : [dirname(dirs.toolBuildWrite)]),
+    ]).join(":"),
     LANG: "en_US.UTF-8",
     MPLBACKEND: "Agg",
     PIP_BREAK_SYSTEM_PACKAGES: "1",
@@ -388,6 +392,8 @@ function commandReadAllows(
   };
 }
 
+const READ_ALL = "file-read* file-read-metadata file-test-existence";
+
 function darwinCommandProfile(
   base: SolveIsolationPolicy,
   scratchRoots: string[],
@@ -402,7 +408,7 @@ function darwinCommandProfile(
   const profile = [
     ...seatbeltBaseRules(base),
     '(deny process-exec* (literal "/bin/launchctl"))',
-    "(allow file-read*)",
+    "(allow file-read* file-test-existence)",
     ...(base.network
       ? [
           "(allow network*)",
@@ -414,17 +420,18 @@ function darwinCommandProfile(
       `(allow network-bind (local unix-socket (subpath ${capturedJsonStringify(root)})))`,
       `(allow network-outbound (remote unix-socket (subpath ${capturedJsonStringify(root)})))`,
     ]),
-    ...sbRule("deny file-read* file-read-metadata file-write*", "subpath", sharedTmp),
+    ...sbRule(`deny ${READ_ALL} file-write*`, "subpath", sharedTmp),
     ...userTemp.rules,
     `(allow file-read* file-read-metadata file-write* (require-all (regex #"^/private/tmp/diff[.]${"[A-Za-z0-9]".repeat(8)}$") (vnode-type REGULAR-FILE)))`,
-    ...sbRule("allow file-read-metadata", "literal", ["/tmp", "/private/tmp"]),
-    ...sbRule("deny file-read*", "subpath", readDenies),
+    `(allow file-test-existence (regex #"^(/private)?/tmp/diff[.]${"[A-Za-z0-9]".repeat(8)}$"))`,
+    ...sbRule("allow file-read-metadata file-test-existence", "literal", ["/tmp", "/private/tmp"]),
+    ...sbRule("deny file-read* file-test-existence", "subpath", readDenies),
     ...traversalMetadataRules(readAllows),
-    ...sbRule("allow file-read* file-read-metadata", "subpath", readAllows),
-    ...sbRule("allow file-read* file-read-metadata", "literal", manifests),
-    ...sbRule("deny file-read* file-read-metadata file-write*", "subpath", closed),
+    ...sbRule(`allow ${READ_ALL}`, "subpath", readAllows),
+    ...sbRule(`allow ${READ_ALL}`, "literal", manifests),
+    ...sbRule(`deny ${READ_ALL} file-write*`, "subpath", closed),
     ...moveBlockingRules(base.deniedReadRoots),
-    ...sbRule("allow file-read* file-read-metadata", "subpath", [...scratchRoots, ...stagedRoots]),
+    ...sbRule(`allow ${READ_ALL}`, "subpath", [...scratchRoots, ...stagedRoots]),
     ...sbRule("allow file-write* file-write-create file-write-unlink", "subpath", scratchRoots),
     ...sbRule("deny file-write*", "subpath", stagedRoots),
     ...traversalMetadataRules([...scratchRoots, ...stagedRoots]),

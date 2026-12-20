@@ -1,15 +1,15 @@
-import { epochsOf } from "../../../../src/campaign/climb.ts";
-import { toLabel } from "../../../../src/campaign/comparison.ts";
-import { campaignOf, type CampaignStep } from "../../../../src/campaign/summary.ts";
-import { openingOf } from "../../../../src/campaign/opening.ts";
-import { conditionsOf } from "../../../../src/kernel/condition.ts";
-import { proposalsOf } from "../../../../src/kernel/history.ts";
-import type { LogEvent } from "../../../../src/kernel/log.ts";
-import { stopRule } from "../../../../src/campaign/admission.ts";
-import { lastReports, poolOf } from "../../../../src/kernel/reports.ts";
-import { practiceRan, ranUnder, rejected, solvesIn, verdictsOf } from "../../../../src/kernel/solves.ts";
-import { taskSets } from "../../../../src/kernel/task.ts";
-import { isString } from "../../../../src/meta/json-shape.ts";
+import { epochsOf } from "#src/campaign/climb.ts";
+import { toLabel } from "#src/campaign/comparison.ts";
+import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
+import { openingOf } from "#src/campaign/opening.ts";
+import { conditionsOf } from "#src/kernel/condition.ts";
+import { proposalsOf } from "#src/kernel/history.ts";
+import type { LogEvent } from "#src/kernel/log.ts";
+import { stopRule } from "#src/campaign/admission.ts";
+import { lastReports, poolOf } from "#src/kernel/reports.ts";
+import { practiceRan, ranUnder, rejected, solvesIn, verdictsOf } from "#src/kernel/solves.ts";
+import { taskSets } from "#src/kernel/task.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import type { Rulings, TaskDraw, Withheld } from "../models.ts";
 
 export interface Log {

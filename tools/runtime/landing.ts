@@ -1,7 +1,7 @@
-import { hold, holderOf, release } from "../../src/meta/holder.ts";
-import { join } from "../../src/meta/path.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
-import { errorMessage } from "../../src/meta/runtime-values.ts";
+import { hold, holderOf, release } from "#src/meta/holder.ts";
+import { join } from "#src/meta/path.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
 import { benchesForRoot, checkPlaces, namedPlaces, type Place } from "../runs/host-config.ts";
 import { git, lines, type Proof, short } from "./gate.ts";
 import { beneath, chainAbove, openPulls, type Pull } from "./pulls.ts";

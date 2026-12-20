@@ -1,6 +1,6 @@
 // no fix
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import type { RuleExample } from "../../rule-examples.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { isRepresentationOwner } from "../shared.ts";
 import {
   classifyUnsafeDictionary,

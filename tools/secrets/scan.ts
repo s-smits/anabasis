@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, statSync } from "../../src/meta/filesystem.ts";
-import { hostTool } from "../../src/meta/host-tool.ts";
-import { keyIfDefined } from "../../src/meta/optional-key.ts";
-import { isPrivateEnvPath } from "../../src/meta/path-segment.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
-import { CAPTURE_MAX_BYTES, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
+import { existsSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
+import { hostTool } from "#src/meta/host-tool.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { isPrivateEnvPath } from "#src/meta/path-segment.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { CAPTURE_MAX_BYTES, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import { scanText, type SecretHit, WAIVER } from "./rules.ts";
 
 const SKIP_CONTENT = [/\.lock$/u, /\.min\.js$/u, /\.map$/u];

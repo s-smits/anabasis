@@ -5,12 +5,12 @@ import {
   readFileSync,
   realpathSync,
   statSync,
-} from "../../src/meta/filesystem.ts";
-import { gitMaybe, gitOutput } from "../../src/meta/git.ts";
-import { dirname, isAbsolute, join, relative, resolve } from "../../src/meta/path.ts";
-import { containsPath } from "../../src/meta/path-containment.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
-import { nonblankLines } from "../../src/meta/text.ts";
+} from "#src/meta/filesystem.ts";
+import { gitMaybe, gitOutput } from "#src/meta/git.ts";
+import { dirname, isAbsolute, join, relative, resolve } from "#src/meta/path.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { nonblankLines } from "#src/meta/text.ts";
 import { importsOf } from "../runtime/gate.ts";
 import sourcePolicy from "./source-policy.json" with { type: "json" };
 import { scanTokens } from "./token-facts.ts";

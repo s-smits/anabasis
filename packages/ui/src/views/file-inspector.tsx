@@ -4,8 +4,8 @@ import { Callout } from "../components/layout.tsx";
 import { Badge, Button } from "../components/primitives.tsx";
 import type { FileContent } from "../models.ts";
 import { bytes } from "./format.ts";
-import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
-import { hasText } from "../../../../src/meta/text.ts";
+import { isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { hasText } from "#src/meta/text.ts";
 
 interface InspectorPayload {
   readonly content: FileContent;

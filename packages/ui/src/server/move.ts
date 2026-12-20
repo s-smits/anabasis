@@ -1,11 +1,11 @@
-import { fixedIn, predicted, type Report, reported } from "../../../../src/campaign/comparison.ts";
-import { decidedBy, type DecidingFactor, testedSet } from "../../../../src/kernel/compare.ts";
-import { readEventAt } from "../../../../src/kernel/log.ts";
-import type { Ran } from "../../../../src/kernel/solves.ts";
-import { taskSets } from "../../../../src/kernel/task.ts";
-import { blockingOf } from "../../../../src/kernel/verify.ts";
-import { asNumber, asString, isString } from "../../../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
+import { fixedIn, predicted, type Report, reported } from "#src/campaign/comparison.ts";
+import { decidedBy, type DecidingFactor, testedSet } from "#src/kernel/compare.ts";
+import { readEventAt } from "#src/kernel/log.ts";
+import type { Ran } from "#src/kernel/solves.ts";
+import { taskSets } from "#src/kernel/task.ts";
+import { blockingOf } from "#src/kernel/verify.ts";
+import { asNumber, asString, isString } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 import {
   isRejection,
   type Move,

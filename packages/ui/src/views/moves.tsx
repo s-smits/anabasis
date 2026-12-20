@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from "react";
-import { plural, tallyText } from "../../../../src/meta/text.ts";
+import { plural, tallyText } from "#src/meta/text.ts";
 import { ExamSide } from "../components/exam-side.tsx";
 import { Section } from "../components/layout.tsx";
 import { Badge, Button, Card, Disclosure, HashValue } from "../components/primitives.tsx";

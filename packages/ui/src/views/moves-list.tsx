@@ -4,7 +4,7 @@ import type { CampaignReading, Move, Promotion } from "../models.ts";
 import { moveTitle, outcomeLabel } from "./campaign-data.ts";
 import { harnessLabel, type Toned } from "./drill.tsx";
 import { duration, money, time } from "./format.ts";
-import { plural } from "../../../../src/meta/text.ts";
+import { plural } from "#src/meta/text.ts";
 
 type Kind = Move["step"];
 

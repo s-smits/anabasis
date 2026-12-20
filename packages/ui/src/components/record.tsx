@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { asRecord, isBoolean, isNumber, isRecord, isString } from "../../../../src/meta/json-shape.ts";
-import type { JsonObject } from "../../../../src/meta/json-shape.ts";
+import { asRecord, isBoolean, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
 
 function label(key: string) {
   const words = key.replaceAll(/([a-z0-9])([A-Z])/gu, "$1 $2").replaceAll(/[_-]/gu, " ");

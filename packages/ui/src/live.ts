@@ -2,8 +2,8 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { API_PREFIX, PARAMETERS, TOKEN_HEADER } from "./models.ts";
 import type { AnswerOf, ApiError, CampaignReading, Endpoint, Query, Refusal } from "./models.ts";
 import { useRoute } from "./route.ts";
-import { asRecord, isRecord, isString } from "../../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../../src/meta/optional-key.ts";
+import { asRecord, isRecord, isString } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 
 function poll(read: () => Promise<void>, intervalMs: number): () => void {
   let stopped = false;

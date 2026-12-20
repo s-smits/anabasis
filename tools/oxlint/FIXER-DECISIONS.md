@@ -16,7 +16,7 @@ A fixer must satisfy all four conditions:
 | --- | --- | --- |
 | `no-hand-rolled-error-render` | routes through `errorMessage` / `asError` | single existing owners |
 | `no-hand-rolled-json-narrow` | `isString`/`isNumber`/`isRecord` null ternary → `asString`/`asNumber`/`asRecord` | single existing owners for `JsonValue`/`unknown` narrowing |
-| `prefer-subpath-import` | relative climb → `#src/...` alias | resolved directly from `package.json` |
+| `prefer-subpath-import` | relative climb → `#src/...` alias | resolved directly from `package.json` `imports` / `tsconfig.json` `paths` |
 | `require-captured-json-runtime` | imports and calls `capturedJsonParse` / `capturedJsonStringify` | single owner and name |
 | `require-meta-runtime-import` | redirects 7 `node:` builtins to `src/meta` | one-to-one wrappers only |
 

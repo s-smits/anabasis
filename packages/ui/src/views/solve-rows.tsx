@@ -5,8 +5,8 @@ import { isRejection, shortHash } from "../models.ts";
 import type { CampaignReading, SolveRow, Tier, Tone, Withheld } from "../models.ts";
 import { EndingBadge, endingOf, harnessLabel, sideLabel } from "./drill.tsx";
 import { money, seconds } from "./format.ts";
-import type { Ruling } from "../../../../src/audit/auditor.ts";
-import { plural } from "../../../../src/meta/text.ts";
+import type { Ruling } from "#src/audit/auditor.ts";
+import { plural } from "#src/meta/text.ts";
 
 type Column = "task" | "comparison" | "side" | "harness" | "ruling";
 

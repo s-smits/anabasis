@@ -2,7 +2,7 @@ import { Info, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { Issue, Tone } from "../models.ts";
 import { Card } from "./primitives.tsx";
-import { hasText } from "../../../../src/meta/text.ts";
+import { hasText } from "#src/meta/text.ts";
 
 export function IssueCallout({
   issue,

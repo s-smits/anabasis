@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { keyIfDefined } from "../../../src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 import {
   type ComparisonBar,
   type Outcomes,

@@ -8,8 +8,8 @@ import {
   ListOrdered,
 } from "lucide-react";
 import { useMemo } from "react";
-import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
-import { countBy } from "../../../../src/meta/tally.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { countBy } from "#src/meta/tally.ts";
 import type { CampaignRow } from "../models.ts";
 import type { Pane } from "../route.ts";
 import { outcomeLabel, tallyText } from "../views/campaign-data.ts";

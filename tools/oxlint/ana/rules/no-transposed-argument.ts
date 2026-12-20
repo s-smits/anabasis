@@ -1,6 +1,6 @@
 // no fix
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import type { RuleExample } from "../../rule-examples.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { bindingName, crossings, identifierName, isCallable, propertyName } from "../shared.ts";
 
 type Callable = ESTree.Function | ESTree.ArrowFunctionExpression;

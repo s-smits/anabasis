@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { type CampaignReading, TOKEN_PARAMETER } from "./models.ts";
-import { keysIf } from "../../../src/meta/optional-key.ts";
+import { keysIf } from "#src/meta/optional-key.ts";
 
 export type Pane = "campaign" | "moves" | "tasks" | "log";
 

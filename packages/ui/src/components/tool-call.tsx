@@ -1,6 +1,6 @@
 import type { ToolCall } from "../models.ts";
 import { Badge } from "./primitives.tsx";
-import { asRecord, isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
+import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 
 function shownArguments(args: JsonValue): string {
   const command = asRecord(args)?.command;

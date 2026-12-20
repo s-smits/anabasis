@@ -1,17 +1,12 @@
-import { eachEvent, type EventKind, eventsOf } from "../../../../src/kernel/log.ts";
-import type { Ending } from "../../../../src/kernel/solve.ts";
-import {
-  sessionIdField,
-  traced as tracedEvent,
-  traceKind,
-  type TraceRole,
-} from "../../../../src/kernel/trace.ts";
-import { asNumber, asString, isString, type JsonObject } from "../../../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
-import { countBy } from "../../../../src/meta/tally.ts";
-import { settledLabels } from "../../../../src/audit/agreement.ts";
-import { normalizeRuling, type Solve } from "../../../../src/kernel/solves.ts";
-import type { Ruling } from "../../../../src/audit/auditor.ts";
+import { eachEvent, type EventKind, eventsOf } from "#src/kernel/log.ts";
+import type { Ending } from "#src/kernel/solve.ts";
+import { sessionIdField, traced as tracedEvent, traceKind, type TraceRole } from "#src/kernel/trace.ts";
+import { asNumber, asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { countBy } from "#src/meta/tally.ts";
+import { settledLabels } from "#src/audit/agreement.ts";
+import { normalizeRuling, type Solve } from "#src/kernel/solves.ts";
+import type { Ruling } from "#src/audit/auditor.ts";
 import type { SolveRow, Tier, ToolCall, Turn } from "../models.ts";
 import { conditionsIn, type Log, once, practiceIn, rulingWithheld } from "./folds.ts";
 import { movesIn } from "./moves.ts";

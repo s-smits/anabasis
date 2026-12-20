@@ -1,6 +1,6 @@
 import * as ts from "typescript5";
 import manifest from "../../package.json" with { type: "json" };
-import { dirname, join } from "../../src/meta/path.ts";
+import { dirname, join } from "#src/meta/path.ts";
 import type { TreeFinding } from "./tree-findings.ts";
 
 interface ImportedBinding {

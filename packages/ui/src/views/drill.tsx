@@ -6,7 +6,7 @@ import type { Live } from "../live.ts";
 import type { Answer, CampaignReading, Tone } from "../models.ts";
 import type { Navigation, RouteChange } from "../route.ts";
 import { digestText } from "./campaign-data.ts";
-import type { Ending as SolveEnding } from "../../../../src/kernel/solve.ts";
+import type { Ending as SolveEnding } from "#src/kernel/solve.ts";
 
 export interface Toned {
   readonly label: string;

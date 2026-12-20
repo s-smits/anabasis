@@ -1,5 +1,5 @@
-import type { DecidingFactor, Tally } from "../../../../src/kernel/compare.ts";
-import { short } from "../../../../src/campaign/move.ts";
+import type { DecidingFactor, Tally } from "#src/kernel/compare.ts";
+import { short } from "#src/campaign/move.ts";
 import type {
   Carried,
   ComparisonBar,

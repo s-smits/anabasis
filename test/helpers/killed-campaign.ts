@@ -1,14 +1,14 @@
-import { examine } from "../../src/examiner/session.ts";
-import { DEFAULT_LEVEL } from "../../src/kernel/compare.ts";
-import { read } from "../../src/kernel/log.ts";
-import { comparisonFloor } from "../../src/kernel/size.ts";
-import { existsSync } from "../../src/meta/filesystem.ts";
-import { dirname, join } from "../../src/meta/path.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
-import { campaignLog } from "../../tools/campaign/campaign.ts";
-import type { Seats } from "../../tools/campaign/campaign-terms.ts";
-import { harnessBuilder } from "../../tools/campaign/harness-builder.ts";
-import { scriptedSeats } from "../../tools/runs/rehearse.ts";
+import { examine } from "#src/examiner/session.ts";
+import { DEFAULT_LEVEL } from "#src/kernel/compare.ts";
+import { read } from "#src/kernel/log.ts";
+import { comparisonFloor } from "#src/kernel/size.ts";
+import { existsSync } from "#src/meta/filesystem.ts";
+import { dirname, join } from "#src/meta/path.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { campaignLog } from "#tools/campaign/campaign.ts";
+import type { Seats } from "#tools/campaign/campaign-terms.ts";
+import { harnessBuilder } from "#tools/campaign/harness-builder.ts";
+import { scriptedSeats } from "#tools/runs/rehearse.ts";
 import { fixtureTasks, gradedOf, layOutPack, OPENED_FROM, scriptedModel } from "./fixture-pack.ts";
 
 export const PACK_TASKS = fixtureTasks(16);

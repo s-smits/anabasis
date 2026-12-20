@@ -1,5 +1,5 @@
 import { defineRule, type ESTree, type Fix, type Fixer } from "@oxlint/plugins";
-import type { RuleExample } from "../../rule-examples.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 import { importSpecifier, isTestFile, isUnder } from "../shared.ts";
 
 const OWNER = new Map([

@@ -1,6 +1,6 @@
-import { gitMaybe, gitText } from "../../src/meta/git.ts";
-import { parseJsonAs } from "../../src/meta/json-runtime.ts";
-import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
+import { gitMaybe, gitText } from "#src/meta/git.ts";
+import { parseJsonAs } from "#src/meta/json-runtime.ts";
+import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 
 export const MERGEABLE_CONTEXT = "mergeable";
 export const STACK_MEMBERS = String.raw`map(select(.open)) | first // empty | "\(.number) \(.pull_requests | map(select(.state == "open") | .number) | join(",")) \(.pull_requests | map(select(.state != "open") | .number) | join(","))"`;

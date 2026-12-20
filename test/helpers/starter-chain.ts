@@ -1,7 +1,7 @@
-import type { EventKind, LogEvent } from "../../src/kernel/log.ts";
-import { wilcoxonP } from "../../src/kernel/compare.ts";
-import { asRecord, isNumber, isString, type JsonObject } from "../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../src/meta/optional-key.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
+import { wilcoxonP } from "#src/kernel/compare.ts";
+import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { roundSolves } from "./logged-round.ts";
 
 interface Measures {

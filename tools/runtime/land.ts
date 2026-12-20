@@ -1,8 +1,8 @@
-import { existsSync } from "../../src/meta/filesystem.ts";
-import { repoRoot } from "../../src/meta/git.ts";
-import { runtimeProcess } from "../../src/meta/process.ts";
-import { runSync } from "../../src/meta/subprocess.ts";
-import { plural } from "../../src/meta/text.ts";
+import { existsSync } from "#src/meta/filesystem.ts";
+import { repoRoot } from "#src/meta/git.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { runSync } from "#src/meta/subprocess.ts";
+import { plural } from "#src/meta/text.ts";
 import type { Place } from "../runs/host-config.ts";
 import { awaitCi, startCi } from "./ci.ts";
 import { addedLine, argsOr, changesSource, failedLine, git, gitSays, proveCommits, short } from "./gate.ts";

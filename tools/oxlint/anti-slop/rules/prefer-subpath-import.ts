@@ -1,18 +1,18 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import type { RuleExample } from "../../rule-examples.ts";
-import { subpathAlias } from "../../ana/shared.ts";
+import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
+import { subpathAlias } from "#tools/oxlint/ana/shared.ts";
 
 export const preferSubpathImportRule = defineRule({
   meta: {
     type: "suggestion",
     fixable: "code",
     docs: {
-      description: "Spell an import that climbs three or more directories through its subpath alias.",
+      description: "Spell an import that climbs two or more directories through its subpath alias.",
       examples: [
         {
-          before: 'import { join } from "../../../../src/meta/path.ts";',
+          before: 'import { join } from "../../src/meta/path.ts";',
           after: 'import { join } from "#src/meta/path.ts";',
-          path: ".claude/skills/oracle-handover/scripts/open-pulls.ts",
+          path: "tools/runtime/lint.ts",
         },
         {
           before: 'const { receipts } = await import("../../../../tools/runs/receipt.ts");',
@@ -23,7 +23,7 @@ export const preferSubpathImportRule = defineRule({
     },
     messages: {
       climbing:
-        'Import "{{alias}}" rather than "{{specifier}}": package.json maps it to the same file, and the alias reads the same from every depth.',
+        'Import "{{alias}}" rather than "{{specifier}}": this package maps it to the same file, and the alias reads the same from every depth.',
     },
     schema: [
       {

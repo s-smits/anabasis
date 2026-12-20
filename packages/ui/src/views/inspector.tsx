@@ -11,7 +11,7 @@ import { bytes, time } from "./format.ts";
 import { useBuildFiles, useHarnessFiles } from "./harness-parts.tsx";
 import { useHeld } from "./held.ts";
 import { useLate } from "./late.ts";
-import { plural } from "../../../../src/meta/text.ts";
+import { plural } from "#src/meta/text.ts";
 
 interface DiffLine {
   readonly kind: "hunk" | "add" | "remove" | "same" | "note";

@@ -1,9 +1,9 @@
-import { mkdtempSync, realpathSync, rmSync } from "../../src/meta/filesystem.ts";
-import { gitMaybe, gitText } from "../../src/meta/git.ts";
-import { tmpdir } from "../../src/meta/os.ts";
-import { join } from "../../src/meta/path.ts";
-import { errorMessage } from "../../src/meta/runtime-values.ts";
-import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
+import { mkdtempSync, realpathSync, rmSync } from "#src/meta/filesystem.ts";
+import { gitMaybe, gitText } from "#src/meta/git.ts";
+import { tmpdir } from "#src/meta/os.ts";
+import { join } from "#src/meta/path.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
+import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { git, short } from "./gate.ts";
 import { gh, openPulls, type Pull } from "./pulls.ts";
 

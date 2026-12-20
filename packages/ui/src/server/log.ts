@@ -1,7 +1,7 @@
-import { type LogEvent, readEventAt, TRACE_KINDS } from "../../../../src/kernel/log.ts";
-import type { TraceRole } from "../../../../src/kernel/trace.ts";
-import { asNumber, asString, isNumber, isRecord, isString } from "../../../../src/meta/json-shape.ts";
-import { plural } from "../../../../src/meta/text.ts";
+import { type LogEvent, readEventAt, TRACE_KINDS } from "#src/kernel/log.ts";
+import type { TraceRole } from "#src/kernel/trace.ts";
+import { asNumber, asString, isNumber, isRecord, isString } from "#src/meta/json-shape.ts";
+import { plural } from "#src/meta/text.ts";
 import type { LogEventDetail, Query, Timeline, TimelineGroup, TimelineRow } from "../models.ts";
 import { money, seconds } from "../views/format.ts";
 import { type Reading, Unanswerable } from "./context.ts";

@@ -1,13 +1,10 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { chromium, errors, expect as web } from "@playwright/test";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
-import { mkdtempSync, realpathSync, rmSync } from "../../../src/meta/filesystem.ts";
-import { tmpdir } from "../../../src/meta/os.ts";
-import { join } from "../../../src/meta/path.ts";
-import {
-  interruptAndReapProcessGroup,
-  terminateAndReapProcessGroupId,
-} from "../../../src/meta/subprocess.ts";
+import { mkdtempSync, realpathSync, rmSync } from "#src/meta/filesystem.ts";
+import { tmpdir } from "#src/meta/os.ts";
+import { join } from "#src/meta/path.ts";
+import { interruptAndReapProcessGroup, terminateAndReapProcessGroupId } from "#src/meta/subprocess.ts";
 import { type Fixture, writeFixtureCampaign } from "./fixture-campaign.ts";
 
 export interface Served {

@@ -1,5 +1,5 @@
-import { nextBound } from "../../../../src/campaign/summary.ts";
-import { fixedIn, type Report, reported } from "../../../../src/campaign/comparison.ts";
+import { nextBound } from "#src/campaign/summary.ts";
+import { fixedIn, type Report, reported } from "#src/campaign/comparison.ts";
 import {
   decidedBy,
   differenceOf,
@@ -9,11 +9,11 @@ import {
   stepTestIn,
   testedSet,
   testOf,
-} from "../../../../src/kernel/compare.ts";
-import { pairsReported } from "../../../../src/kernel/reports.ts";
-import { passed, type Ran } from "../../../../src/kernel/solves.ts";
-import { asNumber, asString, isNumber, isString } from "../../../../src/meta/json-shape.ts";
-import { median } from "../../../../src/meta/tally.ts";
+} from "#src/kernel/compare.ts";
+import { pairsReported } from "#src/kernel/reports.ts";
+import { passed, type Ran } from "#src/kernel/solves.ts";
+import { asNumber, asString, isNumber, isString } from "#src/meta/json-shape.ts";
+import { median } from "#src/meta/tally.ts";
 import type { Carried, ComparisonBar, LeftOut, Move, Outcome, Share } from "../models.ts";
 import { campaignIn, type Log, once, ranIn, reportsIn, rulingsOf } from "./folds.ts";
 

@@ -1,8 +1,8 @@
-import { CALL_KINDS, LOG_FILE, readCompact } from "../../../../src/kernel/log.ts";
-import { sha256 } from "../../../../src/meta/digest.ts";
-import { closeSync, existsSync, openSync, readSync, statSync } from "../../../../src/meta/filesystem.ts";
-import { basename, join } from "../../../../src/meta/path.ts";
-import { errorMessage } from "../../../../src/meta/runtime-values.ts";
+import { CALL_KINDS, LOG_FILE, readCompact } from "#src/kernel/log.ts";
+import { sha256 } from "#src/meta/digest.ts";
+import { closeSync, existsSync, openSync, readSync, statSync } from "#src/meta/filesystem.ts";
+import { basename, join } from "#src/meta/path.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
 import {
   CAMPAIGNS,
   campaignsIn,
@@ -11,7 +11,7 @@ import {
   readable,
   type Run,
   writers,
-} from "../../../../tools/runs/registry.ts";
+} from "#tools/runs/registry.ts";
 import type { Issue } from "../models.ts";
 import { type Reading, Unanswerable } from "./context.ts";
 import type { Log } from "./folds.ts";

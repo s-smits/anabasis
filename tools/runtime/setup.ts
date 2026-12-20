@@ -1,14 +1,14 @@
-import { antigravityAuthStatus } from "../../src/agent/backends/antigravity-auth.ts";
-import type { AntigravityAuthState } from "../../src/agent/backends/antigravity-auth.ts";
-import { type CodexAuthState, codexAuthStatus } from "../../src/agent/backends/codex-auth.ts";
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "../../src/meta/filesystem.ts";
-import { gitMaybe } from "../../src/meta/git.ts";
-import { capturedJsonParse } from "../../src/meta/json-runtime.ts";
-import { asRecord, isString } from "../../src/meta/json-shape.ts";
-import { join } from "../../src/meta/path.ts";
-import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "../../src/meta/process.ts";
-import { runSync, zeroExitText } from "../../src/meta/subprocess.ts";
-import { hasText } from "../../src/meta/text.ts";
+import { antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
+import type { AntigravityAuthState } from "#src/agent/backends/antigravity-auth.ts";
+import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "#src/meta/filesystem.ts";
+import { gitMaybe } from "#src/meta/git.ts";
+import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { asRecord, isString } from "#src/meta/json-shape.ts";
+import { join } from "#src/meta/path.ts";
+import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
+import { hasText } from "#src/meta/text.ts";
 import type { Env } from "../runs/logins.ts";
 
 export type WallStatus =
@@ -291,7 +291,7 @@ function probeSandbox(platform: string, wallCheck: "untested" | "passed"): WallS
 async function probeDeps(root: string): Promise<BinaryStatus> {
   if (!existsSync(join(root, "node_modules"))) return "missing";
   try {
-    (await import("../../src/agent/backends/claude.ts")).claudeExecutable();
+    (await import("#src/agent/backends/claude.ts")).claudeExecutable();
     return "ok";
   } catch {
     return "missing";
@@ -392,7 +392,7 @@ async function configureToken(root: string): Promise<number> {
   const binary =
     Bun.which("claude") ??
     (existsSync(join(root, "node_modules"))
-      ? (await import("../../src/agent/backends/claude.ts")).claudeExecutable()
+      ? (await import("#src/agent/backends/claude.ts")).claudeExecutable()
       : null);
   if (binary === null) {
     console.error(

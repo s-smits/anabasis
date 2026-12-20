@@ -1,12 +1,6 @@
 import { useState } from "react";
-import {
-  AGENT_DIR,
-  BYTECODE,
-  GUIDE_FILE,
-  TOOL_TREE_DIR,
-  TOOLS_SPEC_FILE,
-} from "../../../../src/meta/bundle-layout.ts";
-import { plural } from "../../../../src/meta/text.ts";
+import { AGENT_DIR, BYTECODE, GUIDE_FILE, TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "#src/meta/bundle-layout.ts";
+import { plural } from "#src/meta/text.ts";
 import { type Of, useHarness } from "../live.ts";
 import { useHeld } from "./held.ts";
 

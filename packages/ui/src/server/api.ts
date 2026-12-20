@@ -6,8 +6,8 @@ import { harnessAnswer, harnessDiffAnswer, harnessFileAnswer } from "./harness.t
 import { eventAnswer, logAnswer } from "./log.ts";
 import { moveAnswer, solveAnswer } from "./move.ts";
 import { taskAnswer, tasksAnswer } from "./tasks.ts";
-import { capturedJsonStringify } from "../../../../src/meta/json-runtime.ts";
-import { errorMessage } from "../../../../src/meta/runtime-values.ts";
+import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
 
 export interface ServerOptions {
   readonly repo: string;

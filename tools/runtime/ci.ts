@@ -1,6 +1,6 @@
-import { runtimeProcess } from "../../src/meta/process.ts";
-import { decodeOutput, runSync } from "../../src/meta/subprocess.ts";
-import { plural, textOr } from "../../src/meta/text.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
+import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
+import { plural, textOr } from "#src/meta/text.ts";
 import {
   git,
   gitSays,

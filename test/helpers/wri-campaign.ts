@@ -1,8 +1,8 @@
-import { conditionId, settingId } from "../../src/kernel/condition.ts";
-import type { EventKind, LogEvent } from "../../src/kernel/log.ts";
-import type { JsonObject } from "../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../src/meta/optional-key.ts";
-import { requireJsonValue } from "../../src/meta/stable-json.ts";
+import { conditionId, settingId } from "#src/kernel/condition.ts";
+import type { EventKind, LogEvent } from "#src/kernel/log.ts";
+import type { JsonObject } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { requireJsonValue } from "#src/meta/stable-json.ts";
 import { conditionOf } from "./logged-round.ts";
 
 const START = Date.parse("2026-10-09T12:00:00Z");

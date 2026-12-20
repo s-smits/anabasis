@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from "../../src/meta/filesystem.ts";
-import { gitMaybe } from "../../src/meta/git.ts";
-import { dirname, join } from "../../src/meta/path.ts";
+import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
+import { gitMaybe } from "#src/meta/git.ts";
+import { dirname, join } from "#src/meta/path.ts";
 import { AUTHORED_ROOTS, corpus } from "../loc/source-policy.ts";
 import { NOT_SLOP_LEDGER, readLedger, siteExcerpt, siteId, TREE_RULE_PREFIX } from "./not-slop-ledger.ts";
 import type { Place } from "./not-slop-ledger.ts";

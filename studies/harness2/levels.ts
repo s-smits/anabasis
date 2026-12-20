@@ -7,8 +7,8 @@ import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { isContainedRegularFile } from "#src/meta/path-containment.ts";
-import { CONDITION_LOCK_FILE } from "../../tools/runs/bench-contract.ts";
-import { isTerminalSolverOutcome } from "../../tools/runs/bench-store.ts";
+import { CONDITION_LOCK_FILE } from "#tools/runs/bench-contract.ts";
+import { isTerminalSolverOutcome } from "#tools/runs/bench-store.ts";
 import { HARNESS_DIR } from "../shared/bundle.ts";
 
 const TOOLCHAIN_PATHS = [join(HARNESS_DIR, TOOL_TREE_DIR), "scripts/toolchain"] as const;

@@ -2,7 +2,7 @@ import Fuse from "fuse.js";
 import { Check, ChevronDown } from "lucide-react";
 import { type FocusEvent, memo, useId, useMemo, useRef, useState } from "react";
 import { Search } from "../views/controls.tsx";
-import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 
 interface PickerOption {
   value: string;

@@ -1,8 +1,8 @@
-import { fixedIn, reported } from "../../../../src/campaign/comparison.ts";
-import { readEventAt } from "../../../../src/kernel/log.ts";
-import { passed } from "../../../../src/kernel/solves.ts";
-import { asRecord, isString } from "../../../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
+import { fixedIn, reported } from "#src/campaign/comparison.ts";
+import { readEventAt } from "#src/kernel/log.ts";
+import { passed } from "#src/kernel/solves.ts";
+import { asRecord, isString } from "#src/meta/json-shape.ts";
+import { keyIfDefined } from "#src/meta/optional-key.ts";
 import type {
   Issue,
   LeftOut,

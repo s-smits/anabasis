@@ -1,4 +1,4 @@
-import { runtimeProcess } from "../../src/meta/process.ts";
+import { runtimeProcess } from "#src/meta/process.ts";
 
 const darwin = runtimeProcess.platform === "darwin";
 

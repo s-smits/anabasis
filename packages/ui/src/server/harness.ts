@@ -1,21 +1,14 @@
 import { createTwoFilesPatch } from "diff";
-import {
-  closeSync,
-  openSync,
-  readdirSync,
-  readSync,
-  realpathSync,
-  statSync,
-} from "../../../../src/meta/filesystem.ts";
-import { TOOL_TREE_DIR } from "../../../../src/meta/bundle-layout.ts";
-import { sha256 } from "../../../../src/meta/digest.ts";
-import { capturedJsonParse, capturedJsonStringify } from "../../../../src/meta/json-runtime.ts";
-import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
-import { containsPath } from "../../../../src/meta/path-containment.ts";
-import { isSafePathSegment } from "../../../../src/meta/path-segment.ts";
-import { dirname, extname, join, relative } from "../../../../src/meta/path.ts";
-import { errorMessage } from "../../../../src/meta/runtime-values.ts";
-import { programsOf } from "../../../../src/harness/programs.ts";
+import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "#src/meta/filesystem.ts";
+import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
+import { sha256 } from "#src/meta/digest.ts";
+import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
+import { isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { containsPath } from "#src/meta/path-containment.ts";
+import { isSafePathSegment } from "#src/meta/path-segment.ts";
+import { dirname, extname, join, relative } from "#src/meta/path.ts";
+import { errorMessage } from "#src/meta/runtime-values.ts";
+import { programsOf } from "#src/harness/programs.ts";
 import type { FileContent, HarnessDiff, HarnessFile, HarnessFiles, Issue, Query } from "../models.ts";
 import type { Reading } from "./context.ts";
 import type { Log } from "./folds.ts";

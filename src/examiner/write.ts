@@ -74,10 +74,7 @@ interface Terms {
   readonly requireWitness?: boolean | undefined;
 }
 
-interface TriedTask {
-  readonly instance: Task;
-  readonly best?: Witness & { readonly measure: number | null };
-}
+type TriedTask = { readonly instance: Task; readonly best?: Witness & { readonly measure: number | null } };
 
 interface Desk {
   request: Terms;
@@ -98,11 +95,11 @@ interface Desk {
   readonly home: string | undefined;
 }
 
-interface Lent {
+type Lent = {
   readonly stop?: AbortSignal;
   readonly within?: Desk["within"];
   readonly home?: string | undefined;
-}
+};
 
 const TASK_ADMISSION = "task.gate";
 const SPELLED = {
@@ -805,7 +802,7 @@ export function writing(
       Object.assign(desk, { request: next, proposed: 0, issued: 0, held: [], refused: [] });
       const events = read(next.log, OPENING_KINDS);
       if (pendingDecision(events) !== null) desk.tried.clear();
-      const since = events.findLastIndex(({ kind }) => kind === "exam.started");
+      const since = eventsOf(events, "exam.started").at(-1)?.index ?? -1;
       askSince = since;
       const { opening, wake } = openedOn(next, events, since);
       told = opening;

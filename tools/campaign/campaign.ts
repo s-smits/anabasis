@@ -28,6 +28,7 @@ import { type Contract, contractHash } from "#src/kernel/contract.ts";
 import {
   append,
   CALL_KINDS,
+  eventsOf,
   LOG_FILE,
   type LogEvent,
   read,
@@ -54,7 +55,7 @@ import {
 import { gitMaybe, worktrees } from "#src/meta/git.ts";
 import { hold, release } from "#src/meta/holder.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isString } from "#src/meta/json-shape.ts";
+import { textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { homedir } from "#src/meta/os.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
@@ -149,8 +150,10 @@ export function seatFork(
     if (!isSafePathSegment(from)) throw new Error(`--fork-from ${from}: name a session or a .jsonl path`);
     for (const dir of dirs) {
       const events = readCompact(join(dir, LOG_FILE), CALL_KINDS);
-      const started = events.find(({ kind, data }) => kind === `${seat}.started` && data.session === from);
-      const root = isString(started?.data.conversation) ? started.data.conversation : from;
+      const started = eventsOf(events, `${seat}.started`).find(
+        ({ event }) => event.data.session === from,
+      )?.event;
+      const root = textOf(started?.data.conversation, from);
       const transcript = join(dir, CLAUDE_SESSIONS_DIR, `${root}.jsonl`);
       if (!existsSync(transcript)) continue;
       const turn = root === from ? atTurn : traceOf(events, seat, from).turns[atTurn - 1]?.turn;

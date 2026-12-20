@@ -149,7 +149,7 @@ const indexByKind = memoByArray((events: readonly LogEvent[]) => {
     if (list === undefined) map.set(event.kind, [{ index, event }]);
     else list.push({ index, event });
   }
-  return { map, multi: new Map<readonly EventKind[], IndexedEvent[]>() };
+  return { map, multi: new Map<string, IndexedEvent[]>() };
 });
 const ORIGINAL_INDEX = new WeakMap<LogEvent, number>();
 const TAIL_CACHE = new Map<string, TailEntry>();
@@ -559,11 +559,12 @@ export function eventsOf(
   let list: IndexedEvent[];
   if (isString(kinds)) list = cached.map.get(kinds) ?? [];
   else {
-    const hit = cached.multi.get(kinds);
+    const key = kinds.join("|");
+    const hit = cached.multi.get(key);
     if (hit !== undefined) list = hit;
     else {
       list = kinds.flatMap((kind) => cached.map.get(kind) ?? []).toSorted((a, b) => a.index - b.index);
-      cached.multi.set(kinds, list);
+      cached.multi.set(key, list);
     }
   }
   return upTo >= events.length - 1 ? list : list.filter(({ index }) => index <= upTo);

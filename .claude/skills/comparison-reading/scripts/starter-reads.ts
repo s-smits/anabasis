@@ -13,7 +13,7 @@ import {
 import type { Split, StarterRead, TaskCohort } from "#src/campaign/climb.ts";
 import { calledBy, namesOf } from "#src/campaign/move.ts";
 import { isSignificant, signedRanks, type StepTest, type Tally, testOf } from "#src/kernel/compare.ts";
-import { type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";
 import { solvesIn } from "#src/kernel/solves.ts";
 import { textOf } from "#src/meta/json-shape.ts";
@@ -265,7 +265,7 @@ function campaignLines(
 
 export function starterLines(events: readonly LogEvent[], rows: "tasks" | "reads" = "reads"): string[] {
   const reads = starterReads(events);
-  if (reads.length === 0 && !events.some(({ kind }) => kind === "harness.promoted")) {
+  if (reads.length === 0 && eventsOf(events, "harness.promoted").length === 0) {
     return ["no promotion in this log, so no starter read"];
   }
   return [...LEGEND, ...campaignLines(events, reads, rows)];

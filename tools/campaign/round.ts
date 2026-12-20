@@ -34,7 +34,7 @@ import {
 import { poweredFloor } from "#src/kernel/size.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
-import { asRecord, isString, numberOf } from "#src/meta/json-shape.ts";
+import { asRecord, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { hasText, plural } from "#src/meta/text.ts";
 import { median } from "#src/meta/tally.ts";
@@ -361,11 +361,12 @@ export async function runSession(input: {
 }) {
   const { campaign, setting, cap, session, seated = solved } = input;
   const events = readCompact(campaign.log, TRACE_KINDS);
-  const prior = events.find(({ kind, data }) => kind === "build.started" && data.session === session)?.data;
+  const prior = eventsOf(events, "build.started").find(({ event }) => event.data.session === session)?.event
+    .data;
   const began = prior?.parent;
   const limits = asRecord(prior?.limits);
   const [parent, reference] = await Promise.all([
-    resolveCheckpoint(campaign, "--parent", isString(began) ? began : (input.parent ?? "latest")),
+    resolveCheckpoint(campaign, "--parent", textOf(began, input.parent ?? "latest")),
     resolveCheckpoint(campaign, "--reference", PROMOTED),
   ]);
   const seats = seated(campaign, { builder: input.builder?.model, reference: reference.dir });

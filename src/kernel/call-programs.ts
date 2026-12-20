@@ -303,18 +303,10 @@ export function callPrograms(call: { readonly tool: string; readonly args: JsonV
   return isString(command) ? programsIn(command) : { ...EMPTY_SEGMENT, unattributed: 1 };
 }
 
-interface SolveProgramSummary {
-  readonly name: string;
-  readonly substantiveCalls: number;
-  readonly helpCalls: number;
-  readonly failedCalls: number;
-  readonly ambiguousFailedCalls: number;
-}
-
 export function summarizeSolvePrograms(
   calls: readonly { readonly tool: string; readonly args: JsonValue; readonly isError: boolean }[],
   shipped: readonly string[],
-): SolveProgramSummary[] {
+) {
   const counts = new Map(
     shipped.map((name) => [
       name,

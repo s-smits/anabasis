@@ -201,7 +201,8 @@ function validOf(
   },
 ): Valid {
   const { labels, pairs, scorable } = ctx;
-  const start = events.findIndex(({ kind, data }) => kind === STARTED && data.session === fixed.id);
+  const start =
+    eventsOf(events, STARTED).find(({ event: { data } }) => data.session === fixed.id)?.index ?? -1;
   const { referenceFeasible, bests } = poolOf(start < 0 ? events : events.slice(0, start));
   const { objective, judge, solves } = fixed;
   const verdicts = objective === undefined ? undefined : verdictsOf(events);

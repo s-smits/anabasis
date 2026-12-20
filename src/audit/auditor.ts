@@ -146,7 +146,7 @@ function exactReplicateRuling(
   solve: string,
   taskId: string,
 ): { readonly finding: AuditFinding; readonly from: string } | null {
-  const since = events.findLastIndex(({ kind }) => kind === "checker.read");
+  const since = eventsOf(events, "checker.read").at(-1)?.index ?? -1;
   const scoped = since === -1 ? events : events.slice(since);
   const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
   const current = ran.get(solve);

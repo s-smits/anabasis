@@ -102,7 +102,7 @@ function familyOf(events: readonly LogEvent[], opening: Opening) {
 function examFault(events: readonly LogEvent[]): string | null {
   const checker = frozenChecker(events);
   if (checker === null) return "exam checker was never frozen";
-  const at = events.findLastIndex(({ kind }) => kind === "contract.frozen");
+  const at = eventsOf(events, "contract.frozen").at(-1)?.index ?? -1;
   const { faults, despite, admitted } = events[at]?.data ?? {};
   if (faults !== undefined || despite !== undefined) return "contract was frozen despite faults";
   const later = eventsOf(events, "checker.read").flatMap(({ index, event: { data } }) =>

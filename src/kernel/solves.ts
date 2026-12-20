@@ -247,18 +247,7 @@ export function checkerVerdict(data: JsonObject): VerifyResult | null {
     : null;
 }
 
-interface DeliverablesSummary {
-  readonly verdicts: number;
-  readonly withFiles: number;
-  readonly totalFiles: number;
-  readonly maxBytes: number;
-  readonly atBound: number;
-}
-
-export function deliverablesSummary(
-  events: readonly LogEvent[],
-  solveIds?: ReadonlySet<string>,
-): DeliverablesSummary {
+export function deliverablesSummary(events: readonly LogEvent[], solveIds?: ReadonlySet<string>) {
   let [verdicts, withFiles, totalFiles, maxBytes, atBound] = [0, 0, 0, 0, 0];
   for (const {
     event: { data },

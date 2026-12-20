@@ -15,20 +15,6 @@ import { tablesOf, VERDICTS, WRI } from "./findings.ts";
 
 export { WRI };
 
-interface InvestigationEntry {
-  readonly folder: string;
-  readonly date: string | null;
-  readonly campaigns: readonly string[];
-  readonly logs: readonly string[];
-  readonly multiCampaign: boolean;
-  readonly summary: string | null;
-  readonly constraint: string | null;
-  readonly findings: Readonly<Record<string, number>> | null;
-  readonly vetting: Readonly<Record<string, number>> | null;
-  readonly files: readonly string[];
-  readonly parsed: string;
-}
-
 export interface SynthesisRef {
   readonly folder: string;
   readonly date: string | null;
@@ -103,7 +89,7 @@ function counted(counts: Readonly<Record<string, number>> | null): string {
         .join(", ");
 }
 
-function entryOf(root: string, folder: string): InvestigationEntry {
+function entryOf(root: string, folder: string) {
   const dir = join(root, folder);
   const names = readdirSync(dir).toSorted((a, b) => compareCodeUnits(basename(b, ".md"), basename(a, ".md")));
   const summary = STAND_INS.flatMap((re) => names.find((n) => re.test(n)) ?? [])[0] ?? null;
@@ -200,7 +186,7 @@ export function synthesesByCampaign(root: string): Map<string, SynthesisRef> {
   return found;
 }
 
-export function investigationEntries(root: string): InvestigationEntry[] {
+export function investigationEntries(root: string) {
   if (!existsSync(root)) return [];
   return readdirSync(root)
     .filter((n) => !n.startsWith(".") && n !== INDEX && isDir(join(root, n)))

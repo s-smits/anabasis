@@ -506,7 +506,7 @@ export function toolsetCollector(harnesses: readonly string[], statesDir?: strin
         for (const doc of meta.docs) if (docReadMatches(args.path, doc)) sig.docsRead.add(doc);
       }
       if (c.tool === "bash") {
-        const cmd = isString(args?.command) ? args.command : "";
+        const cmd = textOf(args?.command);
         for (const doc of meta.docs) if (docMatchers.get(doc)?.test(cmd) === true) sig.docsBash.add(doc);
       } else if (!meta.native.has(c.tool)) return;
       const [helpSet, unshippedSet] = [new Set(ran.helpOnly), new Set(ran.unshipped)];

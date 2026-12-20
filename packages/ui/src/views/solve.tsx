@@ -1,4 +1,4 @@
-import { ExamSide, RulingWithheld } from "../components/exam-side.tsx";
+import { ExamSide, RulingWithheld } from "../components/table.tsx";
 import { Section } from "../components/layout.tsx";
 import { Badge, Card, Code } from "../components/primitives.tsx";
 import { RecordView } from "../components/record.tsx";

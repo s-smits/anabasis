@@ -6,7 +6,6 @@ import { EfficiencyChart, HeadroomChart, SignalChart } from "../components/chart
 import { SpendChart } from "../components/charts/small.tsx";
 import { MetricCard, MetricGrid, Section } from "../components/layout.tsx";
 import { Badge, Button, Card, Disclosure, HashValue, NoSignal } from "../components/primitives.tsx";
-import { matchesTerms } from "../components/tool-call.tsx";
 import { detailsOf, type Of } from "../live.ts";
 import type { CampaignReading, HarnessCard, Tone } from "../models.ts";
 import { type Navigation, type PaneProps, useKept } from "../route.ts";
@@ -21,10 +20,10 @@ import {
   STARTER_NAME,
   tallyText,
 } from "./campaign-data.ts";
-import { Search } from "./controls.tsx";
+import { Search } from "../components/picker.tsx";
 import { AnswerIssues } from "./drill.tsx";
-import { bytes, money, percent, time } from "./format.ts";
-import { PART_NAMES, partOf, useHarnessFiles } from "./harness-parts.tsx";
+import { bytes, matchesTerms, money, percent, time } from "./format.ts";
+import { PART_NAMES, partOf, useHarnessFiles } from "./inspector.tsx";
 
 const KEYS = { ArrowLeft: -1, ArrowRight: 1 } as const;
 const STARTER = "starter";

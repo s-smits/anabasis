@@ -19,7 +19,6 @@ import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/size.ts";
 import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
-import { runLockedCampaign } from "./lock.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -51,6 +50,7 @@ import {
   packNamed,
   recordedSetting,
   REPO,
+  runLockedCampaign,
   settingAsked,
   sweepOptions,
   treeFault,

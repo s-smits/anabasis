@@ -1,17 +1,61 @@
-import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useRef } from "react";
-import { ExamSide } from "../components/exam-side.tsx";
+import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import {
+  AGENT_DIR,
+  BYTECODE,
+  GUIDE_FILE,
+  TOOL_TREE_DIR,
+  TOOLS_SPEC_FILE,
+} from "../../../../src/meta/bundle-layout.ts";
+import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
+import { hasText, plural } from "../../../../src/meta/text.ts";
 import { Callout } from "../components/layout.tsx";
 import { Badge, Button } from "../components/primitives.tsx";
 import { RecordView } from "../components/record.tsx";
-import { type Of, useEvent, useHarnessDiff, useHarnessFile } from "../live.ts";
+import { ExamSide } from "../components/table.tsx";
+import { type Of, useEvent, useHarness, useHarnessDiff, useHarnessFile } from "../live.ts";
 import type { CampaignReading, FileContent, HarnessDiff, HarnessFile, Tier } from "../models.ts";
 import type { Navigation } from "../route.ts";
 import { useHeld, useLate } from "../waited.ts";
 import { AnswerIssues, harnessLabel } from "./drill.tsx";
 import { bytes, time } from "./format.ts";
-import { useBuildFiles, useHarnessFiles } from "./harness-parts.tsx";
-import { isString, type JsonValue } from "../../../../src/meta/json-shape.ts";
-import { hasText, plural } from "../../../../src/meta/text.ts";
+
+const PARTS: readonly (readonly [string, (path: string) => boolean])[] = [
+  ["Guide", (path) => path === `${AGENT_DIR}${GUIDE_FILE}`],
+  ["Tool definitions", (path) => path === TOOLS_SPEC_FILE || path === `${AGENT_DIR}tools.ts`],
+  ["Programs", (path) => path.startsWith(`${TOOL_TREE_DIR}/bin/`)],
+  ["Library", (path) => path.startsWith(`${TOOL_TREE_DIR}/lib/`)],
+  ["Docs", (path) => path.startsWith(`${TOOL_TREE_DIR}/docs/`)],
+  ["Toolchain", (path) => path.startsWith(`${TOOL_TREE_DIR}/`)],
+];
+export const PART_NAMES: readonly string[] = [...PARTS.map(([part]) => part), "Other"];
+
+export const partOf = (path: string): string => PARTS.find(([, holds]) => holds(path))?.[0] ?? "Other";
+
+function useBuildFiles<File extends { readonly path: string }>(
+  files: readonly File[],
+): { listed: File[]; toggle: React.JSX.Element | null } {
+  const [shown, setShown] = useState(false);
+  const built = files.filter(({ path }) => BYTECODE.test(path)).length;
+  const rank = (path: string) => PART_NAMES.indexOf(partOf(path));
+  const listed = (shown ? files : files.filter(({ path }) => !BYTECODE.test(path))).toSorted(
+    (a, b) => rank(a.path) - rank(b.path) || a.path.localeCompare(b.path),
+  );
+  const toggle =
+    built === 0 ? null : (
+      <button type="button" className="ana-evidence-link ana-build-toggle" onClick={() => setShown(!shown)}>
+        {shown
+          ? `Hide ${plural(built, "bytecode cache file")}`
+          : `${plural(built, "bytecode cache file")} hidden`}
+      </button>
+    );
+  return { listed, toggle };
+}
+
+export function useHarnessFiles(of: Of, digest: string) {
+  const files = useHarness(of, digest);
+  const held = useHeld(digest, files.current ? files.data : null);
+  return { files, ...held, ...useBuildFiles(held.view?.files ?? []) };
+}
 
 interface InspectorPayload {
   readonly content: FileContent;

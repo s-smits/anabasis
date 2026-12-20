@@ -16,7 +16,7 @@ import {
 } from "../../views/campaign-data.ts";
 import type { EfficiencyRow, HeadroomRow, SignalRow } from "../../views/campaign-data.ts";
 import { money } from "../../views/format.ts";
-import { ChartContainer, ChartTooltip } from "../ui/chart.tsx";
+import { ChartContainer, ChartTooltip } from "./small.tsx";
 
 const ACCENT = "var(--ana-accent)";
 const BAD = "var(--ana-bad)";

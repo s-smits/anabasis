@@ -3,7 +3,7 @@ import { hostRoute, parseCliArgs, runCommand, SKILL_REPO } from "#skills/main/cl
 import { campaignLabel, campaignName, namedLogs } from "#skills/main/logs.ts";
 import { countsLine, formatTally, printed } from "#skills/main/print.ts";
 import { summed } from "#skills/main/stats.ts";
-import { overloadOf, spansOf, unionMs, waitedMs, waitsOf } from "#skills/main/time.ts";
+import { overloadOf, spansOf, unionMs, waitedMs, waitsOf } from "../src/kernel/meter.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { MINUTE_MS } from "#src/meta/clock.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";

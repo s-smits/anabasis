@@ -24,8 +24,8 @@ import {
   type Slot,
   tallyText,
 } from "../../views/campaign-data.ts";
-import { OUTCOMES } from "../../views/outcome.ts";
-import { ChartContainer, ChartTooltip } from "../ui/chart.tsx";
+import { OUTCOMES } from "../../views/format.ts";
+import { ChartContainer, ChartTooltip } from "./small.tsx";
 
 type Series = Outcome | `${Outcome}Quiet` | "open";
 type Row = { readonly key: string } & Partial<Record<Series, number>>;

@@ -52,6 +52,7 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, worktrees } from "#src/meta/git.ts";
+import { hold, release } from "#src/meta/holder.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined } from "#src/meta/optional-key.ts";
@@ -713,4 +714,26 @@ export function firstRecord(
     ...(ran.limits.modelTurns === undefined ? [] : [`--solve-model-turns ${String(ran.limits.modelTurns)}`]),
   ].join(" ");
   return `the campaign's log records no setting yet, and this command names another than its last test-side solves ran under, which was ${was}. Name that setting, which is then recorded as the campaign's; another setting is another campaign (tools/campaign/campaign.ts)`;
+}
+
+export async function runLockedCampaign<T>(
+  log: string,
+  name: string,
+  dryRun: boolean,
+  run: (lockNow: () => void) => Promise<T>,
+): Promise<T> {
+  const lock = join(dirname(log), "campaign.lock");
+  let locked = false;
+  const acquire = (): void => {
+    if (dryRun || locked) return;
+    mkdirSync(dirname(lock), { recursive: true });
+    if (!hold(lock)) throw new Error(`campaign ${name} is already held by another live campaign process`);
+    locked = true;
+  };
+  if (existsSync(dirname(log))) acquire();
+  try {
+    return await run(acquire);
+  } finally {
+    if (locked) release(lock);
+  }
 }

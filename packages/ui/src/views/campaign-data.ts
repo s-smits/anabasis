@@ -9,7 +9,7 @@ import type {
   RoleSpend,
   SpendPoint,
 } from "../models.ts";
-import { OUTCOMES } from "./outcome.ts";
+import { OUTCOMES } from "./format.ts";
 
 const STARTER_LETTER = "A";
 export const STARTER_NAME = "Starter Pack";

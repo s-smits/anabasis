@@ -444,25 +444,29 @@ export function unionMs(windows: readonly { readonly from: number; readonly unti
   return held;
 }
 
-export function waitsOf(events: readonly LogEvent[]): { from: number; until: number; kind: string }[] {
-  const waits: { from: number; until: number; kind: string }[] = [];
-  let boundary = Date.parse(events.at(-1)?.at ?? "");
-  for (const {
-    event: { at, kind, data },
-  } of eventsOf(events, WAIT_SCAN_KINDS).toReversed()) {
-    const from = Date.parse(at);
-    if (ONWARD.has(kind)) {
-      boundary = from;
-      continue;
+export const waitsOf = memoByArray(
+  (
+    events: readonly LogEvent[],
+  ): readonly { readonly from: number; readonly until: number; readonly kind: string }[] => {
+    const waits: { from: number; until: number; kind: string }[] = [];
+    let boundary = Date.parse(events.at(-1)?.at ?? "");
+    for (const {
+      event: { at, kind, data },
+    } of eventsOf(events, WAIT_SCAN_KINDS).toReversed()) {
+      const from = Date.parse(at);
+      if (ONWARD.has(kind)) {
+        boundary = from;
+        continue;
+      }
+      if (!isNumber(data.ms)) continue;
+      if (data.for === undefined) waits.push({ from: from - data.ms, until: from, kind: "load" });
+      else if (data.for === "provider" || data.for === "network") {
+        waits.push({ from, until: Math.min(from + data.ms, boundary), kind: data.for });
+      }
     }
-    if (!isNumber(data.ms)) continue;
-    if (data.for === undefined) waits.push({ from: from - data.ms, until: from, kind: "load" });
-    else if (data.for === "provider" || data.for === "network") {
-      waits.push({ from, until: Math.min(from + data.ms, boundary), kind: data.for });
-    }
-  }
-  return waits;
-}
+    return waits;
+  },
+);
 
 export const waitedMs = (
   waits: readonly { from: number; until: number }[],
@@ -496,21 +500,33 @@ export function overloadOf(events: readonly LogEvent[]): (from: number, to: numb
   };
 }
 
-export function activeClockOf(events: readonly LogEvent[]): (at: string) => number {
+export const activeClockOf = memoByArray((events: readonly LogEvent[]): ((at: string) => number) => {
   const times = events.map(({ at }) => Date.parse(at)).filter((ms) => !Number.isNaN(ms));
   const [first] = times;
   if (first === undefined) return () => 0;
-  const waits = waitsOf(events);
-  const silences = times.slice(1).flatMap((at, index) => {
-    const prev = times[index] ?? at;
-    return at - prev >= SILENCE_MS ? [{ from: prev, until: at }] : [];
-  });
-  const idle = [...waits, ...silences];
+  const raw: { from: number; until: number }[] = [...waitsOf(events)];
+  for (let i = 1; i < times.length; i += 1) {
+    const [prev, at] = [times[i - 1] ?? 0, times[i] ?? 0];
+    if (at - prev >= SILENCE_MS) raw.push({ from: prev, until: at });
+  }
+  const idle: { from: number; until: number }[] = [];
+  for (const { from, until } of raw.toSorted((a, b) => a.from - b.from)) {
+    if (!(until > from)) continue;
+    const prev = idle.at(-1);
+    if (prev !== undefined && from <= prev.until) prev.until = Math.max(prev.until, until);
+    else idle.push({ from, until });
+  }
   return (at) => {
     const ms = Date.parse(at);
-    return Number.isNaN(ms) ? 0 : Math.max(0, ms - first - waitedMs(idle, first, ms)) / HOUR_MS;
+    if (Number.isNaN(ms)) return 0;
+    let waited = 0;
+    for (const { from, until } of idle) {
+      if (from >= ms) break;
+      if (until > first) waited += Math.min(until, ms) - Math.max(from, first);
+    }
+    return Math.max(0, ms - first - waited) / HOUR_MS;
   };
-}
+});
 
 interface SolveEconomy {
   readonly meanBill: number | null;

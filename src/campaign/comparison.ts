@@ -203,7 +203,7 @@ function validOf(
   const { labels, pairs, scorable } = ctx;
   const start =
     eventsOf(events, STARTED).find(({ event: { data } }) => data.session === fixed.id)?.index ?? -1;
-  const { referenceFeasible, bests } = poolOf(start < 0 ? events : events.slice(0, start));
+  const { referenceFeasible, bests } = poolOf(events, start < 0 ? events.length - 1 : start - 1);
   const { objective, judge, solves } = fixed;
   const verdicts = objective === undefined ? undefined : verdictsOf(events);
   const held = new Set(taskSets(events).held);

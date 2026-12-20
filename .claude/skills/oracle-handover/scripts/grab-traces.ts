@@ -7,6 +7,7 @@ import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull } from "#src/meta/optional-key.ts";
 import { basename, dirname } from "#src/meta/path.ts";
 import { plural } from "#src/meta/text.ts";
+import { pushTo } from "#src/meta/tally.ts";
 import { CODING_TOOLS } from "#src/meta/bundle-layout.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 
@@ -128,7 +129,7 @@ function groupsOf(events: readonly LogEvent[], seat: TraceRole, id: string | nul
   for (const each of own) {
     const was = open.get(each.id);
     if (each.part === "call" && firstPart.get(each.id) === "call") {
-      held.set(each.id, [...(held.get(each.id) ?? []), each]);
+      pushTo(held, each.id, each);
       continue;
     }
     if (each.part === "call" && was !== undefined && (each.turn === null || each.turn === was.turn)) {

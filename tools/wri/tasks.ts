@@ -274,12 +274,10 @@ function feedbackRows(log: Index): string[] {
     );
     const cut = checkpoint?.index ?? index;
     const groups = [
-      ...practiceRecords(
-        events.slice(0, cut),
-        fresh,
-        old,
-        asString(data.setting ?? compared?.last.setting),
-      ).records.values(),
+      ...practiceRecords(events, fresh, old, {
+        setting: asString(data.setting ?? compared?.last.setting),
+        upTo: cut - 1,
+      }).records.values(),
     ];
     const candidate = groups.filter((r) => r.has(fresh));
     const earlier = groups.filter((r) => r.has(old) && [...r.keys()].some((h) => h !== old && h !== fresh));

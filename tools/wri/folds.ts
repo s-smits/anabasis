@@ -12,6 +12,7 @@ import { CHECK_DEFECT, STARTED as COMPARISON_STARTED, REPORTED } from "#src/camp
 import type { CampaignStep } from "#src/campaign/summary.ts";
 import { short } from "#src/campaign/move.ts";
 import {
+  asArray,
   asNumber,
   asRecord,
   asString,
@@ -19,6 +20,8 @@ import {
   isNumber,
   isString,
   memoByArray,
+  numberOf,
+  textOf,
 } from "#src/meta/json-shape.ts";
 import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { countBy } from "#src/meta/tally.ts";
@@ -190,10 +193,9 @@ export interface Trigger {
 
 type Split = NonNullable<Parameters<typeof pairsReported>[2]>;
 
-export const text = (value: JsonValue | undefined): string => (isString(value) ? value : "");
-export const count = (value: JsonValue | undefined): number => (isNumber(value) ? value : 0);
-export const items = (value: JsonValue | undefined): readonly JsonValue[] =>
-  Array.isArray(value) ? value : [];
+export const text = textOf;
+export const count = numberOf;
+export const items = asArray;
 export const strings = asStrings;
 export { share };
 export const percent = (part: number): string => `${(part * 100).toFixed(1)}%`;

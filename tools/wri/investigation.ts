@@ -139,9 +139,8 @@ export const weightOf = (lanes: readonly Lane[]): number => lanes.reduce((sum, l
 export function numbersOf(spec: string): number[] {
   return spec.split(",").flatMap((part) => {
     const [from, to = from] = part.split("-").map(Number);
-    if (from === undefined || to === undefined || !Number.isInteger(from) || !Number.isInteger(to)) {
+    if (from === undefined || to === undefined || !Number.isInteger(from) || !Number.isInteger(to))
       throw new Error(`--lanes ${spec}: ${part} is no lane or range of lanes`);
-    }
     return Array.from({ length: to - from + 1 }, (_, i) => from + i);
   });
 }
@@ -149,9 +148,8 @@ export function numbersOf(spec: string): number[] {
 export function movedTo(log: string, held: readonly { name: string; path: string }[]): string {
   const name = basename(dirname(log));
   const run = held.find((e) => e.name === name);
-  if (run === undefined) {
+  if (run === undefined)
     throw new Error(`${log} is gone, and no worktree or archive holds a campaign ${name}`);
-  }
   return run.path;
 }
 
@@ -162,18 +160,15 @@ export function selected(
 ): { open: Lane[]; isolated: Lane[]; waiting: Lane[] } {
   const started = new Set(triggers.map((t) => t.lane));
   const unknown = (named ?? []).filter((n) => !lanes.some((l) => l.number === n));
-  if (unknown.length > 0) {
-    throw new Error(`no lane ${unknown.join(", ")} in the catalogue`);
-  }
+  if (unknown.length > 0) throw new Error(`no lane ${unknown.join(", ")} in the catalogue`);
   const picked = lanes.filter((l) =>
     named === null ? !l.isolated && (l.standing || started.has(l.number)) : named.includes(l.number),
   );
   const idle = picked.filter((l) => l.isolated && !started.has(l.number));
-  if (idle.length > 0) {
+  if (idle.length > 0)
     throw new Error(
       `lane ${idle.map((l) => l.number).join(", ")} runs only on its trigger, and the log fired none`,
     );
-  }
   return {
     open: picked.filter((l) => !l.isolated),
     isolated: picked.filter((l) => l.isolated),
@@ -545,15 +540,11 @@ export function reportOf(
       const res =
         RESOLUTIONS.find((r) => how.startsWith(r)) ??
         [...RESOLUTION_SYNONYMS].find(([a]) => how.startsWith(a))?.[1];
-      if (res !== undefined) {
-        resolved[id] = res;
-      }
+      if (res !== undefined) resolved[id] = res;
     } else if (kind === QUESTION) {
       const m = QUESTION_VERDICT_LEAD.exec(plain(how));
       const v = QUESTION_VERDICTS.find((x) => x === m?.[1]?.toLowerCase());
-      if (v !== undefined && m?.[2]?.trim() !== "") {
-        answered[id] = { verdict: v, text: how };
-      }
+      if (v !== undefined && m?.[2]?.trim() !== "") answered[id] = { verdict: v, text: how };
     }
   }
   const owed = (
@@ -639,9 +630,7 @@ export function reportIndex(
   const rows = assignedOf(shared);
   const predictions = rows.flatMap(({ kind, id, lanes: named }) => {
     const open = kind === PREDICTION ? named.filter((l) => !unframed.has(l)) : [];
-    if (open.length === 0) {
-      return [];
-    }
+    if (open.length === 0) return [];
     const notes = RESOLUTIONS.flatMap((how) => {
       const by = reports.filter(({ resolved }) => resolved[id] === how).map(({ lane }) => lane);
       return by.length === 0 ? [] : [`${how} by lane ${by.join(", ")}`];
@@ -655,9 +644,7 @@ export function reportIndex(
   const okReports = reports.filter(({ state }) => state === "ok");
   const qItems = rows.flatMap(({ kind, id, lanes: named, question }) => {
     const open = kind === QUESTION ? named.filter((l) => !unframed.has(l)) : [];
-    if (open.length === 0) {
-      return [];
-    }
+    if (open.length === 0) return [];
     const answers = okReports.flatMap(({ lane, answered }) =>
       answered[id] === undefined ? [] : [{ lane, ...answered[id] }],
     );
@@ -666,15 +653,10 @@ export function reportIndex(
     );
     const unopened = open.filter((l) => !reports.some((r) => r.lane === l));
     const verdicts = [...new Set(answers.map(({ verdict }) => verdict))];
-    if (answers.length === 0) {
-      tally.unanswered += 1;
-    } else if (verdicts.length > 1) {
-      tally.conflict += 1;
-    } else if (silent.length > 0 || unopened.length > 0) {
-      tally.incomplete += 1;
-    } else if (verdicts[0] !== undefined) {
-      tally[verdicts[0]] += 1;
-    }
+    if (answers.length === 0) tally.unanswered += 1;
+    else if (verdicts.length > 1) tally.conflict += 1;
+    else if (silent.length > 0 || unopened.length > 0) tally.incomplete += 1;
+    else if (verdicts[0] !== undefined) tally[verdicts[0]] += 1;
     const notes = [
       ...(verdicts.length > 1
         ? [`conflict: ${answers.map(({ lane, verdict }) => `lane ${String(lane)} ${verdict}`).join(" vs ")}`]

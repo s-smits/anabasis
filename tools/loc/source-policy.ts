@@ -315,8 +315,8 @@ export function corpus(
 function sizeFindings(
   path: string,
   text: string,
-  copiedLimit?: number,
-  facts?: TokenFacts,
+  copiedLimit = copiedFileLimits[path],
+  facts: TokenFacts | null = null,
 ): SourcePolicyFinding[] {
   const findings: SourcePolicyFinding[] = [];
   if (path === AGENTS_MD) {
@@ -347,17 +347,19 @@ function sizeFindings(
   return findings;
 }
 
+const DEFAULT_CUTS = { literals: refusedLiterals, calls: refusedCalls };
+
 export function sourceTextFindings(
   path: string,
   text: string,
-  cuts: { readonly literals?: ReadonlySet<string>; readonly calls?: ReadonlySet<string> } = {},
+  cuts: { readonly literals: ReadonlySet<string>; readonly calls: ReadonlySet<string> } = DEFAULT_CUTS,
 ): SourcePolicyFinding[] {
-  const [literals, calls] = [cuts.literals ?? refusedLiterals, cuts.calls ?? refusedCalls];
+  const { literals, calls } = cuts;
   const copied = copiedFileLimits[path];
   const needsTokens = /\.tsx?$/u.test(path) && (copied === undefined || literals.size > 0 || calls.size > 0);
-  const facts = needsTokens ? scanTokens(text) : undefined;
+  const facts = needsTokens ? scanTokens(text) : null;
   const findings = sizeFindings(path, text, copied, facts);
-  if (facts === undefined) return findings;
+  if (facts === null) return findings;
   for (const literal of literals)
     if (facts.literals.has(literal))
       findings.push({ check: "literal-cut", path, detail: `reintroduces ${JSON.stringify(literal)}` });

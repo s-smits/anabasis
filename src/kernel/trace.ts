@@ -370,20 +370,30 @@ export function callText(calls: readonly Call[], number: number): string {
   ].join("\n");
 }
 
-const endedForRole = (of: TraceRole, id: string, events: readonly LogEvent[], last: number) =>
+const endedForRole = (
+  of: TraceRole,
+  id: string,
+  events: readonly LogEvent[],
+  minStart: number,
+  last: number,
+) =>
   new Set<JsonValue | undefined>(
     eventsOf(events, ROLE_ENDS[of]).flatMap(({ index, event }) =>
-      index > last ? [] : of === "referee" ? [event.data[id], ...readerIds(event.data)] : [event.data[id]],
+      index < minStart || index > last
+        ? []
+        : of === "referee"
+          ? [event.data[id], ...readerIds(event.data)]
+          : [event.data[id]],
     ),
   );
 
-function openRoles(events: readonly LogEvent[], last: number) {
+function openRoles(events: readonly LogEvent[], minStart: number, last: number) {
   let from = last + 1;
   const active = TRACE_ROLES.flatMap((of) => {
     const id = SESSION_ID_FIELD[of];
-    const ended = endedForRole(of, id, events, last);
+    const ended = endedForRole(of, id, events, minStart, last);
     const first = eventsOf(events, startsOf(of)).find(
-      ({ index, event }) => index <= last && !ended.has(event.data[id]),
+      ({ index, event }) => index >= minStart && index <= last && !ended.has(event.data[id]),
     );
     if (first === undefined) return [];
     if (first.index < from) from = first.index;
@@ -392,10 +402,14 @@ function openRoles(events: readonly LogEvent[], last: number) {
   return { active, from };
 }
 
-export function unfinished(events: readonly LogEvent[], upTo = events.length - 1): Unfinished[] {
+export function unfinished(
+  events: readonly LogEvent[],
+  upTo = events.length - 1,
+  minStart = 0,
+): Unfinished[] {
   const last = Math.min(upTo, events.length - 1);
-  if (last < 0) return [];
-  const { active, from } = openRoles(events, last);
+  if (last < minStart) return [];
+  const { active, from } = openRoles(events, minStart, last);
   if (active.length === 0) return [];
   for (let index = from; index <= last; index += 1) {
     const event = events[index];

@@ -373,7 +373,7 @@ export const canonicalFamily = (family: string): string => family.trim().toLower
 
 export function releasedFamiliesOf(
   events: readonly LogEvent[],
-  families = familiesOf(events),
+  families: ReadonlyMap<string, string | null> = familiesOf(events),
   upTo = events.length - 1,
 ): Set<string> {
   const released = new Set<string>();
@@ -684,8 +684,8 @@ export function referenceAtStart(events: readonly LogEvent[]) {
 export function practiceRecords(
   events: readonly LogEvent[],
   digest?: string | null,
-  referenceDigest?: string | null,
-  setting?: string | null,
+  referenceDigest: string | null = null,
+  setting: string | null = null,
 ) {
   const stands = effectiveRulings(events);
   const records = new Map<string, Map<string, PracticeRecord>>();

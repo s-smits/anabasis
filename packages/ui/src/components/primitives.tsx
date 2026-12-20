@@ -1,5 +1,6 @@
+import { Info, X } from "lucide-react";
 import { type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode, useRef, useState } from "react";
-import { shortHash, type Tone } from "../models.ts";
+import { type Issue, shortHash, type Tone } from "../models.ts";
 import { hasText } from "../../../../src/meta/text.ts";
 
 const COPIED_MS = 1400;
@@ -121,5 +122,101 @@ export function Disclosure({
       </summary>
       <div className="ana-disclosure-body">{children}</div>
     </details>
+  );
+}
+
+export function IssueCallout({
+  issue,
+  onDismiss,
+}: {
+  issue: Issue;
+  onDismiss?: () => void;
+}): React.JSX.Element {
+  const [where, setWhere] = useState(false);
+  return (
+    <Callout tone={issue.level === "error" ? "bad" : "warn"}>
+      <span>
+        {issue.message.charAt(0).toUpperCase() + issue.message.slice(1)}
+        {where ? <small className="ana-callout-source">{issue.source}</small> : null}
+      </span>
+      <span className="ana-callout-tools">
+        <button
+          type="button"
+          className="ana-callout-tool"
+          aria-label="Where this comes from"
+          aria-expanded={where}
+          title={issue.source}
+          onClick={() => setWhere(!where)}
+        >
+          <Info aria-hidden="true" />
+        </button>
+        {onDismiss === undefined ? null : (
+          <button type="button" className="ana-callout-tool" aria-label="Dismiss" onClick={onDismiss}>
+            <X aria-hidden="true" />
+          </button>
+        )}
+      </span>
+    </Callout>
+  );
+}
+
+export function Callout({
+  children,
+  tone = "neutral",
+}: {
+  children: ReactNode;
+  tone?: Tone;
+}): React.JSX.Element {
+  return <div className={`ana-callout ana-callout--${tone}`}>{children}</div>;
+}
+
+export function Section({
+  title,
+  children,
+  aside,
+  className,
+}: {
+  title?: string;
+  children: ReactNode;
+  aside?: ReactNode;
+  className?: string;
+}): React.JSX.Element {
+  const hasAside = aside !== undefined && aside !== null;
+  return (
+    <section className={className === undefined ? "ana-section" : `ana-section ${className}`}>
+      {hasText(title) || hasAside ? (
+        <div className="ana-section-head">
+          {hasText(title) ? <h2>{title}</h2> : null}
+          {hasAside ? <div className="ana-section-aside">{aside}</div> : null}
+        </div>
+      ) : null}
+      {children}
+    </section>
+  );
+}
+
+export function MetricGrid({ children }: { children: ReactNode }): React.JSX.Element {
+  return <div className="ana-metric-grid">{children}</div>;
+}
+
+export function MetricCard({
+  label,
+  value,
+  detail,
+  tone = "neutral",
+}: {
+  label: string;
+  value: ReactNode;
+  detail?: ReactNode;
+  tone?: Tone;
+}): React.JSX.Element {
+  const hasDetail = detail !== undefined && detail !== null;
+  return (
+    <Card className={`ana-metric ana-metric--${tone}`}>
+      <span aria-hidden className="ana-metric-tick" />
+      <div className="ana-metric-label">{label}</div>
+      <div className="ana-metric-value">{value}</div>
+      {hasDetail ? <div className="ana-metric-detail">{detail}</div> : null}
+    </Card>
   );
 }

@@ -37,8 +37,7 @@ def _parse_outcome(named, kind, scale, val):
         n = float(v)
         if not unit: return {"value": 0.0 if n == 0.0 else n}
         if -_UNIT_EPS <= n <= 1.0 + _UNIT_EPS: return {"value": min(1.0, max(0.0, n))}
-    shown = str(v) if _is_num(v) else _tname(v)
-    return {"faulty": f"{named} returned {shown}{' (expected finite number in [0, 1])' if unit else ''}"}
+    return {"faulty": f"{named} returned {str(v) if _is_num(v) else _tname(v)}{' (expected finite number in [0, 1])' if unit else ''}"}
 
 def _call_fn(fn, *args):
     if type(fn) is types.FunctionType:
@@ -62,26 +61,18 @@ def _try(fn, *args):
 
 def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared, pipe_w):
     cid, named, allowed, lapses, active = item["checkId"], _named(kind, item["checkId"]), set(item["tools"]), [], [None]
-
     def send(obj):
-        _write_all(pipe_w, json.dumps(obj, allow_nan=False).encode("utf-8"))
-        os.close(pipe_w)
-        os._exit(0)
-
+        _write_all(pipe_w, json.dumps(obj, allow_nan=False).encode("utf-8")); os.close(pipe_w); os._exit(0)
     def kill_tool(proc):
         if proc is None: return
         try: os.killpg(proc.pid, signal.SIGKILL)
         except OSError: _try(proc.kill)
-        for s in (proc.stdin, proc.stdout, proc.stderr):
-            if s is not None: _try(s.close)
+        for s in filter(None, (proc.stdin, proc.stdout, proc.stderr)): _try(s.close)
         _try(proc.wait, 0.2)
-
     signal.signal(signal.SIGTERM, lambda _s, _f: (kill_tool(active[0]), os._exit(143)))
-
     def lapse(lk, msg):
         lapses.append(msg)
         return {"nonResult": {"kind": lk, "message": msg}, "exitCode": None, "stdout": "", "stderr": ""}
-
     def run_tool(call):
         import shutil, subprocess, tempfile
         tid = call.get("toolId", "")
@@ -89,14 +80,13 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
         cmd = tools_map.get(tid)
         if not cmd: return lapse("verifierUnavailable", f"{tid} is not on the verifier tool path")
         t_ms = call.get("timeoutMs")
-        if "timeoutMs" in call and (not _is_num(t_ms) or not math.isfinite(t_ms)):
-            raise RuntimeError(f"check {cid} passed a non-finite tool timeoutMs")
-        files = {} if ("files" not in call or call["files"] == []) else call["files"]
+        if "timeoutMs" in call and not (_is_num(t_ms) and math.isfinite(t_ms)): raise RuntimeError(f"check {cid} passed a non-finite tool timeoutMs")
+        files = {} if call.get("files") in (None, []) else call["files"]
         if not isinstance(files, dict): raise RuntimeError(f"check {cid} passed tool files as {type(files).__name__}; pass an object {{ [filename]: text }}")
         tmp = tempfile.mkdtemp(prefix="tool-")
         try:
             for k, v in files.items():
-                if not isinstance(k, str) or not _SAFE_FILE.fullmatch(k) or ".." in k: raise RuntimeError(f"unsafe tool file {k}")
+                if not (isinstance(k, str) and _SAFE_FILE.fullmatch(k) and ".." not in k): raise RuntimeError(f"unsafe tool file {k}")
                 if not isinstance(v, str): raise RuntimeError(f"check {cid} passed non-string content for tool file {k}")
                 with open(os.path.join(tmp, k), "w", encoding="utf-8") as f: f.write(v)
             timeout = None if t_ms is None else max(0.001, min(float(t_ms), ceil_ms) / 1000.0)
@@ -114,7 +104,6 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
             return {"nonResult": None, "exitCode": proc.returncode, "stdout": out_s, "stderr": err_s}
         except OSError as exc: return lapse("protocol", f"{tid} failed to start: {exc}")
         finally: shutil.rmtree(tmp, ignore_errors=True)
-
     rt = types.SimpleNamespace(tools=types.SimpleNamespace(run=run_tool))
     def dispatch(mod, tables, fn_name, req, missing):
         for name in tables:
@@ -122,7 +111,6 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
             if isinstance(t, dict) and cid in t: return True, _call_fn(t[cid], req, rt)
         fn = getattr(mod, fn_name, None)
         return (True, _call_fn(fn, cid, req, rt)) if callable(fn) else (False, missing)
-
     try:
         spec = importlib.util.spec_from_file_location("ana_evaluator", program)
         if spec is None or spec.loader is None: raise RuntimeError(f"could not load {program}")

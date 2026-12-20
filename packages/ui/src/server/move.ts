@@ -58,7 +58,7 @@ import {
   rulingWithheld,
   Unanswerable,
 } from "./logs.ts";
-import { barsIn, movesIn, outcomeOf, ownSolves, pairsIn, shareOf, steppedOf } from "./moves.ts";
+import { barsIn, movesIn, outcomeOf, ownSolves, pairsIn, shareOf, steppedOf } from "./campaigns.ts";
 
 type ComparisonMove = Extract<Move, { readonly step: "comparison" }>;
 

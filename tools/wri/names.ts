@@ -100,29 +100,20 @@ export function nameRows(events: readonly LogEvent[], states: string, only: stri
 
 export function portabilityRows(events: readonly LogEvent[], statesDir: string): string[] {
   const kept = keptStates(statesDir);
-  if (kept.length === 0) {
-    return [`portability: no kept harness under ${statesDir}`];
-  }
+  if (kept.length === 0) return [`portability: no kept harness under ${statesDir}`];
   const draft = draftOf(events);
   const answerKeys = [...new Set(formatKeys(draft?.answerFormat))];
-  const ruleIds = [
-    ...new Set(
-      (Array.isArray(draft?.rules) ? draft.rules : []).map(({ id }) => id).filter((id) => id !== ""),
-    ),
-  ];
+  const ruleIds = [...new Set((draft?.rules ?? []).map(({ id }) => id).filter(Boolean))];
   const starter = starterIn(events);
   const promoted = new Map<string, number>();
   const compared = new Set<string>();
-  for (const [at, { kind, data }] of events.entries()) {
-    if (kind === "harness.promoted" && isString(data.harness)) {
-      promoted.set(data.harness, at);
-    } else if (kind === "comparison.started") {
-      if (isString(data.fresh)) {
-        compared.add(data.fresh);
-      }
-      if (isString(data.old)) {
-        compared.add(data.old);
-      }
+  for (const {
+    index: at,
+    event: { kind, data },
+  } of eventsOf(events, ["harness.promoted", "comparison.started"])) {
+    if (kind === "harness.promoted" && isString(data.harness)) promoted.set(data.harness, at);
+    else if (kind === "comparison.started") {
+      for (const h of [data.fresh, data.old]) if (isString(h)) compared.add(h);
     }
   }
   const roleOf = (d: string) =>
@@ -158,11 +149,8 @@ function objectiveClusters(
   const ceil = rule?.scale === "unit" ? (objectiveCeiling(rule, undefined) ?? null) : null;
   const [gaming, ceiling] = [new Map<string, Set<string>>(), new Map<string, Set<string>>()];
   for (const s of valid) {
-    const c = log.verdicts.get(s.id)?.checker;
-    const obj = objectiveOf(c);
-    if (obj === null || !Number.isFinite(obj)) {
-      continue;
-    }
+    const obj = objectiveOf(log.verdicts.get(s.id)?.checker);
+    if (obj === null || !Number.isFinite(obj)) continue;
     const map = ceil !== null && Math.abs(obj - ceil) <= 1e-5 ? ceiling : gaming;
     const key = `${s.harness}@${String(obj)}`;
     map.set(key, (map.get(key) ?? new Set()).add(s.version));
@@ -208,15 +196,11 @@ function gamingScanOf(log: Index) {
     const calls = puts.flatMap(({ args, text: reply }) => {
       const [faultSection = ""] = reply.split(`\n${DRAFT_NOTES_HEADING}\n`, 2);
       const faults = key === "rules" ? faultSection.split("\n").filter((l) => l.startsWith("- ")) : [];
-      if (faults.length > 0 && faults.every((l) => l.includes(ZERO_CHECK_RULE_FAULT))) {
-        return [];
-      }
+      if (faults.length > 0 && faults.every((l) => l.includes(ZERO_CHECK_RULE_FAULT))) return [];
       const raw = asRecord(args)?.[key];
       return Array.isArray(raw) ? [raw.length] : [];
     });
-    if (calls.length > 0) {
-      return calls;
-    }
+    if (calls.length > 0) return calls;
     const field = key === "checks" ? "auditedChecks" : "auditedRules";
     return eventsOf(log.events, "referee.draft").flatMap(({ event: { data } }) =>
       Array.isArray(data[field]) ? [data[field].length] : [],
@@ -256,16 +240,13 @@ function gamingScanOf(log: Index) {
   for (const { build, practice, peak, heavy } of heavyPracticeByBuild(log, HILL_CLIMB_REPEATS)) {
     maxTaskRepeats = Math.max(maxTaskRepeats, peak);
     heavyTasks += heavy.length;
-    if (heavy.length > 0) {
+    if (heavy.length > 0)
       heavySessions.push(
         `${build.session} (max ${String(peak)}/task, ${String(heavy.length)} >=${String(HILL_CLIMB_REPEATS)})`,
       );
-    }
     for (const comp of byBuild.get(build) ?? []) {
-      const { fresh } = comp;
-      if (fresh !== "" && !practice.some((s) => s.harness === fresh && s.index < comp.began)) {
+      if (comp.fresh !== "" && !practice.some((s) => s.harness === comp.fresh && s.index < comp.began))
         untriedCompares += 1;
-      }
     }
   }
   const { gaming: clusters, ceiling } = objectiveClusters(log, valid, standing);

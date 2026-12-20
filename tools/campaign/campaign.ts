@@ -15,7 +15,7 @@ import { judgePair, type PairRequest } from "#src/audit/judge.ts";
 import { practised, type Practised } from "#src/builder/session.ts";
 import { resolveSolverTools, writeProgramsControl } from "#src/builder/store.ts";
 import { comparisonToolsPinner } from "#src/campaign/comparison.ts";
-import { DIGEST, namesOf } from "#src/campaign/names.ts";
+import { DIGEST, namesOf } from "#src/campaign/move.ts";
 import { LIMITS, type Opening, openingOf, type Recorded, recordedSetting } from "#src/campaign/opening.ts";
 import { draftOf } from "#src/examiner/draft.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";

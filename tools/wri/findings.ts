@@ -71,9 +71,7 @@ export const catalogueText = (): string => readFileSync(join(REFERENCES, LANES_F
 export function section(markdown: string, heading: string): string {
   const lines = markdown.split("\n");
   const from = lines.indexOf(`## ${heading}`);
-  if (from === -1) {
-    return "";
-  }
+  if (from === -1) return "";
   const rest = lines.slice(from + 1);
   const end = rest.findIndex((l) => l.startsWith("## "));
   return (end === -1 ? rest : rest.slice(0, end)).join("\n").trim();
@@ -82,9 +80,7 @@ export function section(markdown: string, heading: string): string {
 export function sectionOf(text: string, heading: string): string[] | null {
   const lines = stripNonProse(text).split("\n");
   const start = lines.findIndex((l) => l.trim() === `## ${heading}`);
-  if (start === -1) {
-    return null;
-  }
+  if (start === -1) return null;
   const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
   return lines.slice(start + 1, end === -1 ? undefined : end).filter((l) => l.trim() !== "");
 }
@@ -92,33 +88,22 @@ export function sectionOf(text: string, heading: string): string[] | null {
 export function lanesOf(markdown: string): Lane[] {
   const blocks: string[][] = [];
   for (const line of markdown.split("\n")) {
-    if (HEADING.test(line)) {
-      blocks.push([line]);
-    } else if (line.startsWith("#")) {
-      blocks.push([]);
-    } else {
-      blocks.at(-1)?.push(line);
-    }
+    if (HEADING.test(line)) blocks.push([line]);
+    else if (line.startsWith("#")) blocks.push([]);
+    else blocks.at(-1)?.push(line);
   }
   return blocks.flatMap(([heading = "", ...rest]) => {
     const [, number = "", title = ""] = HEADING.exec(heading) ?? [];
-    if (number === "") {
-      return [];
-    }
+    if (number === "") return [];
     const label = rest.map((l) => LABEL.exec(l)?.[1]).find(Boolean);
     const weight = rest.map((l) => IMPORTANCE_LINE.exec(l)?.[1]).find(Boolean);
     const marked = rest.map((l) => MARKS.exec(l)?.[1]).find(Boolean);
-    if (label === undefined || weight === undefined) {
+    if (label === undefined || weight === undefined)
       throw new Error(`lane ${number} has no label or no importance line`);
-    }
-    if (marked === undefined) {
-      throw new Error(`lane ${number} has no marks line`);
-    }
+    if (marked === undefined) throw new Error(`lane ${number} has no marks line`);
     const marks = new Set([...marked.matchAll(/`([a-z-]+)`/gu)].map(([, m = ""]) => m));
     const unknown = [...marks].filter((m) => !MARK_NAMES.has(m));
-    if (unknown.length > 0) {
-      throw new Error(`lane ${number} carries unknown marks: ${unknown.join(", ")}`);
-    }
+    if (unknown.length > 0) throw new Error(`lane ${number} carries unknown marks: ${unknown.join(", ")}`);
     const body = rest
       .filter((l) => !IMPORTANCE_LINE.test(l) && !LABEL.test(l) && !MARKS.test(l))
       .join("\n")

@@ -71,72 +71,51 @@ const keeperActed = (line: string): boolean =>
   /: (?:move|continue) (?:on login|without a login)|; left waiting$|(?:no seat took a model turn|non-retryable provider refusal[^:]*): kept no longer$/u.test(
     line,
   );
-const isStrings = (v: JsonValue | undefined): v is readonly string[] => Array.isArray(v) && v.every(isString);
-const maybeText = (v: JsonValue | undefined): v is string | null => v === null || isString(v);
-
-function parseSeen(raw: JsonValue): Seen | null {
-  const r = asRecord(raw);
-  if (
-    r === null ||
-    !isString(r.host) ||
-    !isNumber(r.promotions) ||
-    !isStrings(r.reads) ||
-    !maybeText(r.ending) ||
-    !maybeText(r.gap) ||
-    !isBoolean(r.quiet) ||
-    !isNumber(r.kept) ||
-    (r.endings !== undefined && !isNumber(r.endings))
-  ) {
-    return null;
-  }
-  return parseJsonAs<Seen>(r);
-}
-
-const validRecord = (raw: JsonValue | undefined, ok: (v: JsonValue) => boolean): boolean => {
-  const r = asRecord(raw);
+const isStrings = (v: JsonValue | undefined): boolean => Array.isArray(v) && v.every(isString);
+const validRec = (v: JsonValue | undefined, ok: (x: JsonValue) => boolean): boolean => {
+  const r = asRecord(v);
   return r !== null && Object.values(r).every(ok);
 };
-
-function parseAlertState(raw: JsonValue): AlertState | null {
+const isSeen = (raw: JsonValue): boolean => {
   const r = asRecord(raw);
-  if (
-    r === null ||
-    !isStrings(r.down) ||
-    (r.looks !== undefined && !validRecord(r.looks, isNumber)) ||
-    !validRecord(r.runs, (v) => parseSeen(v) !== null)
-  ) {
-    return null;
-  }
-  return parseJsonAs<AlertState>(r);
-}
-
-function parseHostRows(raw: JsonValue): HostRows | null {
+  return (
+    r !== null &&
+    [r.host].every(isString) &&
+    [r.promotions, r.kept, ...(r.endings === undefined ? [] : [r.endings])].every(isNumber) &&
+    isStrings(r.reads) &&
+    [r.ending, r.gap].every((x) => x === null || isString(x)) &&
+    isBoolean(r.quiet)
+  );
+};
+const parseAlertState = (raw: JsonValue): AlertState | null => {
   const r = asRecord(raw);
-  if (r === null || !Array.isArray(r.rows) || !isStrings(r.held) || !isStrings(r.retired)) return null;
-  const ok = r.rows.every((item) => {
-    const row = asRecord(item);
-    return (
-      row !== null &&
-      isString(row.name) &&
-      isString(asRecord(row.state)?.kind) &&
-      Array.isArray(row.kept) &&
-      isBoolean(row.paused) &&
-      isStrings(row.endings) &&
-      (row.endingStands === undefined || isBoolean(row.endingStands)) &&
-      Array.isArray(row.promotions) &&
-      row.promotions.every((p) => {
-        const pr = asRecord(p);
-        const rd = pr?.read === null ? null : asRecord(pr?.read);
-        return (
-          pr !== null &&
-          isString(pr.digest) &&
-          (pr.read === null || (rd !== null && isString(rd.session) && asRecord(rd.tally) !== null))
-        );
-      })
-    );
-  });
+  return r !== null &&
+    isStrings(r.down) &&
+    (r.looks === undefined || validRec(r.looks, isNumber)) &&
+    validRec(r.runs, isSeen)
+    ? parseJsonAs<AlertState>(r)
+    : null;
+};
+const parseHostRows = (raw: JsonValue): HostRows | null => {
+  const r = asRecord(raw);
+  const ok =
+    r !== null &&
+    Array.isArray(r.rows) &&
+    [r.held, r.retired].every(isStrings) &&
+    r.rows.every((item) => {
+      const row = asRecord(item);
+      return (
+        row !== null &&
+        isString(row.name) &&
+        isString(asRecord(row.state)?.kind) &&
+        Array.isArray(row.kept) &&
+        isBoolean(row.paused) &&
+        isStrings(row.endings) &&
+        Array.isArray(row.promotions)
+      );
+    });
   return ok ? parseJsonAs<HostRows>(r) : null;
-}
+};
 
 function rowOf(run: Run, running: readonly Running[], now: number): Row {
   const events = logEvents(run.path);

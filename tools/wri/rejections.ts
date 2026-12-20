@@ -60,20 +60,17 @@ const verdictText = (v: JsonValue | undefined) => {
 };
 
 function probeDelta(p: JsonObject): { readonly cleared: string[]; readonly introduced: string[] } | null {
-  const orig = asRecord(p.original);
-  const next = asRecord(p.changed);
-  const before = orig === null ? null : checkerVerdict(orig);
-  const after = next === null ? null : checkerVerdict(next);
+  const [orig, next] = [asRecord(p.original), asRecord(p.changed)];
+  const [before, after] = [
+    orig === null ? null : checkerVerdict(orig),
+    next === null ? null : checkerVerdict(next),
+  ];
   if (
     before === null ||
     after === null ||
-    before.kind === "faulty" ||
-    after.kind === "faulty" ||
-    before.kind === "non-result" ||
-    after.kind === "non-result"
-  ) {
+    [before.kind, after.kind].some((k) => k === "faulty" || k === "non-result")
+  )
     return null;
-  }
   const origSet = new Set(before.kind === "fail" ? before.blocking : []);
   const nextSet = new Set(after.kind === "fail" ? after.blocking : []);
   return {
@@ -122,13 +119,9 @@ export function rejectionRows(events: readonly LogEvent[]): string[] {
   const rows = log.solves.filter((s) => rejected(kernel.get(s.id)?.ending));
   const ending = new Set(rows.map(({ id }) => id));
   const probesOf = (f: JsonObject | undefined) => {
-    if (f === undefined) {
-      return "-";
-    }
+    if (f === undefined) return "-";
     const cited = new Set(items(f.probes).filter(isNumber));
-    if (!Array.isArray(f.probeRows)) {
-      return `${String(cited.size)}/${NOT_RECORDED}`;
-    }
+    if (!Array.isArray(f.probeRows)) return `${String(cited.size)}/${NOT_RECORDED}`;
     const cleared = items(f.probeRows).filter((r) => {
       const p = asRecord(r);
       return isNumber(p?.id) && cited.has(p.id) && (probeDelta(p)?.cleared.length ?? 0) > 0;
@@ -176,21 +169,15 @@ export function rejectionRows(events: readonly LogEvent[]): string[] {
 function probeLines(events: readonly LogEvent[], wanted: string): string[] {
   const log = indexOf(events);
   const solve = log.solves.find(({ id }) => id === wanted || id.endsWith(`-${wanted}`));
-  if (solve === undefined) {
-    return [`no solve ${wanted} in the log`];
-  }
+  if (solve === undefined) return [`no solve ${wanted} in the log`];
   const finding = log.rulings.get(solve.id);
   const head = `${solve.id}: blocking ${blockingOf(log.verdicts.get(solve.id)?.checker).join(",") || "none"}; stands ${log.stands.get(solve.id) ?? "unread"}`;
-  if (finding === undefined) {
-    return [head, "no referee.finding for this solve"];
-  }
+  if (finding === undefined) return [head, "no referee.finding for this solve"];
   const cited = new Set(items(finding.probes).filter(isNumber));
   const rows = Array.isArray(finding.probeRows)
     ? items(finding.probeRows).flatMap((row) => {
         const p = asRecord(row);
-        if (p === null) {
-          return [];
-        }
+        if (p === null) return [];
         const delta = probeDelta(p);
         const dir =
           delta === null
@@ -224,10 +211,9 @@ function probeLines(events: readonly LogEvent[], wanted: string): string[] {
 export function programOnDisk(log: string): OnDisk {
   try {
     const checks = stagedExamOf(log)?.checks ?? join(dirname(log), "checks");
-    if (!existsSync(join(checks, CHECK_BRIEF))) {
-      return { where: `${checks} (not on disk)`, version: null, brief: null };
-    }
-    return { where: checks, version: hashJsonValue(checkProgramVersion(checks)), brief: readBrief(checks) };
+    return existsSync(join(checks, CHECK_BRIEF))
+      ? { where: checks, version: hashJsonValue(checkProgramVersion(checks)), brief: readBrief(checks) }
+      : { where: `${checks} (not on disk)`, version: null, brief: null };
   } catch (error) {
     return { where: errorMessage(error), version: null, brief: null };
   }
@@ -345,21 +331,15 @@ export function deliverableRows(events: readonly LogEvent[]): string[] {
     b.verdicts += 1;
     const files = d.files === undefined ? [] : manifestOf(d.files);
     if (files.length === 0) {
-      if (d.kind === "pass") {
-        b.passWithout += 1;
-      }
+      if (d.kind === "pass") b.passWithout += 1;
       return;
     }
     b.withFiles += 1;
     b.totalFiles += files.length;
-    if (d.kind === "pass") {
-      b.passWith += 1;
-    }
+    if (d.kind === "pass") b.passWith += 1;
     const bytes = files.reduce((s, e) => s + e.bytes, 0);
     b.bytes.push(bytes);
-    if (files.length >= DELIVERABLES.count || bytes >= DELIVERABLES.bytes) {
-      b.atBound += 1;
-    }
+    if (files.length >= DELIVERABLES.count || bytes >= DELIVERABLES.bytes) b.atBound += 1;
   };
   const fmt = (b: Bucket) =>
     `${String(b.withFiles)}/${String(b.verdicts)} with files (${plural(b.totalFiles, "file")}${b.withFiles === 0 ? "" : `, med ${String(Math.round(median(b.bytes) ?? 0))}B max ${String(Math.max(...b.bytes))}B`}${b.atBound === 0 ? "" : `, ${String(b.atBound)} at bound`}; pass w/ ${String(b.passWith)}/${String(b.withFiles)}, w/o ${String(b.passWithout)}/${String(b.verdicts - b.withFiles)})`;
@@ -369,14 +349,10 @@ export function deliverableRows(events: readonly LogEvent[]): string[] {
   for (const d of log.of("verdict")) {
     record(all, d);
     const s = isString(d.solve) ? log.solveById.get(d.solve) : undefined;
-    if (s === undefined) {
-      continue;
-    }
+    if (s === undefined) continue;
     const role = asked(s);
     record(byRole[role], d);
-    if (role !== "scored" || s.comparison === null) {
-      continue;
-    }
+    if (role !== "scored" || s.comparison === null) continue;
     const arm = byArm.get(s.comparison) ?? { ref: empty(), cand: empty() };
     byArm.set(s.comparison, arm);
     record(side(s) === "new" ? arm.cand : arm.ref, d);
@@ -388,16 +364,12 @@ export function deliverableRows(events: readonly LogEvent[]): string[] {
     ),
   ).length;
   if (
-    all.withFiles === 0 &&
-    !draft.evaluatorUsesFiles &&
-    draft.acceptWithFiles === 0 &&
-    draft.rejectWithFiles === 0 &&
-    fileProbed === 0
-  ) {
+    all.withFiles + draft.acceptWithFiles + draft.rejectWithFiles + fileProbed === 0 &&
+    !draft.evaluatorUsesFiles
+  )
     return [
       `deliverables: none (draft does not reference files and 0/${String(all.verdicts)} verdicts carried files)`,
     ];
-  }
   return [
     `deliverables: ${fmt(all)}; referee file:* probes ${String(fileProbed)}/${String(findings.length)}`,
     `draft deliverables: evaluator ${draft.evaluatorUsesFiles ? "reads files" : "no file read"}, controls with files ${String(draft.acceptWithFiles)} accept / ${String(draft.rejectWithFiles)} reject`,

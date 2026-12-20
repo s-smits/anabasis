@@ -590,13 +590,13 @@ export const retainedPromotedDigests = (events: readonly LogEvent[], epochs?: re
   standingEpochs(events, epochs).map(({ reference }) => reference);
 
 export function validityOf(
-  steps: readonly {
-    readonly step?: string;
-    readonly fresh?: string;
-    readonly reading?: string | null;
-    readonly valid?: { readonly old: readonly number[] } | null;
-    readonly points?: { readonly validity: number } | null;
-  }[],
+  steps: readonly Partial<{
+    readonly step: string;
+    readonly fresh: string;
+    readonly reading: string | null;
+    readonly valid: { readonly old: readonly number[] } | null;
+    readonly points: { readonly validity: number } | null;
+  }>[],
   events: readonly LogEvent[],
 ) {
   const shares = steps.flatMap(({ valid }) => (valid === null || valid === undefined ? [] : [valid.old]));

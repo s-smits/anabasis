@@ -3,7 +3,7 @@ import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.t
 import { namedLogs } from "#skills/main/logs.ts";
 import { formatTally } from "#skills/main/print.ts";
 import { billedRate } from "#src/campaign/admission.ts";
-import { type Called, calledBy, namesOf } from "#src/campaign/names.ts";
+import { type Called, calledBy, namesOf } from "#src/campaign/move.ts";
 import {
   decidedBy,
   isSignificant,

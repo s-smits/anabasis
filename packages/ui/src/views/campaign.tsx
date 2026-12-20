@@ -4,8 +4,17 @@ import { plural } from "../../../../src/meta/text.ts";
 import { ComparisonsChart } from "../components/charts/comparisons.tsx";
 import { EfficiencyChart, HeadroomChart, SignalChart } from "../components/charts/diagnostics.tsx";
 import { SpendChart } from "../components/charts/small.tsx";
-import { MetricCard, MetricGrid, Section } from "../components/layout.tsx";
-import { Badge, Button, Card, Disclosure, HashValue, NoSignal } from "../components/primitives.tsx";
+import {
+  Badge,
+  Button,
+  Card,
+  Disclosure,
+  HashValue,
+  MetricCard,
+  MetricGrid,
+  NoSignal,
+  Section,
+} from "../components/primitives.tsx";
 import { detailsOf, type Of } from "../live.ts";
 import type { CampaignReading, HarnessCard, Tone } from "../models.ts";
 import { type Navigation, type PaneProps, useKept } from "../route.ts";

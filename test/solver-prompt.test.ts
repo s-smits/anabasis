@@ -89,10 +89,9 @@ describe("the solver's system prompt", () => {
     ] as const) {
       expect(commandLimits(systemPrompt({ ...TOLD, wallSeconds }))).toEqual([300, 900, reserve]);
     }
-    expect(prompt).toContain("Harness executables are on PATH.");
+    expect(prompt).toContain("Harness executables on PATH: `inspect_table`.");
     expect(prompt).toContain("Harness guidance is optional.");
     expect(prompt).not.toContain("before writing custom code");
-    expect(prompt).not.toContain("inspect_table");
     expect(prompt).not.toContain("## CLI programs");
 
     const libOnly = systemPrompt({

@@ -37,9 +37,11 @@ import { conclusive, type DraftProbeRow, inRoleWorkspace, throwsIn } from "./pro
 import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "../agent/session.ts";
 import type { PracticeTask } from "../builder/session.ts";
-import { solveCalls } from "../builder/store.ts";
+import { formatComparisonHistory } from "../builder/prompt.ts";
+import { comparisonProgramUsageMap, solveCalls } from "../builder/store.ts";
 import { againstOf, measuredText, usedText } from "../builder/tools.ts";
-import { affords, flying } from "../campaign/opening.ts";
+import { affords, flying, openingOf } from "../campaign/opening.ts";
+import { campaignOf } from "../campaign/summary.ts";
 import { short } from "../campaign/admission.ts";
 import { priceKey } from "../kernel/meter.ts";
 import { taskSets } from "../kernel/task.ts";
@@ -602,12 +604,26 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
   const offset = durable && existsSync(dir) ? prior.reduce((sum, data) => sum + numberOf(data.turns), 0) : 0;
   const previous = asString(prior.findLast((data) => data.message !== undefined)?.message);
   const wallSeconds = reviewer.wallSeconds ?? 180;
+  const brief = openingOf(events)?.prompt ?? null;
+  const steps = campaignOf(events).steps.flatMap((step) =>
+    step.step === "comparison" && step.id === comparison.id ? [step] : [],
+  );
+  const result = formatComparisonHistory(
+    steps,
+    comparisonProgramUsageMap(events, steps, join(dirname(log), "states"), log),
+  );
   const opening = [
     prior.length === 0
       ? "Review these released practice attempts."
       : "Continue your audit. Revisit your earlier expectations. What changed, what held up and what did you miss?",
     `You have up to ${String(wallSeconds)} seconds. Focus on the most consequential gap.`,
     `Comparison ${comparison.id} used candidate ${short(comparison.fresh)} and reference ${short(comparison.old)}. Passing matches share the task and requested settings. If several models are reported, their effects may be mixed with the harness’s.`,
+    ...(result.length === 0
+      ? []
+      : [
+          `The Builder has this result on held-out tasks. Use it to decide where to look and keep it out of messages to the Examiner:\n${result.join("\n")}`,
+        ]),
+    ...(offset === 0 && brief !== null ? [`The operator's brief:\n${brief}`] : []),
     ...(offset === 0 && previous !== null ? [`Your last handover: ${previous}`] : []),
     ...practiceLines(input, available, solves),
   ].join("\n");

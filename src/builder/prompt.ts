@@ -18,6 +18,7 @@ import {
 import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
 
 interface Past {
+  readonly brief: string | null;
   readonly start: string;
   readonly fails: readonly string[];
   readonly comparisons: readonly string[];
@@ -100,7 +101,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
     "Define each tool once in `agent/tools-spec.json`. Native calls and the CLI pass the same JSON to `.toolchain/bin/<name>`. For linked calculations, expose importable functions alongside any native tool. Run `check_harness` and test tools and hooks as described in `HARNESS.md`.",
     "Keep the guide short. Include advice that changes a recurring decision. Omit assumptions about this exam’s grading, layout and limits.",
     `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,
-    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
+    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders break code ties or decide prose comparisons. A tied task counts for neither harness, so a change must show on several tasks to decide a comparison. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
     [modePrompts.closing, `Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`]
       .filter((sentence) => sentence !== "")
       .join(" "),
@@ -144,6 +145,11 @@ export function firstMessage(
   past: Past,
 ): string {
   return [
+    ...(past.brief === null
+      ? []
+      : [
+          `The operator's brief, from which the Examiner also wrote the exam (the public rules below govern scoring):\n${past.brief}`,
+        ]),
     `Public rules of the domain:\n${contract.rules.map((rule) => `- ${rule.id}: ${rule.statement}`).join("\n") || "(none)"}`,
     ...(contract.conventions === "" ? [] : [`Conventions: ${contract.conventions}`]),
     `Scope: ${contract.scope}`,

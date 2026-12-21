@@ -27,7 +27,7 @@ import { inRoleWorkspace } from "./probe.ts";
 
 const [PAIRED, HOLISTIC, FIXED_MTIME] = ["referee.pair", "holistic", new Date(0)] as const;
 const [SECONDS, MIN_TURNS, MAX_TURNS, TURNS] = [300, 8, 16, 3];
-const [ANSWER_BYTES, INLINE_FILE_BYTES, PROMPT_BYTES, CONVENTIONS_BYTES] = [16_000, 4000, 4000, 2000];
+const [ANSWER_BYTES, INLINE_FILE_BYTES, PROMPT_BYTES] = [16_000, 4000, 4000];
 const [TASK_JSON_BYTES, FAMILY_BYTES, MAX_EMBEDDED_IMAGES] = [16_000, 200, 24];
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const VOTE = new Map(Object.entries({ A: 1, B: -1, neither: 0 }));
@@ -136,7 +136,7 @@ function taskLines({ task, contract, prompt }: PairCase): string[] {
     ["Operator request:\n", prompt?.trim() ?? "", PROMPT_BYTES],
     ["Scope of the exam: ", contract.scope.trim(), PROMPT_BYTES],
     ["Rules:\n", contract.rules.map(({ id, statement }) => `- ${id}: ${statement}`).join("\n"), PROMPT_BYTES],
-    ["Conventions: ", contract.conventions.trim(), CONVENTIONS_BYTES],
+    ["Conventions: ", contract.conventions.trim(), PROMPT_BYTES],
   ];
   return [
     ...sections.flatMap(([head, body, bytes]) => (body === "" ? [] : [`${head}${clip(body, bytes)}`])),

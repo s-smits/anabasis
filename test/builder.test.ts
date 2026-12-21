@@ -692,7 +692,9 @@ describe.concurrent("a Builder session", () => {
       scored: { wins: 1, losses: 0, ties: 6, p: 0.5 },
       versions: ["v0", "v3"],
     });
+    append(s.request.log, "campaign.opened", { prompt: "Build a harness for a printing shop." });
     const { opening } = await building(s.request);
+    expect(opening).toContain("Build a harness for a printing shop.");
     expect(opening).toContain("Working revision unknown");
     expect(opening).not.toContain("The base is always odd.");
     expect(opening).toContain(

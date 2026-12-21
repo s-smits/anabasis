@@ -575,6 +575,11 @@ function supplyHealthLines(
   { heldIdByVersion, heldFamilies }: ReturnType<typeof collectTaskRows>,
 ): string[] {
   const { pool, target, isFresh: current } = ctx;
+  const ready = pool.frontier.length;
+  const request =
+    ready < target
+      ? "Write fresh tasks for the frozen candidate."
+      : "Target met. Call `finish` when satisfied with coverage.";
   const [highVariance, repeated]: [string[], string[]] = [[], []];
   for (const [v, id] of heldIdByVersion) {
     const row = ctx.answered.get(v);
@@ -595,7 +600,7 @@ function supplyHealthLines(
       `${String(pool.held)} held, ${String(heldCount - spent)} without a recorded outcome, ${String(pool.released)} in practice.`,
     current &&
       (ctx.drawing
-        ? `${String(pool.frontier.length)} of ${plural(target, "new task")} ready. Write fresh tasks for the frozen candidate.`
+        ? `${String(ready)} of ${plural(target, "new task")} ready. ${request}`
         : ask?.event.data.code === "practice"
           ? "Review existing tasks for practice. Discard easy repeats unless they test a distinct failure. Release useful families, then call `finish`. Only tasks written after the candidate freezes can count in the next comparison."
           : "Write new tasks. Only tasks written after freeze can count in the next comparison."),

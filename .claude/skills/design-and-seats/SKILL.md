@@ -14,14 +14,14 @@ Expands `AGENTS.md` §1–3 and owns all seat surfaces (`src/{builder,examiner,s
 | 2. Stance | [references/stance.md](references/stance.md) | Code owns conditions, models own content; freedom over guards |
 | 3. Seats & tools | [references/seats.md](references/seats.md) | Each seat's view, tools, and home files |
 | 3. Operator & harness | [references/operator-and-harness.md](references/operator-and-harness.md) | Seven §3 operator decisions; `bareSolver` / `baseStarter` / `builtSolver` |
-| Examiner difficulty | [references/examiner-complexity.md](references/examiner-complexity.md) | Reach scale (`difficulty.ts`), drafting/writing calibration, blind rung grading |
+| Examiner difficulty | [references/examiner-complexity.md](references/examiner-complexity.md) | Shared task guidance and blind difficulty estimates |
 | Harness checkpoints | [references/harness-audit.md](references/harness-audit.md) | Saved checkpoint inventory/diff, pre-promotion & blind handover audit, contract owners |
 
 ## Core editing rules
 
 - **Wall check:** any edit to Builder- or solver-visible files must depend on zero hidden state — run `seat-view.ts` and every wall test it names.
 - **Freedom first:** prefer files edited in a seat's home (`bash`/`python`/`jq`) over wrapper tools or new seats; verify any new limit, refusal, or tool against `references/stance.md`.
-- **Examiner calibration:** never hand-edit tasks/checks (rule 2) or expose numeric targets; calibrate via `difficulty.ts`, `draft.ts`, and `prompt.ts` and validate with `live-seat.ts prompt` and paired controls ([references/examiner-complexity.md](references/examiner-complexity.md)).
+- **Examiner calibration:** never hand-edit tasks/checks (rule 2) or expose numeric targets; calibrate via `draft.ts` and `prompt.ts` and validate with `live-seat.ts prompt` and paired controls ([references/examiner-complexity.md](references/examiner-complexity.md)).
 - **Cross-family Pareto check:** keep seat prompts single-voice and model-neutral (zero provider-branched prompts); before shipping a prompt or seat-contract edit, check [docs/model-families.md](../../../docs/model-families.md) for Opus vs GPT asymmetries and state any Family-B backfire watch.
 
 ## Scripts
@@ -35,7 +35,7 @@ bun .claude/skills/design-and-seats/scripts/harness-versions.ts <log|dir|name> -
 
 - `seat-view.ts`: lists changed files imported by each seat's owners, shortest import chain, and exact wall-test commands.
 - `harness-versions.ts`: inventories saved digests under `states/`, provenance, `bin`/`lib`/`docs`/`guide` footprint (`src/harness/programs.ts:harnessInventory`), comparisons, and parent-child diffs ([references/harness-audit.md](references/harness-audit.md)).
-- **Other diagnostics (covered by existing owners or ad-hoc ideas when needed):** inspect live seat openings via `live-seat.ts prompt`; inspect Examiner yield, family spread, and draft gates via `bun run wri reader aim` / `tasks` / `drafted`; for occasional blind reach-scale audits, grade public inputs blind on `GRADES` (`src/examiner/difficulty.ts`) and cross-check against `solvesIn` pass rates and median turns.
+- **Other diagnostics (covered by existing owners or ad-hoc ideas when needed):** inspect live seat openings via `live-seat.ts prompt`; inspect Examiner yield, family spread, and draft gates via `bun run wri reader aim` / `tasks` / `drafted`; for occasional blind reach-scale audits, grade public inputs blind on the [review scale](references/examiner-complexity.md) and cross-check against `solvesIn` pass rates and median turns.
 
 ## When to combine or hand off
 

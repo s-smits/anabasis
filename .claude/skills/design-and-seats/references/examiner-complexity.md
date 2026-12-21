@@ -1,20 +1,25 @@
-# Examiner difficulty calibration (`src/examiner/{difficulty,draft,prompt}.ts`)
+# Examiner difficulty
 
-A consistent reference can still leave room to improve. Inspect validity, code and any qualitative decisions separately, then compare the paired differences with variation across repeats. While Examiner authors every task (`AGENTS.md` §2), durable headroom rests on realistic multi-file datasets and real domain OSS engines installed into drafting `.toolchain/` (`src/examiner/draft.ts`, `tools/campaign/exam.ts:stageTools`) rather than simplified synthetic formulas. These scripts calibrate Examiner's reach scale, worked examples from non-campaign fields, and factual performance observations without hand-editing tasks or checks (rule 2) or exposing numeric targets. Paired live-seat rounds follow [system-path-simulation](../../system-path-simulation/cases/live-seat.md); [WRI lane 4](../../whole-run-investigation/references/lanes.md) checks blind estimates against observed decisions.
+## 1. Review the work blind
 
-## 1. Diagnose where solvers stop
+Before reading outcomes, use only public inputs and rules. Identify what the recipient needs to do, what would go wrong under a plausible shortcut and which deliverable would reveal it. For comparison with earlier reviews, estimate depth on the same scale.
 
-Use `bun run wri reader aim <run>` and `bun .claude/skills/comparison-reading/scripts/reading.ts --zone <run>` to inspect task validity room, median turns, and saturation per session. When an occasional deeper blind grading or acceptance-answer sweep is needed, grade tasks blind on `GRADES` (`src/examiner/difficulty.ts`, seeing only public input and rules) or inspect `checker.read` findings directly in `log.jsonl` (if a probe is answered away in most runs, narrow or delete it in `src/kernel/acceptance.ts`, never by lowering the bar for one run).
-
-## 2. Edit owners & blind-grade worked examples
-
-| Responsibility | Owner |
+| Grade | Work required |
 | --- | --- |
-| Reach scale and three illustrations of depth | `src/examiner/difficulty.ts` (`GRADES`, `FIELDS`, `DIFFICULTY_SCALE`) |
-| Exam difficulty bounds & rule framing | `src/examiner/draft.ts` |
-| Task writing and comparison feedback | `src/examiner/prompt.ts` |
+| 0 | A lookup or direct transform |
+| 1 | A routine method applied once |
+| 2 | Several standard steps with independent constraints |
+| 3 | A field convention a careful generalist can apply |
+| 4 | Interacting constraints or careful use of a domain engine |
+| 5 | Specialist method selection or justified precision |
+| 6 | A realistic pitfall a specialist might miss on a first pass |
+| 7 | Coupled specialist work where an upstream error breaks a constraint or reverses a decision |
 
-`test/draft.test.ts` enforces alignment with `lanes.md`, excludes examined campaign domains from worked examples, and verifies both drafting and writing prompts carry the scale. Revise worked examples only via blind re-ratings by `>= 2` independent graders (`id<TAB>grade<TAB>place`), rewriting rungs rated below target, flat, or undecidable by the stated engine alone before re-grading fresh.
+Check the estimate against `bun run wri reader aim <run>`. Inspect validity, code, qualitative decisions and repeat variation separately. A high grade cannot establish real room for improvement. Keep the scale out of the Examiner’s instructions.
+
+## 2. Edit the shared guidance
+
+`src/examiner/prompt.ts` owns `TASK_DEPTH`, task writing and comparison feedback. `src/examiner/draft.ts` applies the same guidance before the contract freezes. `test/draft.test.ts` checks both prompts and keeps evaluated domains out of the examples. For new examples, have two independent readers assess their depth blind and revise any that depend on unstated information.
 
 ## 3. Validate via prompt diff, paired seats & fresh campaigns
 

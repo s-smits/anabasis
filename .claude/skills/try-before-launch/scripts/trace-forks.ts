@@ -2,6 +2,7 @@ import { type CommandArgs, countsLine } from "#skills/main/cli.ts";
 import {
   CLAUDE_SESSIONS_DIR,
   type ParsedTranscript,
+  savedTurnOf,
   transcriptTurns,
 } from "#src/agent/backends/claude-transcript.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
@@ -130,12 +131,11 @@ export function resolveCutEvent(
       `--at-turn ${String(atTurn)}: session ${session} recorded ${plural(trace.turns.length, "turn")}`,
     );
   }
-  const transcriptTurn = root === session ? atTurn : logTurn;
   const loaded = transcriptLoader(folder)(root);
   if (loaded === null) throw new Error(`no ${CLAUDE_SESSIONS_DIR}/${root}.jsonl transcript in ${folder}`);
-  const entry = loaded.parsed.turns[transcriptTurn - 1];
-  if (entry === undefined) {
-    throw new Error(`turn ${String(atTurn)} exceeds ${String(loaded.parsed.turns.length)} saved turns`);
+  const entry = savedTurnOf(loaded.parsed, trace.calls, logTurn);
+  if (entry === null) {
+    throw new Error(`turn ${String(atTurn)}: no saved message holds the tool calls of that turn`);
   }
   if (entry.open.length > 0) {
     throw new Error(`turn ${String(atTurn)} has unanswered tool calls (${entry.open.join(", ")})`);
@@ -149,15 +149,21 @@ export function resolveCutEvent(
     root,
     transcript: loaded.path,
     atTurn,
-    transcriptTurn,
+    transcriptTurn: entry.turn,
     cutEvents: cutAfterTurn(events, seat, session, trace, atTurn),
-    preCompaction: transcriptTurn <= (loaded.parsed.compactions.at(-1) ?? 0),
+    preCompaction: entry.turn <= (loaded.parsed.compactions.at(-1) ?? 0),
     command: COMMAND_FOR_SEAT[seat],
   };
 }
 
-const canResume = (saved: ParsedTranscript["turns"][number] | undefined): boolean =>
-  saved?.open.length === 0 && !saved.compactedInside;
+function resumable(parsed: ParsedTranscript, { turns, calls }: ReturnType<typeof traceOf>) {
+  return turns.flatMap(({ turn }, index) => {
+    const saved = savedTurnOf(parsed, calls, turn);
+    return saved?.open.length === 0 && !saved.compactedInside
+      ? [{ atTurn: index + 1, saved: saved.turn }]
+      : [];
+  });
+}
 
 export function resumableTurns(folder: string, events: readonly LogEvent[], session: string): number[] {
   const started = eventsOf(events, ["draft.started", "exam.started"]).find(
@@ -165,13 +171,10 @@ export function resumableTurns(folder: string, events: readonly LogEvent[], sess
   )?.event;
   if (started === undefined) return [];
   const root = textOf(started.data.conversation, session);
-  const saved = transcriptLoader(folder)(root)?.parsed.turns ?? [];
-  return traceOf(events, started.kind === "draft.started" ? "draft" : "exam", session).turns.flatMap(
-    ({ turn }, index) => {
-      const at = root === session ? index + 1 : (turn ?? 0);
-      return canResume(saved[at - 1]) ? [index + 1] : [];
-    },
-  );
+  const loaded = transcriptLoader(folder)(root);
+  if (loaded === null) return [];
+  const trace = traceOf(events, started.kind === "draft.started" ? "draft" : "exam", session);
+  return resumable(loaded.parsed, trace).map(({ atTurn }) => atTurn);
 }
 
 function examShapeOf(events: readonly LogEvent[]): string | null {
@@ -296,10 +299,7 @@ export function forkCatalog(
         continue;
       }
       const lastCompact = loaded.parsed.compactions.at(-1) ?? 0;
-      const forkable = trace.turns.flatMap((turn, idx) => {
-        const tTurn = root === session ? idx + 1 : (turn.turn ?? -1);
-        return canResume(loaded.parsed.turns[tTurn - 1]) ? [tTurn] : [];
-      });
+      const forkable = resumable(loaded.parsed, trace);
       sessions.push({
         seat,
         session,
@@ -309,7 +309,7 @@ export function forkCatalog(
         errors,
         slow,
         compactions: loaded.parsed.compactions,
-        preCompactionUnlockable: forkable.filter((t) => t <= lastCompact).length,
+        preCompactionUnlockable: forkable.filter(({ saved }) => saved <= lastCompact).length,
       });
     }
   }
@@ -462,7 +462,9 @@ export function formatTraceDiff(
     `paired trace diff: ${beforeLabel} vs ${afterLabel}`,
     summary("before", before),
     summary("after ", after),
-    firstDiff === -1 ? "  first divergence: none" : `  first divergence: post-cut turn +${String(firstDiff)}`,
+    firstDiff === -1
+      ? "  same tools on every turn (this does not compare what was written)"
+      : `  first turn with other tools: post-cut turn +${String(firstDiff)}`,
     ...side.slice(0, 30),
     ...(side.length > 30 ? [`  … ${String(side.length - 30)} more turns`] : []),
   ];

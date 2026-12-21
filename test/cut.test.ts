@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { homeAt, turnBefore } from "#skills/try-before-launch/scripts/cut.ts";
+import { resolveCutEvent } from "#skills/try-before-launch/scripts/trace-forks.ts";
 import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
 import { type LogEvent, read } from "../src/kernel/log.ts";
 import {
@@ -53,7 +54,11 @@ function campaign(name: string, steps: readonly Step[], unanswered: readonly num
     { at, kind: "exam.started", data: { session: "x-1" } },
     ...steps.flatMap(([tool, args, text = "", isError = false], i): LogEvent[] => [
       { at, kind: "exam.turn", data: { session: "x-1", turn: i + 1 } },
-      { at, kind: "exam.call", data: { session: "x-1", turn: i + 1, tool, args, text, isError } },
+      {
+        at,
+        kind: "exam.call",
+        data: { session: "x-1", turn: i + 1, toolCallId: `t${String(i)}`, tool, args, text, isError },
+      },
     ]),
     { at, kind: "exam.finished", data: { session: "x-1", ended: "finished" } },
   ];
@@ -82,8 +87,27 @@ describe("cutting a session right before a moment", () => {
     expect(() => before("finish", "x-9")).toThrow("x-9 made 0 finish calls");
     expect(() => before("write")).toThrow("use --before x-1 instead");
     expect(() => before("Send Message")).toThrow("name a tool");
+    const tried = campaign("tried", [
+      ["try_answer", {}],
+      ["update_taskset", {}],
+    ]);
+    expect(() => turnBefore(tried.source, tried.events, "update_taskset")).toThrow(
+      "forgets their references",
+    );
     const torn = campaign("torn", STEPS, [3]);
     expect(turnBefore(torn.source, torn.events, "send_message")).toMatchObject({ atTurn: 2 });
+  });
+
+  it("matches turns by tool call when Claude saved more messages than the host counted", () => {
+    const { source } = campaign("merged", STEPS);
+    const events = read(join(source, "log.jsonl")).flatMap((event): LogEvent[] => {
+      const turn = Number(event.data.turn);
+      if (event.kind === "exam.turn" && turn === 2) return [];
+      return [turn >= 2 ? { ...event, data: { ...event.data, turn: turn - 1 } } : event];
+    });
+    const { session, atTurn } = turnBefore(source, events, "send_message");
+    expect(atTurn).toBe(2);
+    expect(resolveCutEvent(source, events, session, atTurn).transcriptTurn).toBe(3);
   });
 
   it("gives the resumed seat the files it had at that turn", async () => {
@@ -110,7 +134,7 @@ describe("cutting a session right before a moment", () => {
     expect(readFileSync(join(late.home, "kept.txt"), "utf8")).toBe("saved at the end\n");
 
     const middle = await at("middle", 3);
-    expect(middle.said).toBe("rebuilt from 2 recorded commands, 2 with the same output");
+    expect(middle.said).toBe("rebuilt from 2 recorded commands, all with the same output");
     expect(readFileSync(join(middle.home, "notes.md"), "utf8")).toBe("first\nsecond\n");
   });
 
@@ -125,7 +149,7 @@ describe("cutting a session right before a moment", () => {
     await expect(rebuild("tight", true)).rejects.toThrow("short of memory");
     const first = rebuild("first", false);
     await expect(rebuild("second", false)).rejects.toThrow("another cut is rebuilding");
-    expect(await first).toBe("rebuilt from 1 recorded command, 1 with the same output");
+    expect(await first).toBe("rebuilt from 1 recorded command, all with the same output");
   });
 
   it("refuses a folder it cannot rebuild and names the turn", async () => {

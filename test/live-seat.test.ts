@@ -5,6 +5,7 @@ import {
   lockedSolverOf,
   prepareSeatCommand,
   requireLogins,
+  seatedSolver,
 } from "#skills/try-before-launch/scripts/seat-tools.ts";
 import {
   artifactSummary,
@@ -416,7 +417,15 @@ describe("live-seat draft visibility", () => {
       {
         at: "2026-12-08T00:01:05Z",
         kind: "exam.call",
-        data: { session: "x-1", turn: 1, tool: "check_harness", isError: false, text: "ok", ms: 200 },
+        data: {
+          session: "x-1",
+          turn: 1,
+          toolCallId: "tu_1",
+          tool: "check_harness",
+          isError: false,
+          text: "ok",
+          ms: 200,
+        },
       },
       {
         at: "2026-12-08T00:02:00Z",
@@ -429,6 +438,7 @@ describe("live-seat draft visibility", () => {
         data: {
           session: "x-1",
           turn: 2,
+          toolCallId: "tu_2",
           tool: "bash",
           isError: true,
           text: "FileNotFoundError: x",
@@ -448,7 +458,15 @@ describe("live-seat draft visibility", () => {
       {
         at: "2026-12-08T00:05:00Z",
         kind: "exam.call",
-        data: { session: "x-1", turn: 3, tool: "compare", isError: false, text: "no-step", ms: 600_000 },
+        data: {
+          session: "x-1",
+          turn: 3,
+          toolCallId: "tu_3",
+          tool: "compare",
+          isError: false,
+          text: "no-step",
+          ms: 600_000,
+        },
       },
       { at: "2026-12-08T00:06:00Z", kind: "exam.finished", data: { session: "x-1", ended: "finished" } },
     ];
@@ -486,7 +504,7 @@ describe("live-seat draft visibility", () => {
       i === 4 ? { ...e, data: { ...e.data, tool: "read_trace", isError: false, ms: 120 } } : e,
     );
     const diff = formatTraceDiff("before", beforeTrace, "after", traceReadingOf(camp, afterEvents, 0, "x-1"));
-    expect(diff.join("\n")).toContain("first divergence: post-cut turn +2");
+    expect(diff.join("\n")).toContain("first turn with other tools: post-cut turn +2");
   });
 
   it("auto-forwards --cap, guards locked solver mismatches, and extracts Codex fork metadata and trace artifact summaries", () => {
@@ -699,6 +717,8 @@ describe("live-seat draft visibility", () => {
         die,
       }),
     ).not.toContain("--cap");
+    expect(seatedSolver(["tools/eval/draft.ts"], hhmmEvents)).toBe("openai-codex/gpt-6.2-sol");
+    expect(seatedSolver(["tools/eval/examine.ts"], hhmmEvents)).toBeNull();
 
     const codexDir = join(tmp, "camp-codex-rich");
     mkdirSync(codexDir, { recursive: true });

@@ -162,8 +162,11 @@ export const EVENT_FORMATTERS: Partial<Record<EventKind, (data: JsonObject) => s
     return `${faults > 0 ? `⚠ checker audit found ${plural(faults, "fault")}` : "◆ checker audited"}: ${plural(sized(d.rows), "check")}, ${String(sized(d.admitted))} admitted, ${word(d.controls)} controls, do-nothing rejected on ${word(nothing?.rejected)}/${word(nothing?.tasks)} tasks`;
   },
   "checker.admitted": (d) => {
-    const faults = sized(d.faults);
-    return `${faults > 0 ? `⚠ checker admitted with ${plural(faults, "fault")}` : "◆ checker admitted"} ${word(d.digest).slice(0, DIGEST_CHARS)} (${word(d.language)}): ${plural(sized(d.checks), "check")}, ${String(sized(d.admitted))} admitted, ${word(d.controls)} controls`;
+    const src = asRecord(d.source);
+    const controls =
+      sized(src?.accept_controls) + sized(src?.baseline_controls) + sized(src?.reject_controls);
+    const tasks = sized(src?.tasks);
+    return `◆ checker admitted ${word(d.digest).slice(0, DIGEST_CHARS)}${tasks === 0 && controls === 0 ? "" : ` (${plural(tasks, "task")}, ${plural(controls, "control")})`}`;
   },
   "contract.frozen": (d) =>
     `${numberOf(d.faults) > 0 ? `⚠ contract frozen despite ${plural(numberOf(d.faults), "fault")}` : "◆ contract frozen"} (${plural(sized(d.admitted), "check")} admitted)`,

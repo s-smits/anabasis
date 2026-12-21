@@ -409,7 +409,7 @@ const codeGain = (pair: Paired, f: number, o: number): number =>
     ? 0
     : objectiveScoreDelta(pair.objective, pair.objective.fresh[f], pair.objective.old[o]);
 
-export function codeGains(pair: Paired): number[] {
+function codeGains(pair: Paired): number[] {
   if (pair.objective === undefined) return [];
   const gains: number[] = [];
   for (const [f, okF] of pair.fresh.entries())
@@ -503,6 +503,19 @@ export const pointsOf = (pair: Paired): Measures => {
 export function wholePoints(points: number): number {
   const rounded = Math.sign(points) * Math.round(Math.abs(points));
   return rounded === 0 ? 0 : rounded;
+}
+export function hasMaterialRegression(pairs: readonly Paired[]): boolean {
+  const regressed = (diffs: readonly number[]) =>
+    diffs.filter((d) => d < 0).length - diffs.filter((d) => d > 0).length >= 2 &&
+    diffs.reduce((s, d) => s + d, 0) < 0;
+  const [valid, code]: [number[], number[]] = [[], []];
+  for (const { judged: _judged, ...pair } of pairs) {
+    const { validity, objective } = pointsOf(pair);
+    const delta = wholePoints(validity);
+    if (delta !== 0) valid.push(delta);
+    else if (objective >= 0 || codeGains(pair).every((gain) => gain < 0)) code.push(wholePoints(objective));
+  }
+  return regressed(valid) || regressed(code);
 }
 export const differenceOf = (pair: Paired) => {
   const { validity, objective } = scoreComponents(pair);

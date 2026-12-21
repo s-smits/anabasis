@@ -828,6 +828,22 @@ describe("a session that writes tasks", () => {
     append(s.log, "comparison.started", { session: "g-1" });
     await expect(invoke(update, "locked", { remove: ["x-1-004"] })).rejects.toThrow("registered comparison");
     expect(taskSets(read(s.log))).toEqual(locked);
+
+    const met = seat("write", []);
+    append(met.log, "campaign.opened", { freshIncumbent: true });
+    append(met.log, "campaign.setting", { target: 2, solves: 2 });
+    append(met.log, "build.checkpoint", { harness: "h1", incumbent: "h0" });
+    const metUpdate = toolOf(
+      writing({ ...met.request, limits: { ...met.request.limits, puts: 10 } }, undefined, {
+        home: dirname(met.log),
+      }),
+    );
+    const metOut = JSON.stringify(
+      (await invoke(metUpdate, "reach-target", { add: [instance(1), instance(2)] })).output,
+    );
+    expect(metOut).toContain("2 proposed in this session.");
+    expect(metOut).toContain("Target met.");
+    expect(metOut).not.toContain("room for");
   });
 
   it("writes a draft of this session into tasks/ once the gate has read it", async () => {

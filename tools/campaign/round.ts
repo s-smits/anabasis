@@ -4,7 +4,7 @@ import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, comparisonsOf, Refused, stopRule } from "#src/campaign/admission.ts";
 import { fixedIn, judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
-import { needsStarterCheck, starterTarget } from "#src/campaign/climb.ts";
+import { starterTarget } from "#src/campaign/climb.ts";
 import { checkpoint, type CheckpointRequest, refuseTerms, scoredSet } from "#src/campaign/round.ts";
 import { build, type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import { publicView } from "#src/solver/prompt.ts";
@@ -35,7 +35,7 @@ import {
 import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, keyIfDefined, numberOf, textOf } from "#src/meta/json-shape.ts";
-import { hasText, median, plural } from "#src/meta/text.ts";
+import { hasText, median, percent, plural } from "#src/meta/text.ts";
 import {
   type AskedSetting,
   campaignLog,
@@ -184,18 +184,17 @@ export async function campaignFor(
   const reviewer = refereeNamed(values, seats);
   const setting = settingAsked(values, recordedSetting(readCompact(campaignLog(pack.name), TRACE_KINDS)));
   const campaign = await openCampaign({ ...pack, ...setting.named });
-  const unrecorded =
-    seats === "paid"
-      ? firstRecord(
-          setting,
-          {
-            solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
-            limits: setting.named.limits,
-          },
-          solverLast(readCompact(campaign.log, TRACE_KINDS)),
-        )
-      : undefined;
-  if (unrecorded !== undefined) throw new Error(unrecorded);
+  if (seats === "paid") {
+    const unrecorded = firstRecord(
+      setting,
+      {
+        solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
+        limits: setting.named.limits,
+      },
+      solverLast(readCompact(campaign.log, TRACE_KINDS)),
+    );
+    if (unrecorded !== undefined) throw new Error(unrecorded);
+  }
   return { cap, setting, campaign, reviewer };
 }
 
@@ -250,10 +249,7 @@ export async function runCheckpoint(input: {
       throw new Refused("Resume the registered comparison first.");
     const sameRef = old.digest === (referenceOf(trace) ?? starterKept.digest);
     const pairValid =
-      sameRef &&
-      (isStarterRead
-        ? needsStarterCheck(trace)
-        : pending?.old === old.digest && pending.fresh === candidate.digest);
+      sameRef && !isStarterRead && pending?.old === old.digest && pending.fresh === candidate.digest;
     if (!pairValid || tasks.length < minDraw)
       throw new Refused("The decision needs the frozen pair and a powered draw of newly authored tasks.");
     if (input.level !== Number(openingOf(trace)?.terms.level ?? DEFAULT_LEVEL))
@@ -428,8 +424,6 @@ export async function runSession(input: {
 }
 
 const rounded = (share: number) => String(Math.round(1000 * share) / 1000);
-const percent = (share: number) => `${String(Math.round(100 * share))}%`;
-const detectText = (share: number | null | undefined) => (share == null ? "none" : percent(share));
 
 export function reportLines(
   report: Pick<Report, "valid" | "objective" | "frontier" | "noise"> &
@@ -438,19 +432,13 @@ export function reportLines(
 ): string[] {
   const { valid, objective, scored = null, frontier, noise, turns, points = null, versions } = report;
   if (valid === null) return [];
-  const [aside, short, disputed, withdrawn] = [
-    report.aside ?? [],
-    report.short ?? [],
-    report.disputed ?? [],
-    report.withdrawn ?? [],
-  ];
   const test = testedSet(scored, frontier);
   const lines: string[] = [];
   if (test?.falseRate !== undefined) {
     const { wins, losses, ties, p } = testOf(scoresIn(test), method);
     const [untied, name] = [wins + losses, method === "sign" ? "sign" : "Wilcoxon signed-rank"];
     lines.push(
-      `paired ${name} test over ${plural(untied + ties, "scored task")} (${String(untied)} untied): p = ${rounded(p)}, 80% detect ${detectText(test.detectable)}, false rate ${String(Math.round(1000 * test.falseRate) / 10)}%`,
+      `paired ${name} test over ${plural(untied + ties, "scored task")} (${String(untied)} untied): p = ${rounded(p)}, 80% detect ${percent(test.detectable ?? null)}, false rate ${String(Math.round(1000 * test.falseRate) / 10)}%`,
     );
   }
   if (noise !== null) {
@@ -458,15 +446,15 @@ export function reportLines(
     lines.push(
       noise.judging === "omitted"
         ? `reference A/A control (judging omitted; ${plural(n, "scored task")}, ${String(u)} untied; excluded from A/A rate)`
-        : `reference A/A control (${plural(n, "scored task")}, ${String(u)} untied): ties ${n === 0 ? "none" : percent(noise.ties / n)}, flips ${noise.flips === null ? "none" : percent(noise.flips)}, 80% detect ${detectText(noise.detectable)}`,
+        : `reference A/A control (${plural(n, "scored task")}, ${String(u)} untied): ties ${percent(n === 0 ? null : noise.ties / n)}, flips ${percent(noise.flips)}, 80% detect ${percent(noise.detectable ?? null)}`,
     );
   }
   if (versions !== undefined) {
-    const shortOnly = short.filter((t) => !aside.includes(t));
+    const { aside = [], short = [], disputed = [], withdrawn = [] } = report;
     const note = (
       [
         [aside.length, "aside"],
-        [shortOnly.length, "short"],
+        [short.filter((t) => !aside.includes(t)).length, "short"],
         [disputed.length, "disputed"],
         [withdrawn.length, "withdrawn"],
       ] as const

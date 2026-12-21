@@ -1,11 +1,80 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "../../meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+} from "../../meta/filesystem.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import { asArray, asRecord, type JsonObject, numberOf, textOf } from "../../meta/json-shape.ts";
+import {
+  asArray,
+  asRecord,
+  isNumber,
+  isString,
+  type JsonObject,
+  numberOf,
+  textOf,
+} from "../../meta/json-shape.ts";
 import { homedir, tmpdir } from "../../meta/os.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { decodeOutput, runSync } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
+
+export const CODEX = "openai-codex";
+export const CODEX_AUTH = "auth.json";
+export const CODEX_AUTH_ENV = "CODEX_AUTH_TOKEN_JSON";
+export type CodexAuthState = "ready" | "expired" | "missing" | "invalid";
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
+const codexAuthFile = () => join(Bun.env.CODEX_HOME ?? join(homedir(), ".codex"), CODEX_AUTH);
+const inlineCodexAuth = () => {
+  const raw = Bun.env[CODEX_AUTH_ENV];
+  return raw !== undefined && raw.trim() !== "" ? raw : null;
+};
+export const hasCodexAuth = (): boolean => inlineCodexAuth() !== null || existsSync(codexAuthFile());
+
+function parseCodexAuth(raw: string, source: string) {
+  const tokens = asRecord(asRecord(capturedJsonParse(raw))?.tokens) ?? {};
+  const { access_token: access, refresh_token: refresh, account_id } = tokens;
+  if (!isString(access) || !isString(refresh)) throw new Error(`${source} holds no ChatGPT login`);
+  const claims = asRecord(
+    capturedJsonParse(Buffer.from(access.split(".")[1] ?? "", "base64url").toString("utf8")),
+  );
+  if (!isNumber(claims?.exp)) throw new Error(`${source}: the access token carries no expiry`);
+  const auth = asRecord(claims["https://api.openai.com/auth"]);
+  const profile = asRecord(claims["https://api.openai.com/profile"]);
+  const account =
+    [account_id, auth?.chatgpt_account_id, auth?.chatgpt_user_id, claims.sub, claims.email, profile?.email]
+      .find((v): v is string => isString(v) && v.trim() !== "")
+      ?.trim() ?? null;
+  return { credential: { type: "oauth" as const, access, refresh, expires: claims.exp * 1000 }, account };
+}
+
+export function codexCredential() {
+  const inline = inlineCodexAuth();
+  const file = codexAuthFile();
+  if (inline === null) return parseCodexAuth(readFileSync(file, "utf8"), file).credential;
+  const env = parseCodexAuth(inline, CODEX_AUTH_ENV);
+  if (env.account === null || !existsSync(file)) return env.credential;
+  try {
+    const disk = parseCodexAuth(readFileSync(file, "utf8"), file);
+    return disk.account === env.account && disk.credential.expires > env.credential.expires
+      ? disk.credential
+      : env.credential;
+  } catch {
+    return env.credential;
+  }
+}
+
+export function codexAuthStatus(now = Date.now()): CodexAuthState {
+  if (!hasCodexAuth()) return "missing";
+  try {
+    return codexCredential().expires - REFRESH_MARGIN_MS > now ? "ready" : "expired";
+  } catch {
+    return "invalid";
+  }
+}
 
 export const ANTIGRAVITY_PROVIDER = "antigravity";
 const CLI_ENV = "ANA_ANTIGRAVITY_CLI";

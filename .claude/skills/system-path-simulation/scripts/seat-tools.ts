@@ -1,19 +1,16 @@
 import { Type } from "typebox";
 import { builderAdvice } from "#tools/campaign/campaign-actions.ts";
 import { type CommandArgs, printed } from "#skills/main/cli.ts";
-import { type CodexAuthState, codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
-import { CODEX } from "#src/agent/backends/models.ts";
+import { CODEX, type CodexAuthState, codexAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { type BuildRequest, practiceDocument } from "#src/builder/session.ts";
-import { EXAMINE } from "#src/campaign/admission.ts";
-import { namesOf } from "#src/campaign/move.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import { pendingSignals } from "#src/campaign/signal.ts";
+import { EXAMINE, namesOf } from "#src/campaign/admission.ts";
+import { openingOf, pendingSignals } from "#src/campaign/opening.ts";
 import { withAdvice } from "#src/examiner/session.ts";
 import { harnessInventory } from "#src/harness/programs.ts";
 import { countLogLines, eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { taskSets } from "#src/kernel/task.ts";
-import { boundText } from "#src/meta/bounded-text.ts";
+import { boundText, plural } from "#src/meta/text.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import {
   existsSync,
@@ -28,10 +25,8 @@ import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
-import { plural } from "#src/meta/text.ts";
-import { ENVIRONMENT_NOTES } from "#src/tools/answer.ts";
-import { directCodingTools } from "#src/tools/coding.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
+import { directCodingTools, ENVIRONMENT_NOTES } from "#src/tools/answer.ts";
 import { seats as seatFlags } from "#tools/runs/fresh.ts";
 import { seatFlagsOf } from "#tools/runs/receipt.ts";
 import { BUILDER, DRAFT, ROUND } from "#tools/runs/registry.ts";

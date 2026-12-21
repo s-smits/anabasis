@@ -6,7 +6,7 @@ import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { deliverableAnomalies } from "../kernel/extract.ts";
-import { contentOf, hasAcceptedAnswer, proposalsOf, writtenTasks } from "../kernel/solves.ts";
+import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/solves.ts";
 import {
   append,
   CALL_KINDS,
@@ -43,11 +43,17 @@ import {
   type VerifyResult,
 } from "../kernel/verify.ts";
 import { decodedJsonText } from "../meta/json-runtime.ts";
-import { isNumber, isRecord, isString, type JsonObject, type JsonValue } from "../meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
-import { pooled } from "../meta/pool.ts";
+import {
+  isRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  keyIfDefined,
+  keysIf,
+} from "../meta/json-shape.ts";
+import { pooled } from "../meta/subprocess.ts";
 import { errorMessage } from "../meta/process.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
+import { hashJsonValue } from "../meta/digest.ts";
 import { text, tool } from "../tools/answer.ts";
 import {
   CHECKER_EXTENSION,
@@ -72,7 +78,7 @@ function readExaminerEvents(log: string, skip: ReadonlySet<EventKind>): LogEvent
     (event, index) => {
       full.set(index, event);
     },
-    (kind) => kind !== "task.proposed" && kind !== "task.feasible",
+    (k) => k !== "task.proposed" && k !== "task.feasible",
   );
   return full.size === 0 ? events : events.map((event, i) => full.get(logIndexOf(event, i)) ?? event);
 }
@@ -143,17 +149,15 @@ function carries(value: JsonValue, planted: ReadonlySet<string>): boolean {
   return inner.some((each) => carries(each, planted));
 }
 
-function instanceOf(taskId: string, given: Static<typeof INSTANCE>, checker?: string): Task {
-  return {
-    taskId,
-    ...keyIfDefined("checker", checker),
-    family: given.family,
-    // SAFETY: update_taskset arguments are JSON values parsed by the provider runtime.
-    publicInput: given.public_input as JsonValue,
-    // SAFETY: update_taskset hidden field is a JSON value parsed by the provider runtime.
-    hidden: decodedJsonText((given.hidden ?? null) as JsonValue),
-  };
-}
+const instanceOf = (taskId: string, given: Static<typeof INSTANCE>, checker?: string): Task => ({
+  taskId,
+  ...keyIfDefined("checker", checker),
+  family: given.family,
+  // SAFETY: update_taskset arguments are JSON values parsed by the provider runtime.
+  publicInput: given.public_input as JsonValue,
+  // SAFETY: update_taskset hidden field is a JSON value parsed by the provider runtime.
+  hidden: decodedJsonText((given.hidden ?? null) as JsonValue),
+});
 
 const trialKey = (task: Omit<Task, "taskId">, content = contentOf(task)) =>
   task.checker === undefined ? content : hashJsonValue([content, task.checker]);
@@ -187,14 +191,14 @@ export const feasibleOf = (
   ...measureOf(contract, verdict),
 });
 
-function tried(verdict: VerifyResult): string {
-  if (verdict.kind === "pass") return "Every applicable check passed this answer.";
-  if (verdict.kind === "fail") {
-    return `Refused by ${verdict.blocking.join(", ") || "no check: the answer was missing"}${formatFailureDetails(verdict)}.`;
-  }
-  if (verdict.kind === "faulty") return `Check ${verdict.check} could not decide: ${verdict.reason}`;
-  return `The checks could not run: ${verdict.reason}`;
-}
+const tried = (verdict: VerifyResult): string =>
+  verdict.kind === "pass"
+    ? "Every applicable check passed this answer."
+    : verdict.kind === "fail"
+      ? `Refused by ${verdict.blocking.join(", ") || "no check: the answer was missing"}${formatFailureDetails(verdict)}.`
+      : verdict.kind === "faulty"
+        ? `Check ${verdict.check} could not decide: ${verdict.reason}`
+        : `The checks could not run: ${verdict.reason}`;
 
 const combinedSignal = (stop: AbortSignal, inner?: AbortSignal) =>
   inner === undefined ? stop : AbortSignal.any([stop, inner]);
@@ -336,19 +340,20 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
       desk.refused.push(version);
       return `${taskId}: refused: ${reason}`;
     }
+    let suffix = "";
     if (raw.verified !== undefined) {
-      const { verdict, witness } = raw.verified;
+      const { verdict, witness, notes } = raw.verified;
       recordBestWitness(desk, trialKey(raw.instance, raw.content), raw.instance, verdict, witness);
       append(log, "task.feasible", {
         version,
         session,
         ...feasibleOf(log, contract, verdict, witness.answer, witness.files),
       });
+      if (notes.length > 0) suffix = `\n${notes.join("\n")}`;
     }
     append(log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
     desk.held.push(version);
-    const notes = raw.verified?.notes ?? [];
-    return notes.length === 0 ? `${taskId}: held out.` : `${taskId}: held out.\n${notes.join("\n")}`;
+    return `${taskId}: held out.${suffix}`;
   });
 }
 
@@ -369,6 +374,34 @@ function prepareInline(
   return { base, content: contentOf(base), ...keyIfDefined("witness", witness) };
 }
 
+function resolvedEntry(
+  desk: Desk,
+  given: Static<typeof GIVEN>,
+  releasedInputs: ReadonlySet<string>,
+  checker?: string,
+) {
+  let base: Omit<Task, "taskId">;
+  let content: string;
+  let witness: Witness | undefined;
+  if ("reference" in given) {
+    const checked = desk.tried.get(given.reference)?.instance;
+    if (checked === undefined)
+      return `Unknown instance reference ${given.reference}. Known references: ${desk.tried.size === 0 ? "none" : [...desk.tried.keys()].join(", ")}.`;
+    if (checker !== undefined && checked.checker !== checker) return "The reference uses another checker.";
+    [base, content] = [checked, contentOf(checked)];
+  } else {
+    const checked = prepareInline(desk, given, checker);
+    if (isString(checked)) return checked;
+    ({ base, content, witness } = checked);
+  }
+  if (releasedInputs.size > 0 && releasedInputs.has(publicInputIdentity(base.publicInput)))
+    return "These inputs were released for practice.";
+  const before = desk.seen.get(content);
+  if (before !== undefined)
+    return `An instance ${before === "now" ? "proposed before" : "an earlier session wrote"} was not taken again.`;
+  return { base, content, witness, pending: desk.pending.get(content) };
+}
+
 function takeProposed(
   desk: Desk,
   given: Static<typeof GIVEN>,
@@ -378,28 +411,9 @@ function takeProposed(
     readonly checker?: string | undefined;
   },
 ): string | { readonly instance: Task; readonly witness?: Witness } {
-  let base: Omit<Task, "taskId">;
-  let content: string;
-  let witness: Witness | undefined;
-  if ("reference" in given) {
-    const checked = desk.tried.get(given.reference)?.instance;
-    if (checked === undefined)
-      return `Unknown instance reference ${given.reference}. Known references: ${desk.tried.size === 0 ? "none" : [...desk.tried.keys()].join(", ")}.`;
-    if (ctx.checker !== undefined && checked.checker !== ctx.checker)
-      return "The reference uses another checker.";
-    base = checked;
-    content = contentOf(base);
-  } else {
-    const checked = prepareInline(desk, given, ctx.checker);
-    if (isString(checked)) return checked;
-    ({ base, content, witness } = checked);
-  }
-  if (ctx.releasedInputs.size > 0 && ctx.releasedInputs.has(publicInputIdentity(base.publicInput)))
-    return "These inputs were released for practice.";
-  const before = desk.seen.get(content);
-  if (before !== undefined)
-    return `An instance ${before === "now" ? "proposed before" : "an earlier session wrote"} was not taken again.`;
-  const pending = desk.pending.get(content);
+  const ready = resolvedEntry(desk, given, ctx.releasedInputs, ctx.checker);
+  if (isString(ready)) return ready;
+  const { base, content, witness, pending } = ready;
   const resolvedWitness = witness ?? (pending?.checker === base.checker ? pending?.witness : undefined);
   const activeWitness = resolvedWitness ?? desk.tried.get(trialKey(base, content))?.best;
   if ((desk.request.requireWitness === true || base.checker !== undefined) && activeWitness === undefined)
@@ -483,12 +497,9 @@ function validateExtensionAdds(
   const invalid = add.flatMap((given) => {
     if ("reference" in given)
       return ["New checker extensions require inline tasks with inline witnesses, not references."];
-    const checked = prepareInline(desk, given);
+    const checked = resolvedEntry(desk, given, releasedInputs);
     if (isString(checked)) return [checked];
-    const { base, content, witness } = checked;
-    if (releasedInputs.size > 0 && releasedInputs.has(publicInputIdentity(base.publicInput)))
-      return ["These inputs were released for practice."];
-    const pending = desk.pending.get(content);
+    const { base, content, witness, pending } = checked;
     const hasPrior =
       (pending?.checker !== undefined && pending.witness !== undefined) ||
       [...desk.tried.values()].some(
@@ -498,8 +509,7 @@ function validateExtensionAdds(
       return ["New checker extensions require an inline witness (answer/files) on every added task."];
     const famFault = releasedFamilyFault(base.family, releasedFamilies);
     if (famFault !== null) return [famFault];
-    if (desk.seen.has(content) || batchSeen.has(content))
-      return ["An instance proposed before was not taken again."];
+    if (batchSeen.has(content)) return ["An instance proposed before was not taken again."];
     batchSeen.add(content);
     return [];
   });
@@ -663,6 +673,8 @@ function tryTool(desk: Desk): AgentTool {
         const verdict = await desk.within(() =>
           verify(instance, witness.answer, combinedSignal(desk.stop, context.abortSignal), witness.files),
         );
+        const measureVal = objectiveOf(verdict);
+        const hasMeasure = contract.objective !== undefined && measureVal !== null;
         let coverageNote = "";
         if (verdict.kind === "pass") {
           recordBestWitness(desk, content, instance, verdict, witness);
@@ -675,8 +687,8 @@ function tryTool(desk: Desk): AgentTool {
           if (
             inExam &&
             (!poolOf(events).feasible.has(version) ||
-              "objective" in measureOf(contract, verdict) ||
-              !hasAcceptedAnswer(events, version, log))
+              hasMeasure ||
+              acceptedAnswers(events, version, log).length === 0)
           ) {
             append(log, "task.feasible", {
               version,
@@ -686,12 +698,10 @@ function tryTool(desk: Desk): AgentTool {
           }
           coverageNote = tryDiagnostics(witness.files);
         } else desk.tried.set(content, { ...desk.tried.get(content), instance });
-        const { objective } = measureOf(contract, verdict);
         const itemScores = formatScores(scoresOf(verdict) ?? {}, (id, value) => `${id}=${measured(value)}`);
-        const measure =
-          isRecord(objective) && isNumber(objective.measure)
-            ? ` By the objective it measures ${measured(objective.measure)}${itemScores === "" ? "" : ` (${itemScores})`}.`
-            : "";
+        const measure = hasMeasure
+          ? ` By the objective it measures ${measured(measureVal)}${itemScores === "" ? "" : ` (${itemScores})`}.`
+          : "";
         return text(
           `${admission()}${tried(verdict)}${measure}${coverageNote}\nInstance reference: ${content}.`,
         );

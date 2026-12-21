@@ -16,26 +16,28 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
-import { processTable } from "../src/meta/process-table.ts";
-import { hostScratch } from "../src/sandbox/policy.ts";
+import { processTable } from "../src/meta/subprocess.ts";
 import {
   claimed,
   claimRoot,
   endHolders,
-  hostFolder,
+  hostScratch,
   releaseLeft,
   releaseRoot,
-} from "../src/sandbox/sandbox-root.ts";
+  solveDirsAt,
+} from "../src/sandbox/policy.ts";
 import { runSandboxed, sandboxBase } from "../src/tools/command.ts";
 
 const onDarwin = runtimeProcess.platform === "darwin";
 const DAY = 86_400_000;
 const there = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 const claimOf = (root: string): string => `${root}.owner`;
+const hostFolder = (root: string): string => solveDirsAt(root).host;
 const quoted = (...parts: string[]): string => JSON.stringify(join(...parts));
 
 const IMPORTS = [
-  `const { claimRoot, hostFolder, releaseLeft } = await import(${quoted(import.meta.dir, "..", "src", "sandbox", "sandbox-root.ts")});`,
+  `const { claimRoot, releaseLeft, solveDirsAt } = await import(${quoted(import.meta.dir, "..", "src", "sandbox", "policy.ts")});`,
+  "const hostFolder = (root: string): string => solveDirsAt(root).host;",
   `const { existsSync, mkdirSync, writeFileSync } = await import(${quoted(import.meta.dir, "..", "src", "meta", "filesystem.ts")});`,
 ];
 

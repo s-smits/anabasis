@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "../../src/meta/filesystem.ts";
 import { join } from "../../src/meta/path.ts";
-import { compareCodeUnits } from "../../src/meta/stable-json.ts";
+import { compareCodeUnits } from "../../src/meta/digest.ts";
 
 export const COMMENT_RATCHET_FILE = "tools/oxlint/comment-ratchet.tsv";
 

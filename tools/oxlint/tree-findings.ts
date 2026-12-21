@@ -2,8 +2,14 @@ import { existsSync, readdirSync, readFileSync } from "../../src/meta/filesystem
 import { gitMaybe } from "../../src/meta/git.ts";
 import { dirname, join } from "../../src/meta/path.ts";
 import { AUTHORED_ROOTS, corpus } from "../loc/source-policy.ts";
-import { NOT_SLOP_LEDGER, readLedger, siteExcerpt, siteId, TREE_RULE_PREFIX } from "./not-slop-ledger.ts";
-import type { Place } from "./not-slop-ledger.ts";
+import {
+  NOT_SLOP_LEDGER,
+  type Place,
+  readLedger,
+  siteExcerpt,
+  siteId,
+  TREE_RULE_PREFIX,
+} from "./not-slop-ledger.ts";
 import type { RuleExample } from "./rule-examples.ts";
 import { buildImportGraph, deadExports, isTestPath, parsedSources, unusedReexports } from "./tree-ast.ts";
 

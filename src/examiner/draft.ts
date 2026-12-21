@@ -1,12 +1,12 @@
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
 import { DRAFT_NOTES_HEADING } from "../campaign/opening.ts";
-import { formatForeignFiles } from "../harness/place.ts";
+import { formatForeignFiles } from "../harness/setup.ts";
 import { type Checker, checkerDigest, type Control } from "../kernel/acceptance.ts";
 import { type AnswerFile, type ControlFile, textFiles } from "../kernel/answer-files.ts";
-import { answerFormatFault } from "../kernel/answer-schema.ts";
 import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import {
+  answerFormatFault,
   codeObjective,
   type Contract,
   hasJudge,
@@ -20,11 +20,17 @@ import { exampleId } from "../kernel/task.ts";
 import { PER_CHECK_MS, type Task } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue, textOf } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import {
+  asRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  keyIfDefined,
+  textOf,
+} from "../meta/json-shape.ts";
 import { isSafePathSegment, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/digest.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
@@ -229,8 +235,7 @@ const draftParameters = (lane: RubricLane) => {
     ),
   });
 };
-const DRAFT_PARAMETERS = { judged: draftParameters("judged"), "code-only": draftParameters("code-only") };
-type DraftArgs = Static<typeof DRAFT_PARAMETERS.judged>;
+type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 const LANE_CHOICE = `Imagine two valid answers with the same measurable results. Could an unsupported interpretation, misleading uncertainty or unusable recommendation make one materially worse? If so, add one \`judge\` item naming the distinguishing evidence and consequence. If calculation settles quality, use computation alone.
@@ -291,8 +296,7 @@ function controlFaults(draft: Draft): string[] {
     ...draft.reject.map((each) => ({ ...each, named: `a reject control for ${each.check}`, accept: false })),
   ];
   const faults: string[] = [];
-  for (const entry of controls) {
-    const { task, answer, files, named, accept } = entry;
+  for (const { task, answer, files, named, accept } of controls) {
     if (draft.tasks[task] === undefined) {
       faults.push(
         `${named} names example ${String(task)}, and the examples are 0 to ${String(draft.tasks.length - 1)}`,
@@ -320,17 +324,21 @@ function controlFaults(draft: Draft): string[] {
         `${named} of example ${String(task)} carries ${loose.join(", ")}, which the answer format does not name: a solver learns an answer's fields from the format alone, so a check that reads one refuses a right answer spelled another way`,
       );
   }
+  const acceptCounts = Map.groupBy(draft.accept, ({ task }) => task);
   for (let i = 0; i < draft.tasks.length; i += 1) {
-    const count = draft.accept.filter(({ task }) => task === i).length;
+    const count = acceptCounts.get(i)?.length ?? 0;
     if (count !== 1)
       faults.push(
         `example ${String(i)} has ${plural(count, "accept control")}, and each example takes exactly one`,
       );
   }
-  for (const { id } of draft.checks)
-    if (!draft.reject.some(({ check }) => check === id)) faults.push(`check ${id} has no reject control`);
+  const [checkIds, rejectedIds] = [
+    new Set(draft.checks.map(({ id }) => id)),
+    new Set(draft.reject.map(({ check }) => check)),
+  ];
+  for (const id of checkIds) if (!rejectedIds.has(id)) faults.push(`check ${id} has no reject control`);
   for (const { check } of draft.reject)
-    if (!draft.checks.some(({ id }) => id === check))
+    if (!checkIds.has(check))
       faults.push(`a reject control names ${check}, and the draft holds no such check`);
   if (codeObjective(draft.objective) !== undefined && (draft.baseline ?? []).length === 0)
     faults.push(
@@ -345,34 +353,35 @@ export const isPythonEvaluator = (draft: Pick<Draft, "evaluatorLanguage">): bool
 function evaluatorFaults(draft: Draft): string[] {
   const py = isPythonEvaluator(draft);
   if (draft.evaluator.trim() === "") return ["supply `evaluator` source (Python or TypeScript)"];
-  let has: { readonly checks: boolean; readonly scores: boolean; readonly objective: boolean };
+  let names: Set<string>;
   if (py) {
-    const code =
-      "import symtable, sys; print(*(s.get_name() for s in symtable.symtable(sys.stdin.read(), '<evaluator>', 'exec').get_symbols() if s.is_local()))";
-    const parsed = runSync(["python3", "-B", "-c", code], { input: draft.evaluator, timeout: 5000 });
+    const parsed = runSync(
+      [
+        "python3",
+        "-B",
+        "-c",
+        "import symtable, sys; print(*(s.get_name() for s in symtable.symtable(sys.stdin.read(), '<evaluator>', 'exec').get_symbols() if s.is_local()))",
+      ],
+      { input: draft.evaluator, timeout: 5000 },
+    );
     if (parsed.exitCode !== 0)
       return [
         `the Python check program did not parse: ${decodeOutput(parsed.stderr).trim().split("\n").at(-1) ?? "syntax error"}`,
       ];
-    const names = new Set(decodeOutput(parsed.stdout).trim().split(" "));
-    has = {
-      checks: names.has("CHECKS") || names.has("checks") || names.has("check"),
-      scores: names.has("SCORES") || names.has("scores") || names.has("score"),
-      objective: names.has("objective"),
-    };
+    names = new Set(decodeOutput(parsed.stdout).trim().split(" "));
   } else {
     try {
-      const { exports } = EVALUATOR_TRANSPILER.scan(draft.evaluator);
+      names = new Set(EVALUATOR_TRANSPILER.scan(draft.evaluator).exports);
       EVALUATOR_TRANSPILER.transformSync(draft.evaluator);
-      has = {
-        checks: exports.includes("checks"),
-        scores: exports.includes("scores"),
-        objective: exports.includes("objective"),
-      };
     } catch (error) {
       return [`the check program did not compile: ${errorMessage(error)}`];
     }
   }
+  const [hasChecks, hasScores, hasObj] = [
+    names.has("checks") || (py && (names.has("CHECKS") || names.has("check"))),
+    names.has("scores") || (py && (names.has("SCORES") || names.has("score"))),
+    names.has("objective"),
+  ];
   const [verb, checksName, objName, scoresName, objExport] = py
     ? [
         "define",
@@ -384,31 +393,27 @@ function evaluatorFaults(draft: Draft): string[] {
     : ["export", "`checks`", "`objective`", "`scores`", "an `objective` export"];
   const scored = codeObjective(draft.objective);
   const [hasItems, judged] = [(scored?.items?.length ?? 0) > 0, hasJudge(draft.objective)];
-  return (
-    [
-      [!has.checks, `the check program does not ${verb} ${checksName}`],
-      [
-        scored !== undefined && !hasItems && !has.objective,
-        `the draft declares an objective, and the check program does not ${verb} ${objName}`,
-      ],
-      [
-        has.objective && !scored && judged,
-        "set objective.scalarTieBreak to true to use the scalar with a Judge, or remove or rename the objective export for direct judging",
-      ],
-      [
-        has.scores && !hasItems && judged,
-        "declare code items for the exported scores or remove the unused scores before judging",
-      ],
-      [
-        hasItems && !has.scores,
-        `the draft declares objective.items, and the check program does not ${verb} ${scoresName}`,
-      ],
-      [
-        hasItems && has.objective,
-        `the draft declares objective.items, which uses ${scoresName} rather than ${objExport}`,
-      ],
-    ] as const
-  ).flatMap(([holds, msg]) => (holds ? [msg] : []));
+  return [
+    !hasChecks && `the check program does not ${verb} ${checksName}`,
+    scored !== undefined &&
+      !hasItems &&
+      !hasObj &&
+      `the draft declares an objective, and the check program does not ${verb} ${objName}`,
+    hasObj &&
+      !scored &&
+      judged &&
+      "set objective.scalarTieBreak to true to use the scalar with a Judge, or remove or rename the objective export for direct judging",
+    hasScores &&
+      !hasItems &&
+      judged &&
+      "declare code items for the exported scores or remove the unused scores before judging",
+    hasItems &&
+      !hasScores &&
+      `the draft declares objective.items, and the check program does not ${verb} ${scoresName}`,
+    hasItems &&
+      hasObj &&
+      `the draft declares objective.items, which uses ${scoresName} rather than ${objExport}`,
+  ].filter(isString);
 }
 
 const checkRuleIds = (check: {
@@ -430,15 +435,17 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
     );
   const again = twice(ruleIds) ?? twice(checkIds);
   if (again !== undefined) faults.push(`${again} is named twice: an id names one rule or one check`);
-  for (const check of draft.checks) {
+  for (const check of draft.checks)
     for (const rule of checkRuleIds(check))
       if (!ruleSet.has(rule))
         faults.push(`check ${check.id} enforces ${rule}, and the draft holds no such rule`);
-    for (const toolId of check.tools ?? [])
-      if (!isSafePathSegment(toolId)) faults.push(`check ${check.id} names invalid verifier tool ${toolId}`);
+  for (const [owner, tools] of [
+    ...draft.checks.map(({ id, tools: t }) => [`check ${id}`, t ?? []] as const),
+    ["objective", draft.objectiveTools ?? []] as const,
+  ]) {
+    for (const toolId of tools)
+      if (!isSafePathSegment(toolId)) faults.push(`${owner} names invalid verifier tool ${toolId}`);
   }
-  for (const toolId of draft.objectiveTools ?? [])
-    if (!isSafePathSegment(toolId)) faults.push(`objective names invalid verifier tool ${toolId}`);
   if (draft.tasks.length < minimum)
     faults.push(
       `the draft holds ${plural(draft.tasks.length, "example task")}, and at least ${String(minimum)} are needed`,
@@ -473,7 +480,7 @@ function draftedFrom(args: DraftArgs): Draft {
           quantity,
           direction,
           ...keyIfDefined("scale", rubric === undefined || scalarTieBreak ? undefined : ("unit" as const)),
-          ...keyIfDefined("scalarTieBreak", scalarTieBreak === true ? scalarTieBreak : undefined),
+          ...keyIfDefined("scalarTieBreak", scalarTieBreak === true ? true : undefined),
           ...keyIfDefined("items", rubric),
         }
       : undefined;
@@ -513,7 +520,7 @@ export function drafting(
     fromHome(home, {
       name: "draft_exam",
       description: "Put a whole draft of the exam to the host's reading, as the system prompt says.",
-      parameters: DRAFT_PARAMETERS[lane],
+      parameters: draftParameters(lane),
       execute: async (args: DraftArgs, _api, context) => {
         if (done !== null || tries >= limits.puts) throw new Error("No further draft can be submitted.");
         const draft = draftedFrom(args);

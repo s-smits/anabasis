@@ -9,7 +9,7 @@ comparison outcomes in `src/kernel/compare.ts`; the stop rule, the held-out pool
 cumulative spend in `src/kernel/reports.ts`; and per-seat execution traces (`solve.turn`,
 `solve.call`, and session turns) exclusively in `src/kernel/trace.ts`.
 
-A **condition** (`src/kernel/condition.ts`) is a content-addressed record capturing the contract,
+A **condition** (`src/kernel/solves.ts`) is a content-addressed record capturing the contract,
 harness, task version, model and effort, price table, runtime packages and Bun version, compaction
 mode, tool trees, and sandbox isolation profile and platform (`tools/campaign/campaign.ts`). It omits
 ambient executables on the host `PATH` (such as `python3`) because hashing them would invalidate all

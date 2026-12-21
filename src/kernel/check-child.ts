@@ -13,15 +13,14 @@ import {
   isNumber,
   isString,
   type JsonValue,
+  keyIfDefined,
   textOf,
   typeName,
   unitScore,
 } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
 import { isSafePathSegment, join } from "../meta/path.ts";
-import { pooled } from "../meta/pool.ts";
+import { killProcessGroupId, pooled, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import { capturedSpawn, errorMessage, runtimeProcess } from "../meta/process.ts";
-import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import type { RubricItem } from "./contract.ts";
 import type { EvaluationRequest } from "./verify.ts";
@@ -33,7 +32,6 @@ export interface CheckInput {
   readonly fileIndices: readonly number[] | null;
   readonly shared: readonly [boolean, boolean, boolean];
 }
-
 export interface CellInput {
   readonly program: string;
   readonly sentinel: string;
@@ -49,7 +47,6 @@ export interface CellInput {
   readonly rubricItems: readonly RubricItem[] | null;
   readonly running: string;
 }
-
 type Undecided = { readonly nonResult: string } | { readonly faulty: string };
 type RunKind = "check" | "objective" | "score";
 export type CheckResult = { readonly passed: boolean; readonly detail?: string } | Undecided;
@@ -58,7 +55,6 @@ export interface CellResult {
   readonly results: readonly CheckResult[];
   readonly measured: Measure | null;
 }
-
 interface ToolCall {
   readonly toolId: string;
   readonly args?: readonly string[];
@@ -66,23 +62,22 @@ interface ToolCall {
   readonly stdin?: string;
   readonly timeoutMs?: number;
 }
-interface ToolRun {
-  readonly nonResult: { readonly kind: string; readonly message: string } | null;
-  readonly exitCode: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-}
 interface CheckRuntime {
-  readonly tools: { run: (call: ToolCall) => Promise<ToolRun> };
+  readonly tools: {
+    run: (
+      call: ToolCall,
+    ) => Promise<{
+      readonly nonResult: { readonly kind: string; readonly message: string } | null;
+      readonly exitCode: number | null;
+      readonly stdout: string;
+      readonly stderr: string;
+    }>;
+  };
 }
 type CheckFn = (
   request: EvaluationRequest & { runtime?: CheckRuntime },
   runtime?: CheckRuntime,
-) =>
-  | boolean
-  | { readonly pass: boolean; readonly detail?: string }
-  | number
-  | Promise<boolean | { readonly pass: boolean; readonly detail?: string } | number>;
+) => JsonValue | undefined | Promise<JsonValue | undefined>;
 interface Port {
   readonly check: CheckInput;
   readonly marker: string;
@@ -91,7 +86,6 @@ interface Port {
   aborted: boolean;
 }
 
-const SHELL_COULD_NOT_RUN = new Set<number>([126, 127]);
 const SHELL_LAUNCH_FAILURE =
   /^(?:.*?: (?:line )?\d+: |.*?:\d+: |env: ).*(?:cannot execute|command not found|not found|[Pp]ermission denied|Operation not permitted|No such file or directory|bad interpreter)/u;
 const PYTHON_START_FAILURE = /^Fatal Python error: init/mu;
@@ -102,19 +96,8 @@ const encodeUtf8 = utf8Encoder.encode.bind(utf8Encoder);
 let [seq, slots] = [0, 0];
 
 const markRunning = (port: Port): void => {
-  if (port.aborted) return;
-  seq += 1;
-  writeFileSync(port.marker, `${String(seq)}\n${port.check.checkId}`);
+  if (!port.aborted) writeFileSync(port.marker, `${String((seq += 1))}\n${port.check.checkId}`);
 };
-
-function programNeverRan(exitCode: number, stdout: string, stderr: string): boolean {
-  if (exitCode === 0 || stdout !== "") return false;
-  const tail = stderr.trimEnd();
-  return (
-    PYTHON_START_FAILURE.test(tail) ||
-    (SHELL_COULD_NOT_RUN.has(exitCode) && SHELL_LAUNCH_FAILURE.test(tail.split("\n").at(-1) ?? ""))
-  );
-}
 
 function parseOutcome(
   cell: CellInput,
@@ -135,18 +118,24 @@ function parseOutcome(
     return { faulty: `the check returned ${typeName(returned)}` };
   }
   const unit = kind === "score" || cell.objectiveScale === "unit";
-  if (isNumber(returned) && Number.isFinite(returned)) {
-    const value = unit ? unitScore(returned) : returned === 0 ? 0 : returned;
-    if (value !== null) return { value };
-  }
-  return {
-    faulty: `${named} returned ${isNumber(returned) ? String(returned) : typeName(returned)}${unit ? " (expected finite number in [0, 1])" : ""}`,
-  };
+  const value =
+    isNumber(returned) && Number.isFinite(returned)
+      ? unit
+        ? unitScore(returned)
+        : returned === 0
+          ? 0
+          : returned
+      : null;
+  return value !== null
+    ? { value }
+    : {
+        faulty: `${named} returned ${isNumber(returned) ? String(returned) : typeName(returned)}${unit ? " (expected finite number in [0, 1])" : ""}`,
+      };
 }
 
-async function runTool(cell: CellInput, port: Port, call: ToolCall): Promise<ToolRun> {
+async function runTool(cell: CellInput, port: Port, call: ToolCall) {
   const cid = port.check.checkId;
-  const lapse = (kind: string, message: string): ToolRun => {
+  const lapse = (kind: string, message: string) => {
     port.lapses.push(message);
     return { nonResult: { kind, message }, exitCode: null, stdout: "", stderr: "" };
   };
@@ -156,18 +145,16 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall): Promise<Too
   const command = isSafePathSegment(call.toolId) ? (cell.tools[call.toolId] ?? null) : null;
   if (command === null)
     return lapse("verifierUnavailable", `${call.toolId} is not on the verifier's tool path`);
-  if (call.timeoutMs !== undefined && !Number.isFinite(call.timeoutMs)) {
+  if (call.timeoutMs !== undefined && !Number.isFinite(call.timeoutMs))
     throw new Error(`check ${cid} passed a non-finite tool timeoutMs`);
-  }
   const files =
     call.files === undefined || (Array.isArray(call.files) && call.files.length === 0)
       ? {}
       : asRecord(call.files);
-  if (files === null) {
+  if (files === null)
     throw new Error(
       `check ${cid} passed tool files as ${typeName(call.files)}; pass an object { [filename]: text }`,
     );
-  }
   const folder = mkdtempSync(join(runtimeProcess.cwd(), "tool-"));
   for (const [name, text] of Object.entries(files)) {
     if (!isSafePathSegment(name)) throw new Error(`check ${cid} names a tool file ${name}`);
@@ -204,7 +191,13 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall): Promise<Too
   markRunning(port);
   if (timedOut) return lapse("timeout", `${call.toolId} ran past ${String(timeoutMs)} ms`);
   if (child.signalCode !== null) return lapse("crash", `${call.toolId} was ended by ${child.signalCode}`);
-  if (programNeverRan(exitCode, stdout, stderr)) {
+  const tail = stderr.trimEnd();
+  if (
+    exitCode !== 0 &&
+    stdout === "" &&
+    (PYTHON_START_FAILURE.test(tail) ||
+      ((exitCode === 126 || exitCode === 127) && SHELL_LAUNCH_FAILURE.test(tail.split("\n").at(-1) ?? "")))
+  ) {
     return lapse(
       "protocol",
       `${call.toolId} exited ${exitCode} before its program ran: ${stderr.slice(-500)}`,
@@ -216,18 +209,17 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall): Promise<Too
 const targetName = (kind: RunKind, checkId: string): string =>
   kind === "objective" ? "the objective" : kind === "score" ? `score ${checkId}` : "the check";
 
-function readFrozenJson(path: string, cache: Map<string, JsonValue>): JsonValue {
-  const existing = cache.get(path);
-  if (existing !== undefined) return existing;
-  const parsed = capturedJsonParse(readFileSync(path, "utf8"));
-  deepFreeze(parsed);
-  cache.set(path, parsed);
-  return parsed;
-}
-
 function requestOf(cell: CellInput, check: CheckInput, cache: Map<string, JsonValue>): EvaluationRequest {
-  const load = (shared: boolean, file: string) =>
-    readFrozenJson(join(shared ? cell.sharedDir : check.dir, file), cache);
+  const load = (shared: boolean, file: string) => {
+    const path = join(shared ? cell.sharedDir : check.dir, file);
+    let hit = cache.get(path);
+    if (hit === undefined) {
+      hit = capturedJsonParse(readFileSync(path, "utf8"));
+      deepFreeze(hit);
+      cache.set(path, hit);
+    }
+    return hit;
+  };
   const rawTask = asRecord(load(check.shared[0], "input.json"));
   const allFiles = cell.files ?? [];
   const files =
@@ -252,9 +244,10 @@ function requestOf(cell: CellInput, check: CheckInput, cache: Map<string, JsonVa
 async function runTarget(
   cell: CellInput,
   program: ReturnType<typeof asRecord>,
-  target: { readonly check: CheckInput; readonly kind: RunKind; readonly request: EvaluationRequest },
+  check: CheckInput,
+  kind: RunKind,
+  request: EvaluationRequest,
 ): Promise<CheckResult | Measure> {
-  const { check, kind, request } = target;
   const named = targetName(kind, check.checkId);
   const container =
     kind === "objective" ? program : asRecord(kind === "score" ? program?.scores : program?.checks);
@@ -268,8 +261,7 @@ async function runTarget(
           : `the check program has no ${kind === "objective" ? "objective" : `check ${check.checkId}`}`,
     };
   }
-  slots += 1;
-  const marker = join(cell.running, `${String(slots)}.run`);
+  const marker = join(cell.running, `${String((slots += 1))}.run`);
   const port: Port = { check, marker, lapses: [], live: new Set(), aborted: false };
   const late = Promise.withResolvers<Undecided>();
   const timer = setTimeout(
@@ -314,14 +306,14 @@ const loaded = await import(cell.program).then(
   (module) => ({ program: asRecord(module), unloaded: null }),
   (error: unknown) => ({ program: null, unloaded: `the check program did not load: ${errorMessage(error)}` }),
 );
-const invoke = (target: Parameters<typeof runTarget>[2]) =>
+const invoke = (check: CheckInput, kind: RunKind, request: EvaluationRequest) =>
   loaded.unloaded === null
-    ? runTarget(cell, loaded.program, target)
+    ? runTarget(cell, loaded.program, check, kind, request)
     : Promise.resolve({ nonResult: loaded.unloaded });
 
 // SAFETY: `invoke` returns `CheckResult` when `kind` is `"check"`.
 const results = (await pooled(checkPairs, cell.width, ([check, request]) =>
-  invoke({ check, kind: "check", request }),
+  invoke(check, "check", request),
 )) as CheckResult[];
 let measured: Measure | null = null;
 if (results.every((r) => "passed" in r && r.passed) && cell.objective !== null && objectiveRequest !== null) {
@@ -330,26 +322,21 @@ if (results.every((r) => "passed" in r && r.passed) && cell.objective !== null &
     const { objective } = cell;
     // SAFETY: `invoke` returns `Measure` when `kind` is `"score"`.
     const ran = (await pooled(items, cell.width, (item) =>
-      invoke({ check: { ...objective, checkId: item.id }, kind: "score", request: objectiveRequest }),
+      invoke({ ...objective, checkId: item.id }, "score", objectiveRequest),
     )) as Measure[];
     const scores: Record<string, number> = {};
-    let failed: Measure | null = null;
-    for (const [index, item] of items.entries()) {
-      const outcome = ran[index];
-      if (outcome === undefined || !("value" in outcome)) {
-        failed = outcome ?? { faulty: `score ${item.id} produced no result` };
+    measured = { value: 0, scores };
+    for (const [i, item] of items.entries()) {
+      const outcome = ran[i];
+      if (outcome !== undefined && "value" in outcome) scores[item.id] = outcome.value;
+      else {
+        measured = outcome ?? { faulty: `score ${item.id} returned no result` };
         break;
       }
-      scores[item.id] = outcome.value;
     }
-    measured = failed ?? { value: 0, scores };
   } else {
     // SAFETY: `invoke` returns `Measure` when `kind` is `"objective"`.
-    measured = (await invoke({
-      check: cell.objective,
-      kind: "objective",
-      request: objectiveRequest,
-    })) as Measure;
+    measured = (await invoke(cell.objective, "objective", objectiveRequest)) as Measure;
   }
 }
 

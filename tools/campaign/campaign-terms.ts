@@ -1,30 +1,35 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
 import { needsStarterCheck, starterIn } from "#src/campaign/climb.ts";
-import { type ScheduledAction, short } from "#src/campaign/move.ts";
 import {
+  comparisonsOf,
+  crashedRun,
+  type Plan,
+  referenceRoom,
+  type ScheduledAction,
+  sessionEnded,
+  short,
+} from "#src/campaign/admission.ts";
+import {
+  ABLATION_AFTER,
+  ablationPause,
   affords,
   AGENT_ROLES,
   type AgentConfig,
   BudgetExhausted,
+  type ControlSignal,
   draftObjectiveOf,
   draftRecord,
   flying,
   inFlight,
   type Opening,
   openingOf,
+  PAUSE,
+  paused,
   planOf,
   TERMS,
 } from "#src/campaign/opening.ts";
 import { frontierOverlap, OVERLAP_LIMIT } from "#src/campaign/round.ts";
 import { CRASHES_IN_A_ROW, supplyRun, tasksToAskFor } from "#src/campaign/scheduler.ts";
-import { ABLATION_AFTER, ablationPause, type ControlSignal, PAUSE, paused } from "#src/campaign/signal.ts";
-import {
-  comparisonsOf,
-  crashedRun,
-  type Plan,
-  referenceRoom,
-  sessionEnded,
-} from "#src/campaign/admission.ts";
 import type { Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
@@ -49,12 +54,19 @@ import {
 import { poweredFloor, SIZE } from "#src/kernel/compare.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
-import { asRecord, asString, isNumber, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import {
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { dirname, resolve } from "#src/meta/path.ts";
-import { sameJsonValue } from "#src/meta/stable-json.ts";
+import { sameJsonValue } from "#src/meta/digest.ts";
 import { plural } from "#src/meta/text.ts";
 import { waiting, type WaitingSeat, waitOut } from "#src/solver/run.ts";
 import type { DraftAuditor } from "../eval/draft.ts";

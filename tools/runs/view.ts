@@ -1,31 +1,38 @@
-import { conditionsOf } from "#src/kernel/condition.ts";
-import { compareRequestOf, type Plan, refusals, supplyOf } from "#src/campaign/admission.ts";
-import { climbReportData, starterIn } from "#src/campaign/climb.ts";
+import { conditionsOf, writtenTasks } from "#src/kernel/solves.ts";
 import {
   type Called,
   calledBy,
+  compareRequestOf,
   decidedLine,
   namesOf,
+  type Plan,
+  refusals,
   type ScheduledAction,
   short,
-} from "#src/campaign/move.ts";
+  supplyOf,
+} from "#src/campaign/admission.ts";
+import { climbReportData, starterIn } from "#src/campaign/climb.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
 import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
 import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
 import { DEFAULT_LEVEL, poweredFloor, SIZE } from "#src/kernel/compare.ts";
-import { writtenTasks } from "#src/kernel/solves.ts";
-import { eachEvent, eventsOf, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
-import type { EventKind, LogEvent } from "#src/kernel/log.ts";
+import {
+  eachEvent,
+  type EventKind,
+  eventsOf,
+  type LogEvent,
+  readCompact,
+  TRACE_KINDS,
+} from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { traced } from "#src/kernel/trace.ts";
-import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
+import { HOUR_MS, MINUTE_MS, plural } from "#src/meta/text.ts";
 import { gitText } from "#src/meta/git.ts";
 import { isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { plural } from "#src/meta/text.ts";
 import { askedIn, lastLaunch, lifeOf, ranWith, runReason, runState, sources } from "./receipt.ts";
 import { isCampaign, Misused, processes } from "./registry.ts";
 import { readableAcross, readAcross } from "./snapshots.ts";

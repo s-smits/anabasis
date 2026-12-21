@@ -1,7 +1,6 @@
-import { DAY_MS } from "#src/meta/clock.ts";
+import { DAY_MS, printed } from "#src/meta/text.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { join, resolve } from "#src/meta/path.ts";
-import { printed } from "#src/meta/text.ts";
 import { domainOf, packOf } from "../runs/registry.ts";
 
 export interface Lane {

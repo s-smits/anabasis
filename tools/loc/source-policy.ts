@@ -21,8 +21,6 @@ interface TokenFacts {
   literals: Set<string>;
   calls: Set<string>;
   worstFunction: { lines: number; name: string };
-  functionCount: number;
-  spans: { name: string; start: number; end: number }[];
 }
 
 const LITERAL_KINDS = new Set<SyntaxKind>([
@@ -47,13 +45,12 @@ function scanTokens(text: string): TokenFacts {
   const scanner = createScanner(true, undefined, text);
   const lineStarts = computeLineStarts(text);
   const [literals, calls] = [new Set<string>(), new Set<string>()];
-  const spans: { name: string; start: number; end: number }[] = [];
   const open: { startLine: number; depth: number; name: string }[] = [];
   const templateStack: number[] = [];
   let worst = { lines: 0, name: "" };
-  let [functionCount, braceDepth, parenDepth, lastEnd] = [0, 0, 0, -1];
+  let [braceDepth, parenDepth, lastEnd] = [0, 0, -1];
   let [prevKind, prevPrevKind] = [SyntaxKind.Unknown, SyntaxKind.Unknown];
-  let [prevIdentifier, lastNamedIdentifier] = ["", "<anonymous>"];
+  let lastNamed = "<anonymous>";
   let pending: { startLine: number; parenDepth: number; name: string } | null = null;
   for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
     const end = scanner.getTokenEnd();
@@ -63,36 +60,23 @@ function scanTokens(text: string): TokenFacts {
     }
     lastEnd = end;
     if (kind === SyntaxKind.TemplateHead) templateStack.push(braceDepth);
-    if (
-      kind === SyntaxKind.CloseBraceToken &&
-      templateStack.length > 0 &&
-      braceDepth === templateStack.at(-1)
-    ) {
+    if (kind === SyntaxKind.CloseBraceToken && braceDepth === templateStack.at(-1)) {
       kind = scanner.reScanTemplateToken(false);
       if (kind === SyntaxKind.TemplateTail) templateStack.pop();
     }
     if (LITERAL_KINDS.has(kind)) literals.add(scanner.getTokenValue());
     if (kind === SyntaxKind.Identifier) {
-      prevIdentifier = scanner.getTokenText();
-      lastNamedIdentifier = prevIdentifier;
-      if (pending && prevKind === SyntaxKind.FunctionKeyword) pending.name = prevIdentifier;
+      lastNamed = scanner.getTokenText();
+      if (pending && prevKind === SyntaxKind.FunctionKeyword) pending.name = lastNamed;
     }
     if (kind === SyntaxKind.OpenParenToken) {
       if (prevKind === SyntaxKind.Identifier && prevPrevKind !== SyntaxKind.FunctionKeyword)
-        calls.add(prevIdentifier);
+        calls.add(lastNamed);
       parenDepth += 1;
     } else if (kind === SyntaxKind.CloseParenToken) parenDepth -= 1;
     if (kind === SyntaxKind.FunctionKeyword || kind === SyntaxKind.EqualsGreaterThanToken) {
-      pending = {
-        startLine: lineOf(lineStarts, scanner.getTokenStart()),
-        parenDepth,
-        name: lastNamedIdentifier,
-      };
-    } else if (
-      pending &&
-      kind !== SyntaxKind.OpenBraceToken &&
-      prevKind === SyntaxKind.EqualsGreaterThanToken
-    ) {
+      pending = { startLine: lineOf(lineStarts, scanner.getTokenStart()), parenDepth, name: lastNamed };
+    } else if (kind !== SyntaxKind.OpenBraceToken && prevKind === SyntaxKind.EqualsGreaterThanToken) {
       pending = null;
     }
     if (kind === SyntaxKind.OpenBraceToken) {
@@ -105,17 +89,14 @@ function scanTokens(text: string): TokenFacts {
       const top = open.at(-1);
       if (top?.depth === braceDepth) {
         open.pop();
-        functionCount += 1;
-        const endLine = lineOf(lineStarts, scanner.getTokenStart());
-        spans.push({ name: top.name, start: top.startLine, end: endLine });
-        const lines = endLine - top.startLine + 1;
+        const lines = lineOf(lineStarts, scanner.getTokenStart()) - top.startLine + 1;
         if (lines > worst.lines) worst = { lines, name: `${top.name}@${top.startLine}` };
       }
       braceDepth -= 1;
     }
     [prevPrevKind, prevKind] = [prevKind, kind];
   }
-  return { literals, calls, worstFunction: worst, functionCount, spans };
+  return { literals, calls, worstFunction: worst };
 }
 
 export const NEW_FILE_CEILING = 800;
@@ -253,16 +234,13 @@ function walkFiles(
   for (const name of entries.toSorted()) {
     if (name === "node_modules" || name === "dist" || name.startsWith(".")) continue;
     const childTopRel = topRel === null ? null : join(topRel, name);
-    if (childTopRel !== null && isIgnoredPath(childTopRel, ignored)) continue;
     const childRel = join(rel, name);
     const full = base === "." ? childRel : join(base, childRel);
     try {
-      const link = lstatSync(full);
-      if (link.isSymbolicLink() && (!existsSync(full) || !containsPath(realpathSync(full), rootReal))) {
-        continue;
-      }
-      if (!statSync(full).isDirectory()) files.push(childRel);
-      else if (!existsSync(join(full, ".git"))) {
+      if (lstatSync(full).isSymbolicLink() && !containsPath(realpathSync(full), rootReal)) continue;
+      if (!statSync(full).isDirectory()) {
+        if (childTopRel === null || !isIgnoredPath(childTopRel, ignored)) files.push(childRel);
+      } else if (!existsSync(join(full, ".git"))) {
         files.push(...walkFiles(childRel, base, ignored, childTopRel, rootReal));
       }
     } catch {

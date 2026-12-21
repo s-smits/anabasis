@@ -1,4 +1,5 @@
-import { type Condition, conditionId, settingId } from "../src/kernel/condition.ts";
+import { hashJsonValue } from "../src/meta/digest.ts";
+import { type Condition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   bufferCanaryStatus,
@@ -15,7 +16,7 @@ import { loadRuns, runFromEvents } from "#skills/main/runs.ts";
 import { domainAlerts } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { BARE_HARNESS_DIGEST } from "#tools/runs/bench-store.ts";
 import { compared, fixedIn, NO_LABELS, UNSETTLED } from "#src/campaign/comparison.ts";
-import { ablationPause } from "#src/campaign/signal.ts";
+import { ablationPause } from "#src/campaign/opening.ts";
 import { checkerDigest } from "#src/kernel/acceptance.ts";
 import type { EventKind, LogEvent } from "#src/kernel/log.ts";
 import {
@@ -217,7 +218,7 @@ function makeCampaignLog(dir: string, opts: FixtureOpts): string {
         prices: { [model]: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
       };
       const typed = parseJsonAs<Condition>(next);
-      const nextId = conditionId(typed);
+      const nextId = hashJsonValue(typed);
       setting = settingId(typed);
       idMap.set(ev.data.id, nextId);
       emit(minuteStart, "condition.recorded", { id: nextId, condition: next });

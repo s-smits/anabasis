@@ -3,7 +3,7 @@ import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName, lastAt } from "#skills/main/logs.ts";
 import { openingOf as campaignOpeningOf } from "#src/campaign/opening.ts";
 import { eventsOf } from "#src/kernel/log.ts";
-import { HOUR_MS } from "#src/meta/clock.ts";
+import { HOUR_MS } from "#src/meta/text.ts";
 import {
   existsSync,
   mkdirSync,
@@ -33,9 +33,10 @@ import {
   promptOpeningOf,
   readable,
   readNamed,
+  type Run,
+  type Running,
   waiters,
 } from "#tools/runs/registry.ts";
-import type { Run, Running } from "#tools/runs/registry.ts";
 import {
   clockTurns,
   DRIVER,

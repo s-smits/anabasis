@@ -17,9 +17,8 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { basename, dirname, join } from "../meta/path.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
-import { addToSet } from "../meta/tally.ts";
-import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
+import { hashJsonValue } from "../meta/digest.ts";
+import { addToSet, hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 
 const HOST_ONLY_LINE = /(?:^|\r?\n)#{1,6}[ \t]+Validity and score[ \t]*(?:#+[ \t]*)?(?=\r?\n|$)/iu;
 
@@ -53,7 +52,7 @@ export function portableGuide(guide: string): string {
 
 const INSTALLED =
   /(?:^|\/)(?:site-packages|dist-packages|node_modules|\.?venv|vendor|include|__pycache__)(?:\/|$)/u;
-const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
+export const SKIP_DIR = /^(?:node_modules|\.?venv|vendor|include|__pycache__)$/u;
 const SITE_DIR = /^(?:site|dist)-packages$/u;
 const INTERPRETER_HOME = /\/lib\/python\d[\d.]*\//u;
 const PYTHON_LIB = /^python\d[\d.]*$/u;
@@ -163,7 +162,8 @@ function walkTree(
       treeFiles += 1;
       const child = join(dir, e.name);
       if (e.isDirectory()) {
-        if (mode !== "count" && METADATA.test(e.name)) {
+        const isMeta = METADATA.test(e.name);
+        if (mode !== "count" && isMeta) {
           const site = prefix === "" ? "" : `${prefix}/`;
           marks.set(`${site}${e.name}/`, { site, name: e.name.replace(PAST_NAME, "") });
         }
@@ -171,7 +171,7 @@ function walkTree(
           mode !== "all" ||
           SKIP_DIR.test(e.name) ||
           e.name.endsWith(".libs") ||
-          METADATA.test(e.name) ||
+          isMeta ||
           isInterpreterHome(child)
             ? "count"
             : SITE_DIR.test(e.name)
@@ -179,12 +179,13 @@ function walkTree(
               : "all";
         if (next !== "count" || scope === "full")
           walk(child, next === "count" ? "" : join(prefix, e.name), next);
-      } else if (e.isSymbolicLink() && !existsSync(child)) {
-        brokenLinks += 1;
-      } else if (mode === "all" && e.isSymbolicLink()) {
-        const target = realpathSync(child);
-        if (target.startsWith(`${root}/`) && lstatSync(target).isFile())
-          files.push({ path: join(prefix, e.name), bytes: 0 });
+      } else if (e.isSymbolicLink()) {
+        if (!existsSync(child)) brokenLinks += 1;
+        else if (mode === "all") {
+          const target = realpathSync(child);
+          if (target.startsWith(`${root}/`) && lstatSync(target).isFile())
+            files.push({ path: join(prefix, e.name), bytes: 0 });
+        }
       } else if (mode === "all" && e.isFile()) {
         files.push({ path: join(prefix, e.name), bytes: lstatSync(child).size });
       }
@@ -192,8 +193,7 @@ function walkTree(
   };
   walk(root, "", "all");
   const recordOf = (p: string) => (existsSync(join(root, p)) ? readFileSync(join(root, p), "utf8") : null);
-  const installedPaths = new Set<string>();
-  const installedFolders = new Set<string>();
+  const [installedPaths, installedFolders] = [new Set<string>(), new Set<string>()];
   for (const [meta, { site, name }] of marks) {
     installedFolders.add(meta);
     const record = recordOf(`${meta}RECORD`) ?? recordOf(`${meta}installed-files.txt`);
@@ -212,21 +212,21 @@ function walkTree(
       if (entry.trim() !== "") installedPaths.add(resolved(`${from}${entry}`));
     }
   }
-  const folders = [...installedFolders];
-  const homes = [
-    ...new Set(files.map(({ path }) => path.slice(0, path.search(INTERPRETER_HOME) + 1))),
-  ].filter(Boolean);
+  const [folders, homes] = [
+    [...installedFolders],
+    [...new Set(files.map(({ path }) => path.slice(0, path.search(INTERPRETER_HOME) + 1)))].filter(Boolean),
+  ];
   const paths = files
-    .filter(
-      ({ path, bytes }) =>
-        bytes <= MAX_WRITTEN_BYTES &&
-        !INSTALLED.test(path) &&
-        !homes.some((h) => path.startsWith(h)) &&
-        !WHEEL_LIBS.test(path) &&
-        !installedPaths.has(path) &&
-        !folders.some((f) => path.startsWith(f)),
+    .flatMap(({ path, bytes }) =>
+      bytes <= MAX_WRITTEN_BYTES &&
+      !INSTALLED.test(path) &&
+      !WHEEL_LIBS.test(path) &&
+      !installedPaths.has(path) &&
+      !homes.some((h) => path.startsWith(h)) &&
+      !folders.some((f) => path.startsWith(f))
+        ? [path]
+        : [],
     )
-    .map(({ path }) => path)
     .toSorted();
   return { root, paths, brokenLinks, treeFiles };
 }
@@ -301,9 +301,8 @@ export function readHarnessFiles(
   const tools = asRecord(toolSpec(stateDir))?.tools;
   if (Array.isArray(tools) && tools.length > 0)
     written.push({ path: "tools", text: capturedJsonStringify(tools), executable: false });
-  const size = existsSync(stateDir)
-    ? { guide: nonblankLines(guide ?? ""), files: paths.length, lines }
-    : null;
+  const rawGuide = guide ?? "";
+  const size = existsSync(stateDir) ? { guide: nonblankLines(rawGuide), files: paths.length, lines } : null;
   const examKeys = [...new Set(answerKeys)];
   const specificKeys = examKeys.filter((k) => !GENERIC_KEY_RE.test(k));
   const minKeys = specificKeys.length === 0 ? 0 : examKeys.length >= 2 ? 2 : 1;
@@ -311,35 +310,37 @@ export function readHarnessFiles(
   const [campaignRefFiles, coupledBins, unvendoredFetchers]: [string[], string[], string[]] = [[], [], []];
   for (const { path, text, executable } of written) {
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
-    const codeFile = isBinPath(path) || isLibraryPath(path);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
     plainBins += Number((isBinPath(path) || hostOnly || path === "hooks/before_submit") && !executable);
-    if (path !== "guide" && !hostOnly && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
+    if (hostOnly) continue;
+    const codeFile = isBinPath(path) || isLibraryPath(path);
+    if (path !== "guide" && text.search(CAMPAIGN_FILE_RE) >= 0) campaignRefFiles.push(path);
     if (
-      !hostOnly &&
       (codeFile || path === "hooks/before_submit" || path.endsWith(".sh")) &&
       isShellSource(path, text, executable) &&
       hasUnvendoredFetch(text)
     ) {
       unvendoredFetchers.push(path);
     }
-    if (!hostOnly && minKeys > 0 && codeFile && JSON_CLI_RE.test(text)) {
+    if (minKeys > 0 && codeFile && JSON_CLI_RE.test(text)) {
       const matched = examKeys.filter((k) => hasWholeToken(text, k));
       if (matched.length >= minKeys && matched.some((k) => !GENERIC_KEY_RE.test(k))) coupledBins.push(path);
     }
   }
-  const kept = guide === null ? "" : portableGuide(guide);
+  const kept = portableGuide(rawGuide);
   const keptHostRefMatches = kept.match(CAMPAIGN_FILE_RE) ?? [];
-  const keptHostRefNames = [...new Set(keptHostRefMatches)].toSorted();
-  const keptFormatKeyNames = specificKeys.filter((k) => hasWholeToken(kept, k)).toSorted();
-  const keptRuleIdNames = ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted();
+  const [keptHostRefNames, keptFormatKeyNames, keptRuleIdNames] = [
+    [...new Set(keptHostRefMatches)].toSorted(),
+    specificKeys.filter((k) => hasWholeToken(kept, k)).toSorted(),
+    ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted(),
+  ];
   return {
     written,
     brokenLinks,
     treeFiles,
     size,
-    hasSplit: guide !== null && kept.length < guide.length,
+    hasSplit: kept.length < rawGuide.length,
     keptLines: nonblankLines(kept),
     keptHostRefs: keptHostRefMatches.length,
     keptHostRefNames,
@@ -381,6 +382,11 @@ function stringsIn(value: JsonValue | undefined): string[] {
 }
 
 const wordsOf = (text: string): string[] => text.replaceAll(URL_RE, " ").toLowerCase().match(WORD_RE) ?? [];
+const eachSpan = (words: readonly string[], visit: (start: string, span: string) => void): void => {
+  for (let i = 0; i + QUOTE_WORDS <= words.length; i += 1) {
+    visit(words[i] ?? "", words.slice(i, i + QUOTE_WORDS).join(" "));
+  }
+};
 
 function matchPhrases(
   whole: string,
@@ -390,8 +396,7 @@ function matchPhrases(
   if (spans.size === 0) return [];
   const words = [...whole.matchAll(WORD_RE)].map((m) => ({ word: m[0].toLowerCase(), at: m.index }));
   const plain = words.map(({ word }) => word);
-  const hits: Omit<TaskLeakHit, "path">[] = [];
-  const tasks = new Set<string>();
+  const [hits, tasks]: [Omit<TaskLeakHit, "path">[], Set<string>] = [[], new Set()];
   let from = -1;
   for (let at = 0; at <= plain.length; at += 1) {
     const holders =
@@ -402,9 +407,8 @@ function matchPhrases(
       from = from === -1 ? at : from;
       for (const t of holders) tasks.add(t);
     } else if (from !== -1) {
-      const line = whole.slice(0, words[from]?.at ?? 0).split("\n").length;
       hits.push({
-        line,
+        line: whole.slice(0, words[from]?.at ?? 0).split("\n").length,
         kind: "phrase",
         text: plain.slice(from, at - 1 + QUOTE_WORDS).join(" "),
         tasks: [...tasks],
@@ -423,30 +427,29 @@ export function scanTaskLeaks(
 ) {
   const [wantedWords, wantedSpans, spanStarts] = [new Set<string>(), new Set<string>(), new Set<string>()];
   for (const whole of new Set(harnesses.flatMap(({ entries }) => entries.map(([, body]) => body)))) {
-    for (const w of whole.match(TOKEN_RE) ?? []) {
+    for (const w of whole.match(TOKEN_RE) ?? [])
       if (w.length >= LEAK_MIN_TOKEN && LEAK_IDENTIFIER.test(w)) wantedWords.add(w);
-    }
-    const words = wordsOf(whole);
-    for (let i = 0; i + QUOTE_WORDS <= words.length; i += 1) {
-      spanStarts.add(words[i] ?? "");
-      wantedSpans.add(words.slice(i, i + QUOTE_WORDS).join(" "));
-    }
+    eachSpan(wordsOf(whole), (start, span) => {
+      spanStarts.add(start);
+      wantedSpans.add(span);
+    });
   }
-  const tokens = new Map<string, readonly string[]>();
   const [publics, families, taskIds, phraseSpans] = [
     new Map<string, Set<string>>(),
     new Map<string, Set<string>>(),
     new Map<string, Set<string>>(),
     new Map<string, Set<string>>(),
   ];
-  const versions = new Map<string, string>();
-  const scanWords = new Set(wantedWords);
+  const [versions, scanWords, taskNames] = [
+    new Map<string, string>(),
+    new Set(wantedWords),
+    new Set<string>(),
+  ];
   for (const { taskId, family } of tasks) {
     if (taskId !== null) scanWords.add(taskId);
     if (family !== null) scanWords.add(family);
   }
   const hasKept = wantedWords.size > 0 || wantedSpans.size > 0;
-  const taskNames = new Set<string>();
   for (const { version, taskId, family, publicInput } of tasks) {
     const name = taskId ?? version.slice(0, LEAK_PREFIX_CHARS);
     versions.set(version, name);
@@ -455,33 +458,27 @@ export function scanTaskLeaks(
     if (!hasKept) continue;
     taskNames.add(name);
     for (const text of stringsIn(publicInput)) {
-      for (const w of text.match(TOKEN_RE) ?? []) {
-        if (scanWords.has(w)) addToSet(publics, w, name);
-      }
-      if (wantedSpans.size === 0) continue;
-      const words = wordsOf(text);
-      for (let i = 0; i + QUOTE_WORDS <= words.length; i += 1) {
-        if (!spanStarts.has(words[i] ?? "")) continue;
-        const span = words.slice(i, i + QUOTE_WORDS).join(" ");
-        if (wantedSpans.has(span)) addToSet(phraseSpans, span, name);
+      for (const w of text.match(TOKEN_RE) ?? []) if (scanWords.has(w)) addToSet(publics, w, name);
+      if (wantedSpans.size > 0) {
+        eachSpan(wordsOf(text), (start, span) => {
+          if (spanStarts.has(start) && wantedSpans.has(span)) addToSet(phraseSpans, span, name);
+        });
       }
     }
   }
   if (dropCommon && taskNames.size >= 2) {
     for (const [span, holders] of phraseSpans) if (holders.size === taskNames.size) phraseSpans.delete(span);
   }
-  for (const [word, holders] of publics) {
-    if (
+  const tokens = new Map<string, readonly string[]>(
+    [...publics].flatMap(([word, holders]) =>
       !taskIds.has(word) &&
-      !tokens.has(word) &&
-      word.length >= LEAK_MIN_TOKEN &&
+      wantedWords.has(word) &&
       holders.size <= RARE_TASKS &&
-      (tasks.length < 2 || holders.size < tasks.length) &&
-      LEAK_IDENTIFIER.test(word)
-    ) {
-      tokens.set(word, [...holders]);
-    }
-  }
+      (tasks.length < 2 || holders.size < tasks.length)
+        ? [[word, [...holders]]]
+        : [],
+    ),
+  );
   const esc = (s: string) => s.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
   const bounded = (body: string) => new RegExp(`(?<![\\p{L}\\p{N}_-])${body}(?![\\p{L}\\p{N}_-])`, "iu");
   const familyRules = [...families].map(([family, holders]) => ({
@@ -496,19 +493,20 @@ export function scanTaskLeaks(
   const scanOne = (whole: string): Omit<TaskLeakHit, "path">[] => [
     ...whole.split("\n").flatMap((text, at): Omit<TaskLeakHit, "path">[] => {
       const line = at + 1;
-      const hits: Omit<TaskLeakHit, "path">[] = [];
-      for (const [id, holders] of idEntries) {
-        if (hasWholeToken(text, id)) hits.push({ line, kind: "id", text: id, tasks: holders });
-      }
-      for (const word of new Set(text.match(TOKEN_RE))) {
-        const holders = tokens.get(word);
-        if (holders !== undefined) hits.push({ line, kind: "public", text: word, tasks: holders });
-      }
-      if (familyAny?.test(text) === true) {
-        for (const f of familyRules) {
-          if (f.rule.test(text)) hits.push({ line, kind: "family", text: f.family, tasks: f.tasks });
-        }
-      }
+      const hits: Omit<TaskLeakHit, "path">[] = [
+        ...idEntries.flatMap(([id, holders]) =>
+          hasWholeToken(text, id) ? [{ line, kind: "id" as const, text: id, tasks: holders }] : [],
+        ),
+        ...[...new Set(text.match(TOKEN_RE))].flatMap((word) => {
+          const holders = tokens.get(word);
+          return holders === undefined ? [] : [{ line, kind: "public" as const, text: word, tasks: holders }];
+        }),
+        ...(familyAny?.test(text) === true
+          ? familyRules.flatMap((f) =>
+              f.rule.test(text) ? [{ line, kind: "family" as const, text: f.family, tasks: f.tasks }] : [],
+            )
+          : []),
+      ];
       return hits;
     }),
     ...matchPhrases(whole, phraseSpans, phraseStarts),

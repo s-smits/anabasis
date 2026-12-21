@@ -2,12 +2,10 @@
 import { type CommandArgs, formatOf, MISSING, printed, runCommand } from "#skills/main/cli.ts";
 import { loadRuns, type Promotion, type Run, rungsOf } from "#skills/main/runs.ts";
 import { falseSteps as againstBar, type Shift, shiftOf } from "#skills/main/stats.ts";
-import { DAY_MS } from "#src/meta/clock.ts";
+import { DAY_MS, median, plural } from "#src/meta/text.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { median } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
 import {
   armFaults,
   type BenchRecord,

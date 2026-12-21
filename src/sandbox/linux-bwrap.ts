@@ -12,14 +12,14 @@ import { homedir } from "../meta/os.ts";
 import { asError, capturedExecPath, type RuntimePlatform, runtimeProcess } from "../meta/process.ts";
 import { dirname, isAbsolute, join } from "../meta/path.ts";
 import { sha256OfFile } from "../meta/digest.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import {
   BUILT_COMMAND_SCRATCH_ROOT,
+  chmodDirsSync,
   type OptionalEnvValues,
   type SandboxSupport,
   surroundingSandbox,
 } from "./policy.ts";
-import { chmodDirsSync } from "./sandbox-root.ts";
 
 export const LINUX_BWRAP_ID = "linux-bwrap/v1" as const;
 
@@ -202,11 +202,25 @@ const bwrapBinds = (flag: "--ro-bind" | "--bind", paths: readonly string[]): str
 
 function bwrapOpenReadArgs(network: boolean): string[] {
   return [
-    ..."--die-with-parent --new-session --unshare-user --cap-drop ALL --disable-userns --unshare-ipc --unshare-uts --unshare-cgroup --unshare-pid".split(
-      " ",
-    ),
+    "--die-with-parent",
+    "--new-session",
+    "--unshare-user",
+    "--cap-drop",
+    "ALL",
+    "--disable-userns",
+    "--unshare-ipc",
+    "--unshare-uts",
+    "--unshare-cgroup",
+    "--unshare-pid",
     ...(network ? [] : ["--unshare-net"]),
-    ..."--clearenv --ro-bind / / --proc /proc --dev /dev".split(" "),
+    "--clearenv",
+    "--ro-bind",
+    "/",
+    "/",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
   ];
 }
 

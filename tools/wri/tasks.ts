@@ -27,8 +27,7 @@ import {
   type JsonValue,
   textOf,
 } from "#src/meta/json-shape.ts";
-import { countBy } from "#src/meta/tally.ts";
-import { hasWholeToken, plural } from "#src/meta/text.ts";
+import { countBy, hasWholeToken, plural } from "#src/meta/text.ts";
 import { workspaceInstruction } from "#src/solver/prompt.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { type Index, indexOf, practiceOf, type Solve, strings, tally } from "./folds.ts";

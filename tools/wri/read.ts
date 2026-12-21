@@ -1,15 +1,13 @@
-import type { Condition } from "#src/kernel/condition.ts";
+import type { Condition } from "#src/kernel/solves.ts";
 import { resetOf } from "#src/kernel/solve.ts";
 import { executedTasks } from "#src/campaign/comparison.ts";
-import { comparisonsOf } from "#src/campaign/admission.ts";
-import { short } from "#src/campaign/move.ts";
+import { comparisonsOf, short } from "#src/campaign/admission.ts";
 import { campaignOf, type CampaignStep, nextBound, openSteps } from "#src/campaign/summary.ts";
 import { differenceOf, isSignificant, scoresIn, testOf } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedAll, costLine, spendOf } from "#src/kernel/meter.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
-import { countBy } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
+import { countBy, plural } from "#src/meta/text.ts";
 import {
   admittedCost,
   type Build,

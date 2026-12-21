@@ -1,7 +1,7 @@
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { LOG_FILE, type LogEvent, readCompact, readFirstOfKind } from "#src/kernel/log.ts";
 import { lastReports, startedComparisons } from "#src/kernel/reports.ts";
-import { sha256, treeContent } from "#src/meta/digest.ts";
+import { hashJsonValue, sha256, treeContent } from "#src/meta/digest.ts";
 import {
   existsSync,
   mkdirSync,
@@ -19,7 +19,6 @@ import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
 import { capturedExecPath, errorMessage, runtimeProcess, warn } from "#src/meta/process.ts";
 import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync, runTextOrThrow, runTextSyncOrThrow } from "#src/meta/subprocess.ts";
 import {
   type Bench,
@@ -251,14 +250,10 @@ export function keepBestOrigin<T extends { readonly name: string; readonly score
   item: T,
 ): T | null {
   const prev = byOrigin.get(key);
-  if (prev === undefined) {
+  const cmp = prev === undefined ? 1 : compareScores(item.score, prev.score);
+  if (cmp > 0 || (cmp === 0 && item.name < (prev?.name ?? ""))) {
     byOrigin.set(key, item);
-    return null;
-  }
-  const cmp = compareScores(item.score, prev.score);
-  if (cmp > 0 || (cmp === 0 && item.name < prev.name)) {
-    byOrigin.set(key, item);
-    return prev;
+    return prev ?? null;
   }
   return item;
 }
@@ -453,9 +448,8 @@ export function publishedAt(tree: string, revision: string): string {
 }
 
 export function installAt(tree: string, commit: string): void {
-  if (gitText(tree, "status", "--porcelain") !== "") {
+  if (gitText(tree, "status", "--porcelain") !== "")
     throw new Error(`${tree} holds a change no commit names`);
-  }
   if (gitText(tree, "rev-parse", "HEAD") !== commit) gitText(tree, "checkout", "-q", "--detach", commit);
   runTextSyncOrThrow(["nice", "-n", "10", capturedExecPath, "install", "--frozen-lockfile"], { cwd: tree });
 }
@@ -586,11 +580,10 @@ export function codeOf(tree: string): { runtime: { bun: string }; host: string }
   };
 }
 
-export function hostOf(tree: string): string | undefined {
-  return ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
+export const hostOf = (tree: string): string | undefined =>
+  ["src", "vendor", "package.json"].every((part) => existsSync(join(tree, part)))
     ? codeOf(tree).host
     : undefined;
-}
 
 export const campaignLog = (name: string): string => join(REPO, CAMPAIGNS, name, LOG_FILE);
 

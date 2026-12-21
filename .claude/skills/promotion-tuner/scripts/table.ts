@@ -4,7 +4,7 @@ import { loadRuns, type Run, rungsOf } from "#skills/main/runs.ts";
 import { formatBytes, latestHarnessInventory } from "#src/harness/programs.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { mean } from "#src/meta/tally.ts";
+import { mean } from "#src/meta/text.ts";
 import { MEASURES, valued } from "./trend.ts";
 
 const SINCE = "2026-10-01";

@@ -1,4 +1,4 @@
-import { lastHost } from "#src/kernel/condition.ts";
+import { lastHost } from "#src/kernel/solves.ts";
 import { campaignName } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/cli.ts";
 import { readingLines } from "#skills/comparison-reading/scripts/reading.ts";
@@ -14,13 +14,11 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, asStrings, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { asRecord, asStrings, isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { pooled } from "#src/meta/pool.ts";
+import { pooled, runCaptured } from "#src/meta/subprocess.ts";
 import { capturedExecPath, errorMessage, runtimeProcess } from "#src/meta/process.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
-import { runCaptured } from "#src/meta/subprocess.ts";
+import { hashJsonValue } from "#src/meta/digest.ts";
 import { degradationLines } from "#tools/runs/alerts.ts";
 import { receipts, sources } from "#tools/runs/receipt.ts";
 import { atCommit, hostOf } from "#tools/runs/registry.ts";

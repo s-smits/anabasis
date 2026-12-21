@@ -19,14 +19,12 @@ import { holdAlone, sayingPulls } from "../tools/runtime/landing.ts";
 import { checkReleaseProofs } from "../tools/runtime/release-proof.ts";
 import { testsNear } from "../tools/runtime/gate.ts";
 import { compared, fixedIn, NO_LABELS, UNSETTLED } from "../src/campaign/comparison.ts";
-import { settleReading } from "../src/campaign/settle.ts";
+import { settleReading } from "../src/campaign/round.ts";
 import { checkerDigest } from "../src/kernel/acceptance.ts";
 import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
 import { ranUnder } from "../src/kernel/solves.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
-
 import { afterAll, describe, expect, it } from "bun:test";
-
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
 import { fakeBun, gatesRun, wherePassesRan } from "./helpers/fake-bun.ts";
 import { containing } from "./helpers/matchers.ts";

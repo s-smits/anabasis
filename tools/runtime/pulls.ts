@@ -91,6 +91,21 @@ export function stackStart(root: string, pulls: readonly { readonly number: numb
   return 0;
 }
 
+const graphql = (root: string, query: string, jq: string, extra: readonly string[] = []) =>
+  gh(root, [
+    "api",
+    "graphql",
+    "-F",
+    "owner={owner}",
+    "-F",
+    "name={repo}",
+    ...extra,
+    "-f",
+    `query=${query}`,
+    "--jq",
+    jq,
+  ]);
+
 export const postStatus = (
   root: string,
   sha: string,
@@ -107,9 +122,7 @@ export const postStatus = (
   ]).ok;
 
 export function statusBoard(root: string): Board {
-  const shown = new Map<string, string>();
-  const asked = new Set<string>();
-  const pending = new Set<string>();
+  const [shown, asked, pending] = [new Map<string, string>(), new Set<string>(), new Set<string>()];
   const post = (sha: string, status: Status): void => {
     const key = `${sha}\t${status.context}`;
     const now = `${status.state}\t${status.description}`;
@@ -130,18 +143,7 @@ export function statusBoard(root: string): Board {
     for (const sha of shas) asked.add(sha);
     if (objects.length === 0) return;
     const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${objects.join(" ")} } }`;
-    const answer = gh(root, [
-      "api",
-      "graphql",
-      "-F",
-      "owner={owner}",
-      "-F",
-      "name={repo}",
-      "--jq",
-      SHOWN,
-      "-f",
-      `query=${query}`,
-    ]);
+    const answer = graphql(root, query, SHOWN);
     for (const row of answer.ok ? answer.out.split("\n") : []) {
       const [sha = "", context = "", ...now] = row.split("\t");
       shown.set(`${sha}\t${context}`, now.join("\t"));
@@ -286,14 +288,16 @@ export function doubled(
   });
 }
 
+const isAncestor = (root: string, older: string, newer: string): boolean =>
+  gitMaybe(root, "merge-base", "--is-ancestor", older, newer) !== null;
+
 export function doubledLines(
   root: string,
   open: readonly Pull[],
   about: (pull: Pull, repeats: readonly Pull[]) => boolean = () => true,
 ): string[] {
   if (open.length > 0) gitText(root, "fetch", "-q", "origin", ...open.map((pull) => pull.headRefOid));
-  const holds = (head: string, other: string) =>
-    gitMaybe(root, "merge-base", "--is-ancestor", other, head) !== null;
+  const holds = (head: string, other: string) => isAncestor(root, other, head);
   return doubled(open, holds)
     .filter(({ pull, repeats }) => about(pull, repeats))
     .map(({ pull, repeats }) => {
@@ -317,9 +321,6 @@ const TIMELINE =
   "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { " +
   "pullRequest(number: $number) { timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT, PULL_REQUEST_COMMIT]) { " +
   "nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } ... on PullRequestCommit { commit { oid } } } } } } }";
-
-const isAncestor = (root: string, older: string, newer: string): boolean =>
-  gitMaybe(root, "merge-base", "--is-ancestor", older, newer) !== null;
 
 export function onCheckout<T>(root: string, sha: string, read: (tree: string) => T): T {
   const tree = realpathSync(mkdtempSync(join(tmpdir(), "ana-checkout-")));
@@ -391,20 +392,7 @@ export function restacked(
 export const formerHeadOnGitHub =
   (root: string): FormerHead =>
   (parent, child) => {
-    const answer = gh(root, [
-      "api",
-      "graphql",
-      "-F",
-      "owner={owner}",
-      "-F",
-      "name={repo}",
-      "-F",
-      `number=${String(parent.number)}`,
-      "-f",
-      `query=${TIMELINE}`,
-      "--jq",
-      HEADS,
-    ]);
+    const answer = graphql(root, TIMELINE, HEADS, ["-F", `number=${String(parent.number)}`]);
     return (
       (answer.ok ? answer.out.split("\n") : [])
         .filter((sha) => sha !== parent.headRefOid)

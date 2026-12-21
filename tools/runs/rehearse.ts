@@ -16,13 +16,19 @@ import { eventsOf, LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/
 import type { Task } from "#src/kernel/verify.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isFunction, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import {
+  asRecord,
+  isFunction,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
+import { hashJsonValue } from "#src/meta/digest.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
-import { selectedCodingTools } from "#src/tools/coding.ts";
+import { selectedCodingTools } from "#src/tools/answer.ts";
 import { campaignLog, starter } from "../campaign/campaign.ts";
 import { checkpointCommand } from "../campaign/checkpoint.ts";
 import { packControls, stagedExamOf } from "../campaign/exam.ts";

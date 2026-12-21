@@ -1,12 +1,12 @@
 import type { AuditorConfig } from "#src/audit/auditor.ts";
-import { practiceAdvice } from "#src/audit/practice.ts";
+import { practiceAdvice } from "#src/audit/draft-audit.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
 import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/compare.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import {

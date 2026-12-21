@@ -16,7 +16,7 @@ import {
   solvesIn,
   verdictsOf,
 } from "../kernel/solves.ts";
-import { eventsOf, type LogEvent } from "../kernel/log.ts";
+import { eventsOf, type LogEvent, REFERENCE_KINDS } from "../kernel/log.ts";
 import {
   type ComparisonReport,
   familyConcentration,
@@ -30,7 +30,7 @@ import {
 } from "../kernel/reports.ts";
 import { taskStates } from "../kernel/task.ts";
 import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { addToSet, boundText, mean, median, plural, pushTo } from "../meta/text.ts";
 import {
   asArray,
   asNumber,
@@ -41,12 +41,10 @@ import {
   isString,
   type JsonObject,
   type JsonValue,
+  keyIfDefined,
   recordOf,
   textOf,
 } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
-import { addToSet, mean, median, pushTo } from "../meta/tally.ts";
-import { plural } from "../meta/text.ts";
 
 interface Review {
   readonly source: "pair" | "finding" | "draft";
@@ -106,12 +104,14 @@ const INVENTORY = [
   ["draft", "draft audit", {}],
 ] as const;
 
+type Part = string | false | null | undefined;
 export const measured = (m: number): string => String(Number(m.toPrecision(6)));
-const keep = (items: readonly (string | false | null | undefined)[]): string[] => items.filter(isString);
+const keep = (items: readonly Part[]): string[] => items.filter(isString);
 const fmt = (v: number): string => String(Number(Math.abs(v).toPrecision(4)));
 const ratio = (a: number, b: number): string => `${String(a)}/${String(b)}`;
 const pct = (a: number, b: number): string => `${String(Math.round((a / b) * 100))}%`;
 const clip = (v: JsonValue | undefined): string => boundText(textOf(v), 600).shown;
+const asc = (values: readonly number[]) => values.toSorted((a, b) => a - b);
 const named = (row: JsonObject, keys: readonly string[]): string[] =>
   keys.flatMap((k) => (isString(row[k]) ? [`${k}=${row[k]}`] : []));
 const relation = (s: unknown, h: unknown): "aligned" | "opposed" | "tie" | null =>
@@ -129,8 +129,6 @@ const meanByItem = (entries: readonly (readonly [string, number])[]): Record<str
       return avg === null ? [] : [[id, avg] as const];
     }),
   );
-
-type Part = string | false | null | undefined;
 const makeReview = (
   source: Review["source"],
   outcomes: readonly Part[],
@@ -145,7 +143,8 @@ const makeReview = (
 const probeRowsOf = (data: JsonObject) =>
   asArray(data.probeRows).map((raw) => {
     const row = asRecord(raw) ?? {};
-    const [moved, id] = [asStrings(row.moved), asNumber(row.id)];
+    const moved = asStrings(row.moved);
+    const id = asNumber(row.id);
     const [o, c] = [textOf(asRecord(row.original)?.kind, "?"), textOf(asRecord(row.changed)?.kind, "?")];
     return {
       id,
@@ -170,6 +169,7 @@ function pairReview(data: JsonObject): Review {
     return `  - ${item}: ${gap}, swap-${pairSwapStatus(data, item)}${vs === null ? "" : `, holistic=${vs}`}`;
   });
   const ext = recordOf(data.extracts, asNumber);
+  const extCount = (k: string) => String(ext?.[k] ?? 0);
   return makeReview(
     "pair",
     [
@@ -187,7 +187,7 @@ function pairReview(data: JsonObject): Review {
         ? `judge-gap=${fmt(judge)} holistic-gap=${fmt(holistic)} (${relation(judge, holistic) ?? "tie"})`
         : "incomplete",
       ext !== null &&
-        `extracts: ${String(ext.files ?? 0)} files (${String(ext.empty ?? 0)} empty, ${String(ext.faults ?? 0)} faults, ${String(ext.truncated ?? 0)} truncated)`,
+        `extracts: ${extCount("files")} files (${extCount("empty")} empty, ${extCount("faults")} faults, ${extCount("truncated")} truncated)`,
     ],
     lines,
   );
@@ -220,8 +220,7 @@ function draftReview(data: JsonObject): Review {
   const findings = asArray(data.findings).map((value) => {
     const one = asRecord(value) ?? {};
     const probe = isNumber(one.probe) ? probes.get(one.probe) : undefined;
-    const head = [textOf(one.kind, "defect"), ...named(one, ["task", "rule", "check", "item"])].join(" ");
-    return `  - ${head}: ${clip(one.reason)}${probe === undefined ? "" : ` (${probe})`}`;
+    return `  - ${[textOf(one.kind, "defect"), ...named(one, ["task", "rule", "check", "item"])].join(" ")}: ${clip(one.reason)}${probe === undefined ? "" : ` (${probe})`}`;
   });
   const summary = verdict === "skipped" ? "draft audit skipped" : clip(data.summary);
   const label = `${textOf(data.session, "draft")}${isNumber(data.pass) ? ` pass=${String(data.pass)}` : ""}`;
@@ -239,50 +238,50 @@ export function reviewsOf(events: readonly LogEvent[]): Review[] {
   const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness]));
   const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, asString(start.comparison)]));
   const stands = effectiveRulings(events);
-  const [reuses, primaries, shown] = [new Map<string, number>(), new Set<string>(), new Set<JsonObject>()];
-  for (const {
-    event: { data },
-  } of eventsOf(events, FINDING)) {
-    const [solve, from] = [textOf(data.solve), asString(data.reusedFrom)];
+  const [reuses, primaries] = [new Map<string, number>(), new Set<string>()];
+  const entries = eventsOf(events, [DRAFT, PAIR, FINDING]);
+  const findingOf = (data: JsonObject) => {
+    const solve = textOf(data.solve);
     const cmp = comparisonOf.get(solve);
     if (harnessOf.get(solve) !== reference || cmp === undefined || (cmp !== null && !reported.has(cmp)))
-      continue;
-    if (from !== null && harnessOf.get(from) !== reference) continue;
-    if (from === null) {
-      primaries.add(solve);
-      shown.add(data);
-    } else {
-      reuses.set(from, (reuses.get(from) ?? 0) + 1);
-      if (!primaries.has(from)) shown.add(data);
-    }
-  }
-  const out: Review[] = [];
+      return null;
+    return { solve, from: asString(data.reusedFrom), cmp };
+  };
   for (const {
     event: { kind, data },
-  } of eventsOf(events, [DRAFT, PAIR, FINDING])) {
-    if (kind === DRAFT) out.push(draftReview(data));
-    else if (kind === PAIR && reported.has(textOf(data.comparison))) {
-      const [solve, old] = [asString(data.solve), asString(data.old)];
+  } of entries) {
+    if (kind !== FINDING) continue;
+    const hit = findingOf(data);
+    if (hit === null) continue;
+    if (hit.from === null) primaries.add(hit.solve);
+    else if (harnessOf.get(hit.from) === reference) reuses.set(hit.from, (reuses.get(hit.from) ?? 0) + 1);
+  }
+  return entries
+    .flatMap(({ event: { kind, data } }): Review[] => {
+      if (kind === DRAFT) return [draftReview(data)];
+      if (kind === PAIR) {
+        return reported.has(textOf(data.comparison)) &&
+          harnessOf.get(textOf(data.solve)) === reference &&
+          harnessOf.get(textOf(data.old)) === reference
+          ? [pairReview(data)]
+          : [];
+      }
+      const hit = findingOf(data);
       if (
-        solve !== null &&
-        old !== null &&
-        harnessOf.get(solve) === reference &&
-        harnessOf.get(old) === reference
+        hit === null ||
+        (hit.from !== null && (harnessOf.get(hit.from) !== reference || primaries.has(hit.from)))
       )
-        out.push(pairReview(data));
-    } else if (kind === FINDING && shown.has(data)) {
-      const solve = textOf(data.solve);
-      out.push(
+        return [];
+      return [
         findingReview(
           data,
-          comparisonOf.get(solve) ?? "practice",
-          stands.get(solve) ?? textOf(data.ruling, "unruled"),
-          reuses.get(solve) ?? 0,
+          hit.cmp ?? "practice",
+          stands.get(hit.solve) ?? textOf(data.ruling, "unruled"),
+          reuses.get(hit.solve) ?? 0,
         ),
-      );
-    }
-  }
-  return out.toReversed();
+      ];
+    })
+    .toReversed();
 }
 
 function formatOutcomeLine(
@@ -305,13 +304,14 @@ function formatOutcomeLine(
     if (pair[side].length > 0 && ok === pair[side].length) refEvery += 1;
   }
   const own = side === "old" ? scoresIn(report.data.noise) : [];
-  const med = median(pairs.flatMap((p) => byPair.get(p)?.turns ?? []));
+  const pairStats = pairs.flatMap((p) => byPair.get(p) ?? []);
+  const med = median(pairStats.flatMap((s) => s.turns));
   const reads = pairs.flatMap((p) => remainingCodeHeadroom(p, side, pool.bests.get(p.task)) ?? []);
   const avg = mean(reads.map((r) => r.mean));
   const headrooms = reads.flatMap((r) => (r.headroom === null ? [] : [r.headroom]));
   const headroom = mean(headrooms);
   const itemText = formatScores(
-    meanByItem(pairs.flatMap((p) => Object.entries(byPair.get(p)?.itemMeans ?? {}))),
+    meanByItem(pairStats.flatMap((s) => Object.entries(s.itemMeans))),
     (id, v) => `${id}=${measured(v)}`,
   );
   const objParts = keep([
@@ -339,18 +339,17 @@ function formatOutcomeLine(
   ]).join(" ");
 }
 
-function tracesAndFaults(input: {
-  readonly events: readonly LogEvent[];
-  readonly flagTarget: string | null;
-  readonly ran: ReturnType<typeof ranUnder>;
-  readonly verdicts: ReturnType<typeof verdictsOf>;
-  readonly stands: ReadonlyMap<string, string | null>;
-}) {
-  const { events, flagTarget, ran, verdicts, stands } = input;
+function tracesAndFaults(
+  events: readonly LogEvent[],
+  flagTarget: string | null,
+  ran: ReturnType<typeof ranUnder>,
+  verdicts: ReturnType<typeof verdictsOf>,
+) {
+  const stands = effectiveRulings(events);
   const passed = (id: string) => verdicts.get(id)?.checker?.kind === "pass";
   const flagged = new Map<string, string>();
-  const calibrated = new Set<string>();
   const chosen = new Map<string, ReturnType<typeof ranUnder>[number]>();
+  const calibrated = new Set<string>();
   for (const solve of ran) {
     if (solve.under.side === "calibrate" && isString(solve.start.task)) calibrated.add(solve.start.task);
     if (flagTarget === null || solve.under.harness !== flagTarget || solve.under.side !== "test") continue;
@@ -363,8 +362,7 @@ function tracesAndFaults(input: {
       chosen.set(solve.under.task, solve);
   }
   const bySolve = new Set([...chosen.values()].map((s) => s.id));
-  const tools = new Map<string, Record<string, number>>();
-  const faulted = new Map<string, Set<string>>();
+  const [tools, faulted] = [new Map<string, Record<string, number>>(), new Map<string, Set<string>>()];
   const lastFinding = new Map<string, { readonly task: string; readonly check: string }>();
   for (const {
     event: { kind, data },
@@ -418,9 +416,11 @@ function buildContext(events: readonly LogEvent[]) {
     solves.flatMap(({ id, end }) => (isNumber(end?.turns) ? [[id, end.turns] as const] : [])),
   );
   const allReports = lastReports(events, "all");
-  const pairsBySession = new Map<string, Paired[]>();
-  const answered = new Map<string, TaskSolveStats>();
-  const byPair = new Map<Paired, TaskSolveStats>();
+  const [pairsBySession, answered, byPair] = [
+    new Map<string, Paired[]>(),
+    new Map<string, TaskSolveStats>(),
+    new Map<Paired, TaskSolveStats>(),
+  ];
   for (const report of allReports) {
     const side = report.data.fresh === reference ? "fresh" : report.data.old === reference ? "old" : null;
     if (side === null) continue;
@@ -436,14 +436,15 @@ function buildContext(events: readonly LogEvent[]) {
     pairsBySession.set(report.session, pairs);
     for (const pair of pairs) {
       const valid = (pair.solves?.[side] ?? []).filter((_, nth) => pair[side][nth] === true);
-      const prior = answered.get(pair.task);
+      const checkers = valid.flatMap((s) => verdicts.get(s)?.checker ?? []);
+      const prior = answered.get(pair.task) ?? { comparisons: 0, passed: 0, attempted: 0 };
       const stats: TaskSolveStats = {
-        comparisons: (prior?.comparisons ?? 0) + 1,
-        passed: (prior?.passed ?? 0) + valid.length,
-        attempted: (prior?.attempted ?? 0) + pair[side].length,
+        comparisons: prior.comparisons + 1,
+        passed: prior.passed + valid.length,
+        attempted: prior.attempted + pair[side].length,
         turns: valid.flatMap((s) => took.get(s) ?? []),
-        measures: valid.flatMap((s) => objectiveOf(verdicts.get(s)?.checker) ?? []),
-        itemMeans: meanByItem(valid.flatMap((s) => Object.entries(scoresOf(verdicts.get(s)?.checker) ?? {}))),
+        measures: checkers.flatMap((c) => objectiveOf(c) ?? []),
+        itemMeans: meanByItem(checkers.flatMap((c) => Object.entries(scoresOf(c) ?? {}))),
         spread: spreadApart(pair, side),
       };
       answered.set(pair.task, stats);
@@ -465,49 +466,36 @@ function buildContext(events: readonly LogEvent[]) {
       pairsBySession.get(report.session) ?? pairsReported(events, report),
     byPair,
     answered,
-    ...tracesAndFaults({
-      events,
-      flagTarget: reference ?? starterIn(events),
-      ran: ranUnder(events, solves),
-      verdicts,
-      stands: effectiveRulings(events),
-    }),
+    ...tracesAndFaults(events, reference ?? starterIn(events), ranUnder(events, solves), verdicts),
     budget: asNumber(setting?.modelTurns) ?? undefined,
     target: asNumber(setting?.target) ?? SIZE.tasks,
   };
 }
 type RecordContext = ReturnType<typeof buildContext>;
 
-const asc = (values: readonly number[]) => values.toSorted((a, b) => a - b);
-
 function rowDetail(
-  row: {
-    readonly block: keyof typeof BLOCKS;
-    readonly plain: boolean;
-    readonly version: string;
-    readonly ans: TaskSolveStats | undefined;
-  },
+  block: keyof typeof BLOCKS,
+  version: string,
+  ans: TaskSolveStats | undefined,
   ctx: RecordContext,
 ): string[] {
-  const { block, plain, version, ans } = row;
-  if (plain) return [];
   if (block !== "reference-all" && block !== "reference-partial")
     return [
       ctx.pool.referenceFeasible.has(version) ? "a valid answer on record" : "no valid answer on record",
     ];
+  if (ans === undefined) return [];
   const [best, authorItems] = [ctx.pool.bests.get(version), ctx.pool.bestScores.get(version)];
-  const [turns, measures] = [ans?.turns ?? [], ans?.measures ?? []];
-  const rubric = formatScores(ans?.itemMeans ?? {}, (id, v) =>
-    authorItems?.[id] === undefined
-      ? `${id}=${measured(v)}`
-      : `${id}=${measured(v)} (author ${measured(authorItems[id])})`,
+  const rubric = formatScores(
+    ans.itemMeans,
+    (id, v) =>
+      `${id}=${measured(v)}${authorItems?.[id] === undefined ? "" : ` (author ${measured(authorItems[id])})`}`,
   );
   return keep([
-    turns.length > 0 &&
-      `in ${asc(turns).join(", ")}${ctx.budget === undefined ? "" : ` of ${String(ctx.budget)}`} turns`,
-    measures.length > 0 && `measured ${asc(measures).map(measured).join(", ")}`,
+    ans.turns.length > 0 &&
+      `in ${asc(ans.turns).join(", ")}${ctx.budget === undefined ? "" : ` of ${String(ctx.budget)}`} turns`,
+    ans.measures.length > 0 && `measured ${asc(ans.measures).map(measured).join(", ")}`,
     rubric !== "" && `rubric ${rubric}`,
-    measures.length > 0 && best !== undefined && `author ${measured(best)}`,
+    ans.measures.length > 0 && best !== undefined && `author ${measured(best)}`,
   ]);
 }
 
@@ -541,18 +529,30 @@ function collectTaskRows(
           : (pool.outcomes.get(version) ?? "new");
     const plain = ["practice", "earlier-reference", "faulted"].includes(block);
     const heading = BLOCKS[block];
-    const line = keep([
-      `${taskId} (${family})`,
-      ...rowDetail({ block, plain, version, ans }, ctx),
-      !plain &&
-        ans !== undefined &&
-        ans.comparisons > 1 &&
-        `reference passed ${ratio(ans.passed, ans.attempted)} attempts across ${plural(ans.comparisons, "comparison")}`,
-      fault !== undefined && `check fault: ${[...fault].join(", ")}`,
-      !plain && flaggedReason !== undefined && `flagged by ref: ${flaggedReason}`,
-    ]).join("; ");
     if (block !== "practice") listed.push(version);
-    pushTo(lines, heading, line);
+    pushTo(
+      lines,
+      heading,
+      keep([
+        `${taskId} (${family})`,
+        ...(plain ? [] : rowDetail(block, version, ans, ctx)),
+        !plain &&
+          ans !== undefined &&
+          ans.comparisons > 1 &&
+          `reference passed ${ratio(ans.passed, ans.attempted)} attempts across ${plural(ans.comparisons, "comparison")}`,
+        fault !== undefined && `check fault: ${[...fault].join(", ")}`,
+        !plain && flaggedReason !== undefined && `flagged by ref: ${flaggedReason}`,
+      ]).join("; "),
+    );
+    const ansFields =
+      ans === undefined
+        ? { turns: [], measures: [], itemMeans: {} }
+        : {
+            turns: ans.turns,
+            measures: ans.measures,
+            itemMeans: ans.itemMeans,
+            comparisons: ans.comparisons,
+          };
     metricRows.push({
       taskId,
       family,
@@ -560,13 +560,10 @@ function collectTaskRows(
       ...keyIfDefined("inDrawPool", ctx.drawing ? inFrontier : undefined),
       outcome: heading,
       feasible: pool.referenceFeasible.has(version),
-      turns: ans?.turns ?? [],
-      measures: ans?.measures ?? [],
+      ...ansFields,
       bestAuthor: pool.bests.get(version) ?? null,
-      itemMeans: ans?.itemMeans ?? {},
       referenceTrace: referenceTraces.get(version) ?? null,
       ...(fault === undefined ? {} : { faults: [...fault] }),
-      ...keyIfDefined("comparisons", ans?.comparisons),
       ...keyIfDefined("flaggedReason", flaggedReason),
     });
   }
@@ -578,21 +575,23 @@ function supplyHealthLines(
   { heldIdByVersion, heldFamilies }: ReturnType<typeof collectTaskRows>,
 ): string[] {
   const { pool, target, isFresh: current } = ctx;
-  const highVariance = [...heldIdByVersion].flatMap(([v, id]) =>
-    pool.outcomes.get(v) === "reference-all" && ctx.answered.get(v)?.spread === true ? [id] : [],
-  );
-  const conc = familyConcentration(heldFamilies);
-  const repeated = [...heldIdByVersion].flatMap(([v, id]) => {
+  const [highVariance, repeated]: [string[], string[]] = [[], []];
+  for (const [v, id] of heldIdByVersion) {
     const row = ctx.answered.get(v);
-    return row !== undefined && row.comparisons > 1 && row.attempted > 0 && row.passed === row.attempted
-      ? [`${id} (${String(row.comparisons)})`]
-      : [];
-  });
-  const heldStates = [...ctx.states].filter(([, state]) => state === "held");
-  const spent = heldStates.filter(([v]) => pool.outcomes.has(v)).length;
+    if (pool.outcomes.get(v) === "reference-all" && row?.spread === true) highVariance.push(id);
+    if (row !== undefined && row.comparisons > 1 && row.attempted > 0 && row.passed === row.attempted)
+      repeated.push(`${id} (${String(row.comparisons)})`);
+  }
+  const conc = familyConcentration(heldFamilies);
+  let [heldCount, spent] = [0, 0];
+  for (const [v, state] of ctx.states) {
+    if (state !== "held") continue;
+    heldCount += 1;
+    if (pool.outcomes.has(v)) spent += 1;
+  }
   return keep([
     current &&
-      `${String(pool.held)} held, ${String(heldStates.length - spent)} without a recorded outcome, ${String(pool.released)} in practice.`,
+      `${String(pool.held)} held, ${String(heldCount - spent)} without a recorded outcome, ${String(pool.released)} in practice.`,
     current &&
       (!ctx.drawing
         ? spent > 0
@@ -617,8 +616,9 @@ export function taskHistory(
 ): HistoryView & { readonly wake?: HistoryView } {
   const ctx = buildContext(events);
   const { drafts, pool, reference, reports: currentReports, pairsOf, budget } = ctx;
-  const since = eventsOf(events, ["harness.promoted", "harness.reverted"]).at(-1)?.index ?? -1;
-  const reviewList = opts?.reviews ?? reviewsOf(events);
+  const since = eventsOf(events, REFERENCE_KINDS).at(-1)?.index ?? -1;
+  const { wakeAfter, reviews: providedReviews } = opts ?? {};
+  const reviewList = providedReviews ?? reviewsOf(events);
   const releasedFamilies = [...releasedFamiliesOf(events)].toSorted();
   const full = after === undefined ? collectTaskRows(ctx, tasks, null) : undefined;
   const refReports = currentReports.filter(({ data }) => data.old === reference || data.fresh === reference);
@@ -671,9 +671,7 @@ export function taskHistory(
     if (promotion !== undefined) {
       const under = new Set(gatedSince(events, since));
       const before = collected.listed.filter((v) => !under.has(v)).length;
-      const on = Array.isArray(promotion.data.rests)
-        ? asRecord(promotion.data.rests[0])?.comparison
-        : undefined;
+      const on = asRecord(asArray(promotion.data.rests)[0])?.comparison;
       const lead =
         promotion.kind === "harness.reverted"
           ? "The reference harness was reverted to an earlier harness."
@@ -716,5 +714,5 @@ export function taskHistory(
     };
   };
   const main = project(after, full);
-  return opts?.wakeAfter === undefined ? main : { ...main, wake: project(opts.wakeAfter) };
+  return wakeAfter === undefined ? main : { ...main, wake: project(wakeAfter) };
 }

@@ -10,8 +10,7 @@ import {
 import { Type } from "typebox";
 import { read } from "../src/kernel/log.ts";
 import { billOf, freezePrices, ledgerOf } from "../src/kernel/meter.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
-import { isFunction } from "../src/meta/json-shape.ts";
+import { isFunction, keyIfDefined } from "../src/meta/json-shape.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { existsSync, mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";

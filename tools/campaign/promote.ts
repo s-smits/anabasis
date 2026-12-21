@@ -2,10 +2,10 @@ import { unpromoted } from "#src/campaign/scheduler.ts";
 import { openingOf, planOf } from "#src/campaign/opening.ts";
 import { append, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { comparedAs, promoted } from "#src/kernel/reports.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { namesOf } from "#src/campaign/move.ts";
+import { namesOf } from "#src/campaign/admission.ts";
 import { harnessNamed, resolveCheckpoint, starter } from "./campaign.ts";
 import { COMPARISON_OPTIONS } from "./round.ts";
 

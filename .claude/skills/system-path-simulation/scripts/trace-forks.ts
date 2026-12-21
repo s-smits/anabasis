@@ -1,18 +1,26 @@
-import type { CommandArgs } from "#skills/main/cli.ts";
-import { countsLine } from "#skills/main/cli.ts";
-import { CLAUDE_SESSIONS_DIR, transcriptTurns } from "#src/agent/backends/claude-transcript.ts";
-import type { ParsedTranscript } from "#src/agent/backends/claude-transcript.ts";
+import { type CommandArgs, countsLine } from "#skills/main/cli.ts";
+import {
+  CLAUDE_SESSIONS_DIR,
+  type ParsedTranscript,
+  transcriptTurns,
+} from "#src/agent/backends/claude-transcript.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { eventsOf, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
-import { callsOf, TRACE_ROLES, traceOf, tracesIn } from "#src/kernel/trace.ts";
-import type { Call, TraceRole, Turn } from "#src/kernel/trace.ts";
+import {
+  type Call,
+  callsOf,
+  TRACE_ROLES,
+  traceOf,
+  type TraceRole,
+  tracesIn,
+  type Turn,
+} from "#src/kernel/trace.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { countBy } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
+import { countBy, plural } from "#src/meta/text.ts";
 import { seedCampaign } from "#tools/runs/manage.ts";
 import { CAMPAIGNS, DRAFT, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";

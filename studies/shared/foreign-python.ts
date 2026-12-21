@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "#src/meta/os.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, normalize, relative } from "#src/meta/path.ts";
 import { pinnedPythonDir } from "#src/sandbox/policy.ts";
-import { AARCH64, foreignTreeFiles, type Place } from "#src/harness/place.ts";
+import { AARCH64, foreignTreeFiles, type Place } from "#src/harness/setup.ts";
 
 export interface PythonFor {
   readonly interpreter: (version: string) => string | null;
@@ -258,7 +258,7 @@ export function uvPython(place: Place): PythonFor {
       return exitCode === 0 && libraryOf(prefix) !== null ? prefix : null;
     },
     install: (target, requirement, version) => {
-      const { exitCode, stderr } = runSync([
+      const argv = [
         uv,
         "--no-config",
         "pip",
@@ -274,7 +274,8 @@ export function uvPython(place: Place): PythonFor {
         "--python-platform",
         platform,
         requirement,
-      ]);
+      ];
+      const { exitCode, stderr } = runSync(argv);
       const said = decodeOutput(stderr).trim();
       if (exitCode === 0) return null;
       return said === "" ? `uv exited ${String(exitCode)}` : (said.split("\n").at(-1) ?? said);

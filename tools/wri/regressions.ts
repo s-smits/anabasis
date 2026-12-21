@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/files
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asArray, asRecord, isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { median } from "#src/meta/tally.ts";
+import { median } from "#src/meta/text.ts";
 import {
   type BenchRecord,
   formatCriteria,

@@ -34,14 +34,22 @@ import {
   writeFileSync,
 } from "../../meta/filesystem.ts";
 import { capturedJsonStringify } from "../../meta/json-runtime.ts";
-import { asRecord, asString, isObject, type JsonObject, numberOf, textOf } from "../../meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
+import {
+  asRecord,
+  asString,
+  isObject,
+  type JsonObject,
+  keyIfDefined,
+  keysIf,
+  numberOf,
+  textOf,
+} from "../../meta/json-shape.ts";
 import { join } from "../../meta/path.ts";
 import { capturedSpawn, errorMessage } from "../../meta/process.ts";
 import { createLineReader, decodeOutput, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 import { toolchainSearchDirs, toolCliDir, toolTreeEnv } from "../../sandbox/isolation.ts";
-import { addUsage, emptyTurn, usageOf } from "./claude-transcript.ts";
+import { addUsage, emptyTurn, finishAgentRun, usageOf } from "./claude-transcript.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
 import {
   ANTIGRAVITY_PROVIDER,
@@ -60,6 +68,7 @@ const AGENT_NAME = "anabasis-seat";
 const QUIET_MS = 30 * 60_000;
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
 const CODING_TOOLS: ReadonlySet<string> = new Set(CODING_TOOL_NAMES);
+const isCut = (stops: readonly AbortSignal[]): boolean => stops.some((stop) => stop.aborted);
 const XHIGH: ThinkingLevelMap = {
   off: null,
   minimal: "low",
@@ -160,20 +169,20 @@ function rejectRawStream(model: Model<Api>): AssistantMessageEventStream {
 }
 
 export function antigravityProvider(options: AntigravityOptions = {}): Provider {
-  const catalog = {
+  const bySource = {
     google: new Map(
       googleProvider()
         .getModels()
-        .map((model) => [model.id, model]),
+        .map((m) => [m.id, m]),
     ),
     anthropic: new Map(
       anthropicProvider()
         .getModels()
-        .map((model) => [model.id, model]),
+        .map((m) => [m.id, m]),
     ),
   };
   const models: Model<Api>[] = OFFERED.flatMap(({ source, id, levels }) => {
-    const base = catalog[source].get(id);
+    const base = bySource[source].get(id);
     if (base === undefined) return [];
     const { compat: _unsent, ...rest } = base;
     return [{ ...rest, provider: ANTIGRAVITY_PROVIDER, api: API, thinkingLevelMap: levels }];
@@ -242,6 +251,7 @@ async function executeDomainTool(
       api as ToolExecutionApi,
       withAbortSignal(run.shutdown, BACKGROUND_CONTEXT),
     );
+    const resDiags = result.diagnostics ?? [];
     const blocks: (TextContent | ImageContent)[] = [
       ...(result.output ?? []).flatMap((p): (TextContent | ImageContent)[] =>
         p.type === "text"
@@ -250,19 +260,20 @@ async function executeDomainTool(
             ? [{ type: "image", data: p.data, mimeType: p.mimeType }]
             : [],
       ),
-      ...(result.diagnostics ?? []).flatMap((n): TextContent[] =>
+      ...resDiags.flatMap((n): TextContent[] =>
         hasText(n.message) ? [{ type: "text", text: n.message }] : [],
       ),
     ];
     const content: (TextContent | ImageContent)[] =
       blocks.length > 0 ? blocks : [{ type: "text", text: streamed }];
-    const allDiagnostics = [...diagnostics, ...(result.diagnostics ?? [])];
+    const allDiagnostics = [...diagnostics, ...resDiags];
+    const isError = result.isError === true;
     run.sink?.afterTool(call, {
       output: content,
-      ...keysIf(result.isError === true, () => ({ isError: true })),
+      ...keysIf(isError, () => ({ isError: true })),
       ...keysIf(allDiagnostics.length > 0, () => ({ diagnostics: allDiagnostics })),
     });
-    return { content, isError: result.isError === true };
+    return { content, isError };
   } catch (error) {
     const text = errorMessage(error);
     run.sink?.afterTool(call, { output: [{ type: "text", text }], isError: true });
@@ -409,23 +420,29 @@ function spawnAntigravity(
   });
   const env = antigravityEnv({ ...(isolatedHome === null ? {} : { HOME: isolatedHome }), ...options.env });
   const toolTree = asString(seat.toolTree);
-  const toolBuild = toolTree === null ? null : (seat.toolBuild ?? null);
-  const cli = toolTree === null || seat.toolCliStaging === undefined ? null : toolCliDir(seat.toolCliStaging);
-  const bins = toolchainSearchDirs(toolTree, toolBuild);
-  if (cli !== null) {
-    mkdirSync(cli, { recursive: true });
-    bins.unshift(cli);
-  }
-  if (bins.length > 0) env.PATH = [...bins, ...(hasText(env.PATH) ? [env.PATH] : [])].join(":");
+  let toolBuild: string | null = null;
+  let cli: string | null = null;
   if (toolTree !== null) {
+    toolBuild = seat.toolBuild ?? null;
+    if (seat.toolCliStaging !== undefined) {
+      cli = toolCliDir(seat.toolCliStaging);
+      mkdirSync(cli, { recursive: true });
+    }
     env.ANA_TOOLCHAIN = toolTree;
     const envScript = toolTreeEnv(toolTree);
     if (envScript !== undefined) env.BASH_ENV = envScript;
+    if (toolBuild !== null) env.ANA_TOOLCHAIN_BUILD = toolBuild;
   }
-  if (toolBuild !== null) env.ANA_TOOLCHAIN_BUILD = toolBuild;
+  const bins = [...(cli === null ? [] : [cli]), ...toolchainSearchDirs(toolTree, toolBuild)];
+  if (bins.length > 0) env.PATH = [...bins, ...(hasText(env.PATH) ? [env.PATH] : [])].join(":");
   const args = [
     executable,
-    ..."--input-format stream-json --output-format stream-json --sandbox --disable-slash-commands".split(" "),
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--sandbox",
+    "--disable-slash-commands",
     "--model",
     modelSlug(seat.model, seat.effort),
     "--agent",
@@ -458,9 +475,9 @@ async function handleStepUpdate(state: StreamState, update: JsonObject): Promise
   const phase = textOf(update.state);
   const kind = textOf(update.step_type);
   if (kind === "tool") {
-    const info = asRecord(update.tool_info);
-    const name = asString(info?.name) ?? textOf(update.tool_name, "tool");
-    const params = asRecord(info?.parameters) ?? {};
+    const info = asRecord(update.tool_info) ?? {};
+    const name = asString(info.name) ?? textOf(update.tool_name, "tool");
+    const params = asRecord(info.parameters) ?? {};
     const server = params.ServerName ?? params.server ?? params.server_name;
     if (
       name.startsWith(`mcp_${SERVER}_`) ||
@@ -483,11 +500,12 @@ async function handleStepUpdate(state: StreamState, update: JsonObject): Promise
       const call: ToolHookCall = { type: "toolCall", id: callId, name, arguments: params };
       if (!state.activeTools.has(callId)) seat.onTool?.("start", callId, name);
       state.activeTools.delete(callId);
-      state.run.sink?.beforeTool(call);
-      const err = asRecord(info?.error);
-      const text =
-        err === null ? textOf(info?.output) : (asString(err.message) ?? capturedJsonStringify(err));
-      state.run.sink?.afterTool(call, { output: [{ type: "text", text }], isError: err !== null });
+      const err = asRecord(info.error);
+      const text = err === null ? textOf(info.output) : (asString(err.message) ?? capturedJsonStringify(err));
+      if (state.run.sink !== undefined) {
+        state.run.sink.beforeTool(call);
+        state.run.sink.afterTool(call, { output: [{ type: "text", text }], isError: err !== null });
+      }
       seat.onTool?.("end", callId, name);
     }
     return true;
@@ -497,11 +515,13 @@ async function handleStepUpdate(state: StreamState, update: JsonObject): Promise
     state.textByStep.set(index, nextText);
     if (phase === "DONE") {
       state.textByStep.delete(index);
-      const usage = parseUsage(update.usage);
-      if (usage !== null) addUsage(state.recorded, usage);
       const turn = emptyTurn(seat.model, state.servedModel);
       if (nextText !== "") turn.content.push({ type: "text", text: nextText });
-      if (usage !== null) turn.usage = usage;
+      const usage = parseUsage(update.usage);
+      if (usage !== null) {
+        addUsage(state.recorded, usage);
+        turn.usage = usage;
+      }
       recordTurn(state, turn);
       if (seat.most !== undefined && seat.turns.length >= seat.most) {
         if (!state.run.shutdown.aborted) await seat.afterTools?.();
@@ -537,7 +557,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
       if (text !== "") turn.content.push({ type: "text", text });
     } else {
       const raw = asString(result.error);
-      turn.stopReason = run.stops.some((stop) => stop.aborted) ? "aborted" : "error";
+      turn.stopReason = isCut(run.stops) ? "aborted" : "error";
       turn.errorMessage = annotateLimitReset(
         hasText(raw) ? raw : `Antigravity CLI ended with status ${status}`,
         run,
@@ -600,18 +620,19 @@ async function readFrames(
     });
     if (line === null) return false;
     const frame = parseJsonObject(line.trim());
-    const event = asString(frame?.event);
+    if (frame === null) continue;
+    const event = asString(frame.event);
     if (event === "init") {
-      const raw = asString(asRecord(frame?.init)?.model);
+      const raw = asString(asRecord(frame.init)?.model);
       if (hasText(raw)) {
         const stripped = raw.replace(/-(?:low|medium|high|xhigh|max)$/u, "");
         state.servedModel = stripped === state.run.seat.model.id ? state.run.seat.model.id : raw;
       }
     } else if (event === "step_update") {
-      const update = asRecord(frame?.step_update);
+      const update = asRecord(frame.step_update);
       if (update !== null && !(await handleStepUpdate(state, update))) return true;
     } else if (event === "result") {
-      const result = asRecord(frame?.result);
+      const result = asRecord(frame.result);
       if (result !== null && !(await handleResult(state, result))) return true;
     }
   }
@@ -657,9 +678,10 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
 
   try {
     seat.spending?.(async () => run.meter.spent(seat.turns, null));
-    if (!run.shutdown.aborted && !over()) {
+    const ready = () => !run.shutdown.aborted && !over();
+    if (ready()) {
       await seat.before?.();
-      if (!run.shutdown.aborted && !over()) {
+      if (ready()) {
         proc = spawnAntigravity(executable, run, domainTools, isolated?.home ?? null);
         const stderrPromise = new Response(proc.stderr)
           .text()
@@ -676,13 +698,15 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
           await stdin.flush();
         };
         seat.steer?.(async (content) => {
-          if (run.shutdown.aborted) return run.sink?.steer(content, true);
-          try {
-            await writePrompt(content);
-            run.sink?.steer(content, false);
-          } catch {
-            run.sink?.steer(content, true);
+          let refused = run.shutdown.aborted;
+          if (!refused) {
+            try {
+              await writePrompt(content);
+            } catch {
+              refused = true;
+            }
           }
+          run.sink?.steer(content, refused);
         });
         await writePrompt(seat.opening);
         const completed = await readFrames(
@@ -693,7 +717,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
         const [code, stderr] = await Promise.all([proc.exited, stderrPromise]);
         if (
           (!completed || code !== 0) &&
-          !run.stops.some((stop) => stop.aborted) &&
+          !isCut(run.stops) &&
           !over() &&
           seat.turns.at(-1)?.stopReason !== "error"
         ) {
@@ -704,7 +728,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
       }
     }
   } catch (error) {
-    if (!run.stops.some((stop) => stop.aborted)) {
+    if (!isCut(run.stops)) {
       thrown ??= annotateLimitReset(errorMessage(error), run, executable);
     }
   } finally {
@@ -715,15 +739,5 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     isolated?.cleanup();
   }
 
-  const cut = run.stops.some((stop) => stop.aborted);
-  const last = seat.turns.at(-1);
-  return {
-    cut,
-    thrown,
-    crash: cut
-      ? null
-      : (thrown ??
-        (last?.stopReason === "error" ? (last.errorMessage ?? "the provider failed the turn") : null)),
-    spent: run.meter.spent(seat.turns, null),
-  };
+  return finishAgentRun(run.stops, seat.turns, thrown, run.meter.spent(seat.turns, null));
 }

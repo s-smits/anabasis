@@ -49,12 +49,12 @@ import {
   isNumber,
   isString,
   type JsonObject,
+  keyIfDefined,
   numberOf,
   textOf,
 } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
-import { median } from "#src/meta/tally.ts";
+import { hashJsonValue } from "#src/meta/digest.ts";
+import { median } from "#src/meta/text.ts";
 import { emptyReport, indexOf, strings } from "./folds.ts";
 import { formatPValue, formatScoreLine, formatTestSummary, spareOf, testedOf } from "./promotion.ts";
 

@@ -1,4 +1,4 @@
-import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { settingId } from "../src/kernel/solves.ts";
 import { expect, it } from "bun:test";
 import { loadTree, type Tree, treeMechanism } from "#skills/promotion-tuner/scripts/panel.ts";
 import { paired, selfTerms, type Task } from "#skills/promotion-tuner/scripts/record.ts";
@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { execTextSync } from "./helpers/bun-spawn-sync.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -479,7 +479,7 @@ it("counts both reference-only replay A/A and release-fold starter splits", asyn
     ...versions.flatMap((version, idx): LogEvent[] =>
       ["promoted", "starter"].flatMap((harness): LogEvent[] => {
         const condObj = conditionOf(version, harness);
-        const cond = conditionId(condObj);
+        const cond = hashJsonValue(condObj);
         return [
           { at, kind: "condition.recorded", data: { id: cond, condition: requireJsonValue(condObj) } },
           ...[0, 1].flatMap((rollout): LogEvent[] => {

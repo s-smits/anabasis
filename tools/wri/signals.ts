@@ -1,8 +1,7 @@
 import { type Span, spansOf, unionMs, waitsOf } from "#skills/main/logs.ts";
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
-import { short } from "#src/campaign/move.ts";
-import { COMPACTED_OPENING_CUE } from "#src/campaign/opening.ts";
-import { PAUSE, pendingSignals, SIGNAL_KINDS } from "#src/campaign/signal.ts";
+import { short } from "#src/campaign/admission.ts";
+import { COMPACTED_OPENING_CUE, PAUSE, pendingSignals, SIGNAL_KINDS } from "#src/campaign/opening.ts";
 import { deliverablesSummary, familiesOf } from "#src/kernel/solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { costLine, roleOf, spendOf } from "#src/kernel/meter.ts";
@@ -16,7 +15,7 @@ import {
   tracesIn,
   type Turn,
 } from "#src/kernel/trace.ts";
-import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
+import { countBy, HOUR_MS, median, MINUTE_MS, plural } from "#src/meta/text.ts";
 import {
   asRecord,
   isNumber,
@@ -25,8 +24,6 @@ import {
   type JsonValue,
   numberOf,
 } from "#src/meta/json-shape.ts";
-import { countBy, median } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
 import { modelChange, modelSummary } from "../runs/alerts.ts";
 import type { Receipt } from "../runs/receipt.ts";
 import { firstComparisonDelay } from "../runs/view.ts";

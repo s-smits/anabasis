@@ -1,9 +1,8 @@
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Type } from "typebox";
 import {
   type AnswerFile,
   DELIVERABLES,
-  fileRowBytes,
+  mapPublicInputFiles,
   publicInputFiles,
   safePaths,
 } from "../kernel/answer-files.ts";
@@ -13,13 +12,12 @@ import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.t
 import { priceKey, sumSpent } from "../kernel/meter.ts";
 import { taskFiles } from "../kernel/task.ts";
 import type { Task } from "../kernel/verify.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import { INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import { type JsonValue, keyIfDefined } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
 import { ending, text, tool } from "../tools/answer.ts";
@@ -121,22 +119,12 @@ function focusOf(contract: Contract): string {
   return `${HOLISTIC_LINE}\n${scope}\nDomain focus: ${focus.join(" ")}`;
 }
 
-function summarizePublicInput(publicInput: JsonValue): JsonValue {
-  const record = asRecord(publicInput);
-  if (record === null || !Array.isArray(record.files)) return publicInput;
-  return {
-    ...record,
-    files: record.files.map((entry): JsonValue => {
-      const row = asRecord(entry);
-      if (row === null || !isString(row.path)) return entry;
-      const bytes = fileRowBytes(row);
-      const { text: _t, base64: _b, entries: _e, ...rest } = row;
-      return bytes === null
-        ? { ...rest, path: row.path, omitted: true }
-        : { ...rest, path: row.path, bytes: bytes.length, unpacked: `case/task/files/${row.path}` };
-    }),
-  };
-}
+const summarizePublicInput = (publicInput: JsonValue): JsonValue =>
+  mapPublicInputFiles(publicInput, ({ text: _t, base64: _b, entries: _e, ...rest }, path, bytes) =>
+    bytes === null
+      ? { ...rest, path, omitted: true }
+      : { ...rest, path, bytes: bytes.length, unpacked: `case/task/files/${path}` },
+  );
 
 function taskLines({ task, contract, prompt }: PairCase): string[] {
   const clip = (v: string, bytes: number) => boundText(v, bytes).shown;
@@ -252,15 +240,19 @@ function answerOf(
     const workbook =
       raw.path.toLowerCase().endsWith(".xlsx") ||
       (raw.entries ?? []).some((e) => e.path === "xl/workbook.xml");
-    const extracted = workbook ? extract(raw) : null;
-    if (extracted?.fault === null && extracted.kind === "sheet") {
-      const sheets = extracted.text
-        .trim()
-        .split(/\n\n(?=## )/u)
-        .filter(Boolean);
-      if (sheets.length > 0) workbooks.push({ path: raw.path, sheets });
+    let fileFault = unpacked.fault;
+    if (workbook) {
+      const extracted = extract(raw);
+      if (extracted.fault !== null) fileFault = true;
+      else if (extracted.kind === "sheet") {
+        const sheets = extracted.text
+          .trim()
+          .split(/\n\n(?=## )/u)
+          .filter(Boolean);
+        if (sheets.length > 0) workbooks.push({ path: raw.path, sheets });
+      }
     }
-    if (unpacked.fault || extracted?.fault != null) faults += 1;
+    if (fileFault) faults += 1;
     return { path: raw.path, isImage, workbook };
   });
   const answerClip = boundText(`answer: ${capturedJsonStringify(verdict.answer)}`, INLINE_FILE_BYTES);
@@ -381,6 +373,7 @@ async function voted(
     readonly cacheSessionId: string;
     readonly lines: readonly string[];
     readonly fence: string;
+    readonly most: number;
   },
   focus: string,
   pair: readonly [PairAnswer, PairAnswer],
@@ -388,71 +381,61 @@ async function voted(
   const [a, b] = pair;
   const kept: ("A" | "B" | "neither")[] = [];
   const fenced = (answer: string) => `${given.fence}\n${answer}\n${given.fence}`;
-  const runIn = (ws: {
-    readonly cwd: string;
-    readonly home?: string;
-    readonly env: ExecutionEnv;
-    readonly tools: ReturnType<Parameters<typeof runAuditSession>[0]["tools"]>;
-  }) =>
-    runAuditSession({
-      id: given.id,
-      cacheSessionId: given.cacheSessionId,
-      reader,
-      cwd: ws.cwd,
-      ...keyIfDefined("home", ws.home),
-      env: ws.env,
-      system: PAIR_SYSTEM,
-      opening: [
-        ...given.lines,
-        `Answer A:\n${fenced(a.textFor("A"))}`,
-        `Answer B:\n${fenced(b.textFor("B"))}`,
-        `Criteria to judge:\n- ${HOLISTIC}: ${focus}`,
-      ].join("\n\n"),
-      tools: () => [
-        ...ws.tools,
-        tool({
-          name: "record_vote",
-          description: "Provide both `holistic_reason` (evidence) and `holistic` (A, B or neither).",
-          parameters: VOTE_PARAMETERS,
-          execute: async (args) => {
-            kept.push(args.holistic);
-            return ending(text("Recorded."));
-          },
-        }),
-      ],
-      log: given.log,
-      over: () => kept.length > 0,
-      most: Math.min(MAX_TURNS, Math.max(MIN_TURNS, TURNS + a.imageCount + b.imageCount)),
-      defaultSeconds: SECONDS,
-      next: "Nothing is recorded until you call record_vote.",
-    });
   let completed: Awaited<ReturnType<typeof runAuditSession>> | null = null;
-  const opaque = `judge-${crypto.randomUUID()}`;
-  const finish = async (ws: Parameters<typeof runIn>[0]) => {
-    completed = await runIn(ws);
-    return completed;
-  };
   try {
-    const sandbox: ExaminerSandboxPolicy | undefined =
-      given.sandbox === undefined
-        ? undefined
-        : {
-            repoRoot: given.sandbox.repoRoot,
-            ...keyIfDefined("otherTrees", given.sandbox.otherTrees),
-            ...keyIfDefined("packRoots", given.sandbox.packRoots),
-            network: false,
-          };
     const meter = await inRoleWorkspace(
       {
-        id: opaque,
-        sandbox,
+        id: `judge-${crypto.randomUUID()}`,
+        sandbox:
+          given.sandbox === undefined
+            ? undefined
+            : {
+                repoRoot: given.sandbox.repoRoot,
+                ...keyIfDefined("otherTrees", given.sandbox.otherTrees),
+                ...keyIfDefined("packRoots", given.sandbox.packRoots),
+                network: false,
+              },
         who: "a Pairwise Judge",
         limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },
         directTools: ["read", "bash"],
         sandboxTools: ["read", "bash"],
         stage: ({ staged, home }) => stagePairCase(staged, home, given, pair),
       },
-      finish,
+      async (ws) => {
+        completed = await runAuditSession({
+          id: given.id,
+          cacheSessionId: given.cacheSessionId,
+          reader,
+          cwd: ws.cwd,
+          ...keyIfDefined("home", ws.home),
+          env: ws.env,
+          system: PAIR_SYSTEM,
+          opening: [
+            ...given.lines,
+            `Answer A:\n${fenced(a.textFor("A"))}`,
+            `Answer B:\n${fenced(b.textFor("B"))}`,
+            `Criteria to judge:\n- ${HOLISTIC}: ${focus}`,
+          ].join("\n\n"),
+          tools: () => [
+            ...ws.tools,
+            tool({
+              name: "record_vote",
+              description: "Provide both `holistic_reason` (evidence) and `holistic` (A, B or neither).",
+              parameters: VOTE_PARAMETERS,
+              execute: async (args) => {
+                kept.push(args.holistic);
+                return ending(text("Recorded."));
+              },
+            }),
+          ],
+          log: given.log,
+          over: () => kept.length > 0,
+          most: given.most,
+          defaultSeconds: SECONDS,
+          next: "Nothing is recorded until you call record_vote.",
+        });
+        return completed;
+      },
     );
     return { choice: kept.at(-1) ?? null, meter, cleanupError: null };
   } catch (error) {
@@ -479,6 +462,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
     readonly meter: Awaited<ReturnType<typeof runAuditSession>>;
   }[] = [];
   let thrown: string | null = null;
+  const most = Math.min(MAX_TURNS, Math.max(MIN_TURNS, TURNS + first.imageCount + second.imageCount));
   for (const [aIsFirst, voteId] of [
     [firstIsA, `${id}:${firstIsA ? "ab" : "ba"}`] as const,
     [!firstIsA, `${id}:${firstIsA ? "ba" : "ab"}`] as const,
@@ -488,7 +472,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
     try {
       const { choice, meter, cleanupError } = await voted(
         reader,
-        { ...given, id: voteId, cacheSessionId: id, lines, fence },
+        { ...given, id: voteId, cacheSessionId: id, lines, fence, most },
         focus,
         aIsFirst ? [first, second] : [second, first],
       );
@@ -505,12 +489,12 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
       break;
     }
   }
-  const extracts = Object.fromEntries(
-    (["files", "empty", "faults", "truncated"] as const).map((k) => [
-      k,
-      first.extracts[k] + second.extracts[k],
-    ]),
-  );
+  const extracts = {
+    files: first.extracts.files + second.extracts.files,
+    empty: first.extracts.empty + second.extracts.empty,
+    faults: first.extracts.faults + second.extracts.faults,
+    truncated: first.extracts.truncated + second.extracts.truncated,
+  };
   const record = {
     comparison: given.comparison,
     task: given.task.taskId,
@@ -538,7 +522,6 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
   }
   if (signs.length < 2) {
     append(given.log, PAIRED, { ...record, judge: null, holistic: null });
-    const most = Math.min(MAX_TURNS, Math.max(MIN_TURNS, TURNS + first.imageCount + second.imageCount));
     const failed =
       thrown ??
       passes.map(({ meter }) => meter.error).find((err) => err !== null) ??

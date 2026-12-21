@@ -21,9 +21,8 @@ import {
   runSandboxed,
   UNREACHED_MS,
 } from "../src/tools/command.ts";
-import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
+import { claimRoot, hostScratch, releaseRoot, solveDirs } from "../src/sandbox/policy.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
-import { hostScratch, solveDirs } from "../src/sandbox/policy.ts";
 import { CLOSED, osIsolationSupport } from "./helpers/wall.ts";
 
 async function inSeat(

@@ -1,21 +1,26 @@
-import { auditPractice, practiceAdvice } from "#src/audit/practice.ts";
+import { auditPractice, practiceAdvice } from "#src/audit/draft-audit.ts";
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
 import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
 import {
-  comparisonProgramUsage,
+  comparisonProgramUsageMap,
   exactPracticeSummary,
   seedSavedHarnesses,
   snapshot,
 } from "#src/builder/store.ts";
 import { type Bench, PRACTICE_FAULT, practiceFeedback, traceTool } from "#src/builder/tools.ts";
-import { comparisonsOf, crashedRun, Refused, stopRule } from "#src/campaign/admission.ts";
+import {
+  comparisonsOf,
+  crashedRun,
+  Refused,
+  type ScheduledAction,
+  short,
+  stopRule,
+} from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { executedTasks, startOf } from "#src/campaign/comparison.ts";
-import { type ScheduledAction, short } from "#src/campaign/move.ts";
-import { draftOf, type Opening } from "#src/campaign/opening.ts";
+import { boundedPause, draftOf, type Opening, pendingSignals } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction, practiceDue } from "#src/campaign/scheduler.ts";
-import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
 import { scanTaskLeaks } from "#src/harness/files.ts";
@@ -44,8 +49,7 @@ import { isUnderpoweredPool, poweredFloor } from "#src/kernel/compare.ts";
 import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
-import { asString, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { asString, isString, type JsonObject, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { waitOut } from "#src/solver/run.ts";
@@ -576,7 +580,7 @@ async function settleCompare(
       ? []
       : [
           `Compared harness ${short(digest)} (${exactPracticeSummary(ev, digest, asString(started?.old), b.faulty)}).`,
-          comparisonProgramUsage(ev, id, digest, c.campaign.states),
+          comparisonProgramUsageMap(ev, [{ id, fresh: digest }], c.campaign.states).get(id) ?? null,
         ]),
     !tallied && "The comparison has no tally yet.",
     starterRead !== undefined && `Starter split (aggregate): ${cohortSplitSummary(starterRead)}.`,
@@ -700,7 +704,6 @@ export function campaignTools(
     );
     return {
       start: async () => {
-        const pending = builderAdvice(c.log);
         const last = comparisonsOf(readCompact(c.log, TRACE_KINDS)).at(-1);
         const start =
           opening === "starts-examiner"
@@ -709,7 +712,7 @@ export function campaignTools(
               ? await releaseSpentPractice(c, b, last.id)
               : null;
         reviewPendingPractice(c, b);
-        return [pending, start].filter(Boolean).join("\n\n");
+        return [builderAdvice(c.log), start].filter(Boolean).join("\n\n");
       },
       tools: [compare],
       waitForProvider: (reason) =>

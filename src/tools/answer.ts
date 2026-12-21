@@ -19,17 +19,36 @@ import {
   DELIVERABLES,
   isReservedWorkspacePath,
 } from "../kernel/answer-files.ts";
-import { answerFormatFault } from "../kernel/answer-schema.ts";
-import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
-import { boundText } from "../meta/bounded-text.ts";
-import { sha256 } from "../meta/digest.ts";
+import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { boundText, hasText, plural } from "../meta/text.ts";
+import { canonicalJson, compareCodeUnits, hashJsonValue, sha256 } from "../meta/digest.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue, textOf } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
-import { isSafePathSegment } from "../meta/path.ts";
-import { errorMessage, runtimeProcess } from "../meta/process.ts";
-import { canonicalJson, compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
-import { hasText, plural } from "../meta/text.ts";
+import {
+  asRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  keyIfDefined,
+  textOf,
+} from "../meta/json-shape.ts";
+import { isSafePathSegment, join } from "../meta/path.ts";
+import { asError, errorMessage, runtimeProcess } from "../meta/process.ts";
+import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
+import {
+  type BashToolInput,
+  createBashTool,
+  createEditTool,
+  createReadTool,
+  createWriteTool,
+  imageLimits,
+  type ImageProcessor,
+} from "@earendil-works/pi-durable/tools";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
+import { CODING_TOOLS } from "../meta/bundle-layout.ts";
+import { mkdirSync, replaceFile, writeFileSync } from "../meta/filesystem.ts";
+import CLI from "./ana-tool.py" with { type: "text" };
+import { shellQuote, toolCliDir } from "../sandbox/isolation.ts";
+import { type CommandSandbox, heldSeconds } from "./command.ts";
 
 export interface PublicResource {
   readonly name: string;
@@ -75,18 +94,17 @@ export const ENVIRONMENT_NOTES = Type.Optional(
 export const environmentNotesOf = (notes: readonly string[] | undefined): readonly string[] | undefined =>
   notes !== undefined && notes.length > 0 ? notes : undefined;
 
-export function openDesk(): Desk {
-  return { submitted: undefined, flagged: undefined };
-}
+export const openDesk = (): Desk => ({ submitted: undefined, flagged: undefined });
 
-export function publicResource(name: string, content: JsonValue): PublicResource {
-  return { name, content, digest: sha256(canonicalJson({ schema: "public-resource/v1", name, content })) };
-}
+export const publicResource = (name: string, content: JsonValue): PublicResource => ({
+  name,
+  content,
+  digest: sha256(canonicalJson({ schema: "public-resource/v1", name, content })),
+});
 
 function answerIn(bytes: Uint8Array, contract: Contract): { answer: JsonValue } | { fault: string } {
-  if (bytes.length > ANSWER_MAX_BYTES) {
+  if (bytes.length > ANSWER_MAX_BYTES)
     return { fault: `is larger than the ${String(ANSWER_MAX_BYTES)} bytes an answer may hold` };
-  }
   let answer: JsonValue;
   try {
     answer = capturedJsonParse(Buffer.from(bytes).toString("utf8"));
@@ -344,8 +362,9 @@ async function readSubmittedAnswer(
     };
   }
   const read = answerIn(raw.bytes, contract);
-  if ("fault" in read) return { blocked: `Submit blocked: ${ANSWER_FILE} ${read.fault}` };
-  return { answer: read.answer, files: captured.files };
+  return "fault" in read
+    ? { blocked: `Submit blocked: ${ANSWER_FILE} ${read.fault}` }
+    : { answer: read.answer, files: captured.files };
 }
 
 export function submitTool(
@@ -429,25 +448,25 @@ async function capped(value: string, name: string, api: ToolExecutionApi, contex
   const head = boundText(value, Math.floor((RESULT.bytes * 3) / 4), "head", Math.floor((lines * 3) / 4)).text;
   const tail = boundText(value, Math.floor(RESULT.bytes / 4), "tail", Math.floor(lines / 4)).text;
   const file = await spill(value, name, api, context);
-  const where = file === undefined ? "" : ` The full file is at ${file}.`;
-  const size = plural(Buffer.byteLength(value), "byte");
-  const [first, last] = [head, tail].map((part) => String(Buffer.byteLength(part)));
-  return `${head}\n\n[Left out here: all but the first ${first} and the last ${last} of ${size}.${where}]\n\n${tail}`;
+  return `${head}\n\n[Left out here: all but the first ${String(Buffer.byteLength(head))} and the last ${String(Buffer.byteLength(tail))} of ${plural(Buffer.byteLength(value), "byte")}.${file === undefined ? "" : ` The full file is at ${file}.`}]\n\n${tail}`;
 }
 
 async function spill(value: string, name: string, api: ToolExecutionApi, context: Context) {
-  const created = await api.env?.createTempFile(
+  const { env } = api;
+  if (env === undefined) return;
+  const created = await env.createTempFile(
     { prefix: isSafePathSegment(name) ? `${name}-` : "", suffix: ".log" },
     context,
   );
-  if (created?.ok !== true) return;
-  const info = await api.env?.fileInfo(created.value, context);
-  if (info?.ok === true && info.value.kind === "symlink") {
-    const removed = await api.env?.remove(created.value, { force: true }, context);
-    if (removed?.ok !== true) return;
-  }
-  const written = await api.env?.writeFile(created.value, value, context);
-  return written?.ok === true ? created.value : undefined;
+  if (!created.ok) return;
+  const info = await env.fileInfo(created.value, context);
+  if (
+    info.ok &&
+    info.value.kind === "symlink" &&
+    !(await env.remove(created.value, { force: true }, context)).ok
+  )
+    return;
+  return (await env.writeFile(created.value, value, context)).ok ? created.value : undefined;
 }
 
 export function ending<Result extends ToolExecutionResult>(result: Result): Result {
@@ -536,48 +555,45 @@ function webSearchTool(
     description:
       "Search the public web for domain documentation, libraries, algorithms, or standards via Tavily.",
     parameters: WEB_SEARCH_PARAMETERS,
-    execute: async ({ query, max_results, search_depth, topic }, _api, context) => {
+    execute: async ({ query, max_results = 5, search_depth = "basic", topic = "general" }, _api, context) => {
       const cleaned = query.trim();
       if (cleaned === "") return searchFailure("web_search: query must be non-empty.");
       try {
-        const signal =
-          context.abortSignal === undefined
-            ? AbortSignal.timeout(SEARCH_TIMEOUT_MS)
-            : AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), context.abortSignal]);
+        const timeout = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
         const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
           body: capturedJsonStringify({
             query: cleaned,
-            max_results: max_results ?? 5,
-            search_depth: search_depth ?? "basic",
-            topic: topic ?? "general",
+            max_results,
+            search_depth,
+            topic,
             include_answer: false,
             ...(excludeDomains.length > 0 ? { exclude_domains: excludeDomains } : {}),
           }),
-          signal,
+          signal:
+            context.abortSignal === undefined ? timeout : AbortSignal.any([timeout, context.abortSignal]),
         });
         const body = await response.text();
-        if (!response.ok) {
+        if (!response.ok)
           return searchFailure(`web_search failed (HTTP ${String(response.status)}): ${body.slice(0, 200)}`);
-        }
-        const parsed = asRecord(capturedJsonParse(body));
-        const items = parsed?.results;
+        const items = asRecord(capturedJsonParse(body))?.results;
         if (!Array.isArray(items)) return searchFailure("web_search: invalid results.");
         if (items.length === 0) return text(`web_search: no results for "${cleaned}".`);
         const formatted = items.flatMap((entry, index) => {
           const item = asRecord(entry);
           if (item === null) return [];
-          const title = textOf(item.title).trim();
-          const url = textOf(item.url).trim();
+          const [title, url] = [textOf(item.title).trim(), textOf(item.url).trim()];
           const content = isString(item.content)
             ? boundText(item.content.replaceAll(/\s+/gu, " ").trim(), MAX_SEARCH_SNIPPET_BYTES, "head").text
             : "";
-          if (!hasText(title || url || content)) return [];
-          return [`${String(index + 1)}. ${title}\n   ${url}\n   ${content}`];
+          return [title, url, content].some(hasText)
+            ? [`${String(index + 1)}. ${title}\n   ${url}\n   ${content}`]
+            : [];
         });
-        if (formatted.length === 0) return searchFailure("web_search: invalid results.");
-        return text(boundText(formatted.join("\n\n"), MAX_SEARCH_RESULT_BYTES, "head").text);
+        return formatted.length === 0
+          ? searchFailure("web_search: invalid results.")
+          : text(boundText(formatted.join("\n\n"), MAX_SEARCH_RESULT_BYTES, "head").text);
       } catch (error) {
         return searchFailure(`web_search error: ${errorMessage(error)}`);
       }
@@ -597,4 +613,169 @@ export function tavilySearchTools(
     throw new Error("--external-web-search requires TAVILY_API_KEY in the environment");
   }
   return [webSearchTool(apiKey, endpoint, excludeDomains)];
+}
+
+export type ProgramTool = Pick<AgentTool, "name" | "description" | "parameters">;
+type CodingTool = (typeof CODING_TOOLS)[number];
+
+let processor: Promise<ImageProcessor> | undefined;
+const images: ImageProcessor = {
+  prepare: async (bytes, mimeType, limits) =>
+    (await (processor ??= createNodePiImages())).prepare(bytes, mimeType, limits),
+};
+
+export async function prepareImage(
+  bytes: Uint8Array,
+  path: string,
+  model: Model<Api>,
+): Promise<ImageContent | null> {
+  const [mimeType = ""] = Bun.file(path).type.split(";");
+  if (!model.input.includes("image") || !mimeType.startsWith("image/")) return null;
+  const prepared = await images.prepare(bytes, mimeType, imageLimits(model));
+  return prepared === undefined ? null : { type: "image", data: prepared.data, mimeType: prepared.mimeType };
+}
+
+const NEAR_END =
+  "\n\nThe command was cut because the solve's time is nearly up, so that its result reaches you while you can still act on it.";
+
+export function selectedCodingTools(presets: readonly string[]): CodingTool[] {
+  const served: readonly string[] = CODING_TOOLS;
+  const other = presets.filter((name) => !served.includes(name));
+  if (other.length > 0)
+    throw new Error(
+      `a solve serves pi's coding tools as presets (${CODING_TOOLS.join(", ")}), not ${other.join(", ")}`,
+    );
+  return CODING_TOOLS.filter((name) => presets.includes(name));
+}
+
+function assembleCodingTools(
+  bash: AgentTool,
+  selected: readonly CodingTool[],
+  programs: readonly ProgramTool[],
+): AgentTool[] {
+  const wanted = new Set<string>(selected);
+  return [
+    ...[createReadTool({ images }), bash, createEditTool(), createWriteTool()].filter((each) =>
+      wanted.has(each.name),
+    ),
+    ...programs.map((program) => ({
+      ...bash,
+      ...program,
+      execute: (args: JsonObject, api: ToolExecutionApi, context: Context) =>
+        bash.execute(
+          { command: `"$ANA_TOOLCHAIN/bin/${program.name}" ${shellQuote(capturedJsonStringify(args))}` },
+          api,
+          context,
+        ),
+    })),
+  ];
+}
+
+function extractOptions({ name, description, parameters }: ProgramTool) {
+  const schema = asRecord(parameters) ?? {};
+  const fields = Object.entries(asRecord(schema.properties) ?? {});
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  const natural = fields.map(([property]) =>
+    property
+      .replaceAll(/([A-Z])([A-Z][a-z])/gu, "$1-$2")
+      .replaceAll(/([a-z0-9])([A-Z])/gu, "$1-$2")
+      .toLowerCase()
+      .replaceAll(/[_-]+/gu, "-")
+      .replaceAll(/^-|-$/gu, ""),
+  );
+  const claimed = new Set(natural);
+  const used = new Set(["help"]);
+  const options = fields.map(([property, field], i) => {
+    const base = natural[i] ?? property;
+    let cliName = base;
+    let suffix = 2;
+    while (used.has(cliName) || (cliName !== base && claimed.has(cliName))) {
+      cliName = `${base}-${String(suffix++)}`;
+    }
+    used.add(cliName);
+    const { type, description: help, enum: choices } = asRecord(field) ?? {};
+    return { property, cliName, required: required.has(property), type, description: help, choices };
+  });
+  return { name, description, options };
+}
+
+export function submitHookCommand(
+  staged: string,
+  hook: string,
+  inputs: Readonly<Record<string, string>> | undefined,
+): string {
+  if (inputs === undefined) return shellQuote(hook);
+  mkdirSync(staged, { recursive: true });
+  const manifest = join(staged, "inputs.json");
+  replaceFile(manifest, capturedJsonStringify(inputs));
+  return `ANA_INPUTS=${shellQuote(manifest)} ${shellQuote(hook)}`;
+}
+
+export function installToolCli(staged: string, tools: readonly ProgramTool[]): string {
+  const bin = toolCliDir(staged);
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });
+  replaceFile(join(bin, "tools.json"), capturedJsonStringify(tools.map(extractOptions)));
+  return bin;
+}
+
+export function codingTools(
+  sandbox: CommandSandbox,
+  selected: readonly CodingTool[],
+  programs: readonly ProgramTool[] = [],
+): AgentTool[] {
+  if (programs.length > 0 && selected.includes("bash")) installToolCli(sandbox.dirs.staged, programs);
+  return assembleCodingTools(bashTool(sandbox), selected, programs);
+}
+
+export const directCodingTools = (
+  selected: readonly CodingTool[],
+  commandPrefix?: string,
+  programs: readonly ProgramTool[] = [],
+): AgentTool[] =>
+  assembleCodingTools(
+    createBashTool(commandPrefix === undefined ? {} : { commandPrefix }),
+    selected,
+    programs,
+  );
+
+const timeoutClause = (
+  asked: number,
+  seconds: number,
+  { shellDefaultSeconds, shellMaxSeconds }: CommandSandbox["limits"],
+): string =>
+  seconds < shellMaxSeconds
+    ? `\n\nThe host allows ${String(shellMaxSeconds)} s for one command, and ${String(shellDefaultSeconds)} s when you pass none, so there is more time to ask for.`
+    : asked > shellMaxSeconds
+      ? `\n\nYour ${String(asked)} s is above the ${String(shellMaxSeconds)} s the host allows one command, so it ran as ${String(seconds)} s, the most there is.`
+      : `\n\nThat is the whole ${String(shellMaxSeconds)} s the host allows one command.`;
+
+function bashTool(sandbox: CommandSandbox): AgentTool {
+  const pi = createBashTool();
+  return {
+    ...pi,
+    parameters: Type.Object({
+      command: Type.String({ description: "Bash command to execute" }),
+      timeout: Type.Optional(
+        Type.Number({
+          description: `Timeout in seconds (1 to ${String(sandbox.limits.shellMaxSeconds)}; ${String(sandbox.limits.shellDefaultSeconds)} when omitted)`,
+        }),
+      ),
+    }),
+    execute: async (args: BashToolInput, api, context) => {
+      const { asked, seconds, nearEnd } = heldSeconds(args.timeout, sandbox);
+      try {
+        return await pi.execute({ ...args, timeout: seconds }, api, context);
+      } catch (error) {
+        const cause = asError(error);
+        if (!cause.message.startsWith("Command timed out after ")) throw error;
+        throw new Error(
+          `Command timed out after ${String(seconds)} seconds${
+            nearEnd ? NEAR_END : timeoutClause(asked, seconds, sandbox.limits)
+          }`,
+          { cause: error },
+        );
+      }
+    },
+  };
 }

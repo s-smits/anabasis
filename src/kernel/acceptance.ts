@@ -19,18 +19,25 @@ import {
   isString,
   type JsonObject,
   type JsonValue,
+  keyIfDefined,
   numberOf,
   textOf,
   typeName,
 } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
 import { basename, extname, isSafePathSegment } from "../meta/path.ts";
-import { pooled } from "../meta/pool.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
+import { pooled } from "../meta/subprocess.ts";
+import { hashJsonValue } from "../meta/digest.ts";
 import { plural } from "../meta/text.ts";
 import type { AnswerFile } from "./answer-files.ts";
 import { objectiveScoreDelta, TIE_TOLERANCE } from "./compare.ts";
-import { codeObjective, type Contract, contractHash, hasJudge, isWorkspaceContract } from "./contract.ts";
+import {
+  answerFormatFault,
+  codeObjective,
+  type Contract,
+  contractHash,
+  hasJudge,
+  isWorkspaceContract,
+} from "./contract.ts";
 import { deliverableAnomalies } from "./extract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
 import {
@@ -183,14 +190,11 @@ const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
 const SPECIALIST_CEILING = 0.8;
 const SIDES = ["before", "after"] as const;
 type Side = (typeof SIDES)[number];
-const DECOY_DIR: Readonly<Record<Side, string>> = { before: "00_ana_decoy", after: "zz_ana_decoy" };
-const UNRELATED_DIR: Readonly<Record<Side, string>> = {
-  before: "00_ana_unrelated",
-  after: "zz_ana_unrelated",
-};
+const decoyDir = (side: Side, kind: "decoy" | "unrelated") =>
+  `${side === "before" ? "00" : "zz"}_ana_${kind}`;
 const firstVerdict = ({ verdicts: [first] }: ControlAnswerRun) => first;
 
-const ceilingNotes = (id: string, acceptScores: readonly number[]): readonly string[] => {
+const ceilingNote = (id: string, acceptScores: readonly number[]): string[] => {
   const peak = acceptScores.length === 0 ? null : Math.max(...acceptScores);
   return when(
     peak !== null && peak < SPECIALIST_CEILING,
@@ -205,20 +209,18 @@ function itemSensitivityNotes(
   hasPairs: boolean,
   acceptScores: readonly number[],
 ): string[] {
-  const span =
-    seen.length < 2 ? null : objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
+  const span = seen.length < 2 ? -1 : objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
   const [pairSpan, maxDrop] =
-    drops.length === 0 ? [null, null] : [Math.max(...drops.map(Math.abs)), Math.max(...drops)];
+    drops.length === 0 ? [-1, -1] : [Math.max(...drops.map(Math.abs)), Math.max(...drops)];
   const flatDetail = hasPairs
-    ? pairSpan !== null && pairSpan < TIE_TOLERANCE
+    ? pairSpan >= 0 && pairSpan < TIE_TOLERANCE
       ? `(max ${String(pairSpan)}) across ${plural(drops.length, "paired control")}`
       : null
-    : span !== null && span < TIE_TOLERANCE
+    : span >= 0 && span < TIE_TOLERANCE
       ? `(near ${String(Math.min(...seen))}) across ${String(seen.length)} probes`
       : null;
   const binaryOnly =
     seen.length >= 4 &&
-    span !== null &&
     span >= TIE_TOLERANCE &&
     seen.every((value) => value <= TIE_TOLERANCE || value >= 1 - TIE_TOLERANCE);
   return [
@@ -227,18 +229,14 @@ function itemSensitivityNotes(
       `[flat:${id}] Code rubric item ${id} varied by < ${FLOOR} ${flatDetail ?? ""}. Fix: ensure ${id} discriminates quality across controls and perturbations.`,
     ),
     ...when(
-      hasPairs &&
-        pairSpan !== null &&
-        pairSpan >= TIE_TOLERANCE &&
-        maxDrop !== null &&
-        maxDrop < TIE_TOLERANCE,
+      hasPairs && pairSpan >= TIE_TOLERANCE && maxDrop < TIE_TOLERANCE,
       `[baseline-item:${id}] Code rubric item ${id} never favoured specialist over baseline by >= ${FLOOR} across ${plural(drops.length, "paired control")} (max drop ${String(maxDrop)}). Verify whether ${id} reflects a trade-off or an inverted item.`,
     ),
     ...when(
       binaryOnly,
       `[binary:${id}] Code rubric item ${id} stayed within ${FLOOR} of 0 or 1 across ${String(seen.length)} probes. Fix: use smooth partial credit on [0, 1] instead of a binary cliff.`,
     ),
-    ...ceilingNotes(id, acceptScores),
+    ...ceilingNote(id, acceptScores),
   ];
 }
 
@@ -254,6 +252,7 @@ function rubricSensitivity(
   const coded = codeObjective(brief.objective);
   if (coded === undefined) return { faults: [], notes: [] };
   const acceptsByTask = Map.groupBy(accepted, ({ taskId }) => taskId);
+  const baselinesByTask = Map.groupBy(baselines, ({ taskId }) => taskId);
   const pairs = baselines.flatMap((base) =>
     (acceptsByTask.get(base.taskId) ?? []).map((specialist) => ({ specialist, base })),
   );
@@ -266,15 +265,11 @@ function rubricSensitivity(
       );
     }),
     ...(coded.scale === "unit" && coded.direction === "higher"
-      ? [...Map.groupBy(baselines, ({ taskId }) => taskId)].flatMap(([taskId, candidates]) => {
-          const [first] = candidates;
-          const ok = candidates.some((run) => {
-            const val = objectiveOf(firstVerdict(run));
-            return val !== null && val > 0.05 && val < 0.95;
-          });
+      ? [...baselinesByTask].flatMap(([taskId, candidates]) => {
+          const vals = candidates.map((run) => objectiveOf(firstVerdict(run)));
           return when(
-            first !== undefined && !ok,
-            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored outside the (0.05, 0.95) interior (${String(first && objectiveOf(firstVerdict(first)))}); supply a partial-credit baseline scoring between 0.05 and 0.95 and replace tight cutoffs with smooth linear spans.`,
+            !vals.some((v) => v !== null && v > 0.05 && v < 0.95),
+            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored outside the (0.05, 0.95) interior (${String(vals[0])}); supply a partial-credit baseline scoring between 0.05 and 0.95 and replace tight cutoffs with smooth linear spans.`,
           );
         })
       : []),
@@ -288,7 +283,7 @@ function rubricSensitivity(
     if (unprobed) {
       return [
         `[unprobed:${id}] No perturbation probe passed validity to test whether code rubric item ${id} varies across valid answers. Supply a baseline control or probe realistic within-tolerance variations before freezing.`,
-        ...ceilingNotes(id, acceptScores),
+        ...ceilingNote(id, acceptScores),
       ];
     }
     const seen = pool.flatMap((verdict) => scoresOf(verdict)?.[id] ?? []);
@@ -342,6 +337,18 @@ function singleFileOmissions(
   });
 }
 
+const withinGap = (
+  rule: { readonly direction: "lower" | "higher"; readonly scale?: "unit" } | undefined,
+  baseline: number | null | undefined,
+  other: VerifyResult,
+  twoSided = false,
+): boolean => {
+  if (other.kind !== "pass") return false;
+  if (rule === undefined) return true;
+  const delta = objectiveScoreDelta(rule, baseline, objectiveOf(other));
+  return (twoSided ? Math.abs(delta) : delta) < TIE_TOLERANCE;
+};
+
 export async function probeWitnessFiles(input: {
   readonly contract: Contract;
   readonly verify: Verifier;
@@ -355,13 +362,10 @@ export async function probeWitnessFiles(input: {
   readonly notes: readonly string[];
 }> {
   const { contract, verify, task, witness, verdict, signal } = input;
-  const files = witness.files ?? [];
-  if (!isWorkspaceContract(contract) || files.length === 0) return { fault: null, retry: null, notes: [] };
+  if (!isWorkspaceContract(contract) || (witness.files ?? []).length === 0)
+    return { fault: null, retry: null, notes: [] };
   const coded = codeObjective(contract.objective);
-  const stillPasses = (other: VerifyResult) =>
-    other.kind === "pass" &&
-    (coded === undefined ||
-      objectiveScoreDelta(coded, objectiveOf(verdict), objectiveOf(other)) < TIE_TOLERANCE);
+  const stillPasses = (other: VerifyResult) => withinGap(coded, objectiveOf(verdict), other);
   const empty = await verify(task, { files: [] }, signal, []);
   if (empty.kind === "non-result") return { fault: null, retry: empty.reason, notes: [] };
   if (stillPasses(empty))
@@ -377,11 +381,10 @@ export async function probeWitnessFiles(input: {
   const nonResult = probed.find(({ res }) => res.kind === "non-result");
   if (nonResult?.res.kind === "non-result") return { fault: null, retry: nonResult.res.reason, notes: [] };
   const notes = probed.flatMap(({ probe, res }) =>
-    stillPasses(res)
-      ? [
-          `[unchecked-file:${task.taskId}:${probe.omittedPath}] Removing ${probe.omittedPath} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
-        ]
-      : [],
+    when(
+      stillPasses(res),
+      `[unchecked-file:${task.taskId}:${probe.omittedPath}] Removing ${probe.omittedPath} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
+    ),
   );
   return { fault: null, retry: null, notes };
 }
@@ -403,18 +406,19 @@ async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unc
     const files = run.files ?? [];
     const existing = new Set(files.map(({ path }) => path));
     const bases = [...new Set(files.map(({ path }) => basename(path)))];
-    return SIDES.flatMap((side) =>
-      bases
-        .filter((base) => !existing.has(`${DECOY_DIR[side]}/${base}`))
+    return SIDES.flatMap((side) => {
+      const dir = decoyDir(side, "decoy");
+      return bases
+        .filter((base) => !existing.has(`${dir}/${base}`))
         .map((base) => ({
           kind: "duplicate" as const,
           run,
           task: run.task,
           side,
           base,
-          files: withDecoy(files, side, DECOY_DIR[side], base),
-        })),
-    );
+          files: withDecoy(files, side, dir, base),
+        }));
+    });
   });
   const primary = await runBatch<Probe>([
     ...accepted.flatMap((run) =>
@@ -460,7 +464,12 @@ async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unc
         origin,
         run: origin.run,
         task: origin.task,
-        files: withDecoy(origin.run.files ?? [], side, UNRELATED_DIR[side], `extra_0${extname(origin.base)}`),
+        files: withDecoy(
+          origin.run.files ?? [],
+          side,
+          decoyDir(side, "unrelated"),
+          `extra_0${extname(origin.base)}`,
+        ),
       })),
     ),
   );
@@ -470,7 +479,7 @@ async function runProbes(given: Read, accepted: readonly ControlAnswerRun[], unc
     if (seenDup.has(run.taskId) || !unchanged(probe)) return [];
     seenDup.add(run.taskId);
     return [
-      `[duplicate-file:${run.taskId}] Accept control for ${run.taskId} failed or shifted by >= ${FLOOR} when an unrelated nested file with the same basename (${DECOY_DIR[side]}/${base}) was present. Fix: look up deliverables by exact canonical path rather than positional, suffix, or basename-map search.`,
+      `[duplicate-file:${run.taskId}] Accept control for ${run.taskId} failed or shifted by >= ${FLOOR} when an unrelated nested file with the same basename (${decoyDir(side, "decoy")}/${base}) was present. Fix: look up deliverables by exact canonical path rather than positional, suffix, or basename-map search.`,
     ];
   });
   return { swaps, hidden, stripped, singleStripped, duplicates, duplicateFaults };
@@ -493,8 +502,7 @@ async function probeReading(
   const judged = hasJudge(brief.objective);
   const judgeOnly = judged && coded === undefined;
   const unchanged: Unchanged = ({ run, verdict }) =>
-    verdict.kind === "pass" &&
-    Math.abs(objectiveScoreDelta(rule, objectiveOf(verdict), objectiveOf(firstVerdict(run)))) < TIE_TOLERANCE;
+    withinGap(rule, objectiveOf(firstVerdict(run)), verdict, true);
   const blind = (results: readonly Probed[]) => results.length > 0 && results.every(unchanged);
   const { swaps, hidden, stripped, singleStripped, duplicates, duplicateFaults } = await runProbes(
     given,
@@ -506,14 +514,7 @@ async function probeReading(
   const unboundSwap = (run: ControlAnswerRun) => {
     const own = byRun.get(run) ?? [];
     return (
-      own.length > 0 &&
-      own.every(
-        ({ task, verdict }) =>
-          verdict.kind === "pass" &&
-          (coded === undefined ||
-            objectiveScoreDelta(coded, ownScore.get(task.taskId) ?? null, objectiveOf(verdict)) <
-              TIE_TOLERANCE),
-      )
+      own.length > 0 && own.every(({ task, verdict }) => withinGap(coded, ownScore.get(task.taskId), verdict))
     );
   };
   const singleByRun = Map.groupBy(singleStripped, ({ run }) => run);
@@ -540,18 +541,19 @@ async function probeReading(
     ["hidden-swap", hidden.filter(({ sameSchema }) => sameSchema)],
   ]);
   const hiddenFaultNotes = faultyFrom([["hidden-swap", hidden.filter(({ sameSchema }) => !sameSchema)]]);
+  const unbound = accepted.filter(unboundSwap);
   const hiddenBlind = blind(hidden);
   return {
     faults: [
       ...probeFaults,
       ...duplicateFaults,
       ...rubric.faults,
-      ...accepted.flatMap((run) =>
-        when(
-          !judgeOnly && unboundSwap(run),
-          `[unbound:${run.taskId}] Accept control for ${run.taskId} passed every other example task${coded === undefined ? "" : ` without losing ${FLOOR} on the objective`}. Fix: bind checks${coded === undefined ? "" : " or code scoring"} to publicTask/hidden so another task's answer ${coded === undefined ? "fails" : "loses credit"}.`,
-        ),
-      ),
+      ...(judgeOnly
+        ? []
+        : unbound.map(
+            ({ taskId }) =>
+              `[unbound:${taskId}] Accept control for ${taskId} passed every other example task${coded === undefined ? "" : ` without losing ${FLOOR} on the objective`}. Fix: bind checks${coded === undefined ? "" : " or code scoring"} to publicTask/hidden so another task's answer ${coded === undefined ? "fails" : "loses credit"}.`,
+          )),
       ...when(
         !judged && hiddenBlind,
         `[hidden] Swapping hidden values across examples left every accept control passing within ${FLOOR} of its objective. Fix: read request.hidden in checks or code objective, or set hidden: null if unused.`,
@@ -571,12 +573,12 @@ async function probeReading(
             `[unchecked-file:${run.taskId}:${path}] Removing deliverable ${path} from ${run.taskId} left checks passing within ${FLOOR} of its objective. If the task requires this file, verify its presence and non-empty content independently of any judgement of quality.`,
         ),
       ),
-      ...accepted.flatMap((run) =>
-        when(
-          judgeOnly && unboundSwap(run),
-          `[unbound:${run.taskId}] Accept control for ${run.taskId} passed validity on every other example task; verify checks enforce task-specific public rules.`,
-        ),
-      ),
+      ...(judgeOnly
+        ? unbound.map(
+            ({ taskId }) =>
+              `[unbound:${taskId}] Accept control for ${taskId} passed validity on every other example task; verify checks enforce task-specific public rules.`,
+          )
+        : []),
       ...rubric.notes,
       ...when(
         judged && hiddenBlind,
@@ -593,16 +595,13 @@ function controlFault({
   baseline,
   verdicts: [first, second],
 }: ControlAnswerRun): string | null {
-  const kind = baseline === true ? "Baseline" : refusedBy === null ? "Accept" : "Reject";
-  const named = `${kind} control for ${taskId}`;
-  if (spelled(first) !== spelled(second)) {
+  const named = `${baseline === true ? "Baseline" : refusedBy === null ? "Accept" : "Reject"} control for ${taskId}`;
+  if (spelled(first) !== spelled(second))
     return `${named} returned ${spelled(first)} then ${spelled(second)} on identical input. Fix: remove non-determinism from the check program.`;
-  }
-  if (refusedBy === null) {
+  if (refusedBy === null)
     return first.kind === "pass"
       ? null
       : `${named} failed (${spelled(first)}${formatFailureDetails(first)}). Fix: repair the ${baseline === true ? "baseline" : "accept"} control or over-strict check.`;
-  }
   return first.kind === "fail" && first.blocking.includes(refusedBy)
     ? null
     : `${named} was not refused by ${refusedBy} (${spelled(first)}${formatFailureDetails(first)}). Fix: make ${refusedBy} catch this violation or fix the reject control.`;
@@ -617,16 +616,21 @@ function acceptance(
 ): { readonly checks: readonly CheckReading[]; readonly faults: readonly string[] } {
   const graded = runs.map(({ task, verdicts: [verdict] }) => ({ task, verdict }));
   const toolInfo = (tools: readonly string[]) => {
-    const [pack, draft, host, missing]: [string[], string[], string[], string[]] = [[], [], [], []];
+    const missing: string[] = [];
+    const byKind: Record<"pack" | "draft" | "host", string[]> = { pack: [], draft: [], host: [] };
+    const prefix = { pack: "", draft: DRAFT_TOOL, host: HOST_TOOL } as const;
     for (const tool of new Set(tools)) {
       const kind = found(tool);
       if (kind === false) missing.push(tool);
-      else if (kind === "draft") draft.push(`${DRAFT_TOOL}${tool}`);
-      else if (kind === "host") host.push(`${HOST_TOOL}${tool}`);
-      else pack.push(tool);
+      else {
+        const bucket = kind === true ? "pack" : kind;
+        byKind[bucket].push(`${prefix[bucket]}${tool}`);
+      }
     }
-    return { instrument: [...pack, ...draft, ...host].join(", ") || AUTHOR, missing };
+    return { instrument: [...byKind.pack, ...byKind.draft, ...byKind.host].join(", ") || AUTHOR, missing };
   };
+  const blocked = (verdict: VerifyResult, id: string) =>
+    verdict.kind === "fail" && verdict.blocking.includes(id);
   const zero = { refused: 0, named: 0, caught: 0 } as const;
   const applicable = new Map(
     [...byId.values()].map((task) => [
@@ -639,7 +643,7 @@ function acceptance(
       const seen = graded.filter(
         ({ task, verdict }) => decides(verdict) && applicable.get(task.taskId)?.has(id) === true,
       );
-      const refused = seen.filter(({ verdict }) => verdict.kind === "fail" && verdict.blocking.includes(id));
+      const refused = seen.filter(({ verdict }) => blocked(verdict, id));
       const naming = runs.filter((run) => run.refusedBy === id);
       return {
         id,
@@ -647,8 +651,7 @@ function acceptance(
         passed: seen.length - refused.length,
         refused: refused.length,
         named: naming.length,
-        caught: naming.filter(({ verdicts: [first] }) => first.kind === "fail" && first.blocking.includes(id))
-          .length,
+        caught: naming.filter(({ verdicts: [first] }) => blocked(first, id)).length,
       };
     }),
     ...when(codeObjective(brief.objective) !== undefined, {
@@ -666,26 +669,25 @@ function acceptance(
   const faults = [
     ...runs.flatMap((run) => controlFault(run) ?? []),
     ...checks.flatMap(({ id, missing, passed, refused, caught }) => {
-      const missingFaults = missing.map(
-        (tool) => `${id} names ${tool}, which is not on the verifier's tool path`,
-      );
       const err = unrun.get(id);
-      if (err !== undefined) {
-        return [
-          ...missingFaults,
-          id === OBJECTIVE.id
-            ? `${id} could not be measured on a valid answer: ${err}`
-            : `${id} could not run on an answer, so what it refuses and passes is not read: ${err}`,
-        ];
-      }
-      if (id === OBJECTIVE.id) {
-        return [...missingFaults, ...when(passed === 0, `${id} has measured nothing in this reading`)];
-      }
+      const isObj = id === OBJECTIVE.id;
+      const own =
+        err !== undefined
+          ? [
+              isObj
+                ? `${id} could not be measured on a valid answer: ${err}`
+                : `${id} could not run on an answer, so what it refuses and passes is not read: ${err}`,
+            ]
+          : isObj
+            ? when(passed === 0, `${id} has measured nothing in this reading`)
+            : [
+                ...when(refused === 0, `${id} has refused nothing in this reading`),
+                ...when(passed === 0, `${id} has let nothing pass in this reading`),
+                ...when(refused > 0 && caught === 0, `${id} has refused no reject control that names it`),
+              ];
       return [
-        ...missingFaults,
-        ...when(refused === 0, `${id} has refused nothing in this reading`),
-        ...when(passed === 0, `${id} has let nothing pass in this reading`),
-        ...when(refused > 0 && caught === 0, `${id} has refused no reject control that names it`),
+        ...missing.map((tool) => `${id} names ${tool}, which is not on the verifier's tool path`),
+        ...own,
       ];
     }),
   ];
@@ -700,24 +702,14 @@ export async function readChecker(given: Read) {
   const byId = new Map(tasks.map((task) => [task.taskId, task]));
   const runs: ControlAnswerRun[] = await pooled(given.controls, width, async (control) => {
     const task = byId.get(control.taskId);
-    if (task === undefined) {
+    if (task === undefined)
       throw new Error(`a control names ${control.taskId}, which the pack holds no task for`);
-    }
-    const first = await decided(verify, task, control.answer, control.files);
-    return {
-      ...control,
-      task,
-      verdicts: [first, await decided(verify, task, control.answer, control.files)],
-    };
+    const run = () => decided(verify, task, control.answer, control.files);
+    return { ...control, task, verdicts: [await run(), await run()] };
   });
-  const idle: JsonValue = isWorkspaceContract(given.contract)
-    ? { files: [] }
-    : doNothingAnswer(given.contract.answerFormat);
   const { answerFormat } = given.contract;
-  const unformed =
-    answerFormat === undefined
-      ? null
-      : (await import("./answer-schema.ts")).answerFormatFault(answerFormat, idle);
+  const idle: JsonValue = isWorkspaceContract(given.contract) ? { files: [] } : doNothingAnswer(answerFormat);
+  const unformed = answerFormat === undefined ? null : answerFormatFault(answerFormat, idle);
   const rejected =
     unformed === null
       ? await pooled(tasks, width, async (task) => ({
@@ -768,11 +760,10 @@ export async function readChecker(given: Read) {
 export function authoredFaults(checks: readonly CheckReading[], admitted: ReadonlySet<string>): string[] {
   return checks.flatMap(({ id, instrument }) => {
     if (admitted.has(id)) return [];
-    if (instrument === JUDGE) {
+    if (instrument === JUDGE)
       return [
         `${id} is scored by a judging model and not by code: a campaign scores it only on the operator's word (--admit-judge)`,
       ];
-    }
     if (!isAuthoredInstrument(instrument)) return [];
     const why =
       instrument === AUTHOR

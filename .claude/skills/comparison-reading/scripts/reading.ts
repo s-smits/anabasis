@@ -1,20 +1,20 @@
 #!/usr/bin/env bun
 import { type CommandArgs, CommandFailure, formatTally, runCommand } from "#skills/main/cli.ts";
 import { namedLogs } from "#skills/main/logs.ts";
-import { billedRate } from "#src/campaign/admission.ts";
-import { type Called, calledBy, namesOf } from "#src/campaign/move.ts";
+import { billedRate, type Called, calledBy, namesOf } from "#src/campaign/admission.ts";
 import {
   decidedBy,
   isSignificant,
+  type Paired,
   scoresIn,
   signTestP,
   stepTestIn,
+  type Tally,
   testedSet,
   testOf,
   UNMEASURED,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
-import type { Paired, Tally } from "#src/kernel/compare.ts";
 import { CALL_KINDS, eventsOf, type LogEvent, readCompact } from "#src/kernel/log.ts";
 import { headroomStatus, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { ended, solvesIn } from "#src/kernel/solves.ts";
@@ -26,10 +26,11 @@ import {
   isBoolean,
   isNumber,
   isString,
+  type JsonObject,
+  type JsonValue,
   numberOf,
   textOf,
 } from "#src/meta/json-shape.ts";
-import type { JsonObject, JsonValue } from "#src/meta/json-shape.ts";
 import { percent } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { formatSideGap, sideGap } from "#tools/wri/pairs.ts";

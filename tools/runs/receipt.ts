@@ -1,5 +1,4 @@
-import { AGENT_ROLES } from "#src/campaign/opening.ts";
-import { pauseWaitMs, pendingSignals, reachedPausesSince } from "#src/campaign/signal.ts";
+import { AGENT_ROLES, pauseWaitMs, pendingSignals, reachedPausesSince } from "#src/campaign/opening.ts";
 import {
   type EventKind,
   eventsOf,
@@ -9,7 +8,7 @@ import {
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
 import { effectiveEndedOf } from "#src/kernel/reports.ts";
-import { boundText } from "#src/meta/bounded-text.ts";
+import { boundText, hasText } from "#src/meta/text.ts";
 import {
   containsPath,
   existsSync,
@@ -22,13 +21,11 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isNumber, isString, numberOf, textOf } from "#src/meta/json-shape.ts";
-import { keysIf } from "#src/meta/optional-key.ts";
+import { asRecord, asString, isNumber, isString, keysIf, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
-import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue } from "#src/meta/digest.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { hasText } from "#src/meta/text.ts";
 import { toolchainPathDirs } from "#src/sandbox/policy.ts";
 import {
   flagOf,
@@ -210,13 +207,14 @@ function flagLines(launch: Receipt, before: Receipt | undefined): string[] {
   ];
 }
 
-function pythonLines({ python }: Receipt): string[] {
-  if (python === undefined) return [];
-  if (python === null) return ["  no python3 answered on the wall's path"];
-  return [
-    `  python ${python.version}, ${String(python.packages.length)} packages ${hashJsonValue(python.packages).slice(0, 8)}`,
-  ];
-}
+const pythonLines = ({ python }: Receipt): string[] =>
+  python === undefined
+    ? []
+    : python === null
+      ? ["  no python3 answered on the wall's path"]
+      : [
+          `  python ${python.version}, ${String(python.packages.length)} packages ${hashJsonValue(python.packages).slice(0, 8)}`,
+        ];
 
 export function writeReceipt(log: string, session: string, receipt: Receipt): void {
   writeFileSync(join(dirname(log), `launch-${session}.json`), `${capturedJsonStringify(receipt, null, 2)}\n`);
@@ -444,20 +442,15 @@ export function activePauseSince(
     if (now - found.reached < windowMs) return found;
     if (writing) continue;
     const expiry = found.reached + windowMs;
-    let newerWork = false;
-    for (let i = launched; i < events.length; i += 1) {
-      const ev = events[i];
-      if (
-        ev !== undefined &&
-        ev.kind !== "campaign.word" &&
-        ev.kind !== "campaign.ended" &&
-        !TRACE_KINDS.has(ev.kind) &&
-        Date.parse(ev.at) >= expiry
-      ) {
-        newerWork = true;
-        break;
-      }
-    }
+    const newerWork = events
+      .slice(launched)
+      .some(
+        (ev) =>
+          ev.kind !== "campaign.word" &&
+          ev.kind !== "campaign.ended" &&
+          !TRACE_KINDS.has(ev.kind) &&
+          Date.parse(ev.at) >= expiry,
+      );
     if (!newerWork) return found;
   }
   return null;
@@ -539,13 +532,11 @@ export const runState = (
 };
 
 export async function runReason(run: Run, state: RunState): Promise<string[]> {
-  if (state.kind === "waiting") {
+  if (state.kind === "waiting")
     return [`waiting for ${state.wait.for} until ${new Date(state.wait.until).toISOString()}`];
-  }
   if (state.kind === "live" || state.kind === "ended") return [];
-  if (state.kind === "stopped" && state.pause !== undefined) {
+  if (state.kind === "stopped" && state.pause !== undefined)
     return [`stopped by a pause left at ${state.pause.at} (${state.pause.why})`];
-  }
   const said =
     state.kind === "quiet"
       ? `quiet since ${new Date(state.since).toISOString()}`

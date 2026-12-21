@@ -1,10 +1,9 @@
 import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/isolation.ts";
-import { conditionsOf, type Limits } from "../kernel/condition.ts";
-import { keepMemory, sessionDirs, type SolveDirs } from "../sandbox/policy.ts";
+import { conditionsOf, ended as endedSolves, type Limits, solvesIn } from "../kernel/solves.ts";
+import { claimRoot, endHolders, keepMemory, sessionDirs, type SolveDirs } from "../sandbox/policy.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import { ended as endedSolves, solvesIn } from "../kernel/solves.ts";
 import { type Contract, publicContract } from "../kernel/contract.ts";
 import {
   append,
@@ -30,8 +29,7 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, asString, isString, numberOf } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import { asRecord, asString, isString, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
@@ -44,9 +42,8 @@ import { HARNESS_ACCOUNT } from "../harness/starter.ts";
 import { solve, type SolveRequest } from "../solver/run.ts";
 import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
 import { type AgentRun, type AgentSpec, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
-import { claimRoot, endHolders } from "../sandbox/sandbox-root.ts";
 import { budgetLeft, COMPACTED_OPENING_CUE, type Opening, openingOf } from "../campaign/opening.ts";
-import { short } from "../campaign/move.ts";
+import { short } from "../campaign/admission.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
   comparisonProgramUsageMap,
@@ -82,9 +79,9 @@ import {
   traceTool,
 } from "./tools.ts";
 
-const BUILD_FINISHED = "build.finished";
-
-const BUILD_STARTED = "build.started";
+const [BUILD_STARTED, BUILD_FINISHED] = ["build.started", "build.finished"] as const;
+const abortSignals = (...signals: readonly (AbortSignal | undefined)[]) =>
+  AbortSignal.any(signals.filter((signal): signal is AbortSignal => signal !== undefined));
 
 export interface PracticeTask {
   readonly version: string;
@@ -152,8 +149,6 @@ export interface Built {
   readonly changed: boolean;
   readonly ended: "finished" | "wall" | "turns" | "killed" | "crashed" | "stopped";
 }
-
-const ENDINGS = ["finished", "killed", "wall", "crashed", "turns"] as const;
 
 export async function practised(request: SolveRequest): Promise<Practised> {
   const ending = await solve(request);
@@ -240,12 +235,7 @@ async function makeBench(request: BuildRequest, parent: string, began: number, s
     faulty: new Set(),
     faults: [],
     halt,
-    kill: AbortSignal.any([
-      clock.signal,
-      halt.signal,
-      end.signal,
-      ...(request.kill === undefined ? [] : [request.kill]),
-    ]),
+    kill: abortSignals(clock.signal, halt.signal, end.signal, request.kill),
     practising: Promise.resolve(),
     steer: async (content) => {
       early.push(content);
@@ -296,8 +286,7 @@ export async function session(
     seedSavedHarnesses(dirs.home, request.states, before, parent.digest);
   }
   const { practiceSolves, ...sessionLimits } = limits;
-  const openingBudget = openingOf(before)?.budget;
-  const boundedByBudget = request.campaign !== undefined && openingBudget != null;
+  const boundedByBudget = request.campaign !== undefined && openingOf(before)?.budget != null;
   let last: LogEvent["data"] | undefined;
   if (prior !== undefined) {
     eachEvent(
@@ -308,8 +297,13 @@ export async function session(
       (kind) => kind !== "build.turn" && kind !== "build.call",
     );
   }
-  const since = began - 1000 * numberOf(last?.activeSeconds);
-  const active = await makeBench(request, parent.digest, since, dirs.staged, dirs.home);
+  const active = await makeBench(
+    request,
+    parent.digest,
+    began - 1000 * numberOf(last?.activeSeconds),
+    dirs.staged,
+    dirs.home,
+  );
   const { sharedDir } = active.bench;
   mkdirSync(sharedDir, { recursive: true });
   replaceFile(
@@ -318,7 +312,7 @@ export async function session(
   );
   replaceFile(join(sharedDir, "resources.json"), `${capturedJsonStringify(request.resources, null, 2)}\n`);
   layPractice(active.bench);
-  if (prior === undefined)
+  if (prior === undefined) {
     append(log, BUILD_STARTED, {
       ...keyIfDefined("durable", store === undefined ? undefined : true),
       session: request.id,
@@ -332,6 +326,11 @@ export async function session(
         ...keyIfDefined("practiceSolves", boundedByBudget ? undefined : practiceSolves),
       },
     });
+  } else {
+    const { runs } = lastPractice(before, request.id);
+    active.bench.spent = runs.length;
+    for (const { ending, under } of runs) if (checkCouldNotRun(ending)) active.bench.faulty.add(under.task);
+  }
   const persistence =
     store === undefined
       ? undefined
@@ -342,11 +341,6 @@ export async function session(
     const notes = args?.environment_notes;
     if (Array.isArray(notes) && notes.length > 0 && notes.every(isString))
       active.bench.environmentNotes = notes;
-  }
-  if (prior !== undefined) {
-    const { runs } = lastPractice(before, request.id);
-    active.bench.spent = runs.length;
-    for (const { ending, under } of runs) if (checkCouldNotRun(ending)) active.bench.faulty.add(under.task);
   }
   return await converse(active, dirs.host, persistence, (b) => [...walled(b), ...searchTools], env);
 }
@@ -581,16 +575,20 @@ async function finishSession(
   const { request } = bench;
   const { log, limits } = request;
   const crash = (sat.cut ? null : sat.thrown) ?? bench.fatal?.message ?? sat.crash;
-  const ending = (): Built["ended"] => {
-    const by: Record<(typeof ENDINGS)[number], boolean> = {
-      finished: bench.note !== null,
-      killed: request.kill?.aborted === true,
-      wall: clock.signal.aborted,
-      crashed: crash !== null,
-      turns: turns >= limits.turns,
-    };
-    return bench.fatal === null ? (ENDINGS.find((reason) => by[reason]) ?? "stopped") : "crashed";
-  };
+  const ending = (): Built["ended"] =>
+    bench.fatal !== null
+      ? "crashed"
+      : bench.note !== null
+        ? "finished"
+        : request.kill?.aborted === true
+          ? "killed"
+          : clock.signal.aborted
+            ? "wall"
+            : crash !== null
+              ? "crashed"
+              : turns >= limits.turns
+                ? "turns"
+                : "stopped";
   const leftOpen = (ended: Built["ended"]): Built | null => {
     if (!resumable || !["crashed", "killed", "stopped"].includes(ended)) return null;
     if (bench.fatal !== null) throw bench.fatal;
@@ -601,13 +599,8 @@ async function finishSession(
   if (open !== null) return open;
   let frozen: HarnessSnapshot | null;
   let broken: string | null = null;
-  const stopSnapshot = AbortSignal.any([
-    clock.signal,
-    bench.halt.signal,
-    ...(request.kill === undefined ? [] : [request.kill]),
-  ]);
   try {
-    frozen = await snapshot(bench, stopSnapshot);
+    frozen = await snapshot(bench, abortSignals(clock.signal, bench.halt.signal, request.kill));
   } catch (error) {
     broken = errorMessage(error);
     frozen = await practisedSnapshot(
@@ -681,9 +674,9 @@ export async function sessionOnce(
   builder?: (request: BuildRequest) => Promise<Built>,
 ) {
   const parent = (await openHarness(request.parent)).digest;
-  if ((await left(readCompact(request.log, TRACE_KINDS), request, parent)) === undefined) {
-    await (builder ?? build)(request);
-  }
+  const existing = await left(readCompact(request.log, TRACE_KINDS), request, parent);
+  if (existing !== undefined) return existing;
+  await (builder ?? build)(request);
   const built = await left(readCompact(request.log, TRACE_KINDS), request, parent);
   if (built === undefined) throw new Error(`session ${request.id} ran and left no record in the log`);
   return built;

@@ -13,7 +13,7 @@ import {
   pendingSignals,
   reachedPausesSince,
   SIGNAL_KINDS,
-} from "../src/campaign/signal.ts";
+} from "../src/campaign/opening.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 

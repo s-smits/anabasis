@@ -20,7 +20,7 @@ import {
 } from "#skills/main/logs.ts";
 import { summed } from "#skills/main/stats.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { MINUTE_MS } from "#src/meta/clock.ts";
+import { MINUTE_MS } from "#src/meta/text.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { repoRoot } from "#src/meta/git.ts";
 import { homedir, tmpdir } from "#src/meta/os.ts";

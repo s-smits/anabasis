@@ -9,7 +9,7 @@ import {
   sourceNamed,
   stripHostOnly,
 } from "../studies/shared/bundle.ts";
-import { foreignHead, placeOf } from "../src/harness/place.ts";
+import { foreignTreeFiles, placeOf } from "../src/harness/setup.ts";
 import { foreignPrograms } from "../studies/shared/foreign-python.ts";
 import { keyless, RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
 import { REFUSED, rollout, type RolloutAgent, type RunnerConfig } from "../studies/harness2/runner.ts";
@@ -239,6 +239,15 @@ describe("a harness's programs, checked against the container", () => {
     bytes.writeUInt32BE(0x7f_45_4c_46, 0);
     bytes.writeUInt16LE(machine, 18);
     return bytes;
+  };
+  const foreignHead = (bytes: Buffer, place?: Parameters<typeof foreignTreeFiles>[1]): string | null => {
+    const dir = mkdtempSync(join(root, "head-"));
+    try {
+      writeFileSync(join(dir, "probe"), bytes);
+      return foreignTreeFiles(dir, place)[0]?.why ?? null;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   };
 
   it("names a Mach-O binary, an ELF for another processor and a host interpreter, and passes what the container runs", () => {

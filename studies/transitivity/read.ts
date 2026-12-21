@@ -1,12 +1,17 @@
 import { tasksByEpoch } from "#src/campaign/climb.ts";
 import { fixedIn } from "#src/campaign/comparison.ts";
-import { differenceOf, isSignificantTwoSided, UNMEASURED, wilcoxonP } from "#src/kernel/compare.ts";
-import type { Paired } from "#src/kernel/compare.ts";
+import {
+  differenceOf,
+  isSignificantTwoSided,
+  type Paired,
+  UNMEASURED,
+  wilcoxonP,
+} from "#src/kernel/compare.ts";
 import { type LogEvent, read } from "#src/kernel/log.ts";
 import { lastReports, pairsReported } from "#src/kernel/reports.ts";
 import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { parseArgs } from "#src/meta/process.ts";
-import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue } from "#src/meta/digest.ts";
 
 interface Scored {
   readonly epoch: number;

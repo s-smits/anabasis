@@ -348,6 +348,7 @@ function tracesAndFaults(
 ) {
   const stands = effectiveRulings(events);
   const passed = (id: string) => verdicts.get(id)?.checker?.kind === "pass";
+  const tried = new Set(ran.flatMap(({ id, under }) => (under.side === "calibrate" ? [id] : [])));
   const flagged = new Map<string, string>();
   const chosen = new Map<string, ReturnType<typeof ranUnder>[number]>();
   for (const solve of ran) {
@@ -373,7 +374,13 @@ function tracesAndFaults(
       tools.set(id, counts);
     } else if (kind === FINDING && isString(data.solve) && isString(data.task) && isString(data.check))
       lastFinding.set(data.solve, { task: data.task, check: data.check });
-    else if (kind === "verdict" && data.kind === "faulty" && isString(data.task) && isString(data.check)) {
+    else if (
+      kind === "verdict" &&
+      data.kind === "faulty" &&
+      isString(data.task) &&
+      isString(data.check) &&
+      !tried.has(textOf(data.solve))
+    ) {
       const hit =
         data.check === OBJECTIVE.id && isString(data.reason) ? SCORE_FAULT.exec(data.reason)?.[1] : undefined;
       addToSet(faulted, data.task, hit === undefined ? data.check : `${data.check} (${hit})`);
@@ -404,9 +411,10 @@ export function referenceTrial(events: readonly LogEvent[]) {
   const verdicts = verdictsOf(events);
   return new Map(
     ranUnder(events, solvesIn(events)).flatMap(({ id, start, under, ending, end }) => {
-      if (under.side !== "calibrate" || ending === null) return [];
+      if (under.side !== "calibrate") return [];
       const crashed = checkCouldNotRun(ending);
-      if (ending.outcome === "non-result" && !crashed) return [];
+      if (ending === null || (ending.outcome === "non-result" && !crashed))
+        return [[under.task, `${textOf(start.task)}: no result, which says nothing about the exam`] as const];
       const checker = verdicts.get(id)?.checker;
       const [measure, turns, failed] = [objectiveOf(checker), asNumber(end?.turns), blockingOf(checker)];
       const rubric = formatScores(scoresOf(checker) ?? {}, (item, v) => `${item}=${measured(v)}`);
@@ -417,7 +425,7 @@ export function referenceTrial(events: readonly LogEvent[]) {
         rubric !== "" && `rubric ${rubric}`,
         turns !== null && plural(turns, "turn"),
       ]).filter((part) => part !== "");
-      return [[under.task, { task: textOf(start.task), said: said.join("; ") }] as const];
+      return [[under.task, `${textOf(start.task)}: ${said.join("; ")}`] as const];
     }),
   );
 }
@@ -487,7 +495,6 @@ function buildContext(events: readonly LogEvent[]) {
       pairsBySession.get(report.session) ?? pairsReported(events, report),
     byPair,
     answered,
-    trials: referenceTrial(events),
     ...tracesAndFaults(events, reference ?? starterIn(events), ranUnder(events, solves), verdicts),
     budget: asNumber(setting?.modelTurns) ?? undefined,
     target: asNumber(setting?.target) ?? SIZE.tasks,
@@ -501,15 +508,10 @@ function rowDetail(
   ans: TaskSolveStats | undefined,
   ctx: RecordContext,
 ): string[] {
-  if (block !== "reference-all" && block !== "reference-partial") {
-    if (ctx.pool.referenceFeasible.has(version)) return ["a valid answer on record"];
-    const trial = ctx.trials.get(version);
+  if (block !== "reference-all" && block !== "reference-partial")
     return [
-      trial === undefined
-        ? "no valid answer on record"
-        : `the reference tried it once before the freeze (${trial.said})`,
+      ctx.pool.referenceFeasible.has(version) ? "a valid answer on record" : "no valid answer on record",
     ];
-  }
   if (ans === undefined) return [];
   const [best, authorItems] = [ctx.pool.bests.get(version), ctx.pool.bestScores.get(version)];
   const rubric = formatScores(

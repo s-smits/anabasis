@@ -40,7 +40,7 @@ import { asRecord, isString, type JsonObject, type JsonValue, keyIfDefined } fro
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { campaignLog, openCampaign, packNamed, settingAsked } from "../tools/campaign/campaign.ts";
+import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
 import {
   contractOf,
   draftReading,
@@ -52,7 +52,7 @@ import {
 } from "../tools/campaign/exam.ts";
 import { ungated } from "../tools/campaign/prepare.ts";
 import { runAccept } from "../tools/eval/accept.ts";
-import { draftCommand, referenceTrialOf, runDraft } from "../tools/eval/draft.ts";
+import { draftCommand, runDraft } from "../tools/eval/draft.ts";
 import {
   call,
   draftArgs,
@@ -793,92 +793,86 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect(nextAction(read(campaignLog(spent)), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
   });
 
-  it("tries the examples once under the reference, before the review, and never refuses or spends a draft", async () => {
+  it("starts the reference trial by default, once, before the review, and never refuses or spends a draft", async () => {
+    const repaired =
+      'export const checks = { "check-product": (req) => { if (req.artifact.answer === "17") throw new Error("boom"); return req.artifact.answer === String(req.publicTask.publicInput.base * 6); } };\n';
+    const answering = (answer: string) => [
+      ["write", { path: ANSWER_FILE, content: capturedJsonStringify({ answer }) }] as const,
+      ["submit", {}] as const,
+    ];
+    const starting = (
+      name: string,
+      drafts: readonly Draft[],
+      solves: readonly Parameters<typeof scriptedModel>[0][],
+    ) => {
+      const log = campaignLog(name);
+      const [openings, audits, left]: [string[], number[], (typeof solves)[number][]] = [[], [], [...solves]];
+      const started = () => read(log).filter(({ kind }) => kind === "solve.started").length;
+      const run = async (id: string) =>
+        await runDraft({
+          name,
+          id,
+          tries: 1,
+          examiner: { model: SOLVER, effort: "high" },
+          reviewer: REVIEWER,
+          audit: referee(() => {
+            audits.push(started());
+            return SOUND_AUDIT;
+          }),
+          scripted: {
+            examiner: scriptedModel([
+              {
+                wait: async (context) => {
+                  openings.push(capturedJsonStringify(context.messages));
+                  return ["draft_exam", draftArgs(drafts[openings.length - 1] ?? SOUND)];
+                },
+              },
+              ["finish", { note: NOTE }],
+            ]),
+            solver: {
+              model: scriptedModel([]).model,
+              models: () => scriptedModel(left.shift() ?? [{ error: "unscripted solve" }], 4).models(),
+            },
+          },
+        });
+      return { log, openings, audits, started, run };
+    };
+
     const name = `${STEM}-trial`;
     opened(name, false, REVIEWER);
-    const log = campaignLog(name);
-    const solver = () =>
-      scriptedModel(
-        [
-          ["bash", { command: `printf %s '{"answer":"12"}' > ${ANSWER_FILE}` }],
-          ["submit", {}],
-        ],
-        4,
-      );
-    const audits: number[] = [];
-    const base = {
+    const trial = starting(
       name,
-      examiner: { model: SOLVER, effort: "high" },
-      reviewer: REVIEWER,
-      audit: referee(() => {
-        audits.push(read(log).filter(({ kind }) => kind === "solve.finished").length);
-        return SOUND_AUDIT;
-      }),
-    };
-    const { model } = solver();
-    const trial = referenceTrialOf(name, "d-1", settingAsked({}, null), {
-      model,
-      models: () => solver().models(),
-    });
-    const first = await runDraft({ ...base, id: "d-1", tries: 1, trial, session: putting(SOUND) });
-    expect([first.ended, first.puts, audits]).toEqual(["finished", 0, []]);
-    const [told = ""] = callTexts(log);
-    const later: string[] = [];
-    const second = await runDraft({
-      ...base,
-      id: "d-2",
-      tries: 1,
-      trial,
-      session: async (request, sandbox) => {
-        later.push(drafting(request, async (action) => await action()).opening);
-        return await putting(SOUND)(request, sandbox);
-      },
-    });
-    expect([second.ended, audits]).toEqual(["stands", [3]]);
-    expect(later[0]).toContain("ex-002: no valid answer; failed check-product; 2 turns");
-    const stood = callTexts(log).at(-1);
-    expect(told).toContain("ex-001: valid; 2 turns");
-    expect(told).toContain("ex-002: no valid answer; failed check-product; 2 turns");
-    expect(told).toContain(FULL_CREDIT);
-    expect(stood).toContain("The draft stands");
-    const events = read(log);
+      [{ ...SOUND, evaluator: repaired }, SOUND],
+      [answering("12"), answering("17"), [{ error: "authentication token is expired" }]],
+    );
+    const first = await trial.run("d-1");
+    expect([first.ended, first.puts, trial.audits, trial.started()]).toEqual(["finished", 0, [], 3]);
+    const [told = ""] = callTexts(trial.log);
+    const lines = [
+      "ex-001: valid; 2 turns",
+      "ex-002: a check crashed on its answer",
+      "ex-003: no result, which says nothing about the exam",
+    ];
+    for (const line of [...lines, FULL_CREDIT]) expect(told).toContain(line);
+    const second = await trial.run("d-2");
+    expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [3], 3]);
+    for (const line of lines) expect(trial.openings[1]).toContain(line);
+    expect(callTexts(trial.log).at(-1)).toContain("The draft stands");
+
+    const events = read(trial.log);
     const camp = await openCampaign(packNamed({ name }));
-    for (const [version, task] of camp.packages())
-      append(log, "task.proposed", {
-        version,
-        taskId: task.taskId,
-        task: parseJsonAs<JsonObject>(capturedJsonStringify(task)),
-      });
-    const shown = taskHistory(
-      read(log),
+    const history = taskHistory(
+      events,
       [...camp.packages()].map(([, task]) => task),
-    ).groups.flatMap(({ lines }) => lines);
-    expect(shown).toHaveLength(3);
-    expect(shown[0]).toContain("the reference tried it once before the freeze (valid; 2 turns)");
+    );
+    expect(history.metrics.tasks).toHaveLength(3);
+    expect(capturedJsonStringify(history)).not.toContain("check-product");
     const billed = events.flatMap(({ kind, data }) =>
       kind === "solve.finished" ? [Number(data.billed)] : [],
     );
     expect(billed).toHaveLength(3);
     expect(billedAll(events)).toBeGreaterThanOrEqual(billed.reduce((sum, one) => sum + one, 0));
     expect([countedSolves(events).length, practiceRan(events).length]).toEqual([0, 0]);
-
-    const quiet = `${STEM}-trial-quiet`;
-    opened(quiet, false, REVIEWER);
-    let calls = 0;
-    const failing = async () => {
-      calls += 1;
-      throw new Error("no reference here");
-    };
-    const unstopped = await runDraft({
-      ...base,
-      name: quiet,
-      id: "d-1",
-      tries: 1,
-      trial: failing,
-      audit: referee(() => SOUND_AUDIT),
-      session: putting(SOUND),
-    });
-    expect([unstopped.ended, calls]).toEqual(["stands", 1]);
 
     const poor = `${STEM}-trial-poor`;
     opened(poor, false, REVIEWER);
@@ -888,16 +882,9 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       seats: { reviewer: REVIEWER },
       budget: { dollars: 5, reserve: 2 },
     });
-    await runDraft({
-      ...base,
-      name: poor,
-      id: "d-1",
-      tries: 1,
-      trial: failing,
-      audit: referee(() => SOUND_AUDIT),
-      session: putting(SOUND),
-    });
-    expect(calls).toBe(1);
+    const unaffordable = starting(poor, [SOUND], []);
+    const stood = await unaffordable.run("d-1");
+    expect([stood.ended, unaffordable.audits]).toEqual(["stands", [0]]);
   });
 
   it("passes direct family-tagged priorFindings across revisions, enforces MAX_AUDITS=3 & TOCTOU provenance, and recovers from usage limits", async () => {

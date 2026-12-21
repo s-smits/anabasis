@@ -12,9 +12,8 @@ import { judgeWeightsFor } from "../src/campaign/comparison.ts";
 import { draftOf } from "../src/campaign/opening.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { DIFFICULTY_SCALE, GRADES } from "../src/examiner/difficulty.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
-import { systemPrompt } from "../src/examiner/prompt.ts";
+import { systemPrompt, TASK_DEPTH } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
@@ -440,7 +439,7 @@ describe("draft shape and session gate", () => {
     }
   });
 
-  it("charges 0 tries on unformed faults, resolves from_file, isolates walled homes, and checks the Examiner ladder", async () => {
+  it("charges 0 tries on unformed faults, resolves from_file, isolates walled homes, and checks shared task guidance", async () => {
     const reached: Draft[] = [];
     const s = seat("draft", [
       drafted({ ...SOUND, accept: SOUND.accept.slice(1), reject: [] }),
@@ -497,11 +496,10 @@ describe("draft shape and session gate", () => {
     const draftPrompt = mode.system;
     const examined =
       /buffer|ledger|invoice|reconcil|statist|regress|cohort|survey|codebook|truss|beam|column|esp32|gpio|pin map|microcontroller|kernel|memory.safety|overflow|double.free|C11|chemi|reaction|circuit|impedance|seating|guest|timetabl|roster/iu;
-    for (const grade of GRADES) expect(draftPrompt).toContain(`- ${grade}`);
-    for (const text of [DIFFICULTY_SCALE, draftPrompt]) expect(examined.exec(text)).toBeNull();
+    for (const text of [TASK_DEPTH, draftPrompt]) expect(examined.exec(text)).toBeNull();
     expect([
-      systemPrompt().includes(DIFFICULTY_SCALE),
-      draftPrompt.includes(DIFFICULTY_SCALE),
+      systemPrompt().includes(TASK_DEPTH),
+      draftPrompt.includes(TASK_DEPTH),
       draftPrompt.includes(`${String(TIE_TOLERANCE * 100)}%`),
       draftPrompt.includes("`objective`"),
       systemPrompt(OBJECTIVE).includes("of the larger measure"),

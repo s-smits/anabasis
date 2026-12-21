@@ -13,6 +13,7 @@ import {
   isTalliedComparison,
   type PracticeFail,
   type SideMean,
+  tokensWritten,
 } from "../campaign/summary.ts";
 import { INSTALLER_NOTE, type NetworkReach } from "../tools/command.ts";
 
@@ -95,6 +96,7 @@ export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule
   return [
     "Build the harness for Anabasis to equip a separate solver on unfamiliar tasks within its time and turn limits. You own `harness/`: native tools, libraries, reference material, pre-submit hook and guide.",
     "Which work does the Solver keep rebuilding or getting wrong? Use `read_trace` to open the files a practice solve delivered and read them as the person who asked for them would. What would they misread, redo or be unable to check? When a released case can test your change, try the edited harness with `practice` and see what improved or still fails.",
+    "Practice and comparison results show how many tokens the Solver wrote with your harness and with the reference. When the two are close, the Solver is still doing the work itself. Read a trace to see why it passed over a tool, then fix, replace or remove it. Keep a tool that saves no writing when it prevents a costly mistake.",
     "Define each tool once in `agent/tools-spec.json`. Native calls and the CLI pass the same JSON to `.toolchain/bin/<name>`. For linked calculations, expose importable functions alongside any native tool. Run `check_harness` and test tools and hooks as described in `HARNESS.md`.",
     "Keep the guide short. Include advice that changes a recurring decision. Omit assumptions about this exam’s grading, layout and limits.",
     `${GOAL} Released practice families are permanently closed to held-out evaluation. Never name a task, copy its text or embed its answer in harness/.`,
@@ -191,9 +193,10 @@ export function formatPracticeFailures(
   });
 }
 
-function meanSolve({ billed, turns, seconds }: SideMean): string {
+function meanSolve({ billed, turns, seconds, written }: SideMean): string {
   const time = seconds === null ? "time unavailable" : `${seconds.toFixed(1)}s`;
-  return `$${billed.toFixed(2)} / ${turns.toFixed(1)} turns / ${time}`;
+  const wrote = written === null ? "" : ` / ${written.toFixed(0)} tokens written`;
+  return `$${billed.toFixed(2)} / ${turns.toFixed(1)} turns / ${time}${wrote}`;
 }
 
 export function formatComparisonHistory(
@@ -293,11 +296,16 @@ export function passingComparison(
   const parts = [
     `Passing solves (candidate vs reference): ${String(candidate.length)} vs ${String(reference.length)}`,
   ];
-  for (const key of ["turns", "seconds"]) {
-    const values = arms.map((rows) => rows.map((r) => r[key]));
+  const measures = {
+    turns: (end: JsonObject) => end.turns,
+    seconds: (end: JsonObject) => end.seconds,
+    "tokens written": tokensWritten,
+  };
+  for (const [name, read] of Object.entries(measures)) {
+    const values = arms.map((rows) => rows.map(read));
     if (!values.every((row) => row.every(isNumber))) continue;
     const means = values.map((row) => mean(row));
-    parts.push(`mean ${key} ${means.map((n) => n?.toFixed(1)).join(" vs ")}`);
+    parts.push(`mean ${name} ${means.map((n) => n?.toFixed(1)).join(" vs ")}`);
   }
   return ` ${parts.join("; ")}.`;
 }

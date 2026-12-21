@@ -1482,45 +1482,52 @@ describe("adversarial draft audit", () => {
       const report = asRecord(a)?.span === 12 ? 1 : 0.5;
       return { kind: "pass", objective: (0.9 + report) / 2, scores: { accuracy: 0.9, report } };
     };
-    const rubricSound = setup([
-      writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
-      verifyTask("t-1"),
-      badDefect(
-        {
-          kind: "objective-defect",
-          item: "accuracy",
-          probe: 1,
-          reason: "unchanged item despite a large overall penalty",
-        },
-        "penalised",
-      ),
-      reviewCall({ verdict: "sound", findings: [], summary: "sound" }),
-    ]);
-    expect(
-      (
-        await reviewDraft(
-          rubricSound.reader,
-          rubricSound.draftCase({
-            tasks: [TASK, rubricTask2],
-            controls: [CONTROL, { taskId: "t-2", answer: ANSWER, refusedBy: null }],
-            contract: {
-              ...CONTRACT,
-              objective: {
-                quantity: "score",
-                direction: "higher",
-                scale: "unit",
-                items: [
-                  { id: "accuracy", weight: 1 },
-                  { id: "report", weight: 1 },
-                ],
-              },
+    const lostCredit = {
+      kind: "coverage-defect",
+      reason: "probe 1 uses another sound method and falls from 0.95 to 0.7",
+    };
+    for (const [filed, verdict, findings] of [
+      [reviewCall({ verdict: "sound", findings: [], summary: "sound" }), "sound", []],
+      [badDefect(lostCredit, "sound method penalised"), "defects", [lostCredit]],
+    ] as const) {
+      const rubricRun = setup([
+        writeAnswer({ span: 13, members: [{ area: 3 }] }, "t-1"),
+        verifyTask("t-1"),
+        badDefect(
+          {
+            kind: "objective-defect",
+            item: "accuracy",
+            probe: 1,
+            reason: "unchanged item despite a large overall penalty",
+          },
+          "penalised",
+        ),
+        filed,
+      ]);
+      const result = await reviewDraft(
+        rubricRun.reader,
+        rubricRun.draftCase({
+          tasks: [TASK, rubricTask2],
+          controls: [CONTROL, { taskId: "t-2", answer: ANSWER, refusedBy: null }],
+          contract: {
+            ...CONTRACT,
+            objective: {
+              quantity: "score",
+              direction: "higher",
+              scale: "unit",
+              items: [
+                { id: "accuracy", weight: 1 },
+                { id: "report", weight: 1 },
+              ],
             },
-            verify: rubricVerify,
-          }),
-        )
-      ).verdict,
-    ).toBe("sound");
-    expect(refusedIn(rubricSound.log, "referee.draft.refused")).toHaveLength(1);
+          },
+          verify: rubricVerify,
+        }),
+      );
+      expect(result.verdict).toBe(verdict);
+      expect(result.findings).toMatchObject([...findings]);
+      expect(refusedIn(rubricRun.log, "referee.draft.refused")).toHaveLength(1);
+    }
   });
 
   it("enforces float-boundary objective-defect thresholds and scalar prompt phrasing", async () => {

@@ -125,7 +125,7 @@ Tests prove paths, not model gain; one OS proves nothing about another's wall; a
 
 ## 10. Runs with a real model
 
-Use `runs fresh <domain>` for the active brief in `tools/runs/domains.json` at the campaign commit. Check the resolved pack in the preview and verify matching opening prompts before comparing runs. Keep external benchmark selection independent.
+For our campaigns use `runs fresh <domain> --ablation` with the active brief in `tools/runs/domains.json` at the campaign commit. Omit the flag only on explicit operator instruction. Verify it in the launch receipt. The host pauses once at four candidate comparisons or two retained promotions, whichever comes first, after any owed starter read. Starter reads do not count towards the four. Check the resolved pack in the preview and verify matching opening prompts before comparing runs. Keep external benchmark selection independent.
 
 Live runs spend budget and require explicit operator approval per named run naming the backend (`real-model-runs.md`). Seats run in Seatbelt (macOS) or Bubblewrap (Linux); an unavailable wall is a typed non-result. Launch from a clean dedicated worktree at one published commit (never main; inherited promotions never count), simulate and predict first (`system-path-simulation`), verify reviewer auth on target host for judged runs, never stop a live run to patch it, report every attempt, and never open, print, or copy `--env-file` or `.env*`.
 

@@ -257,7 +257,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
-- Sound unconventional answers should keep credit; polished answers with a consequential mistake must lose. ${ORACLE_GROUNDING} Scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
+- Polished answers with a consequential mistake must lose. ${ORACLE_GROUNDING} Scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
     `## Difficulty Calibration\n${TASK_DEPTH}`,
     `## Check Program
 - Prefer **Python** (\`evaluator_language: "python"\` -> \`evaluator.py\`: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`; \`CHECKS\`/\`SCORES\` dicts take precedence; TypeScript also supported).

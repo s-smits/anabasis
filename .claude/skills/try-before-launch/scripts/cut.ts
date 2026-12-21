@@ -122,7 +122,7 @@ async function replay(
           }
           let said = "";
           const ran = await env.exec(
-            `export UV_NO_CONFIG=1\n${here(textOf(given.command))}`,
+            here(textOf(given.command)),
             {
               ...keyIfDefined("timeout", asNumber(given.timeout) ?? undefined),
               onOutput: (text) => {

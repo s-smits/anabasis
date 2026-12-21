@@ -9,7 +9,7 @@ bun .claude/skills/try-before-launch/scripts/live-seat.ts actor \
   --tree <worktree> --name sim-<what> [--model <m> --effort <e>] -- <command> <its flags>
 ```
 
-This works for `tools/eval/draft.ts`, `tools/eval/examine.ts`, `tools/campaign/harness-builder.ts` and `tools/campaign/session.ts`, and writes nothing to the log. It prints a short brief, a list of the seat's own files, the system prompt, the opening and every tool with its schema. Held-out tasks and hidden values are never included.
+This works for `tools/eval/draft.ts`, `tools/eval/examine.ts`, `tools/campaign/harness-builder.ts` and `tools/campaign/session.ts`, and writes nothing to the log. It prints a short brief, a list of the seat's own files, the system prompt, the opening and the host's tools with their schemas. The Builder's packet holds no held-out task or hidden value. The Examiner's holds the task ids and outcomes that seat is allowed to see.
 
 It shows a fresh opening at the cut, with any practice advice waiting for that seat. It cannot rebuild a long conversation or the next wake-up. Check those with a live seat.
 

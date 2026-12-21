@@ -1,9 +1,17 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { CommandArgs } from "#skills/main/cli.ts";
+import { openingOf } from "#src/campaign/opening.ts";
 import { inExaminerSandbox } from "#src/examiner/shell.ts";
 import { eventsOf, LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { type Call, callsOf, traceOf, tracesIn } from "#src/kernel/trace.ts";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asNumber, asRecord, type JsonObject, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { systemType, tmpdir } from "#src/meta/os.ts";
@@ -56,6 +64,14 @@ export function turnBefore(
   }
   const reached = traceOf(events, use.seat, use.id).turns.findIndex(({ turn }) => turn === use.turn);
   const atTurn = resumableTurns(folder, events, use.id).findLast((turn) => turn <= reached);
+  if (
+    tool === "update_taskset" &&
+    calls.some((c) => c.id === use.id && c.tool === "try_answer" && c.index < use.index)
+  ) {
+    throw new Error(
+      `${use.id} tried answers before this ${tool}, and a resumed seat forgets their references: cut before try_answer#1 instead`,
+    );
+  }
   if (atTurn === undefined) {
     throw new Error(`nothing to resume before ${use.id} calls ${tool}: use --before ${use.id} instead`);
   }
@@ -77,18 +93,23 @@ async function replay(
   target: string,
   session: string,
   calls: readonly Call[],
-  tight: () => boolean,
+  { tight, seedDir }: { readonly tight: () => boolean; readonly seedDir: string | undefined },
 ) {
   if (!hold(REPLAYING)) throw new Error("another cut is rebuilding a folder on this machine: wait for it");
   const scratch = mkdtempSync(join(tmpdir(), "ana-cut-"));
   const log = join(scratch, basename(target), LOG_FILE);
   mkdirSync(dirname(log));
   writeFileSync(log, "");
-  let same = 0;
+  const other: number[] = [];
   try {
     await inExaminerSandbox(
       { log, id: session },
-      { repoRoot: tree, otherTrees: worktreesOf(tree), keep: join(target, EXAMINER_HOME) },
+      {
+        repoRoot: tree,
+        otherTrees: worktreesOf(tree),
+        keep: join(target, EXAMINER_HOME),
+        ...keyIfDefined("seedDir", seedDir),
+      },
       async ({ shell }) => {
         const env = sandboxedEnv(shell);
         const here = (text: string) => text.replaceAll(OWN_FOLDER, () => shell.dirs.root);
@@ -123,7 +144,9 @@ async function replay(
                 `T${String(call.turn)} worked in ${session} and fails now, so its folder cannot be rebuilt past that turn: ${said.slice(-300) || capturedJsonStringify(call.args).slice(0, 300)}`,
               );
             }
-            if (failed === call.isError && call.text.includes(said.slice(-200))) same += 1;
+            const tail = said.slice(-200);
+            const matches = tail === "" ? /^(?:$|Turn \d)/u.test(call.text.trim()) : call.text.includes(tail);
+            if (failed !== call.isError || (call.tool === "bash" && !matches)) other.push(call.turn ?? 0);
           }
         } finally {
           await env.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
@@ -134,7 +157,8 @@ async function replay(
     rmSync(scratch, { recursive: true, force: true });
     release(REPLAYING);
   }
-  return `rebuilt from ${plural(calls.length, "recorded command")}, ${String(same)} with the same output`;
+  const differ = other.length === 0 ? "all" : `all but T${[...new Set(other)].join(", T")}`;
+  return `rebuilt from ${plural(calls.length, "recorded command")}, ${differ} with the same output`;
 }
 
 export async function homeAt(
@@ -153,11 +177,13 @@ export async function homeAt(
   if (before.length === calls.length && existsSync(join(saved, `${session}.json`))) {
     rmSync(keep, { recursive: true, force: true });
     restoreHome(saved, session, keep);
+    if (seat === "exam") rmSync(join(keep, "tasks"), { recursive: true, force: true });
     return "as the session left it";
   }
   const started = eventsOf(events, `${seat}.started`).find(({ event }) => event.data.session === session);
   const earlier = eventsOf(events.slice(0, started?.index), ["exam.finished", "draft.finished"]).at(-1);
-  if (earlier !== undefined && !existsSync(keep)) {
+  if (earlier === undefined) rmSync(keep, { recursive: true, force: true });
+  else if (!existsSync(join(saved, `${textOf(earlier.event.data.session)}.json`))) {
     throw new Error(
       `${textOf(earlier.event.data.session)} left no saved folder for ${session} to start from`,
     );
@@ -167,7 +193,7 @@ export async function homeAt(
     mkdirSync(keep, { recursive: true });
     writeFileSync(join(keep, "opening.md"), `${textOf(started?.event.data.prompt)}\n`);
   }
-  return replay(tree, target, session, before, tight);
+  return replay(tree, target, session, before, { tight, seedDir: openingOf(events)?.seedDir });
 }
 
 export async function runCut(args: CommandArgs): Promise<number> {
@@ -204,12 +230,15 @@ export async function runCut(args: CommandArgs): Promise<number> {
       ? { session: args.required("session"), atTurn: atTurn ?? 0, use: null }
       : turnBefore(source, events, before, args.value("session"));
   const resolved = resolveCutEvent(source, events, point.session, point.atTurn);
-  seedCampaign(source, target, { events: String(resolved.cutEvents) });
+  if (existsSync(target)) args.die(`${target} already exists`);
+  const partial = `${target}-partial`;
+  seedCampaign(source, partial, { events: String(resolved.cutEvents) });
   let home: string;
   try {
-    home = await homeAt({ source, tree, target }, events, resolved);
+    home = await homeAt({ source, tree, target: partial }, events, resolved);
+    renameSync(partial, target);
   } catch (error) {
-    rmSync(target, { recursive: true, force: true });
+    rmSync(partial, { recursive: true, force: true });
     throw error;
   }
   const command = [

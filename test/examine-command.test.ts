@@ -72,16 +72,43 @@ describe("the Examiner command", () => {
     ]);
   });
 
-  it("lets only a resumed Examiner write to the Builder, under the campaign's leak check", async () => {
+  it("lets the Examiner write to the Builder as in a campaign, under the campaign's leak check", async () => {
     const name = `sim-${STEM}`;
     const dir = join(REPO, ".ana", "d2", name);
     const log = join(dir, "log.jsonl");
     layOutPack(dir, fixtureTasks(1));
     mkdirSync(join(dir, CLAUDE_SESSIONS_DIR), { recursive: true });
-    writeFileSync(join(dir, CLAUDE_SESSIONS_DIR, "x-1.jsonl"), "{}\n");
+    writeFileSync(
+      join(dir, CLAUDE_SESSIONS_DIR, "x-1.jsonl"),
+      [
+        JSON.stringify({
+          type: "assistant",
+          uuid: "a1",
+          sessionId: "11111111-2222-3333-4444-555555555555",
+          message: {
+            id: "m1",
+            model: "claude-opus-5-5",
+            content: [{ type: "tool_use", id: "t1", name: "bash" }],
+          },
+        }),
+        JSON.stringify({
+          type: "user",
+          uuid: "u1",
+          message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
+        }),
+      ].join("\n"),
+    );
     writeFileSync(join(dir, SEED_FILE), JSON.stringify({ from: dir }));
     append(log, "exam.started", { session: "x-1" });
     append(log, "exam.turn", { session: "x-1", turn: 1 });
+    append(log, "exam.call", {
+      session: "x-1",
+      turn: 1,
+      toolCallId: "t1",
+      tool: "bash",
+      args: {},
+      text: "ok",
+    });
     const seen: Pick<Parameters<typeof examine>[0], "messaging" | "resumeWith">[] = [];
     const run = (session: string, ...flags: readonly string[]) =>
       examineCommand([...PACK, "--name", name, "--session", session, ...flags], async (request) => {
@@ -91,7 +118,7 @@ describe("the Examiner command", () => {
     await run("x-2");
     await run("x-sim", "--fork-from", "x-1", "--at-turn", "1", "--nudge", "Write to the Builder.");
     const [fresh, resumed] = seen;
-    expect(fresh?.messaging).toBeUndefined();
+    expect(fresh?.messaging).toBeDefined();
     expect(resumed?.resumeWith).toBe("Write to the Builder.");
     const send = present(resumed?.messaging, "the resumed seat's message tool");
     expect(await invoke(send, "m-1", { message: "Check denominators first." })).toBeDefined();

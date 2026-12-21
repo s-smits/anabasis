@@ -34,6 +34,7 @@ interface TranscriptTurn {
   readonly endUuid: string;
   readonly endLine: number;
   readonly open: readonly string[];
+  readonly calls: readonly string[];
   readonly searches: readonly string[];
   readonly tools: readonly string[];
   readonly thinking: string;
@@ -52,6 +53,7 @@ interface TurnAcc {
   end: string;
   endLine: number;
   readonly open: Map<string, unknown>;
+  readonly calls: string[];
   readonly tools: string[];
   thinking: string;
   compactedInside: boolean;
@@ -111,6 +113,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
           end: entry.uuid,
           endLine: lineIndex,
           open: new Map(),
+          calls: [],
           tools: [],
           thinking: "",
           compactedInside: false,
@@ -125,6 +128,7 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
       for (const block of blocks) {
         if (block.type !== "tool_use" || !isString(block.id)) continue;
         current.open.set(block.id, block.name);
+        current.calls.push(block.id);
         if (isString(block.name)) current.tools.push(shortTool(block.name));
       }
     } else if (current === null) {
@@ -157,12 +161,24 @@ export function transcriptTurns(jsonl: string): ParsedTranscript {
       endUuid: turn.end,
       endLine: turn.endLine,
       open: [...turn.open.keys()],
+      calls: turn.calls,
       searches: [...turn.open].flatMap(([id, name]) => (name === "WebSearch" ? [id] : [])),
       tools: turn.tools,
       thinking: turn.thinking,
       compactedInside: turn.compactedInside,
     })),
   };
+}
+
+export function savedTurnOf(
+  { turns }: Pick<ParsedTranscript, "turns">,
+  recorded: readonly { readonly callId: string | null; readonly turn: number | null }[],
+  turn: number | null,
+): TranscriptTurn | null {
+  const ids = new Set(
+    recorded.flatMap((call) => (call.turn === turn && call.callId !== null ? [call.callId] : [])),
+  );
+  return turns.findLast(({ calls }) => calls.some((id) => ids.has(id))) ?? null;
 }
 
 function forkPoint(

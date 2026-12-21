@@ -105,10 +105,16 @@ const expandedSeats = (
 };
 
 export function lockedSolverOf(events: readonly LogEvent[]) {
-  const solver = asRecord(eventsOf(events, "campaign.setting").at(-1)?.event.data.solver);
+  const solver =
+    asRecord(eventsOf(events, "campaign.setting").at(-1)?.event.data.solver) ?? openingOf(events)?.solver;
   const [model, effort] = [asString(solver?.model), asString(solver?.effort)];
   return model !== null && effort !== null ? { model, effort } : null;
 }
+
+export const seatedSolver = (command: readonly string[], events: readonly LogEvent[]): string | null =>
+  [DRAFT, ...USES_SOLVER].some((path) => command[0]?.endsWith(path) === true)
+    ? (seatFlagsOf(command).solver ?? lockedSolverOf(events)?.model ?? null)
+    : null;
 
 export function prepareSeatCommand(input: {
   readonly model: string | null;
@@ -560,7 +566,8 @@ export async function composePrompt(input: {
     ])) as [typeof import("#tools/eval/examine.ts"), typeof import("#src/examiner/write.ts")];
     await examineCommand([...flags, "--name", name], (request) => {
       const writer = writing(request, undefined, { home: scratchHome });
-      return show(writer, withAdvice(request.resumeWith ?? writer.opening, request));
+      const tools = [...writer.tools, ...(request.messaging === undefined ? [] : [request.messaging])];
+      return show({ ...writer, tools }, withAdvice(request.resumeWith ?? writer.opening, request));
     });
     return 0;
   } finally {

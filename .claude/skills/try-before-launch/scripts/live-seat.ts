@@ -33,14 +33,9 @@ import { processGroupExists } from "#src/meta/subprocess.ts";
 import { codeLine, loginEnv, release, seedCut, stopProcessTree } from "#tools/runs/manage.ts";
 import { CAMPAIGNS, processes, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
+import { runCut } from "./cut.ts";
 import { runDebrief } from "./debrief.ts";
-import {
-  compareSeats,
-  composePrompt,
-  prepareSeatCommand,
-  ratioText,
-  requireCodexReady,
-} from "./seat-tools.ts";
+import { compareSeats, composePrompt, prepareSeatCommand, ratioText, requireLogins } from "./seat-tools.ts";
 import { runTraceVerb } from "./trace-forks.ts";
 
 const USAGE = `usage:
@@ -52,7 +47,9 @@ const USAGE = `usage:
   live-seat.ts compare <prefix>...
   live-seat.ts calls [--role exam|draft|build|referee|solve|all] <log or campaign folder>...
   live-seat.ts forks <run or log> [--role draft|exam|all]
-  live-seat.ts cut --from <run or dir> --tree <worktree> --name sim-<what> --session <id> --at-turn <k> [--json]
+  live-seat.ts cut --from <run or dir> --tree <worktree> --name sim-<what> [--json]
+    --before <tool>[#<n>] [--session <id>] | --session <id> --at-turn <k> | --before <session or comparison>
+    [--nudge "<our task is now ...>"]
   live-seat.ts trace (--seat <prefix> | --log <path> [--from <event>]) [--session <id>] | trace <before> <after>
   live-seat.ts debrief (--seat <prefix> | --log <path> [--from <event>]) [--target "<custom target>"]
     [--session <id>] [--model <m>] [--effort <e>] [--login N] [--out <prefix>] [--dry-run]
@@ -75,12 +72,16 @@ const OPTIONS = {
   from: "text",
   session: "text",
   "at-turn": "int",
+  before: "text",
+  nudge: "text",
   role: "text",
   mention: "list",
   json: "flag",
 } as const;
 
+const TICK_MS = 1000;
 const POLL_MS = 5000;
+const ERR_LINES = 10;
 const QUIET_TICKS = 60;
 const WRAPPER_GRACE_MS = 30_000;
 const SESSION_STARTS = new Set<string>(["exam.started", "draft.started", "build.started"]);
@@ -95,6 +96,7 @@ export interface Reading {
   readonly drafted: number;
   readonly audits: Readonly<Record<string, number>>;
   readonly frozen: number;
+  readonly trial: { readonly started: number; readonly finished: number };
   readonly checkpoints: number;
   readonly practice: { readonly started: number; readonly finished: number };
   readonly promotions: number;
@@ -138,12 +140,15 @@ export function readingOf(events: readonly LogEvent[], from: number, mentions: r
   const compIds = new Set(comparisons);
   const compSolves = new Set<string>();
   const practiceSolves = new Set<string>();
+  const drafts = new Set(texts(of("draft.started"), "session"));
+  const trialSolves = new Set<string>();
   let openBuilds = 0;
   for (const { kind, data } of stretch) {
     if (kind === "build.started") openBuilds += 1;
     else if (kind === "build.finished") openBuilds = Math.max(0, openBuilds - 1);
     else if (kind === "solve.started" && isString(data.solve)) {
       if (isString(data.comparison) && compIds.has(data.comparison)) compSolves.add(data.solve);
+      else if (isString(data.comparison) && drafts.has(data.comparison)) trialSolves.add(data.solve);
       else if (openBuilds > 0 && !isString(data.comparison)) practiceSolves.add(data.solve);
     }
   }
@@ -167,6 +172,7 @@ export function readingOf(events: readonly LogEvent[], from: number, mentions: r
     drafted: of("exam.drafted").length,
     audits: countBy(of("referee.draft"), ({ verdict }) => textOf(verdict, "unknown")),
     frozen: of("contract.frozen").length,
+    trial: countDone(trialSolves),
     checkpoints: of("build.checkpoint").length,
     practice: countDone(practiceSolves),
     promotions: of("harness.promoted").length,
@@ -204,6 +210,7 @@ export function told(r: Reading): string[] {
     ...(r.drafted > 0 || Object.keys(r.audits).length > 0 || r.frozen > 0
       ? [`exam drafted ${String(r.drafted)}, audits ${countsLine(r.audits)}, frozen ${String(r.frozen)}`]
       : []),
+    ...(r.trial.started > 0 ? [`reference solves on the draft ${ratioText(r.trial)}`] : []),
     ...(r.checkpoints > 0 || r.practice.started > 0 || r.promotions > 0 || r.reverts > 0
       ? [`builder ${buildParts.join(", ")}`]
       : []),
@@ -271,6 +278,9 @@ function seedLog(tree: string, name: string, die: CommandArgs["die"]): string {
   }
   return join(folder, LOG_FILE);
 }
+
+const noteOf = (seat: string): string =>
+  existsSync(`${seat}.stopped`) ? readFileSync(`${seat}.stopped`, "utf8").trim() : "";
 
 const cutOf = (log: string) => (existsSync(join(dirname(log), SEED_FILE)) ? seedCut(dirname(log)) : null);
 
@@ -353,6 +363,71 @@ async function runPostStartDebrief(input: {
   }
 }
 
+function cautions(seat: {
+  readonly tree: string;
+  readonly log: string;
+  readonly from: number;
+  readonly edited: boolean;
+}): string[] {
+  const { tree, log, from, edited } = seat;
+  const [[load1 = 0], cores] = [loadavg(), availableParallelism()];
+  const past = from - seedCut(dirname(log));
+  return [
+    codeLine(tree, dirname(log)),
+    ...(edited ? ["⚠ the tree has uncommitted edits: its commit alone does not name what runs"] : []),
+    ...(past > 0 ? [`⚠ the seed already ran ${plural(past, "event")} past its cut`] : []),
+    ...(load1 > cores
+      ? [`⚠ host 1m load ${load1.toFixed(1)} on ${String(cores)} cores: wall times may stretch`]
+      : []),
+  ];
+}
+
+async function watch(seat: {
+  readonly pid: number;
+  readonly out: string;
+  readonly log: string;
+  readonly from: number;
+  readonly cap: number;
+  readonly minutes: number;
+}): Promise<string | null> {
+  const { pid, out, log, from, cap, minutes } = seat;
+  const began = Date.now();
+  let [seen, lastSize, billed, quiet] = [from, statSync(log).size, 0, 0];
+  let limit: string | null = null;
+  while (processGroupExists(pid)) {
+    let slept = 0;
+    do {
+      await Bun.sleep(TICK_MS);
+      slept += TICK_MS;
+    } while (slept < POLL_MS && processGroupExists(pid) && noteOf(out) === "");
+    const { size } = statSync(log);
+    let news: string[] = [];
+    if (size !== lastSize) {
+      lastSize = size;
+      const events = read(log);
+      billed = billedBetween(events, from);
+      news = newsOf(events, seen);
+      for (const line of news) console.log(`${line}, $${billed.toFixed(2)}`);
+      seen = events.length;
+    }
+    quiet = news.length > 0 ? 0 : quiet + 1;
+    const elapsed = (Date.now() - began) / MINUTE_MS;
+    if (quiet >= QUIET_TICKS) {
+      console.log(`${elapsed.toFixed(0)} min, $${billed.toFixed(2)}`);
+      quiet = 0;
+    }
+    if (noteOf(out) === "" && (billed >= cap || elapsed > minutes)) {
+      limit =
+        billed >= cap
+          ? `its cap, $${billed.toFixed(2)} of $${String(cap)}`
+          : `its ${String(minutes)} minutes`;
+      writeFileSync(`${out}.stopped`, limit);
+    }
+    if (noteOf(out) !== "") await stopProcessTree(pid);
+  }
+  return limit;
+}
+
 async function start(args: CommandArgs, command: readonly string[]): Promise<number> {
   const [tree, name, out] = [args.required("tree"), args.required("name"), args.required("out")];
   const [cap, minutes] = [
@@ -369,7 +444,10 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   if (rawDebrief !== null && debriefTarget === "") {
     args.die("--debrief must be a non-empty simulation target description");
   }
-  const closed = existsSync(`${out}.stopped`) ? readFileSync(`${out}.stopped`, "utf8") : "";
+  if (existsSync(`${out}.json`)) {
+    args.die(`${out} already holds a seat: read it with --seat, or start this one under another --out`);
+  }
+  const closed = noteOf(out);
   if (closed !== "") args.die(`${out} was stopped (${closed}): its round is read; seat under another --out`);
   const log = seedLog(tree, name, args.die);
   const initialEvents = read(log);
@@ -381,70 +459,49 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
     events: initialEvents,
     die: args.die,
   });
-  requireCodexReady(fullCommand, args.die);
-  console.log(codeLine(tree, dirname(log)));
-  const [load1 = 0] = loadavg();
-  const cores = availableParallelism();
-  if (load1 > cores) {
-    console.log(`⚠ host 1m load ${load1.toFixed(1)} on ${String(cores)} cores: wall times may stretch`);
-  }
+  const login = args.value("login") ?? undefined;
+  const env = { ...loginEnv(runtimeProcess.env, login), ANA_CHECK_HOST: "here" };
+  requireLogins(fullCommand, env, args.die);
   const from = initialEvents.length;
+  const commit = gitText(tree, "rev-parse", "--short=9", "HEAD");
+  const edited = gitText(tree, "status", "--porcelain", "--untracked-files=no") !== "";
+  for (const line of cautions({ tree, log, from, edited })) console.log(line);
   const child = capturedSpawn(["nice", "-n", "10", capturedExecPath, ...fullCommand, "--name", name], {
     cwd: tree,
-    env: { ...loginEnv(runtimeProcess.env, args.value("login") ?? undefined), ANA_CHECK_HOST: "here" },
+    env,
     detached: true,
     stdin: "ignore",
     stdout: openSync(`${out}.out`, "w"),
     stderr: openSync(`${out}.err`, "w"),
   });
-  writeFileSync(`${out}.stopped`, "");
-  child.unref();
-  const commit = gitText(tree, "rev-parse", "--short=9", "HEAD");
-  writeFileSync(
-    `${out}.json`,
-    `${capturedJsonStringify({ tree, name, commit, command: fullCommand, from, pid: child.pid, wrapper: runtimeProcess.pid, at: new Date().toISOString(), ...keyIfDefined("debriefTarget", debriefTarget) }, null, 2)}\n`,
+  const halts = (["SIGHUP", "SIGINT", "SIGTERM"] as const).map(
+    (signal) => [signal, () => writeFileSync(`${out}.stopped`, `${signal} to its start`)] as const,
   );
-  console.log(`${name} at ${commit}: pid ${String(child.pid)}, from event ${String(from)}; ${out}.err`);
-  const began = Date.now();
-  let [seen, lastSize, billed, quiet] = [from, statSync(log).size, 0, 0];
-  let stopped: string | null = null;
-  while (processGroupExists(child.pid)) {
-    for (let slept = 0; slept < POLL_MS && processGroupExists(child.pid); slept += 1000) {
-      await Bun.sleep(1000);
-    }
-    const { size } = statSync(log);
-    let news: string[] = [];
-    if (size !== lastSize) {
-      lastSize = size;
-      const events = read(log);
-      billed = billedBetween(events, from);
-      news = newsOf(events, seen);
-      for (const line of news) console.log(`${line}, $${billed.toFixed(2)}`);
-      seen = events.length;
-    }
-    quiet = news.length > 0 ? 0 : quiet + 1;
-    const elapsed = (Date.now() - began) / 60_000;
-    if (quiet >= QUIET_TICKS) {
-      console.log(`${elapsed.toFixed(0)} min, $${billed.toFixed(2)}`);
-      quiet = 0;
-    }
-    if (billed >= cap || elapsed > minutes) {
-      stopped =
-        billed >= cap
-          ? `its cap, $${billed.toFixed(2)} of $${String(cap)}`
-          : `its ${String(minutes)} minutes`;
-      writeFileSync(`${out}.stopped`, stopped);
-      await stopProcessTree(child.pid);
-    }
+  for (const [signal, halt] of halts) runtimeProcess.on(signal, halt);
+  let limit: string | null = null;
+  try {
+    writeFileSync(
+      `${out}.json`,
+      `${capturedJsonStringify({ tree, name, commit, edited, command: fullCommand, from, pid: child.pid, wrapper: runtimeProcess.pid, at: new Date().toISOString(), ...keyIfDefined("debriefTarget", debriefTarget) }, null, 2)}\n`,
+    );
+    console.log(`${name} at ${commit}: pid ${String(child.pid)}, from event ${String(from)}; ${out}.err`);
+    limit = await watch({ pid: child.pid, out, log, from, cap, minutes });
+  } finally {
+    if (processGroupExists(child.pid)) await stopProcessTree(child.pid);
+    for (const [signal, halt] of halts) runtimeProcess.off(signal, halt);
+    await releaseSeed(tree, name, log);
   }
-  const manualStop = stopped === null && readFileSync(`${out}.stopped`, "utf8").trim() === "live-seat stop";
-  stopped ??= readFileSync(`${out}.stopped`, "utf8").trim() || null;
-  await releaseSeed(tree, name, log);
-  const stopLabel = stopped === null ? "ended by itself" : `stopped at ${stopped}`;
+  const [note, code] = [noteOf(out), await child.exited];
+  const failed = note === "" && code !== 0;
+  const stopLabel =
+    note === "" ? `ended by itself${failed ? ` with exit ${String(code)}` : ""}` : `stopped at ${note}`;
   console.log(`${name} ${stopLabel}`);
+  if (failed) {
+    console.log(readFileSync(`${out}.err`, "utf8").trimEnd().split("\n").slice(-ERR_LINES).join("\n"));
+  }
   console.log(told(readingOf(read(log), from, args.list("mention"))).join("\n"));
   if (debriefTarget !== undefined) {
-    if (manualStop) {
+    if (note !== "" && note !== limit) {
       console.log(`debrief skipped on manual stop; run live-seat.ts debrief --seat ${out} if wanted`);
     } else {
       await runPostStartDebrief({
@@ -454,11 +511,11 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
         command: fullCommand,
         target: debriefTarget,
         stopLabel,
-        login: args.value("login") ?? undefined,
+        login,
       });
     }
   }
-  return stopped === null ? 0 : 1;
+  return note === "" && !failed ? 0 : 1;
 }
 
 async function stop(args: CommandArgs, seats: readonly string[]): Promise<number> {
@@ -509,10 +566,7 @@ async function debriefVerb(args: CommandArgs, rest: readonly string[]): Promise<
     args.die('name --target "<custom simulation target>" (or pass --debrief when starting the seat)')
   ).trim();
   if (target === "") args.die("--target must be a non-empty simulation target description");
-  const stoppedNote =
-    seatPrefix !== null && existsSync(`${seatPrefix}.stopped`)
-      ? readFileSync(`${seatPrefix}.stopped`, "utf8").trim()
-      : "";
+  const stoppedNote = seatPrefix === null ? "" : noteOf(seatPrefix);
   const stopped = stoppedNote !== "" ? `stopped (${stoppedNote})` : "completed";
   const outPrefix = args.value("out") ?? seatPrefix;
   const outPath = outPrefix === null ? null : `${outPrefix}.debrief.md`;
@@ -558,7 +612,8 @@ async function main(args: CommandArgs): Promise<number> {
   if (verb === "start") return start(args, rest);
   if (verb === "stop") return stop(args, rest);
   if (verb === "compare") return compareSeats(rest, readSeat, readingOf, args.die);
-  if (verb === "calls" || verb === "forks" || verb === "cut" || verb === "trace") {
+  if (verb === "cut") return runCut(args);
+  if (verb === "calls" || verb === "forks" || verb === "trace") {
     return runTraceVerb(verb, args, rest, { cutOf, readSeat, stretch: () => stretchOf(args) });
   }
   if (verb === "debrief") return debriefVerb(args, rest);

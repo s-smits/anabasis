@@ -37,5 +37,5 @@ Run only the tiers needed for the question:
 | External `runs bench` or cross-arm contrast needs unbiased diagnosis | [comparison-review](../comparison-review/SKILL.md) (sealed half-split + blind reading) |
 | Run paused/ended, aborted on `check-defects`, or stalled with `0` promos | [whole-run-investigation](../whole-run-investigation/SKILL.md) (6-lane audit) → [run-improvement-campaign](../run-improvement-campaign/SKILL.md) (Keep-or-Revert + 1–2 `commit-r` overhauls) |
 | Scoring, draw, or A/A honesty bar drifts across archived runs | [promotion-tuner](../promotion-tuner/SKILL.md) (`replay.ts` off-policy sweep before editing rules) |
-| Mid-run anomaly points to a specific seat/code bug | [system-path-simulation](../system-path-simulation/SKILL.md) (`live-seat.ts` paired counterfactual before live spend) |
+| Mid-run anomaly points to a specific seat/code bug | [try-before-launch](../try-before-launch/SKILL.md) (`live-seat.ts` paired counterfactual before live spend) |
 | Operator asks for an external second opinion or trace bundle | [oracle-handover](../oracle-handover/SKILL.md) (`document.ts`, `grab-traces.ts`, `runs zip`) |

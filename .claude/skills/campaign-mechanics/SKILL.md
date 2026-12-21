@@ -29,5 +29,5 @@ Use existing production readers rather than duplicate dump scripts (output stays
 | Starting, pausing, moving, or rotating logins on fleet runs | [run-management](../run-management/SKILL.md) (`bun run runs`) |
 | Editing `scheduler.ts`, `poolOf`, or comparison/promotion rules | [comparison-reading](../comparison-reading/SKILL.md) + [promotion-tuner](../promotion-tuner/SKILL.md) (archive replay first) |
 | Changing Builder/Examiner home files or Rule 3 boundaries | [design-and-seats](../design-and-seats/SKILL.md) (`seat-view.ts` + wall tests) |
-| Testing an ending, pause, or practice-release fix before spend | [system-path-simulation](../system-path-simulation/SKILL.md) (`runs rehearse`, paired counterfactual) |
+| Testing an ending, pause, or practice-release fix before spend | [try-before-launch](../try-before-launch/SKILL.md) (`runs rehearse`, paired counterfactual) |
 | Turning a logged failure or deadlock into an autonomous fix cycle | [whole-run-investigation](../whole-run-investigation/SKILL.md) → [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |

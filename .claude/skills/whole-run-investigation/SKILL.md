@@ -57,5 +57,5 @@ Recount confirmed synthesis claims against raw logs, harnesses, checks and the s
 | Turning vetted WRI findings into Keep-or-Revert + 1–2 compartment overhauls | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) (`wri2p2.ts`, `plan.md`) |
 | Checking unseen `after` starter splits or running a sealed external arm diagnosis | [comparison-reading](../comparison-reading/SKILL.md) + [comparison-review](../comparison-review/SKILL.md) |
 | Inspecting checkpoint diffs, harness portability, or Rule 3 walls found in Lane 5/6 | [design-and-seats](../design-and-seats/SKILL.md) (`harness-versions.ts --diff`, `seat-view.ts`) |
-| Single-seat simulation trace replay or custom-target debrief | [system-path-simulation](../system-path-simulation/SKILL.md) (`live-seat.ts debrief`) |
+| Single-seat simulation trace replay or custom-target debrief | [try-before-launch](../try-before-launch/SKILL.md) (`live-seat.ts debrief`) |
 | Packaging vetted WRI findings & traces for an external analyst | [oracle-handover](../oracle-handover/SKILL.md) (`document.ts` with `findings` directive) |

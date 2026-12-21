@@ -3,12 +3,15 @@ import { practiceAdvice } from "#src/audit/draft-audit.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
-import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { scanTaskLeaks } from "#src/harness/files.ts";
+import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/compare.ts";
+import { canonicalFamily } from "#src/kernel/reports.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
+import { sendMessage } from "#src/tools/answer.ts";
 import {
   type AskedSetting,
   campaignLog,
@@ -25,7 +28,7 @@ import {
   settingAsked,
   stayAwake,
 } from "../campaign/campaign.ts";
-import type { Campaign } from "../campaign/round.ts";
+import { type Campaign, packaged } from "../campaign/round.ts";
 
 const EXAMINE_OPTIONS = {
   ...PACK_OPTIONS,
@@ -40,6 +43,47 @@ const EXAMINE_OPTIONS = {
   ...FORK_OPTIONS,
   target: { type: "string" },
 } as const;
+
+export function releaseView(campaign: Campaign, events: readonly LogEvent[]) {
+  const { held, released } = taskSets(events);
+  const packageOf = packaged(campaign);
+  return {
+    held,
+    released,
+    packageOf,
+    releasedFamilies: new Set(released.map((v) => canonicalFamily(packageOf(v).family))),
+  };
+}
+
+export function unreleasedHintLeak(campaign: Campaign, message: string): string | null {
+  const events = readCompact(campaign.log, TRACE_KINDS);
+  const { held, packageOf, releasedFamilies } = releaseView(campaign, events);
+  const unreleased = held.map((version) => ({ version, ...packageOf(version) }));
+  const hit = scanTaskLeaks(
+    [{ digest: "hint", entries: [["message", message]] }],
+    unreleased,
+    false,
+  ).scanned[0]?.hits.find(
+    ({ kind, text: m }) =>
+      kind === "id" || kind === "phrase" || (kind === "family" && !releasedFamilies.has(canonicalFamily(m))),
+  );
+  return hit === undefined ? null : `${hit.kind} "${hit.text}"`;
+}
+
+export const builderHints = (campaign: Campaign, deliver: (message: string) => void) =>
+  sendMessage({
+    recipients: ["builder"],
+    description:
+      "Send the Builder one transferable observation grounded solely in the public contract or released practice; omit unreleased task IDs, families, traps, thresholds, answers, scores, private checks, and judge criteria. One-way only.",
+    deliver: (_, message) => {
+      const leak = unreleasedHintLeak(campaign, message);
+      if (leak !== null)
+        throw new Error(
+          `Message names unreleased held-out ${leak}; ground it in public rules or released practice.`,
+        );
+      deliver(message);
+    },
+  });
 
 export async function runExamine(input: {
   readonly campaign: Campaign;
@@ -112,7 +156,9 @@ export async function runExamine(input: {
       models: forked === null ? campaign.seat : hostSession({ cacheTtl: "1h", ...forked.seat }),
       log: campaign.log,
       ...keyIfDefined("externalWebSearch", opening?.externalWebSearch),
-      ...keyIfDefined("resumeWith", forked?.resumeWith),
+      ...(forked === null
+        ? {}
+        : { resumeWith: forked.resumeWith, messaging: builderHints(campaign, () => undefined) }),
       ...keyIfDefined("kill", kill),
     },
     {

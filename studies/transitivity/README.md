@@ -217,7 +217,7 @@ f-1 and c-1 about two hours each, longer while the host's load holds solves back
 
 Every command runs from a worktree of its own (`<tree>`) at one published commit, the same for
 every arm, with Bun 1.4.4 and `bun install --frozen-lockfile`. The seeds are written under
-`<tree>/.ana/d2/`. A seat runs through the live-seat script of `system-path-simulation`, which
+`<tree>/.ana/d2/`. A seat runs through the live-seat script of `try-before-launch`, which
 runs the production command niced in a process group of its own on one login and ends it at its
 dollars or its minutes. One live seat a login at a time: A and `tx-1` may run together on two
 logins; f-1 waits for `tx-1` and the copy, and c-1 for f-1.
@@ -226,7 +226,7 @@ logins; f-1 waits for `tx-1` and the copy, and c-1 for f-1.
 BF=bf4613267f1467cf0a7bcfeff1962abe72defe6a852e24b175b7940123b58d96
 FINAL=6a42fac4d8a6d6f78e3c67e4d3123d21a1c244f82871574f8fc9f3f6537c6a20
 BFEB=bfeb41cdc2bd92ca50e909f8017db4c692847500b2c2ba43e546045cae5d4744
-SEAT=.claude/skills/system-path-simulation/scripts/live-seat.ts
+SEAT=.claude/skills/try-before-launch/scripts/live-seat.ts
 REVIEW="--reviewer claude/claude-opus-5-5 --reviewer-effort medium"
 
 # 1. The seeds, without a model. Expect 6440 and 15867 of the source's events.

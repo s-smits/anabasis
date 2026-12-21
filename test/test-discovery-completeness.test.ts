@@ -30,7 +30,7 @@ function undiscovered(paths: readonly string[]): string[] {
 describe("repository test discovery", () => {
   it("names a suite outside every root a gate step runs", () => {
     const written = [
-      ".claude/skills/system-path-simulation/scripts/hidden.test.mjs",
+      ".claude/skills/try-before-launch/scripts/hidden.test.mjs",
       ".claude/skills/whole-run-investigation/scripts/quieter.bun-tests.mjs",
       "src/three/beside-its-source.test.ts",
       "tools/four/beside-its-source.spec.tsx",

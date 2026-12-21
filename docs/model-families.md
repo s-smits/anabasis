@@ -6,7 +6,7 @@ The design target is **cross-family Pareto optimality**: every seat, prompt, or 
 
 ## 1. Paired empirical baseline (`buffer`, `truss`, `jobstat`)
 
-All counts below come directly from primary campaign logs (`data/runs/`) and paired `system-path-simulation` cuts across `#1388`–`#1415`. Every rate carries its denominator; `built` program adoption measures held-out solves calling at least one `.toolchain/bin/` executable.
+All counts below come directly from primary campaign logs (`data/runs/`) and paired `try-before-launch` cuts across `#1388`–`#1415`. Every rate carries its denominator; `built` program adoption measures held-out solves calling at least one `.toolchain/bin/` executable.
 
 | Domain & family (commit) | `baseStarter` valid | `builtSolver` valid | `g-1` reading (`val / obj` pts) | `g-1` `$/solve` (`old -> new`) | `g-1` turns (`old -> new`) | `g-1` A/A flips | Examiner wakes: tasks (`families`) | Builder practice & guide |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -73,7 +73,7 @@ Resulting model-neutral guardrails for future edits:
 
 ## 4. Dual-family testing, triage, and propagation workflow
 
-Reuse existing owners (`design-and-seats`, `system-path-simulation`, `run-improvement-campaign`) with two operating modes and zero extra agents.
+Reuse existing owners (`design-and-seats`, `try-before-launch`, `run-improvement-campaign`) with two operating modes and zero extra agents.
 
 ### Mode A: Simultaneous dual-family testing and triage (ideal)
 

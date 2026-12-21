@@ -55,14 +55,16 @@ describe("each login's live runs, on every host", () => {
 
   it("counts a simulation seat by its own flags, once a seat", () => {
     const seat =
-      "bun .claude/skills/system-path-simulation/scripts/live-seat.ts start --tree /t --name sim-a --login 3 -- tools/eval/examine.ts --login 9";
+      "bun .claude/skills/try-before-launch/scripts/live-seat.ts start --tree /t --name sim-a --login 3 -- tools/eval/examine.ts --login 9";
     const table = [
       seat,
       `zsh -c ${seat}`,
-      "bun .claude/skills/system-path-simulation/scripts/live-seat.ts read --seat x",
+      "bun .claude/skills/try-before-launch/scripts/live-seat.ts read --seat x",
       "bun tools/eval/examine.ts --name sim-b",
     ].map((row) => ({ args: row.split(" ") }));
     expect(seatsIn(table, "here")).toEqual([{ name: "sim-a", login: "3", host: "here" }]);
+    const olderTree = seat.replace("try-before-launch", "system-path-simulation").split(" ");
+    expect(seatsIn([{ args: olderTree }], "here")).toHaveLength(1);
   });
 
   it("takes a login's cap from its subscription, below its own entry and above the bare number", () => {

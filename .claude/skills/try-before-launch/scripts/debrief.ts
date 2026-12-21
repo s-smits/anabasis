@@ -17,7 +17,7 @@ import { seats as seatFlags } from "#tools/runs/fresh.ts";
 import { loginEnv } from "#tools/runs/manage.ts";
 import { seatFlagsOf } from "#tools/runs/receipt.ts";
 import { BUILDER } from "#tools/runs/registry.ts";
-import { modelAlias, requireCodexReady } from "./seat-tools.ts";
+import { modelAlias, requireLogins } from "./seat-tools.ts";
 import { artifactSummary, toolLine, traceReadingOf } from "./trace-forks.ts";
 
 type SeatKind = "draft" | "exam" | "build" | "comparison" | "campaign";
@@ -306,18 +306,18 @@ export async function runDebrief(input: {
   const seatLabel = `${seat.seat}${seat.session === null ? "" : ` (${seat.session})`}`;
   const prompt = {
     system:
-      "You are reviewing a bounded Anabasis simulation run you just executed, grounded strictly in its recorded execution trace. You have no tools; answer directly in plain markdown.",
+      "You are reviewing the recorded trace of a seat that your model held in Anabasis. You have no memory of it, so rest every claim on the trace and say where it is silent. You have no tools. Answer directly in plain markdown.",
     opening: [
-      `The simulation has ended (${input.stopped}). Step out of role and review this simulation candidly.`,
+      `The simulation has ended (${input.stopped}). Review what the seat did candidly.`,
       `Seat: ${seatLabel}`,
       `Custom simulation target: ${cleanTarget}`,
       "",
       packet,
       "",
       "Answer concisely in plain markdown with concrete turn/tool citations (no tool calls):",
-      "1. **Alignment with target:** How well did your behaviour match the custom simulation target, and what in the prompt, home files, or tool outputs steered you toward or away from it?",
-      "2. **Friction and failure modes:** Where did you lose turns, hit errors/timeouts/ambiguities, or face conflicting incentives?",
-      "3. **What you would have changed:** Given more time/budget or cleaner tooling, what specific next step or earlier decision would you have changed?",
+      "1. **Alignment with target:** How well did the seat's behaviour match the custom simulation target, and what in the prompt, home files, or tool outputs steered it towards or away from that?",
+      "2. **Friction and failure modes:** Where did it lose turns, hit errors, timeouts or ambiguities, or face conflicting incentives?",
+      "3. **What to do differently:** Given more time, budget or cleaner tooling, which next step or earlier decision would you change?",
       "4. **Highest-leverage system edit:** Name the single highest-leverage change (preferring deletion or simplification over adding guards or prose) to the prompt, tool schema, home layout, or host protocol.",
     ].join("\n"),
   };
@@ -325,7 +325,8 @@ export async function runDebrief(input: {
     return { seat, prompt, markdown: null, billed: 0, outPath: null, crash: null };
   }
   if (input.runModel === undefined) {
-    requireCodexReady(["debrief", "--builder", seat.model], (msg) => {
+    const env = loginEnv(runtimeProcess.env, input.login);
+    requireLogins(["debrief", "--builder", seat.model], env, (msg) => {
       throw new Error(msg);
     });
   }

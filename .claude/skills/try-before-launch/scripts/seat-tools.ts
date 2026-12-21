@@ -2,6 +2,7 @@ import { Type } from "typebox";
 import { builderAdvice } from "#tools/campaign/campaign-actions.ts";
 import { type CommandArgs, printed } from "#skills/main/cli.ts";
 import { CODEX, type CodexAuthState, codexAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
+import { CLAUDE_API_PROVIDER } from "#src/agent/backends/claude.ts";
 import { type BuildRequest, practiceDocument } from "#src/builder/session.ts";
 import { EXAMINE, namesOf } from "#src/campaign/admission.ts";
 import { openingOf, pendingSignals } from "#src/campaign/opening.ts";
@@ -10,7 +11,7 @@ import { harnessInventory } from "#src/harness/programs.ts";
 import { countLogLines, eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { taskSets } from "#src/kernel/task.ts";
-import { boundText, plural } from "#src/meta/text.ts";
+import { boundText, hasText, plural } from "#src/meta/text.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import {
   existsSync,
@@ -28,6 +29,7 @@ import { basename, dirname, join } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
 import { directCodingTools, ENVIRONMENT_NOTES } from "#src/tools/answer.ts";
 import { seats as seatFlags } from "#tools/runs/fresh.ts";
+import { type Env, TOKEN } from "#tools/runs/logins.ts";
 import { seatFlagsOf } from "#tools/runs/receipt.ts";
 import { BUILDER, DRAFT, ROUND } from "#tools/runs/registry.ts";
 import type { KeptSeat, Reading, readingOf } from "./live-seat.ts";
@@ -157,12 +159,27 @@ export function prepareSeatCommand(input: {
   return [...command, ...(addCap ? ["--cap", String(cap)] : []), ...seatArgs];
 }
 
-export function requireCodexReady(
+const KEY_OF: ReadonlyMap<string, string> = new Map([
+  ["claude", TOKEN],
+  [CLAUDE_API_PROVIDER, "ANTHROPIC_API_KEY"],
+]);
+
+export function requireLogins(
   command: readonly string[],
+  env: Env,
   die: CommandArgs["die"],
   authStatus: () => CodexAuthState = codexAuthStatus,
 ): void {
-  if (!Object.values(seatFlagsOf(command)).some((model) => model?.startsWith(`${CODEX}/`) === true)) return;
+  const providers = new Set(
+    Object.values(seatFlagsOf(command)).flatMap((model) => model?.split("/", 1) ?? []),
+  );
+  for (const provider of providers) {
+    const key = KEY_OF.get(provider);
+    if (key !== undefined && !hasText(env[key])) {
+      die(`${provider} seats need ${key}: start under bun --env-file=<the file that holds it>`);
+    }
+  }
+  if (!providers.has(CODEX)) return;
   const status = authStatus();
   if (status !== "ready") {
     die(`Codex auth is ${status}: renew with \`codex exec\` before seating ${CODEX} models`);
@@ -198,6 +215,7 @@ export function compareSeats(
           row("exam drafted", ({ drafted }) => drafted),
           ...counts("audit ", ({ audits }) => audits),
           row("frozen", ({ frozen }) => frozen),
+          row("reference solves", ({ trial }) => ratioText(trial)),
         ]
       : []),
     ...(any(hasBuild)

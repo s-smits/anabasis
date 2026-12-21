@@ -1,7 +1,7 @@
 # 10. Runs with a real model
 
 Read this reference before planning or launching a paid run, or before modifying seat isolation
-(`AGENTS.md` section 10). Tuning a seat's prompt or move terms follows `system-path-simulation`
+(`AGENTS.md` section 10). Tuning a seat's prompt or move terms follows `try-before-launch`
 (case `optimize`), and `/goal` (`.claude/commands/goal.md`) tracks a single objective across a
 session until every requirement has current evidence or the next action requires additional
 authority.

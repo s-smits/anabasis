@@ -464,7 +464,10 @@ export function taskCheckers(exam: Exam) {
           log,
           session,
           prompt: opening.prompt ?? "",
-          notes: reading.notes,
+          notes: [
+            "Checker extension. Assess only the new work against the frozen contract. Put limits of the contract itself in `summary`.",
+            ...reading.notes,
+          ],
           canJudge: opening.judged,
           sandbox: {
             repoRoot: audit.repoRoot,

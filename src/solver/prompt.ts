@@ -126,7 +126,9 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
           "Call tools directly or from Bash with `ana-tool NAME --field value`. See `ana-tool --help` for tools or `ana-tool NAME --help` for flags. Reuse library functions in scripts when you need intermediate results.",
         ]
       : capabilities.programs.length > 0
-        ? ["Harness executables are on PATH. You can also use them in scripts and pipelines."]
+        ? [
+            `Harness executables on PATH: ${listedInline(capabilities.programs)}. You can also use them in scripts and pipelines.`,
+          ]
         : []),
     ...(capabilities.libraries.length === 0 && !capabilities.envScript && capabilities.hasBuild !== true
       ? []

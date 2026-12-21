@@ -381,6 +381,7 @@ export async function openingFor(bench: Bench, preview?: Used): Promise<string> 
       solve: request.solve,
     },
     {
+      brief: openingOf(recorded)?.prompt ?? null,
       start: `${working} ${restored} ${short(reference)}. Original parent ${short(bench.parent)}.`,
       fails: formatPracticeFailures(
         campaign.fails,

@@ -47,7 +47,7 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 
 ### Two sides and the isolation boundary
 
-The host publishes the public contract, resources and released practice under read-only `shared/` for the Builder, task-writing Examiner and Practice Auditor. Each writes in its own workspace. The Examiner sees per-task reference outcomes. Practice feedback includes outcomes, failure kinds, traces, coarse objective bands and paired signs, never raw values. Held-out feedback is aggregate only. The host also supplies limits, budget and task counts.
+The host publishes the public contract, resources and released practice under read-only `shared/` for the Builder, task-writing Examiner and Practice Auditor. Each writes in its own workspace. The Examiner sees per-task reference outcomes. Practice feedback includes outcomes, failure kinds, traces, coarse objective bands and paired signs, never raw values. Held-out feedback is aggregate only. The host also supplies the operator’s brief, limits, budget and task counts.
 
 The host registers `send_message` only for permitted senders. The task-writing Examiner may send transferable advice to the Builder. This one-way exception to Rule 3 is unredacted and can reflect private knowledge. Check the recorded advice before attributing a gain to independent discovery. Omit held-out details, answers, scores, private checks, Judge criteria and private rulings.
 

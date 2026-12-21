@@ -393,6 +393,7 @@ function commandReadAllows(
 }
 
 const READ_ALL = "file-read* file-read-metadata file-test-existence";
+const UV_PARENT_LOOKUPS = [".venv", "pyproject.toml", "uv.toml"];
 
 function darwinCommandProfile(
   base: SolveIsolationPolicy,
@@ -405,6 +406,9 @@ function darwinCommandProfile(
   const sharedTmp = userTemp.shared;
   const readDenies = [...new Set([...base.deniedReadRoots, ...closed])].toSorted();
   const { roots: readAllows, manifests } = commandReadAllows(base, readDenies, dirs, sharedTmp);
+  const uvLookups = [...new Set(scratchRoots.flatMap(ancestorDirectories))]
+    .filter((dir) => closed.some((root) => posixContainsPath(dir, root)))
+    .flatMap((dir) => UV_PARENT_LOOKUPS.map((name) => join(dir, name)));
   const profile = [
     ...seatbeltBaseRules(base),
     '(deny process-exec* (literal "/bin/launchctl"))',
@@ -430,6 +434,7 @@ function darwinCommandProfile(
     ...sbRule(`allow ${READ_ALL}`, "subpath", readAllows),
     ...sbRule(`allow ${READ_ALL}`, "literal", manifests),
     ...sbRule(`deny ${READ_ALL} file-write*`, "subpath", closed),
+    ...sbRule(`allow ${READ_ALL}`, "literal", uvLookups),
     ...moveBlockingRules(base.deniedReadRoots),
     ...sbRule(`allow ${READ_ALL}`, "subpath", [...scratchRoots, ...stagedRoots]),
     ...sbRule("allow file-write* file-write-create file-write-unlink", "subpath", scratchRoots),

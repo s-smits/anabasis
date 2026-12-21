@@ -13,13 +13,15 @@ import { draftOf } from "../src/campaign/opening.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
-import { systemPrompt, TASK_DEPTH } from "../src/examiner/prompt.ts";
+import { FULL_CREDIT, systemPrompt, TASK_DEPTH } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
+import { ANSWER_FILE } from "../src/kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
 import { codeObjective, objectiveLine, publicObjective } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { billedAll } from "../src/kernel/meter.ts";
 import { HOST_TOOLS_FILE, pinnedEngines, readBrief, verifierToolsDigest } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { hashJsonValue, sha256OfFile } from "../src/meta/digest.ts";
@@ -38,7 +40,7 @@ import { asRecord, isString, type JsonObject, type JsonValue, keyIfDefined } fro
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign.ts";
+import { campaignLog, openCampaign, packNamed, settingAsked } from "../tools/campaign/campaign.ts";
 import {
   contractOf,
   draftReading,
@@ -50,7 +52,7 @@ import {
 } from "../tools/campaign/exam.ts";
 import { ungated } from "../tools/campaign/prepare.ts";
 import { runAccept } from "../tools/eval/accept.ts";
-import { draftCommand, runDraft } from "../tools/eval/draft.ts";
+import { draftCommand, referenceTrialOf, runDraft } from "../tools/eval/draft.ts";
 import {
   call,
   draftArgs,
@@ -362,7 +364,7 @@ describe("draft shape and session gate", () => {
       );
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      expect(mode.system.includes("use one `judge` item without a scoring function")).toBe(lane === "judged");
+      expect(mode.system.includes("Include one unweighted `judge` item by default")).toBe(lane === "judged");
       const put = toolOf(mode);
       const check = (args: JsonObject): void => {
         validateToolArguments(put, { type: "toolCall", id: "draft", name: put.name, arguments: args });
@@ -767,7 +769,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       ungated(camp, calEvents).length,
       history.groups.length,
       history.metrics.tasks.length,
-    ]).toEqual([0, 0, null, null, 0, 0, 0]);
+    ]).toEqual([0, 0, null, null, 3, 1, 3]);
 
     append(calLog, "exam.drafted", {
       session: "d-2",
@@ -789,6 +791,113 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       await draftCommand([...flags, "--session", id], putting(...puts));
     }
     expect(nextAction(read(campaignLog(spent)), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
+  });
+
+  it("tries the examples once under the reference, before the review, and never refuses or spends a draft", async () => {
+    const name = `${STEM}-trial`;
+    opened(name, false, REVIEWER);
+    const log = campaignLog(name);
+    const solver = () =>
+      scriptedModel(
+        [
+          ["bash", { command: `printf %s '{"answer":"12"}' > ${ANSWER_FILE}` }],
+          ["submit", {}],
+        ],
+        4,
+      );
+    const audits: number[] = [];
+    const base = {
+      name,
+      examiner: { model: SOLVER, effort: "high" },
+      reviewer: REVIEWER,
+      audit: referee(() => {
+        audits.push(read(log).filter(({ kind }) => kind === "solve.finished").length);
+        return SOUND_AUDIT;
+      }),
+    };
+    const { model } = solver();
+    const trial = referenceTrialOf(name, "d-1", settingAsked({}, null), {
+      model,
+      models: () => solver().models(),
+    });
+    const first = await runDraft({ ...base, id: "d-1", tries: 1, trial, session: putting(SOUND) });
+    expect([first.ended, first.puts, audits]).toEqual(["finished", 0, []]);
+    const [told = ""] = callTexts(log);
+    const later: string[] = [];
+    const second = await runDraft({
+      ...base,
+      id: "d-2",
+      tries: 1,
+      trial,
+      session: async (request, sandbox) => {
+        later.push(drafting(request, async (action) => await action()).opening);
+        return await putting(SOUND)(request, sandbox);
+      },
+    });
+    expect([second.ended, audits]).toEqual(["stands", [3]]);
+    expect(later[0]).toContain("ex-002: no valid answer; failed check-product; 2 turns");
+    const stood = callTexts(log).at(-1);
+    expect(told).toContain("ex-001: valid; 2 turns");
+    expect(told).toContain("ex-002: no valid answer; failed check-product; 2 turns");
+    expect(told).toContain(FULL_CREDIT);
+    expect(stood).toContain("The draft stands");
+    const events = read(log);
+    const camp = await openCampaign(packNamed({ name }));
+    for (const [version, task] of camp.packages())
+      append(log, "task.proposed", {
+        version,
+        taskId: task.taskId,
+        task: parseJsonAs<JsonObject>(capturedJsonStringify(task)),
+      });
+    const shown = taskHistory(
+      read(log),
+      [...camp.packages()].map(([, task]) => task),
+    ).groups.flatMap(({ lines }) => lines);
+    expect(shown).toHaveLength(3);
+    expect(shown[0]).toContain("the reference tried it once before the freeze (valid; 2 turns)");
+    const billed = events.flatMap(({ kind, data }) =>
+      kind === "solve.finished" ? [Number(data.billed)] : [],
+    );
+    expect(billed).toHaveLength(3);
+    expect(billedAll(events)).toBeGreaterThanOrEqual(billed.reduce((sum, one) => sum + one, 0));
+    expect([countedSolves(events).length, practiceRan(events).length]).toEqual([0, 0]);
+
+    const quiet = `${STEM}-trial-quiet`;
+    opened(quiet, false, REVIEWER);
+    let calls = 0;
+    const failing = async () => {
+      calls += 1;
+      throw new Error("no reference here");
+    };
+    const unstopped = await runDraft({
+      ...base,
+      name: quiet,
+      id: "d-1",
+      tries: 1,
+      trial: failing,
+      audit: referee(() => SOUND_AUDIT),
+      session: putting(SOUND),
+    });
+    expect([unstopped.ended, calls]).toEqual(["stands", 1]);
+
+    const poor = `${STEM}-trial-poor`;
+    opened(poor, false, REVIEWER);
+    append(campaignLog(poor), "campaign.opened", {
+      prompt: "A fixture.",
+      solver: { model: SOLVER, effort: "high" },
+      seats: { reviewer: REVIEWER },
+      budget: { dollars: 5, reserve: 2 },
+    });
+    await runDraft({
+      ...base,
+      name: poor,
+      id: "d-1",
+      tries: 1,
+      trial: failing,
+      audit: referee(() => SOUND_AUDIT),
+      session: putting(SOUND),
+    });
+    expect(calls).toBe(1);
   });
 
   it("passes direct family-tagged priorFindings across revisions, enforces MAX_AUDITS=3 & TOCTOU provenance, and recovers from usage limits", async () => {

@@ -243,7 +243,7 @@ function recordedUnder(given: {
   };
 }
 
-function testSolverOf(args: CampaignArgs, events: readonly LogEvent[]) {
+export function testSolverOf(args: CampaignArgs, events: readonly LogEvent[]) {
   if (args.solver !== undefined)
     return {
       model: modelNamed(args.solver.model),
@@ -259,7 +259,7 @@ function testSolverOf(args: CampaignArgs, events: readonly LogEvent[]) {
   return { model: modelNamed(named.model), effort: named.effort as ThinkingLevel };
 }
 
-function makeSolveOnce(given: {
+export function solvePath(given: {
   readonly name: string;
   readonly written: string;
   readonly trees: readonly string[];
@@ -268,11 +268,12 @@ function makeSolveOnce(given: {
   readonly limits: Limits;
   readonly verify: Verifier;
   readonly externalWebSearch: true | undefined;
-  readonly conditionOf: ReturnType<typeof recordedUnder>["conditionOf"];
+  readonly verifierTools: string;
 }) {
+  const { conditionOf, setting } = recordedUnder(given);
   let solves = 0;
   const pinTools = comparisonToolsPinner(() => readCompact(given.written, TRACE_KINDS));
-  return async (
+  const solveOnce = async (
     task: TaskPackage,
     harness: Kept,
     by: Solver,
@@ -287,7 +288,7 @@ function makeSolveOnce(given: {
     if (comparison !== undefined) pinTools(comparison, harness.digest, solverTools);
     return await practised({
       id: `${given.name}-${Date.now().toString(36)}-${String((solves += 1))}`,
-      condition: recordCondition(given.written, given.conditionOf(task, harness, by, solverTools)),
+      condition: recordCondition(given.written, conditionOf(task, harness, by, solverTools)),
       task,
       contract: given.contract,
       harness: harness.dir,
@@ -307,6 +308,7 @@ function makeSolveOnce(given: {
       ...keyIfDefined("comparison", comparison),
     });
   };
+  return { conditionOf, setting, solveOnce };
 }
 
 export async function openCampaign(args: CampaignArgs) {
@@ -335,14 +337,8 @@ export async function openCampaign(args: CampaignArgs) {
     openingOf(events)?.externalWebSearch,
     args.trial ?? log,
   ];
-  const { conditionOf, setting } = recordedUnder({
-    contract,
-    verifierTools: checker.tools,
-    limits,
-    externalWebSearch,
-  });
   const persistDir = join(dirname(log), CLAUDE_SESSIONS_DIR);
-  const solveOnce = makeSolveOnce({
+  const { conditionOf, setting, solveOnce } = solvePath({
     name: args.name,
     written,
     trees,
@@ -351,7 +347,7 @@ export async function openCampaign(args: CampaignArgs) {
     limits,
     verify,
     externalWebSearch,
-    conditionOf,
+    verifierTools: checker.tools,
   });
   return {
     repo: REPO,

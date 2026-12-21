@@ -195,11 +195,11 @@ async function releaseSpentPractice(c: CampaignContext, b: Bench, id: string, si
   const spentTasks = executedTasks(startOf(ev, id), ev[reportedAt]?.data);
   if (!spentTasks.some((v) => heldSet.has(v) && !releasedFamilies.has(canonicalFamily(packageOf(v).family))))
     return null;
-  const why = `comparison ${id} reported; consider releasing an exhausted spent family for practice or retaining families to test further before the next freeze`;
+  const why = `review practice releases after comparison ${id}`;
   if ((await startBackgroundExaminer(c, b, signal, why)) !== null) await examEnded(c, b);
   const totalAfter = taskSets(readCompact(c.log, TRACE_KINDS)).released.length;
   return totalAfter > released.length
-    ? `Examiner released ${plural(totalAfter - released.length, "spent practice task")} into shared/practice/ (${String(totalAfter)} total).`
+    ? `Examiner released ${plural(totalAfter - released.length, "new practice task")} into shared/practice/ (${String(totalAfter)} total).`
     : null;
 }
 
@@ -220,9 +220,8 @@ async function practiceWaitNotice(before: readonly LogEvent[], after: readonly L
 }
 
 function unreleasedHintLeak(c: CampaignContext, message: string): string | null {
-  const { held, released, packageOf, releasedFamilies } = releaseView(c, readCompact(c.log, TRACE_KINDS));
-  const relSet = new Set(released);
-  const unreleased = held.flatMap((v) => (relSet.has(v) ? [] : [{ version: v, ...packageOf(v) }]));
+  const { held, packageOf, releasedFamilies } = releaseView(c, readCompact(c.log, TRACE_KINDS));
+  const unreleased = held.map((version) => ({ version, ...packageOf(version) }));
   const hit = scanTaskLeaks(
     [{ digest: "hint", entries: [["message", message]] }],
     unreleased,

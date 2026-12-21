@@ -20,6 +20,7 @@ import {
 } from "../kernel/log.ts";
 import {
   canonicalFamily,
+  freshIncumbent,
   pendingDecision,
   poolOf,
   releasedFamiliesOf,
@@ -432,49 +433,42 @@ function takeProposed(
   return { instance: { ...base, taskId }, ...keyIfDefined("witness", activeWitness) };
 }
 
-function chooseTasks(
-  events: readonly LogEvent[],
-  known: readonly Task[],
-  remove: readonly string[],
-  practice: readonly string[],
-) {
+function chooseTasks({ log, tasks }: Terms, remove: readonly string[], practice: readonly string[]) {
+  const events = readExaminerEvents(log, OPENING_KINDS);
   requireBetweenDraws(events);
   const { held, states } = taskSets(events);
   const [eligible, proposals] = [new Set(held), proposalsOf(events)];
   const rows = proposals.filter((t) => eligible.has(t.version));
-  const byId = Map.groupBy(rows, (t) => t.taskId);
-  const select = (ids: readonly string[]) =>
-    ids.map((id) => {
-      const found = byId.get(id) ?? [];
-      if (found.length === 1 && found[0] !== undefined) return found[0];
-      const matches = proposals.filter((t) => t.taskId === id);
-      const state = matches.length === 1 && matches[0] !== undefined ? states.get(matches[0].version) : null;
-      throw new Error(
-        `${id} is ${state ?? "unknown or ambiguous"}. Choose a unique held task ID from metrics.json.`,
-      );
-    });
-  const [removed, selected] = [select(remove), select(practice)];
-  const families = new Set(selected.map((t) => canonicalFamily(t.family ?? "")).filter(Boolean));
+  const byId = Map.groupBy(proposals, (t) => t.taskId);
+  const select = (id: string) => {
+    const matches = byId.get(id) ?? [];
+    const found = matches.filter((t) => eligible.has(t.version));
+    if (found.length === 1 && found[0]) return found[0];
+    const state = matches.length === 1 && matches[0] ? states.get(matches[0].version) : null;
+    throw new Error(
+      `${id} is ${state ?? "unknown or ambiguous"}. Choose a unique held task ID from metrics.json.`,
+    );
+  };
+  if (practice.some((id) => remove.includes(id)))
+    throw new Error("Choose either remove or practice for each task ID.");
+  const removed = remove.map(select);
+  const selected = practice.map(select);
+  const family = (t: (typeof rows)[number]) => canonicalFamily(t.family ?? "");
+  const families = new Set(selected.map(family).filter(Boolean));
   const released = rows.filter(
-    (t) => selected.includes(t) || (t.family !== null && families.has(canonicalFamily(t.family))),
+    (t) => !removed.includes(t) && (selected.includes(t) || families.has(family(t))),
   );
-  if (removed.some((t) => released.includes(t)))
-    throw new Error("A task cannot be discarded and released with its family together.");
-  const exposed = new Set([
-    ...eventsOf(events, "task.state").flatMap(({ event }) => releasedVersions(event.data)),
-    ...released.map((row) => row.version),
-  ]);
-  const inputOf = (row: (typeof proposals)[number]) => {
-    const task = row.task ?? known.find((t) => t.taskId === row.taskId);
+  const exposed = new Set(
+    eventsOf(events, "task.state").flatMap(({ event }) => releasedVersions(event.data)),
+  );
+  for (const row of released) exposed.add(row.version);
+  const published = proposals.filter((t) => exposed.has(t.version));
+  const inputOf = (row: (typeof rows)[number]) => {
+    const task = row.task ?? tasks.find((t) => t.taskId === row.taskId);
     if (!task) throw new Error(`Cannot check public inputs for ${row.version}.`);
     return publicInputIdentity(task.publicInput);
   };
-  const releasedFamilies = new Set(
-    [...releasedFamiliesOf(events, new Map(proposals.map((t) => [t.version, t.family]))), ...families].map(
-      canonicalFamily,
-    ),
-  );
-  const releasedInputs = new Set(proposals.filter((t) => exposed.has(t.version)).map(inputOf));
+  const releasedInputs = new Set(published.map(inputOf));
   if (released.length > 0) {
     const dup = rows.find(
       (row) => !exposed.has(row.version) && !removed.includes(row) && releasedInputs.has(inputOf(row)),
@@ -484,6 +478,7 @@ function chooseTasks(
         `${dup.taskId ?? dup.version} has the same public input. Remove or release it in this call.`,
       );
   }
+  const releasedFamilies = new Set(published.map(family).filter(Boolean));
   return { removed, released, releasedFamilies, releasedInputs };
 }
 
@@ -526,7 +521,7 @@ function updateTaskset(desk: Desk): AgentTool {
   return tool(
     fromHome(desk.home, {
       name: "update_taskset",
-      description: `Edit the exam in one call. add accepts new tasks with inline witnesses or try_answer references. remove takes task IDs to discard privately. practice takes task IDs and publishes their whole families, public inputs only. Omitted tasks stay. Accepted additions stand. If any addition fails, existing tasks stay private and unchanged. Read metrics.json for IDs and reference outcomes. Admission runs no Solver.${hint}`,
+      description: `Edit the exam. add takes tasks with inline witnesses or try_answer references. remove discards task IDs privately. practice takes task IDs and shares their families' public inputs except those in remove. The whole family leaves evaluation. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes. Admission runs no Solver.${hint}`,
       parameters: Type.Object(
         {
           add: Type.Optional(Type.Array(GIVEN, { minItems: 1 })),
@@ -540,10 +535,8 @@ function updateTaskset(desk: Desk): AgentTool {
         const signal = combinedSignal(desk.stop, context.abortSignal);
         signal.throwIfAborted();
         const { log, id: session, admitChecker } = desk.request;
-        const events = readExaminerEvents(log, OPENING_KINDS);
         const { removed, released, releasedFamilies, releasedInputs } = chooseTasks(
-          events,
-          desk.request.tasks,
+          desk.request,
           remove,
           practice,
         );
@@ -556,29 +549,31 @@ function updateTaskset(desk: Desk): AgentTool {
           if (!isString(checker)) validateExtensionAdds(desk, add, releasedFamilies, releasedInputs);
           selected = await desk.within(() => admitChecker(checker, signal));
         }
-        const priorPending = new Set(desk.pending.keys());
-        const instances = add.map((given) =>
-          takeProposed(desk, given, { stop: signal, releasedInputs, checker: selected }),
-        );
-        let evaluated: EvaluatedDraft[];
-        try {
-          evaluated = await desk.within(() =>
-            pooled(instances, 4, async (entry): Promise<EvaluatedDraft> =>
-              isString(entry)
-                ? { kind: "skip", line: entry }
-                : evaluateDraft(desk, entry, releasedFamilies, signal),
-            ),
+        let evaluated: EvaluatedDraft[] = [];
+        if (add.length > 0) {
+          const priorPending = new Set(desk.pending.keys());
+          const instances = add.map((given) =>
+            takeProposed(desk, given, { stop: signal, releasedInputs, checker: selected }),
           );
-          signal.throwIfAborted();
-          if (extensions) requireBetweenDraws(readCompact(log, TRACE_KINDS));
-        } catch (error) {
-          for (const entry of instances) {
-            if (isString(entry)) continue;
-            const content = contentOf(entry.instance);
-            desk.seen.delete(content);
-            if (!priorPending.has(content) && desk.pending.delete(content)) desk.proposed -= 1;
+          try {
+            evaluated = await desk.within(() =>
+              pooled(instances, 4, async (entry): Promise<EvaluatedDraft> =>
+                isString(entry)
+                  ? { kind: "skip", line: entry }
+                  : evaluateDraft(desk, entry, releasedFamilies, signal),
+              ),
+            );
+            signal.throwIfAborted();
+            requireBetweenDraws(readCompact(log, TRACE_KINDS));
+          } catch (error) {
+            for (const entry of instances) {
+              if (isString(entry)) continue;
+              const content = contentOf(entry.instance);
+              desk.seen.delete(content);
+              if (!priorPending.has(content) && desk.pending.delete(content)) desk.proposed -= 1;
+            }
+            throw error;
           }
-          throw error;
         }
         const before = desk.held.length;
         const lines = commitEvaluatedBatch(desk, evaluated);
@@ -802,7 +797,7 @@ export function writing(
     },
     tools: [updateTaskset(desk), ...(request.verify === null ? [] : [tryTool(desk)])],
     enters: "Nothing in your home enters the exam: a task enters it through update_taskset alone",
-    nudge: "Propose further tasks",
+    nudge: "Update the task set",
     finish:
       "Finish when further tasks would add little. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
     done: () => null,
@@ -818,7 +813,8 @@ export function writing(
       askSince = since;
       const { opening, wake } = openedOn(next, events, since);
       told = opening;
-      return wakeMessage(wake, next.limits);
+      const message = wakeMessage(wake, next.limits);
+      return freshIncumbent(events) ? message : `Continue writing tasks under the same exam.\n\n${message}`;
     },
   };
 }

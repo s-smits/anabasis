@@ -423,10 +423,13 @@ export function taskCheckers(exam: Exam) {
     }
     for (const { event } of eventsOf(events, "task.proposed")) {
       const row = proposalsOf([event])[0];
-      const task = row?.task;
+      const task =
+        event.data.task === undefined && event.data.checker === undefined
+          ? base.tasks.find((t) => t.taskId === row?.taskId && t.family === row.family)
+          : row?.task;
       const seen = known.get(task?.checker);
       if (!seen) throw new Error("Unknown task checker");
-      if (!task || row.version !== taskVersion(packageOf(seen.checks, task, seen.brief), seen.program))
+      if (!task || row?.version !== taskVersion(packageOf(seen.checks, task, seen.brief), seen.program))
         throw new Error("Task version does not match its checker");
     }
   }

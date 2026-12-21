@@ -13,10 +13,10 @@ import {
   wrongPasses,
 } from "../kernel/solves.ts";
 import {
-  codeGains,
   decidedBy,
   type DecidingFactor,
   expectedVotes,
+  hasMaterialRegression,
   informative,
   JUDGE_STEP,
   judgedPairs,
@@ -483,20 +483,6 @@ export function judgingLeft(
   const { pairs, halves } = scoredPairs(all, fixed, labels === "cross-only" ? NO_LABELS : labels);
   const crossOnly = labels === "cross-only" || isScreenedReport(all, fixed.id);
   return (crossOnly ? pairs : [...pairs, ...halves]).flatMap((pair) => missingVotes(fixed.id, pair));
-}
-
-function hasMaterialRegression(pairs: readonly Paired[]): boolean {
-  const regressed = (diffs: readonly number[]) =>
-    diffs.filter((d) => d < 0).length - diffs.filter((d) => d > 0).length >= 2 &&
-    diffs.reduce((s, d) => s + d, 0) < 0;
-  const [valid, code]: [number[], number[]] = [[], []];
-  for (const { judged: _judged, ...pair } of pairs) {
-    const { validity, objective } = pointsOf(pair);
-    const delta = wholePoints(validity);
-    if (delta !== 0) valid.push(delta);
-    else if (objective >= 0 || codeGains(pair).every((gain) => gain < 0)) code.push(wholePoints(objective));
-  }
-  return regressed(valid) || regressed(code);
 }
 
 export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels) {

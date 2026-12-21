@@ -17,9 +17,18 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isNumber, isRecord, isString, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
+import {
+  isBoolean,
+  isNumber,
+  isRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  keyIfDefined,
+} from "#src/meta/json-shape.ts";
 import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
 import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { modelNamed } from "#tools/campaign/campaign.ts";
 import { readBlindRegistry, readConditionLock } from "#tools/runs/bench-contract.ts";
 import {
   type BenchRecord,
@@ -29,7 +38,14 @@ import {
   readJudgedStoreSnapshot,
 } from "#tools/runs/bench-store.ts";
 import { HARNESS_DIR, harnessExportDigest } from "../shared/bundle.ts";
-import { DEFAULT_JUDGE_EFFORT, DEFAULT_JUDGE_MODEL, judgeHashOf } from "./judge.ts";
+import {
+  DEFAULT_JUDGE_EFFORT,
+  DEFAULT_JUDGE_MODEL,
+  JUDGE_EFFORTS,
+  judgeHashOf,
+  parseJudgeEffort,
+  validateJudgeModel,
+} from "./judge.ts";
 import { armOf, bothWays, type Graded, levelLines, partOf } from "./levels.ts";
 import { capOf, keyOf, score, type Values } from "./score.ts";
 import { assertUnblinded, redactBlindText, tasksOf } from "./score-table.ts";
@@ -75,7 +91,15 @@ const SEALED_FILE = "sealed-professions.json";
 const DEFAULT_BASELINE = "pi:base";
 const PI_TREE = "pi:tree:";
 
-export interface Terms {
+interface ExecutionTerms {
+  readonly solver?: string;
+  readonly effort?: string;
+  readonly judgeModel?: string;
+  readonly judgeEffort?: string;
+  readonly webSearch?: boolean;
+}
+
+export interface Terms extends ExecutionTerms {
   readonly id: string;
   readonly salt: string;
   readonly tasks: readonly string[];
@@ -90,7 +114,7 @@ export interface Terms {
   readonly sealedProfessions?: readonly string[];
 }
 
-interface Planned {
+interface Planned extends ExecutionTerms {
   readonly out: string;
   readonly id: string;
   readonly arms: readonly string[];
@@ -105,6 +129,24 @@ interface Planned {
 }
 
 type Options = Readonly<Record<string, string | boolean | string[] | undefined>>;
+const optStr = (value: unknown) => (isString(value) ? value : undefined);
+const pickExec = (raw: Options & Partial<ExecutionTerms>, defaultWeb?: boolean): ExecutionTerms => ({
+  ...keyIfDefined("solver", optStr(raw.solver)),
+  ...keyIfDefined("effort", optStr(raw.effort)),
+  ...keyIfDefined("judgeModel", optStr(raw.judgeModel ?? raw["judge-model"])),
+  ...keyIfDefined("judgeEffort", optStr(raw.judgeEffort ?? raw["judge-effort"])),
+  ...keyIfDefined(
+    "webSearch",
+    isBoolean(raw.webSearch) ? raw.webSearch : raw["external-web-search"] === true ? true : defaultWeb,
+  ),
+});
+const pickExecJson = (raw: JsonObject): ExecutionTerms => ({
+  ...keyIfDefined("solver", optStr(raw.solver)),
+  ...keyIfDefined("effort", optStr(raw.effort)),
+  ...keyIfDefined("judgeModel", optStr(raw.judgeModel)),
+  ...keyIfDefined("judgeEffort", optStr(raw.judgeEffort)),
+  ...keyIfDefined("webSearch", isBoolean(raw.webSearch) ? raw.webSearch : undefined),
+});
 
 const inHashOrder = <T>(items: readonly T[], keyed: (item: T) => string): T[] =>
   items
@@ -258,7 +300,9 @@ function commitTerms(
 }
 
 export function fixTerms(planned: Planned): string[] {
-  const { out, id, arms, repeats, salt, prediction, tasks, burned, baseline, minGain, confirm } = planned;
+  const { out, id, arms, repeats, salt, prediction, tasks, burned, baseline, minGain, confirm, ...rawExec } =
+    planned;
+  const exec = pickExec({ ...rawExec });
   const folder = folderOf(out, id);
   if (existsSync(folder)) throw new Error(`${folder} is there already; terms are fixed once`);
   if (tasks.length === 0) throw new Error("comparison needs at least one task");
@@ -268,6 +312,16 @@ export function fixTerms(planned: Planned): string[] {
     throw new Error("two arms, or one arm with --repeats 2, make a comparison");
   if (minGain !== undefined && (!Number.isFinite(minGain) || minGain < 0))
     throw new Error("--min-gain takes a number of points per task from 0");
+  if (
+    (exec.solver !== undefined || exec.effort !== undefined || exec.webSearch === true) &&
+    arms.some((arm) => !arm.startsWith("pi:"))
+  )
+    throw new Error("--solver, --effort, and --external-web-search apply only to native pi: arms");
+  if (exec.solver !== undefined) modelNamed(exec.solver);
+  if (exec.effort !== undefined && !JUDGE_EFFORTS.has(exec.effort))
+    throw new Error(`--effort takes one of ${[...JUDGE_EFFORTS.keys()].join(", ")}`);
+  if (exec.judgeModel !== undefined) validateJudgeModel(exec.judgeModel);
+  if (exec.judgeEffort !== undefined) parseJudgeEffort(exec.judgeEffort);
   const minTasks = minUnanimousTasks(LEVEL);
   let sealedProfessions: string[] | undefined;
   if (confirm === true) {
@@ -306,6 +360,7 @@ export function fixTerms(planned: Planned): string[] {
     ...keyIfDefined("minGain", minGain),
     ...keyIfDefined("confirm", confirm === true ? true : undefined),
     ...keyIfDefined("sealedProfessions", sealedProfessions),
+    ...exec,
   };
   commitTerms(out, folder, terms, key, sealedProfessions);
   const rollouts = sides.flatMap((side) => tasks.filter((task) => owes(key.get(armTag(side)), task))).length;
@@ -366,6 +421,7 @@ function termsIn(out: string, id: string): Terms {
         ? [...held.sealedProfessions]
         : undefined,
     ),
+    ...pickExecJson(held),
   };
 }
 
@@ -803,7 +859,22 @@ async function runTerms(values: Options): Promise<void> {
     if (arm === undefined) throw new Error(`${side} has no arm in the key`);
     return arm;
   };
-  const base = paidWith(values);
+  const sealedStr = (flag: string, given: unknown, sealed: string | undefined) => {
+    const text = isString(given) ? given : undefined;
+    if (sealed !== undefined && text !== undefined && text !== sealed)
+      throw new Error(`${terms.id}: ${flag} ${text} disagrees with pre-registered ${sealed}`);
+    return text ?? sealed;
+  };
+  if (terms.webSearch === false && values["external-web-search"] === true)
+    throw new Error(`${terms.id}: --external-web-search disagrees with pre-registered webSearch=false`);
+  const base = paidWith({
+    ...values,
+    solver: sealedStr("--solver", values.solver, terms.solver),
+    effort: sealedStr("--effort", values.effort, terms.effort),
+    "judge-model": sealedStr("--judge-model", values["judge-model"], terms.judgeModel),
+    "judge-effort": sealedStr("--judge-effort", values["judge-effort"], terms.judgeEffort),
+    "external-web-search": terms.webSearch ?? (values["external-web-search"] === true ? true : undefined),
+  });
   for (const side of terms.sides) {
     const tasks = terms.tasks.filter((task) => owes(armFor(side), task)).join(",");
     await score({ ...base, arm: armFor(side), name: side, tasks, "dry-run": true }, control);
@@ -877,15 +948,11 @@ async function rejudge(values: Options): Promise<void> {
     `${String(jobs.length)} judgements of ${String(tasks.length)} tasks${split === null ? "" : `, on ${String([...split.values()].flat().length)} split rubrics`}`,
   );
   if (values.yes !== true) throw new Error("judging again is paid; --yes is the operator's word");
-  const base = {
-    ...paidWith(values),
-    ...(lockedModel !== undefined && values["judge-model"] === undefined
-      ? { "judge-model": lockedModel }
-      : {}),
-    ...(lockedEffort !== undefined && values["judge-effort"] === undefined
-      ? { "judge-effort": lockedEffort }
-      : {}),
-  };
+  const base = paidWith({
+    ...values,
+    "judge-model": values["judge-model"] ?? lockedModel,
+    "judge-effort": values["judge-effort"] ?? lockedEffort,
+  });
   const cap = capName(values);
   const hasCap = isString(values["max-usd"]) && values["max-usd"] !== "";
   const control = {
@@ -894,7 +961,7 @@ async function rejudge(values: Options): Promise<void> {
   };
   for (const { label, task, time } of inHashOrder(
     jobs,
-    (job) => `${salt}\n${job.label}\n${job.task}\n${String(job.time)}`,
+    (j) => `${salt}\n${j.label}\n${j.task}\n${String(j.time)}`,
   )) {
     if (hasCap && runtimeProcess.exitCode !== undefined && runtimeProcess.exitCode !== 0) break;
     const rubrics = prepareAgain({
@@ -937,17 +1004,12 @@ function planOf(values: Options): string[] {
       : undefined;
   const arms =
     baseline !== undefined && !normalized.includes(baseline) ? [...normalized, baseline] : [...normalized];
-  const out = resolve(named(values, "out"));
-  const salt = named(values, "salt");
-  const burnedGiven = tasksOf(isString(values.burned) ? values.burned : undefined, JOBBENCH_TASKS);
-  const sealed = confirm ? readSealed(out).map((profession) => `${profession}/task1`) : [];
-  const burned = [...burnedGiven, ...sealed];
+  const [out, salt] = [resolve(named(values, "out")), named(values, "salt")];
+  const burnedGiven = tasksOf(optStr(values.burned), JOBBENCH_TASKS);
+  const burned = [...burnedGiven, ...(confirm ? readSealed(out).map((p) => `${p}/task1`) : [])];
   const all = benchmarkTasks(resolve(named(values, "jb")));
   const count = isString(values.count) ? whole(values.count, "count") : defaultCount(all.length);
   const tasks = isString(values.tasks) ? tasksOf(values.tasks, []) : drawTasks(all, burned, count, salt);
-  const minGain = isString(values["min-gain"]) ? Number(values["min-gain"]) : undefined;
-  const share = Math.round((100 * tasks.length) / all.length);
-  const professions = new Set(tasks.map(professionOf)).size;
   const told = fixTerms({
     out,
     id: named(values, "id"),
@@ -958,11 +1020,12 @@ function planOf(values: Options): string[] {
     tasks,
     burned: burnedGiven,
     ...keyIfDefined("baseline", baseline),
-    ...keyIfDefined("minGain", minGain),
+    ...keyIfDefined("minGain", isString(values["min-gain"]) ? Number(values["min-gain"]) : undefined),
     ...keyIfDefined("confirm", confirm ? true : undefined),
+    ...pickExec(values, confirm ? false : undefined),
   });
   return [
-    `${String(tasks.length)} of ${String(all.length)} tasks, ${String(share)}% of the benchmark, in ${String(professions)} professions`,
+    `${String(tasks.length)} of ${String(all.length)} tasks, ${String(Math.round((100 * tasks.length) / all.length))}% of the benchmark, in ${String(new Set(tasks.map(professionOf)).size)} professions`,
     ...told,
   ];
 }
@@ -970,33 +1033,32 @@ function planOf(values: Options): string[] {
 async function main(args: readonly string[]): Promise<void> {
   const [verb, ...rest] = args;
   const { values } = parseArgs({ args: [...rest], options: OPTIONS, strict: true });
-  if (verb === "plan") {
-    console.log(planOf(values).join("\n"));
-  } else if (verb === "run") {
-    await runTerms(values);
-  } else if (verb === "read") {
+  if (verb === "plan") console.log(planOf(values).join("\n"));
+  else if (verb === "run") await runTerms(values);
+  else if (verb === "read")
     console.log(
       readLines(resolve(named(values, "out")), named(values, "id"), {
         unblind: values.unblind === true,
       }).join("\n"),
     );
-  } else if (verb === "rejudge") {
-    await rejudge(values);
-  } else if (verb === "agree") {
+  else if (verb === "rejudge") await rejudge(values);
+  else if (verb === "agree") {
     const [a = "", b = ""] = values.of ?? [];
-    const cap = capName(values);
     console.log(
-      agreeLines(resolve(named(values, "out")), [a, b], whole(named(values, "times"), "times"), cap).join(
-        "\n",
-      ),
+      agreeLines(
+        resolve(named(values, "out")),
+        [a, b],
+        whole(named(values, "times"), "times"),
+        capName(values),
+      ).join("\n"),
     );
-  } else if (verb === "derive") {
+  } else if (verb === "derive")
     deriveTree(
       resolve(named(values, "from")),
       resolve(named(values, "guide")),
       resolve(named(values, "into")),
     );
-  } else if (verb === "levels") {
+  else if (verb === "levels") {
     const [a, b] = values.of ?? [];
     if (a === undefined || b === undefined) throw new Error("levels reads two arms, each named by --of");
     const dataset = resolve(named(values, "dataset"));
@@ -1006,11 +1068,10 @@ async function main(args: readonly string[]): Promise<void> {
     const graded = { a: armOf(dataset, a), b: armOf(dataset, b) };
     const part = isString(values.tasks) ? partOf(graded.a, graded.b, tasksOf(values.tasks, [])) : graded;
     console.log(levelLines({ label: { a, b }, ...part, salt, unseal }).join("\n"));
-  } else {
+  } else
     throw new Error(
       "usage: compare.ts plan | run | read | rejudge | agree | derive | levels; the head of this file has each one's options",
     );
-  }
 }
 
 if (import.meta.main) await main(Bun.argv.slice(2));

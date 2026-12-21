@@ -1092,5 +1092,41 @@ describe("release proofs", () => {
     const badExt = check("v0.16.1", [unadmittedTask, codex]);
     expect(badExt.met).toBe(false);
     expect(badExt.notes.join("\n")).toContain("unadmitted task checker");
+
+    const tornProof = writeProofRun("claude-torn-tail", { family: "claude", confirmed: 1 });
+    writeFileSync(
+      join(tornProof, "log.jsonl"),
+      `${readFileSync(join(tornProof, "log.jsonl"), "utf8")}{"at":"`,
+    );
+    const tornRead = check("v0.16.1", [tornProof, codex]);
+    expect(tornRead.met).toBe(false);
+    expect(tornRead.notes.join("\n")).toContain("torn trailing line");
+
+    const swapped = [
+      writeProofRun("claude-dom-a", {
+        family: "claude",
+        confirmed: 2,
+        edits: { "campaign.opened": (d) => ({ ...d, project: "buffer-a", prompt: "prompt alpha" }) },
+      }),
+      writeProofRun("claude-dom-b", {
+        family: "claude",
+        confirmed: 2,
+        edits: { "campaign.opened": (d) => ({ ...d, project: "truss-b", prompt: "prompt beta" }) },
+      }),
+      writeProofRun("codex-dom-a", {
+        family: "openai-codex",
+        confirmed: 2,
+        edits: { "campaign.opened": (d) => ({ ...d, project: "truss-b", prompt: "prompt alpha" }) },
+      }),
+      writeProofRun("codex-dom-b", {
+        family: "openai-codex",
+        confirmed: 2,
+        edits: { "campaign.opened": (d) => ({ ...d, project: "buffer-a", prompt: "prompt beta" }) },
+      }),
+    ];
+    const swapRead = check("v1.0.0", swapped);
+    expect(swapRead.met).toBe(false);
+    expect(swapRead.blocking).toBe(true);
+    expect(swapRead.notes.join("\n")).toContain("share 0 domains");
   });
 });

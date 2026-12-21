@@ -4,7 +4,7 @@ import { campaignLogs, type Found, rehearsed, type Span, spansOf, unionMs } from
 import { falseSteps } from "#skills/main/stats.ts";
 import { startOf } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/admission.ts";
-import { type Paired, type StepTest, stepTestIn, wholePoints } from "#src/kernel/compare.ts";
+import { judgeIn, type Paired, type StepTest, stepTestIn, wholePoints } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ownersOf } from "#src/kernel/trace.ts";
@@ -82,9 +82,7 @@ interface Promotion {
 }
 
 export function emptyTotals() {
-  const wonBy: Record<Measure, number> = { validity: 0, objective: 0, bill: 0 };
-  const hours: number[] = [];
-  const dollarsList: number[] = [];
+  const [hours, spent]: [number[], number[]] = [[], []];
   return {
     campaigns: 0,
     compared: 0,
@@ -112,12 +110,12 @@ export function emptyTotals() {
     aaWon: 0,
     aaLost: 0,
     aaMoved: 0,
-    wonBy,
+    wonBy: { validity: 0, objective: 0, bill: 0 },
     followed: 0,
     held: 0,
     cleared: 0,
     hours,
-    dollars: dollarsList,
+    dollars: spent,
   };
 }
 type Totals = ReturnType<typeof emptyTotals>;
@@ -148,12 +146,14 @@ function scoredSet(
   const without = numbers(record?.unbilled);
   const unbilled = without.length === stored.length ? without : [];
   const points: Points[] = [];
+  const matched: Paired[] = [];
   const scores = tasks.map((task, at) => {
     const pair = isString(task) ? pairs.get(task) : undefined;
     if (pair === undefined) {
       totals.storedTasks += 1;
       return { scored: stored[at] ?? 0, unbilled: unbilled[at] ?? null };
     }
+    matched.push(pair);
     const one = tree.points(pair);
     points.push(one);
     return scoresOf(one);
@@ -161,6 +161,7 @@ function scoredSet(
   return {
     stored,
     points,
+    pairs: matched,
     differences: scores.map((one) => one.scored),
     unbilled: scores.every((one) => one.unbilled !== null)
       ? scores.flatMap((one) => one.unbilled ?? [])
@@ -178,14 +179,15 @@ function aaOf(
   const terms = selfTerms(events, report);
   if (terms === null) return null;
   const tasks = asStrings(report.data.versions);
-  const scores = tree
-    .pairsOf(events, tasks, terms.sides, terms.solves)
-    .map((pair) => scoresOf(tree.points(pair)));
+  const aaPairs = tree.pairsOf(events, tasks, terms.sides, terms.solves);
+  const scores = aaPairs.map((pair) => scoresOf(tree.points(pair)));
   const [differences, unbilled] = [scores.map((o) => o.scored), scores.map((o) => o.unbilled)];
+  const vetoed =
+    method === "sign" && terms.sides.judge !== undefined && tree.hasMaterialRegression?.(aaPairs) === true;
   return {
     differences,
     powered: tree.isSignificant(differences.map(Math.abs), unbilled.map(Math.abs), level, method),
-    step: tree.isSignificant(differences, unbilled, level, method),
+    step: !vetoed && tree.isSignificant(differences, unbilled, level, method),
   };
 }
 
@@ -197,12 +199,19 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
     const sets = [scoredSet(tree, frontier, pairs, totals), scoredSet(tree, retained, pairs, totals)];
     const differences = sets.flatMap((set) => set.differences);
     const level = numberOf(recorded);
-    const method = stepTestIn(startOf(events, report.session));
+    const start = startOf(events, report.session);
+    const method = stepTestIn(start);
     const screened = report.data.screened === true;
     const unbilled = sets.every((set) => set.unbilled !== null)
       ? sets.flatMap((set) => set.unbilled ?? [])
       : null;
-    const step = tree.isSignificant(differences, unbilled, level, method);
+    const scoredPairs = sets.flatMap((set) => set.pairs);
+    const vetoed =
+      method === "sign" &&
+      start !== undefined &&
+      judgeIn(start) !== undefined &&
+      tree.hasMaterialRegression?.(scoredPairs) === true;
+    const step = !vetoed && tree.isSignificant(differences, unbilled, level, method);
     const pts = asRecord(points);
     const weighted = isNumber(pts?.validity) && isNumber(pts?.objective);
     const aa = aaOf(tree, events, report, level, method);
@@ -252,24 +261,23 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
   });
 }
 
-function ownerOf(data: LogEvent["data"], owners: ReadonlyMap<string, string>): string | undefined {
-  if (isString(data.comparison)) return data.comparison;
-  return (
-    (isString(data.solve) ? owners.get(data.solve) : undefined) ??
-    (isString(data.reader) ? owners.get(data.reader) : undefined) ??
-    (isString(data.session) ? data.session : undefined)
-  );
-}
+const ownerOf = (data: LogEvent["data"], owners: ReadonlyMap<string, string>) =>
+  isString(data.comparison)
+    ? data.comparison
+    : ((isString(data.solve) ? owners.get(data.solve) : undefined) ??
+      (isString(data.reader) ? owners.get(data.reader) : undefined) ??
+      (isString(data.session) ? data.session : undefined));
 
-function unownedRefereePart({ kind, data }: LogEvent): string | undefined {
-  if (!kind.startsWith("referee.")) return undefined;
-  if (!isString(data.reader)) return "unattributed";
-  return data.reader.startsWith("draft-")
-    ? "examiner"
-    : data.reader.startsWith("judge-")
-      ? "comparisons"
-      : "unattributed";
-}
+const unownedRefereePart = ({ kind, data }: LogEvent) =>
+  !kind.startsWith("referee.")
+    ? undefined
+    : !isString(data.reader)
+      ? "unattributed"
+      : data.reader.startsWith("draft-")
+        ? "examiner"
+        : data.reader.startsWith("judge-")
+          ? "comparisons"
+          : "unattributed";
 
 export function epochLines(tree: Tree, events: readonly LogEvent[], promotions: readonly number[]) {
   const all = spansOf(events);
@@ -295,35 +303,31 @@ export function epochLines(tree: Tree, events: readonly LogEvent[], promotions: 
       );
     const [examiner, comparisons, builder] = [cut("examiner"), cut("comparisons"), cut("builder")];
     const billed = (part: string) => {
-      const own: LogEvent[] = [];
-      let startAt = 0;
-      for (let i = 0; i <= to; i += 1) {
-        if (eventParts[i] !== part) continue;
-        const event = events[i];
-        if (event !== undefined) own.push(event);
-        if (i < from) startAt += 1;
-      }
+      const own = events.slice(0, to + 1).filter((_, i) => eventParts[i] === part);
+      const startAt = eventParts.slice(0, from).filter((p) => p === part).length;
       return tree.billedBetween(own, startAt, own.length);
     };
-    const parts = {
-      examiner: billed("examiner"),
-      comparisons: billed("comparisons"),
-      builder: billed("builder"),
-      unattributed: billed("unattributed"),
-    };
+    const [exBill, cmpBill, bldBill, unattBill] = [
+      billed("examiner"),
+      billed("comparisons"),
+      billed("builder"),
+      billed("unattributed"),
+    ];
     const total = tree.billedBetween(events, from, to + 1);
     const each = (spans: typeof examiner) =>
       spans.length === 0
         ? ""
         : ` (${spans.map(({ id, from: a, until: b }) => `${id} ${hours(b - a)}`).join(", ")})`;
-    const others = unionMs([...examiner, ...comparisons]);
-    const every = unionMs([...examiner, ...comparisons, ...builder]);
+    const [others, every] = [
+      unionMs([...examiner, ...comparisons]),
+      unionMs([...examiner, ...comparisons, ...builder]),
+    ];
     return {
       lines: [
         `  ${title}: ${hours(end - start)} h, ${dollars(total)} billed`,
-        `    Examiner ${String(examiner.length)} sessions, ${hours(unionMs(examiner))} h${each(examiner)}, ${dollars(parts.examiner)}`,
-        `    comparisons ${String(comparisons.length)}, ${hours(unionMs(comparisons))} h${each(comparisons)}, ${dollars(parts.comparisons)}`,
-        `    Builder alone ${hours(every - others)} h, ${dollars(parts.builder)}; neither ${hours(end - start - every)} h${parts.unattributed > 0 ? `; unattributed referee ${dollars(parts.unattributed)}` : ""}`,
+        `    Examiner ${String(examiner.length)} sessions, ${hours(unionMs(examiner))} h${each(examiner)}, ${dollars(exBill)}`,
+        `    comparisons ${String(comparisons.length)}, ${hours(unionMs(comparisons))} h${each(comparisons)}, ${dollars(cmpBill)}`,
+        `    Builder alone ${hours(every - others)} h, ${dollars(bldBill)}; neither ${hours(end - start - every)} h${unattBill > 0 ? `; unattributed referee ${dollars(unattBill)}` : ""}`,
       ],
       hours: (end - start) / HOUR_MS,
       dollars: total,

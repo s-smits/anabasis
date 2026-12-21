@@ -1,5 +1,6 @@
 import type { CommandArgs } from "#skills/main/cli.ts";
 import {
+  hasMaterialRegression,
   isScreenLosing,
   isSignificant,
   JUDGE_STEP,
@@ -79,6 +80,7 @@ export interface Tree {
     method?: StepTest,
   ) => boolean;
   billedBetween: (events: readonly LogEvent[], from: number, to: number) => number;
+  hasMaterialRegression?: ((pairs: readonly Paired[]) => boolean) | undefined;
   releaseControls?: ((events: readonly LogEvent[]) => readonly ReleaseControl[]) | undefined;
 }
 
@@ -89,6 +91,25 @@ function readTreeLog(log: typeof import("#src/kernel/log.ts"), file: string): Lo
     return Reflect.apply(compact, undefined, [file, log.CALL_KINDS ?? null]) as LogEvent[];
   }
   return log.CALL_KINDS === undefined ? log.read(file) : log.read(file, log.CALL_KINDS);
+}
+
+function releaseControlsFrom(path: string, climbData: unknown): Tree["releaseControls"] {
+  if (!isFunction(climbData)) return undefined;
+  return (events) => {
+    const raw = asRecord(Reflect.apply(climbData, undefined, [events]))?.controls;
+    if (!Array.isArray(raw)) throw new TypeError(`${path} climbReportData returned no controls array`);
+    return raw.map((entry) => {
+      const row = asRecord(entry);
+      if (
+        !isBoolean(row?.able) ||
+        !isBoolean(row.step) ||
+        !isNumber(row.level) ||
+        !(row.level > 0 && row.level < 1)
+      )
+        throw new Error(`${path} climbReportData returned a malformed A/A control`);
+      return { able: row.able, step: row.step, level: row.level };
+    });
+  };
 }
 
 export async function loadTree(path: string): Promise<Tree> {
@@ -111,22 +132,22 @@ export async function loadTree(path: string): Promise<Tree> {
     Reflect.get(trace, "billedBetween") ??
     Reflect.get(reports, "billedBetween");
   if (!isFunction(billing)) throw new Error(`${path} has no billedBetween in its meter, trace or reports`);
-  if (!isFunction(compare.pointsOf)) {
+  if (!isFunction(compare.pointsOf))
     throw new Error(`${path} scores no weighted measures (pointsOf): a tree from before 21 October`);
-  }
   const rawWeights = asRecord(Reflect.get(compare, "WEIGHTS"));
   const num = (key: string, fallback: number) => (isNumber(rawWeights?.[key]) ? rawWeights[key] : fallback);
   const stepOf: unknown = Reflect.get(compare, "stepOf");
   const significant: unknown = Reflect.get(compare, "isSignificant") ?? Reflect.get(compare, "readsStep");
-  if (!isFunction(stepOf) && !isFunction(significant)) {
+  if (!isFunction(stepOf) && !isFunction(significant))
     throw new Error(`${path} exports neither stepOf, isSignificant, nor readsStep in src/kernel/compare.ts`);
-  }
   const legacyPairs: unknown = Reflect.get(compare, "pairsOf");
   const splitMirrored: unknown = Reflect.get(compare, "splitMirroredAA");
   const signP: unknown = Reflect.get(compare, "signTestP");
-  if (!isFunction(legacyPairs) && !isFunction(splitMirrored)) {
+  const regressionVeto: unknown = Reflect.get(compare, "hasMaterialRegression");
+  const hasPrivateVeto =
+    isFunction(Reflect.get(compare, "codeGains")) && isFunction(Reflect.get(compare, "isStepResult"));
+  if (!isFunction(legacyPairs) && !isFunction(splitMirrored))
     throw new Error(`${path} exports neither pairsOf nor splitMirroredAA in src/kernel/compare.ts`);
-  }
   const climbData: unknown = isObject(climb) ? Reflect.get(climb, "climbReportData") : undefined;
   const changed = gitText(path, "status", "--porcelain", "--", "src") !== "";
   return {
@@ -148,19 +169,8 @@ export async function loadTree(path: string): Promise<Tree> {
         ) => { readonly pairs: Paired[] };
         return readLegacy(capped, versions, sides, solves).pairs;
       }
-      return compare.splitMirroredAA(
-        events,
-        versions,
-        {
-          harness: sides.old,
-          setting: sides.setting,
-          comparison: sides.comparison,
-          objective: sides.objective,
-          judge: sides.judge,
-          upTo: sides.upTo,
-        },
-        solves,
-      ).pairs;
+      const { old: harness, fresh: _f, halves: _h, ...scope } = sides;
+      return compare.splitMirroredAA(events, versions, { harness, ...scope }, solves).pairs;
     },
     points: (pair) => ({ bill: 0, ...compare.pointsOf(pair) }),
     testP: (differences, method = "wilcoxon") =>
@@ -181,29 +191,14 @@ export async function loadTree(path: string): Promise<Tree> {
     },
     billedBetween: (events, from, to) => Number(Reflect.apply(billing, undefined, [events, from, to])),
     ...keyIfDefined(
-      "releaseControls",
-      isFunction(climbData)
-        ? (events: readonly LogEvent[]): readonly ReleaseControl[] => {
-            const out = asRecord(Reflect.apply(climbData, undefined, [events]));
-            const raw = out?.controls;
-            if (!Array.isArray(raw)) {
-              throw new TypeError(`${path} climbReportData returned no controls array`);
-            }
-            return raw.map((entry): ReleaseControl => {
-              const row = asRecord(entry);
-              if (
-                !isBoolean(row?.able) ||
-                !isBoolean(row.step) ||
-                !isNumber(row.level) ||
-                !(row.level > 0 && row.level < 1)
-              ) {
-                throw new Error(`${path} climbReportData returned a malformed A/A control`);
-              }
-              return { able: row.able, step: row.step, level: row.level };
-            });
-          }
-        : undefined,
+      "hasMaterialRegression",
+      isFunction(regressionVeto)
+        ? (pairs: readonly Paired[]): boolean => Reflect.apply(regressionVeto, undefined, [pairs]) === true
+        : hasPrivateVeto
+          ? hasMaterialRegression
+          : undefined,
     ),
+    ...keyIfDefined("releaseControls", releaseControlsFrom(path, climbData)),
   };
 }
 
@@ -215,7 +210,13 @@ const NEAR = 1e-9;
 export interface Mechanism {
   readonly name: string;
   score: (task: Task) => number;
-  test?: (scores: readonly number[], level: number, tasks: readonly Task[], method?: StepTest) => boolean;
+  test?: (
+    scores: readonly number[],
+    level: number,
+    tasks: readonly Task[],
+    method?: StepTest,
+    veto?: boolean,
+  ) => boolean;
   guard?: (tasks: readonly Task[]) => boolean;
   readonly screen?: number | null | undefined;
 }
@@ -468,7 +469,13 @@ export function treeMechanism(tree: Tree, name: string): Mechanism {
       const { validity, objective, bill } = tree.points(paired(task));
       return wholePoints(validity + objective + bill);
     },
-    test: (scores, level, tasks, method) => tree.isSignificant(scores, tasks.map(answers), level, method),
+    test: (scores, level, tasks, method, veto = true) =>
+      !(
+        veto &&
+        method === "sign" &&
+        tasks.some((t) => t.judged !== undefined) &&
+        tree.hasMaterialRegression?.(tasks.map(paired)) === true
+      ) && tree.isSignificant(scores, tasks.map(answers), level, method),
   };
 }
 
@@ -493,12 +500,13 @@ function readOf(mechanism: Mechanism, tasks: readonly Task[], level: number, met
   return {
     scores,
     screened: isScreenedOut(mechanism, tasks, scores, method),
-    up: test(scores, level, tasks, method),
+    up: test(scores, level, tasks, method, true),
     down: test(
       scores.map((o) => -o),
       level,
       tasks.map(swapped),
       method,
+      false,
     ),
   };
 }
@@ -538,23 +546,14 @@ function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Co
   const controls = comparisons.filter(({ aa }) => aa.length > 0);
   const [steps, baseSteps] = [stepsUnder(mechanism, candidates), stepsUnder(base, candidates)];
   const added = candidates.filter((o) => steps.has(o) && !baseSteps.has(o));
-  const reads = controls.map(({ aa, level, test }) => ({
-    read: readOf(mechanism, aa, level, test),
-    aa,
-    level,
-    test,
-  }));
-  const testOf =
-    mechanism.test ??
-    ((scores: readonly number[], at: number, _tasks: readonly Task[], how?: StepTest) =>
-      isSignificant(scores, at, how));
-  const powered = ({ read, aa, level, test }: (typeof reads)[number]) =>
-    testOf(
-      read.scores.map(Math.abs),
-      level,
-      aa.map((task, at) => ((read.scores[at] ?? 0) < 0 ? swapped(task) : task)),
-      test,
-    );
+  const poweredReads = controls.flatMap(({ aa, level, test }) => {
+    const read = readOf(mechanism, aa, level, test);
+    const abs = read.scores.map(Math.abs);
+    const aligned = aa.map((task, at) => ((read.scores[at] ?? 0) < 0 ? swapped(task) : task));
+    return (mechanism.test ? mechanism.test(abs, level, aligned, test) : isSignificant(abs, level, test))
+      ? [read]
+      : [];
+  });
   const ratio = (resource: Resource) =>
     median([...steps].flatMap(({ tasks }) => ratioOf(tasks, resource) ?? [])) ?? null;
   let [dollars, seconds, screened] = [0, 0, 0];
@@ -562,11 +561,9 @@ function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Co
     const cut = isScreenedOut(mechanism, tasks, undefined, test);
     if (cut) screened += 1;
     const ran = cut && mechanism.screen != null ? tasks.slice(0, mechanism.screen) : tasks;
-    for (const { old, fresh } of ran) {
-      for (const solve of [...old, ...fresh]) {
-        dollars += solve.billed ?? 0;
-        seconds += solve.seconds ?? 0;
-      }
+    for (const solve of ran.flatMap(({ old, fresh }) => [...old, ...fresh])) {
+      dollars += solve.billed ?? 0;
+      seconds += solve.seconds ?? 0;
     }
   }
   const moved = { tasks: 0, lossToWin: 0, winToLoss: 0, tieToWin: 0, tieToLoss: 0 };
@@ -602,11 +599,7 @@ function panelOf(mechanism: Mechanism, base: Mechanism, comparisons: readonly Co
       of: starters.length,
       reads: starters.filter(({ tasks, level, test }) => readOf(mechanism, tasks, level, test).down).length,
     },
-    aa: {
-      of: controls.length,
-      powered: reads.filter(powered).length,
-      steps: reads.filter((o) => o.read.up && powered(o)).length,
-    },
+    aa: { of: controls.length, powered: poweredReads.length, steps: poweredReads.filter((r) => r.up).length },
     moved,
     repeat: repeatOf(mechanism, candidates),
     later,
@@ -695,9 +688,8 @@ function detailLines(panels: readonly Panel[], comparisons: readonly Comparison[
             .filter(({ screened }) => screened > 0)
             .map(({ name, screened, dollars, hours, dropped }) => {
               const baseDollars = panels[0]?.dollars ?? 0;
-              const baseHours = panels[0]?.hours ?? 0;
               const savedDollars = Math.max(0, baseDollars - dollars);
-              const savedHours = Math.max(0, baseHours - hours);
+              const savedHours = Math.max(0, (panels[0]?.hours ?? 0) - hours);
               const pct = baseDollars > 0 ? `${((100 * savedDollars) / baseDollars).toFixed(1)}%` : "-";
               return `  ${name.padEnd(width)} screened ${String(screened)}/${String(candidates.length)}, dropped ${String(dropped.length)} steps, saved $${savedDollars.toFixed(1)} (${pct}) and ${savedHours.toFixed(1)} h`;
             }),
@@ -748,9 +740,8 @@ async function fileMechanisms(args: CommandArgs): Promise<Mechanism[]> {
     // SAFETY: the check below refuses an export without a name and a score.
     const { default: exported } = (await import(resolve(file))) as { default: Mechanism | Mechanism[] };
     for (const one of Array.isArray(exported) ? exported : [exported]) {
-      if (!isString(one?.name) || !isFunction(one.score)) {
+      if (!isString(one?.name) || !isFunction(one.score))
         return args.die(`${file} must export a mechanism with a name and a score`);
-      }
       found.push(one);
     }
   }

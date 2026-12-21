@@ -342,6 +342,15 @@ describe("a reported step that rests on set-aside tasks", () => {
       const flips = reading === "step" && aside.length > 0 && n !== null && 2 ** -n > (level ?? 0.02);
       expect(line.includes(`with their rejections counted it reads ${String(n)}-0-0, no step`)).toBe(flips);
     }
+    const admit = EVENT_FORMATTERS["checker.admitted"];
+    expect(
+      admit?.({
+        session: "checker-1",
+        digest: "abcdef1234567890",
+        source: { tasks: [{}, {}], accept_controls: [{}], reject_controls: [{}, {}] },
+      }),
+    ).toBe("◆ checker admitted abcdef12 (2 tasks, 3 controls)");
+    expect(admit?.({ digest: "abcdef1234567890" })).toBe("◆ checker admitted abcdef12");
   });
 });
 

@@ -33,8 +33,10 @@ Linux `retire` keeps Git branches and worktrees. It checks the mutation worker c
 ## Start (`fresh` & `launch`)
 
 ```sh
-bun --env-file=<file> run runs fresh <domain> [--ablation] [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
+bun --env-file=<file> run runs fresh <domain> --ablation [--model opus] [--login N] [--as <suffix>] [--host <host>] --yes
 ```
+
+Follow [AGENTS.md §10](../../../AGENTS.md#10-runs-with-a-real-model) for our launches. The CLI leaves `--ablation` off unless supplied. Include it in both preview and dispatch, before the `--` separator. A remote preview only confirms placement. Check the actual receipt’s `flags` after launch. If missing, report the discrepancy and arrange the agreed pause on the existing campaign. Never start a duplicate.
 
 `fresh` reads [domains.json](../../../tools/runs/domains.json) at the selected commit. Give each domain a `pack` for the run name and a `prompt` describing the work. The Examiner chooses the scoring rule. Change both fields together for a new revision. Preview without `--yes`. A stale pack or unknown domain stops the batch before dispatch. Host reservations cover domain revisions unless an exact pack is reserved.
 

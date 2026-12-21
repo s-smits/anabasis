@@ -247,9 +247,8 @@ const draftParameters = (lane: RubricLane) => {
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `Include one unweighted \`judge\` item by default, naming the evidence and its consequence.
-- Where a numerical lead should decide, pair it with weighted \`code\` items or a scalar \`objective\`, so the Judge settles only ties. Set \`scalarTieBreak: true\` only for the scalar with a Judge.
-- Where a misleading conclusion or figure could outweigh a numerical lead, use it without a scoring function. Keep verifiable essentials in validity.
+const LANE_CHOICE = `By default, score the computed work and let a Judge settle ties. Pair weighted \`code\` items or a scalar \`objective\` with one unweighted \`judge\` item naming the evidence and its consequence. Set \`scalarTieBreak: true\` only for the scalar with a Judge.
+- Use the Judge without a scoring function only where a misleading conclusion or figure should outweigh a numerical lead. Keep verifiable essentials in validity.
 - Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';

@@ -15,13 +15,12 @@ import {
 } from "@earendil-works/pi-durable/env";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
-import { isString } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import { isString, keyIfDefined } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
 import { asError, capturedExecPath, capturedSpawn } from "../meta/process.ts";
 import { createLineReader, raceTimed, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import { commandIsolationPolicy, isolatedArgv, shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import { type CommandSandbox, heldSeconds, runSandboxed } from "./command.ts";
+import { type CommandSandbox, heldSeconds, makeSolveDirs, runSandboxed } from "./command.ts";
 
 type Context = Parameters<ExecutionEnv["exists"]>[1];
 type Wire<T> = Result<T, { code: string; message: string; spillPath?: string }>;
@@ -133,7 +132,7 @@ function stageWorkerDir(sandbox: CommandSandbox): string {
 
 function startFileWorker(sandbox: CommandSandbox, onExit?: () => void): LiveWorker {
   const { dirs } = sandbox;
-  for (const dir of [dirs.home, dirs.temp, dirs.staged, dirs.host]) mkdirSync(dir, { recursive: true });
+  makeSolveDirs(dirs);
   const script = stageWorkerDir(sandbox);
   const basePolicy = commandIsolationPolicy(sandbox.base, {
     ...dirs,
@@ -273,10 +272,7 @@ class SandboxedEnv implements ExecutionEnv {
         this.worker = created;
         return created;
       };
-      const encoded =
-        content === undefined
-          ? undefined
-          : Buffer.from(isString(content) ? Buffer.from(content, "utf8") : content).toString("base64");
+      const encoded = content === undefined ? undefined : Buffer.from(content).toString("base64");
       const payload = { op, args, cwd: this.cwd, max: MAX_BYTES, ...keyIfDefined("content", encoded) };
       const wire = `${capturedJsonStringify(payload)}\n`;
       const ms = Math.max(30_000, this.sandbox.limits.shellDefaultSeconds * 1000);
@@ -520,11 +516,10 @@ class SandboxedEnv implements ExecutionEnv {
     context: Context,
   ): Promise<Result<ShellExecResult, ExecutionError>> {
     const { onOutput, ...rest } = options ?? {};
-    const asked = Math.min(
+    const timeout = Math.min(
       rest.timeout ?? this.sandbox.limits.shellDefaultSeconds,
-      this.sandbox.limits.shellMaxSeconds,
+      heldSeconds(rest.timeout, this.sandbox).seconds,
     );
-    const timeout = Math.min(asked, heldSeconds(asked, this.sandbox).seconds);
     let callbackError: Error | undefined;
     const outer = new AbortController();
     const result = await this.callExec(

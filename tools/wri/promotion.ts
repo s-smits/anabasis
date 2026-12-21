@@ -2,7 +2,7 @@ import { formatTally } from "#skills/main/cli.ts";
 import { summed } from "#skills/main/stats.ts";
 import { epochsOf as epochsRead, starterReads, type TaskCohort } from "#src/campaign/climb.ts";
 import { validTotals } from "#src/campaign/comparison.ts";
-import { short } from "#src/campaign/move.ts";
+import { short } from "#src/campaign/admission.ts";
 import {
   decidedBy,
   differenceOf,
@@ -21,7 +21,7 @@ import {
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { billedBetween } from "#src/kernel/meter.ts";
 import type { Call, TraceRole } from "#src/kernel/trace.ts";
-import { HOUR_MS } from "#src/meta/clock.ts";
+import { countBy, HOUR_MS, median, plural } from "#src/meta/text.ts";
 import {
   asNumbers,
   asRecord,
@@ -30,8 +30,6 @@ import {
   type JsonObject,
   type JsonValue,
 } from "#src/meta/json-shape.ts";
-import { countBy, median } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
 import {
   type Compared,
   count,

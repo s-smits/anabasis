@@ -1,5 +1,5 @@
 import { testsBySession } from "#src/campaign/climb.ts";
-import { isAblationPaused, PAUSE, pausePointReached, reachedPausesSince } from "#src/campaign/signal.ts";
+import { isAblationPaused, PAUSE, pausePointReached, reachedPausesSince } from "#src/campaign/opening.ts";
 import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
 import {
   type EventKind,
@@ -15,17 +15,15 @@ import { examinerSessions, type Solve, solvesIn } from "#src/kernel/solves.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { modelService, unfinished } from "#src/kernel/trace.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
-import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
+import { DAY_MS, HOUR_MS, plural } from "#src/meta/text.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { existsSync, readFileSync, rmSync, statfsSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isNumber, isString, textOf } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { isNumber, isString, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
-import { plural } from "#src/meta/text.ts";
 import { hostsOf } from "./host-config.ts";
 import {
   lastLaunch,
@@ -281,23 +279,24 @@ function troubles(log: readonly LogEvent[], from: number): string[] {
   }
   const lines: string[] = [];
   const longest = loaded.toSorted((a, b) => Number(b.ms) - Number(a.ms))[0];
-  if (longest !== undefined) {
+  if (longest !== undefined)
     lines.push(
       `⚠ ${plural(loaded.length, "solve")} waited over ${minutes(LOAD_WAIT_MS)} for the load, the longest ${minutes(Number(longest.ms))} at load ${isNumber(longest.load) ? longest.load.toFixed(1) : "?"} on ${word(longest.cores)} cores`,
     );
-  }
   if (errors.length > 0)
     lines.push(`⚠ ${plural(errors.length, "failed turn")}: ${[...new Set(errors)].map(short).join("; ")}`);
   const others = modelService(log, from).rows;
-  if (others.length > 0) {
-    const served = others.reduce((s, r) => s + r.turns, 0);
+  if (others.length > 0)
     lines.push(
-      `⚠ ${plural(served, "turn")} served by another model: ${[...new Set(others.map((r) => `${r.served} for ${r.asked}`))].join("; ")}`,
+      `⚠ ${plural(
+        others.reduce((s, r) => s + r.turns, 0),
+        "turn",
+      )} served by another model: ${[...new Set(others.map((r) => `${r.served} for ${r.asked}`))].join("; ")}`,
     );
-  }
   if (compacted.length > 0) {
-    const bySeat = Map.groupBy(compacted, ({ kind }) => kind.split(".")[0] ?? "seat");
-    const parts = [...bySeat].map(([seat, list]) => `${seat} ×${String(list.length)}`);
+    const parts = [...Map.groupBy(compacted, ({ kind }) => kind.split(".")[0] ?? "seat")].map(
+      ([seat, list]) => `${seat} ×${String(list.length)}`,
+    );
     lines.push(
       `${compacted.some(({ data }) => isString(data.error)) ? "⚠" : "◆"} compacted: ${parts.join(", ")}`,
     );
@@ -504,10 +503,10 @@ function settle(state: string, ack: string): void {
     const { token, memory } = parseJsonAs<{ token: string; memory: Memory }>(readFileSync(pending, "utf8"));
     if (token === ack) remember(state, capturedJsonStringify(memory));
   } catch {
+    // Discard unreadable pending state.
+  } finally {
     rmSync(pending, { force: true });
-    return;
   }
-  rmSync(pending, { force: true });
 }
 
 async function pollPeerHosts(
@@ -525,9 +524,8 @@ async function pollPeerHosts(
     if (lines === null) {
       unanswered = answer === undefined || unanswered;
       silent.push(name);
-      if (!down.includes(name)) {
+      if (!down.includes(name))
         console.log(`⚠ ${name} is offline: no answer in ${elapsed} s, said again once it answers`);
-      }
       continue;
     }
     if (down.includes(name)) console.log(`⚠ ${name} is online again`);

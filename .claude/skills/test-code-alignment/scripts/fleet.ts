@@ -5,9 +5,9 @@ import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime
 import { asRecord, isNumber, isString, textOf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
 import { killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
-import { byFrequency, countBy } from "#src/meta/tally.ts";
+import { byFrequency, countBy } from "#src/meta/text.ts";
 import {
   type Bench,
   benchesForRoot,

@@ -5,7 +5,12 @@ import { createTwoFilesPatch } from "diff";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { type AnswerFile, capturedBuffers, DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
+import {
+  type AnswerFile,
+  capturedBuffers,
+  DELIVERABLES,
+  mapPublicInputFiles,
+} from "../kernel/answer-files.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
 import { contentOf } from "../kernel/solves.ts";
@@ -33,14 +38,13 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify, jsonPathTokens } from "../meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
+import { asRecord, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
-import { compareCodeUnits, requireJsonValue } from "../meta/stable-json.ts";
+import { compareCodeUnits, requireJsonValue } from "../meta/digest.ts";
 import { plural } from "../meta/text.ts";
-import { BUILT_COMMAND_SCRATCH_ROOT, solveDirs } from "../sandbox/policy.ts";
-import { text, tool } from "../tools/answer.ts";
+import { BUILT_COMMAND_SCRATCH_ROOT, endHolders, solveDirs } from "../sandbox/policy.ts";
+import { codingTools, directCodingTools, text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS } from "../meta/bundle-layout.ts";
-import { codingTools, directCodingTools } from "../tools/coding.ts";
 import {
   type CommandSandbox,
   type ExaminerSandboxPolicy,
@@ -199,57 +203,33 @@ function writeSlot(dir: string, slot: SlotContent, workspace: boolean, withExtra
 }
 
 function unpackPublicInput(publicInput: JsonValue, inputDir: string): JsonValue {
-  const record = asRecord(publicInput);
-  if (record === null || !Array.isArray(record.files)) return publicInput;
-  mkdirSync(inputDir, { recursive: true });
-  return {
-    ...record,
-    files: record.files.map((entry) => {
-      const row = asRecord(entry);
-      if (row === null || !isString(row.path)) return entry;
-      const bytes = fileRowBytes(row);
-      if (bytes === null) return entry;
-      const dest = join(inputDir, row.path);
-      mkdirSync(dirname(dest), { recursive: true });
-      writeFileSync(dest, bytes);
-      return { path: row.path, bytes: bytes.length, unpacked: `input/${row.path}` };
-    }),
-  };
+  return mapPublicInputFiles(publicInput, (row, path, bytes) => {
+    if (bytes === null) return row;
+    const dest = join(inputDir, path);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, bytes);
+    return { path, bytes: bytes.length, unpacked: `input/${path}` };
+  });
 }
 
-function renderDraftDiff(
-  prev: PriorDraftSnapshot,
-  curr: {
-    readonly checks: string;
-    readonly contract: Contract;
-    readonly tasks: readonly Task[];
-    readonly toolsDigest?: string | undefined;
-  },
-): string {
+function renderDraftDiff(prev: PriorDraftSnapshot, curr: Omit<PriorDraftSnapshot, "summary">): string {
   const readText = (dir: string, rel: string) =>
     existsSync(join(dir, rel)) ? readFileSync(join(dir, rel), "utf8") : "";
-  const pairs: [string, string, string][] = [
+  const patches = [
     ...[...new Set([...checkProgramFiles(prev.checks), ...checkProgramFiles(curr.checks)])]
       .toSorted()
-      .map((rel): [string, string, string] => [
-        `checks/${rel}`,
-        readText(prev.checks, rel),
-        readText(curr.checks, rel),
-      ]),
+      .map((rel) => [`checks/${rel}`, readText(prev.checks, rel), readText(curr.checks, rel)] as const),
     [
       "contract.json",
       `${capturedJsonStringify(prev.contract, null, 2)}\n`,
       `${capturedJsonStringify(curr.contract, null, 2)}\n`,
-    ],
-  ];
-  const patches = pairs.flatMap(([rel, a, b]) =>
-    a === b ? [] : [createTwoFilesPatch(`prev/${rel}`, `curr/${rel}`, a, b)],
-  );
+    ] as const,
+  ].flatMap(([rel, a, b]) => (a === b ? [] : [createTwoFilesPatch(`prev/${rel}`, `curr/${rel}`, a, b)]));
   const prevDigests = new Map(prev.tasks.map((t) => [t.taskId, contentOf(t)]));
   const currIds = new Set(curr.tasks.map((t) => t.taskId));
   const changed = curr.tasks.filter((t) => prevDigests.get(t.taskId) !== contentOf(t)).map((t) => t.taskId);
   const removed = prev.tasks.filter((t) => !currIds.has(t.taskId)).map((t) => t.taskId);
-  const notices: string[] = [
+  const notices = [
     ...(prev.summary === null ? [] : [`Prior audit summary: ${prev.summary}`]),
     ...(prev.toolsDigest !== undefined &&
     curr.toolsDigest !== undefined &&
@@ -259,12 +239,11 @@ function renderDraftDiff(
     ...(changed.length > 0 ? [`Changed example tasks: ${changed.join(", ")}`] : []),
     ...(removed.length > 0 ? [`Removed example tasks: ${removed.join(", ")}`] : []),
   ];
-  const header = notices.length === 0 ? "" : `${notices.join("\n")}\n\n`;
   const body =
-    patches.length === 0 && notices.length <= (prev.summary === null ? 0 : 1)
+    patches.length === 0 && notices.length <= Number(prev.summary !== null)
       ? "(no check, contract, verifier tool, or example task changes)\n"
       : patches.join("\n");
-  const full = `${header}${body}`;
+  const full = `${notices.length === 0 ? "" : `${notices.join("\n")}\n\n`}${body}`;
   return full.length > DIFF_MAX_CHARS ? `${full.slice(0, DIFF_MAX_CHARS)}\n... (truncated)\n` : full;
 }
 
@@ -346,6 +325,7 @@ function diffJson(before: JsonValue, after: JsonValue, path = "$"): ProbeRow["ch
 
 function diffFiles(before: readonly AnswerFile[], after: readonly AnswerFile[]) {
   const [prev, next] = [new Map(before.map((f) => [f.path, f])), new Map(after.map((f) => [f.path, f]))];
+  const textSize = (f: AnswerFile | undefined) => (f?.text === undefined ? null : sizeOf(f.text));
   const changes: ProbeRow["changes"][number][] = [];
   const texts: ProbeRow["texts"][number][] = [];
   for (const path of [...new Set([...prev.keys(), ...next.keys()])].toSorted()) {
@@ -354,11 +334,7 @@ function diffFiles(before: readonly AnswerFile[], after: readonly AnswerFile[]) 
     const key = `${FILE}${path}`;
     changes.push({ path: key, value: now === undefined ? "null" : "<file>" });
     if ((was === undefined || was.text !== undefined) && (now === undefined || now.text !== undefined)) {
-      texts.push({
-        path: key,
-        was: was?.text === undefined ? null : sizeOf(was.text),
-        now: now?.text === undefined ? null : sizeOf(now.text),
-      });
+      texts.push({ path: key, was: textSize(was), now: textSize(now) });
     }
   }
   return { changes, texts };
@@ -540,6 +516,7 @@ export async function inRoleWorkspace<T>(
     readonly limits: { readonly shellDefaultSeconds: number; readonly shellMaxSeconds: number };
     readonly directTools: readonly ToolName[];
     readonly sandboxTools: readonly ToolName[];
+    readonly homeDir?: string | undefined;
     readonly stage: (dirs: { readonly staged: string; readonly home: string }) => void;
     readonly wrapTools?: (shell: CommandSandbox, tools: AgentTool[]) => Promise<AgentTool[]> | AgentTool[];
   },
@@ -561,7 +538,9 @@ export async function inRoleWorkspace<T>(
       rmSync(root, { recursive: true, force: true });
     }
   }
-  const dirs = solveDirs(given.id);
+  const scratch = solveDirs(given.id);
+  const dirs = given.homeDir === undefined ? scratch : { ...scratch, home: given.homeDir };
+  if (given.homeDir !== undefined) endHolders(dirs.home);
   return inExamSandbox(
     { dirs, sandbox: given.sandbox, who: given.who, limits: given.limits },
     async ({ shell }) => {
@@ -572,7 +551,9 @@ export async function inRoleWorkspace<T>(
       try {
         return await run({ cwd: dirs.home, home: join(dirs.host, "model"), env, tools });
       } finally {
-        await env.cleanup(BACKGROUND_CONTEXT);
+        await env.cleanup(BACKGROUND_CONTEXT).finally(() => {
+          if (given.homeDir !== undefined) endHolders(dirs.home);
+        });
       }
     },
   );

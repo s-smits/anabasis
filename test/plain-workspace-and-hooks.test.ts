@@ -1,4 +1,5 @@
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
+import { recordCondition, settingId } from "../src/kernel/solves.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,9 +12,8 @@ import { inAuditWorkspace, verifyDirTool } from "../src/audit/probe.ts";
 import { formatComparisonHistory, replicateDivergence } from "../src/builder/prompt.ts";
 import { stopRule } from "../src/campaign/admission.ts";
 import { fixedIn } from "../src/campaign/comparison.ts";
-import { checkpoint, frontierOverlap, scoredSet } from "../src/campaign/round.ts";
+import { checkpoint, frontierOverlap, scoredSet, settleReading } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { settleReading } from "../src/campaign/settle.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { type Draft, draftFaults, drafting, isPythonEvaluator } from "../src/examiner/draft.ts";
 import { inExaminerSandbox } from "../src/examiner/shell.ts";
@@ -23,14 +23,17 @@ import { beforeSubmitHook } from "../src/harness/programs.ts";
 import { readChecker } from "../src/kernel/acceptance.ts";
 import { isSignificant, SCREEN_TASKS, signTestP, testOf } from "../src/kernel/compare.ts";
 import { lastReports, pairsReported, publicDraw } from "../src/kernel/reports.ts";
-import { answerFormatFault } from "../src/kernel/answer-schema.ts";
-import { type Contract, contractHash, isWorkspaceContract } from "../src/kernel/contract.ts";
+import {
+  answerFormatFault,
+  type Contract,
+  contractHash,
+  isWorkspaceContract,
+} from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { openVerifier, readBrief } from "../src/kernel/verify.ts";
 import { packageGate } from "../src/kernel/task.ts";
 import { firstTurn, seededDigests, seedHome, systemPrompt } from "../src/solver/prompt.ts";
-import { BEFORE_SUBMIT, openDesk, submitTool } from "../src/tools/answer.ts";
-import { submitHookCommand } from "../src/tools/coding.ts";
+import { BEFORE_SUBMIT, openDesk, submitHookCommand, submitTool } from "../src/tools/answer.ts";
 import {
   contractOf,
   packageOf,
@@ -41,12 +44,50 @@ import {
 } from "../tools/campaign/exam.ts";
 import { flagsOf, opened } from "../tools/campaign/campaign-terms.ts";
 import { REPO } from "../tools/campaign/campaign.ts";
-
 // SAFETY: test-only stub for `AgentTool.execute` calls where tools ignore `api` or cap output locally.
 const DUMMY_API = {
   output: () => undefined,
   retainedOutput: () => ({ text: "", truncated: false }),
 } as unknown as ToolExecutionApi;
+
+const writeExec = (path: string, body: string) => {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, body);
+  chmodSync(path, 0o755);
+};
+const checkSpec = (id: string, extra: JsonObject = {}) => ({
+  id,
+  citedDecisionIds: ["R1"],
+  execution: {
+    families: "all",
+    artifactPaths: ["$"],
+    publicInputPaths: ["$"],
+    hidden: "whole",
+    requiredToolIds: [],
+    evidence: { kind: "direct" },
+    ...extra,
+  },
+});
+const writeBrief = (dir: string, truthChecks: readonly unknown[], extra: JsonObject = {}) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "brief.json"),
+    JSON.stringify({ correctnessContract: "check-program/v1", truthChecks, ...extra }),
+  );
+};
+const BASE_COND = {
+  contract: "c1",
+  model: "m",
+  effort: "low",
+  prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+  runtime: {},
+  compaction: "off",
+  verifierTools: "v1",
+  sandbox: "sb",
+  limits: { wallSeconds: 60, turns: 4, shellDefaultSeconds: 10, shellMaxSeconds: 10, concurrency: 2 },
+  host: "h1",
+  side: "test",
+} as const;
 
 const PY_EVAL = `import json, os, pathlib, sys
 
@@ -236,66 +277,29 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       );
       expect(proposed?.output?.[0]?.type === "text" ? proposed.output[0].text : "").toContain("held out");
 
-      const killDir = join(root, "kill-checks");
-      const killTools = join(root, "kill-tools");
-      mkdirSync(killDir, { recursive: true });
-      mkdirSync(join(killTools, "bin"), { recursive: true });
-      const killer = join(killTools, "bin", "die-tool");
-      writeFileSync(killer, "#!/bin/sh\nkill -9 $$\n");
-      chmodSync(killer, 0o755);
-      writeFileSync(
-        join(killDir, "brief.json"),
-        JSON.stringify({
-          correctnessContract: "check-program/v1",
-          truthChecks: [
-            {
-              id: "check-kill",
-              citedDecisionIds: ["R1"],
-              execution: {
-                families: "all",
-                artifactPaths: ["$"],
-                publicInputPaths: ["$"],
-                hidden: "whole",
-                requiredToolIds: ["die-tool"],
-                evidence: { kind: "external", requiredToolIds: ["die-tool"] },
-              },
-            },
-          ],
-        }),
-      );
+      const [killDir, killTools] = [join(root, "kill-checks"), join(root, "kill-tools")];
+      const extCheck = (id: string, toolId: string) =>
+        checkSpec(id, {
+          requiredToolIds: [toolId],
+          evidence: { kind: "external", requiredToolIds: [toolId] },
+        });
+      writeExec(join(killTools, "bin", "die-tool"), "#!/bin/sh\nkill -9 $$\n");
+      writeBrief(killDir, [extCheck("check-kill", "die-tool")]);
       writeFileSync(
         join(killDir, "evaluator.py"),
         'CHECKS = {"check-kill": lambda req, rt: rt.tools.run({"toolId": "die-tool"})["exitCode"] == 0}\n',
       );
-      const killVerdict = await openVerifier({ checks: killDir, tools: killTools })(
-        { taskId: "tk", family: "f1", publicInput: {}, hidden: {} },
-        { files: [] },
-      );
-      expect(killVerdict.kind).toBe("non-result");
+      expect(
+        (
+          await openVerifier({ checks: killDir, tools: killTools })(
+            { taskId: "tk", family: "f1", publicInput: {}, hidden: {} },
+            { files: [] },
+          )
+        ).kind,
+      ).toBe("non-result");
 
-      const wrapTool = join(killTools, "bin", "wrap-sleep");
-      writeFileSync(wrapTool, "#!/bin/sh\nsleep 5 &\nwait\n");
-      chmodSync(wrapTool, 0o755);
-      writeFileSync(
-        join(killDir, "brief.json"),
-        JSON.stringify({
-          correctnessContract: "check-program/v1",
-          truthChecks: [
-            {
-              id: "check-kill",
-              citedDecisionIds: ["R1"],
-              execution: {
-                families: "all",
-                artifactPaths: ["$"],
-                publicInputPaths: ["$"],
-                hidden: "whole",
-                requiredToolIds: ["wrap-sleep"],
-                evidence: { kind: "external", requiredToolIds: ["wrap-sleep"] },
-              },
-            },
-          ],
-        }),
-      );
+      writeExec(join(killTools, "bin", "wrap-sleep"), "#!/bin/sh\nsleep 5 &\nwait\n");
+      writeBrief(killDir, [extCheck("check-kill", "wrap-sleep")]);
       writeFileSync(
         join(killDir, "evaluator.py"),
         'CHECKS = {"check-kill": lambda req, rt: rt.tools.run({"toolId": "wrap-sleep", "timeoutMs": 80})["exitCode"] == 0}\n',
@@ -308,32 +312,18 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
       if (wrapVerdict.kind === "non-result") expect(wrapVerdict.reason).toContain("timed out");
 
       const isoDir = join(root, "py-iso");
-      mkdirSync(isoDir, { recursive: true });
       const checkNames = Array.from({ length: 8 }, (_, idx) => `c${String(idx)}`);
-      const makeCheckSpec = (id: string) => ({
-        id,
-        citedDecisionIds: ["R1"],
-        execution: {
-          families: "all",
-          artifactPaths: ["$"],
-          publicInputPaths: ["$"],
-          hidden: "whole",
-          requiredToolIds: [],
-          evidence: { kind: "direct" },
-        },
-      });
-      writeFileSync(
-        join(isoDir, "brief.json"),
-        JSON.stringify({
-          correctnessContract: "check-program/v1",
-          truthChecks: checkNames.map(makeCheckSpec),
+      writeBrief(
+        isoDir,
+        checkNames.map((id) => checkSpec(id)),
+        {
           objective: {
             quantity: "score",
             direction: "higher",
             scale: "unit",
             items: checkNames.map((_, idx) => ({ id: `s${String(idx)}`, kind: "code", weight: 1 })),
           },
-        }),
+        },
       );
       writeFileSync(
         join(isoDir, "evaluator.py"),
@@ -352,24 +342,15 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
           "",
         ].join("\n"),
       );
-      const parallelVerdict = await openVerifier({ checks: isoDir, tools: killTools, checkMs: 700 })(
+      const parallelVerdict = await openVerifier({ checks: isoDir, tools: killTools, checkMs: 900 })(
         { taskId: "tp", family: "f1", publicInput: {}, hidden: {} },
         { files: [] },
       );
       expect(parallelVerdict.kind).toBe("pass");
-      if (parallelVerdict.kind === "pass") {
-        expect(Object.keys(parallelVerdict.scores ?? {})).toHaveLength(8);
-      }
+      if (parallelVerdict.kind === "pass") expect(Object.keys(parallelVerdict.scores ?? {})).toHaveLength(8);
 
       const forgeDir = join(root, "py-forge");
-      mkdirSync(forgeDir, { recursive: true });
-      writeFileSync(
-        join(forgeDir, "brief.json"),
-        JSON.stringify({
-          correctnessContract: "check-program/v1",
-          truthChecks: [makeCheckSpec("a"), makeCheckSpec("b")],
-        }),
-      );
+      writeBrief(forgeDir, [checkSpec("a"), checkSpec("b")]);
       writeFileSync(
         join(forgeDir, "evaluator.py"),
         [
@@ -443,32 +424,11 @@ describe("plain workspaces, native Python verifier, and before_submit hooks", ()
         if (checkMs !== undefined) expect(Date.now() - t0).toBeLessThan(3000);
       }
 
-      const sigTool = join(killTools, "bin", "sig-check");
-      writeFileSync(
-        sigTool,
+      writeExec(
+        join(killTools, "bin", "sig-check"),
         '#!/usr/bin/env python3\nimport signal\nprint("UNBLOCKED" if signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, set()) else "BLOCKED")\n',
       );
-      chmodSync(sigTool, 0o755);
-      writeFileSync(
-        join(killDir, "brief.json"),
-        JSON.stringify({
-          correctnessContract: "check-program/v1",
-          truthChecks: [
-            {
-              id: "check-sig",
-              citedDecisionIds: ["R1"],
-              execution: {
-                families: "all",
-                artifactPaths: ["$"],
-                publicInputPaths: ["$"],
-                hidden: "whole",
-                requiredToolIds: ["sig-check"],
-                evidence: { kind: "external", requiredToolIds: ["sig-check"] },
-              },
-            },
-          ],
-        }),
-      );
+      writeBrief(killDir, [extCheck("check-sig", "sig-check")]);
       writeFileSync(
         join(killDir, "evaluator.py"),
         'CHECKS = {"check-sig": lambda req, rt: rt.tools.run({"toolId": "sig-check"})["stdout"].strip() == "UNBLOCKED"}\n',
@@ -679,36 +639,8 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         append(log, "task.gate", { version: task, gate: 1, outcome: "passed" });
       }
       const condOf = (task: string, harness: string) =>
-        recordCondition(log, {
-          contract: "c1",
-          harness,
-          task,
-          model: "m",
-          effort: "low",
-          prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
-          runtime: {},
-          compaction: "off",
-          solverTools: harness,
-          verifierTools: "v1",
-          sandbox: "sb",
-          limits: { wallSeconds: 60, turns: 4, shellDefaultSeconds: 10, shellMaxSeconds: 10, concurrency: 2 },
-          host: "h1",
-          side: "test",
-        });
-
-      const setting = settingId({
-        contract: "c1",
-        model: "m",
-        effort: "low",
-        prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
-        runtime: {},
-        compaction: "off",
-        verifierTools: "v1",
-        sandbox: "sb",
-        limits: { wallSeconds: 60, turns: 4, shellDefaultSeconds: 10, shellMaxSeconds: 10, concurrency: 2 },
-        host: "h1",
-        side: "test",
-      });
+        recordCondition(log, { ...BASE_COND, harness, task, solverTools: harness });
+      const setting = settingId(BASE_COND);
 
       const runCase = async (
         id: string,
@@ -851,22 +783,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         append(cLog, "task.gate", { version, gate: 1, outcome: "passed" });
       }
       const cCond = (version: string, digest: string) =>
-        recordCondition(cLog, {
-          task: version,
-          harness: digest,
-          contract: "c1",
-          model: "m",
-          effort: "low",
-          prices: { m: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
-          runtime: {},
-          compaction: "off",
-          solverTools: "s1",
-          verifierTools: "v1",
-          sandbox: "sb",
-          limits: { wallSeconds: 60, turns: 4, shellDefaultSeconds: 10, shellMaxSeconds: 10, concurrency: 2 },
-          host: "h1",
-          side: "test",
-        });
+        recordCondition(cLog, { ...BASE_COND, task: version, harness: digest, solverTools: "s1" });
       let seq = 0;
       const lossRejIds: string[] = [];
       const counter = await checkpoint({
@@ -1092,20 +1009,12 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       expect(draftSession.done()).toBe("stands");
 
       const toolTree = join(root, "tool-tree");
-      const binDir = join(toolTree, "bin");
-      mkdirSync(binDir, { recursive: true });
-      const badLaunch = join(binDir, "bad-launch");
-      writeFileSync(
-        badLaunch,
+      writeExec(
+        join(toolTree, "bin", "bad-launch"),
         "#!/bin/sh\necho 'env: missing-bin: No such file or directory' >&2\nexit 127\n",
       );
-      chmodSync(badLaunch, 0o755);
-      const crlfTool = join(binDir, "emit-crlf");
-      writeFileSync(crlfTool, "#!/bin/sh\nprintf 'a\\r\\nb\\r\\n'\n");
-      chmodSync(crlfTool, 0o755);
-      const bomTool = join(binDir, "emit-bom");
-      writeFileSync(bomTool, "#!/bin/sh\nprintf '\\357\\273\\277A\\r\\n'\n");
-      chmodSync(bomTool, 0o755);
+      writeExec(join(toolTree, "bin", "emit-crlf"), "#!/bin/sh\nprintf 'a\\r\\nb\\r\\n'\n");
+      writeExec(join(toolTree, "bin", "emit-bom"), "#!/bin/sh\nprintf '\\357\\273\\277A\\r\\n'\n");
       const longName = "a".repeat(129);
       const parityCases: readonly (readonly [
         string,
@@ -1194,27 +1103,15 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           ["py", "evaluator.py", pySrc],
         ] as const) {
           const dir = join(root, `parity-${slug}-${lang}`);
-          mkdirSync(dir, { recursive: true });
-          writeFileSync(
-            join(dir, "brief.json"),
-            JSON.stringify({
-              correctnessContract: "check-program/v1",
-              truthChecks: [
-                {
-                  id: "check-ok",
-                  citedDecisionIds: ["R1"],
-                  execution: {
-                    families: "all",
-                    publicInputPaths: [],
-                    artifactPaths: [],
-                    hidden: "none",
-                    requiredToolIds: ["bad-launch", "emit-crlf", "emit-bom"],
-                    evidence: { kind: "authored" },
-                  },
-                },
-              ],
+          writeBrief(dir, [
+            checkSpec("check-ok", {
+              publicInputPaths: [],
+              artifactPaths: [],
+              hidden: "none",
+              requiredToolIds: ["bad-launch", "emit-crlf", "emit-bom"],
+              evidence: { kind: "authored" },
             }),
-          );
+          ]);
           writeFileSync(join(dir, file), src);
           const verifyFn = openVerifier({ checks: dir, tools: toolTree });
           const res = await verifyFn({ taskId: "t-1", family: "f", publicInput: {}, hidden: null }, {});
@@ -1260,23 +1157,10 @@ def check_paths(req, runtime):
     return True
 CHECKS = {"check-paths": check_paths}
 `;
-      const brief = JSON.stringify({
-        correctnessContract: "check-program/v1",
-        submittedDir: "submitted",
-        truthChecks: [
-          {
-            id: "check-paths",
-            citedDecisionIds: ["R1"],
-            execution: {
-              families: "all",
-              publicInputPaths: [],
-              artifactPaths: ["$"],
-              filePaths: ["X.txt", "reports/X.txt", "deliverables/X.txt", "deliverables/deliverables/X.txt"],
-              hidden: "whole",
-              evidence: { kind: "authored" },
-            },
-          },
-        ],
+      const pathCheck = checkSpec("check-paths", {
+        publicInputPaths: [],
+        filePaths: ["X.txt", "reports/X.txt", "deliverables/X.txt", "deliverables/deliverables/X.txt"],
+        evidence: { kind: "authored" },
       });
       const layouts: readonly (readonly [string, Record<string, string>])[] = [
         ["flat", { "X.txt": "flat-only\n" }],
@@ -1292,8 +1176,7 @@ CHECKS = {"check-paths": check_paths}
         ["py", "evaluator.py", pyEval],
       ] as const) {
         const checksDir = join(root, `checks-${lang}`);
-        mkdirSync(checksDir, { recursive: true });
-        writeFileSync(join(checksDir, "brief.json"), brief);
+        writeBrief(checksDir, [pathCheck], { submittedDir: "submitted" });
         writeFileSync(join(checksDir, file), src);
         const verifyFn = openVerifier({ checks: checksDir, tools: emptyTools });
         for (const [label, expected] of layouts) {

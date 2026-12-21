@@ -1,4 +1,4 @@
-import { DAY_MS } from "#src/meta/clock.ts";
+import { DAY_MS } from "#src/meta/text.ts";
 import {
   existsSync,
   lstatSync,
@@ -23,8 +23,7 @@ import { asRecord, isRecord } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
 import { errorMessage, parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
-import { SCRATCH_ROOTS, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
-import { claimed, releaseLeft } from "#src/sandbox/sandbox-root.ts";
+import { claimed, releaseLeft, SCRATCH_ROOTS, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { benchesOf, hostsOf, MUTATION_RUNS, RUNNER_SLOTS } from "./host-config.ts";
 import { release, unreleasedSandboxes } from "./manage.ts";
 import { stillRunning, unlaunchedSeed } from "./receipt.ts";

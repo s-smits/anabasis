@@ -1,15 +1,16 @@
-import { lastHost } from "#src/kernel/condition.ts";
+import { examinerSessions, lastHost } from "#src/kernel/solves.ts";
 import { EXAMINE } from "#src/campaign/admission.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import {
+  LIMITS,
   PAUSE,
   pauseCountOf,
   pauseKindsOf,
   pausePointReached,
   pauseWaitMs,
   pendingAfterReport,
-} from "#src/campaign/signal.ts";
-import { examinerSessions } from "#src/kernel/solves.ts";
+  recordedSetting,
+} from "#src/campaign/opening.ts";
 import { append, eventsOf, LOG_FILE, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endedData, lastReports, spent } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
@@ -27,8 +28,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { keysIf } from "#src/meta/optional-key.ts";
+import { asRecord, isString, keysIf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import {
   capturedExecPath,
@@ -37,8 +37,8 @@ import {
   parseArgs,
   runtimeProcess,
 } from "#src/meta/process.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
-import { pushTo } from "#src/meta/tally.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
+import { pushTo } from "#src/meta/text.ts";
 import {
   decodeOutput,
   processGroupExists,
@@ -47,16 +47,16 @@ import {
   terminateAndReapProcessGroupId,
 } from "#src/meta/subprocess.ts";
 import {
+  claim,
   EXAMINER_HOMES,
   examinerDirs,
   keepCutNotes,
+  releaseRoot,
   restoreHome,
   sessionDirs,
   type SolveDirs,
   solveDirs,
 } from "#src/sandbox/policy.ts";
-import { claim, releaseRoot } from "#src/sandbox/sandbox-root.ts";
-import { LIMITS, recordedSetting } from "#src/campaign/opening.ts";
 import { rawLocalForRoot } from "./host-config.ts";
 import { type Env, keepsItself, NUMBERED, roomToStart, TOKEN, tokenOf } from "./logins.ts";
 import {
@@ -150,12 +150,10 @@ export function unreleasedSandboxes(
 }
 
 function afterStop(run: Run, ran: readonly string[]): string {
-  if (runsAs(ran, [EXAMINE, DRAFT])) {
+  if (runsAs(ran, [EXAMINE, DRAFT]))
     return "An Examiner session's id names one session: the next takes another --session";
-  }
-  if (runsAs(ran, [BUILDER])) {
+  if (runsAs(ran, [BUILDER]))
     return "Continue under the same campaign name to resume an unfinished durable Builder";
-  }
   const session = flagOf(ran, "--session");
   return (
     (session === undefined ? null : spent(logEvents(run.path), session)) ??
@@ -199,9 +197,8 @@ export function recordStop(run: Run, now = Date.now()): boolean {
     events.length === 0 ||
     effectiveEndedOf(events) !== null ||
     activePauseSince(events, launchOf(run, events).index, now, true) !== null
-  ) {
+  )
     return false;
-  }
   append(run.path, "campaign.ended", endedData(events, { ending: "stop", why: "runs stop" }));
   return true;
 }
@@ -257,9 +254,7 @@ export async function stop(
         if (values.yes) {
           await terminateAndReapProcessGroupId(pid);
           console.log(`  its keeper, pid ${String(pid)}, ended`);
-        } else {
-          console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
-        }
+        } else console.log(`${run.name} in ${run.tree}: keeper pid ${String(pid)}`);
       }
     }
   }
@@ -272,9 +267,8 @@ export async function stop(
   if (!acted) console.log("none of these is running");
   const left = processes();
   for (const run of named) {
-    if (stoppedControllers.has(run.name) && writers(run, left).length === 0 && recordStop(run)) {
+    if (stoppedControllers.has(run.name) && writers(run, left).length === 0 && recordStop(run))
       console.log(`  ${run.name}: recorded campaign.ended (stop)`);
-    }
     const released = await release(run, left, values.yes ? "release" : "describe");
     acted ||= released > 0;
   }
@@ -294,11 +288,10 @@ export function loginEnv(env: Env, login: string | undefined): { [k: string]: st
   const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !NUMBERED.test(key)));
   if (login === undefined) return kept;
   const token = tokenOf(env, login);
-  if (token === undefined) {
+  if (token === undefined)
     throw new Error(
       `${TOKEN}${login} is not set: run the verb under bun --env-file=<the file that holds it>`,
     );
-  }
   return { ...kept, [TOKEN]: token, ANA_LOGIN: login };
 }
 
@@ -479,12 +472,8 @@ export async function start(
 }
 
 function dryRun(run: Run, flags: readonly string[], env: ReturnType<typeof loginEnv>, at: string) {
-  const d2 = "tools/d2/harness-builder.ts";
-  const script = existsSync(join(run.tree, BUILDER))
-    ? BUILDER
-    : existsSync(join(run.tree, d2))
-      ? d2
-      : BUILDER;
+  const script =
+    [BUILDER, "tools/d2/harness-builder.ts"].find((s) => existsSync(join(run.tree, s))) ?? BUILDER;
   const command = [capturedExecPath, script, "--name", run.name, ...flags];
   const dry = runSync([...command, "--dry-run"], { cwd: run.tree, env });
   console.log(decodeOutput(dry.stdout).trim().split("\n").slice(-4).join("\n"));
@@ -529,9 +518,8 @@ async function launchRunKeeper(
 ): Promise<void> {
   const started = await start(run, flags, { login, at, guard: null });
   if (started === "writing") throw new Error(`${run.name} is already being written in ${run.tree}`);
-  if (started === "running" && keepsItself(runtimeProcess.env, login)) {
+  if (started === "running" && keepsItself(runtimeProcess.env, login))
     leaveKeeper(run, undefined, WAIT_HOURS);
-  }
 }
 
 export function lastRun(run: Run) {
@@ -550,13 +538,11 @@ export async function launch(args: readonly string[]): Promise<void> {
     options: { login: { type: "string" }, yes: { type: "boolean", default: false } },
   });
   const [name, ...flags] = positionals;
-  if (name === undefined || flags.some((flag) => flag === "--name" || flag.startsWith("--name="))) {
+  if (name === undefined || flags.some((flag) => flag === "--name" || flag.startsWith("--name=")))
     throw new Misused();
-  }
   const held = everyRun().find((run) => run.name.toLowerCase() === name.toLowerCase() && isCampaign(run));
-  if (held !== undefined) {
+  if (held !== undefined)
     throw new Error(`${name} names a campaign in ${dirname(held.path)}: go on with it by runs continue`);
-  }
   const run = campaignOf(runtimeProcess.cwd(), name);
   if (!values.yes) return said(run, `would start ${BUILDER} ${flags.join(" ")}`);
   await launchRunKeeper(run, flags, { login: values.login, at: undefined });
@@ -645,14 +631,12 @@ export async function pause(args: readonly string[]): Promise<void> {
 }
 
 function prefixLineCount(lines: readonly string[], cut: SeedCut): number {
-  if (cut.before !== undefined && cut.events !== undefined) {
+  if (cut.before !== undefined && cut.events !== undefined)
     throw new Error("name --before or --events, not both");
-  }
   if (cut.events !== undefined) {
     const count = Number(cut.events);
-    if (!Number.isInteger(count) || count < 0 || count > lines.length) {
+    if (!Number.isInteger(count) || count < 0 || count > lines.length)
       throw new Error(`--events ${cut.events}: the log holds ${String(lines.length)} events`);
-    }
     return count;
   }
   if (cut.before === undefined) return lines.length;

@@ -1,6 +1,6 @@
 import { append } from "#src/kernel/log.ts";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "#src/meta/filesystem.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { parentToolTree, stagedState } from "#src/builder/store.ts";

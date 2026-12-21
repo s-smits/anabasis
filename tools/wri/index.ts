@@ -2,14 +2,12 @@ import { campaignName } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/cli.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
 import { endingOf } from "#src/kernel/reports.ts";
-import { DAY_MS } from "#src/meta/clock.ts";
+import { countBy, DAY_MS, plural, pushTo, textOr } from "#src/meta/text.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asArray, asRecord, isString } from "#src/meta/json-shape.ts";
 import { basename, join, normalize } from "#src/meta/path.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
-import { countBy, pushTo } from "#src/meta/tally.ts";
-import { plural, textOr } from "#src/meta/text.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
 import { isCampaign, logEvents, packOf, type Run } from "../runs/registry.ts";
 import { tablesOf, VERDICTS, WRI } from "./findings.ts";
 

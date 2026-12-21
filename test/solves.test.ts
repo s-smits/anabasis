@@ -1,17 +1,17 @@
-import { conditionId, settingId } from "../src/kernel/condition.ts";
-import { describe, expect, it } from "bun:test";
-import { type ComparisonSpec, rejections } from "../src/campaign/comparison.ts";
 import {
   auditErrorOf,
   deliverablesSummary,
   effectiveRulings,
   isExcludedRejection,
   labelsIn,
+  settingId,
 } from "../src/kernel/solves.ts";
+import { describe, expect, it } from "bun:test";
+import { type ComparisonSpec, rejections } from "../src/campaign/comparison.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
 const at = "2026-11-05T00:00:00.000Z";
@@ -32,9 +32,13 @@ const solved: LogEvent[] = [
   {
     at,
     kind: "condition.recorded",
-    data: { id: conditionId(condition), condition: requireJsonValue(condition) },
+    data: { id: hashJsonValue(condition), condition: requireJsonValue(condition) },
   },
-  { at, kind: "solve.started", data: { solve: "s-1", condition: conditionId(condition), comparison: "g-1" } },
+  {
+    at,
+    kind: "solve.started",
+    data: { solve: "s-1", condition: hashJsonValue(condition), comparison: "g-1" },
+  },
   { at, kind: "solve.finished", data: { solve: "s-1", ending: rejection.ending } },
 ];
 const finding = (ruling: string | null): LogEvent => ({

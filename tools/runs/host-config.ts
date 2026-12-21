@@ -1,8 +1,7 @@
 import { copyFileSync, existsSync, rmSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, gitTextInEnv, mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { asRecord, isNumber, isString, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
 import { hostname, tmpdir } from "#src/meta/os.ts";
 import { capturedExecPath, errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { isAbsolute, isPrivateEnvPath, isSafePathSegment, join } from "#src/meta/path.ts";

@@ -7,12 +7,12 @@ import { releaseRows } from "#skills/promotion-tuner/scripts/table.ts";
 import { domainAlerts } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { LOG_FILE, read } from "#src/kernel/log.ts";
-import { DAY_MS } from "#src/meta/clock.ts";
+import { DAY_MS } from "#src/meta/text.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
 import {
   everyRun,
   isCampaign,

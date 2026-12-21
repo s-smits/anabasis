@@ -1,7 +1,7 @@
 import DOMAINS from "../tools/runs/domains.json" with { type: "json" };
 import { domainOf } from "../tools/runs/registry.ts";
 import { afterAll, describe, expect, test } from "bun:test";
-import { treeContent } from "../src/meta/digest.ts";
+import { hashJsonValue, treeContent } from "../src/meta/digest.ts";
 import {
   chmodSync,
   existsSync,
@@ -17,7 +17,6 @@ import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
-import { hashJsonValue } from "../src/meta/stable-json.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { parseRolloutLog } from "../studies/harness2/runner.ts";
 import {

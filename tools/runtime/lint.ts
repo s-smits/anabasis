@@ -1,5 +1,4 @@
-import { byFrequency } from "../../src/meta/tally.ts";
-import { plural } from "../../src/meta/text.ts";
+import { byFrequency, plural } from "../../src/meta/text.ts";
 import { existsSync } from "../../src/meta/filesystem.ts";
 import { parseJsonAs } from "../../src/meta/json-runtime.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";

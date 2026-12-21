@@ -1,4 +1,4 @@
-import type { Condition } from "../../src/kernel/condition.ts";
+import type { Condition } from "../../src/kernel/solves.ts";
 import {
   createAssistantMessageEventStream,
   createModels,
@@ -20,8 +20,7 @@ import { type EventKind, read } from "../../src/kernel/log.ts";
 import { type TaskPackage, taskVersion } from "../../src/kernel/task.ts";
 import type { Task } from "../../src/kernel/verify.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../../src/meta/filesystem.ts";
-import { isFunction, isString, type JsonObject } from "../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../src/meta/optional-key.ts";
+import { isFunction, isString, type JsonObject, keyIfDefined } from "../../src/meta/json-shape.ts";
 import { tmpdir } from "../../src/meta/os.ts";
 import { join, resolve } from "../../src/meta/path.ts";
 import { present } from "./matchers.ts";

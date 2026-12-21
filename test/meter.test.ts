@@ -20,8 +20,7 @@ import {
   sumSpent,
 } from "../src/kernel/meter.ts";
 import { activeClockOf, overloadOf, spansOf, unionMs, waitedMs, waitsOf } from "#skills/main/logs.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { nearly } from "./helpers/matchers.ts";
 
 const none = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };

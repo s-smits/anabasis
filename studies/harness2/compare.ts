@@ -17,11 +17,10 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isNumber, isRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { isNumber, isRecord, isString, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
 import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
 import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { readBlindRegistry, readConditionLock, withheldConfirmationFor } from "#tools/runs/bench-contract.ts";
+import { readBlindRegistry, readConditionLock } from "#tools/runs/bench-contract.ts";
 import {
   type BenchRecord,
   hasOneBefore,
@@ -33,7 +32,7 @@ import { HARNESS_DIR, harnessExportDigest } from "../shared/bundle.ts";
 import { DEFAULT_JUDGE_EFFORT, DEFAULT_JUDGE_MODEL, judgeHashOf } from "./judge.ts";
 import { armOf, bothWays, type Graded, levelLines, partOf } from "./levels.ts";
 import { capOf, keyOf, score, type Values } from "./score.ts";
-import { redactBlindText, tasksOf } from "./score-table.ts";
+import { assertUnblinded, redactBlindText, tasksOf } from "./score-table.ts";
 
 const OPTIONS = {
   out: { type: "string" },
@@ -118,6 +117,9 @@ const folderOf = (out: string, id: string): string => {
   if (!isSafePathSegment(id)) throw new Error(`invalid comparison id '${id}'`);
   return assertContainedNoSymlink(out, join(out, "comparisons", id));
 };
+const writePrettyJson = (file: string, value: JsonValue): void =>
+  replaceFile(file, `${capturedJsonStringify(value, null, 2)}\n`);
+
 const owes = (arm: string | undefined, task: string): boolean => arm !== "heldout" || hasOneBefore(task);
 
 export function benchmarkTasks(jb: string): string[] {
@@ -243,19 +245,16 @@ function commitTerms(
       }
       const merged = [...new Set([...prior, ...sealedProfessions])].toSorted();
       mkdirSync(out, { recursive: true });
-      replaceFile(target, `${capturedJsonStringify(merged, null, 2)}\n`);
+      writePrettyJson(target, merged);
     }
     mkdirSync(folder, { recursive: true });
     const termsBody = `${capturedJsonStringify(terms, null, 2)}\n`;
     replaceFile(join(folder, "terms.json"), termsBody);
     replaceFile(join(folder, "terms.sha256"), `${sha256(termsBody)}\n`);
-    replaceFile(join(folder, "key.json"), `${capturedJsonStringify(Object.fromEntries(key), null, 2)}\n`);
+    writePrettyJson(join(folder, "key.json"), Object.fromEntries(key));
   };
-  if (sealedProfessions !== undefined) {
-    withFileLock(join(out, ".sealed.lock"), writeFiles);
-  } else {
-    writeFiles();
-  }
+  if (sealedProfessions !== undefined) withFileLock(join(out, ".sealed.lock"), writeFiles);
+  else writeFiles();
 }
 
 export function fixTerms(planned: Planned): string[] {
@@ -263,49 +262,35 @@ export function fixTerms(planned: Planned): string[] {
   const folder = folderOf(out, id);
   if (existsSync(folder)) throw new Error(`${folder} is there already; terms are fixed once`);
   if (tasks.length === 0) throw new Error("comparison needs at least one task");
-  if (new Set(tasks).size !== tasks.length) {
-    const seen = new Set<string>();
-    const dupes = new Set<string>();
-    for (const task of tasks) {
-      if (seen.has(task)) dupes.add(task);
-      else seen.add(task);
-    }
-    throw new Error(`duplicate task id(s): ${[...dupes].join(", ")}`);
-  }
-  if (arms.length < 2 && repeats < 2) {
+  const dupes = [...new Set(tasks.filter((task, at) => tasks.indexOf(task) !== at))];
+  if (dupes.length > 0) throw new Error(`duplicate task id(s): ${dupes.join(", ")}`);
+  if (arms.length < 2 && repeats < 2)
     throw new Error("two arms, or one arm with --repeats 2, make a comparison");
-  }
-  if (minGain !== undefined && (!Number.isFinite(minGain) || minGain < 0)) {
+  if (minGain !== undefined && (!Number.isFinite(minGain) || minGain < 0))
     throw new Error("--min-gain takes a number of points per task from 0");
-  }
   const minTasks = minUnanimousTasks(LEVEL);
   let sealedProfessions: string[] | undefined;
   if (confirm === true) {
     if (arms.length < 2) throw new Error("confirmation compares at least two arms");
-    if (repeats < 2) {
+    if (repeats < 2)
       throw new Error("confirmation needs --repeats 2 or more to read A/A spread beside the comparison");
-    }
-    if (minGain === undefined || minGain <= 0) {
+    if (minGain === undefined || minGain <= 0)
       throw new Error("confirmation fixes --min-gain above 0 points per task before any rollout");
-    }
-    if (tasks.length < minTasks) {
+    if (tasks.length < minTasks)
       throw new Error(
         `confirmation at level ${String(LEVEL)} needs at least ${String(minTasks)} tasks to clear even with all wins; got ${String(tasks.length)} (repeats pool per task and cannot lower task-level p)`,
       );
-    }
     sealedProfessions = [...new Set(tasks.map(professionOf))].toSorted();
   }
   const closed = new Set(burned.map(professionOf));
   const shut = tasks.filter((task) => closed.has(professionOf(task)));
-  if (shut.length > 0) {
+  if (shut.length > 0)
     throw new Error(`in a burned profession: ${shut.join(", ")}; --burned "" reads noise on them`);
-  }
   const stored = arms.find((arm) => /^(?:sweep|again):/u.test(arm));
-  if (stored !== undefined) {
+  if (stored !== undefined)
     throw new Error(
       `${stored} is a stored rollout, never solved afresh here; score.ts table reads it beside`,
     );
-  }
   const existingSides = new Set(readBlindRegistry(out).allSides.keys());
   const { sides, key } = sidesOf(arms, repeats, existingSides);
   const terms: Terms = {
@@ -624,9 +609,7 @@ export function readLines(out: string, id: string, { unblind }: { readonly unbli
     lines.push(...crossSideLines({ tags, of, named, graded, blind }));
     if (terms.confirm === true && unblind) {
       const marker = join(folderOf(out, id), "unblinded.json");
-      if (!existsSync(marker)) {
-        replaceFile(marker, `${capturedJsonStringify({ id, at: new Date().toISOString() }, null, 2)}\n`);
-      }
+      if (!existsSync(marker)) writePrettyJson(marker, { id, at: new Date().toISOString() });
     }
     return lines;
   } catch (error) {
@@ -698,13 +681,7 @@ export function agreeLines(
   times: number,
   cap?: string,
 ): string[] {
-  const blind = readBlindRegistry(out);
-  for (const label of labels) {
-    const withheld = withheldConfirmationFor(blind, label);
-    if (withheld !== null) {
-      throw new Error(`${label} is withheld while confirmation ${withheld} remains blinded`);
-    }
-  }
+  assertUnblinded(out, labels);
   const dataset = join(out, "dataset");
   const judged = (label: string, time: number): Map<string, Map<number, number>> => {
     const name = againOf(label, time, cap);
@@ -779,24 +756,14 @@ export function deriveTree(from: string, guide: string, into: string): void {
       const { harness: derivedFrom, exportDigest: _stale, ...rest } = parsed;
       const hDir = join(into, HARNESS_DIR);
       const nextDigest = existsSync(hDir) ? harnessExportDigest(hDir) : undefined;
-      replaceFile(
-        exportedMeta,
-        `${capturedJsonStringify(
-          {
-            ...rest,
-            ...keyIfDefined("derivedFrom", isString(derivedFrom) ? derivedFrom : undefined),
-            ...keyIfDefined("exportDigest", nextDigest),
-          },
-          null,
-          2,
-        )}\n`,
-      );
+      writePrettyJson(exportedMeta, {
+        ...rest,
+        ...keyIfDefined("derivedFrom", isString(derivedFrom) ? derivedFrom : undefined),
+        ...keyIfDefined("exportDigest", nextDigest),
+      });
     }
   }
-  replaceFile(
-    join(into, "derived.json"),
-    `${capturedJsonStringify({ from, guide: sha256(guideBytes) }, null, 2)}\n`,
-  );
+  writePrettyJson(join(into, "derived.json"), { from, guide: sha256(guideBytes) });
 }
 
 const named = (values: Options, key: string): string => {
@@ -870,43 +837,30 @@ async function rejudge(values: Options): Promise<void> {
   if (!Array.isArray(labels) || labels.length === 0) throw new Error("name --of");
   const out = resolve(named(values, "out"));
   const jb = resolve(named(values, "jb"));
-  const blind = readBlindRegistry(out);
+  assertUnblinded(out, labels, "withheld for rejudge while");
   const currentHash = judgeHashOf(jb);
-  let lockedModel: string | undefined;
-  let lockedEffort: string | undefined;
+  let [lockedModel, lockedEffort]: [string | undefined, string | undefined] = [undefined, undefined];
   for (const label of labels) {
-    const withheld = withheldConfirmationFor(blind, label);
-    if (withheld !== null) {
+    const { lock } = readConditionLock(out, label);
+    if (lock === null) continue;
+    if (lock.judgeHash !== undefined && currentHash !== lock.judgeHash)
       throw new Error(
-        `${label} belongs to blinded confirmation ${withheld}; refusing rejudge before unblind`,
+        `${label}: judge digest (${currentHash.slice(0, 8)}) disagrees with locked ${lock.judgeHash.slice(0, 8)}`,
       );
+    const [armModel, armEffort] = [
+      lock.judgeModel ?? DEFAULT_JUDGE_MODEL,
+      lock.judgeEffort ?? DEFAULT_JUDGE_EFFORT,
+    ];
+    for (const [flag, given, want, locked] of [
+      ["--judge-model", values["judge-model"], armModel, lockedModel],
+      ["--judge-effort", values["judge-effort"], armEffort, lockedEffort],
+    ] as const) {
+      if (isString(given) && given !== want)
+        throw new Error(`${label}: ${flag} ${given} disagrees with locked ${want}`);
+      if (locked !== undefined && locked !== want)
+        throw new Error(`${label}: locked ${flag.slice(2)} ${want} disagrees with ${locked}`);
     }
-    const lock = readConditionLock(out, label);
-    if (lock.lock?.judgeHash !== undefined && currentHash !== lock.lock.judgeHash) {
-      throw new Error(
-        `${label}: judge digest (${currentHash.slice(0, 8)}) disagrees with locked ${lock.lock.judgeHash.slice(0, 8)}`,
-      );
-    }
-    if (lock.lock !== null) {
-      const armModel = lock.lock.judgeModel ?? DEFAULT_JUDGE_MODEL;
-      const armEffort = lock.lock.judgeEffort ?? DEFAULT_JUDGE_EFFORT;
-      if (isString(values["judge-model"]) && values["judge-model"] !== armModel) {
-        throw new Error(`${label}: --judge-model ${values["judge-model"]} disagrees with locked ${armModel}`);
-      }
-      if (isString(values["judge-effort"]) && values["judge-effort"] !== armEffort) {
-        throw new Error(
-          `${label}: --judge-effort ${values["judge-effort"]} disagrees with locked ${armEffort}`,
-        );
-      }
-      if (lockedModel !== undefined && lockedModel !== armModel) {
-        throw new Error(`${label}: locked judgeModel ${armModel} disagrees with ${lockedModel}`);
-      }
-      if (lockedEffort !== undefined && lockedEffort !== armEffort) {
-        throw new Error(`${label}: locked judgeEffort ${armEffort} disagrees with ${lockedEffort}`);
-      }
-      lockedModel = armModel;
-      lockedEffort = armEffort;
-    }
+    [lockedModel, lockedEffort] = [armModel, armEffort];
   }
   const times = whole(named(values, "times"), "times");
   const salt = named(values, "salt");
@@ -1046,13 +1000,7 @@ async function main(args: readonly string[]): Promise<void> {
     const [a, b] = values.of ?? [];
     if (a === undefined || b === undefined) throw new Error("levels reads two arms, each named by --of");
     const dataset = resolve(named(values, "dataset"));
-    const blind = readBlindRegistry(dirname(dataset));
-    for (const label of [a, b]) {
-      const withheld = withheldConfirmationFor(blind, label);
-      if (withheld !== null) {
-        throw new Error(`${label} is withheld while confirmation ${withheld} remains blinded`);
-      }
-    }
+    assertUnblinded(dirname(dataset), [a, b]);
     const { salt = null, unseal = false } = values;
     if (salt === null && unseal) throw new Error("--unseal reads beside --salt");
     const graded = { a: armOf(dataset, a), b: armOf(dataset, b) };

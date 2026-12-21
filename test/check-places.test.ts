@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { checkPlaces, fleetPlaces, namedPlaces, placeEnv, spread } from "../tools/runs/host-config.ts";
-import type { Place } from "../tools/runs/host-config.ts";
+import {
+  checkPlaces,
+  fleetPlaces,
+  namedPlaces,
+  type Place,
+  placeEnv,
+  spread,
+} from "../tools/runs/host-config.ts";
 
 const CHECKS = [undefined, 1, 2, 3] as const;
 const lists = (length: number): (number | undefined)[][] =>

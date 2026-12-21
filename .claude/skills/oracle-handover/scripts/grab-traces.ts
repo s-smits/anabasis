@@ -3,11 +3,9 @@ import { type CommandArgs, CommandFailure, printed, runCommand } from "#skills/m
 import { LOG_FILE, type LogEvent, read } from "#src/kernel/log.ts";
 import { type Call, type TraceRole, tracesIn, type Turn } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined, keyIfNotNull } from "#src/meta/optional-key.ts";
+import { asRecord, isString, keyIfDefined, keyIfNotNull } from "#src/meta/json-shape.ts";
 import { basename, dirname } from "#src/meta/path.ts";
-import { plural } from "#src/meta/text.ts";
-import { pushTo } from "#src/meta/tally.ts";
+import { plural, pushTo } from "#src/meta/text.ts";
 import { CODING_TOOLS } from "#src/meta/bundle-layout.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 

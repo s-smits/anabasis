@@ -1,4 +1,4 @@
-import { conditionId } from "../src/kernel/condition.ts";
+import { solvesIn, writtenTasks } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   createAssistantMessageEventStream,
@@ -14,12 +14,11 @@ import { inExaminerSandbox } from "../src/examiner/shell.ts";
 import { EXAMINER_HOMES, examinerDirs } from "../src/sandbox/policy.ts";
 import { writing } from "../src/examiner/write.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
-import { solvesIn, writtenTasks } from "../src/kernel/solves.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { billedAll } from "../src/kernel/meter.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import type { Verifier } from "../src/kernel/verify.ts";
-import { sha256OfFile } from "../src/meta/digest.ts";
+import { hashJsonValue, requireJsonValue, sha256OfFile } from "../src/meta/digest.ts";
 import {
   existsSync,
   lstatSync,
@@ -37,7 +36,6 @@ import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
 import {
   bash,
   call,
@@ -339,8 +337,8 @@ describe("the home a wall keeps for a campaign's writing sessions", () => {
     const ran = condition("v-e", "h1");
     append(s.log, "task.proposed", { version: "v-e", taskId: EXAMPLE.taskId, task: { ...EXAMPLE } });
     append(s.log, "comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h2" });
-    append(s.log, "condition.recorded", { id: conditionId(ran), condition: requireJsonValue(ran) });
-    append(s.log, "solve.started", { solve: "t-1", condition: conditionId(ran), comparison: "g-1" });
+    append(s.log, "condition.recorded", { id: hashJsonValue(ran), condition: requireJsonValue(ran) });
+    append(s.log, "solve.started", { solve: "t-1", condition: hashJsonValue(ran), comparison: "g-1" });
     append(s.log, "solve.call", { solve: "t-1", tool: "bash", args: { command: "ls" } });
     append(s.log, "solve.finished", {
       solve: "t-1",

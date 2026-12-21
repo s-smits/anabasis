@@ -3,6 +3,7 @@ import {
   Area,
   Bar,
   BarChart,
+  type BarShapeProps,
   CartesianGrid,
   Tooltip as ChartTooltip,
   ComposedChart,
@@ -12,17 +13,19 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { BarShapeProps } from "recharts";
 import type { ComparisonBar, Move, Promotion, RoleSpend, SpendPoint } from "../../models.ts";
 import {
   carriedText,
   CARRIERS,
   digestText,
+  type EfficiencyRow,
   efficiencyRows,
+  type HeadroomRow,
   headroomRows,
   money,
   promotionSpendMarks,
   pText,
+  type SignalRow,
   signalRows,
   signedPercentText,
   spendRoles,
@@ -30,7 +33,6 @@ import {
   tallyText,
   time,
 } from "../../views/campaign-data.ts";
-import type { EfficiencyRow, HeadroomRow, SignalRow } from "../../views/campaign-data.ts";
 
 export { ChartTooltip };
 

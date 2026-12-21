@@ -19,14 +19,12 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, type JsonObject } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { asRecord, isNumber, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, isAbsolute, isPrivateEnvPath, join, resolve } from "#src/meta/path.ts";
 import { runCaptured } from "#src/meta/subprocess.ts";
-import { SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
-import { claimRoot } from "#src/sandbox/sandbox-root.ts";
+import { claimRoot, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { PER_TEST_WALL_MS } from "#tools/runtime/test-suite.ts";
 import { cleanLocalTestEnv, type FileCoverage } from "./shared.ts";
 

@@ -1,5 +1,5 @@
 import { starterIn, starterReads } from "#src/campaign/climb.ts";
-import { short } from "#src/campaign/move.ts";
+import { short } from "#src/campaign/admission.ts";
 import { DRAFT_NOTES_HEADING, draftOf } from "#src/campaign/opening.ts";
 import { formatKeys, QUOTE_WORDS, readHarnessFiles, scanTaskLeaks, toolSpec } from "#src/harness/files.ts";
 import {
@@ -20,21 +20,22 @@ import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import { existsSync, lstatSync, readFileSync } from "#src/meta/filesystem.ts";
 import { asRecord, asString, asStrings, isString, textOf } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
-import { countBy } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
+import { countBy, plural } from "#src/meta/text.ts";
 import { draftAuditPasses, unverifiedFinalPasses } from "./components.ts";
 import {
   emitIf,
   heavyPracticeByBuild,
+  type Index,
   indexOf,
   measured,
   percent,
   share,
+  type Solve,
   tally,
   TEST,
   text,
+  type Trigger,
 } from "./folds.ts";
-import type { Index, Solve, Trigger } from "./folds.ts";
 import { proposedTasks } from "./tasks.ts";
 import { keptStates, writtenIn } from "./trajectory.ts";
 

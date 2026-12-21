@@ -1,7 +1,6 @@
-import { stopRule } from "../../../../src/campaign/admission.ts";
+import { decidedLine, namesOf, type ScheduledAction, stopRule } from "../../../../src/campaign/admission.ts";
 import { epochsOf } from "../../../../src/campaign/climb.ts";
 import { fixedIn, type Report, reported } from "../../../../src/campaign/comparison.ts";
-import { decidedLine, namesOf, type ScheduledAction } from "../../../../src/campaign/move.ts";
 import { budgetLeft, openingOf, recordedSetting } from "../../../../src/campaign/opening.ts";
 import { nextBound, openSteps } from "../../../../src/campaign/summary.ts";
 import {
@@ -24,10 +23,16 @@ import {
   pairsReported,
 } from "../../../../src/kernel/reports.ts";
 import { passed, type Ran } from "../../../../src/kernel/solves.ts";
-import { asNumber, asString, isNumber, isString, textOf } from "../../../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
+import {
+  asNumber,
+  asString,
+  isNumber,
+  isString,
+  keyIfDefined,
+  textOf,
+} from "../../../../src/meta/json-shape.ts";
 import { errorMessage } from "../../../../src/meta/process.ts";
-import { median } from "../../../../src/meta/tally.ts";
+import { median } from "../../../../src/meta/text.ts";
 import { decidedOn } from "../../../../tools/runs/view.ts";
 import {
   type CampaignList,

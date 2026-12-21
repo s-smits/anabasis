@@ -1,4 +1,4 @@
-import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
+import { type Condition, recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { campaignOf, type CampaignStep, openSteps } from "../src/campaign/summary.ts";
@@ -7,8 +7,7 @@ import { append, type EventKind, read } from "../src/kernel/log.ts";
 import { billedAll, billedFor } from "../src/kernel/meter.ts";
 import { latestBuilt } from "../src/kernel/reports.ts";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { viewLines } from "../tools/runs/view.ts";

@@ -1,5 +1,5 @@
 import { osIsolationSupport } from "./helpers/wall.ts";
-import { solveDirs } from "../src/sandbox/policy.ts";
+import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
@@ -26,11 +26,9 @@ import {
 } from "../src/kernel/answer-files.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { verdictsOf } from "../src/kernel/solves.ts";
-import { sha256 } from "../src/meta/digest.ts";
+import { hashJsonValue, sha256 } from "../src/meta/digest.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { hashJsonValue } from "../src/meta/stable-json.ts";
-import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 import { type Desk, openDesk, submitTool, text, tool } from "../src/tools/answer.ts";
 import { sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";

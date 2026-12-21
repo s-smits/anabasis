@@ -1,4 +1,4 @@
-import { lastHost } from "#src/kernel/condition.ts";
+import { lastHost } from "#src/kernel/solves.ts";
 import { campaignLabel } from "#skills/main/logs.ts";
 import { printed } from "#skills/main/cli.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
@@ -8,7 +8,7 @@ import { mainTree } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { capturedExecPath, parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
+import { hashJsonValue } from "#src/meta/digest.ts";
 import { runSync } from "#src/meta/subprocess.ts";
 import { hasText, plural } from "#src/meta/text.ts";
 import { receipts, stillRunning } from "../runs/receipt.ts";

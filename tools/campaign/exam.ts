@@ -3,7 +3,7 @@ import { formatDraftFinding, reviewDraft } from "#src/audit/draft-audit.ts";
 import { examStaged, openingOf, stagedExamOf } from "#src/campaign/opening.ts";
 import { proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { requireBetweenDraws } from "#src/kernel/reports.ts";
-import { sha256 } from "#src/meta/digest.ts";
+import { hashJsonValue, requireJsonValue, sha256 } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
 import {
   admittedExtensions,
@@ -62,11 +62,9 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { isString, type JsonObject, type JsonValue } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { isString, type JsonObject, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
 import { basename, dirname, isSafePathSegment, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
-import { hashJsonValue, requireJsonValue } from "#src/meta/stable-json.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
 import { type PublicResource, publicResource } from "#src/tools/answer.ts";
 

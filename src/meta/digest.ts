@@ -1,5 +1,7 @@
 import { closeSync, lstatSync, openSync, readlinkSync, readSync, statSync } from "./filesystem.ts";
 import { join } from "./path.ts";
+import { capturedJsonStringify as stringify } from "./json-runtime.ts";
+import { isBoolean, isNumber, isObject, isString, type JsonValue } from "./json-shape.ts";
 
 export const sha256 = (value: string | Uint8Array): string =>
   new Bun.CryptoHasher("sha256").update(value).digest("hex");
@@ -45,7 +47,7 @@ export const statEntries = (dir: string) =>
     return { path, full, stat: lstatSync(full) };
   });
 
-export const stampOf = (entries: ReturnType<typeof statEntries>): string =>
+const stampOf = (entries: ReturnType<typeof statEntries>): string =>
   sha256(
     entries
       .map(
@@ -65,3 +67,103 @@ export const treeContent = (dir: string): { path: string; mode: number; content:
   statEntries(dir).map(entryContent);
 
 export const treeStamp = (real: string): string => stampOf(statEntries(real));
+
+const { isArray } = Array;
+const objectKeys = Object.keys;
+
+export const compareCodeUnits = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+function writeSorted(value: unknown, keepUndefined: boolean, emit: (chunk: string) => void): void {
+  if (isArray(value)) {
+    emit("[");
+    for (let i = 0; i < value.length; i += 1) {
+      if (i > 0) emit(",");
+      writeSorted(value[i], keepUndefined, emit);
+    }
+    return emit("]");
+  }
+  if (isObject(value)) {
+    const record = /* SAFETY: reached only when `isObject(value)`. */ value as Record<string, JsonValue>;
+    emit("{");
+    let first = true;
+    for (const key of objectKeys(record).toSorted(compareCodeUnits)) {
+      const child = record[key];
+      if (keepUndefined || child !== undefined) {
+        emit(`${first ? "" : ","}${stringify(key)}:`);
+        first = false;
+        writeSorted(child, keepUndefined, emit);
+      }
+    }
+    return emit("}");
+  }
+  emit(stringify(value) ?? (keepUndefined ? "undefined" : "null"));
+}
+
+function isPlainJson(root: unknown, omitUndefined: boolean): boolean {
+  const seen = new Set<object>();
+  const walk = (value: unknown): boolean => {
+    if (value === null || isString(value) || isBoolean(value)) return true;
+    if (isNumber(value)) return Number.isFinite(value);
+    if (!isObject(value) || seen.has(value)) return false;
+    const proto: unknown = Object.getPrototypeOf(value);
+    seen.add(value);
+    try {
+      if (isArray(value)) {
+        if (proto !== Array.prototype || Reflect.ownKeys(value).length !== value.length + 1) return false;
+        for (let i = 0; i < value.length; i += 1) {
+          const desc = Object.getOwnPropertyDescriptor(value, i);
+          if (desc?.enumerable !== true || !("value" in desc) || !walk(desc.value)) return false;
+        }
+        return true;
+      }
+      if (proto !== Object.prototype && proto !== null) return false;
+      for (const key of Reflect.ownKeys(value)) {
+        if (!isString(key)) return false;
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        if (desc?.enumerable !== true || !("value" in desc)) return false;
+        if (desc.value === undefined && omitUndefined) continue;
+        if (!walk(desc.value)) return false;
+      }
+      return true;
+    } finally {
+      seen.delete(value);
+    }
+  };
+  return walk(root);
+}
+
+function assertCleanJson(value: unknown): void {
+  if (value !== undefined && !isPlainJson(value, true)) throw new Error("value is not stable finite JSON");
+}
+
+function renderSorted(value: unknown, keepUndefined: boolean): string {
+  const parts: string[] = [];
+  writeSorted(value, keepUndefined, (chunk) => {
+    parts.push(chunk);
+  });
+  return parts.join("");
+}
+
+export const canonicalJson = (value: unknown): string => renderSorted(value, true);
+const stableJson = (value: unknown): string => {
+  assertCleanJson(value);
+  return renderSorted(value === undefined ? null : value, false);
+};
+export const sameJsonValue = (left: unknown, right: unknown): boolean =>
+  stableJson(left) === stableJson(right);
+
+export function hashJsonValue(value: unknown): string {
+  assertCleanJson(value);
+  const hasher = new Bun.CryptoHasher("sha256");
+  writeSorted(value === undefined ? null : value, false, (chunk) => {
+    hasher.update(chunk);
+  });
+  return hasher.digest("hex");
+}
+
+export function requireJsonValue(value: unknown): JsonValue {
+  if (!isPlainJson(value, false)) throw new Error("value is not plain finite JSON");
+  // SAFETY: `isPlainJson(value, false)` verified finite acyclic plain JSON with no undefined properties.
+  return value as JsonValue;
+}

@@ -21,12 +21,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { killProcessGroupId } from "../src/meta/subprocess.ts";
-import { hostScratch } from "../src/sandbox/policy.ts";
-import { releaseRoot } from "../src/sandbox/sandbox-root.ts";
+import { hostScratch, releaseRoot } from "../src/sandbox/policy.ts";
 
 const MARK = `ana-verify-${crypto.randomUUID().slice(0, 8)}`;
 const LINGER = `linger-${MARK}`;

@@ -1,4 +1,4 @@
-import { CODEX_AUTH } from "#src/agent/backends/codex-auth.ts";
+import { CODEX_AUTH } from "#src/agent/backends/antigravity-auth.ts";
 import { readOpeningProject } from "#src/campaign/opening.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
 import { LOG_FILE, truncatePartial } from "#src/kernel/log.ts";
@@ -12,12 +12,17 @@ import {
   replaceFile,
   rmSync,
 } from "#src/meta/filesystem.ts";
-import { hold, release, runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
+import { hold, pooled, release, runCaptured, runTextOrThrow } from "#src/meta/subprocess.ts";
 import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asNumber, asRecord, isBoolean, isString, type JsonValue } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import {
+  asNumber,
+  asRecord,
+  isBoolean,
+  isString,
+  type JsonValue,
+  keyIfDefined,
+} from "#src/meta/json-shape.ts";
 import { dirname, isAbsolute, isSafePathSegment, join } from "#src/meta/path.ts";
-import { pooled } from "#src/meta/pool.ts";
 import { capturedSpawn, errorMessage, runtimeProcess, warn } from "#src/meta/process.ts";
 import { scanText } from "../secrets/scan.ts";
 import { SYNCED_PROGRAMS_ONLY_MARKER } from "./bench-contract.ts";
@@ -220,18 +225,21 @@ async function filesOf(host: Host, folder: string): Promise<{ taken: string[]; l
   return { taken, left: [...left].toSorted() };
 }
 
+const recordObservation = (dir: string, run: RemoteRun, wholeBytes: number | undefined): void =>
+  keepObservation(dir, {
+    open: run.open,
+    kept: run.kept,
+    stderr: run.stderr,
+    ...keyIfDefined("wholeBytes", wholeBytes),
+  });
+
 function copyOrReuse(run: RemoteRun, into: string, depth: Depth) {
   const exists = fileStat(into)?.isDirectory() === true;
   const bytes = exists ? (fileStat(join(into, LOG_FILE))?.size ?? null) : null;
   const wholeBytes = exists ? observationAt(into)?.wholeBytes : undefined;
   const closedWhole = !run.open && !run.kept && isArchived(run) && wholeBytes === run.bytes;
   if (run.bytes !== null && bytes === run.bytes && (depth === "record" || closedWhole)) {
-    keepObservation(into, {
-      open: run.open,
-      kept: run.kept,
-      stderr: run.stderr,
-      ...keyIfDefined("wholeBytes", wholeBytes),
-    });
+    recordObservation(into, run, wholeBytes);
     return null;
   }
   return { exists, bytes, wholeBytes };
@@ -326,12 +334,7 @@ async function refresh(run: RemoteRun, into: string, host: Host, depth: Depth): 
     });
     const wholeBytes =
       depth === "whole" && !run.open && !run.kept && isArchived(run) ? logBytes : copy.wholeBytes;
-    keepObservation(folder, {
-      open: run.open,
-      kept: run.kept,
-      stderr: run.stderr,
-      ...keyIfDefined("wholeBytes", wholeBytes),
-    });
+    recordObservation(folder, run, wholeBytes);
     publishSnapshot(folder, into, depth);
     published = true;
     return held;

@@ -1,5 +1,5 @@
 import { osIsolationSupport } from "./helpers/wall.ts";
-import { solveDirs } from "../src/sandbox/policy.ts";
+import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
 import { describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ExecutionEnv, FileError, Result } from "@earendil-works/pi-durable/env";
@@ -17,7 +17,6 @@ import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { type CommandSandbox, sandboxBase, solverSandbox } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
-import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
 const context = BACKGROUND_CONTEXT;
 const SECRET = "repository-canary-must-stay-hidden";

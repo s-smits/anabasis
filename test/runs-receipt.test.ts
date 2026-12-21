@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -18,23 +19,24 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 let before: string;
 let withMechanism: string;
 
+const receiptFor = (commit: string, at = "2026-10-26T00:00:00.000Z") => ({
+  at,
+  pid: 1,
+  flags: [],
+  envFile: null,
+  commit,
+  dirty: false,
+  load: 0,
+  cores: 1,
+});
+
 function campaign(name: string, commits: readonly string[]): void {
   const folder = join(repo, "data", "runs", "here", name);
   mkdirSync(folder, { recursive: true });
   const log = join(folder, "log.jsonl");
   writeFileSync(log, "");
-  for (const [index, commit] of commits.entries()) {
-    writeReceipt(log, `run-${String(index + 1)}`, {
-      at: "2026-10-26T00:00:00.000Z",
-      pid: 1,
-      flags: [],
-      envFile: null,
-      commit,
-      dirty: false,
-      load: 0,
-      cores: 1,
-    });
-  }
+  for (const [index, commit] of commits.entries())
+    writeReceipt(log, `run-${String(index + 1)}`, receiptFor(commit));
 }
 
 async function selected(...args: string[]) {
@@ -125,67 +127,30 @@ describe("a launched run", () => {
     const dir = join(repo, "data", "runs", "here", "pause-align");
     mkdirSync(dir, { recursive: true });
     const log = join(dir, "log.jsonl");
+    const row = (sec: number, kind: string, data: JsonObject) =>
+      JSON.stringify({ at: `2026-12-20T00:00:${String(sec).padStart(2, "0")}.000Z`, kind, data });
     const lines = [
-      JSON.stringify({
-        at: "2026-12-20T00:00:00.000Z",
-        kind: "campaign.opened",
-        data: { brief: "b", checks: "c" },
-      }),
-      ...Array.from({ length: 6 }, (_, idx) =>
-        JSON.stringify({
-          at: `2026-12-20T00:00:0${String(idx + 1)}.000Z`,
-          kind: "solve.call",
-          data: { solve: "s-1", tool: "bash" },
-        }),
-      ),
-      JSON.stringify({
-        at: "2026-12-20T00:00:10.000Z",
-        kind: "campaign.word",
-        data: { word: "pause", why: "before relaunch" },
-      }),
-      JSON.stringify({
-        at: "2026-12-20T00:00:15.000Z",
-        kind: "campaign.opened",
-        data: { brief: "b", checks: "c", project: "buffer" },
-      }),
-      JSON.stringify({
-        at: "2026-12-20T00:00:25.000Z",
-        kind: "solve.call",
-        data: { solve: "s-2", tool: "bash" },
-      }),
+      row(0, "campaign.opened", { brief: "b", checks: "c" }),
+      ...Array.from({ length: 6 }, (_, i) => row(i + 1, "solve.call", { solve: "s-1", tool: "bash" })),
+      row(10, "campaign.word", { word: "pause", why: "before relaunch" }),
+      row(15, "campaign.opened", { brief: "b", checks: "c", project: "buffer" }),
+      row(25, "solve.call", { solve: "s-2", tool: "bash" }),
     ];
     writeFileSync(log, `${lines.join("\n")}\n`);
-    writeReceipt(log, "run-1", {
-      at: "2026-12-20T00:00:20.000Z",
-      pid: 1,
-      flags: [],
-      envFile: null,
-      commit: withMechanism,
-      dirty: false,
-      load: 0,
-      cores: 1,
-    });
+    writeReceipt(log, "run-1", receiptFor(withMechanism, "2026-12-20T00:00:20.000Z"));
     const now = Date.parse("2026-12-20T00:00:30.000Z");
-    const full = read(log);
-    const filtered = read(log, TRACE_KINDS);
-    expect(activePauseSince(full, launchOf(log, full).index, now)).toBeNull();
-    expect(activePauseSince(filtered, launchOf(log, filtered).index, now)).toBeNull();
-
+    for (const ev of [read(log), read(log, TRACE_KINDS)])
+      expect(activePauseSince(ev, launchOf(log, ev).index, now)).toBeNull();
     append(log, "campaign.word", { word: "pause", why: "after relaunch" });
-    const fullAfter = read(log);
-    const filteredAfter = read(log, TRACE_KINDS);
-    expect(activePauseSince(fullAfter, launchOf(log, fullAfter).index, Date.now())?.event.data.why).toBe(
-      "after relaunch",
-    );
-    expect(
-      activePauseSince(filteredAfter, launchOf(log, filteredAfter).index, Date.now())?.event.data.why,
-    ).toBe("after relaunch");
+    for (const ev of [read(log), read(log, TRACE_KINDS)])
+      expect(activePauseSince(ev, launchOf(log, ev).index, Date.now())?.event.data.why).toBe(
+        "after relaunch",
+      );
 
     const prev = process.cwd();
     process.chdir(repo);
     try {
-      const entry = localCatalogue().find(({ name }) => name === "pause-align");
-      expect(entry?.project).toBe("buffer");
+      expect(localCatalogue().find(({ name }) => name === "pause-align")?.project).toBe("buffer");
     } finally {
       process.chdir(prev);
     }

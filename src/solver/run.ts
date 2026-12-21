@@ -1,10 +1,9 @@
-import type { Limits } from "../kernel/condition.ts";
-import { solveDirs } from "../sandbox/policy.ts";
+import type { Limits } from "../kernel/solves.ts";
+import { claimRoot, solveDirs } from "../sandbox/policy.ts";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { answerFormatFault } from "../kernel/answer-schema.ts";
-import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { type AnswerFile, DELIVERABLES, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { append, CALL_KINDS, readCompact } from "../kernel/log.ts";
 import { NOTHING_SPENT, priceKey } from "../kernel/meter.ts";
@@ -18,25 +17,25 @@ import {
   unanswered,
 } from "../kernel/solve.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
-import { clockText } from "../meta/clock.ts";
+import { clockText } from "../meta/text.ts";
 import { lstatSync } from "../meta/filesystem.ts";
-import { asRecord, asStrings, isString, type JsonValue, numberOf } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
 import { CLAUDE_RESPONSE_MODELS } from "../agent/backends/claude.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
-import { claimRoot } from "../sandbox/sandbox-root.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
 import {
   BEFORE_SUBMIT,
+  codingTools,
   openDesk,
   type PublicResource,
+  selectedCodingTools,
+  submitHookCommand,
   submitTool,
   tavilySearchTools,
 } from "../tools/answer.ts";
-import { codingTools, selectedCodingTools, submitHookCommand } from "../tools/coding.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import {
   type CommandSandbox,
@@ -238,10 +237,9 @@ async function attemptSolve(
       ...new Set(
         run.turns.flatMap((turn) => [
           ...(turn.responseModel === undefined ? [] : [turn.responseModel]),
-          ...(turn.diagnostics ?? []).flatMap((d) => {
-            const models = d.type === CLAUDE_RESPONSE_MODELS ? asRecord(d.details)?.models : undefined;
-            return asStrings(models);
-          }),
+          ...(turn.diagnostics ?? []).flatMap((d) =>
+            d.type === CLAUDE_RESPONSE_MODELS ? asStrings(asRecord(d.details)?.models) : [],
+          ),
         ]),
       ),
     ],
@@ -261,12 +259,11 @@ async function attemptSolve(
 
 class BrokenHarness extends Error {}
 class BuildDrift extends Error {}
-const brokenHarness = (error: unknown): never => {
-  throw new BrokenHarness(errorMessage(error));
-};
-const buildDrift = (error: unknown): never => {
-  throw new BuildDrift(errorMessage(error));
-};
+const rethrowAs =
+  (Ctor: typeof BrokenHarness | typeof BuildDrift) =>
+  (error: unknown): never => {
+    throw new Ctor(errorMessage(error));
+  };
 
 async function openSolverRuntime(
   request: SolveRequest,
@@ -280,12 +277,12 @@ async function openSolverRuntime(
     otherTrees: request.otherTrees,
     packRoots: request.packRoots,
     signal: request.kill,
-  }).catch(request.toolBuild !== undefined ? buildDrift : brokenHarness);
+  }).catch(rethrowAs(request.toolBuild !== undefined ? BuildDrift : BrokenHarness));
   if (
     request.toolBuild !== undefined &&
     (built.buildDir !== request.toolBuild.dir || built.outputDigest !== request.toolBuild.outputDigest)
   ) {
-    buildDrift(new Error("toolchain build output changed after condition registration"));
+    throw new BuildDrift("toolchain build output changed after condition registration");
   }
   const commandSandbox = solverSandbox({
     base,
@@ -324,8 +321,7 @@ async function executeSolve(
     null,
     null,
   ];
-  let network: NetworkReach | undefined;
-  let prompts = 0;
+  let [network, prompts]: [NetworkReach | undefined, number] = [undefined, 0];
   try {
     release = await claimRoot(dirs.root);
     const base = await sandboxBase(
@@ -335,7 +331,7 @@ async function executeSolve(
     );
     const seeded = seedHome(dirs.home, request.task, request.resources, request.contract.answerFormat);
     const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
-    const harness = await openHarness(request.harness).catch(brokenHarness);
+    const harness = await openHarness(request.harness).catch(rethrowAs(BrokenHarness));
     digest = harness.digest;
     const { built, commandSandbox, capabilities } = await openSolverRuntime(
       request,
@@ -344,19 +340,10 @@ async function executeSolve(
       dirs,
       clock,
     );
-    const remainingTurns = () =>
-      limits.modelTurns === undefined ? undefined : limits.modelTurns - turns.length;
-    const remainingWallSeconds = () => {
-      const elapsed = usedSeconds(clock);
-      return elapsed === null ? undefined : clock.seconds - elapsed;
-    };
-    const digests = seededDigests(
-      request.task.publicInput,
-      request.resources,
-      isWorkspaceContract(request.contract),
-    );
-    env = sandboxedEnv(commandSandbox);
-    const liveEnv = env;
+    const workspace = isWorkspaceContract(request.contract);
+    const digests = seededDigests(request.task.publicInput, request.resources, workspace);
+    const liveEnv = sandboxedEnv(commandSandbox);
+    env = liveEnv;
     const defined = await Promise.resolve()
       .then(() => [
         ...codingTools(commandSandbox, selectedCodingTools(harness.presets), harness.tools),
@@ -365,17 +352,19 @@ async function executeSolve(
           desk,
           request.contract,
           digests,
-          beforeSubmitRunner(
-            commandSandbox,
-            liveEnv,
-            isWorkspaceContract(request.contract) ? digests : undefined,
-          ),
-          { remainingTurns, remainingWallSeconds },
+          beforeSubmitRunner(commandSandbox, liveEnv, workspace ? digests : undefined),
+          {
+            remainingTurns: () =>
+              limits.modelTurns === undefined ? undefined : limits.modelTurns - turns.length,
+            remainingWallSeconds: () => {
+              const elapsed = usedSeconds(clock);
+              return elapsed === null ? undefined : clock.seconds - elapsed;
+            },
+          },
         ),
       ])
-      .catch(brokenHarness);
+      .catch(rethrowAs(BrokenHarness));
     network = await networkReach(commandSandbox, keyIfDefined("comparison", request.comparison));
-    const workspace = isWorkspaceContract(request.contract);
     const prompt = systemPrompt({
       home: dirs.home,
       guide: harness.guide,
@@ -598,23 +587,16 @@ export async function judge(request: SolveRequest, id: string, run: SolveRun): P
       ),
       ...(verdict ?? { kind: "fail", fault }),
     });
-    if (verdict?.kind === "non-result") {
+    if (verdict?.kind === "non-result")
       return { outcome: "non-result", kind: "verifier", reason: verdict.reason };
-    }
-    if (verdict?.kind === "faulty") {
+    if (verdict?.kind === "faulty")
       return { outcome: "non-result", kind: "check", reason: `${verdict.check}: ${verdict.reason}` };
-    }
     return verdict?.kind === "pass" ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" };
   }
   if (run.flagged !== undefined) return { outcome: "flagged", reason: run.flagged };
   if (run.crash !== null) return { outcome: "non-result", kind: "sandbox-crash", reason: run.crash };
   if (run.broken !== null) return { outcome: "fail", kind: "broken-harness", reason: run.broken };
-  return unanswered({
-    wallEnded: run.wallEnded,
-    silentSeconds: run.silentSeconds,
-    turnsEnded: run.turnsEnded,
-    last: run.turns.at(-1),
-  });
+  return unanswered({ ...run, last: run.turns.at(-1) });
 }
 
 function bytesUnder(dir: string): number | null {

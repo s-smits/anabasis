@@ -4,7 +4,7 @@ import { LOG_FILE } from "#src/kernel/log.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { gitMaybe, mainTree } from "#src/meta/git.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
 import { plural } from "#src/meta/text.ts";
 import { receipts } from "#tools/runs/receipt.ts";
 import { archiveOf, domainOf } from "#tools/runs/registry.ts";

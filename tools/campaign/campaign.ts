@@ -5,7 +5,8 @@ import {
   recordCondition,
   type Setting,
   settingId,
-} from "#src/kernel/condition.ts";
+  type solverLast,
+} from "#src/kernel/solves.ts";
 import {
   type Api,
   clampThinkingLevel,
@@ -22,7 +23,7 @@ import { judgePair, type PairRequest } from "#src/audit/judge.ts";
 import { practised, type Practised } from "#src/builder/session.ts";
 import { resolveSolverTools, writeProgramsControl } from "#src/builder/store.ts";
 import { comparisonToolsPinner } from "#src/campaign/comparison.ts";
-import { DIGEST, namesOf } from "#src/campaign/move.ts";
+import { DIGEST, namesOf } from "#src/campaign/admission.ts";
 import {
   draftOf,
   LIMITS,
@@ -35,7 +36,6 @@ import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/programs.ts";
 import { writeStarter } from "#src/harness/starter.ts";
 import { departure } from "#src/kernel/acceptance.ts";
-import type { solverLast } from "#src/kernel/solves.ts";
 import { type Contract, contractHash } from "#src/kernel/contract.ts";
 import {
   append,
@@ -66,12 +66,11 @@ import {
 import { worktrees } from "#src/meta/git.ts";
 import { hold, release } from "#src/meta/subprocess.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { textOf } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
 import { capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
-import { hashJsonValue, sameJsonValue } from "#src/meta/stable-json.ts";
+import { hashJsonValue, sameJsonValue } from "#src/meta/digest.ts";
 import { campaignLog, CODE_TREES, codeOf, FOLLOWED, REPO, SEED_FILE, treeFault } from "../runs/registry.ts";
 import { stageExam, sweepResources, taskCheckers } from "./exam.ts";
 

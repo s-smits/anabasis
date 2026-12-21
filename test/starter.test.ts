@@ -17,7 +17,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { CODING_TOOLS } from "../src/meta/bundle-layout.ts";
-import { codingTools, selectedCodingTools } from "../src/tools/coding.ts";
+import { codingTools, selectedCodingTools } from "../src/tools/answer.ts";
 import { type CommandSandbox, makeSolveDirs } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { portableGuide, readHarnessFiles } from "../src/harness/files.ts";

@@ -26,9 +26,15 @@ import {
   type Verifier,
   type VerifyResult,
 } from "../src/kernel/verify.ts";
-import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
-import { sameJsonValue } from "../src/meta/stable-json.ts";
+import {
+  asRecord,
+  isNumber,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  keyIfDefined,
+} from "../src/meta/json-shape.ts";
+import { sameJsonValue } from "../src/meta/digest.ts";
 import { matching } from "./helpers/matchers.ts";
 
 const BRIEF: Brief = {

@@ -1,8 +1,12 @@
 // no fix
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import { asString, isString } from "#src/meta/json-shape.ts";
-import { functionParameterTypeAnnotation, isNode, nodeFields } from "../../anti-slop/shared.ts";
-import type { KeyedNode as AnyNode } from "../../anti-slop/shared.ts";
+import {
+  type KeyedNode as AnyNode,
+  functionParameterTypeAnnotation,
+  isNode,
+  nodeFields,
+} from "../../anti-slop/shared.ts";
 import type { RuleExample } from "../../rule-examples.ts";
 import { containsUnknownType } from "../shared.ts";
 

@@ -1,16 +1,13 @@
-import { conditionId } from "../src/kernel/condition.ts";
 import { describe, expect, it } from "bun:test";
 import { cohortSplitSummary } from "../src/campaign/climb.ts";
-import type { ScheduledAction } from "../src/campaign/move.ts";
-import type { Plan } from "../src/campaign/admission.ts";
+import type { Plan, ScheduledAction } from "../src/campaign/admission.ts";
 import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
 import { comparisonToolErrors } from "../src/kernel/trace.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
-import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { solved } from "../tools/campaign/round.ts";
 import { formatCampaignStatus } from "../tools/campaign/campaign-actions.ts";
 import {
@@ -25,7 +22,6 @@ import {
   sharedOf,
   turnOf,
 } from "../tools/campaign/campaign-terms.ts";
-
 import { condition } from "./helpers/examiner-seat.ts";
 
 const AT = "2026-11-26T00:00:00.000Z";
@@ -402,7 +398,7 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
 
   it("warns in campaign_status on thin frontier pools and zero-deliverable practice verdicts", () => {
     const cond = condition("t-1", STARTER);
-    const cid = conditionId(cond);
+    const cid = hashJsonValue(cond);
     const events: LogEvent[] = [
       ev("exam.drafted", { session: "d-1", draft: { domain: "fixture" } }),
       ...manyHeld("t", 2),
@@ -583,8 +579,8 @@ describe("selectComparison, readAgainst, and formatCampaignStatus", () => {
 
     const oldCond = condition("t-0", STARTER);
     const freshCond = condition("t-0", H1);
-    const oldId = conditionId(oldCond);
-    const freshId = conditionId(freshCond);
+    const oldId = hashJsonValue(oldCond);
+    const freshId = hashJsonValue(freshCond);
     const events: LogEvent[] = [
       ev("condition.recorded", { id: oldId, condition: requireJsonValue(oldCond) }),
       ev("condition.recorded", { id: freshId, condition: requireJsonValue(freshCond) }),

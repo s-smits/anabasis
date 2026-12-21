@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { DIGEST, namesOf, short } from "#src/campaign/move.ts";
+import { DIGEST, namesOf, short } from "#src/campaign/admission.ts";
 import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
 import {
   formatHarnessInventory,

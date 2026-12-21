@@ -1,4 +1,4 @@
-import type { SolveDirs } from "#src/sandbox/policy.ts";
+import { removeWhole, type SolveDirs } from "#src/sandbox/policy.ts";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -11,18 +11,21 @@ import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "#src/met
 import { tmpdir } from "#src/meta/os.ts";
 import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import {
+  BEFORE_SUBMIT,
   codingTools,
   directCodingTools,
+  ending,
   installToolCli,
   selectedCodingTools,
   submitHookCommand,
-} from "#src/tools/coding.ts";
-import { BEFORE_SUBMIT, ending, tavilySearchTools, text, tool } from "#src/tools/answer.ts";
+  tavilySearchTools,
+  text,
+  tool,
+} from "#src/tools/answer.ts";
 import {
   type CommandSandbox,
   runSandboxed,
@@ -35,7 +38,6 @@ import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
 import { beforeSubmitHook, harnessCapabilities, openHarness } from "#src/harness/programs.ts";
 import { materializeToolchain } from "#src/harness/setup.ts";
 import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
-import { removeWhole } from "#src/sandbox/sandbox-root.ts";
 import { beforeSubmitRunner, initialFiles, startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
@@ -91,10 +93,9 @@ function asked(args: readonly string[]) {
     if (!Number.isInteger(value) || value <= 0) throw new Error(`--${name} is a whole number above 0`);
     return value;
   };
-  const budget = Number(values["budget-usd"]);
-  if (values["budget-usd"] !== undefined && (!Number.isFinite(budget) || !(budget > 0))) {
+  const budgetUsd = values["budget-usd"] === undefined ? undefined : Number(values["budget-usd"]);
+  if (budgetUsd !== undefined && (!Number.isFinite(budgetUsd) || !(budgetUsd > 0)))
     throw new Error("--budget-usd is finite dollars above 0");
-  }
   const harness = need("harness");
   const route: Route =
     values.solver === undefined
@@ -108,7 +109,7 @@ function asked(args: readonly string[]) {
     effort: need("effort") as ThinkingLevel,
     modelTurns: values["model-turns"] === undefined ? undefined : count("model-turns"),
     wallSeconds: count("wall-minutes") * 60,
-    budgetUsd: values["budget-usd"] === undefined ? undefined : budget,
+    budgetUsd,
     prompts: count("prompts"),
     logs: need("logs"),
     sandbox: values.sandbox === true,
@@ -116,14 +117,19 @@ function asked(args: readonly string[]) {
     denyDomains: (values["deny-domain"] ?? []).map((entry) => entry.trim()).filter(Boolean),
     externalWebSearch: values["external-web-search"] === true,
     expectedBuildDigest:
-      values["expected-build-digest"] !== undefined && values["expected-build-digest"] !== ""
-        ? values["expected-build-digest"]
-        : undefined,
+      values["expected-build-digest"] === undefined || values["expected-build-digest"] === ""
+        ? undefined
+        : values["expected-build-digest"],
     dryRun: values["dry-run"] === true,
   };
 }
 
 function duty(ask: Asked, guide: string | null): string {
+  const mins = String(Math.round(ask.wallSeconds / 60));
+  const limit =
+    ask.modelTurns === undefined
+      ? `${mins} minutes of solve time. Every tool result ends with how much of it is used. When it runs out`
+      : `${mins} minutes of solve time and ${String(ask.modelTurns)} turns of yours, a turn being one reply of yours with the tool calls in it. Every tool result ends with how much of both is used. When either runs out`;
   return [
     "Complete the task the first message gives with the available tools; the method is yours to choose.",
     "For source code or files, write complete working files, not fragments or descriptions.",
@@ -133,9 +139,7 @@ function duty(ask: Asked, guide: string | null): string {
           "This task has no input.json, public/ folder, or answer.json: the first message is the whole task, and the files you leave are the answer, whatever a guide says of them.",
         ]
       : []),
-    ask.modelTurns === undefined
-      ? `The case has ${String(Math.round(ask.wallSeconds / 60))} minutes of solve time. Every tool result ends with how much of it is used. When it runs out the task ends with the files as they stand.`
-      : `The case has ${String(Math.round(ask.wallSeconds / 60))} minutes of solve time and ${String(ask.modelTurns)} turns of yours, a turn being one reply of yours with the tool calls in it. Every tool result ends with how much of both is used. When either runs out the task ends with the files as they stand.`,
+    `The case has ${limit} the task ends with the files as they stand.`,
   ].join(" ");
 }
 
@@ -304,15 +308,12 @@ async function rollout(ask: Asked, root: string) {
   const remainingWallSeconds = () =>
     clock.started === null ? undefined : clock.seconds - (performance.now() - clock.started) / 1000;
   let env: ExecutionEnv;
-  let defined: AgentTool[];
+  let runHook: ((context: Context) => Promise<string | null>) | undefined;
+  let baseTools: AgentTool[];
   if (sandbox !== null) {
     env = sandboxedEnv(sandbox);
-    const runHook = beforeSubmitRunner(sandbox, env);
-    defined = [
-      ...codingTools(sandbox, selected, harness.tools),
-      ...searchTools,
-      submitTool(said, runHook, remainingTurns, remainingWallSeconds),
-    ];
+    runHook = beforeSubmitRunner(sandbox, env);
+    baseTools = codingTools(sandbox, selected, harness.tools);
   } else {
     const directInputs = initialFiles(cwd);
     const directEnv = new NodeExecutionEnv({
@@ -331,37 +332,37 @@ async function rollout(ask: Asked, root: string) {
       },
     });
     env = directEnv;
-    const runHook =
+    runHook =
       harness.toolTree === null
         ? undefined
         : async (context: Context): Promise<string | null> => {
             const liveHook = beforeSubmitHook(harness.toolTree);
             if (liveHook === null) return null;
+            const rem = remainingWallSeconds();
             const left =
-              clock.started === null
+              rem === undefined
                 ? BEFORE_SUBMIT.seconds
-                : Math.max(
-                    1,
-                    Math.min(
-                      BEFORE_SUBMIT.seconds,
-                      Math.floor(clock.seconds - (performance.now() - clock.started) / 1000),
-                    ),
-                  );
+                : Math.max(1, Math.min(BEFORE_SUBMIT.seconds, Math.floor(rem)));
             let hookCmd: string;
             try {
               hookCmd = submitHookCommand(dirs.staged, liveHook, directInputs);
             } catch {
               return null;
             }
-            const cmd = prefix === undefined ? hookCmd : `${prefix}\n${hookCmd}`;
-            return await BEFORE_SUBMIT.run(directEnv, cmd, context, left);
+            return await BEFORE_SUBMIT.run(
+              directEnv,
+              prefix === undefined ? hookCmd : `${prefix}\n${hookCmd}`,
+              context,
+              left,
+            );
           };
-    defined = [
-      ...directCodingTools(selected, prefix, harness.tools),
-      ...searchTools,
-      submitTool(said, runHook, remainingTurns, remainingWallSeconds),
-    ];
+    baseTools = directCodingTools(selected, prefix, harness.tools);
   }
+  const defined = [
+    ...baseTools,
+    ...searchTools,
+    submitTool(said, runHook, remainingTurns, remainingWallSeconds),
+  ];
   const started = performance.now();
   clock.started = started;
   const deadline = startDeadline(ask.wallSeconds);
@@ -385,6 +386,9 @@ async function rollout(ask: Asked, root: string) {
     } catch {
       budget.abort();
     }
+  };
+  const safeBudget = (): void => {
+    checkBudget().catch(() => undefined);
   };
   let crash: string | null = null;
   let spent: Awaited<ReturnType<typeof runAgent>>["spent"];
@@ -410,11 +414,9 @@ async function rollout(ask: Asked, root: string) {
       },
       onTurn: () => {
         deadline.onTurn();
-        checkBudget().catch(() => undefined);
+        safeBudget();
       },
-      onCompact: () => {
-        checkBudget().catch(() => undefined);
-      },
+      onCompact: safeBudget,
       onTool: deadline.onTool,
       over: () => said.submitted,
       next: async () => {

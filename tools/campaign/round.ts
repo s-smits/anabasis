@@ -34,10 +34,8 @@ import {
 } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
-import { asRecord, numberOf, textOf } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { hasText, plural } from "#src/meta/text.ts";
-import { median } from "#src/meta/tally.ts";
+import { asRecord, keyIfDefined, numberOf, textOf } from "#src/meta/json-shape.ts";
+import { hasText, median, plural } from "#src/meta/text.ts";
 import {
   type AskedSetting,
   campaignLog,

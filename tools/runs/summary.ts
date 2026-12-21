@@ -6,7 +6,7 @@ import {
   starterReads,
 } from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
-import { ABLATION, isAblationPaused } from "#src/campaign/signal.ts";
+import { ABLATION, isAblationPaused } from "#src/campaign/opening.ts";
 import {
   comparisonFloor,
   isStepResult,
@@ -20,7 +20,7 @@ import {
 } from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
-import { HOUR_MS } from "#src/meta/clock.ts";
+import { HOUR_MS, plural } from "#src/meta/text.ts";
 import {
   asArray,
   asRecord,
@@ -29,10 +29,9 @@ import {
   isString,
   type JsonObject,
   type JsonValue,
+  keyIfDefined,
   numberOf,
 } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
-import { plural } from "#src/meta/text.ts";
 
 export { REPORTED };
 export const PROMOTED = "harness.promoted";
@@ -217,17 +216,9 @@ function promotionsAt(
   upTo = events.length - 1,
   climb: ReturnType<typeof climbReportData> | null = null,
 ): Promotion[] {
-  const standing = standingEpochs(
-    events,
-    climb === null ? epochsOf(events, false, upTo) : climb.epochs,
-    upTo,
-  );
+  const standing = standingEpochs(events, climb?.epochs ?? epochsOf(events, false, upTo), upTo);
   const reads =
-    climb !== null
-      ? climb.reads
-      : standing.some((epoch) => epoch.starter_read !== null)
-        ? starterReads(events, upTo)
-        : [];
+    climb?.reads ?? (standing.some((epoch) => epoch.starter_read !== null) ? starterReads(events, upTo) : []);
   return standing.map(
     ({ reference, starter_read: session, starter_tally: tally, confirmed, incumbentOnly }) => {
       const after = reads.find((each) => each.session === session)?.cohorts["post-promotion"].whole;

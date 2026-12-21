@@ -13,11 +13,11 @@ import { claudeExecutable, claudeLedger, servedByClaude } from "#src/agent/backe
 import { backends } from "#src/agent/backends/models.ts";
 import { answerImages, fairCapLengths } from "#src/kernel/extract.ts";
 import { sessionMeter } from "#src/kernel/meter.ts";
-import { sha256OfFile } from "#src/meta/digest.ts";
+import { hashJsonValue, pathsUnder, sha256OfFile } from "#src/meta/digest.ts";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   replaceFile,
   statSync,
@@ -26,11 +26,9 @@ import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime
 import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { basename, dirname, extname, join, relative } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
-import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { hostScratch } from "#src/sandbox/policy.ts";
-import { releaseRoot } from "#src/sandbox/sandbox-root.ts";
-import { prepareImage } from "#src/tools/coding.ts";
+import { decodeOutput, pooled, runSync } from "#src/meta/subprocess.ts";
+import { hostScratch, releaseRoot } from "#src/sandbox/policy.ts";
+import { prepareImage } from "#src/tools/answer.ts";
 import { modelNamed } from "#tools/campaign/campaign.ts";
 import { DEFAULT_JUDGE_EFFORT, DEFAULT_JUDGE_MODEL } from "#tools/runs/bench-contract.ts";
 import { envOf, MAX_CHARS_PER_FILE, SCRUB } from "./runner.ts";
@@ -46,17 +44,19 @@ export const JUDGE_EFFORTS: ReadonlyMap<string, ThinkingLevel> = new Map(
   (["low", "medium", "high", "xhigh", "max"] as const).map((level) => [level, level]),
 );
 
-const MAX_VISION_IMAGES = 8;
-const MAX_RETRIES = 3;
+const [MAX_VISION_IMAGES, MAX_RETRIES, TIMEOUT_PER_RUBRIC_MS, UNCAPPED_CONCURRENCY, RETRY_BASE_MS] = [
+  8, 3, 240_000, 4, 1000,
+];
 const MAX_ATTEMPTS = MAX_RETRIES + 1;
-const TIMEOUT_PER_RUBRIC_MS = 240_000;
-const UNCAPPED_CONCURRENCY = 4;
-const RETRY_BASE_MS = 1000;
-const JUDGE_SOURCE = join(import.meta.dir, "judge.ts");
-const EXTRACT_SOURCE = join(import.meta.dir, "..", "..", "src", "kernel", "extract.ts");
-const ZIP_SOURCE = join(import.meta.dir, "..", "..", "src", "meta", "zip.ts");
-const SQLITE_EXTS = new Set(["db", "sqlite", "sqlite3"]);
-const VISION_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+const [JUDGE_SOURCE, EXTRACT_SOURCE, ZIP_SOURCE] = [
+  join(import.meta.dir, "judge.ts"),
+  join(import.meta.dir, "..", "..", "src", "kernel", "extract.ts"),
+  join(import.meta.dir, "..", "..", "src", "meta", "filesystem.ts"),
+];
+const [SQLITE_EXTS, VISION_EXTS] = [
+  new Set(["db", "sqlite", "sqlite3"]),
+  new Set(["png", "jpg", "jpeg", "gif", "webp"]),
+];
 const INLINE_IMAGE_RE = /data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/gu;
 const OFFICE_MEMBER_RE = /^(.*\.(?:xlsx|xlsm|docx|pptx))#(.+)$/iu;
 const VISUAL_RUBRIC_RE =
@@ -194,21 +194,12 @@ export function judgeHashOf(jb: string): string {
   });
 }
 
-function walkSortedFiles(dir: string): string[] {
-  if (!existsSync(dir)) return [];
-  const out: string[] = [];
-  const visit = (current: string): void => {
-    for (const entry of readdirSync(current, { withFileTypes: true }).toSorted((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    )) {
-      const full = join(current, entry.name);
-      if (entry.isDirectory()) visit(full);
-      else if (entry.isFile()) out.push(full);
-    }
-  };
-  visit(dir);
-  return out;
-}
+const walkSortedFiles = (dir: string): string[] =>
+  existsSync(dir)
+    ? pathsUnder(dir)
+        .map((rel) => join(dir, rel))
+        .filter((full) => lstatSync(full).isFile())
+    : [];
 
 function truncateCodePoints(text: string, limit: number): { readonly shown: string; readonly chars: number } {
   if (text.length <= limit) return { shown: text, chars: Array.from(text).length };
@@ -325,9 +316,8 @@ export function loadRubrics(rubricsFile: string): RubricSpec[] {
   });
 }
 
-export function rubricNeedsVision(rubric: Pick<RubricSpec, "rubric" | "criteria">): boolean {
-  return VISUAL_RUBRIC_RE.test(`${rubric.rubric} ${rubric.criteria.join(" ")}`);
-}
+export const rubricNeedsVision = (rubric: Pick<RubricSpec, "rubric" | "criteria">): boolean =>
+  VISUAL_RUBRIC_RE.test(`${rubric.rubric} ${rubric.criteria.join(" ")}`);
 
 function buildSystemPrompt(fileContents: string): string {
   return `You are an evaluation judge. You must return valid JSON only, with no markdown formatting or extra text.
@@ -399,12 +389,8 @@ IMPORTANT:
 }
 
 const JSON_ESCAPE_RE = /\\(["\\/bfnrt]|u[0-9a-fA-F]{4})|\\/gu;
-
-function escapeStrayBackslashes(text: string): string {
-  return text.replace(JSON_ESCAPE_RE, (match, valid: string | undefined) =>
-    valid === undefined ? "\\\\" : match,
-  );
-}
+const escapeStrayBackslashes = (text: string): string =>
+  text.replace(JSON_ESCAPE_RE, (match, valid: string | undefined) => (valid === undefined ? "\\\\" : match));
 
 function extractJsonObject(raw: string): JsonObject {
   const trimmed = raw.trim();
@@ -536,15 +522,9 @@ function isFailedReasonText(candidate: unknown): boolean {
   return FAILED_AFTER_RETRY_RE.test(norm) || FAILED_REASON_PREFIXES.some((p) => norm.startsWith(p));
 }
 
-function hasFailedReasonPrefix(row: JsonObject, res: JsonObject): boolean {
-  for (const err of [res.error, row.error]) {
-    if (isString(err) && err.trim() !== "") return true;
-  }
-  for (const field of [res.overall_reasoning, row.overall_reasoning, res.reasoning, row.reasoning]) {
-    if (isFailedReasonText(field)) return true;
-  }
-  return false;
-}
+const hasFailedReasonPrefix = (row: JsonObject, res: JsonObject): boolean =>
+  [res.error, row.error].some((err) => isString(err) && err.trim() !== "") ||
+  [res.overall_reasoning, row.overall_reasoning, res.reasoning, row.reasoning].some(isFailedReasonText);
 
 function existingValidDetails(
   detailsPath: string,
@@ -584,8 +564,8 @@ function readSavedUsd(spendFile: string): number | null {
   }
 }
 
-function makeJudgeModels(home: string, cwd: string, timeoutMs: number, shutdown: AbortSignal): Models {
-  return backends({
+const makeJudgeModels = (home: string, cwd: string, timeoutMs: number, shutdown: AbortSignal): Models =>
+  backends({
     claude: {
       executable: claudeExecutable(),
       compaction: "off",
@@ -597,15 +577,11 @@ function makeJudgeModels(home: string, cwd: string, timeoutMs: number, shutdown:
       shutdown,
     },
   });
-}
 
-function isRetryableJudgeFailure(message: string, stopReason: string): boolean {
-  return (
-    stopReason === "aborted" ||
-    message.includes("Claude Code ended the query without a result") ||
-    message.includes("judge rubric timed out")
-  );
-}
+const isRetryableJudgeFailure = (message: string, stopReason: string): boolean =>
+  stopReason === "aborted" ||
+  message.includes("Claude Code ended the query without a result") ||
+  message.includes("judge rubric timed out");
 
 async function askOnce(
   state: GradeState,
@@ -732,18 +708,18 @@ interface GradeState {
   failure: string | null;
 }
 
-function withRetryHint(
+const withRetryHint = (
   userContent: string | (TextContent | ImageContent)[],
   hint: string,
-): string | (TextContent | ImageContent)[] {
+): string | (TextContent | ImageContent)[] => {
   const note = `\n\nPrevious response failed validation (${hint}). Return strict valid JSON matching the exact schema.`;
   return isString(userContent) ? `${userContent}${note}` : [...userContent, { type: "text", text: note }];
-}
+};
 
-function failGrade(state: GradeState, message: string): void {
+const failGrade = (state: GradeState, message: string): void => {
   state.failure ??= message;
   if (!state.cancel.signal.aborted) state.cancel.abort();
-}
+};
 
 function recordAskUsage(state: GradeState, usd: number, usage: JudgeUsageTotals, costKnown: boolean): void {
   if (!costKnown || !Number.isFinite(usd) || usd < 0) {
@@ -826,35 +802,43 @@ export async function judgeDeliverables(
     options.effort,
     cap,
   ]);
+  const saveDetails = (verdicts: readonly RubricVerdict[], usd: number | null): JsonObject => {
+    const details = buildDetailsReport(options.evaluatedModel, options.judgeModel, verdicts, cacheKey);
+    mkdirSync(dirname(options.detailsPath), { recursive: true });
+    replaceFile(options.detailsPath, `${capturedJsonStringify(details, null, 2)}\n`);
+    replaceFile(spendFile, `${capturedJsonStringify({ usd })}\n`);
+    return details;
+  };
   const existing = existingValidDetails(options.detailsPath, rubrics.length, cacheKey);
   if (existing !== null) {
-    const cut = rubrics.length === 0 ? [] : extract(options.jb, options.outputDir, cap).cut;
     return finished({
       details: existing,
       usd: readSavedUsd(spendFile),
-      cut,
+      cut: rubrics.length === 0 ? [] : extract(options.jb, options.outputDir, cap).cut,
       usage: ZERO_USAGE,
       retries: 0,
       maxAttempts: 1,
     });
   }
   if (rubrics.length === 0) {
-    const details = buildDetailsReport(options.evaluatedModel, options.judgeModel, [], cacheKey);
-    mkdirSync(dirname(options.detailsPath), { recursive: true });
-    replaceFile(options.detailsPath, `${capturedJsonStringify(details, null, 2)}\n`);
-    replaceFile(spendFile, `${capturedJsonStringify({ usd: 0 })}\n`);
-    return finished({ details, usd: 0, cut: [], usage: ZERO_USAGE, retries: 0, maxAttempts: 1 });
+    return finished({
+      details: saveDetails([], 0),
+      usd: 0,
+      cut: [],
+      usage: ZERO_USAGE,
+      retries: 0,
+      maxAttempts: 1,
+    });
   }
   const before = options.spend.remaining();
-  if (before !== undefined && before <= 0) {
+  if (before !== undefined && before <= 0)
     return {
       error: `budget cap ($${String(options.spend.maxUsd)}) reached before judging`,
       spentUsd: 0,
       unknownCost: false,
     };
-  }
   const extracted = extract(options.jb, options.outputDir, cap);
-  const preparedImages = rubrics.some((rubric) => rubricNeedsVision(rubric))
+  const preparedImages = rubrics.some(rubricNeedsVision)
     ? await prepareVisionImages(extracted.imagePaths, model)
     : [];
   const home = hostScratch("jobbench-judge-");
@@ -870,7 +854,7 @@ export async function judgeDeliverables(
     spend: options.spend,
     injectedModels: options.models,
     verdicts: [],
-    totals: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 },
+    totals: { ...ZERO_USAGE },
     cancel: new AbortController(),
     retries: 0,
     maxAttempts: 1,
@@ -882,40 +866,28 @@ export async function judgeDeliverables(
     const authCheck =
       options.models ??
       makeJudgeModels(join(home, "auth"), home, state.timeoutMs, new AbortController().signal);
-    if ((await authCheck.getAuth(model)) === undefined) {
+    if ((await authCheck.getAuth(model)) === undefined)
       return {
         error: `judge ${options.judgeModel}: provider holds no credential in this environment`,
         spentUsd: 0,
         unknownCost: false,
       };
-    }
     const [first, ...rest] = rubrics;
     if (first !== undefined) await gradeRubric(first, state);
     if (state.failure === null && rest.length > 0) {
       const workers = options.spend.maxUsd === undefined ? Math.min(UNCAPPED_CONCURRENCY, rest.length) : 1;
-      const queue = [...rest];
-      await Promise.all(
-        Array.from({ length: workers }, async () => {
-          for (let next = queue.shift(); next !== undefined && state.failure === null; next = queue.shift()) {
-            await gradeRubric(next, state);
-          }
-        }),
-      );
+      await pooled(rest, workers, (rubric) => gradeRubric(rubric, state));
     }
-    if (state.failure !== null || state.verdicts.length !== rubrics.length) {
+    if (state.failure !== null || state.verdicts.length !== rubrics.length)
       return {
         error: state.failure ?? `partial: ${String(state.verdicts.length)}/${String(rubrics.length)} rubrics`,
         spentUsd: state.totalUsd,
         unknownCost: state.unknownCost,
       };
-    }
-    const details = buildDetailsReport(options.evaluatedModel, options.judgeModel, state.verdicts, cacheKey);
-    mkdirSync(dirname(options.detailsPath), { recursive: true });
-    replaceFile(options.detailsPath, `${capturedJsonStringify(details, null, 2)}\n`);
-    replaceFile(spendFile, `${capturedJsonStringify({ usd: state.unknownCost ? null : state.totalUsd })}\n`);
+    const usd = state.unknownCost ? null : state.totalUsd;
     return finished({
-      details,
-      usd: state.unknownCost ? null : state.totalUsd,
+      details: saveDetails(state.verdicts, usd),
+      usd,
       cut: extracted.cut,
       usage: { ...state.totals },
       retries: state.retries,

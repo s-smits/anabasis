@@ -1,4 +1,4 @@
-import { recordCondition } from "../src/kernel/condition.ts";
+import { recordCondition } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
 import { append } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "../src/meta/filesystem.ts";

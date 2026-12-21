@@ -34,6 +34,6 @@ Anabasis runs four agent seats across multiple backends (Claude Code OAuth, Clau
    - `heldSeconds` shortens commands launched before the final solve reserve (`reserveSeconds`: 60 s, or 1/8 of solves under 8 minutes) so long commands return while time remains to submit; commands launched inside the reserve keep their normal limits.
    - Named provider reset windows (`resetOf`, `waitOut`) are waited out without consuming solve reruns; timezone offsets are computed on the reset's own calendar day to handle daylight-saving transitions, and unknown zones return `null`.
 
-5. **Condition identity and billing (`src/kernel/condition.ts`, `src/kernel/meter.ts`)**
+5. **Condition identity and billing (`src/kernel/solves.ts`, `src/kernel/meter.ts`)**
    - `Condition.host` hashes `src` and `vendor` content rather than git commit SHAs so doc/test commits do not split conditions while uncommitted source edits do.
    - `billedBetween` computes interval spend via prefix differences so sessions spanning the window start are not attributed whole; `sessionLedger` merges served-model turn spend with excess backend spend (retries, compactions, server tools).

@@ -2,13 +2,14 @@ import { parseJsonAs } from "../../src/meta/json-runtime.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 import { type LintSite, oxlintDiagnostics, sitesCachePath, withSites } from "../runtime/lint.ts";
 import {
+  type Answer,
   formatLedger,
+  type Ledger,
   ledgerOnDisk,
   NOT_SLOP_LEDGER,
   readLedger,
   TREE_RULE_PREFIX,
 } from "./not-slop-ledger.ts";
-import type { Answer, Ledger } from "./not-slop-ledger.ts";
 import { type TreeSite, treeSites } from "./tree-findings.ts";
 
 const isTree = (row: Pick<Answer, "rule">): boolean => row.rule.startsWith(TREE_RULE_PREFIX);

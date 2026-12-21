@@ -3,7 +3,7 @@ import { type CommandArgs, CommandFailure, countsLine, runCommand } from "#skill
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { join } from "#src/meta/path.ts";
 import { gitMaybe, gitOutput, gitText, repoRoot } from "#src/meta/git.ts";
-import { countBy } from "#src/meta/tally.ts";
+import { countBy } from "#src/meta/text.ts";
 import { treeFault } from "#tools/runs/registry.ts";
 import { AUTHORED_ROOTS, sourceTextFindings } from "#tools/loc/source-policy.ts";
 import {

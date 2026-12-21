@@ -1,5 +1,5 @@
 import { dirname, join, relative } from "#src/meta/path.ts";
-import { pushTo } from "#src/meta/tally.ts";
+import { pushTo } from "#src/meta/text.ts";
 import { within } from "#tools/runtime/gate.ts";
 import * as ts from "typescript5";
 

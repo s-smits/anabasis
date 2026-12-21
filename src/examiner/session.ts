@@ -9,11 +9,9 @@ import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";
 import { examinerSessions } from "../kernel/solves.ts";
 import { sameServedModel } from "../kernel/trace.ts";
-import { boundText } from "../meta/bounded-text.ts";
-import type { JsonObject } from "../meta/json-shape.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import { boundText, hasText, plural } from "../meta/text.ts";
+import { type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
-import { hasText, plural } from "../meta/text.ts";
 import {
   ending,
   endingWith,
@@ -200,27 +198,28 @@ async function examining(
     let rested: Examined | null = null;
     let pendingRest: "finished" | "supplied" | null = null;
     let drifted = false;
-    const canRest = () => !drifted && request.rest !== undefined && mode.ask !== undefined;
+    const { rest: restRequest } = request;
+    const { ask: asking } = mode;
+    const canRest = () => !drifted && restRequest !== undefined && asking !== undefined;
     const rest: Rest = async (ended) => {
-      const asking = mode.ask;
-      if (!canRest() || request.rest === undefined || asking === undefined) return null;
+      if (drifted || restRequest === undefined || asking === undefined) return null;
       clock.close();
-      const now = await soFar?.();
-      const total = Math.max(billed, now?.billed ?? 0);
+      const now = (await soFar?.()) ?? { billed: 0, reportedCost: null };
+      const total = Math.max(billed, now.billed);
       const dollars = total - billed;
       billed = total;
       const result = closeAsk(ended, {
         crash: null,
         turns: turns.length - from,
         billed: dollars,
-        reportedCost: ownReported(now?.reportedCost ?? null),
+        reportedCost: ownReported(now.reportedCost),
       });
       runtime?.keep(current.id);
       const closed = AbortSignal.any([spent.signal, caller.signal]);
       const next = closed.aborted
         ? null
         : await Promise.race([
-            request.rest(result),
+            restRequest(result),
             new Promise<null>((resolve) => {
               closed.addEventListener("abort", () => resolve(null), { once: true });
             }),
@@ -239,8 +238,9 @@ async function examining(
       next.opened?.();
       return woken;
     };
-    if (runtime !== undefined && mode.kind === "draft") {
-      replaceFile(join(runtime.shell.dirs.home, "opening.md"), `${mode.opening}\n`);
+    const dirs = runtime?.shell.dirs;
+    if (dirs !== undefined && mode.kind === "draft") {
+      replaceFile(join(dirs.home, "opening.md"), `${mode.opening}\n`);
     }
     const initialPrompt = withAdvice(request.resumeWith ?? mode.opening, request);
     start();
@@ -284,8 +284,8 @@ async function examining(
     let running = 0;
     const run = await runAgent({
       models: request.models,
-      ...keyIfDefined("home", runtime === undefined ? undefined : join(runtime.shell.dirs.host, "model")),
-      ...keyIfDefined("cwd", runtime?.shell.dirs.home),
+      ...keyIfDefined("home", dirs === undefined ? undefined : join(dirs.host, "model")),
+      ...keyIfDefined("cwd", dirs?.home),
       id: request.id,
       model,
       effort: request.effort,
@@ -326,10 +326,11 @@ async function examining(
     });
     if (rested !== null) return rested;
     const done = mode.done();
+    const supplied = mode.supplied?.() === true;
     const by = {
       stands: done === "stands",
-      finished: done === "finished" || (finish.note !== null && mode.supplied?.() !== true),
-      supplied: finish.note !== null && mode.supplied?.() === true,
+      finished: done === "finished" || (finish.note !== null && !supplied),
+      supplied: finish.note !== null && supplied,
       killed: caller.signal.aborted,
       wall: clock.signal.aborted,
       crashed: run.crash !== null,

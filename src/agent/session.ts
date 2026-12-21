@@ -33,18 +33,25 @@ import {
   claudeSpendNow,
   servedByClaude,
 } from "./backends/claude.ts";
+import { finishAgentRun } from "./backends/claude-transcript.ts";
 import { compactionPolicy, compactionTrace, retryPolicy } from "./backends/models.ts";
 import { append } from "../kernel/log.ts";
 import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
 import { sessionIdField, TRACE_TEXT_BYTES, traceKind, type TraceRole } from "../kernel/trace.ts";
-import { boundText } from "../meta/bounded-text.ts";
+import { boundText } from "../meta/text.ts";
 import { Cancellation, waitableProviderReason } from "../kernel/solve.ts";
-import { asNumber, asRecord, isString, type JsonObject, textOf } from "../meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "../meta/optional-key.ts";
+import {
+  asNumber,
+  asRecord,
+  isString,
+  type JsonObject,
+  keyIfDefined,
+  keysIf,
+  textOf,
+} from "../meta/json-shape.ts";
 import { errorMessage } from "../meta/process.ts";
 import type { ToolOverlay } from "../sandbox/linux-bwrap.ts";
-import { hostScratch } from "../sandbox/policy.ts";
-import { releaseRoot } from "../sandbox/sandbox-root.ts";
+import { hostScratch, releaseRoot } from "../sandbox/policy.ts";
 
 export type AgentTool = ToolRegistration;
 
@@ -243,13 +250,14 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
 
 async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor>): Promise<AgentRun> {
   const { meter, stops, done, shutdown, sink, agent } = session;
-  const resumed = (spec.persistence?.offset ?? 0) > 0;
+  const offset = spec.persistence?.offset;
+  const resumed = (offset ?? 0) > 0;
   const halt = Promise.withResolvers<void>();
   let sendSteer: ((content: string) => Promise<void>) | undefined;
   const frame = sessionHooks(spec, halt.resolve, session, () => sendSteer);
   const { compactions } = frame;
   let harness: Harness | undefined;
-  let usage: UsageState | null;
+  let usage: UsageState | null = null;
   const wakeOnStop = () => halt.resolve();
   shutdown.addEventListener("abort", wakeOnStop, { once: true });
   try {
@@ -301,15 +309,16 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
     });
     if (resumed) await conversation.configure(agent, BACKGROUND_CONTEXT);
     sendSteer = async (content) => {
+      let refused = false;
       try {
         await conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT);
       } catch {
-        return sink?.steer(content, true);
+        refused = true;
       }
-      sink?.steer(content, false);
+      sink?.steer(content, refused);
     };
     spec.steer?.(sendSteer);
-    const opening = keysIf(spec.persistence?.offset === 0, () => ({ requestId: "opening" }));
+    const opening = keysIf(offset === 0, () => ({ requestId: "opening" }));
     let request: SubmissionDraft = { type: "input", content: spec.opening, whenBusy: "steer", ...opening };
     while (!shutdown.aborted && !(spec.persistence !== undefined && spec.over?.() === true)) {
       const input = await conversation.submit(request, BACKGROUND_CONTEXT);
@@ -334,24 +343,21 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
     frame.fail(error);
   } finally {
     done.abort();
-    usage = (await harness?.usage(BACKGROUND_CONTEXT).catch(() => null)) ?? null;
-    await harness?.close(BACKGROUND_CONTEXT).catch(frame.fail);
+    if (harness !== undefined) {
+      usage = await harness.usage(BACKGROUND_CONTEXT).catch(() => null);
+      await harness.close(BACKGROUND_CONTEXT).catch(frame.fail);
+    }
     frame.flushRetried();
     shutdown.removeEventListener("abort", wakeOnStop);
   }
   const ledger = await claudeLedger(spec.id);
   const total = usage === null ? null : durableSpend(usage);
-  const cut = stops.some((stop) => stop.aborted);
-  const last = spec.turns.at(-1);
-  return {
-    cut,
-    thrown: frame.thrown,
-    crash: cut
-      ? null
-      : (frame.thrown ??
-        (last?.stopReason === "error" ? (last.errorMessage ?? "the provider failed the turn") : null)),
-    spent: meter.spent(spec.turns, resumed ? (total ?? ledger) : (ledger ?? total)),
-  };
+  return finishAgentRun(
+    stops,
+    spec.turns,
+    frame.thrown,
+    meter.spent(spec.turns, resumed ? (total ?? ledger) : (ledger ?? total)),
+  );
 }
 
 async function fence(context: Context, halt: () => void): Promise<never> {
@@ -389,20 +395,31 @@ function sessionHooks(
     },
   };
   const over = () => spec.over?.() === true || (spec.most !== undefined && spec.turns.length >= spec.most);
-  const before = async (
-    _event: { readonly messages: readonly Message[] },
-    _api: HookApi,
-    context: Context,
-  ): Promise<undefined> => {
+  const guarded = async <T>(context: Context, action: () => Promise<T>): Promise<T> => {
     try {
-      if (over()) return await fence(context, halt);
-      await spec.before?.();
-      return undefined;
+      return await action();
     } catch (error) {
       if (context.abortSignal?.aborted === true) throw error;
       frame.fail(error);
       return await fence(context, halt);
     }
+  };
+  const recordTurn = (message: AssistantMessage) => {
+    message.usage.cost = { ...message.usage.cost, total: meter.turn(message) };
+    spec.turns.push(message);
+    sink?.turn(message, retried);
+    lastRetried = null;
+    retried.length = 0;
+  };
+  const before = async (
+    _event: { readonly messages: readonly Message[] },
+    _api: HookApi,
+    context: Context,
+  ): Promise<undefined> => {
+    await guarded(context, async () => {
+      if (over()) await fence(context, halt);
+      await spec.before?.();
+    });
   };
   const compactions = compactionTrace(({ spent, ...event }) => {
     spec.onCompact?.();
@@ -418,18 +435,13 @@ function sessionHooks(
     before,
     committed: tools.committed,
     flushRetried: () => {
-      if (lastRetried === null || retried.length === 0) return;
-      lastRetried.usage.cost = { ...lastRetried.usage.cost, total: meter.turn(lastRetried) };
-      spec.turns.push(lastRetried);
-      sink?.turn(lastRetried, retried);
-      lastRetried = null;
-      retried.length = 0;
+      if (lastRetried !== null && retried.length > 0) recordTurn(lastRetried);
     },
     hooks: [
       hook(GenerationTask, {
         beforeRequest: before,
-        afterResponse: async (message, api, context) => {
-          try {
+        afterResponse: (message, api, context) =>
+          guarded(context, async () => {
             if (message.diagnostics?.some(({ type }) => type === CLAUDE_COMPACTED) === true) {
               sink?.compact(message);
               spec.onCompact?.();
@@ -447,43 +459,25 @@ function sessionHooks(
               retried.push(message.errorMessage ?? "provider failure");
               return;
             }
-            message.usage.cost = { ...message.usage.cost, total: meter.turn(message) };
             tools.reset();
-            spec.turns.push(message);
-            sink?.turn(message, retried);
-            lastRetried = null;
-            retried.length = 0;
+            recordTurn(message);
             spec.onTurn?.(message);
             if (message.stopReason === "error" && over()) await fence(context, halt);
-          } catch (error) {
-            if (context.abortSignal?.aborted === true) throw error;
-            frame.fail(error);
-            await fence(context, halt);
-          }
-        },
+          }),
         afterTools: async (_assistant, _results, _api, context) => {
-          try {
+          await guarded(context, async () => {
             const wake = await spec.afterTools?.();
-            if (wake != null && !shutdown.aborted) {
-              await steer()?.(wake);
-            }
+            if (wake != null && !shutdown.aborted) await steer()?.(wake);
             if (over()) await fence(context, halt);
-          } catch (error) {
-            if (context.abortSignal?.aborted === true) throw error;
-            frame.fail(error);
-            await fence(context, halt);
-          }
+          });
         },
-        onYield: async (_message, _api, context) => {
-          if (over()) return;
-          try {
-            const nextPrompt = await spec.next?.();
-            return nextPrompt == null ? undefined : { kind: "continue", continue: nextPrompt };
-          } catch (error) {
-            frame.fail(error);
-            await fence(context, halt);
-          }
-        },
+        onYield: async (_message, _api, context) =>
+          over()
+            ? undefined
+            : guarded(context, async () => {
+                const nextPrompt = await spec.next?.();
+                return nextPrompt == null ? undefined : { kind: "continue", continue: nextPrompt };
+              }),
       }),
       tools.hook,
     ],

@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
-import { processTable } from "../src/meta/process-table.ts";
+import { processTable } from "../src/meta/subprocess.ts";
 import { anyOf } from "./helpers/matchers.ts";
 
 const onDarwin = runtimeProcess.platform === "darwin";

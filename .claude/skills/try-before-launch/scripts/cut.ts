@@ -6,8 +6,9 @@ import { type Call, callsOf, traceOf, tracesIn } from "#src/kernel/trace.ts";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asNumber, asRecord, type JsonObject, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
-import { tmpdir } from "#src/meta/os.ts";
+import { systemType, tmpdir } from "#src/meta/os.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
+import { hold, release, runSync, zeroExitText } from "#src/meta/subprocess.ts";
 import { plural } from "#src/meta/text.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT, EXAMINER_HOMES, restoreHome } from "#src/sandbox/policy.ts";
@@ -19,6 +20,7 @@ import { logAcross } from "#tools/runs/snapshots.ts";
 import { COMMAND_FOR_SEAT, FORK_SEATS, resolveCutEvent, resumableTurns } from "./trace-forks.ts";
 
 const EXAMINER_HOME = "examiner-home";
+const REPLAYING = join(tmpdir(), "ana-cut.replaying");
 const WRITES = new Set(["bash", "write"]);
 const OWN_FOLDER = new RegExp(
   String.raw`/[^\s"'\x60=:]*/${basename(BUILT_COMMAND_SCRATCH_ROOT)}/[\w.-]+`,
@@ -64,7 +66,20 @@ export function turnBefore(
   };
 }
 
-async function replay(tree: string, target: string, session: string, calls: readonly Call[]) {
+const memoryTight = (): boolean => {
+  if (systemType() !== "Darwin") return false;
+  const level = zeroExitText(runSync(["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"]));
+  return level !== null && Number(level) > 1;
+};
+
+async function replay(
+  tree: string,
+  target: string,
+  session: string,
+  calls: readonly Call[],
+  tight: () => boolean,
+) {
+  if (!hold(REPLAYING)) throw new Error("another cut is rebuilding a folder on this machine: wait for it");
   const scratch = mkdtempSync(join(tmpdir(), "ana-cut-"));
   const log = join(scratch, basename(target), LOG_FILE);
   mkdirSync(dirname(log));
@@ -99,6 +114,9 @@ async function replay(tree: string, target: string, session: string, calls: read
         };
         try {
           for (const call of calls) {
+            if (tight()) {
+              throw new Error("this machine is short of memory: close something or wait, then cut again");
+            }
             const { failed, said } = await again(call);
             if (failed && !call.isError) {
               throw new Error(
@@ -114,6 +132,7 @@ async function replay(tree: string, target: string, session: string, calls: read
     );
   } finally {
     rmSync(scratch, { recursive: true, force: true });
+    release(REPLAYING);
   }
   return `rebuilt from ${plural(calls.length, "recorded command")}, ${String(same)} with the same output`;
 }
@@ -122,6 +141,7 @@ export async function homeAt(
   { source, tree, target }: { readonly source: string; readonly tree: string; readonly target: string },
   events: readonly LogEvent[],
   { seat, session, cutEvents }: Pick<ReturnType<typeof resolveCutEvent>, "seat" | "session" | "cutEvents">,
+  tight = memoryTight,
 ): Promise<string> {
   const keep = join(target, EXAMINER_HOME);
   const { turns, calls: made } = traceOf(events, seat, session);
@@ -147,7 +167,7 @@ export async function homeAt(
     mkdirSync(keep, { recursive: true });
     writeFileSync(join(keep, "opening.md"), `${textOf(started?.event.data.prompt)}\n`);
   }
-  return replay(tree, target, session, before);
+  return replay(tree, target, session, before, tight);
 }
 
 export async function runCut(args: CommandArgs): Promise<number> {

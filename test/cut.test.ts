@@ -114,6 +114,20 @@ describe("cutting a session right before a moment", () => {
     expect(readFileSync(join(middle.home, "notes.md"), "utf8")).toBe("first\nsecond\n");
   });
 
+  it("rebuilds one folder at a time, and none while memory is short", async () => {
+    const { source, events } = campaign("busy", STEPS);
+    const cut = { seat: "exam", session: "x-1", cutEvents: 3 } as const;
+    const rebuild = async (name: string, tight: boolean) => {
+      const target = join(tmp, "seeds", `sim-${name}`);
+      mkdirSync(target, { recursive: true });
+      return homeAt({ source, tree: ROOT, target }, events, cut, () => tight);
+    };
+    await expect(rebuild("tight", true)).rejects.toThrow("short of memory");
+    const first = rebuild("first", false);
+    await expect(rebuild("second", false)).rejects.toThrow("another cut is rebuilding");
+    expect(await first).toBe("rebuilt from 1 recorded command, 1 with the same output");
+  });
+
   it("refuses a folder it cannot rebuild and names the turn", async () => {
     const { source, events } = campaign("lost", [
       ["bash", { command: "cat gone.txt" }, "", true],

@@ -88,6 +88,8 @@ You own everything under \`harness/\`. Each solve starts fresh with the task, yo
 
 ## Designing a domain toolkit
 
+Build what the solver would otherwise write and debug on each task, such as a search, a reconciliation across files or an independent check. It already calls common libraries well, so a wrapper around one saves little unless it adds something the solver tends to miss.
+
 Choose the interface that saves work. A script comparing rotas needs the hours for each person. A solver checking a finished rota needs a clear explanation of any violation. Both can call the same function. Keep results usable in memory. When writing to a supplied path, test a new subdirectory and report write failures before claiming success.
 
 For example, save this as \`.toolchain/lib/rota.py\`. The inputs are parsed objects and the return value can feed a report or the next calculation.

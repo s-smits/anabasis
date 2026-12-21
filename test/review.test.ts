@@ -1484,7 +1484,8 @@ describe("adversarial draft audit", () => {
     };
     const lostCredit = {
       kind: "coverage-defect",
-      reason: "probe 1 uses another sound method and falls from 0.95 to 0.7",
+      probe: 1,
+      reason: "another sound method falls from 0.95 to 0.7",
     };
     for (const [filed, verdict, findings] of [
       [reviewCall({ verdict: "sound", findings: [], summary: "sound" }), "sound", []],

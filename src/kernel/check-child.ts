@@ -178,7 +178,7 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall): Promise<Too
     cmd: [command, ...(call.args ?? [])],
     cwd: folder,
     detached: true,
-    stdin: call.stdin === undefined ? "ignore" : new TextEncoder().encode(call.stdin),
+    stdin: call.stdin === undefined ? "ignore" : encodeUtf8(call.stdin),
     stdout: "pipe",
     stderr: "pipe",
   });

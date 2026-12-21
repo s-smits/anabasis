@@ -14,7 +14,8 @@ import {
   type ThinkingLevelMap,
   type Usage,
 } from "@earendil-works/pi-ai";
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type {
   ToolDiagnostic,
@@ -22,9 +23,6 @@ import type {
   ToolHookCall,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { sessionMeter } from "../../kernel/meter.ts";
 import { CODING_TOOLS as CODING_TOOL_NAMES } from "../../meta/bundle-layout.ts";
 import {
@@ -163,8 +161,16 @@ function rejectRawStream(model: Model<Api>): AssistantMessageEventStream {
 
 export function antigravityProvider(options: AntigravityOptions = {}): Provider {
   const catalog = {
-    google: new Map(getBuiltinModels("google").map((model) => [model.id, model])),
-    anthropic: new Map(getBuiltinModels("anthropic").map((model) => [model.id, model])),
+    google: new Map(
+      googleProvider()
+        .getModels()
+        .map((model) => [model.id, model]),
+    ),
+    anthropic: new Map(
+      anthropicProvider()
+        .getModels()
+        .map((model) => [model.id, model]),
+    ),
   };
   const models: Model<Api>[] = OFFERED.flatMap(({ source, id, levels }) => {
     const base = catalog[source].get(id);
@@ -266,7 +272,16 @@ async function executeDomainTool(
   }
 }
 
-function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolRegistration[]) {
+async function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolRegistration[]) {
+  const [
+    { McpServer },
+    { WebStandardStreamableHTTPServerTransport },
+    { CallToolRequestSchema, ListToolsRequestSchema },
+  ] = await Promise.all([
+    import("@modelcontextprotocol/sdk/server/mcp.js"),
+    import("@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"),
+    import("@modelcontextprotocol/sdk/types.js"),
+  ]);
   const token = crypto.randomUUID();
   const byName = new Map(domainTools.map((each) => [each.name, each]));
   const listPayload = {
@@ -330,7 +345,7 @@ function startMcpBridge(run: AntigravitySeatContext, domainTools: readonly ToolR
 function stageWorkspace(
   workDir: string,
   system: string,
-  mcp: ReturnType<typeof startMcpBridge> | null,
+  mcp: { readonly url: string; readonly token: string } | null,
 ): () => void {
   mkdirSync(workDir, { recursive: true });
   const dirs = [".agents", ".agents/agents", `.agents/agents/${AGENT_NAME}`].map((d) => join(workDir, d));
@@ -613,7 +628,7 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
     isObject(seat.toolTree) || (seat.env !== undefined && seat.trace?.of !== "solve")
       ? seat.tools
       : seat.tools.filter((each) => !CODING_TOOLS.has(each.name));
-  const mcp = domainTools.length > 0 ? startMcpBridge(run, domainTools) : null;
+  const mcp = domainTools.length > 0 ? await startMcpBridge(run, domainTools) : null;
   const unstage = stageWorkspace(run.workDir, seat.system, mcp);
   const isolated = run.options.env?.HOME === undefined ? stageAntigravityHome() : null;
   const over = () => seat.over?.() === true || (seat.most !== undefined && seat.turns.length >= seat.most);

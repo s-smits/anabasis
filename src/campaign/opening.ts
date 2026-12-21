@@ -11,22 +11,12 @@ import {
   read,
   readCompact,
   readFirstOfKind,
-  TRACE_KINDS,
 } from "../kernel/log.ts";
 import { billedAll } from "../kernel/meter.ts";
 import { type Cap, maxStalledRoundsOf } from "../kernel/reports.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
-import {
-  asArray,
-  asNumber,
-  asRecord,
-  asString,
-  isNumber,
-  isString,
-  type JsonObject,
-  type JsonValue,
-} from "../meta/json-shape.ts";
+import { asNumber, asRecord, asString, isNumber, isString, type JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
@@ -62,37 +52,12 @@ export function draftOf(events: readonly LogEvent[]): Draft | null {
 export const DRAFT_NOTES_HEADING = "Notes, which refuse nothing alone:";
 export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
 
-const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b|workspace\b/u;
-const SUBMITTED_CODE_RE =
-  /(?:["'}`]\s*\/\s*["']?submitted\b|(?:\bdir["']?\]|\.dir\b)\)?\s*(?:,|\/)\s*["']submitted["'/])/u;
-
-export function draftDeliverableInfo(events: readonly LogEvent[]) {
-  const draft = draftRecord(events);
-  const countFiles = (list: JsonValue | undefined) =>
-    asArray(list).filter((e) => asArray(asRecord(e)?.files).length > 0).length;
-  return {
-    evaluatorUsesFiles:
-      draft !== null &&
-      ((isString(draft.domain) && draft.answerFormat === undefined) ||
-        (isString(draft.evaluator) &&
-          (DELIVERABLE_CODE_RE.test(draft.evaluator) ||
-            (draft.submittedDir === "submitted" && SUBMITTED_CODE_RE.test(draft.evaluator))))),
-    acceptWithFiles: countFiles(draft?.accept),
-    rejectWithFiles: countFiles(draft?.reject),
-  };
-}
-
-export function draftExpectsDeliverables(events: readonly LogEvent[]): boolean {
-  const info = draftDeliverableInfo(events);
-  return info.evaluatorUsesFiles || info.acceptWithFiles > 0 || info.rejectWithFiles > 0;
-}
-
 export function examStaged(dir: string, draft: Draft): { readonly bundle: string; readonly checks: string } {
   const root = join(dir, "exams", hashJsonValue(draft).slice(0, 16));
   return { bundle: join(root, "bundle"), checks: join(root, "checks") };
 }
 
-export function stagedExamOf(log: string, events = read(log, TRACE_KINDS)) {
+export function stagedExamOf(log: string, events = read(log, (kind) => kind !== "exam.drafted")) {
   const draft = draftOf(events);
   if (draft === null) return null;
   const staged = examStaged(dirname(log), draft);
@@ -236,6 +201,9 @@ export function readOpeningProject(path: string): string | null {
   return last;
 }
 
+export const judgedModeOf = (objective: Objective | undefined): true | "tie-break" | undefined =>
+  !hasJudge(objective) ? undefined : codeObjective(objective) === undefined ? true : "tie-break";
+
 export function planOf(
   events: readonly LogEvent[],
   beside: {
@@ -254,12 +222,6 @@ export function planOf(
   const cap = Number(opening?.terms.promotions);
   const autoAuthor = opening?.attended === true ? [] : unadmitted(events, undefined, "author");
   const autoJudge = opening?.judged === true ? unadmitted(events, undefined, "judge") : [];
-  const draftedObj = draftObjectiveOf(events);
-  const judgedMode = !hasJudge(draftedObj)
-    ? undefined
-    : codeObjective(draftedObj) === undefined
-      ? true
-      : ("tie-break" as const);
   return {
     patience: maxStalledRoundsOf(events),
     unprepared: beside.unprepared,
@@ -267,7 +229,7 @@ export function planOf(
       target: isNumber(named) ? named : (beside.target ?? SIZE.tasks),
       level: beside.level,
       solves: isNumber(recorded?.solves) ? recorded.solves : SIZE.solves,
-      ...keyIfDefined("judged", judgedMode),
+      ...keyIfDefined("judged", judgedModeOf(draftObjectiveOf(events))),
     },
     left: budgetLeft(events, opening),
     prompted: opening?.prompt != null,

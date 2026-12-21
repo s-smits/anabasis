@@ -60,16 +60,18 @@ export function decidedLine(decided: ScheduledAction): string {
 
 export type Called = (harness: string) => string;
 
-const NAMING: Readonly<Partial<Record<EventKind, readonly string[]>>> = {
-  "build.started": ["parent"],
-  "harness.version": ["parent", "version"],
-  "build.finished": ["harness"],
-  "build.checkpoint": ["harness"],
-  "harness.imported": ["harness"],
-  "comparison.started": ["starter", "old", "fresh"],
-  "harness.promoted": ["harness"],
-  "harness.reverted": ["harness", "from"],
-};
+const NAMING: readonly (readonly [EventKind, readonly string[]])[] = [
+  ["build.started", ["parent"]],
+  ["harness.version", ["parent", "version"]],
+  ["build.finished", ["harness"]],
+  ["build.checkpoint", ["harness"]],
+  ["harness.imported", ["harness"]],
+  ["comparison.started", ["starter", "old", "fresh"]],
+  ["harness.promoted", ["harness"]],
+  ["harness.reverted", ["harness", "from"]],
+];
+const NAMING_FIELDS = new Map<EventKind, readonly string[]>(NAMING);
+const NAMING_KINDS: readonly EventKind[] = NAMING.map(([kind]) => kind);
 
 export const DIGEST = /^[0-9a-f]{64}$/u;
 
@@ -79,24 +81,13 @@ function letters(nth: number): string {
   return rest === 0 ? last : `${letters(rest - 1)}${last}`;
 }
 
-const NAMING_KINDS: readonly EventKind[] = [
-  "build.started",
-  "harness.version",
-  "build.finished",
-  "build.checkpoint",
-  "harness.imported",
-  "comparison.started",
-  "harness.promoted",
-  "harness.reverted",
-];
-
 export function namesOf(events: readonly LogEvent[]): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   let next = 1;
   for (const {
     event: { kind, data },
   } of eventsOf(events, NAMING_KINDS)) {
-    for (const field of NAMING[kind] ?? []) {
+    for (const field of NAMING_FIELDS.get(kind) ?? []) {
       const digest = data[field];
       if (!isString(digest) || !DIGEST.test(digest) || names.has(digest)) continue;
       if (field === "starter" || (kind === "build.started" && field === "parent")) names.set(digest, "A");

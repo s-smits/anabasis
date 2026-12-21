@@ -14,9 +14,9 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src
 import {
   capturedJsonParse,
   capturedJsonStringify,
+  jsonPathTokens,
   parseJsonAs,
   resolveJsonPath,
-  withReplacedField,
 } from "#src/meta/json-runtime.ts";
 import {
   asArray,
@@ -248,6 +248,29 @@ function withSet(answer: JsonValue, sets: readonly string[]) {
     return `set ${path}: ${clipped(held.value)} -> ${clipped(value)}`;
   });
   return { answer: changed, said };
+}
+
+function patchJsonPath(
+  current: JsonValue | undefined,
+  tokens: readonly string[],
+  value: JsonValue,
+): JsonValue {
+  const [head, ...rest] = tokens;
+  if (head === undefined) return structuredClone(value);
+  if (Array.isArray(current)) {
+    const index = Number(head.slice(1, -1));
+    return current.with(index, patchJsonPath(current[index], rest, value));
+  }
+  const record = asRecord(current) ?? {};
+  return { ...record, [head.slice(1)]: patchJsonPath(record[head.slice(1)], rest, value) };
+}
+
+export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
+  const tokens = jsonPathTokens(path);
+  if (tokens === null || !resolveJsonPath(answer, path).found) {
+    throw new Error(`${path} is not an existing field of the answer`);
+  }
+  return patchJsonPath(answer, tokens, value);
 }
 
 type Graded = {

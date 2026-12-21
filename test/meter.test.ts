@@ -3,7 +3,6 @@ import type { Usage } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
-  activeClockOf,
   billedFor,
   billedParts,
   billOf,
@@ -14,18 +13,13 @@ import {
   ledgerOf,
   minus,
   NOTHING_SPENT,
-  overloadOf,
   reportedShare,
   sessionLedger,
   sessionMeter,
-  solveEconomyOf,
-  spansOf,
   spendOf,
   sumSpent,
-  unionMs,
-  waitedMs,
-  waitsOf,
 } from "../src/kernel/meter.ts";
+import { activeClockOf, overloadOf, spansOf, unionMs, waitedMs, waitsOf } from "#skills/main/logs.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { keyIfDefined } from "../src/meta/optional-key.ts";
 import { nearly } from "./helpers/matchers.ts";
@@ -539,13 +533,5 @@ describe("what a log holds billed", () => {
     });
     expect(sumSpent([s1, { ...s2, reportedCost: null }]).reportedCost).toBeNull();
     expect(sumSpent([{ ...s1, reportedCost: null }, s2]).reportedCost).toBeNull();
-    expect(
-      solveEconomyOf([
-        { outcome: "fail", turns: 99, modelTurns: 20, billed: 1 },
-        { outcome: "pass", turns: 4, modelTurns: null, billed: 3 },
-        { outcome: "pass", turns: 6, modelTurns: 10, billed: null },
-        { outcome: "pass", turns: null, modelTurns: 20, billed: 2 },
-      ]),
-    ).toEqual({ meanBill: 2, validTurnsMedian: 5, turnCaps: [10, 20] });
   });
 });

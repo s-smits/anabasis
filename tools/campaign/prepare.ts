@@ -1,5 +1,5 @@
 import { comparisonsOf } from "#src/campaign/admission.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import { draftOf } from "#src/campaign/opening.ts";
 import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";

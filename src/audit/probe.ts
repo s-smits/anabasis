@@ -5,9 +5,10 @@ import { createTwoFilesPatch } from "diff";
 import { Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { type AnswerFile, capturedFiles, DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
+import { type AnswerFile, capturedBuffers, DELIVERABLES, fileRowBytes } from "../kernel/answer-files.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
+import { contentOf } from "../kernel/solves.ts";
 import {
   blockingOf,
   checkProgramFiles,
@@ -34,13 +35,14 @@ import {
 import { capturedJsonParse, capturedJsonStringify, jsonPathTokens } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
-import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
+import { compareCodeUnits, requireJsonValue } from "../meta/stable-json.ts";
 import { plural } from "../meta/text.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT, solveDirs } from "../sandbox/policy.ts";
 import { text, tool } from "../tools/answer.ts";
 import { CODING_TOOLS } from "../meta/bundle-layout.ts";
 import { codingTools, directCodingTools } from "../tools/coding.ts";
 import {
+  type CommandSandbox,
   type ExaminerSandboxPolicy,
   inExamSandbox,
   networkReach,
@@ -99,8 +101,6 @@ const DIFF_MAX_CHARS = 24_000;
 export const conclusive = (row: ProbeRow): boolean => decides(row.original) && decides(row.changed);
 export const throwsIn = (row: ProbeRow): string | null =>
   decides(row.original) ? (faultyOf(row.changed)?.check ?? null) : null;
-export const taskContentDigest = (task: Task): string =>
-  hashJsonValue({ family: task.family, publicInput: task.publicInput, hidden: task.hidden });
 
 export function reaches(path: string, declared: readonly string[]): boolean {
   if (path.startsWith(FILE)) {
@@ -245,11 +245,9 @@ function renderDraftDiff(
   const patches = pairs.flatMap(([rel, a, b]) =>
     a === b ? [] : [createTwoFilesPatch(`prev/${rel}`, `curr/${rel}`, a, b)],
   );
-  const prevDigests = new Map(prev.tasks.map((t) => [t.taskId, taskContentDigest(t)]));
+  const prevDigests = new Map(prev.tasks.map((t) => [t.taskId, contentOf(t)]));
   const currIds = new Set(curr.tasks.map((t) => t.taskId));
-  const changed = curr.tasks
-    .filter((t) => prevDigests.get(t.taskId) !== taskContentDigest(t))
-    .map((t) => t.taskId);
+  const changed = curr.tasks.filter((t) => prevDigests.get(t.taskId) !== contentOf(t)).map((t) => t.taskId);
   const removed = prev.tasks.filter((t) => !currIds.has(t.taskId)).map((t) => t.taskId);
   const notices: string[] = [
     ...(prev.summary === null ? [] : [`Prior audit summary: ${prev.summary}`]),
@@ -309,7 +307,7 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
   }
 }
 
-function collectDeliverables(dir: string, prefix = ""): { readonly path: string; readonly base64: string }[] {
+function collectDeliverables(dir: string, prefix = ""): { readonly path: string; readonly bytes: Buffer }[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
     .toSorted((a, b) => a.name.localeCompare(b.name))
@@ -317,14 +315,16 @@ function collectDeliverables(dir: string, prefix = ""): { readonly path: string;
       const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
       const full = join(dir, entry.name);
       if (entry.isDirectory()) return collectDeliverables(full, rel);
-      return entry.isFile() ? [{ path: rel, base64: readFileSync(full).toString("base64") }] : [];
+      return entry.isFile() ? [{ path: rel, bytes: readFileSync(full) }] : [];
     });
 }
 
-function diffJson(before: JsonValue, after: JsonValue, path = "$"): ProbeRow["changes"][number][] {
-  if (hashJsonValue(before) === hashJsonValue(after)) return [];
+function diffJsonNodes(before: JsonValue, after: JsonValue, path: string): ProbeRow["changes"][number][] {
+  if (before === after) return [];
   if (Array.isArray(before) && Array.isArray(after) && before.length === after.length) {
-    return before.flatMap((one, index) => diffJson(one, after[index] ?? null, `${path}[${String(index)}]`));
+    return before.flatMap((one, index) =>
+      diffJsonNodes(one, after[index] ?? null, `${path}[${String(index)}]`),
+    );
   }
   const [left, right] = [asRecord(before), asRecord(after)];
   if (left === null || right === null) return [{ path, value: capturedJsonStringify(after) }];
@@ -334,8 +334,14 @@ function diffJson(before: JsonValue, after: JsonValue, path = "$"): ProbeRow["ch
       : `${path}[${capturedJsonStringify(key)}]`;
     if (!Object.hasOwn(left, key)) return [{ path: at, value: capturedJsonStringify(right[key] ?? null) }];
     if (!Object.hasOwn(right, key)) return [{ path: at, value: "null" }];
-    return diffJson(left[key] ?? null, right[key] ?? null, at);
+    return diffJsonNodes(left[key] ?? null, right[key] ?? null, at);
   });
+}
+
+function diffJson(before: JsonValue, after: JsonValue, path = "$"): ProbeRow["changes"][number][] {
+  requireJsonValue(before);
+  requireJsonValue(after);
+  return diffJsonNodes(before, after, path);
 }
 
 function diffFiles(before: readonly AnswerFile[], after: readonly AnswerFile[]) {
@@ -386,7 +392,7 @@ function readProbeSlot(given: {
       throw new Error(`probe dir ${raw} does not exist under probes/`);
     }
   }
-  const files = capturedFiles(collectDeliverables(deliverableDir(dir, workspace)));
+  const files = capturedBuffers(collectDeliverables(deliverableDir(dir, workspace)));
   let answer: JsonValue;
   if (workspace) {
     answer = workspaceAnswer(files, target.answer);
@@ -524,6 +530,54 @@ export function verifyDirTool(given: {
   });
 }
 
+type ToolName = Parameters<typeof codingTools>[1][number];
+
+export async function inRoleWorkspace<T>(
+  given: {
+    readonly id: string;
+    readonly sandbox?: ExaminerSandboxPolicy | undefined;
+    readonly who: string;
+    readonly limits: { readonly shellDefaultSeconds: number; readonly shellMaxSeconds: number };
+    readonly directTools: readonly ToolName[];
+    readonly sandboxTools: readonly ToolName[];
+    readonly stage: (dirs: { readonly staged: string; readonly home: string }) => void;
+    readonly wrapTools?: (shell: CommandSandbox, tools: AgentTool[]) => Promise<AgentTool[]> | AgentTool[];
+  },
+  run: (ws: Omit<AuditWorkspace, "resetWork">) => Promise<T>,
+): Promise<T> {
+  if (given.sandbox === undefined) {
+    mkdirSync(BUILT_COMMAND_SCRATCH_ROOT, { recursive: true });
+    const root = mkdtempSync(join(BUILT_COMMAND_SCRATCH_ROOT, `${given.id}-`));
+    const home = join(root, "home");
+    mkdirSync(home, { recursive: true });
+    try {
+      given.stage({ staged: join(root, "staged"), home });
+      return await run({
+        cwd: home,
+        env: new NodeExecutionEnv({ cwd: home }),
+        tools: directCodingTools(given.directTools),
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+  const dirs = solveDirs(given.id);
+  return inExamSandbox(
+    { dirs, sandbox: given.sandbox, who: given.who, limits: given.limits },
+    async ({ shell }) => {
+      given.stage(dirs);
+      const baseTools = codingTools(shell, given.sandboxTools);
+      const tools = given.wrapTools === undefined ? baseTools : await given.wrapTools(shell, baseTools);
+      const env = sandboxedEnv(shell);
+      try {
+        return await run({ cwd: dirs.home, home: join(dirs.host, "model"), env, tools });
+      } finally {
+        await env.cleanup(BACKGROUND_CONTEXT);
+      }
+    },
+  );
+}
+
 export async function inAuditWorkspace<T>(
   given: {
     readonly id: string;
@@ -547,44 +601,26 @@ export async function inAuditWorkspace<T>(
       writeSlot(slot, target, workspace, false);
     }
   };
-  if (sandbox === undefined) {
-    mkdirSync(BUILT_COMMAND_SCRATCH_ROOT, { recursive: true });
-    const root = mkdtempSync(join(BUILT_COMMAND_SCRATCH_ROOT, `audit-${id}-`));
-    try {
-      stageTargets(root, given);
-      resetAll(root);
-      return await run({
-        cwd: root,
-        env: new NodeExecutionEnv({ cwd: root }),
-        resetWork: () => resetAll(root),
-        tools: directCodingTools(["read", "edit", "write"]),
-      });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
-  const dirs = solveDirs(`audit-${id}-${crypto.randomUUID()}`);
-  return inExamSandbox(
-    { dirs, sandbox, who: "an Auditor", limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 } },
-    async ({ shell }) => {
-      stageTargets(dirs.home, given);
-      resetAll(dirs.home);
-      const [network, engines] = [await networkReach(shell), installedPrograms(shell.toolTree)];
-      const note = ` ${networkSentence(network)}${engines.length === 0 ? "" : ` Declared engines: ${engines.join(", ")}.`} Use bash freely in working dir or $TMPDIR (never /tmp); stage batch perturbations under probes/<name>/ and call verify_dir to run the immutable checker.`;
-      const env = sandboxedEnv(shell);
-      try {
-        return await run({
-          cwd: dirs.home,
-          home: join(dirs.host, "model"),
-          env,
-          resetWork: () => resetAll(dirs.home),
-          tools: codingTools(shell, CODING_TOOLS).map((each) =>
-            each.name === "bash" ? { ...each, description: `${each.description}${note}` } : each,
-          ),
-        });
-      } finally {
-        await env.cleanup(BACKGROUND_CONTEXT);
-      }
+  return inRoleWorkspace(
+    {
+      id: sandbox === undefined ? `audit-${id}` : `audit-${id}-${crypto.randomUUID()}`,
+      sandbox,
+      who: "an Auditor",
+      limits: { shellDefaultSeconds: 60, shellMaxSeconds: 300 },
+      directTools: ["read", "edit", "write"],
+      sandboxTools: CODING_TOOLS,
+      stage: ({ home }) => {
+        stageTargets(home, given);
+        resetAll(home);
+      },
+      wrapTools: async (shell, baseTools) => {
+        const [network, engines] = [await networkReach(shell), installedPrograms(shell.toolTree)];
+        const note = ` ${networkSentence(network)}${engines.length === 0 ? "" : ` Declared engines: ${engines.join(", ")}.`} Use bash freely in working dir or $TMPDIR (never /tmp); stage batch perturbations under probes/<name>/ and call verify_dir to run the immutable checker.`;
+        return baseTools.map((each) =>
+          each.name === "bash" ? { ...each, description: `${each.description}${note}` } : each,
+        );
+      },
     },
+    (ws) => run({ ...ws, resetWork: () => resetAll(ws.cwd) }),
   );
 }

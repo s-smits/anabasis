@@ -7,7 +7,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
-import { draftOf } from "../src/examiner/draft.ts";
+import { draftOf } from "../src/campaign/opening.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { type Ask, examine } from "../src/examiner/session.ts";
 import { inExaminerSandbox } from "../src/examiner/shell.ts";

@@ -1,4 +1,3 @@
-import { type SolveIsolationPolicy, solveIsolationPolicy } from "../sandbox/base.ts";
 import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import {
@@ -33,12 +32,18 @@ import { dirname, isSafePathSegment, join, resolve } from "../meta/path.ts";
 import { capturedExecPath, capturedSpawn, errorMessage } from "../meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
 import { killProcessGroupId, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
-import { commandIsolationPolicy, isolatedArgv, toolTreeSearchDirs } from "../sandbox/isolation.ts";
+import {
+  commandIsolationPolicy,
+  isolatedArgv,
+  type SolveIsolationPolicy,
+  solveIsolationPolicy,
+  toolTreeSearchDirs,
+} from "../sandbox/isolation.ts";
 import { hostFolder, releaseRoot } from "../sandbox/sandbox-root.ts";
 import { closedHome, hostScratch, toolchainPathDirs } from "../sandbox/policy.ts";
 import type { CellInput, CellResult, CheckInput, CheckResult } from "./check-child.ts";
 import { codeObjective, type Objective, rubricFaults, type RubricItem } from "./contract.ts";
-import { type AnswerFile, fileRowBytes } from "./answer-files.ts";
+import { type AnswerFile, publicInputFiles } from "./answer-files.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 
 interface CheckExecution {
@@ -520,16 +525,6 @@ function stageTree(
   return staged;
 }
 
-function workspaceFileEntries(publicInput: JsonValue): (readonly [string, Buffer])[] {
-  const raw = asRecord(publicInput)?.files;
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((entry): (readonly [string, Buffer])[] => {
-    const row = asRecord(entry);
-    const bytes = row !== null && isString(row.path) ? fileRowBytes(row) : null;
-    return row !== null && isString(row.path) && bytes !== null ? [[row.path, bytes]] : [];
-  });
-}
-
 function stageSharedFiles(evalRoot: string, req: EvaluationRequest, submittedDir: SubmittedDir) {
   const dir = join(evalRoot, "shared");
   const { taskId, family, publicInput } = req.publicTask;
@@ -540,7 +535,7 @@ function stageSharedFiles(evalRoot: string, req: EvaluationRequest, submittedDir
       ["answer.json", jsonBuf(req.artifact ?? null)],
       ["hidden.json", jsonBuf(req.hidden ?? null)],
     ]),
-    workspace: stageTree(join(dir, "workspace"), workspaceFileEntries(publicInput)),
+    workspace: stageTree(join(dir, "workspace"), publicInputFiles(publicInput)),
     submitted: stageTree(
       join(dir, submittedDir),
       (req.files ?? []).map((f): readonly [string, Buffer] => [f.path, Buffer.from(f.base64, "base64")]),
@@ -568,7 +563,7 @@ function inputOf(
     );
   const ws = flags[0]
     ? [...shared.workspace.keys()]
-    : workspaceFileEntries(projected?.publicTask.publicInput ?? null).map(([r]) => r);
+    : publicInputFiles(projected?.publicTask.publicInput ?? null).map(([r]) => r);
   const files =
     execution.filePaths === undefined
       ? null
@@ -702,7 +697,7 @@ async function runCell(
       cwd: dirs.home,
       env: policy.environment,
       detached: true,
-      stdin: new TextEncoder().encode(capturedJsonStringify(input)),
+      stdin: Buffer.from(capturedJsonStringify(input)),
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -734,7 +729,11 @@ async function runCell(
     if ("nonResult" in outcome || "held" in outcome) return outcome;
     const postDrift = toolsIntact(sandbox);
     if (postDrift !== null) return { nonResult: postDrift };
-    const parsed = readCellOutput(outcome.stdout, sentinel, checks.length, objectiveScale, rubricItems);
+    const parsed = readCellOutput(outcome.stdout, sentinel, {
+      count: checks.length,
+      objectiveScale,
+      rubricItems,
+    });
     if (parsed !== null) return parsed;
     const held = isPython ? heldCheck(input.running) : null;
     const tail = `exited ${String(outcome.exitCode)} without a result: ${outcome.stderr.slice(held !== null ? -500 : -2000).trim()}`;
@@ -799,9 +798,11 @@ function readMeasured(
 function readCellOutput(
   stdout: string,
   sentinel: string,
-  count: number,
-  objectiveScale?: "unit",
-  rubricItems?: readonly RubricItem[],
+  expect: {
+    readonly count: number;
+    readonly objectiveScale: "unit" | undefined;
+    readonly rubricItems: readonly RubricItem[] | undefined;
+  },
 ): CellResult | null {
   const marker = `\n${sentinel}\n`;
   const at = stdout.lastIndexOf(marker);
@@ -822,9 +823,9 @@ function readCellOutput(
       : undecided(each);
     return item === null ? [] : [item];
   });
-  const measured = readMeasured(written?.measured, objectiveScale, rubricItems);
-  return listed.length !== count ||
-    results.length !== count ||
+  const measured = readMeasured(written?.measured, expect.objectiveScale, expect.rubricItems);
+  return listed.length !== expect.count ||
+    results.length !== expect.count ||
     (written?.measured !== null && measured === null)
     ? null
     : { results, measured };

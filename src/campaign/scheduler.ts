@@ -13,7 +13,7 @@ import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
 import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, needsStarterCheck, starterAction, tasksByEpoch } from "./climb.ts";
+import { epochsOf, gatedSince, starterAction } from "./climb.ts";
 import { draftRecord, openingOf } from "./opening.ts";
 import {
   campaignState,
@@ -24,7 +24,6 @@ import {
   sessionInterrupted,
 } from "./admission.ts";
 import { type Ending, type ScheduledAction, short } from "./move.ts";
-import { pendingSignals } from "./signal.ts";
 
 const PROMOTED = "harness.promoted";
 const REF_KINDS: readonly EventKind[] = [PROMOTED, "harness.reverted"];
@@ -34,7 +33,6 @@ const BUILDS_AND_ASKS = "Builder continues and requests new tasks";
 export const DEFECTS_AFTER_FREEZE = "draft audit found defects after freeze";
 export const INSTRUMENT_MISMATCH = "audited exam instrument differs from current staged instrument";
 const wantsTasks = ({ refused }: CampaignState): boolean => SHORT_OF_TASKS.some((code) => refused.has(code));
-const lastRefAt = (events: readonly LogEvent[]): number => eventsOf(events, REF_KINDS).at(-1)?.index ?? -1;
 
 type CampaignState = ReturnType<typeof campaignState>;
 type Move<Each = ScheduledAction> = Each extends unknown ? Omit<Each, "code"> : never;
@@ -111,17 +109,14 @@ export const unpromoted = (events: readonly LogEvent[], plan: Plan, harness: str
 
 function heldOutAfter(events: readonly LogEvent[], after: number): number {
   const held = new Set(poolOf(events).frontier);
-  return tasksByEpoch(events, after + 1)
-    .flat()
-    .filter((v) => held.has(v)).length;
+  return gatedSince(events, after + 1).filter((v) => held.has(v)).length;
 }
 
 const enoughWrittenSince = (
   state: CampaignState,
   reading: Reading,
   floor = minUnanimousTasks(state.plan.wanted.level),
-): boolean =>
-  !wantsTasks(state) && heldOutAfter(state.events, Math.max(reading.at, lastRefAt(state.events))) >= floor;
+): boolean => !wantsTasks(state) && heldOutAfter(state.events, Math.max(reading.at, state.refAt)) >= floor;
 
 function stalledRounds({ events, reports, reference }: CampaignState) {
   const read = Math.max(...reports.map(({ at }) => at));
@@ -170,8 +165,7 @@ function outOfPatience(state: CampaignState, wants: "tasks" | "room", why: strin
 const examine = (state: CampaignState, wants: "tasks" | "room", why: string): Move =>
   outOfPatience(state, wants, why) ?? { move: "examine", why };
 
-function stop({ events, plan }: CampaignState): Move | null {
-  const signals = pendingSignals(events);
+function stop({ events, plan, signals }: CampaignState): Move | null {
   const stopped = signals.find(({ kind }) => kind === "stop");
   if (stopped === undefined) {
     return plan.promotions === null || eventsOf(events, PROMOTED).length < plan.promotions
@@ -340,7 +334,7 @@ function bound(state: CampaignState): Move | null {
 }
 
 function requestedTasks(state: CampaignState): Move | null {
-  const asked = pendingSignals(state.events).find(({ kind }) => kind === "tasks");
+  const asked = state.signals.find(({ kind }) => kind === "tasks");
   return asked !== undefined && pendingPromotion(state) === null
     ? {
         move: "examine",
@@ -386,7 +380,7 @@ function tasks(state: CampaignState): Move | null {
   if (taskSets(events).held.length + supply.released === 0)
     return examine(state, "tasks", "no evaluation tasks exist yet");
   if (
-    freshIncumbent(events) &&
+    state.fresh &&
     supply.released === 0 &&
     (plan.practice ?? 0) > 0 &&
     all.length === 0 &&
@@ -406,7 +400,7 @@ function tasks(state: CampaignState): Move | null {
   }
   const asked = requestedTasks(state);
   if (asked !== null) return asked;
-  const missing = all.length > 0 || freshIncumbent(events) ? 0 : shortBy(state);
+  const missing = all.length > 0 || state.fresh ? 0 : shortBy(state);
   if (missing === 0) return null;
   const notYetCompared =
     waiting === null
@@ -422,13 +416,12 @@ function tasks(state: CampaignState): Move | null {
 export const tasksToAskFor = (events: readonly LogEvent[], plan: Plan): number =>
   shortBy(campaignState(events, plan));
 
-function shortBy({ plan, supply, all, events }: CampaignState): number {
-  const promoted = lastRefAt(events);
-  if (freshIncumbent(events)) {
+function shortBy({ plan, supply, all, events, fresh, refAt, starterCheck }: CampaignState): number {
+  if (fresh) {
     return pendingDecision(events) === null ? 0 : Math.max(0, plan.wanted.target - supply.held);
   }
-  if (needsStarterCheck(events)) return Math.max(0, plan.wanted.target - heldOutAfter(events, promoted));
-  const practice = Math.max(0, (plan.practice ?? 0) - releasedSince(events, promoted).length);
+  if (starterCheck) return Math.max(0, plan.wanted.target - heldOutAfter(events, refAt));
+  const practice = Math.max(0, (plan.practice ?? 0) - releasedSince(events, refAt).length);
   const floor =
     all.length === 0
       ? poweredFloor(plan.wanted.level, plan.wanted.target)
@@ -449,26 +442,24 @@ function unfinished({ all }: CampaignState): Move | null {
       };
 }
 
-function readStep({ events, reports, reference, starter }: CampaignState, harness: string): boolean {
-  const promotedAt = lastRefAt(events);
+function readStep({ reports, reference, starter, fresh, refAt }: CampaignState, harness: string): boolean {
   return (
     harness !== reference &&
     harness !== starter &&
     reference !== null &&
     reports.some(
-      ({ at, fresh, old, report }) =>
-        at > promotedAt &&
-        fresh === harness &&
+      ({ at, fresh: cand, old, report }) =>
+        at > refAt &&
+        cand === harness &&
         old === reference &&
         report.reading === "step" &&
         report.screened !== true &&
-        (!freshIncumbent(events) || report.capped !== true),
+        (!fresh || report.capped !== true),
     )
   );
 }
 
-function unconfirmedRevert({ events, reference, starter }: CampaignState): Move | null {
-  const epochs = epochsOf(events, false);
+function unconfirmedRevert({ epochs, reference, starter }: CampaignState): Move | null {
   const current = epochs.at(-1);
   if (starterAction(current) !== "revert" || reference === null || starter === null) return null;
   const target =
@@ -501,17 +492,14 @@ function pendingPromotion(state: CampaignState): Move | null {
 }
 
 function postPromotionSupply(state: CampaignState, owed: boolean, needed: number): Move | null {
-  const { events, reference } = state;
-  const promotedAt = lastRefAt(events);
-  if (promotedAt === -1 || events[promotedAt]?.kind === "harness.reverted") return null;
-  const exams = eventsOf(events, ["exam.started", "exam.finished"]).filter(
-    ({ index }) => index >= promotedAt,
-  );
+  const { events, reference, refAt } = state;
+  if (refAt === -1 || events[refAt]?.kind === "harness.reverted") return null;
+  const exams = eventsOf(events, ["exam.started", "exam.finished"]).filter(({ index }) => index >= refAt);
   const interrupted = new Set(
     exams.flatMap(({ event }) => (sessionInterrupted(event) ? [event.data.session] : [])),
   );
   const asked = exams.some(({ event: { data } }) => isString(data.session) && !interrupted.has(data.session));
-  const writtenAfter = heldOutAfter(events, promotedAt);
+  const writtenAfter = heldOutAfter(events, refAt);
   if (asked && (!owed || writtenAfter >= needed)) return null;
   const why = asked
     ? `harness ${short(reference ?? "")} was promoted with ${plural(writtenAfter, "new task")} (need at least ${String(needed)} new tasks before re-testing against the Starter Pack): waking Examiner for more`
@@ -520,12 +508,11 @@ function postPromotionSupply(state: CampaignState, owed: boolean, needed: number
 }
 
 function noRoom(state: CampaignState): Move | null {
-  const { reports, reference, events } = state;
-  if (freshIncumbent(events)) {
-    const since = lastRefAt(events);
+  const { reports, reference, fresh, refAt, starterCheck } = state;
+  if (fresh) {
     const scored = reports.filter(
       ({ at, report }) =>
-        at > since && (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
+        at > refAt && (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
     );
     const closed = scored.slice(scored.findLastIndex(({ report }) => headroomStatus(report) === "open") + 1);
     const reason = closed.every(({ report }) => headroomStatus(report) === "unsolvable")
@@ -539,35 +526,33 @@ function noRoom(state: CampaignState): Move | null {
       : null;
   }
   const room = referenceRoom(reports, reference);
-  const owed = needsStarterCheck(events);
   const needed = poweredFloor(state.plan.wanted.level, state.plan.wanted.target);
   if (
     room === null ||
-    enoughWrittenSince(state, room.last, owed ? needed : minUnanimousTasks(state.plan.wanted.level))
+    enoughWrittenSince(state, room.last, starterCheck ? needed : minUnanimousTasks(state.plan.wanted.level))
   ) {
     return null;
   }
   const { last, side, status } = room;
-  if (status === "open") return postPromotionSupply(state, owed, needed);
+  if (status === "open") return postPromotionSupply(state, starterCheck, needed);
   const why =
     status === "unsolvable"
       ? `comparison ${last.id} recorded no valid reference answer: waking Examiner to write new tasks`
       : side === "old"
         ? `comparison ${last.id} left too little scoring headroom for the reference harness: waking Examiner to write new tasks`
-        : `harness ${short(reference ?? "")} is the current reference${owed ? " (waiting to be re-tested against the Starter Pack)" : ""} and comparison ${last.id} left too little scoring headroom for it: waking Examiner to write harder tasks`;
+        : `harness ${short(reference ?? "")} is the current reference${starterCheck ? " (waiting to be re-tested against the Starter Pack)" : ""} and comparison ${last.id} left too little scoring headroom for it: waking Examiner to write harder tasks`;
   return examine(state, "room", why);
 }
 
 function uncomparedTasks(state: CampaignState): Move | null {
-  const { events, read, waiting, reference } = state;
-  if (needsStarterCheck(events)) {
+  const { events, read, waiting, reference, fresh, refAt, starterCheck } = state;
+  if (starterCheck) {
     return compare(
-      `Examiner set up ${plural(heldOutAfter(events, lastRefAt(events)), "new task")} for promoted harness ${short(reference ?? "")}: running the Starter Pack against it (prioritising the new tasks) to verify the gain holds on unseen tasks`,
+      `Examiner set up ${plural(heldOutAfter(events, refAt), "new task")} for promoted harness ${short(reference ?? "")}: running the Starter Pack against it (prioritising the new tasks) to verify the gain holds on unseen tasks`,
       "starter",
     );
   }
-  if (freshIncumbent(events) || waiting === null || read === null || !enoughWrittenSince(state, read))
-    return null;
+  if (fresh || waiting === null || read === null || !enoughWrittenSince(state, read)) return null;
   const later = "and Examiner added new tasks since";
   if (read.report.reading === "not-scored") return compare(`comparison ${read.id} scored no tasks, ${later}`);
   const whatItLeft = {
@@ -645,9 +630,9 @@ export function practiceDue(
     eventsOf(events, [PROMOTED, "task.state"], since).findLast(
       ({ event: { kind, data } }) => kind === PROMOTED || data.state === "released",
     )?.index ?? -1;
-  const written = tasksByEpoch(events, last + 1)
-    .flat()
-    .filter((v) => sets.states.get(v) === "held" || sets.states.get(v) === "released").length;
+  const written = gatedSince(events, last + 1).filter(
+    (v) => sets.states.get(v) === "held" || sets.states.get(v) === "released",
+  ).length;
   const baseline = promotedAt >= Math.max(0, last) ? 0 : 1;
   const owed = Math.min(
     Math.max(0, practice - count),

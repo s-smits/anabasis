@@ -1,6 +1,7 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
-import { epochsOf, starterIn, tasksByEpoch } from "#src/campaign/climb.ts";
+import { firstComparisonSaturation } from "#skills/main/runs.ts";
+import { epochsOf, gatedSince, starterIn } from "#src/campaign/climb.ts";
 import { draftOf } from "#src/campaign/opening.ts";
 import {
   isReferenceSaturated,
@@ -11,13 +12,7 @@ import {
 } from "#src/kernel/compare.ts";
 import { ended, OPENING, practiceRan, proposalsOf, writersOf } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
-import {
-  firstComparisonSaturation,
-  lastReports,
-  poolOf,
-  practiceRecords,
-  referenceAtStart,
-} from "#src/kernel/reports.ts";
+import { lastReports, poolOf, practiceRecords, referenceAtStart } from "#src/kernel/reports.ts";
 import { admissionsOf, exampleId, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -552,7 +547,7 @@ export function aimRows(events: readonly LogEvent[]): string[] {
   }
   const [epochs, admitted, proposalsBy, calls] = [
     epochsOf(events, false),
-    new Set(tasksByEpoch(events).flat()),
+    new Set(gatedSince(events)),
     Map.groupBy(proposalsOf(events), ({ session }) => session),
     callsOf(log.traces, "exam"),
   ];

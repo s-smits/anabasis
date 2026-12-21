@@ -1,8 +1,8 @@
 import { existsSync, lstatSync, readFileSync, readHeadSync, readlinkSync } from "#src/meta/filesystem.ts";
-import { TOOL_TREE_DIR, TOOL_TREE_ENV, TOOL_TREE_SETUP } from "#src/meta/bundle-layout.ts";
+import { TOOL_TREE_ENV, TOOL_TREE_SETUP } from "#src/meta/bundle-layout.ts";
 import { dirname, isAbsolute, join, normalize } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { textOr } from "#src/meta/text.ts";
+import { plural, textOr } from "#src/meta/text.ts";
 import { pathsUnder } from "../meta/digest.ts";
 
 const MACOS_HOST_ROOT =
@@ -51,16 +51,6 @@ export function placeOf(named: string, name = named): Place {
   return { name, mac: platform === "darwin", machine: arch === "arm64" ? AARCH64 : X86_64, roots: null };
 }
 
-export async function foreignPrograms(tree: string, place: Place = CONTAINER): Promise<void> {
-  const foreign = (await foreignFiles(tree, place)).map(({ path, why }) => `${path} (${why})`);
-  if (foreign.length > 0) {
-    const shown = foreign.slice(0, 5).join(", ");
-    throw new Error(
-      `the harness's ${TOOL_TREE_DIR} holds ${String(foreign.length)} programs ${place.name} cannot run: ${shown}${foreign.length > 5 ? ", and more" : ""}`,
-    );
-  }
-}
-
 export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path: string; why: string }[] {
   if (!existsSync(tree)) return [];
   const foreign: { path: string; why: string }[] = [];
@@ -81,21 +71,17 @@ export function foreignTreeFiles(tree: string, place: Place = CONTAINER): { path
         foreign.push({ path, why: `${path} must be a regular file` });
       }
     } else if (stat.isFile()) {
-      const why =
-        path === TOOL_TREE_ENV
-          ? foreignEnv(full, place)
-          : path === TOOL_TREE_SETUP
-            ? foreignSetup(full, stat.mode, place)
-            : ((hasSetup ? compiledBinaryFault(readBinaryHead(full)) : null) ??
-              foreignHead(readBinaryHead(full), place));
+      let why: string | null;
+      if (path === TOOL_TREE_ENV) why = foreignEnv(full, place);
+      else if (path === TOOL_TREE_SETUP) why = foreignSetup(full, stat.mode, place);
+      else {
+        const head = readBinaryHead(full);
+        why = (hasSetup ? compiledBinaryFault(head) : null) ?? foreignHead(head, place);
+      }
       if (why !== null) foreign.push({ path, why });
     }
   }
   return foreign;
-}
-
-export function foreignFiles(tree: string, place: Place): Promise<{ path: string; why: string }[]> {
-  return Promise.resolve(foreignTreeFiles(tree, place));
 }
 
 function stripShellComment(line: string): string {
@@ -218,6 +204,17 @@ function foreignSetup(full: string, mode: number, place: Place): string | null {
     (file) => foreignEnv(file, place),
     (head) => foreignHead(head, place),
   );
+}
+
+export function formatForeignFiles(tree: string | null, detail = ""): string | null {
+  const foreign = tree === null ? [] : foreignTreeFiles(tree);
+  if (foreign.length === 0) return null;
+  const shown = foreign
+    .slice(0, 4)
+    .map(({ path, why }) => `${path}: ${why}`)
+    .join(", ");
+  const tail = foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : "";
+  return `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")}${detail} (${shown}${tail}).`;
 }
 
 export function foreignHead(head: Buffer, place: Place = CONTAINER): string | null {

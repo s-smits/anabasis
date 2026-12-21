@@ -1,6 +1,5 @@
 import { frozenChecker } from "../kernel/acceptance.ts";
 import { comparisonFloor, sizeLines } from "../kernel/compare.ts";
-import { codeObjective, hasJudge } from "../kernel/contract.ts";
 import {
   append,
   CALL_KINDS,
@@ -13,6 +12,7 @@ import {
 import {
   activePromotionAt,
   type Cap,
+  freshIncumbent,
   headroomStatus,
   INTERRUPTED,
   lastReports,
@@ -24,8 +24,9 @@ import {
 import { countedSolves, ended } from "../kernel/solves.ts";
 import { asArray, asString, isNumber, isString, type JsonObject, numberOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { starterTarget } from "./climb.ts";
-import { draftObjectiveOf } from "./opening.ts";
+import { epochsOf, starterAction, starterTarget } from "./climb.ts";
+import { draftObjectiveOf, judgedModeOf } from "./opening.ts";
+import { pendingSignals } from "./signal.ts";
 
 export interface Supply {
   readonly held: number;
@@ -90,6 +91,8 @@ export const EXAMINE = "tools/eval/examine.ts";
 const STARTED = "comparison.started";
 const UNREAD =
   "the campaign's checker has never been read: run tools/eval/accept.ts, which puts every control and the do-nothing answer to the checks and says what each check has been seen to do";
+const UNFROZEN =
+  "exam checker is not frozen: freeze via tools/eval/accept.ts --freeze before spending on solves";
 const UNRELEASED = "no task is released: the Builder has nothing to practise on";
 const holding = (rows: readonly (readonly [boolean, string])[]) =>
   rows.flatMap(([holds, text]) => (holds ? [text] : []));
@@ -178,11 +181,7 @@ export function refusals(supply: Supply, wanted: CompareLimits) {
       `${size}. A paid comparison needs at least ${String(floor)} active evaluation tasks, leaving room for one disputed task and one tie. ${askForMore}${wanted.target < floor ? `. The --target of ${String(wanted.target)} is below ${String(floor)}` : ""}`,
     ],
     ["unread", supply.faults === null, `${UNREAD}. Cannot run a comparison before the checker is audited`],
-    [
-      "unfrozen",
-      supply.faults !== null && !supply.frozen,
-      "exam checker is not frozen: freeze via tools/eval/accept.ts --freeze before spending on solves",
-    ],
+    ["unfrozen", supply.faults !== null && !supply.frozen, UNFROZEN],
     [
       "cap-short",
       cap !== null && price !== null && cap.dollars < price,
@@ -241,10 +240,7 @@ function sessionAdmission(supply: Supply, wanted: SessionRequest): Admission {
         supply.released > 0 && supply.faults === null,
         `${UNREAD}. A practice solve is judged by the same checks, and a Builder builds on what they reject`,
       ],
-      [
-        !supply.frozen,
-        "exam checker is not frozen: freeze via tools/eval/accept.ts --freeze before spending on solves",
-      ],
+      [!supply.frozen, UNFROZEN],
       [stop.refuses, stop.why],
     ]),
     notes: [
@@ -382,24 +378,22 @@ export function crashedRun(events: readonly LogEvent[]) {
     eventsOf(events, "campaign.waited").findLast(({ event: { data } }) => data.for === "provider")?.index ??
     -1;
   const since = Math.max(endedAt, waitedAt);
-  const endedList = SESSION_FINISHED_KINDS.flatMap((kind) =>
-    eventsOf(events, kind).filter(({ index, event }) => index > since && sessionEnded(event)),
+  const endedList = eventsOf(events, SESSION_FINISHED_KINDS).filter(
+    ({ index, event }) => index > since && sessionEnded(event),
   );
   const crashed = new Set(
     endedList.flatMap(({ event: { data } }) => (data.ended === "crashed" ? [data.session] : [])),
   );
   if (crashed.size === 0) return { count: 0, crash: null };
-  endedList.sort((a, b) => a.index - b.index);
   const firstTurn = new Map<string, number>();
   for (const {
     index,
     event: { data },
-  } of SESSION_TURN_KINDS.flatMap((kind) => eventsOf(events, kind))) {
+  } of eventsOf(events, SESSION_TURN_KINDS)) {
     if (index <= since || !isString(data.session) || isString(data.error) || crashed.has(data.session)) {
       continue;
     }
-    const prev = firstTurn.get(data.session);
-    if (prev === undefined || index < prev) firstTurn.set(data.session, index);
+    if (!firstTurn.has(data.session)) firstTurn.set(data.session, index);
   }
   const back = Math.max(since, ...firstTurn.values());
   const sessions = endedList
@@ -442,19 +436,22 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     last?.fresh === starter && last.old === reference && starter !== reference ? last : undefined;
   const pair = reports.findLast(({ fresh, old }) => fresh === waiting && old === reference);
   const read = waiting === null ? starterComparison : pair;
-  const draftedObjective = draftObjectiveOf(events);
+  const fresh = freshIncumbent(events);
+  const refAt = eventsOf(events, ["harness.promoted", "harness.reverted"]).at(-1)?.index ?? -1;
+  const epochs = fresh ? [] : epochsOf(events, false);
+  const starterCheck = !fresh && starterAction(epochs.at(-1)) === "check";
   const judged: CompareRequest["judged"] =
-    plan.wanted.judged ??
-    (!hasJudge(draftedObjective)
-      ? false
-      : codeObjective(draftedObjective) === undefined
-        ? true
-        : "tie-break");
-  const target = starterTarget(events, plan.wanted.level, plan.wanted.target, judged !== false);
+    plan.wanted.judged ?? judgedModeOf(draftObjectiveOf(events)) ?? false;
+  const target = starterTarget(starterCheck, plan.wanted.level, plan.wanted.target, judged !== false);
   return {
     events,
     plan,
     supply,
+    fresh,
+    refAt,
+    epochs,
+    starterCheck,
+    signals: pendingSignals(events),
     refused: new Set<string>(
       refusals(supply, { ...compareRequestOf(plan, target), judged }).map(({ code }) => code),
     ),

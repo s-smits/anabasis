@@ -8,9 +8,17 @@ import {
   runCommand,
   SKILL_REPO,
 } from "#skills/main/cli.ts";
-import { campaignLabel, campaignName, namedLogs } from "#skills/main/logs.ts";
+import {
+  campaignLabel,
+  campaignName,
+  namedLogs,
+  overloadOf,
+  spansOf,
+  unionMs,
+  waitedMs,
+  waitsOf,
+} from "#skills/main/logs.ts";
 import { summed } from "#skills/main/stats.ts";
-import { overloadOf, spansOf, unionMs, waitedMs, waitsOf } from "../src/kernel/meter.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { MINUTE_MS } from "#src/meta/clock.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";

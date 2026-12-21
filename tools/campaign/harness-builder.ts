@@ -26,7 +26,7 @@ import { asRecord, asString, asStrings, type JsonObject } from "#src/meta/json-s
 import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { asError, errorMessage, runtimeProcess } from "#src/meta/process.ts";
-import { tavilySearchTools } from "#src/tools/web-search.ts";
+import { tavilySearchTools } from "#src/tools/answer.ts";
 import { waitOut } from "#src/solver/run.ts";
 import { runAccept } from "../eval/accept.ts";
 import { runExamine } from "../eval/examine.ts";

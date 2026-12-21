@@ -1,4 +1,5 @@
 import { formatTally } from "#skills/main/cli.ts";
+import { activeClockOf, spansOf, waitedMs, waitsOf } from "#skills/main/logs.ts";
 import { summed } from "#skills/main/stats.ts";
 import {
   epochsOf as epochsRead,
@@ -22,26 +23,16 @@ import {
 import { callPrograms } from "#src/kernel/call-programs.ts";
 import { familiesOf } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import {
-  activeClockOf,
-  billedAll,
-  billedBetween,
-  billedFor,
-  costLine,
-  solveEconomyOf,
-  spansOf,
-  spendOf,
-  waitedMs,
-  waitsOf,
-} from "#src/kernel/meter.ts";
+import { billedAll, billedBetween, billedFor, costLine, spendOf } from "#src/kernel/meter.ts";
 import { releasedVersions } from "#src/kernel/task.ts";
-import { activePromotionAt, AT_A_LIMIT, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
-import { type Call, callsOf, type Traced, unpricedCompactions } from "#src/kernel/trace.ts";
+import { activePromotionAt, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
+import { type Call, callsOf, type Traced } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import { countBy, median, pushTo } from "#src/meta/tally.ts";
+import { countBy, mean, median, pushTo } from "#src/meta/tally.ts";
 import { percent, plural, printed } from "#src/meta/text.ts";
 import {
+  AT_A_LIMIT,
   count,
   emitIf,
   type Index,
@@ -53,6 +44,7 @@ import {
   TEST,
   text,
   type Trigger,
+  unpricedCompactions,
 } from "./folds.ts";
 import { toolsetCollector } from "./names.ts";
 import {
@@ -69,6 +61,30 @@ import {
   untied,
   validOf,
 } from "./promotion.ts";
+
+interface SolveEconomy {
+  readonly meanBill: number | null;
+  readonly validTurnsMedian: number | null;
+  readonly turnCaps: readonly number[];
+}
+
+function solveEconomyOf(
+  solves: readonly {
+    readonly outcome: string | null;
+    readonly turns: number | null;
+    readonly modelTurns: number | null;
+    readonly billed: number | null;
+  }[],
+): SolveEconomy {
+  const bills = solves.flatMap((solve) => (solve.billed === null ? [] : [solve.billed]));
+  const validTurns = solves.flatMap((solve) =>
+    solve.outcome === "pass" && solve.turns !== null ? [solve.turns] : [],
+  );
+  const turnCaps = [
+    ...new Set(solves.flatMap((solve) => (solve.modelTurns === null ? [] : [solve.modelTurns]))),
+  ].toSorted((a, b) => a - b);
+  return { meanBill: mean(bills), validTurnsMedian: median(validTurns), turnCaps };
+}
 
 interface Campaign {
   readonly name: string;
@@ -531,7 +547,7 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
       : [
           "solve economy by harness (comparison measured solves):",
           ...[...groups].map(([h, ss]) => {
-            const { meanBill: mean, validTurnsMedian: med, turnCaps: caps } = solveEconomyOf(ss);
+            const { meanBill: avg, validTurnsMedian: med, turnCaps: caps } = solveEconomyOf(ss);
             const cap = caps.length === 1 ? (caps[0] ?? null) : null;
             const capLabel =
               caps.length === 0
@@ -540,10 +556,10 @@ export function epochSpendLines(events: readonly LogEvent[]): string[] {
                   ? String(caps[0])
                   : `${String(caps[0])}–${String(caps.at(-1))}`;
             const delta =
-              mean !== null && starterMean !== null && starterMean > 0 && h !== starter
-                ? ` (${mean >= starterMean ? "+" : ""}${String(Math.round(((mean - starterMean) / starterMean) * 100))}% vs starter)`
+              avg !== null && starterMean !== null && starterMean > 0 && h !== starter
+                ? ` (${avg >= starterMean ? "+" : ""}${String(Math.round(((avg - starterMean) / starterMean) * 100))}% vs starter)`
                 : "";
-            return `  ${h === starter ? `${short(h)} starter` : short(h)}: ${String(ss.length)} solves, mean ${mean === null ? "n/a" : `$${mean.toFixed(2)}/solve${delta}`}, valid turns med ${med === null ? "none" : `${String(med)}/${capLabel}${cap !== null && cap > 0 ? ` (${String(Math.round((100 * med) / cap))}%)` : ""}`}`;
+            return `  ${h === starter ? `${short(h)} starter` : short(h)}: ${String(ss.length)} solves, mean ${avg === null ? "n/a" : `$${avg.toFixed(2)}/solve${delta}`}, valid turns med ${med === null ? "none" : `${String(med)}/${capLabel}${cap !== null && cap > 0 ? ` (${String(Math.round((100 * med) / cap))}%)` : ""}`}`;
           }),
         ];
   const [total, promoted, confirmed] = [

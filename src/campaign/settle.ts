@@ -3,12 +3,12 @@ import { ranUnder } from "../kernel/solves.ts";
 import { taskStates } from "../kernel/task.ts";
 import { asRecord } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import type { PassLabel } from "../audit/agreement.ts";
-import type { Ruling } from "../audit/auditor.ts";
+import type { PassLabel, Ruling } from "../audit/agreement.ts";
 import {
   CHECK_DEFECT,
   compared,
   coverageOf,
+  effectiveFixed,
   fixedIn,
   judgingLeft,
   passesIn,
@@ -80,8 +80,7 @@ export function settleReading(
   const defects = [...labels].flatMap(([solve, label]) => (label === CHECK_DEFECT ? [solve] : []));
   const reason = "a person labelled the rejection a check defect";
   const screened = last.screened === true;
-  const effective =
-    screened && fixed.screen !== undefined ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) } : fixed;
+  const effective = effectiveFixed(fixed, screened);
   if (report.scored !== null) {
     const preview = wrongAsFailed(before, labels, Object.fromEntries(passes));
     const missing = judgingLeft(preview.events, effective, preview.labels);

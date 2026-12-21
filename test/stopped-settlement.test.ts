@@ -32,8 +32,7 @@ import { asRecord, asString, isString, type JsonObject, type JsonValue } from ".
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
-import { agreement, clears, settledLabels } from "../src/audit/agreement.ts";
-import type { Ruling } from "../src/audit/auditor.ts";
+import { agreement, clears, type Ruling, settledLabels } from "../src/audit/agreement.ts";
 import { labelLines, settleCommand } from "../tools/campaign/settle.ts";
 import { safeguardTriggers } from "../tools/wri/climb.ts";
 import { indexOf } from "../tools/wri/folds.ts";

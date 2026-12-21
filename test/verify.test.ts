@@ -1,4 +1,4 @@
-import { osIsolationSupport } from "../src/sandbox/base.ts";
+import { osIsolationSupport } from "./helpers/wall.ts";
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
 import {

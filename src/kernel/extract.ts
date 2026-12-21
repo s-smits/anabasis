@@ -136,7 +136,29 @@ function pdfOf(bytes: Buffer, limits = EXTRACT): Pick<Extracted, "text" | "fault
   return { text, fault: null };
 }
 
+const ZIP_FORMATS = [
+  ["xlsx", "sheet", (m: ReadonlyMap<string, string>) => m.has("xl/workbook.xml")],
+  ["docx", "document", (m: ReadonlyMap<string, string>) => m.has("word/document.xml")],
+  [
+    "pptx",
+    "slides",
+    (m: ReadonlyMap<string, string>) => [...m.keys()].some((n) => /^ppt\/slides\/slide\d+\.xml$/u.test(n)),
+  ],
+] as const;
+
+const EXTRACTED = new WeakMap<AnswerFile, Extracted>();
+
 export function extract(file: AnswerFile, limits = EXTRACT): Extracted {
+  if (limits === EXTRACT) {
+    const cached = EXTRACTED.get(file);
+    if (cached !== undefined) return cached;
+  }
+  const result = computeExtract(file, limits);
+  if (limits === EXTRACT) EXTRACTED.set(file, result);
+  return result;
+}
+
+function computeExtract(file: AnswerFile, limits: typeof EXTRACT): Extracted {
   const { path } = file;
   const members = new Map((file.entries ?? []).map((entry) => [entry.path, entry.text]));
   const base = { path, formulas: null, fault: null };
@@ -144,19 +166,10 @@ export function extract(file: AnswerFile, limits = EXTRACT): Extracted {
   const lower = path.toLowerCase();
   const zipLike = members.size > 0 || isZip(bytes);
   try {
-    if (zipLike && (lower.endsWith(".xlsx") || members.has("xl/workbook.xml"))) {
-      return { ...base, kind: "sheet", ...pyExtract("xlsx", bytes, limits) };
-    }
-    if (zipLike && (lower.endsWith(".docx") || members.has("word/document.xml"))) {
-      return { ...base, kind: "document", ...pyExtract("docx", bytes, limits) };
-    }
-    if (
-      zipLike &&
-      (lower.endsWith(".pptx") ||
-        [...members.keys()].some((name) => /^ppt\/slides\/slide\d+\.xml$/u.test(name)))
-    ) {
-      return { ...base, kind: "slides", ...pyExtract("pptx", bytes, limits) };
-    }
+    const zipped = zipLike
+      ? ZIP_FORMATS.find(([ext, , has]) => lower.endsWith(`.${ext}`) || has(members))
+      : undefined;
+    if (zipped !== undefined) return { ...base, kind: zipped[1], ...pyExtract(zipped[0], bytes, limits) };
     if (members.size > 0) {
       return {
         ...base,
@@ -259,9 +272,9 @@ export function deliverableAnomalies(file: AnswerFile, limits = EXTRACT): string
 
 export function formatDeliveredFiles(log: string, files: readonly FileManifest[]): string {
   return readAnswerFiles(log, files)
-    .map((raw) => {
+    .map((raw, at) => {
       const issues = deliverableAnomalies(raw);
-      const bytes = Buffer.from(raw.base64, "base64").length;
+      const bytes = files[at]?.bytes ?? Buffer.from(raw.base64, "base64").length;
       return `${raw.path} (${String(bytes)} B${issues.length === 0 ? "" : `; ${issues.join(", ")}`})`;
     })
     .join(", ");

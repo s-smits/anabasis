@@ -1,7 +1,7 @@
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
-import { DRAFT_NOTES_HEADING, draftOf } from "../campaign/opening.ts";
-import { foreignTreeFiles } from "../harness/place.ts";
+import { DRAFT_NOTES_HEADING } from "../campaign/opening.ts";
+import { formatForeignFiles } from "../harness/place.ts";
 import { type Checker, checkerDigest, type Control } from "../kernel/acceptance.ts";
 import { type AnswerFile, type ControlFile, textFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault } from "../kernel/answer-schema.ts";
@@ -383,22 +383,32 @@ function evaluatorFaults(draft: Draft): string[] {
       ]
     : ["export", "`checks`", "`objective`", "`scores`", "an `objective` export"];
   const scored = codeObjective(draft.objective);
-  const hasItems = (scored?.items?.length ?? 0) > 0;
-  const faults: string[] = [];
-  if (!has.checks) faults.push(`the check program does not ${verb} ${checksName}`);
-  if (scored !== undefined && !hasItems && !has.objective)
-    faults.push(`the draft declares an objective, and the check program does not ${verb} ${objName}`);
-  if (has.objective && !scored && hasJudge(draft.objective))
-    faults.push(
-      "set objective.scalarTieBreak to true to use the scalar with a Judge, or remove or rename the objective export for direct judging",
-    );
-  if (has.scores && !hasItems && hasJudge(draft.objective))
-    faults.push("declare code items for the exported scores or remove the unused scores before judging");
-  if (hasItems && !has.scores)
-    faults.push(`the draft declares objective.items, and the check program does not ${verb} ${scoresName}`);
-  if (hasItems && has.objective)
-    faults.push(`the draft declares objective.items, which uses ${scoresName} rather than ${objExport}`);
-  return faults;
+  const [hasItems, judged] = [(scored?.items?.length ?? 0) > 0, hasJudge(draft.objective)];
+  return (
+    [
+      [!has.checks, `the check program does not ${verb} ${checksName}`],
+      [
+        scored !== undefined && !hasItems && !has.objective,
+        `the draft declares an objective, and the check program does not ${verb} ${objName}`,
+      ],
+      [
+        has.objective && !scored && judged,
+        "set objective.scalarTieBreak to true to use the scalar with a Judge, or remove or rename the objective export for direct judging",
+      ],
+      [
+        has.scores && !hasItems && judged,
+        "declare code items for the exported scores or remove the unused scores before judging",
+      ],
+      [
+        hasItems && !has.scores,
+        `the draft declares objective.items, and the check program does not ${verb} ${scoresName}`,
+      ],
+      [
+        hasItems && has.objective,
+        `the draft declares objective.items, which uses ${scoresName} rather than ${objExport}`,
+      ],
+    ] as const
+  ).flatMap(([holds, msg]) => (holds ? [msg] : []));
 }
 
 const checkRuleIds = (check: {
@@ -412,6 +422,7 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
       "the answer format is not a JSON Schema of type object: a solver's answer is one JSON object, which the schema describes",
     ];
   const [ruleIds, checkIds] = [draft.rules.map(({ id }) => id), draft.checks.map(({ id }) => id)];
+  const ruleSet = new Set(ruleIds);
   const faults = [...evaluatorFaults(draft), ...rubricFaults(draft.objective, checkIds)];
   if (lane === "code-only" && hasJudge(draft.objective))
     faults.push(
@@ -421,7 +432,7 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged", minimum =
   if (again !== undefined) faults.push(`${again} is named twice: an id names one rule or one check`);
   for (const check of draft.checks) {
     for (const rule of checkRuleIds(check))
-      if (!ruleIds.includes(rule))
+      if (!ruleSet.has(rule))
         faults.push(`check ${check.id} enforces ${rule}, and the draft holds no such rule`);
     for (const toolId of check.tools ?? [])
       if (!isSafePathSegment(toolId)) faults.push(`check ${check.id} names invalid verifier tool ${toolId}`);
@@ -489,8 +500,6 @@ function draftedFrom(args: DraftArgs): Draft {
   };
 }
 
-export { DRAFT_NOTES_HEADING, draftOf };
-
 export function drafting(
   terms: DraftingTerms,
   within: <T>(action: () => Promise<T>) => Promise<T>,
@@ -530,17 +539,11 @@ export function drafting(
           done = "stands";
           return ending(text("The draft stands: it is the campaign's exam. The session ends here."));
         }
-        const foreign = home === undefined ? [] : foreignTreeFiles(join(home, TOOL_TREE_DIR));
-        const notes = [...reading.notes];
-        if (foreign.length > 0) {
-          const shown = foreign
-            .slice(0, 4)
-            .map(({ path, why }) => `${path}: ${why}`)
-            .join(", ");
-          notes.push(
-            `Cross-OS portability (linux-x64): ${plural(foreign.length, "file")} in .toolchain/ cannot run on Linux (${shown}${foreign.length > 4 ? `, +${String(foreign.length - 4)} more` : ""}).`,
-          );
-        }
+        const foreignNote = formatForeignFiles(
+          home === undefined ? null : join(home, TOOL_TREE_DIR),
+          " in .toolchain/ cannot run on Linux",
+        );
+        const notes = [...reading.notes, ...(foreignNote === null ? [] : [foreignNote])];
         const lines = [
           `The draft does not stand. ${plural(faults.length, "fault")}:`,
           ...faults.map((f) => `- ${f}`),
@@ -737,9 +740,3 @@ export function admittedExtensions(events: readonly LogEvent[], frozen: Checker,
   }
   return { fault: null, admitted };
 }
-
-export const checkerExtensionFault = (
-  events: readonly LogEvent[],
-  frozen: Checker,
-  frozenAt: number,
-): string | null => admittedExtensions(events, frozen, frozenAt).fault;

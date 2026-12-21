@@ -23,6 +23,7 @@ import {
   asArray,
   asRecord,
   asString,
+  isBoolean,
   isNumber,
   isString,
   type JsonObject,
@@ -106,10 +107,9 @@ export interface StarterRead {
 
 const levelOf = ({ data }: ComparisonReport) => numberOf(data.level);
 
+const TASK_EPOCH_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted", "task.gate"];
 const EPOCH_SLICE_KINDS: readonly EventKind[] = [
-  "harness.promoted",
-  "harness.reverted",
-  "task.gate",
+  ...TASK_EPOCH_KINDS,
   "build.started",
   "build.checkpoint",
   "build.turn",
@@ -134,17 +134,17 @@ const makeSlice = (index: number, harness: string, reverted = false) => {
 
 function epochSlices(
   events: readonly LogEvent[],
-  reports: readonly ComparisonReport[] = [],
+  reports: readonly ComparisonReport[] | null = [],
   upTo = events.length - 1,
   from = 0,
 ) {
-  const reportAt = new Map(reports.map((report) => [report.index, report]));
+  const reportAt = new Map((reports ?? []).map((report) => [report.index, report]));
   let current = makeSlice(from, "starter");
   const slices = [current];
   for (const {
     index: at,
     event: { kind, data },
-  } of eventsOf(events, EPOCH_SLICE_KINDS, upTo)) {
+  } of eventsOf(events, reports === null ? TASK_EPOCH_KINDS : EPOCH_SLICE_KINDS, upTo)) {
     if (at < from) continue;
     if (isReferenceChange(kind) && isString(data.harness)) {
       current = makeSlice(at, data.harness, kind === "harness.reverted");
@@ -161,8 +161,13 @@ function epochSlices(
   return slices;
 }
 
+export const gatedSince = (events: readonly LogEvent[], from = 0, upTo = events.length - 1): string[] =>
+  eventsOf(events, "task.gate", upTo).flatMap(({ index, event: { data } }) =>
+    index >= from && heldAtGate(data.outcome) && isString(data.version) ? [data.version] : [],
+  );
+
 export const tasksByEpoch = (events: readonly LogEvent[], from = 0, upTo = events.length - 1): string[][] =>
-  epochSlices(events, [], upTo, from).map(({ tasks }) => tasks);
+  epochSlices(events, null, upTo, from).map(({ tasks }) => tasks);
 
 export function starterIn(events: readonly LogEvent[], upTo = events.length - 1): string | null {
   return asString(eventsOf(events, "comparison.started", upTo)[0]?.event.data.starter);
@@ -200,12 +205,13 @@ export const needsStarterCheck = (events: readonly LogEvent[]) =>
   !freshIncumbent(events) && starterAction(epochsOf(events, false).at(-1)) === "check";
 
 export function starterTarget(
-  events: readonly LogEvent[],
+  source: readonly LogEvent[] | boolean,
   level: number,
   target: number,
   judged: boolean,
 ): number {
-  if (judged || !(level > 0 && level < 1) || !needsStarterCheck(events)) return target;
+  const owed = isBoolean(source) ? source : needsStarterCheck(source);
+  if (judged || !(level > 0 && level < 1) || !owed) return target;
   return Math.min(target, poweredFloor(level, target));
 }
 
@@ -417,15 +423,6 @@ const tallyOf = (margins: readonly number[]): Tally => {
   return { wins, losses, ties };
 };
 
-function selectionTasksOf(
-  events: readonly LogEvent[],
-  priorReports: readonly ComparisonReport[],
-  stepped: (fresh: JsonValue | undefined) => boolean,
-) {
-  const chose = priorReports.filter(({ data }) => stepped(data.fresh) && data.reading === "step");
-  return new Set(chose.flatMap((report) => pairsReported(events, report).map(({ task }) => task)));
-}
-
 export function postPromotionOutcome(
   ahead: readonly number[],
   level: number,
@@ -451,81 +448,92 @@ function starterReadsFrom(
   events: readonly LogEvent[],
   entries: ReturnType<typeof epochsWithReports>,
 ): StarterRead[] {
+  const lastRead = entries.findLastIndex(({ starter }) => starter !== null);
+  if (lastRead === -1) return [];
   const writers = writersOf(events);
   const writerOrder = [...new Set(writers.values())];
-  return entries.flatMap(({ epoch, starter }, nth) => {
-    if (starter === null) return [];
-    const { report, tally, test } = starter;
-    const fresh = textOf(report.data.fresh);
-    const at = levelOf(report);
-    const prior = entries.slice(0, nth);
-    const priorReports = prior.flatMap(({ reports }) => reports);
-    const selected = selectionTasksOf(events, priorReports, (side) => side === epoch.reference);
-    const anySelected = selectionTasksOf(events, priorReports, (side) => side !== fresh);
-    const writtenEarlier = new Set(prior.flatMap(({ epoch: earlier }) => earlier.tasks));
-    const scored = pairsReported(events, report).map((pair) => {
-      const { validity, objective } = pointsOf(pair);
-      const cohort: TaskCohort = selected.has(pair.task)
-        ? "selection"
-        : writtenEarlier.has(pair.task)
-          ? "prior-unseen"
-          : "post-promotion";
-      return {
-        row: {
-          task: pair.task,
-          cohort,
-          writer: writers.get(pair.task) ?? OPENING,
-          margin: -wholePoints(validity + objective),
-          pair,
-        },
-        validity: validity !== 0,
-      };
-    });
-    const margins = (list: typeof scored) => list.map(({ row }) => row.margin);
-    const splitOf = (cohort: TaskCohort): Split => {
-      const own = scored.filter(({ row }) => row.cohort === cohort);
-      return {
-        whole: tallyOf(margins(own)),
-        validity: tallyOf(margins(own.filter(({ validity }) => validity))),
-        rest: tallyOf(margins(own.filter(({ validity }) => !validity))),
-      };
-    };
-    const byWriter = Map.groupBy(scored, ({ row }) => writers.get(row.task));
-    const authors = writerOrder.flatMap((session) => {
-      const own = byWriter.get(session);
-      return own === undefined ? [] : [{ session, tally: tallyOf(margins(own)) }];
-    });
-    const unseen = margins(scored.filter(({ row }) => !anySelected.has(row.task)));
-    return [
-      {
-        session: report.session,
-        promotedAt: epoch.from,
-        reference: epoch.reference,
-        starter: fresh,
-        stored: tally,
-        confirmed: epoch.confirmed === true,
-        level: at,
-        test,
-        cohorts: {
-          selection: splitOf("selection"),
-          "prior-unseen": splitOf("prior-unseen"),
-          "post-promotion": splitOf("post-promotion"),
-        },
-        authors,
-        after: postPromotionOutcome(
-          margins(scored.filter(({ row }) => row.cohort === "post-promotion")),
-          at,
-          test,
-        ),
-        unseenTasks: { tally: tallyOf(unseen), outcome: postPromotionOutcome(unseen, at, test) },
-        levelled: isNumber(report.data.level),
-        rows: scored.map(({ row }) => row),
-        key: `${epoch.reference}|${fresh}|${scored
-          .map(({ row }) => row.task)
-          .toSorted()
-          .join(",")}`,
-      },
-    ];
+  const writtenEarlier = new Set<string>();
+  const priorSteps: { readonly fresh: JsonValue | undefined; readonly tasks: readonly string[] }[] = [];
+  return entries.slice(0, lastRead + 1).flatMap(({ epoch, reports, starter }, nth) => {
+    const read =
+      starter === null
+        ? []
+        : (() => {
+            const { report, tally, test } = starter;
+            const fresh = textOf(report.data.fresh);
+            const at = levelOf(report);
+            const selected = new Set(priorSteps.flatMap((s) => (s.fresh === epoch.reference ? s.tasks : [])));
+            const anySelected = new Set(priorSteps.flatMap((s) => (s.fresh !== fresh ? s.tasks : [])));
+            const scored = pairsReported(events, report).map((pair) => {
+              const { validity, objective } = pointsOf(pair);
+              const cohort: TaskCohort = selected.has(pair.task)
+                ? "selection"
+                : writtenEarlier.has(pair.task)
+                  ? "prior-unseen"
+                  : "post-promotion";
+              return {
+                row: {
+                  task: pair.task,
+                  cohort,
+                  writer: writers.get(pair.task) ?? OPENING,
+                  margin: -wholePoints(validity + objective),
+                  pair,
+                },
+                validity: validity !== 0,
+              };
+            });
+            const margins = (list: typeof scored) => list.map(({ row }) => row.margin);
+            const byCohort = Map.groupBy(scored, ({ row }) => row.cohort);
+            const splitOf = (cohort: TaskCohort): Split => {
+              const own = byCohort.get(cohort) ?? [];
+              return {
+                whole: tallyOf(margins(own)),
+                validity: tallyOf(margins(own.filter(({ validity }) => validity))),
+                rest: tallyOf(margins(own.filter(({ validity }) => !validity))),
+              };
+            };
+            const byWriter = Map.groupBy(scored, ({ row }) => writers.get(row.task));
+            const authors = writerOrder.flatMap((session) => {
+              const own = byWriter.get(session);
+              return own === undefined ? [] : [{ session, tally: tallyOf(margins(own)) }];
+            });
+            const unseen = margins(scored.filter(({ row }) => !anySelected.has(row.task)));
+            return [
+              {
+                session: report.session,
+                promotedAt: epoch.from,
+                reference: epoch.reference,
+                starter: fresh,
+                stored: tally,
+                confirmed: epoch.confirmed === true,
+                level: at,
+                test,
+                cohorts: {
+                  selection: splitOf("selection"),
+                  "prior-unseen": splitOf("prior-unseen"),
+                  "post-promotion": splitOf("post-promotion"),
+                },
+                authors,
+                after: postPromotionOutcome(margins(byCohort.get("post-promotion") ?? []), at, test),
+                unseenTasks: { tally: tallyOf(unseen), outcome: postPromotionOutcome(unseen, at, test) },
+                levelled: isNumber(report.data.level),
+                rows: scored.map(({ row }) => row),
+                key: `${epoch.reference}|${fresh}|${scored
+                  .map(({ row }) => row.task)
+                  .toSorted()
+                  .join(",")}`,
+              },
+            ];
+          })();
+    if (nth < lastRead) {
+      for (const task of epoch.tasks) writtenEarlier.add(task);
+      for (const r of reports) {
+        if (r.data.reading === "step") {
+          priorSteps.push({ fresh: r.data.fresh, tasks: pairsReported(events, r).map(({ task }) => task) });
+        }
+      }
+    }
+    return read;
   });
 }
 
@@ -557,10 +565,11 @@ export function standingEpochs(
   upTo = events.length - 1,
 ): Epoch[] {
   const starters = starterDigestsOf(events, upTo);
+  const isStarter = (ref: string) => ref === "starter" || starters.has(ref);
   const standing: Epoch[] = [];
   const seenPromoted = new Map<string, Epoch>();
   for (const epoch of epochs.slice(1)) {
-    if (epoch.reference === "starter" || starters.has(epoch.reference)) {
+    if (isStarter(epoch.reference)) {
       standing.length = 0;
     } else if (epoch.reverted === true) {
       const target = standing.findLastIndex(({ reference }) => reference === epoch.reference);
@@ -583,10 +592,9 @@ export function standingEpochs(
   }
   const latest = epochs.at(-1);
   if (latest !== undefined) {
-    const isStarter = latest.reference === "starter" || starters.has(latest.reference);
     const unknownStarterRevert = latest.reverted === true && standing.length === 0 && starters.size === 0;
     if (
-      isStarter
+      isStarter(latest.reference)
         ? standing.length > 0
         : !unknownStarterRevert && standing.at(-1)?.reference !== latest.reference
     ) {

@@ -1,4 +1,4 @@
-import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/base.ts";
+import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "#src/sandbox/isolation.ts";
 import {
   type Condition,
   type Limits,
@@ -23,8 +23,14 @@ import { practised, type Practised } from "#src/builder/session.ts";
 import { resolveSolverTools, writeProgramsControl } from "#src/builder/store.ts";
 import { comparisonToolsPinner } from "#src/campaign/comparison.ts";
 import { DIGEST, namesOf } from "#src/campaign/move.ts";
-import { LIMITS, type Opening, openingOf, type Recorded, recordedSetting } from "#src/campaign/opening.ts";
-import { draftOf } from "#src/examiner/draft.ts";
+import {
+  draftOf,
+  LIMITS,
+  type Opening,
+  openingOf,
+  type Recorded,
+  recordedSetting,
+} from "#src/campaign/opening.ts";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/programs.ts";
 import { writeStarter } from "#src/harness/starter.ts";

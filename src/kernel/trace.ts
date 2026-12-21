@@ -8,6 +8,7 @@ import {
   isString,
   type JsonObject,
   type JsonValue,
+  memoByArray,
   textOf,
 } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
@@ -33,6 +34,15 @@ export interface Degradation {
 }
 
 interface Unfinished {
+  readonly of: TraceRole;
+  readonly id: JsonValue | undefined;
+  readonly dollars: number;
+  readonly turns: number;
+  readonly began: string;
+  readonly last: string;
+}
+
+interface OpenSession {
   readonly of: TraceRole;
   readonly id: JsonValue | undefined;
   dollars: number;
@@ -115,20 +125,29 @@ export const sessionIdField = (role: TraceRole): "session" | "solve" | "reader" 
 
 export const traceKind = (role: TraceRole, part: Traced["part"]) => `${role}.${part}` as const;
 
-const TRACE_KINDS = new Map<string, readonly [TraceRole, Traced["part"], string]>(
+const TRACE_KINDS = new Map<EventKind, readonly [TraceRole, Traced["part"], string]>(
   TRACE_ROLES.flatMap((role) =>
     (["turn", "call", "compacted"] as const).map((part) => [
-      `${role}.${part}`,
+      traceKind(role, part),
       [role, part, sessionIdField(role)],
     ]),
   ),
 );
+const ALL_TRACE_KINDS: readonly EventKind[] = [...TRACE_KINDS.keys()];
+const TURN_KINDS: readonly EventKind[] = TRACE_ROLES.map((role) => traceKind(role, "turn"));
 const startsOf = (role: TraceRole): readonly EventKind[] =>
   role === "referee" ? ["referee.turn", "referee.compacted"] : [`${role}.started`];
 const ROLE_START = new Map(
   TRACE_ROLES.flatMap((role) => startsOf(role).map((kind) => [kind, role] as const)),
 );
 const START_KINDS = [...ROLE_START.keys()].filter((kind) => kind.endsWith(".started"));
+const SERVICE_KINDS: readonly EventKind[] = [
+  "campaign.opened",
+  ...START_KINDS,
+  "task.proposed",
+  "exam.finished",
+  ...TURN_KINDS,
+];
 
 function costOf(usage: JsonValue | undefined): number | null {
   const total = asRecord(asRecord(usage)?.cost)?.total;
@@ -221,7 +240,7 @@ export function modelService(events: readonly LogEvent[], from = 0) {
   const unserved: TraceRole[] = [];
   let unknown = 0;
   let admitted: ReturnType<typeof admissionsOf> | undefined;
-  for (const [index, event] of events.entries()) {
+  for (const { index, event } of eventsOf(events, SERVICE_KINDS)) {
     const { kind, data } = event;
     if (kind === "campaign.opened") {
       const model = asRecord(asRecord(data.seats)?.reviewer)?.model;
@@ -299,12 +318,10 @@ export function modelService(events: readonly LogEvent[], from = 0) {
 }
 
 export function tracesIn(events: readonly LogEvent[]): Traced[] {
-  const out: Traced[] = [];
-  for (const [index, event] of events.entries()) {
+  return eventsOf(events, ALL_TRACE_KINDS).flatMap(({ index, event }) => {
     const found = traced(event, index);
-    if (found !== null) out.push(found);
-  }
-  return out;
+    return found === null ? [] : [found];
+  });
 }
 
 export const callsOf = (traces: readonly Traced[], role: TraceRole): Call[] =>
@@ -404,16 +421,12 @@ function openRoles(events: readonly LogEvent[], minStart: number, last: number) 
     );
     if (first === undefined) return [];
     if (first.index < from) from = first.index;
-    return [{ of, id, ended, open: new Map<JsonValue | undefined, Unfinished>() }];
+    return [{ of, id, ended, open: new Map<JsonValue | undefined, OpenSession>() }];
   });
   return { active, from };
 }
 
-export function unfinished(
-  events: readonly LogEvent[],
-  upTo = events.length - 1,
-  minStart = 0,
-): Unfinished[] {
+function computeUnfinished(events: readonly LogEvent[], upTo: number, minStart: number): Unfinished[] {
   const last = Math.min(upTo, events.length - 1);
   if (last < minStart) return [];
   const { active, from } = openRoles(events, minStart, last);
@@ -430,13 +443,31 @@ export function unfinished(
       const found = open.get(which);
       if (found === undefined) continue;
       found.last = at;
-      const part = TRACE_KINDS.has(kind) ? traced(event, index) : null;
-      if (part?.seat !== of || part.part === "call") continue;
-      found.dollars += part.billed ?? 0;
-      if (part.part === "turn") found.turns += 1;
+      const info = TRACE_KINDS.get(kind);
+      if (info === undefined || info[0] !== of || info[1] === "call") continue;
+      if (info[1] === "turn") {
+        found.turns += 1;
+        found.dollars += costOf(data.usage) ?? 0;
+      } else {
+        found.dollars += asArray(data.usages).reduce<number>((sum, usage) => sum + (costOf(usage) ?? 0), 0);
+      }
     }
   }
   return active.flatMap(({ open }) => [...open.values()]);
+}
+
+const fullUnfinished = memoByArray((events: readonly LogEvent[]): readonly Unfinished[] =>
+  computeUnfinished(events, events.length - 1, 0),
+);
+
+export function unfinished(
+  events: readonly LogEvent[],
+  upTo = events.length - 1,
+  minStart = 0,
+): readonly Unfinished[] {
+  return minStart === 0 && upTo >= events.length - 1
+    ? fullUnfinished(events).map((row) => ({ ...row }))
+    : computeUnfinished(events, upTo, minStart);
 }
 
 export function cutSessions(events: readonly LogEvent[]) {
@@ -507,8 +538,7 @@ export function comparisonToolErrors(events: readonly LogEvent[], session: strin
   const started = eventsOf(events, "comparison.started").findLast(
     ({ event: { data } }) => data.session === session,
   )?.event.data;
-  const oldHarness = asString(started?.old);
-  const freshHarness = asString(started?.fresh);
+  const [oldHarness, freshHarness] = [asString(started?.old), asString(started?.fresh)];
   const conditionHarness = new Map<string, string>();
   for (const {
     event: { data },
@@ -548,10 +578,4 @@ export function ownedBy(
     const solve = isString(of) ? owners.get(of) : undefined;
     return !(isString(data.session) && data.session !== id) && (solve === undefined || solve.by === id);
   };
-}
-
-export function unpricedCompactions(events: readonly LogEvent[], traces: readonly Traced[]): number {
-  const zero = traces.filter((each) => each.part === "compacted" && each.billed === 0);
-  const open = new Set(unfinished(events).flatMap(({ of, id }) => (isString(id) ? [`${of}:${id}`] : [])));
-  return zero.filter((each) => open.has(`${each.seat}:${each.id}`)).length;
 }

@@ -61,7 +61,7 @@ console.log(JSON.stringify(toolchainPathDirs()));`;
     const cwd = temp("ana-pinned-cwd");
     mkdirSync(join(cwd, pinnedPythonDir(".")), { recursive: true });
     expect(wallPath(".", cwd).filter((dir) => !dir.startsWith("/") || dir.startsWith(cwd))).toEqual([]);
-    const script = `import { solveIsolationPolicy } from "${join(REPO, "src/sandbox/base.ts")}";
+    const script = `import { solveIsolationPolicy } from "${join(REPO, "src/sandbox/isolation.ts")}";
 const policy = solveIsolationPolicy({ repoRoot: "${REPO}" });
 console.log(JSON.stringify("unsupported" in policy ? policy.unsupported : policy.deniedReadRoots));`;
     for (const home of [".", "relative/home"]) {

@@ -1,4 +1,4 @@
-import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/base.ts";
+import { HOST_SOLVE_ISOLATION_PROFILE_ID } from "../sandbox/isolation.ts";
 import { conditionsOf, type Limits } from "../kernel/condition.ts";
 import { keepMemory, sessionDirs, type SolveDirs } from "../sandbox/policy.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -9,20 +9,18 @@ import { type Contract, publicContract } from "../kernel/contract.ts";
 import {
   append,
   CALL_KINDS,
+  eachEvent,
+  eventsOf,
   isReferenceChange,
   type LogEvent,
-  logIndexOf,
   readCompact,
-  readEventAt,
   TRACE_KINDS,
 } from "../kernel/log.ts";
 import { billedParts, priceKey } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { type Cap, INTERRUPTED, spent } from "../kernel/reports.ts";
-import { taskStates } from "../kernel/task.ts";
-import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
+import { opened as openedInput, taskFiles, taskStates } from "../kernel/task.ts";
 import {
-  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -36,13 +34,12 @@ import { asRecord, asString, isString, numberOf } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import { tavilySearchTools } from "../tools/web-search.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
 import { type CommandSandbox, linkInput, networkReach, sandboxBase } from "../tools/command.ts";
-import type { PublicResource } from "../tools/answer.ts";
+import { endingWith, type PublicResource, tavilySearchTools } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import { openHarness } from "../harness/programs.ts";
-import { opened as openedInput, type PublicTask, publicView, taskFiles } from "../solver/prompt.ts";
+import { type PublicTask, publicView } from "../solver/prompt.ts";
 import { HARNESS_ACCOUNT } from "../harness/starter.ts";
 import { solve, type SolveRequest } from "../solver/run.ts";
 import { servedByAntigravity } from "../agent/backends/antigravity-auth.ts";
@@ -52,7 +49,7 @@ import { budgetLeft, COMPACTED_OPENING_CUE, type Opening, openingOf } from "../c
 import { short } from "../campaign/move.ts";
 import { campaignOf } from "../campaign/summary.ts";
 import {
-  comparisonProgramUsage,
+  comparisonProgramUsageMap,
   copyHarness,
   dropUnlinked,
   type HarnessSnapshot,
@@ -76,7 +73,6 @@ import {
 } from "./prompt.ts";
 import {
   type Bench,
-  endingWith,
   finishTool,
   listedPractice,
   practiceFeedback,
@@ -272,8 +268,8 @@ export async function session(
   const began = performance.now();
   const parent = await openHarness(request.parent);
   const { store } = dirs;
-  const before = readCompact(log, null);
-  const prior = before.find(({ kind }) => kind === BUILD_STARTED)?.data;
+  const before = readCompact(log, TRACE_KINDS);
+  const prior = eventsOf(before, BUILD_STARTED)[0]?.event.data;
   if (
     prior !== undefined &&
     (store === undefined ||
@@ -282,7 +278,7 @@ export async function session(
       prior.parent !== parent.digest ||
       prior.model !== priceKey(model) ||
       prior.effort !== request.effort ||
-      before.some(({ kind }) => kind === BUILD_FINISHED))
+      eventsOf(before, BUILD_FINISHED).length > 0)
   ) {
     throw new Error("This campaign already opened its Builder conversation. The host cannot start another.");
   }
@@ -302,11 +298,16 @@ export async function session(
   const { practiceSolves, ...sessionLimits } = limits;
   const openingBudget = openingOf(before)?.budget;
   const boundedByBudget = request.campaign !== undefined && openingBudget != null;
-  const lastIndex = before.findLastIndex(
-    ({ kind, data }) => (kind === "build.turn" || kind === "build.call") && data.activeSeconds !== undefined,
-  );
-  const lastEvent = lastIndex === -1 ? undefined : before[lastIndex];
-  const last = lastEvent?.data;
+  let last: LogEvent["data"] | undefined;
+  if (prior !== undefined) {
+    eachEvent(
+      log,
+      (event) => {
+        if (event.data.activeSeconds !== undefined) last = event.data;
+      },
+      (kind) => kind !== "build.turn" && kind !== "build.call",
+    );
+  }
   const since = began - 1000 * numberOf(last?.activeSeconds);
   const active = await makeBench(request, parent.digest, since, dirs.staged, dirs.home);
   const { sharedDir } = active.bench;
@@ -335,9 +336,8 @@ export async function session(
     store === undefined
       ? undefined
       : { dir: store, offset: numberOf(last?.turn), elapsed: active.clock.seconds };
-  if (lastEvent !== undefined && last?.tool === "finish" && last.isError === false) {
-    const full = last.args === undefined ? readEventAt(log, logIndexOf(lastEvent, lastIndex))?.data : last;
-    const args = asRecord(full?.args);
+  if (last?.tool === "finish" && last.isError === false) {
+    const args = asRecord(last.args);
     active.bench.note = asString(args?.note)?.trim() ?? null;
     const notes = args?.environment_notes;
     if (Array.isArray(notes) && notes.length > 0 && notes.every(isString))
@@ -364,18 +364,12 @@ export async function openingFor(bench: Bench, preview?: Used): Promise<string> 
   const reference = bench.reference.harness.digest;
   const change = recorded.findLast(({ kind }) => isReferenceChange(kind));
   const restored = change?.kind === "harness.reverted" ? "Restored reference" : "Reference";
-  const comparedSteps = campaign.steps.flatMap((step) =>
-    step.step === "comparison" && step.tally !== null ? [step] : [],
+  const comparisonUsage = comparisonProgramUsageMap(
+    recorded,
+    campaign.steps.flatMap((step) => (step.step === "comparison" && step.tally !== null ? [step] : [])),
+    request.states,
+    request.log,
   );
-  const hasTree = comparedSteps.some(({ fresh }) => existsSync(join(request.states, fresh, TOOL_TREE_DIR)));
-  const comparisonUsage = !hasTree
-    ? undefined
-    : new Map(
-        comparedSteps.flatMap(({ id, fresh }) => {
-          const line = comparisonProgramUsage(recorded, id, fresh, request.states, request.log);
-          return line === null ? [] : [[id, line] as const];
-        }),
-      );
   return firstMessage(
     request.contract,
     listedPractice(recorded, bench.tasks, practice, request.contract),
@@ -663,9 +657,10 @@ async function finishSession(
 }
 
 async function left(events: readonly LogEvent[], request: BuildRequest, parent: string) {
-  const mine = events.filter(({ data }) => data.session === request.id);
-  const started = mine.find(({ kind }) => kind === BUILD_STARTED)?.data;
-  const finished = mine.findLast(({ kind }) => kind === BUILD_FINISHED)?.data;
+  const started = eventsOf(events, BUILD_STARTED).find(({ event }) => event.data.session === request.id)
+    ?.event.data;
+  const finished = eventsOf(events, BUILD_FINISHED).findLast(({ event }) => event.data.session === request.id)
+    ?.event.data;
   if (started === undefined) return;
   if (started.parent !== parent) {
     throw new Error(`session ${request.id} started from another harness than ${request.parent}`);

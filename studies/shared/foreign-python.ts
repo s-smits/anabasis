@@ -1,11 +1,11 @@
 import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "#src/meta/filesystem.ts";
-import { TOOL_TREE_ENV } from "#src/meta/bundle-layout.ts";
+import { TOOL_TREE_DIR, TOOL_TREE_ENV } from "#src/meta/bundle-layout.ts";
 import { decodeOutput, hostTool, runSync } from "#src/meta/subprocess.ts";
 import { homedir, tmpdir } from "#src/meta/os.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, normalize, relative } from "#src/meta/path.ts";
 import { pinnedPythonDir } from "#src/sandbox/policy.ts";
-import { AARCH64, foreignFiles, foreignPrograms, type Place } from "#src/harness/place.ts";
+import { AARCH64, foreignTreeFiles, type Place } from "#src/harness/place.ts";
 
 export interface PythonFor {
   readonly interpreter: (version: string) => string | null;
@@ -30,13 +30,24 @@ const RECORD_PATH = /^(?:"((?:[^"]|"")*)"|([^,]*))/u;
 
 export class PlatformRefusal extends Error {}
 
+export async function foreignPrograms(tree: string, place?: Place): Promise<void> {
+  const foreign = foreignTreeFiles(tree, place).map(({ path, why }) => `${path} (${why})`);
+  if (foreign.length > 0) {
+    const shown = foreign.slice(0, 5).join(", ");
+    const target = place?.name ?? "a Linux x86-64 container";
+    throw new Error(
+      `the harness's ${TOOL_TREE_DIR} holds ${String(foreign.length)} programs ${target} cannot run: ${shown}${foreign.length > 5 ? ", and more" : ""}`,
+    );
+  }
+}
+
 export async function rebuildForeignPython(
   tree: string,
   place: Place,
   python: PythonFor,
 ): Promise<Rebuilt | null> {
   if (!existsSync(tree)) return null;
-  const found = await foreignFiles(tree, place);
+  const found = foreignTreeFiles(tree, place);
   const foreign = found.map(({ path }) => path);
   const owners = await distributionsIn(tree);
   const carried = new Set(

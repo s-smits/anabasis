@@ -13,15 +13,13 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
-  writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue, textOf } from "../meta/json-shape.ts";
-import { basename, dirname, join, relative } from "../meta/path.ts";
+import { basename, dirname, join } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
+import { addToSet } from "../meta/tally.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
-import { toolTreeSearchDirs } from "../sandbox/isolation.ts";
 
 const HOST_ONLY_LINE = /(?:^|\r?\n)#{1,6}[ \t]+Validity and score[ \t]*(?:#+[ \t]*)?(?=\r?\n|$)/iu;
 
@@ -81,8 +79,6 @@ const UV_RUN_VALUE_OPT_RE =
 const JSON_CLI_RE = /(?:\b(?:json\.loads?|JSON\.parse|answer_format)|--(?:spec|manifest|schema))\b/u;
 const GENERIC_KEY_RE =
   /^(?:files?|paths?|outputs?|results?|items?|data|values?|text|name|status|answer|answers|entries|records?|summary|report|deliverables?|notes?)$/iu;
-const IMPORT_REF_RE =
-  /(?:(?:^|['";\n])\s*(?:from\s+([\w]+)(?:\.|\s+import\b)|import\s+([\w.,\s]+?)(?=[;#\n'"]|$))|\s-m\s+([\w]+)\b|(?:require\s*\(|from\s+)['"][^'"\n]*(?:^|\/)([\w-]+)(?:\.[a-z]+)?['"])/gu;
 const MIN_KEY_LEN = 4;
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const TOKEN_RE = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
@@ -360,138 +356,6 @@ export function readHarnessFiles(
   };
 }
 
-export function harnessPortabilitySummary(info: ReturnType<typeof readHarnessFiles>) {
-  const { guide, files: toolFiles, lines: toolLines } = info.size ?? { guide: 0, files: 0, lines: 0 };
-  return {
-    guide,
-    toolFiles,
-    toolLines,
-    ratio: toolLines === 0 ? "guide-only" : `${(guide / toolLines).toFixed(2)}x`,
-    hazards: info.hostPaths + info.hostShebangs + info.plainBins + info.brokenLinks,
-    coupledBins: info.coupledBins,
-  };
-}
-
-function coupledFiles(harnessDir: string, answerKeys: readonly string[]): Set<string> {
-  const info = readHarnessFiles(harnessDir, answerKeys, []);
-  const coupled = new Set([...info.campaignRefFiles, ...info.coupledBins]);
-  const candidates = info.written
-    .filter(({ path }) => isBinPath(path) || isLibraryPath(path) || path === "hooks/before_submit")
-    .map(({ path, text }) => {
-      const stems = new Set<string>();
-      for (const [, fromMod, importList, pyMod, jsMod] of text.matchAll(IMPORT_REF_RE)) {
-        for (const m of [fromMod, pyMod, jsMod]) if (m !== undefined) stems.add(m);
-        for (const part of (importList ?? "").split(",")) {
-          const mod = part.trim().split(/[\s.]/u)[0] ?? "";
-          if (mod !== "") stems.add(mod);
-        }
-      }
-      return { path, text, stems };
-    });
-  for (let changed = true; changed; ) {
-    changed = false;
-    const [tokens, leafMods] = [new Set<string>(), new Set<string>()];
-    for (const rel of coupled) {
-      if (isBinPath(rel)) {
-        tokens.add(rel);
-        continue;
-      }
-      if (!isLibraryPath(rel)) continue;
-      const parts = rel.replace(/\.[^/.]+$/u, "").split("/");
-      const base = parts.at(-1) ?? "";
-      const isDunder = base === "__init__" || base === "__main__";
-      const pkg = isDunder ? parts.slice(0, -1) : parts;
-      tokens.add(rel);
-      if (!isDunder) tokens.add(basename(rel));
-      if (pkg.length >= 2) {
-        tokens.add(pkg.join("."));
-        tokens.add(pkg.slice(-2).join("."));
-      }
-      const rootDir = /^(?:lib|src|python|helpers)$/u;
-      if (isDunder && pkg.length >= 2 && !rootDir.test(pkg.at(-1) ?? "")) tokens.add(pkg.at(-1) ?? "");
-      if (
-        !isDunder &&
-        parts.length === 2 &&
-        rootDir.test(parts[0] ?? "") &&
-        base.length >= MIN_KEY_LEN &&
-        !GENERIC_KEY_RE.test(base)
-      ) {
-        leafMods.add(base);
-      }
-    }
-    const [tokList, leafList] = [[...tokens], [...leafMods]];
-    for (const { path, text, stems } of candidates) {
-      if (
-        !coupled.has(path) &&
-        (tokList.some((m) => hasWholeToken(text, m)) || leafList.some((m) => stems.has(m)))
-      ) {
-        coupled.add(path);
-        changed = true;
-      }
-    }
-  }
-  return coupled;
-}
-
-export function stripHostOnly(
-  harnessDir: string,
-  answerKeys: readonly string[] = [],
-): { readonly removed: readonly string[]; readonly guideStripped: boolean } {
-  const removed: string[] = [];
-  let guideStripped = false;
-  const guideFile = join(harnessDir, GUIDE_PATH);
-  if (existsSync(guideFile)) {
-    const guide = readFileSync(guideFile, "utf8");
-    const kept = portableGuide(guide);
-    if (kept.length < guide.length) {
-      guideStripped = true;
-      writeFileSync(guideFile, kept.trim() === "" ? "" : `${kept.trimEnd()}\n`);
-    }
-  }
-  const tree = join(harnessDir, TOOL_TREE_DIR);
-  if (!existsSync(tree)) return { removed, guideStripped };
-  const root = realpathSync(tree);
-  const campaignFiles = coupledFiles(harnessDir, answerKeys);
-  const hostDir = join(root, TOOL_HOST_DIR);
-  if (existsSync(hostDir)) {
-    const entries = readdirSync(hostDir, { withFileTypes: true });
-    removed.push(
-      ...(entries.length === 0 ? [TOOL_HOST_DIR] : entries.map((e) => `${TOOL_HOST_DIR}/${e.name}`)),
-    );
-    rmSync(hostDir, { recursive: true });
-  }
-  for (const rel of [...campaignFiles].toSorted()) {
-    if ((isLibraryPath(rel) || rel === "hooks/before_submit") && existsSync(join(root, rel))) {
-      rmSync(join(root, rel));
-      removed.push(rel);
-    }
-  }
-  for (const dir of toolTreeSearchDirs(root)) {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, e.name);
-      const rel = relative(root, full);
-      const isCoupled = e.isSymbolicLink()
-        ? !existsSync(full) || campaignFiles.has(relative(root, realpathSync(full)))
-        : e.isFile() && campaignFiles.has(rel);
-      if (isCoupled) {
-        rmSync(full);
-        removed.push(rel);
-      }
-    }
-  }
-  const spec = asRecord(toolSpec(harnessDir));
-  if (Array.isArray(spec?.tools) && spec.tools.length > 0) {
-    const tools = spec.tools.filter((row) => {
-      const name = asRecord(row)?.name;
-      return !(isString(name) && removed.includes(`bin/${name}`));
-    });
-    if (tools.length !== spec.tools.length) {
-      writeFileSync(join(harnessDir, TOOLS_SPEC_FILE), capturedJsonStringify({ ...spec, tools }));
-    }
-  }
-  return { removed: removed.toSorted(), guideStripped };
-}
-
 type LeakKind = "id" | "family" | "phrase" | "public";
 interface TaskLeakHit {
   readonly path: string;
@@ -552,15 +416,6 @@ function matchPhrases(
   return hits;
 }
 
-function addToSet(map: Map<string, Set<string>>, key: string, value: string): void {
-  let set = map.get(key);
-  if (set === undefined) {
-    set = new Set<string>();
-    map.set(key, set);
-  }
-  set.add(value);
-}
-
 export function scanTaskLeaks(
   harnesses: readonly { readonly digest: string; readonly entries: readonly (readonly [string, string])[] }[],
   tasks: readonly TaskLeakTarget[],
@@ -577,7 +432,7 @@ export function scanTaskLeaks(
       wantedSpans.add(words.slice(i, i + QUOTE_WORDS).join(" "));
     }
   }
-  const tokens = new Map<string, { kind: LeakKind; tasks: Set<string> }>();
+  const tokens = new Map<string, readonly string[]>();
   const [publics, families, taskIds, phraseSpans] = [
     new Map<string, Set<string>>(),
     new Map<string, Set<string>>(),
@@ -624,7 +479,7 @@ export function scanTaskLeaks(
       (tasks.length < 2 || holders.size < tasks.length) &&
       LEAK_IDENTIFIER.test(word)
     ) {
-      tokens.set(word, { kind: "public", tasks: new Set(holders) });
+      tokens.set(word, [...holders]);
     }
   }
   const esc = (s: string) => s.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
@@ -646,8 +501,8 @@ export function scanTaskLeaks(
         if (hasWholeToken(text, id)) hits.push({ line, kind: "id", text: id, tasks: holders });
       }
       for (const word of new Set(text.match(TOKEN_RE))) {
-        const token = tokens.get(word);
-        if (token !== undefined) hits.push({ line, kind: token.kind, text: word, tasks: [...token.tasks] });
+        const holders = tokens.get(word);
+        if (holders !== undefined) hits.push({ line, kind: "public", text: word, tasks: holders });
       }
       if (familyAny?.test(text) === true) {
         for (const f of familyRules) {

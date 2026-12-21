@@ -8,9 +8,9 @@ import {
   splitMirroredAA,
 } from "../src/kernel/compare.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
+import { firstComparisonSaturation } from "#skills/main/runs.ts";
 import {
   familyConcentration,
-  firstComparisonSaturation,
   lastReports,
   latestBuilt,
   pairsReported,

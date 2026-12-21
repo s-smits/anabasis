@@ -14,7 +14,7 @@ import { keyIfDefined } from "../meta/optional-key.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { DELIVERABLES, type FileManifest, manifestOf } from "./answer-files.ts";
 import { type Condition, conditionsOf, type Limits, limitsIn } from "./condition.ts";
-import { eventsOf, type LogEvent, logIndexOf, readEventAt } from "./log.ts";
+import { eachEvent, eventsOf, type LogEvent, logIndexOf, readEventAt } from "./log.ts";
 import { type Task, validScores, type VerifyResult } from "./verify.ts";
 
 export const OPENING = "the opening exam";
@@ -69,6 +69,39 @@ export function familySizes(events: readonly LogEvent[], tasks: readonly string[
   const kin = Map.groupBy(tasks, (task) => named.get(task) ?? null);
   const sizes = [...kin].flatMap(([family, some]) => (family === null ? [] : [some.length]));
   return { sizes: sizes.toSorted((one, other) => other - one), unnamed: kin.get(null)?.length ?? 0 };
+}
+
+export function hasAcceptedAnswer(events: readonly LogEvent[], version: string, log?: string): boolean {
+  const taskId = proposalsOf(events).findLast((proposal) => proposal.version === version)?.taskId ?? null;
+  const wrong = taskId === null ? new Set<string>() : wrongPassesIn(events);
+  const candidates: number[] = [];
+  for (const { index, event } of eventsOf(events, ["task.feasible", "verdict"])) {
+    const { kind, data } = event;
+    const matched =
+      (kind === "task.feasible" && data.version === version) ||
+      (kind === "verdict" &&
+        taskId !== null &&
+        data.task === taskId &&
+        data.kind === "pass" &&
+        !(isString(data.solve) && wrong.has(data.solve)));
+    if (!matched) continue;
+    if (data.answer !== undefined) return true;
+    candidates.push(logIndexOf(event, index));
+  }
+  if (candidates.length === 0 || log === undefined) return false;
+  const want = new Set(candidates);
+  let found = false;
+  eachEvent(
+    log,
+    (event, index) => {
+      if (want.has(index) && event.data.answer !== undefined) {
+        found = true;
+        return false;
+      }
+    },
+    (kind) => kind !== "task.feasible" && kind !== "verdict",
+  );
+  return found;
 }
 
 export function acceptedAnswers(
@@ -193,11 +226,60 @@ function computeSolves(events: readonly LogEvent[], upTo: number, comparison?: s
 }
 
 const allSolves = memoByArray((events: readonly LogEvent[]) => computeSolves(events, events.length));
+const solvesByComparison = memoByArray((events: readonly LogEvent[]) => {
+  const byComp = new Map<JsonValue | undefined, Map<string, Solve>>();
+  for (const {
+    index,
+    event: { data },
+  } of eventsOf(events, "solve.started")) {
+    if (!isString(data.solve)) continue;
+    let map = byComp.get(data.comparison);
+    if (map === undefined) {
+      map = new Map();
+      byComp.set(data.comparison, map);
+    }
+    map.set(data.solve, {
+      id: data.solve,
+      started: index,
+      finished: null,
+      condition: textOf(data.condition),
+      ending: null,
+      start: data,
+      end: null,
+    });
+  }
+  const byId = new Map<string, { readonly map: Map<string, Solve>; solve: Solve }[]>();
+  for (const map of byComp.values()) {
+    for (const [id, solve] of map) {
+      const list = byId.get(id);
+      const entry = { map, solve };
+      if (list === undefined) byId.set(id, [entry]);
+      else list.push(entry);
+    }
+  }
+  for (const {
+    index,
+    event: { data },
+  } of eventsOf(events, "solve.finished")) {
+    const entries = isString(data.solve) ? byId.get(data.solve) : undefined;
+    if (entries === undefined) continue;
+    for (const entry of entries) {
+      if (index > entry.solve.started) {
+        entry.solve = { ...entry.solve, finished: index, ending: asRecord(data.ending), end: data };
+        entry.map.set(entry.solve.id, entry.solve);
+      }
+    }
+  }
+  return new Map([...byComp].map(([comp, map]) => [comp, [...map.values()]] as const));
+});
 
 export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
-  return upTo >= events.length && comparison === undefined
-    ? allSolves(events).slice()
-    : computeSolves(events, upTo, comparison);
+  if (upTo >= events.length - 1) {
+    return (
+      comparison === undefined ? allSolves(events) : (solvesByComparison(events).get(comparison) ?? [])
+    ).slice();
+  }
+  return computeSolves(events, upTo, comparison);
 }
 
 export function examinerSessions(
@@ -327,9 +409,9 @@ export function isExcludedRejection(
   return rejected(solve.ending) && (rulings ?? effectiveRulings(events)).get(solve.id) !== "solver-fail";
 }
 
-export function verdictsOf(events: readonly LogEvent[]): Map<string, Judged> {
+export function verdictsOf(events: readonly LogEvent[], upTo = events.length - 1): Map<string, Judged> {
   const found = new Map<string, Judged>();
-  for (const { index, event } of eventsOf(events, "verdict")) {
+  for (const { index, event } of eventsOf(events, "verdict", upTo)) {
     const { data } = event;
     if (!isString(data.solve)) continue;
     found.set(data.solve, {

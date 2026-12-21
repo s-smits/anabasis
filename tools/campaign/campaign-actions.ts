@@ -8,16 +8,15 @@ import {
   seedSavedHarnesses,
   snapshot,
 } from "#src/builder/store.ts";
-import { type Bench, endingWith, PRACTICE_FAULT, practiceFeedback, traceTool } from "#src/builder/tools.ts";
+import { type Bench, PRACTICE_FAULT, practiceFeedback, traceTool } from "#src/builder/tools.ts";
 import { comparisonsOf, crashedRun, Refused, stopRule } from "#src/campaign/admission.ts";
 import { cohortSplitSummary, needsStarterCheck, starterReads } from "#src/campaign/climb.ts";
 import { executedTasks, startOf } from "#src/campaign/comparison.ts";
 import { type ScheduledAction, short } from "#src/campaign/move.ts";
-import type { Opening } from "#src/campaign/opening.ts";
+import { draftOf, type Opening } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction, practiceDue } from "#src/campaign/scheduler.ts";
 import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
 import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
-import { draftOf } from "#src/examiner/draft.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
 import { scanTaskLeaks } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/programs.ts";
@@ -50,7 +49,7 @@ import { keyIfDefined } from "#src/meta/optional-key.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { waitOut } from "#src/solver/run.ts";
-import { sendMessage, text, tool } from "#src/tools/answer.ts";
+import { endingWith, sendMessage, text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
 import { type AskedSetting, PROMOTED, resolveCheckpoint } from "./campaign.ts";
 import {

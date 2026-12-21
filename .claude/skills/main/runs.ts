@@ -3,7 +3,7 @@ import { comparisonsOf } from "#src/campaign/admission.ts";
 import { draftObjectiveOf, openingOf, recordedSetting } from "#src/campaign/opening.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { hasJudge } from "#src/kernel/contract.ts";
-import type { Tally } from "#src/kernel/compare.ts";
+import { isReferenceSaturated, type Paired, remainingCodeHeadroom, type Tally } from "#src/kernel/compare.ts";
 import {
   CALL_KINDS,
   type EventKind,
@@ -12,8 +12,9 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { activeClockOf, billedBetween, overloadOf, sessionMeter } from "#src/kernel/meter.ts";
-import { endingOf, firstComparisonSaturation, lastReports, pairsReported } from "#src/kernel/reports.ts";
+import { billedBetween, sessionMeter } from "#src/kernel/meter.ts";
+import { endingOf, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
+import { OPENING, writersOf } from "#src/kernel/solves.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
 import { HOUR_MS } from "#src/meta/clock.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
@@ -30,17 +31,58 @@ import {
 import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { dirname, join, relative, sep } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
-import { median } from "#src/meta/tally.ts";
+import { mean, median } from "#src/meta/tally.ts";
 import { parseReceiptTimestamp, ranWith, receipts } from "#tools/runs/receipt.ts";
 import { campaignOriginKey, domainOf, packOf, SEED_FILE } from "#tools/runs/registry.ts";
 import { promotionsOf } from "#tools/runs/summary.ts";
 import { firstComparisonDelay } from "#tools/runs/view.ts";
-import { campaignLogs, canonicalPath, type Found, rehearsed } from "./logs.ts";
+import { activeClockOf, campaignLogs, canonicalPath, type Found, overloadOf, rehearsed } from "./logs.ts";
 import { MISSING } from "./cli.ts";
 import { summed } from "./stats.ts";
 
 const TURN_KINDS: readonly EventKind[] = [...TRACE_KINDS].filter((kind) => !CALL_KINDS.has(kind));
 const LIVE_MS = 2 * HOUR_MS;
+
+export function firstComparisonSaturation(
+  events: readonly LogEvent[],
+  reported: readonly { readonly pairs: readonly Paired[] }[],
+  bests: ReadonlyMap<string, number> = poolOf(events).bests,
+) {
+  const writers = writersOf(events);
+  const firstByTask = new Map<
+    string,
+    { readonly writer: string; readonly saturated: boolean; readonly headroom: number | null }
+  >();
+  let totalSaturated = 0;
+  for (const { pairs } of reported) {
+    for (const pair of pairs) {
+      if (firstByTask.has(pair.task)) continue;
+      const best = bests.get(pair.task);
+      const saturated = isReferenceSaturated(pair, best);
+      if (saturated) totalSaturated += 1;
+      firstByTask.set(pair.task, {
+        writer: writers.get(pair.task) ?? OPENING,
+        saturated,
+        headroom: remainingCodeHeadroom(pair, "old", best)?.headroom ?? null,
+      });
+    }
+  }
+  const byWriter = new Map(
+    [...Map.groupBy([...firstByTask.values()], ({ writer }) => writer)].map(([writer, rows]) => {
+      const headrooms = rows.flatMap(({ headroom }) => (headroom === null ? [] : [headroom]));
+      return [
+        writer,
+        {
+          saturated: rows.filter(({ saturated }) => saturated).length,
+          total: rows.length,
+          meanHeadroom: mean(headrooms),
+          headroomCount: headrooms.length,
+        },
+      ] as const;
+    }),
+  );
+  return { totalFirst: firstByTask.size, totalSaturated, byWriter };
+}
 const OPENED = {
   build: "builder",
   exam: "examiner",

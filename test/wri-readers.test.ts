@@ -101,7 +101,7 @@ import {
 } from "../tools/wri/promotion.ts";
 import { madeOf } from "../tools/wri/trajectory.ts";
 import { overview } from "../tools/wri/read.ts";
-import { activeClockOf as clockOf } from "../src/kernel/meter.ts";
+import { activeClockOf as clockOf } from "#skills/main/logs.ts";
 import { conditionOf, roundSolves } from "./helpers/logged-round.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
 

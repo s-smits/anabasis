@@ -9,9 +9,9 @@ import {
   persistedDraftDefects,
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
-import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
+import { type AgentConfig, draftOf, openingOf } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campaign/scheduler.ts";
-import { type Draft, draftContentDigest, draftOf, type DraftReading } from "#src/examiner/draft.ts";
+import { type Draft, draftContentDigest, type DraftReading } from "#src/examiner/draft.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";

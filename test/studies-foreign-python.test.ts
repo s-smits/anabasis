@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { foreignPrograms } from "../src/harness/place.ts";
 import {
+  foreignPrograms,
   packageFolders,
   PlatformRefusal,
   type PythonFor,

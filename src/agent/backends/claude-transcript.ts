@@ -182,6 +182,7 @@ function forkPoint(
 }
 
 function unpinned(line: string): string {
+  if (!line.includes("prompt_snapshot") && !line.includes("\\u")) return line;
   const entry = parsedLines(line)[0]?.[1];
   const { systemPrompt: _pinned, ...attachment } = asRecord(entry?.attachment) ?? {};
   return attachment.type === "prompt_snapshot" ? capturedJsonStringify({ ...entry, attachment }) : line;

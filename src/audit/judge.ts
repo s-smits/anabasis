@@ -1,7 +1,12 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Type } from "typebox";
-import { type AnswerFile, DELIVERABLES, fileRowBytes, safePaths } from "../kernel/answer-files.ts";
+import {
+  type AnswerFile,
+  DELIVERABLES,
+  fileRowBytes,
+  publicInputFiles,
+  safePaths,
+} from "../kernel/answer-files.ts";
 import { codeObjective, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { answerImages, extract, fairCapLengths } from "../kernel/extract.ts";
 import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
@@ -11,26 +16,16 @@ import type { Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from "../meta/filesystem.ts";
+import { mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import { BUILT_COMMAND_SCRATCH_ROOT, solveDirs } from "../sandbox/policy.ts";
 import { ending, text, tool } from "../tools/answer.ts";
-import { codingTools, directCodingTools } from "../tools/coding.ts";
-import { type ExaminerSandboxPolicy, inExamSandbox } from "../tools/command.ts";
-import { sandboxedEnv } from "../tools/env.ts";
+import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type AuditorConfig, loggedVerdict, runAuditSession } from "./auditor.ts";
+import { inRoleWorkspace } from "./probe.ts";
 
 const [PAIRED, HOLISTIC, FIXED_MTIME] = ["referee.pair", "holistic", new Date(0)] as const;
 const [SECONDS, MIN_TURNS, MAX_TURNS, TURNS] = [300, 8, 16, 3];
@@ -240,8 +235,10 @@ function answerOf(
   const [usedEmbFiles, usedEmbDirs] = [new Set<string>(), new Set<string>()];
   const workbooks: { readonly path: string; readonly sheets: readonly string[] }[] = [];
   let [standaloneImageCount, empty, faults] = [0, 0, 0];
+  const rawFiles: { readonly path: string; readonly bytes: Buffer }[] = [];
   const entries = verdict.files.map((raw) => {
     const rawBytes = Buffer.from(raw.base64, "base64");
+    rawFiles.push({ path: raw.path, bytes: rawBytes });
     if (rawBytes.length === 0) empty += 1;
     const isImage = isSupportedImageBytes(rawBytes);
     if (isImage) standaloneImageCount += 1;
@@ -306,7 +303,7 @@ function answerOf(
   );
   return {
     answer: verdict.answer,
-    rawFiles: verdict.files,
+    rawFiles,
     embeddedImages,
     imageCount: given.vision ? standaloneImageCount + embeddedImages.length : 0,
     textFor: (slot: "A" | "B") => [renderManifest(slot).text, ...summaries.blocks].join("\n\n"),
@@ -351,7 +348,7 @@ function stagePairCase(
     writeFileSync(answerFile, `${capturedJsonStringify(answer.answer, null, 2)}\n`);
     if (workspace) utimesSync(answerFile, FIXED_MTIME, FIXED_MTIME);
     const folder = workspace ? dir : join(dir, DELIVERABLES.folder);
-    for (const file of answer.rawFiles) write(join(folder, file.path), Buffer.from(file.base64, "base64"));
+    for (const file of answer.rawFiles) write(join(folder, file.path), file.bytes);
     normalizeMtimes(dir);
     if (answer.embeddedImages.length > 0) {
       const embDir = join(caseDir, `${slot}-embedded`);
@@ -361,11 +358,8 @@ function stagePairCase(
   }
   const taskDir = join(caseDir, "task");
   mkdirSync(taskDir, { recursive: true });
-  const record = asRecord(given.task.publicInput);
-  for (const entry of Array.isArray(record?.files) ? record.files : []) {
-    const row = asRecord(entry);
-    const bytes = row !== null && isString(row.path) ? fileRowBytes(row) : null;
-    if (row !== null && isString(row.path) && bytes !== null) write(join(taskDir, "files", row.path), bytes);
+  for (const [path, bytes] of publicInputFiles(given.task.publicInput)) {
+    write(join(taskDir, "files", path), bytes);
   }
   writeFileSync(
     join(taskDir, "spec.json"),
@@ -397,8 +391,8 @@ async function voted(
   const runIn = (ws: {
     readonly cwd: string;
     readonly home?: string;
-    readonly env: NodeExecutionEnv | ReturnType<typeof sandboxedEnv>;
-    readonly tools: ReturnType<typeof codingTools>;
+    readonly env: ExecutionEnv;
+    readonly tools: ReturnType<Parameters<typeof runAuditSession>[0]["tools"]>;
   }) =>
     runAuditSession({
       id: given.id,
@@ -439,48 +433,27 @@ async function voted(
     return completed;
   };
   try {
-    let meter: Awaited<ReturnType<typeof runAuditSession>>;
-    if (given.sandbox === undefined) {
-      mkdirSync(BUILT_COMMAND_SCRATCH_ROOT, { recursive: true });
-      const root = mkdtempSync(join(BUILT_COMMAND_SCRATCH_ROOT, `${opaque}-`));
-      const home = join(root, "home");
-      mkdirSync(home, { recursive: true });
-      stagePairCase(join(root, "staged"), home, given, pair);
-      try {
-        meter = await finish({
-          cwd: home,
-          env: new NodeExecutionEnv({ cwd: home }),
-          tools: directCodingTools(["read", "bash"]),
-        });
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    } else {
-      const dirs = solveDirs(opaque);
-      const sandbox: ExaminerSandboxPolicy = {
-        repoRoot: given.sandbox.repoRoot,
-        ...keyIfDefined("otherTrees", given.sandbox.otherTrees),
-        ...keyIfDefined("packRoots", given.sandbox.packRoots),
-        network: false,
-      };
-      meter = await inExamSandbox(
-        { dirs, sandbox, who: "a Pairwise Judge", limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 } },
-        async ({ shell }) => {
-          stagePairCase(dirs.staged, dirs.home, given, pair);
-          const env = sandboxedEnv(shell);
-          try {
-            return await finish({
-              cwd: dirs.home,
-              home: join(dirs.host, "model"),
-              env,
-              tools: codingTools(shell, ["read", "bash"]),
-            });
-          } finally {
-            await env.cleanup(BACKGROUND_CONTEXT);
-          }
-        },
-      );
-    }
+    const sandbox: ExaminerSandboxPolicy | undefined =
+      given.sandbox === undefined
+        ? undefined
+        : {
+            repoRoot: given.sandbox.repoRoot,
+            ...keyIfDefined("otherTrees", given.sandbox.otherTrees),
+            ...keyIfDefined("packRoots", given.sandbox.packRoots),
+            network: false,
+          };
+    const meter = await inRoleWorkspace(
+      {
+        id: opaque,
+        sandbox,
+        who: "a Pairwise Judge",
+        limits: { shellDefaultSeconds: 30, shellMaxSeconds: 90 },
+        directTools: ["read", "bash"],
+        sandboxTools: ["read", "bash"],
+        stage: ({ staged, home }) => stagePairCase(staged, home, given, pair),
+      },
+      finish,
+    );
     return { choice: kept.at(-1) ?? null, meter, cleanupError: null };
   } catch (error) {
     if (completed !== null) return { choice: null, meter: completed, cleanupError: errorMessage(error) };

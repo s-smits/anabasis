@@ -1,4 +1,4 @@
-import { osIsolationSupport } from "../src/sandbox/base.ts";
+import { osIsolationSupport } from "./helpers/wall.ts";
 import { solveDirs } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";

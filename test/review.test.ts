@@ -1,4 +1,4 @@
-import { osIsolationSupport } from "../src/sandbox/base.ts";
+import { osIsolationSupport } from "./helpers/wall.ts";
 import { conditionId } from "../src/kernel/condition.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -25,7 +25,7 @@ import {
   persistedDraftDefects,
   reviewDraft,
 } from "../src/audit/draft-audit.ts";
-import { withReplacedField } from "../src/meta/json-runtime.ts";
+import { withReplacedField } from "../tools/wri/drafted.ts";
 import {
   type DraftProbeRow,
   inAuditWorkspace,

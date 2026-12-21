@@ -7,7 +7,7 @@ import {
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
 } from "../meta/bundle-layout.ts";
-import { entryContent, pathsUnder, stampOf, statEntries, type treeContent } from "../meta/digest.ts";
+import { entryContent, stampOf, statEntries, type treeContent } from "../meta/digest.ts";
 import {
   accessSync,
   constants,
@@ -293,26 +293,21 @@ export function harnessInventory(stateDir: string): HarnessInventory | null {
   if (realTree === null || statSync(realTree, { throwIfNoEntry: false })?.isDirectory() !== true)
     return empty;
   const docEntries = installedDocs(tree);
-  const { root: ownRoot, paths: ownPaths } = ownFiles(stateDir);
+  const ownSet = new Set(ownFiles(stateDir).paths);
   let [binLines, libFiles, libLines, treeFiles, treeBytes] = [0, 0, 0, 0, 0];
   const textLines = (full: string) =>
     readHeadSync(full, HEAD_BYTES).includes(0) ? 0 : nonblankLines(readFileSync(full, "utf8"));
-  for (const rel of ownPaths) {
-    const full = join(ownRoot, rel);
-    const stat = lstatSync(full, { throwIfNoEntry: false });
-    if (stat === undefined || stat.isSymbolicLink() || !stat.isFile()) continue;
+  for (const { path: rel, full, stat } of statEntries(realTree)) {
+    if (stat.isSymbolicLink() || !stat.isFile()) continue;
+    if (!BYTECODE.test(rel)) {
+      treeFiles += 1;
+      treeBytes += stat.size;
+    }
+    if (!ownSet.has(rel)) continue;
     if (isBinPath(rel)) binLines += textLines(full);
     else if (isLibraryPath(rel)) {
       libFiles += 1;
       libLines += textLines(full);
-    }
-  }
-  for (const rel of pathsUnder(realTree)) {
-    if (BYTECODE.test(rel)) continue;
-    const stat = lstatSync(join(realTree, rel), { throwIfNoEntry: false });
-    if (stat?.isFile() === true) {
-      treeFiles += 1;
-      treeBytes += stat.size;
     }
   }
   return {
@@ -455,7 +450,7 @@ async function readHarnessSnapshot(dir: string): Promise<HarnessSnapshot> {
   const raw = toolSpec(dir);
   const spec = raw === undefined ? DEFAULT_SPEC : raw;
   const toolchain = resolve(dir, TOOL_TREE_DIR);
-  const tree = existsSync(toolchain) ? keptTreeContent(toolchain) : null;
+  const tree = existsSync(toolchain) ? sourceTreeContent(toolchain) : null;
   return { spec, guide, tree };
 }
 
@@ -489,19 +484,18 @@ const isRacy = (stat: NonNullable<ReturnType<typeof lstatSync>>, now = Date.now(
 const entriesContent = (entries: ReturnType<typeof statEntries>) =>
   entries.filter(({ path }) => !BYTECODE.test(path)).map(entryContent);
 
-export function sourceTreeContent(toolTree: string) {
-  return entriesContent(statEntries(realpathSync(toolTree)));
-}
-
-function keptTreeContent(toolTree: string) {
-  const real = realpathSync(toolTree);
-  const entries = statEntries(real);
+export function keptEntriesContent(real: string, entries: ReturnType<typeof statEntries>) {
   const stamp = stampOf(entries);
   const now = Date.now();
   const racy = entries.some(({ stat }) => isRacy(stat, now));
   const kept = racy ? undefined : TREES.get(real);
-  if (kept?.stamp === stamp) return kept.content;
+  if (kept?.stamp === stamp) return kept.content.map((entry) => ({ ...entry }));
   const content = entriesContent(entries);
   if (!racy) TREES.set(real, { stamp, content });
-  return content;
+  return content.map((entry) => ({ ...entry }));
+}
+
+export function sourceTreeContent(toolTree: string) {
+  const real = realpathSync(toolTree);
+  return keptEntriesContent(real, statEntries(real));
 }

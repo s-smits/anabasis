@@ -9,10 +9,11 @@ import {
 } from "../src/audit/draft-audit.ts";
 import { supplyOf } from "../src/campaign/admission.ts";
 import { judgeWeightsFor } from "../src/campaign/comparison.ts";
-import { draftExpectsDeliverables } from "../src/campaign/opening.ts";
+import { draftOf } from "../src/campaign/opening.ts";
+import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { DIFFICULTY_SCALE, GRADES } from "../src/examiner/difficulty.ts";
-import { type Draft, draftContentDigest, draftFaults, drafting, draftOf } from "../src/examiner/draft.ts";
+import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { systemPrompt } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";

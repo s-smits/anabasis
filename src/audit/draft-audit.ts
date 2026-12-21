@@ -6,6 +6,7 @@ import { gapBasis, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.
 import { codeObjective, type Contract, hasJudge, isWorkspaceContract } from "../kernel/contract.ts";
 import { extract } from "../kernel/extract.ts";
 import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { contentOf } from "../kernel/solves.ts";
 import {
   blockingOf,
   objectiveOf,
@@ -23,7 +24,7 @@ import { dirname, join } from "../meta/path.ts";
 import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type AuditorConfig, REASON_DISPLAY_BYTES, runWorkspaceAudit } from "./auditor.ts";
-import { conclusive, type DraftProbeRow, taskContentDigest, throwsIn } from "./probe.ts";
+import { conclusive, type DraftProbeRow, throwsIn } from "./probe.ts";
 
 export interface DraftAuditCase {
   readonly canJudge?: boolean;
@@ -70,23 +71,32 @@ export function persistedDraftDefects(
   session?: string,
   tasks: readonly Task[] = [],
 ) {
-  const reset = events.findLastIndex(({ kind, data }, i) => {
-    const lastAudit =
-      kind === "exam.drafted" ? eventsOf(events, "referee.draft", i - 1).at(-1)?.event : undefined;
-    const cleanDraft =
-      kind === "exam.drafted" && !(lastAudit?.data.verdict === "skipped" && isString(lastAudit.data.error));
-    return kind === "contract.frozen" || (kind === "referee.draft" && data.verdict === "sound") || cleanDraft;
-  });
+  const relevant = eventsOf(events, ["contract.frozen", "exam.drafted", "referee.draft"]);
+  let reset = -1;
+  let lastAudit: LogEvent | undefined;
+  for (let i = 0; i < relevant.length; i += 1) {
+    const ev = relevant[i]?.event;
+    if (ev === undefined) continue;
+    if (ev.kind === "contract.frozen" || (ev.kind === "referee.draft" && ev.data.verdict === "sound")) {
+      reset = i;
+    } else if (
+      ev.kind === "exam.drafted" &&
+      !(lastAudit?.data.verdict === "skipped" && isString(lastAudit.data.error))
+    ) {
+      reset = i;
+    }
+    if (ev.kind === "referee.draft") lastAudit = ev;
+  }
   let sessionAudits = 0;
   let audits = 0;
   let draftDigest: string | null = null;
   let latest: readonly DraftDefect[] = [];
   const targets = new Set<string>();
   const earlier = new Set<string>();
-  const ids = new Map(tasks.map((task) => [taskContentDigest(task), task.taskId]));
+  const ids = new Map(tasks.map((task) => [contentOf(task), task.taskId]));
   let standing: string | null = null;
-  for (let i = reset + 1; i < events.length; i += 1) {
-    const ev = events[i];
+  for (let i = reset + 1; i < relevant.length; i += 1) {
+    const ev = relevant[i]?.event;
     if (ev === undefined) continue;
     const { kind, data } = ev;
     if (kind === "exam.drafted") standing = asString(data.session);
@@ -294,8 +304,11 @@ function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExample
   const workspace = isWorkspaceContract(target.contract);
   const section = (heading: string, rows?: readonly string[]) =>
     rows !== undefined && rows.length > 0 ? [`${heading}:\n${rows.map((r) => `- ${r}`).join("\n")}`] : [];
-  const hasPreview = (f: AnswerFile) =>
-    f.text === undefined && (extract(f).kind !== "binary" || extract(f).fault !== null);
+  const hasPreview = (f: AnswerFile) => {
+    if (f.text !== undefined) return false;
+    const ext = extract(f);
+    return ext.kind !== "binary" || ext.fault !== null;
+  };
   return [
     `Operator prompt: ${target.prompt}`,
     "You can read, edit and run code throughout your sandbox. `case/` holds local copies of contract.json, checks/ and each task’s task.json, input/ and answers. `verify_dir` always uses the original task and checker.",
@@ -389,7 +402,7 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
     verify: target.verify,
     probeBudget: probes,
     onRow: (task, row) => {
-      rows.push({ task: task.taskId, taskDigest: taskContentDigest(task), ...row });
+      rows.push({ task: task.taskId, taskDigest: contentOf(task), ...row });
     },
     onReset: () => {
       rows.length = 0;

@@ -1,5 +1,5 @@
 import { TOOL_TREE_SETUP } from "../meta/bundle-layout.ts";
-import { pathsUnder } from "../meta/digest.ts";
+import { statEntries } from "../meta/digest.ts";
 import {
   containsPath,
   existsSync,
@@ -12,7 +12,7 @@ import {
   withAsyncFileLock,
   writeFileSync,
 } from "../meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { homedir } from "../meta/os.ts";
@@ -30,7 +30,7 @@ import {
 } from "../sandbox/policy.ts";
 import { hostFolder, releaseRoot } from "../sandbox/sandbox-root.ts";
 import { runSandboxed, sandboxBase } from "../tools/command.ts";
-import { sourceTreeContent } from "./programs.ts";
+import { keptEntriesContent, sourceTreeContent } from "./programs.ts";
 import { setupFileFault, setupSourceBinaries } from "./place.ts";
 
 const SETUP_CACHE_VERSION = 1;
@@ -144,10 +144,6 @@ export function solverToolsIdentity(
     : `${harnessDigest}+build:${build.outputDigest.slice(0, 16)}`;
 }
 
-function buildOutputDigest(buildDir: string): string {
-  return hashJsonValue(sourceTreeContent(buildDir));
-}
-
 function forbiddenSetupRoots(
   options: Pick<MaterializeOptions, "repoRoot" | "otherTrees" | "packRoots">,
   realTree: string,
@@ -162,56 +158,43 @@ function forbiddenSetupRoots(
   ];
 }
 
+const isPlainEntry = (path: string, kind: "dir" | "file"): boolean => {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  return (
+    stat !== undefined && !stat.isSymbolicLink() && (kind === "dir" ? stat.isDirectory() : stat.isFile())
+  );
+};
+
+const READY_STRING_FIELDS = ["outputDigest", "platform", "arch", "python", "createdAt"] as const;
+
 function readReadyMarker(
   cacheDir: string,
   key: string,
   treeDigest: string,
   forbidden: readonly string[],
 ): { readonly marker: ReadyMarker; readonly buildDir: string } | null {
-  const dirStat = lstatSync(cacheDir, { throwIfNoEntry: false });
-  if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return null;
   const readyFile = join(cacheDir, READY_FILE);
-  const fileStat = lstatSync(readyFile, { throwIfNoEntry: false });
-  if (fileStat === undefined || fileStat.isSymbolicLink() || !fileStat.isFile()) return null;
+  if (!isPlainEntry(cacheDir, "dir") || !isPlainEntry(readyFile, "file")) return null;
   try {
     const parsed = asRecord(capturedJsonParse(readFileSync(readyFile, "utf8")));
     if (
       parsed === null ||
       parsed.version !== SETUP_CACHE_VERSION ||
       parsed.key !== key ||
+      parsed.treeDigest !== treeDigest ||
       !isString(parsed.dir) ||
       !GEN_DIR_RE.test(parsed.dir) ||
-      parsed.treeDigest !== treeDigest ||
-      !isString(parsed.outputDigest) ||
-      parsed.outputDigest === "" ||
-      !isString(parsed.platform) ||
-      !isString(parsed.arch) ||
-      !isString(parsed.python) ||
       !isNumber(parsed.durationMs) ||
-      !isString(parsed.createdAt)
+      !READY_STRING_FIELDS.every((field) => isString(parsed[field])) ||
+      parsed.outputDigest === ""
     ) {
       return null;
     }
     const buildDir = join(cacheDir, parsed.dir);
-    const genStat = lstatSync(buildDir, { throwIfNoEntry: false });
-    if (genStat === undefined || genStat.isSymbolicLink() || !genStat.isDirectory()) return null;
-    if (buildOutputDigest(buildDir) !== parsed.outputDigest) return null;
-    assertContainedBuildTree(buildDir, forbidden);
-    return {
-      buildDir,
-      marker: {
-        version: parsed.version,
-        key: parsed.key,
-        dir: parsed.dir,
-        treeDigest: parsed.treeDigest,
-        outputDigest: parsed.outputDigest,
-        platform: parsed.platform,
-        arch: parsed.arch,
-        python: parsed.python,
-        durationMs: parsed.durationMs,
-        createdAt: parsed.createdAt,
-      },
-    };
+    if (!isPlainEntry(buildDir, "dir") || verifyBuildTree(buildDir, forbidden) !== parsed.outputDigest) {
+      return null;
+    }
+    return { buildDir, marker: parseJsonAs<ReadyMarker>(parsed) };
   } catch {
     return null;
   }
@@ -229,17 +212,25 @@ const RUNTIME_SYMLINK_ROOTS = [
   "/System/Library/Frameworks",
 ] as const;
 
-export function allowedExternalSymlinkTarget(target: string, forbidden: readonly string[]): boolean {
+const externalSymlinkRoots = (): string[] =>
+  [...RUNTIME_SYMLINK_ROOTS, ...darwinToolchainInstallRoots()]
+    .filter(existsSync)
+    .map((root) => realpathSync(root));
+
+export function allowedExternalSymlinkTarget(
+  target: string,
+  forbidden: readonly string[],
+  allowed: readonly string[] = externalSymlinkRoots(),
+): boolean {
   if (forbidden.some((root) => containsPath(target, root))) return false;
-  const allowed = [...RUNTIME_SYMLINK_ROOTS, ...darwinToolchainInstallRoots()];
-  return allowed.some((root) => existsSync(root) && containsPath(target, realpathSync(root)));
+  return allowed.some((root) => containsPath(target, root));
 }
 
-function assertContainedBuildTree(buildDir: string, forbidden: readonly string[]): void {
+function verifyBuildTree(buildDir: string, forbidden: readonly string[]): string {
   const realRoot = realpathSync(buildDir);
-  for (const rel of pathsUnder(realRoot)) {
-    const full = join(realRoot, rel);
-    const stat = lstatSync(full);
+  const entries = statEntries(realRoot);
+  let allowed: readonly string[] | undefined;
+  for (const { path: rel, full, stat } of entries) {
     if (!stat.isSymbolicLink()) continue;
     let target: string;
     try {
@@ -247,10 +238,14 @@ function assertContainedBuildTree(buildDir: string, forbidden: readonly string[]
     } catch {
       throw new Error(`toolchain setup created dangling symlink ${rel}`);
     }
-    if (!containsPath(target, realRoot) && !allowedExternalSymlinkTarget(target, forbidden)) {
-      throw new Error(`toolchain setup created symlink ${rel} escaping build cache`);
+    if (!containsPath(target, realRoot)) {
+      allowed ??= externalSymlinkRoots();
+      if (!allowedExternalSymlinkTarget(target, forbidden, allowed)) {
+        throw new Error(`toolchain setup created symlink ${rel} escaping build cache`);
+      }
     }
   }
+  return hashJsonValue(keptEntriesContent(realRoot, entries));
 }
 
 function scratchSetupDirs(): SolveDirs {
@@ -313,8 +308,7 @@ async function runSetupBuild(
       throw new Error("toolchain setup mutated the source .toolchain directory");
     }
     const forbidden = forbiddenSetupRoots(options, realTree, dirs.root);
-    assertContainedBuildTree(genDir, forbidden);
-    const outputDigest = buildOutputDigest(genDir);
+    const outputDigest = verifyBuildTree(genDir, forbidden);
     const durationMs = Math.round(performance.now() - started);
     const marker: ReadyMarker = {
       version: SETUP_CACHE_VERSION,

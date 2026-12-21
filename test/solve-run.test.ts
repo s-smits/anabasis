@@ -1,4 +1,4 @@
-import { osIsolationSupport } from "../src/sandbox/base.ts";
+import { osIsolationSupport } from "./helpers/wall.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   createModels,

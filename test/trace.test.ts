@@ -13,8 +13,8 @@ import {
   traceOf,
   tracesIn,
   unfinished,
-  unpricedCompactions,
 } from "../src/kernel/trace.ts";
+import { unpricedCompactions } from "../tools/wri/folds.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";

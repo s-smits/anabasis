@@ -1,14 +1,7 @@
 import { starterIn, starterReads } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/move.ts";
 import { DRAFT_NOTES_HEADING, draftOf } from "#src/campaign/opening.ts";
-import {
-  formatKeys,
-  harnessPortabilitySummary,
-  QUOTE_WORDS,
-  readHarnessFiles,
-  scanTaskLeaks,
-  toolSpec,
-} from "#src/harness/files.ts";
+import { formatKeys, QUOTE_WORDS, readHarnessFiles, scanTaskLeaks, toolSpec } from "#src/harness/files.ts";
 import {
   beforeSubmitHook,
   formatBytes,
@@ -127,7 +120,10 @@ export function portabilityRows(events: readonly LogEvent[], statesDir: string):
       const stateDir = join(statesDir, d);
       const info = readHarnessFiles(stateDir, answerKeys, ruleIds);
       const inv = harnessInventory(stateDir);
-      const { guide, toolFiles, toolLines, ratio, hazards, coupledBins } = harnessPortabilitySummary(info);
+      const { guide, files: toolFiles, lines: toolLines } = info.size ?? { guide: 0, files: 0, lines: 0 };
+      const ratio = toolLines === 0 ? "guide-only" : `${(guide / toolLines).toFixed(2)}x`;
+      const hazards = info.hostPaths + info.hostShebangs + info.plainBins + info.brokenLinks;
+      const { coupledBins } = info;
       const exam =
         answerKeys.length === 0 ? "coupled-bins n/a" : `coupled-bins ${String(coupledBins.length)}`;
       const split =

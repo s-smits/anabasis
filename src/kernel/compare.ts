@@ -524,8 +524,12 @@ export function decidedBy(pair: Paired): DecidingFactor | null {
 export const unsolved = ({ old, fresh }: Paired) => [...old, ...fresh].every((valid) => !valid);
 
 export function testOf(differences: readonly number[], method: StepTest = "wilcoxon") {
-  const count = (sign: number) => differences.filter((one) => Math.sign(one) === sign).length;
-  const [wins, losses, ties] = [count(1), count(-1), count(0)];
+  let [wins, losses, ties] = [0, 0, 0];
+  for (const one of differences) {
+    if (one > 0) wins += 1;
+    else if (one < 0) losses += 1;
+    else ties += 1;
+  }
   return {
     wins,
     losses,
@@ -607,11 +611,14 @@ function collectPairs(
     ),
   );
   const byKey = Map.groupBy(counted, ({ under }) => `${under.task}\u0000${under.harness}`);
+  const countedIds = objective === undefined ? null : new Set(counted.map(({ id }) => id));
   const measures = new Map(
-    objective === undefined
+    countedIds === null
       ? []
       : eventsOf(events, "verdict", upTo).flatMap(({ event: { data } }) =>
-          isString(data.solve) ? [[data.solve, objectiveOf(checkerVerdict(data))] as const] : [],
+          isString(data.solve) && countedIds.has(data.solve)
+            ? [[data.solve, objectiveOf(checkerVerdict(data))] as const]
+            : [],
         ),
   );
   const disputed = versions.filter((task) => states.get(task) === "disputed");
@@ -693,8 +700,7 @@ export function minSignificantTallies(
   const results: { readonly wins: number; readonly losses: number }[] = [];
   let [wins, losses] = [1, 0];
   for (let total = 1; total <= tasks; total += 1) {
-    const margins = [...Array.from({ length: wins }, () => 1), ...Array.from({ length: losses }, () => -1)];
-    if (isSignificant(margins, level, "sign")) {
+    if (binomialAtMost(losses, total, 0.5) <= level) {
       results.push({ wins, losses });
       losses += 1;
     } else wins += 1;

@@ -22,8 +22,7 @@ import {
   selectedCodingTools,
   submitHookCommand,
 } from "#src/tools/coding.ts";
-import { tavilySearchTools } from "#src/tools/web-search.ts";
-import { BEFORE_SUBMIT, ending, text, tool } from "#src/tools/answer.ts";
+import { BEFORE_SUBMIT, ending, tavilySearchTools, text, tool } from "#src/tools/answer.ts";
 import {
   type CommandSandbox,
   runSandboxed,

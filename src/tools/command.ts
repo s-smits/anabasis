@@ -1,4 +1,3 @@
-import { type SolveIsolationPolicy, solveIsolationPolicy } from "../sandbox/base.ts";
 import type { Limits } from "../kernel/condition.ts";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -21,10 +20,13 @@ import {
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { join, resolve } from "../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../meta/process.ts";
+import { killProcessGroupId } from "../meta/subprocess.ts";
 import { claimRoot, endHolders } from "../sandbox/sandbox-root.ts";
 import {
   commandIsolationPolicy,
   shellQuote,
+  type SolveIsolationPolicy,
+  solveIsolationPolicy,
   stageCommandIsolation,
   toolTreeEnv,
 } from "../sandbox/isolation.ts";
@@ -308,14 +310,6 @@ export async function networkReach(
   return current.probe;
 }
 
-function killGroup(group: number): void {
-  try {
-    runtimeProcess.kill(-group, "SIGKILL");
-  } catch {
-    // process group already exited
-  }
-}
-
 export async function runSandboxed(
   sandbox: CommandSandbox,
   command: string,
@@ -378,7 +372,7 @@ export async function runSandboxed(
     if (remaining <= 0) {
       endHolders(dirs.root, { group, spareOwn: true });
     } else if (group !== undefined) {
-      killGroup(group);
+      killProcessGroupId(group, "SIGKILL");
     }
     rmSync(leader, { force: true });
     rmSync(profileFile, { force: true });

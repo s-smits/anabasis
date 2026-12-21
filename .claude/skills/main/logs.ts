@@ -1,4 +1,5 @@
 import { type EventKind, eventsOf, LOG_FILE, type LogEvent } from "#src/kernel/log.ts";
+import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import {
   closeSync,
   containsPath,
@@ -12,7 +13,15 @@ import {
   statSync,
 } from "#src/meta/filesystem.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, isString, textOf } from "#src/meta/json-shape.ts";
+import {
+  asRecord,
+  asString,
+  isNumber,
+  isString,
+  memoByArray,
+  numberOf,
+  textOf,
+} from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/stable-json.ts";
 import {
@@ -30,6 +39,165 @@ export type Found = Pick<Run, "name" | "path" | "archived">;
 const [TAIL, NEWLINE, AT_OPEN, QUOTE] = [4096, 0x0a, Buffer.from(`{"at":"`, "utf8"), 0x22];
 const LEFT_OUT = ["sim-", "rh-", "test-"] as const;
 const TAIL_BUF = Buffer.allocUnsafe(TAIL);
+const BUILD_STARTED: EventKind = "build.started";
+const SAMPLE_MS = 15 * MINUTE_MS;
+const SILENCE_MS = 30 * MINUTE_MS;
+const ONWARD: ReadonlySet<EventKind> = new Set(["campaign.ended", BUILD_STARTED, "exam.started"]);
+const WAIT_SCAN_KINDS: readonly EventKind[] = ["campaign.waited", ...ONWARD];
+const LOAD_SCAN_KINDS: readonly EventKind[] = ["solve.started", "solve.finished", "campaign.waited"];
+const SPAN_STARTS = new Map<EventKind, string>([
+  [BUILD_STARTED, "builder"],
+  ["exam.started", "examiner"],
+  ["draft.started", "examiner"],
+  ["comparison.started", "comparisons"],
+]);
+const SPAN_ENDS = new Map<EventKind, EventKind>([
+  ["build.finished", BUILD_STARTED],
+  ["exam.finished", "exam.started"],
+  ["draft.finished", "draft.started"],
+  ["comparison.reported", "comparison.started"],
+]);
+const SPAN_KINDS: readonly EventKind[] = [...SPAN_STARTS.keys(), ...SPAN_ENDS.keys(), "campaign.ended"];
+
+export interface Span {
+  readonly part: string;
+  readonly id: string;
+  readonly from: number;
+  readonly until: number;
+}
+
+export function spansOf(events: readonly LogEvent[]): Span[] {
+  const spans: Span[] = [];
+  const open = new Map<string, Omit<Span, "until">>();
+  const close = (key: string, until: number) => {
+    const started = open.get(key);
+    if (started !== undefined) spans.push({ ...started, until });
+    open.delete(key);
+  };
+  for (const { index, event } of eventsOf(events, SPAN_KINDS)) {
+    const { at, kind, data } = event;
+    const time = Date.parse(at);
+    if (kind === "draft.started") {
+      for (const key of [...open.keys()].filter((each) => each.startsWith("draft.started:"))) {
+        close(key, time);
+      }
+    }
+    const part = SPAN_STARTS.get(kind);
+    if (part !== undefined) {
+      const id = textOf(data.session);
+      const key = `${kind}:${id}`;
+      if (!open.has(key)) open.set(key, { part, id, from: time });
+      continue;
+    }
+    const start = SPAN_ENDS.get(kind);
+    if (start !== undefined) {
+      close(`${start}:${textOf(data.session)}`, time);
+      continue;
+    }
+    const cut = [...open].filter(([, span]) => span.part === "comparisons");
+    for (const key of open.keys()) close(key, time);
+    const next = events[index + 1];
+    if (next === undefined) continue;
+    const resumed = Date.parse(next.at);
+    for (const [key, span] of cut) open.set(key, { ...span, from: resumed });
+  }
+  const last = Date.parse(events.at(-1)?.at ?? "");
+  for (const key of open.keys()) close(key, last);
+  return spans;
+}
+
+export function unionMs(windows: readonly { readonly from: number; readonly until: number }[]): number {
+  let [held, reached] = [0, -Infinity];
+  for (const { from, until } of windows.toSorted((a, b) => a.from - b.from)) {
+    held += Math.max(0, until - Math.max(from, reached));
+    reached = Math.max(reached, until);
+  }
+  return held;
+}
+
+export const waitsOf = memoByArray(
+  (
+    events: readonly LogEvent[],
+  ): readonly { readonly from: number; readonly until: number; readonly kind: string }[] => {
+    const waits: { from: number; until: number; kind: string }[] = [];
+    let boundary = Date.parse(events.at(-1)?.at ?? "");
+    for (const {
+      event: { at, kind, data },
+    } of eventsOf(events, WAIT_SCAN_KINDS).toReversed()) {
+      const from = Date.parse(at);
+      if (ONWARD.has(kind)) {
+        boundary = from;
+        continue;
+      }
+      if (!isNumber(data.ms)) continue;
+      if (data.for === undefined) waits.push({ from: from - data.ms, until: from, kind: "load" });
+      else if (data.for === "provider" || data.for === "network") {
+        waits.push({ from, until: Math.min(from + data.ms, boundary), kind: data.for });
+      }
+    }
+    return waits;
+  },
+);
+
+export const waitedMs = (
+  waits: readonly { from: number; until: number }[],
+  from: number,
+  to: number,
+): number =>
+  unionMs(waits.map((wait) => ({ from: Math.max(wait.from, from), until: Math.min(wait.until, to) })));
+
+export function overloadOf(events: readonly LogEvent[]): (from: number, to: number) => number {
+  const waits = waitsOf(events);
+  let cores: number | undefined;
+  const samples = eventsOf(events, LOAD_SCAN_KINDS).flatMap(({ event: { at, data } }) => {
+    if (numberOf(data.cores) > 0) cores = numberOf(data.cores);
+    const load = Array.isArray(data.load) ? data.load[0] : data.load;
+    return isNumber(load) && cores !== undefined
+      ? [{ at: Date.parse(at), unserved: Math.max(0, 1 - cores / load) }]
+      : [];
+  });
+  const overloaded = samples.flatMap(({ at, unserved }, index) =>
+    unserved > 0
+      ? [{ at, until: Math.min(at + SAMPLE_MS, samples[index + 1]?.at ?? Infinity), unserved }]
+      : [],
+  );
+  return (from, to) => {
+    let lost = 0;
+    for (const { at, until, unserved } of overloaded) {
+      const [start, end] = [Math.max(at, from), Math.min(until, to)];
+      lost += Math.max(0, end - start - waitedMs(waits, start, end)) * unserved;
+    }
+    return lost;
+  };
+}
+
+export const activeClockOf = memoByArray((events: readonly LogEvent[]): ((at: string) => number) => {
+  const times = events.map(({ at }) => Date.parse(at)).filter((ms) => !Number.isNaN(ms));
+  const [first] = times;
+  if (first === undefined) return () => 0;
+  const raw: { from: number; until: number }[] = [...waitsOf(events)];
+  for (let i = 1; i < times.length; i += 1) {
+    const [prev, at] = [times[i - 1] ?? 0, times[i] ?? 0];
+    if (at - prev >= SILENCE_MS) raw.push({ from: prev, until: at });
+  }
+  const idle: { from: number; until: number }[] = [];
+  for (const { from, until } of raw.toSorted((a, b) => a.from - b.from)) {
+    if (!(until > from)) continue;
+    const prev = idle.at(-1);
+    if (prev !== undefined && from <= prev.until) prev.until = Math.max(prev.until, until);
+    else idle.push({ from, until });
+  }
+  return (at) => {
+    const ms = Date.parse(at);
+    if (Number.isNaN(ms)) return 0;
+    let waited = 0;
+    for (const { from, until } of idle) {
+      if (from >= ms) break;
+      if (until > first) waited += Math.min(until, ms) - Math.max(from, first);
+    }
+    return Math.max(0, ms - first - waited) / HOUR_MS;
+  };
+});
 
 export function canonicalPath(path: string): string {
   try {

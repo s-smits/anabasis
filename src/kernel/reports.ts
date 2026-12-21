@@ -15,15 +15,13 @@ import {
 } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
-import { countBy, mean, pushTo } from "../meta/tally.ts";
+import { countBy, pushTo } from "../meta/tally.ts";
 import {
-  isReferenceSaturated,
   judgeIn,
   minUnanimousTasks,
   objectiveRuleIn,
   pairArms,
   type Paired,
-  remainingCodeHeadroom,
   splitMirroredAA,
   validityConsistency,
 } from "./compare.ts";
@@ -34,12 +32,10 @@ import {
   failWrongPasses,
   familiesOf,
   isExcludedRejection,
-  OPENING,
   passed,
   practiceRan,
   ranUnder,
   rejected,
-  writersOf,
   wrongPasses,
   wrongPassesIn,
 } from "./solves.ts";
@@ -53,7 +49,7 @@ export interface ComparisonReport {
   readonly data: JsonObject;
 }
 
-export type Outcome =
+type Outcome =
   | "reference-all"
   | "reference-partial"
   | "reference-none"
@@ -76,7 +72,6 @@ export interface Cap {
 }
 
 export const MAX_STALLED_ROUNDS = 6;
-export const AT_A_LIMIT: ReadonlySet<unknown> = new Set(["wall-ended", "turns-ended", "context-ended"]);
 export const INTERRUPTED: ReadonlySet<unknown> = new Set(["killed", "crashed"]);
 const REPORTED = "comparison.reported";
 const STARTED = "comparison.started";
@@ -432,24 +427,28 @@ function computePool(events: readonly LogEvent[], upTo: number) {
     return isString(family) && releasedFamilies.has(canonicalFamily(family));
   };
   const eligible = held.filter((task) => !awaitingReviewSet.has(task) && !inReleasedFamily(task));
+  const feasible = new Set<string>();
+  const referenceFeasible = new Set<string>();
+  const bests = new Map<string, number>();
+  const bestScores = new Map<string, Readonly<Record<string, number>>>();
+  const outcomes = new Map<string, Outcome>();
+  for (const { version, validAnswer, referenceValidAnswer, best, bestScores: scores, last } of records) {
+    if (validAnswer) feasible.add(version);
+    if (referenceValidAnswer) referenceFeasible.add(version);
+    if (best !== null) bests.set(version, best);
+    if (scores !== null) bestScores.set(version, scores);
+    if (last !== null) outcomes.set(version, last);
+  }
   return {
     held: held.length,
     released: released.length,
     frontier: eligible.filter((task) => !prior.has(task)),
     awaitingReview,
-    feasible: new Set(records.flatMap(({ version, validAnswer }) => (validAnswer ? [version] : []))),
-    referenceFeasible: new Set(
-      records.flatMap(({ version, referenceValidAnswer }) => (referenceValidAnswer ? [version] : [])),
-    ),
-    bests: new Map(records.flatMap(({ version, best }) => (best === null ? [] : [[version, best] as const]))),
-    bestScores: new Map(
-      records.flatMap(({ version, bestScores }) =>
-        bestScores === null ? [] : [[version, bestScores] as const],
-      ),
-    ),
-    outcomes: new Map(
-      records.flatMap(({ version, last }) => (last === null ? [] : [[version, last] as const])),
-    ),
+    feasible,
+    referenceFeasible,
+    bests,
+    bestScores,
+    outcomes,
   };
 }
 
@@ -604,52 +603,6 @@ export function familyConcentration(families: readonly (string | null | undefine
   };
 }
 
-export function firstComparisonSaturation(
-  events: readonly LogEvent[],
-  reported: readonly { readonly pairs: readonly Paired[] }[],
-  bests: ReadonlyMap<string, number> = poolOf(events).bests,
-) {
-  const writers = writersOf(events);
-  const firstByTask = new Map<
-    string,
-    { readonly writer: string; readonly saturated: boolean; readonly headroom: number | null }
-  >();
-  for (const { pairs } of reported) {
-    for (const pair of pairs) {
-      if (firstByTask.has(pair.task)) continue;
-      const best = bests.get(pair.task);
-      firstByTask.set(pair.task, {
-        writer: writers.get(pair.task) ?? OPENING,
-        saturated: isReferenceSaturated(pair, best),
-        headroom: remainingCodeHeadroom(pair, "old", best)?.headroom ?? null,
-      });
-    }
-  }
-  const byWriter = new Map<
-    string,
-    {
-      readonly saturated: number;
-      readonly total: number;
-      readonly meanHeadroom: number | null;
-      readonly headroomCount: number;
-    }
-  >();
-  for (const [writer, rows] of Map.groupBy([...firstByTask.values()], ({ writer: who }) => who)) {
-    const headrooms = rows.flatMap(({ headroom }) => (headroom === null ? [] : [headroom]));
-    byWriter.set(writer, {
-      saturated: rows.filter(({ saturated }) => saturated).length,
-      total: rows.length,
-      meanHeadroom: mean(headrooms),
-      headroomCount: headrooms.length,
-    });
-  }
-  return {
-    totalFirst: firstByTask.size,
-    totalSaturated: [...firstByTask.values()].filter(({ saturated }) => saturated).length,
-    byWriter,
-  };
-}
-
 export function spent(events: readonly LogEvent[], id: string): string | null {
   const mine = eventsOf(events, ["build.started", BUILD_FINISHED]).filter(
     ({ event: { data } }) => data.session === id,
@@ -682,20 +635,23 @@ export function practiceRecords(
   referenceDigest: string | null = null,
   slice: { readonly setting: string | null; readonly upTo: number } | null = null,
 ) {
-  const upTo = slice?.upTo ?? events.length - 1;
-  const setting = slice?.setting ?? null;
-  const stands = effectiveRulings(events, upTo);
-  const records = new Map<string, Map<string, PracticeRecord>>();
-  const referenceAt = referenceAtStart(events, upTo);
+  const [upTo, setting] = [slice?.upTo ?? events.length - 1, slice?.setting ?? null];
+  const [stands, referenceAt, states] = [
+    effectiveRulings(events, upTo),
+    referenceAtStart(events, upTo),
+    taskStates(events, upTo),
+  ];
+  const [records, candidates, history, selected] = [
+    new Map<string, Map<string, PracticeRecord>>(),
+    new Map<string, Map<string, PracticeRecord>>(),
+    new Map<string, Map<string, PracticeRecord>>(),
+    new Map<string, string>(),
+  ];
   const former = new Set(
     eventsOf(events, "harness.reverted", upTo)
       .map(({ event }) => event.data.from)
       .filter(isString),
   );
-  const candidates = new Map<string, Map<string, PracticeRecord>>();
-  const selected = new Map<string, string>();
-  const history = new Map<string, Map<string, PracticeRecord>>();
-  const states = taskStates(events, upTo);
   const finished = ended(practiceRan(events, upTo)).filter(
     ({ under }) => !states.has(under.task) || states.get(under.task) === "released",
   );
@@ -704,6 +660,19 @@ export function practiceRecords(
   );
   const activeUnder = digest === undefined ? undefined : (current ?? finished.at(-1))?.under;
   const activeSetting = setting ?? (activeUnder === undefined ? null : settingId(activeUnder));
+  const add = (
+    index: Map<string, Map<string, PracticeRecord>>,
+    solve: (typeof finished)[number],
+    pass: boolean,
+  ) => {
+    const { task, harness } = solve.under;
+    const byDigest = index.get(task) ?? new Map<string, PracticeRecord>();
+    const held = byDigest.get(harness) ?? { solves: [], passed: 0 };
+    held.solves.push(solve.id);
+    if (pass) held.passed += 1;
+    byDigest.set(harness, held);
+    index.set(task, byDigest);
+  };
   let excluded = 0;
   for (const solve of finished) {
     const { harness, task } = solve.under;
@@ -715,19 +684,11 @@ export function practiceRecords(
       continue;
     }
     const at = referenceAt(solve.started);
-    const add = (index: typeof records) => {
-      const byDigest = index.get(task) ?? new Map<string, PracticeRecord>();
-      const held = byDigest.get(harness) ?? { solves: [], passed: 0 };
-      held.solves.push(solve.id);
-      if (pass) held.passed += 1;
-      byDigest.set(harness, held);
-      index.set(task, byDigest);
-    };
-    add(records);
+    add(records, solve, pass);
     if (harness === referenceDigest) continue;
-    if (at === harness && former.has(harness)) add(history);
+    if (at === harness && former.has(harness)) add(history, solve, pass);
     if (isString(at) && at !== harness) {
-      add(candidates);
+      add(candidates, solve, pass);
       if (selected.get(task) !== digest || !selected.has(task)) selected.set(task, harness);
     }
   }

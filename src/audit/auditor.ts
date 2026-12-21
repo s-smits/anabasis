@@ -2,12 +2,27 @@ import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-work
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Static, Type } from "typebox";
 import { type AgentSpec, type AgentTool, runAgent } from "../agent/session.ts";
-import { endingWith } from "../builder/tools.ts";
-import { type AnswerFile, DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
+import { type AnswerFile, DELIVERABLES, manifestOf, readAnswerFiles } from "../kernel/answer-files.ts";
 import { answerFormatFault } from "../kernel/answer-schema.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
-import { acceptedAnswers, labelsIn, proposalsOf, ranUnder, solvesIn, verdictsOf } from "../kernel/solves.ts";
-import { append, eventsOf, type LogEvent, readCompact, readEventAt, TRACE_KINDS } from "../kernel/log.ts";
+import {
+  acceptedAnswers,
+  checkerVerdict,
+  labelsIn,
+  proposalsOf,
+  ranUnder,
+  solvesIn,
+  verdictsOf,
+} from "../kernel/solves.ts";
+import {
+  append,
+  eventsOf,
+  type LogEvent,
+  logIndexOf,
+  readCompact,
+  readEventAt,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import { priceKey, type Spent, sumSpent } from "../kernel/meter.ts";
 import {
   applicableTruthChecks,
@@ -25,12 +40,10 @@ import { asString, isString, type JsonValue } from "../meta/json-shape.ts";
 import { keyIfDefined, keyIfNotNull, keysIf } from "../meta/optional-key.ts";
 import { hashJsonValue } from "../meta/stable-json.ts";
 import { waitOut } from "../solver/run.ts";
-import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
+import { ending, endingWith, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type Ruling, RULINGS } from "./agreement.ts";
 import { conclusive, FILE, inAuditWorkspace, type ProbeRow, reaches, verifyDirTool } from "./probe.ts";
-
-export type { Ruling };
 
 const inFile = (path: string, file: string): boolean =>
   path === `${FILE}${file}` || path.startsWith(`${FILE}${file}/`);
@@ -114,15 +127,16 @@ const RULING_PARAMETERS = Type.Object({
 });
 
 export function loggedVerdict(events: readonly LogEvent[], solve: string, log: string): LoggedVerdict | null {
-  const judged = verdictsOf(events).get(solve);
-  if (judged === undefined) return null;
-  const answer = judged.answer ?? readEventAt(log, judged.index)?.data.answer;
+  const found = eventsOf(events, "verdict").findLast(({ event }) => event.data.solve === solve);
+  if (found === undefined) return null;
+  const { index, event } = found;
+  const answer = event.data.answer ?? readEventAt(log, logIndexOf(event, index))?.data.answer;
   if (answer === undefined) return null;
   return {
     answer,
-    files: readAnswerFiles(log, judged.files ?? []),
-    blocking: blockingOf(judged.checker),
-    fault: judged.fault,
+    files: readAnswerFiles(log, event.data.files === undefined ? [] : manifestOf(event.data.files)),
+    blocking: blockingOf(checkerVerdict(event.data)),
+    fault: asString(event.data.fault),
   };
 }
 
@@ -207,9 +221,10 @@ function exactReplicateRuling(
   const labels = labelsIn(scoped);
   const latest = new Map<string, LogEvent["data"]>();
   for (const {
+    index,
     event: { data },
-  } of eventsOf(scoped, "referee.finding")) {
-    if (isString(data.solve)) {
+  } of eventsOf(events, "referee.finding")) {
+    if (index >= since && isString(data.solve)) {
       latest.delete(data.solve);
       latest.set(data.solve, data);
     }
@@ -561,68 +576,63 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
   const host = directHost ?? reused?.finding ?? null;
   const rows: ProbeRow[] = [];
   const found: AuditFinding[] = [];
-  const version = proposalsOf(events).findLast(({ taskId }) => taskId === fail.task.taskId)?.version;
-  const accepted = acceptedAnswers(events, version, fail.log).at(-1);
-  const refusing = new Map(
-    applicableTruthChecks(readBrief(fail.checks), fail.task)
-      .filter(({ id }) => verdict.blocking.includes(id))
-      .map(({ id, execution: { artifactPaths, filePaths = [] }, citedDecisionIds: rules }) => [
-        id,
-        { fields: [...artifactPaths, ...filePaths.map((path) => `${FILE}${path}`)], rules },
-      ]),
-  );
-  const acceptedExtra =
-    accepted === undefined
-      ? undefined
-      : { accepted: { answer: accepted.answer, files: readAnswerFiles(fail.log, accepted.files) } };
-  const target = {
-    slot: fail.task.taskId,
-    task: fail.task,
-    answer: verdict.answer,
-    files: verdict.files,
-    ...keyIfDefined("extras", acceptedExtra),
-  };
   const readerId = `reader-${crypto.randomUUID()}`;
-  const meter =
-    host === null
-      ? await runWorkspaceAudit({
-          workspace: {
-            id: readerId,
-            checks: fail.checks,
-            contract: fail.contract,
-            targets: [target],
-            singleSlot: true,
-            sandbox: fail.sandbox,
-          },
-          verify: async (task, answer, signal, files) =>
-            replay !== null && answer === verdict.answer && files === verdict.files
-              ? replay
-              : fail.verify(task, answer, signal, files),
-          onRow: (_task, row) => {
-            rows.push(row);
-          },
-          onReset: () => {
-            rows.length = 0;
-          },
-          used: () => rows.length,
-          recordTool: rulingTool({ readerId, fail, refusing, answered: verdict, rows, found }),
-          session: {
-            reader,
-            system: SYSTEM_PROMPT,
-            opening: packet({
-              fail,
-              verdict,
-              acceptedFiles: acceptedExtra?.accepted.files ?? null,
-              refusing,
-            }),
-            log: fail.log,
-            over: () => found.length > 0,
-            most: MODEL_TURN_LIMIT,
-            defaultSeconds: DEADLINE_SECONDS,
-            next: "Nothing is recorded until you call the tool that records your answer.",
-          },
-        })
-      : null;
+  let meter: Awaited<ReturnType<typeof runWorkspaceAudit>> | null = null;
+  if (host === null) {
+    const version = proposalsOf(events).findLast(({ taskId }) => taskId === fail.task.taskId)?.version;
+    const accepted = acceptedAnswers(events, version, fail.log).at(-1);
+    const refusing = new Map(
+      applicableTruthChecks(readBrief(fail.checks), fail.task)
+        .filter(({ id }) => verdict.blocking.includes(id))
+        .map(({ id, execution: { artifactPaths, filePaths = [] }, citedDecisionIds: rules }) => [
+          id,
+          { fields: [...artifactPaths, ...filePaths.map((path) => `${FILE}${path}`)], rules },
+        ]),
+    );
+    const acceptedExtra =
+      accepted === undefined
+        ? undefined
+        : { accepted: { answer: accepted.answer, files: readAnswerFiles(fail.log, accepted.files) } };
+    const target = {
+      slot: fail.task.taskId,
+      task: fail.task,
+      answer: verdict.answer,
+      files: verdict.files,
+      ...keyIfDefined("extras", acceptedExtra),
+    };
+    meter = await runWorkspaceAudit({
+      workspace: {
+        id: readerId,
+        checks: fail.checks,
+        contract: fail.contract,
+        targets: [target],
+        singleSlot: true,
+        sandbox: fail.sandbox,
+      },
+      verify: async (task, answer, signal, files) =>
+        replay !== null && answer === verdict.answer && files === verdict.files
+          ? replay
+          : fail.verify(task, answer, signal, files),
+      onRow: (_task, row) => {
+        rows.push(row);
+      },
+      onReset: () => {
+        rows.length = 0;
+      },
+      used: () => rows.length,
+      recordTool: rulingTool({ readerId, fail, refusing, answered: verdict, rows, found }),
+      session: {
+        reader,
+        system: SYSTEM_PROMPT,
+        opening: packet({ fail, verdict, acceptedFiles: acceptedExtra?.accepted.files ?? null, refusing }),
+        log: fail.log,
+        over: () => found.length > 0,
+        most: MODEL_TURN_LIMIT,
+        defaultSeconds: DEADLINE_SECONDS,
+        next: "Nothing is recorded until you call the tool that records your answer.",
+      },
+    });
+  }
   const priorTimeouts = eventsOf(events, "referee.finding").filter(
     ({ event: { data } }) => data.solve === fail.solve && data.walled === true && data.ruling === null,
   ).length;

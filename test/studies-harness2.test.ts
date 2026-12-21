@@ -1,8 +1,16 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { answerKeysOfSource, HERE, ownPython, placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
-import { foreignHead, foreignPrograms, placeOf } from "../src/harness/place.ts";
+import {
+  answerKeysOfSource,
+  HERE,
+  ownPython,
+  placeHarness,
+  sourceNamed,
+  stripHostOnly,
+} from "../studies/shared/bundle.ts";
+import { foreignHead, placeOf } from "../src/harness/place.ts";
+import { foreignPrograms } from "../studies/shared/foreign-python.ts";
 import { keyless, RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
 import { REFUSED, rollout, type RolloutAgent, type RunnerConfig } from "../studies/harness2/runner.ts";
 import { piAgent, provisionTree } from "../studies/harness2/score.ts";
@@ -26,7 +34,6 @@ import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
-import { stripHostOnly } from "../src/harness/files.ts";
 import { openHarness } from "../src/harness/programs.ts";
 import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";

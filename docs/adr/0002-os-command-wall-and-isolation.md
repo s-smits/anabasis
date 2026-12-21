@@ -10,10 +10,10 @@ Confined seats (Solver, Builder, Examiner) need host toolchains and optional pac
 
 ## Decisions
 
-1. **Allow-read-by-default with explicit secret denials (`src/sandbox/base.ts`, `src/sandbox/isolation.ts`)**
+1. **Allow-read-by-default with explicit secret denials (`src/sandbox/isolation.ts`)**
    Because seats invoke host compilers, interpreters, and system libraries, the wall permits reads by default and denies secret subtrees: the repository, every sibling worktree (preventing cross-worktree `.ana` log reads), stored pack roots, host `$HOME` (rejecting relative `HOME` values in `closedHome`), and `SCRATCH_ROOTS` (`ana-built-bash` and `ana-host`). Runtime prefixes (`nodeRuntimeReadRoots`, `darwinToolchainInstallRoots`, `pinnedPythonDir`) are reopened read-only, with ancestor `file-read-metadata` rules (`traversalMetadataRules`) so `realpath` succeeds without making parent directories listable.
 
-2. **Darwin Seatbelt base, path aliasing, and ancestor relocation (`src/sandbox/darwin-seatbelt.ts`, `src/sandbox/policy.ts`)**
+2. **Darwin Seatbelt base, path aliasing, and ancestor relocation (`src/sandbox/isolation.ts`, `src/sandbox/policy.ts`)**
    - Adapted from `@anthropic-ai/sandbox-runtime` (Apache-2.0, commits `f7a0f19fd2` and `295f0e1af832131efe40db22f2c65a57f461d849`).
    - Deliberate departures from upstream: removed per-session random `(with message ...)` log tags so identical policies hash to deterministic profile bytes; omitted unused AppleEvents/MachLookup branches; mapped `network` to `trustd` and `TrustEvaluationAgent` for Go and `/usr/bin/curl` TLS validation; permitted `(allow sysctl*)` for JS/Java runtimes while explicitly denying `(deny process-info* (target others))` to block `sysctl(KERN_PROCARGS2)` argv inspection across seats; restricted move-blocking rules to canonicalised literal paths rather than globs.
    - Because Seatbelt matches path strings rather than inodes, `canonicalForms` expands both lexical and canonical paths (e.g. `/var` and `/private/var`), and `moveBlockingRules` blocks `file-write-unlink` and `file-write-create` on every ancestor (excluding `/`) so a confined process cannot rename an ancestor directory out from under a denial rule.
@@ -29,7 +29,7 @@ Confined seats (Solver, Builder, Examiner) need host toolchains and optional pac
 
    - The sandbox exposes a writable `.toolchain` only for the current attempt. The two calling conventions use one executable path. On Linux a Bubblewrap overlay uses a frozen lower tree and private upper and work directories outside the visible root. File workers close before another mount uses the same upper directory. On macOS `clonefile` shares APFS blocks until modified and requires a common volume. Neither failure path falls back to copying the tree or editing the source. Comparisons keep the digests they opened. Registered names and schemas remain fixed.
 
-4. **Stable policy hashing and network-reach pinning (`src/sandbox/base.ts`, `src/tools/command.ts`)**
+4. **Stable policy hashing and network-reach pinning (`src/sandbox/isolation.ts`, `src/tools/command.ts`)**
    - `policyHash` includes `network` only when `false` so existing seat policy hashes remain stable.
    - `probeSandbox` uses POSIX `true` rather than `:` because special builtins abort POSIX shells such as `dash` when redirection fails.
    - `probeReach` runs without the harness `.toolchain/` on `PATH` so a candidate cannot contaminate `REACH` or `COMPARISON_REACH`. For comparisons, reach is pinned per `(comparison, policyHash)` so both arms observe identical installer prompt text even if an `unreached` reading expires mid-comparison.

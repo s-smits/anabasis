@@ -8,7 +8,15 @@ import { solveCalls } from "../builder/store.ts";
 import { againstOf, measuredText, usedText } from "../builder/tools.ts";
 import { affords, flying } from "../campaign/opening.ts";
 import { short } from "../campaign/move.ts";
-import { ended, isExcludedRejection, passed, practiceRan, type Ran, verdictsOf } from "../kernel/solves.ts";
+import {
+  effectiveRulings,
+  ended,
+  isExcludedRejection,
+  passed,
+  practiceRan,
+  type Ran,
+  verdictsOf,
+} from "../kernel/solves.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact } from "../kernel/log.ts";
 import { priceKey } from "../kernel/meter.ts";
@@ -124,6 +132,7 @@ function practiceLines(
   const names = new Map(tasks.map(({ version, task }) => [version, task.taskId]));
   const againstFor = againstOf(events, contract);
   const verdicts = verdictsOf(events);
+  const rulings = effectiveRulings(events);
   const calls = solveCalls(
     events,
     solves.map((s) => s.id),
@@ -134,7 +143,7 @@ function practiceLines(
     const match = peer ? ` · passing ${role(peer.under.harness)} ${peer.id}` : "";
     const models = new Set([...modelsOf(solve), ...modelsOf(peer)]);
     const caution = models.size > 1 ? " (multiple models reported)" : "";
-    const outcome = isExcludedRejection(events, solve)
+    const outcome = isExcludedRejection(events, solve, rulings)
       ? "rejection set aside"
       : asString(solve.ending?.outcome);
     const tools = new Set(calls.get(solve.id)?.map((c) => (c.isError ? `${c.tool} (error)` : c.tool)));

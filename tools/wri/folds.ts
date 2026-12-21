@@ -4,7 +4,7 @@ import { effectiveRulings, examinerSessions, practiceRan, solvesIn, verdictsOf }
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { unsolved as noneAnswered, type StepTest, stepTestIn, testOf } from "#src/kernel/compare.ts";
 import { lastReports, pairsReported, poolOf, referenceOf } from "#src/kernel/reports.ts";
-import { type Traced, tracesIn } from "#src/kernel/trace.ts";
+import { type Traced, tracesIn, unfinished } from "#src/kernel/trace.ts";
 import { spendOf } from "#src/kernel/meter.ts";
 import { heldAtGate, releasedVersions, taskSets } from "#src/kernel/task.ts";
 import { blockingOf, OBJECTIVE } from "#src/kernel/verify.ts";
@@ -35,8 +35,15 @@ const SMALL_DEADLINE_TURNS = 3;
 export const TEST = "test";
 export const BUILD_END = "build.finished";
 export const EXAM_START = "exam.started";
+export const AT_A_LIMIT: ReadonlySet<unknown> = new Set(["wall-ended", "turns-ended", "context-ended"]);
 export const EXAM_END = "exam.finished";
 export { REPORTED };
+
+export function unpricedCompactions(events: readonly LogEvent[], traces: readonly Traced[]): number {
+  const zero = traces.filter((each) => each.part === "compacted" && each.billed === 0);
+  const open = new Set(unfinished(events).flatMap(({ of, id }) => (isString(id) ? [`${of}:${id}`] : [])));
+  return zero.filter((each) => open.has(`${each.seat}:${each.id}`)).length;
+}
 
 const LANE_TRIGGERS = [
   [

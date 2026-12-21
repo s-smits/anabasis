@@ -1,10 +1,10 @@
 import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import type { Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import { PROGRAMS_OF, stripHostOnly } from "#src/harness/files.ts";
+import { PROGRAMS_OF } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/programs.ts";
 import { allowedExternalSymlinkTarget, materializeToolchain, toolTreeSetup } from "#src/harness/setup.ts";
 import { toolchainSearchDirs } from "#src/sandbox/isolation.ts";
-import { foreignPrograms, placeOf } from "#src/harness/place.ts";
+import { placeOf } from "#src/harness/place.ts";
 import { read } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
@@ -64,8 +64,9 @@ import {
   placeHarness,
   sourceNamed,
   stripBytecodeDirs,
+  stripHostOnly,
 } from "../shared/bundle.ts";
-import { rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
+import { foreignPrograms, rebuildForeignPython, uvPython } from "../shared/foreign-python.ts";
 import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
 import {
   DEFAULT_JUDGE_EFFORT,

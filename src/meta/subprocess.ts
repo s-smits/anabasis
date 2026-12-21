@@ -11,6 +11,7 @@ import {
   rmSync,
   symlinkSync,
 } from "./filesystem.ts";
+import { isString } from "./json-shape.ts";
 import { keyIfDefined } from "./optional-key.ts";
 import { basename, dirname, join } from "./path.ts";
 import { hostname, tmpdir } from "./os.ts";
@@ -139,22 +140,28 @@ export const decodeOutput = (bytes: Uint8Array): string => DECODER.decode(bytes)
 export async function raceTimed<T>(
   work: Promise<T>,
   wait: {
-    readonly ms: number;
-    readonly signal: AbortSignal;
+    readonly ms: number | null;
+    readonly signal: AbortSignal | null;
     readonly onAbort: string;
-    readonly onTimeout: string;
+    readonly onTimeout: string | (() => Error);
   },
 ): Promise<T> {
-  if (wait.signal.aborted) throw new Error(wait.onAbort);
+  if (wait.signal?.aborted === true) throw new Error(wait.onAbort);
   const guard = Promise.withResolvers<never>();
   const abort = () => guard.reject(new Error(wait.onAbort));
-  const timer = setTimeout(() => guard.reject(new Error(wait.onTimeout)), wait.ms);
-  wait.signal.addEventListener("abort", abort, { once: true });
+  const timer =
+    wait.ms === null
+      ? undefined
+      : setTimeout(() => {
+          const { onTimeout } = wait;
+          guard.reject(isString(onTimeout) ? new Error(onTimeout) : onTimeout());
+        }, wait.ms);
+  wait.signal?.addEventListener("abort", abort, { once: true });
   try {
     return await Promise.race([work, guard.promise]);
   } finally {
     clearTimeout(timer);
-    wait.signal.removeEventListener("abort", abort);
+    wait.signal?.removeEventListener("abort", abort);
   }
 }
 
@@ -173,7 +180,7 @@ export function createLineReader(
           buffered = buffered.slice(nl + 1);
           return line;
         }
-        if (wait.signal.aborted) return null;
+        if (wait.signal?.aborted === true) return null;
         const chunk = await raceTimed(reader.read(), wait);
         if (chunk.done) {
           const tail = options.flushTail ? buffered : "";

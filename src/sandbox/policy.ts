@@ -125,14 +125,14 @@ export function userTempRules(): { roots: string[]; shared: string[]; rules: str
 }
 
 export function toolchainPathDirs(): string[] {
+  const home = closedHome();
+  const pinned = home === undefined ? [] : [pinnedPythonDir(home)];
   const user = ["/usr/local/bin", "/opt/homebrew/bin", "/opt/zerobrew/bin"];
   const installed = darwinToolchainInstallRoots().flatMap(toolchainBins);
   const system = [...activeDeveloperBinDirs(), "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
   const scan = { onlyFiles: false, absolute: true, followSymlinks: true };
   const glob = (cwd: string) => [...new Bun.Glob("opt/python*/libexec/bin").scanSync({ ...scan, cwd })];
   const brewed = user.map(dirname).filter(existsSync).flatMap(glob).toSorted(compareCodeUnits);
-  const home = closedHome();
-  const pinned = home === undefined ? [] : [pinnedPythonDir(home)];
   return [...new Set([...pinned, ...user, ...brewed.toReversed(), ...installed, ...system])].filter(
     existsSync,
   );

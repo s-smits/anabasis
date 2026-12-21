@@ -28,6 +28,7 @@ import { resetOf } from "../../kernel/solve.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
 import { asRecord, isString, type JsonObject, numberOf } from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
+import { raceTimed } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 import { ANTIGRAVITY_PROVIDER, servedByAntigravity } from "./antigravity-auth.ts";
 import { type AntigravityOptions, antigravityProvider } from "./antigravity.ts";
@@ -249,19 +250,18 @@ function codexStream(
           const idleError = () => new Error(`Codex stream idle timeout after ${String(outerTimeoutMs)}ms`);
           try {
             for (;;) {
-              let timer: ReturnType<typeof setTimeout> | undefined;
               const next =
                 outerTimeoutMs > 0
-                  ? await Promise.race([
-                      iterator.next(),
-                      new Promise<never>((_, reject) => {
-                        timer = setTimeout(() => {
-                          const err = idleError();
-                          reject(err);
-                          idle.abort(err);
-                        }, outerTimeoutMs);
-                      }),
-                    ]).finally(() => clearTimeout(timer))
+                  ? await raceTimed(iterator.next(), {
+                      ms: outerTimeoutMs,
+                      signal: null,
+                      onAbort: "",
+                      onTimeout: () => {
+                        const err = idleError();
+                        idle.abort(err);
+                        return err;
+                      },
+                    })
                   : await iterator.next();
               if (next.done === true) break;
               let event = next.value;
@@ -300,6 +300,32 @@ export function retryPolicy(provider: string): ConversationRetryPolicy {
   };
 }
 
+function openAiProvider(
+  id: string,
+  baseUrl: string,
+  auth: Provider<"openai-completions">["auth"],
+  models: readonly Omit<
+    Model<"openai-completions">,
+    "name" | "api" | "provider" | "baseUrl" | "input" | "reasoning"
+  >[],
+): Provider<"openai-completions"> {
+  return createProvider({
+    id,
+    baseUrl,
+    auth,
+    models: models.map((model) => ({
+      ...model,
+      name: model.id,
+      api: "openai-completions" as const,
+      provider: id,
+      baseUrl,
+      input: ["text" as const],
+      reasoning: true,
+    })),
+    api: openAICompletionsApi(),
+  });
+}
+
 function localProvider(): Provider<"openai-completions"> | undefined {
   const raw = (runtimeProcess.env.ANA_LOCAL ?? "").trim();
   if (raw === "") return undefined;
@@ -312,24 +338,18 @@ function localProvider(): Provider<"openai-completions"> | undefined {
   if (entry === null || !isString(entry.url) || !/^https?:\/\/\S+$/u.test(entry.url)) return undefined;
   const baseUrl = `${entry.url.replace(/\/+$/u, "")}/v1`;
   const id = isString(entry.model) && hasText(entry.model) ? entry.model.trim() : "inkling-2-mini";
-  return createProvider({
-    id: LOCAL,
+  return openAiProvider(
+    LOCAL,
     baseUrl,
-    auth: {
+    {
       apiKey: {
         name: "local cluster",
         resolve: () => Promise.resolve({ auth: { apiKey: LOCAL }, source: "ANA_LOCAL" }),
       },
     },
-    models: [
+    [
       {
         id,
-        name: id,
-        api: "openai-completions",
-        provider: LOCAL,
-        baseUrl,
-        input: ["text"],
-        reasoning: true,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: 131_072,
         maxTokens: 8192,
@@ -341,26 +361,11 @@ function localProvider(): Provider<"openai-completions"> | undefined {
         },
       },
     ],
-    api: openAICompletionsApi(),
-  });
+  );
 }
 
 function endpoint({ id, baseUrl, key, models }: (typeof ENDPOINTS)[number]): Provider<"openai-completions"> {
-  return createProvider({
-    id,
-    baseUrl,
-    auth: { apiKey: envApiKeyAuth(`${id} API key`, [key]) },
-    models: models.map((model) => ({
-      ...model,
-      name: model.id,
-      api: "openai-completions" as const,
-      provider: id,
-      baseUrl,
-      input: ["text" as const],
-      reasoning: true,
-    })),
-    api: openAICompletionsApi(),
-  });
+  return openAiProvider(id, baseUrl, { apiKey: envApiKeyAuth(`${id} API key`, [key]) }, models);
 }
 
 export function openrouter(): Provider<"anthropic-messages" | "openai-completions"> {

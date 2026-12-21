@@ -1,8 +1,8 @@
 import { pointsOf, scoresIn, type Tally, testOf } from "../kernel/compare.ts";
 import {
-  effectiveRulings,
   ended,
   isExcludedRejection,
+  labelsIn,
   passed,
   practiceRan,
   proposalsOf,
@@ -19,7 +19,7 @@ import { admissionsOf, taskSets } from "../kernel/task.ts";
 import { asNumber, asRecord, asString, isNumber, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { countBy, mean } from "../meta/tally.ts";
 import { type Supply, supplyOf } from "./admission.ts";
-import type { Ruling } from "../audit/auditor.ts";
+import type { Ruling } from "../audit/agreement.ts";
 import { executedTasks, fixedIn, overlapOf, reported, STARTED } from "./comparison.ts";
 
 export type PracticeFail = {
@@ -82,7 +82,8 @@ const STEP_KINDS: readonly EventKind[] = [EXAM_STARTED, BUILD_STARTED, STARTED, 
 function sharedOf(events: readonly LogEvent[]) {
   const bySession = (kind: EventKind) =>
     Map.groupBy(eventsOf(events, kind), ({ event }) => event.data.session);
-  const [practised, rulings] = [practiceRan(events), effectiveRulings(events)];
+  const [practised, rawRulings] = [practiceRan(events), rulingsOf(events)];
+  const rulings = new Map([...rawRulings, ...labelsIn(events, "labels")]);
   const endedAt = eventsOf(events, "campaign.ended");
   return {
     owners: ownersOf(events),
@@ -91,7 +92,7 @@ function sharedOf(events: readonly LogEvent[]) {
     admissions: admissionsOf(events),
     reports: new Map(lastReports(events).map((report) => [report.session, report])),
     solves: Map.groupBy(solvesIn(events), ({ start }) => start.comparison),
-    rulings: rulingsOf(events),
+    rulings: rawRulings,
     settings: eventsOf(events, "campaign.setting").map(({ index: at, event: { data } }) => ({ at, data })),
     lastCut: Math.max(eventsOf(events, STARTED).at(-1)?.index ?? -1, endedAt.at(-1)?.index ?? -1),
     checkpoints: bySession("build.checkpoint"),
@@ -143,7 +144,7 @@ function soFar(events: readonly LogEvent[], index: number, seat: "exam" | "build
 function practiceFails(
   events: readonly LogEvent[],
   practised: readonly Ran[],
-  rulings: ReturnType<typeof effectiveRulings>,
+  rulings: ReadonlyMap<string, string | null>,
 ) {
   const released = new Set(taskSets(events).released);
   return ended(practised.filter(({ under }) => released.has(under.task)))

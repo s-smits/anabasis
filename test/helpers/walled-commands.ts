@@ -1,4 +1,4 @@
-import { solveIsolationPolicy } from "../../src/sandbox/base.ts";
+import { solveIsolationPolicy } from "../../src/sandbox/isolation.ts";
 import { solveDirs } from "../../src/sandbox/policy.ts";
 import { capturedJsonStringify } from "../../src/meta/json-runtime.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";

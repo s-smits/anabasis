@@ -1,4 +1,3 @@
-import { osIsolationSupport } from "../src/sandbox/base.ts";
 import { type Condition, recordCondition, settingId } from "../src/kernel/condition.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
@@ -65,7 +64,7 @@ import type { AuditFinding } from "../src/audit/auditor.ts";
 import { publicResource, text, tool } from "../src/tools/answer.ts";
 import { openHarness } from "../src/harness/programs.ts";
 import { writeStarter } from "../src/harness/starter.ts";
-import { CLOSED } from "./helpers/wall.ts";
+import { CLOSED, osIsolationSupport } from "./helpers/wall.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
 import { resolveCheckpoint } from "../tools/campaign/campaign.ts";
 import { endCut } from "../tools/campaign/harness-builder.ts";

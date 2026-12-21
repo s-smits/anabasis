@@ -2,7 +2,6 @@ import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earen
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
-import { endingWith } from "../builder/tools.ts";
 import { replaceFile } from "../meta/filesystem.ts";
 import { budgetLeft, COMPACTED_OPENING_CUE } from "../campaign/opening.ts";
 import { append, CALL_KINDS, readCompact, TRACE_KINDS } from "../kernel/log.ts";
@@ -15,9 +14,16 @@ import type { JsonObject } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { join } from "../meta/path.ts";
 import { hasText, plural } from "../meta/text.ts";
-import { ending, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
+import {
+  ending,
+  endingWith,
+  ENVIRONMENT_NOTES,
+  environmentNotesOf,
+  tavilySearchTools,
+  text,
+  tool,
+} from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-import { tavilySearchTools } from "../tools/web-search.ts";
 import { drafting } from "./draft.ts";
 import { type ExaminerRuntime, type ExaminerSandbox, examinerShell, inExaminerSandbox } from "./shell.ts";
 import { writing } from "./write.ts";
@@ -194,9 +200,10 @@ async function examining(
     let rested: Examined | null = null;
     let pendingRest: "finished" | "supplied" | null = null;
     let drifted = false;
+    const canRest = () => !drifted && request.rest !== undefined && mode.ask !== undefined;
     const rest: Rest = async (ended) => {
       const asking = mode.ask;
-      if (drifted || request.rest === undefined || asking === undefined) return null;
+      if (!canRest() || request.rest === undefined || asking === undefined) return null;
       clock.close();
       const now = await soFar?.();
       const total = Math.max(billed, now?.billed ?? 0);
@@ -210,22 +217,19 @@ async function examining(
       });
       runtime?.keep(current.id);
       const closed = AbortSignal.any([spent.signal, caller.signal]);
-      if (closed.aborted) {
-        rested = result;
-        return null;
-      }
-      const next = await Promise.race([
-        request.rest(result),
-        new Promise<null>((resolve) => {
-          closed.addEventListener("abort", () => resolve(null), { once: true });
-        }),
-      ]);
+      const next = closed.aborted
+        ? null
+        : await Promise.race([
+            request.rest(result),
+            new Promise<null>((resolve) => {
+              closed.addEventListener("abort", () => resolve(null), { once: true });
+            }),
+          ]);
       if (next === null || closed.aborted) {
         rested = result;
         return null;
       }
-      [current, from, began] = [next, turns.length, performance.now()];
-      compacted = false;
+      [current, from, began, compacted] = [next, turns.length, performance.now(), false];
       watchKill(next.kill);
       finish.note = null;
       delete finish.environmentNotes;
@@ -254,7 +258,6 @@ async function examining(
       return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${opening}`;
     };
     const shell = await examinerShell(runtime?.shell, mode.enters);
-    const canRest = () => !drifted && request.rest !== undefined && mode.ask !== undefined;
     const queueRest = (ended: "finished" | "supplied") => {
       if (!canRest()) return false;
       pendingRest ??= ended;
@@ -273,6 +276,11 @@ async function examining(
       ),
       guardAsk(finishTool(mode, finish, queueRest), stopReason),
     ];
+    const askOver = () =>
+      rested !== null ||
+      finish.note !== null ||
+      mode.done() !== null ||
+      turns.length - from >= current.limits.turns;
     let running = 0;
     const run = await runAgent({
       models: request.models,
@@ -290,22 +298,14 @@ async function examining(
         if (!withinBudget(log, spent)) throw new Error("the campaign budget has no reserve left");
       },
       turns,
-      over: () => {
-        if (pendingRest !== null) return false;
-        if (rested !== null || finish.note !== null) return true;
-        return mode.done() !== null || turns.length - from >= current.limits.turns;
-      },
+      over: () => pendingRest === null && askOver(),
       afterTools: async () => {
         if (pendingRest === null) return null;
         const reason = pendingRest;
         pendingRest = null;
         return await rest(reason);
       },
-      next: async () => {
-        if (rested !== null || finish.note !== null) return null;
-        if (mode.done() !== null || turns.length - from >= current.limits.turns) return null;
-        return `You have not called finish. ${mode.nudge}, or call finish.`;
-      },
+      next: async () => (askOver() ? null : `You have not called finish. ${mode.nudge}, or call finish.`),
       onTurn: (message) => {
         if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id))
           drifted = true;

@@ -262,6 +262,70 @@ describe("the terms", () => {
     expect(() => fixTerms(terms(out, "conf-reuse", { ...base, tasks: sixTasks }))).toThrow(
       /already sealed in a prior confirmation: p1, p2, p3/u,
     );
+
+    const sealedOut = join(root, "sealed-exec");
+    expect(() =>
+      fixTerms(terms(sealedOut, "bad-effort", { ...base, tasks: sixTasks, effort: "typo" })),
+    ).toThrow(/--effort takes one of/u);
+    expect(existsSync(join(sealedOut, "sealed-professions.json"))).toBe(false);
+    fixTerms(
+      terms(sealedOut, "exec-1", {
+        arms,
+        tasks: fourTasks,
+        burned: [],
+        solver: "claude/claude-opus-5-5",
+        effort: "medium",
+        judgeModel: "claude/claude-opus-5-5",
+        judgeEffort: "medium",
+        webSearch: false,
+      }),
+    );
+    const savedTerms = capturedJsonParse(
+      readFileSync(join(sealedOut, "comparisons", "exec-1", "terms.json"), "utf8"),
+    );
+    expect(savedTerms).toMatchObject({
+      solver: "claude/claude-opus-5-5",
+      effort: "medium",
+      judgeModel: "claude/claude-opus-5-5",
+      judgeEffort: "medium",
+      webSearch: false,
+    });
+    const compareCli = join(import.meta.dir, "..", "studies", "harness2", "compare.ts");
+    const badSolver = runSync([
+      capturedExecPath,
+      compareCli,
+      "run",
+      "--out",
+      sealedOut,
+      "--jb",
+      sealedOut,
+      "--id",
+      "exec-1",
+      "--solver",
+      "claude/claude-haiku-5-5",
+      "--dry-run",
+    ]);
+    expect(badSolver.exitCode).not.toBe(0);
+    expect(decodeOutput(badSolver.stderr)).toContain(
+      "--solver claude/claude-haiku-5-5 disagrees with pre-registered claude/claude-opus-5-5",
+    );
+    const badWeb = runSync([
+      capturedExecPath,
+      compareCli,
+      "run",
+      "--out",
+      sealedOut,
+      "--jb",
+      sealedOut,
+      "--id",
+      "exec-1",
+      "--external-web-search",
+      "--dry-run",
+    ]);
+    expect(badWeb.exitCode).not.toBe(0);
+    expect(decodeOutput(badWeb.stderr)).toContain(
+      "--external-web-search disagrees with pre-registered webSearch=false",
+    );
   });
 });
 

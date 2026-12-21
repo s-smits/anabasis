@@ -534,3 +534,95 @@ it("counts both reference-only replay A/A and release-fold starter splits", asyn
     totals.releaseSteps,
   ]).toEqual([1, 0, 0, 1, 1, 0]);
 });
+
+it("enforces the sign-test material regression veto on judged comparisons and A/A controls in replay", async () => {
+  const tree = await loadTree(ROOT);
+  const judgedPairs: Paired[] = [
+    ...Array.from({ length: 16 }, (_, at) => ({
+      task: `jw-${String(at)}`,
+      old: [true, true],
+      fresh: [true, true],
+      objective: { direction: "higher" as const, scale: "unit" as const, old: [0.8, 0.8], fresh: [0.8, 0.8] },
+      judged: {
+        weights: { code: 1, judge: 1 },
+        votes: [
+          { fresh: 0, old: 0, judge: 1, holistic: 1 },
+          { fresh: 1, old: 1, judge: 1, holistic: 1 },
+        ],
+      },
+    })),
+    ...Array.from({ length: 4 }, (_, at) => ({
+      task: `jl-${String(at)}`,
+      old: [true, true],
+      fresh: [true, true],
+      objective: { direction: "higher" as const, scale: "unit" as const, old: [0.8, 0.8], fresh: [0.7, 0.7] },
+      judged: {
+        weights: { code: 1, judge: 1 },
+        votes: [
+          { fresh: 0, old: 0, judge: 0, holistic: 0 },
+          { fresh: 1, old: 1, judge: 0, holistic: 0 },
+        ],
+      },
+    })),
+  ];
+  const judge = { weights: { code: 1, judge: 1 } };
+  const vetoEvents: LogEvent[] = [
+    {
+      at: "2026-12-20T00:00:00.000Z",
+      kind: "comparison.started",
+      data: { session: "g-v", old: "ref", fresh: "cand", test: "sign", judge },
+    },
+    {
+      at: "2026-12-20T00:01:00.000Z",
+      kind: "comparison.reported",
+      data: {
+        session: "g-v",
+        old: "ref",
+        fresh: "cand",
+        setting: "s",
+        solves: 4,
+        versions: judgedPairs.map(({ task }) => task),
+        frontier: { ...scored(judgedPairs, "sign"), of: judgedPairs.map(({ task }) => task), vetoed: true },
+        retained: "unmeasured",
+        scored: { ...scored(judgedPairs, "sign"), vetoed: true },
+        level: 0.05,
+        reading: "no-step",
+        points: { validity: 0, objective: 400 },
+      },
+    },
+  ];
+  const vetoTotals = emptyTotals();
+  campaignLines(
+    {
+      ...tree,
+      read: () => vetoEvents,
+      pairsReported: () => [...judgedPairs],
+      pairsOf: () => [...judgedPairs],
+    },
+    { name: "veto-run", path: "unused" },
+    vetoTotals,
+  );
+  expect([vetoTotals.added, vetoTotals.toStep, vetoTotals.fromStep, vetoTotals.aaSteps]).toEqual([
+    0, 0, 0, 0,
+  ]);
+  const panelTasks: Task[] = judgedPairs.map((pair) => ({
+    task: pair.task,
+    family: "fam",
+    direction: "higher",
+    scale: "unit",
+    judged: pair.judged,
+    retained: false,
+    old: [
+      { valid: true, measure: pair.objective?.old[0] ?? 0.8, billed: 0, turns: 1, seconds: 1 },
+      { valid: true, measure: pair.objective?.old[1] ?? 0.8, billed: 0, turns: 1, seconds: 1 },
+    ],
+    fresh: [
+      { valid: true, measure: pair.objective?.fresh[0] ?? 0.8, billed: 0, turns: 1, seconds: 1 },
+      { valid: true, measure: pair.objective?.fresh[1] ?? 0.8, billed: 0, turns: 1, seconds: 1 },
+    ],
+  }));
+  const mechanism = treeMechanism(tree, "tree");
+  const panelScores = panelTasks.map(mechanism.score);
+  expect(mechanism.test?.(panelScores, 0.05, panelTasks, "sign")).toBe(false);
+  expect(mechanism.test?.(panelScores, 0.05, panelTasks, "sign", false)).toBe(true);
+});

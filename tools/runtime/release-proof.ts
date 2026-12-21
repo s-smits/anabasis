@@ -13,7 +13,7 @@ import { type Opening, openingOf } from "#src/campaign/opening.ts";
 import { unaudited } from "#src/campaign/scheduler.ts";
 import { admittedExtensions } from "#src/examiner/draft.ts";
 import { checkerDigest, frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
-import { CALL_KINDS, eventsOf, LOG_FILE, type LogEvent, readCompact } from "#src/kernel/log.ts";
+import { CALL_KINDS, eventsOf, LOG_FILE, type LogEvent, readLog } from "#src/kernel/log.ts";
 import { freshIncumbent, lastReports } from "#src/kernel/reports.ts";
 import { effectiveRulings, ranUnder } from "#src/kernel/solves.ts";
 import { modelService, sameServedModel } from "#src/kernel/trace.ts";
@@ -55,16 +55,16 @@ function observedModelMismatch(events: readonly LogEvent[], solverModel: string)
     if (!isString(solve) || !Array.isArray(responseModels)) continue;
     const asked = solveModel.get(solve) ?? solverModel;
     const wanted = asked.slice(asked.indexOf("/") + 1);
-    for (const m of responseModels) {
-      if (
+    const bad = responseModels.find(
+      (m) =>
         isString(m) &&
         m !== "" &&
         m !== "<synthetic>" &&
         !errorModels.has(`${solve}\u0000${m}`) &&
-        !sameServedModel(m, wanted)
-      )
-        return `observed responseModel ${m} differs from requested ${asked} on solve.finished`;
-    }
+        !sameServedModel(m, wanted),
+    );
+    if (isString(bad))
+      return `observed responseModel ${bad} differs from requested ${asked} on solve.finished`;
   }
   return null;
 }
@@ -169,7 +169,8 @@ export function inspectRunIntegrity(path: string, headSha: string) {
           ? `launch commits are not stack top ${short(headSha)}: ${commits.join(", ")}`
           : null;
   if (receiptFault !== null) return fail(receiptFault);
-  const events = readCompact(log, CALL_KINDS);
+  const { events, torn } = readLog(log, CALL_KINDS);
+  if (torn) return fail(`${LOG_FILE} has a torn trailing line`);
   const when = (at: unknown) => parseReceiptTimestamp(at) ?? Number.NaN;
   if (!(when(runs[0]?.at) <= when(eventsOf(events, MEASURED_STARTS)[0]?.event.at)))
     return fail(`launch-run-1.json post-dates or cannot verify the first measured event in ${LOG_FILE}`);
@@ -201,17 +202,19 @@ function summarizeProof(
     eventsOf(events, "harness.promoted"),
     freshIncumbent(events),
   ];
-  const proposedAt = new Map<string, number>();
+  const [startedAt, checkpoints, proposedAt] = [
+    new Map(
+      eventsOf(events, "comparison.started").flatMap(({ index, event }) =>
+        isString(event.data.session) ? [[event.data.session, index] as const] : [],
+      ),
+    ),
+    eventsOf(events, "build.checkpoint"),
+    new Map<string, number>(),
+  ];
   for (const { index, event } of eventsOf(events, "task.proposed")) {
     if (isString(event.data.version) && !proposedAt.has(event.data.version))
       proposedAt.set(event.data.version, index);
   }
-  const startedAt = new Map(
-    eventsOf(events, "comparison.started").flatMap(({ index, event }) =>
-      isString(event.data.session) ? [[event.data.session, index] as const] : [],
-    ),
-  );
-  const checkpoints = eventsOf(events, "build.checkpoint");
   const stepped = new Set(
     promotions.flatMap(({ index, event: { data } }, nth) => {
       const prevPromoAt = promotions[nth - 1]?.index ?? -1;
@@ -269,11 +272,14 @@ function proofNotesFor(
   const [notes, head, min]: [string[], string, string] = [[], short(headSha), String(bar.minConfirmed)];
   const scope = `with >= ${min} confirmed promotions in a single campaign`;
   const sharedDomains = (groups: readonly (readonly ProofSummary[])[]) => {
-    const count = (key: "promptDomain" | "projectDomain") => {
-      const [first = new Set<string>(), ...rest] = groups.map((g) => new Set(g.map((o) => o[key])));
-      return [...first].filter((d) => rest.every((other) => other.has(d))).length;
-    };
-    return Math.min(count("promptDomain"), count("projectDomain"));
+    const key = ({ promptDomain, projectDomain }: ProofSummary) => `${promptDomain}\0${projectDomain}`;
+    const [first = [], ...rest] = groups;
+    const otherSets = rest.map((g) => new Set(g.map(key)));
+    const shared = first.filter((o) => otherSets.every((s) => s.has(key(o))));
+    return Math.min(
+      new Set(shared.map((o) => o.promptDomain)).size,
+      new Set(shared.map((o) => o.projectDomain)).size,
+    );
   };
   const byFamily = RECOMMENDED_FAMILIES.map((f) => [f, valid.filter((o) => o.family === f)] as const);
   for (const [family, own] of byFamily) {

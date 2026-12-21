@@ -594,8 +594,11 @@ function updateTaskset(desk: Desk): AgentTool {
           );
         }
         const health = desk.refreshOpening();
+        const left = Math.max(0, desk.request.limits.puts - desk.proposed);
         lines.push(
-          `${String(desk.proposed)} proposed in this session (room for ${String(Math.max(0, desk.request.limits.puts - desk.proposed))} more).`,
+          health.includes("Target met.")
+            ? `${String(desk.proposed)} proposed in this session.`
+            : `${String(desk.proposed)} proposed in this session (room for ${String(left)} more).`,
           health,
         );
         if (spent(desk) && desk.pending.size === 0)

@@ -34,7 +34,15 @@ import { compareCodeUnits, hashJsonValue, sameJsonValue } from "../meta/digest.t
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
-import { budgetLine, FAIR, ORACLE_GROUNDING, type SolveBudget, TASK, TASK_DEPTH } from "./prompt.ts";
+import {
+  budgetLine,
+  FAIR,
+  FULL_CREDIT,
+  ORACLE_GROUNDING,
+  type SolveBudget,
+  TASK,
+  TASK_DEPTH,
+} from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
 interface DraftControl {
@@ -74,9 +82,11 @@ export interface DraftReading {
   readonly faults: readonly string[];
   readonly notes: readonly string[];
   readonly auditsLeft?: number;
+  readonly trial?: readonly string[];
 }
 interface DraftingTerms {
   readonly previousFindings?: () => readonly string[];
+  readonly trial?: () => readonly string[];
   readonly limits: { readonly wallSeconds: number; readonly turns: number; readonly puts: number };
   readonly id: string;
   readonly log: string;
@@ -237,11 +247,15 @@ const draftParameters = (lane: RubricLane) => {
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `When computation settles quality, use it alone. Numerical ties then stand. Otherwise name the evidence and its consequence in one unweighted \`judge\` item.
-- If a numerical lead should decide but tied results can differ materially, include that item alongside weighted \`code\` items or a scalar \`objective\`. Set \`scalarTieBreak: true\` only for the scalar with a Judge.
-- If a misleading conclusion or figure could outweigh a numerical lead, use one \`judge\` item without a scoring function. Keep verifiable essentials in validity.`;
+const LANE_CHOICE = `Include one unweighted \`judge\` item by default, naming the evidence and its consequence.
+- Where a numerical lead should decide, pair it with weighted \`code\` items or a scalar \`objective\`, so the Judge settles only ties. Set \`scalarTieBreak: true\` only for the scalar with a Judge.
+- Where a misleading conclusion or figure could outweigh a numerical lead, use it without a scoring function. Keep verifiable essentials in validity.
+- Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
+
+const trialText = (trial: readonly string[]): string =>
+  `The reference tried each example of the first draft to pass the host's checks once. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT} When it has no valid answer, check whether the work is hard or the brief unclear.`;
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
@@ -252,7 +266,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Workspace & Contract
 - ${TASK}
 - Prefer **plain workspace mode** (omit \`answer_format\`): put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
-- When one artefact and a computation settle quality, require just that artefact without extra reports or Judge.
+- When one artefact settles quality, require only that artefact.
 - Reserve validity for essential, verifiable requirements. Open required files, check their contents and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
@@ -265,7 +279,7 @@ const systemPromptOf = (lane: RubricLane): string =>
 - Read deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\`; install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (all with \`hidden\` or none), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry making a consequential mistake that scores below accept beyond ${FLOOR}.
-- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review.`,
+- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
 const NAMING = [
@@ -541,7 +555,11 @@ export function drafting(
           unformed.length > 0
             ? { faults: unformed, notes: [] }
             : await within(async () => await terms.reading(draft, home, context.abortSignal));
-        const { faults, auditsLeft } = reading;
+        const { faults, auditsLeft, trial } = reading;
+        if (trial !== undefined)
+          return text(
+            `${trialText(trial)}\nRevise the exam where this shows a problem, or put the same draft again. Either goes on to the review, and this one is not counted.`,
+          );
         if (unformed.length === 0) tries += 1;
         if (faults.length === 0) {
           append(terms.log, "exam.drafted", { session: terms.id, draft: parseJsonAs<JsonObject>(seen) });
@@ -572,9 +590,14 @@ export function drafting(
   const opening = () => {
     const findings = terms.previousFindings?.() ?? [];
     const brief = `The operator's prompt:\n\n${terms.prompt}\n\n${budgetLine(terms.budget)}\n\nThis session has ${plural(Math.round(limits.wallSeconds / 60), "minute")}, ${plural(limits.turns, "turn")} and ${plural(limits.puts, "draft")}.`;
-    return findings.length === 0
-      ? brief
-      : `${brief}\n\nLast reviewed draft. Check which findings still apply:\n${findings.join("\n")}`;
+    const trial = terms.trial?.() ?? [];
+    return [
+      brief,
+      ...(trial.length === 0 ? [] : [trialText(trial)]),
+      ...(findings.length === 0
+        ? []
+        : [`Last reviewed draft. Check which findings still apply:\n${findings.join("\n")}`]),
+    ].join("\n\n");
   };
   return {
     kind: "draft" as const,

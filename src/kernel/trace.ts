@@ -10,7 +10,7 @@ import {
   textOf,
 } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { proposalsOf } from "./solves.ts";
+import { calibrationsOf, proposalsOf } from "./solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { admissionsOf } from "./task.ts";
 
@@ -421,14 +421,14 @@ export function cutSessions(events: readonly LogEvent[]) {
         ({ event: { data } }) => data.session === id && data.tool === "draft_exam",
       );
       const after = own.at(-1)?.index ?? -1;
-      const measuring = eventsOf(events, SOLVE_STARTED).some(
-        ({ index, event: { data } }) => index > after && data.comparison === id,
-      );
+      const trial = new Set(calibrationsOf(events).map((solve) => solve.id));
+      const solves = eventsOf(events, SOLVE_STARTED).filter(({ event }) => event.data.comparison === id);
+      const isTrial = ({ event }: (typeof solves)[number]) => trial.has(textOf(event.data.solve));
+      const measuring = solves.some((solve) => solve.index > after && !isTrial(solve));
+      const tried = solves.findLast(isTrial)?.index ?? Number.POSITIVE_INFINITY;
+      const read = own.filter(({ event: { data } }) => data.isError !== true);
       return [
-        {
-          ...base,
-          tries: own.filter(({ event: { data } }) => data.isError !== true).length + Number(measuring),
-        },
+        { ...base, tries: read.length + Number(measuring) - Number(read.some(({ index }) => index > tried)) },
       ];
     }
     if (of === "exam") {

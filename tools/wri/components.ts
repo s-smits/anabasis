@@ -3,6 +3,7 @@ import { draftOf, reachedPausesSince } from "#src/campaign/opening.ts";
 import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { spendOf } from "#src/kernel/meter.ts";
+import { calibrationsOf } from "#src/kernel/solves.ts";
 import { type Traced, type TraceRole, tracesIn } from "#src/kernel/trace.ts";
 import { releasedVersions } from "#src/kernel/task.ts";
 import { HOST_TOOLS_FILE } from "#src/kernel/verify.ts";
@@ -174,6 +175,8 @@ function groundingStats(events: readonly LogEvent[]) {
         .map((p) => p.slice(HOST_TOOL.length)),
     ),
   ].toSorted();
+  const trial = new Set(calibrationsOf(events).map(({ id }) => id));
+  const inExam = ({ event }: { readonly event: LogEvent }) => !trial.has(text(event.data.solve));
   return {
     hasDraft: draft !== null,
     totalChecks: checks.length,
@@ -186,12 +189,16 @@ function groundingStats(events: readonly LogEvent[]) {
     hostNames,
     authored: unadmitted(events, []).length,
     admitted: strings(frozen?.admitted).length,
-    faultyVerdicts: eventsOf(events, "verdict").filter(({ event }) => event.data.kind === "faulty").length,
-    nonResults: eventsOf(events, SOLVE_FINISHED).flatMap(({ event: { data } }) => {
-      const ending = asRecord(data.ending);
-      const kind = text(ending?.kind);
-      return ending?.outcome === "non-result" && VERIFIER_NON_RESULTS.has(kind) ? [kind] : [];
-    }),
+    faultyVerdicts: eventsOf(events, "verdict")
+      .filter(inExam)
+      .filter(({ event }) => event.data.kind === "faulty").length,
+    nonResults: eventsOf(events, SOLVE_FINISHED)
+      .filter(inExam)
+      .flatMap(({ event: { data } }) => {
+        const ending = asRecord(data.ending);
+        const kind = text(ending?.kind);
+        return ending?.outcome === "non-result" && VERIFIER_NON_RESULTS.has(kind) ? [kind] : [];
+      }),
   };
 }
 

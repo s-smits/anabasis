@@ -103,9 +103,14 @@ function referenceTrialOf(
       externalWebSearch: openingOf(events)?.externalWebSearch,
       verifierTools: seen.checker.tools,
     });
-    await pooled(seen.tasks, limits.concurrency, (task) =>
-      flying(log, () => solveOnce(packageOf(seen.checks, task), harness, by, signal, session)),
-    );
+    await pooled(seen.tasks, limits.concurrency, async (task) => {
+      if (signal?.aborted === true || !affords(log, 1)) return;
+      await flying(log, () => solveOnce(packageOf(seen.checks, task), harness, by, signal, session)).catch(
+        (error: unknown) => {
+          console.error(`the reference trial of ${task.taskId} stopped: ${errorMessage(error)}`);
+        },
+      );
+    });
   };
 }
 
@@ -279,7 +284,8 @@ export async function runDraft(input: {
   if (recovered !== null) return recovered;
   const solves = session === examine && (setting.named.solver ?? opening?.solver ?? null) !== null;
   const trial = solves ? referenceTrialOf(name, id, setting, input.scripted?.solver) : null;
-  const tried = () => [...referenceTrial(readCompact(log, TRACE_KINDS)).values()];
+  const tried = () => [...referenceTrial(readCompact(log, TRACE_KINDS)).lines.values()];
+  let offered = false;
   let last: DraftSeen | undefined;
   const auditClean = draftAuditGate({ ...review, session: id });
   const reading = async (draft: Draft, home?: string, signal?: AbortSignal): Promise<DraftReading> => {
@@ -287,19 +293,25 @@ export async function runDraft(input: {
     last = seen;
     if (faults.length > 0 || seen === undefined) return { faults, notes: seen?.reading.notes ?? [] };
     const { notes } = seen.reading;
+    const halted = () => signal?.aborted === true;
     if (
       trial !== null &&
-      signal?.aborted !== true &&
-      tried().length === 0 &&
+      !halted() &&
+      !offered &&
+      !referenceTrial(readCompact(log, TRACE_KINDS)).whole &&
       affords(log, seen.tasks.length)
     ) {
-      await trial(seen, signal).catch((error: unknown) => {
-        console.error(`the reference trial stopped: ${errorMessage(error)}`);
-      });
-      const lines = tried();
-      if (lines.length > 0) return { faults, notes, trial: lines };
+      offered = true;
+      await trial(seen, signal);
+      const { lines } = referenceTrial(readCompact(log, TRACE_KINDS));
+      if (!halted() && lines.size > 0)
+        return {
+          faults,
+          notes,
+          trial: seen.tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`),
+        };
     }
-    if (signal?.aborted === true) return { faults: ["draft session was aborted"], notes };
+    if (halted()) return { faults: ["draft session was aborted"], notes };
     return auditClean(seen, signal);
   };
   const model = modelNamed(examiner.model);

@@ -9,7 +9,7 @@ import {
   type TaskCohort,
   validityOf,
 } from "#src/campaign/climb.ts";
-import { short } from "#src/campaign/move.ts";
+import { short } from "#src/campaign/admission.ts";
 import {
   differenceOf,
   isSignificant,
@@ -27,10 +27,18 @@ import { billedAll, billedBetween, billedFor, costLine, spendOf } from "#src/ker
 import { releasedVersions } from "#src/kernel/task.ts";
 import { activePromotionAt, lastReports, releasedFamiliesOf } from "#src/kernel/reports.ts";
 import { type Call, callsOf, type Traced } from "#src/kernel/trace.ts";
-import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
+import {
+  countBy,
+  HOUR_MS,
+  mean,
+  median,
+  MINUTE_MS,
+  percent,
+  plural,
+  printed,
+  pushTo,
+} from "#src/meta/text.ts";
 import { asRecord, isNumber, isString } from "#src/meta/json-shape.ts";
-import { countBy, mean, median, pushTo } from "#src/meta/tally.ts";
-import { percent, plural, printed } from "#src/meta/text.ts";
 import {
   AT_A_LIMIT,
   count,

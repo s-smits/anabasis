@@ -1,7 +1,7 @@
-import { boundText } from "../../src/meta/bounded-text.ts";
+import { boundText } from "../../src/meta/text.ts";
 import { existsSync, readFileSync, statSync } from "../../src/meta/filesystem.ts";
 import { CAPTURE_MAX_BYTES, hostTool, runTextSyncOrThrow } from "../../src/meta/subprocess.ts";
-import { keyIfDefined } from "../../src/meta/optional-key.ts";
+import { keyIfDefined } from "../../src/meta/json-shape.ts";
 import { isPrivateEnvPath } from "../../src/meta/path.ts";
 import { runtimeProcess } from "../../src/meta/process.ts";
 
@@ -74,11 +74,10 @@ interface SecretHit {
   masked: string;
 }
 
-function isWordy(value: string): boolean {
-  if (!/^[A-Za-z][A-Za-z_\-. ]*$/u.test(value)) return false;
-  if (value !== value.toLowerCase() && value !== value.toUpperCase()) return false;
-  return value.length < 16 || /[-_. ]/u.test(value);
-}
+const isWordy = (value: string): boolean =>
+  /^[A-Za-z][A-Za-z_\-. ]*$/u.test(value) &&
+  (value === value.toLowerCase() || value === value.toUpperCase()) &&
+  (value.length < 16 || /[-_. ]/u.test(value));
 
 function scanLine(path: string, line: number, text: string): SecretHit[] {
   if (text.includes(WAIVER)) return [];
@@ -86,9 +85,8 @@ function scanLine(path: string, line: number, text: string): SecretHit[] {
   for (const rule of RULES) {
     for (const match of text.matchAll(rule.pattern)) {
       const value = match[rule.valueGroup ?? 0] ?? "";
-      const ignored =
-        rule.ignoreValue?.(value) ?? (PLACEHOLDER.test(value) || REPEATED.test(value) || isWordy(value));
-      if (ignored) continue;
+      if (rule.ignoreValue?.(value) ?? (PLACEHOLDER.test(value) || REPEATED.test(value) || isWordy(value)))
+        continue;
       const whole = match[0] ?? value;
       const mask = `[redacted ${value.length} chars]`;
       const redacted = whole ? text.replaceAll(whole, value ? whole.replace(value, mask) : mask) : text;
@@ -98,11 +96,10 @@ function scanLine(path: string, line: number, text: string): SecretHit[] {
   return hits;
 }
 
-export function scanText(path: string, text: string): SecretHit[] {
-  return text
+export const scanText = (path: string, text: string): SecretHit[] =>
+  text
     .split("\n")
     .flatMap((line, index) => scanLine(path, index + 1, line.length > 4000 ? line.slice(0, 4000) : line));
-}
 
 const SKIP_CONTENT = [/\.lock$/u, /\.min\.js$/u, /\.map$/u];
 
@@ -149,21 +146,20 @@ export function scanAdded(range: readonly string[], cwd?: string): ScanResult {
 
 function scanTree(): ScanResult {
   const tracked = git(["ls-files"]).split("\n").filter(Boolean);
-  const hits: SecretHit[] = [];
-  for (const path of tracked.filter(scannable)) {
-    if (!existsSync(path) || !statSync(path).isFile()) continue;
-    const text = readFileSync(path, "utf8");
-    if (!text.includes("\0")) hits.push(...scanText(path, text));
-  }
+  const hits = tracked
+    .filter((path) => scannable(path) && existsSync(path) && statSync(path).isFile())
+    .flatMap((path) => {
+      const text = readFileSync(path, "utf8");
+      return text.includes("\0") ? [] : scanText(path, text);
+    });
   return { hits, refusedPaths: tracked.filter(isPrivateEnvPath) };
 }
 
-export function report(hits: SecretHit[], refusedPaths: string[]): string {
-  return [
+export const report = (hits: SecretHit[], refusedPaths: string[]): string =>
+  [
     ...refusedPaths.map((path) => `  ${path}: a dotenv file may not be committed — it is a credential store`),
     ...hits.flatMap((hit) => [`  ${hit.path}:${hit.line}: ${hit.what} (${hit.rule})`, `    ${hit.masked}`]),
   ].join("\n");
-}
 
 function main(): void {
   const staged = Bun.argv.includes("--staged");

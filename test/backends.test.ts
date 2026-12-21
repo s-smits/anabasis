@@ -2,10 +2,15 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
-import { antigravityAuthStatus, antigravityVendor } from "../src/agent/backends/antigravity-auth.ts";
+import {
+  antigravityAuthStatus,
+  antigravityVendor,
+  CODEX_AUTH_ENV,
+  codexAuthStatus,
+  codexCredential,
+} from "../src/agent/backends/antigravity-auth.ts";
 import { claudeExecutable } from "../src/agent/backends/claude.ts";
 import { nonRetryableProvider, resetOf, waitableProviderReason } from "../src/kernel/solve.ts";
-import { CODEX_AUTH_ENV, codexAuthStatus, codexCredential } from "../src/agent/backends/codex-auth.ts";
 import {
   type BackendOptions,
   backends,
@@ -16,8 +21,7 @@ import {
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
-import { asRecord, type JsonValue } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { asRecord, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { errorMessage } from "../src/meta/process.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";

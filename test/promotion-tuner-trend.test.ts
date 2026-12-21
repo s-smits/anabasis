@@ -20,8 +20,7 @@ import {
   rmSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
-import type { JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfNotNull } from "../src/meta/optional-key.ts";
+import { type JsonObject, keyIfNotNull } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";

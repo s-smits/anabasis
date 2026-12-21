@@ -6,11 +6,13 @@ import {
   aloneOf,
   POST_PROMOTION_OUTCOMES,
   postPromotionOutcome,
+  type Split,
+  type StarterRead,
   starterReads,
   TASK_COHORTS,
+  type TaskCohort,
 } from "#src/campaign/climb.ts";
-import type { Split, StarterRead, TaskCohort } from "#src/campaign/climb.ts";
-import { calledBy, namesOf } from "#src/campaign/move.ts";
+import { calledBy, namesOf } from "#src/campaign/admission.ts";
 import { isSignificant, signedRanks, type StepTest, type Tally, testOf } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { poolOf } from "#src/kernel/reports.ts";

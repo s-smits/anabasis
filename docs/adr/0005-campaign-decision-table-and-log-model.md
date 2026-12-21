@@ -34,5 +34,5 @@ Every campaign persists all state in a single append-only `log.jsonl` file (`AGE
    - `cutCounts` reconstructs in-flight draft attempts (detecting solves started after the last completed `draft_exam` call) and admitted Examiner tasks (`task.gate`) so a killed session that held tasks is not misclassified as `cutShort` with zero output.
    - In Builder-led campaigns, comparisons and Examiner sessions execute inside the Builder's time window; `ownersOf` attributes each solve to its explicit `asked` owner (or enclosing Builder for practice) so an open Builder is never billed for comparison or Examiner spend.
 
-5. **Armed pause boundaries with fail-safe expiration (`src/campaign/signal.ts`, `pausePointReached`, `pauseReachedAt`, `paused`)**
+5. **Armed pause boundaries with fail-safe expiration (`src/campaign/opening.ts`, `pausePointReached`, `pauseReachedAt`, `paused`)**
    Bounded pauses (`--after reported`) wait out unpromoted steps and unread post-promotion starter comparisons, latching onto the start of the contiguous reached suffix. Once reached, a pause holds new solves and moves for `PAUSE_STOP_WINDOW_MS` (180 s) so a dead `runs pause` process cannot deadlock a campaign indefinitely.

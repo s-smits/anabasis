@@ -1,12 +1,16 @@
-import { createModels, createProvider, envApiKeyAuth, lazyStream, ModelsError } from "@earendil-works/pi-ai";
-import type {
-  Api,
-  AssistantMessageEventStream,
-  CredentialStore,
-  Model,
-  MutableModels,
-  Provider,
-  StreamOptions,
+import {
+  type Api,
+  type AssistantMessageEventStream,
+  createModels,
+  createProvider,
+  type CredentialStore,
+  envApiKeyAuth,
+  lazyStream,
+  type Model,
+  ModelsError,
+  type MutableModels,
+  type Provider,
+  type StreamOptions,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
@@ -30,7 +34,13 @@ import { asRecord, isString, type JsonObject, numberOf } from "../../meta/json-s
 import { runtimeProcess } from "../../meta/process.ts";
 import { raceTimed } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
-import { ANTIGRAVITY_PROVIDER, servedByAntigravity } from "./antigravity-auth.ts";
+import {
+  ANTIGRAVITY_PROVIDER,
+  CODEX,
+  codexCredential,
+  hasCodexAuth,
+  servedByAntigravity,
+} from "./antigravity-auth.ts";
 import { type AntigravityOptions, antigravityProvider } from "./antigravity.ts";
 import {
   CLAUDE_API_PROVIDER,
@@ -40,9 +50,8 @@ import {
   servedByClaude,
   SWEEP_COMPACT_WINDOW,
 } from "./claude.ts";
-import { codexCredential, hasCodexAuth } from "./codex-auth.ts";
 
-export const CODEX = "openai-codex";
+export { CODEX };
 export const ANTIGRAVITY = ANTIGRAVITY_PROVIDER;
 const LOCAL = "local";
 const DEEPSEEK_FLASH = {
@@ -111,7 +120,8 @@ export function backends(options: BackendOptions): MutableModels {
   });
   models.setProvider(googleProvider());
   models.setProvider(openrouter());
-  for (const each of ENDPOINTS) models.setProvider(endpoint(each));
+  for (const { id, baseUrl, key, models: list } of ENDPOINTS)
+    models.setProvider(openAiProvider(id, baseUrl, { apiKey: envApiKeyAuth(`${id} API key`, [key]) }, list));
   const local = localProvider();
   if (local !== undefined) models.setProvider(local);
   models.setProvider(claudeProvider(options.claude));
@@ -121,12 +131,10 @@ export function backends(options: BackendOptions): MutableModels {
 }
 
 function codexEventResetAt(data: JsonObject | null): number | undefined {
-  if (data === null) return undefined;
-  for (const source of [data, asRecord(data.error), asRecord(asRecord(data.response)?.error)]) {
-    if (source === null) continue;
-    const resetAt = numberOf(source.resets_at);
+  for (const source of [data, asRecord(data?.error), asRecord(asRecord(data?.response)?.error)]) {
+    const resetAt = numberOf(source?.resets_at);
     if (resetAt > 0) return Math.floor(resetAt);
-    const resetIn = numberOf(source.resets_in_seconds);
+    const resetIn = numberOf(source?.resets_in_seconds);
     if (resetIn > 0) return Math.ceil(Date.now() / 1000 + resetIn);
   }
   return undefined;
@@ -138,17 +146,21 @@ function codexResponseResetAt(headers: Readonly<Record<string, string>>): number
     Number(lower["x-codex-secondary-used-percent"]) >= 100
       ? ["secondary", "primary"]
       : ["primary", "secondary"];
-  for (const key of [`x-codex-${first}-reset-at`, `x-codex-${second}-reset-at`]) {
+  const pos = (key: string) => {
     const v = Number(lower[key]);
-    if (Number.isFinite(v) && v > 0) return Math.floor(v);
+    return Number.isFinite(v) && v > 0 ? v : null;
+  };
+  for (const key of [`x-codex-${first}-reset-at`, `x-codex-${second}-reset-at`]) {
+    const v = pos(key);
+    if (v !== null) return Math.floor(v);
   }
   for (const key of [
     `x-codex-${first}-reset-after-seconds`,
     `x-codex-${second}-reset-after-seconds`,
     "retry-after",
   ]) {
-    const v = Number(lower[key]);
-    if (Number.isFinite(v) && v > 0) return Math.ceil(Date.now() / 1000 + v);
+    const v = pos(key);
+    if (v !== null) return Math.ceil(Date.now() / 1000 + v);
   }
   const parsedDate = Date.parse(lower["retry-after"]?.trim() ?? "");
   return Number.isFinite(parsedDate) && parsedDate > Date.now() ? Math.ceil(parsedDate / 1000) : undefined;
@@ -193,11 +205,10 @@ function normalizeCodexError<
   if (ctx.responseModel !== undefined) out.error.responseModel = ctx.responseModel;
   const finalMsg = out.error.errorMessage;
   if (finalMsg !== undefined && resetOf(finalMsg, new Date()) === null) {
-    const now = new Date();
     const hint =
       ctx.resetsAt ??
       (/\b(?:resets_(?:at|in_seconds)|retry-after)\b/iu.test(finalMsg)
-        ? Math.ceil((resetOf(`limit ${finalMsg}`, now)?.getTime() ?? 0) / 1000)
+        ? Math.ceil((resetOf(`limit ${finalMsg}`, new Date())?.getTime() ?? 0) / 1000)
         : 0);
     if (hint > 0) out.error.errorMessage = `${finalMsg} (limit reached|${String(hint)})`;
   }
@@ -362,10 +373,6 @@ function localProvider(): Provider<"openai-completions"> | undefined {
       },
     ],
   );
-}
-
-function endpoint({ id, baseUrl, key, models }: (typeof ENDPOINTS)[number]): Provider<"openai-completions"> {
-  return openAiProvider(id, baseUrl, { apiKey: envApiKeyAuth(`${id} API key`, [key]) }, models);
 }
 
 export function openrouter(): Provider<"anthropic-messages" | "openai-completions"> {

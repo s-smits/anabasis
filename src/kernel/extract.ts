@@ -1,10 +1,9 @@
-import { asRecord, isString, textOf } from "../meta/json-shape.ts";
+import { asRecord, isString, keysIf, textOf } from "../meta/json-shape.ts";
 import { capturedJsonParse, parseJsonAs } from "../meta/json-runtime.ts";
-import { keysIf } from "../meta/optional-key.ts";
 import { delimiter } from "../meta/path.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
-import { zipMembers } from "../meta/zip.ts";
+import { zipMembers } from "../meta/filesystem.ts";
 import { toolchainPathDirs } from "../sandbox/policy.ts";
 import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } from "./answer-files.ts";
 import EXTRACT_PY from "./extract.py" with { type: "text" };
@@ -69,13 +68,12 @@ function runExtractor(
     timeout: limits.pdfMs,
     maxBuffer: PY_MAX_BUFFER,
   });
-  if (ran.cappedAt !== null) {
-    const host = `${tool} exceeded ${String(ran.cappedAt)} bytes of output`;
-    return { fault: host, hostFault: host };
-  }
-  if (ran.exitCode === 0) return { stdout: decodeOutput(ran.stdout) };
-  if (ran.exitCode === null) {
-    const host = `${tool} ${ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`}`;
+  if (ran.exitCode === 0 && ran.cappedAt === null) return { stdout: decodeOutput(ran.stdout) };
+  if (ran.cappedAt !== null || ran.exitCode === null) {
+    const host =
+      ran.cappedAt !== null
+        ? `${tool} exceeded ${String(ran.cappedAt)} bytes of output`
+        : `${tool} ${ran.signal === null ? "is not installed on this host" : `timed out (${ran.signal})`}`;
     return { fault: host, hostFault: host };
   }
   return { fault: lastLine(decodeOutput(ran.stderr)) || `${tool} exited ${String(ran.exitCode)}` };
@@ -270,22 +268,19 @@ export function deliverableAnomalies(file: AnswerFile, limits = EXTRACT): string
   ];
 }
 
-export function formatDeliveredFiles(log: string, files: readonly FileManifest[]): string {
-  return readAnswerFiles(log, files)
+export const formatDeliveredFiles = (log: string, files: readonly FileManifest[]): string =>
+  readAnswerFiles(log, files)
     .map((raw, at) => {
       const issues = deliverableAnomalies(raw);
       const bytes = files[at]?.bytes ?? Buffer.from(raw.base64, "base64").length;
       return `${raw.path} (${String(bytes)} B${issues.length === 0 ? "" : `; ${issues.join(", ")}`})`;
     })
     .join(", ");
-}
 
-export function headOf(extracted: Pick<Extracted, "path" | "kind" | "fault">): string[] {
-  return [
-    `${extracted.path} (${extracted.kind})`,
-    ...(extracted.fault === null ? [] : ["Extraction incomplete."]),
-  ];
-}
+export const headOf = ({ path, kind, fault }: Pick<Extracted, "path" | "kind" | "fault">): string[] => [
+  `${path} (${kind})`,
+  ...(fault === null ? [] : ["Extraction incomplete."]),
+];
 
 export function fairCapLengths(sizes: readonly number[], budget: number): number {
   let left = Math.max(0, budget);

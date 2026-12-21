@@ -7,22 +7,15 @@ _LAUNCH_ERR = re.compile(
     r"^(?:.*?: (?:line )?\d+: |.*?:\d+: |env: ).*(?:cannot execute|command not found|not found|[Pp]ermission denied|Operation not permitted|No such file or directory|bad interpreter)"
 )
 _FATAL_PY = re.compile(r"^Fatal Python error: init", re.M)
+_tname = lambda v: "null" if v is None else _TYPES.get(type(v), type(v).__name__)
+_named = lambda kind, cid: {"objective": "the objective", "score": f"score {cid}"}.get(kind, "the check")
+_is_num = lambda v: not isinstance(v, bool) and isinstance(v, (int, float))
 
 def _norm(v):
     if callable(getattr(v, "item", None)):
         try: v = v.item()
         except Exception: pass
-    if isinstance(v, dict): return {k: _norm(x) for k, x in v.items()}
-    return [_norm(x) for x in v] if isinstance(v, list) else v
-
-def _tname(v):
-    return "null" if v is None else _TYPES.get(type(v), type(v).__name__)
-
-def _named(kind, cid):
-    return {"objective": "the objective", "score": f"score {cid}"}.get(kind, "the check")
-
-def _is_num(v):
-    return not isinstance(v, bool) and isinstance(v, (int, float))
+    return {k: _norm(x) for k, x in v.items()} if isinstance(v, dict) else ([_norm(x) for x in v] if isinstance(v, list) else v)
 
 def _parse_outcome(named, kind, scale, val):
     v = _norm(val)
@@ -62,8 +55,7 @@ def _try(fn, *args):
 def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared, pipe_w):
     _dumps, _close, _exit = json.dumps, os.close, os._exit
     cid, named, allowed, lapses, active = item["checkId"], _named(kind, item["checkId"]), set(item["tools"]), [], [None]
-    def send(obj):
-        _write_all(pipe_w, _dumps(obj, allow_nan=False).encode("utf-8")); _close(pipe_w); _exit(0)
+    send = lambda obj: (_write_all(pipe_w, _dumps(obj, allow_nan=False).encode("utf-8")), _close(pipe_w), _exit(0))
     def kill_tool(proc):
         if proc is None: return
         try: os.killpg(proc.pid, signal.SIGKILL)
@@ -79,8 +71,7 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
         import shutil, subprocess, tempfile
         tid = call.get("toolId", "")
         if tid not in allowed: raise RuntimeError(f"check {cid} ran {tid}, which it does not declare")
-        cmd = tools_map.get(tid)
-        if not cmd: return lapse("verifierUnavailable", f"{tid} is not on the verifier tool path")
+        if not (cmd := tools_map.get(tid)): return lapse("verifierUnavailable", f"{tid} is not on the verifier tool path")
         t_ms = call.get("timeoutMs")
         if "timeoutMs" in call and not (_is_num(t_ms) and math.isfinite(t_ms)): raise RuntimeError(f"check {cid} passed a non-finite tool timeoutMs")
         files = {} if ("files" not in call or call["files"] == []) else call["files"]
@@ -96,18 +87,13 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
             signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             try:
                 proc = subprocess.Popen(
-                    [cmd, *(call.get("args") or [])],
-                    cwd=tmp,
+                    [cmd, *(call.get("args") or [])], cwd=tmp,
                     stdin=subprocess.PIPE if sb is not None else subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    close_fds=True,
-                    start_new_session=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True, start_new_session=True,
                     preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM}),
                 )
                 active[0] = proc
-            finally:
-                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+            finally: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
             try: raw_out, raw_err = proc.communicate(input=sb, timeout=timeout)
             except subprocess.TimeoutExpired: kill_tool(proc); return lapse("timeout", f"{tid} timed out")
             finally:
@@ -125,10 +111,8 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
     rt = types.SimpleNamespace(tools=types.SimpleNamespace(run=run_tool))
     def dispatch(mod, tables, fn_name, req, missing):
         for name in tables:
-            t = getattr(mod, name, None)
-            if isinstance(t, dict) and cid in t: return True, _call_fn(t[cid], req, rt)
-        fn = getattr(mod, fn_name, None)
-        return (True, _call_fn(fn, cid, req, rt)) if callable(fn) else (False, missing)
+            if isinstance(t := getattr(mod, name, None), dict) and cid in t: return True, _call_fn(t[cid], req, rt)
+        return (True, _call_fn(fn, cid, req, rt)) if callable(fn := getattr(mod, fn_name, None)) else (False, missing)
     try:
         spec = importlib.util.spec_from_file_location("ana_evaluator", program)
         if spec is None or spec.loader is None: raise RuntimeError(f"could not load {program}")
@@ -139,9 +123,7 @@ def _run_child(program, item, kind, tools_map, ceil_ms, scale, all_files, shared
         if item.get("fileIndices") is not None: req["files"] = [dict(all_files[i]) for i in item["fileIndices"] if 0 <= i < len(all_files)]
         if kind == "check": ok, val = dispatch(mod, ("CHECKS", "checks"), "check", req, f"the check program has no check {cid}")
         elif kind == "score": ok, val = dispatch(mod, ("SCORES", "scores"), "score", req, f"score {cid} is missing from the check program")
-        else:
-            fn = getattr(mod, "objective", None)
-            ok, val = (True, _call_fn(fn, req, rt)) if callable(fn) else (False, "the check program has no objective")
+        else: ok, val = (True, _call_fn(fn, req, rt)) if callable(fn := getattr(mod, "objective", None)) else (False, "the check program has no objective")
         send({"nonResult": "; ".join(lapses)} if lapses else ({"faulty": val} if not ok else _parse_outcome(named, kind, scale, val)))
     except SystemExit as exc: send({"nonResult": "; ".join(lapses)} if lapses else {"faulty": f"{named} exited {0 if exc.code is None else exc.code} without a result"})
     except Exception as exc: send({"nonResult": "; ".join(lapses)} if lapses else {"faulty": f"{named} threw: {type(exc).__name__}: {exc}"})
@@ -160,8 +142,7 @@ def _main():
         except OSError: _try(os.kill, pid, sig)
 
     def stop_child(pid):
-        sig_child(pid, signal.SIGTERM)
-        end = time.monotonic() + 0.05
+        sig_child(pid, signal.SIGTERM); end = time.monotonic() + 0.05
         while time.monotonic() < end:
             try:
                 if os.waitpid(pid, os.WNOHANG)[0] == pid: break
@@ -174,6 +155,7 @@ def _main():
         if not items: return []
         results, pending, active, reaping = [None] * len(items), list(enumerate(items)), {}, []
         def cleanup():
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
             slots = [*active.values(), *(s for s, _ in reaping)]
             for fd in list(active): _try(os.close, fd)
             active.clear(); reaping.clear()
@@ -185,8 +167,7 @@ def _main():
             nonlocal seq
             while pending and len(active) + len(reaping) < width:
                 idx, item = pending.pop(0); seq += 1; marker = os.path.join(rdir, f"{seq}.run"); r_fd, w_fd = os.pipe()
-                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
-                pid = None
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM}); pid = None
                 try:
                     pid = os.fork()
                     if pid == 0:
@@ -196,58 +177,62 @@ def _main():
                             active.clear(); reaping.clear()
                             _run_child(prog, item, kind, tmap, ceil_ms, scale, all_files, shared, w_fd)
                         finally: os._exit(1)
-                    os.close(w_fd); w_fd = -1
-                    os.set_blocking(r_fd, False)
+                    os.close(w_fd); w_fd = -1; os.set_blocking(r_fd, False)
                     with open(marker, "w", encoding="utf-8") as h: h.write(f"{seq}\n{'objective' if kind != 'check' else item['checkId']}")
                     active[r_fd] = {"i": idx, "pid": pid, "c": [], "dl": time.monotonic() + check_ms / 1000.0, "m": marker, "n": _named(kind, item["checkId"])}
                 except BaseException:
                     if w_fd >= 0: _try(os.close, w_fd)
                     _try(os.close, r_fd)
                     if pid: stop_child(pid)
-                    _try(os.unlink, marker)
-                    raise
-                finally:
-                    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+                    _try(os.unlink, marker); raise
+                finally: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
 
         def record(slot, st, timed_out):
             sig_child(slot["pid"], signal.SIGKILL); _try(os.unlink, slot["m"])
             if timed_out: results[slot["i"]] = {"faulty": f"{slot['n']} timed out after {check_ms} ms"}; return
             raw = b"".join(slot["c"]).decode("utf-8", "replace").strip()
-            try: results[slot["i"]] = json.loads(raw) if raw else None
-            except ValueError: results[slot["i"]] = None
-            if results[slot["i"]] is None: results[slot["i"]] = {"faulty": f"{slot['n']} exited {os.waitstatus_to_exitcode(st)} without a result"}
+            try: parsed = json.loads(raw) if raw else None
+            except ValueError: parsed = None
+            results[slot["i"]] = parsed if parsed is not None else {"faulty": f"{slot['n']} exited {os.waitstatus_to_exitcode(st)} without a result"}
 
-        def reap_ready():
-            now = time.monotonic()
-            for entry in list(reaping):
-                slot, dl = entry
-                try: got, st = os.waitpid(slot["pid"], os.WNOHANG)
-                except ChildProcessError: got, st = slot["pid"], 0
-                if got == slot["pid"]: reaping.remove(entry); record(slot, st, False)
-                elif now >= dl: reaping.remove(entry); stop_child(slot["pid"]); record(slot, 0, False)
+        def wait_nb(pid):
+            try: return os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError: return pid, 0
 
         def finish(fd, timed_out):
-            slot = active.pop(fd); os.close(fd)
-            if timed_out: stop_child(slot["pid"]); record(slot, 0, True); return
-            try: got, st = os.waitpid(slot["pid"], os.WNOHANG)
-            except ChildProcessError: got, st = slot["pid"], 0
-            if got == slot["pid"]: record(slot, st, False)
-            else: reaping.append((slot, min(slot["dl"], time.monotonic() + 0.25)))
+            slot = active[fd]
+            if timed_out: stop_child(slot["pid"]); got, st = slot["pid"], 0
+            else: got, st = wait_nb(slot["pid"])
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+            try:
+                active.pop(fd, None); _try(os.close, fd)
+                if got == slot["pid"]: record(slot, st, timed_out)
+                else: reaping.append((slot, min(slot["dl"], time.monotonic() + 0.25)))
+            finally: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
 
         try:
             launch()
             while active or reaping:
-                reap_ready(); launch()
+                now = time.monotonic()
+                for entry in list(reaping):
+                    slot, dl = entry; got, st = wait_nb(slot["pid"])
+                    if got != slot["pid"] and now < dl: continue
+                    if got != slot["pid"]: stop_child(slot["pid"])
+                    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                    try:
+                        if entry in reaping: reaping.remove(entry)
+                        record(slot, st if got == slot["pid"] else 0, False)
+                    finally: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+                launch()
                 if not active and not reaping: break
-                wait = min([*(s["dl"] for s in active.values()), *(dl for _, dl in reaping)]) - time.monotonic()
-                timeout = min(max(0.0, wait), 0.01) if reaping else max(0.0, wait)
+                wait = max(0.0, min([*(s["dl"] for s in active.values()), *(dl for _, dl in reaping)]) - time.monotonic())
+                timeout = min(wait, 0.01) if reaping else wait
                 ready = select.select(list(active), [], [], timeout)[0] if active else (time.sleep(timeout) or [])
                 for fd in ready:
                     if fd not in active: continue
                     while True:
                         try:
-                            ch = os.read(fd, 65536)
-                            if not ch: finish(fd, False); break
+                            if not (ch := os.read(fd, 65536)): finish(fd, False); break
                             active[fd]["c"].append(ch)
                         except BlockingIOError: break
                         except OSError: finish(fd, False); break
@@ -262,8 +247,7 @@ def _main():
         obj, items = cell["objective"], cell.get("rubricItems")
         if items:
             ran = run_batch([{**obj, "checkId": it["id"]} for it in items], "score")
-            bad = next((out for out in ran if "value" not in out), None)
-            measured = bad if bad is not None else {"value": 0, "scores": {it["id"]: out["value"] for it, out in zip(items, ran)}}
+            measured = next((o for o in ran if "value" not in o), None) or {"value": 0, "scores": {it["id"]: o["value"] for it, o in zip(items, ran)}}
         else: measured = run_batch([obj], "objective")[0]
     _write_all(secret[0], ("\n" + secret[1] + "\n" + json.dumps({"results": results, "measured": measured}, allow_nan=False) + "\n").encode("utf-8"))
     os.close(secret[0]); os._exit(0)

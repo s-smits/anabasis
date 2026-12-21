@@ -2,15 +2,14 @@ import { campaignName, canonicalPath, type Found, isInsideRoot } from "#skills/m
 import { formatTally, MISSING } from "#skills/main/cli.ts";
 import { runFromEvents, totalActiveHours } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
-import { readOpeningProject } from "#src/campaign/opening.ts";
-import { isAblationPaused } from "#src/campaign/signal.ts";
+import { isAblationPaused, readOpeningProject } from "#src/campaign/opening.ts";
 import { eventsOf, LOG_FILE, read, readFirstOfKind } from "#src/kernel/log.ts";
 import { endingOf } from "#src/kernel/reports.ts";
 import { existsSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import { asArray, asRecord, asString, isBoolean, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
 import {
   armFaults,
   type BenchRecord,

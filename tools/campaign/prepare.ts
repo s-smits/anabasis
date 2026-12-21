@@ -10,7 +10,7 @@ import { SIZE, sizeLines } from "#src/kernel/compare.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
 import { basename, dirname } from "#src/meta/path.ts";
 import { isString } from "#src/meta/json-shape.ts";
-import { pooled } from "#src/meta/pool.ts";
+import { pooled } from "#src/meta/subprocess.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import {
   openCampaign,

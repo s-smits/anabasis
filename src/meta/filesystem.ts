@@ -17,7 +17,8 @@ import {
 } from "node:fs";
 import { isNumber } from "./json-shape.ts";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "./path.ts";
-import { runtimeProcess } from "./process.ts";
+import { raceTimed, runtimeProcess } from "./process.ts";
+import { crc32, inflateRawSync } from "node:zlib";
 
 export {
   closeSync,
@@ -139,32 +140,6 @@ function checkLockWait(signal?: AbortSignal, deadlineMs?: number): void {
     throw new Error("timed out waiting for file lock");
 }
 
-async function awaitWithAbort(
-  promise: Promise<void>,
-  signal?: AbortSignal,
-  deadlineMs?: number,
-): Promise<void> {
-  if (signal?.aborted === true) throw new Error("aborted while waiting for file lock");
-  checkLockWait(signal, deadlineMs);
-  if (signal === undefined && deadlineMs === undefined) return await promise;
-  const gate = Promise.withResolvers<never>();
-  const onAbort = () => gate.reject(new Error("aborted while waiting for file lock"));
-  signal?.addEventListener("abort", onAbort, { once: true });
-  const timer =
-    deadlineMs === undefined
-      ? undefined
-      : setTimeout(
-          () => gate.reject(new Error("timed out waiting for file lock")),
-          Math.max(1, deadlineMs - Date.now()),
-        );
-  try {
-    await Promise.race([promise, gate.promise]);
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
 export async function withAsyncFileLock<T>(
   lockPath: string,
   fn: () => Promise<T>,
@@ -179,7 +154,12 @@ export async function withAsyncFileLock<T>(
   const tail = prior.then(() => gate);
   ASYNC_LOCKS.set(key, tail);
   try {
-    await awaitWithAbort(prior, signal, deadlineMs);
+    await raceTimed(prior, {
+      ms: deadlineMs === undefined ? null : Math.max(1, deadlineMs - Date.now()),
+      signal: signal ?? null,
+      onAbort: "aborted while waiting for file lock",
+      onTimeout: "timed out waiting for file lock",
+    });
     checkLockWait(signal, deadlineMs);
     const fd = openSync(lockPath, "a");
     try {
@@ -253,24 +233,18 @@ export function replaceFile(path: string, content: string): void {
   }
 }
 
-export function containsPath(path: string, root: string): boolean {
-  if (path === root) return true;
-  if (root === sep) return path.startsWith(sep);
-  return path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+export function containsPath(path: string, root: string, slash = sep): boolean {
+  return path === root || path.startsWith(root.endsWith(slash) ? root : `${root}${slash}`);
 }
 
-export function posixContainsPath(path: string, root: string): boolean {
-  if (path === root) return true;
-  if (root === "/") return path.startsWith("/");
-  return path.startsWith(root.endsWith("/") ? root : `${root}/`);
-}
+export const posixContainsPath = (path: string, root: string): boolean => containsPath(path, root, "/");
 
 export function assertContainedNoSymlink(root: string, target: string): string {
   const [absRoot, absTarget] = [resolve(root), resolve(target)];
   if (!containsPath(absTarget, absRoot)) throw new Error(`${target} lies outside ${root}`);
-  const rel = relative(absRoot, absTarget);
   let cur = absRoot;
-  for (const part of rel === "" ? [] : rel.split(sep)) {
+  for (const part of relative(absRoot, absTarget).split(sep)) {
+    if (part === "") continue;
     cur = join(cur, part);
     const stat = lstatSync(cur, { throwIfNoEntry: false });
     if (stat === undefined) break;
@@ -286,33 +260,16 @@ export function assertContainedNoSymlink(root: string, target: string): string {
   return absTarget;
 }
 
-export function isContainedRegularFile(root: string, file: string): boolean {
+const isContained = (root: string, target: string, dir: boolean): boolean => {
   try {
-    return lstatSync(assertContainedNoSymlink(root, file)).isFile();
+    const stat = lstatSync(assertContainedNoSymlink(root, target));
+    return dir ? stat.isDirectory() : stat.isFile();
   } catch {
     return false;
   }
-}
-
-export function isContainedRealDir(root: string, dir: string): boolean {
-  try {
-    return lstatSync(assertContainedNoSymlink(root, dir)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-export function hasSymlinkInTree(dir: string): boolean {
-  const root = lstatSync(dir, { throwIfNoEntry: false });
-  if (root === undefined) return false;
-  if (root.isSymbolicLink()) return true;
-  if (!root.isDirectory()) return false;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isSymbolicLink()) return true;
-    if (entry.isDirectory() && hasSymlinkInTree(join(dir, entry.name))) return true;
-  }
-  return false;
-}
+};
+export const isContainedRegularFile = (root: string, file: string): boolean => isContained(root, file, false);
+export const isContainedRealDir = (root: string, dir: string): boolean => isContained(root, dir, true);
 
 function symlinkEscapesRoot(absRoot: string, cur: string, full: string): boolean {
   const target = readlinkSync(full);
@@ -326,18 +283,120 @@ function symlinkEscapesRoot(absRoot: string, cur: string, full: string): boolean
   }
 }
 
-export function hasEscapingSymlinkInTree(dir: string): boolean {
+function hasBadSymlink(dir: string, allowContained: boolean): boolean {
   const root = lstatSync(dir, { throwIfNoEntry: false });
   if (root === undefined) return false;
-  if (root.isSymbolicLink() || !root.isDirectory()) return true;
-  const absRoot = realpathSync(dir);
-  const walk = (cur: string): boolean => {
-    for (const entry of readdirSync(cur, { withFileTypes: true })) {
+  if (root.isSymbolicLink() || !root.isDirectory()) return allowContained || root.isSymbolicLink();
+  const absRoot = allowContained ? realpathSync(dir) : dir;
+  const walk = (cur: string): boolean =>
+    readdirSync(cur, { withFileTypes: true }).some((entry) => {
       const full = join(cur, entry.name);
-      if (entry.isSymbolicLink() && symlinkEscapesRoot(absRoot, cur, full)) return true;
-      if (!entry.isSymbolicLink() && entry.isDirectory() && walk(full)) return true;
-    }
-    return false;
-  };
+      if (entry.isSymbolicLink()) return !allowContained || symlinkEscapesRoot(absRoot, cur, full);
+      return entry.isDirectory() && walk(full);
+    });
   return walk(absRoot);
+}
+
+export const hasSymlinkInTree = (dir: string): boolean => hasBadSymlink(dir, false);
+export const hasEscapingSymlinkInTree = (dir: string): boolean => hasBadSymlink(dir, true);
+
+const LOCAL = 0x04_03_4b_50;
+const CENTRAL = 0x02_01_4b_50;
+const END = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+const NONE = { members: [], used: 0 };
+
+export function zipMembers(
+  bytes: Buffer,
+  most: number,
+): { members: { readonly path: string; readonly data: Buffer }[]; used: number } {
+  try {
+    if (bytes.readUInt32LE(0) !== LOCAL) return NONE;
+    const end = bytes.lastIndexOf(END, bytes.length - 22);
+    if (end === -1 || end < bytes.length - 22 - 0xff_ff) return NONE;
+    const members: { readonly path: string; readonly data: Buffer }[] = [];
+    const seen = new Set<string>();
+    let used = 0;
+    let at = bytes.readUInt32LE(end + 16);
+    for (let left = bytes.readUInt16LE(end + 10); left > 0; left -= 1) {
+      if (bytes.readUInt32LE(at) !== CENTRAL) return NONE;
+      const method = bytes.readUInt16LE(at + 10);
+      const packed = bytes.readUInt32LE(at + 20);
+      const size = bytes.readUInt32LE(at + 24);
+      const named = bytes.readUInt16LE(at + 28);
+      const path = bytes.toString("utf8", at + 46, at + 46 + named);
+      const local = bytes.readUInt32LE(at + 42);
+      at += 46 + named + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
+      if ((method !== 0 && method !== 8) || path.endsWith("/")) continue;
+      if (seen.has(path)) return NONE;
+      seen.add(path);
+      used += size;
+      if (used > most || bytes.readUInt32LE(local) !== LOCAL) return NONE;
+      const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+      const raw = bytes.subarray(start, start + packed);
+      const data = method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: Math.max(size, 1) });
+      if (data.length !== size) return NONE;
+      members.push({ path, data });
+    }
+    return { members, used };
+  } catch {
+    return NONE;
+  }
+}
+
+const UTF8_STRICT = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function decodeUtf8Strict(bytes: Uint8Array): string | undefined {
+  try {
+    return UTF8_STRICT.decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+export function zipTexts(
+  bytes: Buffer,
+  most: number,
+): { members: { readonly path: string; readonly text: string }[]; used: number } {
+  const { members: raw, used } = zipMembers(bytes, most);
+  const members = raw.flatMap(({ path, data }) => {
+    const text = decodeUtf8Strict(data);
+    return text === undefined ? [] : [{ path, text }];
+  });
+  return { members, used };
+}
+
+export function storedZip(
+  members: readonly { readonly path: string; readonly text: string | Buffer }[],
+): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const { path, text } of members) {
+    const name = Buffer.from(path);
+    const data = Buffer.from(text);
+    const fields = Buffer.alloc(24);
+    fields.writeUInt16LE(0x08_00, 0);
+    fields.writeUInt32LE(crc32(data), 8);
+    fields.writeUInt32LE(data.length, 12);
+    fields.writeUInt32LE(data.length, 16);
+    fields.writeUInt16LE(name.length, 20);
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(LOCAL, 0);
+    fields.copy(head, 6);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(CENTRAL, 0);
+    fields.copy(central, 8);
+    central.writeUInt32LE(offset, 42);
+    locals.push(head, name, data);
+    centrals.push(central, name);
+    offset += head.length + name.length + data.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  END.copy(end);
+  end.writeUInt16LE(members.length, 8);
+  end.writeUInt16LE(members.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
 }

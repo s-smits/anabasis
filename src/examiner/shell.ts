@@ -30,7 +30,7 @@ import {
   networkReach,
   networkSentence,
 } from "../tools/command.ts";
-import { codingTools } from "../tools/coding.ts";
+import { codingTools } from "../tools/answer.ts";
 import type { reviewsOf, taskHistory } from "./record.ts";
 import { installedPrograms } from "../harness/programs.ts";
 

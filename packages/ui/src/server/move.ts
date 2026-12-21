@@ -1,9 +1,5 @@
-import { conditionsOf } from "../../../../src/kernel/condition.ts";
-import { settledLabels } from "../../../../src/audit/agreement.ts";
-import type { Ruling } from "../../../../src/audit/agreement.ts";
-import { fixedIn, predicted, type Report, reported } from "../../../../src/campaign/comparison.ts";
-import { decidedBy, type DecidingFactor, testedSet } from "../../../../src/kernel/compare.ts";
 import {
+  conditionsOf,
   normalizeRuling,
   passed,
   type Ran,
@@ -11,6 +7,9 @@ import {
   solvesIn,
   verdictsOf,
 } from "../../../../src/kernel/solves.ts";
+import { type Ruling, settledLabels } from "../../../../src/audit/agreement.ts";
+import { fixedIn, predicted, type Report, reported } from "../../../../src/campaign/comparison.ts";
+import { decidedBy, type DecidingFactor, testedSet } from "../../../../src/kernel/compare.ts";
 import { eachEvent, eventsOf, readEventAt } from "../../../../src/kernel/log.ts";
 import type { Ending } from "../../../../src/kernel/solve.ts";
 import { taskSets } from "../../../../src/kernel/task.ts";
@@ -28,10 +27,10 @@ import {
   asString,
   isString,
   type JsonObject,
+  keyIfDefined,
   textOf,
 } from "../../../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../../../src/meta/optional-key.ts";
-import { countBy } from "../../../../src/meta/tally.ts";
+import { countBy } from "../../../../src/meta/text.ts";
 import {
   isRejection,
   type Issue,

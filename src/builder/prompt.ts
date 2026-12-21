@@ -1,14 +1,12 @@
-import type { Limits } from "../kernel/condition.ts";
+import type { Limits } from "../kernel/solves.ts";
 import type { FileManifest } from "../kernel/answer-files.ts";
 import { isNumber, type JsonObject } from "../meta/json-shape.ts";
-import { mean } from "../meta/tally.ts";
+import { clockText, mean, plural } from "../meta/text.ts";
 import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
 import { type Contract, objectiveLine } from "../kernel/contract.ts";
-import { clockText } from "../meta/clock.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { compareCodeUnits } from "../meta/stable-json.ts";
-import { plural } from "../meta/text.ts";
-import { short } from "../campaign/move.ts";
+import { compareCodeUnits } from "../meta/digest.ts";
+import { short } from "../campaign/admission.ts";
 import { validTotals } from "../campaign/comparison.ts";
 import {
   type CampaignStep,

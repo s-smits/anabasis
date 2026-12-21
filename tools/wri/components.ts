@@ -1,6 +1,5 @@
 import { starterIn } from "#src/campaign/climb.ts";
-import { reachedPausesSince } from "#src/campaign/signal.ts";
-import { draftOf } from "#src/campaign/opening.ts";
+import { draftOf, reachedPausesSince } from "#src/campaign/opening.ts";
 import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { spendOf } from "#src/kernel/meter.ts";
@@ -12,11 +11,21 @@ import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asNumber, asRecord, isNumber, isString, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
-import { countBy } from "#src/meta/tally.ts";
-import { hasWholeToken, plural } from "#src/meta/text.ts";
-import { emit, EXAM_END, FILE_WRITERS, items, percent, share, strings, tally, text } from "./folds.ts";
-import type { Index, Trigger } from "./folds.ts";
+import { hashJsonValue } from "#src/meta/digest.ts";
+import { countBy, hasWholeToken, plural } from "#src/meta/text.ts";
+import {
+  emit,
+  EXAM_END,
+  FILE_WRITERS,
+  type Index,
+  items,
+  percent,
+  share,
+  strings,
+  tally,
+  text,
+  type Trigger,
+} from "./folds.ts";
 
 const EXAM_HASH_PREFIX = 16;
 const CHECK_ID_RE = /^check-[a-z0-9-]+$/u;

@@ -1,4 +1,4 @@
-import { foreignTreeFiles, placeOf, UNAME_PLACES } from "#src/harness/place.ts";
+import { foreignTreeFiles, placeOf, UNAME_PLACES } from "#src/harness/setup.ts";
 import { LOG_FILE } from "#src/kernel/log.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import {
@@ -12,7 +12,7 @@ import {
   statSync,
 } from "#src/meta/filesystem.ts";
 import { mainTree, worktrees } from "#src/meta/git.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";

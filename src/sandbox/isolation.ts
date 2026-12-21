@@ -1,5 +1,5 @@
 import { TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
-import { sha256, sha256OfFile } from "../meta/digest.ts";
+import { compareCodeUnits, sha256, sha256OfFile } from "../meta/digest.ts";
 import {
   containsPath,
   existsSync,
@@ -12,11 +12,10 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { keyIfDefined } from "../meta/optional-key.ts";
+import { keyIfDefined, keyIfNotNull } from "../meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "../meta/os.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedExecPath, type RuntimePlatform, runtimeProcess } from "../meta/process.ts";
-import { compareCodeUnits } from "../meta/stable-json.ts";
 import {
   bwrapCommandArgs,
   LINUX_BWRAP_ID,
@@ -150,20 +149,6 @@ export function solveIsolationPolicy(input: {
   };
 }
 
-interface CommandIsolationEnvironment extends Record<string, string> {
-  PATH: string;
-  HOME: string;
-  TMPDIR: string;
-  TEMP: string;
-  TMP: string;
-  MPLCONFIGDIR: string;
-  XDG_CACHE_HOME: string;
-  XDG_CONFIG_HOME: string;
-  XDG_DATA_HOME: string;
-  PYTHONPYCACHEPREFIX: string;
-  LANG: string;
-}
-
 const TOOL_TREE_BIN_DIRS = new Set(["bin", "shims", "sbin"]);
 const TOOL_TREE_MAX_DEPTH = 5;
 const TOOL_TREE_MAX_DIRS = 4000;
@@ -177,7 +162,7 @@ interface CommandIsolationPolicy {
   stagedRoots: string[];
   readAllowRoots: string[];
   readDenies: string[];
-  environment: CommandIsolationEnvironment;
+  environment: Record<string, string> & { readonly PATH: string };
 }
 
 interface CommandDirectories {
@@ -242,39 +227,48 @@ const SEATBELT_IOCTL_DEVS = [
   "/dev/dtracehelper",
   "/dev/tty",
 ];
+const SEATBELT_WRITE_DEVS = [
+  "/dev/stdout",
+  "/dev/stderr",
+  "/dev/null",
+  "/dev/tty",
+  "/dev/dtracehelper",
+  "/dev/autofs_nowait",
+];
 
-function seatbeltBaseRules({ network }: { network: boolean }): string[] {
-  return [
-    "(version 1)",
-    "(deny default)",
-    "(allow process-exec)",
-    "(allow process-fork)",
-    "(allow process-info* (target same-sandbox))",
-    "(allow signal (target same-sandbox))",
-    "(allow mach-priv-task-port (target same-sandbox))",
-    "(allow user-preference-read)",
-    "(allow mach-lookup",
-    ...SEATBELT_MACH_SERVICES.map((name) => `  (global-name "${name}")`),
-    ...(network
-      ? ['  (global-name "com.apple.trustd.agent")', '  (global-name "com.apple.TrustEvaluationAgent")']
-      : []),
-    '  (global-name "com.apple.SecurityServer")',
-    ")",
-    "(allow ipc-posix-shm)",
-    "(allow ipc-posix-sem)",
-    "(allow iokit-open",
-    '  (iokit-registry-entry-class "IOSurfaceRootUserClient")',
-    '  (iokit-registry-entry-class "RootDomainUserClient")',
-    '  (iokit-user-client-class "IOSurfaceSendRight")',
-    ")",
-    "(allow iokit-get-properties)",
-    "(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))",
-    "(allow sysctl*)",
-    "(allow distributed-notification-post)",
-    ...SEATBELT_IOCTL_DEVS.map((dev) => `(allow file-ioctl (literal "${dev}"))`),
-    '(allow file-ioctl file-read-data file-write-data (require-all (literal "/dev/null") (vnode-type CHARACTER-DEVICE)))',
-  ];
-}
+const SEATBELT_HEAD = `(version 1)
+(deny default)
+(allow process-exec)
+(allow process-fork)
+(allow process-info* (target same-sandbox))
+(allow signal (target same-sandbox))
+(allow mach-priv-task-port (target same-sandbox))
+(allow user-preference-read)
+(allow mach-lookup
+${SEATBELT_MACH_SERVICES.map((name) => `  (global-name "${name}")`).join("\n")}`;
+const SEATBELT_TAIL = `  (global-name "com.apple.SecurityServer")
+)
+(allow ipc-posix-shm)
+(allow ipc-posix-sem)
+(allow iokit-open
+  (iokit-registry-entry-class "IOSurfaceRootUserClient")
+  (iokit-registry-entry-class "RootDomainUserClient")
+  (iokit-user-client-class "IOSurfaceSendRight")
+)
+(allow iokit-get-properties)
+(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
+(allow sysctl*)
+(allow distributed-notification-post)
+${SEATBELT_IOCTL_DEVS.map((dev) => `(allow file-ioctl (literal "${dev}"))`).join("\n")}
+(allow file-ioctl file-read-data file-write-data (require-all (literal "/dev/null") (vnode-type CHARACTER-DEVICE)))`;
+
+const seatbeltBaseRules = ({ network }: { network: boolean }): string[] => [
+  SEATBELT_HEAD,
+  ...(network
+    ? ['  (global-name "com.apple.trustd.agent")', '  (global-name "com.apple.TrustEvaluationAgent")']
+    : []),
+  SEATBELT_TAIL,
+];
 
 export function toolTreeSearchDirs(toolTree: string): string[] {
   if (!existsSync(toolTree)) return [];
@@ -334,8 +328,9 @@ function commandSearchPath(toolTree: string | null, toolBuild: string | null, so
 
 export const toolCliDir = (staged: string): string => join(staged, "tool-cli");
 
-function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolationEnvironment {
-  const buildDir = dirs.toolBuildWrite ?? dirs.toolBuild ?? undefined;
+function commandIsolationEnvironment(
+  dirs: CommandDirectories,
+): Record<string, string> & { readonly PATH: string } {
   const cli = toolCliDir(dirs.staged);
   const path = commandSearchPath(dirs.toolTree, dirs.toolBuild, dirs.overlay?.lower);
   return {
@@ -362,9 +357,9 @@ function commandIsolationEnvironment(dirs: CommandDirectories): CommandIsolation
     BLIS_NUM_THREADS: "1",
     RAYON_NUM_THREADS: "1",
     ANA_SOLVE_CPUS: String(Math.max(1, Math.floor(availableParallelism() / 4))),
-    ...keyIfDefined("ANA_TOOLCHAIN", dirs.toolTree ?? undefined),
-    ...keyIfDefined("ANA_TOOLCHAIN_BUILD", buildDir),
-    ...keyIfDefined("ANA_HARNESS_DOCS", dirs.toolTree == null ? undefined : join(dirs.toolTree, "docs")),
+    ...keyIfNotNull("ANA_TOOLCHAIN", dirs.toolTree),
+    ...keyIfNotNull("ANA_TOOLCHAIN_BUILD", dirs.toolBuildWrite ?? dirs.toolBuild),
+    ...keyIfDefined("ANA_HARNESS_DOCS", dirs.toolTree === null ? undefined : join(dirs.toolTree, "docs")),
   };
 }
 
@@ -433,14 +428,7 @@ function darwinCommandProfile(
     ...sbRule("allow file-write* file-write-create file-write-unlink", "subpath", scratchRoots),
     ...sbRule("deny file-write*", "subpath", stagedRoots),
     ...traversalMetadataRules([...scratchRoots, ...stagedRoots]),
-    ...sbRule("allow file-write*", "literal", [
-      "/dev/stdout",
-      "/dev/stderr",
-      "/dev/null",
-      "/dev/tty",
-      "/dev/dtracehelper",
-      "/dev/autofs_nowait",
-    ]),
+    ...sbRule("allow file-write*", "literal", SEATBELT_WRITE_DEVS),
     String.raw`(allow file-write* (regex #"^/dev/fd/[0-9]+$"))`,
     "",
   ].join("\n");
@@ -482,17 +470,14 @@ export function commandIsolationPolicy(
   };
 }
 
-export function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", String.raw`'\''`)}'`;
-}
+export const shellQuote = (value: string): string => `'${value.replaceAll("'", String.raw`'\''`)}'`;
 
-export function stageCommandIsolation(
+export const stageCommandIsolation = (
   policy: CommandIsolationPolicy,
   profileFile: string,
   command: string,
-): string {
-  return `exec ${isolatedArgv(policy, profileFile, ["/bin/bash", "-c", command]).map(shellQuote).join(" ")}`;
-}
+): string =>
+  `exec ${isolatedArgv(policy, profileFile, ["/bin/bash", "-c", command]).map(shellQuote).join(" ")}`;
 
 const BWRAP_WRITABLE_TMP = new Set(["/tmp", "/var/tmp"]);
 

@@ -15,8 +15,8 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedSpawn, errorCode, processAnswers, runtimeProcess } from "../src/meta/process.ts";
 import { join, sep } from "../src/meta/path.ts";
-import { hashJsonValue, sameJsonValue, stableJson } from "../src/meta/stable-json.ts";
-import { keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/optional-key.ts";
+import { hashJsonValue, sameJsonValue, sha256 } from "../src/meta/digest.ts";
+import { isObject, type JsonValue, keyIfDefined, keyIfNotNull, keysIf } from "../src/meta/json-shape.ts";
 import { hasText, textOr } from "../src/meta/text.ts";
 import {
   interruptAndReapProcessGroup,
@@ -27,7 +27,6 @@ import {
   runTextSyncOrThrow,
   zeroExitText,
 } from "../src/meta/subprocess.ts";
-import { isObject, type JsonValue } from "../src/meta/json-shape.ts";
 
 it("cancels a toolchain setup even if the file lock becomes available during the wait", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ana-lock-"));
@@ -83,7 +82,7 @@ describe("stable JSON identity", () => {
   it("ignores object insertion order while retaining array order", () => {
     const left = { z: { beta: 2, alpha: 1 }, a: ["first", "second"] };
     const right = { a: ["first", "second"], z: { alpha: 1, beta: 2 } };
-    expect(stableJson(left)).toBe('{"a":["first","second"],"z":{"alpha":1,"beta":2}}');
+    expect(hashJsonValue(left)).toBe(sha256('{"a":["first","second"],"z":{"alpha":1,"beta":2}}'));
     expect(hashJsonValue(left)).toBe(hashJsonValue(right));
     expect(sameJsonValue(left, right)).toBe(true);
     expect(sameJsonValue(left, { ...right, a: ["second", "first"] })).toBe(false);
@@ -116,7 +115,7 @@ describe("stable JSON identity", () => {
       subArray,
       nullProtoArray,
     ]) {
-      expect(() => stableJson(value)).toThrow(/not stable finite JSON/u);
+      expect(() => sameJsonValue(value, null)).toThrow(/not stable finite JSON/u);
       expect(() => hashJsonValue(value)).toThrow(/not stable finite JSON/u);
     }
   });

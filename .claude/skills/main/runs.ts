@@ -16,7 +16,7 @@ import { billedBetween, sessionMeter } from "#src/kernel/meter.ts";
 import { endingOf, lastReports, pairsReported, poolOf } from "#src/kernel/reports.ts";
 import { OPENING, writersOf } from "#src/kernel/solves.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
-import { HOUR_MS } from "#src/meta/clock.ts";
+import { HOUR_MS, mean, median } from "#src/meta/text.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitMaybe } from "#src/meta/git.ts";
 import {
@@ -25,13 +25,12 @@ import {
   isNumber,
   isString,
   type JsonValue,
+  keyIfNotNull,
   numberOf,
   textOf,
 } from "#src/meta/json-shape.ts";
-import { keyIfNotNull } from "#src/meta/optional-key.ts";
 import { dirname, join, relative, sep } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
-import { mean, median } from "#src/meta/tally.ts";
 import { parseReceiptTimestamp, ranWith, receipts } from "#tools/runs/receipt.ts";
 import { campaignOriginKey, domainOf, packOf, SEED_FILE } from "#tools/runs/registry.ts";
 import { promotionsOf } from "#tools/runs/summary.ts";

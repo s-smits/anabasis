@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 import { type CommandArgs, CommandFailure, runCommand } from "#skills/main/cli.ts";
 import { campaignName } from "#skills/main/logs.ts";
-import { isAblationPaused } from "#src/campaign/signal.ts";
+import { isAblationPaused } from "#src/campaign/opening.ts";
 import { type EventKind, eventsOf, isKind, type LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf } from "#src/kernel/reports.ts";
-import { HOUR_MS } from "#src/meta/clock.ts";
+import { HOUR_MS } from "#src/meta/text.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { PROMOTED, REPORTED, TRIGGER_AT } from "#tools/runs/summary.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";

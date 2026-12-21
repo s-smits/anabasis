@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { append, LOG_FILE } from "../src/kernel/log.ts";
-import { DAY_MS } from "../src/meta/clock.ts";
+import { DAY_MS } from "../src/meta/text.ts";
 import {
   existsSync,
   lstatSync,
@@ -13,8 +13,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { join } from "../src/meta/path.ts";
 import { held } from "../src/meta/subprocess.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
-
+import { keyIfDefined } from "../src/meta/json-shape.ts";
 import { SYNCED_PROGRAMS_ONLY_MARKER } from "../tools/runs/bench-contract.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 

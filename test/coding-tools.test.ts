@@ -1,5 +1,5 @@
 import { osIsolationSupport } from "./helpers/wall.ts";
-import { solveDirs } from "../src/sandbox/policy.ts";
+import { claimRoot, solveDirs } from "../src/sandbox/policy.ts";
 import { describe, expect, it } from "bun:test";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -17,10 +17,9 @@ import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { CODING_TOOLS } from "../src/meta/bundle-layout.ts";
-import { codingTools, prepareImage } from "../src/tools/coding.ts";
+import { codingTools, prepareImage } from "../src/tools/answer.ts";
 import { type CommandSandbox, sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
-import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 
 function caller(wall: CommandSandbox, env: ExecutionEnv) {
   const tools = new Map(codingTools(wall, CODING_TOOLS).map((each) => [each.name, each]));

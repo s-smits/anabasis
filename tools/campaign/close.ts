@@ -10,7 +10,7 @@ import {
 } from "#src/campaign/climb.ts";
 import { UNSETTLED, validTotals } from "#src/campaign/comparison.ts";
 import { campaignOf, type CampaignStep } from "#src/campaign/summary.ts";
-import { type Called, calledBy, namesOf, short } from "#src/campaign/move.ts";
+import { type Called, calledBy, comparisonsOf, namesOf, short } from "#src/campaign/admission.ts";
 import { copyHarness } from "#src/builder/store.ts";
 import { harnessesOf } from "../runs/registry.ts";
 import { openingOf } from "#src/campaign/opening.ts";
@@ -26,7 +26,6 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { comparisonsOf } from "#src/campaign/admission.ts";
 import {
   type ComparisonReport,
   effectiveEndedOf,

@@ -1,14 +1,12 @@
-import { recordCondition } from "../src/kernel/condition.ts";
+import { practiceRan, proposalsOf, recordCondition } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { crashedRun } from "../src/campaign/admission.ts";
-import { short } from "../src/campaign/move.ts";
-import { isAblationPaused, pendingSignals } from "../src/campaign/signal.ts";
+import { crashedRun, short } from "../src/campaign/admission.ts";
+import { isAblationPaused, pendingSignals } from "../src/campaign/opening.ts";
 import { examine } from "../src/examiner/session.ts";
 import { openHarness } from "../src/harness/programs.ts";
-import { practiceRan, proposalsOf } from "../src/kernel/solves.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
-import { practiceAdvice } from "../src/audit/practice.ts";
+import { practiceAdvice } from "../src/audit/draft-audit.ts";
 import { pendingDecision, poolOf } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import {

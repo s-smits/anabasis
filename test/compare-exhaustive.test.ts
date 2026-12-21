@@ -1,4 +1,4 @@
-import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { settingId } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
 import {
   decidedBy,
@@ -37,9 +37,9 @@ import {
   wholePoints,
   wilcoxonP,
 } from "../src/kernel/compare.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { keyIfDefined } from "../src/meta/json-shape.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 import {
   headroomStatus,
@@ -901,7 +901,7 @@ describe("the protocol's measured constants", () => {
     const setting = settingId(conditionOf("v1", "h0"));
     const condEv = (task: string, harness: string): [string, LogEvent] => {
       const c = conditionOf(task, harness);
-      const id = conditionId(c);
+      const id = hashJsonValue(c);
       return [id, ev("condition.recorded", { id, condition: requireJsonValue(c) })];
     };
     const solved = (
@@ -977,8 +977,8 @@ describe("the protocol's measured constants", () => {
       ...tasks.flatMap((t) => {
         const ending = t.startsWith("f") ? { outcome: "fail", kind: "no-answer" } : { outcome: "pass" };
         return [
-          ...solved(`o-${t}`, "g-1", t, conditionId(conditionOf(t, "h0")), ending),
-          ...solved(`n-${t}`, "g-1", t, conditionId(conditionOf(t, "h1")), ending),
+          ...solved(`o-${t}`, "g-1", t, hashJsonValue(conditionOf(t, "h0")), ending),
+          ...solved(`n-${t}`, "g-1", t, hashJsonValue(conditionOf(t, "h1")), ending),
         ];
       }),
       reported("g-1", tasks),

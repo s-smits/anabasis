@@ -21,7 +21,7 @@ import {
   type JsonValue,
   memoByArray,
 } from "../meta/json-shape.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
+import { hashJsonValue } from "../meta/digest.ts";
 import { foldsEvent, taskStates } from "./task.ts";
 
 const EVENT_KINDS = [
@@ -134,6 +134,7 @@ const [KIND_B, TASK_B, PUB_B, HID_B, ANS_B] = [
   Buffer.from(`,"answer":`, "utf8"),
 ];
 const KINDS: ReadonlySet<string> = new Set(EVENT_KINDS);
+export const REFERENCE_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted"];
 export const CALL_KINDS: ReadonlySet<EventKind> = new Set(EVENT_KINDS.filter((k) => k.endsWith(".call")));
 export const TRACE_KINDS: ReadonlySet<EventKind> = new Set(
   EVENT_KINDS.filter((k) => k.endsWith(".call") || k.endsWith(".turn")),
@@ -158,8 +159,7 @@ const ORIGINAL_INDEX = new WeakMap<LogEvent, number>();
 const PUBLIC_TASK_KEYS = new WeakMap<LogEvent, string>();
 const COMPACT_PUBLIC_SPAN = new WeakMap<LogEvent, readonly [path: string, offset: number, len: number]>();
 const TAIL_CACHE = new Map<string, TailEntry>();
-const [SCRATCH, CHECK_BUF] = [Buffer.allocUnsafe(CHUNK), Buffer.allocUnsafe(FP_BYTES)];
-let scratchBusy = false;
+const CHECK_BUF = Buffer.allocUnsafe(FP_BYTES);
 
 export const logIndexOf = (event: LogEvent, fallback: number): number =>
   ORIGINAL_INDEX.get(event) ?? fallback;
@@ -187,16 +187,6 @@ function withFd<T>(path: string, mode: "r" | "r+" | "a+", fn: (fd: number) => T)
 
 const withOpen = <T>(path: string, fallback: T, fn: (fd: number) => T): T =>
   existsSync(path) ? withFd(path, "r", fn) : fallback;
-
-function withScratch<T>(fn: (buf: Buffer) => T): T {
-  const borrowed = !scratchBusy;
-  if (borrowed) scratchBusy = true;
-  try {
-    return fn(borrowed ? SCRATCH : Buffer.allocUnsafe(CHUNK));
-  } finally {
-    if (borrowed) scratchBusy = false;
-  }
-}
 
 function sliceAt(fd: number, pos: number, len: number): Buffer {
   if (len <= 0) return Buffer.alloc(0);
@@ -275,9 +265,9 @@ function spliceCompact(buf: Buffer, [s, e]: Slice, kind: EventKind | null, seek:
   if (e - s <= 2048) return null;
   const isTask = kind === "task.proposed";
   if ((isTask && !seek) || (!isTask && kind !== "verdict" && kind !== "task.feasible")) return null;
-  const needle = isTask ? PUB_B : ANS_B;
+  const [needle, limit] = isTask ? [PUB_B, HEAD_LIMIT] : [ANS_B, 1024];
   const idx = buf.indexOf(needle, s);
-  if (idx === -1 || idx >= Math.min(e, s + (isTask ? HEAD_LIMIT : 1024))) return null;
+  if (idx === -1 || idx >= Math.min(e, s + limit)) return null;
   if (isTask) {
     const task = buf.indexOf(TASK_B, s);
     if (task === -1 || task >= idx) return null;
@@ -367,51 +357,50 @@ function scanLines(
   skipLongLine: ((chunk: Buffer, s: number, end: number, lineNo: number) => boolean) | null,
   onLine: (buf: Buffer, s: number, e: number, lineNo: number, fileOffset: number) => boolean | void,
 ): { readonly offset: number; readonly lineNo: number } {
-  return withScratch((buf) => {
-    const [seek, startOffset, startLine] = cursor;
-    let [pos, offset, lineNo, skipLong, accLen] = [startOffset, startOffset, startLine, false, 0];
-    let acc = Buffer.alloc(0);
-    const push = (src: Buffer, from: number, to: number) => {
-      const len = to - from;
-      if (len <= 0) return;
-      if (accLen + len > acc.length) {
-        const next = Buffer.allocUnsafe(Math.max(acc.length * 2, accLen + len));
-        if (accLen > 0) acc.copy(next, 0, 0, accLen);
-        acc = next;
-      }
-      src.copy(acc, accLen, from, to);
-      accLen += len;
-    };
-    for (
-      let got = readSync(fd, buf, 0, buf.length, seek ? pos : null);
-      got > 0;
-      got = readSync(fd, buf, 0, buf.length, seek ? pos : null)
-    ) {
-      const chunk = buf.subarray(0, got);
-      let s = 0;
-      for (let nl = chunk.indexOf(NL); nl !== -1; nl = chunk.indexOf(NL, s)) {
-        lineNo += 1;
-        let cont: boolean | void = true;
-        if (skipLong) skipLong = false;
-        else if (accLen === 0) cont = onLine(chunk, s, nl, lineNo, offset);
-        else {
-          push(chunk, s, nl);
-          const len = accLen;
-          accLen = 0;
-          cont = onLine(acc, 0, len, lineNo, offset);
-        }
-        s = nl + 1;
-        offset = pos + s;
-        if (cont === false) return { offset, lineNo };
-      }
-      if (s < got && !skipLong) {
-        if (accLen === 0 && skipLongLine?.(chunk, s, got, lineNo + 1) === true) skipLong = true;
-        else push(chunk, s, got);
-      }
-      pos += got;
+  const buf = Buffer.allocUnsafe(CHUNK);
+  const [seek, startOffset, startLine] = cursor;
+  let [pos, offset, lineNo, skipLong, accLen] = [startOffset, startOffset, startLine, false, 0];
+  let acc = Buffer.alloc(0);
+  const push = (src: Buffer, from: number, to: number) => {
+    const len = to - from;
+    if (len <= 0) return;
+    if (accLen + len > acc.length) {
+      const next = Buffer.allocUnsafe(Math.max(acc.length * 2, accLen + len));
+      if (accLen > 0) acc.copy(next, 0, 0, accLen);
+      acc = next;
     }
-    return { offset, lineNo };
-  });
+    src.copy(acc, accLen, from, to);
+    accLen += len;
+  };
+  for (
+    let got = readSync(fd, buf, 0, buf.length, seek ? pos : null);
+    got > 0;
+    got = readSync(fd, buf, 0, buf.length, seek ? pos : null)
+  ) {
+    const chunk = buf.subarray(0, got);
+    let s = 0;
+    for (let nl = chunk.indexOf(NL); nl !== -1; nl = chunk.indexOf(NL, s)) {
+      lineNo += 1;
+      let cont: boolean | void = true;
+      if (skipLong) skipLong = false;
+      else if (accLen === 0) cont = onLine(chunk, s, nl, lineNo, offset);
+      else {
+        push(chunk, s, nl);
+        const len = accLen;
+        accLen = 0;
+        cont = onLine(acc, 0, len, lineNo, offset);
+      }
+      s = nl + 1;
+      offset = pos + s;
+      if (cont === false) return { offset, lineNo };
+    }
+    if (s < got && !skipLong) {
+      if (accLen === 0 && skipLongLine?.(chunk, s, got, lineNo + 1) === true) skipLong = true;
+      else push(chunk, s, got);
+    }
+    pos += got;
+  }
+  return { offset, lineNo };
 }
 
 const skipByKind = (skip: SkipFn | null) =>

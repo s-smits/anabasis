@@ -1,5 +1,5 @@
 import { type EventKind, eventsOf, LOG_FILE, type LogEvent } from "#src/kernel/log.ts";
-import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
+import { HOUR_MS, MINUTE_MS } from "#src/meta/text.ts";
 import {
   closeSync,
   containsPath,
@@ -23,7 +23,7 @@ import {
   textOf,
 } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
-import { compareCodeUnits } from "#src/meta/stable-json.ts";
+import { compareCodeUnits } from "#src/meta/digest.ts";
 import {
   campaignOriginKey,
   CAMPAIGNS,

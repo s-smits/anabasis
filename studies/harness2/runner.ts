@@ -6,7 +6,6 @@ import {
   hasSymlinkInTree,
   isContainedRealDir,
   isContainedRegularFile,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -250,15 +249,8 @@ export async function inGroup(
   return 124;
 }
 
-function nonEmpty(dir: string): boolean {
-  const st = lstatSync(dir, { throwIfNoEntry: false });
-  return (
-    st !== undefined &&
-    !st.isSymbolicLink() &&
-    st.isDirectory() &&
-    readdirSync(dir).some((entry) => !entry.startsWith("."))
-  );
-}
+const nonEmpty = (dir: string): boolean =>
+  isContainedRealDir(dirname(dir), dir) && readdirSync(dir).some((entry) => !entry.startsWith("."));
 
 function stamp(at: Date, form: "file" | "clock"): string {
   const two = (value: number): string => String(value).padStart(2, "0");
@@ -292,23 +284,16 @@ export async function rollout(
 ): Promise<number> {
   const taskDir = seedTaskFolder(place.jb, place.store, place.task);
   const name = place.task.replaceAll("/", "_");
-  const finalDir = assertContainedNoSymlink(
-    place.store,
-    join(place.store, place.task, "model_output", place.label),
-  );
-  const trajDir = assertContainedNoSymlink(
-    place.store,
-    join(place.store, place.task, "model_traj", place.label),
-  );
-  const logFile = assertContainedNoSymlink(
-    place.store,
-    join(place.store, ".harness2-logs", `hevo_${name}_${place.label}_${stamp(new Date(), "file")}.log`),
-  );
+  const at = (...parts: string[]) => assertContainedNoSymlink(place.store, join(place.store, ...parts));
+  const now = (form: "file" | "clock") => stamp(new Date(), form);
+  const finalDir = at(place.task, "model_output", place.label);
+  const trajDir = at(place.task, "model_traj", place.label);
+  const logFile = at(".harness2-logs", `hevo_${name}_${place.label}_${now("file")}.log`);
   rmSync(finalDir, { recursive: true, force: true });
   rmSync(trajDir, { recursive: true, force: true });
   mkdirSync(join(place.store, ".harness2-logs"), { recursive: true });
   mkdirSync(trajDir, { recursive: true });
-  const log = (line: string): void => appendFileSync(logFile, `${line}\n`);
+  const log = (line: string): void => appendFileSync(logFile, `[${now("clock")}] ${line}\n`);
   mkdirSync(join(tmpdir(), "hevo_ws_cc"), { recursive: true });
   const workspace = mkdtempSync(join(tmpdir(), "hevo_ws_cc", `${name}_`));
   const output = join(workspace, "output");
@@ -322,9 +307,7 @@ export async function rollout(
     const attemptBudget = Number(config.budgetUsd);
     while (solverAttempts < ROLLOUT_ATTEMPTS && refusals < maxRefusals) {
       if (place.maxTaskBudgetUsd !== undefined && place.maxTaskBudgetUsd - billed < attemptBudget) {
-        log(
-          `[${stamp(new Date(), "clock")}] BUDGET CAP REACHED ${place.task}; stopping before truncated attempt`,
-        );
+        log(`BUDGET CAP REACHED ${place.task}; stopping before truncated attempt`);
         break;
       }
       runSeq += 1;
@@ -332,13 +315,8 @@ export async function rollout(
       rmSync(output, { recursive: true, force: true });
       mkdirSync(output, { recursive: true });
       cpSync(taskDir, join(workspace, TASK_FOLDER), { recursive: true });
-      const traj = join(
-        trajDir,
-        `${name}_${place.label}_attempt${String(runSeq)}_${stamp(new Date(), "file")}.jsonl`,
-      );
-      log(
-        `[${stamp(new Date(), "clock")}] run ${place.task} (${place.label}) attempt ${String(runSeq)} -> ${traj}`,
-      );
+      const traj = join(trajDir, `${name}_${place.label}_attempt${String(runSeq)}_${now("file")}.jsonl`);
+      log(`run ${place.task} (${place.label}) attempt ${String(runSeq)} -> ${traj}`);
       const prompt = ROLLOUT_PROMPT.replaceAll("{task_folder}", join(workspace, TASK_FOLDER))
         .replaceAll("{output_dir}", output)
         .replaceAll("{workspace}", workspace);
@@ -367,35 +345,33 @@ export async function rollout(
       if (seen.costUsd !== null) billed += seen.costUsd;
       const costText = seen.costUsd === null ? "unknown" : seen.costUsd.toFixed(4);
       log(
-        `[${stamp(new Date(), "clock")}] attempt ${String(runSeq)}: rc=${String(code)} result=${seen.subtype} turns=${String(seen.turns)} tools=${String(seen.tools)} cost_usd=${costText}`,
+        `attempt ${String(runSeq)}: rc=${String(code)} result=${seen.subtype} turns=${String(seen.turns)} tools=${String(seen.tools)} cost_usd=${costText}`,
       );
       if (seen.abort !== undefined) throw new Error(seen.abort);
       if (seen.subtype === REFUSED || seen.subtype === "None") refusals += 1;
       else solverAttempts += 1;
       if (seen.costUsd === null && place.stopOnUnknownCost === true) {
-        log(`[${stamp(new Date(), "clock")}] UNKNOWN COST ${place.task}; not retrying`);
+        log(`UNKNOWN COST ${place.task}; not retrying`);
         break;
       }
       if (seen.subtype !== REFUSED && nonEmpty(output)) break;
       if (seen.subtype.startsWith("error_max_budget")) {
-        log(`[${stamp(new Date(), "clock")}] BUDGET SPENT ${place.task}; not retrying`);
+        log(`BUDGET SPENT ${place.task}; not retrying`);
         break;
       }
-      if (code === 124)
-        log(`[${stamp(new Date(), "clock")}] TIMEOUT ${place.task} attempt ${String(runSeq)}`);
+      if (code === 124) log(`TIMEOUT ${place.task} attempt ${String(runSeq)}`);
     }
     if (lastSubtype !== REFUSED && nonEmpty(output)) {
-      if (hasSymlinkInTree(output)) {
+      if (hasSymlinkInTree(output))
         throw new Error(`${place.task} (${place.label}): output directory contains symbolic links`);
-      }
       mkdirSync(finalDir, { recursive: true });
       for (const item of readdirSync(output)
-        .toSorted()
-        .filter((entry) => !entry.startsWith("."))) {
+        .filter((entry) => !entry.startsWith("."))
+        .toSorted()) {
         cpSync(join(output, item), join(finalDir, item), { recursive: true });
       }
-      log(`[${stamp(new Date(), "clock")}] output -> ${finalDir}`);
-    } else log(`[${stamp(new Date(), "clock")}] NO OUTPUT for ${place.task} (${place.label})`);
+      log(`output -> ${finalDir}`);
+    } else log(`NO OUTPUT for ${place.task} (${place.label})`);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

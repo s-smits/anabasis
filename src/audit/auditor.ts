@@ -3,8 +3,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Static, Type } from "typebox";
 import { type AgentSpec, type AgentTool, runAgent } from "../agent/session.ts";
 import { type AnswerFile, DELIVERABLES, manifestOf, readAnswerFiles } from "../kernel/answer-files.ts";
-import { answerFormatFault } from "../kernel/answer-schema.ts";
-import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import {
   acceptedAnswers,
   checkerVerdict,
@@ -33,12 +32,17 @@ import {
   type Verifier,
   type VerifyResult,
 } from "../kernel/verify.ts";
-import { boundText } from "../meta/bounded-text.ts";
-import { clockText } from "../meta/clock.ts";
+import { boundText, clockText } from "../meta/text.ts";
 import { capturedJsonStringify, resolveJsonPath } from "../meta/json-runtime.ts";
-import { asString, isString, type JsonValue } from "../meta/json-shape.ts";
-import { keyIfDefined, keyIfNotNull, keysIf } from "../meta/optional-key.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
+import {
+  asString,
+  isString,
+  type JsonValue,
+  keyIfDefined,
+  keyIfNotNull,
+  keysIf,
+} from "../meta/json-shape.ts";
+import { hashJsonValue } from "../meta/digest.ts";
 import { waitOut } from "../solver/run.ts";
 import { ending, endingWith, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
@@ -165,12 +169,10 @@ function hostRuling(verdict: LoggedVerdict, replay: VerifyResult | null): AuditF
 }
 
 const NO_RULING = "the Referee recorded no ruling";
-const isDirectFinding = (data: LogEvent["data"]): boolean =>
-  RULINGS.some((known) => known === data.ruling) &&
-  !isString(data.reusedFrom) &&
-  data.walled !== true &&
-  !isString(data.error) &&
-  data.reason !== NO_RULING;
+const directRuling = (data: LogEvent["data"]): Ruling | null =>
+  !isString(data.reusedFrom) && data.walled !== true && !isString(data.error) && data.reason !== NO_RULING
+    ? (RULINGS.find((known) => known === data.ruling) ?? null)
+    : null;
 
 function exactReplicateRuling(
   events: readonly LogEvent[],
@@ -183,71 +185,61 @@ function exactReplicateRuling(
   const ran = new Map(ranUnder(events, solvesIn(events)).map((each) => [each.id, each] as const));
   const current = ran.get(solve);
   if (current === undefined || !isString(current.start.comparison)) return null;
-  const verdicts = verdictsOf(scoped);
-  const digestCache = new Map<string, string | null>();
+  const [verdicts, digestCache] = [verdictsOf(scoped), new Map<string, string | null>()];
   const digestOf = (id: string): string | null => {
-    const cached = digestCache.get(id);
-    if (cached !== undefined) return cached;
+    if (digestCache.has(id)) return digestCache.get(id) ?? null;
     const entry = verdicts.get(id);
-    const answer =
-      entry === undefined ? undefined : (entry.answer ?? readEventAt(log, entry.index)?.data.answer);
-    const digest =
-      entry === undefined || answer === undefined || entry.checker?.kind !== "fail"
-        ? null
-        : hashJsonValue({
-            blocking: [...entry.checker.blocking].toSorted(),
-            answerBytes: capturedJsonStringify(answer),
-            files: (entry.files ?? []).map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })),
-          });
+    let digest: string | null = null;
+    if (entry?.checker?.kind === "fail") {
+      const answer = entry.answer ?? readEventAt(log, entry.index)?.data.answer;
+      if (answer !== undefined) {
+        digest = hashJsonValue({
+          blocking: [...entry.checker.blocking].toSorted(),
+          answerBytes: capturedJsonStringify(answer),
+          files: (entry.files ?? []).map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })),
+        });
+      }
+    }
     digestCache.set(id, digest);
     return digest;
   };
   const targetDigest = digestOf(solve);
   if (targetDigest === null) return null;
   const sameReplicate = (prior: string) => {
-    const match = ran.get(prior);
+    const m = ran.get(prior);
     return prior !== solve &&
-      match !== undefined &&
-      match.started > since &&
-      isString(match.start.comparison) &&
-      match.under.task === current.under.task &&
-      match.under.contract === current.under.contract &&
-      match.under.verifierTools === current.under.verifierTools &&
-      match.under.side === current.under.side &&
+      m !== undefined &&
+      m.started > since &&
+      isString(m.start.comparison) &&
+      m.under.task === current.under.task &&
+      m.under.contract === current.under.contract &&
+      m.under.verifierTools === current.under.verifierTools &&
+      m.under.side === current.under.side &&
       digestOf(prior) === targetDigest
-      ? match
+      ? m.start.comparison
       : null;
   };
-  const labels = labelsIn(scoped);
-  const latest = new Map<string, LogEvent["data"]>();
+  const [labels, seen] = [labelsIn(scoped), new Set<string>()];
   for (const {
     index,
     event: { data },
-  } of eventsOf(events, "referee.finding")) {
-    if (index >= since && isString(data.solve)) {
-      latest.delete(data.solve);
-      latest.set(data.solve, data);
-    }
-  }
-  for (const [prior, data] of [...latest].toReversed()) {
-    if (data.task !== taskId || !isDirectFinding(data)) continue;
-    const match = sameReplicate(prior);
-    const priorComp = match?.start.comparison;
-    if (match === null || !isString(priorComp)) continue;
-    const ruled = RULINGS.find((known) => known === data.ruling);
-    if (ruled === undefined) return null;
-    const conflict = [...labels].some(
-      ([labelledId, label]) => label !== ruled && sameReplicate(labelledId) !== null,
-    );
-    if (conflict) return null;
+  } of eventsOf(events, "referee.finding").toReversed()) {
+    if (index < since) break;
+    if (!isString(data.solve) || seen.has(data.solve)) continue;
+    seen.add(data.solve);
+    const ruled = data.task === taskId ? directRuling(data) : null;
+    if (ruled === null) continue;
+    const priorComp = sameReplicate(data.solve);
+    if (priorComp === null) continue;
+    if ([...labels].some(([id, label]) => label !== ruled && sameReplicate(id) !== null)) return null;
     return {
-      from: prior,
+      from: data.solve,
       finding: {
         ruling: ruled,
         check: ruled === "check-defect" ? asString(data.check) : null,
         rule: ruled === "solver-fail" ? asString(data.rule) : null,
         field: ruled === "solver-fail" ? asString(data.field) : null,
-        reason: `reused exact-byte ${ruled} ruling from earlier solve ${prior} in comparison ${priorComp}`,
+        reason: `reused exact-byte ${ruled} ruling from earlier solve ${data.solve} in comparison ${priorComp}`,
         probes: [],
       },
     };
@@ -444,23 +436,7 @@ export async function runAuditSession(given: {
   readonly env?: ExecutionEnv;
   readonly onRetry?: () => void;
 }) {
-  const {
-    id,
-    cacheSessionId,
-    reader,
-    system,
-    opening,
-    tools,
-    log,
-    over,
-    most,
-    defaultSeconds,
-    next,
-    cwd,
-    home,
-    env,
-    onRetry,
-  } = given;
+  const { id, reader, log, over, most, defaultSeconds } = given;
   const totals: Spent[] = [];
   let waitedBilled = false;
   for (;;) {
@@ -471,22 +447,21 @@ export async function runAuditSession(given: {
     let nudgedTurn: number | undefined;
     const { spent, crash } = await runAgent({
       models: reader.models,
-      ...keyIfDefined("cwd", cwd),
-      ...keyIfDefined("home", home),
-      ...keyIfDefined("env", env),
-      ...keyIfDefined("cacheSessionId", cacheSessionId),
+      ...keyIfDefined("cwd", given.cwd),
+      ...keyIfDefined("home", given.home),
+      ...keyIfDefined("env", given.env),
+      ...keyIfDefined("cacheSessionId", given.cacheSessionId),
       id,
       model: reader.model,
       effort: reader.effort,
-      system,
-      opening,
-      tools: tools().map((each) =>
+      system: given.system,
+      opening: given.opening,
+      tools: given.tools().map((each) =>
         endingWith(each, () => {
           if (nudgedTurn === turns.length) return "";
           nudgedTurn = turns.length;
           const elapsed = (performance.now() - began) / 1000;
-          const lowTime = wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
-          const wrap = most - turns.length <= 2 || lowTime;
+          const wrap = most - turns.length <= 2 || wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
           return `[Turn ${String(turns.length)} of ${String(most)}, ${clockText(elapsed)} of ${clockText(wallSeconds)} used${wrap ? "; wrap up and record your verdict now" : ""}]`;
         }),
       ),
@@ -494,7 +469,7 @@ export async function runAuditSession(given: {
       over,
       turns,
       most,
-      next: async () => next,
+      next: async () => given.next,
       stops: [deadline, reader.kill],
     });
     totals.push(spent);
@@ -519,7 +494,7 @@ export async function runAuditSession(given: {
       };
     }
     if (spent.billed > 0) waitedBilled = true;
-    onRetry?.();
+    given.onRetry?.();
   }
 }
 
@@ -633,11 +608,15 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
       },
     });
   }
-  const priorTimeouts = eventsOf(events, "referee.finding").filter(
-    ({ event: { data } }) => data.solve === fail.solve && data.walled === true && data.ruling === null,
-  ).length;
-  const retryableTimeout = meter?.walled === true && priorTimeouts < 1;
-  const timedOutOrErrored = reader.kill?.aborted === true || retryableTimeout || isString(meter?.error);
+  const timedOutOrErrored =
+    reader.kill?.aborted === true ||
+    (meter !== null &&
+      (isString(meter.error) ||
+        (meter.walled &&
+          !eventsOf(events, "referee.finding").some(
+            ({ event: { data } }) =>
+              data.solve === fail.solve && data.walled === true && data.ruling === null,
+          ))));
   const finding = host ??
     found.at(-1) ?? {
       ruling: timedOutOrErrored ? null : "unclear",

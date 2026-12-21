@@ -12,7 +12,7 @@ import {
   toolSpec,
 } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/programs.ts";
-import { placeOf } from "#src/harness/place.ts";
+import { placeOf } from "#src/harness/setup.ts";
 import { writeBare, writeStarter } from "#src/harness/starter.ts";
 import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { endingOf, latestBuilt, promoted } from "#src/kernel/reports.ts";
@@ -23,12 +23,13 @@ import {
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
 } from "#src/meta/bundle-layout.ts";
-import { treeContent } from "#src/meta/digest.ts";
+import { hashJsonValue, treeContent } from "#src/meta/digest.ts";
 import {
   containsPath,
   existsSync,
+  isContainedRealDir,
+  isContainedRegularFile,
   lstatSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -37,12 +38,10 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { asRecord, isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, join, relative, resolve } from "#src/meta/path.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { hasWholeToken } from "#src/meta/text.ts";
 import {
@@ -53,6 +52,8 @@ import {
   toolTreeEnv,
   toolTreeSearchDirs,
 } from "#src/sandbox/isolation.ts";
+import { solveDirsAt } from "#src/sandbox/policy.ts";
+import { makeSolveDirs } from "#src/tools/command.ts";
 import { PROMOTED, resolveCheckpoint } from "#tools/campaign/campaign.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { packageFolders } from "./foreign-python.ts";
@@ -88,47 +89,31 @@ interface Source {
 }
 
 export function assertContainedToolchain(harnessDir: string): void {
-  const hStat = lstatSync(harnessDir, { throwIfNoEntry: false });
-  if (hStat === undefined || hStat.isSymbolicLink() || !hStat.isDirectory()) {
+  if (!isContainedRealDir(dirname(harnessDir), harnessDir))
     throw new Error(`${harnessDir}: harness directory is missing or a symlink`);
-  }
   const toolchain = join(harnessDir, TOOL_TREE_DIR);
-  const tStat = lstatSync(toolchain, { throwIfNoEntry: false });
-  if (tStat === undefined) return;
-  if (tStat.isSymbolicLink() || !tStat.isDirectory()) {
+  if (
+    lstatSync(toolchain, { throwIfNoEntry: false }) !== undefined &&
+    !isContainedRealDir(harnessDir, toolchain)
+  )
     throw new Error(`${toolchain}: .toolchain must be a real directory inside ${harnessDir}`);
-  }
-  if (!containsPath(realpathSync(toolchain), realpathSync(harnessDir))) {
-    throw new Error(`${toolchain}: .toolchain resolves outside ${harnessDir}`);
-  }
 }
 
 export function assertExactHarnessEntries(harnessDir: string): void {
   assertContainedToolchain(harnessDir);
-  const root = realpathSync(harnessDir);
   const agentName = AGENT_DIR.replace(/\/$/u, "");
-  for (const entry of readdirSync(harnessDir, { withFileTypes: true })) {
-    if (!ALLOWED_HARNESS_TOP.has(entry.name)) {
+  for (const { name } of readdirSync(harnessDir, { withFileTypes: true })) {
+    if (!ALLOWED_HARNESS_TOP.has(name))
       throw new Error(
-        `${harnessDir}: unexpected entry '${entry.name}' outside registered harness snapshot (${[...ALLOWED_HARNESS_TOP].join(", ")})`,
+        `${harnessDir}: unexpected entry '${name}' outside registered harness snapshot (${[...ALLOWED_HARNESS_TOP].join(", ")})`,
       );
-    }
-    if (entry.name === agentName) {
-      if (entry.isSymbolicLink() || !entry.isDirectory()) {
-        throw new Error(`${harnessDir}/${entry.name}: must be a real directory`);
-      }
-      const agentDir = join(harnessDir, entry.name);
-      for (const child of readdirSync(agentDir, { withFileTypes: true })) {
-        const full = join(agentDir, child.name);
-        if (
-          !ALLOWED_AGENT_FILES.has(child.name) ||
-          child.isSymbolicLink() ||
-          !child.isFile() ||
-          !containsPath(realpathSync(full), root)
-        ) {
-          throw new Error(`${full}: unexpected or invalid entry outside registered harness snapshot`);
-        }
-      }
+    if (name !== agentName) continue;
+    const agentDir = join(harnessDir, name);
+    if (!isContainedRealDir(harnessDir, agentDir)) throw new Error(`${agentDir}: must be a real directory`);
+    for (const child of readdirSync(agentDir, { withFileTypes: true })) {
+      const full = join(agentDir, child.name);
+      if (!ALLOWED_AGENT_FILES.has(child.name) || !isContainedRegularFile(harnessDir, full))
+        throw new Error(`${full}: unexpected or invalid entry outside registered harness snapshot`);
     }
   }
 }
@@ -139,24 +124,20 @@ export function assertDisjointFromDenyRoots(
   label: string,
 ): void {
   for (const denied of denyRoots) {
-    if (denied !== "" && existsSync(denied) && containsPath(realpathSync(denied), realPath)) {
+    if (denied !== "" && existsSync(denied) && containsPath(realpathSync(denied), realPath))
       throw new Error(`${label}: resolves over protected deny root ${denied}`);
-    }
   }
 }
 
 export function stripBytecodeDirs(dir: string): boolean {
-  const rootStat = lstatSync(dir, { throwIfNoEntry: false });
-  if (rootStat === undefined || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return false;
+  if (!isContainedRealDir(dirname(dir), dir)) return false;
   let changed = false;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.name === "__pycache__" || entry.name === ".DS_Store") {
       rmSync(full, { recursive: true, force: true });
       changed = true;
-    } else if (!entry.isSymbolicLink() && entry.isDirectory() && stripBytecodeDirs(full)) {
-      changed = true;
-    }
+    } else if (!entry.isSymbolicLink() && entry.isDirectory() && stripBytecodeDirs(full)) changed = true;
   }
   return changed;
 }
@@ -164,33 +145,29 @@ export function stripBytecodeDirs(dir: string): boolean {
 export const harnessExportDigest = (dir: string): string => hashJsonValue(treeContent(dir));
 
 export function sourceNamed(from: string, harness: string | undefined): "base" | "starter" | Source {
-  if (from !== "starter" && from !== "base") {
+  if (from !== "starter" && from !== "base")
     return harness === undefined ? { campaign: from } : { campaign: from, harness };
-  }
   if (harness === undefined) return from;
   throw new Error(`--harness names a campaign's kept harness; ${from} is one harness`);
 }
 
 export async function placeHarness(dir: string, source: "base" | "starter" | Source): Promise<Origin> {
   if (source === "base" || source === "starter") {
-    if (source === "base") writeBare(dir);
-    else writeStarter(dir);
+    (source === "base" ? writeBare : writeStarter)(dir);
     return { campaign: null, ending: null, confirmed: null };
   }
   const asked = source.harness ?? PROMOTED;
   const ablation = asked.startsWith(PROGRAMS_OF);
   const target = ablation ? asked.slice(PROGRAMS_OF.length) : asked;
-  if (ablation && target.startsWith(PROGRAMS_OF)) {
+  if (ablation && target.startsWith(PROGRAMS_OF))
     throw new Error(`${asked}: nested ${PROGRAMS_OF} is not supported`);
-  }
   const log = await logAcross(source.campaign);
   const events = read(log);
   const ending = endingOf(events);
-  if (ending === null && (target === PROMOTED || target === "latest")) {
+  if (ending === null && (target === PROMOTED || target === "latest"))
     throw new Error(
       `${source.campaign} has not ended, so its ${target} harness may still move: name it by digest or letter`,
     );
-  }
   const campaign = basename(dirname(log));
   const resolvesToStarter =
     target === "starter" ||
@@ -198,9 +175,8 @@ export async function placeHarness(dir: string, source: "base" | "starter" | Sou
     (target === PROMOTED && promoted(events) === null) ||
     (target === "latest" && latestBuilt(events) === null);
   if (resolvesToStarter) {
-    if (ablation) {
+    if (ablation)
       throw new Error("starter installed no program, so the control for its programs is the starter itself");
-    }
     writeStarter(dir);
     return { campaign, ending, confirmed: null };
   }
@@ -212,11 +188,10 @@ export async function placeHarness(dir: string, source: "base" | "starter" | Sou
   }
   copyHarness(kept.dir, dir);
   const { digest } = await openHarness(dir);
-  if (digest !== kept.digest) {
+  if (digest !== kept.digest)
     throw new Error(
       `the copy of ${kept.digest} opens as ${digest}: a score of it would be another harness's`,
     );
-  }
   const led = epochsOf(events).findLast(({ reference }) => reference === digest);
   return { campaign, ending, confirmed: led?.confirmed ?? null };
 }
@@ -256,26 +231,20 @@ export async function ownPython(
   }
   const scratch = mkdtempSync(join(tmpdir(), "ana-own-python-"));
   try {
-    const [home, temp, staged] = ["home", "temp", "staged"].map((sub) => join(scratch, sub));
-    for (const dir of [home, temp, staged]) {
-      if (dir !== undefined) mkdirSync(dir, { recursive: true, mode: 0o700 });
-    }
-    const workDir = temp ?? scratch;
+    const solveDirs = solveDirsAt(scratch);
+    makeSolveDirs(solveDirs);
     const policy = commandIsolationPolicy(base, {
-      root: workDir,
-      home: home ?? scratch,
-      temp: workDir,
-      staged: staged ?? scratch,
+      ...solveDirs,
+      root: solveDirs.temp,
       toolTree: toolchain,
       toolBuild,
       toolBuildWrite: null,
     });
     const profileFile = join(scratch, "profile.sb");
-    const safePath = [...dirs, policy.environment.PATH ?? env.PATH ?? ""].filter((p) => p !== "").join(":");
     const safeEnv = {
       ...policy.environment,
       PYTHONDONTWRITEBYTECODE: "1",
-      PATH: safePath,
+      PATH: [...dirs, policy.environment.PATH ?? env.PATH ?? ""].filter(Boolean).join(":"),
       ...keyIfDefined("BASH_ENV", envScript),
     };
     const run = (words: readonly string[]) => {
@@ -284,7 +253,7 @@ export async function ownPython(
           ? [python, "-c", ...words]
           : ["/bin/bash", "-c", 'exec "$1" -c "${@:2}"', "_", python, ...words];
       const ran = runSync(isolatedArgv(policy, profileFile, inner), {
-        cwd: workDir,
+        cwd: solveDirs.temp,
         env: safeEnv,
         timeout: 300_000,
       });
@@ -296,12 +265,13 @@ export async function ownPython(
     };
     const started = run(["pass"]);
     if (!started.ok) throw new Error(`${relative(tree, python)} cannot start here (${started.why})`);
-    const sites = [
-      ...(await packageFolders(toolchain)).map(({ site }) => join(toolchain, site)),
-      ...(toolBuild === null
-        ? []
-        : (await packageFolders(toolBuild)).map(({ site }) => join(toolBuild, site))),
-    ];
+    const sites = (
+      await Promise.all(
+        [toolchain, ...(toolBuild === null ? [] : [toolBuild])].map(async (root) =>
+          (await packageFolders(root)).map(({ site }) => join(root, site)),
+        ),
+      )
+    ).flat();
     const counted = run([IMPORTS, ...sites]);
     const [, version, ok, of, ...bad] = /^IMPORTS .*$/mu.exec(counted.out)?.[0].split(" ") ?? [];
     if (of === undefined) return `its python3 starts, and the count of its modules ended (${counted.why})`;
@@ -326,9 +296,8 @@ function coupledFiles(harnessDir: string, answerKeys: readonly string[]): Set<st
     .map(({ path, text }) => {
       const stems = new Set<string>();
       for (const [, fromMod, importList, pyMod, jsMod] of text.matchAll(IMPORT_REF_RE)) {
-        for (const m of [fromMod, pyMod, jsMod]) if (m !== undefined) stems.add(m);
-        for (const part of (importList ?? "").split(",")) {
-          const mod = part.trim().split(/[\s.]/u)[0] ?? "";
+        for (const raw of [fromMod, pyMod, jsMod, ...(importList?.split(",") ?? [])]) {
+          const mod = raw?.trim().split(/[\s.]/u)[0] ?? "";
           if (mod !== "") stems.add(mod);
         }
       }
@@ -353,17 +322,16 @@ function coupledFiles(harnessDir: string, answerKeys: readonly string[]): Set<st
       if (pkg.length >= 2) {
         tokens.add(pkg.join("."));
         tokens.add(pkg.slice(-2).join("."));
+        if (isDunder && !rootDir.test(pkg.at(-1) ?? "")) tokens.add(pkg.at(-1) ?? "");
       }
-      if (isDunder && pkg.length >= 2 && !rootDir.test(pkg.at(-1) ?? "")) tokens.add(pkg.at(-1) ?? "");
       if (
         !isDunder &&
         parts.length === 2 &&
         rootDir.test(parts[0] ?? "") &&
         base.length >= MIN_KEY_LEN &&
         !GENERIC_KEY_RE.test(base)
-      ) {
+      )
         leafMods.add(base);
-      }
     }
     const [tokList, leafList] = [[...tokens], [...leafMods]];
     frontier = [];
@@ -407,11 +375,13 @@ export function stripHostOnly(
     );
     rmSync(hostDir, { recursive: true });
   }
+  const drop = (full: string, rel: string) => {
+    rmSync(full);
+    removed.push(rel);
+  };
   for (const rel of [...campaignFiles].toSorted()) {
-    if ((isLibraryPath(rel) || rel === "hooks/before_submit") && existsSync(join(root, rel))) {
-      rmSync(join(root, rel));
-      removed.push(rel);
-    }
+    if ((isLibraryPath(rel) || rel === "hooks/before_submit") && existsSync(join(root, rel)))
+      drop(join(root, rel), rel);
   }
   for (const dir of toolTreeSearchDirs(root)) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -420,10 +390,7 @@ export function stripHostOnly(
       const isCoupled = e.isSymbolicLink()
         ? !existsSync(full) || campaignFiles.has(relative(root, realpathSync(full)))
         : e.isFile() && campaignFiles.has(rel);
-      if (isCoupled) {
-        rmSync(full);
-        removed.push(rel);
-      }
+      if (isCoupled) drop(full, rel);
     }
   }
   const spec = asRecord(toolSpec(harnessDir));
@@ -433,9 +400,8 @@ export function stripHostOnly(
       const name = asRecord(row)?.name;
       return !(isString(name) && removedSet.has(`bin/${name}`));
     });
-    if (tools.length !== spec.tools.length) {
+    if (tools.length !== spec.tools.length)
       writeFileSync(join(harnessDir, TOOLS_SPEC_FILE), capturedJsonStringify({ ...spec, tools }));
-    }
   }
   return { removed: removed.toSorted(), guideStripped };
 }

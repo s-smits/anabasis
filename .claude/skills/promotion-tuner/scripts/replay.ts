@@ -3,12 +3,12 @@ import { type CommandArgs, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
 import { campaignLogs, type Found, rehearsed, type Span, spansOf, unionMs } from "#skills/main/logs.ts";
 import { falseSteps } from "#skills/main/stats.ts";
 import { startOf } from "#src/campaign/comparison.ts";
-import { short } from "#src/campaign/move.ts";
+import { short } from "#src/campaign/admission.ts";
 import { type Paired, type StepTest, stepTestIn, wholePoints } from "#src/kernel/compare.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { ownersOf } from "#src/kernel/trace.ts";
-import { DAY_MS, HOUR_MS } from "#src/meta/clock.ts";
+import { DAY_MS, HOUR_MS, median } from "#src/meta/text.ts";
 import {
   asNumbers,
   asRecord,
@@ -19,7 +19,6 @@ import {
   numberOf,
 } from "#src/meta/json-shape.ts";
 import { errorMessage } from "#src/meta/process.ts";
-import { median } from "#src/meta/tally.ts";
 import { dollars } from "#tools/runs/summary.ts";
 import {
   formatTally,

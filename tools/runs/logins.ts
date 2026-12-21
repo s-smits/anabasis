@@ -1,8 +1,7 @@
-import { antigravityAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
-import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
+import { antigravityAuthStatus, codexAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
+import { hasText, HOUR_MS, MINUTE_MS, textOr } from "#src/meta/text.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
@@ -21,7 +20,6 @@ import {
 import { join } from "#src/meta/path.ts";
 import { errorMessage, parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
-import { hasText, textOr } from "#src/meta/text.ts";
 import { type Bench, benchesOf, type Host, shellOn, shellPath } from "./host-config.ts";
 import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
 import { archived, HERE, isCampaign, remember } from "./registry.ts";
@@ -282,16 +280,17 @@ function oauthNotes(body: JsonObject): string[] {
   return notes;
 }
 
+const authHeaders = (token: string, agent: string) => ({
+  authorization: `Bearer ${token}`,
+  "content-type": "application/json",
+  "anthropic-beta": BETA,
+  "user-agent": agent,
+});
+
 async function viaOAuthUsage(token: string, agent: string): Promise<Read | { readonly error: string }> {
   const res = await fetch(`${BASE}/api/oauth/usage`, {
     signal: AbortSignal.timeout(TIMEOUT_MS),
-    headers: {
-      authorization: `Bearer ${token}`,
-      accept: "application/json",
-      "content-type": "application/json",
-      "anthropic-beta": BETA,
-      "user-agent": agent,
-    },
+    headers: { ...authHeaders(token, agent), accept: "application/json" },
   });
   if (res.status === 401) return { error: "OAuth request unauthorized: the token needs a new login" };
   if (res.status === 429)
@@ -315,13 +314,7 @@ async function viaRateLimitHeaders(token: string, agent: string): Promise<Read |
   const res = await fetch(`${BASE}/v1/messages`, {
     method: "POST",
     signal: AbortSignal.timeout(TIMEOUT_MS),
-    headers: {
-      authorization: `Bearer ${token}`,
-      "anthropic-version": "2023-06-01",
-      "anthropic-beta": BETA,
-      "content-type": "application/json",
-      "user-agent": agent,
-    },
+    headers: { ...authHeaders(token, agent), "anthropic-version": "2023-06-01" },
     body: capturedJsonStringify({
       model: "claude-haiku-4-5-20251001",
       max_tokens: 1,
@@ -680,7 +673,7 @@ export function closures(file = closuresFile()): Closures {
 }
 
 export function noteReadings(readings: readonly Reading[], now = Date.now(), file = closuresFile()): void {
-  return remember(file, capturedJsonStringify(noted(closures(file), readings, now)));
+  remember(file, capturedJsonStringify(noted(closures(file), readings, now)));
 }
 
 function spanOf(mins: number): string {

@@ -1,6 +1,5 @@
-import type { Supply } from "../../../src/campaign/admission.ts";
+import type { Ending as CampaignEnding, ScheduledAction, Supply } from "../../../src/campaign/admission.ts";
 import type { CampaignStep } from "../../../src/campaign/summary.ts";
-import type { Ending as CampaignEnding, ScheduledAction } from "../../../src/campaign/move.ts";
 import type { AgentConfig, Terms } from "../../../src/campaign/opening.ts";
 import type { DecidingFactor, Tally } from "../../../src/kernel/compare.ts";
 import type { EventKind } from "../../../src/kernel/log.ts";

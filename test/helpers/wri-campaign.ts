@@ -1,8 +1,7 @@
-import { conditionId, settingId } from "../../src/kernel/condition.ts";
+import { settingId } from "../../src/kernel/solves.ts";
 import type { EventKind, LogEvent } from "../../src/kernel/log.ts";
-import type { JsonObject } from "../../src/meta/json-shape.ts";
-import { keyIfDefined } from "../../src/meta/optional-key.ts";
-import { requireJsonValue } from "../../src/meta/stable-json.ts";
+import { type JsonObject, keyIfDefined } from "../../src/meta/json-shape.ts";
+import { hashJsonValue, requireJsonValue } from "../../src/meta/digest.ts";
 import { conditionOf } from "./logged-round.ts";
 
 const START = Date.parse("2026-10-09T12:00:00Z");
@@ -36,10 +35,10 @@ export function wriCampaign(secret: (tag: string) => string): LogEvent[] {
   const solve = (task: string, harness: string, outcome: Outcome, comparison?: string) => {
     const ran = condition(task, harness);
     const id = `s${String((count += 1))}`;
-    put("condition.recorded", { id: conditionId(ran), condition: requireJsonValue(ran) });
+    put("condition.recorded", { id: hashJsonValue(ran), condition: requireJsonValue(ran) });
     put("solve.started", {
       solve: id,
-      condition: conditionId(ran),
+      condition: hashJsonValue(ran),
       limits: { wallSeconds: 100 },
       ...keyIfDefined("comparison", comparison),
     });

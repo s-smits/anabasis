@@ -1,4 +1,4 @@
-import { sha256, treeContent } from "#src/meta/digest.ts";
+import { compareCodeUnits, hashJsonValue, sha256, treeContent } from "#src/meta/digest.ts";
 import {
   assertContainedNoSymlink,
   hasEscapingSymlinkInTree,
@@ -13,7 +13,6 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
 
 export interface ConditionLock {
   readonly arm: string;

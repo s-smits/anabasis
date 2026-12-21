@@ -1,5 +1,5 @@
 import { openingOf } from "#src/campaign/opening.ts";
-import { DIGEST } from "#src/campaign/move.ts";
+import { DIGEST } from "#src/campaign/admission.ts";
 import { ownFiles } from "#src/harness/files.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { practiceRan } from "#src/kernel/solves.ts";
@@ -7,8 +7,7 @@ import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
-import { asRecord, isNumber, isString, type JsonValue, textOf } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { asRecord, isNumber, isString, type JsonValue, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import {

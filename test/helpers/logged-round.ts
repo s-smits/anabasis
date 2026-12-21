@@ -1,7 +1,7 @@
-import { type Condition, conditionId, settingId } from "../../src/kernel/condition.ts";
+import { type Condition, settingId } from "../../src/kernel/solves.ts";
 import type { EventKind, LogEvent } from "../../src/kernel/log.ts";
 import type { JsonObject } from "../../src/meta/json-shape.ts";
-import { requireJsonValue } from "../../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../../src/meta/digest.ts";
 
 type Limits = Condition["limits"];
 const LIMITS: Limits = {
@@ -49,7 +49,7 @@ export function roundSolves(
       const answered = own.filter(Boolean).length;
       census[answered] = (census[answered] ?? 0) + 1;
       const condition = conditionOf(task, harness, more);
-      const id = conditionId(condition);
+      const id = hashJsonValue(condition);
       return [
         event("condition.recorded", { id, condition: requireJsonValue(condition) }),
         ...own.flatMap((passed) => {

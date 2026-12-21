@@ -1,11 +1,11 @@
 import type { Api, AssistantMessage, Model, ThinkingLevel } from "@earendil-works/pi-ai";
-import { codexAuthStatus } from "#src/agent/backends/codex-auth.ts";
+import { codexAuthStatus } from "#src/agent/backends/antigravity-auth.ts";
 import { backends, CODEX } from "#src/agent/backends/models.ts";
 import { runAgent, textsOf } from "#src/agent/session.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { eventsOf, type LogEvent, read } from "#src/kernel/log.ts";
 import { type Call, type TraceRole, tracesIn, type Turn } from "#src/kernel/trace.ts";
-import { boundText } from "#src/meta/bounded-text.ts";
+import { boundText } from "#src/meta/text.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import {
   assertContainedNoSymlink,
@@ -27,7 +27,7 @@ import {
   textOf,
 } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { pooled } from "#src/meta/pool.ts";
+import { pooled } from "#src/meta/subprocess.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
 import { modelNamed, sweepOptions } from "#tools/campaign/campaign.ts";
 import { modelOf } from "#tools/runs/fresh.ts";

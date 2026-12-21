@@ -1,4 +1,3 @@
-import { sha256 } from "./digest.ts";
 import {
   closeSync,
   existsSync,
@@ -11,11 +10,13 @@ import {
   rmSync,
   symlinkSync,
 } from "./filesystem.ts";
-import { isString } from "./json-shape.ts";
-import { keyIfDefined } from "./optional-key.ts";
+import { keyIfDefined } from "./json-shape.ts";
 import { basename, dirname, join } from "./path.ts";
 import { hostname, tmpdir } from "./os.ts";
-import { capturedSpawn, errorCode, errorMessage, runtimeProcess } from "./process.ts";
+import { asError, capturedSpawn, errorCode, errorMessage, raceTimed, runtimeProcess } from "./process.ts";
+import { dlopen, FFIType } from "bun:ffi";
+
+export { raceTimed };
 
 type RuntimeSignal = NonNullable<Bun.Subprocess["signalCode"]>;
 
@@ -136,34 +137,6 @@ const endingOf = ({ exitCode, signal }: { exitCode: number | null; signal: strin
   exitCode !== null ? `exited ${exitCode}` : signal === null ? "could not start" : `died on ${signal}`;
 
 export const decodeOutput = (bytes: Uint8Array): string => DECODER.decode(bytes);
-
-export async function raceTimed<T>(
-  work: Promise<T>,
-  wait: {
-    readonly ms: number | null;
-    readonly signal: AbortSignal | null;
-    readonly onAbort: string;
-    readonly onTimeout: string | (() => Error);
-  },
-): Promise<T> {
-  if (wait.signal?.aborted === true) throw new Error(wait.onAbort);
-  const guard = Promise.withResolvers<never>();
-  const abort = () => guard.reject(new Error(wait.onAbort));
-  const timer =
-    wait.ms === null
-      ? undefined
-      : setTimeout(() => {
-          const { onTimeout } = wait;
-          guard.reject(isString(onTimeout) ? new Error(onTimeout) : onTimeout());
-        }, wait.ms);
-  wait.signal?.addEventListener("abort", abort, { once: true });
-  try {
-    return await Promise.race([work, guard.promise]);
-  } finally {
-    clearTimeout(timer);
-    wait.signal?.removeEventListener("abort", abort);
-  }
-}
 
 export function createLineReader(
   stream: ReadableStream<Uint8Array>,
@@ -368,22 +341,21 @@ export function sshOptions(destination: string): string[] {
   if (!info.isDirectory() || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) {
     throw new Error("the SSH control directory must be private and owned by this user");
   }
-  const socket = join(directory, sha256(destination).slice(0, 16));
+  const socket = join(
+    directory,
+    new Bun.CryptoHasher("sha256").update(destination).digest("hex").slice(0, 16),
+  );
   const control =
-    new TextEncoder().encode(socket).length + 17 < 104
-      ? ["-o", "ControlMaster=auto", "-o", "ControlPersist=300", "-o", `ControlPath=${socket}`]
-      : ["-o", "ControlPath=none"];
+    ENCODER.encode(socket).length + 17 < 104
+      ? ["ControlMaster=auto", "ControlPersist=300", `ControlPath=${socket}`]
+      : ["ControlPath=none"];
   return [
-    "-o",
     "BatchMode=yes",
-    "-o",
     "ConnectTimeout=20",
-    "-o",
     "ServerAliveInterval=15",
-    "-o",
     "ServerAliveCountMax=2",
     ...control,
-  ];
+  ].flatMap((option) => ["-o", option]);
 }
 
 let ownHolder = "";
@@ -469,4 +441,94 @@ export function release(file: string, restore = ""): void {
   } catch {
     // A record left behind reads as free once this process ends.
   }
+}
+
+const PROC_ALL_PIDS = 1;
+const PROC_RUID_ONLY = 5;
+const VNODE_PATH_INFO = 9;
+const VNODE_INFO_BYTES = 152;
+const PATH_BYTES = 1024;
+const VNODE_PATH_INFO_BYTES = 2 * (VNODE_INFO_BYTES + PATH_BYTES);
+const SHORT_BSD_INFO = 13;
+const SHORT_BSD_INFO_BYTES = 64;
+const PROGRAM_BYTES = 4096;
+const FIRST_PIDS = 4096;
+const SYMBOLS = {
+  proc_listpids: { args: [FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+  proc_pidinfo: {
+    args: [FFIType.i32, FFIType.i32, FFIType.u64, FFIType.ptr, FFIType.i32],
+    returns: FFIType.i32,
+  },
+  proc_pidpath: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+  proc_regionfilename: { args: [FFIType.i32, FFIType.u64, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+} as const;
+let libproc: ReturnType<typeof dlopen<typeof SYMBOLS>>["symbols"] | null = null;
+
+function cString(buffer: Uint8Array): string | null {
+  const end = buffer.indexOf(0);
+  const text = DECODER.decode(end === -1 ? buffer : buffer.subarray(0, end));
+  return text === "" ? null : text;
+}
+
+function listedPids(lib: NonNullable<typeof libproc>): Int32Array {
+  const uid = runtimeProcess.getuid?.();
+  const type = uid === undefined ? PROC_ALL_PIDS : PROC_RUID_ONLY;
+  for (let room = FIRST_PIDS; ; room *= 2) {
+    const pids = new Int32Array(room);
+    const bytes = lib.proc_listpids(type, uid ?? 0, pids, pids.byteLength);
+    if (bytes < 0) throw new Error("libproc could not list the host's processes");
+    const count = Math.trunc(bytes / 4);
+    if (count < room) return pids.subarray(0, count);
+  }
+}
+
+export function processTable() {
+  libproc ??= dlopen("/usr/lib/libproc.dylib", SYMBOLS).symbols;
+  const lib = libproc;
+  const info = new Uint8Array(VNODE_PATH_INFO_BYTES);
+  const bsd = new DataView(new ArrayBuffer(SHORT_BSD_INFO_BYTES));
+  const bsdBytes = new Uint8Array(bsd.buffer);
+  const path = new Uint8Array(PROGRAM_BYTES);
+  return [...listedPids(lib)].map((pid) => {
+    const filled = lib.proc_pidinfo(pid, VNODE_PATH_INFO, 0, info, info.byteLength);
+    const cwd =
+      filled === info.byteLength
+        ? cString(info.subarray(VNODE_INFO_BYTES, VNODE_INFO_BYTES + PATH_BYTES))
+        : null;
+    const pathLen = lib.proc_pidpath(pid, path, path.byteLength);
+    const regionLen = pathLen > 0 ? pathLen : lib.proc_regionfilename(pid, 0, path, path.byteLength);
+    const kin =
+      lib.proc_pidinfo(pid, SHORT_BSD_INFO, 0, bsdBytes, SHORT_BSD_INFO_BYTES) === SHORT_BSD_INFO_BYTES;
+    return {
+      pid,
+      ppid: kin ? bsd.getUint32(4, true) : 0,
+      pgid: kin ? bsd.getUint32(8, true) : 0,
+      cwd,
+      program: regionLen > 0 ? cString(path.subarray(0, regionLen)) : null,
+    };
+  });
+}
+
+export async function pooled<Item, Result>(
+  items: readonly Item[],
+  width: number,
+  run: (item: Item) => Promise<Result>,
+): Promise<Result[]> {
+  const results: Result[] = [];
+  let failure: { readonly thrown: unknown } | undefined;
+  const queue = items.entries();
+  const worker = async (): Promise<void> => {
+    for (const [index, item] of queue) {
+      if (failure !== undefined) return;
+      try {
+        results[index] = await run(item);
+      } catch (error) {
+        failure ??= { thrown: error };
+      }
+    }
+  };
+  const places = Math.max(1, Math.min(Math.floor(width) || 1, items.length));
+  await Promise.all(Array.from({ length: places }, worker));
+  if (failure !== undefined) throw asError(failure.thrown);
+  return results;
 }

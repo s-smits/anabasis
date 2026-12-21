@@ -1,7 +1,7 @@
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { requestedModels, traced, type TraceRole } from "#src/kernel/trace.ts";
-import { HOUR_MS } from "#src/meta/clock.ts";
+import { HOUR_MS } from "#src/meta/text.ts";
 import { isNumber, isString } from "#src/meta/json-shape.ts";
 import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { envRunsFile } from "./host-config.ts";

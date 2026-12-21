@@ -36,11 +36,10 @@ import {
 } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
 import { updateUsage } from "../../../vendor/pi-claude-bridge/usage.ts";
 import { sameServedModel, TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
-import { boundText } from "../../meta/bounded-text.ts";
+import { boundText } from "../../meta/text.ts";
 import { sha256 } from "../../meta/digest.ts";
 import { existsSync, mkdirSync } from "../../meta/filesystem.ts";
-import { asRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
-import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
+import { asRecord, isString, type JsonObject, keyIfDefined, keysIf } from "../../meta/json-shape.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { errorMessage, runtimeProcess, warn } from "../../meta/process.ts";
 import { raceTimed } from "../../meta/subprocess.ts";

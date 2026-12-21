@@ -1,4 +1,4 @@
-import { recordCondition, settingId } from "../src/kernel/condition.ts";
+import { proposalsOf, recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterEach, expect, it } from "bun:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
@@ -8,7 +8,6 @@ import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
 import { liveChecker } from "../src/kernel/acceptance.ts";
 import { DEFAULT_LEVEL } from "../src/kernel/compare.ts";
-import { proposalsOf } from "../src/kernel/solves.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
@@ -24,7 +23,7 @@ import {
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { basename, dirname, join } from "../src/meta/path.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { requireJsonValue } from "../src/meta/digest.ts";
 import { publicView } from "../src/solver/prompt.ts";
 import { openCampaign, settingAsked } from "../tools/campaign/campaign.ts";
 import { contractOf, readPack, stageExam, taskCheckers } from "../tools/campaign/exam.ts";

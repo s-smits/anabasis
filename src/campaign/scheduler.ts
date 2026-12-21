@@ -1,6 +1,6 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { comparisonFloor, minUnanimousTasks, poweredFloor } from "../kernel/compare.ts";
-import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
+import { eventsOf, type LogEvent, REFERENCE_KINDS } from "../kernel/log.ts";
 import {
   freshIncumbent,
   headroomStatus,
@@ -18,15 +18,16 @@ import { draftRecord, openingOf } from "./opening.ts";
 import {
   campaignState,
   crashedRun,
+  type Ending,
   heldOut,
   type Plan,
   referenceRoom,
+  type ScheduledAction,
   sessionInterrupted,
+  short,
 } from "./admission.ts";
-import { type Ending, type ScheduledAction, short } from "./move.ts";
 
 const PROMOTED = "harness.promoted";
-const REF_KINDS: readonly EventKind[] = [PROMOTED, "harness.reverted"];
 const SHORT_OF_TASKS = ["no-held", "held-short"] as const;
 const WANTS_TASKS = "need more evaluation tasks before comparing";
 const BUILDS_AND_ASKS = "Builder continues and requests new tasks";
@@ -182,9 +183,9 @@ function exam(state: CampaignState): Move | null {
   const { events, plan, supply, refused } = state;
   if (plan.prompted && draftRecord(events) === null) return bound(state) ?? drafting(events);
   if (supply.frozen) return null;
-  if (refused.has("unread") || supply.faults === 0) {
-    const reviewer = openingOf(events)?.seats.reviewer;
-    const error = unaudited(events, plan.currentInstrument, reviewer != null);
+  const unread = refused.has("unread");
+  if (unread || supply.faults === 0) {
+    const error = unaudited(events, plan.currentInstrument, openingOf(events)?.seats.reviewer != null);
     if (error !== null) {
       if (nonRetryableProvider(error)) {
         return end(
@@ -196,21 +197,20 @@ function exam(state: CampaignState): Move | null {
       if (bounded !== null) return bounded;
       if (error === DEFECTS_AFTER_FREEZE) return drafting(events);
       const retries = recoveryAttempts(events);
-      if (retries >= DRAFTS) {
-        return end(
-          "exam",
-          `the reviewer's audit of the frozen draft failed ${plural(retries, "recovery attempt")} (${error}): the exam is not frozen unaudited`,
-        );
-      }
-      return {
-        move: "draft",
-        why:
-          error === INSTRUMENT_MISMATCH
-            ? "re-auditing the standing draft after exam instrument drift"
-            : "re-auditing the frozen draft after a retryable reviewer error",
-      };
+      return retries >= DRAFTS
+        ? end(
+            "exam",
+            `the reviewer's audit of the frozen draft failed ${plural(retries, "recovery attempt")} (${error}): the exam is not frozen unaudited`,
+          )
+        : {
+            move: "draft",
+            why:
+              error === INSTRUMENT_MISMATCH
+                ? "re-auditing the standing draft after exam instrument drift"
+                : "re-auditing the frozen draft after a retryable reviewer error",
+          };
     }
-    if (!refused.has("unread") && plan.attended === true) {
+    if (!unread && plan.attended === true) {
       return end(
         "exam",
         "checker audit passed with no faults and the exam is not frozen: freeze it via tools/eval/accept.ts --freeze before spending on solves",
@@ -218,7 +218,7 @@ function exam(state: CampaignState): Move | null {
     }
     return {
       move: "accept",
-      why: refused.has("unread")
+      why: unread
         ? "checker has not been audited yet: running all control answers and the empty answer before spending on solves"
         : "checker read passed without freezing: completing freeze before spending on solves",
     };
@@ -251,12 +251,12 @@ export function unaudited(
     ({ event: { data } }) => data.session === session,
   );
   const last = sessionAudits.at(-1)?.event.data;
-  if (isString(last?.error)) return last.error;
-  if (last?.verdict === "skipped") return textOf(last.summary, "draft audit skipped");
+  if (last === undefined) return requireAudit ? "the drafted exam has no independent audit" : null;
+  if (isString(last.error)) return last.error;
+  if (last.verdict === "skipped") return textOf(last.summary, "draft audit skipped");
   if (sessionAudits.findLast(({ index }) => index > drafted.index)?.event.data.verdict === "defects") {
     return DEFECTS_AFTER_FREEZE;
   }
-  if (last === undefined) return requireAudit ? "the drafted exam has no independent audit" : null;
   if (last.verdict !== "sound") return "the drafted exam's last independent audit did not return sound";
   return currentInstrument !== undefined && last.instrumentDigest !== currentInstrument
     ? INSTRUMENT_MISMATCH
@@ -480,8 +480,9 @@ function pendingPromotion(state: CampaignState): Move | null {
       why: `harness ${short(waiting)} cleared the promotion threshold`,
     };
   }
-  const earlier = reports.toReversed().flatMap(({ old, fresh }) => (old === reference ? [fresh] : []));
-  const pending = earlier.find((harness) => harness !== waiting && readStep(state, harness));
+  const pending = reports
+    .toReversed()
+    .find(({ old, fresh }) => old === reference && fresh !== waiting && readStep(state, fresh))?.fresh;
   return pending === undefined
     ? null
     : {
@@ -603,7 +604,7 @@ export function practiceDue(
   for (const {
     index: at,
     event: { kind, data },
-  } of eventsOf(events, [...REF_KINDS, "comparison.reported"])) {
+  } of eventsOf(events, [...REFERENCE_KINDS, "comparison.reported"])) {
     if (kind === "comparison.reported") {
       if (seen.has(data.session)) continue;
       seen.add(data.session);

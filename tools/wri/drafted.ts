@@ -2,14 +2,13 @@ import { DRAFT_NOTES_HEADING, draftOf, openingOf, stagedExamOf } from "#src/camp
 import { type Draft, draftFaults } from "#src/examiner/draft.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
 import { type AnswerFile, capturedFiles, readAnswerFiles } from "#src/kernel/answer-files.ts";
-import { answerFormatFault } from "#src/kernel/answer-schema.ts";
-import { objectiveLine } from "#src/kernel/contract.ts";
+import { answerFormatFault, objectiveLine } from "#src/kernel/contract.ts";
 import { practiceRan, ranUnder, solvesIn, verdictsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { callsOf } from "#src/kernel/trace.ts";
 import { spelled, type Task } from "#src/kernel/verify.ts";
-import { sha256 } from "#src/meta/digest.ts";
+import { hashJsonValue, sha256 } from "#src/meta/digest.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import {
   capturedJsonParse,
@@ -30,7 +29,6 @@ import {
 } from "#src/meta/json-shape.ts";
 import { join, sep } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { hashJsonValue } from "#src/meta/stable-json.ts";
 import { plural } from "#src/meta/text.ts";
 import { contractOf, readPack, taskCheckers } from "#tools/campaign/exam.ts";
 import { archiveOf } from "#tools/runs/registry.ts";

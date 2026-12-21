@@ -2,9 +2,15 @@ import { keepCutNotes } from "#src/sandbox/policy.ts";
 import { backends } from "#src/agent/backends/models.ts";
 import { needsStarterCheck } from "#src/campaign/climb.ts";
 import { nextAction, supplyRun } from "#src/campaign/scheduler.ts";
-import { decidedLine, type ScheduledAction } from "#src/campaign/move.ts";
-import { AGENT_ROLES, draftRecord, type Opening, openingOf } from "#src/campaign/opening.ts";
-import { boundedPause, pendingSignals } from "#src/campaign/signal.ts";
+import { decidedLine, type ScheduledAction } from "#src/campaign/admission.ts";
+import {
+  AGENT_ROLES,
+  boundedPause,
+  draftRecord,
+  type Opening,
+  openingOf,
+  pendingSignals,
+} from "#src/campaign/opening.ts";
 import { keepPractised } from "#src/builder/session.ts";
 import { unadmitted } from "#src/kernel/acceptance.ts";
 import {
@@ -22,8 +28,7 @@ import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, isUnderpoweredPool, sizeLines } from "#src/kernel/compare.ts";
 import { existsSync, mkdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
-import { asRecord, asString, asStrings, type JsonObject } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { asRecord, asString, asStrings, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { asError, errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { tavilySearchTools } from "#src/tools/answer.ts";

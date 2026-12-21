@@ -3,11 +3,15 @@ import {
   isScreenLosing,
   isSignificant,
   JUDGE_STEP,
+  type JudgeWeights,
+  type ObjectiveRule,
   objectiveScoreDelta,
+  type Paired,
   pointsOf,
   SCREEN_MIN_TASKS,
   signFlipP,
   signTestP,
+  type StepTest,
   TIE_BREAK_STEP,
   TIE_TOLERANCE,
   UNMEASURED,
@@ -15,15 +19,21 @@ import {
   wholePoints,
   wilcoxonP,
 } from "#src/kernel/compare.ts";
-import type { JudgeWeights, ObjectiveRule, Paired, StepTest } from "#src/kernel/compare.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import type { ComparisonReport } from "#src/kernel/reports.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { gitText } from "#src/meta/git.ts";
-import { asRecord, isBoolean, isFunction, isNumber, isObject, isString } from "#src/meta/json-shape.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import {
+  asRecord,
+  isBoolean,
+  isFunction,
+  isNumber,
+  isObject,
+  isString,
+  keyIfDefined,
+} from "#src/meta/json-shape.ts";
 import { join, resolve } from "#src/meta/path.ts";
-import { median } from "#src/meta/tally.ts";
+import { median } from "#src/meta/text.ts";
 import { type Comparison, once, paired, recordOf, type Solve, swapped, type Task, timeOf } from "./record.ts";
 
 export const MEASURES = ["validity", "objective", "bill"] as const;

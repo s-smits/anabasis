@@ -5,8 +5,7 @@ import { OPENING } from "../src/kernel/solves.ts";
 import { scoredSet } from "../src/campaign/round.ts";
 import { isSignificant, wilcoxonP } from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { asRecord, isString, type JsonObject } from "../src/meta/json-shape.ts";
-import { keyIfDefined } from "../src/meta/optional-key.ts";
+import { asRecord, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { roundSolves } from "./helpers/logged-round.ts";
 
 const STARTER = "a".repeat(64);

@@ -1,4 +1,4 @@
-import { boundText } from "../../src/meta/bounded-text.ts";
+import { boundText } from "../../src/meta/text.ts";
 import {
   existsSync,
   mkdirSync,
@@ -10,7 +10,7 @@ import {
 import { availableParallelism, loadavg } from "../../src/meta/os.ts";
 import { processAnswers, runtimeProcess } from "../../src/meta/process.ts";
 import { join, resolve } from "../../src/meta/path.ts";
-import { compareCodeUnits } from "../../src/meta/stable-json.ts";
+import { compareCodeUnits } from "../../src/meta/digest.ts";
 import {
   decodeOutput,
   interruptAndReapProcessGroup,
@@ -18,8 +18,7 @@ import {
   runSync,
   terminateAndReapProcessGroupId,
 } from "../../src/meta/subprocess.ts";
-import { SUITE_SCRATCH_ROOT } from "../../src/sandbox/policy.ts";
-import { claim, releaseRoot } from "../../src/sandbox/sandbox-root.ts";
+import { claim, releaseRoot, SUITE_SCRATCH_ROOT } from "../../src/sandbox/policy.ts";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
 const TIMINGS = join(REPO_ROOT, "test/.test-timings.json");

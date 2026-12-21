@@ -1,4 +1,4 @@
-import { conditionId, settingId } from "../src/kernel/condition.ts";
+import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/subprocess.ts";
 import { append, read } from "../src/kernel/log.ts";
@@ -50,7 +50,7 @@ import {
 } from "../tools/campaign/round.ts";
 import { scoredSet } from "../src/campaign/round.ts";
 import { contractHash, publicContractHash } from "../src/kernel/contract.ts";
-import { requireJsonValue } from "../src/meta/stable-json.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { condition as testCondition } from "./helpers/examiner-seat.ts";
 import { sessionCommand } from "../tools/campaign/session.ts";
 
@@ -720,7 +720,7 @@ describe("the judged comparison's reserve", () => {
         const solve = `sv-${String(solveSeq)}`;
         const version = taskVersion(pkg);
         const condObj = testCondition(version, harness.digest);
-        const cond = conditionId(condObj);
+        const cond = hashJsonValue(condObj);
         append(campaign.log, "condition.recorded", { id: cond, condition: requireJsonValue(condObj) });
         append(campaign.log, "solve.started", {
           solve,
@@ -903,7 +903,7 @@ describe("the judged comparison's reserve", () => {
         const solve = `fi-${String(seq)}`;
         const version = taskVersion(pkg);
         const condObj = testCondition(version, harness.digest);
-        const cond = conditionId(condObj);
+        const cond = hashJsonValue(condObj);
         append(campaign.log, "condition.recorded", { id: cond, condition: requireJsonValue(condObj) });
         append(campaign.log, "solve.started", {
           solve,

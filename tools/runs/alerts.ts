@@ -5,8 +5,7 @@ import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
 import { asRecord, isBoolean, isNumber, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { countBy } from "#src/meta/tally.ts";
-import { plural } from "#src/meta/text.ts";
+import { countBy, plural } from "#src/meta/text.ts";
 import { keepsItself } from "./logins.ts";
 import { onStatus } from "./pulse.ts";
 import { effectiveEndedOf, lastLaunch, runState, type RunState } from "./receipt.ts";
@@ -19,10 +18,11 @@ import {
   logEvents,
   processes,
   remember,
+  type Run,
+  type Running,
   runs,
   writers,
 } from "./registry.ts";
-import type { Run, Running } from "./registry.ts";
 import { answerOf, asked, logAcross } from "./snapshots.ts";
 import { climbed, ENDED, type Promotion, promotionsOf, word } from "./summary.ts";
 
@@ -98,8 +98,7 @@ const parseAlertState = (raw: JsonValue): AlertState | null => {
 };
 const parseHostRows = (raw: JsonValue): HostRows | null => {
   const r = asRecord(raw);
-  const ok =
-    r !== null &&
+  return r !== null &&
     Array.isArray(r.rows) &&
     [r.held, r.retired].every(isStrings) &&
     r.rows.every((item) => {
@@ -113,8 +112,9 @@ const parseHostRows = (raw: JsonValue): HostRows | null => {
         isStrings(row.endings) &&
         Array.isArray(row.promotions)
       );
-    });
-  return ok ? parseJsonAs<HostRows>(r) : null;
+    })
+    ? parseJsonAs<HostRows>(r)
+    : null;
 };
 
 function rowOf(run: Run, running: readonly Running[], now: number): Row {
@@ -226,26 +226,23 @@ export function alertsOf(
   for (const host of down) {
     const silent = looks[host] ?? 1;
     const open = Object.values(before?.runs ?? {}).some((seen) => seen.host === host && seen.ending === null);
-    if (before !== null && !before.down.includes(host)) {
+    if (before !== null && !before.down.includes(host))
       lines.push(`${host}: unreachable from this checkout; retaining last known run status`);
-    } else if (open && silent % REPEAT_ALERT_CYCLES === 0) {
+    else if (open && silent % REPEAT_ALERT_CYCLES === 0)
       lines.push(
         `${host}: unreachable for ${String(silent)} consecutive polls while a run was last seen active`,
       );
-    }
   }
   for (const [name, seen] of Object.entries(before?.runs ?? {})) {
     if (current.has(name)) continue;
     if (held.has(name) || !answered.has(seen.host)) next[name] = seen;
-    else if (seen.ending === null && !retired.has(name)) {
+    else if (seen.ending === null && !retired.has(name))
       lines.push(`${name} (${seen.host}): left the registry with no ending seen`);
-    }
   }
   for (const [name, { host, row }] of current) {
     const now = seenOf(row, host);
-    if (before !== null) {
+    if (before !== null)
       lines.push(...newsOf(row, now, before.runs[name]).map((line) => `${name} (${host}): ${line}`));
-    }
     next[name] = now;
   }
   if (before === null) {

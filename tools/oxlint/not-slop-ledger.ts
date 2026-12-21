@@ -1,6 +1,5 @@
-import { boundText } from "../../src/meta/bounded-text.ts";
-import { sha256 } from "../../src/meta/digest.ts";
-import { compareCodeUnits } from "../../src/meta/stable-json.ts";
+import { boundText } from "../../src/meta/text.ts";
+import { compareCodeUnits, sha256 } from "../../src/meta/digest.ts";
 import { PLUGINS } from "./plugins.ts";
 
 export const NOT_SLOP_LEDGER = "tools/oxlint/not-slop.tsv";

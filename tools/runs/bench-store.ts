@@ -1,7 +1,6 @@
 import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import { retainedPromotedDigests } from "#src/campaign/climb.ts";
-import { openingOf } from "#src/campaign/opening.ts";
-import { pendingAfterReport } from "#src/campaign/signal.ts";
+import { openingOf, pendingAfterReport } from "#src/campaign/opening.ts";
 import { BARE_HARNESS_DIGEST } from "#src/harness/files.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
 import { existsSync, isContainedRealDir, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
@@ -19,7 +18,7 @@ import {
 } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
-import { compareCodeUnits, hashJsonValue } from "#src/meta/stable-json.ts";
+import { compareCodeUnits, hashJsonValue } from "#src/meta/digest.ts";
 import {
   BASELINE_PREFIXES,
   type BlindRegistry,
@@ -515,17 +514,15 @@ export function armFaults(
       if (
         (isNativeRuntime(first.runtime) || lockState.lock !== null) &&
         (!CANONICAL_HARNESS_DIGEST.test(first.harness) || first.harness === BARE_HARNESS_DIGEST)
-      ) {
+      )
         faults.push(`${role} invalid built harness digest`);
-      }
     } else if (
       strict &&
       own.some(
         (rec) => rec.tier !== first.tier || !baselineProvenanceOk(rec, lockState.lock !== null, leadHarness),
       )
-    ) {
+    )
       faults.push(`${role} invalid baseline provenance`);
-    }
     const fault = verifyLocalExport(
       store,
       arm,
@@ -619,9 +616,8 @@ export function selectQualifiedPair(
       if (
         contract.expectedCampaign !== undefined &&
         p.built.some((r) => r.campaign !== null && r.campaign !== contract.expectedCampaign)
-      ) {
+      )
         return false;
-      }
       return !pairHasFaults(store, p, snap, contract);
     }).toSorted(
       (a, b) =>
@@ -648,13 +644,12 @@ export function completedBenchPairs(
   const snap = readJudgedStoreSnapshot(store);
   const opts = { canonicalTotals: benchName === "jobbench" ? JOBBENCH_CANONICAL_MAX : undefined };
   return pairedArmsOf(snap.records, (p) => {
-    if (p.runtime !== p.baselineRuntime) return false;
     if (
-      options.includeTabled !== true &&
-      scoredCovers(join(store, "scored", `${p.arm}.txt`), p.sharedTasks.length)
-    ) {
+      p.runtime !== p.baselineRuntime ||
+      (options.includeTabled !== true &&
+        scoredCovers(join(store, "scored", `${p.arm}.txt`), p.sharedTasks.length))
+    )
       return false;
-    }
     const [ownBuilt, ownBase] = [snap.byArm.get(p.arm) ?? [], snap.byArm.get(p.baselineArm) ?? []];
     return (
       ownBuilt.length === ownBase.length &&

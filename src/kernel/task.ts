@@ -1,5 +1,5 @@
 import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-layout.ts";
-import { sha256 } from "../meta/digest.ts";
+import { hashJsonValue, sha256 } from "../meta/digest.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
@@ -13,7 +13,6 @@ import {
 } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import { hashJsonValue } from "../meta/stable-json.ts";
 import { DELIVERABLES, fileRowBytes, isReservedWorkspacePath, TASK_FILES } from "./answer-files.ts";
 import type { Contract } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
@@ -32,32 +31,12 @@ export interface TaskPackage extends Task {
 }
 
 export const exampleId = (index: number): string => `ex-${String(index + 1).padStart(3, "0")}`;
-
-interface Passed {
-  readonly outcome: "passed";
-}
-interface Refused {
-  readonly outcome: "refused";
-  readonly reason: string;
-}
-
-interface Folded {
-  state: TaskState;
-  admitted: boolean;
-}
-
-interface TaskSets {
-  readonly states: Map<string, TaskState>;
-  readonly held: readonly string[];
-  readonly released: readonly string[];
-}
-
 export const INLINE_INPUT_BYTES = 64 * 1024;
 
 const LADDER = "ladder";
 const TASK_STATES = ["held", "refused", "released", "disputed"] as const;
-
 type TaskState = (typeof TASK_STATES)[number];
+type Folded = { state: TaskState; admitted: boolean };
 
 const NEXT: Readonly<Record<TaskState, readonly TaskState[]>> = {
   held: ["refused", "released", "disputed"],
@@ -65,7 +44,6 @@ const NEXT: Readonly<Record<TaskState, readonly TaskState[]>> = {
   refused: [],
   disputed: [],
 };
-
 const ONCE_HELD: ReadonlySet<string> = new Set([
   "held",
   "too-hard",
@@ -75,17 +53,6 @@ const ONCE_HELD: ReadonlySet<string> = new Set([
   LADDER,
 ]);
 
-const ADMISSION_RECORD = 1;
-interface TaskEvent {
-  readonly index: number;
-  readonly event: LogEvent;
-}
-
-export function releasedVersions(data: JsonObject): readonly string[] {
-  if (data.state !== "released") return [];
-  return stateVersions(data);
-}
-
 function stateVersions(data: JsonObject): readonly string[] {
   if (isString(data.version)) return [data.version];
   if (!Array.isArray(data.versions) || data.versions.length === 0 || !data.versions.every(isString))
@@ -93,41 +60,36 @@ function stateVersions(data: JsonObject): readonly string[] {
   return data.versions;
 }
 
-const taskEventsOf = memoByArray((events: readonly LogEvent[]): readonly TaskEvent[] => {
-  const list: TaskEvent[] = [];
+export const releasedVersions = (data: JsonObject): readonly string[] =>
+  data.state === "released" ? stateVersions(data) : [];
+
+export const foldsEvent = (kind: EventKind): boolean => kind.startsWith("task.");
+
+const taskEventsOf = memoByArray((events: readonly LogEvent[]) => {
+  const list: { readonly index: number; readonly event: LogEvent }[] = [];
   for (const [index, event] of events.entries()) {
     if (event.kind === "task.state" && event.data.versions !== undefined) {
-      for (const version of stateVersions(event.data)) {
+      for (const version of stateVersions(event.data))
         list.push({ index, event: { ...event, data: { ...event.data, version } } });
-      }
     } else if (foldsEvent(event.kind)) list.push({ index, event });
   }
   return list;
 });
 
-export function seededPath(path: string, filesDir = ""): string {
-  if (filesDir !== "") return `${filesDir}/${path}`;
-  return isReservedWorkspacePath(path) ? `${TASK_FILES}/${path}` : path;
-}
+export const seededPath = (path: string, filesDir = ""): string =>
+  filesDir !== "" ? `${filesDir}/${path}` : isReservedWorkspacePath(path) ? `${TASK_FILES}/${path}` : path;
 
-function scanPublicFiles(publicInput: JsonValue): {
-  readonly files: Map<string, Buffer>;
-  readonly byIndex: Map<number, Buffer>;
-  readonly fault: string | null;
-} {
-  const files = new Map<string, Buffer>();
-  const byIndex = new Map<number, Buffer>();
+function scanPublicFiles(publicInput: JsonValue) {
+  const [files, byIndex] = [new Map<string, Buffer>(), new Map<number, Buffer>()];
   const raw = asRecord(publicInput)?.files;
   if (raw === undefined) return { files, byIndex, fault: null };
-  if (!Array.isArray(raw)) {
+  if (!Array.isArray(raw))
     return {
       files,
       byIndex,
       fault: "publicInput.files must be an array of { path, text | base64 | entries } file entries",
     };
-  }
-  let fault: string | null = null;
-  let total = 0;
+  let [fault, total]: [string | null, number] = [null, 0];
   for (const [index, each] of raw.entries()) {
     const row = asRecord(each);
     const path = asString(row?.path);
@@ -178,39 +140,33 @@ export function publicInputIdentity(input: JsonValue): string {
 function openedFrom(publicInput: JsonValue, byIndex: ReadonlyMap<number, Buffer>, filesDir = ""): JsonValue {
   const record = asRecord(publicInput);
   if (record === null || !Array.isArray(record.files) || byIndex.size === 0) return publicInput;
-  const files = record.files.map((row, index) => {
-    const held = asRecord(row);
-    const bytes = byIndex.get(index);
-    if (held === null || bytes === undefined || !isString(held.path)) return row;
-    const { text: _t, base64: _b, entries: _e, ...rest } = held;
-    return { ...rest, path: held.path, file: seededPath(held.path, filesDir), bytes: bytes.length };
-  });
-  return { ...record, files };
+  return {
+    ...record,
+    files: record.files.map((row, index) => {
+      const held = asRecord(row);
+      const bytes = byIndex.get(index);
+      if (held === null || bytes === undefined || !isString(held.path)) return row;
+      const { text: _t, base64: _b, entries: _e, ...rest } = held;
+      return { ...rest, path: held.path, file: seededPath(held.path, filesDir), bytes: bytes.length };
+    }),
+  };
 }
 
 export const opened = (publicInput: JsonValue, filesDir = ""): JsonValue =>
   openedFrom(publicInput, scanPublicFiles(publicInput).byIndex, filesDir);
 
-export function packageGate(contract: Contract, task: TaskPackage): Passed | Refused {
-  const reason = packageFault(contract, task);
-  return reason === null ? { outcome: "passed" } : { outcome: "refused", reason };
-}
-
-function unresolvedFromFile(root: JsonValue): string | null {
-  const stack: JsonValue[] = [root];
-  while (stack.length > 0) {
-    const node = stack.pop();
-    if (Array.isArray(node)) {
-      for (const item of node) stack.push(item);
-      continue;
-    }
-    const rec = asRecord(node);
-    if (rec === null) continue;
+function unresolvedFromFile(node: JsonValue): string | null {
+  const rec = asRecord(node);
+  if (rec !== null) {
     const keys = Object.keys(rec);
-    if (keys.length === 1 && keys[0] === "from_file" && isString(rec.from_file)) {
+    if (keys.length === 1 && keys[0] === "from_file" && isString(rec.from_file))
       return `unresolved from_file reference "${rec.from_file}"`;
-    }
-    for (const value of Object.values(rec)) stack.push(value);
+  }
+  const children = Array.isArray(node) ? node : rec !== null ? Object.values(rec) : null;
+  if (children === null) return null;
+  for (const item of children) {
+    const hit = unresolvedFromFile(item);
+    if (hit !== null) return hit;
   }
   return null;
 }
@@ -257,13 +213,10 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
   const listed = new Set(task.ruleIds);
   for (const check of checks) {
     const cited: unknown = check.citedDecisionIds;
-    if (!Array.isArray(cited) || cited.length === 0 || !cited.every(isString)) {
+    if (!Array.isArray(cited) || cited.length === 0 || !cited.every(isString))
       return `check ${check.id} cites no rule by id`;
-    }
     const unlisted = cited.find((id) => !listed.has(id));
-    if (unlisted !== undefined) {
-      return `check ${check.id} enforces ${unlisted}, which the task does not list`;
-    }
+    if (unlisted !== undefined) return `check ${check.id} enforces ${unlisted}, which the task does not list`;
     try {
       checkEvaluationRequest(check, { publicTask: task, artifact: null, hidden: task.hidden });
     } catch (error) {
@@ -271,6 +224,14 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
     }
   }
   return null;
+}
+
+export function packageGate(
+  contract: Contract,
+  task: TaskPackage,
+): { readonly outcome: "passed" } | { readonly outcome: "refused"; readonly reason: string } {
+  const reason = packageFault(contract, task);
+  return reason === null ? { outcome: "passed" } : { outcome: "refused", reason };
 }
 
 export function taskVersion(task: TaskPackage, captured?: Readonly<Record<string, string>>): string {
@@ -284,19 +245,49 @@ export function taskVersion(task: TaskPackage, captured?: Readonly<Record<string
   return hashJsonValue({ ...parts, checks: program });
 }
 
-export function foldsEvent(kind: EventKind): boolean {
-  return kind.startsWith("task.");
-}
+export const heldAtGate = (outcome: JsonValue | undefined): boolean =>
+  outcome === "passed" || outcome === LADDER;
 
-export function taskStates(events: readonly LogEvent[], upTo = events.length - 1): Map<string, TaskState> {
-  return taskSets(events, upTo).states;
-}
+export const admissionsOf = (events: readonly LogEvent[]): Map<string, boolean> =>
+  new Map(
+    taskEventsOf(events).flatMap(({ event: { kind, data } }) =>
+      kind === "task.gate" && isString(data.version)
+        ? [[data.version, heldAtGate(data.outcome)] as const]
+        : [],
+    ),
+  );
 
-function computeTaskSets(events: readonly LogEvent[], upTo: number): TaskSets {
+export function taskSets(events: readonly LogEvent[], upTo = events.length - 1) {
   const tasks = new Map<string, Folded>();
-  for (const { index, event } of taskEventsOf(events)) {
+  for (const {
+    index,
+    event: { at, kind, data },
+  } of taskEventsOf(events)) {
     if (index > upTo) break;
-    step(tasks, event);
+    const { version } = data;
+    if (!isString(version)) throw new Error(`${at}: ${kind} names no task version`);
+    const task = tasks.get(version);
+    if (kind === "task.proposed") {
+      if (task !== undefined) throw new Error(`${at}: task ${version} is proposed twice`);
+      tasks.set(version, { state: "held", admitted: false });
+      continue;
+    }
+    if (task === undefined) throw new Error(`${at}: task ${version} is not proposed`);
+    if (kind === "task.gate" && data.gate === 1) {
+      if (task.admitted) throw new Error(`${at}: task ${version} logs its gate twice`);
+      task.admitted = heldAtGate(data.outcome);
+    } else if (kind === "task.state") {
+      const named = textOf(data.state);
+      const to = ONCE_HELD.has(named) ? "held" : TASK_STATES.find((state) => state === named);
+      const from = task.state;
+      if (to === undefined || (to === "held" ? from !== "held" : !NEXT[from].includes(to)))
+        throw new Error(
+          `${at}: task ${version} cannot go from ${from} to ${to === undefined ? "no known state" : named}`,
+        );
+      if (to !== "refused" && to !== "held" && !task.admitted)
+        throw new Error(`${at}: task ${version} cannot go from ${from} to ${to} before its gate passed`);
+      task.state = to;
+    }
   }
   const states = new Map<string, TaskState>();
   const held: string[] = [];
@@ -309,59 +300,5 @@ function computeTaskSets(events: readonly LogEvent[], upTo: number): TaskSets {
   return { states, held, released };
 }
 
-const fullTaskSets = memoByArray((events: readonly LogEvent[]) => computeTaskSets(events, events.length - 1));
-
-export function taskSets(events: readonly LogEvent[], upTo = events.length - 1): TaskSets {
-  if (upTo < events.length - 1) return computeTaskSets(events, upTo);
-  const cached = fullTaskSets(events);
-  return { states: new Map(cached.states), held: cached.held.slice(), released: cached.released.slice() };
-}
-
-function step(tasks: Map<string, Folded>, { at, kind, data }: LogEvent): void {
-  const { version } = data;
-  if (!isString(version)) throw new Error(`${at}: ${kind} names no task version`);
-  const task = tasks.get(version);
-  if (kind === "task.proposed") {
-    if (task !== undefined) throw new Error(`${at}: task ${version} is proposed twice`);
-    tasks.set(version, { state: "held", admitted: false });
-    return;
-  }
-  if (task === undefined) throw new Error(`${at}: task ${version} is not proposed`);
-  const fault = kind === "task.gate" ? admit(task, data) : kind === "task.state" ? move(task, data) : null;
-  if (fault !== null) throw new Error(`${at}: task ${version} ${fault}`);
-}
-
-export function heldAtGate(outcome: JsonValue | undefined): boolean {
-  return outcome === "passed" || outcome === LADDER;
-}
-
-export function admissionsOf(events: readonly LogEvent[]): Map<string, boolean> {
-  return new Map(
-    taskEventsOf(events).flatMap(({ event: { kind, data } }) =>
-      kind === "task.gate" && isString(data.version)
-        ? [[data.version, heldAtGate(data.outcome)] as const]
-        : [],
-    ),
-  );
-}
-
-function admit(task: Folded, data: JsonObject): string | null {
-  if (data.gate !== ADMISSION_RECORD) return null;
-  if (task.admitted) return "logs its gate twice";
-  task.admitted = heldAtGate(data.outcome);
-  return null;
-}
-
-function move(task: Folded, data: JsonObject): string | null {
-  const named = textOf(data.state);
-  const to = ONCE_HELD.has(named) ? "held" : TASK_STATES.find((state) => state === named);
-  const from = task.state;
-  if (to === undefined || (to === "held" ? from !== "held" : !NEXT[from].includes(to))) {
-    return `cannot go from ${from} to ${to === undefined ? "no known state" : named}`;
-  }
-  if (to !== "refused" && to !== "held" && !task.admitted) {
-    return `cannot go from ${from} to ${to} before its gate passed`;
-  }
-  task.state = to;
-  return null;
-}
+export const taskStates = (events: readonly LogEvent[], upTo = events.length - 1): Map<string, TaskState> =>
+  taskSets(events, upTo).states;

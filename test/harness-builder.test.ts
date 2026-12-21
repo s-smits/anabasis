@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:te
 import { draftInstrumentDigest } from "../src/audit/draft-audit.ts";
 import { examine } from "../src/examiner/session.ts";
 import { append, LOG_FILE, type LogEvent, read } from "../src/kernel/log.ts";
-import { pendingSignals } from "../src/campaign/signal.ts";
+import { pendingSignals } from "../src/campaign/opening.ts";
 import {
   cpSync,
   existsSync,

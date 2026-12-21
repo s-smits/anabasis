@@ -1,7 +1,7 @@
-import { SIGNAL_KINDS, type SignalKind } from "#src/campaign/signal.ts";
+import { SIGNAL_KINDS, type SignalKind } from "#src/campaign/opening.ts";
 import { append, readFirstOfKind } from "#src/kernel/log.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
-import { keyIfDefined } from "#src/meta/optional-key.ts";
+import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { campaignLog } from "../runs/registry.ts";
 

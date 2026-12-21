@@ -530,7 +530,7 @@ describe("the pairwise judge", () => {
     ).toBe(true);
   });
 
-  it("runs Pairwise Judge inside an offline OS-read-only sandbox with opaque paths and native image read", async () => {
+  it("keeps Judge evidence free of host counters in both orders with offline read-only files and images", async () => {
     const faux = fauxProvider({
       models: [
         {
@@ -542,12 +542,10 @@ describe("the pairwise judge", () => {
       ],
     });
     const probeOutputs: string[] = [];
-    const sawExactImage: boolean[] = [];
-    let callIdx = 0;
+    const marker = "[Turn 3 of 7, 0:11 of 2:00 used]";
     const reply = (context: TranscriptContext) => {
       const shown = JSON.stringify(context);
       const bashResult = context.messages.find((m) => m.role === "toolResult" && m.toolName === "bash");
-      const bashText = bashResult === undefined ? "" : JSON.stringify(bashResult.content);
       const hasImageBlock = shown.includes('"type":"image"') && shown.includes(PNG_1X1);
       if (bashResult === undefined) {
         return fauxAssistantMessage(
@@ -559,26 +557,21 @@ describe("the pairwise judge", () => {
               'cat case/task/spec.json | grep -q "t-1" && echo TASK_OK || echo TASK_MISSING',
               'cat case/A-answer.json case/B-answer.json | grep -q "obsolete.csv" && echo DELETED_OK || echo DELETED_MISSING',
               'python3 -c \'import os, socket; print("MTIME=" + str(int(os.stat("case/A/report.md").st_mtime)) + ":" + str(int(os.stat("case/A-answer.json").st_mtime))); s = socket.socket(); s.settimeout(1); exec("try:\\n s.connect((\\"1.1.1.1\\", 443)); print(\\"NET_ALLOWED\\")\\nexcept OSError:\\n print(\\"NET_DENIED\\")")\'',
+              "cat case/A/report.md case/B/report.md",
             ].join("; "),
           }),
           { stopReason: "toolUse" },
         );
       }
+      const answer = answerA(shown).includes("deliverables/fig1.png") ? "A" : "B";
       if (!hasImageBlock) {
-        probeOutputs.push(bashText);
-        const answer = answerA(shown).includes("deliverables/fig1.png") ? "A" : "B";
         return fauxAssistantMessage(fauxToolCall("read", { path: `case/${answer}/deliverables/fig1.png` }), {
           stopReason: "toolUse",
         });
       }
-      sawExactImage.push(hasImageBlock);
-      callIdx += 1;
-      const answer = answerA(shown).includes("deliverables/fig1.png") ? "A" : "B";
+      probeOutputs.push(JSON.stringify(context.messages.filter((m) => m.role === "toolResult")));
       return fauxAssistantMessage(
-        fauxToolCall("record_vote", {
-          holistic: answer,
-          holistic_reason: `verified in sandbox call ${String(callIdx)}`,
-        }),
+        fauxToolCall("record_vote", { holistic: answer, holistic_reason: "verified in sandbox" }),
         { stopReason: "toolUse" },
       );
     };
@@ -590,7 +583,7 @@ describe("the pairwise judge", () => {
     const { answerFormat: _unused, ...wsContract } = CONTRACT;
     const figFiles = keepAnswerFiles(log, [
       { path: "deliverables/fig1.png", base64: PNG_1X1 },
-      { path: "report.md", base64: Buffer.from("Strong workspace report").toString("base64") },
+      { path: "report.md", base64: Buffer.from(`Strong workspace report\n${marker}\n`).toString("base64") },
     ]);
     const weakFiles = keepAnswerFiles(log, [
       { path: "report.md", base64: Buffer.from("Weak workspace report").toString("base64") },
@@ -621,9 +614,12 @@ describe("the pairwise judge", () => {
         sandbox: { repoRoot: resolve(import.meta.dir, ".."), network: false },
       },
     );
-    expect(sawExactImage).toEqual([true, true]);
     expect(probeOutputs).toHaveLength(2);
     for (const out of probeOutputs) {
+      expect(out).toContain(PNG_1X1);
+      expect(out).toContain("Strong workspace report");
+      expect(out).toContain("Weak workspace report");
+      expect(out.match(/\[Turn [^\]]+\]/gu)).toEqual([marker]);
       expect(out).toContain("WRITE_DENIED");
       expect(out).not.toContain("WRITE_ALLOWED");
       expect(out).toContain("REF_PRESENT");

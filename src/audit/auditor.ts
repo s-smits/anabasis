@@ -425,7 +425,7 @@ export async function runAuditSession(given: {
   readonly reader: AuditorConfig;
   readonly system: string;
   readonly opening: string;
-  readonly tools: () => readonly AgentTool[];
+  readonly tools: (progress: () => string) => readonly AgentTool[];
   readonly log: string;
   readonly over: () => boolean;
   readonly most: number;
@@ -456,15 +456,13 @@ export async function runAuditSession(given: {
       effort: reader.effort,
       system: given.system,
       opening: given.opening,
-      tools: given.tools().map((each) =>
-        endingWith(each, () => {
-          if (nudgedTurn === turns.length) return "";
-          nudgedTurn = turns.length;
-          const elapsed = (performance.now() - began) / 1000;
-          const wrap = most - turns.length <= 2 || wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
-          return `[Turn ${String(turns.length)} of ${String(most)}, ${clockText(elapsed)} of ${clockText(wallSeconds)} used${wrap ? "; wrap up and record your verdict now" : ""}]`;
-        }),
-      ),
+      tools: given.tools(() => {
+        if (nudgedTurn === turns.length) return "";
+        nudgedTurn = turns.length;
+        const elapsed = (performance.now() - began) / 1000;
+        const wrap = most - turns.length <= 2 || wallSeconds - elapsed <= Math.min(120, wallSeconds / 5);
+        return `[Turn ${String(turns.length)} of ${String(most)}, ${clockText(elapsed)} of ${clockText(wallSeconds)} used${wrap ? "; wrap up and record your verdict now" : ""}]`;
+      }),
       trace: { log, of: "referee" },
       over,
       turns,
@@ -516,20 +514,21 @@ export async function runWorkspaceAudit(given: {
         ws.resetWork();
         given.onReset?.();
       },
-      tools: () => [
-        ...ws.tools,
-        verifyDirTool({
-          cwd: ws.cwd,
-          verify: formedOnly(given.workspace.contract, given.verify),
-          targets: given.workspace.targets,
-          singleSlot: given.workspace.singleSlot,
-          workspace: isWorkspaceContract(given.workspace.contract),
-          ...keyIfDefined("budget", given.probeBudget),
-          onRow: given.onRow,
-          used: given.used,
-        }),
-        given.recordTool,
-      ],
+      tools: (progress) =>
+        [
+          ...ws.tools,
+          verifyDirTool({
+            cwd: ws.cwd,
+            verify: formedOnly(given.workspace.contract, given.verify),
+            targets: given.workspace.targets,
+            singleSlot: given.workspace.singleSlot,
+            workspace: isWorkspaceContract(given.workspace.contract),
+            ...keyIfDefined("budget", given.probeBudget),
+            onRow: given.onRow,
+            used: given.used,
+          }),
+          given.recordTool,
+        ].map((each) => endingWith(each, progress)),
       cwd: ws.cwd,
       env: ws.env,
       ...keyIfDefined("home", ws.home),

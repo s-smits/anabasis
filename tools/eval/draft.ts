@@ -9,16 +9,18 @@ import {
   persistedDraftDefects,
   reviewDraft,
 } from "#src/audit/draft-audit.ts";
-import { type AgentConfig, draftOf, openingOf } from "#src/campaign/opening.ts";
+import { affords, type AgentConfig, draftOf, flying, openingOf } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, type DraftReading } from "#src/examiner/draft.ts";
+import { referenceTrial } from "#src/examiner/record.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { parseArgs } from "#src/meta/process.ts";
+import { errorMessage, parseArgs } from "#src/meta/process.ts";
+import { pooled } from "#src/meta/subprocess.ts";
 import {
   type AskedSetting,
   campaignLog,
@@ -30,15 +32,19 @@ import {
   seatFork,
   SETTING_OPTIONS,
   settingAsked,
+  solvePath,
+  starter,
   stayAwake,
+  testSolverOf,
   worktreesOf,
 } from "../campaign/campaign.ts";
-import { draftReading } from "../campaign/exam.ts";
+import { draftReading, packageOf, readPack, sweepResources } from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
 import { keepReading } from "./accept.ts";
 
 export type DraftAuditor = (reader: AuditorConfig, target: DraftAuditCase) => Promise<DraftAuditFinding>;
 type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
+export type DraftTrial = (seen: DraftSeen, signal?: AbortSignal) => Promise<void>;
 interface DraftReview {
   readonly prompt: string;
   readonly log: string;
@@ -70,6 +76,35 @@ const isRetryableAuditError = (error: string | null): error is string =>
   error !== null && error !== DEFECTS_AFTER_FREEZE && !nonRetryableProvider(error);
 const seenInstrument = (seen: DraftSeen): string =>
   draftInstrumentDigest(seen.contract, { checks: seen.checks, tools: join(seen.bundle, ".toolchain") });
+
+export function referenceTrialOf(
+  name: string,
+  session: string,
+  setting: AskedSetting,
+  scripted: Partial<Parameters<ReturnType<typeof solvePath>["solveOnce"]>[2]> = {},
+): DraftTrial {
+  return async (seen, signal) => {
+    const log = campaignLog(name);
+    const events = readCompact(log, TRACE_KINDS);
+    const { solver, limits } = setting.named;
+    const by = { ...testSolverOf({ name, solver }, events), ...scripted, side: "calibrate" } as const;
+    const harness = await starter({ states: join(dirname(log), "states") });
+    const { solveOnce } = solvePath({
+      name,
+      written: log,
+      trees: worktreesOf(REPO),
+      contract: seen.contract,
+      resources: sweepResources(readPack(seen.bundle).brief),
+      limits,
+      verify: seen.verify,
+      externalWebSearch: openingOf(events)?.externalWebSearch,
+      verifierTools: seen.checker.tools,
+    });
+    await pooled(seen.tasks, limits.concurrency, (task) =>
+      flying(log, () => solveOnce(packageOf(seen.checks, task), harness, by, signal, session)),
+    );
+  };
+}
 
 function draftAuditGate(given: DraftReview & { readonly session: string }) {
   let previous: DraftAuditCase["previous"];
@@ -209,6 +244,7 @@ export async function runDraft(input: {
   readonly fork?: Parameters<typeof seatFork>[3] | undefined;
   readonly session?: Session<"draft"> | undefined;
   readonly audit?: DraftAuditor | null | undefined;
+  readonly trial?: DraftTrial | null | undefined;
 }): Promise<Examined> {
   const { name, id, examiner, session = examine, tries = 8, minutes = 90, turns = 80, jobs = 4 } = input;
   const log = campaignLog(name);
@@ -238,13 +274,30 @@ export async function runDraft(input: {
   const review = { log, prompt, auditor, reader: auditReader, lane: rubricLaneOf(reviewerModel) };
   const recovered = await recoverStandingDraft({ ...review, events, jobs });
   if (recovered !== null) return recovered;
+  const solves = session === examine && (setting.named.solver ?? opening?.solver ?? null) !== null;
+  const trial = input.trial === undefined && solves ? referenceTrialOf(name, id, setting) : input.trial;
+  const tried = () =>
+    [...referenceTrial(readCompact(log, TRACE_KINDS)).values()].map(({ task, said }) => `${task}: ${said}`);
   let last: DraftSeen | undefined;
   const auditClean = draftAuditGate({ ...review, session: id });
   const reading = async (draft: Draft, home?: string, signal?: AbortSignal): Promise<DraftReading> => {
     const { faults, read: seen } = await draftReading(dirname(log), draft, jobs, home);
     last = seen;
     if (faults.length > 0 || seen === undefined) return { faults, notes: seen?.reading.notes ?? [] };
-    if (signal?.aborted === true) return { faults: ["draft session was aborted"], notes: seen.reading.notes };
+    const { notes } = seen.reading;
+    if (
+      trial != null &&
+      signal?.aborted !== true &&
+      tried().length === 0 &&
+      affords(log, seen.tasks.length)
+    ) {
+      await trial(seen, signal).catch((error: unknown) => {
+        console.error(`the reference trial stopped: ${errorMessage(error)}`);
+      });
+      const lines = tried();
+      if (lines.length > 0) return { faults, notes, trial: lines };
+    }
+    if (signal?.aborted === true) return { faults: ["draft session was aborted"], notes };
     return auditClean(seen, signal);
   };
   const model = modelNamed(examiner.model);
@@ -257,6 +310,7 @@ export async function runDraft(input: {
       prompt,
       previousFindings: () =>
         persistedDraftDefects(readCompact(log, TRACE_KINDS)).latest.map((f) => formatDraftFinding(f)),
+      trial: tried,
       lane: review.lane,
       budget: { modelTurns: modelTurns ?? null, minutes: wallSeconds / 60, solves: setting.solves },
       reading,

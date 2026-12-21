@@ -4,12 +4,11 @@ import { feasibleOf } from "#src/examiner/write.ts";
 import { textFiles } from "#src/kernel/answer-files.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
-import { proposalsOf, ranUnder, solvesIn } from "#src/kernel/solves.ts";
+import { proposalsOf } from "#src/kernel/solves.ts";
 import { freshIncumbent, poolOf, releaseOrder } from "#src/kernel/reports.ts";
 import { SIZE, sizeLines } from "#src/kernel/compare.ts";
 import { admissionsOf, packageGate, taskSets, taskStates, taskVersion } from "#src/kernel/task.ts";
 import { basename, dirname } from "#src/meta/path.ts";
-import { isString } from "#src/meta/json-shape.ts";
 import { pooled } from "#src/meta/subprocess.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import {
@@ -37,14 +36,7 @@ const OPTIONS = {
 
 export function ungated(campaign: Pick<Campaign, "tasks" | "pack">, events: readonly LogEvent[]) {
   const gated = admissionsOf(events);
-  const calibrated = new Set(
-    ranUnder(events, solvesIn(events)).flatMap(({ under, start }) =>
-      under.side === "calibrate" && isString(start.task) ? [start.task] : [],
-    ),
-  );
-  return campaign.tasks
-    .map((task) => campaign.pack(task))
-    .filter((task) => !gated.has(taskVersion(task)) && !calibrated.has(task.taskId));
+  return campaign.tasks.map((task) => campaign.pack(task)).filter((task) => !gated.has(taskVersion(task)));
 }
 
 async function verifyAccepted(

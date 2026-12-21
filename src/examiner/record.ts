@@ -28,8 +28,9 @@ import {
   referenceOf,
   releasedFamiliesOf,
 } from "../kernel/reports.ts";
+import { checkCouldNotRun } from "../kernel/solve.ts";
 import { taskStates } from "../kernel/task.ts";
-import { formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
+import { blockingOf, formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { addToSet, boundText, mean, median, plural, pushTo } from "../meta/text.ts";
 import {
   asArray,
@@ -349,9 +350,7 @@ function tracesAndFaults(
   const passed = (id: string) => verdicts.get(id)?.checker?.kind === "pass";
   const flagged = new Map<string, string>();
   const chosen = new Map<string, ReturnType<typeof ranUnder>[number]>();
-  const calibrated = new Set<string>();
   for (const solve of ran) {
-    if (solve.under.side === "calibrate" && isString(solve.start.task)) calibrated.add(solve.start.task);
     if (flagTarget === null || solve.under.harness !== flagTarget || solve.under.side !== "test") continue;
     if (solve.ending?.outcome === "flagged" && isString(solve.ending.reason)) {
       const reason = solve.ending.reason.replaceAll(/\s+/gu, " ").trim().slice(0, 160);
@@ -398,7 +397,29 @@ function tracesAndFaults(
       ];
     }),
   );
-  return { flagged, calibrated, faulted, referenceTraces };
+  return { flagged, faulted, referenceTraces };
+}
+
+export function referenceTrial(events: readonly LogEvent[]) {
+  const verdicts = verdictsOf(events);
+  return new Map(
+    ranUnder(events, solvesIn(events)).flatMap(({ id, start, under, ending, end }) => {
+      if (under.side !== "calibrate" || ending === null) return [];
+      const crashed = checkCouldNotRun(ending);
+      if (ending.outcome === "non-result" && !crashed) return [];
+      const checker = verdicts.get(id)?.checker;
+      const [measure, turns, failed] = [objectiveOf(checker), asNumber(end?.turns), blockingOf(checker)];
+      const rubric = formatScores(scoresOf(checker) ?? {}, (item, v) => `${item}=${measured(v)}`);
+      const said = keep([
+        crashed ? "a check crashed on its answer" : ending.outcome === "pass" ? "valid" : "no valid answer",
+        failed.length > 0 ? `failed ${failed.join(", ")}` : textOf(ending.reason, textOf(ending.kind)),
+        measure !== null && `measured ${measured(measure)}`,
+        rubric !== "" && `rubric ${rubric}`,
+        turns !== null && plural(turns, "turn"),
+      ]).filter((part) => part !== "");
+      return [[under.task, { task: textOf(start.task), said: said.join("; ") }] as const];
+    }),
+  );
 }
 
 function buildContext(events: readonly LogEvent[]) {
@@ -466,6 +487,7 @@ function buildContext(events: readonly LogEvent[]) {
       pairsBySession.get(report.session) ?? pairsReported(events, report),
     byPair,
     answered,
+    trials: referenceTrial(events),
     ...tracesAndFaults(events, reference ?? starterIn(events), ranUnder(events, solves), verdicts),
     budget: asNumber(setting?.modelTurns) ?? undefined,
     target: asNumber(setting?.target) ?? SIZE.tasks,
@@ -479,10 +501,15 @@ function rowDetail(
   ans: TaskSolveStats | undefined,
   ctx: RecordContext,
 ): string[] {
-  if (block !== "reference-all" && block !== "reference-partial")
+  if (block !== "reference-all" && block !== "reference-partial") {
+    if (ctx.pool.referenceFeasible.has(version)) return ["a valid answer on record"];
+    const trial = ctx.trials.get(version);
     return [
-      ctx.pool.referenceFeasible.has(version) ? "a valid answer on record" : "no valid answer on record",
+      trial === undefined
+        ? "no valid answer on record"
+        : `the reference tried it once before the freeze (${trial.said})`,
     ];
+  }
   if (ans === undefined) return [];
   const [best, authorItems] = [ctx.pool.bests.get(version), ctx.pool.bestScores.get(version)];
   const rubric = formatScores(
@@ -504,7 +531,7 @@ function collectTaskRows(
   tasks: readonly Pick<Task, "taskId" | "family">[],
   compared: ReadonlySet<string> | null,
 ) {
-  const { proposals, states, pool, answered, faulted, flagged, referenceTraces, calibrated } = ctx;
+  const { proposals, states, pool, answered, faulted, flagged, referenceTraces } = ctx;
   const [lines, heldIdByVersion] = [new Map<string, string[]>(), new Map<string, string>()];
   const [listed, heldFamilies, metricRows]: [string[], string[], JsonObject[]] = [[], [], []];
   const frontier = new Set(pool.frontier);
@@ -514,12 +541,7 @@ function collectTaskRows(
     const inFrontier = state === "held" && frontier.has(version);
     if (inFrontier || (frontier.size === 0 && state === "held")) heldFamilies.push(family);
     if (inFrontier || (ctx.drawing && state === "held")) heldIdByVersion.set(version, taskId);
-    if (
-      state === "refused" ||
-      (state === undefined && calibrated.has(taskId)) ||
-      compared?.has(version) === false
-    )
-      continue;
+    if (state === "refused" || compared?.has(version) === false) continue;
     const [ans, fault, flaggedReason] = [answered.get(version), faulted.get(taskId), flagged.get(version)];
     const block: keyof typeof BLOCKS =
       state === "released"

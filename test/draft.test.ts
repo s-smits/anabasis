@@ -1,4 +1,5 @@
 import { countedSolves, practiceRan, solverLast, solvesIn } from "../src/kernel/solves.ts";
+import { cutSessions } from "../src/kernel/trace.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
@@ -797,7 +798,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
 
   it("starts the reference trial by default, once, before the review, and never refuses or spends a draft", async () => {
     const repaired =
-      'export const checks = { "check-product": (req) => { if (req.artifact.answer === "17") throw new Error("boom"); return req.artifact.answer === String(req.publicTask.publicInput.base * 6); } };\n';
+      'export const checks = { "check-product": (req) => { if (req.artifact.answer === "17") throw new Error("cannot read " + req.artifact.answer + "-secret"); return req.artifact.answer === String(req.publicTask.publicInput.base * 6); } };\n';
     const answering = (answer: string) => [
       ["write", { path: ANSWER_FILE, content: capturedJsonStringify({ answer }) }] as const,
       ["submit", {}] as const,
@@ -852,13 +853,14 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const [told = ""] = callTexts(trial.log);
     const lines = [
       "ex-001: valid; 2 turns",
-      "ex-002: a check crashed on its answer",
+      "ex-002: a check crashed on its answer; check check-product",
       "ex-003: no result, which says nothing about the exam",
     ];
     for (const line of [...lines, FULL_CREDIT]) expect(told).toContain(line);
     const second = await trial.run("d-2");
     expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [3], 3]);
     for (const line of lines) expect(trial.openings[1]).toContain(line);
+    expect([told, ...trial.openings].join("")).not.toContain("17-secret");
     expect(callTexts(trial.log).at(-1)).toContain("The draft stands");
 
     const events = read(trial.log);
@@ -875,6 +877,23 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect(billed).toHaveLength(3);
     expect(billedAll(events)).toBeGreaterThanOrEqual(billed.reduce((sum, one) => sum + one, 0));
     expect([countedSolves(events).length, practiceRan(events).length]).toEqual([0, 0]);
+
+    const cut = `${STEM}-trial-cut`;
+    opened(cut, false, REVIEWER);
+    const seeded = read(trial.log).filter(({ kind, data }) =>
+      kind === "condition.recorded" ? true : kind === "solve.started" && data.task === "ex-001",
+    );
+    append(campaignLog(cut), "draft.started", { session: "d-1" });
+    for (const { kind, data } of seeded) append(campaignLog(cut), kind, data);
+    expect(cutSessions(read(campaignLog(cut)))).toMatchObject([{ session: "d-1", tries: 0 }]);
+    const resumed = starting(cut, [SOUND], [answering("12"), answering("18"), answering("24")]);
+    expect((await resumed.run("d-2")).puts).toBe(0);
+    expect(resumed.started()).toBe(4);
+    expect(
+      cutSessions(read(campaignLog(cut)).filter(({ kind }) => kind !== "draft.finished")).find(
+        ({ session }) => session === "d-2",
+      ),
+    ).toMatchObject({ tries: 0 });
 
     const poor = `${STEM}-trial-poor`;
     opened(poor, false, REVIEWER);

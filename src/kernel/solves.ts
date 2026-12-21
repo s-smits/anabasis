@@ -90,7 +90,10 @@ export function acceptedAnswers(
 ): { readonly answer: JsonValue; readonly files: FileManifest[] }[] {
   if (version === undefined) return [];
   const taskId = proposalsOf(events).findLast((proposal) => proposal.version === version)?.taskId ?? null;
-  const wrong = taskId === null ? new Set<string>() : wrongPassesIn(events);
+  const wrong =
+    taskId === null
+      ? new Set<string>()
+      : new Set([...wrongPassesIn(events), ...calibrationsOf(events).map(({ id }) => id)]);
   const rows = eventsOf(events, ["task.feasible", "verdict"]).flatMap(({ index, event }) => {
     const { kind, data } = event;
     const matched =
@@ -258,6 +261,10 @@ export function ranUnder(
     const opened = solve.end?.harness;
     return under === undefined || (isString(opened) && opened !== under.harness) ? [] : [{ ...solve, under }];
   });
+}
+
+export function calibrationsOf(events: readonly LogEvent[]): Ran[] {
+  return ranUnder(events, solvesIn(events)).filter(({ under }) => under.side === "calibrate");
 }
 
 export function practiceRan(events: readonly LogEvent[], upTo = events.length - 1): Ran[] {

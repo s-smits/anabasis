@@ -9,6 +9,7 @@ import {
   TIE_TOLERANCE,
 } from "../kernel/compare.ts";
 import {
+  calibrationsOf,
   effectiveRulings,
   familySizes,
   proposalsOf,
@@ -348,7 +349,7 @@ function tracesAndFaults(
 ) {
   const stands = effectiveRulings(events);
   const passed = (id: string) => verdicts.get(id)?.checker?.kind === "pass";
-  const tried = new Set(ran.flatMap(({ id, under }) => (under.side === "calibrate" ? [id] : [])));
+  const tried = new Set(calibrationsOf(events).map(({ id }) => id));
   const flagged = new Map<string, string>();
   const chosen = new Map<string, ReturnType<typeof ranUnder>[number]>();
   for (const solve of ran) {
@@ -409,25 +410,34 @@ function tracesAndFaults(
 
 export function referenceTrial(events: readonly LogEvent[]) {
   const verdicts = verdictsOf(events);
-  return new Map(
-    ranUnder(events, solvesIn(events)).flatMap(({ id, start, under, ending, end }) => {
-      if (under.side !== "calibrate") return [];
+  const tried = calibrationsOf(events);
+  const lines = new Map(
+    tried.flatMap(({ id, start, ending, end }) => {
+      const task = textOf(start.task);
       const crashed = checkCouldNotRun(ending);
       if (ending === null || (ending.outcome === "non-result" && !crashed))
-        return [[under.task, `${textOf(start.task)}: no result, which says nothing about the exam`] as const];
+        return [[task, `${task}: no result, which says nothing about the exam`] as const];
       const checker = verdicts.get(id)?.checker;
       const [measure, turns, failed] = [objectiveOf(checker), asNumber(end?.turns), blockingOf(checker)];
       const rubric = formatScores(scoresOf(checker) ?? {}, (item, v) => `${item}=${measured(v)}`);
       const said = keep([
         crashed ? "a check crashed on its answer" : ending.outcome === "pass" ? "valid" : "no valid answer",
-        failed.length > 0 ? `failed ${failed.join(", ")}` : textOf(ending.reason, textOf(ending.kind)),
+        crashed
+          ? `check ${checker?.kind === "faulty" ? checker.check : "unnamed"}`
+          : failed.length > 0
+            ? `failed ${failed.join(", ")}`
+            : textOf(ending.kind),
         measure !== null && `measured ${measured(measure)}`,
         rubric !== "" && `rubric ${rubric}`,
         turns !== null && plural(turns, "turn"),
       ]).filter((part) => part !== "");
-      return [[under.task, `${textOf(start.task)}: ${said.join("; ")}`] as const];
+      return [[task, `${task}: ${said.join("; ")}`] as const];
     }),
   );
+  return {
+    lines,
+    whole: tried.length > 0 && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
+  };
 }
 
 function buildContext(events: readonly LogEvent[]) {

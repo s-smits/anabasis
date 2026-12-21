@@ -18,7 +18,7 @@ import { asRecord, isBoolean, isNumber, isString, type JsonObject } from "../src
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
-import { tavilySearchTools, webSearchTool } from "../src/tools/web-search.ts";
+import { tavilySearchTools } from "../src/tools/answer.ts";
 
 const REPO = join(import.meta.dir, "..");
 const CLI = join(REPO, "tools/runs/cli.ts");
@@ -434,37 +434,41 @@ describe("runs local CLI exposure and behaviour", () => {
     const stubApi = { retainedOutput: () => ({ text: "", truncated: false }) };
     // SAFETY: webSearchTool reads no ToolExecutionApi fields beyond tool()'s retainedOutput fallback.
     const api = stubApi as unknown as ToolExecutionApi;
-    const search = (query: string, domains: readonly string[] = [], token = "test-tavily-token") =>
-      webSearchTool(token, endpoint, domains).execute({ query, max_results: 3 }, api, BACKGROUND_CONTEXT);
-    const before = calls.length;
-    expect((await search("  ")).isError).toBe(true);
-    expect(calls).toHaveLength(before);
-    for (const domains of [[], ["hf.co"], ["huggingface.co", "hf.co"]]) {
-      const result = await search(" ring buffer ", domains);
-      expect(result.isError).toBeUndefined();
-      expect(calls.at(-1)?.body?.query).toBe("ring buffer");
-      expect(calls.at(-1)?.body?.exclude_domains).toEqual(domains.length === 0 ? undefined : domains);
-      const out = result.output?.map((part) => (part.type === "text" ? part.text : "")).join("") ?? "";
-      expect(out).toContain("Lock-Free Ring Buffer");
-      expect(out).toContain("https://example.org/ring-buffer");
-    }
-    expect((await search("ring buffer", [], "wrong-token")).isError).toBe(true);
-    expect((await search("empty")).isError).toBeUndefined();
-    const partial = (await search("partial")).output
-      ?.map((part) => (part.type === "text" ? part.text : ""))
-      .join("");
-    for (const value of ["One", "Two", "Three"]) expect(partial).toContain(value);
-    for (const query of ["malformed", "invalid", "missing", "scalar"])
-      expect((await search(query)).isError).toBe(true);
-    expect(sweepOptions().antigravity?.webSearch).toBeUndefined();
-    expect(antigravityOptionsOf(backends(sweepOptions())).webSearch).toBeUndefined();
-    expect(
-      antigravityOptionsOf(backends({ claude: sweepOptions().claude, antigravity: { webSearch: false } }))
-        .webSearch,
-    ).toBe(false);
-
     const prevTavily = runtimeProcess.env.TAVILY_API_KEY;
     try {
+      const search = (query: string, domains: readonly string[] = [], token = "test-tavily-token") => {
+        runtimeProcess.env.TAVILY_API_KEY = token;
+        const [searchTool] = tavilySearchTools("openai-codex", true, domains, endpoint);
+        if (searchTool === undefined) throw new Error("expected web_search tool");
+        return searchTool.execute({ query, max_results: 3 }, api, BACKGROUND_CONTEXT);
+      };
+      const before = calls.length;
+      expect((await search("  ")).isError).toBe(true);
+      expect(calls).toHaveLength(before);
+      for (const domains of [[], ["hf.co"], ["huggingface.co", "hf.co"]]) {
+        const result = await search(" ring buffer ", domains);
+        expect(result.isError).toBeUndefined();
+        expect(calls.at(-1)?.body?.query).toBe("ring buffer");
+        expect(calls.at(-1)?.body?.exclude_domains).toEqual(domains.length === 0 ? undefined : domains);
+        const out = result.output?.map((part) => (part.type === "text" ? part.text : "")).join("") ?? "";
+        expect(out).toContain("Lock-Free Ring Buffer");
+        expect(out).toContain("https://example.org/ring-buffer");
+      }
+      expect((await search("ring buffer", [], "wrong-token")).isError).toBe(true);
+      expect((await search("empty")).isError).toBeUndefined();
+      const partial = (await search("partial")).output
+        ?.map((part) => (part.type === "text" ? part.text : ""))
+        .join("");
+      for (const value of ["One", "Two", "Three"]) expect(partial).toContain(value);
+      for (const query of ["malformed", "invalid", "missing", "scalar"])
+        expect((await search(query)).isError).toBe(true);
+      expect(sweepOptions().antigravity?.webSearch).toBeUndefined();
+      expect(antigravityOptionsOf(backends(sweepOptions())).webSearch).toBeUndefined();
+      expect(
+        antigravityOptionsOf(backends({ claude: sweepOptions().claude, antigravity: { webSearch: false } }))
+          .webSearch,
+      ).toBe(false);
+
       runtimeProcess.env.TAVILY_API_KEY = "test-tavily-token";
       expect(tavilySearchTools("openai-codex")).toEqual([]);
       expect(tavilySearchTools("openrouter")).toEqual([]);

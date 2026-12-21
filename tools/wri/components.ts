@@ -1,5 +1,5 @@
 import { starterIn } from "#src/campaign/climb.ts";
-import { pauseSince, reachedPausesSince } from "#src/campaign/signal.ts";
+import { reachedPausesSince } from "#src/campaign/signal.ts";
 import { draftOf } from "#src/campaign/opening.ts";
 import { DRAFT_TOOL, HOST_TOOL, unadmitted } from "#src/kernel/acceptance.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
@@ -417,7 +417,9 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     if (text(d.ended) !== "stopped") return false;
     const b = stopBounds.find((at) => at > i) ?? events.length;
     const since = (pauseResets.findLast((at) => at < i) ?? -1) + 1;
-    return campaignEnded.some((at) => at > i && at < b) || pauseSince(events, since, i - 1) !== undefined;
+    return (
+      campaignEnded.some((at) => at > i && at < b) || reachedPausesSince(events, since, i - 1).length > 0
+    );
   };
   const specs: readonly [string, EventKind, EventKind, (d: LogEvent["data"], i: number) => boolean][] = [
     ["draft", "draft.started", "draft.finished", (d) => !CLEAN_DRAFT_ENDS.has(text(d.ended))],

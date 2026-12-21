@@ -1,4 +1,4 @@
-import type { Ruling } from "../../../../src/audit/auditor.ts";
+import type { Ruling } from "../../../../src/audit/agreement.ts";
 import { plural } from "../../../../src/meta/text.ts";
 import { Choose, Filters, Search } from "../components/picker.tsx";
 import {

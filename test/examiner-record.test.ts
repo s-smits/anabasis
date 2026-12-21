@@ -800,7 +800,7 @@ describe("a task the reference passed every attempt on", () => {
         objective: { direction: "higher", scale: "unit" },
         differences: [candidate === false ? -1000 : (candidate - ref) * 1000, candidate === false ? 0 : 1000],
       });
-      return taskHistory(log.events, [fixture("rank"), fixture("none")], undefined, 0);
+      return taskHistory(log.events, [fixture("rank"), fixture("none")], undefined, { wakeAfter: 0 });
     };
     expect(view(0.7, 1)).toEqual(view(0.7, 0.2));
     expect(view(0.7, false)).toEqual(view(0.7, 1));
@@ -941,7 +941,9 @@ describe("a task the reference passed every attempt on", () => {
       objective: { quantity: "score", direction: "higher", scale: "unit" },
     });
     promoLog.add("harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "g-1" }] });
-    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }], undefined, 0);
+    const promoTold = taskHistory(promoLog.events, [{ taskId: "p-1", family: "alpha" }], undefined, {
+      wakeAfter: 0,
+    });
     for (const summary of [
       promoTold.latestComparison,
       promoTold.metrics.summary,
@@ -1000,11 +1002,14 @@ describe("a task the reference passed every attempt on", () => {
     log.solved("c-2", "fresh-hard", "h1", [true, false], [10]);
     log.solved("c-2", "fresh-hard", "h2", [true, true], [8, 9]);
     log.reported("c-2", ["h1", "h2"], ["fresh-hard"]);
-    const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], undefined, cut);
+    const low = taskHistory(log.events, [fixture("old-sat"), fixture("fresh-hard")], undefined, {
+      wakeAfter: cut,
+    });
     expect(low.wake?.reviews ?? "").not.toContain("Saturated held");
     expect(low.wake?.reviews ?? "").not.toContain("draft audit");
     expect(
-      taskHistory(log.events, [fixture("old-sat")], undefined, log.events.length).wake?.reviews,
+      taskHistory(log.events, [fixture("old-sat")], undefined, { wakeAfter: log.events.length }).wake
+        ?.reviews,
     ).toBeNull();
     if (low.wake === undefined) throw new Error("expected wake view");
     expect(wakeMessage(low.wake, { wallSeconds: 600, turns: 10, puts: 5 })).not.toContain(">80%");

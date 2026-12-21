@@ -1,5 +1,5 @@
 import { recordCondition, settingId } from "../src/kernel/condition.ts";
-import { draftDeliverableInfo } from "../src/campaign/opening.ts";
+import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1360,7 +1360,7 @@ CHECKS = {"check-paths": check_paths}
         ["return 1/submitted;", undefined, false],
       ] as const) {
         expect(
-          draftDeliverableInfo([
+          draftExpectsDeliverables([
             {
               at: "2026-12-16T00:00:00.000Z",
               kind: "exam.drafted",
@@ -1373,7 +1373,7 @@ CHECKS = {"check-paths": check_paths}
                 },
               },
             },
-          ]).evaluatorUsesFiles,
+          ]),
         ).toBe(expected);
       }
 

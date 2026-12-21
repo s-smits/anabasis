@@ -292,7 +292,7 @@ export function taskStates(events: readonly LogEvent[], upTo = events.length - 1
   return taskSets(events, upTo).states;
 }
 
-export function taskSets(events: readonly LogEvent[], upTo = events.length - 1): TaskSets {
+function computeTaskSets(events: readonly LogEvent[], upTo: number): TaskSets {
   const tasks = new Map<string, Folded>();
   for (const { index, event } of taskEventsOf(events)) {
     if (index > upTo) break;
@@ -307,6 +307,14 @@ export function taskSets(events: readonly LogEvent[], upTo = events.length - 1):
     else if (admitted && state === "released") released.push(version);
   }
   return { states, held, released };
+}
+
+const fullTaskSets = memoByArray((events: readonly LogEvent[]) => computeTaskSets(events, events.length - 1));
+
+export function taskSets(events: readonly LogEvent[], upTo = events.length - 1): TaskSets {
+  if (upTo < events.length - 1) return computeTaskSets(events, upTo);
+  const cached = fullTaskSets(events);
+  return { states: new Map(cached.states), held: cached.held.slice(), released: cached.released.slice() };
 }
 
 function step(tasks: Map<string, Folded>, { at, kind, data }: LogEvent): void {

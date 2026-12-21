@@ -207,8 +207,8 @@ function itemSensitivityNotes(
 ): string[] {
   const span =
     seen.length < 2 ? null : objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
-  const pairSpan = drops.length === 0 ? null : Math.max(...drops.map(Math.abs));
-  const maxDrop = drops.length === 0 ? null : Math.max(...drops);
+  const [pairSpan, maxDrop] =
+    drops.length === 0 ? [null, null] : [Math.max(...drops.map(Math.abs)), Math.max(...drops)];
   const flatDetail = hasPairs
     ? pairSpan !== null && pairSpan < TIE_TOLERANCE
       ? `(max ${String(pairSpan)}) across ${plural(drops.length, "paired control")}`
@@ -268,14 +268,13 @@ function rubricSensitivity(
     ...(coded.scale === "unit" && coded.direction === "higher"
       ? [...Map.groupBy(baselines, ({ taskId }) => taskId)].flatMap(([taskId, candidates]) => {
           const [first] = candidates;
-          if (first === undefined) return [];
           const ok = candidates.some((run) => {
             const val = objectiveOf(firstVerdict(run));
             return val !== null && val > 0.05 && val < 0.95;
           });
           return when(
-            !ok,
-            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored outside the (0.05, 0.95) interior (${String(objectiveOf(firstVerdict(first)))}); supply a partial-credit baseline scoring between 0.05 and 0.95 and replace tight cutoffs with smooth linear spans.`,
+            first !== undefined && !ok,
+            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored outside the (0.05, 0.95) interior (${String(first && objectiveOf(firstVerdict(first)))}); supply a partial-credit baseline scoring between 0.05 and 0.95 and replace tight cutoffs with smooth linear spans.`,
           );
         })
       : []),

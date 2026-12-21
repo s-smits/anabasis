@@ -23,7 +23,7 @@ import {
   type TranscriptContext,
   type Usage,
 } from "@earendil-works/pi-ai";
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import {
   extractAllToolResults,
   type McpResult,
@@ -43,6 +43,7 @@ import { asRecord, isString, type JsonObject } from "../../meta/json-shape.ts";
 import { keyIfDefined, keysIf } from "../../meta/optional-key.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { errorMessage, runtimeProcess, warn } from "../../meta/process.ts";
+import { raceTimed } from "../../meta/subprocess.ts";
 import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
 import {
@@ -123,10 +124,9 @@ const FINAL_STOPS: ReadonlyMap<string, TurnEnd> = new Map([
 
 const WINDOW_BOUNDS = [100_000, 1_000_000] as const;
 
+const ANTHROPIC_MODELS = anthropicProvider().getModels();
 const LONG_CONTEXT = new Set(
-  getBuiltinModels("anthropic")
-    .filter((model) => model.contextWindow >= WINDOW_BOUNDS[1])
-    .map((model) => model.id),
+  ANTHROPIC_MODELS.filter((model) => model.contextWindow >= WINDOW_BOUNDS[1]).map((model) => model.id),
 );
 
 const sessions = new Map<string, Session>();
@@ -192,11 +192,7 @@ export function claudeProvider(options: ClaudeOptions, id: string = CLAUDE_PROVI
     id,
     name: account.name,
     auth: { apiKey: envApiKeyAuth(account.holds, [account.variable]) },
-    models: getBuiltinModels("anthropic").map(({ compat: _unsent, ...model }) => ({
-      ...model,
-      provider: id,
-      api: API,
-    })),
+    models: ANTHROPIC_MODELS.map(({ compat: _unsent, ...model }) => ({ ...model, provider: id, api: API })),
     api: { stream, streamSimple: stream },
   });
 }
@@ -286,14 +282,12 @@ async function pushSteer(
   if (stop.aborted) throw new Error("the Claude Code request was interrupted");
   const pushed = session.prompt.push(userMessage(steer, hasResults ? "next" : undefined));
   pushed.catch(() => undefined);
-  const { promise: stopped, reject } = Promise.withResolvers<never>();
-  const onStop = () => reject(new Error("the Claude Code request was interrupted"));
-  stop.addEventListener("abort", onStop);
-  try {
-    await Promise.race([pushed, stopped]);
-  } finally {
-    stop.removeEventListener("abort", onStop);
-  }
+  await raceTimed(pushed, {
+    ms: null,
+    signal: stop,
+    onAbort: "the Claude Code request was interrupted",
+    onTimeout: "",
+  });
 }
 
 async function runTurn(req: TurnRequest): Promise<TurnEnd> {
@@ -593,17 +587,16 @@ async function readMessages(reader: TurnReader, resumeAt: number | null): Promis
   }
 }
 
-async function nextMessage(key: string, session: Session) {
-  const { promise: silent, reject } = Promise.withResolvers<never>();
-  const timer = setTimeout(() => {
-    close(key, session);
-    reject(new Error(`Claude Code sent nothing for ${String(session.quiet / 60_000)} minutes`));
-  }, session.quiet);
-  try {
-    return await Promise.race([session.query.next(), silent]);
-  } finally {
-    clearTimeout(timer);
-  }
+function nextMessage(key: string, session: Session) {
+  return raceTimed(session.query.next(), {
+    ms: session.quiet,
+    signal: null,
+    onAbort: "",
+    onTimeout: () => {
+      close(key, session);
+      return new Error(`Claude Code sent nothing for ${String(session.quiet / 60_000)} minutes`);
+    },
+  });
 }
 
 function pushDiagnostic(turn: AssistantMessage, type: string, details: JsonObject): void {

@@ -2,7 +2,6 @@ import { settingId } from "../kernel/condition.ts";
 import {
   decidedBy,
   type DecidingFactor,
-  differenceOf,
   expectedVotes,
   informative,
   JUDGE_STEP,
@@ -60,9 +59,8 @@ import {
   type JsonValue,
   numberOf,
 } from "../meta/json-shape.ts";
-import { mean, median } from "../meta/tally.ts";
-import type { PassLabel } from "../audit/agreement.ts";
-import type { Ruling } from "../audit/auditor.ts";
+import { mean, median, pushTo } from "../meta/tally.ts";
+import type { PassLabel, Ruling } from "../audit/agreement.ts";
 
 type Reading = "step" | "no-step" | "not-scored" | "check-defects" | "no-change";
 type Tested = ReturnType<typeof scored> & { readonly test?: StepTest; readonly vetoed?: true };
@@ -183,10 +181,14 @@ const REPORT_KEYS = [
 ] satisfies readonly (keyof Report)[];
 const reportedIndex = (events: readonly LogEvent[], id: string) =>
   eventsOf(events, REPORTED).find(({ event }) => event.data.session === id)?.index ?? -1;
-const asReported = (events: readonly LogEvent[], id: string) => {
+const reportedUpTo = (events: readonly LogEvent[], id: string) => {
   const own = reportedIndex(events, id);
-  return own === -1 || own === events.length - 1 ? events : events.slice(0, own + 1);
+  return own === -1 ? events.length - 1 : own;
 };
+const isScreenedReport = (events: readonly LogEvent[], id: string) =>
+  eventsOf(events, REPORTED).findLast(({ event }) => event.data.session === id)?.event.data.screened === true;
+export const effectiveFixed = (fixed: ComparisonSpec, screened: boolean): ComparisonSpec =>
+  screened && fixed.screen !== undefined ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) } : fixed;
 
 export function validTotals(histogram: readonly number[]) {
   const tasks = histogram.reduce((sum, c) => sum + c, 0);
@@ -205,24 +207,27 @@ function validOf(
   events: readonly LogEvent[],
   fixed: ComparisonSpec,
   ctx: {
-    readonly labels: Labels;
+    readonly coverage: ReturnType<typeof coverageData>;
     readonly pairs: readonly Paired[];
     readonly scorable: (t: string) => boolean;
   },
 ): Valid {
-  const { labels, pairs, scorable } = ctx;
+  const {
+    coverage: { held, solves: allSolves, rejectedRows, upTo },
+    pairs,
+    scorable,
+  } = ctx;
   const start =
-    eventsOf(events, STARTED).find(({ event: { data } }) => data.session === fixed.id)?.index ?? -1;
-  const { referenceFeasible, bests } = poolOf(events, start < 0 ? events.length - 1 : start - 1);
+    eventsOf(events, STARTED, upTo).find(({ event: { data } }) => data.session === fixed.id)?.index ?? -1;
+  const { referenceFeasible, bests } = poolOf(events, start < 0 ? upTo : start - 1);
   const { objective, judge, solves } = fixed;
-  const verdicts = objective === undefined ? undefined : verdictsOf(events);
-  const held = new Set(taskSets(events).held);
+  const verdicts = objective === undefined ? undefined : verdictsOf(events, upTo);
   const live = fixed.tasks.filter((task) => held.has(task) && scorable(task));
-  const attempts = solvesUnder(events, fixed)
+  const attempts = allSolves
     .filter((s) => s.finished !== null && s.counts)
     .toSorted((a, b) => a.started - b.started);
   const excluded = new Set(
-    rejections(events, fixed, labels).flatMap(({ solve, ruling }) => (ruling === SOLVER_FAIL ? [] : [solve])),
+    rejectedRows.flatMap(({ solve, ruling }) => (ruling === SOLVER_FAIL ? [] : [solve])),
   );
   const pureJudgeNeither =
     judge !== undefined &&
@@ -343,6 +348,20 @@ export function solvesUnder(events: readonly LogEvent[], fixed: ComparisonSpec, 
   });
 }
 
+const rejectionsFrom = (
+  events: readonly LogEvent[],
+  solves: ReturnType<typeof solvesUnder>,
+  labels: Labels,
+  end: number,
+) => {
+  const ruled = rulingsOf(events, end);
+  return solves.flatMap(({ id, ending, under }) =>
+    rejected(ending)
+      ? [{ solve: id, task: under.task, ruling: labels.get(id) ?? ruled.get(id) ?? null }]
+      : [],
+  );
+};
+
 export function rejections(
   events: readonly LogEvent[],
   fixed: ComparisonSpec,
@@ -350,12 +369,7 @@ export function rejections(
   upTo?: number,
 ) {
   const end = upTo ?? events.length - 1;
-  const ruled = rulingsOf(events, end);
-  return solvesUnder(events, fixed, end).flatMap(({ id, ending, under }) =>
-    rejected(ending)
-      ? [{ solve: id, task: under.task, ruling: labels.get(id) ?? ruled.get(id) ?? null }]
-      : [],
-  );
+  return rejectionsFrom(events, solvesUnder(events, fixed, end), labels, end);
 }
 
 const pairScope = ({ id, setting, objective, judge }: ComparisonSpec) => ({
@@ -365,18 +379,22 @@ const pairScope = ({ id, setting, objective, judge }: ComparisonSpec) => ({
   judge,
 });
 
-export function coverageOf(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) {
-  const events = asReported(all, fixed.id);
-  const { states, held: heldList } = taskSets(events);
+function coverageData(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) {
+  const upTo = reportedUpTo(all, fixed.id);
+  const { states, held: heldList } = taskSets(all, upTo);
   const held = new Set(heldList);
   const scorable = fixed.tasks.filter((task) => states.get(task) !== "disputed");
   const live = scorable.filter((task) => held.has(task));
-  const open = new Set(
-    rejections(events, fixed, labels).flatMap(({ task, ruling }) => (ruling === SOLVER_FAIL ? [] : [task])),
-  );
-  const sides = { ...pairScope(fixed), old: fixed.old, fresh: fixed.fresh };
-  const first = pairArms(events, live, sides, fixed.solves);
+  const solves = solvesUnder(all, fixed, upTo);
+  const rejectedRows = rejectionsFrom(all, solves, labels, upTo);
+  const open = new Set(rejectedRows.flatMap(({ task, ruling }) => (ruling === SOLVER_FAIL ? [] : [task])));
+  const sides = { ...pairScope(fixed), old: fixed.old, fresh: fixed.fresh, upTo };
+  const first = pairArms(all, live, sides, fixed.solves);
   return {
+    upTo,
+    held,
+    solves,
+    rejectedRows,
     short: first.short,
     aside: live.filter((task) => open.has(task)),
     disputed: fixed.tasks.filter((task) => states.get(task) === "disputed"),
@@ -385,28 +403,33 @@ export function coverageOf(all: readonly LogEvent[], fixed: ComparisonSpec, labe
   };
 }
 
+export function coverageOf(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) {
+  const { short, aside, disputed, withdrawn, pairs } = coverageData(all, fixed, labels);
+  return { short, aside, disputed, withdrawn, pairs };
+}
+
 function scoredPairs(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) {
-  const events = asReported(all, fixed.id);
-  const coverage = coverageOf(events, fixed, labels);
+  const coverage = coverageData(all, fixed, labels);
+  const { upTo } = coverage;
   const states = taskStates(all);
   const scorable = (task: string) => states.get(task) !== "disputed";
   const first = coverage.pairs.filter(({ task }) => scorable(task));
   const open = new Set(coverage.aside);
   const pairs = first.filter(({ task }) => !open.has(task));
   const kept = new Set(pairs.map(({ task }) => task));
-  const firstVersions = eventsOf(events, REPORTED).find(({ event }) => event.data.session === fixed.id)?.event
-    .data.versions;
+  const firstVersions = eventsOf(all, REPORTED, upTo).find(({ event }) => event.data.session === fixed.id)
+    ?.event.data.versions;
   const prior = asStrings(firstVersions);
   const halves =
     fixed.solves % 2 !== 0
       ? []
       : splitMirroredAA(
-          events,
+          all,
           [...new Set([...prior, ...kept])],
-          { ...pairScope(fixed), harness: fixed.old },
+          { ...pairScope(fixed), harness: fixed.old, upTo },
           fixed.solves / 2,
         ).pairs.filter(({ task }) => kept.has(task));
-  return { events, coverage, scorable, first, pairs, halves };
+  return { upTo, coverage, scorable, first, pairs, halves };
 }
 
 export function judgeWeightsFor(objective: Objective | undefined): JudgeWeights | undefined {
@@ -447,10 +470,7 @@ export function judgingLeft(
 ) {
   if (fixed.judge === undefined) return [];
   const { pairs, halves } = scoredPairs(all, fixed, labels === "cross-only" ? NO_LABELS : labels);
-  const crossOnly =
-    labels === "cross-only" ||
-    eventsOf(all, REPORTED).findLast(({ event }) => event.data.session === fixed.id)?.event.data.screened ===
-      true;
+  const crossOnly = labels === "cross-only" || isScreenedReport(all, fixed.id);
   return (crossOnly ? pairs : [...pairs, ...halves]).flatMap((pair) => missingVotes(fixed.id, pair));
 }
 
@@ -470,7 +490,7 @@ function hasMaterialRegression(pairs: readonly Paired[]): boolean {
 }
 
 export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels) {
-  const { events, coverage, scorable, first, pairs, halves } = scoredPairs(all, fixed, labels);
+  const { upTo, coverage, scorable, first, pairs, halves } = scoredPairs(all, fixed, labels);
   const aside = coverage.aside.filter(scorable);
   const method = fixed.test ?? "wilcoxon";
   const evaluate = (list: readonly Paired[]) => ({
@@ -511,18 +531,25 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
       : tested.vetoed !== true && tested.p <= fixed.level
         ? "step"
         : "no-step";
-  const solves = pairs.length === 0 ? [] : solvesIn(events);
+  const solves = pairs.length === 0 ? [] : solvesIn(all, upTo);
   const billedMean = (side: "old" | "fresh") =>
     mean(pairs.flatMap((p) => (p.used?.[side] ?? []).flatMap((u) => u.billed ?? [])));
   const flags = new Set(solves.flatMap((s) => (s.ending?.outcome === "flagged" ? [s.id] : [])));
   const eachPts = pairs.map(pointsOf);
   const carried: Record<DecidingFactor, [number, number]> = { validity: [0, 0], code: [0, 0], judge: [0, 0] };
-  for (const p of pairs) {
+  for (let at = 0; at < pairs.length; at += 1) {
+    const diff = tested.differences[at] ?? 0;
+    const p = pairs[at];
+    if (diff === 0 || p === undefined) continue;
     const by = decidedBy(p);
-    if (by !== null) carried[by][differenceOf(p) > 0 ? 0 : 1] += 1;
+    if (by !== null) carried[by][diff > 0 ? 0 : 1] += 1;
   }
   const named = familiesOf(all);
   const familyOf = (task: string) => named.get(task) ?? "unnamed";
+  const familyDiffs = new Map<string, number[]>();
+  for (let at = 0; at < pairs.length; at += 1) {
+    pushTo(familyDiffs, familyOf(pairs[at]?.task ?? ""), tested.differences[at] ?? 0);
+  }
   return {
     scored: {
       ...tested,
@@ -534,15 +561,12 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     retained: UNMEASURED,
     families: Object.fromEntries(
       [...new Set(fixed.tasks.map(familyOf))].map((family) => {
-        const { wins, losses, ties } = testOf(
-          tested.differences.filter((_, at) => familyOf(pairs[at]?.task ?? "") === family),
-          "sign",
-        );
+        const { wins, losses, ties } = testOf(familyDiffs.get(family) ?? [], "sign");
         return [family, { frontier: { wins, losses, ties } }] as const;
       }),
     ),
     overlap: overlapOf(all, fixed),
-    valid: validOf(events, fixed, { labels, pairs, scorable }),
+    valid: validOf(all, fixed, { coverage, pairs, scorable }),
     billed: { old: billedMean("old"), fresh: billedMean("fresh") },
     noise,
     counted: pairs.length === first.length ? null : evaluate(first),
@@ -597,7 +621,8 @@ export function swapped(
   events: readonly LogEvent[],
   id: string,
 ): { decided: Reading; unlabelled: Reading; swapped: Reading; scored: Tested } | null {
-  const own = asReported(events, id);
+  const upTo = reportedUpTo(events, id);
+  const own = upTo === events.length - 1 ? events : events.slice(0, upTo + 1);
   const [settled, fixed, original] = [
     reported(events, id)?.settled ?? null,
     fixedIn(events, id),
@@ -611,11 +636,8 @@ export function swapped(
       ? { ...event, data: { ...event.data, ending: { outcome: "pass" } } }
       : event,
   );
-  const screened =
-    eventsOf(events, REPORTED).findLast(({ event }) => event.data.session === id)?.event.data.screened ===
-    true;
-  const effective =
-    screened && fixed.screen !== undefined ? { ...fixed, tasks: fixed.tasks.slice(0, fixed.screen) } : fixed;
+  const screened = isScreenedReport(events, id);
+  const effective = effectiveFixed(fixed, screened);
   const found = compared(swappedIn, effective, failed.labels);
   return {
     decided: original.reading,
@@ -666,8 +688,7 @@ export function toLabel(
 ): { readonly aside: readonly string[]; readonly others: readonly string[] } {
   const [report, fixed] = [reported(events, id), fixedIn(events, id)];
   if (report === null || fixed === null) return { aside: [], others: [] };
-  const own = reportedIndex(events, id);
-  const upTo = own === -1 ? events.length - 1 : own;
+  const upTo = reportedUpTo(events, id);
   const states = taskStates(events, upTo);
   const undisputed = rejections(events, fixed, NO_LABELS, upTo).filter(
     ({ task }) => states.get(task) !== "disputed",

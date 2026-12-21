@@ -32,6 +32,8 @@ interface Snapshot {
 }
 
 const MAX_BYTES = 16 * 1024 * 1024;
+const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
+const wireErr = (code: string, message: string): Wire<never> => ({ ok: false, error: { code, message } });
 const FILE_CODES: readonly FileErrorCode[] = [
   "aborted",
   "not_found",
@@ -262,7 +264,7 @@ class SandboxedEnv implements ExecutionEnv {
   ): Promise<Wire<T>> {
     const signal = this.signal(context);
     return await this.serial<Wire<T>>(async () => {
-      if (signal.aborted) return { ok: false, error: { code: "aborted", message: "aborted" } };
+      if (signal.aborted) return wireErr("aborted", "aborted");
       const hadWorker = this.worker !== null;
       const openWorker = () => {
         const created = startFileWorker(this.sandbox, () => {
@@ -308,10 +310,10 @@ class SandboxedEnv implements ExecutionEnv {
             cause.message !== timeoutMsg &&
             (!sent || (op !== "appendFile" && cause.message === "The worker ended without a result"));
           if (deadIdle) continue;
-          return { ok: false, error: { code: codeOf(cause, signal), message: cause.message } };
+          return wireErr(codeOf(cause, signal), cause.message);
         }
       }
-      return { ok: false, error: { code: "unknown", message: "The worker ended without a result" } };
+      return wireErr("unknown", "The worker ended without a result");
     });
   }
 
@@ -322,7 +324,7 @@ class SandboxedEnv implements ExecutionEnv {
   ): Promise<Wire<ShellExecResult>> {
     const signal = this.signal(context);
     return await this.serial<Wire<ShellExecResult>>(async () => {
-      if (signal.aborted) return { ok: false, error: { code: "aborted", message: "aborted" } };
+      if (signal.aborted) return wireErr("aborted", "aborted");
       if (this.sandbox.dirs.overlay !== undefined) await this.dropWorker();
       const script = stageWorkerDir(this.sandbox);
       const bounded = new AbortController();
@@ -375,7 +377,7 @@ class SandboxedEnv implements ExecutionEnv {
       }
       if (done !== undefined && failure === undefined) return done;
       const cause = failure ?? new Error("The worker ended without a result");
-      return { ok: false, error: { code: codeOf(cause, signal), message: cause.message } };
+      return wireErr(codeOf(cause, signal), cause.message);
     });
   }
 
@@ -412,7 +414,7 @@ class SandboxedEnv implements ExecutionEnv {
   };
   readTextFile: ExecutionEnv["readTextFile"] = async (path, ctx) => {
     const r = await this.readBinaryFile(path, ctx);
-    return r.ok ? { ok: true, value: new TextDecoder("utf-8", { ignoreBOM: true }).decode(r.value) } : r;
+    return r.ok ? { ok: true, value: UTF8_DECODER.decode(r.value) } : r;
   };
 
   async openBinaryReader(

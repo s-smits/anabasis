@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand, SKILL_REPO } from "#skills/main/cli.ts";
-import { campaignLogs, type Found, rehearsed } from "#skills/main/logs.ts";
+import { campaignLogs, type Found, rehearsed, type Span, spansOf, unionMs } from "#skills/main/logs.ts";
 import { falseSteps } from "#skills/main/stats.ts";
-import { type Span, spansOf, unionMs } from "#src/kernel/meter.ts";
 import { startOf } from "#src/campaign/comparison.ts";
 import { short } from "#src/campaign/move.ts";
 import { type Paired, type StepTest, stepTestIn, wholePoints } from "#src/kernel/compare.ts";

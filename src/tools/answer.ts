@@ -8,27 +8,28 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type TSchema, Type } from "typebox";
-import { answerFormatFault } from "../kernel/answer-schema.ts";
-import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { usesExternalWebSearch } from "../agent/backends/antigravity-auth.ts";
+import { type AgentTool, textsOf } from "../agent/session.ts";
 import {
   ANSWER_FILE,
   ANSWER_FORMAT_FILE,
   type AnswerFile,
   BEFORE_SUBMIT_NUDGE_PREFIX,
-  capturedFiles,
+  capturedBuffers,
   DELIVERABLES,
   isReservedWorkspacePath,
 } from "../kernel/answer-files.ts";
+import { answerFormatFault } from "../kernel/answer-schema.ts";
+import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { boundText } from "../meta/bounded-text.ts";
 import { sha256 } from "../meta/digest.ts";
-import { capturedJsonParse } from "../meta/json-runtime.ts";
-import type { JsonObject, JsonValue } from "../meta/json-shape.ts";
-import { isSafePathSegment } from "../meta/path.ts";
-import { errorMessage } from "../meta/process.ts";
-import { canonicalJson, compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
+import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
+import { asRecord, isString, type JsonObject, type JsonValue, textOf } from "../meta/json-shape.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
-import { plural } from "../meta/text.ts";
-import { type AgentTool, textsOf } from "../agent/session.ts";
+import { isSafePathSegment } from "../meta/path.ts";
+import { errorMessage, runtimeProcess } from "../meta/process.ts";
+import { canonicalJson, compareCodeUnits, hashJsonValue } from "../meta/stable-json.ts";
+import { hasText, plural } from "../meta/text.ts";
 
 export interface PublicResource {
   readonly name: string;
@@ -137,7 +138,7 @@ interface WalkState {
   readonly workspace: boolean;
   readonly rootCanonical: string | null;
   readonly seeded: Readonly<Record<string, string>>;
-  readonly files: JsonObject[];
+  readonly files: { readonly path: string; readonly bytes: Uint8Array }[];
   remaining: number;
 }
 
@@ -189,7 +190,7 @@ async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise
       if (state.files.length >= DELIVERABLES.count)
         return `the folder holds more than ${String(DELIVERABLES.count)} files`;
       state.remaining -= read.bytes.length;
-      state.files.push({ path: rel, base64: Buffer.from(read.bytes).toString("base64") });
+      state.files.push({ path: rel, bytes: read.bytes });
     } else if (!state.rootMode) {
       return `${rel} is a symlink or is not a regular file or directory`;
     }
@@ -234,7 +235,7 @@ async function captureDeliverables(
     remaining: DELIVERABLES.bytes,
   };
   const fault = await walkDir(state, useFolder ? DELIVERABLES.folder : ".", "");
-  return fault === null ? { files: capturedFiles(state.files) } : { fault };
+  return fault === null ? { files: capturedBuffers(state.files) } : { fault };
 }
 
 const MAX_HOOK_NUDGES = 2;
@@ -453,6 +454,27 @@ export function ending<Result extends ToolExecutionResult>(result: Result): Resu
   return { ...result, control: { terminate: true } };
 }
 
+export function endingWith(each: AgentTool, line: (id: string) => string | Promise<string>): AgentTool {
+  return {
+    ...each,
+    execute: async (args, api, context) => {
+      try {
+        const result = await each.execute(args, api, context);
+        if (result.kind !== undefined || result.control?.terminate === true) return result;
+        const note = await line(api.callId);
+        if (note === "") return result;
+        const output = result.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
+        return { ...result, output: [...output, { type: "text", text: note }] };
+      } catch (error) {
+        const note = await line(api.callId);
+        throw new Error(note === "" ? errorMessage(error) : `${errorMessage(error)}\n\n${note}`, {
+          cause: error,
+        });
+      }
+    },
+  };
+}
+
 export function sendMessage<const Target extends string>(options: {
   readonly recipients: readonly [Target, ...Target[]];
   readonly description: string;
@@ -478,4 +500,101 @@ export function sendMessage<const Target extends string>(options: {
       return options.finish === true ? ending(result) : result;
     },
   });
+}
+
+const TAVILY_URL = "https://api.tavily.com/search";
+const SEARCH_TIMEOUT_MS = 20_000;
+const MAX_SEARCH_RESULT_BYTES = 8000;
+const MAX_SEARCH_SNIPPET_BYTES = 1000;
+
+const WEB_SEARCH_PARAMETERS = Type.Object({
+  query: Type.String({ description: "Search query." }),
+  max_results: Type.Optional(
+    Type.Integer({ minimum: 1, maximum: 10, description: "Number of results to return (default 5)." }),
+  ),
+  search_depth: Type.Optional(
+    Type.Union([Type.Literal("basic"), Type.Literal("advanced")], {
+      description: "Search depth (default basic).",
+    }),
+  ),
+  topic: Type.Optional(
+    Type.Union([Type.Literal("general"), Type.Literal("news")], {
+      description: "Search topic (default general).",
+    }),
+  ),
+});
+
+const searchFailure = (message: string) => ({ ...text(message), isError: true });
+
+function webSearchTool(
+  apiKey: string,
+  endpoint = TAVILY_URL,
+  excludeDomains: readonly string[] = [],
+): AgentTool {
+  return tool({
+    name: "web_search",
+    description:
+      "Search the public web for domain documentation, libraries, algorithms, or standards via Tavily.",
+    parameters: WEB_SEARCH_PARAMETERS,
+    execute: async ({ query, max_results, search_depth, topic }, _api, context) => {
+      const cleaned = query.trim();
+      if (cleaned === "") return searchFailure("web_search: query must be non-empty.");
+      try {
+        const signal =
+          context.abortSignal === undefined
+            ? AbortSignal.timeout(SEARCH_TIMEOUT_MS)
+            : AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), context.abortSignal]);
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+          body: capturedJsonStringify({
+            query: cleaned,
+            max_results: max_results ?? 5,
+            search_depth: search_depth ?? "basic",
+            topic: topic ?? "general",
+            include_answer: false,
+            ...(excludeDomains.length > 0 ? { exclude_domains: excludeDomains } : {}),
+          }),
+          signal,
+        });
+        const body = await response.text();
+        if (!response.ok) {
+          return searchFailure(`web_search failed (HTTP ${String(response.status)}): ${body.slice(0, 200)}`);
+        }
+        const parsed = asRecord(capturedJsonParse(body));
+        const items = parsed?.results;
+        if (!Array.isArray(items)) return searchFailure("web_search: invalid results.");
+        if (items.length === 0) return text(`web_search: no results for "${cleaned}".`);
+        const formatted = items.flatMap((entry, index) => {
+          const item = asRecord(entry);
+          if (item === null) return [];
+          const title = textOf(item.title).trim();
+          const url = textOf(item.url).trim();
+          const content = isString(item.content)
+            ? boundText(item.content.replaceAll(/\s+/gu, " ").trim(), MAX_SEARCH_SNIPPET_BYTES, "head").text
+            : "";
+          if (!hasText(title || url || content)) return [];
+          return [`${String(index + 1)}. ${title}\n   ${url}\n   ${content}`];
+        });
+        if (formatted.length === 0) return searchFailure("web_search: invalid results.");
+        return text(boundText(formatted.join("\n\n"), MAX_SEARCH_RESULT_BYTES, "head").text);
+      } catch (error) {
+        return searchFailure(`web_search error: ${errorMessage(error)}`);
+      }
+    },
+  });
+}
+
+export function tavilySearchTools(
+  provider: string,
+  enabled = false,
+  excludeDomains: readonly string[] = [],
+  endpoint = TAVILY_URL,
+): AgentTool[] {
+  if (!enabled || !usesExternalWebSearch(provider)) return [];
+  const apiKey = runtimeProcess.env.TAVILY_API_KEY?.trim();
+  if (!hasText(apiKey)) {
+    throw new Error("--external-web-search requires TAVILY_API_KEY in the environment");
+  }
+  return [webSearchTool(apiKey, endpoint, excludeDomains)];
 }

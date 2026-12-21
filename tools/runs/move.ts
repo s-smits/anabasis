@@ -1,4 +1,4 @@
-import { foreignFiles, placeOf, UNAME_PLACES } from "#src/harness/place.ts";
+import { foreignTreeFiles, placeOf, UNAME_PLACES } from "#src/harness/place.ts";
 import { LOG_FILE } from "#src/kernel/log.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import {
@@ -131,17 +131,11 @@ async function runnableAt(from: End, to: End, dir: string): Promise<void> {
       ...entries(join(here, "states"), [], (state) => state.slice(0, 12)),
       ...entries(join(here, "exams"), ["bundle"], (exam) => `exam/${exam}`),
     ];
-    return (
-      await Promise.all(
-        dirs.map(async ({ tag, tree }) =>
-          (
-            await foreignFiles(tree, placeOf(destination))
-          )
-            .slice(0, 3)
-            .map(({ path, why }) => `${tag} ${path} (${why})`),
-        ),
-      )
-    ).flat();
+    return dirs.flatMap(({ tag, tree }) =>
+      foreignTreeFiles(tree, placeOf(destination))
+        .slice(0, 3)
+        .map(({ path, why }) => `${tag} ${path} (${why})`),
+    );
   });
   if (found.length > 0) {
     throw new Error(

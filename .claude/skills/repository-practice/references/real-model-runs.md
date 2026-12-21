@@ -38,4 +38,4 @@ and `package.json` in the first sibling worktree must fail, while writing and re
 the seat's own directory must succeed. Any probe failure aborts launch (`sandboxBase`, `probeSandbox`,
 `src/tools/command.ts`). Verifier cells share the same isolation base without the seat shell and are
 covered by `test/verify.test.ts`; only verifier cells run with network access disabled (`network`,
-`src/sandbox/base.ts`).
+`src/sandbox/isolation.ts`).

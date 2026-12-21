@@ -54,7 +54,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asString, isNumber, isString, type JsonValue, numberOf } from "../meta/json-shape.ts";
 import { short } from "../campaign/move.ts";
 import { pooled } from "../meta/pool.ts";
-import { mean } from "../meta/tally.ts";
+import { addToSet, mean } from "../meta/tally.ts";
 import { asError, errorMessage } from "../meta/process.ts";
 import { plural } from "../meta/text.ts";
 import { ending as endSession, ENVIRONMENT_NOTES, environmentNotesOf, text, tool } from "../tools/answer.ts";
@@ -485,7 +485,10 @@ async function formatPracticeResults(
   flat: readonly Awaited<ReturnType<typeof practise>>[],
 ): Promise<string> {
   const { request } = bench;
-  const events = readCompact(request.log, TRACE_KINDS);
+  const events = readCompact(
+    request.log,
+    request.cap === undefined && request.campaign === undefined ? TRACE_KINDS : CALL_KINDS,
+  );
   const { practice: focused, line: exactTag } = await practiceFeedback(
     bench,
     events,
@@ -528,12 +531,8 @@ async function formatPracticeResults(
         : "";
     return [header, ...(record === "" ? [] : [record]), ...lines].join("\n");
   });
-  const budgetEvents =
-    request.cap === undefined && request.campaign === undefined
-      ? events
-      : readCompact(request.log, CALL_KINDS);
-  const after = practiceLeft(bench, budgetEvents);
-  const shared = request.campaign !== undefined && budgetLeft(budgetEvents) !== null;
+  const after = practiceLeft(bench, events);
+  const shared = request.campaign !== undefined && budgetLeft(events) !== null;
   const leftLine =
     after > 0
       ? shared
@@ -704,8 +703,17 @@ export function traceTool(bench: Bench): AgentTool {
           ));
       if (ran === undefined || !released)
         throw new Error(`${args.solve} is not a solve of one of this session's practice tasks`);
+      const judged = verdictsOf(events).get(args.solve);
+      const files = judged?.files ?? [];
+      if (args.call === undefined && args.file !== undefined)
+        return await readDeliveredFile(bench, files, {
+          solve: args.solve,
+          path: args.file,
+          from: args.from ?? 0,
+        });
       const turns: Turn[] = [];
       const calls: Call[] = [];
+      const wantTurns = args.call === undefined;
       eachEvent(
         bench.request.log,
         (event, index) => {
@@ -714,17 +722,9 @@ export function traceTool(bench: Bench): AgentTool {
           if (found?.part === "turn") turns.push(found);
           else if (found?.part === "call") calls.push(found);
         },
-        (kind) => kind !== "solve.turn" && kind !== "solve.call",
+        (kind) => kind !== "solve.call" && (!wantTurns || kind !== "solve.turn"),
       );
       if (args.call !== undefined) return text(callText(calls, args.call));
-      const judged = verdictsOf(events).get(args.solve);
-      const files = judged?.files ?? [];
-      if (args.file !== undefined)
-        return await readDeliveredFile(bench, files, {
-          solve: args.solve,
-          path: args.file,
-          from: args.from ?? 0,
-        });
       const answer =
         judged === undefined
           ? undefined
@@ -750,18 +750,12 @@ export function traceTool(bench: Bench): AgentTool {
   });
 }
 
-function rememberShown(shown: Bench["shown"], key: "broken" | "unread", value: string): boolean {
-  const seen = shown.get(key) ?? new Set<string>();
-  if (seen.has(value)) return false;
-  shown.set(key, seen.add(value));
-  return true;
-}
-
 async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<string | null> {
   const now = await harnessNow(bench);
   if (!isString(now)) {
     const why = errorMessage(now);
-    if (!rememberShown(bench.shown, "broken", why)) return null;
+    if (bench.shown.get("broken")?.has(why) === true) return null;
+    addToSet(bench.shown, "broken", why);
     const { log, id, states } = bench.request;
     const fallback = await practisedSnapshot(states, lastPractice(readCompact(log, TRACE_KINDS), id).digest);
     const { unpractised, practised } = bench.modePrompts.broken;
@@ -770,29 +764,8 @@ async function finishNotice(bench: Bench, unmeasured?: Unmeasured): Promise<stri
   const unreadKey = `${now}@${bench.reference.harness.digest}`;
   const unread =
     bench.shown.get("unread")?.has(unreadKey) === true ? null : ((await unmeasured?.(now)) ?? null);
-  if (unread !== null) rememberShown(bench.shown, "unread", unreadKey);
+  if (unread !== null) addToSet(bench.shown, "unread", unreadKey);
   return unread === null ? null : `${unread} Call finish again to end the conversation as it is.`;
-}
-
-export function endingWith(each: AgentTool, line: (id: string) => string | Promise<string>): AgentTool {
-  return {
-    ...each,
-    execute: async (args, api, context) => {
-      try {
-        const result = await each.execute(args, api, context);
-        if (result.kind !== undefined || result.control?.terminate === true) return result;
-        const note = await line(api.callId);
-        if (note === "") return result;
-        const output = result.output ?? [{ type: "text" as const, text: api.retainedOutput().text }];
-        return { ...result, output: [...output, { type: "text", text: note }] };
-      } catch (error) {
-        const note = await line(api.callId);
-        throw new Error(note === "" ? errorMessage(error) : `${errorMessage(error)}\n\n${note}`, {
-          cause: error,
-        });
-      }
-    },
-  };
 }
 
 export function finishTool(bench: Bench, unmeasured?: Unmeasured): AgentTool {

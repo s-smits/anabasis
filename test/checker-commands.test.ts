@@ -1,4 +1,4 @@
-import { osIsolationSupport } from "../src/sandbox/base.ts";
+import { osIsolationSupport } from "./helpers/wall.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { append, read } from "../src/kernel/log.ts";
 import { taskSets } from "../src/kernel/task.ts";

@@ -1,8 +1,3 @@
-import {
-  HOST_SOLVE_ISOLATION_PROFILE_ID,
-  type SolveIsolationPolicy,
-  solveIsolationPolicy,
-} from "../src/sandbox/base.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { sandboxedEnv } from "../src/tools/env.ts";
 import { beforeSubmitRunner } from "../src/solver/run.ts";
@@ -34,7 +29,13 @@ import {
 } from "../src/tools/command.ts";
 import { claimRoot } from "../src/sandbox/sandbox-root.ts";
 import { LINUX_BWRAP_ID } from "../src/sandbox/linux-bwrap.ts";
-import { commandIsolationPolicy, isolatedArgv } from "../src/sandbox/isolation.ts";
+import {
+  commandIsolationPolicy,
+  HOST_SOLVE_ISOLATION_PROFILE_ID,
+  isolatedArgv,
+  type SolveIsolationPolicy,
+  solveIsolationPolicy,
+} from "../src/sandbox/isolation.ts";
 import { solveDirs, userTempRules } from "../src/sandbox/policy.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
 import { CLOSED } from "./helpers/wall.ts";

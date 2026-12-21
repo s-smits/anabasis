@@ -29,9 +29,14 @@ import { CLAUDE_RESPONSE_MODELS } from "../agent/backends/claude.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import { claimRoot } from "../sandbox/sandbox-root.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
-import { BEFORE_SUBMIT, openDesk, type PublicResource, submitTool } from "../tools/answer.ts";
+import {
+  BEFORE_SUBMIT,
+  openDesk,
+  type PublicResource,
+  submitTool,
+  tavilySearchTools,
+} from "../tools/answer.ts";
 import { codingTools, selectedCodingTools, submitHookCommand } from "../tools/coding.ts";
-import { tavilySearchTools } from "../tools/web-search.ts";
 import { sandboxedEnv } from "../tools/env.ts";
 import {
   type CommandSandbox,
@@ -115,7 +120,10 @@ const BARE_LIMIT_WAITS = [5 * 60_000, 10 * 60_000, 20 * 60_000] as const;
 
 function consecutiveBareWaits(log: string): number {
   let count = 0;
-  for (const event of readCompact(log, CALL_KINDS).toReversed()) {
+  const events = readCompact(log, CALL_KINDS);
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event === undefined) continue;
     const { kind, data } = event;
     if (kind === "campaign.waited") {
       if (data.for !== "provider") continue;

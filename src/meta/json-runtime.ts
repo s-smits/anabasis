@@ -1,4 +1,4 @@
-import { asRecord, isRecord, isString, type JsonObject, type JsonValue } from "./json-shape.ts";
+import { isRecord, isString, type JsonObject, type JsonValue } from "./json-shape.ts";
 
 const freeze = Object.freeze.bind(Object);
 const defineProperty = Object.defineProperty.bind(Object);
@@ -73,27 +73,4 @@ export function resolveJsonPointer(root: JsonValue | undefined, pointer: string)
     else return undefined;
   }
   return value;
-}
-
-function patchJsonPath(
-  current: JsonValue | undefined,
-  tokens: readonly string[],
-  value: JsonValue,
-): JsonValue {
-  const [head, ...rest] = tokens;
-  if (head === undefined) return structuredClone(value);
-  if (Array.isArray(current)) {
-    const index = Number(head.slice(1, -1));
-    return current.with(index, patchJsonPath(current[index], rest, value));
-  }
-  const record = asRecord(current) ?? {};
-  return { ...record, [head.slice(1)]: patchJsonPath(record[head.slice(1)], rest, value) };
-}
-
-export function withReplacedField(answer: JsonValue, path: string, value: JsonValue): JsonValue {
-  const tokens = jsonPathTokens(path);
-  if (tokens === null || !resolveJsonPath(answer, path).found) {
-    throw new Error(`${path} is not an existing field of the answer`);
-  }
-  return patchJsonPath(answer, tokens, value);
 }

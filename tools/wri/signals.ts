@@ -1,11 +1,12 @@
+import { type Span, spansOf, unionMs, waitsOf } from "#skills/main/logs.ts";
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
 import { short } from "#src/campaign/move.ts";
-import { COMPACTED_OPENING_CUE, draftExpectsDeliverables } from "#src/campaign/opening.ts";
+import { COMPACTED_OPENING_CUE } from "#src/campaign/opening.ts";
 import { PAUSE, pendingSignals, SIGNAL_KINDS } from "#src/campaign/signal.ts";
 import { deliverablesSummary, familiesOf } from "#src/kernel/solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
-import { costLine, roleOf, type Span, spansOf, spendOf, unionMs, waitsOf } from "#src/kernel/meter.ts";
-import { AT_A_LIMIT, familyConcentration } from "#src/kernel/reports.ts";
+import { costLine, roleOf, spendOf } from "#src/kernel/meter.ts";
+import { familyConcentration } from "#src/kernel/reports.ts";
 import { isUnderpoweredPool, MIN_POWERED_TASKS } from "#src/kernel/compare.ts";
 import {
   type Call,
@@ -14,7 +15,6 @@ import {
   type Traced,
   tracesIn,
   type Turn,
-  unpricedCompactions,
 } from "#src/kernel/trace.ts";
 import { HOUR_MS, MINUTE_MS } from "#src/meta/clock.ts";
 import {
@@ -32,6 +32,7 @@ import type { Receipt } from "../runs/receipt.ts";
 import { firstComparisonDelay } from "../runs/view.ts";
 import { inheritedPracticeReleases } from "./climb.ts";
 import {
+  AT_A_LIMIT,
   type Compared,
   emit,
   emitIf,
@@ -50,7 +51,9 @@ import {
   tallyOf,
   text,
   type Trigger,
+  unpricedCompactions,
 } from "./folds.ts";
+import { draftExpectsDeliverables } from "./rejections.ts";
 
 const NOT_RECORDED = "not recorded";
 const REREAD_WINDOW = 3;

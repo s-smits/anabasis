@@ -6,7 +6,6 @@ import {
   type EventKind,
   eventsOf,
   type LogEvent,
-  read,
   readCompact,
   TRACE_KINDS,
 } from "../kernel/log.ts";
@@ -30,7 +29,7 @@ import { plural } from "../meta/text.ts";
 import type { PairRequest } from "../audit/judge.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
 import { judgePairCost, Refused } from "./admission.ts";
-import { tasksByEpoch } from "./climb.ts";
+import { gatedSince, tasksByEpoch } from "./climb.ts";
 import { BudgetExhausted, budgetLeft } from "./opening.ts";
 import {
   CHECK_DEFECT,
@@ -120,7 +119,7 @@ const REF_KINDS: readonly EventKind[] = ["harness.promoted", "harness.reverted"]
 export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
   const scoredStarts = eventsOf(events, STARTED).filter(({ event: { data } }) => data.ladder !== true);
   const began = scoredStarts.at(-1)?.index ?? -1;
-  const since = new Set(tasksByEpoch(events, began + 1).flat());
+  const since = new Set(gatedSince(events, began + 1));
   const bySession = new Map(lastReports(events).map((report) => [report.session, report.data]));
   const drawCounts = new Map<string, number>();
   for (const {
@@ -135,7 +134,7 @@ export function scoredSet(events: readonly LogEvent[], target: number, contract:
     freshIncumbent(events) && pendingDecision(events) === null
       ? (eventsOf(events, REF_KINDS).at(-1)?.index ?? -1)
       : -1;
-  const postPromo = refAt >= 0 ? new Set(tasksByEpoch(events, refAt + 1).flat()) : null;
+  const postPromo = refAt >= 0 ? new Set(gatedSince(events, refAt + 1)) : null;
   const held = new Set(poolOf(events).frontier.filter((v) => postPromo === null || postPromo.has(v)));
   const count = Math.min(target, held.size);
   const rank = (version: string) => (since.has(version) ? -1 : (drawCounts.get(version) ?? 0));
@@ -157,13 +156,15 @@ export function scoredSet(events: readonly LogEvent[], target: number, contract:
     return Array.from({ length: most }, (_, pass) => groups.flatMap((g) => g.slice(pass, pass + 1))).flat();
   });
   const tasks: string[] = [];
+  const picked = new Set<string>();
   const taken = new Map<string, number>();
   for (const capped of [true, false]) {
     for (const version of order) {
       const family = familyOf(version);
       const had = taken.get(family) ?? 0;
-      if (tasks.length < count && !tasks.includes(version) && (!capped || had < cap)) {
+      if (tasks.length < count && !picked.has(version) && (!capped || had < cap)) {
         tasks.push(version);
+        picked.add(version);
         taken.set(family, had + 1);
       }
     }
@@ -202,7 +203,6 @@ function unsolvedJobs(
   fixed: ComparisonSpec,
   tasks: readonly string[],
   events: readonly LogEvent[],
-  proposed: readonly LogEvent[] = events,
 ): Job[][] {
   const { old, fresh, solves } = request;
   const { screen, tasks: all, id } = fixed;
@@ -218,7 +218,7 @@ function unsolvedJobs(
       ? [all.slice(0, screen), all.slice(screen)]
       : [all];
   return stages.flatMap((slice) =>
-    publicDraw(proposed, slice, id).flatMap((task, index) => {
+    publicDraw(events, slice, id).flatMap((task, index) => {
       if (!wanted.has(task)) return [];
       const prior = (counted.get(task) ?? []).map(({ under }) => under.harness);
       const mirror = Array.from({ length: solves }, (_, at) =>
@@ -429,10 +429,8 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   let [running, capped] = [0, false];
   const before = readCompact(log, CALL_KINDS);
   const defects = new Set([
-    ...before.flatMap(({ kind, data }) =>
-      kind === TASK_STATE && data.session === id && data.state === "disputed" && isString(data.version)
-        ? [data.version]
-        : [],
+    ...eventsOf(before, TASK_STATE).flatMap(({ event: { data } }) =>
+      data.session === id && data.state === "disputed" && isString(data.version) ? [data.version] : [],
     ),
     ...rejections(before, fixed, NO_LABELS).flatMap(({ task, ruling }) =>
       ruling === CHECK_DEFECT ? [task] : [],
@@ -508,15 +506,7 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   };
   const solveAll = async (tasks: readonly string[], drainTasks = tasks, includeAA = true) => {
     const stageFixed: ComparisonSpec = { ...fixed, tasks };
-    await drain(
-      unsolvedJobs(
-        request,
-        fixed,
-        drainTasks,
-        readCompact(log, TRACE_KINDS),
-        read(log, (kind) => kind !== "task.proposed"),
-      ),
-    );
+    await drain(unsolvedJobs(request, fixed, drainTasks, readCompact(log, TRACE_KINDS)));
     if (thrown !== null) throw thrown;
     killed();
     quiet.tail();
@@ -550,7 +540,8 @@ function begin(request: CheckpointRequest): ComparisonSpec {
         : { weights: { ...request.judge.weights }, reviewer: request.judge.reviewer },
     ),
   };
-  const was = startOf(readCompact(log, TRACE_KINDS), id);
+  const before = readCompact(log, TRACE_KINDS);
+  const was = startOf(before, id);
   if (was === undefined) {
     append(log, STARTED, { session: id, ...terms, tasks: [...request.tasks] });
   } else {
@@ -568,7 +559,7 @@ function begin(request: CheckpointRequest): ComparisonSpec {
       );
     }
   }
-  const fixed = fixedIn(readCompact(log, TRACE_KINDS), id);
+  const fixed = fixedIn(was === undefined ? readCompact(log, TRACE_KINDS) : before, id);
   if (fixed === null) throw new Error(`comparison ${id} wrote no start the log reads back`);
   return fixed;
 }
@@ -620,7 +611,8 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   const priorEvents = readCompact(log, TRACE_KINDS);
   const priorSolves = solvesUnder(priorEvents, fixed);
   const runScreen =
-    screenTasks !== null && !priorSolves.some(({ under }) => !screenTasks.includes(under.task));
+    screenTasks !== null &&
+    ((screenSet) => !priorSolves.some(({ under }) => !screenSet.has(under.task)))(new Set(screenTasks));
   if (runScreen && (await work.solveAll(screenTasks, screenTasks, false))) {
     const stage1Events = readCompact(log, TRACE_KINDS);
     const stage1 = compared(stage1Events, { ...fixed, tasks: screenTasks }, NO_LABELS);

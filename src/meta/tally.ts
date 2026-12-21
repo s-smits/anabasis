@@ -29,3 +29,11 @@ export function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   if (list === undefined) map.set(key, [value]);
   else list.push(value);
 }
+
+export function addToSet<K, V>(map: Map<K, Set<V>>, key: K, value: V): boolean {
+  let set = map.get(key);
+  if (set === undefined) map.set(key, (set = new Set()));
+  if (set.has(value)) return false;
+  set.add(value);
+  return true;
+}

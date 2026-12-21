@@ -8,10 +8,10 @@ import {
   PAUSE_STOP_WINDOW_MS,
   paused,
   pausePointReached,
-  pauseSince,
   pauseWaitMs,
   pendingAfterReport,
   pendingSignals,
+  reachedPausesSince,
   SIGNAL_KINDS,
 } from "../src/campaign/signal.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
@@ -82,14 +82,14 @@ describe("an operator's word", () => {
       event("harness.promoted", { harness: "h1" }),
       word({ word: PAUSE, why: "runs pause --after reported", after: "reported", base: 1 }, 1000),
     ];
-    expect(pauseSince(armed, 0)).toBeUndefined();
+    expect(reachedPausesSince(armed, 0)[0]).toBeUndefined();
     expect(paused(armed, 0, START + 2000, minutes)).toBe(false);
     const unread = [
       ...armed,
       event("comparison.started", { session: "g-2", starter: "s" }, 5000),
       event("comparison.reported", { session: "g-2", old: "h1", fresh: "h2", reading: "no-step" }, 6000),
     ];
-    expect(pauseSince(unread, 0)).toBeUndefined();
+    expect(reachedPausesSince(unread, 0)[0]).toBeUndefined();
     expect(paused(unread, 0, START + 7000, minutes)).toBe(false);
     const reached = [
       ...unread,
@@ -107,7 +107,7 @@ describe("an operator's word", () => {
         10_000,
       ),
     ];
-    expect(pauseSince(reached, 0)?.data.after).toBe("reported");
+    expect(reachedPausesSince(reached, 0)[0]?.event.data.after).toBe("reported");
     expect(paused(reached, 0, START + 19_000, minutes)).toBe(true);
     expect(paused(reached, 0, START + 10_000 + PAUSE_STOP_WINDOW_MS - 1, minutes)).toBe(true);
     expect(paused(reached, 0, START + 10_000 + PAUSE_STOP_WINDOW_MS, minutes)).toBe(false);
@@ -161,7 +161,7 @@ describe("an operator's word", () => {
     expect(paused(confirmed, 0, START + 1_510_000, minutes)).toBe(true);
     expect(paused(confirmed, 0, START + 1_500_000 + PAUSE_STOP_WINDOW_MS - 1, minutes)).toBe(true);
     expect(paused(confirmed, 0, START + 1_500_000 + PAUSE_STOP_WINDOW_MS, minutes)).toBe(false);
-    expect(pauseSince(confirmed, 0)?.data.after).toBe("reported");
+    expect(reachedPausesSince(confirmed, 0)[0]?.event.data.after).toBe("reported");
 
     const halted = [
       ...confirmed,
@@ -172,7 +172,7 @@ describe("an operator's word", () => {
     expect(boundedPause([...halted, word({ word: "continue" })], 0)).toBe(true);
     expect(boundedPause([...halted, word({ word: "stop" })], 0)).toBe(false);
     expect(boundedPause([event("campaign.opened", {}), word({ word: "pause" })], 0)).toBe(false);
-    expect(pauseSince(halted, 0)?.data.after).toBe("reported");
+    expect(reachedPausesSince(halted, 0)[0]?.event.data.after).toBe("reported");
   });
 
   it("triggers ablationPause at 2 confirmed net promotions or 4 settled comparisons, waits for starter confirmation, and yields once on resume", () => {
@@ -270,7 +270,7 @@ describe("an operator's word", () => {
     const afterAblation = [...fourNoStep, pausedWord];
     expect(boundedPause(afterAblation, 0)).toBe(true);
     expect(boundedPause([...afterAblation, word({ word: "stop" }, 5100)], 0)).toBe(false);
-    expect(pauseSince(afterAblation, 0)?.data.after).toBe(ABLATION_AFTER);
+    expect(reachedPausesSince(afterAblation, 0)[0]?.event.data.after).toBe(ABLATION_AFTER);
     expect(paused(afterAblation, 0, START + 5100, minutes)).toBe(false);
     expect(ablationPause(afterAblation)).toBeNull();
     expect(ablationPause([...afterAblation, word({ word: "stop" }, 5100)])).toBeNull();

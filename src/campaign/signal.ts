@@ -185,12 +185,6 @@ export const boundedPause = (events: readonly LogEvent[], since: number): boolea
   reachedPausesSince(events, since).some(({ bounded }) => bounded) &&
   !pendingSignals(events).some(({ kind }) => kind === "stop");
 
-export const pauseSince = (
-  events: readonly LogEvent[],
-  since: number,
-  upTo = events.length - 1,
-): LogEvent | undefined => reachedPausesSince(events, since, upTo)[0]?.event;
-
 export function paused(
   events: readonly LogEvent[],
   since: number,

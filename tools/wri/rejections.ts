@@ -1,6 +1,6 @@
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { passAgreement, settledPassLabels } from "#src/audit/agreement.ts";
-import { draftDeliverableInfo, stagedExamOf } from "#src/campaign/opening.ts";
+import { draftRecord, stagedExamOf } from "#src/campaign/opening.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import { DELIVERABLES, manifestOf } from "#src/kernel/answer-files.ts";
 import {
@@ -25,6 +25,7 @@ import { CHECK_BRIEF } from "#src/meta/bundle-layout.ts";
 import { existsSync } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import {
+  asArray,
   asRecord,
   asString,
   isNumber,
@@ -327,6 +328,31 @@ interface Bucket {
   passWith: number;
   passWithout: number;
   readonly bytes: number[];
+}
+
+const DELIVERABLE_CODE_RE = /\bfiles\s*[.[]|deliverables\b|workspace\b/u;
+const SUBMITTED_CODE_RE =
+  /(?:["'}`]\s*\/\s*["']?submitted\b|(?:\bdir["']?\]|\.dir\b)\)?\s*(?:,|\/)\s*["']submitted["'/])/u;
+
+function draftDeliverableInfo(events: readonly LogEvent[]) {
+  const draft = draftRecord(events);
+  const countFiles = (list: JsonValue | undefined) =>
+    asArray(list).filter((e) => asArray(asRecord(e)?.files).length > 0).length;
+  return {
+    evaluatorUsesFiles:
+      draft !== null &&
+      ((isString(draft.domain) && draft.answerFormat === undefined) ||
+        (isString(draft.evaluator) &&
+          (DELIVERABLE_CODE_RE.test(draft.evaluator) ||
+            (draft.submittedDir === "submitted" && SUBMITTED_CODE_RE.test(draft.evaluator))))),
+    acceptWithFiles: countFiles(draft?.accept),
+    rejectWithFiles: countFiles(draft?.reject),
+  };
+}
+
+export function draftExpectsDeliverables(events: readonly LogEvent[]): boolean {
+  const info = draftDeliverableInfo(events);
+  return info.evaluatorUsesFiles || info.acceptWithFiles > 0 || info.rejectWithFiles > 0;
 }
 
 export function deliverableRows(events: readonly LogEvent[]): string[] {

@@ -271,13 +271,7 @@ export function publicTaskKey(event: LogEvent, version: string): string {
   return key;
 }
 
-function spliceCompact(
-  buf: Buffer,
-  s: number,
-  e: number,
-  kind: EventKind | null,
-  seek: boolean,
-): string | null {
+function spliceCompact(buf: Buffer, [s, e]: Slice, kind: EventKind | null, seek: boolean): string | null {
   if (e - s <= 2048) return null;
   const isTask = kind === "task.proposed";
   if ((isTask && !seek) || (!isTask && kind !== "verdict" && kind !== "task.feasible")) return null;
@@ -337,16 +331,16 @@ function stripCompactEvent(event: LogEvent): LogEvent {
 
 function parseLine(
   opts: ParseOpts,
-  lineNo: number,
   buf: Buffer,
   slice: Slice,
-  fileOffset = 0,
+  loc: readonly [lineNo: number, fileOffset: number],
 ): LogEvent | null {
   const [path, skip, compact, seek] = opts;
   const [from, end] = slice;
+  const [lineNo, fileOffset] = loc;
   const kind = kindAt(buf, from, end);
   if (kind !== null && skip?.(kind) === true) return null;
-  const spliced = compact ? spliceCompact(buf, from, end, kind, seek) : null;
+  const spliced = compact ? spliceCompact(buf, slice, kind, seek) : null;
   const splicedRaw = spliced === null ? undefined : parsed(spliced);
   const raw = asRecord(splicedRaw ?? parsed(buf.toString("utf8", from, end)));
   const data = asRecord(raw?.data);
@@ -436,7 +430,7 @@ function readCachedFd(fd: number, path: string, without: KindFilter | null, comp
   const collect = (startOffset: number, startLine: number, freeze: boolean) => {
     const out: LogEvent[] = [];
     const scanned = scanLines(fd, [seek, startOffset, startLine], skipByKind(skip), (b, s, e, n, off) => {
-      const ev = parseLine(opts, n, b, [s, e], off);
+      const ev = parseLine(opts, b, [s, e], [n, off]);
       if (ev === null) return;
       if (freeze) deepFreeze(ev);
       out.push(ev);
@@ -556,7 +550,7 @@ export function eachEvent(
     const seek = fstatSync(fd).isFile();
     const opts: ParseOpts = [path, skip, false, seek];
     scanLines(fd, [seek, 0, 0], skipByKind(skip), (b, s, e, n, off) => {
-      const ev = parseLine(opts, n, b, [s, e], off);
+      const ev = parseLine(opts, b, [s, e], [n, off]);
       return ev === null ? true : visit(ev, n - 1);
     });
   });
@@ -608,7 +602,7 @@ export function readEventAt(path: string, targetIndex: number): LogEvent | null 
       (_c, _s, _e, n) => n !== want,
       (b, s, e, n) => {
         if (n !== want) return true;
-        found = parseLine([path, null, false, true], n, b, [s, e]);
+        found = parseLine([path, null, false, true], b, [s, e], [n, 0]);
         return false;
       },
     );

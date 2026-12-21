@@ -1,4 +1,4 @@
-import { osIsolationSupport, solveIsolationPolicy } from "../src/sandbox/base.ts";
+import { solveIsolationPolicy } from "../src/sandbox/isolation.ts";
 import { describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -24,7 +24,7 @@ import {
 import { claimRoot, releaseRoot } from "../src/sandbox/sandbox-root.ts";
 import { toolchainTemp } from "./helpers/toolchain-temp.ts";
 import { hostScratch, solveDirs } from "../src/sandbox/policy.ts";
-import { CLOSED } from "./helpers/wall.ts";
+import { CLOSED, osIsolationSupport } from "./helpers/wall.ts";
 
 async function inSeat(
   repoRoot: string,

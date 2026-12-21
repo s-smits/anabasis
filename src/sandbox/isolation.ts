@@ -1,4 +1,5 @@
 import { TOOL_HOST_DIR, TOOL_TREE_DIR, TOOL_TREE_ENV } from "../meta/bundle-layout.ts";
+import { sha256, sha256OfFile } from "../meta/digest.ts";
 import {
   containsPath,
   existsSync,
@@ -7,26 +8,147 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { keyIfDefined } from "../meta/optional-key.ts";
 import { availableParallelism, tmpdir } from "../meta/os.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
-import { capturedExecPath } from "../meta/process.ts";
+import { capturedExecPath, type RuntimePlatform, runtimeProcess } from "../meta/process.ts";
 import { compareCodeUnits } from "../meta/stable-json.ts";
-import type { SolveIsolationPolicy } from "./base.ts";
-import { bwrapCommandArgs, LINUX_BWRAP_ID, nodeRuntimeReadRoots, type ToolOverlay } from "./linux-bwrap.ts";
+import {
+  bwrapCommandArgs,
+  LINUX_BWRAP_ID,
+  type LinuxBwrapRuntime,
+  linuxBwrapSupport,
+  nodeRuntimeReadRoots,
+  type ToolOverlay,
+} from "./linux-bwrap.ts";
 import {
   ancestorDirectories,
   canonicalForms,
   canonicalRoots,
+  closedHome,
   darwinToolchainInstallRoots,
   hostToolchainEnv,
+  type SandboxSupport,
   SCRATCH_ROOTS,
+  surroundingSandbox,
   toolchainPathDirs,
   userTempRules,
 } from "./policy.ts";
+
+const DARWIN_SEATBELT_ID = "darwin-seatbelt/v1" as const;
+const DARWIN_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+
+interface DarwinSeatbeltRuntime {
+  platform?: RuntimePlatform;
+  sandboxExecPath?: string;
+  outerSandboxed?: boolean;
+}
+
+const SEATBELT_DIGESTS = new Map<string, string>();
+
+function darwinSeatbeltSupport(runtime: DarwinSeatbeltRuntime = {}): SandboxSupport {
+  const sandboxExecPath = runtime.sandboxExecPath ?? DARWIN_SANDBOX_EXEC;
+  const unavailable = (reason: string): SandboxSupport => ({
+    ok: false,
+    reason,
+    mechanismPath: sandboxExecPath,
+    mechanismDigest: null,
+  });
+  if ((runtime.platform ?? runtimeProcess.platform) !== "darwin") {
+    return unavailable("Darwin Seatbelt is unavailable on this platform");
+  }
+  if (runtime.outerSandboxed ?? surroundingSandbox(Bun.env)) {
+    return unavailable("a surrounding sandbox is not this wall and nested Seatbelt is unsupported");
+  }
+  try {
+    const mechanismPath = realpathSync.native(sandboxExecPath);
+    if (!statSync(mechanismPath).isFile()) throw new Error("not a file");
+    const mechanismDigest = SEATBELT_DIGESTS.get(mechanismPath) ?? sha256OfFile(mechanismPath);
+    SEATBELT_DIGESTS.set(mechanismPath, mechanismDigest);
+    return { ok: true, reason: null, mechanismPath, mechanismDigest };
+  } catch {
+    return unavailable("the Darwin Seatbelt executable is unavailable");
+  }
+}
+
+type OsIsolationRuntime = DarwinSeatbeltRuntime & LinuxBwrapRuntime;
+
+function osIsolationSupport(runtime: OsIsolationRuntime = {}) {
+  const platform = runtime.platform ?? runtimeProcess.platform;
+  if (platform === "darwin") return { mechanismId: DARWIN_SEATBELT_ID, ...darwinSeatbeltSupport(runtime) };
+  if (platform === "linux") return { mechanismId: LINUX_BWRAP_ID, ...linuxBwrapSupport(runtime) };
+  return {
+    ok: false,
+    reason: "no OS isolation mechanism is available on this platform",
+    mechanismId: "none",
+    mechanismPath: "",
+    mechanismDigest: null,
+  };
+}
+
+export const HOST_SOLVE_ISOLATION_PROFILE_ID = "harness-host-solve-isolated";
+
+export interface SolveIsolationPolicy {
+  profileId: typeof HOST_SOLVE_ISOLATION_PROFILE_ID;
+  policyHash: string;
+  deniedReadRoots: string[];
+  allowedReadRoots: string[];
+  mechanismPath: string;
+  mechanismId: string;
+  network: boolean;
+}
+
+export function solveIsolationPolicy(input: {
+  repoRoot: string;
+  otherTrees?: readonly string[];
+  packRoots?: readonly string[];
+  runtime?: OsIsolationRuntime;
+  readAllowRoots?: readonly string[];
+  network?: boolean;
+}): SolveIsolationPolicy | { unsupported: string } {
+  const support = osIsolationSupport(input.runtime);
+  if (!support.ok || support.mechanismDigest === null) {
+    return { unsupported: support.reason ?? "the OS isolation mechanism is unavailable" };
+  }
+  const home = closedHome();
+  if (home === undefined) {
+    return { unsupported: "HOME is a relative path, so the wall cannot name the home it closes" };
+  }
+  const reads = canonicalRoots([
+    input.repoRoot,
+    ...(input.otherTrees ?? []),
+    ...(input.packRoots ?? []),
+    home,
+  ]);
+  const sharedTmp = canonicalRoots([tmpdir(), ...userTempRules().shared]);
+  const allowedReads = canonicalRoots([...nodeRuntimeReadRoots(), ...(input.readAllowRoots ?? [])]).filter(
+    (path) =>
+      reads.some((root) => posixContainsPath(path, root)) ||
+      sharedTmp.some((root) => posixContainsPath(path, root)),
+  );
+  const network = input.network ?? true;
+  const identity = {
+    profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
+    mechanism: { path: support.mechanismPath, sha256: support.mechanismDigest },
+    default: support.mechanismId === DARWIN_SEATBELT_ID ? "deny" : "allow",
+    deniedReads: reads,
+    deniedWrites: reads,
+    allowedReads,
+  };
+  return {
+    profileId: HOST_SOLVE_ISOLATION_PROFILE_ID,
+    policyHash: sha256(capturedJsonStringify(network ? identity : { ...identity, network })),
+    deniedReadRoots: reads,
+    allowedReadRoots: allowedReads,
+    mechanismPath: support.mechanismPath,
+    mechanismId: support.mechanismId,
+    network,
+  };
+}
 
 interface CommandIsolationEnvironment extends Record<string, string> {
   PATH: string;

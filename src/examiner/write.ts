@@ -6,14 +6,15 @@ import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { deliverableAnomalies } from "../kernel/extract.ts";
-import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/solves.ts";
+import { contentOf, hasAcceptedAnswer, proposalsOf, writtenTasks } from "../kernel/solves.ts";
 import {
   append,
   CALL_KINDS,
+  eachEvent,
   type EventKind,
   eventsOf,
   type LogEvent,
-  read,
+  logIndexOf,
   readCompact,
   TRACE_KINDS,
 } from "../kernel/log.ts";
@@ -63,6 +64,19 @@ const OPENING_KINDS: ReadonlySet<EventKind> = new Set(
   [...CALL_KINDS].filter((kind) => kind !== "solve.call"),
 );
 
+function readExaminerEvents(log: string, skip: ReadonlySet<EventKind>): LogEvent[] {
+  const events = readCompact(log, skip);
+  const full = new Map<number, LogEvent>();
+  eachEvent(
+    log,
+    (event, index) => {
+      full.set(index, event);
+    },
+    (kind) => kind !== "task.proposed" && kind !== "task.feasible",
+  );
+  return full.size === 0 ? events : events.map((event, i) => full.get(logIndexOf(event, i)) ?? event);
+}
+
 interface Terms {
   readonly id: string;
   readonly log: string;
@@ -101,12 +115,6 @@ interface Desk {
   readonly refreshOpening: () => string;
   readonly home: string | undefined;
 }
-
-type Lent = {
-  readonly stop?: AbortSignal;
-  readonly within?: Desk["within"];
-  readonly home?: string | undefined;
-};
 
 const TASK_ADMISSION = "task.gate";
 const SPELLED = {
@@ -147,8 +155,8 @@ function instanceOf(taskId: string, given: Static<typeof INSTANCE>, checker?: st
   };
 }
 
-const trialKey = (task: Omit<Task, "taskId">) =>
-  task.checker === undefined ? contentOf(task) : hashJsonValue([contentOf(task), task.checker]);
+const trialKey = (task: Omit<Task, "taskId">, content = contentOf(task)) =>
+  task.checker === undefined ? content : hashJsonValue([content, task.checker]);
 
 function measureOf(contract: Contract, verdict: VerifyResult): JsonObject {
   const declared = contract.objective;
@@ -188,16 +196,24 @@ function tried(verdict: VerifyResult): string {
   return `The checks could not run: ${verdict.reason}`;
 }
 
+const combinedSignal = (stop: AbortSignal, inner?: AbortSignal) =>
+  inner === undefined ? stop : AbortSignal.any([stop, inner]);
+
+const releasedFamilyFault = (family: string, released: ReadonlySet<string>): string | null => {
+  const key = canonicalFamily(family);
+  return key !== "" && released.has(key)
+    ? `family "${family}" was already released for practice; held-out tasks must use a new family`
+    : null;
+};
+
 function refusalOf(
   contract: Contract,
   task: TaskPackage,
   planted: ReadonlySet<string>,
   releasedFamilies: ReadonlySet<string>,
 ): string | null {
-  const key = canonicalFamily(task.family);
-  if (key !== "" && releasedFamilies.has(key)) {
-    return `family "${task.family}" was already released for practice; held-out tasks must use a new family`;
-  }
+  const released = releasedFamilyFault(task.family, releasedFamilies);
+  if (released !== null) return released;
   if (carries([task.publicInput, task.hidden], planted)) return PLANTED;
   const packaged = checkPackage(contract, task);
   return packaged.outcome === "refused" ? packaged.reason : null;
@@ -207,17 +223,11 @@ type EvaluatedDraft =
   | { readonly kind: "skip"; readonly line: string }
   | { readonly kind: "retry"; readonly content: string; readonly line: string }
   | {
-      readonly kind: "refused";
+      readonly kind: "refused" | "passed";
       readonly content: string;
       readonly instance: Task;
       readonly version: string;
-      readonly reason: string;
-    }
-  | {
-      readonly kind: "passed";
-      readonly content: string;
-      readonly instance: Task;
-      readonly version: string;
+      readonly reason?: string;
       readonly verified?: {
         readonly verdict: VerifyResult;
         readonly witness: Witness;
@@ -245,48 +255,48 @@ function recordBestWitness(
 async function evaluateDraft(
   desk: Desk,
   entry: { readonly instance: Task; readonly witness?: Witness },
-  context: { readonly releasedFamilies: ReadonlySet<string>; readonly signal: AbortSignal },
+  releasedFamilies: ReadonlySet<string>,
+  signal: AbortSignal,
 ): Promise<EvaluatedDraft> {
   const { request } = desk;
   const { instance, witness } = entry;
-  const content = contentOf(instance);
-  const task = request.pack(instance);
-  const version = taskVersion(task);
-  const reason = refusalOf(request.contract, task, desk.planted, context.releasedFamilies);
-  if (reason !== null) return { kind: "refused", content, instance, version, reason };
-  if (request.verify === null || witness === undefined) {
-    return { kind: "passed", content, instance, version };
-  }
+  const packed = request.pack(instance);
+  const [content, version] = [contentOf(instance), taskVersion(packed)];
+  const refused = (reason: string): EvaluatedDraft => ({
+    kind: "refused",
+    content,
+    instance,
+    version,
+    reason,
+  });
+  const reason = refusalOf(request.contract, packed, desk.planted, releasedFamilies);
+  if (reason !== null) return refused(reason);
+  if (request.verify === null || witness === undefined) return { kind: "passed", content, instance, version };
   const verifyFn = request.verify;
-  const verdict = await Promise.try(() =>
-    verifyFn(instance, witness.answer, context.signal, witness.files),
-  ).catch((error: unknown): VerifyResult => ({ kind: "non-result", reason: errorMessage(error) }));
-  const retryLine = (why: string): EvaluatedDraft => ({
+  const verdict = await Promise.try(() => verifyFn(instance, witness.answer, signal, witness.files)).catch(
+    (error: unknown): VerifyResult => ({ kind: "non-result", reason: errorMessage(error) }),
+  );
+  const retry = (why: string): EvaluatedDraft => ({
     kind: "retry",
     content,
     line: `${instance.taskId}: verifier unavailable (${why}); retry update_taskset to reuse ${instance.taskId}.`,
   });
-  if (verdict.kind === "non-result") return retryLine(verdict.reason);
+  if (verdict.kind === "non-result") return retry(verdict.reason);
   if (verdict.kind !== "pass")
-    return {
-      kind: "refused",
-      content,
-      instance,
-      version,
-      reason: `author witness failed under ${instance.taskId}: ${tried(verdict)}`,
-    };
+    return refused(`author witness failed under ${instance.taskId}: ${tried(verdict)}`);
   const probed = await probeWitnessFiles({
     contract: request.contract,
     verify: verifyFn,
     task: instance,
     witness,
     verdict,
-    signal: context.signal,
+    signal,
   });
-  if (probed.retry !== null) return retryLine(probed.retry);
-  return probed.fault !== null
-    ? { kind: "refused", content, instance, version, reason: probed.fault }
-    : { kind: "passed", content, instance, version, verified: { verdict, witness, notes: probed.notes } };
+  return probed.retry !== null
+    ? retry(probed.retry)
+    : probed.fault !== null
+      ? refused(probed.fault)
+      : { kind: "passed", content, instance, version, verified: { verdict, witness, notes: probed.notes } };
 }
 
 function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]): string[] {
@@ -297,42 +307,38 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
     }
   }
   return evaluated.map((raw) => {
-    const entry =
-      raw.kind === "passed" && carries([raw.instance.publicInput, raw.instance.hidden], desk.planted)
-        ? ({
-            kind: "refused",
-            content: raw.content,
-            instance: raw.instance,
-            version: raw.version,
-            reason: PLANTED,
-          } as const)
-        : raw;
-    if (entry.kind === "skip") return entry.line;
-    if (entry.kind === "retry") {
-      desk.seen.delete(entry.content);
-      return entry.line;
+    if (raw.kind === "skip") return raw.line;
+    if (raw.kind === "retry") {
+      desk.seen.delete(raw.content);
+      return raw.line;
     }
-    desk.pending.delete(entry.content);
+    const reason =
+      raw.kind === "refused"
+        ? (raw.reason ?? PLANTED)
+        : carries([raw.instance.publicInput, raw.instance.hidden], desk.planted)
+          ? PLANTED
+          : null;
+    desk.pending.delete(raw.content);
     const {
       version,
-      instance: { taskId, family, publicInput, hidden },
-    } = entry;
+      instance: { taskId, family, publicInput, hidden, checker },
+    } = raw;
     append(log, "task.proposed", {
       version,
       taskId,
       session,
-      ...keyIfDefined("checker", entry.instance.checker),
+      ...keyIfDefined("checker", checker),
       task: { taskId, family, publicInput, hidden },
     });
-    if (entry.kind === "refused") {
-      append(log, TASK_ADMISSION, { version, gate: 1, outcome: "refused", reason: entry.reason });
+    if (reason !== null) {
+      append(log, TASK_ADMISSION, { version, gate: 1, outcome: "refused", reason });
       append(log, "task.state", { version, state: "refused", session });
       desk.refused.push(version);
-      return `${taskId}: refused: ${entry.reason}`;
+      return `${taskId}: refused: ${reason}`;
     }
-    if (entry.verified !== undefined) {
-      const { verdict, witness } = entry.verified;
-      recordBestWitness(desk, trialKey(entry.instance), entry.instance, verdict, witness);
+    if (raw.verified !== undefined) {
+      const { verdict, witness } = raw.verified;
+      recordBestWitness(desk, trialKey(raw.instance, raw.content), raw.instance, verdict, witness);
       append(log, "task.feasible", {
         version,
         session,
@@ -341,53 +347,66 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
     }
     append(log, TASK_ADMISSION, { version, gate: 1, outcome: "passed" });
     desk.held.push(version);
-    const notes = entry.verified?.notes ?? [];
+    const notes = raw.verified?.notes ?? [];
     return notes.length === 0 ? `${taskId}: held out.` : `${taskId}: held out.\n${notes.join("\n")}`;
   });
 }
 
 const spent = (desk: Desk): boolean => desk.proposed >= desk.request.limits.puts;
 
+function prepareInline(
+  desk: Desk,
+  given: Exclude<Static<typeof GIVEN>, { readonly reference: string }>,
+  checker?: string,
+): string | { readonly base: Omit<Task, "taskId">; readonly content: string; readonly witness?: Witness } {
+  let witness: Witness | undefined;
+  if (given.answer !== undefined || given.files !== undefined) {
+    const prepared = normalizeWitness(desk.request.contract, given.answer, given.files);
+    if (!prepared.ok) return prepared.reason;
+    witness = prepared.witness;
+  }
+  const base = instanceOf("", given, checker);
+  return { base, content: contentOf(base), ...keyIfDefined("witness", witness) };
+}
+
 function takeProposed(
   desk: Desk,
   given: Static<typeof GIVEN>,
-  stop: AbortSignal,
-  releasedInputs: ReadonlySet<string>,
-  checker?: string,
+  ctx: {
+    readonly stop: AbortSignal;
+    readonly releasedInputs: ReadonlySet<string>;
+    readonly checker?: string | undefined;
+  },
 ): string | { readonly instance: Task; readonly witness?: Witness } {
   let base: Omit<Task, "taskId">;
+  let content: string;
   let witness: Witness | undefined;
   if ("reference" in given) {
     const checked = desk.tried.get(given.reference)?.instance;
-    if (checked === undefined) {
+    if (checked === undefined)
       return `Unknown instance reference ${given.reference}. Known references: ${desk.tried.size === 0 ? "none" : [...desk.tried.keys()].join(", ")}.`;
-    }
-    if (checker !== undefined && checked.checker !== checker) return "The reference uses another checker.";
+    if (ctx.checker !== undefined && checked.checker !== ctx.checker)
+      return "The reference uses another checker.";
     base = checked;
+    content = contentOf(base);
   } else {
-    if (given.answer !== undefined || given.files !== undefined) {
-      const prepared = normalizeWitness(desk.request.contract, given.answer, given.files);
-      if (!prepared.ok) return prepared.reason;
-      witness = prepared.witness;
-    }
-    base = instanceOf("", given, checker);
+    const checked = prepareInline(desk, given, ctx.checker);
+    if (isString(checked)) return checked;
+    ({ base, content, witness } = checked);
   }
-  if (releasedInputs.size > 0 && releasedInputs.has(publicInputIdentity(base.publicInput)))
+  if (ctx.releasedInputs.size > 0 && ctx.releasedInputs.has(publicInputIdentity(base.publicInput)))
     return "These inputs were released for practice.";
-  const content = contentOf(base);
   const before = desk.seen.get(content);
-  if (before === "now") return "An instance proposed before was not taken again.";
-  if (before === "earlier") return "An instance an earlier session wrote was not taken again.";
+  if (before !== undefined)
+    return `An instance ${before === "now" ? "proposed before" : "an earlier session wrote"} was not taken again.`;
   const pending = desk.pending.get(content);
   const resolvedWitness = witness ?? (pending?.checker === base.checker ? pending?.witness : undefined);
-  const activeWitness = resolvedWitness ?? desk.tried.get(trialKey(base))?.best;
-  if ((desk.request.requireWitness === true || base.checker !== undefined) && activeWitness === undefined) {
+  const activeWitness = resolvedWitness ?? desk.tried.get(trialKey(base, content))?.best;
+  if ((desk.request.requireWitness === true || base.checker !== undefined) && activeWitness === undefined)
     return "Run a passing try_answer on this task before calling update_taskset. You can also include an inline witness (answer/files) on the entry.";
-  }
-  if (pending === undefined && spent(desk)) {
+  if (pending === undefined && spent(desk))
     return "An instance was not taken: this session can propose no further task.";
-  }
-  if (stop.aborted) return "An instance was not taken: the session has ended.";
+  if (ctx.stop.aborted) return "An instance was not taken: the session has ended.";
   desk.seen.set(content, "now");
   if (!pending) [desk.proposed, desk.issued] = [desk.proposed + 1, desk.issued + 1];
   const taskId = pending?.id ?? `${desk.request.id}-${String(desk.issued).padStart(3, "0")}`;
@@ -407,34 +426,30 @@ function chooseTasks(
 ) {
   requireBetweenDraws(events);
   const { held, states } = taskSets(events);
-  const eligible = new Set(held);
-  const proposals = proposalsOf(events);
+  const [eligible, proposals] = [new Set(held), proposalsOf(events)];
   const rows = proposals.filter((t) => eligible.has(t.version));
   const byId = Map.groupBy(rows, (t) => t.taskId);
   const select = (ids: readonly string[]) =>
     ids.map((id) => {
       const found = byId.get(id) ?? [];
-      if (found.length !== 1 || !found[0]) {
-        const matches = proposals.filter((t) => t.taskId === id);
-        const state = matches.length === 1 && matches[0] ? states.get(matches[0].version) : null;
-        throw new Error(
-          `${id} is ${state ?? "unknown or ambiguous"}. Choose a unique held task ID from metrics.json.`,
-        );
-      }
-      return found[0];
+      if (found.length === 1 && found[0] !== undefined) return found[0];
+      const matches = proposals.filter((t) => t.taskId === id);
+      const state = matches.length === 1 && matches[0] !== undefined ? states.get(matches[0].version) : null;
+      throw new Error(
+        `${id} is ${state ?? "unknown or ambiguous"}. Choose a unique held task ID from metrics.json.`,
+      );
     });
-  const removed = select(remove);
-  const selected = select(practice);
+  const [removed, selected] = [select(remove), select(practice)];
   const families = new Set(selected.map((t) => canonicalFamily(t.family ?? "")).filter(Boolean));
   const released = rows.filter(
     (t) => selected.includes(t) || (t.family !== null && families.has(canonicalFamily(t.family))),
   );
   if (removed.some((t) => released.includes(t)))
     throw new Error("A task cannot be discarded and released with its family together.");
-  const exposed = new Set(
-    eventsOf(events, "task.state").flatMap(({ event }) => releasedVersions(event.data)),
-  );
-  for (const row of released) exposed.add(row.version);
+  const exposed = new Set([
+    ...eventsOf(events, "task.state").flatMap(({ event }) => releasedVersions(event.data)),
+    ...released.map((row) => row.version),
+  ]);
   const inputOf = (row: (typeof proposals)[number]) => {
     const task = row.task ?? known.find((t) => t.taskId === row.taskId);
     if (!task) throw new Error(`Cannot check public inputs for ${row.version}.`);
@@ -447,12 +462,13 @@ function chooseTasks(
   );
   const releasedInputs = new Set(proposals.filter((t) => exposed.has(t.version)).map(inputOf));
   if (released.length > 0) {
-    for (const row of rows) {
-      if (!exposed.has(row.version) && !removed.includes(row) && releasedInputs.has(inputOf(row)))
-        throw new Error(
-          `${row.taskId ?? row.version} has the same public input. Remove or release it in this call.`,
-        );
-    }
+    const dup = rows.find(
+      (row) => !exposed.has(row.version) && !removed.includes(row) && releasedInputs.has(inputOf(row)),
+    );
+    if (dup !== undefined)
+      throw new Error(
+        `${dup.taskId ?? dup.version} has the same public input. Remove or release it in this call.`,
+      );
   }
   return { removed, released, releasedFamilies, releasedInputs };
 }
@@ -467,30 +483,21 @@ function validateExtensionAdds(
   const invalid = add.flatMap((given) => {
     if ("reference" in given)
       return ["New checker extensions require inline tasks with inline witnesses, not references."];
-    const base = instanceOf("", given);
-    const content = contentOf(base);
-    const pending = desk.pending.get(content);
-    const hasPriorWitness =
-      (pending?.checker !== undefined && pending.witness !== undefined) ||
-      [...desk.tried.values()].some(
-        (entry) =>
-          entry.instance.checker !== undefined &&
-          contentOf(entry.instance) === content &&
-          entry.best !== undefined,
-      );
-    if (given.answer === undefined && given.files === undefined && !hasPriorWitness)
-      return ["New checker extensions require an inline witness (answer/files) on every added task."];
-    if (given.answer !== undefined || given.files !== undefined) {
-      const prepared = normalizeWitness(desk.request.contract, given.answer, given.files);
-      if (!prepared.ok) return [prepared.reason];
-    }
-    const family = canonicalFamily(base.family);
-    if (family !== "" && releasedFamilies.has(family))
-      return [
-        `family "${base.family}" was already released for practice; held-out tasks must use a new family`,
-      ];
+    const checked = prepareInline(desk, given);
+    if (isString(checked)) return [checked];
+    const { base, content, witness } = checked;
     if (releasedInputs.size > 0 && releasedInputs.has(publicInputIdentity(base.publicInput)))
       return ["These inputs were released for practice."];
+    const pending = desk.pending.get(content);
+    const hasPrior =
+      (pending?.checker !== undefined && pending.witness !== undefined) ||
+      [...desk.tried.values()].some(
+        (e) => e.instance.checker !== undefined && contentOf(e.instance) === content && e.best !== undefined,
+      );
+    if (witness === undefined && !hasPrior)
+      return ["New checker extensions require an inline witness (answer/files) on every added task."];
+    const famFault = releasedFamilyFault(base.family, releasedFamilies);
+    if (famFault !== null) return [famFault];
     if (desk.seen.has(content) || batchSeen.has(content))
       return ["An instance proposed before was not taken again."];
     batchSeen.add(content);
@@ -520,11 +527,10 @@ function updateTaskset(desk: Desk): AgentTool {
         { minProperties: 1, additionalProperties: false },
       ),
       execute: async ({ add = [], remove = [], practice = [], checker }, _api, context) => {
-        const signal =
-          context.abortSignal === undefined ? desk.stop : AbortSignal.any([desk.stop, context.abortSignal]);
+        const signal = combinedSignal(desk.stop, context.abortSignal);
         signal.throwIfAborted();
         const { log, id: session, admitChecker } = desk.request;
-        const events = read(log, OPENING_KINDS);
+        const events = readExaminerEvents(log, OPENING_KINDS);
         const { removed, released, releasedFamilies, releasedInputs } = chooseTasks(
           events,
           desk.request.tasks,
@@ -541,7 +547,9 @@ function updateTaskset(desk: Desk): AgentTool {
           selected = await desk.within(() => admitChecker(checker, signal));
         }
         const priorPending = new Set(desk.pending.keys());
-        const instances = add.map((given) => takeProposed(desk, given, signal, releasedInputs, selected));
+        const instances = add.map((given) =>
+          takeProposed(desk, given, { stop: signal, releasedInputs, checker: selected }),
+        );
         let evaluated: EvaluatedDraft[];
         try {
           evaluated = await desk.within(() =>
@@ -551,7 +559,7 @@ function updateTaskset(desk: Desk): AgentTool {
               async (entry): Promise<EvaluatedDraft> =>
                 isString(entry)
                   ? { kind: "skip", line: entry }
-                  : evaluateDraft(desk, entry, { releasedFamilies, signal }),
+                  : evaluateDraft(desk, entry, releasedFamilies, signal),
             ),
           );
           signal.throwIfAborted();
@@ -596,35 +604,6 @@ function updateTaskset(desk: Desk): AgentTool {
   );
 }
 
-function recordPassedTry(given: {
-  readonly desk: Desk;
-  readonly events: readonly LogEvent[];
-  readonly instance: Task;
-  readonly content: string;
-  readonly verdict: VerifyResult;
-  readonly witness: Witness;
-}): void {
-  const { desk, events, instance, content, verdict, witness } = given;
-  const { log, contract } = desk.request;
-  recordBestWitness(desk, content, instance, verdict, witness);
-  const version = taskVersion(desk.request.pack(instance));
-  const sets = taskSets(events);
-  const inExam =
-    sets.held.includes(version) || sets.released.includes(version) || sets.states.get(version) === "disputed";
-  if (
-    inExam &&
-    (!poolOf(events).feasible.has(version) ||
-      acceptedAnswers(events, version).length === 0 ||
-      "objective" in measureOf(contract, verdict))
-  ) {
-    append(log, "task.feasible", {
-      version,
-      session: desk.request.id,
-      ...feasibleOf(log, contract, verdict, witness.answer, witness.files),
-    });
-  }
-}
-
 const tryDiagnostics = (files: readonly AnswerFile[] | undefined): string => {
   const anomalies = (files ?? []).flatMap((f) => {
     const issues = deliverableAnomalies(f);
@@ -665,7 +644,7 @@ function tryTool(desk: Desk): AgentTool {
           throw new Error("Select an admitted checker.");
         const candidate = instanceOf("try", args, args.checker);
         const prepared = normalizeWitness(contract, args.answer, args.files);
-        const events = read(log, CALL_KINDS);
+        const events = readExaminerEvents(log, CALL_KINDS);
         const content = trialKey(candidate);
         const matches = (task: Task) => trialKey(task) === content;
         const instance = writtenTasks(events).find(matches) ?? tasks.find(matches) ?? candidate;
@@ -679,18 +658,32 @@ function tryTool(desk: Desk): AgentTool {
           return refused === null ? "" : `The gate would refuse this instance: ${refused}\n`;
         };
         if (context.abortSignal?.aborted === true) throw new Error("The session has ended.");
-        if (!prepared.ok) {
-          return text(`${admission()}${prepared.reason}`);
-        }
+        if (!prepared.ok) return text(`${admission()}${prepared.reason}`);
         const { witness } = prepared;
-        const verifySignal =
-          context.abortSignal === undefined ? desk.stop : AbortSignal.any([desk.stop, context.abortSignal]);
         const verdict = await desk.within(() =>
-          verify(instance, witness.answer, verifySignal, witness.files),
+          verify(instance, witness.answer, combinedSignal(desk.stop, context.abortSignal), witness.files),
         );
         let coverageNote = "";
         if (verdict.kind === "pass") {
-          recordPassedTry({ desk, events, instance, content, verdict, witness });
+          recordBestWitness(desk, content, instance, verdict, witness);
+          const version = taskVersion(desk.request.pack(instance));
+          const sets = taskSets(events);
+          const inExam =
+            sets.held.includes(version) ||
+            sets.released.includes(version) ||
+            sets.states.get(version) === "disputed";
+          if (
+            inExam &&
+            (!poolOf(events).feasible.has(version) ||
+              "objective" in measureOf(contract, verdict) ||
+              !hasAcceptedAnswer(events, version, log))
+          ) {
+            append(log, "task.feasible", {
+              version,
+              session: desk.request.id,
+              ...feasibleOf(log, contract, verdict, witness.answer, witness.files),
+            });
+          }
           coverageNote = tryDiagnostics(witness.files);
         } else desk.tried.set(content, { ...desk.tried.get(content), instance });
         const { objective } = measureOf(contract, verdict);
@@ -707,23 +700,26 @@ function tryTool(desk: Desk): AgentTool {
   );
 }
 
-function admittedDrafts(events: readonly LogEvent[]): Task[] {
-  const admissions = new Set(eventsOf(events, TASK_ADMISSION).map(({ event }) => event.data.version));
-  return proposalsOf(events).flatMap(({ version, task }) => (task && admissions.has(version) ? [task] : []));
-}
-
 export function writing(
   request: Terms,
   runtime: Pick<ExaminerRuntime, "pinned"> | undefined,
-  { stop = new AbortController().signal, within = (work) => work(), home }: Lent = {},
+  {
+    stop = new AbortController().signal,
+    within = (work) => work(),
+    home,
+  }: {
+    readonly stop?: AbortSignal;
+    readonly within?: Desk["within"];
+    readonly home?: string | undefined;
+  } = {},
 ) {
-  const before = read(request.log, OPENING_KINDS);
+  const before = readExaminerEvents(request.log, OPENING_KINDS);
   const hostTasks = new Set<string>();
   const openedOn = (asked: Terms, events: readonly LogEvent[], wakeAfter?: number) => {
     const known = new Set(asked.tasks.map(({ taskId }) => taskId));
     const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
     const reviews = reviewsOf(events);
-    const history = taskHistory(events, tasks, undefined, wakeAfter, reviews);
+    const history = taskHistory(events, tasks, undefined, { wakeAfter, reviews });
     const opening = firstMessage(asked.contract, asked.checks, history, asked.limits, {
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
@@ -733,6 +729,10 @@ export function writing(
   };
   let askSince: number | undefined;
   let told = openedOn(request, before).opening;
+  const admissions = new Set(eventsOf(before, TASK_ADMISSION).map(({ event }) => event.data.version));
+  const admitted = proposalsOf(before).flatMap(({ version, task }) =>
+    task && admissions.has(version) ? [task] : [],
+  );
   const desk: Desk = {
     request,
     stop,
@@ -740,16 +740,14 @@ export function writing(
     home,
     proposed: 0,
     issued: 0,
-    seen: new Map(
-      [...request.tasks, ...admittedDrafts(before)].map((task) => [contentOf(task), "earlier"] as const),
-    ),
+    seen: new Map([...request.tasks, ...admitted].map((task) => [contentOf(task), "earlier"] as const)),
     pending: new Map(),
     tried: new Map(),
     planted: new Set(),
     held: [],
     refused: [],
     refreshOpening: () => {
-      const state = openedOn(desk.request, read(desk.request.log, OPENING_KINDS));
+      const state = openedOn(desk.request, readExaminerEvents(desk.request.log, OPENING_KINDS));
       told = state.opening;
       return state.health;
     },
@@ -764,7 +762,7 @@ export function writing(
       ? {}
       : {
           compacted: () => {
-            const events = read(desk.request.log, OPENING_KINDS);
+            const events = readExaminerEvents(desk.request.log, OPENING_KINDS);
             const { opening, wake, refused } = openedOn(desk.request, events, askSince);
             told = opening;
             return [
@@ -807,7 +805,7 @@ export function writing(
     ask: (next: Terms) => {
       desk.pending.clear();
       Object.assign(desk, { request: next, proposed: 0, issued: 0, held: [], refused: [] });
-      const events = read(next.log, OPENING_KINDS);
+      const events = readExaminerEvents(next.log, OPENING_KINDS);
       if (pendingDecision(events) !== null) desk.tried.clear();
       const since = eventsOf(events, "exam.started").at(-1)?.index ?? -1;
       askSince = since;

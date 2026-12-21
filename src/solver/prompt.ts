@@ -234,7 +234,7 @@ export const publicView = ({ taskId, family, publicInput }: PublicTask): PublicT
   publicInput,
 });
 
-export { opened, taskFiles, workspaceInstruction };
+export { workspaceInstruction };
 
 export function firstTurn(
   task: PublicTask,

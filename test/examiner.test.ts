@@ -567,7 +567,7 @@ describe("a session that writes tasks", () => {
       expect(opening).not.toContain(unsaid);
     }
     expect(opening.replaceAll(/"timestamp":\d+/gu, "")).not.toContain("24");
-    expect(s.sent[1]).toContain("You have not called finish. Propose further tasks, or call finish.");
+    expect(s.sent[1]).toContain("You have not called finish. Update the task set, or call finish.");
     expect(s.of("exam.started")).toMatchObject([
       {
         session: "x-1",
@@ -785,7 +785,7 @@ describe("a session that writes tasks", () => {
     expect(taskSets(read(s.log)).held).toHaveLength(1);
   });
 
-  it("edits a task set from JSON, releasing whole families and preserving earlier work on refusal", async () => {
+  it("discards redundant siblings before family release and preserves existing tasks on refusal", async () => {
     const s = seat("write", []);
     const home = dirname(s.log);
     const mode = writing({ ...s.request, limits: { ...s.request.limits, puts: 40 } }, undefined, { home });
@@ -793,7 +793,7 @@ describe("a session that writes tasks", () => {
     append(s.log, "campaign.opened", { freshIncumbent: true });
     const add = Array.from({ length: 31 }, (_, i) => ({
       ...instance(i + 10),
-      family: i < 2 ? "siblings" : `family-${String(i)}`,
+      family: i < 3 ? "siblings" : `family-${String(i)}`,
     }));
     for (const count of [29, 30, 31]) {
       const result = await invoke(update, "add", {
@@ -806,7 +806,7 @@ describe("a session that writes tasks", () => {
       expect(taskSets(read(s.log)).held).toHaveLength(count);
     }
     const before = taskSets(read(s.log));
-    for (const invalid of [{ remove: ["unknown"] }, { remove: ["x-1-002"], practice: ["x-1-001"] }]) {
+    for (const invalid of [{ remove: ["unknown"] }, { remove: ["x-1-001"], practice: ["x-1-001"] }]) {
       await expect(invoke(update, "invalid", invalid)).rejects.toThrow();
     }
     await invoke(update, "failed", { add: [instance(null)], remove: ["x-1-003"], practice: ["x-1-001"] });
@@ -818,6 +818,7 @@ describe("a session that writes tasks", () => {
     await invoke(update, "edit", { from_file: "update.json" });
     const after = taskSets(read(s.log));
     expect(after.released).toEqual(before.held.slice(0, 2));
+    expect(after.states.get(before.held[2] ?? "")).toBe("refused");
     expect(after.held).toEqual([...before.held.slice(3), s.versionOf("x-1-033", 99)]);
     expect(mode.result().held).toEqual([...after.held]);
     await expect(invoke(update, "released", { remove: ["x-1-001"] })).rejects.toThrow("is released");
@@ -1185,7 +1186,7 @@ describe("one Examiner conversation across the host's asks", () => {
     const [opening = "", , woken = ""] = s.sent;
     const called = s.of(CALLED).find(({ tool }) => tool === "steer")?.text;
     const told = isString(called) ? called : "";
-    expect(told).toContain("The host asks for more tasks");
+    expect(told).toContain("Continue writing tasks");
     expect(woken).toContain(JSON.stringify(told.split("\n\n").at(-1)).slice(1, -1));
     expect(opening).toContain("## Frozen Contract");
     expect(woken).toContain("## Frozen Contract");
@@ -1240,7 +1241,7 @@ describe("one Examiner conversation across the host's asks", () => {
     const refusal = "## Refused Drafts (Not in Exam)";
     expect(s.of(TASK_ADMISSION).map(({ outcome }) => outcome)).toContain("refused");
     expect(s.sent[0]).not.toContain(refusal);
-    const wake = s.of(CALLED).find(({ text }) => isString(text) && text.includes("The host asks for more"));
+    const wake = s.of(CALLED).find(({ tool }) => tool === "steer");
     expect(wake).toBeDefined();
     expect(JSON.stringify(wake)).not.toContain(refusal);
     const next = seat("write", [finish, finish]);

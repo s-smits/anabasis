@@ -170,6 +170,12 @@ it("admits a fourth method through update_taskset, reopens both programmes, and 
   expect(await ask({ add: [proposed(18, "prices")], checker: present(task.checker) })).toContain("held out");
   expect(taskSets(read(log)).held).toHaveLength(2);
   const cache = dirname(route.pack(task).checks);
+  append(log, "task.proposed", { version: original, taskId: first.taskId, family: first.family });
+  const mismatched = read(log);
+  const compact = present(mismatched.at(-1));
+  expect(() =>
+    reopen([...mismatched.slice(0, -1), { ...compact, data: { ...compact.data, version: "wrong" } }]),
+  ).toThrow("version");
   renameSync(cache, `${cache}-before-replay`);
   const replay = reopen();
   expect(taskVersion(replay.pack(first))).toBe(original);

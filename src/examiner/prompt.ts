@@ -66,7 +66,7 @@ const grouped = (groups: HistoryView["groups"]) =>
     .join("\n\n");
 
 function comparisonFeedback(report: string): string {
-  return `${report}\nWhen the reference earns full credit with turns to spare, check whether the brief gave a recipe or repeated a mastered template. Shift to untested problem structures, harder method choices, tighter coupled constraints, or a new evaluator via \`update_taskset\`.`;
+  return `${report}\nWhen the reference earns full credit with turns to spare, check whether the brief gave a recipe or repeated a mastered template. For the next draw, consider new problem structures, harder method choices, coupled constraints or a new evaluator.`;
 }
 
 export function firstMessage(
@@ -117,7 +117,6 @@ export function firstMessage(
 
 export function wakeMessage(tasks: HistoryView, limits: SessionLimits): string {
   return [
-    "The host asks for more tasks under the same exam.",
     tasks.latestComparison === null
       ? "New request. No comparison has reported since the previous request."
       : comparisonFeedback(tasks.latestComparison),

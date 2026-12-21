@@ -1160,6 +1160,18 @@ describe("the decision table, searched", () => {
       event("contract.frozen", { contract: "c", checks: "k" }),
     ];
     const p1Tasks = Array.from({ length: 16 }, (_, i) => `p1-${String(i)}`);
+    const opening = { ...freshPlan, practice: 1, patience: 1 };
+    expect(nextAction(base, opening)).toMatchObject({ move: "examine", code: "tasks" });
+    const ready = [...base, ...admitTask("p-0")];
+    const request = nextAction(ready, opening);
+    expect(request).toMatchObject({ move: "examine", code: "practice" });
+    const review = [
+      ...ready,
+      event("campaign.move", { session: "x-1", move: request.move, code: request.code }),
+      event("task.state", { version: "p-0", state: "released" }),
+      event("exam.finished", { session: "x-1", ended: "finished", held: [] }),
+    ];
+    expect(nextAction(review, opening).move).toBe("build");
     const partialFrozen: LogEvent[] = [
       ...base,
       event(CHECKPOINT_EVENT, { session: "b-1", harness: "h1", incumbent: STARTER }),

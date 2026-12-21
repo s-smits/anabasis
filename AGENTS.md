@@ -4,7 +4,7 @@ Invariants, diagnostic model, and ownership map for Anabasis. Read the owning sk
 
 | Scope | Read first | Related skills | Verify with |
 | --- | --- | --- | --- |
-| Seats, prompts, wall, harnesses | `design-and-seats` (§1–3) | `system-path-simulation`, `system-audit`, `blank-intent` | `seat-view.ts`, wall & sandbox tests |
+| Seats, prompts, wall, harnesses | `design-and-seats` (§1–3) | `try-before-launch`, `system-audit`, `blank-intent` | `seat-view.ts`, wall & sandbox tests |
 | Campaign loop, log, practice, endings | `campaign-mechanics` (§4–6) | `run-management`, `campaign-checkup`, `run-improvement-campaign`, `anti-regression`, `whole-run-investigation`, `oracle-handover` | `runs replay`, `runs rehearse` |
 | Comparisons, scoring, A/A, `scheduler` | `comparison-reading` (§7–8) | `promotion-tuner`, `comparison-review`, `campaign-checkup` | `promotion-tuner` archive replay |
 | Code, checks, claims, stack, writing | `repository-practice` (§9–14), `tools/oxlint/HABITS.md` | `stack-pr`, `consolidate-stack`, `simplify`, `commit-r`, `test-code-alignment` | `bun run gate`, `preflight.ts` |
@@ -127,7 +127,7 @@ Tests prove paths, not model gain; one OS proves nothing about another's wall; a
 
 For our campaigns use `runs fresh <domain> --ablation` with the active brief in `tools/runs/domains.json` at the campaign commit. Omit the flag only on explicit operator instruction. Verify it in the launch receipt. The host pauses once at four candidate comparisons or two retained promotions, whichever comes first, after any owed starter read. Starter reads do not count towards the four. Check the resolved pack in the preview and verify matching opening prompts before comparing runs. Keep external benchmark selection independent.
 
-Live runs spend budget and require explicit operator approval per named run naming the backend (`real-model-runs.md`). Seats run in Seatbelt (macOS) or Bubblewrap (Linux); an unavailable wall is a typed non-result. Launch from a clean dedicated worktree at one published commit (never main; inherited promotions never count), simulate and predict first (`system-path-simulation`), verify reviewer auth on target host for judged runs, never stop a live run to patch it, report every attempt, and never open, print, or copy `--env-file` or `.env*`.
+Live runs spend budget and require explicit operator approval per named run naming the backend (`real-model-runs.md`). Seats run in Seatbelt (macOS) or Bubblewrap (Linux); an unavailable wall is a typed non-result. Launch from a clean dedicated worktree at one published commit (never main; inherited promotions never count), simulate and predict first (`try-before-launch`), verify reviewer auth on target host for judged runs, never stop a live run to patch it, report every attempt, and never open, print, or copy `--env-file` or `.env*`.
 
 ## 11. Working in the repository
 

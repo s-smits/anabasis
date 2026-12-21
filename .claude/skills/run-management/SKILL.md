@@ -26,7 +26,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `view <name>`, `source <name> [--holds <c>]...` | State + `decide` recommendation; launch commits & ancestry | `view.ts`, `receipt.ts` |
 | `bench [<run>] [--bench <n>] [--host <h>] [--store <d>] [--as <l>] [--harness <k>] [--login N] [--max-usd <n>] [--wait] [--yes]` | Export promoted reference and queue external benchmark read | `bench.ts` |
 | `sync [--yes \| --check] [--force]`, `fetch [<name>] [--from <h>]`, `retire [--days 1] [--yes]` | Align `ANA_TOOLS`/`ANA_PYTHON`; sync peer logs/stores; archive/clean | `sync.ts`, `move.ts`, `retire.ts` |
-| `replay`, `seed`, `rehearse` | Replay, seed & rehearse ([system-path-simulation](../system-path-simulation/SKILL.md)) | `view.ts`, `manage.ts`, `rehearse.ts` |
+| `replay`, `seed`, `rehearse` | Replay, seed & rehearse ([try-before-launch](../try-before-launch/SKILL.md)) | `view.ts`, `manage.ts`, `rehearse.ts` |
 
 Linux `retire` keeps Git branches and worktrees. It checks the mutation worker cache alongside test scratch and runner slots. After seven idle days it previews clean workers with matching clones and baselines for the Trash. `--yes` moves them. A live lock, active process, changed checkout or unrecognised sibling keeps the group. `--days` applies to campaigns only.
 
@@ -62,5 +62,5 @@ Pin a published catalogue with `--at <commit>`. Use `launch` with `--prompt-file
 | Fast read-only mid-run health, harness size, climb, and A/A snapshot | [campaign-checkup](../campaign-checkup/SKILL.md) (`runs pulse`, `table.ts --rows harnesses`, `runs view`) |
 | Pausing an ablation for WRI, Keep-or-Revert, overhaul, and fresh fork | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
 | Debugging why a campaign refused a move, hit a stop counter, or ended | [campaign-mechanics](../campaign-mechanics/SKILL.md) |
-| Seeding or rehearsing a candidate fix before live fleet launch | [system-path-simulation](../system-path-simulation/SKILL.md) (`runs seed`, `runs rehearse`) |
+| Seeding or rehearsing a candidate fix before live fleet launch | [try-before-launch](../try-before-launch/SKILL.md) (`runs seed`, `runs rehearse`) |
 | Exporting run zips, traces, or pasteable briefs for external review | [oracle-handover](../oracle-handover/SKILL.md) (`runs zip`, `grab-traces.ts`) |

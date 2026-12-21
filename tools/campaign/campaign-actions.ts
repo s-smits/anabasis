@@ -23,7 +23,6 @@ import { boundedPause, draftOf, type Opening, pendingSignals } from "#src/campai
 import { CRASHES_IN_A_ROW, nextAction, practiceDue } from "#src/campaign/scheduler.ts";
 import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
-import { scanTaskLeaks } from "#src/harness/files.ts";
 import { openHarness } from "#src/harness/programs.ts";
 import { publicContractHash } from "#src/kernel/contract.ts";
 import {
@@ -53,8 +52,8 @@ import { asString, isString, type JsonObject, keyIfDefined, textOf } from "#src/
 import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { waitOut } from "#src/solver/run.ts";
-import { endingWith, sendMessage, text, tool } from "#src/tools/answer.ts";
-import { runExamine } from "../eval/examine.ts";
+import { endingWith, text, tool } from "#src/tools/answer.ts";
+import { builderHints, releaseView, runExamine, unreleasedHintLeak } from "../eval/examine.ts";
 import { type AskedSetting, PROMOTED, resolveCheckpoint } from "./campaign.ts";
 import {
   awaitsOperator,
@@ -114,17 +113,6 @@ const failMove = (c: CampaignContext, b: Bench, move: string, error: unknown) =>
 };
 const ENDING_MOVES: ReadonlySet<ScheduledAction["move"]> = new Set(["end", "promote", "revert"]);
 const isEndingMove = (m: ScheduledAction["move"]) => ENDING_MOVES.has(m);
-
-function releaseView(c: CampaignContext, ev: readonly LogEvent[]) {
-  const { held, released } = taskSets(ev);
-  const packageOf = packaged(c.campaign);
-  return {
-    held,
-    released,
-    packageOf,
-    releasedFamilies: new Set(released.map((v) => canonicalFamily(packageOf(v).family))),
-  };
-}
 
 async function examEnded(c: CampaignContext, b: Bench): Promise<void> {
   const { examining } = c;
@@ -190,7 +178,7 @@ async function releaseSpentPractice(c: CampaignContext, b: Bench, id: string, si
     kind === "comparison.started" ||
     (kind === "exam.finished" && !["crashed", "killed", "stopped"].includes(textOf(data.ended)));
   if (reportedAt === undefined || ev.slice(reportedAt + 1).some(decidedAfter)) return null;
-  const { held, released, packageOf, releasedFamilies } = releaseView(c, ev);
+  const { held, released, packageOf, releasedFamilies } = releaseView(c.campaign, ev);
   const heldSet = new Set(held);
   const spentTasks = executedTasks(startOf(ev, id), ev[reportedAt]?.data);
   if (!spentTasks.some((v) => heldSet.has(v) && !releasedFamilies.has(canonicalFamily(packageOf(v).family))))
@@ -219,20 +207,6 @@ async function practiceWaitNotice(before: readonly LogEvent[], after: readonly L
     : [...updates, "Review the updates or call compare again to measure harness/ as it stands."].join(" ");
 }
 
-function unreleasedHintLeak(c: CampaignContext, message: string): string | null {
-  const { held, packageOf, releasedFamilies } = releaseView(c, readCompact(c.log, TRACE_KINDS));
-  const unreleased = held.map((version) => ({ version, ...packageOf(version) }));
-  const hit = scanTaskLeaks(
-    [{ digest: "hint", entries: [["message", message]] }],
-    unreleased,
-    false,
-  ).scanned[0]?.hits.find(
-    ({ kind, text: m }) =>
-      kind === "id" || kind === "phrase" || (kind === "family" && !releasedFamilies.has(canonicalFamily(m))),
-  );
-  return hit === undefined ? null : `${hit.kind} "${hit.text}"`;
-}
-
 function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: ScheduledAction) {
   const id = nextId(passTurn.events, "x");
   const { examiner: ex, tasks } = examinerRun(passTurn, id, "write");
@@ -252,18 +226,8 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
   c.queuedHints ??= [];
   const hints = c.queuedHints;
   hints.length = 0;
-  const messaging = sendMessage({
-    recipients: ["builder"],
-    description:
-      "Send the Builder one transferable observation grounded solely in the public contract or released practice; omit unreleased task IDs, families, traps, thresholds, answers, scores, private checks, and judge criteria. One-way only.",
-    deliver: (_, message) => {
-      const leak = unreleasedHintLeak(c, message);
-      if (leak !== null)
-        throw new Error(
-          `Message names unreleased held-out ${leak}; ground it in public rules or released practice.`,
-        );
-      hints.push(message);
-    },
+  const messaging = builderHints(c.campaign, (message) => {
+    hints.push(message);
   });
   const work = runExamine({
     campaign: c.campaign,
@@ -278,7 +242,8 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
   })
     .then(async () => {
       for (const message of hints.splice(0)) {
-        if (unreleasedHintLeak(c, message) === null) await b.steer(`Examiner hint (optional):\n${message}`);
+        if (unreleasedHintLeak(c.campaign, message) === null)
+          await b.steer(`Examiner hint (optional):\n${message}`);
       }
       return refreshCampaign(c, b);
     })

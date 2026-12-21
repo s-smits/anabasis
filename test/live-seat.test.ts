@@ -1,18 +1,18 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { runDebrief } from "#skills/system-path-simulation/scripts/debrief.ts";
-import { newsOf, readingOf, told } from "#skills/system-path-simulation/scripts/live-seat.ts";
+import { runDebrief } from "#skills/try-before-launch/scripts/debrief.ts";
+import { newsOf, readingOf, told } from "#skills/try-before-launch/scripts/live-seat.ts";
 import {
   lockedSolverOf,
   prepareSeatCommand,
-  requireCodexReady,
-} from "#skills/system-path-simulation/scripts/seat-tools.ts";
+  requireLogins,
+} from "#skills/try-before-launch/scripts/seat-tools.ts";
 import {
   artifactSummary,
   forkCatalog,
   formatTraceDiff,
   resolveCutEvent,
   traceReadingOf,
-} from "#skills/system-path-simulation/scripts/trace-forks.ts";
+} from "#skills/try-before-launch/scripts/trace-forks.ts";
 import { CLAUDE_SESSIONS_DIR } from "../src/agent/backends/claude-transcript.ts";
 import { append, type LogEvent, read } from "../src/kernel/log.ts";
 import { taskVersion } from "../src/kernel/task.ts";
@@ -86,6 +86,8 @@ describe("live-seat draft visibility", () => {
     expect(told(reading).some((line) => line.startsWith("task admission ran"))).toBe(false);
     expect(told(reading).some((line) => line.startsWith("the reference's valid"))).toBe(false);
     expect(reading.solves).toEqual({ started: 0, finished: 0 });
+    expect(reading.trial).toEqual({ started: 1, finished: 1 });
+    expect(told(reading)).toContain("reference solves on the draft 1/1");
     expect(newsOf(events, 0)).toEqual([
       "draft audit defects pass 1",
       "draft audit refused",
@@ -109,6 +111,7 @@ describe("live-seat draft visibility", () => {
     ];
     const writingReading = readingOf(writingOnly, 0, []);
     expect(writingReading.practice).toEqual({ started: 0, finished: 0 });
+    expect(writingReading.trial).toEqual({ started: 0, finished: 0 });
     expect(told(writingReading).some((line) => line.startsWith("exam drafted"))).toBe(false);
     expect(told(writingReading).some((line) => line.startsWith("builder "))).toBe(false);
     expect(told(writingReading).some((line) => line.startsWith("comparisons "))).toBe(false);
@@ -207,7 +210,7 @@ describe("live-seat draft visibility", () => {
       solver: { model: "claude/claude-opus-5-5", effort: "medium" },
     });
     const out = execTextSync(process.execPath, [
-      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      join(ROOT, ".claude/skills/try-before-launch/scripts/live-seat.ts"),
       "prompt",
       "--tree",
       tree,
@@ -231,7 +234,7 @@ describe("live-seat draft visibility", () => {
     expect(read(log)).toHaveLength(1);
     const seat = join(tmp, "seat");
     const refused = spawnTextSync(process.execPath, [
-      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      join(ROOT, ".claude/skills/try-before-launch/scripts/live-seat.ts"),
       "start",
       "--tree",
       tree,
@@ -332,27 +335,20 @@ describe("live-seat draft visibility", () => {
       "high",
     ]);
     expect(() => seats("gpt-6.2-sol", "high", ["tools/other.ts"])).toThrow("seat harness-builder.ts");
-    expect(() =>
-      requireCodexReady(
-        ["tools/eval/draft.ts", "--examiner", "openai-codex/gpt-6.2-sol"],
-        die,
-        () => "expired",
-      ),
-    ).toThrow("Codex auth is expired");
-    expect(() =>
-      requireCodexReady(
-        ["tools/eval/draft.ts", "--examiner", "openai-codex/gpt-6.2-astra"],
-        die,
-        () => "missing",
-      ),
-    ).toThrow("Codex auth is missing");
-    expect(() =>
-      requireCodexReady(
-        ["tools/eval/draft.ts", "--examiner", "claude/claude-opus-5-5"],
-        die,
-        () => "missing",
-      ),
-    ).not.toThrow();
+    for (const [model, env, auth, refused] of [
+      ["openai-codex/gpt-6.2-sol", {}, "expired", "Codex auth is expired"],
+      ["openai-codex/gpt-6.3-astra", {}, "missing", "Codex auth is missing"],
+      ["openai-codex/gpt-6.3-astra", {}, "ready", null],
+      ["claude/claude-opus-5-5", { ANTHROPIC_API_KEY: "k" }, "missing", "need CLAUDE_CODE_OAUTH_TOKEN"],
+      ["claude/claude-opus-5-5", { CLAUDE_CODE_OAUTH_TOKEN: "" }, "missing", "need CLAUDE_CODE_OAUTH_TOKEN"],
+      ["claude/claude-opus-5-5", { CLAUDE_CODE_OAUTH_TOKEN: "t" }, "missing", null],
+      ["claude-api/claude-opus-5-5", { CLAUDE_CODE_OAUTH_TOKEN: "t" }, "missing", "need ANTHROPIC_API_KEY"],
+      ["claude-api/claude-opus-5-5", { ANTHROPIC_API_KEY: "k" }, "missing", null],
+    ] as const) {
+      const seated = () => requireLogins(["tools/eval/draft.ts", "--examiner", model], env, die, () => auth);
+      if (refused === null) expect(seated).not.toThrow();
+      else expect(seated).toThrow(refused);
+    }
 
     const codexCamp = join(tmp, "camp-codex");
     mkdirSync(codexCamp, { recursive: true });
@@ -760,7 +756,7 @@ describe("live-seat draft visibility", () => {
       solver: { model: "claude/claude-opus-5-5", effort: "medium" },
     });
     const draftPacket = execTextSync(process.execPath, [
-      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      join(ROOT, ".claude/skills/try-before-launch/scripts/live-seat.ts"),
       "actor",
       "--tree",
       tree,
@@ -840,7 +836,7 @@ describe("live-seat draft visibility", () => {
     const beforeBuild = read(buildLog).length;
 
     const examPacket = execTextSync(process.execPath, [
-      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      join(ROOT, ".claude/skills/try-before-launch/scripts/live-seat.ts"),
       "actor",
       "--tree",
       tree,
@@ -867,7 +863,7 @@ describe("live-seat draft visibility", () => {
     expect(read(buildLog)).toHaveLength(beforeBuild);
 
     const buildPacket = execTextSync(process.execPath, [
-      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      join(ROOT, ".claude/skills/try-before-launch/scripts/live-seat.ts"),
       "actor",
       "--tree",
       tree,
@@ -901,7 +897,7 @@ describe("live-seat draft visibility", () => {
     expect(read(buildLog)).toHaveLength(beforeBuild);
 
     const campaignPacket = execTextSync(process.execPath, [
-      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      join(ROOT, ".claude/skills/try-before-launch/scripts/live-seat.ts"),
       "actor",
       "--tree",
       tree,
@@ -925,7 +921,7 @@ describe("live-seat draft visibility", () => {
     expect(read(buildLog)).toHaveLength(beforeBuild);
 
     const removedPairs = spawnTextSync(process.execPath, [
-      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      join(ROOT, ".claude/skills/try-before-launch/scripts/live-seat.ts"),
       "pairs",
       "a,b",
     ]);
@@ -1180,7 +1176,7 @@ describe("live-seat draft visibility", () => {
       }),
     );
     const cliDry = execTextSync(process.execPath, [
-      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      join(ROOT, ".claude/skills/try-before-launch/scripts/live-seat.ts"),
       "debrief",
       "--seat",
       seatPrefix,
@@ -1194,7 +1190,7 @@ describe("live-seat draft visibility", () => {
     expect(read(join(seatCamp, "log.jsonl"))).toHaveLength(codexEvents.length);
 
     const conflict = spawnTextSync(process.execPath, [
-      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      join(ROOT, ".claude/skills/try-before-launch/scripts/live-seat.ts"),
       "debrief",
       "--seat",
       seatPrefix,
@@ -1206,7 +1202,7 @@ describe("live-seat draft visibility", () => {
     expect(conflict.stderr).toContain("name a seat, or a log and an event, not both");
 
     const badStartFlag = spawnTextSync(process.execPath, [
-      join(ROOT, ".claude/skills/system-path-simulation/scripts/live-seat.ts"),
+      join(ROOT, ".claude/skills/try-before-launch/scripts/live-seat.ts"),
       "start",
       "--tree",
       seatTree,

@@ -61,7 +61,7 @@ const ROUTES: readonly Route[] = [
     id: "rehearsal",
     command: /\bbun run runs (?:rehearse|seed)\b|--dry-run\b/u,
     said: "Rehearsals prove code paths and log events, not model behaviour (Auditor is empty, so scripted rejections remain unruled).",
-    skill: "system-path-simulation",
+    skill: "try-before-launch",
     also: [
       ["archive scoring or decision replay", "promotion-tuner"],
       ["cross-solver seed comparison", "comparison-review"],
@@ -85,7 +85,7 @@ const ROUTES: readonly Route[] = [
     path: /(?:^|\/)src\/(?:builder|examiner|solver|audit|harness)\/|(?:^|\/)tools\/campaign\/(?:campaign-actions|campaign-status|campaign-terms|harness-builder)\.ts$/u,
     said: "Seat wall (rule 3; AGENTS.md §2–3): perturbing hidden values, checks or held-out winners must leave Builder and solver messages byte-identical (`test/builder.test.ts`, `test/builder-led.test.ts`). Verify with `bun .claude/skills/design-and-seats/scripts/seat-view.ts` (`live-seat.ts prompt` inspects seat openings). Give models facts, not directives.",
     skill: "design-and-seats",
-    also: [["path rehearsal", "system-path-simulation"]],
+    also: [["path rehearsal", "try-before-launch"]],
   },
   {
     id: "measurement",
@@ -103,7 +103,7 @@ const ROUTES: readonly Route[] = [
     said: "Campaign control (AGENTS.md §6): endings, admissions, settings and practice release. Rehearse changed round or campaign paths with `bun run runs rehearse` (`runs view <name>` shows endings and stop state).",
     skill: "campaign-mechanics",
     also: [
-      ["model-free rehearsal", "system-path-simulation"],
+      ["model-free rehearsal", "try-before-launch"],
       ["live fleet ops", "run-management"],
       ["pause or eviction thresholds", "run-improvement-campaign"],
     ],

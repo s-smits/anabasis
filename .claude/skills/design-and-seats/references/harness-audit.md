@@ -1,6 +1,6 @@
 # Harness contract & saved checkpoint audit (`harness-versions.ts`)
 
-Every frozen harness is stored by content digest under `states/` beside its campaign log (`tools/campaign/campaign.ts`), with provenance (`harness.version`, `harness.imported`, `harness.promoted`) folded by `campaignOf` (`src/campaign/summary.ts`). Inspection commands below are read-only; solve-executing commands are paid and require operator approval or bounded simulation scope ([system-path-simulation](../../system-path-simulation/SKILL.md)). Component attribution requires an ablation against `programs-of:<digest>` framed via [comparison-reading/references/attribution-and-proof.md](../../comparison-reading/references/attribution-and-proof.md).
+Every frozen harness is stored by content digest under `states/` beside its campaign log (`tools/campaign/campaign.ts`), with provenance (`harness.version`, `harness.imported`, `harness.promoted`) folded by `campaignOf` (`src/campaign/summary.ts`). Inspection commands below are read-only; solve-executing commands are paid and require operator approval or bounded simulation scope ([try-before-launch](../../try-before-launch/SKILL.md)). Component attribution requires an ablation against `programs-of:<digest>` framed via [comparison-reading/references/attribution-and-proof.md](../../comparison-reading/references/attribution-and-proof.md).
 
 ## 1. Inventory & diff saved checkpoints
 

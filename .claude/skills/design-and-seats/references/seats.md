@@ -29,7 +29,7 @@ The Examiner's view is assembled in `src/examiner/record.ts` (`buildContext`, `f
 
 By contrast, a drafting session receives only the domain prompt, the host's validation output for
 each draft, one attempt by the reference at each example of the first draft to pass the host's checks
-(`referenceTrial`: validity, score and turns, never the answer), an empty home directory, and live network access (`src/examiner/shell.ts`) so it can
+(`referenceTrial`: validity, score and turns or that no result came back, never the answer), an empty home directory, and live network access (`src/examiner/shell.ts`) so it can
 discover and install real OSS domain engines into `.toolchain/`, which `stageTools`
 (`tools/campaign/exam.ts`) freezes beside the exam for offline verifier runs (`runtime.tools.run`).
 

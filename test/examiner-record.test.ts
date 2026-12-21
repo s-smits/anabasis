@@ -450,7 +450,7 @@ describe("a wake", () => {
     });
     const wakes = s
       .of("exam.call")
-      .flatMap(({ text }) => (isString(text) && text.includes("The host asks for more tasks") ? [text] : []));
+      .flatMap(({ tool, text }) => (tool === "steer" && isString(text) ? [text] : []));
     expect(wakes).toHaveLength(2);
     const [first, second] = wakes;
     expect(first).toContain("b-2");
@@ -1643,10 +1643,15 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     expect(pureJudgeTold.latestComparison).not.toContain("judge eligible");
   });
 
-  it("surfaces fresh-incumbent practice-release opportunities immediately after comparisons even below 30 held tasks", () => {
+  it("asks for practice review before freeze and fresh tasks after freeze", () => {
     const log = logged();
     log.add("campaign.opened", { starter: "h1", freshIncumbent: true });
     log.add("campaign.setting", { target: 12, solves: 2 });
+    const tasks = ["t-1", "t-2", "t-3"].map(fixture);
+    const wake = () => wakeMessage(taskHistory(log.events, tasks), { wallSeconds: 600, turns: 10, puts: 5 });
+    log.add("campaign.move", { move: "examine", code: "tasks" });
+    expect(wake()).toContain("Write new tasks");
+    expect(wake()).not.toContain("Discard easy repeats");
     log.hold(["t-1", "t-2", "t-3"]);
     log.solved("g-1", "t-1", "h1", [true, true]);
     log.solved("g-1", "t-1", "h2", [true, true]);
@@ -1663,16 +1668,21 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       scored: { differences: [0] },
       valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 1 } },
     });
-    const tasks = ["t-1", "t-2", "t-3"].map(fixture);
-    const afterCompare = taskHistory(log.events, tasks);
-    expect(afterCompare.reviews).toContain("1 held task appeared in a comparison");
-    expect(afterCompare.reviews).toContain("Release useful spent families for practice");
-    expect(afterCompare.reviews).not.toContain("30 is a soft limit");
+    log.add("campaign.move", { move: "examine", code: "practice" });
+    const review = wake();
+    expect(review).toContain("Discard easy repeats");
+    expect(review).toContain("Only tasks written after the candidate freezes");
+    expect(review).not.toContain("asks for more tasks");
+    expect(review).not.toContain("Write fresh tasks");
+
+    log.add("campaign.move", { move: "examine", code: "tasks", answers: ["request"] });
+    expect(wake()).toContain("Write new tasks");
+    expect(wake()).not.toContain("Discard easy repeats");
 
     log.add("build.checkpoint", { session: "b-1", harness: "h3", incumbent: "h1" });
-    const drawing = taskHistory(log.events, tasks);
-    expect(drawing.reviews).toContain("0 of 12 new tasks ready");
-    expect(drawing.reviews).toContain("1 spent held task can be released as practice");
-    expect(drawing.reviews).not.toContain("30 is a soft limit");
+    const drawing = wake();
+    expect(drawing).toContain("0 of 12 new tasks ready");
+    expect(drawing).toContain("Write fresh tasks for the frozen candidate");
+    expect(drawing).not.toContain("Discard easy repeats");
   });
 });

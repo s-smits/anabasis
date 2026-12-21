@@ -130,7 +130,13 @@ function stalledRounds({ events, reports, reference }: CampaignState) {
     eventsOf(events, "task.gate").map(({ index, event: { data } }) => [data.version, index] as const),
   );
   const eligible = new Set([...poolOf(events).frontier, ...taskSets(events).released]);
+  const reviews = new Set(
+    eventsOf(events, "campaign.move").flatMap(({ event: { data } }) =>
+      data.move === "examine" && data.code === "practice" ? [data.session] : [],
+    ),
+  );
   const examined = eventsOf(events, "exam.finished").flatMap(({ index: at, event }) => {
+    if (reviews.has(event.data.session)) return [];
     const held: readonly unknown[] = asArray(event.data.held);
     const lastGate = Math.max(...held.map((v) => (isString(v) ? (gatedAt.get(v) ?? at) : at)));
     const passed = heldOut(event.data) ? lastGate < read : sessionInterrupted(event);
@@ -366,7 +372,7 @@ function decision(state: CampaignState): Move | null {
   };
 }
 
-function tasks(state: CampaignState): Move | null {
+function tasks(state: CampaignState): Move | ScheduledAction | null {
   const { events, plan, supply, all, waiting } = state;
   if (plan.unprepared) {
     return {
@@ -383,7 +389,7 @@ function tasks(state: CampaignState): Move | null {
     all.length === 0 &&
     !eventsOf(events, "exam.finished").some(({ event }) => !sessionInterrupted(event))
   ) {
-    return examine(state, "tasks", "Examiner chooses the first practice families");
+    return { move: "examine", code: "practice", why: "Examiner chooses the first practice families" };
   }
   if (
     supply.released === 0 &&

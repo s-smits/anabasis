@@ -255,7 +255,7 @@ const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
 const trialText = (trial: readonly string[]): string =>
-  `The reference tried each example of the first draft to pass the host's checks once. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT} When it has no valid answer, check whether the work is hard or the brief unclear.`;
+  `The reference tried these examples from the first draft to pass the host's checks, once each. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT} When it has no valid answer, check whether the work is hard or the brief unclear.`;
 
 const systemPromptOf = (lane: RubricLane): string =>
   [

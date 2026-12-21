@@ -22,11 +22,11 @@ This product answers whether Anabasis needs self-constructed queries identical i
 
 ### What `Q*` requires (and what stays optional)
 
-Self-constructed `jobstat` queries target four structural properties (`Q*`), steered by the `v18` brief, `src/examiner/draft.ts`, and `src/examiner/difficulty.ts` (mechanically verifying whole-file omission and interior baselines rather than enforcing row counts or specific file extensions), instead of mimicking `100,000`-row tables or live external URL scraping (which breaks offline verifier determinism):
+The active brief and shared Examiner guidance in `src/examiner/prompt.ts` describe the work. `src/kernel/acceptance.ts` probes the proposed checks. Review the resulting tasks for four properties.
 
-- **Dependent multi-stage coupling (`3` to `4` stages):** source-hierarchy and exclusion choices in Stage 1 cascade through competing model estimation and diagnostics in Stage 2, sensitivity checks in Stage 3, and cross-artifact tables, figures, and conclusions in Stage 4.
-- **Multi-format deliverable suites:** evaluated multi-sheet `.xlsx` workbooks with cached formulas, `.sqlite` or `.ipynb` technical artifacts, embedded or standalone figures, and `.docx`/`.pdf`/`.md` memos rather than a single flat CSV (`src/examiner/draft.ts` anti-CSV-lock contract + per-task `request["hidden"]` checkpoint specifications).
-- **Local reference annexes and specification ambiguity:** multi-file local workspaces (`500` to `15,000` rows) pairing raw extracts with conflicting revisions, footnotes, and protocol annexes so naive single-table scripts bias estimates.
+- **Dependent stages.** A change in the source or population affects the computation, its diagnostics and the conclusion.
+- **Reusable deliverables.** Can the recipient inspect and use the result without reconstructing the analysis? A single file may suffice. When several outputs are needed, verify that they agree.
+- **Authority and uncertainty.** Supply the materials a professional needs to resolve conflicting evidence. Where the evidence leaves a genuine choice, allow different justified conclusions.
 - **Real starter headroom (measured on live paired comparisons; turn counts diagnostic under `LIMITS.modelTurns = 50`):** Turn-0 validation relies on `>= 1` interior `baseline_controls` on higher-is-better unit code objectives (`acceptance.ts` `rubricSensitivity`), whole-file omission probes, and Pass-1 blocking / Pass-2+ scoped `Draft Auditor` (`draft-audit.ts`), leaving real difficulty, code headroom, and variance tracking (`spreadApart` in `src/examiner/record.ts`) to live `20x2` comparisons without a blocking Turn-0 calibration gate.
 
 ### Why `M_ana` outperforms `M_h2` once `Q >= Q*`

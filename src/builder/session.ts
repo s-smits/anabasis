@@ -182,6 +182,19 @@ export function practiceDocument(task: PublicTask) {
   return { files, json: capturedJsonStringify(publicView(shown), null, 2) };
 }
 
+export function publishShared(
+  sharedDir: string,
+  contract: Contract,
+  resources: readonly PublicResource[],
+): void {
+  mkdirSync(sharedDir, { recursive: true });
+  replaceFile(
+    join(sharedDir, "contract.json"),
+    `${capturedJsonStringify(publicContract(contract), null, 2)}\n`,
+  );
+  replaceFile(join(sharedDir, "resources.json"), `${capturedJsonStringify(resources, null, 2)}\n`);
+}
+
 export function layPractice(
   { home, sharedDir, tasks }: Pick<Bench, "home" | "sharedDir" | "tasks">,
   previous: readonly PracticeTask[] = [],
@@ -303,13 +316,7 @@ export async function session(
     dirs.staged,
     dirs.home,
   );
-  const { sharedDir } = active.bench;
-  mkdirSync(sharedDir, { recursive: true });
-  replaceFile(
-    join(sharedDir, "contract.json"),
-    `${capturedJsonStringify(publicContract(request.contract), null, 2)}\n`,
-  );
-  replaceFile(join(sharedDir, "resources.json"), `${capturedJsonStringify(request.resources, null, 2)}\n`);
+  publishShared(active.bench.sharedDir, request.contract, request.resources);
   layPractice(active.bench);
   if (prior === undefined) {
     append(log, BUILD_STARTED, {

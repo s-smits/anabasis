@@ -31,11 +31,19 @@ import { capturedExecPath, capturedSpawn, errorMessage, runtimeProcess } from "#
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { processGroupExists } from "#src/meta/subprocess.ts";
 import { codeLine, loginEnv, release, seedCut, stopProcessTree } from "#tools/runs/manage.ts";
-import { CAMPAIGNS, processes, SEED_FILE } from "#tools/runs/registry.ts";
+import { seatFlagsOf } from "#tools/runs/receipt.ts";
+import { CAMPAIGNS, DRAFT, processes, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { runCut } from "./cut.ts";
 import { runDebrief } from "./debrief.ts";
-import { compareSeats, composePrompt, prepareSeatCommand, ratioText, requireLogins } from "./seat-tools.ts";
+import {
+  compareSeats,
+  composePrompt,
+  prepareSeatCommand,
+  ratioText,
+  requireLogins,
+  seatedSolver,
+} from "./seat-tools.ts";
 import { runTraceVerb } from "./trace-forks.ts";
 
 const USAGE = `usage:
@@ -392,7 +400,7 @@ async function watch(seat: {
 }): Promise<string | null> {
   const { pid, out, log, from, cap, minutes } = seat;
   const began = Date.now();
-  let [seen, lastSize, billed, quiet] = [from, statSync(log).size, 0, 0];
+  let [seen, lastSize, billed, quiet] = [from, -1, 0, 0];
   let limit: string | null = null;
   while (processGroupExists(pid)) {
     let slept = 0;
@@ -461,7 +469,18 @@ async function start(args: CommandArgs, command: readonly string[]): Promise<num
   });
   const login = args.value("login") ?? undefined;
   const env = { ...loginEnv(runtimeProcess.env, login), ANA_CHECK_HOST: "here" };
-  requireLogins(fullCommand, env, args.die);
+  const solver = seatedSolver(fullCommand, initialEvents);
+  const { examiner } = seatFlagsOf(fullCommand);
+  if (
+    args.value("model") !== null &&
+    command[0]?.endsWith(DRAFT) === true &&
+    solver !== null &&
+    solver.split("/", 1)[0] !== examiner?.split("/", 1)[0]
+  )
+    args.die(
+      `the draft's reference trial runs the seed's solver ${solver}: name --examiner and --reviewer after -- instead of --model to accept that, or cut from another run`,
+    );
+  requireLogins(solver === null ? fullCommand : ["--solver", solver, ...fullCommand], env, args.die);
   const from = initialEvents.length;
   const commit = gitText(tree, "rev-parse", "--short=9", "HEAD");
   const edited = gitText(tree, "status", "--porcelain", "--untracked-files=no") !== "";

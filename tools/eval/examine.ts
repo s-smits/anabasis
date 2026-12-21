@@ -1,6 +1,7 @@
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { practiceAdvice } from "#src/audit/draft-audit.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
+import { layPractice, publishShared } from "#src/builder/session.ts";
 import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
 import { scanTaskLeaks } from "#src/harness/files.ts";
@@ -8,7 +9,9 @@ import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/ke
 import { EXAMINE_BATCH } from "#src/kernel/compare.ts";
 import { canonicalFamily } from "#src/kernel/reports.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
+import { mkdtempSync, rmSync } from "#src/meta/filesystem.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
+import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
 import { sendMessage } from "#src/tools/answer.ts";
@@ -28,7 +31,7 @@ import {
   settingAsked,
   stayAwake,
 } from "../campaign/campaign.ts";
-import { type Campaign, packaged } from "../campaign/round.ts";
+import { type Campaign, packaged, releasedPractice } from "../campaign/round.ts";
 
 const EXAMINE_OPTIONS = {
   ...PACK_OPTIONS,
@@ -127,6 +130,12 @@ export async function runExamine(input: {
       : (source: Parameters<Campaign["admit"]>[0], signal: AbortSignal) =>
           campaign.admit(source, signal, { reader: readerFor(), repoRoot: REPO });
   stayAwake();
+  const shared = forked === null ? null : mkdtempSync(join(tmpdir(), "ana-shared-"));
+  if (shared !== null) {
+    publishShared(join(shared, "shared"), campaign.contract, campaign.resources);
+    const released = releasedPractice(beforeEvents, packaged(campaign));
+    layPractice({ home: shared, sharedDir: join(shared, "shared"), tasks: released });
+  }
   const examined = await session(
     {
       id,
@@ -156,9 +165,8 @@ export async function runExamine(input: {
       models: forked === null ? campaign.seat : hostSession({ cacheTtl: "1h", ...forked.seat }),
       log: campaign.log,
       ...keyIfDefined("externalWebSearch", opening?.externalWebSearch),
-      ...(forked === null
-        ? {}
-        : { resumeWith: forked.resumeWith, messaging: builderHints(campaign, () => undefined) }),
+      messaging: builderHints(campaign, () => undefined),
+      ...keyIfDefined("resumeWith", forked?.resumeWith),
       ...keyIfDefined("kill", kill),
     },
     {
@@ -167,8 +175,11 @@ export async function runExamine(input: {
       engines: { checks: campaign.checks, tools: join(campaign.bundle, ".toolchain") },
       keep: join(dirname(campaign.log), "examiner-home"),
       ...keyIfDefined("seedDir", opening?.seedDir),
+      ...(shared === null ? {} : { sharedDir: join(shared, "shared") }),
     },
-  );
+  ).finally(() => {
+    if (shared !== null) rmSync(shared, { recursive: true, force: true });
+  });
   const events = readCompact(campaign.log, TRACE_KINDS);
   const sets = taskSets(events);
   const note = eventsOf(events, "exam.finished").findLast(({ event }) => event.data.session === id)?.event

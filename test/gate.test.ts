@@ -579,7 +579,7 @@ describe("the tests a change is near", () => {
     try {
       mkdirSync(join(root, "test"));
       mkdirSync(join(root, "src"));
-      writeFileSync(join(root, "test", "a.test.ts"), 'export { b } from "../src/b";\n');
+      writeFileSync(join(root, "test", "a.test.ts"), '#!/usr/bin/env bun\nexport { b } from "../src/b";\n');
       writeFileSync(join(root, "src", "b.ts"), 'export { c as b } from "./c";\n');
       writeFileSync(join(root, "src", "c.ts"), "export const c = 1;\n");
       expect((await runCaptured(["git", "init", "-q"], { cwd: root })).exitCode).toBe(0);

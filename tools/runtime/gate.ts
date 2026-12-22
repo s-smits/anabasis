@@ -158,12 +158,14 @@ export function addedLine(
 const transpilerOf = (file: string): Bun.Transpiler | undefined =>
   /\.[cm]?[jt]sx$/u.test(file) ? TRANSPILERS.tsx : /\.[cm]?[jt]s$/u.test(file) ? TRANSPILERS.ts : undefined;
 
+const withoutShebang = (text: string) => text.replace(/^#!.*/u, "");
+
 export function importsOf(root: string, file: string): string[] {
   const known = IMPORTS.get(join(root, file));
   if (known !== undefined) return known;
   let found: { path: string }[];
   try {
-    found = transpilerOf(file)?.scanImports(readFileSync(join(root, file), "utf8")) ?? [];
+    found = transpilerOf(file)?.scanImports(withoutShebang(readFileSync(join(root, file), "utf8"))) ?? [];
   } catch {
     found = [];
   }
@@ -202,7 +204,7 @@ export const changedSince = (root: string, base: string): Set<string> =>
     ...lines(git(root, ["diff", "--name-only", base, "--", ".", ...DOCUMENTATION])).filter((file) => {
       const code = (text: string | null): string | null => {
         try {
-          return text === null ? null : (transpilerOf(file)?.transformSync(text) ?? null);
+          return text === null ? null : (transpilerOf(file)?.transformSync(withoutShebang(text)) ?? null);
         } catch {
           return null;
         }

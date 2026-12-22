@@ -34,7 +34,7 @@ import { hashJsonValue } from "../meta/digest.ts";
 import type { Plan } from "./admission.ts";
 import { TRACE_ROLES, traceKind, unfinished } from "../kernel/trace.ts";
 import { plural } from "../meta/text.ts";
-import { epochsOf, retainedPromotedDigests, starterIn } from "./climb.ts";
+import { epochsOf, starterIn } from "./climb.ts";
 
 export interface Recorded {
   readonly solver: { readonly model: string; readonly effort: string; readonly window?: number } | null;
@@ -83,7 +83,7 @@ export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limi
 export const PAUSE = "pause";
 export const ABLATION_AFTER = "ablation";
 export const PRE_SOLVES = "pre-solves";
-export const ABLATION = { comparisons: 4, promotions: 2 } as const;
+export const ABLATION_COMPARISONS = 2;
 export const PAUSE_STOP_WINDOW_MS = 180_000;
 export const SIGNAL_KINDS = ["stop", "tasks", "budget"] as const;
 export type SignalKind = (typeof SIGNAL_KINDS)[number];
@@ -331,12 +331,7 @@ export function ablationPause(events: readonly LogEvent[]): string | null {
   const reports = lastReports(events);
   const starter = starterIn(events);
   const candidates = reports.filter(({ data }) => starter === null || data.fresh !== starter).length;
-  const promoted = retainedPromotedDigests(events).length;
-  if (promoted >= ABLATION.promotions)
-    return `--ablation (${plural(promoted, "promotion")} in ${plural(reports.length, "comparison")})`;
-  return candidates >= ABLATION.comparisons
-    ? `--ablation (${plural(reports.length, "comparison")}, ${plural(promoted, "promotion")})`
-    : null;
+  return candidates >= ABLATION_COMPARISONS ? `--ablation (${plural(reports.length, "comparison")})` : null;
 }
 
 export function isAblationPaused(events: readonly LogEvent[]): boolean {

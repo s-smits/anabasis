@@ -2239,7 +2239,7 @@ describe.concurrent("a campaign's endings", () => {
     await runCompareCase("after-g1-exam");
   });
 
-  it("pauses cleanly on --ablation after 4 comparisons with no ending or wall leak, and resumes the same Builder and its workspace", async () => {
+  it("pauses cleanly on --ablation after 2 comparisons with no ending or wall leak, and resumes the same Builder and its workspace", async () => {
     const name = `${STEM}-ablation`;
     const baseFlags = [
       ...(await prepared(name, MANY)),
@@ -2275,22 +2275,18 @@ describe.concurrent("a campaign's endings", () => {
         ...COMPARE_UNTRIED,
         change(3),
         ...COMPARE_UNTRIED,
-        change(4),
-        ...COMPARE_UNTRIED,
-        change(5),
-        ...COMPARE_UNTRIED,
         ...IDLE,
       ]),
       examine: examWriter,
     });
     expect(first.move).not.toBe("end");
-    expect(of(name, REPORTED)).toHaveLength(4);
-    expect(of(name, CALLED).filter(({ tool }) => tool === "compare")).toHaveLength(4);
+    expect(of(name, REPORTED)).toHaveLength(2);
+    expect(of(name, CALLED).filter(({ tool }) => tool === "compare")).toHaveLength(2);
     expect(of(name, EXAMINED).every(({ ended }) => ended !== "killed")).toBe(true);
     expect(of(name, "campaign.ended")).toEqual([]);
     expect(of(name, FINISHED)).toEqual([]);
     expect(of(name, "campaign.word")).toMatchObject([
-      { word: "pause", after: "ablation", why: "--ablation (4 comparisons, 0 promotions)" },
+      { word: "pause", after: "ablation", why: "--ablation (2 comparisons)" },
     ]);
     const told = of(name, CALLED)
       .flatMap(({ text }) => (isString(text) ? [text] : []))
@@ -2314,9 +2310,9 @@ describe.concurrent("a campaign's endings", () => {
     expect(resumed).toMatchObject({ move: "end", ending: "finished" });
     expect(isAblationPaused(logOf(name))).toBe(false);
     expect(history).toContain("Ablation edit 1");
-    expect(history).toContain("Ablation edit 4");
-    expect(history).not.toContain("Ablation edit 5");
-    expect(said(name, "bash").at(-1)).toContain("Ablation edit 4");
+    expect(history).toContain("Ablation edit 2");
+    expect(history).not.toContain("Ablation edit 3");
+    expect(said(name, "bash").at(-1)).toContain("Ablation edit 2");
     expect(of(name, "build.started")).toHaveLength(1);
     const turns = of(name, "build.turn");
     expect(turns.map(({ turn }) => turn)).toEqual(turns.map((_, i) => i + 1));
@@ -2324,46 +2320,7 @@ describe.concurrent("a campaign's endings", () => {
     expect(times[0]).toBeGreaterThan(0);
     expect(times).toEqual(times.toSorted((a, b) => a - b));
     expect(of(name, FINISHED)).toMatchObject([{ ended: "finished", turns: turns.length }]);
-    expect(of(name, REPORTED)).toHaveLength(4);
+    expect(of(name, REPORTED)).toHaveLength(2);
     expect(of(name, "campaign.word")).toHaveLength(1);
-
-    const promoName = `${STEM}-ablation-promos`;
-    const promoFlags = [
-      ...(await prepared(promoName, MANY)),
-      "--practice",
-      "2",
-      "--target",
-      "5",
-      "--level",
-      "0.125",
-      "--patience",
-      "6",
-      "--ablation",
-    ];
-    let promoExams = 0;
-    const promoWriter: NonNullable<Seats["examine"]> = (request) => {
-      promoExams += 1;
-      return examine({ ...request, ...scripted([proposing(6, 500 + promoExams * 10), FINISH_IDLE]) });
-    };
-    const promoEnded = await harnessBuilder(promoFlags, {
-      seated: builderScript(winning(GRADED_MANY), [
-        change(1),
-        ...COMPARE_UNTRIED,
-        change(2),
-        ...COMPARE_UNTRIED,
-        change(3),
-        ...COMPARE_UNTRIED,
-        ...IDLE,
-      ]),
-      examine: promoWriter,
-    });
-    expect(promoEnded.move).not.toBe("end");
-    expect(of(promoName, "harness.promoted")).toHaveLength(2);
-    expect(of(promoName, REPORTED)).toHaveLength(2);
-    expect(of(promoName, "campaign.ended")).toEqual([]);
-    expect(of(promoName, FINISHED)).toEqual([]);
-    expect(of(promoName, "campaign.word")).toMatchObject([
-      { word: "pause", after: "ablation", why: "--ablation (2 promotions in 2 comparisons)" },
-    ]);
   });
 });

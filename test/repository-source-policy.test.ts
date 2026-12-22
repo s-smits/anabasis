@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
+import { dirname, join } from "../src/meta/path.ts";
 import { nonblankLines } from "../src/meta/text.ts";
 import {
   AGENTS_MD_BYTE_CEILING,
@@ -48,34 +48,28 @@ describe("source policy", () => {
     expect(long[0]?.detail).toContain(`${String(NEW_FUNCTION_CEILING + 1)} lines`);
   });
 
-  it("reads a root's own files and skips a nested checkout under it", () => {
+  it("reads the files git would commit, without links, a nested checkout or a deleted file", () => {
     const root = mkdtempSync(join(tmpdir(), "ana-corpus-"));
+    const put = (path: string): void => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), "# text\n");
+    };
+    const read = (...roots: string[]): string[] => [...corpus(roots, [".md", "/"], root).keys()];
     try {
-      mkdirSync(join(root, "skills"), { recursive: true });
-      mkdirSync(join(root, "worktrees", "agent-a", "src"), { recursive: true });
-      writeFileSync(join(root, "skills", "own.ts"), "export const own = 1;\n");
-      writeFileSync(join(root, "worktrees", "agent-a", ".git"), "gitdir: elsewhere\n");
-      writeFileSync(join(root, "worktrees", "agent-a", "src", "copy.ts"), "export const own = 1;\n");
-      expect([...corpus([root], [".ts"]).keys()]).toEqual([join(root, "skills", "own.ts")]);
-
+      expect(() => read("docs")).toThrow();
       gitText(root, "init", "-q");
-      mkdirSync(join(root, "docs", "progress", "sub"), { recursive: true });
-      mkdirSync(join(root, "docs", "notes"), { recursive: true });
       writeFileSync(join(root, ".gitignore"), "/docs/progress/\n*.ignored.md\n");
-      writeFileSync(join(root, "docs", "live.md"), "# live\n");
-      writeFileSync(join(root, "docs", "notes", "new.md"), "# untracked\n");
-      writeFileSync(join(root, "docs", "skip.ignored.md"), "# ignored file\n");
-      writeFileSync(join(root, "docs", "progress", "draft.md"), "# ignored dir\n");
-      writeFileSync(join(root, "docs", "progress", "sub", "nested.md"), "# ignored ancestor\n");
-      expect([...corpus(["docs"], [".md"], root).keys()]).toEqual(["docs/live.md", "docs/notes/new.md"]);
-      expect([...corpus(["docs/progress"], [".md"], root).keys()]).toEqual([]);
-      expect([...corpus(["./docs/progress", "docs/progress//"], [".md"], root).keys()]).toEqual([]);
-      expect([...corpus(["docs/progress/sub"], [".md"], root).keys()]).toEqual([]);
-      expect([...corpus(["sub"], [".md"], join(root, "docs", "progress")).keys()]).toEqual([]);
-      expect([...corpus([join(root, "docs")], [".md"]).keys()]).toEqual([
-        join(root, "docs", "live.md"),
-        join(root, "docs", "notes", "new.md"),
-      ]);
+      for (const path of ["docs/live.md", "docs/gone.md"]) put(path);
+      gitText(root, "add", "-A");
+      rmSync(join(root, "docs/gone.md"));
+      for (const path of ["docs/a new.md", "docs/a.ts", "docs/skip.ignored.md", "docs/progress/sub/x.md"])
+        put(path);
+      gitText(root, "init", "-q", "docs/copy");
+      put("docs/copy/nested.md");
+      symlinkSync(root, join(root, "docs/folder.md"));
+      symlinkSync(join(root, ".gitignore"), join(root, "docs/file.md"));
+      expect(read("docs", "absent")).toEqual(["docs/a new.md", "docs/live.md"]);
+      expect(read("docs/progress/sub")).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -33,7 +33,7 @@ bun tools/loc/source-policy.ts
 python3 .claude/skills/simplify/scripts/stack-complexity.py --per-file <base> HEAD
 ```
 
-For whole-stack 17-metric comparisons, run `git complexity origin/main HEAD` (`stack-complexity.py --per-file`). Prune stale ledger rows (`bun run not-slop -- prune`) and challenge every existing `not-slop.tsv` answer touching your area.
+For whole-stack 16-metric comparisons, run `git complexity origin/main HEAD` (`stack-complexity.py --per-file`). Prune stale ledger rows (`bun run not-slop -- prune`) and challenge every existing `not-slop.tsv` answer touching your area.
 
 ## 3. Concept map, altitude & structural shapes (`H1`–`H11`)
 

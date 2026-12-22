@@ -12,7 +12,7 @@ python3 .claude/skills/simplify/scripts/stack-complexity.py origin/main '#<botto
 python3 .claude/skills/simplify/scripts/stack-complexity.py --repo /abs/worktree --per-file origin/main HEAD
 ```
 
-Measures 17 metrics across `src`, `tools`, `packages`, `.claude/skills` (excluding `test`, generated, `vendor`):
+Measures 16 metrics across `src`, `tools`, `packages`, `.claude/skills` (excluding `test`, generated, `vendor`):
 - **Size:** source files, nonblank source & test lines.
 - **Branching:** lexical decision points (`if`/`for`/`while`/`case`/`catch`/`&&`/`||`/`??`/`?.`/`:?`) and per-100-lines density (advisory; no CI branch-count gate, `HABITS.md` §12.10).
 - **Coupling & interface (lexical):** import edges, mean fan-out, hubs (`>= 90th` pct), max fan-in, exports, optional `?:` fields, `>= 5`-param signatures.

@@ -199,7 +199,11 @@ kill_tree() {
 # dropped --path-ignore-patterns.
 status=0
 [[ "$where" != host ]] || cp -f test/.test-timings.json "$dir.times" 2>/dev/null || : >"$dir.times"
-${keep_awake[@]+"${keep_awake[@]}"} "$bun_dir/bun" run "$task" "$@" &
+# A host is sent its mutants on the input, which a task in the background loses unless it is handed on. A
+# check there has a terminal, and one on this machine never waits on its caller's input.
+exec 3</dev/null
+[[ "$where" != host || -t 0 ]] || exec 3<&0
+${keep_awake[@]+"${keep_awake[@]}"} "$bun_dir/bun" run "$task" "$@" <&3 &
 walled_task=$!
 (
   sleep "$wall_seconds"

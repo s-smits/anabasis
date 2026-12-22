@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
 import { systemType, tmpdir } from "../src/meta/os.ts";
-import { capturedExecPath } from "../src/meta/process.ts";
+import { capturedExecPath, capturedSpawn, processAnswers } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { afterAll, expect, it } from "bun:test";
 import {
@@ -11,6 +11,7 @@ import {
   memoryKills,
   shutIn,
 } from "../.claude/skills/test-code-alignment/scripts/box.ts";
+import { runBunTest } from "../.claude/skills/test-code-alignment/scripts/local-runner.ts";
 
 const home = mkdtempSync(join(tmpdir(), "ana-box-"));
 afterAll(() => rmSync(home, { recursive: true, force: true }));
@@ -98,6 +99,30 @@ it("reads a mutant as caught only while no memory ran out", () => {
     boxVerdict(1, two, three),
     boxVerdict(137, none, none),
   ]).toEqual([true, undefined, null, null, null]);
+});
+
+it("ends what a test started apart and left behind, and nothing that merely names its copy", async () => {
+  const tree = join(home, "leaves");
+  mkdirSync(tree);
+  const wait = `await Bun.write(process.argv[2] ?? "", String(process.pid)); await Bun.sleep(60_000);`;
+  writeFileSync(join(tree, "wait.ts"), wait);
+  const [left, kept] = [join(tree, "left"), join(tree, "kept")];
+  writeFileSync(
+    join(tree, "leave.test.ts"),
+    `import { expect, it } from "bun:test";\nimport { existsSync } from "node:fs";\nit("leaves one", async () => { Bun.spawn([process.execPath, ${JSON.stringify(join(tree, "wait.ts"))}, ${JSON.stringify(left)}], { detached: true, stdio: ["ignore", "ignore", "ignore"] }).unref(); while (!existsSync(${JSON.stringify(left)})) await Bun.sleep(20); expect(1).toBe(1); });\n`,
+  );
+  const ours = capturedSpawn([capturedExecPath, join(tree, "wait.ts"), kept], { stdout: "ignore" });
+  try {
+    const limits = { maxConcurrency: 1, seconds: 30, deadline: Date.now() + 30_000 };
+    const { said } = await runBunTest(tree, [["leave", ["leave.test.ts"]]], limits);
+    expect(said).toBe(false);
+    const pid = Number(readFileSync(left, "utf8"));
+    for (let waited = 0; processAnswers(pid) && waited < 2000; waited += 20) await Bun.sleep(20);
+    expect([processAnswers(pid), processAnswers(ours.pid)]).toEqual([false, true]);
+  } finally {
+    ours.kill();
+    await ours.exited;
+  }
 });
 
 it.skipIf(inBox())("refuses a server outside that no login fits, or that is listed twice", () => {

@@ -65,7 +65,7 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 
 `design-and-seats` (`seats.md`, `operator-and-harness.md`) owns seat tools and home layouts:
 - **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, writes tasks and can send hints while the Builder works.
-- **Builder** (`src/builder/`): edits `harness/`, runs practice, inspects traces, freezes candidates; sees only §1's inputs, `MEMORY.md`, and `kept/`.
+- **Builder** (`src/builder/`): edits `harness/`, runs practice, inspects traces, freezes candidates; sees only §1's inputs and `kept/`.
 - **Solver** (`src/solver/`): native tools declared in `agent/tools-spec.json` and implemented in `.toolchain/bin/`, selected coding tools (`read`, `bash`, `edit`, `write`), `submit` (plain-workspace `INSTRUCTION.md` + optional `before_submit`, or legacy `answer_format`), bounded by OS wall and `$ANA_SOLVE_CPUS`.
 - **Verifier** (`src/kernel/verify.ts`, `src/kernel/check-child.ts`): offline Bun TS / Python checks and code objectives; `{ pass, detail }` stays exam-side (`accept.ts`, Auditor, Examiner `try_answer`).
 - **Auditor** (`src/audit/`): rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with probes; casts swapped `referee.pair` on pure-judge and code-tied mixed rubrics (exam side only).

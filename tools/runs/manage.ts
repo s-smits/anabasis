@@ -51,7 +51,6 @@ import {
   claim,
   EXAMINER_HOMES,
   examinerDirs,
-  keepCutNotes,
   releaseRoot,
   restoreHome,
   sessionDirs,
@@ -129,24 +128,16 @@ export function family(table: string, pid: number): number[] {
   return found;
 }
 
-export function unreleasedSandboxes(
-  run: Pick<Run, "path" | "seed">,
-): (SolveDirs & { readonly build: string | null })[] {
+export function unreleasedSandboxes(run: Pick<Run, "path" | "seed">): SolveDirs[] {
   const all = logEvents(run.path);
   const events = run.seed === true ? all.slice(seedCut(dirname(run.path))) : all;
-  const seats = unfinished(events).flatMap<SolveDirs & { readonly build: string | null }>(({ of, id }) => {
+  const seats = unfinished(events).flatMap<SolveDirs>(({ of, id }) => {
     if (!isString(id)) return [];
-    return of === "solve"
-      ? [{ ...solveDirs(id), build: null }]
-      : of === "build"
-        ? [{ ...sessionDirs(run.path, id), build: id }]
-        : [];
+    return of === "solve" ? [solveDirs(id)] : of === "build" ? [sessionDirs(run.path, id)] : [];
   });
   return [
     ...seats,
-    ...[...examinerSessions(events)]
-      .filter(isString)
-      .map((id) => ({ ...examinerDirs(run.path, id), build: null })),
+    ...[...examinerSessions(events)].filter(isString).map((id) => examinerDirs(run.path, id)),
   ];
 }
 
@@ -218,10 +209,9 @@ export async function release(
   );
   if (act === "describe") return left.length;
   let kept = 0;
-  for (const { root, build } of left) {
+  for (const { root } of left) {
     try {
       if (!claim(root)) throw new Error(`${root} is not free to claim`);
-      if (build !== null) keepCutNotes(run.path, build);
       await releaseRoot(root);
     } catch (error) {
       kept += 1;
@@ -755,9 +745,6 @@ export function seedCampaign(from: string, to: string, cut: SeedCut) {
     };
     for (const part of ["exams", "states"]) copy(part);
     const events = readCompact(join(to, LOG_FILE), TRACE_KINDS);
-    for (const { event } of eventsOf(events, "build.started")) {
-      if (isString(event.data.session)) copy(join("memory", event.data.session));
-    }
     const last = eventsOf(events, ["exam.finished", "draft.finished"]).findLast(
       ({ event: { data } }) => !(data.ended === "crashed" && Number(data.running) > 0),
     )?.event.data.session;

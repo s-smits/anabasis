@@ -78,6 +78,21 @@ export function tallyPaired(built: readonly BenchRecord[], base: readonly BenchR
   return { wins, losses, ties };
 }
 
+function armTotals(built: readonly BenchRecord[], baseline: readonly BenchRecord[]) {
+  const [builtTotal, baselineTotal] = [sumBy(built, "points"), sumBy(baseline, "points")];
+  return {
+    builtTotal,
+    baselineTotal,
+    maxTotal: sumBy(built, "total"),
+    delta: builtTotal - baselineTotal,
+    builtCriteria: formatCriteria(built.map((r) => r.criteria)),
+    baselineCriteria: formatCriteria(baseline.map((r) => r.criteria)),
+    builtSolveUsd: sumBy(built, "solveUsd"),
+    baselineSolveUsd: sumBy(baseline, "solveUsd"),
+    ...tallyPaired(built, baseline),
+  };
+}
+
 type VerdictRow = { readonly arm: string; readonly uncutBuilt: number; readonly uncutDelta: number };
 
 function cohortVerdict(
@@ -125,7 +140,6 @@ function buildRuntimeCohort(options: {
   );
   const canonicalTotals = isJobBench ? JOBBENCH_CANONICAL_MAX : undefined;
   const rows = pairs.map((p) => {
-    const [builtTotal, baselineTotal] = [sumBy(p.built, "points"), sumBy(p.baseline, "points")];
     const [uB, uBase] = [p.built.filter((r) => fair.has(r.task)), p.baseline.filter((r) => fair.has(r.task))];
     const [uncutBuilt, uncutBaseline] = [sumBy(uB, "points"), sumBy(uBase, "points")];
     return {
@@ -141,15 +155,7 @@ function buildRuntimeCohort(options: {
           : []),
         ...pairFaults(store, p, snap, { canonicalTotals }),
       ],
-      builtTotal,
-      baselineTotal,
-      maxTotal: sumBy(p.built, "total"),
-      delta: builtTotal - baselineTotal,
-      builtCriteria: formatCriteria(p.built.map((r) => r.criteria)),
-      baselineCriteria: formatCriteria(p.baseline.map((r) => r.criteria)),
-      builtSolveUsd: sumBy(p.built, "solveUsd"),
-      baselineSolveUsd: sumBy(p.baseline, "solveUsd"),
-      ...tallyPaired(p.built, p.baseline),
+      ...armTotals(p.built, p.baseline),
       uncutBuilt,
       uncutBaseline,
       uncutMax: sumBy(uB, "total"),
@@ -227,30 +233,6 @@ function commandsInLine(line: string): string[] {
     return isString(input?.command) ? [input.command] : [];
   });
 }
-
-const EMPTY_LIST: readonly never[] = [];
-const EMPTY_SCORED = {
-  builtTotal: 0,
-  baselineTotal: 0,
-  maxTotal: 0,
-  delta: 0,
-  builtCriteria: UNKNOWN,
-  baselineCriteria: UNKNOWN,
-  droppedBaselineTasks: EMPTY_LIST,
-  wins: 0,
-  losses: 0,
-  ties: 0,
-  builtSolveUsd: 0,
-  builtJudgeUsd: 0,
-  baselineSolveUsd: 0,
-  baselineJudgeUsd: 0,
-  guideBytes: null,
-  internalStarterSummary: "n/a",
-  tasks: EMPTY_LIST,
-  tools: EMPTY_LIST,
-  campaignSolveCount: 0,
-  externalTrajCount: 0,
-};
 
 function externalTools(store: string, arm: string, tasks: readonly string[], toolNames: readonly string[]) {
   const counts = new Map<string, number>();
@@ -338,11 +320,9 @@ export function analyzeRegressions(
   campaignDir = dirname(readiness.log),
 ) {
   const cohorts = cohortsFor(readiness);
-  if (!readiness.evalsActive)
-    return { ...EMPTY_SCORED, readiness, cohorts, status: "below-min-promo" as const };
+  if (!readiness.evalsActive) return { readiness, cohorts, status: "below-min-promo" as const };
   if (readiness.qualifiedPair === null || readiness.store === null)
     return {
-      ...EMPTY_SCORED,
       readiness,
       cohorts,
       status: readiness.ablationNeeded ? ("ablation-needed" as const) : ("no-bench" as const),
@@ -389,7 +369,6 @@ export function analyzeRegressions(
       ];
     })
     .toSorted((a, b) => a.delta - b.delta || a.task.localeCompare(b.task));
-  const [builtTotal, baselineTotal] = [sumBy(pair.built, "points"), sumBy(pair.baseline, "points")];
   const { epochs, reads } = climbReportData(events);
   const sr = reads.find((e) => e.reference === harness);
   const internalStarterSummary =
@@ -401,17 +380,9 @@ export function analyzeRegressions(
   return {
     readiness,
     status: "scored" as const,
-    builtTotal,
-    baselineTotal,
-    maxTotal: sumBy(pair.built, "total"),
-    delta: builtTotal - baselineTotal,
-    builtCriteria: formatCriteria(pair.built.map((r) => r.criteria)),
-    baselineCriteria: formatCriteria(pair.baseline.map((r) => r.criteria)),
+    ...armTotals(pair.built, pair.baseline),
     droppedBaselineTasks: pair.droppedBaselineTasks,
-    ...tallyPaired(pair.built, pair.baseline),
-    builtSolveUsd: sumBy(pair.built, "solveUsd"),
     builtJudgeUsd: sumBy(pair.built, "judgeUsd"),
-    baselineSolveUsd: sumBy(pair.baseline, "solveUsd"),
     baselineJudgeUsd: sumBy(pair.baseline, "judgeUsd"),
     guideBytes,
     internalStarterSummary,

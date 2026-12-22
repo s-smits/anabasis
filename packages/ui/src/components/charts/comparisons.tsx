@@ -15,7 +15,6 @@ import type { ComparisonBar, Outcome, Promotion } from "../../models.ts";
 import {
   carriedText,
   comparisonSlots,
-  countTicks,
   digestText,
   leftOutText,
   outcomeLabel,
@@ -46,7 +45,7 @@ const MARGIN = { top: 54, right: 20, bottom: 4, left: 0 } as const;
 const KIND_WORD = { candidate: null, repeat: "repeat", control: "control" } as const;
 const PROMOTION_ROW = 46;
 const FLAG_ROW_PX = 14;
-const SETTING_ROW = 10;
+const SETTING_ROW = 16;
 const CHAR_PX = 6.4;
 const BETWEEN_DROP = 48;
 const DIM = "var(--ana-dim)";
@@ -355,7 +354,6 @@ export const ComparisonsChart = memo(function ComparisonsChart({ bars, promotion
   const slots = useMemo(() => comparisonSlots(bars), [bars]);
   const byKey = useMemo(() => new Map(slots.map((slot) => [slot.key, slot])), [slots]);
   const rows = useMemo(() => slots.map(rowOf), [slots]);
-  const ticks = countTicks(Math.max(1, ...slots.map((slot) => (slot.kind === "bar" ? slot.height : 0))) + 1);
   const frame =
     bars.length < FEW
       ? { width: slots.length * FEW_SLOT_PX + AXIS_PX + MARGIN.right }
@@ -420,9 +418,7 @@ export const ComparisonsChart = memo(function ComparisonsChart({ bars, promotion
               />
               <YAxis
                 allowDecimals={false}
-                domain={[0, ticks.at(-1) ?? 1]}
-                ticks={ticks}
-                interval={0}
+                domain={[0, "auto"]}
                 tickLine={false}
                 axisLine={false}
                 width={AXIS_PX}

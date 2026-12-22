@@ -4,7 +4,13 @@ import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { afterAll, expect, it } from "bun:test";
-import { boxOnly, boxRun, inBox } from "../.claude/skills/test-code-alignment/scripts/box.ts";
+import {
+  boxOnly,
+  boxRun,
+  boxVerdict,
+  inBox,
+  memoryKills,
+} from "../.claude/skills/test-code-alignment/scripts/box.ts";
 
 const home = mkdtempSync(join(tmpdir(), "ana-box-"));
 afterAll(() => rmSync(home, { recursive: true, force: true }));
@@ -79,6 +85,22 @@ it.skipIf(inBox())("mixes hosts with and without a box, and starts guarded mutan
     expect(refused.tests + unrun.tests).toBe("");
     expect(run("toy", file).tests).toContain(`${file}\n`);
   }
+});
+
+it("reads a mutant as caught only while no memory ran out", () => {
+  const events = join(home, "memory.events");
+  expect(memoryKills(events)).toBeUndefined();
+  writeFileSync(events, "oom 4\noom_kill 2\noom_group_kill 0\n");
+  const [none, two] = [undefined, memoryKills(events)];
+  writeFileSync(events, "oom 5\noom_kill 3\noom_group_kill 0\n");
+  const three = memoryKills(events);
+  expect([
+    boxVerdict(137, two, two),
+    boxVerdict(1, two, two),
+    boxVerdict(137, two, three),
+    boxVerdict(1, two, three),
+    boxVerdict(137, none, none),
+  ]).toEqual([true, undefined, null, null, null]);
 });
 
 it.skipIf(inBox())("starts no engine, and leaves out a host whose engine does not run", () => {

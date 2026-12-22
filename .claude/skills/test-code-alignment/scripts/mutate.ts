@@ -693,7 +693,7 @@ async function runCli(args: CommandArgs): Promise<number | undefined> {
     }
     clonesPrefix = args.value("clones") ?? join(tmpdir(), `ana-mutate-batch-${String(Bun.nanoseconds())}`);
     runJobs = batch.jobs.map((j) => ({
-      file: j.file,
+      file: safeNorm(first, j.file, real),
       out: "",
       suites: j.suites,
       ...keysIf(j.ids !== undefined, () => ({ ids: new Set(j.ids) })),

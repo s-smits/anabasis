@@ -139,7 +139,7 @@ function setupScript(
   return [
     "set -eu",
     ...holdChecks,
-    ...(box === null ? [] : [`export PATH="${REMOTE_PATH}"`, ...boxReady(box.engine)]),
+    ...(box === null ? [] : [`export PATH="${REMOTE_PATH}"`, boxReady(box.engine)]),
     `d="$HOME/${relDir}"`,
     'if [ -L "$d" ] || [ -e "$d" ]; then exit 73; fi',
     'mkdir -p "$d" "$d-side"',

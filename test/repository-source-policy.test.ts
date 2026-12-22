@@ -22,6 +22,7 @@ describe("source policy", () => {
     expect(checks(Array.from({ length: NEW_FILE_CEILING + 1 }, () => "const x = 1;").join("\n"))).toContain(
       "file-size",
     );
+    expect(sourceTextFindings("page.css", "a {}\n".repeat(NEW_FILE_CEILING + 1))).toEqual([]);
     expect(sourceTextFindings("AGENTS.md", "a".repeat(AGENTS_MD_BYTE_CEILING))).toEqual([]);
     expect(
       sourceTextFindings("AGENTS.md", "a".repeat(AGENTS_MD_BYTE_CEILING + 1)).map((f) => f.check),

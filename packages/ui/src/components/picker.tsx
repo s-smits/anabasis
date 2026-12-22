@@ -110,27 +110,19 @@ function typed(event: React.KeyboardEvent): boolean {
   return event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
 }
 
-function PickerInner({
-  label,
-  value,
-  groups,
-  onChange,
-  placeholder = "Nothing to select",
-  filtered = false,
-  shown,
-  icon: Icon,
-  chosen,
-}: {
-  label: string;
-  value: string | null;
-  groups: readonly PickerGroup[];
-  onChange: (value: string) => void;
-  placeholder?: string;
-  filtered?: boolean;
-  chosen?: ReadonlySet<string>;
-  shown?: { readonly label: string; readonly detail?: string };
-  icon?: typeof Check;
-}) {
+interface PickerProps {
+  readonly label: string;
+  readonly value: string | null;
+  readonly groups: readonly PickerGroup[];
+  readonly onChange: (value: string) => void;
+  readonly placeholder?: string;
+  readonly filtered?: boolean;
+  readonly chosen?: ReadonlySet<string>;
+  readonly shown?: { readonly label: string; readonly detail?: string };
+  readonly icon?: typeof Check;
+}
+
+function usePicker({ value, groups, onChange, filtered, chosen }: PickerProps) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [query, setQuery] = useState("");
@@ -146,7 +138,6 @@ function PickerInner({
       indexOf: new Map(options.map((option, index) => [option.value, index])),
     };
   }, [groups, query]);
-  const current = shown ?? groups.flatMap((group) => group.options).find((option) => option.value === value);
   const empty = groups.every((group) => group.options.length === 0);
 
   function close() {
@@ -194,7 +185,7 @@ function PickerInner({
     }
     if (inBox) {
       if (!["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
-    } else if (filtered && typed(event) && event.key !== " ") {
+    } else if (filtered === true && typed(event) && event.key !== " ") {
       event.preventDefault();
       filterTo(event.key);
       return;
@@ -226,6 +217,107 @@ function PickerInner({
     }
   }
 
+  return {
+    open,
+    active,
+    query,
+    trigger,
+    id,
+    visible,
+    flat,
+    indexOf,
+    empty,
+    close,
+    commit,
+    ticked,
+    filterTo,
+    setActive,
+    setOpen,
+    onBlur,
+    onKeyDown,
+  };
+}
+
+function Options({
+  id,
+  groups,
+  indexOf,
+  active,
+  many,
+  ticked,
+  onActive,
+  onCommit,
+}: {
+  id: string;
+  groups: readonly PickerGroup[];
+  indexOf: ReadonlyMap<string, number>;
+  active: number;
+  many: boolean;
+  ticked: (option: PickerOption) => boolean;
+  onActive: (index: number) => void;
+  onCommit: (index: number) => void;
+}) {
+  return (
+    <div
+      id={`${id}-listbox`}
+      role="listbox"
+      aria-multiselectable={many ? true : undefined}
+      aria-labelledby={`${id}-label`}
+    >
+      {groups
+        .filter((group) => group.options.length > 0)
+        .map((group) => (
+          <div
+            className="ana-picker-group"
+            key={group.key}
+            role="group"
+            aria-label={group.label ?? undefined}
+          >
+            {group.label === null ? null : (
+              <div className="ana-picker-group-label" aria-hidden="true">
+                {group.label}
+              </div>
+            )}
+            {group.options.map((option) => {
+              const index = indexOf.get(option.value) ?? 0;
+              return (
+                <button
+                  type="button"
+                  role="option"
+                  id={`${id}-option-${index}`}
+                  ref={index === active ? scrollNearest : undefined}
+                  tabIndex={-1}
+                  aria-selected={ticked(option)}
+                  key={option.value}
+                  className={`ana-picker-option ${index === active ? "is-active" : ""} ${
+                    ticked(option) ? "is-current" : ""
+                  }`}
+                  onMouseEnter={() => onActive(index)}
+                  onClick={() => onCommit(index)}
+                >
+                  <Check className="ana-picker-tick" />
+                  <span>
+                    {option.label}
+                    {option.detail === undefined ? null : <small> {option.detail}</small>}
+                    {option.note === undefined ? null : (
+                      <small className="ana-picker-note">{option.note}</small>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
+    </div>
+  );
+}
+
+function PickerInner(props: PickerProps) {
+  const { label, value, groups, placeholder = "Nothing to select", filtered = false, shown, chosen } = props;
+  const { icon: Icon } = props;
+  const { open, active, query, trigger, id, visible, flat, indexOf, empty, ...on } = usePicker(props);
+  const { close, commit, ticked, filterTo, setActive, setOpen, onBlur, onKeyDown } = on;
+  const current = shown ?? groups.flatMap((group) => group.options).find((option) => option.value === value);
   return (
     <div className={`ana-picker ${open ? "is-open" : ""}`} onBlur={onBlur}>
       <span className="ana-picker-label" id={`${id}-label`}>
@@ -282,57 +374,16 @@ function PickerInner({
                 )}
               </div>
             ) : null}
-            <div
-              id={`${id}-listbox`}
-              role="listbox"
-              aria-multiselectable={chosen === undefined ? undefined : true}
-              aria-labelledby={`${id}-label`}
-            >
-              {visible
-                .filter((group) => group.options.length > 0)
-                .map((group) => (
-                  <div
-                    className="ana-picker-group"
-                    key={group.key}
-                    role="group"
-                    aria-label={group.label ?? undefined}
-                  >
-                    {group.label === null ? null : (
-                      <div className="ana-picker-group-label" aria-hidden="true">
-                        {group.label}
-                      </div>
-                    )}
-                    {group.options.map((option) => {
-                      const index = indexOf.get(option.value) ?? 0;
-                      return (
-                        <button
-                          type="button"
-                          role="option"
-                          id={`${id}-option-${index}`}
-                          ref={index === active ? scrollNearest : undefined}
-                          tabIndex={-1}
-                          aria-selected={ticked(option)}
-                          key={option.value}
-                          className={`ana-picker-option ${index === active ? "is-active" : ""} ${
-                            ticked(option) ? "is-current" : ""
-                          }`}
-                          onMouseEnter={() => setActive(index)}
-                          onClick={() => commit(index)}
-                        >
-                          <Check className="ana-picker-tick" />
-                          <span>
-                            {option.label}
-                            {option.detail === undefined ? null : <small> {option.detail}</small>}
-                            {option.note === undefined ? null : (
-                              <small className="ana-picker-note">{option.note}</small>
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
-            </div>
+            <Options
+              id={id}
+              groups={visible}
+              indexOf={indexOf}
+              active={active}
+              many={chosen !== undefined}
+              ticked={ticked}
+              onActive={setActive}
+              onCommit={commit}
+            />
           </div>
         ) : null}
       </div>

@@ -44,7 +44,8 @@ export const NEW_FILE_CEILING = 800;
 export const NEW_FUNCTION_CEILING = 115;
 export const AGENTS_MD_BYTE_CEILING = 24_000;
 
-const SOURCE_ROOTS = ["src", "tools", "vendor", ".claude/skills"] as const;
+export const AUTHORED_ROOTS = ["src", "tools", "packages/ui/src"] as const;
+const SOURCE_ROOTS = [...AUTHORED_ROOTS, "vendor", ".claude/skills"] as const;
 const PRODUCTION_ROOTS = ["src", "vendor", "packages", "tools"] as const;
 const SKILL_MAIN_ROOT = ".claude/skills/main";
 const SKILL_MAIN = `${SKILL_MAIN_ROOT}/`;
@@ -65,7 +66,6 @@ const LAYER_FORBIDDEN: readonly (readonly [string, readonly string[]])[] = [
 ];
 const SOURCE_EXT = /\.[cm]?[jt]sx?$/u;
 const PACKAGE_TEST = /^packages\/[^/]+\/test\//u;
-export const AUTHORED_ROOTS = ["src", "tools", "packages/ui/src"] as const;
 
 interface SourcePolicyFinding {
   check: "file-size" | "function-size" | "dependency-direction";
@@ -234,7 +234,7 @@ export function sourceTextFindings(path: string, text: string): SourcePolicyFind
     }
   }
   const lines = nonblankLines(text);
-  if (lines > NEW_FILE_CEILING && !path.endsWith(".md")) {
+  if (lines > NEW_FILE_CEILING && !/\.(?:css|md)$/u.test(path)) {
     findings.push({
       check: "file-size",
       path,

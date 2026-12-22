@@ -11,7 +11,7 @@ Expands `AGENTS.md` §7–9: how solves become a comparison reading, what move f
 | --- | --- | --- |
 | 7. Draw & solves | [references/draw-and-solves.md](references/draw-and-solves.md) | Pre-logged terms, `poolOf`, `scoredSet`, arm mirroring, solve outcomes |
 | 7. Tally & test | [references/tally-and-test.md](references/tally-and-test.md) | `pointsOf`, `TIE_TOLERANCE`, `TIE_BREAK_STEP`, `wilcoxonP`/`signTestP`, `isSignificant`, A/A, reading kinds |
-| 7. Limits & room | [references/limits-and-room.md](references/limits-and-room.md) | Auditor rulings, budget/cap, `headroomStatus`, `stopRule`, promotion |
+| 7. Limits & room | [references/limits-and-room.md](references/limits-and-room.md) | Auditor rulings, budget/cap, `headroomStatus`, ties caused by the exam, Judge or effort, `stopRule`, promotion |
 | 7. Move table | [references/move-table.md](references/move-table.md) | Rows of `nextAction` (`scheduler.ts`), supply patience (`supplyRun`) |
 | 8. Rules | [references/rules.md](references/rules.md) | Rationale & edge cases per evaluation rule |
 | 9. Claims & proof | [references/attribution-and-proof.md](references/attribution-and-proof.md) | Transfer-first bar, what a `step` omits, `runs source --holds`, structured evidence report |

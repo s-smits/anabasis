@@ -27,6 +27,7 @@ import {
   runTextSyncOrThrow,
   zeroExitText,
 } from "../src/meta/subprocess.ts";
+import { leftAlive } from "./helpers/processes.ts";
 
 it("cancels a toolchain setup even if the file lock becomes available during the wait", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ana-lock-"));
@@ -314,10 +315,6 @@ describe("runCaptured's process group", () => {
     );
     return { script, pids: () => pidsOf(name) };
   };
-  const gone = async (pids: number[]) => {
-    for (let waited = 0; waited < 5000 && pids.some(processAnswers); waited += 20) await Bun.sleep(20);
-    return pids.filter(processAnswers);
-  };
 
   it("passes an interrupt on to the whole group, and dies of it unless its host handles the signal", async () => {
     const cases = [
@@ -339,7 +336,7 @@ describe("runCaptured's process group", () => {
           await parent.exited;
           return {
             ended: parent.signalCode ?? parent.exitCode,
-            left: await gone(pids()),
+            left: await leftAlive(pids()),
             seen: pids().length,
           };
         } finally {
@@ -376,7 +373,7 @@ describe("runCaptured's process group", () => {
       expect(processAnswers(child.pid)).toBe(true);
       killProcessGroup(child, "SIGKILL");
       await child.exited;
-      expect(await gone([child.pid])).toEqual([]);
+      expect(await leftAlive([child.pid])).toEqual([]);
       expect(() => killProcessGroup(child, "SIGKILL")).not.toThrow();
     } finally {
       killProcessGroup(child, "SIGKILL");
@@ -385,7 +382,7 @@ describe("runCaptured's process group", () => {
     const child2 = capturedSpawn(["/bin/sleep", "30"], { ...quiet, detached: true });
     try {
       expect(await interruptAndReapProcessGroup(child2, 200)).toBe(true);
-      expect(await gone([child2.pid])).toEqual([]);
+      expect(await leftAlive([child2.pid])).toEqual([]);
     } finally {
       killProcessGroup(child2, "SIGKILL");
     }

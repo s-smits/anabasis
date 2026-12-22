@@ -1,124 +1,110 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { capturedExecPath } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
-import { SUITE_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
+import { claimed, SUITE_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
 import { afterAll, describe, expect, it } from "bun:test";
-import { spawnTextSync } from "./helpers/bun-spawn-sync.ts";
+import { leftAlive, waitFor } from "./helpers/processes.ts";
 
-const suite = join(import.meta.dir, "..", "tools", "runtime", "test-suite.ts");
-const fixture = mkdtempSync(join(tmpdir(), "ana-suite-bail-"));
+const SUITE = join(import.meta.dir, "..", "tools", "runtime", "test-suite.ts");
+const fixture = mkdtempSync(join(tmpdir(), "ana-suite-"));
 afterAll(() => rmSync(fixture, { recursive: true, force: true }));
 
-function suiteAt(load: string, bail: boolean, first = "expect(seen).toBe(true);") {
+const PRELUDE = `import { expect, it } from "bun:test";
+import { appendFileSync, readFileSync } from "node:fs";
+const note = (...words) => appendFileSync(process.env.SUITE_NOTES, words.join(" ") + "\\n");
+const runs = (file) => readFileSync(process.env.SUITE_NOTES, "utf8").split("\\n").filter((line) => line === "ran " + file).length;
+const root = process.env.ANA_TEST_TMPDIR;
+const leave = (detached, ...args) => {
+  const sleeper = [process.execPath, "-e", "await Bun.sleep(300000)", ...args];
+  const child = Bun.spawn(sleeper, { detached, stdio: ["ignore", "ignore", "ignore"] });
+  child.unref();
+  note("pid", child.pid);
+};
+`;
+const GO = `while (!readFileSync(process.env.SUITE_NOTES, "utf8").includes("go\\n")) await Bun.sleep(20);`;
+const HANG = "await Bun.sleep(50000);";
+const FAIL = "expect(1).toBe(2);";
+const LEAVE = `note("pid", process.pid); note("root", root); leave(false); leave(true); leave(true, root);`;
+
+async function suiteRun(
+  bodies: Readonly<Record<string, string>>,
+  env: Readonly<Record<string, string>> = {},
+  signal: "SIGTERM" | "SIGKILL" | null = null,
+) {
   const work = mkdtempSync(join(fixture, "run-"));
-  const marker = join(work, "marker");
-  const after = join(work, "after");
-  writeFileSync(
-    join(work, "a-flaky.test.ts"),
-    `import { expect, it } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
-it("fails its first run only", async () => {
-  const seen = existsSync(${JSON.stringify(marker)});
-  writeFileSync(${JSON.stringify(marker)}, "");
-  if (!seen) { ${first} }
-}, 200);
-`,
-  );
-  writeFileSync(
-    join(work, "b-after.test.ts"),
-    `import { it } from "bun:test";
-import { appendFileSync } from "node:fs";
-it("runs after the flaky file", () => appendFileSync(${JSON.stringify(after)}, "ran\\n"));
-`,
-  );
-  const result = spawnTextSync(
-    capturedExecPath,
-    [suite, "--cwd", work, "./a-flaky.test.ts", "./b-after.test.ts"],
-    {
-      env: { ...Bun.env, ANA_TEST_BAIL: bail ? "1" : "", ANA_TEST_WORKERS: "1", ANA_TEST_HOST_LOAD: load },
-      timeout: 120_000,
-    },
-  );
+  const notes = join(work, "notes");
+  writeFileSync(notes, "");
+  for (const [file, body] of Object.entries(bodies))
+    writeFileSync(
+      join(work, `${file}.test.ts`),
+      `${PRELUDE}it("${file}", async () => { note("ran ${file}"); ${body} });\n`,
+    );
+  const noted = (kind: string) =>
+    readFileSync(notes, "utf8")
+      .split("\n")
+      .flatMap((line) => (line.startsWith(`${kind} `) ? [line.slice(kind.length + 1)] : []));
+  const files = Object.keys(bodies).map((file) => `./${file}.test.ts`);
+  const run = Bun.spawn([capturedExecPath, SUITE, "--cwd", work, ...files], {
+    env: { ...Bun.env, ANA_TEST_WORKERS: "1", SUITE_NOTES: notes, ...env },
+    stdio: ["ignore", "ignore", "ignore"],
+  });
+  await waitFor(() => noted("ready").length > 0 || run.exitCode !== null, 50);
+  const [root = ""] = noted("root");
+  const held = claimed(root);
+  if (signal === null) appendFileSync(notes, "go\n");
+  else run.kill(signal);
+  await run.exited;
   return {
-    status: result.status,
-    ran: existsSync(after) ? readFileSync(after, "utf8").split("\n").length - 1 : 0,
+    code: run.exitCode,
+    ran: noted("ran").join(" "),
+    left: await leftAlive(noted("pid").map(Number)),
+    held,
+    root,
   };
 }
 
-it("ends the processes a test left: one in the suite's group, one in a group of its own naming the root", () => {
-  const work = mkdtempSync(join(fixture, "left-"));
-  const pidFile = join(work, "pid");
-  writeFileSync(
-    join(work, "leaves.test.ts"),
-    `import { it } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "${join(import.meta.dir, "..", "src", "meta", "os.ts")}";
-it("starts two sleepers and never stops them", () => {
-  const sleeper = [process.execPath, "-e", "await Bun.sleep(300000)"];
-  const quiet = { stdio: ["ignore", "ignore", "ignore"] } as const;
-  const left = [Bun.spawn(sleeper, quiet), Bun.spawn([...sleeper, tmpdir()], { ...quiet, detached: true })];
-  for (const child of left) child.unref();
-  writeFileSync(${JSON.stringify(pidFile)}, left.map((child) => child.pid).join(" "));
-});
-`,
-  );
-  const result = spawnTextSync(capturedExecPath, [suite, "--cwd", work, "./leaves.test.ts"], {
-    env: { ...Bun.env, ANA_TEST_WORKERS: "1" },
-    timeout: 120_000,
-  });
-  const pids = readFileSync(pidFile, "utf8").split(" ").map(Number);
-  const alive = (pid: number) => {
-    try {
-      runtimeProcess.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const until = Date.now() + 5000;
-  while (pids.some(alive) && Date.now() < until) Bun.sleepSync(20);
-  const left = pids.filter(alive);
-  for (const pid of left) runtimeProcess.kill(pid, "SIGKILL");
-  expect({ status: result.status, left }).toEqual({ status: 0, left: [] });
-});
-
-it("claims its root under the suites' parent while it runs, and removes the root and the claim at its end", () => {
-  const work = mkdtempSync(join(fixture, "claim-"));
-  const seen = join(work, "seen");
-  const src = join(import.meta.dir, "..", "src");
-  writeFileSync(
-    join(work, "claims.test.ts"),
-    `import { it } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from ${JSON.stringify(join(src, "meta", "os.ts"))};
-import { claimed } from ${JSON.stringify(join(src, "sandbox", "policy.ts"))};
-it("reads its root and whether a live process claims it", () => {
-  writeFileSync(${JSON.stringify(seen)}, tmpdir() + "\\n" + String(claimed(tmpdir())));
-});
-`,
-  );
-  const result = spawnTextSync(capturedExecPath, [suite, "--cwd", work, "./claims.test.ts"], {
-    env: { ...Bun.env, ANA_TEST_WORKERS: "1" },
-    timeout: 120_000,
-  });
-  expect(result.status).toBe(0);
-  const [root = "", held] = readFileSync(seen, "utf8").split("\n");
-  expect(dirname(root)).toBe(SUITE_SCRATCH_ROOT);
-  expect(held).toBe("true");
-  expect([existsSync(root), existsSync(`${root}.owner`)]).toEqual([false, false]);
-});
-
-describe("a failed test", () => {
-  it.each(["0", "999"])("stops a bailing run at a load of %s, and the files after it never run", (load) => {
-    expect(suiteAt(load, true)).toEqual({ status: 1, ran: 0 });
+describe.concurrent("the test runner", () => {
+  it.each([
+    ["stops at a failure when it bails", { a: FAIL, b: "" }, { ANA_TEST_BAIL: "1" }, 1, "a"],
+    ["goes on past a failure and still fails", { a: FAIL, b: "" }, {}, 1, "a b"],
+    [
+      "runs a silent file again, and the files after it",
+      { a: `if (runs("a") === 1) ${HANG}`, b: "" },
+      { ANA_TEST_IDLE_SECONDS: "3" },
+      0,
+      "a a b",
+    ],
+    ["fails a file that is silent twice", { a: HANG }, { ANA_TEST_IDLE_SECONDS: "3" }, 1, "a a"],
+    [
+      "runs nothing again once a file has failed",
+      { a: FAIL, b: HANG },
+      { ANA_TEST_IDLE_SECONDS: "3" },
+      1,
+      "a b",
+    ],
+  ] as const)("%s", async (_, bodies, env, code, ran) => {
+    expect(await suiteRun(bodies, { ANA_TEST_BAIL: "", ...env })).toMatchObject({ code, ran });
   });
 
-  it("stands on a crowded host where a run goes on to the files after it", () => {
-    expect(suiteAt("999", false)).toEqual({ status: 1, ran: 1 });
-  });
-
-  it("stands on a crowded host where its clock ended it", () => {
-    expect(suiteAt("999", true, "await Bun.sleep(5000);")).toEqual({ status: 1, ran: 0 });
+  it.each([
+    ["it ends by itself", GO, null, 0],
+    ["SIGTERM ends it", HANG, "SIGTERM", 130],
+    ["SIGKILL ends it", HANG, "SIGKILL", null],
+  ] as const)("leaves no process and no claim behind when %s", async (_, then, signal, code) => {
+    const ended = await suiteRun({ a: `${LEAVE} note("ready", 1); ${then}` }, {}, signal);
+    expect(ended).toMatchObject({ code, left: [], held: true });
+    expect(dirname(ended.root)).toBe(SUITE_SCRATCH_ROOT);
+    expect(claimed(ended.root)).toBe(false);
+    const kept = [ended.root, `${ended.root}.owner`].filter(existsSync);
+    for (const path of kept) rmSync(path, { recursive: true, force: true });
+    if (signal !== "SIGKILL") expect(kept).toEqual([]);
   });
 });

@@ -21,6 +21,7 @@ import { dirname, join } from "../src/meta/path.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 
 import { execTextSync, spawnTextSync } from "./helpers/bun-spawn-sync.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const ROUTER = join(import.meta.dir, "..", "tools", "runtime", "router");
 const realPs = Bun.which("ps") ?? "/bin/ps";
@@ -76,7 +77,7 @@ case "$*" in *run.js*) exec ${capturedExecPath} "$@" ;; esac
 if [[ "\${1-}" == --version ]]; then echo 1.4.2; exit 0; fi
 if [[ "\${1-}" == install ]]; then exit 0; fi
 printf 'bun=%s\\tactive=%s\\tstrict=%s\\tworkers=%s\\tbail=%s\\tclimb=%s\\tpaths=%s\\thostLoad=%s\\thosts=%s\\targs=%s\\n' "$0" "\${ANA_RUNNER_ACTIVE-}" \\
-  "\${ANA_LINT_STRICT-}" "\${ANA_TEST_WORKERS-}" "\${ANA_TEST_BAIL-}" "\${ANA_CLIMB-}" "\${ANA_LINT_PATHS-}" "\${ANA_TEST_HOST_LOAD-}" "\${ANA_HOSTS-}" "$*" >>"$HOME/bun.log"
+  "\${ANA_LINT_STRICT-}" "\${ANA_TEST_WORKERS-}" "\${ANA_TEST_BAIL-}" "\${ANA_CLIMB-}" "\${ANA_LINT_PATHS-}" "\${ANA_TEST_IDLE_SECONDS-}" "\${ANA_HOSTS-}" "$*" >>"$HOME/bun.log"
 status=0
 for arg in "$@"; do
   case "$arg" in
@@ -159,7 +160,7 @@ const STRIPPED_ENV = new Set([
   "ANA_RUNNER_ACTIVE",
   "ANA_RUNNER_SPARE_HELD",
   "ANA_TEST_WORKERS",
-  "ANA_TEST_HOST_LOAD",
+  "ANA_TEST_IDLE_SECONDS",
   "ANA_LINT_STRICT",
   "ANA_LINT_PATHS",
   "ANA_TEST_BAIL",
@@ -386,14 +387,6 @@ function makeCase(options: { readonly copySource?: boolean } = {}) {
     spreadLoads,
     fresh,
   };
-}
-
-async function waitFor(check: () => boolean, seconds = 20): Promise<void> {
-  const deadline = performance.now() + seconds * 1000;
-  while (!check()) {
-    if (performance.now() > deadline) throw new Error("condition did not settle");
-    await Bun.sleep(50);
-  }
 }
 
 async function routedCase(args: readonly string[], cwd = templateSource) {
@@ -1009,7 +1002,7 @@ describe.concurrent("which host runs a task", () => {
       ANA_CHECK_HOST: "m1",
       ANA_CLIMB: "1",
       ANA_LINT_PATHS: "src/a.ts",
-      ANA_TEST_HOST_LOAD: "2",
+      ANA_TEST_IDLE_SECONDS: "2",
     });
     expect(result.status, result.stderr).toBe(0);
     expect(lastCall(sb.hostHome("fake-mac"))).toMatchObject({ climb: "1", paths: "src/a.ts", hostLoad: "2" });
@@ -1531,5 +1524,19 @@ esac
     ).toBe(4);
     expect(performance.now() - quick).toBeLessThan(3000);
     expect(heldIn(sb.queueOf("local"))).toEqual([]);
+  });
+
+  it("ends its task and frees the slot when it is told to stop", async () => {
+    const sb = makeCase();
+    const slots = slotHarness(sb);
+    try {
+      const [child] = await slots.started("stopped", { ANA_CHECK_HOST: "here" });
+      expect(heldIn(sb.queueOf("local"))).toHaveLength(1);
+      child.kill("SIGTERM");
+      expect(await child.exited).toBe(130);
+      expect(heldIn(sb.queueOf("local"))).toEqual([]);
+    } finally {
+      await slots.released();
+    }
   });
 });

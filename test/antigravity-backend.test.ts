@@ -25,6 +25,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-agy-test-"));
 const CLAUDE_TOKENS = [
@@ -583,8 +584,7 @@ setInterval(() => {}, 60_000);
       tools: [],
       stops: [stop.signal],
     });
-    const deadline = Date.now() + 3000;
-    while (!existsSync(pidFile) && Date.now() < deadline) await Bun.sleep(20);
+    await waitFor(() => existsSync(pidFile));
     stop.abort();
     const run = await pending;
     expect([run.cut, run.crash, existsSync(join(workDir, ".agents"))]).toEqual([true, null, false]);

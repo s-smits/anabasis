@@ -36,13 +36,14 @@ const OPERAND_FLAGS = new Set([
   "--env-file",
   "--cwd",
 ]);
-const IDLE_WALL_SECONDS = 180;
+const IDLE_WALL_SECONDS = Number(Bun.env.ANA_TEST_IDLE_SECONDS ?? 180);
 const AGENT_MARKERS = new Set(["CLAUDECODE", "AGENT", "REPL_ID", "GITHUB_ACTIONS"]);
 const GRACE_MS = 15_000;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
 export const PER_TEST_WALL_MS = 60_000;
 
+const TEST_COMMAND = [runtimeProcess.execPath, "--no-orphans", "test"];
 const COMMON_FLAGS = [
   "--max-concurrency=4",
   `--timeout=${String(PER_TEST_WALL_MS)}`,
@@ -67,12 +68,7 @@ let active: Bun.Subprocess | null = null;
 
 const fileIdentity = (path: string): string => (existsSync(path) ? realpathSync(path) : path);
 
-function hostLoad(): number {
-  const pinned = Bun.env.ANA_TEST_HOST_LOAD;
-  if (pinned === undefined) return loadavg()[0] ?? 0;
-  if (!/^\d+(?:\.\d+)?$/u.test(pinned)) throw new Error("ANA_TEST_HOST_LOAD must be a non-negative number");
-  return Number(pinned);
-}
+const hostLoad = (): number => loadavg()[0] ?? 0;
 
 function workerCount(override: string | undefined): number {
   if (override !== undefined) {
@@ -134,13 +130,7 @@ function testCommand(requested: readonly string[], workers: string | undefined):
   requestedFiles(requested);
   const browsers = workers === undefined && requested.some((path) => path.includes("packages/ui/test"));
   const count = browsers ? Math.min(4, workerCount(workers)) : workerCount(workers);
-  const command = [
-    runtimeProcess.execPath,
-    "test",
-    `--parallel=${String(count)}`,
-    "--no-isolate",
-    ...COMMON_FLAGS,
-  ];
+  const command = [...TEST_COMMAND, `--parallel=${String(count)}`, "--no-isolate", ...COMMON_FLAGS];
   return requested.length === 0 ? [...command, "./test"] : [...command, ...requested];
 }
 
@@ -398,8 +388,7 @@ async function main(): Promise<number> {
     if (step.rerun === null) return step.exitCode;
     const again = await runSandboxed(
       [
-        runtimeProcess.execPath,
-        "test",
+        ...TEST_COMMAND,
         ...COMMON_FLAGS,
         ...requested.filter((_, index) => !fileIndexes.includes(index)),
         ...step.rerun,

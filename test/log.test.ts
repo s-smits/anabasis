@@ -30,6 +30,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ana-log-"));
 let logs = 0;
@@ -37,12 +38,6 @@ const fresh = (): string => {
   logs += 1;
   return join(dir, `${String(logs)}.jsonl`);
 };
-
-async function waitForFile(path: string): Promise<void> {
-  const deadline = performance.now() + 2000;
-  while (!existsSync(path) && performance.now() < deadline) await Bun.sleep(5);
-  expect(existsSync(path)).toBe(true);
-}
 
 afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
@@ -178,10 +173,10 @@ describe("the log", () => {
     const dispute = Bun.spawn([process.execPath, script, path, "disputed"], { stderr: "pipe" });
     const children = [dispute];
     try {
-      await waitForFile(`${path}.disputed.validated`);
+      await waitFor(() => existsSync(`${path}.disputed.validated`));
       const release = Bun.spawn([process.execPath, script, path, "released"], { stderr: "pipe" });
       children.push(release);
-      await waitForFile(`${path}.released.ready`);
+      await waitFor(() => existsSync(`${path}.released.ready`));
       const deadline = performance.now() + 250;
       while (!existsSync(`${path}.released.validated`) && performance.now() < deadline) await Bun.sleep(5);
       writeFileSync(`${path}.disputed.go`, "");

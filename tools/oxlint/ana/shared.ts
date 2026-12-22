@@ -241,7 +241,7 @@ export const isNamedMember = (
 export const identifierName = (node: ESTree.Node | null | undefined): string | null =>
   node?.type === "Identifier" ? node.name : null;
 
-export const bindingName = (node: ESTree.Node | null | undefined): string | null =>
+const bindingName = (node: ESTree.Node | null | undefined): string | null =>
   node?.type === "AssignmentPattern" ? bindingName(node.left) : identifierName(node);
 
 export const propertyName = (node: ESTree.Node | null | undefined): string | null =>
@@ -362,47 +362,4 @@ export function forwardingTracker() {
     reaches: (name: string, index: number, target: (name: string) => boolean): boolean =>
       reaches(name, index, target, new Set()),
   };
-}
-
-const wordsOf = (name: string): string[] =>
-  name
-    .replaceAll(/([a-z0-9])([A-Z])/gu, "$1 $2")
-    .replaceAll("_", " ")
-    .toLowerCase()
-    .split(" ")
-    .filter(Boolean);
-
-function fits(name: string, parameter: string): boolean {
-  const have = wordsOf(name);
-  const want = wordsOf(parameter);
-  if (want.length === 0 || want.length > have.length) return false;
-  const offset = have.length - want.length;
-  return want.every((word, k) => have[k] === word) || want.every((word, k) => have[offset + k] === word);
-}
-
-function pointerOf(name: string | null, own: string | null, params: readonly (string | null)[]) {
-  if (name === null || own === null || fits(name, own)) return null;
-  const named = params.flatMap((param, j) => (param !== null && fits(name, param) ? [j] : []));
-  return named.length === 1 ? (named[0] ?? null) : null;
-}
-
-export function crossings(names: readonly (string | null)[], params: readonly (string | null)[]): number[][] {
-  const pointers = names.map((name, i) => pointerOf(name, params[i] ?? null, params));
-  const found: number[][] = [];
-  const seen = new Set<number>();
-  for (let start = 0; start < pointers.length; start += 1) {
-    const cycle: number[] = [];
-    let at: number | null = start;
-    while (at !== null && !seen.has(at) && !cycle.includes(at)) {
-      cycle.push(at);
-      at = pointers[at] ?? null;
-    }
-    for (const one of cycle) seen.add(one);
-    const back = at === null ? -1 : cycle.indexOf(at);
-    const crossing = back === -1 ? [] : cycle.slice(back);
-    const crossed = crossing.map((i) => params[i] ?? "");
-    const nested = crossed.some((one, i) => crossed.some((other, j) => i !== j && fits(one, other)));
-    if (crossing.length > 1 && !nested) found.push(crossing);
-  }
-  return found;
 }

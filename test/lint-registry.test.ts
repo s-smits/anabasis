@@ -263,7 +263,7 @@ describe("the not-slop ledger", () => {
 
   it("reports unread rows and stale rows only within the caller's selected rule slice", () => {
     const treeAnswer = row({ id: "111111111111", rule: "tree/no-duplicate-block", path: "src/a.ts" });
-    const liveTree = row({ id: "222222222222", rule: "tree/no-transposed-argument", path: "src/b.ts" });
+    const liveTree = row({ id: "222222222222", rule: "tree/no-unused-export", path: "src/b.ts" });
     const lintAnswer = row({ id: "333333333333", rule: "anti-slop/no-runtime-typeof", path: "src/c.ts" });
     const ledger = { answers: [treeAnswer, liveTree, lintAnswer], unread: ["line 2: bad row"] };
     const seen = new Set([liveTree.id]);

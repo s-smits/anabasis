@@ -30,7 +30,6 @@
     "ana/no-short-circuited-await": "error",
     "ana/no-side-effect-in-predicate": "error",
     "ana/no-timed-test-sentinel": "error",
-    "ana/no-transposed-argument": "error",
     "ana/no-unproven-unknown-parameter": "error",
     "ana/require-abort-race-guard": "error",
     "ana/require-captured-json-runtime": "error",

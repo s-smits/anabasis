@@ -348,11 +348,11 @@ function makeCase(options: { readonly copySource?: boolean } = {}) {
     });
   const ran = (host: string): boolean =>
     calls(hostHome(host)).some((call) => call.args?.startsWith("run test") === true);
-  const loaded = (host: string, cores: number, load: number, system = "Darwin"): void => {
+  const loaded = (host: string, cores: number, load: number, system = "Darwin", campaigns = 0): void => {
     const each = load.toFixed(2);
     writeFileSync(
       join(hostHome(host), "load"),
-      `${String(cores)}\n${each} ${each} ${each}\n50\n${system}\n---\n`,
+      `${String(cores)}\n${each} ${each} ${each}\n${String(campaigns)}\n${system}\n---\n`,
     );
   };
   const spreadLoads = (): void => {
@@ -1174,6 +1174,20 @@ describe.concurrent("which host runs a task", () => {
       );
     }
     expect(taken).toEqual(rows.map(({ takes }) => takes));
+  });
+
+  it("leaves a host with a campaign alone under auto, however idle it looks, while another answers", async () => {
+    const sb = makeCase();
+    sb.loaded("fake-mac", 2, 0, "Darwin", 1);
+    sb.loaded("fake-linux", 4, 40);
+    sb.loaded("fake-peer", 1, 0, "Darwin", 2);
+    mkdirSync(join(sb.queueOf("local"), "slot-1", String(runtimeProcess.pid)), { recursive: true });
+    const run = await sb.run(["test"], {
+      ANA_CHECK_HOST: "auto",
+      ANA_HOSTS: `${HOSTS.slice(0, -1)},${JSON.stringify(PEER)}]`,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(["fake-mac", "fake-linux", "fake-peer"].filter(sb.ran)).toEqual(["fake-linux"]);
   });
 
   it("keeps load-ranked slot-2 ahead of a hot host's slot-1 under auto", async () => {

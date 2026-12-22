@@ -760,12 +760,9 @@ export function orderSuitesForMutant(req: {
     const y = fnY.kills > 0 ? fnY : yOf(`${file}\0${n}`);
     return (y.kills + 0.1) / ((y.runs + 1) * Math.max(50, times.get(n) ?? 0));
   };
-  const baselined = entries
-    .filter(([n]) => times.has(n))
-    .toSorted(([a], [b]) =>
-      stopAtKill ? rankOf(a) - rankOf(b) || (rankOf(a) <= 1 ? oddsOf(b) - oddsOf(a) : 0) : 0,
-    );
-  return { baselined, rankOf };
+  return entries.toSorted(([a], [b]) =>
+    stopAtKill ? rankOf(a) - rankOf(b) || (rankOf(a) <= 1 ? oddsOf(b) - oddsOf(a) : 0) : 0,
+  );
 }
 
 export interface Result {

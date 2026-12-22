@@ -16,7 +16,6 @@ import { plural } from "#src/meta/text.ts";
 import {
   agreement,
   clears,
-  labelled,
   PASS_LABELS,
   passAgreement,
   RULINGS,
@@ -71,7 +70,13 @@ function labelsIn<Word extends string>(
   known: readonly Word[],
 ): ReadonlyMap<string, Word> | null {
   const kind = asRecord(entries) ?? {};
-  const { labels, open } = labelled(kind, known);
+  const labels = new Map<string, Word>();
+  const open: string[] = [];
+  for (const [solve, value] of Object.entries(kind)) {
+    const word = known.find((each) => each === value);
+    if (word === undefined) open.push(solve);
+    else labels.set(solve, word);
+  }
   const mistyped = open.filter((solve) => kind[solve] !== "");
   if (mistyped.length > 0) {
     throw new Error(

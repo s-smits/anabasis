@@ -1,5 +1,5 @@
 import { STARTED, startOf } from "#src/campaign/comparison.ts";
-import { needsStarterCheck, starterIn } from "#src/campaign/climb.ts";
+import { starterIn } from "#src/campaign/climb.ts";
 import {
   comparisonsOf,
   crashedRun,
@@ -295,7 +295,6 @@ const FLAG_SPECS = {
     OPT_BOOL,
     "Tavily web_search for non-Claude/Antigravity seats (needs TAVILY_API_KEY); kept once set",
   ],
-  "past-stop": [COMPARISON_OPTIONS["past-stop"], "the operator's reason to go on past the stop rule, logged"],
 } as const;
 
 type FlagOptions = {
@@ -342,12 +341,6 @@ export async function promoteMade(
 ): Promise<void> {
   moved(log, owed, { harness: owed.harness });
   await runPromote(log, owed.harness, "record");
-}
-
-export function revertMade(log: string, owed: Extract<ScheduledAction, { move: "revert" }>): void {
-  const from = referenceOf(readCompact(log, TRACE_KINDS)) ?? "starter";
-  moved(log, owed, { harness: owed.harness });
-  append(log, "harness.reverted", { harness: owed.harness, from, reason: owed.why });
 }
 
 export const flagsOf = (args: readonly string[]) =>
@@ -526,13 +519,12 @@ export function nextId(events: readonly LogEvent[], prefix: string): string {
   return `${prefix}-${String(Math.max(0, ...taken) + 1)}`;
 }
 
-export const sharedOf = ({ plan, opening, values, seats }: Turn) => ({
+export const sharedOf = ({ plan, opening, seats }: Turn) => ({
   cap:
     plan.left === null
       ? undefined
       : { dollars: Number(plan.left.dollars.toFixed(2)), reserve: plan.left.reserve },
   reviewer: seats.unreviewed === true ? null : opening.seats.reviewer,
-  pastStop: values["past-stop"],
 });
 
 export function examinerRun(turn: Turn, session: string, kind: "draft" | "write") {
@@ -573,20 +565,13 @@ export function selectComparison(input: {
   | { readonly refused: string; readonly needsTasks?: true } {
   const { events, plan, decided, working, reference, hasExaminer, examiningSession } = input;
   const latest = latestBuilt(events);
-  const nextStep = (kind: string) =>
+  const nextStep =
     examiningSession === null
-      ? `${kind} are needed before comparing${kind === "Fresh tasks" ? " another candidate" : ""}.`
-      : `Examiner session ${examiningSession} is still writing ${kind === "Fresh tasks" ? "tasks" : "post-promotion tasks"}.`;
-  if (needsStarterCheck(events) && !(decided.move === "compare" && decided.fresh === "starter"))
-    return {
-      refused: `The promoted reference still owes a starter comparison before another candidate can be compared. ${nextStep("More post-promotion tasks")}`,
-      needsTasks: true,
-    };
+      ? "Fresh tasks are needed before comparing another candidate."
+      : `Examiner session ${examiningSession} is still writing tasks.`;
   const scheduled =
     decided.move === "compare" &&
-    (working === reference ||
-      decided.fresh === "starter" ||
-      (decided.fresh === "latest" && working === latest));
+    (working === reference || (decided.fresh === "latest" && working === latest));
   if (!scheduled && working === reference)
     return { refused: "harness/ is the reference harness: there is nothing to compare until it changes." };
   if (freshIncumbent(events) && working === starterIn(events))
@@ -601,9 +586,7 @@ export function selectComparison(input: {
     const note =
       working === reference
         ? `harness/ is the reference harness, so the ${decided.fresh} harness was read against it.`
-        : decided.fresh === "starter"
-          ? "The table's comparison of the starter ran first: compare reads harness/ next."
-          : "";
+        : "";
     return { move: decided, note, ...supply };
   }
   if (mayAsk) {
@@ -611,7 +594,7 @@ export function selectComparison(input: {
       decided.move === "examine" && decided.code === "no-room" ? headroomStatus(events, reference) : "open";
     if (status !== "open")
       return {
-        refused: `${status === "unsolvable" ? "The last comparison recorded no valid reference answer." : "The last comparison left too little scoring headroom for the reference harness."} ${nextStep("Fresh tasks")}`,
+        refused: `${status === "unsolvable" ? "The last comparison recorded no valid reference answer." : "The last comparison left too little scoring headroom for the reference harness."} ${nextStep}`,
         needsTasks: true,
       };
     const repeat = freshIncumbent(events)
@@ -619,7 +602,7 @@ export function selectComparison(input: {
       : frontierOverlap(events, plan.wanted.target, input.contractHash(), reference);
     if (repeat !== null && repeat.ratio >= OVERLAP_LIMIT)
       return {
-        refused: `This comparison would draw ${String(repeat.overlap)} of ${String(repeat.total)} frontier tasks (${String(Math.round(repeat.ratio * 100))}%) already scored in comparison ${repeat.priorSession}. ${nextStep("Fresh tasks")}`,
+        refused: `This comparison would draw ${String(repeat.overlap)} of ${String(repeat.total)} frontier tasks (${String(Math.round(repeat.ratio * 100))}%) already scored in comparison ${repeat.priorSession}. ${nextStep}`,
         needsTasks: true,
       };
   }
@@ -633,7 +616,7 @@ export function selectComparison(input: {
 
 export function comparisonOf(decided: CompareMove, turn: Turn) {
   const { events, values } = turn;
-  const { cap: sharedCap, reviewer, pastStop } = sharedOf(turn);
+  const { cap: sharedCap, reviewer } = sharedOf(turn);
   const session = decided.id ?? nextId(events, "g");
   const start = decided.id === undefined ? null : (startOf(events, decided.id) ?? {});
   const startCap = asRecord(start?.cap);
@@ -656,7 +639,6 @@ export function comparisonOf(decided: CompareMove, turn: Turn) {
     cap,
     reviewer,
     predict,
-    pastStop,
     moved: {
       session,
       reference,
@@ -687,7 +669,6 @@ export function turnOf({ log, values, opening, seats, held, campaign }: TurnSour
         unprepared: campaign !== null && ungated(campaign, events).length > 0,
         level: Number(values.level),
         target: values.target === undefined ? undefined : Number(values.target),
-        pastStop: values["past-stop"],
         admits,
         practice: values.practice === undefined ? PRACTICE : Number(values.practice),
         currentInstrument: campaign === null ? undefined : checkerDigest(campaign.checker),

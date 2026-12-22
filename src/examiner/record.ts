@@ -1,4 +1,4 @@
-import { gatedSince, needsStarterCheck, starterIn } from "../campaign/climb.ts";
+import { gatedSince, starterIn } from "../campaign/climb.ts";
 import {
   type Paired,
   pairSwapStatus,
@@ -716,11 +716,7 @@ export function taskHistory(
         promotion.kind === "harness.reverted"
           ? "The reference harness was reverted to an earlier harness."
           : `The reference harness was promoted${isString(on) ? ` on the step of comparison ${on}` : ""}.`;
-      const owed =
-        promotion.kind === "harness.promoted" && needsStarterCheck(events)
-          ? " Starter confirmation pending: needs fresh tasks challenging the new reference."
-          : "";
-      promoted = `${lead} ${ratio(before, collected.listed.length)} listed predate it.${owed} Prior home files are from the old reference.`;
+      promoted = `${lead} ${ratio(before, collected.listed.length)} listed predate it. Prior home files are from the old reference.`;
     }
     const refusedRows =
       cut !== undefined

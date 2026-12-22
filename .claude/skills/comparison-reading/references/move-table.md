@@ -12,9 +12,9 @@ determined (`AGENTS.md` section 7).
 3. Prepare the pack, handle explicit task requests and let the Examiner choose initial practice.
 4. Promote a qualifying challenger. Otherwise continue the same Builder conversation with the current incumbent.
 
-For historical openings and static packs, the scheduler also handles automatic practice selection,
-starter confirmation, reversion and headroom-based replenishment. Keep those readings separate
-from the single incumbent decision.
+For historical openings and static packs, the scheduler also handles automatic practice selection
+and headroom-based replenishment. Starter comparisons and reverts occur only in older logs. Keep
+those readings separate from the single incumbent decision.
 
 ## Supply patience
 

@@ -7,9 +7,7 @@ import {
   climbReportData,
   type Epoch,
   epochsOf,
-  needsStarterCheck,
   postPromotionOutcome,
-  starterTarget,
   tasksByEpoch,
 } from "../src/campaign/climb.ts";
 import { planOf } from "../src/campaign/opening.ts";
@@ -750,7 +748,6 @@ describe("a campaign against its bars", () => {
       unprepared: false,
       practice: 0,
       wanted: { target: 6, level: 0.1, solves: 2 },
-      pastStop: null,
       prompted: false,
       admits: [],
       left: null,
@@ -792,22 +789,15 @@ describe("a campaign against its bars", () => {
       promotedTo("h2", "h1"),
       ...["y1", "y2", "y3", "y4", "y5", "y6"].flatMap(heldOut),
     ];
-    const notScored = [...base, ...report("g-4", "h2", "S", "not-scored", [])];
-    expect(nextAction(notScored, plan).move).not.toBe("revert");
     const underpowered = [...base, ...report("g-4", "h2", "S", "no-step", [-1, -1, -1, 0, 0, 0])];
     expect(epochsOf(underpowered).at(-1)).toMatchObject({
       confirmed: false,
       starter_tally: { wins: 3, losses: 0, ties: 3 },
     });
-    expect(nextAction(underpowered, plan)).toMatchObject({ move: "revert", harness: "h1" });
-    const allTied = [...base, ...report("g-4", "h2", "S", "no-step", [0, 0, 0, 0, 0, 0])];
-    expect(nextAction(allTied, plan)).toMatchObject({ move: "revert", harness: "h1" });
     const failedStarter = [...base, ...report("g-4", "h2", "S", "no-step", [1, 1, -1, -1, 0, 0])];
-    expect(nextAction(failedStarter, plan)).toMatchObject({ move: "revert", harness: "h1" });
     const reverted = [...failedStarter, event("harness.reverted", { harness: "h1", from: "h2" })];
     const epochs = epochsOf(reverted);
     expect(epochs.at(-1)).toMatchObject({ reference: "h1", confirmed: true, reverted: true });
-    expect(needsStarterCheck(reverted)).toBe(false);
     expect(nextAction(reverted, plan).move).toBe("build");
     expect(stopRule(reverted)).toMatchObject({ sinceStep: 1, stop: false });
     expect(barLines(reverted)[0]).toContain("2 promotions (1 revert), 1 confirmed");
@@ -844,7 +834,7 @@ describe("a campaign against its bars", () => {
     ).toEqual(["validity", "objective"]);
   });
 
-  it("sizes wholly-fresh unjudged starter targets to poweredFloor, preserves family caps, and aligns judged caps", () => {
+  it("preserves family caps and aligns judged caps", () => {
     const pre = Array.from({ length: 4 }, (_, i) => `pre-${String(i)}`);
     const fresh = Array.from({ length: 20 }, (_, i) => `fresh-${String(i)}`);
     const promotedBase: LogEvent[] = [
@@ -866,35 +856,6 @@ describe("a campaign against its bars", () => {
       promotedTo("h1", "S"),
       ...fresh.flatMap(heldOut),
     ];
-    expect(starterTarget(promotedBase, 0.02, 20, false)).toBe(15);
-    expect(starterTarget(promotedBase, 0.02, 20, true)).toBe(20);
-    expect(starterTarget(promotedBase, 0.02, 12, false)).toBe(12);
-    expect(starterTarget(promotedBase, -0.01, 20, false)).toBe(20);
-    expect(starterTarget(promotedBase, 1, 20, false)).toBe(20);
-    const revertedLog = [...promotedBase, event("harness.reverted", { harness: "S", from: "h1" })];
-    expect(starterTarget(revertedLog, 0.02, 20, false)).toBe(20);
-    const confirmedLog: LogEvent[] = [
-      ...promotedBase,
-      event("comparison.started", {
-        session: "g-2",
-        old: "h1",
-        fresh: "S",
-        starter: "S",
-        tasks: fresh.slice(0, 15),
-      }),
-      event(REPORTED, {
-        session: "g-2",
-        old: "h1",
-        fresh: "S",
-        starter: "S",
-        level: 0.02,
-        reading: "no-step",
-        versions: fresh.slice(0, 15),
-        scored: { differences: Array.from({ length: 15 }, () => -1000) },
-      }),
-    ];
-    expect(starterTarget(confirmedLog, 0.02, 20, false)).toBe(20);
-
     const familyTask = (version: string, family: string): LogEvent[] => [
       event("task.proposed", { version, family }),
       event("task.gate", { version, outcome: "passed", gate: 1 }),
@@ -924,9 +885,7 @@ describe("a campaign against its bars", () => {
       }),
       ...famA.flatMap((v) => familyTask(v, "A")),
     ];
-    const famTarget = starterTarget(familyLog, 0.02, 20, false);
-    expect(famTarget).toBe(15);
-    const famDrawn = scoredSet(familyLog, famTarget, "c").tasks;
+    const famDrawn = scoredSet(familyLog, 15, "c").tasks;
     expect(famDrawn).toHaveLength(15);
     const counts = new Map<string, number>();
     for (const v of famDrawn) {
@@ -944,23 +903,22 @@ describe("a campaign against its bars", () => {
       unprepared: false,
       practice: null,
       wanted: { target: 20, level: 0.02, solves: 2 },
-      pastStop: null,
       prompted: false,
       admits: [],
       left: { dollars, reserve: 1 },
       promotions: null,
     });
     const unjudgedLog = [...promotedBase, ...billedSolve];
-    expect(campaignState(unjudgedLog, planAt(65)).refused.has("cap-short")).toBe(false);
-    expect(campaignState(unjudgedLog, planAt(59)).refused.has("cap-short")).toBe(true);
+    expect(campaignState(unjudgedLog, planAt(80)).refused.has("cap-short")).toBe(false);
+    expect(campaignState(unjudgedLog, planAt(79)).refused.has("cap-short")).toBe(true);
     const drawUnjudged = drawLines(
       [
-        event("campaign.opened", { patience: 2, budget: { dollars: 66, reserve: 1 } }),
+        event("campaign.opened", { patience: 2, budget: { dollars: 81, reserve: 1 } }),
         ...unjudgedLog.slice(1),
       ],
       { target: 20, level: 0.02 },
     ).join("\n");
-    expect(drawUnjudged).toContain("next comparison at target 15: 15 frontier tasks");
+    expect(drawUnjudged).toContain("next comparison at target 20: 20 frontier tasks");
     expect(drawUnjudged).toContain("no refusal");
     const judgedLog: LogEvent[] = [
       ...unjudgedLog,

@@ -217,11 +217,4 @@ describe.concurrent("a campaign killed and run again", () => {
     expect(ended.slice(0, 1)).toEqual(["x-1 killed"]);
     expect(ended).toHaveLength(2);
   });
-
-  it("goes on with the starter comparison after a promotion, cut in its turn", async () => {
-    const cut = await killedAt({ kind: "solve.finished", count: 44 }, 1, false);
-    expectContinued(cut);
-    expect(readings(cut.before)).toEqual(["g-1 step"]);
-    expect(readings(cut.after)).toEqual(["g-1 step", "g-2 no-step"]);
-  });
 });

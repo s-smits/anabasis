@@ -15,7 +15,7 @@ promoting the harness selected by the promotion rule. These grants are
 owned by `make` in `tools/campaign/harness-builder.ts`, `openTerms` in `tools/campaign/campaign-terms.ts`, and
 `planOf` in `src/campaign/opening.ts`. Passing `--hitl` revokes these grants until `--no-hitl` is
 passed. Any other fault, as well as continuing past the stop rule, requires explicit operator
-approval on each occasion (`--despite`, `--past-stop`). Approval covers only what it explicitly
+approval on each occasion (`--despite`, a raised `--patience`). Approval covers only what it explicitly
 names (`"keep going"` grants none; a cycle grant covers runs, pauses, and stack patches). Host
 messages say `"a person"` only for these seven decisions.
 

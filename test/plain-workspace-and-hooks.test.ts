@@ -830,7 +830,6 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
         practice: null,
         starter: "old",
         wanted: { target: 12, solves: 2, level: 0.05, builds: false, cap: { dollars: 100, reserve: 1 } },
-        pastStop: null,
         prompted: false,
         admits: [],
         left: null,

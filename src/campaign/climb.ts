@@ -6,7 +6,6 @@ import {
   judgeIn,
   type Paired,
   pointsOf,
-  poweredFloor,
   scoresIn,
   type StepTest,
   stepTestIn,
@@ -29,7 +28,6 @@ import {
   asArray,
   asRecord,
   asString,
-  isBoolean,
   isNumber,
   isString,
   type JsonObject,
@@ -194,32 +192,6 @@ export const epochsOf = (
     upTo,
   ).map(({ epoch }) => epoch);
 };
-
-export function starterAction(last: Epoch | undefined): "check" | "revert" | null {
-  if (
-    last === undefined ||
-    last.incumbentOnly === true ||
-    last.reference === "starter" ||
-    last.confirmed === true
-  )
-    return null;
-  if (last.starter_tally === null) return "check";
-  return last.confirmed === false ? "revert" : null;
-}
-
-export const needsStarterCheck = (events: readonly LogEvent[]) =>
-  !freshIncumbent(events) && starterAction(epochsOf(events, false).at(-1)) === "check";
-
-export function starterTarget(
-  source: readonly LogEvent[] | boolean,
-  level: number,
-  target: number,
-  judged: boolean,
-): number {
-  const owed = isBoolean(source) ? source : needsStarterCheck(source);
-  if (judged || !(level > 0 && level < 1) || !owed) return target;
-  return Math.min(target, poweredFloor(level, target));
-}
 
 function epochsWithReports(
   events: readonly LogEvent[],
@@ -436,11 +408,6 @@ export function postPromotionOutcome(
   if (isSignificant(ahead, level, method)) return "gain";
   if (isSignificant(behind, level, method)) return "regression";
   return isSignificant(ahead.map(Math.abs), level, method) ? "inconclusive" : "underpowered";
-}
-
-export function cohortSplitSummary(read: Pick<StarterRead, "cohorts">): string {
-  const pair = (t: Tally) => `${String(t.wins)}-${String(t.losses)}-${String(t.ties)}`;
-  return `selection ${pair(read.cohorts.selection.whole)}, post-promotion ${pair(read.cohorts["post-promotion"].whole)}`;
 }
 
 export function starterReads(events: readonly LogEvent[], upTo = events.length - 1): StarterRead[] {

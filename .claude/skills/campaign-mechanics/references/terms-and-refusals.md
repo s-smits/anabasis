@@ -16,7 +16,7 @@ Older openings and static packs retain the host selection in `practiceDue` and `
 
 ## Move refusals
 
-`admission` (`src/campaign/admission.ts`) runs before a comparison logs its first event and refuses on: no held-out tasks; fewer than `comparisonFloor` frontier tasks (`held-short`: step floor + 2 buffer); missing `--cap`; unvalidated checker; cap below estimated test cost from historical bills (`cap-short`, ending on `budget` if no comparison is open); or stopped campaign without `--past-stop` (`stop.overridden`). `admitSession` requires cap, validated checker, passing stop rule, and non-spent `--session` (`spent`, `src/builder/session.ts`). Already-started moves resume without re-checking; rehearsals are exempt. Check order: admission → terms → stop override → setting.
+`admission` (`src/campaign/admission.ts`) runs before a comparison logs its first event and refuses on: no held-out tasks; fewer than `comparisonFloor` frontier tasks (`held-short`: step floor + 2 buffer); missing `--cap`; unvalidated checker; cap below estimated test cost from historical bills (`cap-short`, ending on `budget` if no comparison is open); or a campaign stopped by patience (relaunch with a higher `--patience`, recorded in `campaign.opened`). `admitSession` requires cap, validated checker, passing stop rule, and non-spent `--session` (`spent`, `src/builder/session.ts`). Already-started moves resume without re-checking; rehearsals are exempt. Check order: admission → terms → setting.
 
 ## Defaults & Examiner finish
 

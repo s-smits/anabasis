@@ -20,7 +20,7 @@ import { type EventKind, read } from "#src/kernel/log.ts";
 import { type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import type { Task } from "#src/kernel/verify.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "#src/meta/filesystem.ts";
-import { asRecord, isFunction, isString, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
+import { isFunction, isString, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { present } from "./matchers.ts";
@@ -75,17 +75,6 @@ export const SOUND: Draft = {
   accept: BASES.map((base, task) => ({ task, answer: { answer: String(base * 6) } })),
   reject: [{ task: 0, answer: { answer: "13" }, check: "check-product" }],
 };
-export const JUDGE_POINTS = [
-  "The answer names the base it multiplied, so a reader can check it.",
-  "A wrong base changes what the reader orders; another layout is fine.",
-];
-export const pointed = (draft: Draft): Draft => ({
-  ...draft,
-  tasks: draft.tasks.map((task) => ({
-    ...task,
-    hidden: { ...asRecord(task.hidden), judge_points: JUDGE_POINTS },
-  })),
-});
 const LIMITS = { wallSeconds: 600, turns: 12, puts: 4 };
 const IDS = { draft: "d-1", write: "x-1" } as const;
 const scratches: string[] = [];

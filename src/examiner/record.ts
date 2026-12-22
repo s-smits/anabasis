@@ -408,9 +408,11 @@ function tracesAndFaults(
   return { flagged, faulted, referenceTraces };
 }
 
-export function referenceTrial(events: readonly LogEvent[]) {
+const DETAIL_BYTES = 240;
+
+export function referenceTrial(events: readonly LogEvent[], from = 0) {
   const verdicts = verdictsOf(events);
-  const tried = calibrationsOf(events);
+  const tried = calibrationsOf(events).filter(({ started }) => started >= from);
   const lines = new Map(
     tried.flatMap(({ id, start, ending, end }) => {
       const task = textOf(start.task);
@@ -419,23 +421,30 @@ export function referenceTrial(events: readonly LogEvent[]) {
         return [[task, `${task}: no result, which says nothing about the exam`] as const];
       const checker = verdicts.get(id)?.checker;
       const [measure, turns, failed] = [objectiveOf(checker), asNumber(end?.turns), blockingOf(checker)];
+      const details = checker?.kind === "fail" ? checker.details : undefined;
+      const said = (check: string) =>
+        details?.[check] === undefined ? "" : ` (${boundText(details[check], DETAIL_BYTES).text})`;
       const rubric = formatScores(scoresOf(checker) ?? {}, (item, v) => `${item}=${measured(v)}`);
-      const said = keep([
+      const parts = keep([
         crashed ? "a check crashed on its answer" : ending.outcome === "pass" ? "valid" : "no valid answer",
         crashed
           ? `check ${checker?.kind === "faulty" ? checker.check : "unnamed"}`
           : failed.length > 0
-            ? `failed ${failed.join(", ")}`
+            ? `failed ${failed.map((check) => `${check}${said(check)}`).join(", ")}`
             : textOf(ending.kind),
         measure !== null && `measured ${measured(measure)}`,
         rubric !== "" && `rubric ${rubric}`,
         turns !== null && plural(turns, "turn"),
       ]).filter((part) => part !== "");
-      return [[task, `${task}: ${said.join("; ")}`] as const];
+      return [[task, `${task}: ${parts.join("; ")}`] as const];
     }),
   );
   return {
     lines,
+    answers: tried.flatMap(({ id, start }) => {
+      const { answer, files = [] } = verdicts.get(id) ?? {};
+      return answer === undefined ? [] : [{ taskId: textOf(start.task), answer, files }];
+    }),
     whole: tried.length > 0 && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
   };
 }

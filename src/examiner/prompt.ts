@@ -1,12 +1,5 @@
 import { gapBasis, TIE_TOLERANCE } from "../kernel/compare.ts";
-import {
-  codeObjective,
-  type Contract,
-  hasJudge,
-  type Objective,
-  objectiveLine,
-  POINTS,
-} from "../kernel/contract.ts";
+import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine } from "../kernel/contract.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
@@ -44,18 +37,16 @@ export const FAIR =
   "Author original tasks from domain principles (web search may verify standards or APIs; never fetch or copy public benchmarks). Check only published rules, scope, conventions and cited standards. Define required outputs once in the public brief and accept equivalent work unless exact layouts are essential. Cross-check decisive results against public inputs, verify a minimal complete answer and confirm its narrative counts agree with delivered data. Never leak generating parameters, planted faults or solving recipes in publicInput or family names, and vary constants across tasks.";
 
 export const ORACLE_GROUNDING =
-  "Generate verifiable facts forward from exact ground truth (never an LLM-solved sample). Allow different conclusions where the evidence supports them. Where the brief leaves the method open, check what sound methods share rather than agreement with yours, so sound work you did not list keeps full credit and wrong work loses. Fix a method only where the job itself does, never to make grading easier. Keep reference values, invariants and partial-credit scales in `hidden`, and submit complete answers separately as witnesses. For noisy quantities, use conditional expectations or averaged proper scores before linear normalisation.";
-
-export const JUDGE_POINTS = `Give every judged task \`hidden.judge_points\`, ${String(POINTS.least)} to ${String(POINTS.most)} one-line points where competent answers may differ. Keep each specific to its task, since the criterion already covers what every task shares. Each names a line of the public task or a consequence for the recipient, the evidence in the inputs, and any different conclusion that would be defensible. Recompute every figure you quote. The Judge reads the points and casts one vote on the whole work, so leave out what the checks already settle and anything the Solver could not infer.`;
+  "Generate verifiable facts forward from exact ground truth (never an LLM-solved sample). Allow different conclusions where the evidence supports them. Where the brief leaves the method open, check what sound methods share rather than agreement with yours, so sound work you did not list loses nothing for its method and wrong work loses. Fix a method only where the job itself does, never to make grading easier. Where the job ends in an estimate, forecast, plan or choice, score how it turns out against facts in `hidden` that the files leave uncertain, such as the generating truth or the expected result over many simulated futures, and state the payoff in the brief. Matching your own calculation from the same files gives every careful answer full marks. Across fresh draws, an answer chosen without the data must lose clearly and a better method should beat a merely careful one. Keep reference values, invariants, partial-credit scales and Judge evidence in `hidden`, and submit complete answers separately as witnesses. For noisy quantities, use conditional expectations or averaged proper scores before linear normalisation.";
 
 function ranking(objective?: Objective): string {
   if (!objective) return "Without an objective, valid answers always tie.";
   const code = codeObjective(objective);
-  if (!code) return `The Judge compares valid work directly. ${JUDGE_POINTS}`;
+  const scope =
+    "In `hidden`, identify the evidence that supports a decision and where a different conclusion would be defensible.";
+  if (!code) return `The Judge compares valid work directly. ${scope}`;
   const rule = `The numerical comparison ignores gaps below ${String(TIE_TOLERANCE * 100)}% ${gapBasis(code)}.`;
-  return hasJudge(objective)
-    ? `${rule} The Judge resolves aggregate ties. ${JUDGE_POINTS}`
-    : `${rule} Ties stand.`;
+  return hasJudge(objective) ? `${rule} The Judge resolves aggregate ties. ${scope}` : `${rule} Ties stand.`;
 }
 
 export function systemPrompt(objective?: Objective, workspace = false): string {
@@ -86,7 +77,7 @@ const grouped = (groups: HistoryView["groups"]) =>
     .join("\n\n");
 
 export const FULL_CREDIT =
-  "When the reference earns full credit, check whether the brief gave a recipe. What could it skip that the recipient still needs?";
+  "When the reference earns full credit, ask what the score cannot see. If the files settle every figure, score what follows from the work instead of planting more traps in the files.";
 const comparisonFeedback = (report: string): string => `${report}\n${FULL_CREDIT}`;
 
 export function firstMessage(

@@ -76,10 +76,9 @@ describe("the Examiner command", () => {
     const name = `sim-${STEM}`;
     const dir = join(REPO, ".ana", "d2", name);
     const log = join(dir, "log.jsonl");
-    const point = "Trace why the panel keeps fewer first exits than the raw count suggests.";
     const criterion = "Would the reader order the right amount from the base the answer names?";
     layOutDraft(dir, {
-      ...fixtureDraft(fixtureTasks(1).map((task) => ({ ...task, hidden: { judge_points: [point] } }))),
+      ...fixtureDraft(fixtureTasks(1)),
       objective: {
         quantity: "use",
         direction: "higher",
@@ -136,7 +135,7 @@ describe("the Examiner command", () => {
     append(log, "task.proposed", { version });
     append(log, "task.gate", { version, gate: 1, outcome: "passed" });
     expect(taskSets(read(log)).held).toEqual([version]);
-    for (const message of [`Look at ${taskId} closely.`, `A tip: ${point}`, `A tip: ${criterion}`]) {
+    for (const message of [`Look at ${taskId} closely.`, `A tip: ${criterion}`]) {
       await expect(invoke(send, "m-2", { message })).rejects.toThrow("names unreleased held-out");
     }
   });

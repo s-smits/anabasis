@@ -4,7 +4,7 @@ import type { AgentTool } from "../agent/session.ts";
 import { openingOf } from "../campaign/opening.ts";
 import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
-import { type Contract, isWorkspaceContract, pointsFault } from "../kernel/contract.ts";
+import { type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { deliverableAnomalies } from "../kernel/extract.ts";
 import { acceptedAnswers, contentOf, proposalsOf, writtenTasks } from "../kernel/solves.ts";
 import {
@@ -220,8 +220,6 @@ function refusalOf(
   const released = releasedFamilyFault(task.family, releasedFamilies);
   if (released !== null) return released;
   if (carries([task.publicInput, task.hidden], planted)) return PLANTED;
-  const points = pointsFault(contract.objective, task.hidden);
-  if (points !== null) return points;
   const packaged = checkPackage(contract, task);
   return packaged.outcome === "refused" ? packaged.reason : null;
 }
@@ -517,13 +515,13 @@ function updateTaskset(desk: Desk): AgentTool {
   const extensions = desk.request.admitChecker !== undefined;
   const selector = Type.Union([Type.String({ minLength: 1 }), CHECKER_EXTENSION]);
   const hint = extensions
-    ? " Optional checker selects an admitted digest for the batch or supplies an evaluator in the original language with audit-only examples and controls. The frozen rules and tools apply. New code needs acceptance and audit."
+    ? " Optional checker selects an admitted digest for the batch or supplies an evaluator in the original language with audit-only examples and controls. The frozen rules and tools apply. New code needs acceptance, one plain solve of each example and an audit."
     : "";
   const ids = Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, uniqueItems: true }));
   return tool(
     fromHome(desk.home, {
       name: "update_taskset",
-      description: `Edit the exam. add takes tasks with inline witnesses or try_answer references. remove discards task IDs privately. practice takes task IDs and shares their families' public inputs except those in remove. The whole family leaves evaluation. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes. Admission runs no Solver.${hint}`,
+      description: `Edit the exam. add takes tasks with inline witnesses or try_answer references. remove discards task IDs privately. practice takes task IDs and shares their families' public inputs except those in remove. The whole family leaves evaluation. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes. Tasks are added without a solve.${hint}`,
       parameters: Type.Object(
         {
           add: Type.Optional(Type.Array(GIVEN, { minItems: 1 })),

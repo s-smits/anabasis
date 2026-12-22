@@ -24,6 +24,6 @@ capability and run `bash`, `read`, `write` and `edit` in its own sandbox. It has
 access to Examiner deliberations, private rulings, checks or held-out traces. Only its explicit
 handover can reach the Builder or Examiner. Treat it as advice, never as a ruling.
 
-Hold message text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion,
-judge point or held-out winner must leave every Builder and Solver message byte-identical. The Solver receives
+Hold message text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion
+or held-out winner must leave every Builder and Solver message byte-identical. The Solver receives
 no direct hints. See `test/builder-led.test.ts`, `test/builder.test.ts` and `test/wall-practice.test.ts`.

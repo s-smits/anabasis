@@ -7,7 +7,6 @@ import { examine, type Session } from "#src/examiner/session.ts";
 import { scanTaskLeaks } from "#src/harness/files.ts";
 import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/compare.ts";
-import { judgePoints } from "#src/kernel/contract.ts";
 import { canonicalFamily } from "#src/kernel/reports.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
 import { mkdtempSync, rmSync } from "#src/meta/filesystem.ts";
@@ -33,6 +32,7 @@ import {
   stayAwake,
 } from "../campaign/campaign.ts";
 import { type Campaign, packaged, releasedPractice } from "../campaign/round.ts";
+import { referenceTrialOf, type Scripted } from "./draft.ts";
 
 const EXAMINE_OPTIONS = {
   ...PACK_OPTIONS,
@@ -62,10 +62,7 @@ export function releaseView(campaign: Campaign, events: readonly LogEvent[]) {
 export function unreleasedHintLeak(campaign: Campaign, message: string): string | null {
   const events = readCompact(campaign.log, TRACE_KINDS);
   const { held, packageOf, releasedFamilies } = releaseView(campaign, events);
-  const unreleased = held.map((version) => {
-    const task = packageOf(version);
-    return { ...task, version, publicInput: [task.publicInput, [...judgePoints(task.hidden)]] };
-  });
+  const unreleased = held.map((version) => ({ version, ...packageOf(version) }));
   const criteria = (campaign.contract.objective?.items ?? []).flatMap((item) =>
     item.kind === "judge" ? [item.criterion] : [],
   );
@@ -108,6 +105,7 @@ export async function runExamine(input: {
   readonly session?: Session<"write"> | undefined;
   readonly requireWitness?: boolean | undefined;
   readonly checkerReviewer?: AuditorConfig;
+  readonly solver?: Scripted["solver"];
   readonly kill?: AbortSignal | undefined;
 }): Promise<void> {
   const { campaign, setting, id, examiner, session = examine, checkerReviewer, kill } = input;
@@ -135,7 +133,11 @@ export async function runExamine(input: {
     readerFor === null
       ? undefined
       : (source: Parameters<Campaign["admit"]>[0], signal: AbortSignal) =>
-          campaign.admit(source, signal, { reader: readerFor(), repoRoot: REPO });
+          campaign.admit(source, signal, {
+            reader: readerFor(),
+            repoRoot: REPO,
+            ...(requireWitness ? { trial: referenceTrialOf(campaign.log, id, setting, input.solver) } : {}),
+          });
   stayAwake();
   const shared = forked === null ? null : mkdtempSync(join(tmpdir(), "ana-shared-"));
   if (shared !== null) {

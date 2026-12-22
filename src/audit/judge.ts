@@ -6,7 +6,7 @@ import {
   publicInputFiles,
   safePaths,
 } from "../kernel/answer-files.ts";
-import { codeObjective, type Contract, isWorkspaceContract, judgePoints } from "../kernel/contract.ts";
+import { codeObjective, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { answerImages, extract, fairCapLengths } from "../kernel/extract.ts";
 import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, sumSpent } from "../kernel/meter.ts";
@@ -107,7 +107,7 @@ function isSupportedImageBytes(bytes: Uint8Array): boolean {
   );
 }
 
-function focusOf({ contract, task }: PairCase): string {
+function focusOf(contract: Contract): string {
   const focus = (contract.objective?.items ?? [])
     .flatMap((i) => (i.kind === "judge" ? [i.criterion.trim()] : []))
     .filter(Boolean);
@@ -116,18 +116,7 @@ function focusOf({ contract, task }: PairCase): string {
     codeObjective(contract.objective) === undefined
       ? "Weigh the focus in the context of the whole task."
       : "Automated checks cover part of this task. Judge the domain focus below, using numeric results only where they affect that judgement.";
-  const points = judgePoints(task.hidden);
-  return [
-    HOLISTIC_LINE,
-    scope,
-    `Domain focus: ${focus.join(" ")}`,
-    ...(points.length === 0
-      ? []
-      : [
-          `The task's author expects these private points to separate answers:\n${points.map((point) => `  - ${point}`).join("\n")}`,
-          "Check them in both answers and against the inputs. A point counts only where the public task supports it, and a sound alternative keeps its credit. Other material differences count too. Vote on the work as a whole, not on a tally.",
-        ]),
-  ].join("\n");
+  return `${HOLISTIC_LINE}\n${scope}\nDomain focus: ${focus.join(" ")}`;
 }
 
 const summarizePublicInput = (publicInput: JsonValue): JsonValue =>
@@ -152,6 +141,11 @@ function taskLines({ task, contract, prompt }: PairCase): string[] {
   return [
     ...sections.flatMap(([head, body, bytes]) => (body === "" ? [] : [`${head}${clip(body, bytes)}`])),
     `The task (${boundText(task.family, FAMILY_BYTES).text}): ${clip(capturedJsonStringify(summarizePublicInput(task.publicInput)), TASK_JSON_BYTES)}`,
+    ...(task.hidden === null
+      ? []
+      : [
+          `Private reference data (full copy in case/reference/hidden.json). Use it to check claims. Judge uncertainty from the evidence available to the solver. Only public requirements apply.\n${clip(capturedJsonStringify(task.hidden), TASK_JSON_BYTES)}`,
+        ]),
   ];
 }
 
@@ -464,7 +458,7 @@ export async function judgePair(reader: AuditorConfig, given: PairCase): Promise
   const [id, lines, focus, fence] = [
     `judge-${crypto.randomUUID()}`,
     taskLines(given),
-    focusOf(given),
+    focusOf(given.contract),
     `=== ${crypto.randomUUID()} ===`,
   ];
   const readers: string[] = [];

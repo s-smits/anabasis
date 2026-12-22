@@ -195,6 +195,39 @@ export async function campaignFor(
   return { cap, setting, campaign, reviewer };
 }
 
+function refuseUnpaired(
+  trace: readonly LogEvent[],
+  asked: { readonly level: number; readonly target: number; readonly tasks: number },
+  pair: { readonly old: string; readonly fresh: string; readonly starter: string },
+): void {
+  const pending = pendingDecision(trace);
+  if (comparisonsOf(trace).some((row) => row.report === null))
+    throw new Refused("Resume the registered comparison first.");
+  const paired =
+    pair.old === (referenceOf(trace) ?? pair.starter) &&
+    pair.fresh !== pair.starter &&
+    pending?.old === pair.old &&
+    pending.fresh === pair.fresh;
+  if (!paired || asked.tasks < poweredFloor(asked.level, asked.target))
+    throw new Refused("The decision needs the frozen pair and a powered draw of newly authored tasks.");
+  if (asked.level !== Number(openingOf(trace)?.terms.level ?? DEFAULT_LEVEL))
+    throw new Refused("Use the promotion level fixed at campaign opening.");
+}
+
+function printReport(log: string, id: string, report: Report): void {
+  const events = readCompact(log, TRACE_KINDS);
+  const started = eventsOf(events, "comparison.started").findLast(({ event }) => event.data.session === id);
+  const said = predicted(events, id);
+  console.log(JSON.stringify(report, null, 2));
+  console.log(JSON.stringify(stopRule(events), null, 2));
+  for (const line of [
+    ...reportLines(report, report.scored?.test ?? stepTestIn(started?.event.data)),
+    ...(said === null ? [] : [`predicted before the first solve: ${said}`, `read: ${report.reading}`]),
+  ]) {
+    console.log(line);
+  }
+}
+
 export async function runCheckpoint(input: {
   readonly campaign: Campaign;
   readonly setting: AskedSetting;
@@ -232,19 +265,12 @@ export async function runCheckpoint(input: {
   const fixed = fixedIn(trace, id);
   const freshOnly = freshIncumbent(trace);
   const tasks = fixed?.tasks ?? scoredSet(trace, setting.target, publicContractHash(campaign.contract)).tasks;
-  if (fixed === null && freshOnly) {
-    const pending = pendingDecision(trace);
-    const minDraw = poweredFloor(input.level, setting.target);
-    if (comparisonsOf(trace).some((row) => row.report === null))
-      throw new Refused("Resume the registered comparison first.");
-    const sameRef = old.digest === (referenceOf(trace) ?? starterKept.digest);
-    const pairValid =
-      sameRef && !isStarterRead && pending?.old === old.digest && pending.fresh === candidate.digest;
-    if (!pairValid || tasks.length < minDraw)
-      throw new Refused("The decision needs the frozen pair and a powered draw of newly authored tasks.");
-    if (input.level !== Number(openingOf(trace)?.terms.level ?? DEFAULT_LEVEL))
-      throw new Refused("Use the promotion level fixed at campaign opening.");
-  }
+  if (fixed === null && freshOnly)
+    refuseUnpaired(
+      trace,
+      { level: input.level, target: setting.target, tasks: tasks.length },
+      { old: old.digest, fresh: candidate.digest, starter: starterKept.digest },
+    );
   const screen =
     (freshOnly || !isStarterRead) && tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2
       ? SCREEN_TASKS
@@ -314,17 +340,7 @@ export async function runCheckpoint(input: {
   keepSetting(campaign.log, setting);
   stayAwake();
   const report = await checkpoint(request);
-  const events = readCompact(campaign.log, TRACE_KINDS);
-  const started = eventsOf(events, "comparison.started").findLast(({ event }) => event.data.session === id);
-  const said = predicted(events, id);
-  console.log(JSON.stringify(report, null, 2));
-  console.log(JSON.stringify(stopRule(events), null, 2));
-  for (const line of [
-    ...reportLines(report, report.scored?.test ?? stepTestIn(started?.event.data)),
-    ...(said === null ? [] : [`predicted before the first solve: ${said}`, `read: ${report.reading}`]),
-  ]) {
-    console.log(line);
-  }
+  printReport(campaign.log, id, report);
   return report;
 }
 

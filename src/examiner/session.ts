@@ -52,8 +52,6 @@ export function withAdvice(prompt: string, request: SessionBase): string {
   return hasText(advice) ? `${prompt}\n\nPractice Auditor (optional):\n${advice}` : prompt;
 }
 
-type Rest = (ended: "finished" | "supplied") => Promise<string | null>;
-
 type DraftTerms = { readonly mode: "draft" } & Omit<Parameters<typeof drafting>[0], keyof SessionBase>;
 type WriteTerms = { readonly mode: "write" } & Omit<Parameters<typeof writing>[0], keyof SessionBase>;
 
@@ -131,156 +129,214 @@ function finishTool(
   });
 }
 
+function openAsks(first: SessionBase, start: number) {
+  const [timed, caller] = [new AbortController(), new AbortController()];
+  const begin = (current: SessionBase, from: number, began: number) => {
+    const clock = sessionClock(began, current.limits.wallSeconds);
+    clock.signal.addEventListener("abort", () => timed.abort(clock.signal.reason));
+    return { current, from, clock, compacted: false };
+  };
+  let ask = begin(first, 0, start);
+  const cancel = () => caller.abort(ask.current.kill?.reason);
+  const watch = () => {
+    const { kill } = ask.current;
+    kill?.addEventListener("abort", cancel, { once: true });
+    if (kill?.aborted === true) cancel();
+  };
+  const leave = () => {
+    ask.clock.close();
+    ask.current.kill?.removeEventListener("abort", cancel);
+  };
+  watch();
+  return {
+    timed: timed.signal,
+    caller: caller.signal,
+    get now() {
+      return ask;
+    },
+    next: (current: SessionBase, from: number) => {
+      leave();
+      ask = begin(current, from, performance.now());
+      watch();
+    },
+    leave,
+  };
+}
+
+async function askedNext(
+  rest: NonNullable<SessionBase["rest"]>,
+  examined: Examined,
+  closing: readonly AbortSignal[],
+) {
+  const closed = AbortSignal.any([...closing]);
+  if (closed.aborted) return null;
+  const next = await Promise.race([
+    rest(examined),
+    new Promise<null>((resolve) => {
+      closed.addEventListener("abort", () => resolve(null), { once: true });
+    }),
+  ]);
+  return closed.aborted ? null : next;
+}
+
+function askCycle(given: {
+  readonly request: SessionBase;
+  readonly mode: Mode;
+  readonly asks: ReturnType<typeof openAsks>;
+  readonly turns: readonly AssistantMessage[];
+  readonly finish: FinishReport;
+  readonly closing: readonly AbortSignal[];
+  readonly keep: ((session: string) => void) | undefined;
+}) {
+  const { request, mode, asks, turns, finish, closing, keep } = given;
+  const { log, rest } = request;
+  const { ask: asking } = mode;
+  let [billed, reported]: [number, number | null] = [0, 0];
+  let soFar: (() => Promise<Spent>) | undefined;
+  let rested: Examined | null = null;
+  let pending: "finished" | "supplied" | null = null;
+  let drifted = false;
+  const start = () =>
+    append(log, `${mode.kind}.started`, {
+      session: asks.now.current.id,
+      ...keyIfDefined("conversation", asks.now.current === request ? undefined : request.id),
+      model: priceKey(request.model),
+      effort: request.effort,
+      ...mode.started,
+    });
+  const close = (
+    ended: Examined["ended"],
+    crash: string | null,
+    spent: Pick<Spent, "billed" | "reportedCost"> & Partial<Pick<Spent, "tokens">>,
+  ): Examined => {
+    const { current, from, clock } = asks.now;
+    append(log, `${mode.kind}.finished`, {
+      session: current.id,
+      ended,
+      note: finish.note,
+      ...keyIfDefined("environmentNotes", finish.environmentNotes),
+      ...mode.counted(),
+      crash,
+      ...spent,
+      turns: turns.length - from,
+      billed: Math.max(0, spent.billed - billed),
+      reportedCost: reportedShare(spent.reportedCost, reported),
+      seconds: (performance.now() - clock.began) / 1000,
+    });
+    [billed, reported] = [Math.max(billed, spent.billed), spent.reportedCost];
+    return { ended, ...mode.result() };
+  };
+  return {
+    start,
+    close,
+    drift: () => {
+      drifted = true;
+    },
+    spending: (now: () => Promise<Spent>) => {
+      soFar = now;
+    },
+    get rested() {
+      return rested;
+    },
+    get pending() {
+      return pending !== null;
+    },
+    queue: (ended: "finished" | "supplied"): boolean => {
+      if (drifted || rest === undefined || asking === undefined) return false;
+      pending ??= ended;
+      return true;
+    },
+    refusal: (): string | null =>
+      rested !== null
+        ? "The previous ask ended and the session is closing."
+        : pending !== null
+          ? "The previous ask ended; any further work waits for the next ask."
+          : null,
+    rest: async (): Promise<string | null> => {
+      const ended = pending;
+      pending = null;
+      if (ended === null || rest === undefined || asking === undefined) return null;
+      asks.now.clock.close();
+      const { billed: total, reportedCost } = (await soFar?.()) ?? { billed: 0, reportedCost: null };
+      const examined = close(ended, null, { billed: total, reportedCost });
+      keep?.(asks.now.current.id);
+      const next = await askedNext(rest, examined, closing);
+      if (next === null) {
+        rested = examined;
+        return null;
+      }
+      asks.next(next, turns.length);
+      finish.note = null;
+      delete finish.environmentNotes;
+      const woken = withAdvice(asking(next), next);
+      start();
+      next.opened?.();
+      return woken;
+    },
+  };
+}
+
+function progressLine(mode: Mode, asks: ReturnType<typeof openAsks>, turns: number): string {
+  const { now } = asks;
+  const { limits, notice } = now.current;
+  const minutes = `${String(Math.floor(now.clock.seconds() / 60))} of ${plural(Math.round(limits.wallSeconds / 60), "minute")}`;
+  const putsLeft = plural(
+    Math.max(0, limits.puts - mode.result().puts),
+    mode.kind === "draft" ? "draft" : "proposal",
+  );
+  const opening = now.compacted
+    ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.compacted?.() ?? mode.opening}`
+    : "";
+  now.compacted = false;
+  const said = notice?.() ?? null;
+  const word = said === null ? "" : `\n\n${said}`;
+  return `Turn ${String(turns - now.from)} of ${String(limits.turns)}; ${minutes} used; ${putsLeft} left.${word}${opening}`;
+}
+
 async function examining(
   request: SessionBase,
   modeOf: (stop: AbortSignal, within: Clock["within"]) => Mode,
   runtime: ExaminerRuntime | undefined,
   searchTools: readonly AgentTool[],
 ): Promise<Examined> {
-  let began = runtime?.began ?? performance.now();
-  const spent = new AbortController();
-  let current: SessionBase = request;
-  let [from, billed] = [0, 0];
-  let reported: number | null = 0;
-  const ownReported = (total: number | null) => {
-    const own = reportedShare(total, reported);
-    reported = total;
-    return own;
-  };
-  let soFar: (() => Promise<Spent>) | undefined;
-  const timed = new AbortController();
-  const clocked = () => {
-    const own = sessionClock(began, current.limits.wallSeconds);
-    own.signal.addEventListener("abort", () => timed.abort(own.signal.reason));
-    return own;
-  };
-  let clock = clocked();
   const { log, model } = request;
-  const caller = new AbortController();
-  const cancel = () => caller.abort(current.kill?.reason);
-  let watchedKill: AbortSignal | undefined;
-  const watchKill = (kill: AbortSignal | undefined) => {
-    watchedKill?.removeEventListener("abort", cancel);
-    watchedKill = kill;
-    kill?.addEventListener("abort", cancel, { once: true });
-    if (kill?.aborted === true) cancel();
-  };
-  watchKill(request.kill);
+  const spent = new AbortController();
+  const asks = openAsks(request, runtime?.began ?? performance.now());
   const env = runtime === undefined ? undefined : sandboxedEnv(runtime.shell);
   try {
-    const stops = [timed.signal, spent.signal, caller.signal];
+    const stops = [asks.timed, spent.signal, asks.caller];
     const finish: FinishReport = { note: null };
     const turns: AssistantMessage[] = [];
-    const mode = modeOf(AbortSignal.any(stops), async (action) => await clock.within(action));
-    let compacted = false;
-    const closeAsk = (ended: Examined["ended"], spend: JsonObject): Examined => {
-      append(log, `${mode.kind}.finished`, {
-        session: current.id,
-        ended,
-        note: finish.note,
-        ...keyIfDefined("environmentNotes", finish.environmentNotes),
-        ...mode.counted(),
-        ...spend,
-        seconds: (performance.now() - began) / 1000,
-      });
-      return { ended, ...mode.result() };
-    };
-    const start = () =>
-      append(log, `${mode.kind}.started`, {
-        session: current.id,
-        ...keyIfDefined("conversation", current === request ? undefined : request.id),
-        model: priceKey(model),
-        effort: request.effort,
-        ...mode.started,
-      });
-    let rested: Examined | null = null;
-    let pendingRest: "finished" | "supplied" | null = null;
-    let drifted = false;
-    const { rest: restRequest } = request;
-    const { ask: asking } = mode;
-    const canRest = () => !drifted && restRequest !== undefined && asking !== undefined;
-    const rest: Rest = async (ended) => {
-      if (drifted || restRequest === undefined || asking === undefined) return null;
-      clock.close();
-      const now = (await soFar?.()) ?? { billed: 0, reportedCost: null };
-      const total = Math.max(billed, now.billed);
-      const dollars = total - billed;
-      billed = total;
-      const result = closeAsk(ended, {
-        crash: null,
-        turns: turns.length - from,
-        billed: dollars,
-        reportedCost: ownReported(now.reportedCost),
-      });
-      runtime?.keep(current.id);
-      const closed = AbortSignal.any([spent.signal, caller.signal]);
-      const next = closed.aborted
-        ? null
-        : await Promise.race([
-            restRequest(result),
-            new Promise<null>((resolve) => {
-              closed.addEventListener("abort", () => resolve(null), { once: true });
-            }),
-          ]);
-      if (next === null || closed.aborted) {
-        rested = result;
-        return null;
-      }
-      [current, from, began, compacted] = [next, turns.length, performance.now(), false];
-      watchKill(next.kill);
-      finish.note = null;
-      delete finish.environmentNotes;
-      clock = clocked();
-      const woken = withAdvice(asking(next), next);
-      start();
-      next.opened?.();
-      return woken;
-    };
+    const mode = modeOf(AbortSignal.any(stops), async (action) => await asks.now.clock.within(action));
+    const cycle = askCycle({
+      request,
+      mode,
+      asks,
+      turns,
+      finish,
+      closing: [spent.signal, asks.caller],
+      keep: runtime?.keep,
+    });
     const dirs = runtime?.shell.dirs;
     if (dirs !== undefined && mode.kind === "draft") {
       replaceFile(join(dirs.home, "opening.md"), `${mode.opening}\n`);
     }
     const initialPrompt = withAdvice(request.resumeWith ?? mode.opening, request);
-    start();
+    cycle.start();
     request.opened?.();
     let lastCall: string | undefined;
-    const used = (call: string) => {
-      if (call !== lastCall) return "";
-      const minutes = `${String(Math.floor(clock.seconds() / 60))} of ${plural(Math.round(current.limits.wallSeconds / 60), "minute")}`;
-      const putsLeft = Math.max(0, current.limits.puts - mode.result().puts);
-      const putsUnit = mode.kind === "draft" ? "draft" : "proposal";
-      const opening = compacted
-        ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.compacted?.() ?? mode.opening}`
-        : "";
-      compacted = false;
-      const notice = current.notice?.() ?? null;
-      const word = notice === null ? "" : `\n\n${notice}`;
-      return `Turn ${String(turns.length - from)} of ${String(current.limits.turns)}; ${minutes} used; ${plural(putsLeft, putsUnit)} left.${word}${opening}`;
-    };
+    const used = (call: string) => (call === lastCall ? progressLine(mode, asks, turns.length) : "");
     const shell = await examinerShell(runtime?.shell, mode.enters);
-    const queueRest = (ended: "finished" | "supplied") => {
-      if (!canRest()) return false;
-      pendingRest ??= ended;
-      return true;
-    };
-    const stopReason = () =>
-      rested !== null
-        ? "The previous ask ended and the session is closing."
-        : pendingRest !== null
-          ? "The previous ask ended; any further work waits for the next ask."
-          : null;
     const messages = mode.kind === "exam" && request.messaging !== undefined ? [request.messaging] : [];
     const tools = [
       ...[...mode.tools, ...shell, ...searchTools, ...messages].map((each) =>
-        guardAsk(endingWith(each, used), stopReason),
+        guardAsk(endingWith(each, used), cycle.refusal),
       ),
-      guardAsk(finishTool(mode, finish, queueRest), stopReason),
+      guardAsk(finishTool(mode, finish, cycle.queue), cycle.refusal),
     ];
+    const outOfTurns = () => turns.length - asks.now.from >= asks.now.current.limits.turns;
     const askOver = () =>
-      rested !== null ||
-      finish.note !== null ||
-      mode.done() !== null ||
-      turns.length - from >= current.limits.turns;
+      cycle.rested !== null || finish.note !== null || mode.done() !== null || outOfTurns();
     const run = await runAgent({
       models: request.models,
       ...keyIfDefined("home", dirs === undefined ? undefined : join(dirs.host, "model")),
@@ -292,58 +348,43 @@ async function examining(
       opening: initialPrompt,
       tools,
       ...keyIfDefined("env", env),
-      trace: { log, of: mode.kind, as: () => current.id },
+      trace: { log, of: mode.kind, as: () => asks.now.current.id },
       before: () => {
         if (!withinBudget(log, spent)) throw new Error("the campaign budget has no reserve left");
       },
       turns,
-      over: () => pendingRest === null && askOver(),
-      afterTools: async () => {
-        if (pendingRest === null) return null;
-        const reason = pendingRest;
-        pendingRest = null;
-        return await rest(reason);
-      },
+      over: () => !cycle.pending && askOver(),
+      afterTools: cycle.rest,
       next: async () => (askOver() ? null : `You have not called finish. ${mode.nudge}, or call finish.`),
       onTurn: (message) => {
         if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id))
-          drifted = true;
+          cycle.drift();
         lastCall = message.content
           .flatMap((p) => (p.type === "toolCall" && tools.some(({ name }) => name === p.name) ? [p.id] : []))
           .at(-1);
       },
       onCompact: () => {
-        compacted = true;
+        asks.now.compacted = true;
       },
-      spending: (now) => {
-        soFar = now;
-      },
+      spending: cycle.spending,
       stops,
     });
-    if (rested !== null) return rested;
+    if (cycle.rested !== null) return cycle.rested;
     const done = mode.done();
     const supplied = mode.supplied?.() === true;
     const by = {
       stands: done === "stands",
       finished: done === "finished" || (finish.note !== null && !supplied),
       supplied: finish.note !== null && supplied,
-      killed: caller.signal.aborted,
-      wall: clock.signal.aborted,
+      killed: asks.caller.aborted,
+      wall: asks.now.clock.signal.aborted,
       crashed: run.crash !== null,
-      turns: turns.length - from >= current.limits.turns,
+      turns: outOfTurns(),
     };
-    const ended = ENDINGS.find((reason) => by[reason]) ?? "stopped";
-    return closeAsk(ended, {
-      crash: run.crash,
-      ...run.spent,
-      turns: turns.length - from,
-      billed: Math.max(0, run.spent.billed - billed),
-      reportedCost: ownReported(run.spent.reportedCost),
-    });
+    return cycle.close(ENDINGS.find((reason) => by[reason]) ?? "stopped", run.crash, run.spent);
   } finally {
-    clock.close();
+    asks.leave();
     await env?.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);
-    watchedKill?.removeEventListener("abort", cancel);
   }
 }
 

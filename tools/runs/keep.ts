@@ -246,6 +246,49 @@ const moveActive = (
 ): boolean =>
   pending !== null && sameLaunch(launch, pending.launch) && stopWordCount(events) === pending.stopWords;
 
+async function loginFor(
+  hands: Hands,
+  asked: {
+    readonly name: string;
+    readonly turn: "move" | "continue";
+    readonly current: string | undefined;
+    readonly flags: readonly string[];
+    readonly logins: readonly string[];
+    readonly spent: ReadonlySet<string>;
+    readonly events: readonly LogEvent[];
+    readonly now: number;
+  },
+): Promise<
+  | { readonly target: string | undefined; readonly refusal: null }
+  | { readonly target: string | null | undefined; readonly refusal: string }
+> {
+  const { name, turn, current, flags, logins, spent, events, now } = asked;
+  let fleet: Awaited<ReturnType<Hands["fleet"]>> | undefined;
+  const counted = async () => (fleet ??= await hands.fleet());
+  const refusalOn = async (login: string | undefined) =>
+    startRefusal(hands.env, payerOf(login, flags), "here", await counted(), name);
+  let why = "";
+  const target = await nextLogin(
+    turn,
+    { current, spent, billed: logins.length > 0 && billsLogin(events, flags) },
+    async () => {
+      const found = await roomFor(logins, spent, await counted(), { read: hands.read, env: hands.env, now });
+      ({ why } = found);
+      return found.logins;
+    },
+    async (login) => (await refusalOn(login)) !== null,
+  );
+  if (target === null) return { target, refusal: why === "" ? "no login to go on with" : why };
+  const refusal = await refusalOn(target);
+  if (turn !== "move" || refusal !== null) return { target, refusal };
+  try {
+    await hands.checkStart(target, flags);
+    return { target, refusal };
+  } catch (error) {
+    return { target, refusal: errorMessage(error) };
+  }
+}
+
 export function keeperOf(name: string, pool: () => Promise<readonly string[]>, waitMs: number, hands: Hands) {
   const spentUntil = new Map<string, number>();
   let [barren, worked, waitedOn, askAt] = [0, -1, "", 0];
@@ -256,17 +299,9 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
     hands.say(doneLine(name, state));
     return true;
   };
-  const readTurn = (
-    events: readonly LogEvent[],
-    flags: readonly string[],
-    now: number,
-    afterMove: boolean,
-  ) => {
-    const state = hands.stands(events, now, afterMove);
-    return {
-      state,
-      ...keeperTurnOf(state, { events, flags, launched: hands.launched(events), now, waitMs }),
-    };
+  const readTurn = (events: readonly LogEvent[], flags: readonly string[], now: number, moved: boolean) => {
+    const [state, launched] = [hands.stands(events, now, moved), hands.launched(events)];
+    return { state, ...keeperTurnOf(state, { events, flags, launched, now, waitMs }) };
   };
   const stopForMove = async (
     writerPids: readonly number[] | null,
@@ -318,40 +353,15 @@ export function keeperOf(name: string, pool: () => Promise<readonly string[]>, w
     for (const [login, at] of spentUntil) if (at <= now) spentUntil.delete(login);
     if (now < askAt) return false;
     const spent = new Set(spentUntil.keys());
-    let fleet: Awaited<ReturnType<Hands["fleet"]>> | undefined;
-    const counted = async () => (fleet ??= await hands.fleet());
-    let why = "";
-    const target = await nextLogin(
-      turn,
-      { current, spent, billed: logins.length > 0 && billsLogin(events, flags) },
-      async () => {
-        const found = await roomFor(logins, spent, await counted(), {
-          read: hands.read,
-          env: hands.env,
-          now,
-        });
-        ({ why } = found);
-        return found.logins;
-      },
-      async (login) => startRefusal(hands.env, payerOf(login, flags), "here", await counted(), name) !== null,
-    );
-    let refusal =
-      target === null ? null : startRefusal(hands.env, payerOf(target, flags), "here", await counted(), name);
-    if (turn === "move" && target !== null && refusal === null) {
-      try {
-        await hands.checkStart(target, flags);
-      } catch (error) {
-        refusal = errorMessage(error);
-      }
-    }
-    if (target === null || refusal !== null) {
+    const asked = { name, turn, current, flags, logins, spent, events, now };
+    const { target, refusal } = await loginFor(hands, asked);
+    if (refusal !== null) {
       if (target === null && logins.length > 0 && logins.every((l) => spentUntil.get(l) === Infinity)) {
         act(now, "non-retryable provider refusal on every login: kept no longer");
         return true;
       }
-      const reason = refusal ?? (why === "" ? "no login to go on with" : why);
-      if (reason !== waitedOn) act(now, `${reason}; left waiting`);
-      [waitedOn, askAt] = [reason, now + ASK_MS];
+      if (refusal !== waitedOn) act(now, `${refusal}; left waiting`);
+      [waitedOn, askAt] = [refusal, now + ASK_MS];
       return false;
     }
     const freshNow = hands.clock() ?? now;

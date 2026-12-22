@@ -1,5 +1,4 @@
-import { SyntaxKind } from "typescript/unstable/ast";
-import { computeLineStarts, createScanner } from "typescript/unstable/ast/scanner";
+import * as ts from "typescript5";
 import { AGENTS_MD } from "#src/meta/bundle-layout.ts";
 import {
   containsPath,
@@ -16,66 +15,28 @@ import { runtimeProcess } from "#src/meta/process.ts";
 import { nonblankLines } from "#src/meta/text.ts";
 import { importsOf } from "../runtime/gate.ts";
 
-function lineOf(lineStarts: number[], pos: number): number {
-  let [lo, hi] = [0, lineStarts.length - 1];
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if ((lineStarts[mid] ?? 0) <= pos) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo + 1;
-}
-
-function longestFunction(text: string): { readonly lines: number; readonly name: string } {
-  const scanner = createScanner(true, undefined, text);
-  const lineStarts = computeLineStarts(text);
-  const open: { startLine: number; depth: number; name: string }[] = [];
-  const templateStack: number[] = [];
+function longestFunction(path: string, text: string): { readonly lines: number; readonly name: string } {
+  const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+  const lineAt = (position: number): number => file.getLineAndCharacterOfPosition(position).line + 1;
   let worst = { lines: 0, name: "" };
-  let [braceDepth, parenDepth, lastEnd] = [0, 0, -1];
-  let prevKind = SyntaxKind.Unknown;
-  let lastNamed = "<anonymous>";
-  let pending: { startLine: number; parenDepth: number; name: string } | null = null;
-  for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
-    const end = scanner.getTokenEnd();
-    if (end === lastEnd) {
-      scanner.resetTokenState(end + 1);
-      continue;
+  const visit = (node: ts.Node, around: string): void => {
+    const named =
+      (ts.isVariableDeclaration(node) ||
+        ts.isPropertyAssignment(node) ||
+        ts.isPropertyDeclaration(node) ||
+        ts.isFunctionLike(node)) &&
+      node.name !== undefined &&
+      ts.isIdentifier(node.name)
+        ? node.name.text
+        : around;
+    if (ts.isFunctionLike(node) && "body" in node && node.body !== undefined) {
+      const start = lineAt(node.getStart(file));
+      const lines = lineAt(node.body.end) - start + 1;
+      if (lines > worst.lines) worst = { lines, name: `${named}@${String(start)}` };
     }
-    lastEnd = end;
-    if (kind === SyntaxKind.TemplateHead) templateStack.push(braceDepth);
-    if (kind === SyntaxKind.CloseBraceToken && braceDepth === templateStack.at(-1)) {
-      kind = scanner.reScanTemplateToken(false);
-      if (kind === SyntaxKind.TemplateTail) templateStack.pop();
-    }
-    if (kind === SyntaxKind.Identifier) {
-      lastNamed = scanner.getTokenText();
-      if (pending && prevKind === SyntaxKind.FunctionKeyword) pending.name = lastNamed;
-    }
-    if (kind === SyntaxKind.OpenParenToken) parenDepth += 1;
-    else if (kind === SyntaxKind.CloseParenToken) parenDepth -= 1;
-    if (kind === SyntaxKind.FunctionKeyword || kind === SyntaxKind.EqualsGreaterThanToken) {
-      pending = { startLine: lineOf(lineStarts, scanner.getTokenStart()), parenDepth, name: lastNamed };
-    } else if (kind !== SyntaxKind.OpenBraceToken && prevKind === SyntaxKind.EqualsGreaterThanToken) {
-      pending = null;
-    }
-    if (kind === SyntaxKind.OpenBraceToken) {
-      braceDepth += 1;
-      if (pending?.parenDepth === parenDepth) {
-        open.push({ startLine: pending.startLine, depth: braceDepth, name: pending.name });
-        pending = null;
-      }
-    } else if (kind === SyntaxKind.CloseBraceToken) {
-      const top = open.at(-1);
-      if (top?.depth === braceDepth) {
-        open.pop();
-        const lines = lineOf(lineStarts, scanner.getTokenStart()) - top.startLine + 1;
-        if (lines > worst.lines) worst = { lines, name: `${top.name}@${top.startLine}` };
-      }
-      braceDepth -= 1;
-    }
-    prevKind = kind;
-  }
+    ts.forEachChild(node, (child) => visit(child, named));
+  };
+  visit(file, "<anonymous>");
   return worst;
 }
 
@@ -280,8 +241,8 @@ export function sourceTextFindings(path: string, text: string): SourcePolicyFind
       detail: `${lines} nonblank lines exceeds ${NEW_FILE_CEILING}`,
     });
   }
-  if (/\.tsx?$/u.test(path)) {
-    const worst = longestFunction(text);
+  if (SOURCE_EXT.test(path)) {
+    const worst = longestFunction(path, text);
     if (worst.lines > NEW_FUNCTION_CEILING) {
       findings.push({
         check: "function-size",

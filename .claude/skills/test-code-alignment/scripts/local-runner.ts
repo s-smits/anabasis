@@ -66,6 +66,7 @@ export function parseBunVerdict(
   return fail > 0 && pass + skipped + fail <= ran ? true : null;
 }
 
+const UNMEASURED_MS = 20_000;
 type SuiteGroup = readonly (readonly [string, readonly string[]])[];
 interface TestLimits {
   readonly maxConcurrency: number;
@@ -107,7 +108,7 @@ export async function runBunTest(
   const paths = group.flatMap(([, files]) => files);
   const maxConcurrency = grouped ? Math.max(limits.maxConcurrency, 4) : limits.maxConcurrency;
   const remaining = Math.max(1, Math.ceil((limits.deadline - Date.now()) / 1000));
-  const estimate = group.reduce((sum, [name]) => sum + (limits.times?.get(name) ?? 0), 0);
+  const estimate = group.reduce((sum, [name]) => sum + (limits.times?.get(name) ?? UNMEASURED_MS), 0);
   const seconds = Math.min(
     limits.seconds,
     remaining,
@@ -152,6 +153,7 @@ export async function runOrderedSuites(
     readonly stopAtKill: boolean;
     readonly soloHead: number;
     readonly waveSize: number;
+    readonly passesUnmutated: (entry: SuiteGroup[number]) => Promise<boolean>;
   },
 ): Promise<boolean> {
   const runSolo = async (entries: SuiteGroup) => {
@@ -159,9 +161,10 @@ export async function runOrderedSuites(
       if (Date.now() >= req.deadline) return "deadline" as const;
       const [name] = entry;
       const { said } = await runBunTest(req.clone, [entry], req);
+      const verdict = said === true && !(await req.passesUnmutated(entry)) ? null : said;
       if (req.signal?.aborted === true) return "deadline" as const;
-      req.killed[name] = said;
-      if (said === true && req.stopAtKill) return "killed" as const;
+      req.killed[name] = verdict;
+      if (verdict === true && req.stopAtKill) return "killed" as const;
     }
     return "next" as const;
   };

@@ -16,7 +16,7 @@ import {
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isString } from "#src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
-import { capturedExecPath, errorMessage } from "#src/meta/process.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { dirname, join, relative, resolve } from "#src/meta/path.ts";
 import { pooled, runCaptured } from "#src/meta/subprocess.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
@@ -24,6 +24,7 @@ import { byFrequency } from "#src/meta/text.ts";
 import { treeFindings } from "#tools/oxlint/tree-findings.ts";
 import { isTestPath } from "#tools/oxlint/tree-ast.ts";
 import { within } from "#tools/runtime/gate.ts";
+import { TEST_COMMAND } from "#tools/runtime/test-suite.ts";
 import { orphanBlocks } from "./reverse.ts";
 import {
   changedLines,
@@ -184,13 +185,9 @@ async function collectLcov(
   try {
     const runTmp = join(covDir, "tmp");
     mkdirSync(runTmp, { recursive: true });
-    const marker = join(covDir, "marker.ts");
-    if (single) writeFileSync(marker, "export const marker = true;");
     const argv = [
-      capturedExecPath,
-      "--no-orphans",
-      "test",
-      ...(single ? ["--preload", marker] : [`--parallel=${String(workerCount())}`]),
+      ...TEST_COMMAND,
+      ...(single ? [] : [`--parallel=${String(workerCount())}`]),
       "--max-concurrency=4",
       "--timeout=60000",
       "--coverage",

@@ -262,7 +262,7 @@ export function hostsFor(root: string): readonly Host[] {
   return hostsOf(setting(root, "ANA_HOSTS") ?? "");
 }
 
-// SAFETY: a server outside takes no campaign, and no check that did not name it.
+// SAFETY: a server outside takes no campaign, and a check only when named or when it needs Linux.
 export const REMOTE_HOSTS = "ANA_REMOTE_HOSTS";
 
 export function remoteHostsFor(root: string): readonly Host[] {

@@ -16,8 +16,9 @@ const LIMITS = "--cpus 4 --memory 8g --pids-limit 4096";
 const ALONE = "bwrap --dev-bind / / --unshare-user --unshare-pid --proc /proc --die-with-parent".split(" ");
 const KILLED_FROM_INSIDE = 137;
 const ENDS_PROCESSES =
-  /\bkill\w*\(|\bSIG(?:KILL|TERM|INT|HUP)\b|\b(?:pkill|killall|bootout|launchctl)\b|\bkill -|endHolders/u;
-const DELETES = /\b(?:rmSync|unlink\w*|rmdir\w*|trash)\b|\brm\(|\brm -/u;
+  /\bkill\w*\(|\bSIG(?:KILL|TERM|INT|HUP)\b|\b(?:pkill|killall|bootout|launchctl)\b|\bkill -|"kill"|endHolders|\w+AndReap\w+/u;
+const DELETES =
+  /\b(?:rmSync|unlink\w*|rmdir\w*|trash|removeWhole|release(?:Root|Left))\b|\brm\(|\brm -|"rm"|-delete\b|"clean"|"remove"/u;
 
 export const inBox = (): boolean => existsSync(INSIDE);
 
@@ -76,9 +77,7 @@ export const boxBuild = (engine: BoxEngine, image: string, bun: string): string 
     `  cp ${quoted(DOCKERFILE)} package.json bun.lock "$context/"`,
     '  cp packages/ui/package.json packages/ui/bun.lock "$context/packages/ui/"',
     `  ${engine} build -q --build-arg BUN=${quoted(bun)} -t ${quoted(image)} "$context" >/dev/null`,
-    `  for old in $(${engine} image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '(^|/)${REPOSITORY}:' | grep -vF ${quoted(image)}); do`,
-    `    ${engine} rmi "$old" >/dev/null 2>&1 || true`,
-    "  done",
+    `  ${engine} image prune -af --filter label=${REPOSITORY} --filter until=336h >/dev/null 2>&1 || true`,
     "fi",
   ].join("\n");
 

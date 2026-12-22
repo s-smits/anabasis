@@ -33,10 +33,11 @@ it.skipIf(inBox())(
       "src/sandbox/isolation.ts",
       "src/sandbox/linux-bwrap.ts",
       "tools/runs/retire.ts",
+      "tools/runs/manage.ts",
     ]) {
       expect([file, guarded.has(file)]).toEqual([file, true]);
     }
-    expect(guarded.has("src/audit/judge.ts")).toBe(false);
+    expect(guarded.has("src/examiner/prompt.ts")).toBe(false);
   },
 );
 

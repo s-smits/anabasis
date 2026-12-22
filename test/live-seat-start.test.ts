@@ -116,6 +116,17 @@ describe("live-seat start", () => {
     expect(ends[1].said).toContain("debrief failed");
   }, 60_000);
 
+  it("starts nothing under a Bun the tree does not pin", async () => {
+    const manifest = join(tmp, "package.json");
+    writeFileSync(manifest, JSON.stringify({ packageManager: "bun@0.0.1", engines: { bun: "0.0.1" } }));
+    const { out, result } = seated("finishes", "sim-wrong-bun");
+    const { code, said } = await result;
+    rmSync(manifest);
+    expect(code).not.toBe(0);
+    expect(said).toContain("must pin the executing Bun");
+    expect(existsSync(`${out}.json`)).toBe(false);
+  });
+
   it("says when the tree's commit does not name the code that runs", async () => {
     writeFileSync(join(tmp, "seat.ts"), `${SEAT}\n`);
     const { said } = await seated("finishes", "sim-edited").result;

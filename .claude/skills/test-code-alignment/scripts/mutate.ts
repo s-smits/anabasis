@@ -19,7 +19,8 @@ import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { availableParallelism, tmpdir } from "#src/meta/os.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
-import { needsBox } from "./box.ts";
+import { ownBox } from "#tools/runs/host-config.ts";
+import { boxable, boxOnly } from "./box.ts";
 import { isCompleteResult, type LocalBatchOutcome, runFleetMutants } from "./fleet.ts";
 import { report } from "./report.ts";
 import {
@@ -511,6 +512,9 @@ async function runLocalBatch(req: {
   return { completed, baselineFailed, timedOut };
 }
 
+const BOX_ONLY =
+  "near code that ends processes or deletes folders, so its mutants run only in a box; add --fleet, and ANA_BOX=docker or podman to use the engine running here";
+
 export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
   const realRoot = realpathSync(root);
   const prior = new Map<string, Map<string, Result>>();
@@ -543,12 +547,9 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
   };
   let cloneLock: string | null = null;
   let scratch: Awaited<ReturnType<typeof mutationScratch>> | undefined;
-  const boxed = needsBox(realRoot);
+  const boxed = settings.fleet === true && boxable(realRoot) && ownBox(realRoot) !== undefined;
+  const guarded = boxOnly(realRoot);
   const openLocal = async (workers: number): Promise<LocalContext> => {
-    if (boxed)
-      throw new Error(
-        "mutants of this repository run only inside the box; add --fleet, and ANA_BOX=docker or podman to use the one running here",
-      );
     if (cloneLock === null) {
       const lock = `${settings.clones}.ana-mutate.lock`;
       const lockSt = lstatSync(lock, { throwIfNoEntry: false });
@@ -580,7 +581,8 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
         root,
         tasks,
         localWorkers,
-        boxWorkers: asked,
+        boxWorkers: boxed ? asked : 0,
+        guarded,
         stopAtKill: settings.stopAtKill,
         seconds: settings.seconds,
         deadline: settings.deadline,
@@ -610,6 +612,8 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     }
     const requested = settings.local ?? settings.jobs ?? defaultLocal;
     if (requested <= 0) throw new Error("no local workers available (--local must be positive)");
+    const refused = new Set(tasks.map(({ job }) => job.file)).intersection(guarded);
+    if (refused.size > 0) throw new Error(`${[...refused].join(", ")}: ${BOX_ONLY}`);
     const outcome = await runLocalBatch({
       root,
       ctx: await openLocal(requested),

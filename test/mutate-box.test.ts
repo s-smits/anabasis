@@ -1,61 +1,87 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "../src/meta/filesystem.ts";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
 import { join } from "../src/meta/path.ts";
 import { afterAll, expect, it } from "bun:test";
-import { boxRun, inBox, needsBox } from "../.claude/skills/test-code-alignment/scripts/box.ts";
+import { boxOnly, boxRun, inBox } from "../.claude/skills/test-code-alignment/scripts/box.ts";
 
 const home = mkdtempSync(join(tmpdir(), "ana-box-"));
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 const MUTATE = join(import.meta.dir, "../.claude/skills/test-code-alignment/scripts/mutate.ts");
 
-it.skipIf(inBox())("starts no mutant of this repository outside the box", () => {
+const commit = (tree: string) => {
+  gitText(tree, "init", "-q");
+  gitText(tree, "add", "-A");
+  gitText(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "tree");
+};
+
+it.skipIf(inBox())(
+  "keeps to a box what ends processes or deletes folders, and what the first imports",
+  () => {
+    const guarded = boxOnly(join(import.meta.dir, ".."));
+    for (const file of [
+      "tools/runtime/test-suite.ts",
+      "src/meta/subprocess.ts",
+      "src/meta/process.ts",
+      "src/sandbox/isolation.ts",
+      "src/sandbox/linux-bwrap.ts",
+      "tools/runs/retire.ts",
+    ]) {
+      expect([file, guarded.has(file)]).toEqual([file, true]);
+    }
+    expect(guarded.has("src/audit/judge.ts")).toBe(false);
+  },
+);
+
+it.skipIf(inBox())("mixes hosts with and without a box, and starts guarded mutants in a box alone", () => {
   const tree = join(home, "tree");
+  const ran = join(home, "ran");
   mkdirSync(join(tree, "test"), { recursive: true });
-  writeFileSync(join(tree, "keep.ts"), "export const keep = (n: number) => n > 0;\n");
-  writeFileSync(
-    join(tree, "test/keep.test.ts"),
-    `import { expect, it } from "bun:test";\nimport { appendFileSync } from "node:fs";\nimport { keep } from "../keep.ts";\nit("keeps", () => { appendFileSync("${home}/ran", "ran\\n"); expect(keep(1)).toBe(true); });\n`,
-  );
-  writeFileSync(join(home, "ran"), "");
-  writeFileSync(join(home, "suites.json"), JSON.stringify({ keep: ["test/keep.test.ts"] }));
-  const run = (name: string) => {
-    writeFileSync(join(tree, "package.json"), JSON.stringify({ name }));
-    const out = join(home, `${name}.jsonl`);
-    const ran = Bun.spawnSync(
-      [
-        capturedExecPath,
-        MUTATE,
-        "run",
-        tree,
-        "keep.ts",
-        "--suites",
-        join(home, "suites.json"),
-        "--out",
-        out,
-        "--local",
-        "1",
-      ],
-      { env: { ...Bun.env, ANA_CHECK_HOST: "here" }, stdout: "pipe", stderr: "pipe" },
+  for (const [name, body] of [
+    ["plain", "export const plain = (n: number) => n > 0;\n"],
+    ["helper", "export const helper = (n: number) => n > 0;\n"],
+    [
+      "ender",
+      'import { helper } from "./helper.ts";\nexport const ender = (n: number) => (n > 0 && helper(n) ? n : 0);\nexport const end = (pid: number) => process.kill(pid);\n',
+    ],
+  ] as const) {
+    writeFileSync(join(tree, `${name}.ts`), body);
+    writeFileSync(
+      join(tree, `test/${name}.test.ts`),
+      `import { expect, it } from "bun:test";\nimport { appendFileSync } from "node:fs";\nimport { ${name} } from "../${name}.ts";\nit("holds", () => { appendFileSync(${JSON.stringify(ran)}, "${name}\\n"); expect(Boolean(${name}(1))).toBe(true); });\n`,
     );
-    return { said: ran.stderr.toString(), tests: readFileSync(join(home, "ran"), "utf8") };
+  }
+  commit(tree);
+  const run = (project: string, file: string, ...flags: readonly string[]) => {
+    writeFileSync(ran, "");
+    writeFileSync(join(tree, "package.json"), JSON.stringify({ name: project }));
+    const suites = join(home, `${file}.json`);
+    writeFileSync(suites, JSON.stringify({ [file]: [`test/${file}.test.ts`] }));
+    const out = join(home, `${project}-${file}-${String(flags.length)}.jsonl`);
+    const { ANA_BOX: _, ...env } = Bun.env;
+    const done = Bun.spawnSync(
+      [capturedExecPath, MUTATE, "run", tree, `${file}.ts`, "--suites", suites].concat(
+        ["--out", out, "--local", "1"],
+        flags,
+      ),
+      { env: { ...env, ANA_CHECK_HOST: "here", ANA_HOSTS: "[]" }, stdout: "pipe", stderr: "pipe" },
+    );
+    return { said: done.stderr.toString(), tests: readFileSync(ran, "utf8") };
   };
-  expect(needsBox(join(import.meta.dir, ".."))).toBe(true);
-  const refused = run("anabasis");
-  expect(refused.said).toContain("run only inside the box");
-  expect(refused.tests).toBe("");
-  expect(run("toy").tests).not.toBe("");
+  expect(run("anabasis", "plain").tests).toContain("plain\n");
+  expect(run("anabasis", "plain", "--fleet").tests).toContain("plain\n");
+  for (const file of ["ender", "helper"]) {
+    const refused = run("anabasis", file);
+    expect(refused.said).toContain(`${file}.ts: near code that ends processes`);
+    const unrun = run("anabasis", file, "--fleet");
+    expect(unrun.said).toMatch(/\d+ mutants stay unrun: .* no box takes part/u);
+    expect(refused.tests + unrun.tests).toBe("");
+    expect(run("toy", file).tests).toContain(`${file}\n`);
+  }
 });
 
-it.skipIf(inBox())("uses no host without a box asked for, nor an engine that does not run", () => {
+it.skipIf(inBox())("starts no engine, and leaves out a host whose engine does not run", () => {
   const tree = join(home, "asked");
   const bin = join(home, "stopped");
   mkdirSync(tree);
@@ -70,35 +96,25 @@ it.skipIf(inBox())("uses no host without a box asked for, nor an engine that doe
   writeFileSync(join(tree, "keep.ts"), "export const keep = (n: number) => n > 0;\n");
   writeFileSync(join(home, "none.json"), JSON.stringify({ keep: ["test/keep.test.ts"] }));
   writeFileSync(join(bin, "podman"), `#!/bin/sh\necho "$@" >>"${bin}/calls"\nexit 1\n`, { mode: 0o755 });
-  gitText(tree, "init", "-q");
-  gitText(tree, "add", "-A");
-  gitText(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "tree");
+  commit(tree);
   writeFileSync(join(tree, ".env.runs"), "ANA_BOX=podman\n");
-  writeFileSync(join(bin, "ssh"), `#!/bin/sh\necho "$@" >>"${bin}/ssh-calls"\nexit 1\n`, { mode: 0o755 });
   const { ANA_CHECK_HOST: _, ANA_BOX: __, ...env } = Bun.env;
-  const said = (box: string | undefined) => {
-    const peer = { name: "peer", ssh: "peer.invalid", tree: "~/x", bun: "bun", box };
-    const ran = Bun.spawnSync(
-      [capturedExecPath, MUTATE, "run", tree, "keep.ts", "--fleet"].concat([
-        "--suites",
-        join(home, "none.json"),
-        "--out",
-        join(home, "none.jsonl"),
-      ]),
+  const said = (hosts: readonly Readonly<Record<string, string>>[]) =>
+    Bun.spawnSync(
+      [capturedExecPath, MUTATE, "run", tree, "keep.ts", "--fleet"].concat(
+        ["--suites", join(home, "none.json")],
+        ["--out", join(home, "none.jsonl")],
+      ),
       {
-        env: { ...env, HOME: home, PATH: `${bin}:${env.PATH}`, ANA_HOSTS: JSON.stringify([peer]) },
+        env: { ...env, HOME: home, PATH: `${bin}:${env.PATH}`, ANA_HOSTS: JSON.stringify(hosts) },
         stdout: "pipe",
         stderr: "pipe",
       },
-    );
-    return `${ran.stdout.toString()}${ran.stderr.toString()}`;
-  };
-  const unasked = said(undefined);
-  expect(unasked).toContain("no box is asked for there");
-  expect(unasked).toContain("the container engine asked for does not run there");
-  expect(said("vmware")).toContain("peer: box takes docker or podman");
+    ).stderr.toString();
+  expect(said([])).toContain("the container engine asked for does not run there");
+  const peer = { name: "peer", ssh: "peer.invalid", tree: "~/x", bun: "bun", box: "vmware" };
+  expect(said([peer])).toContain("peer: box takes docker or podman");
   expect(readFileSync(join(bin, "calls"), "utf8")).toBe("info\n");
-  expect(existsSync(join(bin, "ssh-calls"))).toBe(false);
 });
 
 it.each(["docker", "podman"] as const)(

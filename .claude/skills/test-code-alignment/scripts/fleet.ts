@@ -23,7 +23,7 @@ import {
   snapshotTree,
   sshCommand,
 } from "#tools/runs/host-config.ts";
-import { boxBuild, boxEnd, boxImage, boxReady, boxRun, needsBox } from "./box.ts";
+import { boxable, boxBuild, boxEnd, boxImage, boxReady, boxRun } from "./box.ts";
 import type { Result, Yields } from "./shared.ts";
 
 export interface FleetJob {
@@ -69,11 +69,12 @@ interface RemoteWorker {
 interface LocalWorker {
   readonly kind: "local";
   readonly name: "here";
-  readonly system: string;
   readonly workers: number;
 }
 
 type Worker = LocalWorker | RemoteWorker;
+
+const boxOf = (worker: Worker): Box | null => (worker.kind === "local" ? null : worker.box);
 
 const MIN_FREE_KIB = 3 * 1024 * 1024;
 const SETUP_TIMEOUT_MS = 25_000;
@@ -223,9 +224,8 @@ async function prepareRemote(req: {
 }): Promise<RemoteWorker | string> {
   const { host, root, commit, pin, benches, runTag } = req;
   const relDir = `${MUTATION_RUNS}/${runTag}`;
-  const boxed = needsBox(root);
-  if (boxed && host.box === undefined) return "no box is asked for there";
-  const box = boxed && host.box !== undefined ? { engine: host.box, image: boxImage(root, pin) } : null;
+  const box =
+    host.box !== undefined && boxable(root) ? { engine: host.box, image: boxImage(root, pin) } : null;
   const abandon = async (why: string) => {
     await cleanupRemoteDir(host, relDir);
     return why;
@@ -265,7 +265,7 @@ async function prepareRemote(req: {
     passedOn: new Set(),
     name: host.name,
     host,
-    system: box === null ? system : "Linux",
+    system,
     workers: checkSlots(host),
     dir: relDir,
     bun,
@@ -274,23 +274,13 @@ async function prepareRemote(req: {
   };
 }
 
-const OS_OWNERS: ReadonlyMap<string, string> = new Map([
-  ["src/sandbox/linux-bwrap.ts", "Linux"],
-  ["src/sandbox/isolation.ts", "Darwin"],
-]);
-
 export function takeFleetBatch<J extends FleetJob>(
   queue: FleetTask<J>[],
-  worker: { readonly name: string; readonly system: string; readonly workers: number },
+  worker: { readonly name: string; readonly workers: number },
   totalWorkers: number,
   ineligible: ReadonlySet<string>,
-  liveSystems: ReadonlySet<string>,
 ): FleetTask<J>[] {
-  const canTake = (item: FleetTask<J>): boolean => {
-    if (ineligible.has(`${worker.name}\0${item.job.file}`)) return false;
-    const pref = OS_OWNERS.get(item.job.file);
-    return pref === undefined || pref === worker.system || !liveSystems.has(pref);
-  };
+  const canTake = (item: FleetTask<J>): boolean => !ineligible.has(`${worker.name}\0${item.job.file}`);
   const firstIdx = queue.findIndex(canTake);
   if (firstIdx === -1) return [];
   const cap = Math.max(
@@ -555,6 +545,7 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   readonly tasks: readonly FleetTask<J>[];
   readonly localWorkers: number;
   readonly boxWorkers: number;
+  readonly guarded: ReadonlySet<string>;
   readonly stopAtKill: boolean;
   readonly seconds: number;
   readonly deadline: number;
@@ -569,6 +560,7 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     tasks,
     localWorkers,
     boxWorkers,
+    guarded,
     stopAtKill,
     seconds,
     deadline,
@@ -578,14 +570,12 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     runLocal,
     recordResult,
   } = req;
-  const localSystem = runtimeProcess.platform === "darwin" ? "Darwin" : "Linux";
-  const workers: Worker[] =
-    localWorkers > 0 ? [{ kind: "local", name: "here", system: localSystem, workers: localWorkers }] : [];
+  const workers: Worker[] = localWorkers > 0 ? [{ kind: "local", name: "here", workers: localWorkers }] : [];
   const remotes: RemoteWorker[] = [];
   const peers = (checkHost()?.trim() ?? "") === HERE ? [] : hostsFor(root);
   const candidates =
     Date.now() < deadline && gitMaybe(root, "rev-parse", "--git-dir") !== null
-      ? [...(needsBox(root) ? thisMachine(root, boxWorkers) : []), ...peers].filter(
+      ? [...thisMachine(root, boxWorkers), ...peers].filter(
           (host) => exclude?.has(host.name) !== true && exclude?.has(host.ssh) !== true,
         )
       : [];
@@ -607,13 +597,21 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     throw new Error("no mutation workers available (all hosts unavailable or excluded)");
   }
   console.error(
-    `mutants run on ${workers.map((w) => `${w.name} (${String(w.workers)})`).join(", ")} at once`,
+    `mutants run on ${workers.map((w) => `${w.name} (${String(w.workers)}${boxOf(w) === null ? "" : ` in ${boxOf(w)?.engine ?? ""}`})`).join(", ")} at once`,
   );
   const expected = new Set(tasks.map((task) => task.mutant.id));
   const doneIds = new Set<string>();
   const queue = [...tasks];
   const live = new Set<Worker>(workers);
-  const ineligible = new Set<string>();
+  const boxedFiles = tasks.flatMap(({ job }) => (guarded.has(job.file) ? [job.file] : []));
+  const ineligible = new Set(
+    workers.flatMap((w) => (boxOf(w) === null ? boxedFiles.map((file) => `${w.name}\0${file}`) : [])),
+  );
+  if (boxedFiles.length > 0 && workers.every((w) => boxOf(w) === null)) {
+    console.error(
+      `${String(boxedFiles.length)} mutants stay unrun: they are near code that ends processes or deletes folders, and no box takes part`,
+    );
+  }
   const waiters: (() => void)[] = [];
   const wake = () => {
     while (waiters.length > 0) waiters.pop()?.();
@@ -623,9 +621,8 @@ export async function runFleetMutants<J extends FleetJob>(req: {
     const settled = await Promise.allSettled(
       workers.map(async (worker) => {
         while (Date.now() < deadline && live.has(worker) && !signal.aborted) {
-          const liveSystems = new Set([...live].map((w) => w.system));
           const totalW = [...live].reduce((sum, w) => sum + w.workers, 0);
-          const batch = takeFleetBatch(queue, worker, totalW, ineligible, liveSystems);
+          const batch = takeFleetBatch(queue, worker, totalW, ineligible);
           if (batch.length === 0) {
             if (inFlight === 0) {
               wake();

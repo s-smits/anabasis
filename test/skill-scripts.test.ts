@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { gitText } from "#src/meta/git.ts";
 import { analyzeStack, formatAnalysis, parseNumstat } from "#skills/consolidate-stack/scripts/analyze.ts";
 import { bundle, pasted, pullsInto } from "#skills/oracle-handover/scripts/open-pulls.ts";
@@ -125,6 +125,12 @@ describe("the hourly follow's reasons not to move", () => {
   const later = () => Date.now() + 3_600_000;
   const target = targetOf([pull(1, "claude/top", "main")], "main");
   const why = (now = later()) => hazards(co, target, now);
+  beforeEach(() => {
+    writeFileSync(join(co, ".git", "info", "exclude"), "");
+    git(co, "reset", "-q", "--hard");
+    git(co, "clean", "-q", "-f", "-d");
+    git(co, "switch", "-q", "main");
+  });
 
   it("finds none on a clean checkout, and carries an edit the top does not touch", () => {
     expect(why()).toStrictEqual([]);
@@ -210,6 +216,14 @@ describe("republishing a consolidated stack", () => {
   const b1 = step("bc.txt", "b and c\n");
   const heads = pairs("head", [`1=${a1}`, `#2=${b1}`]);
   const absorbed = new Map([[3, 2]]);
+  const main0 = sha(co, "origin/main");
+  const publish = (...refs: string[]) => {
+    git(co, "push", "-q", "--force", "origin", ...refs);
+    git(co, "fetch", "-q", "origin");
+  };
+  beforeEach(() => {
+    publish(`${main0}:refs/heads/main`, `${a0}:refs/heads/a`, `${b0}:refs/heads/b`, `${c0}:refs/heads/c`);
+  });
 
   it("prints every publication operation in order in a dry run without changing a head or GitHub", () => {
     const plan = planConsolidation(co, pulls, heads, absorbed, "main");
@@ -291,6 +305,7 @@ describe("republishing a consolidated stack", () => {
   });
 
   it("finishes a republish cut short after its push from its record, detaching and pushing nothing again", () => {
+    publish(`${a1}:refs/heads/a`, `${b1}:refs/heads/b`);
     const plan = planConsolidation(co, pulls, heads, absorbed, "main");
     const asked: string[] = [];
     const answer = (args: readonly string[]): string => {
@@ -322,6 +337,7 @@ describe("republishing a consolidated stack", () => {
   });
 
   it("pushes nothing where a lease fails, and refuses a stack off main or out of order", () => {
+    publish(`${a1}:refs/heads/a`, `${b1}:refs/heads/b`);
     const plan = planConsolidation(co, pulls, pairs("head", [`1=${b0}`, `2=${c0}`]), new Map(), "main");
     expect(() => republish(co, plan, "no-verify", () => "[]")).toThrow();
     expect(keptRepublish(co)?.plan).toStrictEqual(plan);
@@ -341,8 +357,7 @@ describe("republishing a consolidated stack", () => {
 
     git(co, "switch", "-q", "--detach", "origin/main");
     git(co, "commit", "-q", "--amend", "--allow-empty", "--author", "u <u@u.dev>", "-C", "HEAD");
-    git(co, "push", "-q", "--force", "origin", "HEAD:refs/heads/main");
-    git(co, "fetch", "-q", "origin");
+    publish("HEAD:refs/heads/main");
     expect(() => planConsolidation(co, pulls, heads, absorbed, "main")).toThrow("does not hold origin/main");
   });
 });
@@ -371,6 +386,11 @@ describe("replaying a stack onto main once what it stood on landed", () => {
   git(co, "merge", "-q", "--no-ff", "-m", "Merge lower", lower);
   git(co, "push", "-q", "origin", "main", `${a}:refs/heads/a`, `${b}:refs/heads/b`);
   git(co, "fetch", "-q", "origin");
+  const merged = sha("main");
+  beforeEach(() => {
+    git(co, "switch", "-q", "-C", "main", merged);
+    git(co, "push", "-q", "--force", "origin", "main");
+  });
   const line = [
     { ...pull(1, "a", "lower"), headRefOid: a },
     { ...pull(2, "b", "a"), headRefOid: b },

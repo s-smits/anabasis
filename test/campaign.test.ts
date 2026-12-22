@@ -1,5 +1,5 @@
 import { settingId } from "../src/kernel/solves.ts";
-import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
+import { afterAll, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/subprocess.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { DEFAULT_LEVEL, SCREEN_TASKS, sizeLines } from "../src/kernel/compare.ts";
@@ -69,7 +69,7 @@ const UNRECORDED = `${NAME}-unrecorded`;
 const TASKS = fixtureTasks(7);
 const PACK = ["--name", NAME];
 const folderOf = (name: string) => join(REPO, ".ana", "d2", name);
-for (const name of [NAME, FRESH, UNRECORDED]) layOutPack(folderOf(name), TASKS, 1);
+for (const name of [FRESH, UNRECORDED]) layOutPack(folderOf(name), TASKS, 1);
 
 setDefaultTimeout(60_000);
 
@@ -185,6 +185,10 @@ describe("the trees a paid seat refuses", () => {
 
 describe("a campaign", () => {
   const prepare = async (...more: string[]) => said(prepareCommand, [...PACK, "--practice", "2", ...more]);
+  beforeEach(() => {
+    rmSync(folderOf(NAME), { recursive: true, force: true });
+    layOutPack(folderOf(NAME), TASKS, 1);
+  });
 
   it("opens over its drafted exam, takes the draft's tasks in at their gate, and releases practice once", async () => {
     const campaign = await openCampaign(ARGS);
@@ -288,11 +292,12 @@ describe("a campaign", () => {
 
   it("takes a person's label of a held-out task as infeasible, and refuses it", async () => {
     const campaign = await openCampaign(ARGS);
+    await prepare();
     const packages = campaign.packages();
     const [gone = ""] = taskSets(read(campaign.log)).held;
     const idOf = (version: string) => packages.get(version)?.taskId ?? "";
     const told = await prepare("--infeasible", idOf(gone), "--note", "no member carries it");
-    expect(told).toStartWith(`${idOf(gone)}: refused as infeasible\n5 held out, 2 released`);
+    expect(told).toStartWith(`${idOf(gone)}: refused as infeasible\n4 held out, 2 released`);
     const sets = taskSets(read(campaign.log));
     expect(sets.states.get(gone)).toBe("refused");
     expect(
@@ -476,6 +481,7 @@ describe("a campaign", () => {
 
   it("runs a Builder session by itself under a cap, and refuses one by hand as a launch would", async () => {
     const campaign = await openCampaign(ARGS);
+    await prepare();
     const flags = [...PACK, "--parent", "starter", "--session", "z-6"];
     await expect(sessionCommand([...flags, "--builder", "faux/none"])).rejects.toThrow(
       "name --cap, the billed dollars",

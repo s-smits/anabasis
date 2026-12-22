@@ -34,8 +34,23 @@ if (import.meta.main) {
   const seats: Seats = {
     seated: (campaign, given) => {
       const original = base(campaign, given);
-      if (!name.endsWith("build-call-1") || !read(campaign.log).some(({ kind }) => kind === "build.call"))
-        return original;
+      const answering = name.endsWith("answering");
+      if (!read(campaign.log).some(({ kind }) => kind === "build.call"))
+        return answering
+          ? {
+              ...original,
+              builder: scriptedModel([
+                ["bash", { command: `echo "A rehearsal added this line." >> harness/agent/BUILT_AGENTS.md` }],
+                {
+                  wait: async () => {
+                    runtimeProcess.kill(runtimeProcess.pid, "SIGKILL");
+                    return ["finish", { note: "Unreached." }];
+                  },
+                },
+              ]),
+            }
+          : original;
+      if (!answering && !name.endsWith("build-call-1")) return original;
       return {
         ...original,
         builder: scriptedModel([

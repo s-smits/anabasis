@@ -281,7 +281,9 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
           retry: retryPolicy(spec.model.provider),
           compaction: compactionPolicy(spec.model),
         },
-        onReport: ({ error }) => frame.fail(error),
+        onReport: (report) => {
+          if (report.kind !== "task_interrupted" || report.reason !== "interrupted") frame.fail(report.error);
+        },
       },
       BACKGROUND_CONTEXT,
     );
@@ -323,13 +325,14 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       const input = await conversation.submit(request, BACKGROUND_CONTEXT);
       await Promise.race([conversation.waitForIdle(BACKGROUND_CONTEXT), halt.promise]);
       const status = await input.status(BACKGROUND_CONTEXT);
-      if (status.status !== "unanswered") break;
       const last = frame.retrying ?? spec.turns.at(-1);
-      if (request.requestId === "opening" && last === undefined && frame.thrown === null) {
+      const waiting =
+        status.status === "queued" || (status.status === "unanswered" && request.requestId === "opening");
+      if (waiting && last === undefined && frame.thrown === null) {
         request = { type: "continue" };
         continue;
       }
-      if (status.reason !== "model_error") break;
+      if (status.status !== "unanswered" || status.reason !== "model_error") break;
       const reason = last?.errorMessage ?? textOf(status.detail, "the model run failed");
       if (shutdown.aborted || frame.thrown !== null || (await spec.waitForProvider?.(reason)) !== true) {
         if (last?.stopReason !== "error") frame.fail(new Error(reason));

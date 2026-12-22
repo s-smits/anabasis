@@ -805,14 +805,17 @@ describe("JobBench canonical 8-task completeness, bounds, and Student-t band", (
     const fullPool = [...bareScores, 290, 290, 290, 290, 290, 290, 290, 290];
     expect(stratum?.bareCount).toBe(fullPool.length);
     expect(stratum?.bareLowerBound).toBeCloseTo(baselineBand(fullPool).lower ?? 0, 4);
-    const [mean12, big] = [
-      bareScores.reduce((s, v) => s + v, 0) / 12,
-      Array.from({ length: 35 }, (_, i) => 280 + i),
-    ];
-    const sd12 = Math.sqrt(bareScores.reduce((s, v) => s + (v - mean12) ** 2, 0) / 11);
-    const bigSd = Math.sqrt(big.reduce((s, v) => s + (v - 297) ** 2, 0) / 34);
-    expect(baselineBand(bareScores).lower).toBeCloseTo(mean12 - 1.3634 * sd12 * Math.sqrt(1 + 1 / 12), 4);
-    expect(baselineBand(big).lower).toBeCloseTo(297 - 1.307 * bigSd * Math.sqrt(1 + 1 / 35), 1);
+    for (const [k, t] of [
+      [2, 3.0777],
+      [3, 1.8856],
+      [12, 1.3634],
+      [31, 1.3104],
+      [35, 1.307],
+    ] as const) {
+      const { sd, halfWidth } = baselineBand(Array.from({ length: k }, (_, i) => 280 + i));
+      expect((halfWidth ?? 0) / ((sd ?? 0) * Math.sqrt(1 + 1 / k))).toBeCloseTo(t, 4);
+    }
+    expect(baselineBand([280, 300])).toMatchObject({ mean: 290, sd: Math.sqrt(200), range: [280, 300] });
     const ex = stratum?.excluded.join("\n") ?? "";
     const badTags =
       "base-oob-score base-dup-bare base-bad-max base-extra-task pi-undeliv pi-peek pi-nocut pi-baddigest pi-mixeddigest pi-omit-deliv pi-omit-peek";

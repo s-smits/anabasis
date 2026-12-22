@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
-import {
-  type ComparisonBar,
-  type Outcomes,
-  type Promotion,
-  shortHash,
-  type SpendPoint,
-} from "../src/models.ts";
+import { type ComparisonBar, type Outcomes, type Promotion, shortHash } from "../src/models.ts";
 import { changedRoute, PANES, type Route, type RouteChange, routeOf, searchOf } from "../src/route.ts";
 import {
   bytes,
@@ -171,10 +165,12 @@ describe("a formatted value", () => {
       [seconds(7200), "2 h"],
       [bytes(999), "999 B"],
       [bytes(1000), "1.0 kB"],
+      [bytes(1_000_000), "1.0 MB"],
       [bytes(2_500_000), "2.5 MB"],
       [percent(null), "not recorded"],
       [percent(0), "0.0%"],
       [percent(0.004), "0.4%"],
+      [percent(0.0994), "9.9%"],
       [percent(0.1), "10%"],
       [percent(0.456), "46%"],
       [duration("2026-11-01T00:00:00Z", null), "no end"],
@@ -326,6 +322,7 @@ describe("what the Campaign pane reads off its comparisons", () => {
       move: 55,
       tally: { wins: 4, losses: 1, ties: 10 },
       reading: "no-step",
+      valid: { old: { valid: 27, solves: 30 }, fresh: { valid: 0, solves: 0 } },
       noise: { tally: { wins: 5, losses: 5, ties: 5 }, p: 0.62, scores: [], flips: 0 },
     };
     const noNoiseBar: ComparisonBar = {
@@ -364,10 +361,11 @@ describe("what the Campaign pane reads off its comparisons", () => {
     ]);
     expect(omittedNoise[0]).toMatchObject({ key: "g-omitted", noiseBand: null });
 
-    const headrooms = headroomRows([stepBar, saturatedBar]);
+    const headrooms = headroomRows([bar("open", "s1", 10, null), stepBar, saturatedBar, balancedNoiseBar]);
     expect(headrooms).toMatchObject([
-      { key: "g-1", oldPct: 80, freshPct: 100, headroomPct: 80 },
-      { key: "g-2", oldPct: 100, freshPct: 100, headroomPct: 0 },
+      { key: "g-1", scored: 15, oldPct: 80, freshPct: 100, headroomPct: 80 },
+      { key: "g-2", scored: 15, oldPct: 100, freshPct: 100, headroomPct: 0 },
+      { key: "g-3", scored: 15, oldPct: 90, freshPct: null, headroomPct: null },
     ]);
 
     const efficiencies = efficiencyRows([bar("empty", "s1", 5, null), stepBar, saturatedBar]);
@@ -384,31 +382,22 @@ describe("what the Campaign pane reads off its comparisons", () => {
 
     expect(
       spendRoles([
-        { role: "solver", dollars: 55 },
+        { role: "solver", dollars: 54.5 },
+        { role: "helper", dollars: 0.5 },
         { role: "examiner", dollars: 30 },
         { role: "builder", dollars: 10 },
         { role: "diagnoser", dollars: 5 },
         { role: "referee", dollars: 0 },
       ]),
     ).toEqual([
-      { role: "solver", label: "Solves", dollars: 55, pct: 55 },
+      { role: "solver", label: "Solves", dollars: 54.5, pct: 55 },
+      { role: "helper", label: "helper", dollars: 0.5, pct: 1 },
       { role: "examiner", label: "Examiner", dollars: 30, pct: 30 },
       { role: "builder", label: "Builder", dollars: 10, pct: 10 },
       { role: "diagnoser", label: "Diagnoser", dollars: 5, pct: 5 },
     ]);
     expect(spendRoles([])).toEqual([]);
 
-    const spend: SpendPoint[] = [
-      { at: "2026-12-07T00:00:00Z", move: "x-1", moveIndex: 2, step: "examiner", billed: 5, cumulative: 5 },
-      {
-        at: "2026-12-07T01:00:00Z",
-        move: "g-1",
-        moveIndex: 10,
-        step: "comparison",
-        billed: 20,
-        cumulative: 25,
-      },
-    ];
     const promos: Promotion[] = [
       {
         harness: "h-b",
@@ -433,7 +422,8 @@ describe("what the Campaign pane reads off its comparisons", () => {
         afterComparison: "g-1",
       },
     ];
-    expect(promotionSpendMarks(spend, promos, { "h-b": "B", "h-c": "C" })).toEqual([
+    const unread = promos.map((promo) => ({ ...promo, afterComparison: null }));
+    expect(promotionSpendMarks([...unread, ...promos], { "h-b": "B", "h-c": "C" })).toEqual([
       { move: "g-1", label: "B, C", toStarter: true },
     ]);
   });

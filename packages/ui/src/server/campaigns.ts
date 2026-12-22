@@ -186,13 +186,18 @@ function validShare(counts: readonly number[]): Share {
 
 export function steppedOf(
   tested: {
-    readonly differences: readonly number[];
+    readonly wins: number;
+    readonly losses: number;
+    readonly ties: number;
+    readonly p: number;
+    readonly differences?: readonly number[];
     readonly unbilled?: readonly number[];
     readonly test?: StepTest;
   },
   method?: StepTest,
 ) {
-  const { wins, losses, ties, p } = testOf(tested.unbilled ?? tested.differences, tested.test ?? method);
+  const scores = tested.unbilled ?? tested.differences;
+  const { wins, losses, ties, p } = scores === undefined ? tested : testOf(scores, tested.test ?? method);
   return { tally: { wins, losses, ties }, p };
 }
 

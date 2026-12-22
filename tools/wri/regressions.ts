@@ -25,18 +25,14 @@ import {
 import { indexOf } from "./folds.ts";
 import type { DomainReadiness } from "./trajectory.ts";
 
-const T_ONE_SIDED_90 = [
-  3.0777, 1.8856, 1.6377, 1.5332, 1.4759, 1.4398, 1.4149, 1.3968, 1.383, 1.3722, 1.3634, 1.3562, 1.3502,
-  1.345, 1.3406, 1.3368, 1.3334, 1.3304, 1.3277, 1.3253, 1.3232, 1.3212, 1.3195, 1.3178, 1.3163, 1.315,
-  1.3137, 1.3125, 1.3114, 1.3104,
-];
-const Z_90 = 1.2815515655446004;
+const T_STEPS = 2000;
 
 function oneSidedT90(k: number): number {
-  const df = k - 1;
-  const exact = T_ONE_SIDED_90[df - 1];
-  if (exact !== undefined) return exact;
-  return Z_90 + (Z_90 ** 3 + Z_90) / (4 * df) + (5 * Z_90 ** 5 + 16 * Z_90 ** 3 + 3 * Z_90) / (96 * df * df);
+  const angle = (step: number) => ((step / T_STEPS) * Math.PI) / 2;
+  const weights = Array.from({ length: T_STEPS }, (_, step) => Math.cos(angle(step + 0.5)) ** (k - 2));
+  let left = 0.8 * weights.reduce((sum, weight) => sum + weight, 0);
+  const at = weights.findIndex((weight) => (left -= weight) <= 0);
+  return Math.sqrt(k - 1) * Math.tan(angle(at + 1 + left / (weights[at] ?? 1)));
 }
 
 export function baselineBand(values: readonly number[]) {

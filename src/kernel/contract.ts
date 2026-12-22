@@ -70,13 +70,14 @@ export function pointsFault(objective: Objective | undefined, hidden: JsonValue)
   const sound =
     given.length >= POINTS.least &&
     given.length <= POINTS.most &&
+    new Set(given.map((point) => (isString(point) ? point.trim() : point))).size === given.length &&
     given.every((point) => {
-      const length = isString(point) && !point.includes("\n") ? point.trim().length : 0;
+      const length = isString(point) && !/[\r\n]/u.test(point) ? point.trim().length : 0;
       return length >= POINTS.shortest && length <= POINTS.longest;
     });
   return sound
     ? null
-    : `a judged task needs hidden.judge_points: ${String(POINTS.least)} to ${String(POINTS.most)} single-line strings of ${String(POINTS.shortest)} to ${String(POINTS.longest)} characters`;
+    : `a judged task needs hidden.judge_points: ${String(POINTS.least)} to ${String(POINTS.most)} different single-line strings of ${String(POINTS.shortest)} to ${String(POINTS.longest)} characters`;
 }
 
 function criterionFault(text: unknown): string | null {

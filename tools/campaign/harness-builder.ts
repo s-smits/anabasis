@@ -90,7 +90,7 @@ const ENDED = "campaign.ended";
 
 type Made = Extract<
   ScheduledAction,
-  { move: "draft" | "accept" | "prepare" | "examine" | "compare" | "promote" | "revert" }
+  { move: "draft" | "accept" | "prepare" | "examine" | "compare" | "promote" }
 >;
 
 async function goesOn(log: string, from: number, error: Error, host: Seats["host"]): Promise<boolean> {
@@ -489,7 +489,7 @@ export async function harnessBuilder(
       const from = countLogLines(log);
       const requested = nextAction(events, plan);
       const active = made < most && !values["dry-run"];
-      const pausable = !active || !["end", "promote", "revert"].includes(requested.move);
+      const pausable = !active || !["end", "promote"].includes(requested.move);
       if (active && pausable) {
         if (!("id" in requested) && checkAblationPause(log, values) !== null) return requested;
         const wallSeconds = campaign?.limits.wallSeconds ?? LIMITS.wallSeconds;

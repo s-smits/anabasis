@@ -57,7 +57,9 @@ const GUIDE = "harness/agent/BUILT_AGENTS.md";
 const SUMMARISER = "You are a context summarization assistant.";
 const VOTES_IN_FLIGHT = 16;
 
-const STAND_IN = "Rehearsal stand-in: the archived task names no point for the Judge.";
+const STAND_INS = ["first", "second"].map(
+  (nth) => `Rehearsal stand-in: the archived task names no ${nth} point for the Judge.`,
+);
 
 const contentOf = ({ family, publicInput, hidden }: Task): string => {
   const record = asRecord(publicInput);
@@ -366,7 +368,7 @@ function scriptedExaminer(
         hidden:
           pointsFault(contract.objective, task.hidden) === null
             ? (task.hidden ?? null)
-            : { ...asRecord(task.hidden), judge_points: [STAND_IN, STAND_IN] },
+            : { ...asRecord(task.hidden), judge_points: STAND_INS },
       },
     }));
     const groups = Map.groupBy(pairs, ({ task }) => task.checker);

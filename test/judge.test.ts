@@ -21,6 +21,38 @@ import { join, resolve } from "../src/meta/path.ts";
 const CANARY = "hidden-canary-j4";
 const PNG_1X1 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const chunk = (tag: string, size = 0) => `\0\0\0${String.fromCharCode(size)}${tag}${"0".repeat(size + 4)}`;
+const png = (...chunks: readonly string[]) => `\u0089PNG\r\n\u001A\n${chunks.join("")}`;
+const [HEAD, DATA, END] = [chunk("IHDR", 13), chunk("IDAT", 2), chunk("IEND")];
+const IMAGES = [
+  png(HEAD, DATA, END),
+  "\u00FF\u00D8\u00FF\u00E0\u00FF\u00D9",
+  "GIF87a",
+  "GIF89a",
+  "RIFF0000WEBP",
+];
+const NEAR_IMAGES = [
+  png(),
+  png(HEAD, END),
+  png(HEAD, DATA),
+  png(HEAD, chunk("acTL"), DATA, END),
+  png(HEAD, DATA, chunk("IEND", 1)),
+  png(HEAD, DATA, chunk("tEXt", 9).slice(0, -1)),
+  png(chunk("IHDR", 12), DATA, END),
+  png(chunk("JHDR", 13), DATA, END),
+  `X${png(HEAD, DATA, END).slice(1)}`,
+  "\u00FF\u00D8\u00FF\u00E0",
+  "\u00FF\u00D8\u00FF\u00E0\u00FF\u00D8",
+  "\u00FF\u00D8\u00FF\u00F7\u00FF\u00D9",
+  "\u00FF\u00D8\u00FF\u00FF\u00D9\0",
+  "\0\u00D8\u00FF\u00E0\u00FF\u00D9",
+  "\u00FF\0\u00FF\u00E0\u00FF\u00D9",
+  "\u00FF\u00D8\0\u00E0\u00FF\u00D9",
+  "GIF88a",
+  "RIFX0000WEBP",
+  "RIFF0000WAVE",
+  "<svg/>",
+];
 const TASK: Task = {
   taskId: "t-1",
   family: "memo",
@@ -492,15 +524,15 @@ describe("the pairwise judge", () => {
     const badNb = JSON.stringify({
       cells: [{ cell_type: "code", source: "x", outputs: [{ data: { "image/png": `!${PNG_1X1}` } }] }],
     });
-    const truncPng = Buffer.from(PNG_1X1, "base64").subarray(0, 36).toString("base64");
-    const shortJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64");
+    const kinds = [...IMAGES, ...NEAR_IMAGES].map((bytes, at) => ({
+      path: `kind-${String(at)}.bin`,
+      base64: Buffer.from(bytes, "latin1").toString("base64"),
+    }));
     const files = keepAnswerFiles(log, [
       { path: "forest.png", base64: PNG_1X1 },
       { path: "report.docx", base64: docx },
-      { path: "vector.svg", base64: Buffer.from("<svg/>").toString("base64") },
       { path: "bad.docx", base64: Buffer.from("PK\u0003\u0004corrupt").toString("base64") },
-      { path: "trunc.png", base64: truncPng },
-      { path: "short.jpg", base64: shortJpg },
+      ...kinds,
       ...textFiles([{ path: "bad-img.ipynb", text: badNb }]),
     ]);
     append(log, "verdict", {
@@ -516,18 +548,16 @@ describe("the pairwise judge", () => {
       { log, comparison: "g-img", task: TASK, contract: CONTRACT, first: "s-img", second: "s-plain" },
     );
     const pair = read(log).find(({ kind }) => kind === "referee.pair")?.data;
-    expect(pair?.extracts).toEqual({ files: 7, empty: 0, faults: 0, truncated: 0 });
+    expect(pair?.extracts).toEqual({ files: files.length, empty: 0, faults: 0, truncated: 0 });
     expect(pair).toMatchObject({ judge: 1, holistic: 1 });
     expect(sawImage).toEqual([true, true]);
-    expect(
-      openings.every(
-        (shown) =>
-          !shown.includes("vector.svg\\n  [image: read") &&
-          !shown.includes("trunc.png\\n  [image: read") &&
-          !shown.includes("short.jpg\\n  [image: read") &&
-          !shown.includes("bad-img.ipynb/cell-0"),
-      ),
-    ).toBe(true);
+    expect(openings.length).toBeGreaterThan(0);
+    for (const shown of openings) {
+      expect(kinds.filter(({ path }) => shown.includes(`${path}\\n  [image: read`))).toEqual(
+        kinds.slice(0, IMAGES.length),
+      );
+      expect(shown).not.toContain("bad-img.ipynb/cell-0");
+    }
   });
 
   it("keeps Judge evidence free of host counters in both orders with offline read-only files and images", async () => {

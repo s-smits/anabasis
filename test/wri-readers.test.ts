@@ -2426,9 +2426,21 @@ describe("the hours between two events", () => {
     expect(spend).toContain("disjoint hours: cand 0.50, starter 0.00");
     expect(spend).toContain("h-starte starter: 2 solves, mean $0.23/solve");
     expect(spend).toContain("h-built: 2 solves, mean $0.38/solve (+67% vs starter)");
-    const exec = executionRows(indexOf(logEvents)).join("\n");
+    const call = (ms: number, text: string) =>
+      ev("solve.call", { solve: "s-old-1", tool: "bash", args: {}, isError: false, ms, text });
+    const calls = [
+      call(285_000, "Command exited with code 2"),
+      call(284_999, "Command exited with code 0"),
+      ev("solve.compacted", { solve: "s-old-1" }, t0),
+    ];
+    const exec = executionRows(indexOf([...logEvents, ...calls])).join("\n");
     expect(exec).toContain("turns med 4 (valid 4)/");
     expect(exec).toContain("$0.20/solve");
+    expect(exec.match(/, \d+ non-zero\).*/gu)?.slice(0, 2)).toEqual([
+      ", 1 non-zero) · 1 compactions",
+      ", 0 non-zero)",
+    ]);
+    expect(exec.match(/long calls \d+/gu)?.slice(0, 2)).toEqual(["long calls 1", "long calls 0"]);
   });
 
   it("ranks shared public decisions only on draws after completed practice, even if a target was later retired", () => {

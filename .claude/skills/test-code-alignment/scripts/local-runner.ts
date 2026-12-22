@@ -26,6 +26,7 @@ import { dirname, isAbsolute, isPrivateEnvPath, join, resolve } from "#src/meta/
 import { runCaptured } from "#src/meta/subprocess.ts";
 import { claimRoot, SUITE_SCRATCH_ROOT } from "#src/sandbox/policy.ts";
 import { PER_TEST_WALL_MS, TEST_COMMAND } from "#tools/runtime/test-suite.ts";
+import { alone, endedItself } from "./box.ts";
 import { cleanLocalTestEnv, type FileCoverage } from "./shared.ts";
 
 const BUN_TAIL_BAIL =
@@ -112,13 +113,15 @@ export async function runBunTest(
       ...flags,
       ...paths.map(exactPath),
     ];
-    const ran = await runCaptured(argv, {
+    const ran = await runCaptured(alone(argv), {
       cwd,
       env: cleanLocalTestEnv(runTmp.path),
       timeout: seconds * 1000,
       ...keyIfDefined("signal", limits.signal),
     });
-    return { said: parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped), stderr: ran.stderr };
+    const said =
+      endedItself(ran.exitCode) || parseBunVerdict(ran.exitCode, ran.stderr, paths.length, grouped);
+    return { said, stderr: ran.stderr };
   } finally {
     await runTmp.release();
   }

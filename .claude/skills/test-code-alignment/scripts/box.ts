@@ -1,0 +1,78 @@
+import { sha256 } from "#src/meta/digest.ts";
+import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
+import { capturedJsonParse } from "#src/meta/json-runtime.ts";
+import { asRecord } from "#src/meta/json-shape.ts";
+import { basename, join } from "#src/meta/path.ts";
+import { type BoxEngine, MUTATION_RUNS, quoted } from "#tools/runs/host-config.ts";
+
+const DOCKERFILE = ".claude/skills/test-code-alignment/scripts/box/Dockerfile";
+const CONTENTS = [DOCKERFILE, "package.json", "bun.lock", "packages/ui/package.json", "packages/ui/bun.lock"];
+const REPOSITORY = "ana-mutate-box";
+const INSIDE = "/etc/ana-mutate-box";
+const LIMITS = "--cpus 4 --memory 8g --pids-limit 4096";
+const ALONE = "bwrap --dev-bind / / --unshare-user --unshare-pid --proc /proc --die-with-parent".split(" ");
+const KILLED_FROM_INSIDE = 137;
+
+export const inBox = (): boolean => existsSync(INSIDE);
+
+// SAFETY: a mutant of code that kills processes can kill every program of the user, so mutants of this repository start only in the box.
+export function needsBox(root: string): boolean {
+  const manifest = join(root, "package.json");
+  if (inBox() || !existsSync(manifest)) return false;
+  return asRecord(capturedJsonParse(readFileSync(manifest, "utf8")))?.name === "anabasis";
+}
+
+// SAFETY: in the box each test run gets a process list of its own, so a mutant that kills everything ends that run and not the mutation tool beside it.
+export const alone = (argv: readonly string[]): readonly string[] => (inBox() ? [...ALONE, ...argv] : argv);
+
+export const endedItself = (exitCode: number | null): boolean => inBox() && exitCode === KILLED_FROM_INSIDE;
+
+export function boxImage(root: string, bun: string): string {
+  const texts = CONTENTS.map((path) => readFileSync(join(root, path), "utf8"));
+  return `${REPOSITORY}:${bun}-${sha256(texts.join("\0")).slice(0, 12)}`;
+}
+
+const nameOf = (dir: string) => quoted(`ana-mutate-${basename(dir)}`);
+
+export const boxEnd = (engine: BoxEngine, dir: string): string =>
+  `${engine} rm -fv ${nameOf(dir)} >/dev/null 2>&1 || true`;
+
+export const boxReady = (engine: BoxEngine): readonly string[] => [
+  `${engine} info >/dev/null 2>&1 || exit 71`,
+  `find "$HOME/${MUTATION_RUNS}" -mindepth 1 -maxdepth 1 -mtime +2 -exec rm -rf {} + 2>/dev/null || true`,
+];
+
+export const boxBuild = (engine: BoxEngine, image: string, bun: string): string =>
+  [
+    `if ! ${engine} image inspect ${quoted(image)} >/dev/null 2>&1; then`,
+    '  context="$d-side/context"; mkdir -p "$context/packages/ui"',
+    `  cp ${quoted(DOCKERFILE)} package.json bun.lock "$context/"`,
+    '  cp packages/ui/package.json packages/ui/bun.lock "$context/packages/ui/"',
+    `  ${engine} build -q --build-arg BUN=${quoted(bun)} -t ${quoted(image)} "$context" >/dev/null`,
+    `  for old in $(${engine} image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '(^|/)${REPOSITORY}:' | grep -vF ${quoted(image)}); do`,
+    `    ${engine} rmi "$old" >/dev/null 2>&1 || true`,
+    "  done",
+    "fi",
+  ].join("\n");
+
+const OPEN: Readonly<Record<BoxEngine, string>> = {
+  docker: "--security-opt systempaths=unconfined",
+  podman: "--security-opt unmask=ALL --security-opt label=disable",
+};
+
+// SAFETY: the box has its own process list, no capability and no network; the unconfined options, and a /tmp off the image's overlay, only let a test start its own Bubblewrap.
+export function boxRun(engine: BoxEngine, image: string, dir: string, command: string): string {
+  return [
+    `d="$HOME/${dir}"`,
+    `set -- -v "$d:$d" -v "$d-side:$d-side" -v /tmp`,
+    `objects="$(cat "$d/.git/objects/info/alternates" 2>/dev/null || true)"`,
+    `if [ -n "$objects" ]; then set -- "$@" -v "$objects:$objects:ro"; fi`,
+    ...(engine === "podman"
+      ? [
+          `if [ "$(podman info --format '{{.Host.Security.Rootless}}')" = true ]; then set -- "$@" --userns=keep-id; fi`,
+        ]
+      : []),
+    boxEnd(engine, dir),
+    `exec ${engine} run --rm --init -i --pull=never --name ${nameOf(dir)} ${LIMITS} --network none --cap-drop ALL --user "$(id -u):$(id -g)" -e HOME=/box --security-opt no-new-privileges --security-opt seccomp=unconfined --security-opt apparmor=unconfined ${OPEN[engine]} "$@" -w "$d" ${quoted(image)} ${command}`,
+  ].join("\n");
+}

@@ -384,7 +384,6 @@ async function exportPiTree(
   const part = `${into}.part-${String(runtimeProcess.pid)}`;
   const hDir = join(part, HARNESS_DIR);
   const origin = await placeHarness(hDir, source);
-  // Hash the kept harness before export stripping or cross-platform Python rebuilds mutate it.
   const harnessDigest = (await openHarness(hDir)).digest;
   const { removed } = stripHostOnly(hDir, await answerKeysOfSource(source));
   const toolTree = join(hDir, TOOL_TREE_DIR);

@@ -1,11 +1,11 @@
 ---
 name: simplify
-description: "Run `/simplify` before committing: `H1`–`H11` cuts, adjacent-file folds, `not-slop.tsv`, complexity measurement (`git complexity`), and comment ratchet (`ratchet.ts`)."
+description: "Run `/simplify` before committing: `H1`–`H11` cuts, adjacent-file folds, `not-slop.tsv`, and complexity measurement (`git complexity`)."
 ---
 
 # Simplify, complexity & comments
 
-Repository `/simplify` workflow, complexity instrumentation (`stack-complexity.py` / `git complexity`), and `ana/no-comments` audit (`ratchet.ts`; see [references/complexity-and-comments.md](references/complexity-and-comments.md)). Work inline without touching another session's PR; fix uncovered correctness bugs under task authority and report them separately.
+Repository `/simplify` workflow, complexity instrumentation (`stack-complexity.py` / `git complexity`), and `ana/no-comments` audit (see [references/complexity-and-comments.md](references/complexity-and-comments.md)). Work inline without touching another session's PR; fix uncovered correctness bugs under task authority and report them separately.
 
 ## 1. Route the invocation (and escalate early to `commit-r`)
 
@@ -18,7 +18,7 @@ Scope defaults to named arguments (code, worktree, PR, commit, range, paths) or 
 | `"why do we even need X?"` / `"one layer higher"` | Name the owning abstraction first; revert leaf patches and fix the single shared layer |
 | `"is it simple enough?"` / `"git complexity"` | Measure with `stack-complexity.py --per-file` and give a read-only verdict first |
 | `"consolidate files"` / `"merge adjacent modules"` | Run step 3's adjacent-file fold check (`H8`); escalate cross-compartment rewrites to `commit-r` |
-| Comment cleanup / `ana/no-comments` ratchet | Audit categories & tighten `tools/oxlint/comment-ratchet.tsv` via `ratchet.ts` ([complexity-and-comments.md](references/complexity-and-comments.md)) |
+| Comment cleanup / `ana/no-comments` | Audit by category ([complexity-and-comments.md](references/complexity-and-comments.md)) |
 | Bare `/simplify` on own diff or PR | Read the diff as if a colleague wrote it; apply steps 2–6 |
 | Mutation survivor / cold function ([test-code-alignment](../test-code-alignment/SKILL.md)) | Try `H1`, `H6`, and `H7` before adding any test; kill clusters, never pinned wording |
 
@@ -57,7 +57,7 @@ Evaluate shapes from largest cut to smallest:
 | H8 | **Wrapper reflex & fragmented siblings** | Call owner directly, inline, or fold adjacent file under 800 lines |
 | H9 | **Redundant I/O, repeated work, excess memory** | Stream, hoist, lazy-import, symlink read-only trees; reject speculative cache shims |
 | H10 | **Test, fixture & execution bloat** | Amputate presentation suites; consolidate high-importance suites via `commit-r` + `mutate.ts` |
-| H11 | **Prose & comment bloat** | State once in owner; strip tautologies/stale/excuse comments (`ratchet.ts`) |
+| H11 | **Prose & comment bloat** | State once in owner; strip tautologies/stale/excuse comments |
 
 **Simplification ladder** (stop at first rung that holds): (1) broken rule-13 chain (`owner → live reader → decision → evidence → hostile test`: delete); (2) handled one layer higher; (3) already owned in repo; (4) upstream/native primitive; (5) one table-driven expression; (6) minimal implementation (~80% outcome in 20–30% of the code).
 
@@ -65,11 +65,11 @@ Evaluate shapes from largest cut to smallest:
 
 - **Disagreement test:** a site stays only on **one verifiable sentence** naming a file, test, log, or `AGENTS.md` rule (`"a test pins it"`, `"touches many files"`, `"just a few lines"` fail). Record retained scan sites via `bun run not-slop -- answer <id> "<reason>"`.
 - **Must not cut:** (1) Rule 3 wall byte-identity (`seat-view.ts` + wall tests); (2) typed `null` for unknown; (3) historical `EVENT_KINDS`; (4) code owns conditions / models own content (`AGENTS.md` §2) and rules 4, 5, 7, 8; (5) protected paths (`AGENTS.md` §11).
-- **Budgets:** bug fix `<= 5` prod lines, `<= 1` new function, `0` new modules; pure simplification `<= 0` net prod lines. Ceilings: 800 lines/file, 115 lines/fn (`source-policy.json` stays empty). Tighten `comment-ratchet.tsv` via `bun .claude/skills/simplify/scripts/ratchet.ts --write` whenever comments drop.
+- **Budgets:** bug fix `<= 5` prod lines, `<= 1` new function, `0` new modules; pure simplification `<= 0` net prod lines. Ceilings: 800 lines/file, 115 lines/fn (no file is exempt).
 
 ## 5. Follow the strand & mandatory hostile full-diff audit
 
-Remove or update every field, guard, caller, test, `not-slop.tsv`, `comment-ratchet.tsv`, `answered-survivors.tsv`, and doc path in the same pass. Before committing, read the **entire `git diff <base>`** with fresh eyes against five gates:
+Remove or update every field, guard, caller, test, `not-slop.tsv`, `answered-survivors.tsv`, and doc path in the same pass. Before committing, read the **entire `git diff <base>`** with fresh eyes against five gates:
 1. Any new wrapper, helper, flag, module, or un-folded single-importer sibling (`H8`)?
 2. Does every surviving hunk pass the Revert-to-Minimal Probe and Disagreement Test?
 3. Did total concepts, files/edges, branches, and net prod lines actually fall?

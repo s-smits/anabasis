@@ -1,6 +1,6 @@
 // no fix
 import { defineRule } from "@oxlint/plugins";
-import { hasMinWords } from "#tools/oxlint/comment-ratchet.ts";
+import { hasMinWords } from "#tools/oxlint/comment-markers.ts";
 import type { RuleExample } from "#tools/oxlint/rule-examples.ts";
 
 const DIRECTIVE =

@@ -28,7 +28,6 @@ PROMPT_FILES = (
     "src/audit/probe.ts", "tools/campaign/campaign-actions.ts", "tools/campaign/campaign-terms.ts",
 )
 WAIVER_FILE = "tools/oxlint/not-slop.tsv"
-POLICY_FILE = "tools/loc/source-policy.json"
 
 DECISION = re.compile(r"\bif\s*\(|\bfor\s*\(|\bwhile\s*\(|\bcase\s+|\bcatch\s*\(|&&|\|\||\?\?|\?\.|\s\?\s")
 SHELL_DECISION = re.compile(r"^\s*(?:if|elif|for|while|until|case)\b|&&|\|\|", re.M)
@@ -61,7 +60,6 @@ class Measure:
     refusal_codes: int = 0
     env_knobs: int = 0
     waived_findings: int = 0
-    copied_ceilings: int = 0
     prompt_bytes: int = 0
 
 
@@ -72,8 +70,7 @@ LABEL = {
     "hub_files": "hub files (fan-out >= p90)", "max_fanin": "max fan-in",
     "exports": "exported symbols", "optional_fields": "optional fields",
     "wide_signatures": "signatures with 5+ params", "refusal_codes": "distinct refusal codes",
-    "env_knobs": "environment knobs", "waived_findings": "waived findings",
-    "copied_ceilings": "copied-file ceilings", "prompt_bytes": "prompt literal bytes",
+    "env_knobs": "environment knobs", "waived_findings": "waived findings", "prompt_bytes": "prompt literal bytes",
 }
 GROUPS = (
     ("how much is there", ("files", "nonblank", "test_nonblank")),
@@ -81,7 +78,7 @@ GROUPS = (
     ("how tangled", ("import_edges", "mean_fanout", "hub_files", "max_fanin")),
     ("how wide the interface", ("exports", "optional_fields", "wide_signatures")),
     ("how many rules", ("refusal_codes", "env_knobs")),
-    ("how much is excused", ("waived_findings", "copied_ceilings")),
+    ("how much is excused", ("waived_findings",)),
     ("how much a model reads", ("prompt_bytes",)),
 )
 
@@ -145,13 +142,9 @@ def wide_signatures(text: str) -> int:
     return sum(1 for m in SIGNATURE.finditer(text) if m.group(1).strip() and m.group(1).count(",") >= 4)
 
 
-def excused(repo: str, rev: str) -> tuple[int, int]:
+def excused(repo: str, rev: str) -> int:
     rows = [line for line in blob(repo, rev, WAIVER_FILE).splitlines() if line.strip()]
-    try:
-        policy = json.loads(blob(repo, rev, POLICY_FILE) or "{}")
-    except json.JSONDecodeError:
-        policy = {}
-    return max(0, len(rows) - 1), len(policy.get("copiedFileLimits", {}))
+    return max(0, len(rows) - 1)
 
 
 def subpath_aliases(repo: str, rev: str) -> dict[str, str]:
@@ -219,7 +212,7 @@ def measure(repo: str, rev: str, per_file: bool) -> tuple[Measure, dict[str, int
         total.hub_files = sum(1 for count in fanout.values() if count >= p90)
     total.max_fanin = max(fanin.values(), default=0)
     total.decision_density = round(total.decisions / max(1, total.nonblank) * 100, 2)
-    total.waived_findings, total.copied_ceilings = excused(repo, rev)
+    total.waived_findings = excused(repo, rev)
     for path in PROMPT_FILES:
         if path in paths:
             total.prompt_bytes += literal_bytes(blob(repo, rev, path))

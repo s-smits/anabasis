@@ -35,6 +35,6 @@ bun tools/loc/source-policy.ts
 | --- | --- |
 | Branching, pushing, restacking, sanitizing, or writing release notes | [stack-pr](../stack-pr/SKILL.md) (`stack.ts`, `bun run land`) |
 | Shrinking an open stack or folding multi-PR churn before landing | [consolidate-stack](../consolidate-stack/SKILL.md) (`analyze.ts`, `republish.ts`) |
-| Running pre-commit simplification, complexity checks, or comment ratchets | [simplify](../simplify/SKILL.md) or [commit-r](../commit-r/SKILL.md) → [test-code-alignment](../test-code-alignment/SKILL.md) |
+| Running pre-commit simplification or complexity checks | [simplify](../simplify/SKILL.md) or [commit-r](../commit-r/SKILL.md) → [test-code-alignment](../test-code-alignment/SKILL.md) |
 | `preflight.ts` flags a seat/wall surface (`seat-view.ts` required) | [design-and-seats](../design-and-seats/SKILL.md) |
 | `preflight.ts` flags scoring/log replay or live-run checks | [comparison-reading](../comparison-reading/SKILL.md) + [run-management](../run-management/SKILL.md) + [campaign-checkup](../campaign-checkup/SKILL.md) |

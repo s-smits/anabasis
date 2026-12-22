@@ -15,21 +15,6 @@ import { dirname, isAbsolute, join, relative, resolve } from "#src/meta/path.ts"
 import { runtimeProcess } from "#src/meta/process.ts";
 import { nonblankLines } from "#src/meta/text.ts";
 import { importsOf } from "../runtime/gate.ts";
-import sourcePolicy from "./source-policy.json" with { type: "json" };
-
-interface TokenFacts {
-  literals: Set<string>;
-  calls: Set<string>;
-  worstFunction: { lines: number; name: string };
-}
-
-const LITERAL_KINDS = new Set<SyntaxKind>([
-  SyntaxKind.StringLiteral,
-  SyntaxKind.NoSubstitutionTemplateLiteral,
-  SyntaxKind.TemplateHead,
-  SyntaxKind.TemplateMiddle,
-  SyntaxKind.TemplateTail,
-]);
 
 function lineOf(lineStarts: number[], pos: number): number {
   let [lo, hi] = [0, lineStarts.length - 1];
@@ -41,15 +26,14 @@ function lineOf(lineStarts: number[], pos: number): number {
   return lo + 1;
 }
 
-function scanTokens(text: string): TokenFacts {
+function longestFunction(text: string): { readonly lines: number; readonly name: string } {
   const scanner = createScanner(true, undefined, text);
   const lineStarts = computeLineStarts(text);
-  const [literals, calls] = [new Set<string>(), new Set<string>()];
   const open: { startLine: number; depth: number; name: string }[] = [];
   const templateStack: number[] = [];
   let worst = { lines: 0, name: "" };
   let [braceDepth, parenDepth, lastEnd] = [0, 0, -1];
-  let [prevKind, prevPrevKind] = [SyntaxKind.Unknown, SyntaxKind.Unknown];
+  let prevKind = SyntaxKind.Unknown;
   let lastNamed = "<anonymous>";
   let pending: { startLine: number; parenDepth: number; name: string } | null = null;
   for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
@@ -64,16 +48,12 @@ function scanTokens(text: string): TokenFacts {
       kind = scanner.reScanTemplateToken(false);
       if (kind === SyntaxKind.TemplateTail) templateStack.pop();
     }
-    if (LITERAL_KINDS.has(kind)) literals.add(scanner.getTokenValue());
     if (kind === SyntaxKind.Identifier) {
       lastNamed = scanner.getTokenText();
       if (pending && prevKind === SyntaxKind.FunctionKeyword) pending.name = lastNamed;
     }
-    if (kind === SyntaxKind.OpenParenToken) {
-      if (prevKind === SyntaxKind.Identifier && prevPrevKind !== SyntaxKind.FunctionKeyword)
-        calls.add(lastNamed);
-      parenDepth += 1;
-    } else if (kind === SyntaxKind.CloseParenToken) parenDepth -= 1;
+    if (kind === SyntaxKind.OpenParenToken) parenDepth += 1;
+    else if (kind === SyntaxKind.CloseParenToken) parenDepth -= 1;
     if (kind === SyntaxKind.FunctionKeyword || kind === SyntaxKind.EqualsGreaterThanToken) {
       pending = { startLine: lineOf(lineStarts, scanner.getTokenStart()), parenDepth, name: lastNamed };
     } else if (kind !== SyntaxKind.OpenBraceToken && prevKind === SyntaxKind.EqualsGreaterThanToken) {
@@ -94,9 +74,9 @@ function scanTokens(text: string): TokenFacts {
       }
       braceDepth -= 1;
     }
-    [prevPrevKind, prevKind] = [prevKind, kind];
+    prevKind = kind;
   }
-  return { literals, calls, worstFunction: worst };
+  return worst;
 }
 
 export const NEW_FILE_CEILING = 800;
@@ -126,13 +106,8 @@ const SOURCE_EXT = /\.[cm]?[jt]sx?$/u;
 const PACKAGE_TEST = /^packages\/[^/]+\/test\//u;
 export const AUTHORED_ROOTS = ["src", "tools", "packages/ui/src"] as const;
 
-const copiedFileLimits: Readonly<Record<string, number>> = sourcePolicy.copiedFileLimits;
-const refusedLiterals: ReadonlySet<string> = new Set(sourcePolicy.refusedLiterals);
-const refusedCalls: ReadonlySet<string> = new Set(sourcePolicy.refusedCalls);
-
 interface SourcePolicyFinding {
-  check:
-    "file-size" | "function-size" | "literal-cut" | "call-cut" | "stale-copy-limit" | "dependency-direction";
+  check: "file-size" | "function-size" | "dependency-direction";
   path: string;
   detail: string;
 }
@@ -285,12 +260,7 @@ export function corpus(
   return files;
 }
 
-function sizeFindings(
-  path: string,
-  text: string,
-  copiedLimit = copiedFileLimits[path],
-  facts: TokenFacts | null = null,
-): SourcePolicyFinding[] {
+export function sourceTextFindings(path: string, text: string): SourcePolicyFinding[] {
   const findings: SourcePolicyFinding[] = [];
   if (path === AGENTS_MD) {
     const bytes = Buffer.byteLength(text, "utf8");
@@ -302,13 +272,16 @@ function sizeFindings(
       });
     }
   }
-  const fileLimit = copiedLimit ?? NEW_FILE_CEILING;
   const lines = nonblankLines(text);
-  if (lines > fileLimit && !(copiedLimit === undefined && path.endsWith(".md"))) {
-    findings.push({ check: "file-size", path, detail: `${lines} nonblank lines exceeds ${fileLimit}` });
+  if (lines > NEW_FILE_CEILING && !path.endsWith(".md")) {
+    findings.push({
+      check: "file-size",
+      path,
+      detail: `${lines} nonblank lines exceeds ${NEW_FILE_CEILING}`,
+    });
   }
-  if (copiedLimit === undefined && /\.tsx?$/u.test(path)) {
-    const worst = (facts ?? scanTokens(text)).worstFunction;
+  if (/\.tsx?$/u.test(path)) {
+    const worst = longestFunction(text);
     if (worst.lines > NEW_FUNCTION_CEILING) {
       findings.push({
         check: "function-size",
@@ -320,55 +293,12 @@ function sizeFindings(
   return findings;
 }
 
-const DEFAULT_CUTS = { literals: refusedLiterals, calls: refusedCalls };
-
-export function sourceTextFindings(
-  path: string,
-  text: string,
-  cuts: { readonly literals: ReadonlySet<string>; readonly calls: ReadonlySet<string> } = DEFAULT_CUTS,
-): SourcePolicyFinding[] {
-  const { literals, calls } = cuts;
-  const copied = copiedFileLimits[path];
-  const needsTokens = /\.tsx?$/u.test(path) && (copied === undefined || literals.size > 0 || calls.size > 0);
-  const facts = needsTokens ? scanTokens(text) : null;
-  const findings = sizeFindings(path, text, copied, facts);
-  if (facts === null) return findings;
-  for (const literal of literals)
-    if (facts.literals.has(literal))
-      findings.push({ check: "literal-cut", path, detail: `reintroduces ${JSON.stringify(literal)}` });
-  for (const call of calls)
-    if (facts.calls.has(call)) findings.push({ check: "call-cut", path, detail: `reintroduces ${call}()` });
-  return findings;
-}
-
-function staleCopyLimits(read: (path: string) => string | null): SourcePolicyFinding[] {
-  return Object.keys(copiedFileLimits).flatMap((path): SourcePolicyFinding[] => {
-    const text = read(path);
-    if (text === null) {
-      return [
-        { check: "stale-copy-limit", path, detail: "copied-file ceiling names a file that no longer exists" },
-      ];
-    }
-    return sizeFindings(path, text).length === 0
-      ? [
-          {
-            check: "stale-copy-limit",
-            path,
-            detail: `${nonblankLines(text)} nonblank lines and no function over ${NEW_FUNCTION_CEILING}: the ceiling exempts nothing`,
-          },
-        ]
-      : [];
-  });
-}
-
 function sourcePolicyFindings(): SourcePolicyFinding[] {
   const cwd = runtimeProcess.cwd();
   const paths = walkRoots(SOURCE_ROOTS);
-  const onDisk = new Set(paths);
   return [
     ...paths.flatMap((path) => sourceTextFindings(path, readFileSync(path, "utf8"))),
     ...(existsSync(AGENTS_MD) ? sourceTextFindings(AGENTS_MD, readFileSync(AGENTS_MD, "utf8")) : []),
-    ...staleCopyLimits((path) => (onDisk.has(path) ? readFileSync(path, "utf8") : null)),
     ...breaches(walkRoots([...PRODUCTION_ROOTS, SKILL_MAIN_ROOT]), (file) => importsOf(cwd, file)).map(
       ({ file, imported, root }) => ({
         check: "dependency-direction" as const,

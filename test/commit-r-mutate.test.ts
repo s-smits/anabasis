@@ -687,6 +687,16 @@ describe("the mutation oracle", () => {
       'import { expect, it } from "bun:test";\nimport { run } from "../src/host.ts";\nit("runs", () => expect(typeof run).toBe("function"));\n',
     );
     expect(indexSuites(spawnerTree).orderedFor("src/child.ts")).toStrictEqual(["test/host.test.ts"]);
+    mkdirSync(join(spawnerTree, ".githooks"));
+    writeFileSync(join(spawnerTree, ".githooks", "pre-push"), 'exec bun "$(dirname "$0")/../src/child.ts"\n');
+    writeFileSync(
+      join(spawnerTree, "test", "hook.test.ts"),
+      'import { join } from "node:path";\nconst hook = join(import.meta.dir, "..", ".githooks", "pre-push");\nBun.spawnSync(["sh", hook]);\n',
+    );
+    expect(indexSuites(spawnerTree).orderedFor("src/child.ts").toSorted()).toStrictEqual([
+      "test/hook.test.ts",
+      "test/host.test.ts",
+    ]);
     expect(
       spawnerGatesFor(spawnerTree, ["src/child.ts"])
         .get("src/child.ts")

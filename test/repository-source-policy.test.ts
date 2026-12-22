@@ -18,20 +18,33 @@ const checks = (text: string): string[] =>
   sourceTextFindings("src/example.ts", text).map((finding) => finding.check);
 
 describe("source policy", () => {
-  it("refuses an authored file and function above the configured limits", () => {
+  it("refuses an authored file above the configured limits", () => {
     expect(checks(Array.from({ length: NEW_FILE_CEILING + 1 }, () => "const x = 1;").join("\n"))).toContain(
       "file-size",
     );
-    const longFunction = [
-      "function tooLong() {",
-      ...Array.from({ length: NEW_FUNCTION_CEILING }, () => "  void 0;"),
-      "}",
-    ].join("\n");
-    expect(checks(longFunction)).toContain("function-size");
     expect(sourceTextFindings("AGENTS.md", "a".repeat(AGENTS_MD_BYTE_CEILING))).toEqual([]);
     expect(
       sourceTextFindings("AGENTS.md", "a".repeat(AGENTS_MD_BYTE_CEILING + 1)).map((f) => f.check),
     ).toEqual(["file-size"]);
+  });
+
+  it.each([
+    ["a declaration", "function long() {", "}"],
+    ["an object among the parameters", "function long({ a }: { readonly a: number }) {", "}"],
+    ["a callback type among the parameters", "function long(each: (n: number) => void) {", "}"],
+    ["an object as the return type", "function long(): { readonly a: number } {", "}"],
+    ["an arrow", "const long = () => {", "};"],
+    ["a method", "class Holder { long() {", "} }"],
+    ["a class field", "class Holder { long = () => {", "} }"],
+    ["a template around it", "const text = `${(() => {", "})()}`;"],
+    ["a function inside it", "function long() { const inner = () => { return 1; };", "}"],
+  ])("measures a function with %s", (_shape, first, last) => {
+    const ofLines = (lines: number) =>
+      [first, ...Array.from({ length: lines - 2 }, () => "  void 0;"), last].join("\n");
+    expect(checks(ofLines(NEW_FUNCTION_CEILING))).toEqual([]);
+    const long = sourceTextFindings("src/example.ts", ofLines(NEW_FUNCTION_CEILING + 1));
+    expect(long.map(({ check }) => check)).toEqual(["function-size"]);
+    expect(long[0]?.detail).toContain(`${String(NEW_FUNCTION_CEILING + 1)} lines`);
   });
 
   it("reads a root's own files and skips a nested checkout under it", () => {

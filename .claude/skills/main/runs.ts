@@ -422,6 +422,23 @@ function solverInfoOf(events: readonly LogEvent[], opening: ReturnType<typeof op
   return { solverFamily, solverLabel, hasSetting: recorded !== null && effective !== null };
 }
 
+function readsOf({ epochs, reads }: ReturnType<typeof climbReportData>) {
+  const later = epochs.filter(({ nth, reverted }) => nth > 1 && reverted !== true);
+  const noise = epochs[0]?.falsePromotion;
+  return {
+    reads: later.filter((epoch) => epoch.starter_tally !== null).length,
+    confirmed: later.filter((epoch) => epoch.confirmed === true).length,
+    afterGains: reads.filter(({ confirmed, after }) => confirmed && after === "gain").length,
+    controls: noise?.controls ?? 0,
+    aaSteps: noise?.errors ?? 0,
+    aaValidityControls: noise?.byMeasure.validity.controls ?? 0,
+    aaValiditySteps: noise?.byMeasure.validity.errors ?? 0,
+    aaObjectiveControls: noise?.byMeasure.objective.controls ?? 0,
+    aaObjectiveSteps: noise?.byMeasure.objective.errors ?? 0,
+    aaLevels: noise?.levels ?? [],
+  };
+}
+
 function runOf(
   found: Found,
   logged: readonly LogEvent[],
@@ -479,7 +496,6 @@ function runOf(
   };
   const admissible = stamp(firstComparisonDelay(events)?.index ?? -1);
   const ended = endingOf(events);
-  const noise = epochs[0]?.falsePromotion;
   const { starterHarness, checkpoints, latestHarness } = harnessesOf(events);
   const opening = openingOf(events);
   const openEvent = eventsOf(logged, "campaign.opened")[0];
@@ -527,21 +543,8 @@ function runOf(
     ...(meterOf === null ? { repriced: null, unpriced: null } : repricedOf(events, meterOf)),
     ...validityOf(validitySteps(events, comparisons), events),
     ...heldOf(events, comparisons, starter),
-    reads: epochs.filter(
-      ({ nth, reverted, starter_tally }) => nth > 1 && reverted !== true && starter_tally !== null,
-    ).length,
-    confirmed: epochs.filter(
-      ({ nth, reverted, confirmed }) => nth > 1 && reverted !== true && confirmed === true,
-    ).length,
-    afterGains: starter.filter(({ confirmed, after }) => confirmed && after === "gain").length,
+    ...readsOf(climb),
     saturation,
-    controls: noise?.controls ?? 0,
-    aaSteps: noise?.errors ?? 0,
-    aaValidityControls: noise?.byMeasure.validity.controls ?? 0,
-    aaValiditySteps: noise?.byMeasure.validity.errors ?? 0,
-    aaObjectiveControls: noise?.byMeasure.objective.controls ?? 0,
-    aaObjectiveSteps: noise?.byMeasure.objective.errors ?? 0,
-    aaLevels: noise?.levels ?? [],
     ending: ended ?? "no ending",
     logPath,
     starterHarness,

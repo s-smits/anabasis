@@ -20,6 +20,7 @@ import { CODING_TOOLS } from "../src/meta/bundle-layout.ts";
 import { codingTools, prepareImage } from "../src/tools/answer.ts";
 import { type CommandSandbox, sandboxBase } from "../src/tools/command.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 function caller(wall: CommandSandbox, env: ExecutionEnv) {
   const tools = new Map(codingTools(wall, CODING_TOOLS).map((each) => [each.name, each]));
@@ -139,9 +140,7 @@ describe.skipIf(!osIsolationSupport().ok)("the coding tools on the OS wall", () 
       const abort = new AbortController();
       const running = call("bash", { command: command.replaceAll("beat", "abort-beat") }, abort.signal);
       const marker = join(wall.dirs.home, "abort-beat");
-      const deadline = performance.now() + 1000;
-      while (!existsSync(marker) && performance.now() < deadline) await Bun.sleep(10);
-      expect(existsSync(marker)).toBe(true);
+      await waitFor(() => existsSync(marker));
       abort.abort();
       await expect(running).rejects.toMatchObject({ code: "aborted" });
       await stopped(marker);

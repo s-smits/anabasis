@@ -117,7 +117,7 @@ it("ends what a test started apart and left behind, and nothing that merely name
   const [left, kept] = [join(tree, "left"), join(tree, "kept")];
   writeFileSync(
     join(tree, "leave.test.ts"),
-    `import { expect, it } from "bun:test";\nimport { existsSync } from "node:fs";\nit("leaves one", async () => { Bun.spawn([process.execPath, ${JSON.stringify(join(tree, "wait.ts"))}, ${JSON.stringify(left)}], { detached: true, stdio: ["ignore", "ignore", "ignore"] }).unref(); while (!existsSync(${JSON.stringify(left)})) await Bun.sleep(20); expect(1).toBe(1); });\n`,
+    `import { expect, it } from "bun:test";\nimport { existsSync } from "node:fs";\nit("leaves one", async () => { Bun.spawn([process.execPath, process.cwd() + "/wait.ts", process.cwd() + "/left"], { detached: true, stdio: ["ignore", "ignore", "ignore"] }).unref(); while (!existsSync(${JSON.stringify(left)})) await Bun.sleep(20); expect(1).toBe(1); });\n`,
   );
   const ours = capturedSpawn([capturedExecPath, join(tree, "wait.ts"), kept], { stdout: "ignore" });
   try {

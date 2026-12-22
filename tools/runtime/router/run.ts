@@ -226,19 +226,18 @@ async function placesFor(
 async function slotAmong(
   queues: readonly Queue[],
   live?: ReadonlySet<Place>,
+  emptiestFirst = false,
 ): Promise<{ place: Place; slot: Slot }> {
   for (const { folder } of queues) mkdirSync(folder, { recursive: true });
   const limit = setting("ANA_RUNNER_QUEUE_WAIT", 2400);
   let waited = 0;
   for (;;) {
-    const ordered =
-      live === undefined
-        ? queues
-        : queues
-            .filter(({ place }) => live.has(place))
-            .toSorted(
-              (a, b) => busyCount(a.folder, a.count) / a.count - busyCount(b.folder, b.count) / b.count,
-            );
+    const open = live === undefined ? queues : queues.filter(({ place }) => live.has(place));
+    const ordered = emptiestFirst
+      ? open.toSorted(
+          (a, b) => busyCount(a.folder, a.count) / a.count - busyCount(b.folder, b.count) / b.count,
+        )
+      : open;
     if (ordered.length === 0) throw new Refusal("no host remains for this chunk", EXIT.noVerdict);
     for (const { place, folder, count } of ordered) {
       const slot = takeSlot(folder, count);
@@ -482,7 +481,7 @@ async function sharded(
   const readOnLinux = async (): Promise<boolean> => {
     if (linux.length === 0 || onLinux.length === 0) return true;
     try {
-      while (linux.some((host) => live.has(host))) {
+      for (;;) {
         const seat = await slotAmong(linux.map(queueOf), live);
         if (!NO_VERDICT.has(await once(seat, onLinux))) return true;
         live.delete(seat.place);
@@ -500,7 +499,7 @@ async function sharded(
     spread([{ slots }], chunks, {
       run: async (chunk) => {
         while (queues.some(({ place }) => live.has(place))) {
-          const seat = await slotAmong(queues, live);
+          const seat = await slotAmong(queues, live, true);
           if (!NO_VERDICT.has(await once(seat, chunk.files))) return "done";
           live.delete(seat.place);
         }

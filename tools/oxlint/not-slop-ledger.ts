@@ -59,7 +59,7 @@ export function unanswerable(rule: string): string | null {
     return `${rule} keeps the ledger the only store for an answer; move the comment's answer into a row instead`;
   }
   if (rule === NO_COMMENTS_RULE) {
-    return `${rule} takes no answer; delete the comment, file an excuse, or move the decision to docs/adr/`;
+    return `${rule} takes no answer; delete the comment or move the decision to docs/adr/`;
   }
   const [plugin = "", name = ""] = rule.split("/");
   const rules = PLUGINS.get(plugin)?.rules;

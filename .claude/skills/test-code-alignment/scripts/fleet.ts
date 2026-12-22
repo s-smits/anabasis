@@ -17,6 +17,7 @@ import {
 } from "#tools/runs/host-config.ts";
 import {
   armHolds,
+  busyCount,
   prepareSlot,
   queueOf,
   Refusal,
@@ -88,14 +89,20 @@ const firstLine = (text: string): string => text.trim().split("\n")[0] ?? "";
 
 const TURN_MS = 1500;
 const FAULT_LINES = 4;
+// SAFETY: a host whose input ends stops its tests and cleans its folder itself; a slot freed before that is given to a check that then shares the folder.
+const WIND_DOWN_MS = 10_000;
 
 function takeFreeSlots({ host, workers }: RemoteWorker): Slot[] {
-  const { folder } = queueOf(host);
+  const { folder, count } = queueOf(host);
   mkdirSync(folder, { recursive: true });
   const slots: Slot[] = [];
   while (slots.length < workers) {
-    const slot = takeSlot(folder, workers);
+    const slot = takeSlot(folder, count);
     if (slot === null) break;
+    if (count > 1 && busyCount(folder, count) === count) {
+      releaseSlot(slot);
+      break;
+    }
     slots.push(slot);
   }
   return slots;
@@ -114,7 +121,7 @@ async function joinFleet(host: Host, benches: readonly Bench[]): Promise<RemoteW
     passedOn: new Set(),
     name: host.name,
     host,
-    // SAFETY: a batch can hold its slots for minutes, so on a host with two or more no run takes the last one.
+    // SAFETY: a batch can hold its slots for minutes, so on a host with two or more a run gives the last free one back.
     workers: Math.max(1, checkSlots(host) - 1),
     boxed: said === "boxed",
   };
@@ -309,7 +316,11 @@ async function runRemoteBatch<J extends FleetJob>(req: {
     stderr: "pipe",
     detached: true,
   });
-  const stopChild = () => killProcessGroup(child, "SIGKILL");
+  let windDown: ReturnType<typeof setTimeout> | undefined;
+  const stopChild = () => {
+    Promise.resolve(child.stdin.end()).catch(() => undefined);
+    windDown ??= setTimeout(() => killProcessGroup(child, "SIGKILL"), WIND_DOWN_MS);
+  };
   signal.addEventListener("abort", stopChild);
   const pending: { readonly job: J; readonly result: Result }[] = [];
   const completed = new Set<string>();
@@ -376,6 +387,7 @@ async function runRemoteBatch<J extends FleetJob>(req: {
   } finally {
     signal.removeEventListener("abort", stopChild);
     if (timer !== null) clearTimeout(timer);
+    clearTimeout(windDown);
     await Promise.resolve(child.stdin.end()).catch(() => undefined);
     killProcessGroup(child, "SIGKILL");
   }
@@ -458,8 +470,10 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   const settled = await Promise.allSettled(
     workers.map(async (worker) => {
       while (Date.now() < deadline && live.has(worker) && !signal.aborted) {
-        const slots = worker.kind === "remote" && queue.length > 0 ? takeFreeSlots(worker) : [];
-        if (worker.kind === "remote" && queue.length > 0 && slots.length === 0) {
+        const wanted =
+          worker.kind === "remote" && queue.some(({ job }) => !ineligible.has(`${worker.name}\0${job.file}`));
+        const slots = wanted ? takeFreeSlots(worker) : [];
+        if (wanted && slots.length === 0) {
           await Bun.sleep(TURN_MS);
           continue;
         }

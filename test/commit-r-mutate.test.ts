@@ -1366,7 +1366,7 @@ describe("the mutation oracle", () => {
     const [fakeBin, fakeHome] = [join(root, "drop-bin"), join(root, "drop-home")];
     const ownHome = join(root, "drop-own-home");
     const slotsHeld = join(ownHome, ".cache/ana-runner/held/drop.invalid");
-    mkdirSync(join(slotsHeld, "slot-1", String(process.pid)), { recursive: true });
+    mkdirSync(join(slotsHeld, "slot-4", String(process.pid)), { recursive: true });
     const dropOut = join(root, "drop.jsonl");
     writeFileSync(
       join(batchTree, "sour.test.ts"),
@@ -1423,12 +1423,12 @@ esac
     );
     const batchesAsked = readFileSync(join(fakeHome, "asked.txt"), "utf8").match(/'--local' '\d+'/gu);
     expect(batchesAsked).toEqual(["'--local' '2'"]);
-    expect([1, 2, 3].map((n) => readdirSync(join(slotsHeld, `slot-${String(n)}`)))).toEqual([
+    expect([1, 2, 3, 4].map((n) => readdirSync(join(slotsHeld, `slot-${String(n)}`)))).toEqual([
+      [],
+      [],
+      [],
       [String(process.pid)],
-      [],
-      [],
     ]);
-    expect(existsSync(join(slotsHeld, "slot-4"))).toBe(false);
     expect(dropped.stderr.toString()).toContain("drop-box gave no verdict");
     expect(dropped.stderr.toString().match(/drop-box: baseline suite "sour" did not pass/gu)).toHaveLength(1);
     expect(rowsOf(dropOut).map((row) => row.killed)).toEqual([{ good: true, sour: null }]);

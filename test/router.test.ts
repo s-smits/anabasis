@@ -1089,7 +1089,7 @@ describe.concurrent("which host runs a task", () => {
     const staticQueue = sb.queueOf("local-static");
     for (const slot of ["slot-1", "slot-2"]) {
       rmSync(join(staticQueue, slot), { recursive: true, force: true });
-      symlinkSync(String(runtimeProcess.pid), join(staticQueue, slot));
+      mkdirSync(join(staticQueue, slot, String(runtimeProcess.pid)), { recursive: true });
     }
     const full = await sb.run(["run", "lint"], { ANA_CHECK_HOST: "all", ANA_RUNNER_QUEUE_WAIT: "0" });
     expect(full.status).toBe(75);
@@ -1110,22 +1110,22 @@ describe.concurrent("which host runs a task", () => {
     sb.loaded("fake-linux", 4, 0);
     const localQueue = sb.queueOf("local");
     mkdirSync(localQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(localQueue, "slot-1"));
+    mkdirSync(join(localQueue, "slot-1", String(runtimeProcess.pid)), { recursive: true });
     const result = await sb.run(["test"], { ANA_CHECK_HOST: "all", ANA_HOSTS: hosts });
     expect(result.status, result.stderr).toBe(0);
     expect(calls(sb.hostHome("fake-mac")).length).toBe(1);
     expect(calls(sb.hostHome("fake-linux")).length).toBe(1);
     const macQueue = sb.queueOf("fake-mac");
     mkdirSync(macQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(macQueue, "slot-2"));
+    mkdirSync(join(macQueue, "slot-2", String(runtimeProcess.pid)), { recursive: true });
     const single = await sb.run(["test", "test/a.test.ts"], { ANA_CHECK_HOST: "all", ANA_HOSTS: hosts });
     expect(single.status, single.stderr).toBe(0);
     expect(calls(sb.hostHome("fake-mac")).length).toBe(1);
     expect(calls(sb.hostHome("fake-linux")).length).toBe(2);
-    rmSync(join(macQueue, "slot-2"));
+    rmSync(join(macQueue, "slot-2"), { recursive: true, force: true });
     const linuxQueue = sb.queueOf("fake-linux");
     mkdirSync(linuxQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(linuxQueue, "slot-2"));
+    mkdirSync(join(linuxQueue, "slot-2", String(runtimeProcess.pid)), { recursive: true });
     const flipped = await sb.run(["test", "test/a.test.ts"], { ANA_CHECK_HOST: "all", ANA_HOSTS: hosts });
     expect(flipped.status, flipped.stderr).toBe(0);
     expect(calls(sb.hostHome("fake-mac")).length).toBe(2);
@@ -1142,7 +1142,7 @@ describe.concurrent("which host runs a task", () => {
     );
     const localQueue = sb.queueOf("local");
     mkdirSync(localQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(localQueue, "slot-1"));
+    mkdirSync(join(localQueue, "slot-1", String(runtimeProcess.pid)), { recursive: true });
     const rows: readonly {
       readonly busy: readonly number[];
       readonly load: readonly number[];
@@ -1163,7 +1163,7 @@ describe.concurrent("which host runs a task", () => {
         rmSync(queue, { recursive: true, force: true });
         mkdirSync(queue, { recursive: true });
         for (let k = 1; k <= (busy[at] ?? 0); k++) {
-          symlinkSync(String(runtimeProcess.pid), join(queue, `slot-${String(k)}`));
+          mkdirSync(join(queue, `slot-${String(k)}`, String(runtimeProcess.pid)), { recursive: true });
         }
         sb.loaded(place, 4, 4 * (load[at] ?? 0));
       }
@@ -1186,10 +1186,10 @@ describe.concurrent("which host runs a task", () => {
     sb.loaded("fake-linux", 4, 8);
     const localQueue = sb.queueOf("local");
     mkdirSync(localQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(localQueue, "slot-1"));
+    mkdirSync(join(localQueue, "slot-1", String(runtimeProcess.pid)), { recursive: true });
     const macQueue = sb.queueOf("fake-mac");
     mkdirSync(macQueue, { recursive: true });
-    symlinkSync(String(runtimeProcess.pid), join(macQueue, "slot-1"));
+    mkdirSync(join(macQueue, "slot-1", String(runtimeProcess.pid)), { recursive: true });
     const result = await sb.run(["run", "typecheck"], { ANA_CHECK_HOST: "auto", ANA_HOSTS: hosts });
     expect(result.status, result.stderr).toBe(0);
     expect(calls(sb.hostHome("fake-mac")).length).toBe(1);
@@ -1455,16 +1455,16 @@ describe.concurrent("the slots", () => {
       expect(heldIn(queue)).toEqual([]);
       mkdirSync(join(queue, "slot-1", "99999999"), { recursive: true });
       rmSync(join(queue, "slot-2"), { recursive: true, force: true });
-      symlinkSync("99999999", join(queue, "slot-2"));
+      mkdirSync(join(queue, "slot-2", "99999999"), { recursive: true });
       const third = await slots.started("third", { ANA_CHECK_HOST: "m1", ANA_RUNNER_QUEUE_WAIT: "0" });
       const fourth = await slots.started("fourth", { ANA_CHECK_HOST: "m1", ANA_RUNNER_QUEUE_WAIT: "0" });
       expect(heldIn(queue).length).toBe(2);
       await slots.finish(third);
       await slots.finish(fourth);
       rmSync(join(queue, "slot-1"), { recursive: true, force: true });
-      symlinkSync(String(runtimeProcess.pid), join(queue, "slot-1"));
+      mkdirSync(join(queue, "slot-1", String(runtimeProcess.pid)), { recursive: true });
       rmSync(join(queue, "slot-2"), { recursive: true, force: true });
-      symlinkSync(String(runtimeProcess.pid), join(queue, "slot-2"));
+      mkdirSync(join(queue, "slot-2", String(runtimeProcess.pid)), { recursive: true });
       expect((await sb.run(["test"], { ANA_CHECK_HOST: "m1", ANA_RUNNER_QUEUE_WAIT: "0" })).status).toBe(75);
       rmSync(join(queue, "slot-1"), { recursive: true, force: true });
       rmSync(join(queue, "slot-2"), { recursive: true, force: true });

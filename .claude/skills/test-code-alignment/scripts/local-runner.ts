@@ -134,7 +134,6 @@ export async function runOrderedSuites(
     readonly stopAtKill: boolean;
     readonly soloHead: number;
     readonly waveSize: number;
-    readonly onVerdict: (suite: string, killed: boolean) => void;
   },
 ): Promise<boolean> {
   const runSolo = async (entries: SuiteGroup) => {
@@ -144,7 +143,6 @@ export async function runOrderedSuites(
       const { said } = await runBunTest(req.clone, [entry], req);
       if (req.signal?.aborted === true) return "deadline" as const;
       req.killed[name] = said;
-      if (said !== null) req.onVerdict(name, said);
       if (said === true && req.stopAtKill) return "killed" as const;
     }
     return "next" as const;
@@ -164,10 +162,7 @@ export async function runOrderedSuites(
     const { said, stderr } = await runBunTest(req.clone, chunk, req);
     if (req.signal?.aborted === true) return true;
     if (said === false) {
-      for (const [name] of chunk) {
-        req.killed[name] = false;
-        req.onVerdict(name, false);
-      }
+      for (const [name] of chunk) req.killed[name] = false;
       continue;
     }
     const suspect = said === true ? chunk.find(([, ps]) => ps.some((p) => stderr.includes(p))) : undefined;
@@ -463,6 +458,7 @@ export function saveBaselineStore(store: BaselineStore): void {
 export interface BatchStdinPayload {
   readonly commit?: string;
   readonly watchStdin?: boolean;
+  readonly yields?: readonly (readonly [string, { readonly runs: number; readonly kills: number }])[];
   readonly jobs: readonly {
     readonly file: string;
     readonly suites: Readonly<Record<string, readonly string[]>>;

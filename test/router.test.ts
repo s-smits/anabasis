@@ -56,6 +56,7 @@ if [[ -e "$home/load" && "\${args[*]:1}" == *proc/loadavg* ]]; then
   exit 0
 fi
 if [[ -e "$home/no-chrome" && "\${args[*]:1}" == *google-chrome* ]]; then exit 1; fi
+if [[ "\${args[*]:1}" == *"git replay"* ]]; then [[ ! -e "$home/old-git" ]]; exit; fi
 if [[ -e "$home/has-chrome" && "\${args[*]:1}" == *google-chrome* ]]; then exit 0; fi
 if [[ -e "$home/flaky" ]]; then
   left="$(cat "$home/flaky")"
@@ -704,7 +705,7 @@ describe.concurrent("which host runs a task", () => {
     ]);
   });
 
-  it("skips hosts without Chrome for gate and browser tests under auto, but not gate --static", async () => {
+  it("skips hosts without Chrome or a new enough git for the tasks that need them, but not for gate --static", async () => {
     const setupChrome = () => {
       const sb = makeCase();
       sb.spreadLoads();
@@ -717,7 +718,7 @@ describe.concurrent("which host runs a task", () => {
         const sb = setupChrome();
         const gate = await sb.run(["run", "gate"], { ANA_CHECK_HOST: "auto" });
         expect(gate.status, gate.stderr).toBe(0);
-        expect(gate.stderr).toMatch(/chrome: skipping [^\n]*m1[^\n]*\(no Chrome installed\)/u);
+        expect(gate.stderr).toMatch(/skipping [^\n]*m1 \(no Chrome\)/u);
         expect(calls(sb.hostHome("fake-mac"))).toEqual([]);
         expect(calls(sb.hostHome("fake-linux")).length > 0 || calls(sb.home).length > 0).toBe(true);
       })(),
@@ -727,15 +728,25 @@ describe.concurrent("which host runs a task", () => {
           ANA_CHECK_HOST: "auto",
         });
         expect(browser.status, browser.stderr).toBe(0);
-        expect(browser.stderr).toMatch(/chrome: skipping [^\n]*m1[^\n]*\(no Chrome installed\)/u);
+        expect(browser.stderr).toMatch(/skipping [^\n]*m1 \(no Chrome\)/u);
         expect(calls(sb.hostHome("fake-mac"))).toEqual([]);
         expect(sb.ran("fake-linux") || calls(sb.home).length > 0).toBe(true);
       })(),
       (async () => {
+        const sb = makeCase();
+        sb.spreadLoads();
+        writeFileSync(join(sb.hostHome("fake-mac"), "old-git"), "");
+        const tests = await sb.run(["test"], { ANA_CHECK_HOST: "auto" });
+        expect(tests.status, tests.stderr).toBe(0);
+        expect(tests.stderr).toMatch(/skipping [^\n]*m1 \(no git replay --ref\)/u);
+        expect(calls(sb.hostHome("fake-mac"))).toEqual([]);
+      })(),
+      (async () => {
         const sb = setupChrome();
+        writeFileSync(join(sb.hostHome("fake-mac"), "old-git"), "");
         const staticGate = await sb.run(["run", "gate", "--", "--static"], { ANA_CHECK_HOST: "auto" });
         expect(staticGate.status, staticGate.stderr).toBe(0);
-        expect(staticGate.stderr).not.toContain("chrome: skipping");
+        expect(staticGate.stderr).not.toContain("skipping");
         expect(lastCall(sb.hostHome("fake-mac"))?.args).toBe("run gate --static");
       })(),
     ]);

@@ -1,9 +1,11 @@
 import { sha256 } from "#src/meta/digest.ts";
-import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
+import { existsSync, readFileSync, realpathSync } from "#src/meta/filesystem.ts";
+import { gitText } from "#src/meta/git.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord } from "#src/meta/json-shape.ts";
 import { basename, join } from "#src/meta/path.ts";
 import { type BoxEngine, MUTATION_RUNS, quoted } from "#tools/runs/host-config.ts";
+import { within } from "#tools/runtime/gate.ts";
 
 const DOCKERFILE = ".claude/skills/test-code-alignment/scripts/box/Dockerfile";
 const CONTENTS = [DOCKERFILE, "package.json", "bun.lock", "packages/ui/package.json", "packages/ui/bun.lock"];
@@ -13,14 +15,30 @@ const MEMORY_EVENTS = "/sys/fs/cgroup/memory.events";
 const LIMITS = "--cpus 4 --memory 8g --pids-limit 4096";
 const ALONE = "bwrap --dev-bind / / --unshare-user --unshare-pid --proc /proc --die-with-parent".split(" ");
 const KILLED_FROM_INSIDE = 137;
+const ENDS_PROCESSES =
+  /\bkill\w*\(|\bSIG(?:KILL|TERM|INT|HUP)\b|\b(?:pkill|killall|bootout|launchctl)\b|\bkill -|endHolders/u;
+const DELETES = /\b(?:rmSync|unlink\w*|rmdir\w*|trash)\b|\brm\(|\brm -/u;
 
 export const inBox = (): boolean => existsSync(INSIDE);
 
-// SAFETY: a mutant of code that kills processes can kill every program of the user, so mutants of this repository start only in the box.
-export function needsBox(root: string): boolean {
+export function boxable(root: string): boolean {
   const manifest = join(root, "package.json");
   if (inBox() || !existsSync(manifest)) return false;
   return asRecord(capturedJsonParse(readFileSync(manifest, "utf8")))?.name === "anabasis";
+}
+
+// SAFETY: a mutant of code that ends processes or deletes folders can end every program of the user or take their files, and one of a helper can hand such code too wide a list, so these files' mutants start only in a box.
+export function boxOnly(tree: string): ReadonlySet<string> {
+  const root = realpathSync(tree);
+  if (!boxable(root)) return new Set();
+  const files = gitText(root, "ls-files", "--cached", "--others", "--exclude-standard", "*.ts")
+    .split("\n")
+    .filter((file) => existsSync(join(root, file)));
+  const holding = (text: RegExp) => files.filter((file) => text.test(readFileSync(join(root, file), "utf8")));
+  return new Set([
+    ...holding(DELETES),
+    ...holding(ENDS_PROCESSES).flatMap((file) => [...within(root, file, 1)]),
+  ]);
 }
 
 // SAFETY: in the box each test run gets a process list of its own, so a mutant that kills everything ends that run and not the mutation tool beside it.

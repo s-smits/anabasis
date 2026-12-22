@@ -17,6 +17,18 @@ Importance belongs to a line, not a file: decision code inside a report module i
 
 Owned by [test-code-alignment](../../test-code-alignment/SKILL.md) (`scripts/reach.ts`, `scripts/mutate.ts`, and `scripts/nightly.ts`): covers deterministic function reachability (`reach.ts`, L1), rewrite-time solo and Suite Consolidation comparative (`--old`, ≤15% unexplained `O-` bar, zero `unread`) mutation oracles for `commit-r` step 5 (L2), standing nightly fleet sweeps (`--fleet`), survivor triage, equivalent-mutant retirement, and clone/timeout hygiene.
 
+## Concurrent protocols (`tla-ts`)
+
+Model check only when a rewrite introduces or replaces a protocol between concurrent actors: a lock and its takeover, claiming and releasing a sandbox root, a process lifecycle, or seats that wait on each other. Elsewhere the bounded exhaustive and state-space checks above find the same faults on the real code.
+
+- Keep the model `<name>.tla.ts` in scratch and import the pure production fold it drives. A hand-copied abstraction proves only itself.
+- Run `bunx --bun tla@0.0.24 -checkDeadlock -strictThrows -continue -noTE <name>.tla.ts`. The defaults allow deadlock and stop at the first violation.
+- An invariant finds a bad state. A hang needs a liveness tag such as `@eventually` or `@leadsTo`. Add `@fair` only to an action the real system guarantees will run.
+- Seed the fault the protocol is meant to prevent and see the check fail before trusting a pass.
+- Replay each counterexample in the real code. Keep that replay as the regression test and discard the model.
+
+A pass covers the modelled actors and bounds. It says nothing about the operating system, the network or code outside the model.
+
 ## Suite acceleration and concurrency edge cases
 
 - **Measure on an idle runner**: rank slow files from an idle runner's `test/.test-timings.json` (`LIVE test/ SUM / workers`), never from a loaded laptop. Keep `ANA_TEST_WORKERS` within core headroom—oversubscribing causes kernel contention and timeout flakes.

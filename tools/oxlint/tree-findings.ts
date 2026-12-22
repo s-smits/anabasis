@@ -111,6 +111,7 @@ const ROOT_FILES = [
   "tsconfig.json",
   "AGENTS.md",
   "README.md",
+  "THIRD_PARTY_NOTICES.md",
   ".githooks/pre-commit",
   ".githooks/pre-push",
 ];

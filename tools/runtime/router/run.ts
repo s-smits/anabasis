@@ -3,37 +3,52 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
-  renameSync,
   replaceFile,
-  rmSync,
   statSync,
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText } from "#src/meta/git.ts";
-import { hostTool, killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
+import { killProcessGroup, runCaptured, sshOptions } from "#src/meta/subprocess.ts";
 import { capturedJsonParse, capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { asRecord, isNumber, type JsonValue } from "#src/meta/json-shape.ts";
-import { homedir } from "#src/meta/os.ts";
-import { capturedSpawn, errorCode, errorMessage, processAnswers, runtimeProcess } from "#src/meta/process.ts";
-import { dirname, join, resolve } from "#src/meta/path.ts";
+import { capturedSpawn, errorMessage, runtimeProcess } from "#src/meta/process.ts";
+import { join, resolve } from "#src/meta/path.ts";
 import {
   type Bench,
   benchesForRoot,
   checkHost,
-  checkSlots,
   type Host,
   hostsFor,
   NO_VERDICT,
   ownName,
   quoted,
   remoteHostsFor,
-  RUNNER_SLOTS,
-  shellPath,
   snapshotTree,
   spread,
-  sshCommand,
 } from "#tools/runs/host-config.ts";
 import { minuteLoads } from "#tools/runs/load.ts";
+import {
+  answer,
+  armHolds,
+  busyCount,
+  EXIT,
+  holdsSlotIn,
+  LOCKS,
+  type Place,
+  prepareSlot,
+  type Queue,
+  queueOf,
+  Refusal,
+  releaseSlot,
+  retried,
+  say,
+  setting,
+  type Slot,
+  slotCapacity,
+  slotFolder,
+  takeSlot,
+  TASK_SCRIPT,
+  taskOn,
+} from "./slot.ts";
 
 const TASKS = ["test", "typecheck", "lint", "secrets", "gate"];
 const LOCAL_IN_ALL = new Set(["secrets", "typecheck", "lint"]);
@@ -45,8 +60,6 @@ const FORWARDED = [
   "ANA_TEST_IDLE_SECONDS",
   "ANA_CLIMB",
 ];
-const EXIT = { usage: 2, unavailable: 69, noSlot: 75, interrupted: 130, noVerdict: 255 } as const;
-const TASK_SCRIPT = join(import.meta.dir, "task.sh");
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const LINUX_TESTS = /platform\s*[!=]==\s*"linux"|osIsolationSupport\(/u;
 const BUN_TIMES = "test/.test-timings.json";
@@ -87,44 +100,7 @@ interface Job {
   readonly wall: number;
 }
 
-interface Slot {
-  readonly path: string;
-  readonly number: number;
-}
-
-type Place = Host | undefined;
-
-interface Queue {
-  readonly place: Place;
-  readonly folder: string;
-  readonly count: number;
-}
-
-class Refusal extends Error {
-  readonly code: number;
-  constructor(message: string, code: number) {
-    super(message);
-    this.code = code;
-  }
-}
-
-const heldByThisRunner = new Set<string>();
-const say = (line: string): void => console.error(`runner: ${line}`);
-// SAFETY: sessions with another TMPDIR share the hosts' slots, so the locks lie where every session looks.
-const LOCKS = join(homedir(), RUNNER_SLOTS, "held");
-const slotFolder = (place: Place): string => join(LOCKS, place?.ssh ?? "local");
-const slotCapacity = (place: Place): number => (place === undefined ? 1 : checkSlots(place));
-const queueOf = (place: Place): Queue => ({ place, folder: slotFolder(place), count: slotCapacity(place) });
 const LOCAL_STATIC: Queue = { place: undefined, folder: join(LOCKS, "local-static"), count: 2 };
-
-function setting(name: string, fallback: number): number {
-  const text = runtimeProcess.env[name] ?? "";
-  if (text === "") return fallback;
-  if (!/^\d+$/u.test(text)) {
-    throw new Refusal(`${name} must be a non-negative integer, got '${text}'`, EXIT.usage);
-  }
-  return Number(text);
-}
 
 const ANY_HOST = new Set(["", "auto", "all"]);
 const LINUX = "linux";
@@ -152,60 +128,6 @@ function listed(root: string, choice: string): Listed {
     throw new Refusal(`${errorMessage(error)}; ANA_CHECK_HOST=here runs the task here`, EXIT.usage);
   }
 }
-
-async function armHolds(
-  { name, ssh }: Host,
-  benches: readonly Bench[],
-  then: string,
-  timeoutMs: number,
-): Promise<boolean> {
-  const asked = benches
-    .filter((bench) => bench.host?.name === name)
-    .map(async ({ sitting }) => {
-      const { exitCode, stdout } = await runCaptured(
-        ["ssh", ...sshOptions(ssh), ssh, `${shellPath(sitting)} status`],
-        { timeout: timeoutMs },
-      );
-      return exitCode !== 0 || stdout.split("\n")[0]?.trim() !== "idle";
-    });
-  const holds = (await Promise.all(asked)).some(Boolean);
-  if (holds) say(`a benchmark's arm holds ${name}: ${then}`);
-  return holds;
-}
-
-function slotOccupied(path: string, mode: "read" | "clean"): boolean {
-  const live = (holder: string): boolean =>
-    holder === String(runtimeProcess.pid)
-      ? heldByThisRunner.has(path)
-      : /^[1-9]\d*$/u.test(holder) && processAnswers(Number(holder));
-  let linkTarget: string | null = null;
-  try {
-    linkTarget = readlinkSync(path);
-  } catch {
-    // Not a symlink.
-  }
-  if (linkTarget !== null) {
-    if (live(linkTarget)) return true;
-    if (mode === "clean") rmSync(path, { force: true });
-    return false;
-  }
-  let held: string[] = [];
-  try {
-    held = readdirSync(path);
-  } catch (error) {
-    if (mode === "clean" && errorCode(error) === "ENOTDIR") rmSync(path, { force: true });
-  }
-  if (held.some(live)) return true;
-  if (mode === "clean") {
-    for (const dead of held) rmSync(join(path, dead), { recursive: true, force: true });
-  }
-  return false;
-}
-
-const busyCount = (folder: string, count: number): number =>
-  Array.from({ length: count }, (_, at) => join(folder, `slot-${String(at + 1)}`)).filter((path) =>
-    slotOccupied(path, "read"),
-  ).length;
 
 async function linuxHosts(
   order: Awaited<ReturnType<typeof minuteLoads>>["order"],
@@ -301,25 +223,6 @@ async function placesFor(
   );
 }
 
-function takeSlot(folder: string, count: number): Slot | null {
-  const mine = String(runtimeProcess.pid);
-  const claim = join(folder, `claim-${mine}`);
-  for (let number = 1; number <= count; number++) {
-    const path = join(folder, `slot-${String(number)}`);
-    if (slotOccupied(path, "clean")) continue;
-    mkdirSync(join(claim, mine), { recursive: true });
-    try {
-      renameSync(claim, path);
-      heldByThisRunner.add(path);
-      return { path: join(path, mine), number };
-    } catch {
-      // Another task took it between the two steps.
-    }
-  }
-  rmSync(claim, { recursive: true, force: true });
-  return null;
-}
-
 async function slotAmong(
   queues: readonly Queue[],
   live?: ReadonlySet<Place>,
@@ -341,7 +244,7 @@ async function slotAmong(
       const slot = takeSlot(folder, count);
       if (slot !== null) return { place, slot };
     }
-    const ours = [...heldByThisRunner].some((path) => ordered.some(({ folder }) => dirname(path) === folder));
+    const ours = ordered.some(({ folder }) => holdsSlotIn(folder));
     if (!ours) {
       const named = ordered.map(({ place }) => place?.ssh ?? "local").join(" or ");
       if (waited >= limit) {
@@ -352,23 +255,6 @@ async function slotAmong(
     }
     await Bun.sleep(1000);
   }
-}
-
-async function retried(what: string, step: () => Promise<string | null>): Promise<string | null> {
-  const pause = setting("ANA_RUNNER_RETRY_DELAY", 5);
-  for (let attempt = 1; ; attempt++) {
-    const result = await step();
-    if (result !== null || attempt === 3) return result;
-    say(`${what} failed; retry ${String(attempt)} of 2 in ${String(attempt * pause)}s`);
-    await Bun.sleep(attempt * pause * 1000);
-  }
-}
-
-async function answer(cmd: string[], env?: Record<string, string | undefined>): Promise<string | null> {
-  const result = await runCaptured(cmd, env === undefined ? {} : { env });
-  if (result.exitCode === 0) return result.stdout.trim();
-  if (result.stderr.trim() !== "") console.error(result.stderr.trimEnd());
-  return null;
 }
 
 async function attached(cmd: string[], release: () => void): Promise<number> {
@@ -389,17 +275,6 @@ async function attached(cmd: string[], release: () => void): Promise<number> {
   }
 }
 
-const setUp = (host: Host, dir: string): string => `set -eu
-d=${quoted(dir)}
-mkdir -p "$d"
-if [ "$(git -C "$d" rev-parse --git-dir 2>/dev/null || true)" != .git ]; then rm -rf "$d/.git"; git init -q "$d"; fi
-objects="$(git -C ${shellPath(host.tree)} rev-parse --path-format=absolute --git-path objects 2>/dev/null || true)"
-if [ -n "$objects" ]; then printf '%s\\n' "$objects" >"$d/.git/objects/info/alternates"; fi
-rm -f "$d.status"
-printf '%s' ${quoted(readFileSync(TASK_SCRIPT, "utf8"))} >"$d.task.sh"
-df -Pk "$HOME" | awk 'NR == 2 { print $4 }'
-git -C "$d" rev-parse -q --verify 'refs/runner/snapshot^{commit}' 2>/dev/null || true`;
-
 function carried(root: string): string[] {
   const strict = gitMaybe(root, "config", "--type=bool", "--get", "ana.lintStrict") === "true" ? "1" : "";
   return FORWARDED.flatMap((name) => {
@@ -411,67 +286,34 @@ function carried(root: string): string[] {
 
 async function onHost(
   host: Host,
-  slot: number,
+  slot: Slot,
   job: Job,
   release: () => void,
   commitOf: () => string,
 ): Promise<Ran> {
-  const { root, pin } = job;
-  if (pin === "") throw new Refusal(`${root} pins no Bun in package.json's packageManager`, EXIT.usage);
-  const dir = `${RUNNER_SLOTS}/${ownName()}-slot-${String(slot)}`;
-  const ssh = (...words: string[]): string[] => ["ssh", ...sshOptions(host.ssh), ...words];
-  const setup = await retried("the slot's set-up", () => answer(ssh(host.ssh, setUp(host, dir))));
-  if (setup === null) throw new Refusal(`${host.ssh} does not answer; no task started`, EXIT.unavailable);
-  const [free = "", have = ""] = setup.split("\n");
-  const least = setting("ANA_RUNNER_MIN_FREE_GB", 3);
-  if (!/^\d+$/u.test(free) || Number(free) < least * 1024 * 1024) {
-    throw new Refusal(
-      `${host.ssh} reads '${free}' KiB free, and a task needs ${String(least)} GiB; no task started`,
-      EXIT.unavailable,
-    );
-  }
-  const commit = commitOf();
-  if (have === commit) {
-    say(`reused ${root} on ${host.ssh}, slot ${String(slot)}, as ${commit.slice(0, 9)}`);
-  } else {
-    const sent = await retried("the push", () =>
-      answer(
-        [
-          hostTool("git"),
-          "-C",
-          root,
-          "push",
-          "--quiet",
-          "--no-verify",
-          "--force",
-          `${host.ssh}:${dir}`,
-          `${commit}:refs/runner/snapshot`,
-        ],
-        { ...runtimeProcess.env, GIT_SSH_COMMAND: sshCommand(host.ssh) },
-      ),
-    );
-    if (sent === null) {
-      throw new Refusal(`${host.ssh} did not take the tree; no task started`, EXIT.unavailable);
-    }
-    say(`sent ${root} to ${host.ssh}, slot ${String(slot)}, as ${commit.slice(0, 9)}`);
-  }
+  const { root, pin, wall } = job;
+  const dir = await prepareSlot(host, slot, { root, pin }, commitOf);
   const prefix = `${root}/`;
   const remoteTask = job.task.map((arg) =>
     arg === root ? "." : arg.startsWith(prefix) ? arg.slice(prefix.length) || "." : arg,
   );
   const words = [
     ...carried(root),
-    "/bin/bash --norc",
-    ...[`${dir}.task.sh`, "host", dir, pin, String(job.wall), ...remoteTask].map(quoted),
+    taskOn(dir, pin, wall, remoteTask),
     ...(runtimeProcess.stdout.isTTY ? [] : ["2>&1 | cat"]),
   ];
-  let status = await attached(ssh("-tt", host.ssh, words.join(" ")), release);
+  let status = await attached(["ssh", ...sshOptions(host.ssh), "-tt", host.ssh, words.join(" ")], release);
   let times = "";
   if (status !== EXIT.noVerdict) {
     const bunTimes = quoted(`${dir}/${BUN_TIMES}`);
     const rewritten = `! cmp -s ${bunTimes} ${quoted(`${dir}.times`)} && cat ${bunTimes}`;
     const left = await retried("reading the status", () =>
-      answer(ssh(host.ssh, `cat ${quoted(`${dir}.status`)} && { ${rewritten} || true; }`)),
+      answer([
+        "ssh",
+        ...sshOptions(host.ssh),
+        host.ssh,
+        `cat ${quoted(`${dir}.status`)} && { ${rewritten} || true; }`,
+      ]),
     );
     const [first = "", ...rest] = (left ?? "").split("\n");
     status = /^\d+$/u.test(first) ? Number(first) : EXIT.noVerdict;
@@ -484,10 +326,7 @@ async function onHost(
 }
 
 async function inSlot(host: Place, slot: Slot, job: Job, commitOf: () => string): Promise<Ran> {
-  const release = (): void => {
-    rmSync(slot.path, { recursive: true, force: true });
-    heldByThisRunner.delete(dirname(slot.path));
-  };
+  const release = (): void => releaseSlot(slot);
   try {
     if (host === undefined) {
       const { root, pin, wall, task } = job;
@@ -501,7 +340,7 @@ async function inSlot(host: Place, slot: Slot, job: Job, commitOf: () => string)
       const after = written();
       return { status, times: after === before ? "" : after };
     }
-    return await onHost(host, slot.number, job, release, commitOf);
+    return await onHost(host, slot, job, release, commitOf);
   } finally {
     release();
   }

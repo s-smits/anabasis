@@ -20,8 +20,7 @@
 # The UI's own gate runs beside them on a macOS runner of its own (`darwin-ui`).
 # The lint is strict: the two repository plugins' findings fail it, as they do a strict run by hand
 # (`bun run lint -- --strict`, `tools/oxlint/HABITS.md` 12.2). The Linux job also runs the climb
-# simulation, which the suite skips without `ANA_CLIMB`: the controller's guard in
-# `docs/simplify.md` section 9, a few minutes.
+# simulation, which the suite skips without `ANA_CLIMB`, a few minutes.
 # Every step after the install runs once the install has, whatever failed between, and the job
 # fails if any did: on 14 October a failed `ui:gate` skipped the typecheck, the lint, the format
 # check and the whole suite, so one run named one failure where it could have named all. Since
@@ -30,7 +29,7 @@
 #
 # `tests` and `ui_tests` make the run `ci-fixes`: after a full run failed in its tests, `land`
 # dispatches the next one with the files that failed and the tests near what changed since, and
-# each job runs only those (`tools/runtime/ci-runs.ts`). A job with no file named is skipped, and the
+# each job runs only those. A job with no file named is skipped, and the
 # static steps and the climb simulation, which a failure of their own sends back to a full run, are
 # left out. Dispatched with neither, the run is the full one.
 name: ci

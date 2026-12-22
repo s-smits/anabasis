@@ -175,12 +175,34 @@ function hostLines(label: string, state: LiveState): string[] {
   ];
 }
 
+const SCENE = [
+  "     ★     🇬🇧 Merry Christmas      ★          ▄█▄                  ★",
+  "    ▲●▲    🇳🇱 Vrolijk kerstfeest  ▲●▲        (•‿•)       ★        ▲●▲",
+  "   ●▲▲▲●   🇳🇴 God jul            ●▲▲▲●       ( : )      ▲●▲      ●▲▲▲●",
+  "  ▲▲●▲●▲▲  🇮🇸 Gleðileg jól      ▲▲●▲●▲▲     (  :  )    ●▲▲▲●    ▲▲●▲●▲▲",
+];
+const festive = (now: Date): string[] => {
+  const second = now.getSeconds();
+  const paintOf = (part: string, x: number, y: number): string => {
+    if (part === " ") return (7 * x + 11 * (y + 60 - second)) % 17 === 0 ? `${RESET}·` : part;
+    if (part === "●") return `${(x + second) % 2 === 0 ? RED : YELLOW}${part}`;
+    return `${part === "★" ? YELLOW : part === "▲" ? GREEN : /\p{L}/u.test(part) ? RED : RESET}${part}`;
+  };
+  return now.getMonth() === 11
+    ? SCENE.map(
+        (row, y) =>
+          row.padEnd(72).replaceAll(/\p{RI}{2}|./gu, (part, x: number) => paintOf(part, x, y)) + RESET,
+      )
+    : [];
+};
+
 export const frameOf = (
   rows: readonly { readonly label: string; readonly state: LiveState }[],
   seconds: number,
   now = new Date(),
 ): string[] => [
   `${BOLD}ana load watch${RESET}  ${DIM}${now.toTimeString().slice(0, 8)}  (refresh ${String(seconds)}s, ctrl-c quits)${RESET}`,
+  ...festive(now),
   ...rows.flatMap(({ label, state }) => ["", ...hostLines(label, state)]),
   "",
   `${DIM}cpu: % busy now; load: the load average against the cores, capped at 100%; +N waiting: the queue beyond them${RESET}`,

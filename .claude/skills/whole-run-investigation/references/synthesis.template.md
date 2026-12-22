@@ -31,12 +31,6 @@ Read every `ok` report including `## Checked`. List `omitted`, `missing`, or `in
 {evalRegressions}
 ```
 
-## Agent self-debriefs (friction leads: verify against logs)
-
-Read every `completed` self-debrief file listed below and cross-check its claims against the log and the source at the recorded commit before carrying any lead forward; never quote protected task, answer, hidden, or trace text.
-
-{debriefs}
-
 ## Standing findings register
 
 {register}

@@ -51,7 +51,6 @@ import {
   SWEEP_COMPACT_WINDOW,
 } from "./claude.ts";
 
-export { CODEX };
 export const ANTIGRAVITY = ANTIGRAVITY_PROVIDER;
 const LOCAL = "local";
 const DEEPSEEK_FLASH = {

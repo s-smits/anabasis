@@ -64,7 +64,7 @@ import { domainReadinessOf, formatDomainCheck } from "./trajectory.ts";
 
 const [REPO, REGRESSIONS] = [resolve(import.meta.dir, "..", ".."), "regressions.txt"];
 const USAGE =
-  "usage: bun run wri check | regressions | read | climb | backtrack | start | lanes | collect | report | record | debrief | synthesis | findings | grade | derive | reader | index";
+  "usage: bun run wri check | regressions | read | climb | backtrack | start | lanes | collect | report | record | synthesis | findings | grade | derive | reader | index";
 const STR = { type: "string" } as const;
 const BOOL = { type: "boolean" } as const;
 const { values, positionals } = parseArgs({
@@ -87,12 +87,6 @@ const { values, positionals } = parseArgs({
     solve: STR,
     set: { type: "string", multiple: true },
     answers: STR,
-    roles: STR,
-    model: STR,
-    effort: STR,
-    login: STR,
-    question: STR,
-    "dry-run": BOOL,
     all: BOOL,
     verbose: BOOL,
     force: BOOL,
@@ -488,7 +482,6 @@ async function synthesis(): Promise<number> {
     })),
   );
   if (fresh !== null) writeFileSync(regFile, `${fresh}\n`);
-  const { debriefsSummaryOf } = await import("./debrief.ts");
   writeFileSync(
     path,
     filled(readFileSync(join(REFERENCES, "synthesis.template.md"), "utf8"), {
@@ -501,7 +494,6 @@ async function synthesis(): Promise<number> {
         (existsSync(regFile)
           ? readFileSync(regFile, "utf8").trim()
           : "No external benchmark store configured for these campaigns."),
-      debriefs: debriefsSummaryOf(inv.out),
       reports: reportIndex(reports, (l) => reportPath(inv.out, l), inv.campaigns, inv.shared, unframed),
       sharedInstructions: inv.shared.replaceAll(/<!--[\s\S]*?-->\n?/gu, "").trim(),
       register: standingLines(),
@@ -511,49 +503,6 @@ async function synthesis(): Promise<number> {
   if (gaps.length > 0) console.log(`rendered over gaps: lane ${gaps.join(", ")}`);
   console.log(`One line to hand the session: Read \`${path}\` and do exactly what it says.`);
   return 0;
-}
-
-async function debrief(): Promise<number> {
-  const out = resolve(needed("out"));
-  const campaigns =
-    resolvedLogs.length > 0
-      ? resolvedLogs.map((log) => ({ name: nameOf(log), log }))
-      : opened().campaigns.map(({ name, log }) => ({ name, log }));
-  if (resolvedLogs.length > 0 && existsSync(join(out, INVESTIGATION))) {
-    const allowed = new Set(opened().campaigns.map(({ log }) => resolve(log)));
-    const foreign = campaigns.find(({ log }) => !allowed.has(resolve(log)));
-    if (foreign !== undefined) {
-      throw new Error(
-        `--log ${foreign.name} is not part of the investigation at ${out}; use a fresh --out or omit --log`,
-      );
-    }
-  }
-  if (new Set(campaigns.map(({ name }) => name)).size < campaigns.length)
-    throw new Error("--log names a log twice");
-  refuseRunning(campaigns.map(({ log }) => log));
-  const { INACTIVE, parseDebriefRoles, planDebriefs, runWriDebrief } = await import("./debrief.ts");
-  const input = {
-    campaigns,
-    out,
-    roles: parseDebriefRoles(values.roles),
-    modelOverride: values.model,
-    effort: values.effort,
-    login: values.login,
-    question: values.question,
-  };
-  const { entries, indexPath } =
-    values["dry-run"] === true
-      ? { entries: planDebriefs(input), indexPath: null }
-      : await runWriDebrief(input);
-  for (const e of entries) {
-    const detail =
-      e.status === "skipped"
-        ? `skipped (${INACTIVE})`
-        : `${e.status} ${e.session} [${e.model}] (${String(e.retainedBlocks)}/${String(e.totalBlocks)} blocks${e.compactedAt === null ? "" : `, compacted @${String(e.compactedAt)}`}) $${e.billed.toFixed(2)} -> ${e.outPath}`;
-    console.log(`${e.campaign} ${e.role}: ${detail}`);
-  }
-  if (indexPath !== null) console.log(`wrote ${indexPath}`);
-  return entries.some(({ status }) => status === "failed") ? 1 : 0;
 }
 
 async function main(): Promise<number> {
@@ -661,7 +610,6 @@ async function main(): Promise<number> {
     lanes,
     collect,
     record,
-    debrief,
     synthesis,
   };
   const step = verb === undefined ? undefined : handlers[verb];

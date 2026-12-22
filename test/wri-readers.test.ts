@@ -3156,6 +3156,12 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       const rejOut = spawn("tools/wri/rejections.ts", examLogPath, "--solve", "s-grade");
       expect(rejOut.exitCode).toBe(0);
       expect(rejOut.stdout.toString()).toContain("probe 1 (cited):");
+      const inquiry = join(work, "inquiry");
+      for (const step of [["start", "--log", examLogPath], ["synthesis"]]) {
+        const ran = spawn("tools/wri/wri.ts", ...step, "--out", inquiry);
+        expect(ran.exitCode, ran.stderr.toString()).toBe(0);
+      }
+      expect(readFileSync(join(inquiry, "synthesis-prompt.md"), "utf8")).toContain(inquiry);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

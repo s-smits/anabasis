@@ -280,7 +280,7 @@ function loadLocalEnv(): void {
   }
 }
 
-export function modelOf(model: string): { id: string; effort: string; label: string } {
+function modelOf(model: string): { id: string; effort: string; label: string } {
   const named = Object.entries(NAMED).find(([one]) => one === model);
   if (named !== undefined) {
     if (named[0] !== "local") return { ...named[1], label: named[0] };

@@ -585,7 +585,7 @@ export const SpendChart = memo(function SpendChart({
   onOpen: (move: number) => void;
 }) {
   const roles = useMemo(() => spendRoles(spendByRole), [spendByRole]);
-  const marks = useMemo(() => promotionSpendMarks(spend, promotions, names), [spend, promotions, names]);
+  const marks = useMemo(() => promotionSpendMarks(promotions, names), [promotions, names]);
   const openAt = (index: number | string | null | undefined) => {
     if (index == null || index === "") return;
     const point = spend[Number(index)];

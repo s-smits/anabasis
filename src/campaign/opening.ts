@@ -82,6 +82,7 @@ export const DRAFT_NOTES_HEADING = "Notes, which refuse nothing alone:";
 export const COMPACTED_OPENING_CUE = "Context compacted. Opening record and limits for this ask:";
 export const PAUSE = "pause";
 export const ABLATION_AFTER = "ablation";
+export const PRE_SOLVES = "pre-solves";
 export const ABLATION = { comparisons: 4, promotions: 2 } as const;
 export const PAUSE_STOP_WINDOW_MS = 180_000;
 export const SIGNAL_KINDS = ["stop", "tasks", "budget"] as const;
@@ -96,6 +97,7 @@ const PAUSE_AFTER = {
   promoted: ["harness.promoted"],
   examined: ["exam.finished"],
   finished: ["build.finished"],
+  [PRE_SOLVES]: ["campaign.move"],
 } as const satisfies Record<string, readonly EventKind[]>;
 const ANSWER_KINDS: readonly EventKind[] = ["campaign.ended", "campaign.move", "campaign.opened"];
 const RESUMED_KINDS: readonly EventKind[] = [
@@ -282,17 +284,15 @@ export const pauseCountOf = (
   kinds: readonly EventKind[],
   upTo = events.length - 1,
 ): number =>
-  kinds.reduce(
-    (sum, kind) =>
-      sum +
-      (kind === "comparison.reported"
-        ? eventsOf(events, kind, upTo).filter(
-            ({ event: { data } }) =>
-              data.abandoned !== true && (isString(data.session) || isString(data.comparison)),
-          ).length
-        : eventsOf(events, kind, upTo).length),
-    0,
-  );
+  eventsOf(events, kinds, upTo).filter(({ index, event: { kind, data } }) => {
+    if (kind === "comparison.reported")
+      return data.abandoned !== true && (isString(data.session) || isString(data.comparison));
+    if (kind !== "campaign.move") return true;
+    return (
+      data.move === "compare" &&
+      !eventsOf(events, "comparison.started", index).some(({ event }) => event.data.session === data.session)
+    );
+  }).length;
 
 export function stepAwaitsPromotion(events: readonly LogEvent[], upTo = events.length - 1): boolean {
   const [reference, starter] = [referenceOf(events, upTo), starterIn(events, upTo)];

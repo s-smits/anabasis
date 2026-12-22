@@ -55,7 +55,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     pause: v(
       (a) => manage().then((m) => m.pause(a)),
       "stop a campaign at the next clean point after an event",
-      "bun run runs pause <name> [--after <word>[|<word>...]] [--eval] [--yes]",
+      "bun run runs pause <name> [--after <word>[|<word>...] | --pre-solves] [--eval] [--yes]",
     ),
     move: v(
       (a) => moveMod().then((m) => m.move(a)),

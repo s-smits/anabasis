@@ -9,6 +9,7 @@ const DOCKERFILE = ".claude/skills/test-code-alignment/scripts/box/Dockerfile";
 const CONTENTS = [DOCKERFILE, "package.json", "bun.lock", "packages/ui/package.json", "packages/ui/bun.lock"];
 const REPOSITORY = "ana-mutate-box";
 const INSIDE = "/etc/ana-mutate-box";
+const MEMORY_EVENTS = "/sys/fs/cgroup/memory.events";
 const LIMITS = "--cpus 4 --memory 8g --pids-limit 4096";
 const ALONE = "bwrap --dev-bind / / --unshare-user --unshare-pid --proc /proc --die-with-parent".split(" ");
 const KILLED_FROM_INSIDE = 137;
@@ -25,7 +26,13 @@ export function needsBox(root: string): boolean {
 // SAFETY: in the box each test run gets a process list of its own, so a mutant that kills everything ends that run and not the mutation tool beside it.
 export const alone = (argv: readonly string[]): readonly string[] => (inBox() ? [...ALONE, ...argv] : argv);
 
-export const endedItself = (exitCode: number | null): boolean => inBox() && exitCode === KILLED_FROM_INSIDE;
+export function memoryKills(): number {
+  const text = existsSync(MEMORY_EVENTS) ? readFileSync(MEMORY_EVENTS, "utf8") : "";
+  return Number(/^oom_kill (?<kills>\d+)$/mu.exec(text)?.groups?.kills ?? 0);
+}
+
+export const endedItself = (exitCode: number | null, killsBefore: number): boolean =>
+  inBox() && exitCode === KILLED_FROM_INSIDE && memoryKills() === killsBefore;
 
 export function boxImage(root: string, bun: string): string {
   const texts = CONTENTS.map((path) => readFileSync(join(root, path), "utf8"));
@@ -73,6 +80,7 @@ export function boxRun(engine: BoxEngine, image: string, dir: string, command: s
         ]
       : []),
     boxEnd(engine, dir),
-    `exec ${engine} run --rm --init -i --pull=never --name ${nameOf(dir)} ${LIMITS} --network none --cap-drop ALL --user "$(id -u):$(id -g)" -e HOME=/box --security-opt no-new-privileges --security-opt seccomp=unconfined --security-opt apparmor=unconfined ${OPEN[engine]} "$@" -w "$d" ${quoted(image)} ${command}`,
+    'awake=""; if [ "$(uname -s)" = Darwin ]; then awake="caffeinate -i"; fi',
+    `exec $awake ${engine} run --rm --init -i --pull=never --name ${nameOf(dir)} ${LIMITS} --network none --cap-drop ALL --user "$(id -u):$(id -g)" -e HOME=/box --security-opt no-new-privileges --security-opt seccomp=unconfined --security-opt apparmor=unconfined ${OPEN[engine]} "$@" -w "$d" ${quoted(image)} ${command}`,
   ].join("\n");
 }

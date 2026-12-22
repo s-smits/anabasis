@@ -183,7 +183,7 @@ export async function spread<T>(
   return { unrun: queue.map(({ task }) => task), refused };
 }
 
-export const isBoxEngine = (value: unknown): value is BoxEngine => value === "docker" || value === "podman";
+const isBoxEngine = (value: unknown): value is BoxEngine => value === "docker" || value === "podman";
 
 export function hostsOf(text = runtimeProcess.env.ANA_HOSTS ?? ""): readonly Host[] {
   if (isLocalOnly()) return [];
@@ -266,6 +266,13 @@ export function hostsFor(root: string): readonly Host[] {
   return (runtimeProcess.env.ANA_HOSTS ?? "") === ""
     ? hostsOf(readEnvRuns(root, ["ANA_HOSTS"]).ANA_HOSTS ?? "")
     : hostsOf();
+}
+
+export function ownBox(root: string): BoxEngine | undefined {
+  const said = runtimeProcess.env.ANA_BOX ?? "";
+  const box = said === "" ? readEnvRuns(root, ["ANA_BOX"]).ANA_BOX : said;
+  if (box !== undefined && !isBoxEngine(box)) throw new Error("ANA_BOX takes docker or podman");
+  return box;
 }
 
 export function benchesForRoot(root: string): readonly Bench[] {

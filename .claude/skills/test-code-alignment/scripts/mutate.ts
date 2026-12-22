@@ -569,7 +569,7 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     if (settings.fleet === true) {
       const asked = settings.local ?? settings.jobs ?? defaultLocal;
       const localWorkers = boxed ? 0 : asked;
-      if (localWorkers < 0) throw new Error("--local must be non-negative");
+      if (asked < 0) throw new Error("--local must be non-negative");
       let localCtx: LocalContext | null = null;
       const stop = new AbortController();
       const onStop = () => stop.abort();

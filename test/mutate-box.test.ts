@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import { gitText } from "../src/meta/git.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath } from "../src/meta/process.ts";
@@ -66,7 +73,9 @@ it.skipIf(inBox())("uses no host without a box asked for, nor an engine that doe
   gitText(tree, "init", "-q");
   gitText(tree, "add", "-A");
   gitText(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "tree");
-  const { ANA_CHECK_HOST: _, ...env } = Bun.env;
+  writeFileSync(join(tree, ".env.runs"), "ANA_BOX=podman\n");
+  writeFileSync(join(bin, "ssh"), `#!/bin/sh\necho "$@" >>"${bin}/ssh-calls"\nexit 1\n`, { mode: 0o755 });
+  const { ANA_CHECK_HOST: _, ANA_BOX: __, ...env } = Bun.env;
   const said = (box: string | undefined) => {
     const peer = { name: "peer", ssh: "peer.invalid", tree: "~/x", bun: "bun", box };
     const ran = Bun.spawnSync(
@@ -77,13 +86,7 @@ it.skipIf(inBox())("uses no host without a box asked for, nor an engine that doe
         join(home, "none.jsonl"),
       ]),
       {
-        env: {
-          ...env,
-          HOME: home,
-          PATH: `${bin}:${env.PATH}`,
-          ANA_BOX: "podman",
-          ANA_HOSTS: JSON.stringify([peer]),
-        },
+        env: { ...env, HOME: home, PATH: `${bin}:${env.PATH}`, ANA_HOSTS: JSON.stringify([peer]) },
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -94,8 +97,8 @@ it.skipIf(inBox())("uses no host without a box asked for, nor an engine that doe
   expect(unasked).toContain("no box is asked for there");
   expect(unasked).toContain("the container engine asked for does not run there");
   expect(said("vmware")).toContain("peer: box takes docker or podman");
-  expect(readFileSync(join(bin, "calls"), "utf8")).toMatch(/^info\n/u);
-  expect(readFileSync(join(bin, "calls"), "utf8")).not.toMatch(/\b(?:machine|start|run|build)\b/u);
+  expect(readFileSync(join(bin, "calls"), "utf8")).toBe("info\n");
+  expect(existsSync(join(bin, "ssh-calls"))).toBe(false);
 });
 
 it.each(["docker", "podman"] as const)(

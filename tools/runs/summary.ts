@@ -6,7 +6,7 @@ import {
   starterReads,
 } from "#src/campaign/climb.ts";
 import { REPORTED } from "#src/campaign/comparison.ts";
-import { ABLATION, isAblationPaused } from "#src/campaign/opening.ts";
+import { ABLATION_COMPARISONS, isAblationPaused } from "#src/campaign/opening.ts";
 import {
   comparisonFloor,
   isStepResult,
@@ -327,7 +327,7 @@ export function triggerOf(row: Progress): string | null {
   if (row.ablationPaused === true) return "ablation pause";
   if (row.promotions >= TRIGGER_AT.firstPromotion) return plural(row.promotions, "promotion");
   if (row.allTied) return "all tasks tied in comparison";
-  if (row.compared >= ABLATION.comparisons) return `${plural(row.compared, "comparison")} with 0 promotions`;
+  if (row.compared >= ABLATION_COMPARISONS) return `${plural(row.compared, "comparison")} with 0 promotions`;
   if (row.hours >= TRIGGER_AT.hours) return `${row.hours.toFixed(1)} h since opening`;
   if (!row.live && row.compared > 0 && row.ending !== "revise")
     return `closed${row.ending === null ? "" : ` (${row.ending})`}`;

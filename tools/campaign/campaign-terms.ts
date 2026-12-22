@@ -285,7 +285,7 @@ const FLAG_SPECS = {
   moves: "the most campaign moves this run makes",
   handover: "a directory, outside the repository, to write what the campaign hands over at its end",
   loaded: [BOOL, "start solves without waiting for the host's load"],
-  ablation: [BOOL, "pause cleanly once the campaign reaches 2 confirmed promotions or 4 comparisons"],
+  ablation: [BOOL, "pause cleanly once the campaign has 2 comparisons"],
   "dry-run": [BOOL, "print the table's advice and make no move"],
   hitl: [
     OPT_BOOL,

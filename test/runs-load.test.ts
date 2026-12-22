@@ -50,7 +50,17 @@ test("readingOf parses the live block and frameOf draws every host state", () =>
     loads: [2, 1, 0.5],
     system: "Darwin",
     busy: 75,
+    battery: null,
   });
+  const batteryIn = (power: string) => readingOf(`8\n2 1 0.5\n25\nDarwin\n${power}\n`)?.battery;
+  expect(
+    batteryIn("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t35%; charging; 1:37 remaining"),
+  ).toEqual({ percent: 35, powered: true });
+  expect(
+    batteryIn("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t80%; discharging;"),
+  ).toEqual({ percent: 80, powered: false });
+  expect(batteryIn("AC Power 92%")).toEqual({ percent: 92, powered: true });
+  expect(batteryIn("AC Power %")).toBeNull();
   expect(readingOf("8\n2.00 1.00 0.50\n-5\nDarwin")?.busy).toBe(100);
   for (const bad of [
     "8\n2 1 0.5\n\nDarwin",
@@ -64,7 +74,17 @@ test("readingOf parses the live block and frameOf draws every host state", () =>
   const frame = plain(
     frameOf(
       [
-        { label: "busy", state: { cores: 4, loads: [6, 2, 1], system: "Linux", busy: 95 } },
+        { label: "busy", state: { cores: 4, loads: [6, 2, 1], system: "Linux", busy: 95, battery: null } },
+        {
+          label: "charged",
+          state: {
+            cores: 8,
+            loads: [1, 1, 1],
+            system: "Darwin",
+            busy: 5,
+            battery: { percent: 35, powered: true },
+          },
+        },
         { label: "waiting", state: "connecting" },
         { label: "gone", state: "unreachable" },
       ],
@@ -74,6 +94,7 @@ test("readingOf parses the live block and frameOf draws every host state", () =>
   );
   expect(frame).toContain("12:34:56  (refresh 5s, ctrl-c quits)");
   expect(frame).toContain("busy                 4 cores");
+  expect(frame).toContain("charged 35%          8 cores");
   expect(frame).toMatch(/cpu now {2}█{38}·{2} {2}95%/u);
   expect(frame).toContain("100%  (6.00) +2 waiting");
   expect(frame).toContain(" 50%  (2.00)");

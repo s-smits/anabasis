@@ -14,7 +14,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `fresh <domain>... [--model opus\|sonnet\|gpt\|astra\|<p>/<id>[,×4]] [--effort hhmm] [--login N] [--logins <list>] [--budget 800] [--as <sfx>] [--at <c>] [--host <h>] [--ablation] [--yes] [-- <flags>]` | Create detached worktree at published commit and launch | `fresh.ts` |
 | `launch <name> [--login N] [--yes] -- <flags>` | Start new campaign in current worktree | `manage.ts` |
 | `continue <name> [--at <c>] [--login N] [--budget N] [--after <ev>] [--yes] [-- <flags>]` | Resume stopped run from log (or drain at `--after`) | `manage.ts` |
-| `pause <name> [--after <ev>] [--eval] [--yes]` | Stop at clean boundary (`--eval` runs `runs bench --wait`) | `manage.ts` |
+| `pause <name> [--after <ev> \| --pre-solves] [--eval] [--yes]` | Stop at clean boundary (`--eval` runs `runs bench --wait`; `--pre-solves` stops before the next comparison solves) | `manage.ts` |
 | `keep <name> [--logins <list>] [--wait-hours 0.25] [--yes]` | Rotate logins before the Builder starts or resume an interrupted durable Builder | `keep.ts` |
 | `copy <name> --to <worktree> [--yes]` | Move stopped local run to another worktree (source → `.ana/moved/`) | `move.ts` |
 | `move <name> --to <h> [--from <h>] [--login N] [--after <ev>] [--hold] [--yes] [-- <flags>]` | Pause, rsync, and resume on another host at same commit | `move.ts` |
@@ -51,7 +51,7 @@ Pin a published catalogue with `--at <commit>`. Use `launch` with `--prompt-file
 ## Continue, pause, keep, signals & status reporting
 
 - **`continue`:** reuses latest receipt flags/login (`--budget` raises cap); refuses `--at` another commit while `openComparisons` is non-empty.
-- **`pause` vs `stop`:** `pause` appends a `PAUSE` word immediately (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` waits until a step that was read is promoted) and is followed by WRI. `stop --yes` kills in-flight processes immediately and belongs solely to the operator (`AGENTS.md` §3).
+- **`pause` vs `stop`:** `pause` appends a `PAUSE` word immediately (`reported`, `promoted`, `examined`, `finished`, `compacted`, or `|`-joined; `reported` waits until a step that was read is promoted) and is followed by WRI. `--pre-solves` (`--after pre-solves`) lets an open comparison report and both seats act on it, then stops with the candidate frozen, its tasks written and the next comparison named in the log, before any of that comparison’s solves. Practice solves still run. With an Examiner seated, `continue` compares the same pair on those tasks under a new number. A run on source without the word refuses it. `stop --yes` kills in-flight processes immediately and belongs solely to the operator (`AGENTS.md` §3).
 - **`keep` & signals:** `keep` rotates logins across waits (`ANA_KEEP=off` disables) and restarts after crashes (`<= 3` without a turn) until the campaign’s first `build.started`. After that it leaves the writer in place during waits. If the writer dies, `keep` can restart it only with an open durable Builder. A relaunch resumes that conversation and settles outstanding host work. `tools/campaign/signal.ts --name <name>` sends `--stop "<why>"`, `--budget N`, or `--tasks "<why>"` invisibly to seats. `sync` refuses solver-visible updates on busy hosts without `--force`.
 - **Status reports:** always include per live run: phase/position, ETA from archived runs, armed pauses (`heldBy`), live smart hooks/waiters (and whether they survive session close), and sent signals.
 

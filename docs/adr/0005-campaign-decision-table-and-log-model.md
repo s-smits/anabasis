@@ -36,3 +36,4 @@ Every campaign persists all state in a single append-only `log.jsonl` file (`AGE
 
 5. **Armed pause boundaries with fail-safe expiration (`src/campaign/opening.ts`, `stepAwaitsPromotion`, `pausePointReached`, `pauseReachedAt`, `paused`)**
    Bounded pauses (`--after reported`) wait until a step that was read is promoted (`stepAwaitsPromotion`), latching onto the start of the contiguous reached suffix. Once reached, a pause holds new solves and moves for `PAUSE_STOP_WINDOW_MS` (180 s) so a dead `runs pause` process cannot deadlock a campaign indefinitely.
+   `pre-solves` counts a `campaign.move` that names a comparison not yet started. The campaign records that move, reads the pause and stops itself before `comparison.started`, so no solve of that comparison can start between the move and a waiter’s next look.

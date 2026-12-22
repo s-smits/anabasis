@@ -101,13 +101,18 @@ async function goesOn(log: string, from: number, error: Error, host: Seats["host
   return crashed;
 }
 
-async function make(
-  decided: Made,
-  turn: Turn,
-  name: string,
-  log: string,
-  setting: AskedSetting,
-): Promise<void> {
+interface Making {
+  readonly name: string;
+  readonly log: string;
+  readonly from: number;
+  readonly began: number;
+  readonly setting: AskedSetting;
+}
+
+const atPause = ({ log, began }: Making) => boundedPause(readCompact(log, TRACE_KINDS), began);
+
+async function make(decided: Made, turn: Turn, ctx: Making): Promise<void> {
+  const { name, log, setting } = ctx;
   const { events, opening, values, seats } = turn;
   const begin = (named: JsonObject) => moved(log, decided, named);
   const open = () =>
@@ -159,6 +164,7 @@ async function make(
   }
   const built = comparisonOf(decided, turn);
   begin(built.moved);
+  if (atPause(ctx)) return;
   await runCheckpoint({ ...built, campaign: await open(), setting, seated: turn.held });
 }
 
@@ -356,15 +362,11 @@ async function served(opening: Opening, paid: "paid" | "scripted", named?: strin
   }
 }
 
-async function runMade(
-  decided: Made,
-  turn: Turn,
-  ctx: { readonly name: string; readonly log: string; readonly from: number; readonly setting: AskedSetting },
-): Promise<Made["move"] | null> {
-  const { name, log, from, setting } = ctx;
+async function runMade(decided: Made, turn: Turn, ctx: Making): Promise<Made["move"] | null> {
+  const { log, from } = ctx;
   try {
-    await make(decided, turn, name, log, setting);
-    if (countLogLines(log) <= from + 1) {
+    await make(decided, turn, ctx);
+    if (countLogLines(log) <= from + 1 && !atPause(ctx)) {
       throw new Error(`the move changed nothing in ${log}: made again it would change nothing again`);
     }
   } catch (error) {
@@ -531,7 +533,7 @@ export async function harnessBuilder(
       }
       if (decided.move === "examine" && seats.seated !== solved && seats.examine === undefined)
         return decided;
-      last = await runMade(decided, turn, { name, log, from, setting });
+      last = await runMade(decided, turn, { name, log, from, began, setting });
       if (decided.move === "draft") campaign = null;
       made += 1;
     }

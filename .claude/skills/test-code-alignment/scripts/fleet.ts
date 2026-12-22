@@ -447,7 +447,7 @@ export async function runFleetMutants<J extends FleetJob>(req: {
   );
   if (boxedFiles.length > 0 && !workers.some(isBoxed)) {
     console.error(
-      `${String(boxedFiles.length)} mutants stay unrun: they are near code that ends processes or deletes folders, and no box takes part`,
+      `${String(boxedFiles.length)} mutants stay unrun: they may run only in a box, and no box takes part`,
     );
   }
   const waiters: (() => void)[] = [];

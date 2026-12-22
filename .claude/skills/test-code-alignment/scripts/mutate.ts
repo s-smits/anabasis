@@ -527,7 +527,7 @@ async function runLocalBatch(req: {
 }
 
 const BOX_ONLY =
-  "near code that ends processes or deletes folders, so its mutants run only in a box; add --fleet to use one that takes part";
+  "it ends processes, deletes folders or hands such code its input, so its mutants run only in a box; add --fleet to use one that takes part";
 
 export async function runMutants(root: string, jobs: readonly Job[], settings: Settings) {
   const realRoot = realpathSync(root);
@@ -569,7 +569,10 @@ export async function runMutants(root: string, jobs: readonly Job[], settings: S
     throw new Error(`clone prefix is held by another mutation run: ${settings.clones}`);
   }
   let scratch: Awaited<ReturnType<typeof mutationScratch>> | undefined;
-  const guarded = boxOnly(realRoot);
+  const guarded = boxOnly(
+    realRoot,
+    jobs.map(({ file }) => file),
+  );
   const openLocal = async (workers: number): Promise<LocalContext> => {
     if (settings.temporaryClones === true) scratch ??= await mutationScratch("workers");
     const clones = scratch === undefined ? settings.clones : join(scratch.path, "worker");

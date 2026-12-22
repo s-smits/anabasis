@@ -23,32 +23,42 @@ const commit = (tree: string) => {
   gitText(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "tree");
 };
 
-it("keeps to a box what ends processes or deletes folders, and what the first imports", () => {
-  const guarded = boxOnly(join(import.meta.dir, ".."));
+it("keeps to a box what ends processes, deletes folders or hands either a path or a process number", () => {
+  const guarded = (file: string) => boxOnly(join(import.meta.dir, ".."), [file]).has(file);
   for (const file of [
     "tools/runtime/test-suite.ts",
     "src/meta/subprocess.ts",
     "src/meta/process.ts",
+    "src/meta/path.ts",
+    "tools/runtime/follow.ts",
+    "tools/runs/cli.ts",
+    ".claude/skills/test-code-alignment/scripts/shared.ts",
     "src/sandbox/isolation.ts",
     "src/sandbox/linux-bwrap.ts",
     "tools/runs/retire.ts",
     "tools/runs/manage.ts",
   ]) {
-    expect([file, guarded.has(file)]).toEqual([file, true]);
+    expect([file, guarded(file)]).toEqual([file, true]);
   }
-  expect(guarded.has("src/examiner/prompt.ts")).toBe(false);
+  for (const file of [
+    "src/examiner/prompt.ts",
+    "src/kernel/compare.ts",
+    "src/campaign/climb.ts",
+    "src/campaign/round.ts",
+  ]) {
+    expect([file, guarded(file)]).toEqual([file, false]);
+  }
 });
 
-it.skipIf(inBox())("mixes hosts with and without a box, and starts guarded mutants in a box alone", () => {
+it.skipIf(inBox())("runs plain mutants without a box, and leaves guarded ones unrun", () => {
   const tree = join(home, "tree");
   const ran = join(home, "ran");
   mkdirSync(join(tree, "test"), { recursive: true });
   for (const [name, body] of [
     ["plain", "export const plain = (n: number) => n > 0;\n"],
-    ["helper", "export const helper = (n: number) => n > 0;\n"],
     [
       "ender",
-      'import { helper } from "./helper.ts";\nexport const ender = (n: number) => (n > 0 && helper(n) ? n : 0);\nexport const end = (pid: number) => process.kill(pid);\n',
+      "export const ender = (n: number) => (n > 0 ? n : 0);\nexport const end = (pid: number) => process.kill(pid);\n",
     ],
   ] as const) {
     writeFileSync(join(tree, `${name}.ts`), body);
@@ -75,14 +85,12 @@ it.skipIf(inBox())("mixes hosts with and without a box, and starts guarded mutan
   };
   expect(run("anabasis", "plain").tests).toContain("plain\n");
   expect(run("anabasis", "plain", "--fleet").tests).toContain("plain\n");
-  for (const file of ["ender", "helper"]) {
-    const refused = run("anabasis", file);
-    expect(refused.said).toContain(`${file}.ts: near code that ends processes`);
-    const unrun = run("anabasis", file, "--fleet");
-    expect(unrun.said).toMatch(/\d+ mutants stay unrun: .* no box takes part/u);
-    expect(refused.tests + unrun.tests).toBe("");
-    expect(run("toy", file).tests).toContain(`${file}\n`);
-  }
+  const refused = run("anabasis", "ender");
+  expect(refused.said).toContain("ender.ts: it ends processes");
+  const unrun = run("anabasis", "ender", "--fleet");
+  expect(unrun.said).toMatch(/\d+ mutants stay unrun: .* no box takes part/u);
+  expect(refused.tests + unrun.tests).toBe("");
+  expect(run("toy", "ender").tests).toContain("ender\n");
 });
 
 it("reads a mutant as caught only while no memory ran out", () => {

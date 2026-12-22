@@ -6,9 +6,7 @@ import { nextBound, openSteps } from "#src/campaign/summary.ts";
 import {
   decidedBy,
   differenceOf,
-  isStepResult,
   type Paired,
-  scoresIn,
   type StepTest,
   stepTestIn,
   testedSet,
@@ -197,7 +195,7 @@ export function steppedOf(
   method?: StepTest,
 ) {
   const scores = tested.unbilled ?? tested.differences;
-  const { wins, losses, ties, p } = scores === undefined ? tested : testOf(scores, tested.test ?? method);
+  const { wins, losses, ties, p } = scores == null ? tested : testOf(scores, tested.test ?? method);
   return { tally: { wins, losses, ties }, p };
 }
 
@@ -295,7 +293,6 @@ function reportFieldsOf(
         ? null
         : {
             ...steppedOf(noise, noise.test ?? methods.base),
-            scores: scoresIn(noise),
             flips: noise.flips,
             ...keyIfDefined("test", noise.test),
             ...keyIfDefined("vetoed", noise.vetoed === true ? (true as const) : undefined),
@@ -602,8 +599,7 @@ const coreIn = once((log) => {
         labels: { rejections: unsettledCount(log) },
         controls: controls.length,
         controlSteps: controls.filter(
-          ({ noise, level, test }) =>
-            noise !== null && isStepResult(noise.scores, level, noise.test ?? test, noise.vetoed === true),
+          ({ noise, level }) => noise !== null && noise.vetoed !== true && noise.p <= level,
         ).length,
         risk: epochs.at(-1)?.falsePromotion ?? null,
         runway:

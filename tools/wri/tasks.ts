@@ -634,13 +634,10 @@ function duplicateRows(
     const words = brief.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     const grams = new Set<string>();
     for (let i = 2; i < words.length; i++) grams.add(words.slice(i - 2, i + 1).join(" "));
-    if (grams.size === 0) continue;
     const ids = group.map(({ id }) => id).join(",");
     let score = 0;
     let nearest = "";
     for (const [other, prev] of earlier) {
-      if (Math.min(grams.size, prev.size) < Math.max(floor, score) * Math.max(grams.size, prev.size))
-        continue;
       const shared = grams.intersection(prev).size;
       const overlap = shared / (grams.size + prev.size - shared);
       if (overlap > score) {

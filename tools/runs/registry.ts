@@ -587,6 +587,16 @@ export const hostOf = (tree: string): string | undefined =>
 
 export const campaignLog = (name: string): string => join(REPO, CAMPAIGNS, name, LOG_FILE);
 
+export function bunFault(tree: string): string | null {
+  const manifest = join(tree, "package.json");
+  if (!existsSync(manifest)) return null;
+  const record = parseJsonAs<Record<string, JsonValue>>(readFileSync(manifest, "utf8"));
+  const pins = [record.packageManager, asRecord(record.engines)?.bun];
+  return pins[0] === `bun@${Bun.version}` && pins[1] === Bun.version
+    ? null
+    : `${manifest}: ${pins.map(String).join(" and ")} must pin the executing Bun ${Bun.version}`;
+}
+
 export function treeFault(tree: string): string | null {
   const own = gitMaybe(tree, "rev-parse", "--path-format=absolute", "--git-dir");
   if (own === null) return null;
